@@ -47,6 +47,20 @@ import Testing
         #expect(series.range.upperBound - series.range.lowerBound >= 100)
     }
 
+    /// What Recharts gives for the same values.
+    @Test(arguments: [
+        (240_000.0, 1_121_200.0, 0.0, 1_200_000.0),
+        (0, 4_111, 0, 6_000),
+        (0, 37, 0, 40),
+        (-50, 4_111, -1_500, 4_500),
+        (-900, -100, -1_000, 0),
+    ])
+    func aSteppedRangeHoldsItsValuesOnEvenSteps(low: Double, high: Double, bottom: Double, top: Double) {
+        let range = ChartSeries.stepped(low, high)
+        #expect(abs(range.lowerBound - bottom) < 0.001)
+        #expect(abs(range.upperBound - top) < 0.001)
+    }
+
     @Test func moneyPutInIsDrawnOnlyWhenItFits() {
         func series(contribution: Decimal) -> ChartSeries {
             let points = days([1_000, 1_200]).map { day in

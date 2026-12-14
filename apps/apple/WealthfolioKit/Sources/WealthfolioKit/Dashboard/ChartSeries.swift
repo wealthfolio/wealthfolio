@@ -34,7 +34,7 @@ public enum ChartScale: Equatable, Sendable {
     /// `minSpan` keeps a quiet period from looking dramatic, and money put in
     /// is drawn when it widens the range by less than `contributionSpan`.
     case history(minSpan: Double, contributionSpan: Double?)
-    /// The net worth chart: at least 2% of the value, and zero when crossed.
+    /// The net worth chart: from 2% under the lowest value, on even steps.
     case netWorth
 }
 
@@ -154,8 +154,11 @@ public struct ChartSeries: Equatable, Sendable {
             let margin = max((high - low) * 0.08, abs(high) * 0.002, 0.0001)
             return ((low - margin)...(high + margin), false)
         case .netWorth:
-            let margin = low == high ? max(abs(low) * 0.02, 1) : abs(low) * 0.02
-            return ((low - margin)...(high + (low == high ? margin : (high - low) * 0.04)), false)
+            if low == high {
+                let margin = max(abs(low) * 0.02, 1)
+                return ((low - margin)...(high + margin), false)
+            }
+            return (stepped(low - abs(low) * 0.02, high), false)
         case .history(let minSpan, let contributionSpan):
             let own = historyRange(low: low, high: high, minSpan: minSpan)
             let contributions = marks.compactMap(\.contribution)
@@ -168,6 +171,32 @@ public struct ChartSeries: Equatable, Sendable {
             let fits = both.upperBound - both.lowerBound
                 <= (own.upperBound - own.lowerBound) * contributionSpan
             return fits ? (both, true) : (own, false)
+        }
+    }
+
+    /// The range from `low` to `high` widened to four even steps, as the web's
+    /// charts (Recharts) do where they are given no end of their own.
+    public static func stepped(_ low: Double, _ high: Double) -> ClosedRange<Double> {
+        guard low < high, (high - low).isFinite else { return low...max(low, high) }
+        let steps = 4.0
+        let rough = (high - low) / steps
+        let digits = floor(log10(rough)) + 1
+        let grain = pow(10, digits) * (digits == 1 ? 0.1 : 0.05)
+        var count = (rough / grain).rounded(.up)
+        while true {
+            let step = count * grain
+            var middle = 0.0
+            if low > 0 || high < 0 {
+                middle = (low + high) / 2
+                middle -= middle.truncatingRemainder(dividingBy: step)
+            }
+            var below = ((middle - low) / step).rounded(.up)
+            var above = ((high - middle) / step).rounded(.up)
+            if below + above <= steps {
+                if high > 0 { above = steps - below } else { below = steps - above }
+                return (middle - below * step)...(middle + above * step)
+            }
+            count += 1
         }
     }
 

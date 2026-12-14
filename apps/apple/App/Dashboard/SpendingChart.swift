@@ -39,6 +39,8 @@ struct SpendingChart: View {
                             currency: overview.currency
                         )
                     }
+                    .padding(.top, 8)
+                    .padding(.bottom, 18)
                     .opacity(part.isStale ? 0.5 : 1)
                 }
             } else if let message = part.errorMessage {
@@ -160,7 +162,7 @@ private struct SpendingBars: View {
     private var range: ClosedRange<Double> {
         let amounts = columns.flatMap { [$0.current?.amount.double, compares ? $0.prior?.amount.double : nil] }.compactMap { $0 }
         let (low, high) = (min(0, amounts.min() ?? 0), max(0, amounts.max() ?? 0))
-        return low...(high > low ? high * 1.15 : low + 1)
+        return high > low ? ChartSeries.stepped(low, high) : low...(low + 1)
     }
 
     var body: some View {
