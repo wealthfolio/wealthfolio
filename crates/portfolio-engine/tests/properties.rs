@@ -2674,11 +2674,52 @@ fn p_gain_is_end_value_less_net_flows() {
                 );
             };
             check("dashboard", result.summary.amount);
-            // Income before funding belongs to the headline only (REG-1425).
-            if result.amounts.start_date.is_none() {
-                check("breakdown", result.amounts.gain);
-            }
             checked += 1;
+            // Income before funding belongs to the headline only (REG-1425).
+            if result.amounts.start_date.is_some() {
+                continue;
+            }
+            check("breakdown", result.amounts.gain);
+            let quoted_transfer = inputs.effects.events.iter().any(|e| {
+                &e.account == id
+                    && e.flow
+                        .is_some_and(|f| f.source == FlowSource::QuoteDerivedMarketValue)
+            });
+            if !quoted_transfer || result.amounts.flows != FlowKnowledge::Confirmed {
+                continue;
+            }
+            for profile in [MeasureProfile::Summary, MeasureProfile::Full] {
+                let measured =
+                    measure_account(&inputs, id, Window::default(), profile, false).unwrap();
+                check(&format!("{profile:?}"), measured.summary.amount);
+                // A correct headline can still hide a broken breakdown.
+                if (measured.attribution.pnl() - expected).abs() <= Decimal::new(1, 2) {
+                    continue;
+                }
+                // A generated sale can exceed the position held. Its cash
+                // is known but some units have no basis to attribute.
+                let unmatched = pipeline.bundle.diagnostics.iter().any(|d| {
+                    matches!(
+                        d.code,
+                        DiagnosticCode::InsufficientQuantity | DiagnosticCode::NoPositionToReduce
+                    ) && inputs
+                        .effects
+                        .events
+                        .iter()
+                        .any(|e| &e.account == id && e.realizes && e.source.as_str() == d.source)
+                });
+                let warned = measured
+                    .data_quality
+                    .warnings
+                    .iter()
+                    .any(|w| matches!(w, QualityNote::AttributionIncomplete { .. }));
+                assert!(
+                    unmatched && warned,
+                    "{} {id} {profile:?}: unexplained attribution {:?}, expected {expected}",
+                    scenario.id,
+                    measured.attribution
+                );
+            }
         }
     }
     assert!(

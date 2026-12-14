@@ -156,6 +156,14 @@ of the lots that carry them, including a lot a transfer moved within the scope
 charges the transfer out took less those its lots arrived with). Fixtures:
 NOM-OPT-01, NOM-TXF-02, NOM-TXF-04, EDGE-TXF-10, EDGE-POS-06.
 
+For performance, a quoted security enters or leaves the measured accounts at
+its value on the transfer date. The sender keeps the price movement up to
+delivery. The receiver measures subsequent gains, including a sale or cover,
+from delivery value. When both accounts are included the transfer is internal
+and the original purchase still determines the gain. The lots and disposal
+records keep their book costs throughout. Fixtures: EDGE-TXF-25, EDGE-CB-08,
+EDGE-CB-09, REG-1229.
+
 ## 4. Dated reads
 
 **R4.1** A dated read equals the full read on every day after its first; its

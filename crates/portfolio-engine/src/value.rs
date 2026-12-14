@@ -1760,7 +1760,12 @@ fn priced_events(
                 })
             }
         };
-        let attributed = event.attribution;
+        let mut attributed = event.attribution;
+        // A quoted security crossing the scope opens at market, so its
+        // cash charge must be available separately from carried lot cost.
+        if flow.is_some_and(|f| f.source == FlowSource::QuoteDerivedMarketValue) {
+            attributed.fee = event.charges.fee;
+        }
         let trade_row = matches!(event.kind, ActivityKind::Buy | ActivityKind::Sell)
             && event.id.as_str() == event.source.as_str();
         let raw_charge = event.charges.fee + event.charges.tax;
