@@ -808,49 +808,70 @@ impl NetWorthService {
             // Classify the account by its netted cash, as a stored valuation is, so saving a
             // valuation never moves money between Cash and Borrowing. The sign comes from
             // the balance in the account currency, as the stored producer nets it.
-            let mut cash_rows: Vec<(String, Decimal)> = Vec::new();
+            // Value cash the way the daily valuation does: each currency into the account
+            // currency, then the account currency into the base currency. The netted balance
+            // in the account currency gives the sign, and Cash and Borrowing carry the same
+            // values, so saving a valuation or choosing either one never changes the amount.
+            let mut base_rows: Vec<(String, Decimal)> = Vec::new();
             let mut net_cash = Decimal::ZERO;
+            // Every currency reached the account currency (the sign is known)...
             let mut cash_complete = true;
-            // The rows below report their own missing rates; this pass only decides the sign.
+            // ...and every row was valued along the daily valuation's route.
+            let mut rows_complete = true;
+            // Rates missing on that route are reported below; a row valued directly
+            // instead reports its own failure.
             let mut classification_fx = Vec::new();
             for (currency, &amount) in &snapshot.cash_balances {
                 if amount.is_zero() {
                     continue;
                 }
-                match self.convert_value_to_base(
+                let item_id = format!("CASH:{}:{}", account.id, currency);
+                let in_account = self.convert_value_to_base(
                     amount,
                     currency,
                     &account.currency,
                     date,
-                    &format!("CASH:{}:{}", account.id, currency),
+                    &item_id,
                     &mut classification_fx,
-                ) {
+                );
+                match in_account {
                     Some(value) => net_cash += value,
                     None => cash_complete = false,
                 }
-                cash_rows.push((currency.clone(), amount));
-            }
-
-            // Value each row straight in the base currency; both classifications below use
-            // these same values, so deciding Cash or Borrowing never changes net worth.
-            let mut base_rows: Vec<(String, Decimal)> = Vec::new();
-            let mut rows_complete = true;
-            for (currency, amount) in cash_rows {
-                match self.convert_value_to_base(
-                    amount,
-                    &currency,
-                    &base_currency,
-                    date,
-                    &format!("CASH:{}:{}", account.id, currency),
-                    &mut missing_fx,
-                ) {
-                    Some(value) => base_rows.push((currency, value.round_dp(DECIMAL_PRECISION))),
-                    None => rows_complete = false,
+                let routed = in_account.and_then(|value| {
+                    self.convert_value_to_base(
+                        value,
+                        &account.currency,
+                        &base_currency,
+                        date,
+                        &item_id,
+                        &mut classification_fx,
+                    )
+                });
+                // Off the daily route (a rate missing), value the row directly so a
+                // currency that converts is not dropped; the account is then not
+                // classified as borrowing.
+                let value = match routed {
+                    Some(value) => Some(value),
+                    None => {
+                        rows_complete = false;
+                        self.convert_value_to_base(
+                            amount,
+                            currency,
+                            &base_currency,
+                            date,
+                            &item_id,
+                            &mut missing_fx,
+                        )
+                    }
+                };
+                if let Some(value) = value {
+                    base_rows.push((currency.clone(), value.round_dp(DECIMAL_PRECISION)));
                 }
             }
-            // A rate missing for the sign leaves the account's classification unknown: report
-            // it, so the balance sheet is not taken as complete.
-            if !cash_complete {
+            // A rate missing for the account's netted sign leaves its classification unknown:
+            // report it, so the balance sheet is not taken as complete.
+            if !cash_complete || !rows_complete {
                 missing_fx.extend(classification_fx);
             }
 
