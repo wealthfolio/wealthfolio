@@ -640,6 +640,9 @@ impl NetWorthService {
                 }
             }
 
+            // Positions that cannot be valued make the daily valuation of this account
+            // unavailable, and an unavailable day does not confirm borrowing.
+            let position_issues_before = missing_fx.len();
             // Process positions (securities, alternative assets)
             if is_liability_account {
                 if !snapshot.positions.is_empty() {
@@ -801,13 +804,12 @@ impl NetWorthService {
                 continue;
             }
 
+            let positions_valued = missing_fx.len() == position_issues_before;
+
             // Process cash balances
             if stored_account_valuation.is_some() {
                 continue;
             }
-            // Classify the account by its netted cash, as a stored valuation is, so saving a
-            // valuation never moves money between Cash and Borrowing. The sign comes from
-            // the balance in the account currency, as the stored producer nets it.
             // Value cash the way the daily valuation does: each currency into the account
             // currency, then the account currency into the base currency. The netted balance
             // in the account currency gives the sign, and Cash and Borrowing carry the same
@@ -866,7 +868,7 @@ impl NetWorthService {
                     }
                 };
                 if let Some(value) = value {
-                    base_rows.push((currency.clone(), value.round_dp(DECIMAL_PRECISION)));
+                    base_rows.push((currency.clone(), value));
                 }
             }
             // A rate missing for the account's netted sign leaves its classification unknown:
@@ -876,9 +878,15 @@ impl NetWorthService {
             }
 
             // Only a fully converted balance can be confirmed as borrowed.
-            let total_base: Decimal = base_rows.iter().map(|(_, value)| *value).sum();
+            // The account total is rounded once, as the stored valuation's is.
+            let total_base: Decimal = base_rows
+                .iter()
+                .map(|(_, value)| *value)
+                .sum::<Decimal>()
+                .round_dp(DECIMAL_PRECISION);
             if cash_complete
                 && rows_complete
+                && positions_valued
                 && net_cash < Decimal::ZERO
                 && total_base < Decimal::ZERO
             {
@@ -897,6 +905,7 @@ impl NetWorthService {
             // Name by account (with currency suffix) so the Cash drill-down
             // lists each account distinctly instead of repeating "Cash (USD)".
             for (currency, cash_base) in base_rows {
+                let cash_base = cash_base.round_dp(DECIMAL_PRECISION);
                 // Long-closed accounts keep residual balances around 1e-15 that
                 // are non-zero yet round to nothing; skip them so the Cash
                 // drill-down does not fill up with $0 rows.
