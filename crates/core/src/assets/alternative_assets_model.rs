@@ -199,3 +199,45 @@ pub struct UpdateAssetDetailsResponse {
     /// Whether the purchase quote was updated
     pub purchase_quote_updated: bool,
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn holding(
+        kind: AssetKind,
+        sub_type: Option<&str>,
+        linked: Option<&str>,
+    ) -> AlternativeHolding {
+        AlternativeHolding {
+            id: "asset".to_string(),
+            kind,
+            name: "Asset".to_string(),
+            symbol: "Asset".to_string(),
+            currency: "USD".to_string(),
+            market_value: Decimal::ONE,
+            purchase_price: None,
+            purchase_date: None,
+            unrealized_gain: None,
+            unrealized_gain_pct: None,
+            valuation_date: Utc::now(),
+            metadata: sub_type.map(|sub_type| json!({ "sub_type": sub_type })),
+            linked_asset_id: linked.map(str::to_string),
+            notes: None,
+            loan: None,
+        }
+    }
+
+    #[test]
+    fn only_mortgages_and_untyped_liabilities_need_a_property() {
+        let lacks =
+            |kind, sub_type, linked| holding(kind, sub_type, linked).lacks_linked_property();
+        assert!(lacks(AssetKind::Liability, Some("mortgage"), None));
+        assert!(lacks(AssetKind::Liability, Some("mortgage"), Some("")));
+        assert!(lacks(AssetKind::Liability, None, None));
+        assert!(!lacks(AssetKind::Liability, Some("mortgage"), Some("home")));
+        assert!(!lacks(AssetKind::Liability, Some("auto_loan"), None));
+        assert!(!lacks(AssetKind::Property, None, None));
+    }
+}
