@@ -70,7 +70,7 @@
   "orphaned": {
     "restoreTitle": "Usa questo dispositivo per ripristinare la sincronizzazione",
     "restoreDescription": "Nessun altro dispositivo connesso è disponibile. Riavvieremo la sincronizzazione usando i dati già presenti su questo dispositivo.",
-    "confirmDescription": "Riavvieremo la sincronizzazione usando i dati già presenti su questo dispositivo. I tuoi backup salvati restano al sicuro, ma i dispositivi senza accesso ai backup potrebbero richiedere il codice di ripristino.",
+    "confirmDescription": "Riavvieremo la sincronizzazione usando i dati già presenti su questo dispositivo. I tuoi backup salvati restano al sicuro, ma i dispositivi senza accesso ai backup potrebbero richiedere il codice di recupero.",
     "restarting": "Riavvio in corso..."
   },
   "untrusted": {
@@ -114,7 +114,7 @@
   },
   "reinit": {
     "title": "Configurare di nuovo la sincronizzazione da questo dispositivo?",
-    "description": "Riavvieremo la sincronizzazione usando i dati di questo dispositivo. Gli altri dispositivi dovranno essere associati di nuovo. I tuoi backup salvati restano al sicuro, ma i dispositivi senza accesso ai backup potrebbero richiedere il codice di ripristino.",
+    "description": "Riavvieremo la sincronizzazione usando i dati di questo dispositivo. Gli altri dispositivi dovranno essere associati di nuovo. I tuoi backup salvati restano al sicuro, ma i dispositivi senza accesso ai backup potrebbero richiedere il codice di recupero.",
     "notNow": "Non ora",
     "continue": "Continua"
   },
