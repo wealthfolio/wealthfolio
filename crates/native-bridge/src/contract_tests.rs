@@ -856,6 +856,40 @@ fn a_second_core_cannot_open_the_same_profiles() {
 }
 
 #[test]
+fn a_released_core_lets_another_profile_open() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let store: Arc<dyn wealthfolio_core::secrets::SecretStore> =
+        Arc::new(MemorySecretStore::default());
+    let open = |profile: Option<String>| {
+        WealthfolioCore::open_with_secret_store(config(dir.path(), profile, None), store.clone())
+    };
+
+    let first = open(None).expect("the only profile opens");
+    assert_eq!(first.profile_count().expect("count"), 1);
+    let renamed = first
+        .update_profile(" Family ".into(), "clay-fluff-animated".into())
+        .expect("profile updated");
+    assert_eq!(renamed.name, "Family");
+    assert_eq!(renamed.avatar_id, "clay-fluff-animated");
+    assert!(first.update_profile("  ".into(), "default".into()).is_err());
+    assert_eq!(first.profile().expect("profile"), renamed);
+
+    let added = first
+        .create_profile("Business".into(), "pixel-fox-animated".into())
+        .expect("profile created");
+    assert_eq!(first.profile_count().expect("count"), 2);
+
+    // Still referenced, as by a screen that has not gone away yet.
+    first.release_for_exit();
+    assert!(matches!(first.profile(), Err(BridgeError::Cancelled)));
+    let second = open(Some(added.id.clone())).expect("the other profile opens");
+    assert_eq!(second.profile().expect("profile"), added);
+    second.release_for_exit();
+    let reopened = open(Some(renamed.id.clone())).expect("and the first again");
+    assert_eq!(reopened.profile().expect("profile"), renamed);
+}
+
+#[test]
 fn profiles_open_as_desktop_startup_opens_them() {
     let dir = tempfile::tempdir().expect("temp dir");
     let store: Arc<dyn wealthfolio_core::secrets::SecretStore> =
@@ -1029,14 +1063,21 @@ fn releasing_for_exit_closes_every_database_connection() {
         }))
         .expect("settings saved");
     let core = &fixture.core;
+    let owner = core
+        .owner
+        .lock()
+        .expect("owner")
+        .as_ref()
+        .map(Arc::downgrade)
+        .expect("the core holds the database lock");
     assert!(
-        Arc::strong_count(&core.owner) > 1,
+        owner.strong_count() > 1,
         "the pool holds open connections before the release"
     );
 
     core.release_for_exit();
 
-    assert_eq!(Arc::strong_count(&core.owner), 1, "every connection closed");
+    assert_eq!(owner.strong_count(), 0, "every connection closed");
     assert!(matches!(
         fixture.block_on(core.get_settings()),
         Err(BridgeError::Cancelled)

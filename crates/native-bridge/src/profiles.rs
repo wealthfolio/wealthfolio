@@ -4,12 +4,13 @@
 //! otherwise the app names the profile, with its password when it has one.
 
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use uuid::Uuid;
 use wealthfolio_core::profiles::{ProfileError, ProfilePaths, ProfileRegistry, ProfileSummary};
 use wealthfolio_core::secrets::SecretStore;
 
+use crate::api::WealthfolioCore;
 use crate::error::{BridgeError, BridgeResult};
 
 /// Returned when several profiles exist and none was named.
@@ -35,9 +36,68 @@ impl From<ProfileSummary> for ProfileInfo {
     }
 }
 
+/// The open profile and the registry it came from.
+pub(crate) struct OpenProfile {
+    pub id: Uuid,
+    /// Holds the installation lock for as long as the core is open; `None`
+    /// once it was released, so another profile can open.
+    registry: Mutex<Option<Arc<ProfileRegistry>>>,
+}
+
+impl OpenProfile {
+    pub(crate) fn new(id: Uuid, registry: Arc<ProfileRegistry>) -> Self {
+        Self {
+            id,
+            registry: Mutex::new(Some(registry)),
+        }
+    }
+
+    fn registry(&self) -> BridgeResult<Arc<ProfileRegistry>> {
+        self.registry
+            .lock()
+            .ok()
+            .and_then(|slot| slot.clone())
+            .ok_or(BridgeError::Cancelled)
+    }
+
+    pub(crate) fn release(&self) {
+        drop(self.registry.lock().ok().and_then(|mut slot| slot.take()));
+    }
+}
+
+#[uniffi::export]
+impl WealthfolioCore {
+    /// The profile this core opened.
+    pub fn profile(&self) -> BridgeResult<ProfileInfo> {
+        let registry = self.profile.registry()?;
+        let profile = registry.profile(self.profile.id)?;
+        Ok(ProfileSummary::from(&profile).into())
+    }
+
+    /// How many profiles the data folder holds.
+    pub fn profile_count(&self) -> BridgeResult<u32> {
+        let count = self.profile.registry()?.list()?.len();
+        Ok(u32::try_from(count).unwrap_or(u32::MAX))
+    }
+
+    /// Renames the open profile and changes its avatar.
+    pub fn update_profile(&self, name: String, avatar_id: String) -> BridgeResult<ProfileInfo> {
+        self.profile
+            .registry()?
+            .update(self.profile.id, &name, &avatar_id)?;
+        self.profile()
+    }
+
+    /// Adds a profile without a password; it opens once this one is closed.
+    pub fn create_profile(&self, name: String, avatar_id: String) -> BridgeResult<ProfileInfo> {
+        Ok(self.profile.registry()?.create(&name, &avatar_id)?.into())
+    }
+}
+
 /// An unlocked profile. The registry stays open for the session: it holds the
 /// installation lock, so the desktop app cannot open the same data meanwhile.
 pub(crate) struct OpenedProfile {
+    pub id: Uuid,
     pub registry: Arc<ProfileRegistry>,
     pub paths: ProfilePaths,
     pub secret_store: Arc<dyn SecretStore>,
@@ -98,6 +158,7 @@ pub(crate) fn open(
     registry.verify(id, password)?;
     let profile = registry.profile(id)?;
     Ok(OpenedProfile {
+        id,
         paths: registry.paths(&profile),
         secret_store: registry.secret_store(&profile),
         registry: Arc::new(registry),

@@ -46,6 +46,7 @@ use crate::context::{self, CoreContext};
 use crate::error::{BridgeError, BridgeResult};
 use crate::events::{self, CoreEventListener, ListenerObserver, ListenerSlot};
 use crate::presentation;
+use crate::profiles::OpenProfile;
 use crate::types::*;
 
 #[derive(Debug, Clone, uniffi::Record)]
@@ -87,10 +88,10 @@ pub struct WealthfolioCore {
     market_data_enabled: bool,
     writer: WriteHandle,
     writer_task: Mutex<Option<WriterTask>>,
-    /// Every pooled connection holds a clone until its SQLite handle closes.
-    pub(crate) owner: Arc<DatabaseOwner>,
-    /// Holds the installation lock for as long as the core is open.
-    _profiles: Arc<wealthfolio_core::profiles::ProfileRegistry>,
+    /// The lock on the database file. Every pooled connection holds a clone
+    /// until its SQLite handle closes; `None` once the core was released.
+    pub(crate) owner: Mutex<Option<Arc<DatabaseOwner>>>,
+    pub(crate) profile: OpenProfile,
 }
 
 impl Drop for WealthfolioCore {
@@ -389,8 +390,8 @@ impl WealthfolioCore {
             market_data_enabled: config.market_data_enabled,
             writer: opened.writer,
             writer_task: Mutex::new(Some(opened.writer_task)),
-            owner: opened.owner,
-            _profiles: profile.registry,
+            owner: Mutex::new(Some(opened.owner)),
+            profile: OpenProfile::new(profile.id, profile.registry),
         }))
     }
 
@@ -484,15 +485,17 @@ impl WealthfolioCore {
         self.listener.set(listener);
     }
 
-    /// Closes the database before the app exits, as desktop's
-    /// `release_for_exit` does (#1890): a pool still open when the process
-    /// exits races SQLCipher's exit-time cleanup and can crash it. Stops the
-    /// writer, ends background work and waits until every pooled connection
-    /// is closed, for at most `EXIT_WAIT`; later calls fail with `Cancelled`.
+    /// Closes the database before the app exits or opens another profile, as
+    /// desktop's `release_for_exit` does (#1890): a pool still open when the
+    /// process exits races SQLCipher's exit-time cleanup and can crash it.
+    /// Stops the writer, ends background work and waits until every pooled
+    /// connection is closed, for at most `EXIT_WAIT`, then gives up the locks
+    /// on the database and the profile list; later calls fail with
+    /// `Cancelled`.
     ///
-    /// Blocking: call it on the app's termination notification, never from
-    /// inside the core's runtime. The waits use plain channels and sleeps so
-    /// busy runtime workers cannot stall them.
+    /// Blocking: call it on the app's termination notification or off the
+    /// main thread, never from inside the core's runtime. The waits use plain
+    /// channels and sleeps so busy runtime workers cannot stall them.
     pub fn release_for_exit(&self) {
         let deadline = Instant::now() + EXIT_WAIT;
         let remaining = || deadline.saturating_duration_since(Instant::now());
@@ -522,12 +525,16 @@ impl WealthfolioCore {
         // Drops every task and the services it holds; waits for blocking
         // engine work until the deadline.
         runtime.shutdown_timeout(remaining());
-        while Arc::strong_count(&self.owner) > 1 && !remaining().is_zero() {
-            std::thread::sleep(RELEASE_POLL);
+        let owner = self.owner.lock().ok().and_then(|mut slot| slot.take());
+        if let Some(open) = owner.map(|owner| Arc::downgrade(&owner)) {
+            while open.strong_count() > 0 && !remaining().is_zero() {
+                std::thread::sleep(RELEASE_POLL);
+            }
+            if open.strong_count() > 0 {
+                log::warn!("Released before every database connection was closed");
+            }
         }
-        if Arc::strong_count(&self.owner) > 1 {
-            log::warn!("Exiting before every database connection was closed");
-        }
+        self.profile.release();
     }
 
     // ── Settings (`commands/settings.rs`) ───────────────────────────────────
