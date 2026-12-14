@@ -25,7 +25,7 @@ struct GoalsCard: View {
             } else {
                 ProgressView()
                     .frame(maxWidth: .infinity, minHeight: 100)
-                    .card()
+                    .dashboardCard()
             }
         }
     }
@@ -36,7 +36,7 @@ struct GoalsCard: View {
                 .font(Theme.textSM)
                 .foregroundStyle(Theme.mutedForeground)
                 .frame(maxWidth: .infinity, minHeight: 60)
-                .card()
+                .dashboardCard()
         } else {
             VStack(spacing: 0) {
                 ForEach(goals.goals, id: \.id) { goal in
@@ -52,9 +52,8 @@ struct GoalsCard: View {
                         .padding(.vertical, 12)
                 }
             }
-            .padding(.horizontal, 20)
             .padding(.vertical, 4)
-            .card(padding: 0)
+            .dashboardCard(sides: true)
         }
     }
 

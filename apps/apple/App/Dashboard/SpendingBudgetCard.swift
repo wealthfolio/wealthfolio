@@ -43,12 +43,12 @@ struct SpendingBudgetCard: View {
                         .frame(maxWidth: .infinity, minHeight: 60)
                     }
                 }
-                .card()
+                .dashboardCard()
                 .opacity(model.budget.isStale ? 0.5 : 1)
             } else if let message = model.budget.errorMessage {
                 PartError(title: L10n.t("spending:tabContent.loadError"), message: message) { app.noteLocalChange() }
             } else {
-                ProgressView().frame(maxWidth: .infinity, minHeight: 200).card()
+                ProgressView().frame(maxWidth: .infinity, minHeight: 200).dashboardCard()
             }
         }
     }
@@ -110,7 +110,7 @@ private struct BudgetFigures: View {
                     ? L10n.t("spending:budgetChart.dayOf", "\(card.day)", "\(card.daysInMonth)")
                     : text("closed"))
                     .font(Theme.textXS)
-                    .foregroundStyle(Theme.mutedForeground)
+                    .foregroundStyle(Theme.mutedForeground.opacity(0.7))
             }
             headline.padding(.top, 12)
             BudgetPaceChart(card: card, color: color, label: gap)
@@ -122,7 +122,7 @@ private struct BudgetFigures: View {
                 Text(L10n.t("spending:budgetChart.dayN", "\(card.daysInMonth)"))
             }
             .font(Theme.text2XS)
-            .foregroundStyle(Theme.mutedForeground)
+            .foregroundStyle(Theme.mutedForeground.opacity(0.7))
             .accessibilityHidden(true)
             Hairline().padding(.vertical, 12)
             HStack(alignment: .top) {
@@ -202,7 +202,7 @@ private struct BudgetFigures: View {
                 .foregroundStyle(Theme.foreground)
             Text(verbatim: word)
                 .font(Theme.textBase.weight(.medium))
-                .foregroundStyle(Theme.mutedForeground.opacity(0.9))
+                .foregroundStyle(Theme.mutedForeground.opacity(0.7))
         }
         .lineLimit(1)
         .minimumScaleFactor(0.7)
@@ -213,7 +213,7 @@ private struct BudgetFigures: View {
     }
 
     private func budgeted(_ text: String) -> some View {
-        Text(verbatim: text).font(Theme.textXS).foregroundStyle(Theme.mutedForeground)
+        Text(verbatim: text).font(Theme.textXS).foregroundStyle(Theme.mutedForeground.opacity(0.8))
     }
 
     private func figure(
@@ -224,10 +224,10 @@ private struct BudgetFigures: View {
                 .textCase(.uppercase)
                 .font(Theme.text2XS)
                 .tracking(0.3)
-                .foregroundStyle(Theme.mutedForeground)
+                .foregroundStyle(Theme.mutedForeground.opacity(0.7))
             Text(verbatim: value).font(Theme.textSM.weight(.semibold)).foregroundStyle(color)
             if let note {
-                Text(verbatim: note).font(Theme.text2XS).foregroundStyle(Theme.mutedForeground)
+                Text(verbatim: note).font(Theme.text2XS).foregroundStyle(Theme.mutedForeground.opacity(0.7))
             }
         }
         .accessibilityElement(children: .combine)

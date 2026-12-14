@@ -59,12 +59,12 @@ struct SpendingDistribution: View {
                         CategoryList(overview: overview)
                     }
                 }
-                .card()
+                .dashboardCard()
                 .opacity(part.isStale ? 0.5 : 1)
             } else if let message = part.errorMessage {
                 PartError(title: L10n.t("spending:tabContent.loadError"), message: message) { app.noteLocalChange() }
             } else {
-                ProgressView().frame(maxWidth: .infinity, minHeight: 160).card()
+                ProgressView().frame(maxWidth: .infinity, minHeight: 160).dashboardCard()
             }
         }
     }
@@ -236,7 +236,7 @@ private struct CategoryList: View {
         .font(Theme.textXS)
         .monospacedDigit()
         .lineLimit(1)
-        .frame(minHeight: isGroup ? 34 : 30)
+        .frame(minHeight: isGroup ? 32 : 30)
         .contentShape(Rectangle())
         .accessibilityElement(children: .combine)
     }

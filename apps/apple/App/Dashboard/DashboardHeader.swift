@@ -6,6 +6,7 @@ import WealthfolioKit
 /// before and after, the page's figure with the privacy eye, and a line about
 /// the period.
 struct DashboardHeader<Figure: View, Detail: View>: View {
+    @Environment(\.horizontalSizeClass) private var sizeClass
     let caption: String
     /// Above the figure when it belongs to now and the period does not.
     var note: String?
@@ -16,12 +17,14 @@ struct DashboardHeader<Figure: View, Detail: View>: View {
     @ViewBuilder let detail: () -> Detail
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
+        VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 4) {
                 Eyebrow(caption)
                     .minimumScaleFactor(0.8)
-                arrow("ph-caret-left", L10n.t("spending:period.previousPeriod"), earlier)
-                arrow("ph-caret-right", L10n.t("spending:period.nextPeriod"), later)
+                HStack(spacing: 0) {
+                    arrow("ph-caret-left", L10n.t("spending:period.previousPeriod"), earlier)
+                    arrow("ph-caret-right", L10n.t("spending:period.nextPeriod"), later)
+                }
             }
             if let note {
                 Text(verbatim: note)
@@ -38,12 +41,21 @@ struct DashboardHeader<Figure: View, Detail: View>: View {
         }
     }
 
+    /// The web's button: 24, and 44 where a finger presses it.
+    private var arrowSize: CGFloat {
+        #if os(macOS)
+        24
+        #else
+        sizeClass == .compact ? 44 : 32
+        #endif
+    }
+
     private func arrow(_ icon: String, _ label: String, _ pick: PeriodPick?) -> some View {
         Button {
             if let pick { step(pick) }
         } label: {
             PhIcon(icon, size: 11)
-                .frame(width: 32, height: 28)
+                .frame(width: arrowSize, height: arrowSize)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -144,7 +156,7 @@ struct PartError: View {
                 .buttonStyle(.bordered)
                 .tint(Theme.foreground)
         }
-        .card()
+        .dashboardCard()
     }
 }
 
@@ -153,7 +165,6 @@ struct PartError: View {
 struct DashboardBody<Chart: View, Periods: View, Content: View>: View {
     let color: Color
     let layout: DashboardLayout
-    var chartHeight: CGFloat = 240
     /// Between the period chips and the cards.
     var gap: CGFloat = 30
     @ViewBuilder let chart: () -> Chart
@@ -164,17 +175,17 @@ struct DashboardBody<Chart: View, Periods: View, Content: View>: View {
         VStack(spacing: 0) {
             chart()
                 .frame(maxWidth: .infinity)
-                .frame(height: chartHeight)
+                .frame(height: 280)
             periods()
                 .frame(maxWidth: 560)
                 .padding(.horizontal, layout.isRoomy ? 0 : 12)
-                .padding(.top, 8)
+                .padding(.top, 2)
             content()
                 .padding(.horizontal, layout.contentInset)
                 .padding(.top, gap)
                 .padding(.bottom, 32)
         }
-        .padding(.top, 12)
+        .padding(.top, layout.isRoomy ? 8 : 24)
         .dashboardWash(color, minHeight: layout.washHeight)
     }
 }
@@ -195,6 +206,16 @@ struct DashboardLayout: Equatable {
     var washHeight: CGFloat { size.height - headerHeight }
     /// The trailing column: a third, at least 24rem.
     var sideWidth: CGFloat { max(384, (size.width - 80 - 48) / 3) }
+    /// The last of three equal columns, where the first two hold one card.
+    var thirdWidth: CGFloat { (size.width - 80 - 48 * 2) / 3 }
+    /// Under the window's toolbar, or under a phone's or tablet's.
+    var headerTop: CGFloat {
+        #if os(macOS)
+        24
+        #else
+        isRoomy ? 16 : 12
+        #endif
+    }
 }
 
 /// A page's scroll view: measures the room, and stacks the header over the
@@ -212,7 +233,7 @@ struct DashboardScroll<Header: View, Body: View>: View {
                 header(layout)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, layout.headerInset)
-                    .padding(.top, 16)
+                    .padding(.top, layout.headerTop)
                     .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { layout.headerHeight = $0 }
                 content(layout)
             }
@@ -250,6 +271,8 @@ struct DashboardScroll<Header: View, Body: View>: View {
 /// Two columns where there is room, one below the other where there is not.
 struct DashboardColumns<Leading: View, Trailing: View>: View {
     let layout: DashboardLayout
+    /// The trailing column's width, where it is not the usual one.
+    var side: CGFloat?
     @ViewBuilder let leading: () -> Leading
     @ViewBuilder let trailing: () -> Trailing
 
@@ -259,7 +282,7 @@ struct DashboardColumns<Leading: View, Trailing: View>: View {
                 VStack(spacing: 24) { leading() }
                     .frame(maxWidth: .infinity)
                 VStack(spacing: 24) { trailing() }
-                    .frame(width: layout.sideWidth)
+                    .frame(width: side ?? layout.sideWidth)
             }
         } else {
             VStack(spacing: 28) {

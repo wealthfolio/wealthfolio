@@ -100,7 +100,7 @@ private struct InvestmentsHeader: View {
                     Text(L10n.t("performance:not_available"))
                         .foregroundStyle(Theme.mutedForeground)
                 }
-                Rectangle().fill(Theme.secondary).frame(width: 1, height: 14)
+                Rectangle().fill(Theme.secondary).frame(width: 1, height: 14).padding(.leading, 8)
                 ReturnButton(
                     report: model.performance.value,
                     presented: model.history.value?.hasGaps == true ? nil : model.performance.value?.presentedReturn,

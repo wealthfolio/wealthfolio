@@ -15,7 +15,7 @@ struct SpendingPage: View {
         DashboardScroll { layout in
             SpendingHeader(model: model, periods: periods, isWide: layout.isRoomy)
         } content: { layout in
-            DashboardBody(color: Theme.spending, layout: layout, chartHeight: 280, gap: 20) {
+            DashboardBody(color: Theme.spending, layout: layout, gap: 20) {
                 SpendingChart(model: model, periods: periods, compares: compares)
                     .padding(.horizontal, layout.isRoomy ? 24 : Theme.pageInset)
             } periods: {
@@ -56,7 +56,7 @@ private struct SpendingHeader: View {
     var body: some View {
         let layout = isWide
             ? AnyLayout(HStackLayout(alignment: .bottom, spacing: 24))
-            : AnyLayout(VStackLayout(alignment: .leading, spacing: 10))
+            : AnyLayout(VStackLayout(alignment: .leading, spacing: 18))
         layout {
             headline
             if isWide { Spacer(minLength: 0) }
@@ -117,7 +117,7 @@ private struct SpendingHeader: View {
                 Group {
                     Text(verbatim: app.formatter.signedNumber(change.amount))
                     if let ratio = change.ratio {
-                        Rectangle().fill(Theme.secondary).frame(width: 1, height: 14)
+                        Rectangle().fill(Theme.secondary).frame(width: 1, height: 14).padding(.leading, 8)
                         Text(verbatim: app.formatter.percent(ratio))
                     }
                 }

@@ -8,6 +8,7 @@ import WealthfolioKit
 struct DashboardAccounts: View {
     @Environment(AppModel.self) private var app
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.horizontalSizeClass) private var sizeClass
     let model: InvestmentsModel
     let period: PortfolioPeriod
     @AppStorage("dashboard-accounts-grouped") private var grouped = true
@@ -25,13 +26,13 @@ struct DashboardAccounts: View {
                 ) { app.noteLocalChange() }
             }
             if let valuation = model.valuation.value {
-                list(AccountList(valuation))
+                VStack(spacing: sizeClass == .compact ? 8 : 12) { list(AccountList(valuation)) }
             } else if let message = model.valuation.errorMessage {
                 PartError(title: L10n.t("dashboard:summary.failed_to_load"), message: message) { app.noteLocalChange() }
             } else {
                 ProgressView()
                     .frame(maxWidth: .infinity, minHeight: 140)
-                    .card()
+                    .dashboardCard()
             }
         }
         .opacity(model.valuation.isStale ? 0.5 : 1)
@@ -105,7 +106,7 @@ struct DashboardAccounts: View {
         }
         .multilineTextAlignment(.center)
         .frame(maxWidth: .infinity, minHeight: 80)
-        .card()
+        .dashboardCard()
     }
 
     private func groupCard(_ group: AccountList.Group) -> some View {
@@ -131,11 +132,11 @@ struct DashboardAccounts: View {
                         tracksHoldings: group.rows.allSatisfy { $0.account.trackingMode == .holdings }
                     )
                 ) {
-                    PhIcon("ph-caret-down", size: 13)
+                    PhIcon("ph-caret-down", size: 20)
                         .foregroundStyle(Theme.mutedForeground)
                         .rotationEffect(.degrees(isExpanded ? 180 : 0))
                 }
-                .padding(.horizontal, 20)
+                .padding(.horizontal, sizeClass == .compact ? 12 : 16)
                 .padding(.vertical, 14)
                 .contentShape(Rectangle())
             }
@@ -193,10 +194,10 @@ struct DashboardAccounts: View {
                 report, value: value?.totalValueBase ?? 0, tracksHoldings: row.account.trackingMode == .holdings
             )
         ) {
-            PhIcon("ph-caret-right", size: 12)
-                .foregroundStyle(Theme.mutedForeground.opacity(0.6))
+            PhIcon("ph-caret-right", size: 20)
+                .foregroundStyle(Theme.mutedForeground)
         }
-        .padding(.horizontal, 20)
+        .padding(.horizontal, sizeClass == .compact ? 16 : 20)
         .padding(.vertical, 14)
     }
 
@@ -305,7 +306,7 @@ private struct AccountSummaryRow<Accessory: View>: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             accessory()
-                .frame(width: 16)
+                .frame(width: 20)
                 .accessibilityHidden(true)
         }
         .frame(minHeight: sizeClass == .compact ? 48 : 54)

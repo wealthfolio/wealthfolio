@@ -63,7 +63,7 @@ struct NetWorthBreakdown: View {
             } else {
                 ProgressView()
                     .frame(maxWidth: .infinity, minHeight: 200)
-                    .card()
+                    .dashboardCard()
             }
         }
         .sheet(item: $selection) { selected in
@@ -100,7 +100,7 @@ struct NetWorthBreakdown: View {
                 .font(Theme.textSM)
                 .foregroundStyle(Theme.mutedForeground)
                 .frame(maxWidth: .infinity, minHeight: 80)
-                .card()
+                .dashboardCard()
         } else {
             VStack(alignment: .leading, spacing: 0) {
                 sectionHeader(
@@ -129,9 +129,7 @@ struct NetWorthBreakdown: View {
                 Hairline().padding(.vertical, 12)
                 total(summary)
             }
-            .padding(.horizontal, isCompact ? 16 : 20)
-            .padding(.vertical, 16)
-            .card(padding: 0)
+            .dashboardCard()
         }
     }
 
@@ -139,7 +137,7 @@ struct NetWorthBreakdown: View {
         Button {
             withAnimation(reduceMotion ? nil : .snappy) { isOpen.wrappedValue.toggle() }
         } label: {
-            HStack(spacing: 10) {
+            HStack(spacing: 6) {
                 caret(isOpen.wrappedValue)
                 Text(verbatim: title)
                     .font(Theme.textSM.weight(.semibold))
@@ -153,6 +151,8 @@ struct NetWorthBreakdown: View {
             .frame(minHeight: 32)
             .contentShape(Rectangle())
         }
+        // Taller to press than the line of text it takes up.
+        .padding(.vertical, -6)
         .buttonStyle(.plain)
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits([.isHeader, .isButton])
@@ -161,7 +161,7 @@ struct NetWorthBreakdown: View {
 
     private func caret(_ isOpen: Bool) -> some View {
         Group {
-            if isOpen { PhIcon("ph-caret-down", size: 12) } else { PhIcon("ph-caret-right", size: 12) }
+            if isOpen { PhIcon("ph-caret-down", size: 14) } else { PhIcon("ph-caret-right", size: 14) }
         }
         .foregroundStyle(Theme.mutedForeground)
         .frame(width: 14)
@@ -170,15 +170,15 @@ struct NetWorthBreakdown: View {
     @ViewBuilder private func composition(_ summary: NetWorthSummary) -> some View {
         CompositionBar(rows: summary.assets)
             .frame(height: 8)
-            .padding(.top, 8)
+            .padding(.top, 12)
         Button {
             withAnimation(reduceMotion ? nil : .snappy) { showsFlow.toggle() }
         } label: {
             HStack(spacing: 6) {
                 caret(showsFlow)
-                CardNote(L10n.t(showsFlow ? "insights:networth.flow.hide" : "insights:networth.flow.show"))
+                CardNote(L10n.t(showsFlow ? "insights:networth.flow.hide" : "insights:networth.flow.show"), weight: .semibold)
             }
-            .frame(minHeight: 32)
+            .frame(minHeight: 28)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -192,16 +192,16 @@ struct NetWorthBreakdown: View {
                 await model.loadFlow(core: core)
             }
         }
-        Hairline().padding(.vertical, 8)
+        Hairline().padding(.top, 6).padding(.bottom, 9)
     }
 
     private var columnHeader: some View {
         columns {
-            CardNote(L10n.t("insights:networth.breakdown_table.category"))
+            CardNote(L10n.t("insights:networth.breakdown_table.category"), weight: .semibold)
         } figures: {
-            if !isCompact { CardNote("%").frame(width: column * 0.8, alignment: .trailing) }
-            CardNote(L10n.t("insights:networth.breakdown_table.value")).modifier(figureColumn)
-            CardNote(L10n.t("insights:networth.breakdown_table.delta_period", app.formatter.periodCode(period.label)))
+            if !isCompact { CardNote("%", weight: .semibold).frame(width: column * 0.8, alignment: .trailing) }
+            CardNote(L10n.t("insights:networth.breakdown_table.value"), weight: .semibold).modifier(figureColumn)
+            CardNote(L10n.t("insights:networth.breakdown_table.delta_period", app.formatter.periodCode(period.label)), weight: .semibold)
                 .minimumScaleFactor(0.6)
                 .modifier(figureColumn)
         }
@@ -291,7 +291,7 @@ struct NetWorthBreakdown: View {
         } figures: {
             if !isCompact, let share {
                 Text(verbatim: formatter.percent(share, signed: false, digits: 1))
-                    .foregroundStyle(Theme.mutedForeground)
+                    .foregroundStyle(Theme.mutedForeground.opacity(0.7))
                     .frame(width: column * 0.8, alignment: .trailing)
             }
             Text(verbatim: formatter.compactAmount(value, currency: currency))
@@ -304,7 +304,7 @@ struct NetWorthBreakdown: View {
                     Text(verbatim: formatter.compactAmount(change.amount, currency: currency, signed: true))
                         .foregroundStyle(GainText.color(for: change.amount))
                     Text(verbatim: Self.size(change, formatter))
-                        .foregroundStyle(Theme.mutedForeground.opacity(0.8))
+                        .foregroundStyle(Theme.mutedForeground.opacity(0.6))
                 } else {
                     Text(verbatim: "—").foregroundStyle(Theme.mutedForeground)
                 }
@@ -313,7 +313,7 @@ struct NetWorthBreakdown: View {
             .modifier(figureColumn)
             .opacity(model.period.isStale ? 0.5 : 1)
         }
-        .font(Theme.textSM)
+        .font(isCompact ? Theme.textXS : Theme.textSM)
         .monospacedDigit()
         .lineLimit(1)
         .padding(.vertical, 8)

@@ -5,6 +5,7 @@ import WealthfolioKit
 /// The period's latest transactions by day (`recent-activity-card.tsx`).
 struct RecentSpendingCard: View {
     @Environment(AppModel.self) private var app
+    @Environment(\.horizontalSizeClass) private var sizeClass
     let part: LoadablePart<RecentSpending>
     let today: CalendarDay
 
@@ -29,11 +30,11 @@ struct RecentSpendingCard: View {
                     }
                     ForEach(Array(days.enumerated()), id: \.element.day) { index, group in
                         if index > 0 { Hairline() }
-                        VStack(alignment: .leading, spacing: 2) {
-                            CardNote(name(group.day)).accessibilityAddTraits(.isHeader)
+                        VStack(alignment: .leading, spacing: 0) {
+                            CardNote(name(group.day), font: Theme.text2XS, weight: .semibold).accessibilityAddTraits(.isHeader)
                             ForEach(group.activities, id: \.activityId) { row($0) }
                         }
-                        .padding(.horizontal, 16)
+                        .padding(.horizontal, sizeClass == .compact ? 16 : 20)
                         .padding(.vertical, 12)
                     }
                 }
@@ -42,7 +43,7 @@ struct RecentSpendingCard: View {
             } else if let message = part.errorMessage {
                 PartError(title: L10n.t("spending:tabContent.loadError"), message: message) { app.noteLocalChange() }
             } else {
-                ProgressView().frame(maxWidth: .infinity, minHeight: 120).card()
+                ProgressView().frame(maxWidth: .infinity, minHeight: 120).dashboardCard()
             }
         }
     }

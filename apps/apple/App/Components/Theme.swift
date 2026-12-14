@@ -166,9 +166,26 @@ struct CardSurface: ViewModifier {
     }
 }
 
+private struct DashboardCardSurface: ViewModifier {
+    @Environment(\.horizontalSizeClass) private var sizeClass
+    let sides: Bool
+
+    func body(content: Content) -> some View {
+        content
+            .padding(sides ? .horizontal : .all, sizeClass == .compact ? 12 : 16)
+            .card(padding: 0)
+    }
+}
+
 extension View {
     func card(padding: CGFloat = 16) -> some View {
         modifier(CardSurface(padding: padding))
+    }
+
+    /// A dashboard card: 12 points inside on a phone, 16 elsewhere, as on the
+    /// web. `sides` pads only the sides, for a card whose rows pad themselves.
+    func dashboardCard(sides: Bool = false) -> some View {
+        modifier(DashboardCardSurface(sides: sides))
     }
 
     /// Lists and forms on the Signature page instead of the grouped grey.

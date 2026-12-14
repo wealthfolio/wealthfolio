@@ -341,7 +341,7 @@ struct CardLinkText: View {
     var body: some View {
         HStack(spacing: 4) {
             Text(verbatim: text).lineLimit(1)
-            if showsCaret { PhIcon("ph-caret-right", size: 10) }
+            if showsCaret { PhIcon("ph-caret-right", size: 16) }
         }
         .font(Theme.textXS)
         .foregroundStyle(Theme.mutedForeground)

@@ -83,7 +83,7 @@ struct TopHoldingsCard: View {
                 Text(L10n.t(notice == .unavailable ? "holdings:scope_unavailable" : "holdings:scope_updating"))
                     .font(Theme.textSM)
                     .foregroundStyle(Theme.mutedForeground)
-                    .card()
+                    .dashboardCard()
             } else {
                 list(holdings.ordered(by: sortBy, gain: mode))
                     .opacity(model.holdings.isStale ? 0.5 : 1)
@@ -93,7 +93,7 @@ struct TopHoldingsCard: View {
         } else {
             ProgressView()
                 .frame(maxWidth: .infinity, minHeight: 120)
-                .card()
+                .dashboardCard()
         }
     }
 
@@ -112,7 +112,7 @@ struct TopHoldingsCard: View {
             }
             .font(Theme.textSM)
             .frame(maxWidth: .infinity, minHeight: 80)
-            .card()
+            .dashboardCard()
         } else {
             VStack(spacing: 0) {
                 ForEach(shown, id: \.id) { holding in
@@ -133,9 +133,8 @@ struct TopHoldingsCard: View {
                     .buttonStyle(.plain)
                 }
             }
-            .padding(.horizontal, 20)
             .padding(.vertical, 4)
-            .card(padding: 0)
+            .dashboardCard(sides: true)
         }
     }
 
@@ -194,7 +193,7 @@ struct TopHoldingsCard: View {
                 .font(Theme.textXS)
                 .foregroundStyle(Theme.mutedForeground)
             Spacer()
-            PhIcon("ph-caret-right", size: 10)
+            PhIcon("ph-caret-right", size: 14)
                 .foregroundStyle(Theme.mutedForeground)
         }
         .padding(.vertical, 14)

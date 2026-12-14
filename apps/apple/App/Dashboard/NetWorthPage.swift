@@ -26,7 +26,7 @@ struct NetWorthPage: View {
             } periods: {
                 PortfolioPeriodBar(periods: periods, period: period, isWide: layout.isRoomy)
             } content: {
-                DashboardColumns(layout: layout) {
+                DashboardColumns(layout: layout, side: layout.thirdWidth) {
                     NetWorthBreakdown(model: model, period: period)
                 } trailing: {
                     let history = model.period.value?.history
@@ -121,13 +121,13 @@ private struct PaceCard: View {
                     .monospacedDigit()
                     .foregroundStyle(Theme.mutedForeground)
                 if !pace.drivers.isEmpty {
-                    CardNote(L10n.t("insights:networth.velocity.drivers_of_change"))
+                    CardNote(L10n.t("insights:networth.velocity.drivers_of_change"), weight: .semibold)
                         .padding(.top, 16)
                         .padding(.bottom, 6)
                     drivers
                 }
             }
-            .card()
+            .dashboardCard()
         }
     }
 
@@ -155,7 +155,7 @@ private struct PaceCard: View {
             .font(Theme.textXS)
         } else {
             let largest = pace.drivers.map { abs($0.amount) }.max() ?? 1
-            VStack(spacing: 12) {
+            VStack(spacing: 16) {
                 ForEach(Array(pace.drivers.enumerated()), id: \.offset) { _, driver in
                     VStack(spacing: 6) {
                         HStack(alignment: .firstTextBaseline) {
@@ -192,20 +192,25 @@ private struct PaceCard: View {
     }
 }
 
-/// The small uppercase note beside a card's title.
+/// The small uppercase note beside a card's title, and the label of a part
+/// inside a card, a little heavier.
 struct CardNote: View {
     let text: String
+    let font: Font
+    let weight: Font.Weight
 
-    init(_ text: String) {
+    init(_ text: String, font: Font = Theme.textXS, weight: Font.Weight = .medium) {
         self.text = text
+        self.font = font
+        self.weight = weight
     }
 
     var body: some View {
         Text(verbatim: text)
             .textCase(.uppercase)
-            .font(Theme.textXS.weight(.medium))
+            .font(font.weight(weight))
             .tracking(0.3)
-            .foregroundStyle(Theme.mutedForeground)
+            .foregroundStyle(Theme.mutedForeground.opacity(0.7))
             .lineLimit(1)
     }
 }
@@ -254,7 +259,7 @@ private struct MomentumCard: View {
                     .padding(.top, 4)
                 }
             }
-            .card()
+            .dashboardCard()
         }
     }
 
