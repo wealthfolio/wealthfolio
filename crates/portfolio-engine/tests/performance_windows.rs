@@ -1979,6 +1979,21 @@ quotes:
         assert_eq!(a.attribution.fx_effect, dec!(-150));
         assert_eq!(b.attribution.unrealized_pnl_change, Decimal::ZERO);
         assert_eq!(b.attribution.fx_effect, Decimal::ZERO);
+
+        // After delivery, a sale at the unchanged price and FX rate has no gain.
+        s.activities.push(serde_yaml::from_str(
+            "{ id: sale, account: acc-b, type: SELL, date: 2025-01-06T11:00:00Z, asset: aapl, quantity: 10, unit_price: 112, amount: 1120 }"
+        ).unwrap());
+        let p = Pipeline::from_scenario(&s);
+        let period = Window {
+            start: Some("2025-01-04".parse().unwrap()),
+            end: None,
+        };
+        let b = check(&p, &["acc-b"], period, 0, 0, 0);
+        assert_eq!(
+            (b.attribution.unrealized_pnl_change, b.attribution.fx_effect),
+            (Decimal::ZERO, Decimal::ZERO)
+        );
     }
 
     #[test]
@@ -2047,5 +2062,48 @@ fx_rates:
         check(&p, &["a", "b"], period, 100, 0, 50);
         check(&p, &["a"], period, 100, 100, 50);
         check(&p, &["b"], period, 100, 0, 0);
+    }
+
+    #[test]
+    fn sold_transfer_with_flat_holdings_account() {
+        let mut s = fixture();
+        s.accounts.push(
+            serde_yaml::from_str("{ id: h, currency: USD, tracking_mode: HOLDINGS }").unwrap(),
+        );
+        s.observed_snapshots = serde_yaml::from_str(
+            r#"
+  - { account: h, date: 2025-01-02, positions: [], cash: { USD: 500 } }
+  - { account: h, date: 2025-01-06, positions: [], cash: { USD: 500 } }
+"#,
+        )
+        .unwrap();
+        for sold in [4, 10] {
+            let mut sale = s.clone();
+            sale.activities.push(serde_yaml::from_str(&format!(
+                "{{ id: sale, account: acc-b, type: SELL, date: 2025-01-06T11:00:00Z, asset: aapl, quantity: {sold}, unit_price: 132, amount: {} }}", sold * 132
+            )).unwrap());
+            let p = Pipeline::from_scenario(&sale);
+            // Adding a flat holdings account must not move gain between buckets.
+            // A+B earned $32/share since purchase, B earned $6 since delivery.
+            for (ids, per_share) in [(&["acc-a", "acc-b"][..], 32), (&["acc-b"][..], 6)] {
+                let mut mixed = ids.to_vec();
+                mixed.push("h");
+                for accounts in [ids, &mixed] {
+                    let r = scope(&p, accounts, Window::default());
+                    assert_gain(&r, Decimal::from(10 * per_share));
+                    assert_eq!(
+                        (
+                            r.attribution.realized_pnl,
+                            r.attribution.unrealized_pnl_change
+                        ),
+                        (
+                            Decimal::from(sold * per_share),
+                            Decimal::from((10 - sold) * per_share)
+                        ),
+                        "{accounts:?} sold {sold}"
+                    );
+                }
+            }
+        }
     }
 }

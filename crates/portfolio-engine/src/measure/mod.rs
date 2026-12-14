@@ -484,7 +484,7 @@ pub fn measure_scope(
         .any(|a| inputs.tracking(a) != TrackingMode::Holdings);
 
     if has_holdings && has_transactions {
-        let mut result = mixed_scope_performance(inputs, scope, window, profile, include_series);
+        let mut result = mixed_scope_performance(inputs, scope, window, profile, include_series)?;
         result.scope = scope_id.to_string();
         result.unclassified_transfers = unclassified_transfers(inputs, scope, &result);
         return Ok(result);
