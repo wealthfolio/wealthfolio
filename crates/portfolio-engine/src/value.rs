@@ -18,7 +18,7 @@ use crate::arith;
 use crate::compile::CompiledLedger;
 use crate::diagnostics::{Diagnostic, DiagnosticCode};
 use crate::error::EngineError;
-use crate::measure::{CashFxEffect, MeasureInputs, MeasureProfile};
+use crate::measure::{CashFxEffect, MeasureInputs, MeasureProfile, RiskFreeRate};
 use crate::model::*;
 use crate::project::{in_position_currency, lot_records, position_book_cost, QUANTITY_THRESHOLD};
 use crate::resolve::{FxResolver, ResolvedSurfaces};
@@ -1406,6 +1406,7 @@ pub fn measure_inputs<'a>(
         series,
         lots,
         disposals,
+        risk_free: RiskFreeRate::Zero,
     }
 }
 
@@ -1940,6 +1941,46 @@ pub(crate) fn day_flow(
         end: Some(date),
     };
     scope_flows(effects, scope, day).remove(&date)
+}
+
+/// Whether `scope` has a paired internal security transfer arriving on `date`
+/// whose sender held fewer units than arrived (rules R2.1). Those units
+/// entered the scope without an external boundary leg in [`day_flow`].
+pub(crate) fn has_incomplete_internal_pair(
+    effects: &Effects,
+    scope: &[AccountId],
+    date: NaiveDate,
+) -> bool {
+    if scope.len() < 2 {
+        return false;
+    }
+    let holdings = |id: &AccountId| {
+        effects
+            .account(id)
+            .is_some_and(|account| account.tracking == TrackingMode::Holdings)
+    };
+    let leg = |source: &ActivityId| {
+        effects
+            .events
+            .iter()
+            .find(|event| event.source == *source)
+            .and_then(|event| event.flow.map(|flow| (event, flow)))
+    };
+    effects.pairs.iter().any(|pair| {
+        pair.security
+            && pair.in_account != pair.out_account
+            && scope.contains(&pair.in_account)
+            && scope.contains(&pair.out_account)
+            && !holdings(&pair.in_account)
+            && !holdings(&pair.out_account)
+            && leg(&pair.transfer_in).is_some_and(|(in_event, inflow)| {
+                in_event.date == date && {
+                    let out_units =
+                        leg(&pair.transfer_out).map_or(Decimal::ZERO, |(_, outflow)| outflow.units);
+                    inflow.units - out_units >= QUANTITY_THRESHOLD
+                }
+            })
+    })
 }
 
 /// Legacy `internal_transfer_adjustments_from_scoped_inputs`: both legs of

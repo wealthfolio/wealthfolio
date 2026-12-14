@@ -231,23 +231,39 @@
     "days_other": "{{count}} días",
     "not_recovered": "Aún no",
     "ratios_title": "Rentabilidad por unidad de riesgo",
+    "rate": {
+      "title": "Tasa libre de riesgo",
+      "summary": "{{rate}} anual · {{currency}}",
+      "description": "Los ratios de Sharpe y Sortino miden la rentabilidad por encima de esta tasa anual. La tasa representa lo que rinde el efectivo en {{currency}}, por ejemplo, en una cuenta de ahorro o un depósito.",
+      "none": "Sin tasa",
+      "none_description": "Compara la rentabilidad con el 0 %.",
+      "fixed": "Tasa anual fija",
+      "fixed_description": "Se usa la misma tasa todos los días. No se muestran los ratios de Sharpe ni de Sortino para los índices de referencia en otras divisas.",
+      "label": "Tasa anual (%)",
+      "error": "Introduce una tasa anual superior a -100 % y de hasta 1000 %, con un máximo de dos decimales."
+    },
     "sharpe": "Sharpe",
     "sharpe_desc": "Rentabilidad anual por cada 1 % de volatilidad",
+    "sharpe_desc_rate": "Rentabilidad anual por encima de la tasa libre de riesgo por cada 1 % de volatilidad",
     "sortino": "Sortino",
     "sortino_desc": "Solo cuenta las caídas",
+    "sortino_desc_rate": "Solo cuenta la diferencia cuando la rentabilidad queda por debajo de la tasa libre de riesgo",
     "calmar": "Calmar",
     "calmar_desc": "Rentabilidad anual por cada 1 % de la mayor caída",
     "more_return": "Más rentabilidad",
     "more_volatility": "Más volatilidad",
     "map_hint": "Cuanto más sube la línea discontinua, más rentabilidad por el riesgo asumido.",
-    "note": "Tasa libre de riesgo del 0 %. Se muestra a partir de un año de historial, cuando se puede calcular.",
+    "map_hint_rate": "La línea discontinua parte de la tasa libre de riesgo. Cuanto más sube, mayor es la rentabilidad por el riesgo asumido.",
+    "note": "Los ratios se muestran a partir de un año de historial, cuando se pueden calcular.",
     "unavailable": {
       "under_a_year": "Necesita un año de historial",
       "incomplete_history": "Faltan algunos valores del periodo",
       "no_drawdown": "Ninguna caída que medir",
       "no_volatility": "El valor no se movió",
       "no_losses": "Ninguna pérdida que medir",
-      "total_loss": "No definido tras una pérdida del 100 %"
+      "total_loss": "No definido tras una pérdida del 100 %",
+      "other_currency": "La tasa libre de riesgo se aplica a la divisa base",
+      "none_below_risk_free": "No hay rentabilidades por debajo de la tasa libre de riesgo"
     }
   },
   "metric_info": {
@@ -263,7 +279,9 @@
     "holdings_volatility": "Volatilidad de los cambios en el valor de la cuenta. Se basa en valoraciones diarias sin ajustar depósitos ni retiradas. Refleja cuánto fluctúa el valor de mercado.",
     "holdings_max_drawdown": "Mayor caída del valor de la cuenta desde un máximo hasta un mínimo. Se basa en valoraciones diarias sin ajustar depósitos ni retiradas.",
     "sharpe": "Ratio de Sharpe: la rentabilidad anual ponderada en el tiempo dividida entre la volatilidad anual, con una tasa libre de riesgo del 0 %. Un valor más alto significa más rentabilidad por las subidas y bajadas asumidas.",
+    "sharpe_rate": "Para calcular el ratio de Sharpe, se resta la tasa libre de riesgo del {{rate}} a la rentabilidad anual ponderada en el tiempo y se divide el resultado entre la volatilidad anual. Un valor más alto significa más rentabilidad por las subidas y bajadas asumidas.",
     "sortino": "Ratio de Sortino: como Sharpe, pero divide solo entre la volatilidad de los días con pérdidas, así que las subidas no cuentan como riesgo. Un valor más alto significa más rentabilidad por las caídas asumidas.",
+    "sortino_rate": "Para calcular el ratio de Sortino, se resta la tasa libre de riesgo a la rentabilidad anual ponderada en el tiempo y se divide el resultado entre la desviación a la baja anualizada. En cada periodo se mide cuánto le faltó a la rentabilidad para alcanzar la parte de la tasa libre de riesgo anual que corresponde a ese periodo. Si la alcanza o la supera, la diferencia es cero. La desviación se obtiene a partir de la raíz cuadrada de la media de los cuadrados de esas diferencias en todos los periodos. Un valor más alto significa más rentabilidad en relación con esas diferencias.",
     "calmar": "Ratio de Calmar: la rentabilidad anual ponderada en el tiempo dividida entre la profundidad de la peor caída del periodo. Un valor más alto significa más rentabilidad por la caída más profunda."
   },
   "compare_over_time": "Comparar el rendimiento de las cuentas a lo largo del tiempo",

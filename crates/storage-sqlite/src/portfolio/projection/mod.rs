@@ -374,6 +374,18 @@ impl ProjectionStoreTrait for ProjectionStore {
         let consumed = completion.consumed;
         self.writer
             .exec(move |conn: &mut SqliteConnection| {
+                use crate::schema::lot_disposals::dsl as d;
+                // A sale moved to another account keeps its row's id: clear
+                // every book's rows before any book writes its own.
+                for (account, since, _, _) in &books {
+                    diesel::delete(
+                        d::lot_disposals
+                            .filter(d::account_id.eq(account))
+                            .filter(d::disposal_date.ge(since)),
+                    )
+                    .execute(conn)
+                    .map_err(StorageError::from)?;
+                }
                 for (account, since, lots, disposals) in books {
                     {
                         use crate::schema::lots::dsl as l;
@@ -423,14 +435,6 @@ impl ProjectionStoreTrait for ProjectionStore {
                                 .map_err(StorageError::from)?;
                         }
                     }
-                    use crate::schema::lot_disposals::dsl as d;
-                    diesel::delete(
-                        d::lot_disposals
-                            .filter(d::account_id.eq(&account))
-                            .filter(d::disposal_date.ge(&since)),
-                    )
-                    .execute(conn)
-                    .map_err(StorageError::from)?;
                     let disposals = referentially_valid_disposals(conn, disposals, &account)?;
                     if !disposals.is_empty() {
                         diesel::insert_into(d::lot_disposals)
@@ -1737,6 +1741,67 @@ mod tests {
             Some("2025-01-04"),
             "a write after the run read the marker keeps it"
         );
+    }
+
+    /// #2764: moving a buy and its sale to another account keeps their ids, so
+    /// the receiving account's sale row must not meet the sending account's
+    /// old one, whichever of the two books is written first.
+    #[tokio::test]
+    async fn a_sale_moved_to_another_account_leaves_no_row_behind() {
+        for receiver_first in [true, false] {
+            let db = setup();
+            sql(
+                &db,
+                "INSERT INTO accounts (id, name, account_type, currency, is_default, is_active) \
+                 VALUES ('acc2', 'Second', 'SECURITIES', 'USD', 0, 1)",
+            );
+            let store = ProjectionStore::new(db.pool.clone(), db.writer.clone());
+            let lots = LotsRepository::new(db.pool.clone(), db.writer.clone());
+            let book = |account: &str, holds: bool| LotBook {
+                account_id: account.to_string(),
+                since: GENESIS,
+                lots: holds
+                    .then(|| LotRecord {
+                        account_id: account.to_string(),
+                        ..lot("lot-1")
+                    })
+                    .into_iter()
+                    .collect(),
+                disposals: holds
+                    .then(|| LotDisposal {
+                        account_id: account.to_string(),
+                        ..disposal("d-1")
+                    })
+                    .into_iter()
+                    .collect(),
+            };
+            store
+                .complete_run(RunCompletion {
+                    lot_books: vec![book("acc1", true)],
+                    ..RunCompletion::default()
+                })
+                .await
+                .unwrap();
+
+            let mut moved = vec![book("acc1", false), book("acc2", true)];
+            if receiver_first {
+                moved.reverse();
+            }
+            store
+                .complete_run(RunCompletion {
+                    lot_books: moved,
+                    ..RunCompletion::default()
+                })
+                .await
+                .unwrap();
+
+            for (account, expected) in [("acc1", 0), ("acc2", 1)] {
+                let stored = lots.get_lot_disposals_for_account(account).await.unwrap();
+                assert_eq!(stored.len(), expected, "{account}");
+                let held = lots.get_all_lots_for_account(account).await.unwrap();
+                assert_eq!(held.len(), expected, "{account}");
+            }
+        }
     }
 
     #[tokio::test]

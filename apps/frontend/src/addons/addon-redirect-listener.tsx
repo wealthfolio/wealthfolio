@@ -1,11 +1,18 @@
-import { getPlatform, isTauri, listenAddonRedirect, logger } from "@/adapters";
+import { getPlatform, isTauri, isWeb, listenAddonRedirect, logger } from "@/adapters";
 import { matchesProfileScope } from "@/features/profiles/session";
 import { useEffect } from "react";
 import {
   cancelAllAddonRedirectFlows,
   deliverAddonRedirectCallback,
   mountAddonRedirectListener,
+  pollAddonRedirectRelaysNow,
 } from "./addon-redirect-flow";
+
+function pollWhenVisible() {
+  if (document.visibilityState === "visible") {
+    pollAddonRedirectRelaysNow();
+  }
+}
 
 /**
  * Receives addon sign-in callbacks for `navigation.startRedirectFlow`.
@@ -18,6 +25,18 @@ export function AddonRedirectListener() {
     let cancelled = false;
     let stop: (() => void) | undefined;
     const start = async () => {
+      // The web build polls the server relay of each flow instead of
+      // listening for deep links. The tab usually waits in the background
+      // while the user signs in, so it polls again as soon as it is shown.
+      if (isWeb) {
+        const unmount = mountAddonRedirectListener();
+        document.addEventListener("visibilitychange", pollWhenVisible);
+        stop = () => {
+          document.removeEventListener("visibilitychange", pollWhenVisible);
+          unmount();
+        };
+        return;
+      }
       // Only the desktop app receives `wealthfolio://` deep links.
       const desktop = isTauri && (await getPlatform()).is_desktop;
       if (cancelled) {

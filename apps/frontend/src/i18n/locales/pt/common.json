@@ -34,6 +34,11 @@
   "addon_open_external_desc": "A extensão <addon/> quer abrir <destination/> no seu navegador.",
   "addon_open_external_confirm": "Abrir",
   "addon_redirect_flow_note": "Ao concluir o login, o resultado volta apenas para esta extensão.",
+  "addon_callback_sending": "Enviando o resultado do login para o Wealthfolio…",
+  "addon_callback_done_title": "Continue no Wealthfolio",
+  "addon_callback_done_desc": "Volte para a aba do Wealthfolio para concluir. Você pode fechar esta aba.",
+  "addon_callback_refused_title": "O Wealthfolio não conseguiu confirmar este login",
+  "addon_callback_refused_desc": "Volte para a aba do Wealthfolio. Se o login não foi concluído lá, inicie-o novamente. Você pode fechar esta aba.",
   "refresh": "Atualizar",
   "export": "Exportar",
   "import": "Importar",
@@ -732,7 +737,12 @@
     "alternativeAssetNotInAccount": "Imóveis, veículos, colecionáveis, metais preciosos, passivos e outros ativos pessoais contam à parte no patrimônio líquido e não podem ser mantidos em uma conta. Para manter um ativo personalizado em uma conta, adicione-o como investimento.",
     "rateLimited": "Muitas solicitações. Aguarde um minuto e tente novamente.",
     "spreadsheetPasswordProtected": "Esta planilha está protegida por senha. Salve uma cópia sem senha e importe essa cópia.",
-    "spreadsheetUnreadable": "Não foi possível ler esta planilha. Salve-a como pasta de trabalho do Excel (.xlsx) ou como arquivo CSV e tente novamente."
+    "spreadsheetUnreadable": "Não foi possível ler esta planilha. Salve-a como pasta de trabalho do Excel (.xlsx) ou como arquivo CSV e tente novamente.",
+    "spreadsheetEmpty": "A primeira planilha visível deste arquivo está vazia. Mova seus dados para ela e tente novamente.",
+    "ofxNotAStatement": "Este arquivo não é um extrato OFX. Baixe-o novamente no site do seu banco ou exporte um arquivo CSV.",
+    "ofxInvestmentStatement": "Este arquivo OFX contém um extrato de investimentos. Por enquanto, só é possível importar de OFX extratos de contas bancárias e cartões de crédito; exporte a atividade da conta como CSV.",
+    "ofxNoStatement": "Este arquivo OFX não tem nenhum extrato de conta bancária ou cartão de crédito para importar.",
+    "ofxNoTransactions": "Este extrato OFX não tem transações."
   },
   "image": {
     "title_asset": "Logotipo do ativo",

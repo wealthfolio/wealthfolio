@@ -121,6 +121,7 @@ describe("Where I am subcategories", () => {
     stageRange: typeof range,
     extraBuckets: ReturnType<typeof day>[] = [],
     stageBudget: BudgetSnapshot = budget,
+    extraRows: MonthlyReport["spendingBreakdown"] = [],
   ) => (
     <MemoryRouter>
       <FormattingProvider locale="en-US" timezone={timezone}>
@@ -137,6 +138,7 @@ describe("Where I am subcategories", () => {
                 amount: 300,
                 count: 2,
               },
+              ...extraRows,
             ],
             byDayByCategory: [
               {
@@ -233,6 +235,18 @@ describe("Where I am subcategories", () => {
 
     expect(plan.queryByText("Shopping")).not.toBeInTheDocument();
     expect(plan.getAllByText("1 of 1 category shown").length).toBeGreaterThan(0);
+  });
+
+  it("counts a category whose refunds exceed its purchases among those it lists", () => {
+    const refund = day("2025-03-09", "cat_shopping", -20);
+    render(stage(range, [refund], budget, [refund]));
+    const plan = within(document.getElementById("breakdown")!);
+
+    fireEvent.click(plan.getByRole("button", { name: "Expand all" }));
+
+    expect(plan.getByText("Shopping")).toBeInTheDocument();
+    expect(plan.getAllByText("2 of 2 categories shown").length).toBeGreaterThan(0);
+    expect(plan.getByRole("button", { name: /^All\s*2$/ })).toBeInTheDocument();
   });
 
   it("lists an expense category moved into the Savings group under that group", () => {

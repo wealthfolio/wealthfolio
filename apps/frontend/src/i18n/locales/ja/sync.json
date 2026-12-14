@@ -212,7 +212,8 @@
       "replace": "データを置き換える",
       "backupLabel": "先にこのプロファイルをバックアップ",
       "backupAndReplace": "バックアップして置き換える",
-      "descriptionEmpty": "もう一方の端末のポートフォリオは空です。続行すると、この端末のポートフォリオがその空のポートフォリオに置き換わります。"
+      "descriptionEmpty": "もう一方の端末のポートフォリオは空です。続行すると、この端末のポートフォリオがその空のポートフォリオに置き換わります。",
+      "unsentChangesWarning_other": "まだ同期されていないローカルの変更が {{count}} 件あります。先にバックアップしない場合、置き換えによって上書きされます。"
     },
     "backingUp": {
       "title": "このプロファイルをバックアップしています",
@@ -297,5 +298,53 @@
       "replace": "このデバイスのデータを置き換え",
       "backup": "このプロファイルをバックアップ"
     }
+  },
+  "quietStatus": {
+    "upToDate": "最新",
+    "syncing": "同期中…",
+    "pausedDescription": "このデバイスでは同期が一時停止されています。いつでも再開して変更を共有できます。",
+    "offline": "オフライン — 再接続を待機中",
+    "offlineDescription": "変更はこのデバイスに保存されており、オンラインに戻ると自動的に同期されます。",
+    "updateNeeded": "同期を続けるには Wealthfolio を更新してください",
+    "updateNeededDescription": "別のデバイスがより新しいバージョンの Wealthfolio を使用しています。同期を続けるにはこのアプリを更新してください。",
+    "unresolvedChanges": "一部の変更を同期できませんでした",
+    "unresolvedChangesDescription_other": "{{count}} 件の変更をまだ同期できませんでした。再試行するか、サポート用に同期レポートをコピーしてください。",
+    "needsReconnect": "このデバイスは再接続が必要です",
+    "needsReconnectDescription": "デバイス同期の設定を開いて、このデバイスを再接続してください。",
+    "restoreNeeded": "同期のセットアップを完了する必要があります",
+    "restoreNeededDescription": "デバイス同期の設定を開いて、このデバイスのセットアップを完了してください。",
+    "errorDescription": "現在同期できませんでした。自動的に再試行を続けます。"
+  },
+  "unresolved": {
+    "retrying": "再試行中…",
+    "retryingToast": "同期できなかった変更を再試行しています",
+    "retryFailed": "変更の再試行に失敗しました",
+    "dismiss": "無視する",
+    "dismissing": "無視しています…",
+    "dismissedToast": "未同期の変更を無視しました",
+    "dismissFailed": "これらの変更を無視できませんでした",
+    "nothingToRetryToast": "これらの変更は再試行できませんでした。無視するか、同期レポートをコピーできます。"
+  },
+  "peerProgress": {
+    "upToDate": "すべての変更を受信済み",
+    "catchUp": "このデバイスで Wealthfolio を開いて同期してください",
+    "catchUpDated": "このデバイスで Wealthfolio を開いて同期してください（最新 {{time}}）"
+  },
+  "report": {
+    "action": "同期レポートをコピー",
+    "title": "同期レポート",
+    "privacyNote": "安全な同期状態の詳細のみが含まれます。口座、残高、取引、パスワード、暗号化キーは一切含まれません。",
+    "copy": "レポートをコピー",
+    "copied": "同期レポートをコピーしました",
+    "copyFailed": "同期レポートをコピーできませんでした",
+    "download": "JSON をダウンロード"
+  },
+  "troubleshooting": {
+    "heading": "同期の問題が解決しない場合",
+    "description": "サポートからレポートを求められた場合や、同期を最初からやり直す必要がある場合に使用します。",
+    "uploadFreshCopy": "新しいコピーをアップロード",
+    "resetSync": "このアカウントの同期をリセット",
+    "resetConfirmTitle": "このアカウントの同期をリセットしますか？",
+    "resetConfirmDescription": "すべてのデバイスの同期接続を解除して最初からやり直します。このデバイス上のローカルデータは削除されません。"
   }
 }

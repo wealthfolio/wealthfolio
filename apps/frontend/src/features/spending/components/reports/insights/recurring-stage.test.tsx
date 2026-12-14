@@ -683,6 +683,26 @@ describe("what it shows", () => {
     expect(screen.queryByRole("region", { name: /^Found/ })).not.toBeInTheDocument();
   });
 
+  it("names the year of a found payment's last one when it is not this year", async () => {
+    const payments = [
+      { activityId: "domain-1", date: "2024-12-20", amount: 10 },
+      { activityId: "domain-2", date: "2025-12-20", amount: 10 },
+    ];
+    renderCard(
+      overview({
+        proposals: [
+          found("domain", "Domain", { cadence: "yearly", payments }),
+          found("gym", "Gym"),
+        ],
+      }),
+    );
+    const proposals = await foundInPlace();
+    expect(
+      proposals.getByText("Every year · 2 payments, last on Dec 20, 2025"),
+    ).toBeInTheDocument();
+    expect(proposals.getByText("Every month · 3 payments, last on Nov 7")).toBeInTheDocument();
+  });
+
   // Who has saved some, also only paused ones, keeps the overview.
   it("names what was found apart once one is saved, also a paused one", async () => {
     renderCard(
@@ -914,6 +934,23 @@ describe("decisions", () => {
     // Only what the server calls a price change, not every other amount.
     expect(changes).toHaveLength(2);
     expect(changes[1]).toMatch(/^Changed from \$10\.20 to \$13\.00 on /);
+  });
+
+  it("counts a yearly payment in the last 12 months until it is a year old", async () => {
+    const payments = [
+      { activityId: "a-year-ago", date: "2025-12-01", amount: 79 },
+      { activityId: "days-later", date: "2025-12-06", amount: 89 },
+    ];
+    const { user } = renderCard(
+      overview({ subscriptions: [view("vpn", "VPN", { cadence: "yearly", payments })] }),
+    );
+    const sheet = await openSheet(user, "VPN");
+    expect(sheet.getByText("Paid, last 12 months").parentElement).toHaveTextContent(
+      "$89.001 payment",
+    );
+    // The strip keeps its calendar months, which start in January.
+    const strip = sheet.getByRole("img", { name: "Paid in 0 of the last 12 months" });
+    expect(strip.querySelector("[data-month]")).toHaveAttribute("data-month", "2026-01");
   });
 
   it("shows the new price everywhere while it is offered", async () => {

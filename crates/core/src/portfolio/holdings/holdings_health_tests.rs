@@ -1,5 +1,12 @@
 // Exercise the full health entry point using the accounting fixture's real
 // holdings, coordinator, activity and valuation services.
+use crate::health::{HealthService, HealthServiceTrait, HealthStatus};
+use crate::portfolio::coordinator::{ProjectionFreshnessTrait, StaleAccount};
+use crate::portfolio::projection::ActivityIssue;
+use std::sync::{mpsc, Mutex};
+use std::time::Duration;
+use tokio::sync::oneshot;
+
 struct HealthAccounts(Arc<InMemoryAccountRepository>);
 
 #[async_trait]
@@ -65,6 +72,115 @@ impl crate::health::HealthDismissalStore for NoDismissals {
     }
 }
 
+fn health_service(freshness: impl ProjectionFreshnessTrait + 'static) -> HealthService {
+    HealthService::new(Arc::new(NoDismissals)).with_projection_freshness(Arc::new(freshness))
+}
+
+struct PauseHealthGather {
+    reached: Mutex<Option<oneshot::Sender<()>>>,
+    resume: Mutex<mpsc::Receiver<()>>,
+}
+
+impl ProjectionFreshnessTrait for PauseHealthGather {
+    fn stale_accounts(&self) -> Result<Vec<StaleAccount>> {
+        // Full checks read and analyze the activities before this call.
+        if let Some(reached) = self.reached.lock().unwrap().take() {
+            reached.send(()).unwrap();
+            self.resume
+                .lock()
+                .unwrap()
+                .recv_timeout(Duration::from_secs(10))
+                .unwrap();
+        }
+        Ok(Vec::new())
+    }
+
+    fn activity_issues(&self) -> Result<Vec<ActivityIssue>> {
+        Ok(Vec::new())
+    }
+
+    fn fx_conflicts(&self) -> Result<Vec<wealthfolio_portfolio_engine::FxConflict>> {
+        Ok(Vec::new())
+    }
+}
+
+#[tokio::test]
+async fn health_check_started_before_cache_clear_cannot_recache_deleted_activity() {
+    let account = account("brokerage", "CAD", TrackingMode::Transactions);
+    let mut activity = buy(&account.id, "CAD", dec!(100));
+    activity.activity_date = "0224-07-20T12:00:00Z".parse().unwrap();
+    let activity_id = activity.id.clone();
+    let fixture = Fixture::new(vec![activity], Vec::new());
+    let _clock = crate::utils::clock::freeze(fixture.now);
+    let accounts = vec![account];
+    let (_, holdings, snapshots) = fixture.services(accounts.clone());
+    let (reached, gathering_paused) = oneshot::channel();
+    let (resume, wait_for_resume) = mpsc::channel();
+    let health = health_service(PauseHealthGather {
+        reached: Mutex::new(Some(reached)),
+        resume: Mutex::new(wait_for_resume),
+    });
+
+    let check = fixture.full_health_status(&health, accounts.clone(), holdings, snapshots, &|| {
+        ("CAD".into(), Some("UTC".into()))
+    });
+    tokio::pin!(check);
+    tokio::select! {
+        paused = gathering_paused => paused.unwrap(),
+        _ = &mut check => panic!("health check completed before the gather paused"),
+    }
+    fixture
+        .activities
+        .apply(Vec::new(), Vec::new(), &[activity_id]);
+    health.clear_cache().await;
+    resume.send(()).unwrap();
+    let status = check.await;
+    let reports_invalid_date = |status: &HealthStatus| {
+        status
+            .issues
+            .iter()
+            .any(|issue| issue.code.as_deref() == Some("INVALID_SNAPSHOT_DATE"))
+    };
+    assert!(reports_invalid_date(&status));
+
+    assert!(health.get_cached_status().await.is_none());
+    let (_, holdings, snapshots) = fixture.services(accounts.clone());
+    let fresh = fixture
+        .full_health_status(&health, accounts, holdings, snapshots, &|| {
+            ("CAD".into(), Some("UTC".into()))
+        })
+        .await;
+    assert!(!reports_invalid_date(&fresh));
+    assert!(!reports_invalid_date(
+        &health.get_cached_status().await.unwrap()
+    ));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn health_check_captures_cache_generation_before_reading_settings() {
+    let accounts = vec![account("brokerage", "CAD", TrackingMode::Transactions)];
+    let fixture = Fixture::new(Vec::new(), Vec::new());
+    let (_, holdings, snapshots) = fixture.services(accounts.clone());
+    let health = HealthService::new(Arc::new(NoDismissals));
+    let read_settings = || {
+        let old_timezone = None;
+        // Simulate the settings write clearing the cache after we read the old value.
+        tokio::task::block_in_place(|| {
+            tokio::runtime::Handle::current().block_on(health.clear_cache())
+        });
+        ("CAD".into(), old_timezone)
+    };
+
+    let status = fixture
+        .full_health_status(&health, accounts, holdings, snapshots, &read_settings)
+        .await;
+    assert!(status
+        .issues
+        .iter()
+        .any(|issue| issue.code.as_deref() == Some("account_timezone_missing")));
+    assert!(health.get_cached_status().await.is_none());
+}
+
 #[tokio::test]
 async fn health_checks_continue_with_pending_unavailable_and_failed_accounts() {
     for state in ["pending", "unsupported", "failed"] {
@@ -109,7 +225,13 @@ async fn health_checks_continue_with_pending_unavailable_and_failed_accounts() {
             }
         }
         let status = fixture
-            .full_health_status(accounts, coordinator, holdings, snapshots, "CAD")
+            .full_health_status(
+                &health_service(coordinator),
+                accounts,
+                holdings,
+                snapshots,
+                &|| ("CAD".into(), Some("UTC".into())),
+            )
             .await;
         assert_eq!(
             fixture.store.holdings_read_count(),
@@ -141,12 +263,12 @@ async fn health_checks_continue_with_pending_unavailable_and_failed_accounts() {
 impl Fixture {
     async fn full_health_status(
         &self,
+        health: &HealthService,
         accounts: Vec<Account>,
-        coordinator: PortfolioCoordinator,
         holdings: HoldingsService,
         snapshots: Arc<SnapshotService>,
-        base_currency: &str,
-    ) -> crate::health::HealthStatus {
+        read_settings: &(dyn Fn() -> (String, Option<String>) + Sync),
+    ) -> HealthStatus {
         let account_repo = Arc::new(InMemoryAccountRepository::new(accounts));
         let accounts = Arc::new(HealthAccounts(account_repo.clone()));
         let assets = Arc::new(AssetService::new(self.assets.clone(), self.quotes.clone()).unwrap());
@@ -172,10 +294,9 @@ impl Fixture {
             self.fx.clone(),
             self.quotes.clone(),
         ));
-        crate::health::HealthService::new(Arc::new(NoDismissals))
-            .with_projection_freshness(Arc::new(coordinator))
+        health
             .run_full_checks(
-                base_currency,
+                read_settings,
                 accounts,
                 Arc::new(holdings),
                 self.quotes.clone(),
@@ -185,7 +306,6 @@ impl Fixture {
                 snapshots,
                 activities,
                 self.lots.clone(),
-                Some("UTC"),
                 None,
             )
             .await
@@ -202,7 +322,13 @@ async fn health_missing_fx_keeps_the_base_impact_unknown() {
     fixture.save_holding(&snapshots, &account, dec!(100)).await;
     *fixture.base_currency.write().unwrap() = "USD".into();
     let status = fixture
-        .full_health_status(vec![account], coordinator, holdings, snapshots, "USD")
+        .full_health_status(
+            &health_service(coordinator),
+            vec![account],
+            holdings,
+            snapshots,
+            &|| ("USD".into(), Some("UTC".into())),
+        )
         .await;
     let fx = status
         .issues
@@ -254,7 +380,13 @@ async fn health_totals_include_accounts_mid_calculation_but_not_withheld_ones() 
                 .unwrap();
         }
         let status = fixture
-            .full_health_status(accounts, coordinator, holdings, snapshots, "CAD")
+            .full_health_status(
+                &health_service(coordinator),
+                accounts,
+                holdings,
+                snapshots,
+                &|| ("CAD".into(), Some("UTC".into())),
+            )
             .await;
         let stale_prices = status
             .issues
