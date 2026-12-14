@@ -1601,6 +1601,64 @@ async fn test_mixed_currency_borrowing_is_one_row_per_account() {
 }
 
 #[tokio::test]
+async fn test_missing_account_currency_rate_is_reported_not_complete() {
+    // A GBP account holding USD -100, base USD: the USD row values fine, but without a
+    // USD->GBP rate the account's netted sign is unknown and must be reported.
+    let date = NaiveDate::from_ymd_opt(2024, 1, 15).unwrap();
+    let account = create_test_account("acc1", "SECURITIES", "GBP");
+    let cash = HashMap::from([("USD".to_string(), dec!(-100))]);
+    let fx = MockFxService::new("USD");
+    *fx.missing_pairs.write().unwrap() = [("USD".to_string(), "GBP".to_string())]
+        .into_iter()
+        .collect();
+    let service = create_net_worth_service_with_fx(
+        vec![account],
+        vec![],
+        vec![create_test_snapshot("acc1", vec![], cash)],
+        vec![],
+        vec![],
+        Arc::new(fx),
+    );
+
+    let result = service.get_net_worth(date).await.unwrap();
+    assert!(!result.missing_fx.is_empty());
+    assert_ne!(result.value_status, ValuationStatus::Complete);
+    assert_eq!(result.liabilities.total, Decimal::ZERO);
+    assert_eq!(result.net_worth, dec!(-100));
+}
+
+#[tokio::test]
+async fn test_unavailable_stored_valuation_does_not_confirm_borrowing() {
+    let date = NaiveDate::from_ymd_opt(2024, 1, 15).unwrap();
+    let mut valuation = create_account_valuation("acc1", date, dec!(-100));
+    valuation.cash_balance = dec!(-100);
+    valuation.cash_balance_base = dec!(-100);
+    valuation.investment_market_value = Decimal::ZERO;
+    valuation.investment_market_value_base = Decimal::ZERO;
+    valuation.value_status = ValuationStatus::Unavailable;
+    let service = create_net_worth_service_with_valuations(
+        vec![create_test_account("acc1", "SECURITIES", "USD")],
+        vec![],
+        vec![create_test_snapshot(
+            "acc1",
+            vec![],
+            HashMap::from([("USD".to_string(), dec!(-100))]),
+        )],
+        vec![],
+        vec![valuation],
+    );
+
+    let result = service.get_net_worth(date).await.unwrap();
+    assert_eq!(result.liabilities.total, Decimal::ZERO);
+    assert_ne!(result.value_status, ValuationStatus::Complete);
+    let history = service.get_net_worth_history(date, date).await.unwrap();
+    assert!(history[0]
+        .breakdown
+        .keys()
+        .all(|key| !key.starts_with("BORROWING:")));
+}
+
+#[tokio::test]
 async fn test_cash_with_a_missing_rate_is_not_classified_as_borrowing() {
     // USD -100 and EUR +200 with no EUR rate: the account's net sign is unknown.
     let date = NaiveDate::from_ymd_opt(2024, 1, 15).unwrap();

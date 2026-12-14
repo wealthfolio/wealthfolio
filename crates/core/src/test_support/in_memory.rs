@@ -949,6 +949,28 @@ impl ValuationRepositoryTrait for InMemoryValuationRepository {
             })
             .collect())
     }
+
+    fn get_accounts_with_negative_cash(
+        &self,
+        account_ids: &[String],
+    ) -> Result<Vec<NegativeBalanceInfo>> {
+        let rows = self.rows();
+        Ok(account_ids
+            .iter()
+            .filter_map(|account_id| {
+                rows.get(account_id)?
+                    .values()
+                    .find(|row| row.cash_balance < Decimal::ZERO)
+                    .map(|row| NegativeBalanceInfo {
+                        account_id: account_id.clone(),
+                        first_negative_date: row.valuation_date,
+                        cash_balance: row.cash_balance,
+                        total_value: row.total_value,
+                        account_currency: row.account_currency.clone(),
+                    })
+            })
+            .collect())
+    }
 }
 
 // ---------------------------------------------------------------------------
