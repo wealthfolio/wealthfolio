@@ -119,6 +119,27 @@ fn a_pick_survives_being_saved_and_read_back() {
 }
 
 #[test]
+fn a_base_gain_reads_in_the_accounts_own_currency() {
+    let mut value = CurrentAccountValue {
+        account_id: "euro".into(),
+        account_currency: "EUR".into(),
+        total_value: d(1000),
+        total_value_base: d(1250),
+        investment_market_value_base: d(1250),
+        fx_rate_to_base: Some(Decimal::new(125, 2)),
+        value_status: ValuationStatus::Complete,
+        account_value_status: ValuationStatus::Complete,
+    };
+    let own =
+        |value: &CurrentAccountValue| crate::base_amount_in_account_currency(d(50), value.clone());
+    assert_eq!(own(&value), Some(d(40)));
+    value.fx_rate_to_base = Some(Decimal::ZERO);
+    assert_eq!(own(&value), None);
+    value.fx_rate_to_base = None;
+    assert_eq!(own(&value), None);
+}
+
+#[test]
 fn groups_add_up_the_accounts_of_the_same_valuation() {
     let (fixture, ids) = funded();
     let all = fixture

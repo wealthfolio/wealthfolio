@@ -21,7 +21,7 @@ use wealthfolio_core::valuation::ValuationStatus;
 use crate::api::{current_valuation, WealthfolioCore};
 use crate::context::CoreContext;
 use crate::error::BridgeResult;
-use crate::types::{AccountRecord, CurrentValuation, PortfolioScope};
+use crate::types::{AccountRecord, CurrentAccountValue, CurrentValuation, PortfolioScope};
 
 // ── The shared period ───────────────────────────────────────────────────────
 
@@ -151,6 +151,16 @@ pub fn period_pick_to_text(pick: PeriodPick) -> String {
 #[uniffi::export]
 pub fn period_pick_from_text(text: String) -> Option<PeriodPick> {
     serde_json::from_str(&text).ok()
+}
+
+/// A base-currency amount in the currency of the account it belongs to, at the
+/// rate its value was converted with. `None` without a rate.
+#[uniffi::export]
+pub fn base_amount_in_account_currency(
+    amount: Decimal,
+    value: CurrentAccountValue,
+) -> Option<Decimal> {
+    amount.checked_div(value.fx_rate_to_base?)
 }
 
 /// The Investments and Net Worth preset a Spending preset moves them to.

@@ -21,9 +21,20 @@ pub struct ComparedBars {
     pub prior: Option<SpendingBar>,
 }
 
+impl ComparedBars {
+    /// Spent more (or less) than at this point of the period before. `None`
+    /// where either has no bar, or the day has not come yet.
+    pub fn difference(&self) -> Option<f64> {
+        let current = self.current.as_ref().filter(|bar| !bar.is_future)?;
+        Some(current.amount - self.prior.as_ref()?.amount)
+    }
+}
+
 /// Spending against the period before.
 #[derive(Debug, Clone, PartialEq)]
 pub struct SpendingChange {
+    /// Spent in the period before.
+    pub prior: f64,
     pub amount: f64,
     /// Change over the prior spending (0.2 = 20%). Left out when the prior
     /// period is too small for a percentage to mean anything.

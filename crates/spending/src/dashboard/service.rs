@@ -278,6 +278,7 @@ fn spending_change(total: f64, prior: f64) -> Option<SpendingChange> {
     }
     let amount = total - prior;
     Some(SpendingChange {
+        prior,
         amount,
         ratio: (prior >= MIN_PRIOR_FOR_RATIO.max(total * MIN_PRIOR_SHARE))
             .then(|| amount / prior)

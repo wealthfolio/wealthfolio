@@ -839,6 +839,7 @@ impl WealthfolioCore {
                 return Ok(HoldingsList {
                     holdings: Vec::new(),
                     incomplete_account_ids: Vec::new(),
+                    has_unavailable_accounts: false,
                 });
             }
             let scope = context
@@ -851,6 +852,10 @@ impl WealthfolioCore {
                 )
                 .await?;
             Ok(HoldingsList {
+                has_unavailable_accounts: scope
+                    .incomplete_accounts
+                    .iter()
+                    .any(|account| account.status == "unavailable"),
                 holdings: scope
                     .holdings
                     .into_iter()

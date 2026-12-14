@@ -477,6 +477,8 @@ pub struct HoldingsList {
     /// Accounts whose holdings could not be included yet (still calculating
     /// or unavailable); the screen says so instead of showing a partial total.
     pub incomplete_account_ids: Vec<String>,
+    /// One of them will not become available by waiting.
+    pub has_unavailable_accounts: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, uniffi::Record)]

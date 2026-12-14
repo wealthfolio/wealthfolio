@@ -58,11 +58,15 @@ impl From<spending::SpendingBar> for SpendingBar {
 pub struct ComparedSpendingBars {
     pub current: Option<SpendingBar>,
     pub prior: Option<SpendingBar>,
+    /// `None` where either has no bar, or the day has not come yet.
+    pub difference: Option<Decimal>,
 }
 
 /// Spending against the period before.
 #[derive(Debug, Clone, PartialEq, uniffi::Record)]
 pub struct SpendingChange {
+    /// Spent in the period before.
+    pub prior: Decimal,
     pub amount: Decimal,
     /// `None` when the period before is too small to divide by.
     pub ratio: Option<Decimal>,
@@ -173,6 +177,7 @@ impl From<spending::SpendingOverview> for SpendingOverview {
             excluded_category_count: count(overview.excluded_category_count),
             total: amount(overview.total),
             change: overview.change.map(|change| SpendingChange {
+                prior: amount(change.prior),
                 amount: amount(change.amount),
                 ratio: change.ratio.map(amount),
                 is_about_the_same: change.is_about_the_same,
@@ -190,6 +195,7 @@ impl From<spending::SpendingOverview> for SpendingOverview {
                 .comparison
                 .into_iter()
                 .map(|bars| ComparedSpendingBars {
+                    difference: bars.difference().map(amount),
                     current: bars.current.map(Into::into),
                     prior: bars.prior.map(Into::into),
                 })

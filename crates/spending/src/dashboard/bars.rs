@@ -280,6 +280,8 @@ mod tests {
         };
         assert_eq!(amounts(&pairs[27]), (Some(0.0), Some(28.0)));
         assert_eq!(amounts(&pairs[30]), (Some(31.0), None));
+        assert_eq!(pairs[27].difference(), Some(-28.0));
+        assert_eq!(pairs[30].difference(), None);
     }
 
     #[test]
