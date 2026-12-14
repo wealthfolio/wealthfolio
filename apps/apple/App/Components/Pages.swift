@@ -5,6 +5,9 @@ import WealthfolioKit
 /// phone app's dashboard and insights tabs do.
 struct PagedView<Selection: Hashable, Content: View>: View {
     @Binding var selection: Selection
+    /// The selected page shows its figures, so its neighbours can be drawn:
+    /// drawing them all at once holds up the first one.
+    var drawsNeighbours = true
     @ViewBuilder let content: () -> Content
     #if os(iOS)
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -20,7 +23,9 @@ struct PagedView<Selection: Hashable, Content: View>: View {
                 Group(subviews: content()) { pages in
                     ForEach(pages) { page in
                         if let tag = page.containerValues.tag(for: Selection.self) {
-                            page
+                            Group {
+                                if drawsNeighbours || tag == selection { page } else { Color.clear }
+                            }
                                 .containerRelativeFrame(.horizontal)
                                 .accessibilityHidden(tag != selection)
                                 .id(tag)

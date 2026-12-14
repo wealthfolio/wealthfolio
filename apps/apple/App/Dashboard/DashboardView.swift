@@ -32,6 +32,7 @@ private struct DashboardPages: View {
     @State private var netWorth = NetWorthModel()
     @State private var spending = SpendingModel()
     @State private var addsTransaction = false
+    @State private var drawsNeighbours = false
 
     init(core: any WealthfolioCoreProtocol) {
         self.core = core
@@ -106,6 +107,12 @@ private struct DashboardPages: View {
             guard showsSpending else { return }
             await spending.loadBudget(month: spending.budgetMonth(for: periods.spending), core: core)
         }
+        // Once the page on screen is drawn, so the others don't hold it up.
+        .task(id: showsFigures) {
+            guard showsFigures, !drawsNeighbours else { return }
+            try? await Task.sleep(for: .milliseconds(250))
+            if !Task.isCancelled { drawsNeighbours = true }
+        }
         .onChange(of: periods.spending) { spending.pick(month: nil) }
         // The app may come back on another day.
         .onChange(of: scenePhase) { _, phase in
@@ -113,8 +120,17 @@ private struct DashboardPages: View {
         }
     }
 
+    /// The page on screen has its figures, or will not get them.
+    private var showsFigures: Bool {
+        switch selection.wrappedValue {
+        case .investments: !investments.history.isWaiting && !investments.valuation.isWaiting
+        case .netWorth: !netWorth.period.isWaiting && !netWorth.summary.isWaiting
+        case .spending: !spending.overview.isWaiting
+        }
+    }
+
     private var pagedView: some View {
-        PagedView(selection: selection) {
+        PagedView(selection: selection, drawsNeighbours: drawsNeighbours) {
             InvestmentsPage(model: investments, periods: periods).tag(DashboardPage.investments)
             NetWorthPage(model: netWorth, periods: periods).tag(DashboardPage.netWorth)
             if showsSpending {
