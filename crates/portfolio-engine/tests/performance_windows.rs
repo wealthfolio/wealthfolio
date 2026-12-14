@@ -944,7 +944,8 @@ activities:
 
 #[test]
 fn an_account_opened_by_a_share_transfer_measures_from_its_value_that_day() {
-    // 100 shares bought at 100 arrive when worth 126 and end at 132.
+    // 100 shares bought at 100 arrive when worth 126 and end at 132, in a
+    // matched transfer (`b`) and in one the user has not marked yet (`c`).
     let p = pipeline(
         r#"
 id: OPENED-BY-TRANSFER
@@ -952,6 +953,7 @@ policy: { base_currency: USD, timezone: UTC, as_of: 2026-10-30 }
 accounts:
   - { id: a, currency: USD }
   - { id: b, currency: USD }
+  - { id: c, currency: USD }
 assets:
   - { id: vt, quote_ccy: USD }
 activities:
@@ -959,18 +961,47 @@ activities:
   - { id: buy, account: a, type: BUY, date: 2026-01-30T07:12:00Z, asset: vt, quantity: 100, unit_price: 100, amount: 10000 }
   - { id: out, account: a, type: TRANSFER_OUT, date: 2026-05-29T07:12:00Z, asset: vt, quantity: 100, source_group_id: g }
   - { id: in, account: b, type: TRANSFER_IN, date: 2026-05-29T07:12:00Z, asset: vt, quantity: 100, source_group_id: g }
+  - { id: unmarked, account: c, type: TRANSFER_IN, date: 2026-05-29T07:12:00Z, asset: vt, quantity: 100, unit_price: 100 }
 quotes:
   - { asset: vt, day: 2026-01-30, close: 100 }
   - { asset: vt, day: 2026-05-29, close: 126 }
   - { asset: vt, day: 2026-10-30, close: 132 }
 "#,
     );
-    let result = account(&p, "b", window(None));
-    assert_eq!(
-        result.returns.money_weighted.period.unwrap().round_dp(4),
-        dec!(0.0476)
+    for id in ["b", "c"] {
+        let result = account(&p, id, window(None));
+        assert_eq!(
+            result.returns.money_weighted.period.unwrap().round_dp(4),
+            dec!(0.0476)
+        );
+        assert_eq!(result.amounts.gain, Some(dec!(600)));
+    }
+}
+
+#[test]
+fn a_portfolio_opened_by_a_transfer_between_its_accounts_counts_the_shares() {
+    // The sender's purchases were never imported, and 1,000 came in that day.
+    let p = pipeline(
+        r#"
+id: OPENED-BY-PAIR
+policy: { base_currency: USD, timezone: UTC, as_of: 2026-10-30 }
+accounts:
+  - { id: a, currency: USD }
+  - { id: b, currency: USD }
+assets:
+  - { id: vt, quote_ccy: USD }
+activities:
+  - { id: dep, account: a, type: DEPOSIT, date: 2026-05-29T07:12:00Z, amount: 1000 }
+  - { id: out, account: a, type: TRANSFER_OUT, date: 2026-05-29T07:12:00Z, asset: vt, quantity: 10, unit_price: 100, source_group_id: g }
+  - { id: in, account: b, type: TRANSFER_IN, date: 2026-05-29T07:12:00Z, asset: vt, quantity: 10, unit_price: 100, source_group_id: g }
+quotes:
+  - { asset: vt, day: 2026-05-29, close: 100 }
+  - { asset: vt, day: 2026-10-30, close: 100 }
+"#,
     );
-    assert_eq!(result.amounts.gain, Some(dec!(600)));
+    let both = scope(&p, &["a", "b"], window(None));
+    assert_eq!(both.returns.money_weighted.period, Some(dec!(0)));
+    assert_eq!(both.amounts.money_in, Some(dec!(2000)));
 }
 
 #[test]
