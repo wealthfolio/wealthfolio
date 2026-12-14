@@ -26,7 +26,7 @@ use crate::portfolio::snapshot::{
     AccountStateSnapshot, Position, SnapshotRepositoryTrait, SnapshotSource,
 };
 use crate::portfolio::valuation::{
-    DailyAccountValuation, NegativeBalanceInfo, ValuationRepositoryTrait,
+    DailyAccountValuation, NegativeBalanceInfo, ValuationRepositoryTrait, ValuationStatus,
 };
 use crate::quotes::*;
 use crate::settings::{Settings, SettingsServiceTrait, SettingsUpdate};
@@ -960,7 +960,10 @@ impl ValuationRepositoryTrait for InMemoryValuationRepository {
             .filter_map(|account_id| {
                 rows.get(account_id)?
                     .values()
-                    .find(|row| row.cash_balance < Decimal::ZERO)
+                    .find(|row| {
+                        row.cash_balance < Decimal::ZERO
+                            && row.value_status != ValuationStatus::Unavailable
+                    })
                     .map(|row| NegativeBalanceInfo {
                         account_id: account_id.clone(),
                         first_negative_date: row.valuation_date,

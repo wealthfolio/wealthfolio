@@ -596,6 +596,8 @@ impl QuoteServiceTrait for MockMarketDataRepository {
 
 struct MockFxService {
     dated_rates: HashMap<NaiveDate, Decimal>,
+    /// Rates for one direction of a pair, checked before `dated_rates`.
+    pair_rates: HashMap<(String, String), Decimal>,
     failed_dates: HashSet<NaiveDate>,
     database_failed_dates: HashSet<NaiveDate>,
     missing_pairs: RwLock<HashSet<(String, String)>>,
@@ -609,6 +611,7 @@ impl MockFxService {
         Self {
             base_currency: base_currency.to_string(),
             dated_rates: HashMap::new(),
+            pair_rates: HashMap::new(),
             failed_dates: HashSet::new(),
             database_failed_dates: HashSet::new(),
             missing_pairs: RwLock::new(HashSet::new()),
@@ -693,6 +696,12 @@ impl FxServiceTrait for MockFxService {
         if self.failed_dates.contains(&date) {
             return Err(crate::fx::FxError::ConversionError("injected failure".into()).into());
         }
+        if let Some(rate) = self
+            .pair_rates
+            .get(&(from_currency.to_string(), to_currency.to_string()))
+        {
+            return Ok(amount * rate);
+        }
         Ok(amount * self.dated_rates.get(&date).copied().unwrap_or(dec!(1)))
     }
 
@@ -763,7 +772,12 @@ fn first_negative_valuations(
                 .iter()
                 .filter(|v| &v.account_id == account_id)
                 .filter(|v| {
-                    v.cash_balance < Decimal::ZERO || (!cash_only && v.total_value < Decimal::ZERO)
+                    if cash_only {
+                        v.cash_balance < Decimal::ZERO
+                            && v.value_status != ValuationStatus::Unavailable
+                    } else {
+                        v.cash_balance < Decimal::ZERO || v.total_value < Decimal::ZERO
+                    }
                 })
                 .min_by_key(|v| v.valuation_date)?;
             Some(NegativeBalanceInfo {
@@ -1598,6 +1612,59 @@ async fn test_mixed_currency_borrowing_is_one_row_per_account() {
         Some("BORROWING:acc1")
     );
     assert_eq!(get_category_value(&result, "cash"), Decimal::ZERO);
+}
+
+#[tokio::test]
+async fn test_snapshot_cash_is_valued_like_the_daily_valuation() {
+    // A GBP account with USD -100 and EUR +40, base USD, with independent rates:
+    // USD/GBP=1, EUR/GBP=1, EUR/USD=1.5, GBP/USD=1. The daily valuation nets -60 GBP and
+    // converts it, so the snapshot must report borrowing of 60, not -100 + 60 = -40.
+    let date = NaiveDate::from_ymd_opt(2024, 1, 15).unwrap();
+    let mut fx = MockFxService::new("USD");
+    fx.pair_rates = HashMap::from([
+        (("USD".to_string(), "GBP".to_string()), dec!(1)),
+        (("EUR".to_string(), "GBP".to_string()), dec!(1)),
+        (("EUR".to_string(), "USD".to_string()), dec!(1.5)),
+        (("GBP".to_string(), "USD".to_string()), dec!(1)),
+    ]);
+    let cash = HashMap::from([
+        ("USD".to_string(), dec!(-100)),
+        ("EUR".to_string(), dec!(40)),
+    ]);
+    let service = create_net_worth_service_with_fx(
+        vec![create_test_account("acc1", "SECURITIES", "GBP")],
+        vec![],
+        vec![create_test_snapshot("acc1", vec![], cash)],
+        vec![],
+        vec![],
+        Arc::new(fx),
+    );
+
+    let result = service.get_net_worth(date).await.unwrap();
+    assert_eq!(result.value_status, ValuationStatus::Complete);
+    assert_eq!(result.liabilities.total, dec!(60));
+    assert_eq!(result.net_worth, dec!(-60));
+}
+
+#[tokio::test]
+async fn test_first_borrowing_date_skips_unavailable_days() {
+    let [d1, d2, d3] = dates();
+    let valuation = |date, cash, status| {
+        let mut v = create_account_valuation("acc1", date, cash);
+        v.cash_balance = cash;
+        v.cash_balance_base = cash;
+        v.value_status = status;
+        v
+    };
+    let repo = MockValuationRepository::new(vec![
+        valuation(d1, dec!(-50), ValuationStatus::Unavailable),
+        valuation(d2, Decimal::ZERO, ValuationStatus::Complete),
+        valuation(d3, dec!(-80), ValuationStatus::Complete),
+    ]);
+    let first = repo
+        .get_accounts_with_negative_cash(&["acc1".to_string()])
+        .unwrap();
+    assert_eq!(first[0].first_negative_date, d3);
 }
 
 #[tokio::test]
