@@ -169,12 +169,7 @@ pub(super) fn mixed_scope_performance(
         if !window.contains(incoming.date) && !window.contains(outgoing.date) {
             continue;
         }
-        // A shortfall includes external units. Keep the two independently
-        // priced sides instead of treating the whole delivery as internal.
-        let (Some(received), Some(sent)) = (incoming.flow, outgoing.flow) else {
-            continue;
-        };
-        if received.units - sent.units >= crate::project::QUANTITY_THRESHOLD {
+        if incoming.flow.is_none() || outgoing.flow.is_none() {
             continue;
         }
         linked.extend([&pair.in_account, &pair.out_account]);
