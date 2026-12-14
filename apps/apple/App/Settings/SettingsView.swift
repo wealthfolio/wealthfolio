@@ -27,7 +27,7 @@ struct SettingsView: View {
                     #endif
                     VStack(alignment: alignment) {
                         Text(L10n.t("settings:formattingRegion.title"))
-                        Text(verbatim: formatPreview).font(.caption).foregroundStyle(.secondary)
+                        Text(verbatim: formatPreview).font(Theme.textXS).foregroundStyle(.secondary)
                     }
                 }
                 Picker(L10n.t("native:appearance"), selection: setting(\.theme) { SettingsPatch(theme: $0) }) {
@@ -44,7 +44,7 @@ struct SettingsView: View {
                 Toggle(isOn: $app.hidesAmounts) {
                     VStack(alignment: .leading) {
                         Text(L10n.t("native:privacy_mode"))
-                        Text(L10n.t("native:privacy_mode_hint")).font(.caption).foregroundStyle(.secondary)
+                        Text(L10n.t("native:privacy_mode_hint")).font(Theme.textXS).foregroundStyle(.secondary)
                     }
                 }
             }
@@ -61,7 +61,7 @@ struct SettingsView: View {
             }
             Section(L10n.t("native:coming_next")) {
                 Text(L10n.t("native:coming_next_items"))
-                    .font(.callout)
+                    .font(Theme.textCallout)
                     .foregroundStyle(.secondary)
             }
         }
@@ -113,10 +113,10 @@ struct MarketDataView: View {
             List(providers, id: \.id) { provider in
                 VStack(alignment: .leading, spacing: 4) {
                     HStack {
-                        Text(verbatim: provider.name).font(.headline)
+                        Text(verbatim: provider.name).font(Theme.textBase.weight(.semibold))
                         Spacer()
                         Text(L10n.t(provider.enabled ? "native:provider_enabled" : "native:provider_disabled"))
-                            .font(.caption)
+                            .font(Theme.textXS)
                             .foregroundStyle(provider.enabled ? Theme.success : Theme.mutedForeground)
                     }
                     HStack(spacing: 12) {
@@ -126,11 +126,11 @@ struct MarketDataView: View {
                                 .foregroundStyle(Theme.warning)
                         }
                     }
-                    .font(.caption)
+                    .font(Theme.textXS)
                     .foregroundStyle(.secondary)
                     if let lastSync = provider.lastSyncedAt {
                         Text("\(L10n.t("native:provider_last_sync")): \(lastSync)")
-                            .font(.caption2)
+                            .font(Theme.text2XS)
                             .foregroundStyle(.secondary)
                     }
                 }

@@ -21,7 +21,7 @@ struct HoldingDetailView: View {
                         HoldingAvatar(holding: holding)
                         if let name = holding.name {
                             Text(verbatim: name)
-                                .font(.subheadline)
+                                .font(Theme.textSM)
                                 .foregroundStyle(Theme.mutedForeground)
                                 .lineLimit(2)
                         }
@@ -37,7 +37,7 @@ struct HoldingDetailView: View {
                         percent: holding.totalGainPct,
                         currency: holding.baseCurrency
                     )
-                    .font(.subheadline)
+                    .font(Theme.textSM)
                 }
                 .card()
 
@@ -110,7 +110,7 @@ struct HoldingDetailView: View {
                 Text(L10n.t(key)).foregroundStyle(Theme.mutedForeground)
                 Spacer(minLength: 12)
                 value
-                    .font(.body.weight(.medium))
+                    .font(Theme.textBase.weight(.medium))
                     .monospacedDigit()
                     .lineLimit(1)
                     .minimumScaleFactor(0.7)

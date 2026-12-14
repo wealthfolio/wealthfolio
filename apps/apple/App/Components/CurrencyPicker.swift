@@ -47,19 +47,19 @@ private struct CurrencyList: View {
                     LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 3), spacing: 8) {
                         ForEach(CurrencyList.popular, id: \.self) { code in
                             tile(selected: code == selection) { choose(code) } label: {
-                                Text(verbatim: code).font(.body.weight(.semibold))
+                                Text(verbatim: code).font(Theme.textBase.weight(.semibold))
                             }
                             .accessibilityLabel(Text(verbatim: CurrencyList.name(for: code) ?? code))
                         }
                         tile(selected: false) { searchFocused = true } label: {
                             Label(L10n.t("ui:currency.more"), ph: "ph-magnifying-glass", size: 18)
-                                .font(.body.weight(.semibold))
+                                .font(Theme.textBase.weight(.semibold))
                         }
                     }
                     .listRowInsets(EdgeInsets())
                     .listRowBackground(Color.clear)
                 } header: {
-                    Text(L10n.t("ui:currency.popular"))
+                    ListSectionTitle(L10n.t("ui:currency.popular"))
                 }
             }
             Section {
@@ -112,16 +112,16 @@ private struct CurrencyList: View {
     private func row(_ code: String) -> some View {
         HStack(spacing: 12) {
             Text(verbatim: CurrencyList.symbol(for: code))
-                .font(.subheadline.weight(.semibold))
+                .font(Theme.textSM.weight(.semibold))
                 .lineLimit(1)
                 .minimumScaleFactor(0.5)
                 .frame(width: 40, height: 40)
                 .background(Circle().fill(Theme.secondary))
             VStack(alignment: .leading, spacing: 2) {
-                Text(verbatim: code).font(.body.weight(.semibold))
+                Text(verbatim: code).font(Theme.textBase.weight(.semibold))
                 if let name = CurrencyList.name(for: code) {
                     Text(verbatim: name)
-                        .font(.subheadline)
+                        .font(Theme.textSM)
                         .foregroundStyle(Theme.mutedForeground)
                         .lineLimit(1)
                 }

@@ -28,7 +28,7 @@ struct AccountsView: View {
                             }
                         }
                     } header: {
-                        if let title = group.title { Text(verbatim: title) }
+                        if let title = group.title { ListSectionTitle(title) }
                     }
                 }
                 Toggle(L10n.t("native:show_archived"), isOn: $model.showsArchived)
@@ -78,12 +78,12 @@ private struct AccountRow: View {
     var body: some View {
         HStack(alignment: .firstTextBaseline) {
             VStack(alignment: .leading, spacing: 2) {
-                Text(account.name).font(.headline)
+                Text(account.name).font(Theme.textBase.weight(.semibold))
                 HStack(spacing: 6) {
                     Text(Labels.accountType(account.accountType))
                     if account.isArchived { Text(L10n.t("native:archived")) }
                 }
-                .font(.caption)
+                .font(Theme.textXS)
                 .foregroundStyle(.secondary)
             }
             Spacer()
@@ -118,7 +118,7 @@ struct AccountDetailView: View {
                             percent: snapshot.performance.presentedReturn?.value,
                             currency: snapshot.performance.currency
                         )
-                        .font(.subheadline)
+                        .font(Theme.textSM)
                     }
                     PeriodPicker(period: $model.period)
                     ValueChart(
@@ -142,13 +142,15 @@ struct AccountDetailView: View {
                     }
                 }
 
-                Section(L10n.t("native:recent_activities")) {
+                Section {
                     if snapshot.recentActivities.isEmpty {
                         Text(L10n.t("native:no_activities_title")).foregroundStyle(.secondary)
                     }
                     ForEach(snapshot.recentActivities, id: \.id) { activity in
                         ActivityRow(activity: activity, timeZone: app.timeZone)
                     }
+                } header: {
+                    ListSectionTitle(L10n.t("native:recent_activities"))
                 }
 
                 if let deleteError {

@@ -34,6 +34,11 @@ struct WealthfolioApp: App {
         // makes up otherwise changes with every launch.
         WindowGroup(id: "main") {
             RootView()
+                #if os(macOS)
+                // Text that names no size, such as a form's, is 13 points on
+                // the Mac; the desktop app's is 14.
+                .font(Theme.textSM)
+                #endif
                 .preferredColorScheme(colorScheme)
                 .task { await app.start() }
                 .modifier(AddonHostLifecycle(app: app, addons: addons))
@@ -133,9 +138,9 @@ private struct AddonToastBanner: View {
     var body: some View {
         if let toast = addons.toast {
             VStack(alignment: .leading, spacing: 2) {
-                Text(verbatim: toast.title).font(.subheadline.weight(.semibold))
+                Text(verbatim: toast.title).font(Theme.textSM.weight(.semibold))
                 if let description = toast.description, !description.isEmpty {
-                    Text(verbatim: description).font(.footnote).foregroundStyle(Theme.mutedForeground)
+                    Text(verbatim: description).font(Theme.textNote).foregroundStyle(Theme.mutedForeground)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)

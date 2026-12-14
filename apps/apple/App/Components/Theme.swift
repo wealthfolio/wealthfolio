@@ -16,15 +16,21 @@ enum Theme {
     #if os(macOS)
     static let text2XS = Font.system(size: 11)
     static let textXS = Font.system(size: 12)
+    static let textNote = Font.system(size: 12)
     static let textSM = Font.system(size: 14)
+    static let textCallout = Font.system(size: 14)
     static let textBase = Font.system(size: 16)
+    static let textXL = Font.system(size: 20)
     static let text2XL = Font.system(size: 24)
     static let textDisplay = Font.system(size: 32)
     #else
     static let text2XS = Font.caption2
     static let textXS = Font.caption
+    static let textNote = Font.footnote
     static let textSM = Font.subheadline
+    static let textCallout = Font.callout
     static let textBase = Font.body
+    static let textXL = Font.title3
     static let text2XL = Font.title2
     static let textDisplay = Font.title
     #endif
@@ -191,6 +197,22 @@ struct Eyebrow: View {
     }
 }
 
+/// The title of a list's section. The Mac draws its own at 11 points.
+struct ListSectionTitle: View {
+    let text: String
+
+    init(_ text: String) {
+        self.text = text
+    }
+
+    var body: some View {
+        Text(verbatim: text)
+            #if os(macOS)
+            .font(Theme.textSM.weight(.medium))
+            #endif
+    }
+}
+
 /// A row whose items go on to the next line when they run out of room, as a
 /// larger text size makes them.
 struct WrappingRow: Layout {
@@ -295,7 +317,7 @@ struct SectionTitle: View {
 
     var body: some View {
         Text(verbatim: text)
-            .font(.title3.weight(.bold))
+            .font(Theme.textXL.weight(.bold))
             .tracking(-0.3)
             .foregroundStyle(Theme.foreground)
             .frame(maxWidth: .infinity, alignment: .leading)

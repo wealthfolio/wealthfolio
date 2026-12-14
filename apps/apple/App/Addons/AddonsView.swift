@@ -48,7 +48,7 @@ struct AddonsView: View {
             }
             Section {
                 Text(L10n.t("settings:addons_security_message"))
-                    .font(.footnote)
+                    .font(Theme.textNote)
                     .foregroundStyle(Theme.mutedForeground)
             }
         }
@@ -129,10 +129,12 @@ struct AddonsView: View {
                 }
             }
         case .loaded(let addons):
-            Section(L10n.plural("settings:addons_installed_count", count: addons.count)) {
+            Section {
                 ForEach(addons) { addon in
                     installedRow(addon)
                 }
+            } header: {
+                ListSectionTitle(L10n.plural("settings:addons_installed_count", count: addons.count))
             }
         }
     }
@@ -141,14 +143,14 @@ struct AddonsView: View {
         HStack(alignment: .top, spacing: 12) {
             VStack(alignment: .leading, spacing: 3) {
                 HStack(spacing: 6) {
-                    Text(verbatim: addon.metadata.name).font(.body.weight(.medium))
+                    Text(verbatim: addon.metadata.name).font(Theme.textBase.weight(.medium))
                     Text(verbatim: "v\(addon.metadata.version)")
-                        .font(.caption)
+                        .font(Theme.textXS)
                         .foregroundStyle(Theme.mutedForeground)
                 }
                 if let description = addon.metadata.description, !description.isEmpty {
                     Text(verbatim: description)
-                        .font(.footnote)
+                        .font(Theme.textNote)
                         .foregroundStyle(Theme.mutedForeground)
                         .lineLimit(2)
                 }
@@ -160,7 +162,7 @@ struct AddonsView: View {
                             "\(L10n.t("settings:addon_update_update_button")) \(update.updateInfo.latestVersion)",
                             ph: "ph-arrow-up", size: 13
                         )
-                        .font(.footnote.weight(.medium))
+                        .font(Theme.textNote.weight(.medium))
                     }
                     .buttonStyle(.borderless)
                     .tint(update.updateInfo.isCritical == true ? Theme.destructive : Theme.primary)
@@ -224,12 +226,12 @@ struct AddonsView: View {
     private func storeRow(_ listing: AddonStoreListing, installed: Bool) -> some View {
         HStack(alignment: .top, spacing: 12) {
             VStack(alignment: .leading, spacing: 3) {
-                Text(verbatim: listing.name).font(.body.weight(.medium))
+                Text(verbatim: listing.name).font(Theme.textBase.weight(.medium))
                 Text(verbatim: L10n.t("settings:addon_card_by", listing.author))
-                    .font(.caption)
+                    .font(Theme.textXS)
                     .foregroundStyle(Theme.mutedForeground)
                 Text(verbatim: listing.description)
-                    .font(.footnote)
+                    .font(Theme.textNote)
                     .foregroundStyle(Theme.mutedForeground)
                     .lineLimit(3)
             }
@@ -238,7 +240,7 @@ struct AddonsView: View {
                 ProgressView()
             } else if installed {
                 Text(L10n.t("settings:addon_card_installed"))
-                    .font(.footnote)
+                    .font(Theme.textNote)
                     .foregroundStyle(Theme.mutedForeground)
             } else if listing.isInstallable {
                 Button(L10n.t("settings:addon_card_install")) { Task { await stage(listing) } }
@@ -248,7 +250,7 @@ struct AddonsView: View {
                 Text(listing.status == "coming-soon"
                     ? L10n.t("settings:addon_card_coming_soon")
                     : L10n.t("settings:addon_card_unavailable"))
-                    .font(.footnote)
+                    .font(Theme.textNote)
                     .foregroundStyle(Theme.mutedForeground)
             }
         }

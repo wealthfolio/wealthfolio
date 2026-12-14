@@ -33,7 +33,7 @@ struct HoldingsView: View {
                     .padding(.vertical, 8)
                     if !list.incompleteAccountIds.isEmpty {
                         Label(L10n.t("native:incomplete_accounts"), ph: "ph-hourglass", size: 15)
-                            .font(.footnote)
+                            .font(Theme.textNote)
                             .foregroundStyle(Theme.warning)
                             .frame(maxWidth: .infinity, alignment: .leading)
                     }
@@ -86,29 +86,29 @@ private struct HoldingRow: View {
             HoldingAvatar(holding: holding)
             VStack(alignment: .leading, spacing: 3) {
                 Text(verbatim: holding.symbol ?? holding.localCurrency)
-                    .font(.headline)
+                    .font(Theme.textBase.weight(.semibold))
                     .foregroundStyle(Theme.foreground)
                     .lineLimit(1)
                 Text(verbatim: holding.name ?? holding.localCurrency)
-                    .font(.subheadline)
+                    .font(Theme.textSM)
                     .foregroundStyle(Theme.mutedForeground)
                     .lineLimit(1)
             }
             Spacer(minLength: 8)
             VStack(alignment: .trailing, spacing: 3) {
                 AmountText(value: holding.marketValue.base, currency: holding.baseCurrency)
-                    .font(.headline)
+                    .font(Theme.textBase.weight(.semibold))
                     .foregroundStyle(Theme.foreground)
                 if holding.holdingType == .cash {
                     if let weight = holding.weight {
                         Text("\(L10n.t("native:weight")) \(app.formatter.percent(weight, signed: false))")
-                            .font(.footnote)
+                            .font(Theme.textNote)
                             .monospacedDigit()
                             .foregroundStyle(Theme.mutedForeground)
                     }
                 } else {
                     GainText(amount: holding.totalGain?.base, percent: holding.totalGainPct, currency: holding.baseCurrency)
-                        .font(.footnote)
+                        .font(Theme.textNote)
                 }
             }
             .layoutPriority(1)

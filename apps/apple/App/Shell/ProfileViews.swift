@@ -11,7 +11,7 @@ struct ProfileChooserView: View {
     var body: some View {
         VStack(spacing: 24) {
             Text(L10n.t("common:profiles.chooseProfile"))
-                .font(.title2.weight(.semibold))
+                .font(Theme.text2XL.weight(.semibold))
             VStack(spacing: 8) {
                 ForEach(profiles, id: \.id) { profile in
                     Button {
@@ -53,7 +53,7 @@ struct UnlockProfileView: View {
     var body: some View {
         VStack(spacing: 16) {
             Text(L10n.t("common:profiles.unlockLabel", profile.name))
-                .font(.title2.weight(.semibold))
+                .font(Theme.text2XL.weight(.semibold))
             SecureField(L10n.t("common:profiles.enterPassword"), text: $password)
                 .textContentType(.password)
                 .textFieldStyle(.roundedBorder)
@@ -61,7 +61,7 @@ struct UnlockProfileView: View {
                 .onSubmit(unlock)
             if let message {
                 Text(message)
-                    .font(.callout)
+                    .font(Theme.textCallout)
                     .foregroundStyle(Theme.destructive)
             }
             Button(L10n.t("common:profiles.unlock"), action: unlock)

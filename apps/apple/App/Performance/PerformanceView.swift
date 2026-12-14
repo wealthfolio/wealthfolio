@@ -30,7 +30,7 @@ struct PerformanceView: View {
                                     .font(.system(size: 36, weight: .regular))
                                     .tracking(-0.5)
                                 if let reason = presented.chosenUnavailableReason, presented.isFallback {
-                                    Text(reason).font(.caption).foregroundStyle(Theme.mutedForeground)
+                                    Text(reason).font(Theme.textXS).foregroundStyle(Theme.mutedForeground)
                                 }
                             }
                             .padding(.horizontal, Theme.pageInset)
@@ -85,7 +85,7 @@ struct PerformanceView: View {
                         VStack(alignment: .leading, spacing: 8) {
                             ForEach(report.warnings, id: \.self) { warning in
                                 Label(warning, ph: "ph-info", size: 14)
-                                    .font(.caption)
+                                    .font(Theme.textXS)
                                     .foregroundStyle(Theme.mutedForeground)
                             }
                         }
@@ -112,7 +112,7 @@ struct PerformanceView: View {
         HStack {
             Text(verbatim: title).foregroundStyle(Theme.mutedForeground)
             Spacer(minLength: 12)
-            value().font(.body.weight(.medium))
+            value().font(Theme.textBase.weight(.medium))
         }
         .padding(.horizontal, Theme.pageInset)
         .padding(.vertical, 13)
@@ -131,16 +131,16 @@ struct PerformanceView: View {
             VStack(alignment: .trailing, spacing: 2) {
                 if let period = view.period {
                     GainText(amount: nil, percent: period, currency: "")
-                        .font(.body.weight(.semibold))
+                        .font(Theme.textBase.weight(.semibold))
                 } else {
                     Text(view.unavailableReason ?? "–")
-                        .font(.caption)
+                        .font(Theme.textXS)
                         .foregroundStyle(Theme.mutedForeground)
                         .multilineTextAlignment(.trailing)
                 }
                 if let annualized = view.annualized, model.state.value?.presentedReturn?.annualized != nil {
                     Text("\(L10n.t("native:annualized")) \(app.formatter.percent(annualized))")
-                        .font(.caption)
+                        .font(Theme.textXS)
                         .monospacedDigit()
                         .foregroundStyle(Theme.mutedForeground)
                 }

@@ -261,7 +261,7 @@ private struct MoreDrawer: View {
         VStack(alignment: .leading, spacing: 0) {
             HStack {
                 Text(L10n.t("common:layout.more"))
-                    .font(.title2.weight(.semibold))
+                    .font(Theme.text2XL.weight(.semibold))
                 Spacer()
                 Button {
                     dismiss()
@@ -285,7 +285,7 @@ private struct MoreDrawer: View {
                             .resizable()
                             .frame(width: 28, height: 28)
                         Text(verbatim: destination.title)
-                            .font(.title3.weight(.semibold))
+                            .font(Theme.textXL.weight(.semibold))
                         Spacer()
                         PhIcon("ph-caret-right", size: 18)
                             .foregroundStyle(Theme.mutedForeground.opacity(0.5))

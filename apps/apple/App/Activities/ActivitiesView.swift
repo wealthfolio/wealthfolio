@@ -165,9 +165,9 @@ struct ActivityFormView: View {
                             model.choose(match)
                         } label: {
                             VStack(alignment: .leading) {
-                                Text(verbatim: match.symbol).font(.headline)
+                                Text(verbatim: match.symbol).font(Theme.textBase.weight(.semibold))
                                 Text(verbatim: [match.name, match.exchange].filter { !$0.isEmpty }.joined(separator: " · "))
-                                    .font(.caption)
+                                    .font(Theme.textXS)
                                     .foregroundStyle(.secondary)
                             }
                         }
@@ -246,7 +246,7 @@ struct ActivityFormView: View {
         }
         if model.needsReview {
             Label(L10n.t("activity:detail.needs_review"), ph: "ph-warning-circle", size: 16)
-                .font(.subheadline)
+                .font(Theme.textSM)
                 .foregroundStyle(Theme.mutedForeground)
         }
     }
