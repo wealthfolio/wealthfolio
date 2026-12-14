@@ -13,7 +13,7 @@ struct NetWorthPage: View {
     var body: some View {
         let period = periods.netWorth
         DashboardScroll { layout in
-            NetWorthHeader(model: model, periods: periods, isWide: layout.size.width >= 600)
+            NetWorthHeader(model: model, periods: periods, isWide: layout.isRoomy)
         } content: { layout in
             DashboardBody(color: Theme.netWorth, layout: layout, gap: 22) {
                 DashboardChartView(
@@ -24,7 +24,7 @@ struct NetWorthPage: View {
                     color: Theme.netWorth
                 ) { app.formatter.amount($0, currency: currency) }
             } periods: {
-                PortfolioPeriodBar(periods: periods, period: period, isWide: layout.isWide)
+                PortfolioPeriodBar(periods: periods, period: period, isWide: layout.isRoomy)
             } content: {
                 DashboardColumns(layout: layout) {
                     NetWorthBreakdown(model: model, period: period)
@@ -75,7 +75,7 @@ private struct NetWorthHeader: View {
             if model.period.isWaiting {
                 FigurePlaceholder(width: 170)
             } else {
-                HStack(spacing: 16) {
+                WrappingRow(spacing: 16) {
                     if let change = model.period.value?.history.change {
                         GainText(amount: change.amount, percent: nil, currency: app.baseCurrency, showsCurrency: false)
                         if let ratio = change.ratio {
@@ -87,8 +87,6 @@ private struct NetWorthHeader: View {
                     if period.isHistorical {
                         Text(L10n.t("insights:networth.breakdown_table.change_over", name))
                             .foregroundStyle(Theme.mutedForeground)
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.8)
                     }
                 }
                 .opacity(model.period.isStale ? 0.5 : 1)

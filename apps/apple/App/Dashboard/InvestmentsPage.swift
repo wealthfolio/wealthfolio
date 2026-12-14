@@ -15,7 +15,7 @@ struct InvestmentsPage: View {
             DashboardBody(color: color, layout: layout) {
                 InvestmentsChart(model: model, color: color)
             } periods: {
-                PortfolioPeriodBar(periods: periods, period: periods.investments, isWide: layout.isWide)
+                PortfolioPeriodBar(periods: periods, period: periods.investments, isWide: layout.isRoomy)
             } content: {
                 DashboardColumns(layout: layout) {
                     DashboardAccounts(model: model, period: periods.investments)
@@ -93,7 +93,7 @@ private struct InvestmentsHeader: View {
             FigurePlaceholder(width: 170)
         } else {
             let gain = model.shownGain(period: period, today: periods.today)
-            HStack(spacing: 10) {
+            WrappingRow(spacing: 10) {
                 if let gain {
                     GainText(amount: gain, percent: nil, currency: app.baseCurrency, showsCurrency: false)
                 } else {
@@ -109,8 +109,6 @@ private struct InvestmentsHeader: View {
                 if period.isHistorical {
                     Text(L10n.t("common:periodReturn", name))
                         .foregroundStyle(Theme.mutedForeground)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.8)
                 }
             }
             .opacity(model.performance.isStale ? 0.5 : 1)

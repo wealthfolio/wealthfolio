@@ -13,13 +13,13 @@ struct SpendingPage: View {
 
     var body: some View {
         DashboardScroll { layout in
-            SpendingHeader(model: model, periods: periods, isWide: layout.isWide)
+            SpendingHeader(model: model, periods: periods, isWide: layout.isRoomy)
         } content: { layout in
             DashboardBody(color: Theme.spending, layout: layout, chartHeight: 280, gap: 20) {
                 SpendingChart(model: model, periods: periods, compares: compares)
-                    .padding(.horizontal, layout.isWide ? 24 : Theme.pageInset)
+                    .padding(.horizontal, layout.isRoomy ? 24 : Theme.pageInset)
             } periods: {
-                SpendingPeriodBar(periods: periods, isWide: layout.isWide)
+                SpendingPeriodBar(periods: periods, isWide: layout.isRoomy)
             } content: {
                 let period = periods.spending
                 if layout.isWide {
@@ -39,7 +39,7 @@ struct SpendingPage: View {
                         RecentSpendingCard(part: model.recent, today: periods.today)
                         SpendingSignals(overview: model.overview.value)
                         SpendingEventCard(part: model.event)
-                        SpendingStages(isWide: false)
+                        SpendingStages(isWide: layout.isRoomy)
                     }
                 }
             }
@@ -113,7 +113,7 @@ private struct SpendingHeader: View {
         if change.isAboutTheSame {
             Text(L10n.t("spending:tabContent.aboutSame")).foregroundStyle(Theme.mutedForeground)
         } else {
-            HStack(spacing: 10) {
+            WrappingRow(spacing: 10) {
                 Group {
                     Text(verbatim: app.formatter.signedNumber(change.amount))
                     if let ratio = change.ratio {
@@ -126,8 +126,6 @@ private struct SpendingHeader: View {
                 Text(L10n.t("spending:tabContent.fromPriorPeriod"))
                     .foregroundStyle(Theme.mutedForeground)
             }
-            .lineLimit(1)
-            .minimumScaleFactor(0.8)
             .accessibilityElement(children: .combine)
         }
     }

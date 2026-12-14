@@ -154,6 +154,7 @@ extension View {
 
 /// The small uppercase label above a figure ("TOTAL VALUE · 3M").
 struct Eyebrow: View {
+    @Environment(\.dynamicTypeSize) private var typeSize
     let text: String
 
     init(_ text: String) {
@@ -166,11 +167,63 @@ struct Eyebrow: View {
             .font(.caption2.weight(.semibold))
             .tracking(1.2)
             .foregroundStyle(Theme.mutedForeground.opacity(0.85))
-            .lineLimit(1)
+            .lineLimit(typeSize.isAccessibilitySize ? 2 : 1)
     }
 }
 
-/// A dashboard card's title, with what sits at its trailing edge.
+/// A row whose items go on to the next line when they run out of room, as a
+/// larger text size makes them.
+struct WrappingRow: Layout {
+    var spacing: CGFloat = 8
+    var lineSpacing: CGFloat = 2
+
+    private struct Line {
+        var items: [(index: Int, size: CGSize)] = []
+        var width: CGFloat = 0
+        var height: CGFloat = 0
+    }
+
+    private func lines(_ subviews: Subviews, width: CGFloat) -> [Line] {
+        var lines = [Line()]
+        for index in subviews.indices {
+            var size = subviews[index].sizeThatFits(.unspecified)
+            if size.width > width { size = subviews[index].sizeThatFits(ProposedViewSize(width: width, height: nil)) }
+            let start = lines[lines.count - 1].items.isEmpty ? 0 : lines[lines.count - 1].width + spacing
+            if start > 0, start + size.width > width { lines.append(Line()) }
+            let line = lines.count - 1
+            lines[line].width = (lines[line].items.isEmpty ? 0 : lines[line].width + spacing) + size.width
+            lines[line].height = max(lines[line].height, size.height)
+            lines[line].items.append((index, size))
+        }
+        return lines
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let lines = lines(subviews, width: proposal.width ?? .infinity)
+        return CGSize(
+            width: lines.map(\.width).max() ?? 0,
+            height: lines.reduce(0) { $0 + $1.height } + lineSpacing * CGFloat(lines.count - 1)
+        )
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        var y = bounds.minY
+        for line in lines(subviews, width: bounds.width) {
+            var x = bounds.minX
+            for item in line.items {
+                subviews[item.index].place(
+                    at: CGPoint(x: x, y: y + (line.height - item.size.height) / 2),
+                    proposal: ProposedViewSize(item.size)
+                )
+                x += item.size.width + spacing
+            }
+            y += line.height + lineSpacing
+        }
+    }
+}
+
+/// A dashboard card's title, with what sits at its trailing edge, or under it
+/// where they don't fit on one line.
 struct CardTitle<Trailing: View>: View {
     let text: String
     @ViewBuilder let trailing: () -> Trailing
@@ -181,17 +234,27 @@ struct CardTitle<Trailing: View>: View {
     }
 
     var body: some View {
-        HStack(spacing: 8) {
-            Text(verbatim: text)
-                .font(.subheadline.weight(.semibold))
-                .tracking(-0.3)
-                .foregroundStyle(Theme.foreground)
-                .lineLimit(1)
-                .accessibilityAddTraits(.isHeader)
-            Spacer(minLength: 8)
-            trailing()
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 8) {
+                title
+                Spacer(minLength: 8)
+                trailing()
+            }
+            VStack(alignment: .leading, spacing: 4) {
+                title
+                HStack(spacing: 8) { trailing() }.frame(maxWidth: .infinity, alignment: .trailing)
+            }
         }
         .frame(minHeight: 28)
+    }
+
+    private var title: some View {
+        Text(verbatim: text)
+            .font(.subheadline.weight(.semibold))
+            .tracking(-0.3)
+            .foregroundStyle(Theme.foreground)
+            .lineLimit(1)
+            .accessibilityAddTraits(.isHeader)
     }
 }
 

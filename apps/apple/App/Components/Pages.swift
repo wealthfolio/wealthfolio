@@ -135,6 +135,8 @@ struct PageSwitcher<Value: Hashable>: View {
         }
         .padding(labelled ? 2 : 3)
         .background(Capsule().fill(Theme.muted.opacity(0.6)))
+        // What scrolls under the header blurs behind the pill.
+        .background(.ultraThinMaterial, in: .capsule)
         .sensoryFeedback(.selection, trigger: selection)
     }
 }

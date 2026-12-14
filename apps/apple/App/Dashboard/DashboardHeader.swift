@@ -165,7 +165,7 @@ struct DashboardBody<Chart: View, Periods: View, Content: View>: View {
                 .frame(height: chartHeight)
             periods()
                 .frame(maxWidth: 560)
-                .padding(.horizontal, layout.isWide ? 0 : 12)
+                .padding(.horizontal, layout.isRoomy ? 0 : 12)
                 .padding(.top, 8)
             content()
                 .padding(.horizontal, layout.contentInset)
@@ -185,8 +185,10 @@ struct DashboardLayout: Equatable {
     /// The web's two columns start once its content area, inside its 40-point
     /// margins, fits 53rem.
     var isWide: Bool { size.width >= 848 + 80 }
-    var headerInset: CGFloat { isWide ? 32 : Theme.pageInset }
-    var contentInset: CGFloat { isWide ? 40 : size.width >= 600 ? 24 : Theme.pageInset }
+    /// One column with the wide page's header and chips, as on an upright iPad.
+    var isRoomy: Bool { size.width >= 600 }
+    var headerInset: CGFloat { isWide ? 32 : isRoomy ? 24 : Theme.pageInset }
+    var contentInset: CGFloat { isWide ? 40 : isRoomy ? 24 : Theme.pageInset }
     /// The wash runs from the chart to at least the foot of the page.
     var washHeight: CGFloat { size.height - headerHeight }
     /// The trailing column: a third, at least 24rem.
