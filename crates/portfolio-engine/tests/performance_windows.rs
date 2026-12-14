@@ -1311,6 +1311,105 @@ observed_snapshots:
     assert_eq!(both.summary.amount, Some(dec!(200)));
 }
 
+// Yahoo Finance daily Close, split-adjusted. The purchases are synthetic.
+// Both funds split 6:1 on April 21. A $450 lot becomes six shares at $75 cost.
+#[test]
+fn issue_885_etf_split_preserves_book_cost_and_unrealized_gain() {
+    for (symbol, prior, close) in [
+        ("VUG", dec!(82.0967), dec!(81.50)),
+        ("VOOG", dec!(76.7433), dec!(76.25)),
+    ] {
+        let p = pipeline(&format!(
+            r#"
+id: ETF-SPLIT-885
+policy: {{ base_currency: USD, timezone: UTC, as_of: 2026-04-21 }}
+accounts:
+  - {{ id: a, currency: USD }}
+assets:
+  - {{ id: {symbol}, quote_ccy: USD }}
+activities:
+  - {{ id: dep, account: a, type: DEPOSIT, date: 2026-04-20T13:30:00Z, amount: 450 }}
+  - {{ id: buy, account: a, type: BUY, date: 2026-04-20T14:00:00Z, asset: {symbol}, quantity: 1, unit_price: 450, amount: 450 }}
+  - {{ id: split, account: a, type: SPLIT, date: 2026-04-21T13:30:00Z, asset: {symbol}, amount: 6 }}
+quotes:
+  - {{ asset: {symbol}, day: 2026-04-20, close: {prior} }}
+  - {{ asset: {symbol}, day: 2026-04-21, close: {close} }}
+"#
+        ));
+        let days = &p.series[&AccountId::new("a")].days;
+        assert_eq!(
+            days[0].investment_market_value_base,
+            prior * dec!(6),
+            "{symbol}"
+        );
+        assert_eq!(
+            days[1].investment_market_value_base,
+            close * dec!(6),
+            "{symbol}"
+        );
+        assert_eq!(days[1].book_basis_base, dec!(450), "{symbol}");
+        let lot = &p.lots()[0];
+        assert_eq!(
+            lot.remaining_quantity * lot.split_ratio,
+            dec!(6),
+            "{symbol}"
+        );
+        assert_eq!(lot.remaining_cost_basis_base, dec!(450), "{symbol}");
+        let result = account(&p, "a", Window::default());
+        let gain = close * dec!(6) - dec!(450);
+        assert_gain(&result, gain);
+        assert_eq!(result.attribution.unrealized_pnl_change, gain, "{symbol}");
+        assert_eq!(result.attribution.realized_pnl, dec!(0), "{symbol}");
+    }
+}
+
+// #1804: Yahoo's AMZN closes already reflect the June 6 split. Recording the
+// 20:1 split on June 8 must not multiply the position's value a second time.
+#[test]
+fn issue_1804_late_split_keeps_daily_value_on_the_same_scale() {
+    for day in ["2022-06-06", "2022-06-08"] {
+        let p = pipeline(&format!(
+            r#"
+id: AMZN-SPLIT-1804
+policy: {{ base_currency: USD, timezone: UTC, as_of: 2022-06-09 }}
+accounts:
+  - {{ id: a, currency: USD }}
+assets:
+  - {{ id: amzn, quote_ccy: USD }}
+activities:
+  - {{ id: in, account: a, type: TRANSFER_IN, date: 2022-06-03T14:00:00Z, asset: amzn, quantity: 1, unit_price: 2000, metadata: {{ flow: {{ is_external: true }} }} }}
+  - {{ id: split, account: a, type: SPLIT, date: {day}T13:30:00Z, asset: amzn, amount: 20 }}
+quotes:
+  - {{ asset: amzn, day: 2022-06-03, close: 122.35 }}
+  - {{ asset: amzn, day: 2022-06-06, close: 124.79 }}
+  - {{ asset: amzn, day: 2022-06-07, close: 123.00 }}
+  - {{ asset: amzn, day: 2022-06-08, close: 121.18 }}
+  - {{ asset: amzn, day: 2022-06-09, close: 116.15 }}
+"#
+        ));
+        let days = &p.series[&AccountId::new("a")].days;
+        // Twenty shares at adjusted closes, carrying Friday across the weekend.
+        let values = [
+            dec!(2447),
+            dec!(2447),
+            dec!(2447),
+            dec!(2495.80),
+            dec!(2460),
+            dec!(2423.60),
+            dec!(2323),
+        ];
+        assert_eq!(days.len(), values.len());
+        for (row, expected) in days.iter().zip(values) {
+            assert_eq!(
+                row.investment_market_value_base, expected,
+                "split {day} on {}",
+                row.date
+            );
+            assert_eq!(row.book_basis_base, dec!(2000), "{}", row.date);
+        }
+    }
+}
+
 // #2785. Expected flows come from the quantities and quotes in the fixture.
 // Checking only the portfolio or adding the accounts misses a misallocation.
 mod transfer_attribution {
@@ -1438,6 +1537,58 @@ mod transfer_attribution {
         assert_eq!(b.attribution.realized_pnl, dec!(60));
         assert_eq!(b.attribution.unrealized_pnl_change, dec!(0));
         assert_eq!(b.attribution.fees, dec!(5));
+    }
+
+    #[test]
+    fn issue_2785_sale_after_an_internal_hop_realizes_only_the_selected_accounts_gain() {
+        let mut s = fixture();
+        s.accounts
+            .push(serde_yaml::from_str("{ id: acc-c, currency: USD }").unwrap());
+        s.quotes.insert(
+            2,
+            serde_yaml::from_str("{ asset: aapl, day: 2025-01-04, close: 130 }").unwrap(),
+        );
+        let hop: Vec<ActivitySpec> = serde_yaml::from_str(r#"
+  - { id: out-b, account: acc-b, type: TRANSFER_OUT, date: 2025-01-04T10:00:00Z, asset: aapl, quantity: 10, source_group_id: g2 }
+  - { id: in-c, account: acc-c, type: TRANSFER_IN, date: 2025-01-04T10:01:00Z, asset: aapl, quantity: 10, source_group_id: g2 }
+  - { id: sell, account: acc-c, type: SELL, date: 2025-01-06T11:00:00Z, asset: aapl, quantity: 10, unit_price: 132, amount: 1320 }
+"#).unwrap();
+        s.activities.extend(hop);
+        let p = Pipeline::from_scenario(&s);
+        // A paid 100, B received at 126, C received at 130 and sold at 132.
+        check(
+            &p,
+            &["acc-a", "acc-b", "acc-c"],
+            Window::default(),
+            1000,
+            0,
+            320,
+        );
+        check(&p, &["acc-c"], Window::default(), 1300, 0, 20);
+        let bc = check(&p, &["acc-b", "acc-c"], Window::default(), 1260, 0, 60);
+        assert_eq!(
+            (
+                bc.attribution.realized_pnl,
+                bc.attribution.unrealized_pnl_change
+            ),
+            (dec!(60), dec!(0))
+        );
+
+        // Only four shares move on to C. Selling two realizes 2 × (132 - 126).
+        for leg in s
+            .activities
+            .iter_mut()
+            .filter(|a| a.source_group_id.as_deref() == Some("g2"))
+        {
+            leg.quantity = Some(Dec(dec!(4)));
+        }
+        let sale = s.activities.last_mut().unwrap();
+        sale.quantity = Some(Dec(dec!(2)));
+        sale.amount = Some(Dec(dec!(264)));
+        let p = Pipeline::from_scenario(&s);
+        let bc = check(&p, &["acc-b", "acc-c"], Window::default(), 1260, 0, 60);
+        assert_eq!(bc.attribution.realized_pnl, dec!(12));
+        assert_eq!(bc.attribution.unrealized_pnl_change, dec!(48));
     }
 
     #[test]
@@ -1569,6 +1720,133 @@ mod transfer_attribution {
         check(&p, &["acc-b", "c"], Window::default(), 1360, 0, 35);
     }
 
+    // Yahoo Finance NVDA daily Close (split-adjusted, rounded to $0.001).
+    // The trades are synthetic, in trade-date units.
+    // https://query1.finance.yahoo.com/v8/finance/chart/NVDA?period1=1717372800&period2=1718150400&interval=1d&events=splits
+    fn nvda_split() -> Scenario {
+        serde_yaml::from_str(
+            r#"
+id: NVDA-SPLIT
+policy: { base_currency: USD, timezone: UTC, as_of: 2024-06-10 }
+accounts:
+  - { id: a, currency: USD }
+  - { id: b, currency: USD }
+assets:
+  - { id: nvda, quote_ccy: USD }
+activities:
+  - { id: dep, account: a, type: DEPOSIT, date: 2024-06-03T13:30:00Z, amount: 11500 }
+  - { id: buy, account: a, type: BUY, date: 2024-06-03T20:00:00Z, asset: nvda, quantity: 10, unit_price: 1150, amount: 11500 }
+  - { id: out, account: a, type: TRANSFER_OUT, date: 2024-06-04T15:00:00Z, asset: nvda, quantity: 10, source_group_id: move }
+  - { id: in, account: b, type: TRANSFER_IN, date: 2024-06-04T15:01:00Z, asset: nvda, quantity: 10, source_group_id: move }
+  - { id: sale, account: b, type: SELL, date: 2024-06-07T20:00:00Z, asset: nvda, quantity: 4, unit_price: 1208.88, amount: 4835.52 }
+  - { id: split, account: b, type: SPLIT, date: 2024-06-10T13:30:00Z, asset: nvda, amount: 10 }
+quotes:
+  - { asset: nvda, day: 2024-06-03, close: 115.000 }
+  - { asset: nvda, day: 2024-06-04, close: 116.437 }
+  - { asset: nvda, day: 2024-06-05, close: 122.440 }
+  - { asset: nvda, day: 2024-06-06, close: 120.998 }
+  - { asset: nvda, day: 2024-06-07, close: 120.888 }
+  - { asset: nvda, day: 2024-06-10, close: 121.790 }
+"#,
+        )
+        .unwrap()
+    }
+
+    fn check_nvda_sale(s: &Scenario, entry: Decimal, fee: Decimal) {
+        // Same investment three ways: Yahoo closes, original closes with a
+        // recorded split, and the equivalent unsplit shares throughout.
+        let mut original = s.clone();
+        for quote in original
+            .quotes
+            .iter_mut()
+            .filter(|q| q.day < s.policy.as_of)
+        {
+            quote.close.0 *= dec!(10);
+        }
+        let mut unsplit = original.clone();
+        unsplit.activities.retain(|a| a.activity_type != "SPLIT");
+        unsplit.quotes.last_mut().unwrap().close.0 *= dec!(10);
+        for scenario in [s, &original, &unsplit] {
+            assert_nvda_breakdown(scenario, entry, fee);
+        }
+    }
+
+    fn assert_nvda_breakdown(s: &Scenario, entry: Decimal, fee: Decimal) {
+        let p = Pipeline::from_scenario(s);
+        // Friday's sale stays realized at 4 x (1208.88 - entry). Only the
+        // six remaining shares participate in Monday's price movement.
+        let realized = dec!(4) * (dec!(1208.88) - entry);
+        let friday = Window {
+            start: None,
+            end: Some("2024-06-07".parse().unwrap()),
+        };
+        let before = dec!(6) * (dec!(1208.88) - entry);
+        let after = dec!(60) * dec!(121.79) - dec!(6) * entry;
+        let breakdown = |period, unrealized: Decimal| {
+            let b = account(&p, "b", period);
+            assert_gain(&b, realized + unrealized - fee);
+            let a = b.attribution;
+            (a.realized_pnl, a.unrealized_pnl_change, a.fees)
+        };
+        assert_eq!(
+            [
+                breakdown(friday, before),
+                breakdown(Window::default(), after)
+            ],
+            [(realized, before, fee), (realized, after, fee)],
+            "Friday and Monday (realized, unrealized, fees)"
+        );
+    }
+
+    #[test]
+    fn nvda_split_preserves_a_partial_sale_before_the_split() {
+        check_nvda_sale(&nvda_split(), dec!(1164.37), dec!(0));
+    }
+
+    #[test]
+    fn nvda_split_sales_on_both_sides_use_their_own_units() {
+        let mut s = nvda_split();
+        s.activities.push(serde_yaml::from_str(
+            "{ id: monday, account: b, type: SELL, date: 2024-06-10T20:00:00Z, asset: nvda, quantity: 60, unit_price: 121.79, amount: 7307.40 }"
+        ).unwrap());
+        let b = account(&Pipeline::from_scenario(&s), "b", Window::default());
+        assert_gain(&b, dec!(499.22));
+        assert_eq!(b.attribution.realized_pnl, dec!(499.22));
+        assert_eq!(b.attribution.unrealized_pnl_change, Decimal::ZERO);
+    }
+
+    #[test]
+    fn nvda_split_preserves_transfer_weights_when_one_lot_closed_before_the_split() {
+        let mut s = nvda_split();
+        // Same transfer, but the sale closes the first lot completely.
+        s.activities.retain(|a| a.id != "buy");
+        let buys: Vec<ActivitySpec> = serde_yaml::from_str(
+            r#"
+  - { id: first, account: a, type: BUY, date: 2024-06-03T19:59:00Z, asset: nvda, quantity: 4, unit_price: 1150, amount: 4600 }
+  - { id: second, account: a, type: BUY, date: 2024-06-03T20:00:00Z, asset: nvda, quantity: 6, unit_price: 1150, amount: 6900 }
+"#,
+        )
+        .unwrap();
+        s.activities.extend(buys);
+        check_nvda_sale(&s, dec!(1164.37), dec!(0));
+    }
+
+    #[test]
+    fn nvda_split_preserves_purchase_fee_allocation_without_a_transfer() {
+        let mut s = nvda_split();
+        s.activities.retain(|a| a.source_group_id.is_none());
+        for activity in &mut s.activities {
+            activity.account = "b".into();
+            if activity.id == "buy" || activity.id == "dep" {
+                activity.amount = Some(Dec(dec!(11510)));
+            }
+            if activity.id == "buy" {
+                activity.fee = Some(Dec(dec!(10)));
+            }
+        }
+        check_nvda_sale(&s, dec!(1150), dec!(10));
+    }
+
     #[test]
     fn a_purchase_fee_is_counted_once_across_a_split_sale_and_delivery() {
         let p = pipeline(
@@ -1617,6 +1895,41 @@ quotes:
         assert_eq!(b.attribution.realized_pnl, dec!(-260));
         let both = check(&p, &["acc-a", "acc-b"], Window::default(), 1500, 0, -5);
         assert_eq!(both.attribution.fees, dec!(5));
+    }
+
+    // #1782: the sender's loss predates the transfer. The receiving account
+    // has no gain while the bond stays at the delivery price.
+    #[test]
+    fn issue_1782_bond_transferred_below_cost_reconciles_in_each_account() {
+        let p = pipeline(
+            r#"
+id: BOND-1782
+policy: { base_currency: EUR, timezone: UTC, as_of: 2026-01-09 }
+accounts:
+  - { id: a, currency: EUR }
+  - { id: b, currency: EUR }
+assets:
+  - { id: bond, quote_ccy: EUR, instrument_type: BOND }
+activities:
+  - { id: dep, account: a, type: DEPOSIT, date: 2026-01-05T09:00:00Z, amount: 12000 }
+  - { id: buy, account: a, type: BUY, date: 2026-01-05T10:00:00Z, asset: bond, quantity: 10000, unit_price: 1.20, amount: 12000 }
+  - { id: out, account: a, type: TRANSFER_OUT, date: 2026-01-07T10:00:00Z, asset: bond, quantity: 10000, unit_price: 1.20, source_group_id: g, metadata: { flow: { is_external: false } } }
+  - { id: in, account: b, type: TRANSFER_IN, date: 2026-01-07T10:01:00Z, asset: bond, quantity: 10000, unit_price: 1.20, source_group_id: g, metadata: { flow: { is_external: false } } }
+quotes:
+  - { asset: bond, day: 2026-01-05, close: 1.20 }
+  - { asset: bond, day: 2026-01-07, close: 1.10 }
+  - { asset: bond, day: 2026-01-09, close: 1.10 }
+"#,
+        );
+        let period = Window::default();
+        let receiver = check(&p, &["b"], period, 11000, 0, 0);
+        assert_eq!(receiver.attribution.unrealized_pnl_change, dec!(0));
+        let sender = check(&p, &["a"], period, 12000, 11000, -1000);
+        assert_eq!(sender.attribution.unrealized_pnl_change, dec!(-1000));
+        check(&p, &["a", "b"], period, 12000, 0, -1000);
+        let lots = p.lots();
+        let received = lots.iter().find(|l| l.account.as_str() == "b").unwrap();
+        assert_eq!(received.remaining_cost_basis_base, dec!(12000));
     }
 
     #[test]
