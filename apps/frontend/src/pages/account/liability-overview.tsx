@@ -6,7 +6,9 @@ import { searchActivities } from "@/adapters";
 import { HistoryChart, type HistoryChartData } from "@/components/history-chart";
 import { PrivacyToggle } from "@/components/privacy-toggle";
 import { SelectedRangeChip } from "@/components/selected-range-chip";
+import { formatZonedDateKey } from "@/features/spending/lib/timezone";
 import { useLiabilities } from "@/hooks/use-liabilities";
+import { isAllTimeStartDate } from "@/lib/performance-date-range";
 import { QueryKeys } from "@/lib/query-keys";
 import { formatDateISO } from "@/lib/utils";
 import type { ActivityDetails, TimePeriod } from "@/lib/types";
@@ -22,27 +24,51 @@ import {
 
 const BALANCE_HISTORY_PAGE_SIZE = 1000;
 
-function dayKey(date: ActivityDetails["date"]): string {
-  return (typeof date === "string" ? date : date.toISOString()).slice(0, 10);
+/** The calendar day (YYYY-MM-DD) an activity belongs to in the app timezone. */
+function dayKey(date: ActivityDetails["date"], timezone?: string): string {
+  const value = typeof date === "string" ? new Date(date) : date;
+  return Number.isNaN(value.getTime())
+    ? String(date).slice(0, 10)
+    : formatZonedDateKey(value, timezone);
+}
+
+function nextDay(day: string): string {
+  const date = new Date(`${day}T00:00:00Z`);
+  date.setUTCDate(date.getUTCDate() + 1);
+  return date.toISOString().slice(0, 10);
 }
 
 /**
- * Amount owed at the end of each day with activity, from the running balance the activity
- * search returns for a credit-card account (negative while money is owed). A credit balance
- * (the card owes you) comes out negative. Wealthfolio keeps no valuation history for these
- * accounts, so this is the history to chart.
+ * Amount owed at the end of each day, from the running balance the activity search returns
+ * for a credit-card account (negative while money is owed). A credit balance (the card owes
+ * you) comes out negative. Wealthfolio keeps no valuation history for these accounts, so this
+ * is the history to chart. Only balances in the account's currency are used: the ledger keeps
+ * one running balance per currency, and they cannot be summed without an exchange rate.
+ * Days without activity carry the previous balance, so every day has a point.
  */
-export function owedByDay(activities: ActivityDetails[], currency: string): HistoryChartData[] {
+export function owedByDay(
+  activities: ActivityDetails[],
+  currency: string,
+  timezone?: string,
+): HistoryChartData[] {
   const byDay = new Map<string, number>();
   for (const activity of activities) {
     if (activity.cashBalance == null || activity.cashBalance === "") continue;
+    if (activity.cashBalanceCurrency && activity.cashBalanceCurrency !== currency) continue;
     const balance = Number(activity.cashBalance);
     if (!Number.isFinite(balance)) continue;
-    byDay.set(dayKey(activity.date), balance === 0 ? 0 : -balance);
+    byDay.set(dayKey(activity.date, timezone), balance === 0 ? 0 : -balance);
   }
-  return [...byDay.entries()]
-    .sort(([a], [b]) => a.localeCompare(b))
-    .map(([date, owed]) => ({ date, totalValue: owed, netContribution: owed, currency }));
+  const days = [...byDay.entries()].sort(([a], [b]) => a.localeCompare(b));
+  const points: HistoryChartData[] = [];
+  days.forEach(([day, owed], index) => {
+    const until = days[index + 1]?.[0];
+    for (let date = day; !until || date < until; date = nextDay(date)) {
+      points.push({ date, totalValue: owed, netContribution: owed, currency });
+      if (!until) break;
+    }
+  });
+  return points;
 }
 
 /**
@@ -54,6 +80,7 @@ export function LiabilityOverview({
   currency,
   dateFrom,
   dateTo,
+  timezone,
   interval,
   onIntervalSelect,
   customRange,
@@ -64,8 +91,10 @@ export function LiabilityOverview({
   currency: string;
   /** Start of the selected period; undefined for all time. */
   dateFrom: Date | undefined;
-  /** End of a period dragged out on the chart; undefined runs to today. */
+  /** End of the selected period; undefined runs to today. */
   dateTo?: Date;
+  /** The app timezone, which decides the day each activity and "today" fall on. */
+  timezone?: string;
   /** The interval button shown as picked; null while a dragged period is shown. */
   interval: TimePeriod | null;
   onIntervalSelect: (code: TimePeriod) => void;
@@ -74,12 +103,19 @@ export function LiabilityOverview({
   onClearRange?: () => void;
 }) {
   const { t } = useTranslation();
-  const { items, isLoading: isLiabilitiesLoading } = useLiabilities();
+  const {
+    items,
+    currency: owedCurrency,
+    isLoading: isLiabilitiesLoading,
+    isError: isLiabilitiesError,
+  } = useLiabilities();
   const path = `/accounts/${encodeURIComponent(accountId)}`;
-  const owed = items.find((item) => item.path === path)?.owed ?? 0;
+  const item = items.find((entry) => entry.path === path);
+  const owed = item?.owed ?? 0;
+  const isOwedUnavailable = isLiabilitiesError || Boolean(item?.unavailable);
 
   const { data: history = [], isLoading: isHistoryLoading } = useQuery({
-    queryKey: [QueryKeys.ACTIVITIES, "liabilityBalance", accountId, currency],
+    queryKey: [QueryKeys.ACTIVITIES, "liabilityBalance", accountId, currency, timezone],
     queryFn: async () => {
       const activities: ActivityDetails[] = [];
       for (let page = 0; ; page += 1) {
@@ -94,25 +130,31 @@ export function LiabilityOverview({
         activities.push(...response.data);
         if (response.data.length < BALANCE_HISTORY_PAGE_SIZE) break;
       }
-      return owedByDay(activities, currency);
+      return owedByDay(activities, currency, timezone);
     },
     enabled: Boolean(accountId),
   });
 
   const chartData = useMemo(() => {
     if (!history.length) return history;
-    const today = new Date().toISOString().slice(0, 10);
+    const today = formatZonedDateKey(new Date(), timezone);
     const end = dateTo ? formatDateISO(dateTo) : today;
     const from = dateFrom ? formatDateISO(dateFrom) : undefined;
     // Carry the balance into the period's first day and out to today, so the line spans
     // the whole period instead of starting and stopping at the first and last purchase.
+    // History starts at the account's first activity, so before it nothing was owed.
     const before = from ? history.filter((point) => point.date < from).at(-1) : undefined;
+    const opening =
+      before ??
+      (from && dateFrom && !isAllTimeStartDate(dateFrom) && history[0].date > from
+        ? { date: from, totalValue: 0, netContribution: 0, currency }
+        : undefined);
     const inPeriod = history.filter((point) => (!from || point.date >= from) && point.date <= end);
-    const points = [...(before && from ? [{ ...before, date: from }] : []), ...inPeriod];
+    const points = [...(opening && from ? [{ ...opening, date: from }] : []), ...inPeriod];
     const last = points.at(-1) ?? before;
     if (last && last.date < end) points.push({ ...last, date: end });
     return points;
-  }, [history, dateFrom, dateTo]);
+  }, [history, dateFrom, dateTo, timezone, currency]);
 
   const first = chartData[0];
   const lastPoint = chartData.at(-1);
@@ -130,8 +172,10 @@ export function LiabilityOverview({
             <Skeleton className="mt-1 h-7 w-32" />
           ) : (
             <p className="pt-1 text-xl font-bold">
-              {owed > 0 ? (
-                <PrivacyAmount value={owed} currency={currency} />
+              {isOwedUnavailable ? (
+                t("account:liability_overview.unavailable")
+              ) : owed > 0 ? (
+                <PrivacyAmount value={owed} currency={owedCurrency ?? currency} />
               ) : (
                 t("account:liability_overview.paid_off")
               )}

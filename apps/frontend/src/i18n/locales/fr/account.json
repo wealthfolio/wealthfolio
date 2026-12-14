@@ -171,6 +171,7 @@
   "liability_overview": {
     "owed": "Montant dû",
     "paid_off": "Payé",
-    "change_in_period": "sur cette période"
+    "change_in_period": "sur cette période",
+    "unavailable": "Solde indisponible"
   }
 }

@@ -46,11 +46,11 @@ export function CategoryDetailSheet({
   const formatting = useNumberFormatting();
   const { t } = useTranslation();
   const accountId = selected?.isLiability ? cardAccountId(selected.key) : null;
-  const { data: transactions = [], isLoading: isTransactionsLoading } = usePeriodTransactions(
-    open ? accountId : null,
-    dateFrom,
-    dateTo,
-  );
+  const {
+    data: transactions = [],
+    isLoading: isTransactionsLoading,
+    isError: isTransactionsError,
+  } = usePeriodTransactions(open && accountId && selected ? selected.key : null, dateFrom, dateTo);
   const trend = selected
     ? history.map((point) => ({ date: point.date, value: point.breakdown[selected.key] ?? 0 }))
     : [];
@@ -137,13 +137,19 @@ export function CategoryDetailSheet({
               {/* A card's transactions in the period, newest first */}
               {accountId && (
                 <div data-testid="category-sheet-transactions">
-                  <p className={`${CARD_LABEL} pb-1`}>
-                    {t("insights:networth.category_sheet.transactions", {
-                      count: transactions.length,
-                    })}
-                  </p>
+                  {!isTransactionsError && (
+                    <p className={`${CARD_LABEL} pb-1`}>
+                      {t("insights:networth.category_sheet.transactions", {
+                        count: transactions.length,
+                      })}
+                    </p>
+                  )}
                   {isTransactionsLoading ? (
                     <p className="text-muted-foreground text-sm">…</p>
+                  ) : isTransactionsError ? (
+                    <p className="text-muted-foreground text-sm">
+                      {t("insights:networth.row_preview.load_error")}
+                    </p>
                   ) : transactions.length === 0 ? (
                     <p className="text-muted-foreground text-sm">
                       {t("insights:networth.row_preview.empty")}

@@ -3,32 +3,21 @@ import { useQuery } from "@tanstack/react-query";
 import { searchActivities } from "@/adapters";
 import { QueryKeys } from "@/lib/query-keys";
 import type { ActivityDetails } from "@/lib/types";
-import { formatDate } from "@/lib/utils";
+import { calculateActivityCashImpact } from "@/lib/activity-utils";
+import { useSettingsContext } from "@/lib/settings-provider";
+import { formatDateTime } from "@/lib/utils";
 import { PrivacyAmount, useDateFormatting } from "@wealthfolio/ui";
 
-import { liabilityAccountId } from "./utils";
+import { CREDIT_CARD_KEY_PREFIX, liabilityAccountId } from "./utils";
 
 const PAGE_SIZE = 500;
-
-/** Activity types that bring money in, so they lower what is owed on a card or margin loan. */
-const INFLOW_TYPES = new Set(["DEPOSIT", "CREDIT", "INTEREST", "TRANSFER_IN", "DIVIDEND", "SELL"]);
 
 /** The account behind a credit-card or borrowing key, or null for other liabilities. */
 export const cardAccountId = liabilityAccountId;
 
-/** Cash the activity moved: its amount, or for a trade without one, quantity × price + fee. */
-function cashAmount(activity: ActivityDetails): number {
-  const amount = Number(activity.amount ?? NaN);
-  if (Number.isFinite(amount) && amount !== 0) return Math.abs(amount);
-  const quantity = Number(activity.quantity ?? 0);
-  const price = Number(activity.unitPrice ?? 0);
-  const fee = Number(activity.fee ?? 0);
-  const value = Math.abs(quantity * price) + (Number.isFinite(fee) ? fee : 0);
-  return Number.isFinite(value) ? value : 0;
-}
-
 export interface PeriodTransaction {
   id: string;
+  /** The activity's full timestamp, so the row shows the day in the app timezone. */
   date: string;
   description: string;
   /** Change to what is owed: positive for a charge, negative for a payment or credit. */
@@ -36,33 +25,52 @@ export interface PeriodTransaction {
   currency: string;
 }
 
-function toTransaction(activity: ActivityDetails): PeriodTransaction {
-  const amount = cashAmount(activity);
+/**
+ * Converts an activity into its effect on what is owed. Uses the same cash rules as the
+ * activity ledger (`calculateActivityCashImpact`): voided and pending rows, splits,
+ * reinvested income and security transfers move no cash, card interest is a charge, and
+ * a sale whose costs exceed its proceeds takes cash out. Rows that move no cash are left out.
+ */
+export function toPeriodTransaction(
+  activity: ActivityDetails,
+  isCreditCard: boolean,
+): PeriodTransaction | null {
+  const cashImpact = calculateActivityCashImpact(activity, isCreditCard);
+  if (cashImpact === 0) return null;
   const date = typeof activity.date === "string" ? activity.date : activity.date.toISOString();
   return {
     id: activity.id,
-    date: date.slice(0, 10),
+    date,
     description:
       activity.description?.trim() ||
       activity.comment?.trim() ||
       activity.assetName ||
       activity.activityType,
-    owedChange: INFLOW_TYPES.has(activity.activityType) ? -amount : amount,
+    owedChange: -cashImpact,
     currency: activity.currency,
   };
 }
 
 /**
- * A credit card's transactions from `dateFrom` (all history when undefined) through
- * `dateTo`, newest first.
+ * The transactions of the credit card or margin account behind `liabilityKey` from
+ * `dateFrom` (all history when undefined) through `dateTo`, newest first.
  */
 export function usePeriodTransactions(
-  accountId: string | null,
+  liabilityKey: string | null,
   dateFrom: string | undefined,
   dateTo: string | undefined,
 ) {
+  const accountId = liabilityKey ? liabilityAccountId(liabilityKey) : null;
+  const isCreditCard = Boolean(liabilityKey?.startsWith(CREDIT_CARD_KEY_PREFIX));
   return useQuery({
-    queryKey: [QueryKeys.ACTIVITIES, "periodTransactions", accountId, dateFrom, dateTo],
+    queryKey: [
+      QueryKeys.ACTIVITIES,
+      "periodTransactions",
+      accountId,
+      isCreditCard,
+      dateFrom,
+      dateTo,
+    ],
     queryFn: async () => {
       const activities: ActivityDetails[] = [];
       for (let page = 0; ; page += 1) {
@@ -76,7 +84,9 @@ export function usePeriodTransactions(
         activities.push(...response.data);
         if (response.data.length < PAGE_SIZE) break;
       }
-      return activities.map(toTransaction);
+      return activities
+        .map((activity) => toPeriodTransaction(activity, isCreditCard))
+        .filter((transaction): transaction is PeriodTransaction => transaction !== null);
     },
     enabled: Boolean(accountId),
   });
@@ -94,6 +104,8 @@ export function largestTransactions(
 
 export function TransactionRow({ transaction }: { transaction: PeriodTransaction }) {
   const dateFormatting = useDateFormatting();
+  const { settings } = useSettingsContext();
+  const appTimezone = settings?.timezone?.trim() || undefined;
   const isCharge = transaction.owedChange > 0;
   return (
     <div
@@ -101,9 +113,11 @@ export function TransactionRow({ transaction }: { transaction: PeriodTransaction
       data-testid="period-transaction"
     >
       <div className="min-w-0">
-        <p className="text-foreground/90 truncate text-sm">{transaction.description}</p>
+        <p dir="auto" className="text-foreground/90 truncate text-sm rtl:text-right">
+          {transaction.description}
+        </p>
         <p className="text-muted-foreground text-xs">
-          {formatDate(transaction.date, dateFormatting)}
+          {formatDateTime(transaction.date, dateFormatting, appTimezone).date}
         </p>
       </div>
       <span

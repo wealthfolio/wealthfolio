@@ -153,7 +153,8 @@
       "largest_transactions": "Largest transactions this period",
       "largest_items": "Largest items",
       "empty": "Nothing in this period",
-      "view_all": "View all ({{count}})"
+      "view_all": "View all ({{count}})",
+      "load_error": "Could not load transactions."
     }
   },
   "highlights": {

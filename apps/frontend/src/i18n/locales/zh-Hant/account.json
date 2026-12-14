@@ -169,6 +169,7 @@
   "liability_overview": {
     "owed": "欠款金額",
     "paid_off": "已還清",
-    "change_in_period": "本期間"
+    "change_in_period": "本期間",
+    "unavailable": "餘額無法使用"
   }
 }

@@ -8,6 +8,7 @@ import { liabilityDetailPath, type ParsedHistoryPoint, type SelectedCategory } f
 vi.mock("./category-trend-chart", () => ({ CategoryTrendChart: () => null }));
 const periodTransactions = vi.hoisted(() => ({
   calls: [] as (string | null)[],
+  isError: false,
   data: [] as {
     id: string;
     date: string;
@@ -18,9 +19,13 @@ const periodTransactions = vi.hoisted(() => ({
 }));
 vi.mock("./period-transactions", async (importOriginal) => ({
   ...(await importOriginal<typeof import("./period-transactions")>()),
-  usePeriodTransactions: (accountId: string | null) => {
-    periodTransactions.calls.push(accountId);
-    return { data: accountId ? periodTransactions.data : [], isLoading: false };
+  usePeriodTransactions: (liabilityKey: string | null) => {
+    periodTransactions.calls.push(liabilityKey);
+    return {
+      data: liabilityKey && !periodTransactions.isError ? periodTransactions.data : undefined,
+      isLoading: false,
+      isError: periodTransactions.isError,
+    };
   },
   TransactionRow: ({ transaction }: { transaction: { description: string } }) => (
     <div data-testid="period-transaction">{transaction.description}</div>
@@ -199,10 +204,21 @@ it("lists a credit card's transactions in the period, newest first", () => {
   ];
   renderSheet(liability("CREDIT_CARD:amex"));
 
-  expect(periodTransactions.calls.at(-1)).toBe("amex");
+  expect(periodTransactions.calls.at(-1)).toBe("CREDIT_CARD:amex");
   expect(screen.getAllByTestId("period-transaction").map((row) => row.textContent)).toEqual([
     "STORE refund",
     "STORE order",
     "STREAMING",
   ]);
+});
+
+it("shows a load error, not an empty period, when a card's transactions fail to load", () => {
+  periodTransactions.isError = true;
+  try {
+    renderSheet(liability("CREDIT_CARD:amex"));
+    expect(screen.getByText("Could not load transactions.")).toBeInTheDocument();
+    expect(screen.queryByText("Nothing in this period")).not.toBeInTheDocument();
+  } finally {
+    periodTransactions.isError = false;
+  }
 });

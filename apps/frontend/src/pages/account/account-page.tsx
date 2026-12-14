@@ -491,7 +491,7 @@ const AccountPage = () => {
 
   const performanceDateRange = getPerformanceDateRangeForRequest(
     dateRange,
-    isAllTime ? "ALL" : selectedIntervalCode,
+    customRange ? undefined : selectedIntervalCode,
   );
 
   // Pass tracking mode to the performance hook for SOTA calculations
@@ -1056,7 +1056,8 @@ const AccountPage = () => {
             accountId={id}
             currency={account?.currency ?? baseCurrency}
             dateFrom={dateRange?.from}
-            dateTo={customRange ? dateRange?.to : undefined}
+            dateTo={dateRange?.to}
+            timezone={appTimezone}
             interval={customRange ? null : selectedIntervalCode}
             onIntervalSelect={handleIntervalSelect}
             customRange={customRange}

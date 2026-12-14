@@ -1523,6 +1523,8 @@
     "borrowing": "Margine / linea di credito",
     "owedToday": "Dovuto oggi",
     "owedOn": "Dovuto al {{date}}",
-    "nothingOwed": "Alla fine di questo periodo non era dovuto nulla."
+    "nothingOwed": "Alla fine di questo periodo non era dovuto nulla.",
+    "unavailable": "Non disponibile",
+    "loadError": "Impossibile caricare i saldi."
   }
 }

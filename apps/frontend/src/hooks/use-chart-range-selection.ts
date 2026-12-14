@@ -7,8 +7,16 @@ export interface ChartRangeSelection {
   end: number;
 }
 
-function indexOf(state: MouseHandlerDataParam | null | undefined): number | null {
-  const index = Number(state?.activeTooltipIndex);
+/**
+ * The data index under the pointer, or null when there is none. Recharts reports a null
+ * index over the chart margins, which `Number()` would turn into 0, the first point.
+ */
+export function chartPointIndex(
+  state: Pick<MouseHandlerDataParam, "activeTooltipIndex"> | null | undefined,
+): number | null {
+  const raw = state?.activeTooltipIndex;
+  if (raw === null || raw === undefined || raw === "") return null;
+  const index = Number(raw);
   return Number.isInteger(index) && index >= 0 ? index : null;
 }
 
@@ -44,12 +52,12 @@ export function useChartRangeSelection(onSelect?: (start: number, end: number) =
       onMouseDown: (state: MouseHandlerDataParam) => {
         endedDragRef.current = false;
         if (!onSelect) return;
-        const index = indexOf(state);
+        const index = chartPointIndex(state);
         if (index !== null) setDrag({ start: index, end: index });
       },
       onMouseMove: (state: MouseHandlerDataParam) => {
         if (!drag) return;
-        const index = indexOf(state);
+        const index = chartPointIndex(state);
         if (index !== null && index !== drag.end) setDrag({ start: drag.start, end: index });
       },
       onMouseUp: finish,

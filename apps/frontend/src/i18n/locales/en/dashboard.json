@@ -120,6 +120,7 @@
     "owed": "Owed",
     "paid_off": "Paid off",
     "total_owed": "Total owed",
-    "borrowing": "Margin / credit line"
+    "borrowing": "Margin / credit line",
+    "unavailable": "Unavailable"
   }
 }

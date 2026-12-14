@@ -150,7 +150,8 @@
       "largest_transactions": "期間内の大きな取引",
       "largest_items": "主な項目",
       "empty": "この期間には何もありません",
-      "view_all": "すべて表示 ({{count}})"
+      "view_all": "すべて表示 ({{count}})",
+      "load_error": "取引を読み込めませんでした。"
     }
   },
   "highlights": {

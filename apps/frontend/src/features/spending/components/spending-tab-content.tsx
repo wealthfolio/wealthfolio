@@ -1263,8 +1263,12 @@ export default function SpendingTabContent({ compareEnabled = false }: SpendingT
                     <stop offset="100%" stopColor={theme.mid} stopOpacity={0.7} />
                   </linearGradient>
                 </defs>
+                {/* Keys are unique per bar; labels such as "16" repeat across months. */}
                 <XAxis
-                  dataKey="label"
+                  dataKey="key"
+                  tickFormatter={(key: string) =>
+                    chartData.find((row) => row.key === key)?.label ?? key
+                  }
                   axisLine={false}
                   tickLine={false}
                   tick={{ fontSize: "0.6875rem", fill: "var(--muted-foreground)" }}
@@ -1369,8 +1373,8 @@ export default function SpendingTabContent({ compareEnabled = false }: SpendingT
                 />
                 {barRangeSelection.selection && (
                   <ReferenceArea
-                    x1={chartData[barRangeSelection.selection.start]?.label}
-                    x2={chartData[barRangeSelection.selection.end]?.label}
+                    x1={chartData[barRangeSelection.selection.start]?.key}
+                    x2={chartData[barRangeSelection.selection.end]?.key}
                     fill="var(--foreground)"
                     fillOpacity={0.08}
                     stroke="var(--foreground)"

@@ -171,6 +171,7 @@
   "liability_overview": {
     "owed": "Valor em dívida",
     "paid_off": "Quitado",
-    "change_in_period": "neste período"
+    "change_in_period": "neste período",
+    "unavailable": "Saldo indisponível"
   }
 }

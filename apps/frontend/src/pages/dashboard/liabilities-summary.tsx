@@ -17,8 +17,7 @@ const KIND_LABEL_KEYS = {
 function OwedAmount({ value, currency }: { value: number; currency: string }) {
   return (
     <p className="text-base leading-tight font-semibold">
-      {value > 0 ? "-" : ""}
-      <PrivacyAmount value={value} currency={currency} />
+      <PrivacyAmount value={value > 0 ? -value : value} currency={currency} />
     </p>
   );
 }
@@ -47,17 +46,29 @@ function LiabilityRow({
       )}
     >
       <div className="flex min-w-0 flex-1 flex-col gap-1 md:gap-1.5">
-        <h3 className="truncate text-base leading-tight font-semibold">{item.name}</h3>
+        <h3 dir="auto" className="truncate text-base leading-tight font-semibold rtl:text-right">
+          {item.name}
+        </h3>
         <p className="text-muted-foreground truncate text-sm">
           {t(liabilityLabelKey(item, KIND_LABEL_KEYS))}
         </p>
       </div>
       <div className="flex shrink-0 items-center gap-2 md:gap-3">
         <div className="flex min-h-[3rem] flex-col items-end justify-center gap-1 md:gap-1.5">
-          <OwedAmount value={item.owed} currency={currency} />
-          <p className="text-muted-foreground text-sm">
-            {item.owed > 0 ? t("dashboard:liabilities.owed") : t("dashboard:liabilities.paid_off")}
-          </p>
+          {item.unavailable ? (
+            <p className="text-muted-foreground text-sm">
+              {t("dashboard:liabilities.unavailable")}
+            </p>
+          ) : (
+            <>
+              <OwedAmount value={item.owed} currency={currency} />
+              <p className="text-muted-foreground text-sm">
+                {item.owed > 0
+                  ? t("dashboard:liabilities.owed")
+                  : t("dashboard:liabilities.paid_off")}
+              </p>
+            </>
+          )}
         </div>
         <Icons.ChevronRight className="text-muted-foreground h-5 w-5 shrink-0 rtl:rotate-180" />
       </div>
@@ -72,10 +83,11 @@ function LiabilityRow({
 export function LiabilitiesSummary({ grouped }: { grouped: boolean }) {
   const { t } = useTranslation();
   const { settings } = useSettingsContext();
-  const { items, totalOwed, currency: netWorthCurrency, isLoading } = useLiabilities();
+  const { items, totalOwed, currency: netWorthCurrency, isLoading, isError } = useLiabilities();
   const [isExpanded, setIsExpanded] = useState(false);
 
-  if (isLoading || items.length === 0) return null;
+  // A failed balance read shows nothing rather than every card as paid off.
+  if (isLoading || isError || items.length === 0) return null;
   const currency = netWorthCurrency ?? settings?.baseCurrency ?? "USD";
 
   if (!grouped) {

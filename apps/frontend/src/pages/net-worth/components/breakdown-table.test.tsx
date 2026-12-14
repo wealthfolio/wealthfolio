@@ -114,20 +114,46 @@ it("keeps the flow diagram collapsed until the composition bar is expanded", () 
 
 it("expands a clicked row in place and opens the full list from View all", () => {
   const onSelect = vi.fn();
+  const withCard = {
+    ...data,
+    liabilities: {
+      ...data.liabilities,
+      breakdown: [
+        ...data.liabilities.breakdown,
+        { category: "liabilities", name: "Visa", value: 50, assetId: "CREDIT_CARD:visa" },
+      ],
+    },
+  };
+  render(
+    <BreakdownTable
+      data={withCard}
+      history={[]}
+      currency="USD"
+      periodLabel="1M"
+      onSelect={onSelect}
+    />,
+  );
+  const card = screen.getByText("Visa").closest("[role=button]")!;
+
+  fireEvent.click(card);
+  expect(card).toHaveAttribute("aria-expanded", "true");
+  expect(onSelect).not.toHaveBeenCalled();
+
+  fireEvent.click(screen.getByText("preview:Visa"));
+  expect(onSelect).toHaveBeenCalledWith(
+    expect.objectContaining({ key: "CREDIT_CARD:visa", isLiability: true }),
+  );
+
+  fireEvent.click(card);
+  expect(screen.queryByText("preview:Visa")).not.toBeInTheDocument();
+});
+
+it("opens a row with nothing to preview, such as a loan, directly", () => {
+  const onSelect = vi.fn();
   render(
     <BreakdownTable data={data} history={[]} currency="USD" periodLabel="1M" onSelect={onSelect} />,
   );
-  const mortgage = screen.getByText("Mortgage").closest("[role=button]")!;
-
-  fireEvent.click(mortgage);
-  expect(mortgage).toHaveAttribute("aria-expanded", "true");
-  expect(onSelect).not.toHaveBeenCalled();
-
-  fireEvent.click(screen.getByText("preview:Mortgage"));
-  expect(onSelect).toHaveBeenCalledWith(
-    expect.objectContaining({ key: "loan", isLiability: true }),
-  );
-
-  fireEvent.click(mortgage);
+  fireEvent.click(screen.getByText("Mortgage").closest("[role=button]")!);
+  expect(onSelect).toHaveBeenCalledWith(expect.objectContaining({ key: "loan" }));
   expect(screen.queryByText("preview:Mortgage")).not.toBeInTheDocument();
 });

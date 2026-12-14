@@ -118,6 +118,7 @@
     "owed": "미지급",
     "paid_off": "상환 완료",
     "total_owed": "총 미지급액",
-    "borrowing": "증거금 / 신용한도"
+    "borrowing": "증거금 / 신용한도",
+    "unavailable": "사용할 수 없음"
   }
 }

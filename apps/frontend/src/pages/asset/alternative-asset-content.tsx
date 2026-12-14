@@ -282,16 +282,17 @@ export const AlternativeAssetContent: React.FC<AlternativeAssetContentProps> = (
                 </CardTitle>
               </CardHeader>
               <CardContent className="relative p-0">
+                {/* Outside the chart branch, so a period left empty can still be cleared. */}
+                {customRange && (
+                  <SelectedRangeChip
+                    from={customRange.from}
+                    to={customRange.to}
+                    onClear={clearCustomRange}
+                    className="absolute end-3 top-2 z-10"
+                  />
+                )}
                 {filteredChartData.length > 0 ? (
                   <>
-                    {customRange && (
-                      <SelectedRangeChip
-                        from={customRange.from}
-                        to={customRange.to}
-                        onClear={clearCustomRange}
-                        className="absolute end-3 top-2 z-10"
-                      />
-                    )}
                     <HistoryChart data={filteredChartData} onSelectRange={handleRangeSelect} />
                     <IntervalSelector
                       onIntervalSelect={handleIntervalSelect}

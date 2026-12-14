@@ -125,6 +125,7 @@
     "owed": "Adeudado",
     "paid_off": "Pagado",
     "total_owed": "Total adeudado",
-    "borrowing": "Margen / línea de crédito"
+    "borrowing": "Margen / línea de crédito",
+    "unavailable": "No disponible"
   }
 }

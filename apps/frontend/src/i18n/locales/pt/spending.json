@@ -1523,6 +1523,8 @@
     "borrowing": "Margem / linha de crédito",
     "owedToday": "Em dívida hoje",
     "owedOn": "Em dívida em {{date}}",
-    "nothingOwed": "Nada era devido no fim deste período."
+    "nothingOwed": "Nada era devido no fim deste período.",
+    "unavailable": "Indisponível",
+    "loadError": "Não foi possível carregar os saldos."
   }
 }

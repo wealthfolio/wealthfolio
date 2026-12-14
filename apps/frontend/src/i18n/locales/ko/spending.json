@@ -1421,6 +1421,8 @@
     "borrowing": "증거금 / 신용한도",
     "owedToday": "오늘 기준 미결제",
     "owedOn": "{{date}} 기준 미결제",
-    "nothingOwed": "이 기간 말에는 미결제 금액이 없었습니다."
+    "nothingOwed": "이 기간 말에는 미결제 금액이 없었습니다.",
+    "unavailable": "사용할 수 없음",
+    "loadError": "잔액을 불러올 수 없습니다."
   }
 }

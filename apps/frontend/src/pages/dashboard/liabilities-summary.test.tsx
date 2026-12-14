@@ -61,7 +61,8 @@ describe("LiabilitiesSummary", () => {
     renderSummary(true);
 
     expect(screen.getByText("Liabilities")).toBeInTheDocument();
-    expect(screen.getByText("245150.00")).toBeInTheDocument();
+    // The amount carries its own minus sign, formatted as one signed value.
+    expect(screen.getByText("-245150.00")).toBeInTheDocument();
     expect(screen.queryAllByTestId("liability-row")).toHaveLength(0);
 
     fireEvent.click(screen.getByRole("button"));

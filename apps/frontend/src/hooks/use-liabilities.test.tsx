@@ -1,16 +1,24 @@
 import { renderHook } from "@testing-library/react";
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { useLiabilities } from "./use-liabilities";
+
+const netWorthState = vi.hoisted(() => ({
+  isError: false,
+  valueStatus: undefined as string | undefined,
+  dropAmex: false,
+}));
 
 vi.mock("@/hooks/use-accounts", () => ({
   useAccounts: () => ({
     isLoading: false,
     accounts: [
-      { id: "amex", name: "AMEX Credit Card", accountType: "CREDIT_CARD" },
-      { id: "neo", name: "Neo Financial", accountType: "CREDIT_CARD" },
-      { id: "chq", name: "Chequing", accountType: "CASH" },
-      { id: "margin", name: "Margin account", accountType: "SECURITIES" },
+      { id: "amex", name: "AMEX Credit Card", accountType: "CREDIT_CARD", isActive: true },
+      { id: "neo", name: "Neo Financial", accountType: "CREDIT_CARD", isActive: true },
+      // Hidden: listed only while it carries a balance, as in net worth.
+      { id: "old", name: "Old card", accountType: "CREDIT_CARD", isActive: false },
+      { id: "chq", name: "Chequing", accountType: "CASH", isActive: true },
+      { id: "margin", name: "Margin account", accountType: "SECURITIES", isActive: true },
     ],
   }),
 }));
@@ -25,17 +33,23 @@ vi.mock("@/hooks/use-alternative-assets", () => ({
   }),
   useNetWorth: () => ({
     isLoading: false,
+    isError: netWorthState.isError,
     data: {
       currency: "CAD",
+      valueStatus: netWorthState.valueStatus,
       liabilities: {
         total: 255450,
         breakdown: [
-          {
-            category: "liability",
-            name: "AMEX Credit Card",
-            value: 150,
-            assetId: "CREDIT_CARD:amex",
-          },
+          ...(netWorthState.dropAmex
+            ? []
+            : [
+                {
+                  category: "liability",
+                  name: "AMEX Credit Card",
+                  value: 150,
+                  assetId: "CREDIT_CARD:amex",
+                },
+              ]),
           { category: "liability", name: "Car loan", value: 5000, assetId: "loan-1" },
           { category: "liability", name: "Home", value: 240000, assetId: "home-loan" },
           { category: "liability", name: "Home equity line", value: 10000, assetId: "heloc-1" },
@@ -52,6 +66,12 @@ vi.mock("@/hooks/use-alternative-assets", () => ({
 }));
 
 describe("useLiabilities", () => {
+  beforeEach(() => {
+    netWorthState.isError = false;
+    netWorthState.valueStatus = undefined;
+    netWorthState.dropAmex = false;
+  });
+
   it("lists every card, paid off or not, loans, and accounts borrowed against", () => {
     const { result } = renderHook(() => useLiabilities());
 
@@ -97,5 +117,29 @@ describe("useLiabilities", () => {
     ]);
     expect(result.current.totalOwed).toBeCloseTo(255450);
     expect(result.current.currency).toBe("CAD");
+    expect(result.current.isError).toBe(false);
+  });
+
+  it("marks a card missing from an incomplete balance sheet as unavailable, not paid off", () => {
+    netWorthState.valueStatus = "unavailable";
+    netWorthState.dropAmex = true;
+    const { result } = renderHook(() => useLiabilities());
+    const amex = result.current.items.find((item) => item.key === "CREDIT_CARD:amex");
+    expect(amex).toMatchObject({ owed: 0, unavailable: true });
+    const neo = result.current.items.find((item) => item.key === "CREDIT_CARD:neo");
+    expect(neo?.unavailable).toBe(true);
+  });
+
+  it("keeps an unavailable card in a past period's list", () => {
+    netWorthState.valueStatus = "unavailable";
+    netWorthState.dropAmex = true;
+    const { result } = renderHook(() => useLiabilities({ asOf: "2026-10-31" }));
+    expect(result.current.items.map((item) => item.key)).toContain("CREDIT_CARD:amex");
+  });
+
+  it("reports a failed balance request", () => {
+    netWorthState.isError = true;
+    const { result } = renderHook(() => useLiabilities());
+    expect(result.current.isError).toBe(true);
   });
 });

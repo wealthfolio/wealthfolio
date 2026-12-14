@@ -150,7 +150,8 @@
       "largest_transactions": "이 기간의 큰 거래",
       "largest_items": "주요 항목",
       "empty": "이 기간에는 없음",
-      "view_all": "모두 보기 ({{count}})"
+      "view_all": "모두 보기 ({{count}})",
+      "load_error": "거래를 불러올 수 없습니다."
     }
   },
   "highlights": {

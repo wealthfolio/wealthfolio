@@ -169,6 +169,7 @@
   "liability_overview": {
     "owed": "Amount owed",
     "paid_off": "Paid off",
-    "change_in_period": "over this period"
+    "change_in_period": "over this period",
+    "unavailable": "Balance unavailable"
   }
 }

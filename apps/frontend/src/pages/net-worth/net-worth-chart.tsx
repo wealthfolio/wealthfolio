@@ -1,6 +1,6 @@
 import { useHapticFeedback } from "@/hooks";
 import { useBalancePrivacy } from "@/hooks/use-balance-privacy";
-import { useChartRangeSelection } from "@/hooks/use-chart-range-selection";
+import { chartPointIndex, useChartRangeSelection } from "@/hooks/use-chart-range-selection";
 import { useIsMobileViewport, useViewportBelow } from "@/hooks/use-platform";
 import type { NetWorthHistoryPoint } from "@/lib/types";
 import { formatDate } from "@/lib/utils";
@@ -249,8 +249,8 @@ export function NetWorthChart({
         onMouseUp={rangeSelection.handlers.onMouseUp}
         onClick={(chartState) => {
           if (rangeSelection.consumeDrag() || !onSelectDate) return;
-          const index = Number(chartState.activeTooltipIndex);
-          const point = Number.isInteger(index) ? chartData[index] : undefined;
+          const index = chartPointIndex(chartState);
+          const point = index !== null ? chartData[index] : undefined;
           if (point && point.netWorth !== null) onSelectDate(point.date);
         }}
         className={

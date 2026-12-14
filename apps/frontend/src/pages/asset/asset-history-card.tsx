@@ -150,8 +150,18 @@ const AssetHistoryCard: React.FC<AssetHistoryProps> = ({
       }));
   }, [dateRange, quoteHistory, currency, isAllTime]);
 
-  const activityDateFrom = dateRange?.from ? format(dateRange.from, "yyyy-MM-dd") : undefined;
-  const activityDateTo = dateRange?.to ? format(dateRange.to, "yyyy-MM-dd") : undefined;
+  // A dragged period keeps the points' own calendar days: formatting their UTC timestamps
+  // in the browser's timezone could move the last day back by one.
+  const activityDateFrom = customRange
+    ? customRange.from.slice(0, 10)
+    : dateRange?.from
+      ? format(dateRange.from, "yyyy-MM-dd")
+      : undefined;
+  const activityDateTo = customRange
+    ? customRange.to.slice(0, 10)
+    : dateRange?.to
+      ? format(dateRange.to, "yyyy-MM-dd")
+      : undefined;
   const { data: markerActivities = [], isLoading: isMarkerActivitiesLoading } =
     useAssetMarkerActivities({
       assetId,
