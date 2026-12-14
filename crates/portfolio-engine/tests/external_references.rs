@@ -500,3 +500,17 @@ fn relay_preserves_acquisition_cost_across_two_transfers() {
     assert_eq!(a.realized_pnl, dec!(271));
     assert_eq!(a.unrealized_pnl_change, dec!(-18));
 }
+
+#[test]
+fn relay_inside_scope_realizes_only_movement_since_entry() {
+    let p = relay();
+    let scope = &["hub", "exit"];
+    check_gain(&p, scope, dec!(57));
+    // Entry prices were 50 and 58. Sale gain = 7 x (63 - 50) + 4 x (63 - 58).
+    // All nine remaining shares entered at 58 and now trade at 52.
+    let components = [MeasureProfile::Summary, MeasureProfile::Full].map(|profile| {
+        let a = result(&p, scope, profile).attribution;
+        (a.realized_pnl, a.unrealized_pnl_change)
+    });
+    assert_eq!(components, [(dec!(111), dec!(-54)); 2]);
+}
