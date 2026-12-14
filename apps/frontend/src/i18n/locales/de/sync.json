@@ -66,7 +66,7 @@
   "orphaned": {
     "restoreTitle": "Dieses Gerät zur Wiederherstellung der Synchronisierung verwenden",
     "restoreDescription": "Kein anderes verbundenes Gerät ist verfügbar. Wir starten die Synchronisierung mit den bereits auf diesem Gerät vorhandenen Daten neu.",
-    "confirmDescription": "Wir starten die Synchronisierung mit den bereits auf diesem Gerät vorhandenen Daten neu.",
+    "confirmDescription": "Wir starten die Synchronisierung mit den bereits auf diesem Gerät vorhandenen Daten neu. Deine gespeicherten Backups bleiben erhalten, aber Geräte ohne Backup-Zugriff benötigen möglicherweise deinen Wiederherstellungscode.",
     "restarting": "Wird neu gestartet..."
   },
   "untrusted": {
@@ -109,7 +109,7 @@
   },
   "reinit": {
     "title": "Synchronisierung von diesem Gerät aus neu einrichten?",
-    "description": "Die Daten auf diesem Gerät bleiben erhalten und werden zum Neustart der Synchronisierung verwendet. Andere verbundene Geräte müssen erneut verknüpft werden, und für den Zugriff auf Cloud-Backups von anderen Geräten ist dein Wiederherstellungsschlüssel erforderlich, bis er erneut geteilt wird.",
+    "description": "Wir starten die Synchronisierung mit den Daten dieses Geräts neu. Andere Geräte müssen erneut verknüpft werden. Deine gespeicherten Backups bleiben erhalten, aber Geräte ohne Backup-Zugriff benötigen möglicherweise deinen Wiederherstellungscode.",
     "notNow": "Nicht jetzt",
     "continue": "Fortfahren"
   },
