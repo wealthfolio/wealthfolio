@@ -218,9 +218,8 @@ pub(super) fn opening_money(first: &DailyValuation) -> (Decimal, Decimal) {
 }
 
 /// The money a period's returns open with from inception, in and out:
-/// the first day's flows as [`MeasureInputs::stamp_opening_flow`] left them
-/// (the day's close, when they are not what the day contributed), otherwise
-/// [`opening_money`].
+/// use the opening flows priced by [`MeasureInputs::stamp_opening_flow`]
+/// when available, otherwise [`opening_money`].
 pub(super) fn opening_capital(first: &DailyValuation) -> (Decimal, Decimal) {
     let flow = first.flow;
     if flow.source.has_known_amount() && !flow.inflow_base.is_zero() {
