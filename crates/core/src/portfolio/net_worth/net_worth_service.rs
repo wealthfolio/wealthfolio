@@ -802,11 +802,13 @@ impl NetWorthService {
                 continue;
             }
             // Classify the account by its netted cash, as a stored valuation is, so saving a
-            // valuation never moves money between Cash and Borrowing. Like the stored
-            // producer, convert each currency into the account currency first, then the
-            // account currency into the base currency.
+            // valuation never moves money between Cash and Borrowing. The sign comes from
+            // the balance in the account currency, as the stored producer nets it.
             let mut cash_rows: Vec<(String, Decimal)> = Vec::new();
+            let mut net_cash = Decimal::ZERO;
             let mut cash_complete = true;
+            // The rows below report their own missing rates; this pass only decides the sign.
+            let mut classification_fx = Vec::new();
             for (currency, &amount) in &snapshot.cash_balances {
                 if amount.is_zero() {
                     continue;
@@ -817,16 +819,16 @@ impl NetWorthService {
                     &account.currency,
                     date,
                     &format!("CASH:{}:{}", account.id, currency),
-                    &mut missing_fx,
+                    &mut classification_fx,
                 ) {
-                    Some(value) => cash_rows.push((currency.clone(), value)),
+                    Some(value) => net_cash += value,
                     None => cash_complete = false,
                 }
+                cash_rows.push((currency.clone(), amount));
             }
 
             // Only a fully converted balance can be confirmed as borrowed: with a currency
             // missing its rate, the sign of the account's cash is unknown.
-            let net_cash: Decimal = cash_rows.iter().map(|(_, value)| *value).sum();
             if cash_complete && net_cash < Decimal::ZERO {
                 if let Some(net_cash_base) = self.convert_value_to_base(
                     net_cash,
@@ -854,10 +856,10 @@ impl NetWorthService {
 
             // Name by account (with currency suffix) so the Cash drill-down
             // lists each account distinctly instead of repeating "Cash (USD)".
-            for (currency, value) in cash_rows {
+            for (currency, amount) in cash_rows {
                 let Some(cash_base) = self.convert_value_to_base(
-                    value,
-                    &account.currency,
+                    amount,
+                    &currency,
                     &base_currency,
                     date,
                     &format!("CASH:{}:{}", account.id, currency),
