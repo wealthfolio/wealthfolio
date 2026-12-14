@@ -17,6 +17,7 @@
     "explorer": {
       "lens_allocation": "배분",
       "lens_accounts": "계좌",
+      "accounts_not_type_filtered": "계좌 금액은 유형 필터를 따르지 않습니다. 보려면 필터를 해제해 주세요.",
       "lens_sectors": "섹터",
       "lens_regions": "지역",
       "lens_risk": "위험도",

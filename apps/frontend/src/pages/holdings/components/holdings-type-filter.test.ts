@@ -128,9 +128,11 @@ describe("holdings type filters", () => {
     expect(toHoldingTypeFilter([])).toBeUndefined();
   });
 
-  it("splits the cash pseudo-type out of the backend filter", () => {
+  it("sends cash balances through includeCash and keeps every key for securities", () => {
+    // A security in a custom category keyed like the cash sentinel matches locally, so the
+    // backend must keep the key too.
     expect(toHoldingTypeFilter(["ETF", CASH_HOLDING_TYPE_KEY])).toEqual({
-      assetTypes: ["ETF"],
+      assetTypes: ["ETF", CASH_HOLDING_TYPE_KEY],
       includeCash: true,
     });
     expect(toHoldingTypeFilter(["CASH"])).toEqual({ assetTypes: ["CASH"], includeCash: false });

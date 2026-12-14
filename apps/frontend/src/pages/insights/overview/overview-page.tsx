@@ -183,15 +183,18 @@ export function OverviewPage({
   const worksheetSourceVersion = `${holdingsUpdatedAt}:${driftUpdatedAt}:${effectiveTarget?.updatedAt ?? ""}`;
 
   const valueStrip = useMemo(() => {
-    // The valuation summary covers every holding, so a type filter sums the filtered holdings.
+    // The valuation summary covers every holding, so a type filter sums the filtered holdings,
+    // and counts only the accounts that hold them.
     if (holdingTypeFilter || !currentValuation?.summary) {
-      const strip = computeValueStrip(portfolioHoldings, accounts);
-      return currentValuation?.summary
-        ? { ...strip, accountsCount: currentValuation.summary.accountCount }
-        : strip;
+      return computeValueStrip(portfolioHoldings, accounts);
     }
     return valueStripFromCurrentSummary(currentValuation.summary, portfolioHoldings);
   }, [holdingTypeFilter, currentValuation?.summary, portfolioHoldings, accounts]);
+  // Per-account values cover every holding, and aggregated holdings don't split by account, so
+  // the account views can't follow a type filter.
+  const accountsUnavailableMessage = holdingTypeFilter
+    ? t("insights:insights.explorer.accounts_not_type_filtered")
+    : undefined;
   const valueStripUnavailable = isValueStripUnavailable({
     summaryStatus: currentValuation?.summary.valueStatus,
     isTypeFiltered: holdingTypeFilter !== undefined,
@@ -521,6 +524,7 @@ export function OverviewPage({
             <DrillableAccountChart
               isLoading={isLoading}
               isUnavailable={!isValuationComplete(currentValuation?.summary.valueStatus)}
+              unavailableMessage={accountsUnavailableMessage}
               accountIds={filteredAccountIds}
               accountValuations={currentValuation?.accounts}
             />
@@ -618,6 +622,7 @@ export function OverviewPage({
                 accounts={accounts}
                 accountIds={filteredAccountIds}
                 accountValuations={currentValuation?.accounts}
+                accountsUnavailableMessage={accountsUnavailableMessage}
                 currency={baseCurrency}
                 isLoading={isLoading}
                 onOpenAllocation={openAllocationSheet}
