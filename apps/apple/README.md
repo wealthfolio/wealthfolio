@@ -121,12 +121,13 @@ missing system framework or library to the `WealthfolioBridge` target's
 | Screen      | What it shows                                                                                                                                    |
 | ----------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
 | Onboarding  | Base currency and timezone, saved through the core.                                                                                              |
-| Dashboard   | Total value, period gain and return, scrubbable value chart with period selector and haptics, accounts with value and period performance.        |
+| Dashboard   | Investments: total value, period gain and return, scrubbable chart, shared periods, saved portfolio, accounts, top holdings and goals.           |
 | Holdings    | List with value, total return and weight, segment and search filters. Holding detail has key figures and price history.                          |
 | Accounts    | Grouped list. Detail has value, chart, performance and recent activities. Create, edit and delete. Broker-linked accounts are edited on desktop. |
 | Activities  | Paged list with search. Add, edit and delete for buy, sell, dividend, interest, deposit, withdrawal, fee and tax, with symbol search.            |
 | Performance | Portfolio or account, period selector, cumulative return chart, time-weighted, money-weighted and return-on-cost returns.                        |
-| Net Worth   | The dashboard's second page: current net worth, its change and history.                                                                          |
+| Net Worth   | The dashboard's second page: breakdown with changes, flow, category detail, monthly pace and momentum.                                           |
+| Spending    | The third page, when Spending is turned on: cash flow, bars, categories, budget, recent activity and events.                                     |
 | Add-ons     | Store, installed add-ons and their pages. See [docs/addons.md](docs/addons.md).                                                                  |
 | Profiles    | Choosing a profile and entering its password at launch.                                                                                          |
 | Settings    | Base currency, timezone, region and formats, appearance, return method, privacy, accounts, add-ons, market data provider status, about.          |

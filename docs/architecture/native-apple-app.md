@@ -292,6 +292,12 @@ All period took about three times as long in a debug build.
 - The one baseline so far, on a Mac: the dashboard's six core calls for the All
   period (1,354 points) took about 0.25 s together in a release build and 0.7 s
   in debug. Nothing has been measured on an iPhone.
+- Dashboard, 14 December 2026, release build on a Mac with a 43 MB demo database
+  and 1,315 days of history. Switching Investments to All took 139 ms before
+  each part loaded on its own, and 38 ms after. In the iPhone simulator that
+  switch's longest frame went from 116 to 74 ms, and page swipes stayed under 36
+  ms. At launch the longest stall is about 250 ms, up from about 135 ms, because
+  the pages draw more.
 - Run long reads off the main thread. The bridge already does this for exported
   async calls.
 

@@ -36,7 +36,8 @@ typed bindings with async methods. No JSON crosses the boundary.
 
 ## API
 
-`WealthfolioCore` (`src/api.rs`) exposes the methods below. Each one names the
+`WealthfolioCore` (`src/api.rs`, with the dashboard pages in `src/dashboard.rs`,
+`src/net_worth.rs` and `src/spending.rs`) exposes the methods below. Each one names the
 desktop command it mirrors.
 
 | Area | Methods |
@@ -45,7 +46,9 @@ desktop command it mirrors.
 | Settings | `get_settings`, `update_settings` (recalculates on base currency or timezone change), `period_range` |
 | Accounts | `list_accounts`, `list_portfolio_accounts`, `get_account`, `create_account`, `update_account`, `delete_account` |
 | Portfolio | `get_current_valuation`, `get_valuation_history`, `get_performance`, `get_account_performances`, `get_group_performances`, `get_holdings`, `get_holding`, `get_price_history`, `refresh_portfolio` |
-| Net worth | `get_net_worth`, `get_net_worth_history` (with the period's change, on the web tab's rules) |
+| Dashboard | `today`, `portfolio_period`, `spending_period`, `get_dashboard_valuation`, `list_saved_portfolios`, `get_dashboard_goals` |
+| Net worth | `get_net_worth`, `get_net_worth_history` (with each row's change, the pace and the momentum), `get_net_worth_trend`, `get_net_worth_flow`, `get_investment_classes`, `get_class_holdings`, `get_mortgage_links`, `link_mortgage` |
+| Spending | `is_spending_enabled`, `get_spending_overview`, `get_budget_card`, `get_recent_spending`, `get_spending_event` |
 | Activities | `search_activities`, `get_activity`, `create_activity`, `update_activity`, `trade_total`, `delete_activity`, `search_symbols` |
 | Market data | `get_market_data_providers` |
 

@@ -9,6 +9,10 @@ Compared on 14 December 2026: the current app at `main` (`7d5a4d216`) against
 the native app at `f1290aa67`. It comes from reading the code, not from using
 the apps side by side.
 
+The three dashboard pages were then compared on 14 December 2026 with both apps
+running on the same demo data, on an iPhone and an iPad simulator. Their lines
+say what was not seen there. The Mac app was built but not looked at.
+
 ## How to use this list
 
 - A ticked box works in the native app. "Partly" says what is missing and stays
@@ -40,7 +44,8 @@ An edit keeps their stored values.
 
 **Getting around**
 
-- [x] Sidebar on Mac, with expand and collapse
+- [x] Sidebar on iPad and Mac, with expand and collapse
+- [ ] Search button and profile menu in the sidebar
 - [x] iPhone tabs, each with its own page stack
 - [x] Swipe between dashboard pages, and pick one from the header
 - [x] Add-on pages in the sidebar and in More
@@ -52,7 +57,7 @@ An edit keeps their stored values.
       first pin takes the Holdings tab
 - [ ] Floating navigation bar instead of the sidebar (wide)
 - [ ] Focus mode, which hides all navigation (wide)
-- [ ] Reopen on the last dashboard page
+- [x] Reopen on the last dashboard page
 - [ ] Links that open a given tab, and older paths that add-ons may still use
 - [ ] Warning before leaving unsaved edits
 - [ ] Several windows on iPad (declared in the Tauri app; check how it behaves)
@@ -119,39 +124,47 @@ An edit keeps their stored values.
 - [x] Preset periods
 - [x] Accounts with value and return, in groups that expand
 - [x] Empty state that leads to adding an account
-- [ ] Period gain and return. Partly: it doesn't name a fallback method, or hide
-      the gain when history is incomplete
-- [ ] One period shared by the dashboard pages, and remembered
-- [ ] A specific month, year or date range, and previous or next period
-- [ ] Net deposits on the chart. Partly: only in the Mac tooltip
-- [ ] Show one saved portfolio: search, remember, fall back when it is deleted
-- [ ] Actions: add transaction, sync brokers, sync devices, update prices,
-      refresh full history, Data health
-- [ ] Grouped or flat accounts. Partly: the choice isn't saved
-- [ ] The reason a return is missing. A failure in one part shouldn't fail the
-      whole dashboard
-- [ ] Top holdings on iPhone. Built on iPad and Mac, without option details and
-      the incomplete-holdings notice
-- [ ] Up to five goals with progress, create the first one, view all
-- [ ] "As of" time and data notices (wide)
+- [ ] Period gain and return, with how it is worked out and a choice of method.
+      Built. Not seen, because the demo data has no such case: the name of a
+      fallback method, and the gain hidden when history is incomplete
+- [x] One period shared by the dashboard pages, and remembered
+- [x] A specific month, year or date range, and previous or next period
+- [x] Net deposits on the chart
+- [ ] Show one saved portfolio, and remember it. Partly: no search in the menu.
+      Falling back when it is deleted is built but not seen
+- [ ] Actions. Partly: add transaction, update prices and refresh full history
+      work. Syncing brokers and devices needs Connect, and Data health needs its
+      page
+- [x] Grouped or flat accounts, remembered
+- [x] The reason a return is missing
+- [ ] A failure in one part doesn't fail the whole dashboard. Built and unit
+      tested, not seen in the app
+- [ ] Top holdings. Built on every device. Not seen: option details and the
+      incomplete-holdings notice
+- [ ] Up to five goals with progress. Partly: "View all", creating the first one
+      and opening one need the Goals screen
+- [ ] "As of" time and data notices. Partly: the time is in the actions menu.
+      The notices need Data health
 
 **Net Worth**
 
 - [x] Net worth, and assets and liabilities by category
-- [ ] Change over the period. Partly: no "New" or multiple for very large
-      changes
-- [ ] Assets and liabilities in the chart reading. Partly: net worth only
-- [ ] Specific month, year or date range, and stepping
-- [ ] Each row's share and change, sections that collapse, the total, and a
-      "known subtotal" when data is incomplete
-- [ ] Composition bar
-- [ ] Flow diagram, shown or hidden, with detail for each part
-- [ ] Investments by class, then sub-category, then holding
-- [ ] Category detail: value, change, trend and items
-- [ ] Monthly pace against the 12-month average, with what drove it
-- [ ] Momentum against the prior period
+- [ ] Change over the period, with "New" or a multiple for very large changes.
+      Built. The multiple was not seen
+- [x] Assets and liabilities in the chart reading
+- [x] Specific month, year or date range, and stepping
+- [ ] Each row's share and change, sections that collapse, and the total. The
+      "known subtotal" for incomplete data is built but not seen
+- [x] Composition bar
+- [x] Flow diagram, shown or hidden, with detail for each part
+- [x] Investments by class, then sub-category, then holding
+- [ ] Category detail: value, change, trend and items. Partly: items don't open,
+      because property and liability pages don't exist
+- [x] Monthly pace against the 12-month average, with what drove it
+- [x] Momentum against the prior period
 - [ ] Needs attention: missing rate or valuation, values older than 90 days,
-      mortgages not linked to a property
+      mortgages not linked to a property. Built, but not seen: the demo data
+      needs none. Updating an old value needs the asset sheets
 - [ ] Add an asset or liability, and manage them
 
 **Spending** is under [Spending](#spending).
@@ -518,12 +531,18 @@ An edit keeps their stored values.
 
 **Dashboard page**
 
-- [ ] Spent in a period, against the prior one, with stepping
-- [ ] Bars with average and comparison. Tap one for its transactions
-- [ ] Income, spending, saving and net
-- [ ] Where it went, as a list or map
-- [ ] Budget, events, recent activity and "worth a look" cards
-- [ ] Add an expense or income, or transfer
+- [x] Spent in a period, against the prior one, with stepping
+- [ ] Bars with average and comparison. Partly: tapping one for its transactions
+      needs the Transactions screen
+- [x] Income, spending, saving and net
+- [ ] Where it went, as a list or map. Partly: opening a category needs the
+      Transactions screen
+- [ ] Budget, events, recent activity and "worth a look" cards. Partly: they
+      show their figures, but managing the budget, creating or opening an event,
+      opening a transaction, creating rules and asking the assistant need their
+      screens. Those links lead to the "not here yet" page
+- [ ] Add an expense or income, or transfer. Partly: "Add transaction" opens the
+      plain activity form
 
 **Transactions**
 
@@ -724,13 +743,19 @@ call the same code. Check first whether the core already has one. Paths start at
 | Assistant         | `features/ai-assistant/hooks/use-chat-import-session.ts`, `features/ai-assistant/hooks/use-chat-runtime.ts`, the tool helpers in `features/ai-assistant/components/tool-uis/`                                                                                                                 |
 | Themes            | `themes/gain-colors.ts`, `themes/selection.ts`, `themes/text-size.ts`                                                                                                                                                                                                                         |
 
+The rules behind the dashboard pages are in Rust: shared periods, the period's
+gain and net worth change, pace, momentum and flow in `crates/core`, and the
+Spending page's comparison, bars, categories, budget card, event card and recent
+days in `crates/spending/src/dashboard`. The web app still runs its own copies.
+
 Some messages are recognized by their English text, such as broker sync errors
 and some performance warnings. The native app needs codes for those.
 
 ## Not checked
 
-- Neither app was run for this list, so small conditions may be missing. Go
-  through each screen in the current app before ticking its last box.
+- Apart from the dashboard pages, neither app was run for this list, so small
+  conditions may be missing. Go through each screen in the current app before
+  ticking its last box.
 - The detail for budgets, price import, loan sheets and the asset edit sheet
   comes mostly from their labels.
 - Work merged to `main` after `7d5a4d216` isn't included.
