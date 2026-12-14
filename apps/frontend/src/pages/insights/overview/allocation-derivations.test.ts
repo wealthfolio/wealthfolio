@@ -89,6 +89,23 @@ describe("allocation dashboard derivations", () => {
     expect(computeValueStrip([], []).unrealizedPnl).toBe(0);
   });
 
+  it("counts the accounts behind aggregated holdings", () => {
+    const base = {
+      holdingType: "security" as const,
+      localCurrency: "USD",
+      localValue: 10,
+      baseValue: 10,
+    };
+    const aggregated = {
+      ...holding({ ...base, id: "agg", accountId: "TOTAL" }),
+      sourceAccountIds: ["a", "b"],
+    };
+    const single = holding({ ...base, id: "single", accountId: "c" });
+
+    expect(computeValueStrip([aggregated], []).accountsCount).toBe(2);
+    expect(computeValueStrip([aggregated, single], []).accountsCount).toBe(3);
+  });
+
   describe("value strip availability", () => {
     const priced = holding({
       id: "stock",

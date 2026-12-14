@@ -183,12 +183,10 @@ export function OverviewPage({
   const worksheetSourceVersion = `${holdingsUpdatedAt}:${driftUpdatedAt}:${effectiveTarget?.updatedAt ?? ""}`;
 
   const valueStrip = useMemo(() => {
-    // The valuation summary covers every holding, so a type filter sums the filtered holdings.
+    // The valuation summary covers every holding, so a type filter sums the filtered holdings,
+    // and counts only the accounts that hold them.
     if (holdingTypeFilter || !currentValuation?.summary) {
-      const strip = computeValueStrip(portfolioHoldings, accounts);
-      return currentValuation?.summary
-        ? { ...strip, accountsCount: currentValuation.summary.accountCount }
-        : strip;
+      return computeValueStrip(portfolioHoldings, accounts);
     }
     return valueStripFromCurrentSummary(currentValuation.summary, portfolioHoldings);
   }, [holdingTypeFilter, currentValuation?.summary, portfolioHoldings, accounts]);

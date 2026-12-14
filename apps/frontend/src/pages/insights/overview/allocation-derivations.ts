@@ -148,7 +148,12 @@ export function computeValueStrip(holdings: Holding[], accounts: Account[]): Val
   for (const holding of holdings) {
     const base = num(holding.marketValue?.base);
     total += base;
-    if (holding.accountId) accountIds.add(holding.accountId);
+    // Aggregated holdings carry a synthetic accountId; their accounts are in sourceAccountIds.
+    if (holding.sourceAccountIds?.length) {
+      for (const accountId of holding.sourceAccountIds) accountIds.add(accountId);
+    } else if (holding.accountId) {
+      accountIds.add(holding.accountId);
+    }
     const currency = holding.localCurrency || holding.baseCurrency;
     byCurrency.set(currency, (byCurrency.get(currency) ?? 0) + base);
 
