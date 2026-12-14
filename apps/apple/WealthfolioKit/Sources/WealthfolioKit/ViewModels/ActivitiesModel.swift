@@ -105,6 +105,9 @@ public enum ActivityKind: String, CaseIterable, Identifiable, Sendable {
 @Observable
 public final class ActivityFormModel {
     public let existingId: String?
+    /// Flagged for review; saving a trade clears the flag, since the form
+    /// shows its total.
+    public let needsReview: Bool
     public var accountId: String
     public var kind: ActivityKind
     public var date: Date
@@ -112,10 +115,16 @@ public final class ActivityFormModel {
     public var assetLabel: String?
     public var quantity: Decimal?
     public var unitPrice: Decimal?
+    /// The amount, or for a trade the user's own total (`hasCustomTotal`).
     public var amount: Decimal?
     public var fee: Decimal?
     public var currency: String
     public var notes: String
+    /// The trade being edited keeps the total in `amount`; otherwise the core
+    /// calculates it.
+    public var hasCustomTotal = false
+    /// What the trade's numbers add up to, from the core.
+    public private(set) var calculatedTotal: Decimal?
     public private(set) var isSaving = false
     public private(set) var errorMessage: String?
 
@@ -125,6 +134,7 @@ public final class ActivityFormModel {
 
     public init(existing: ActivityRecord?, defaultAccount: AccountRecord?, timeZone: TimeZone) {
         existingId = existing?.id
+        needsReview = existing?.needsReview ?? false
         accountId = existing?.accountId ?? defaultAccount?.id ?? ""
         // New activities start as a buy. The list opens the form only for the
         // types above, so an existing activity keeps its own.
@@ -193,9 +203,50 @@ public final class ActivityFormModel {
         }
     }
 
-    /// The activity date as a local calendar day; the core reads it in the
-    /// settings timezone, like the web form's date-only input.
-    private func input(timeZone: TimeZone) -> ActivityInput {
+    /// An edited trade shows its total; a new one's is calculated on saving.
+    public var showsTotal: Bool { isEditing && kind.isTrade }
+
+    /// Reads the stored trade's total before the form opens, so a custom one
+    /// is kept.
+    public func loadTotal(core: any WealthfolioCoreProtocol, timeZone: TimeZone) async {
+        guard let existingId, kind.isTrade else { return }
+        do {
+            let total = try await core.tradeTotal(activityId: existingId, input: input(timeZone: timeZone))
+            hasCustomTotal = total.storedIsCustom
+            calculatedTotal = total.calculated
+        } catch {
+            // Unknown: keep the stored total rather than replace it.
+            hasCustomTotal = amount != nil
+        }
+    }
+
+    /// The numbers a trade's total is calculated from.
+    public struct TotalInputs: Hashable, Sendable {
+        let kind: ActivityKind
+        let asset: AssetSelection?
+        let quantity: Decimal?
+        let unitPrice: Decimal?
+        let fee: Decimal?
+        let currency: String
+    }
+
+    public var totalInputs: TotalInputs {
+        TotalInputs(
+            kind: kind, asset: asset, quantity: quantity, unitPrice: unitPrice, fee: fee, currency: currency
+        )
+    }
+
+    /// Follows the edited numbers; debounced by the caller.
+    public func updateCalculatedTotal(core: any WealthfolioCoreProtocol, timeZone: TimeZone) async {
+        guard let existingId, kind.isTrade else { return }
+        let total = try? await core.tradeTotal(activityId: existingId, input: input(timeZone: timeZone))
+        guard !Task.isCancelled else { return }
+        calculatedTotal = total?.calculated
+    }
+
+    /// The activity date as a local calendar day. The core reads it in the
+    /// settings timezone and keeps a stored activity's time of day.
+    func input(timeZone: TimeZone) -> ActivityInput {
         let trimmedNotes = notes.trimmingCharacters(in: .whitespacesAndNewlines)
         return ActivityInput(
             accountId: accountId,
@@ -204,7 +255,7 @@ public final class ActivityFormModel {
             asset: kind.needsAsset ? asset : nil,
             quantity: kind.isTrade ? quantity : nil,
             unitPrice: kind.isTrade ? unitPrice : nil,
-            amount: kind.isTrade ? nil : amount,
+            amount: kind.isTrade && !hasCustomTotal ? nil : amount,
             fee: fee,
             currency: currency.uppercased(),
             notes: trimmedNotes.isEmpty ? nil : trimmedNotes

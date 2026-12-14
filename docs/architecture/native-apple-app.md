@@ -362,8 +362,8 @@ switch. All of it is proposed.
 
 ## Order of work
 
-1. Fix the three ways the activity form can change saved data. They are first on
-   the [parity list](native-apple-parity.md#fix-first).
+1. Done: fix the three ways the activity form could change saved data. They are
+   first on the [parity list](native-apple-parity.md#fix-first).
 2. Decide the oldest supported system, and bring this branch up to date with
    `main`.
 3. Test the two untested links to existing data: keychain access and the iPhone

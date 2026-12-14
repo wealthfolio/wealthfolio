@@ -128,7 +128,9 @@ struct ActivityFormView: View {
             guard model == nil, let core = app.core else { return }
             accounts = (try? await core.listAccounts(includeArchived: false)) ?? []
             let defaultAccount = accounts.first(where: \.isDefault) ?? accounts.first
-            model = ActivityFormModel(existing: existing, defaultAccount: defaultAccount, timeZone: app.timeZone)
+            let form = ActivityFormModel(existing: existing, defaultAccount: defaultAccount, timeZone: app.timeZone)
+            await form.loadTotal(core: core, timeZone: app.timeZone)
+            model = form
         }
     }
 
@@ -182,6 +184,9 @@ struct ActivityFormView: View {
                     DecimalField(L10n.t("native:amount"), value: $model.amount)
                 }
                 DecimalField(L10n.t("native:fee"), value: $model.fee)
+                if model.showsTotal {
+                    totalRows(model)
+                }
                 CurrencyPicker(title: L10n.t("native:currency"), selection: $model.currency)
                 TextField(L10n.t("native:notes"), text: $model.notes, axis: .vertical)
             }
@@ -196,6 +201,11 @@ struct ActivityFormView: View {
             try? await Task.sleep(for: .milliseconds(350))
             guard !Task.isCancelled, let core = app.core else { return }
             await model.searchSymbols(core: core)
+        }
+        .task(id: model.totalInputs) {
+            try? await Task.sleep(for: .milliseconds(200))
+            guard !Task.isCancelled, let core = app.core else { return }
+            await model.updateCalculatedTotal(core: core, timeZone: app.timeZone)
         }
         .toolbar {
             ToolbarItem(placement: .cancellationAction) {
@@ -215,6 +225,30 @@ struct ActivityFormView: View {
             }
         }
         .sensoryFeedback(.error, trigger: model.errorMessage)
+    }
+
+    /// The trade's total: the user's own, which stays until they drop it, or
+    /// the calculated one.
+    @ViewBuilder
+    private func totalRows(_ model: ActivityFormModel) -> some View {
+        @Bindable var model = model
+        let title = L10n.t(model.kind == .buy ? "activity:form.total_debit" : "activity:form.total_credit")
+        let calculated = app.formatter.amount(model.calculatedTotal, currency: model.currency)
+        if model.hasCustomTotal {
+            DecimalField(title, value: $model.amount)
+            if model.calculatedTotal != nil {
+                Button(L10n.t("activity:form.use_calculated_total", calculated)) {
+                    model.hasCustomTotal = false
+                }
+            }
+        } else {
+            LabeledContent(title, value: calculated)
+        }
+        if model.needsReview {
+            Label(L10n.t("activity:detail.needs_review"), ph: "ph-warning-circle", size: 16)
+                .font(.subheadline)
+                .foregroundStyle(Theme.mutedForeground)
+        }
     }
 }
 

@@ -370,6 +370,171 @@ fn an_edit_keeps_the_values_the_form_leaves_empty() {
     assert_eq!(edited.fx_rate, Some(fx_rate));
 }
 
+/// A buy of 10 ACME at 100, with the total the caller gives it.
+fn buy(
+    account_id: &str,
+    activity_date: &str,
+    quantity: i64,
+    fee: Option<i64>,
+    amount: Option<i64>,
+) -> ActivityInput {
+    ActivityInput {
+        account_id: account_id.into(),
+        activity_type: "BUY".into(),
+        subtype: None,
+        activity_date: activity_date.into(),
+        asset: Some(AssetSelection {
+            symbol: Some("ACME".into()),
+            name: Some("Acme Corp".into()),
+            quote_currency: Some("USD".into()),
+            quote_mode: Some("MANUAL".into()),
+            ..AssetSelection::default()
+        }),
+        quantity: Some(d(quantity)),
+        unit_price: Some(d(100)),
+        amount: amount.map(d),
+        fee: fee.map(d),
+        tax: None,
+        currency: "USD".into(),
+        fx_rate: None,
+        notes: None,
+    }
+}
+
+impl Fixture {
+    fn create(&self, input: ActivityInput) -> String {
+        self.block_on(self.core.create_activity(input))
+            .expect("activity created")
+    }
+
+    /// Saves the edit and returns the activity as the list then shows it.
+    fn edit(&self, id: &str, input: ActivityInput) -> ActivityRecord {
+        self.block_on(self.core.update_activity(id.into(), input))
+            .expect("update");
+        self.block_on(self.core.get_activity(id.into()))
+            .expect("get")
+            .expect("exists")
+    }
+}
+
+fn instant(record: &ActivityRecord) -> chrono::DateTime<chrono::FixedOffset> {
+    chrono::DateTime::parse_from_rfc3339(&record.date).expect("stored instant")
+}
+
+#[test]
+fn an_edit_keeps_the_time_of_day() {
+    let fixture = Fixture::new();
+    fixture.set_up_usd();
+    fixture
+        .block_on(fixture.core.update_settings(SettingsPatch {
+            timezone: Some("America/New_York".into()),
+            ..SettingsPatch::default()
+        }))
+        .expect("timezone saved");
+    let account = fixture.account("Brokerage");
+    let id = fixture.create(buy(&account.id, "2025-01-03T15:45:30Z", 10, None, None));
+
+    // The form sends the day it shows, so an edit that leaves it alone keeps
+    // the stored instant.
+    let edited = fixture.edit(&id, buy(&account.id, "2025-01-03", 20, None, None));
+    assert_eq!(edited.quantity, Some(d(20)));
+    assert_eq!(
+        instant(&edited).to_utc().to_rfc3339(),
+        "2025-01-03T15:45:30+00:00"
+    );
+
+    // Another day keeps the local time, 10:45:30, across the clock change.
+    let moved = fixture.edit(&id, buy(&account.id, "2025-07-03", 20, None, None));
+    assert_eq!(
+        instant(&moved).to_utc().to_rfc3339(),
+        "2025-07-03T14:45:30+00:00"
+    );
+
+    // An instant is stored as sent.
+    let timed = fixture.edit(
+        &id,
+        buy(&account.id, "2025-07-04T09:00:00Z", 20, None, None),
+    );
+    assert_eq!(
+        instant(&timed).to_utc().to_rfc3339(),
+        "2025-07-04T09:00:00+00:00"
+    );
+}
+
+#[test]
+fn moving_a_date_only_activity_stays_on_the_chosen_day() {
+    let fixture = Fixture::new();
+    fixture.set_up_usd();
+    // Summer time starts between the two days. The date-only instant is UTC
+    // midnight, 01:00 in winter: kept as a local time it would fall on the
+    // day before in UTC.
+    fixture
+        .block_on(fixture.core.update_settings(SettingsPatch {
+            timezone: Some("Europe/Paris".into()),
+            ..SettingsPatch::default()
+        }))
+        .expect("timezone saved");
+    let account = fixture.account("Brokerage");
+    let id = fixture.create(buy(&account.id, "2025-01-03", 10, None, None));
+    let moved = fixture.edit(&id, buy(&account.id, "2025-07-03", 10, None, None));
+    assert_eq!(
+        instant(&moved).to_utc().to_rfc3339(),
+        "2025-07-03T00:00:00+00:00"
+    );
+}
+
+#[test]
+fn clearing_a_fee_removes_it() {
+    let fixture = Fixture::new();
+    fixture.set_up_usd();
+    let account = fixture.account("Brokerage");
+    let id = fixture.create(buy(&account.id, "2025-01-03", 10, Some(5), None));
+
+    let edited = fixture.edit(&id, buy(&account.id, "2025-01-03", 10, None, None));
+    assert_eq!(edited.fee.unwrap_or_default(), d(0));
+    assert_eq!(edited.amount, Some(d(1_000)));
+    assert!(!edited.needs_review);
+}
+
+#[test]
+fn a_trade_edit_keeps_or_drops_a_custom_total_as_the_form_says() {
+    let fixture = Fixture::new();
+    fixture.set_up_usd();
+    let core = &fixture.core;
+    let account = fixture.account("Brokerage");
+    // The broker's total is 12 above 10 x 100 plus the fee.
+    let id = fixture.create(buy(&account.id, "2025-01-03", 10, Some(5), Some(1_017)));
+
+    let stored = fixture
+        .block_on(core.trade_total(
+            id.clone(),
+            buy(&account.id, "2025-01-03", 10, Some(5), None),
+        ))
+        .expect("total");
+    assert_eq!(stored.calculated, Some(d(1_005)));
+    assert!(stored.stored_is_custom);
+
+    // The form shows the custom total and sends it back: it stays, and the
+    // save is the review.
+    let kept = fixture.edit(
+        &id,
+        buy(&account.id, "2025-01-03", 20, Some(5), Some(1_017)),
+    );
+    assert_eq!(kept.quantity, Some(d(20)));
+    assert_eq!(kept.amount, Some(d(1_017)));
+    assert!(!kept.needs_review);
+
+    // Without a total the core calculates it, and has nothing to flag.
+    let calculated = fixture.edit(&id, buy(&account.id, "2025-01-03", 20, Some(5), None));
+    assert_eq!(calculated.amount, Some(d(2_005)));
+    assert!(!calculated.needs_review);
+    let stored = fixture
+        .block_on(core.trade_total(id, buy(&account.id, "2025-01-03", 30, Some(5), None)))
+        .expect("total");
+    assert_eq!(stored.calculated, Some(d(3_005)));
+    assert!(!stored.stored_is_custom);
+}
+
 #[test]
 fn a_portfolio_update_refreshes_stored_goal_progress() {
     let fixture = Fixture::new();

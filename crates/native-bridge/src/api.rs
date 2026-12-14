@@ -17,7 +17,10 @@ use wealthfolio_core::{
         account_supports_portfolio_scope, AccountPurpose, AccountServiceTrait, AccountUpdate,
         NewAccount,
     },
-    activities::{ActivityServiceTrait, ActivityUpdate, NewActivity, Sort},
+    activities::{
+        ActivityServiceTrait, ActivityStatus, ActivityUpdate, NewActivity, Sort, ACTIVITY_TYPE_BUY,
+        ACTIVITY_TYPE_SELL,
+    },
     performance::{
         calculate_performance_summary_batch_for_accounts, empty_performance_metrics,
         performance_account_ids_from_map, performance_account_tracking_modes_from_map,
@@ -33,7 +36,10 @@ use wealthfolio_core::{
     quotes::MarketSyncMode,
     secrets::SecretStore,
     settings::{SettingsServiceTrait, SettingsUpdate},
-    utils::time_utils::{local_date_range_utc_bounds, parse_user_timezone_or_default, user_today},
+    utils::time_utils::{
+        local_date_range_utc_bounds, move_activity_to_day, parse_user_timezone_or_default,
+        user_today,
+    },
 };
 use wealthfolio_storage_sqlite::db::{DatabaseOwner, WriteHandle, WriterTask};
 
@@ -104,6 +110,45 @@ fn parse_date(value: Option<&str>, label: &str) -> BridgeResult<Option<NaiveDate
                 .map_err(|_| BridgeError::validation(format!("Invalid {label} '{text}'")))
         })
         .transpose()
+}
+
+fn parse_bare_date(text: &str) -> Option<NaiveDate> {
+    NaiveDate::parse_from_str(text.trim(), "%Y-%m-%d").ok()
+}
+
+/// A trade's total is calculated unless the user gives one.
+fn is_trade(activity_type: &str) -> bool {
+    matches!(activity_type, ACTIVITY_TYPE_BUY | ACTIVITY_TYPE_SELL)
+}
+
+/// The core update an edit form's input stands for (see `ActivityInput`).
+fn activity_update(activity_id: String, input: ActivityInput) -> ActivityUpdate {
+    let amount = if is_trade(&input.activity_type) {
+        Some(input.amount)
+    } else {
+        input.amount.map(Some)
+    };
+    ActivityUpdate {
+        unlink_transfer_pair_id: None,
+        split_review: None,
+        id: activity_id,
+        account_id: input.account_id,
+        asset: input.asset.map(Into::into),
+        activity_type: input.activity_type,
+        subtype: input.subtype,
+        activity_date: input.activity_date,
+        quantity: input.quantity.map(Some),
+        unit_price: input.unit_price.map(Some),
+        currency: input.currency,
+        fee: Some(input.fee),
+        tax: input.tax.map(Some),
+        amount,
+        status: None,
+        needs_review: None,
+        notes: Some(input.notes),
+        fx_rate: input.fx_rate.map(Some),
+        metadata: None,
+    }
 }
 
 /// The start the web's interval selector gives the ALL period.
@@ -1036,37 +1081,41 @@ impl WealthfolioCore {
         .await
     }
 
-    /// `update_activity`: a number the form sends replaces the stored value
-    /// and an empty one keeps it, as the web form's `toDecimalPayload` does.
-    /// Notes are replaced as typed, so clearing them clears them.
+    /// `update_activity`, with the web form's rules for what an empty field
+    /// means (see `ActivityInput`).
     pub async fn update_activity(
         &self,
         activity_id: String,
         input: ActivityInput,
     ) -> BridgeResult<String> {
         self.run(move |context| async move {
-            let activity = ActivityUpdate {
-                unlink_transfer_pair_id: None,
-                split_review: None,
-                id: activity_id,
-                account_id: input.account_id,
-                asset: input.asset.map(Into::into),
-                activity_type: input.activity_type,
-                subtype: input.subtype,
-                activity_date: input.activity_date,
-                quantity: input.quantity.map(Some),
-                unit_price: input.unit_price.map(Some),
-                currency: input.currency,
-                fee: input.fee.map(Some),
-                tax: input.tax.map(Some),
-                amount: input.amount.map(Some),
-                status: None,
-                needs_review: None,
-                notes: Some(input.notes),
-                fx_rate: input.fx_rate.map(Some),
-                metadata: None,
-            };
+            let existing = context.activity_service.get_activity(&activity_id)?;
+            let mut activity = activity_update(activity_id, input);
+            if let Some(day) = parse_bare_date(&activity.activity_date) {
+                let tz = parse_user_timezone_or_default(&context.timezone());
+                activity.activity_date =
+                    move_activity_to_day(existing.activity_date, day, tz).to_rfc3339();
+            }
+            // The form shows a trade's total, so saving it is the review, as
+            // on the web. A draft stays in review until it is approved.
+            if is_trade(&activity.activity_type) && existing.status != ActivityStatus::Draft {
+                activity.needs_review = Some(false);
+            }
             Ok(context.activity_service.update_activity(activity).await?.id)
+        })
+        .await
+    }
+
+    /// The total of a trade being edited: what `input` adds up to, and whether
+    /// the stored total is the user's own. Writes nothing.
+    pub async fn trade_total(
+        &self,
+        activity_id: String,
+        input: ActivityInput,
+    ) -> BridgeResult<TradeTotalRecord> {
+        self.run(move |context| async move {
+            let update = activity_update(activity_id, input);
+            Ok(context.activity_service.trade_total(&update)?.into())
         })
         .await
     }

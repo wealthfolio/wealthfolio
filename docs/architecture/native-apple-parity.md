@@ -25,19 +25,16 @@ the apps side by side.
 
 ## Fix first
 
-These can change saved data today, so they come before any new screen. All three
-are confirmed in the code.
+These could change saved data, so they came before any new screen. All are fixed
+on this branch and covered by tests in `crates/native-bridge`.
 
-- [ ] Editing an activity keeps its time of day. The form sends only the date,
-      so the saved time is lost
-      (`WealthfolioKit/…/ViewModels/ActivitiesModel.swift`).
-- [ ] Clearing a fee saves as no fee. The bridge reads an empty fee, tax, amount
-      or rate as "no change" (`update_activity` in
-      `crates/native-bridge/src/api.rs`).
-- [ ] The form shows what it doesn't support yet: subtype, tax, exchange rate,
-      option contract and custom total. Editing the price or quantity of a trade
-      with a custom total makes the core replace that total and flag the
-      activity for review, and the app shows neither.
+- [x] Editing an activity keeps its time of day, also when the day changes
+- [x] Clearing a fee saves as no fee
+- [x] Editing a trade shows its total. One the user or a broker set stays until
+      they choose the calculated one
+
+The form still doesn't show the subtype, tax, exchange rate or option contract.
+An edit keeps their stored values.
 
 ## Shell and navigation
 
@@ -306,7 +303,8 @@ are confirmed in the code.
 **Needs review**
 
 - [ ] Banner with the count. Open only those rows
-- [ ] Reasons on each row. Saving marks it reviewed
+- [ ] Reasons on each row. Saving marks it reviewed. Partly: the trade form
+      shows the flag and clears it
 - [ ] Approve several at once (wide)
 
 **Editable grid** (wide)
@@ -340,7 +338,8 @@ are confirmed in the code.
       contracts, premium, multiplier, open or close
 - [ ] Bonds
 - [ ] Sell short and buy to cover
-- [ ] Calculated or custom total
+- [ ] Calculated or custom total. Partly: an edit keeps or drops a custom total,
+      but the form can't set a new one
 - [ ] Available quantity and Sell all
 - [ ] Warnings for selling or covering too much
 - [ ] Dividend. Partly: no tax, no gross and received amounts, no reinvested or

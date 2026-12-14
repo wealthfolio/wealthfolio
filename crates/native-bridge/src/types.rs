@@ -572,15 +572,18 @@ impl From<AssetSelection> for wealthfolio_core::activities::AssetResolutionInput
     }
 }
 
-/// An activity as the form edits it. On update, every field replaces the
-/// stored value (a `None` amount clears it).
+/// An activity as the form edits it. On update, the fields the form shows
+/// replace the stored ones: an empty fee or notes clears them, and an empty
+/// amount asks the core to calculate a trade's total. An empty subtype, asset,
+/// quantity, price, tax or exchange rate keeps the stored value.
 #[derive(Debug, Clone, uniffi::Record)]
 pub struct ActivityInput {
     pub account_id: String,
     pub activity_type: String,
     #[uniffi(default = None)]
     pub subtype: Option<String>,
-    /// `YYYY-MM-DD` (read in the settings timezone) or an RFC 3339 instant.
+    /// `YYYY-MM-DD` (read in the settings timezone) or an RFC 3339 instant. On
+    /// update, a day keeps the stored time of day.
     pub activity_date: String,
     #[uniffi(default = None)]
     pub asset: Option<AssetSelection>,
@@ -599,6 +602,24 @@ pub struct ActivityInput {
     pub fx_rate: Option<Decimal>,
     #[uniffi(default = None)]
     pub notes: Option<String>,
+}
+
+/// A trade's total as its edit form shows it.
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct TradeTotalRecord {
+    /// What the edited numbers add up to; `None` while they are incomplete.
+    pub calculated: Option<Decimal>,
+    /// The stored total is the user's own, not the calculated one.
+    pub stored_is_custom: bool,
+}
+
+impl From<wealthfolio_core::activities::TradeTotal> for TradeTotalRecord {
+    fn from(total: wealthfolio_core::activities::TradeTotal) -> Self {
+        Self {
+            calculated: total.calculated,
+            stored_is_custom: total.stored_is_custom,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, uniffi::Record)]
