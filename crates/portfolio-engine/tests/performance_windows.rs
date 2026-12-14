@@ -9,7 +9,7 @@ use rust_decimal_macros::dec;
 use support::*;
 use wealthfolio_portfolio_engine::model::{
     AccountId, ActivityId, Amounts, AmountsPart, Currency, FlowKnowledge, PerformanceResult,
-    QualityNote, SummaryStatus, TrackingMode, UnclassifiedTransfer, ValueStatus,
+    QualityNote, QualityStatus, SummaryStatus, TrackingMode, UnclassifiedTransfer, ValueStatus,
 };
 use wealthfolio_portfolio_engine::{
     measure_account, measure_price_series_replayed, measure_scope, scope_cash_flows,
@@ -1062,7 +1062,7 @@ fn a_portfolio_opened_by_a_transfer_between_its_accounts_counts_the_shares() {
     let deposit =
         "  - { id: dep, account: a, type: DEPOSIT, date: 2026-05-29T07:12:00Z, amount: 1000 }";
     for (deposit, money_in) in [("", dec!(1260)), (deposit, dec!(2260))] {
-        let p = pipeline(&format!(
+        let mut s: Scenario = serde_yaml::from_str(&format!(
             r#"
 id: OPENED-BY-PAIR
 policy: {{ base_currency: USD, timezone: UTC, as_of: 2026-10-30 }}
@@ -1079,15 +1079,28 @@ quotes:
   - {{ asset: vt, day: 2026-05-29, close: 126 }}
   - {{ asset: vt, day: 2026-10-30, close: 132 }}
 "#
-        ));
-        let both = scope(&p, &["a", "b"], window(None));
-        assert_eq!(both.amounts.start_value, Some(money_in));
-        assert_eq!(both.amounts.money_in, Some(dec!(0)));
+        )).unwrap();
+        let both = scope(&Pipeline::from_scenario(&s), &["a", "b"], window(None));
+        assert_eq!(both.amounts.start_value, Some(dec!(0)));
+        assert_eq!(both.amounts.money_in, Some(money_in));
         assert_eq!(both.amounts.gain, Some(dec!(60)));
         assert_eq!(
             both.returns.money_weighted.period.unwrap().round_dp(4),
             (dec!(60) / money_in).round_dp(4)
         );
+        // The unmatched shares enter at the quoted 1,260. Selling at
+        // the last close changes only which component earns the 60.
+        s.activities.push(serde_yaml::from_str(
+            "{ id: sale, account: b, type: SELL, date: 2026-10-30T10:00:00Z, asset: vt, quantity: 10, unit_price: 132, amount: 1320 }",
+        ).unwrap());
+        let sold = scope(&Pipeline::from_scenario(&s), &["a", "b"], window(None));
+        for (r, realized) in [(&both, dec!(0)), (&sold, dec!(60))] {
+            assert_eq!(r.attribution.contributions, money_in);
+            assert_eq!(r.attribution.realized_pnl, realized);
+            assert_eq!(r.attribution.unrealized_pnl_change, dec!(60) - realized);
+            assert_gain(r, dec!(60));
+            assert_eq!(r.data_quality.status, QualityStatus::Ok);
+        }
     }
 }
 
@@ -1199,11 +1212,10 @@ fn combined_scope_preserves_opening_fee_on_priced_transfer() {
 }
 
 #[test]
-fn incomplete_internal_pair_with_external_transfer_opens_at_close() {
+fn opening_counts_both_quoted_shortfall_and_external_delivery() {
     // Scope [a, b] opens with an incomplete internal pair (10 VT worth 1260,
     // sender had no prior lots) AND a same-day external priced transfer (1 AAPL
-    // worth 100). Must open at the Day-1 close (1360) rather than fabricating a
-    // +1260 Day-1 gain.
+    // worth 100). All 1360 entered the portfolio on day one.
     let p = pipeline(
         r#"
 id: INCOMPLETE-PAIR-WITH-EXTERNAL
@@ -1237,15 +1249,15 @@ quotes:
         false,
     )
     .unwrap();
-    assert_eq!(full.amounts.start_value, Some(dec!(1360)));
-    assert_eq!(full.amounts.money_in, Some(dec!(0)));
+    assert_eq!(full.amounts.start_value, Some(dec!(0)));
+    assert_eq!(full.amounts.money_in, Some(dec!(1360)));
     assert_eq!(full.amounts.gain, Some(dec!(60)));
     assert_eq!(
         full.returns.money_weighted.period.unwrap().round_dp(4),
         (dec!(60) / dec!(1360)).round_dp(4)
     );
     let dash = measure_scope(
-        &inputs,
+        &p.inputs_for(&lots, MeasureProfile::Dashboard),
         "ab",
         &ids,
         Window::default(),
@@ -1254,6 +1266,23 @@ quotes:
     )
     .unwrap();
     assert_eq!(dash.summary.amount, Some(dec!(60)));
+    let summary = measure_scope(
+        &p.inputs_for(&lots, MeasureProfile::Summary),
+        "ab",
+        &ids,
+        Window::default(),
+        MeasureProfile::Summary,
+        false,
+    )
+    .unwrap();
+    for r in [summary, full] {
+        // Both quoted deliveries are external to the recorded history.
+        assert_eq!(r.attribution.contributions, dec!(1360));
+        assert_eq!(r.attribution.distributions, dec!(0));
+        assert_eq!(r.attribution.unrealized_pnl_change, dec!(60));
+        assert_gain(&r, dec!(60));
+        assert_eq!(r.data_quality.status, QualityStatus::Ok);
+    }
 }
 
 #[test]
@@ -1429,10 +1458,11 @@ mod transfer_attribution {
     ) -> PerformanceResult {
         let [money_in, money_out, gain] = [money_in, money_out, gain].map(Decimal::from);
         let lots = p.lots();
-        let inputs = p.measure_inputs(&lots);
         let accounts: Vec<_> = ids.iter().copied().map(AccountId::new).collect();
-        let read =
-            |profile| measure_scope(&inputs, "scope", &accounts, period, profile, false).unwrap();
+        let read = |profile| {
+            let inputs = p.inputs_for(&lots, profile);
+            measure_scope(&inputs, "scope", &accounts, period, profile, false).unwrap()
+        };
         let dashboard = read(MeasureProfile::Dashboard);
         let summary = read(MeasureProfile::Summary);
         let full = read(MeasureProfile::Full);
@@ -1459,7 +1489,9 @@ mod transfer_attribution {
             [Some(gain); 3],
             "{ids:?} {period:?} Dashboard, Summary, Full"
         );
+        assert_gain(&summary, gain);
         assert_gain(&full, gain);
+        assert_eq!(summary.attribution, full.attribution);
         assert_eq!(full.attribution.contributions, money_in);
         assert_eq!(full.attribution.distributions, money_out);
         if let [id] = ids {
@@ -2183,8 +2215,7 @@ fx_rates:
         assert_gain(&scope(&p, &["acc-a", "acc-b", "h"], after), Decimal::ZERO);
     }
 
-    #[test]
-    fn mixed_return_keeps_unrelated_capital_separate() {
+    fn unrelated_late_purchase() -> Scenario {
         let mut s = with_flat_holdings();
         s.accounts
             .push(serde_yaml::from_str("{ id: c, currency: USD }").unwrap());
@@ -2206,6 +2237,12 @@ fx_rates:
             )
             .unwrap(),
         );
+        s
+    }
+
+    #[test]
+    fn mixed_return_keeps_unrelated_capital_separate() {
+        let s = unrelated_late_purchase();
         // C earns 100 on its own opening capital of 1000. Whether the A-to-B
         // delivery falls inside the window cannot change C's denominator.
         let p = Pipeline::from_scenario(&s);
@@ -2218,6 +2255,39 @@ fx_rates:
             assert_gain(&r, dec!(100));
             assert_eq!(r.amounts.capital, Some(dec!(2500)));
             assert_eq!(r.returns.return_on_cost.period, Some(dec!(0.04)));
+        }
+    }
+
+    #[test]
+    fn independent_deliveries_keep_their_own_opening_capital() {
+        let mut s = unrelated_late_purchase();
+        s.accounts
+            .push(serde_yaml::from_str("{ id: d, currency: USD }").unwrap());
+        s.activities.push(serde_yaml::from_str(
+            "{ id: cash-d, account: d, type: DEPOSIT, date: 2025-01-05T10:00:00Z, amount: 500 }",
+        ).unwrap());
+        let period = Window {
+            start: Some("2025-01-02".parse().unwrap()),
+            end: None,
+        };
+        let read = |s: &Scenario| {
+            scope(
+                &Pipeline::from_scenario(s),
+                &["acc-a", "acc-b", "c", "d", "h"],
+                period,
+            )
+        };
+        let held = read(&s);
+        s.activities.extend(serde_yaml::from_str::<Vec<_>>(r#"
+  - { id: out-c, account: c, type: TRANSFER_OUT, date: 2025-01-06T10:00:00Z, asset: fund, quantity: 10, unit_price: 110, source_group_id: cd }
+  - { id: in-d, account: d, type: TRANSFER_IN, date: 2025-01-06T10:01:00Z, asset: fund, quantity: 10, unit_price: 110, source_group_id: cd }
+"#).unwrap());
+        // A/B and C/D never interact. Moving the fund from C to D cannot
+        // turn their 1,500 of opening capital into a later deposit to A/B.
+        for r in [held, read(&s)] {
+            assert_gain(&r, dec!(100));
+            assert_eq!(r.amounts.capital, Some(dec!(3000)));
+            assert_eq!(r.returns.return_on_cost.period, Some(dec!(0.03333333)));
         }
     }
 
@@ -2303,6 +2373,85 @@ quotes:
         }
     }
 
+    #[test]
+    fn relay_inside_scope_realizes_only_movement_since_entry() {
+        let mut p = pipeline(
+            r#"
+id: RELAY
+policy: {base_currency: EUR, timezone: UTC, as_of: 2024-11-29}
+accounts:
+  - {id: origin, currency: EUR, cost_basis_method: FIFO}
+  - {id: hub, currency: EUR, cost_basis_method: FIFO}
+  - {id: exit, currency: EUR, cost_basis_method: FIFO}
+assets:
+  - {id: loom, quote_ccy: EUR}
+activities:
+  - {id: seed, account: origin, date: 2024-11-01T09:00:00Z, type: DEPOSIT, amount: 1376}
+  - {id: early, account: origin, date: 2024-11-04T09:00:00Z, type: BUY, asset: loom, quantity: 7, unit_price: 34, amount: 238}
+  - {id: late, account: origin, date: 2024-11-06T09:00:00Z, type: BUY, asset: loom, quantity: 13, unit_price: 46, amount: 598}
+  - {id: first_out, account: origin, date: 2024-11-08T09:00:00Z, type: TRANSFER_OUT, asset: loom, quantity: 7, amount: 350, source_group_id: first}
+  - {id: z_in, account: hub, date: 2024-11-08T09:00:00Z, type: TRANSFER_IN, asset: loom, quantity: 7, amount: 350, source_group_id: first}
+  - {id: retain, account: origin, date: 2024-11-11T09:00:00Z, type: BUY, asset: loom, quantity: 9, unit_price: 60, amount: 540}
+  - {id: second_out, account: origin, date: 2024-11-13T09:00:00Z, type: TRANSFER_OUT, asset: loom, quantity: 13, amount: 754, source_group_id: second}
+  - {id: a_in, account: hub, date: 2024-11-13T09:00:00Z, type: TRANSFER_IN, asset: loom, quantity: 13, amount: 754, source_group_id: second}
+  - {id: move_out, account: hub, date: 2024-11-18T09:00:00Z, type: TRANSFER_OUT, asset: loom, quantity: 16, amount: 912, source_group_id: onward}
+  - {id: move_in, account: exit, date: 2024-11-18T09:00:00Z, type: TRANSFER_IN, asset: loom, quantity: 16, amount: 912, source_group_id: onward}
+  - {id: sale, account: exit, date: 2024-11-22T09:00:00Z, type: SELL, asset: loom, quantity: 11, unit_price: 63, amount: 693}
+quotes:
+  - {asset: loom, day: 2024-11-04, close: 34}
+  - {asset: loom, day: 2024-11-06, close: 46}
+  - {asset: loom, day: 2024-11-08, close: 50}
+  - {asset: loom, day: 2024-11-11, close: 60}
+  - {asset: loom, day: 2024-11-13, close: 58}
+  - {asset: loom, day: 2024-11-18, close: 57}
+  - {asset: loom, day: 2024-11-22, close: 63}
+  - {asset: loom, day: 2024-11-29, close: 52}
+"#,
+        );
+        // The sale consumes 7 at 34 and 4 at 46 in the full portfolio.
+        let all = check(
+            &p,
+            &["origin", "hub", "exit"],
+            Window::default(),
+            1376,
+            0,
+            253,
+        );
+        assert_eq!(all.attribution.realized_pnl, dec!(271));
+        assert_eq!(all.attribution.unrealized_pnl_change, dec!(-18));
+        // SQLite sorts disposal IDs alphabetically. The older lot is z_in.
+        p.bundle.disposals.sort_by(|a, b| a.id.cmp(&b.id));
+        for reverse in [false, true] {
+            let mut lots = p.lots();
+            if reverse {
+                lots.reverse();
+                p.bundle.disposals.reverse();
+            }
+            let ids = [AccountId::new("hub"), AccountId::new("exit")];
+            for profile in [MeasureProfile::Summary, MeasureProfile::Full] {
+                let r = measure_scope(
+                    &p.inputs_for(&lots, profile),
+                    "relay",
+                    &ids,
+                    Window::default(),
+                    profile,
+                    false,
+                )
+                .unwrap();
+                // The same sale uses entry prices of 50 and 58 for hub + exit.
+                // 7 x (63 - 50) + 4 x (63 - 58) = 111, and 9 x (52 - 58) = -54.
+                assert_gain(&r, dec!(57));
+                assert_eq!(
+                    (
+                        r.attribution.realized_pnl,
+                        r.attribution.unrealized_pnl_change
+                    ),
+                    (dec!(111), dec!(-54))
+                );
+            }
+        }
+    }
+
     fn incomplete_delivery(cross_day: bool) -> Scenario {
         let mut s = with_flat_holdings();
         // Only ten of twenty incoming shares have a matching outgoing lot.
@@ -2320,6 +2469,90 @@ quotes:
             s.quotes.last_mut().unwrap().close = Dec(dec!(126));
         }
         s
+    }
+
+    #[test]
+    fn first_day_shortfall_only_rebases_the_unmatched_shares() {
+        let mut s = incomplete_delivery(false);
+        // A buys ten at 100 then sends twenty. The missing ten arrive at
+        // 126. Only the purchased ten earned the opening day's 260.
+        s.activities[0].date = "2025-01-03T08:00:00Z".into();
+        s.activities[1].date = "2025-01-03T09:00:00Z".into();
+        s.quotes.remove(0);
+        let p = Pipeline::from_scenario(&s);
+        let r = check(&p, &["acc-a", "acc-b"], Window::default(), 2260, 0, 260);
+        assert_eq!(r.amounts.start_value, Some(dec!(0)));
+        assert_eq!(r.attribution.unrealized_pnl_change, dec!(260));
+        assert_eq!(r.data_quality.status, QualityStatus::Ok);
+        assert_eq!(r.returns.twr.period, Some(Decimal::ZERO));
+        assert_eq!(r.returns.money_weighted.period, Some(dec!(0.11504425)));
+        let lots = p.lots();
+        let cash = scope_cash_flows(
+            &p.measure_inputs(&lots),
+            &[AccountId::new("acc-a"), AccountId::new("acc-b")],
+            Window::default(),
+        )
+        .unwrap()
+        .unwrap();
+        assert!(cash.invested_before_opening);
+        assert_eq!(cash.opening_capital, dec!(2260));
+    }
+
+    #[test]
+    fn only_unmatched_units_start_at_market_when_covering_an_opposite_position() {
+        let mut s = incomplete_delivery(false);
+        s.activities.extend(serde_yaml::from_str::<Vec<_>>(r#"
+  - { id: cash, account: acc-b, type: DEPOSIT, date: 2025-01-02T08:00:00Z, amount: 500 }
+  - { id: short, account: acc-b, type: SELL, subtype: POSITION_OPEN, date: 2025-01-02T09:00:00Z, asset: aapl, quantity: 10, unit_price: 100, amount: 1000 }
+"#).unwrap());
+        // Both lots can have today's acquisition date. HIFO consumes
+        // the higher-cost missing lot, leaving the sender's ten intact.
+        let mut same_day = s.clone();
+        same_day.activities[1].date = "2025-01-03T09:00:00Z".into();
+        same_day.activities[3].unit_price = Some(Dec(dec!(110)));
+        same_day.accounts[1].cost_basis_method = Some("HIFO".into());
+        let r = check(
+            &Pipeline::from_scenario(&same_day),
+            &["acc-a", "acc-b"],
+            Window::default(),
+            2760,
+            0,
+            0,
+        );
+        assert_eq!(r.attribution.realized_pnl, dec!(-260));
+        assert_eq!(r.attribution.unrealized_pnl_change, dec!(260));
+
+        // The ten matched units carry 100 and the extra ten enter at 126.
+        // FIFO covers with matched units, LIFO with the extra units, WAC
+        // with half of each. Reverse both positions to check the signs.
+        for reverse in [false, true] {
+            if reverse {
+                s.activities[1].activity_type = "SELL".into();
+                s.activities[1].subtype = Some("POSITION_OPEN".into());
+                s.activities.last_mut().unwrap().activity_type = "BUY".into();
+                s.activities.last_mut().unwrap().subtype = None;
+            }
+            for (method, loss) in [
+                ("FIFO", dec!(0)),
+                ("LIFO", dec!(260)),
+                ("WAC", dec!(130)),
+                ("HIFO", dec!(0)),
+            ] {
+                s.accounts[1].cost_basis_method = Some(method.into());
+                let p = Pipeline::from_scenario(&s);
+                let r = scope(&p, &["acc-a", "acc-b"], Window::default());
+                let realized = if reverse { loss } else { -loss };
+                assert_eq!(
+                    (
+                        r.attribution.realized_pnl,
+                        r.attribution.unrealized_pnl_change
+                    ),
+                    (realized, -realized),
+                    "{method} reverse={reverse}"
+                );
+                assert_gain(&r, dec!(0));
+            }
+        }
     }
 
     #[test]

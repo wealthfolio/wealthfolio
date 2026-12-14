@@ -399,13 +399,13 @@ fn lot_units_on(
     )
 }
 
-/// Follow a single lot (or part of it) across a matched internal pair.
-/// Without a unique source and destination, do not guess a lot's share.
-fn internal_lot_move<'a>(
+/// Projection numbers the disposals and received lots in the same order.
+/// Stored rows can come back in any order. Only carry an unambiguous match.
+fn internal_lot_moves<'a>(
     inputs: &'a MeasureInputs<'_>,
     event: &EventEffect,
     scope: &[AccountId],
-) -> Option<(&'a LotDisposal, &'a LotRecord)> {
+) -> Option<Vec<(&'a LotDisposal, &'a LotRecord)>> {
     if !event.realizes || !matches!(event.boundary, Boundary::Internal { .. }) {
         return None;
     }
@@ -415,17 +415,33 @@ fn internal_lot_move<'a>(
             && scope.contains(&p.in_account)
             && scope.contains(&p.out_account)
     })?;
-    let mut sent = inputs.disposals.iter().filter(|d| {
+    let sent = inputs.disposals.iter().filter(|d| {
         d.account == pair.out_account && d.event.as_str() == pair.transfer_out.as_str()
     });
-    let mut received = inputs.lots.iter().filter(|l| {
-        l.account == pair.in_account && l.open_activity.as_ref() == Some(&pair.transfer_in)
-    });
-    let (from, to) = (sent.next()?, received.next()?);
-    (sent.next().is_none()
-        && received.next().is_none()
-        && lot_units_on(inputs, to, event.date, &event.id)? == from.quantity.abs())
-    .then_some((from, to))
+    let mut received: HashMap<_, _> = inputs
+        .lots
+        .iter()
+        .filter(|l| {
+            l.account == pair.in_account && l.open_activity.as_ref() == Some(&pair.transfer_in)
+        })
+        .map(|lot| (lot.id.as_str(), lot))
+        .collect();
+    let count = received.len();
+    let mut moves = Vec::with_capacity(count);
+    for from in sent {
+        let index = if count == 1 {
+            0
+        } else {
+            from.id.rsplit_once(':')?.1.parse().ok()?
+        };
+        let id = crate::project::transferred_lot_id(event.id.as_str(), index, count);
+        let to = received.remove(id.as_str())?;
+        if lot_units_on(inputs, to, event.date, &event.id)? != from.quantity.abs() {
+            return None;
+        }
+        moves.push((from, to));
+    }
+    received.is_empty().then_some(moves)
 }
 
 /// Carry both parts across sales, even if price and FX offset in base.
@@ -496,13 +512,15 @@ fn transfer_market_movement(
             if gaps.is_empty() || scope.len() == 1 {
                 continue;
             }
-            let Some((from, to)) = internal_lot_move(inputs, event, scope) else {
+            let Some(moves) = internal_lot_moves(inputs, event, scope) else {
                 continue;
             };
-            // Carry the existing adjustment in ledger order, with no new gain.
-            if let Some(&(lot, gap)) = gaps.get(&(&from.account, from.lot_id.as_str())) {
-                if let Some(carried) = share(lot, gap, from) {
-                    gaps.insert((&to.account, to.id.as_str()), (to, carried));
+            for (from, to) in moves {
+                // Carry the existing adjustment in ledger order, with no new gain.
+                if let Some(&(lot, gap)) = gaps.get(&(&from.account, from.lot_id.as_str())) {
+                    if let Some(carried) = share(lot, gap, from) {
+                        gaps.insert((&to.account, to.id.as_str()), (to, carried));
+                    }
                 }
             }
             continue;
@@ -542,18 +560,7 @@ fn transfer_market_movement(
             continue;
         }
 
-        // An immediate cover uses the delivery price as its proceeds.
         let mut opened = market;
-        for cover in leg {
-            let Some(share) = arith::proportional(market, cover.quantity.abs(), flow.units.abs())
-            else {
-                continue;
-            };
-            opened -= share;
-            if in_period {
-                movement.realized_pnl += -share - cover.proceeds_base;
-            }
-        }
         let mut lots: Vec<_> = inputs
             .lots
             .iter()
@@ -562,15 +569,78 @@ fn transfer_market_movement(
             })
             .filter_map(|lot| Some((lot, lot_units_on(inputs, lot, event.date, &event.id)?)))
             .collect();
-        // For an internal delivery only the last lot was added to make
-        // up missing units. Carried lots keep their original basis on sale.
+        // Only the shortfall crosses the scope. Projection appends it
+        // last, after the carried lots, then removes any immediate cover.
         if matches!(&event.boundary, Boundary::Internal { counterparty } if scope.contains(counterparty))
         {
-            let Some(index) = lots.len().checked_sub(1) else {
-                continue;
-            };
-            let id = crate::project::transferred_lot_id(event.id.as_str(), index, lots.len());
-            lots.retain(|(lot, _)| lot.id == id);
+            let count = lots.len();
+            let id = crate::project::transferred_lot_id(
+                event.id.as_str(),
+                count.saturating_sub(1),
+                count,
+            );
+            let covered: Decimal = leg.clone().map(|d| d.quantity.abs()).sum();
+            if !covered.is_zero() {
+                let pair = inputs
+                    .effects
+                    .pairs
+                    .iter()
+                    .find(|p| p.transfer_in == event.source)?;
+                let sent: Decimal = inputs
+                    .disposals
+                    .iter()
+                    .filter(|d| {
+                        d.account == pair.out_account
+                            && d.event.as_str() == pair.transfer_out.as_str()
+                    })
+                    .map(|d| d.cost_basis_base)
+                    .sum();
+                // The delivery's book cost is what remained open plus
+                // what closed the opposite position (signed proceeds).
+                let remaining: Decimal = lots.iter().map(|(l, _)| l.original_cost_basis_base).sum();
+                let extra = remaining - leg.map(|d| d.proceeds_base).sum::<Decimal>() - sent;
+                let method = inputs.effects.account(&event.account)?.cost_basis_method;
+                lots.retain(|(lot, units)| {
+                    if lot.id != id || lot.open_date != event.date {
+                        return false;
+                    }
+                    // With same-day purchases the last surviving lot can
+                    // be carried. LIFO takes the shortfall first. HIFO
+                    // leaves a cheaper lot if it used up the shortfall.
+                    match method {
+                        CostBasisMethod::Lifo => covered < flow.units,
+                        CostBasisMethod::Hifo => {
+                            arith::proportional(extra.abs(), *units, flow.units).is_some_and(
+                                |cost| {
+                                    cost.round_dp(STORED_PRECISION)
+                                        <= lot.original_cost_basis_base.abs()
+                                            + Decimal::new(1, STORED_PRECISION)
+                                },
+                            )
+                        }
+                        _ => true,
+                    }
+                });
+                let mut realized = extra - market;
+                if let Some((lot, units)) = lots.first() {
+                    opened = arith::proportional(market, *units, flow.units)?;
+                    realized -= lot.original_cost_basis_base - opened;
+                }
+                if in_period {
+                    movement.realized_pnl += realized;
+                }
+            } else {
+                lots.retain(|(lot, _)| lot.id == id);
+            }
+        } else {
+            // An external delivery uses the quote for the entire cover.
+            for cover in leg {
+                let share = arith::proportional(market, cover.quantity.abs(), flow.units.abs())?;
+                opened -= share;
+                if in_period {
+                    movement.realized_pnl += -share - cover.proceeds_base;
+                }
+            }
         }
         let total: Decimal = lots.iter().map(|(_, units)| *units).sum();
         for (lot, units) in lots {
