@@ -10,8 +10,8 @@ the native app at `f1290aa67`. It comes from reading the code, not from using
 the apps side by side.
 
 The three dashboard pages were then compared on 14 December 2026 with both apps
-running on the same demo data, on an iPhone and an iPad simulator. Their lines
-say what was not seen there. The Mac app was built but not looked at.
+running on the same demo data, on an iPhone and an iPad simulator and on the
+Mac. Their lines say what was not seen there.
 
 ## How to use this list
 

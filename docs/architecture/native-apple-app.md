@@ -137,8 +137,9 @@ new data arrives, and a cancelled load is not shown as an error.
 colors copied by hand from the Signature theme. The copy is already wrong in one
 place: Net Worth uses Classic's gold (`#AD8301`, dark `#D0A215`) instead of
 Signature's (`#AA8C3E`, dark `#D4B66A`). There are tokens for one radius and one
-inset, and none for type or spacing. The colors are constants, so the app can't
-switch theme, and the bridge passes only light or dark mode to Swift.
+inset, and the web's type scale (`textXS`, `textSM` and so on), which only the
+dashboards and the Mac sidebar use so far. The colors are constants, so the app
+can't switch theme, and the bridge passes only light or dark mode to Swift.
 
 **Proposed.**
 
@@ -147,9 +148,11 @@ switch theme, and the bridge passes only light or dark mode to Swift.
   Commit the output, so `pnpm themes:check` catches a stale copy on any machine.
 - Keep role names the same as on the web: `gain`, `loss`, `success` and
   `destructive` stay separate even where the colors match.
-- Write the type, spacing and radius scales by hand in Swift. They follow
-  Apple's text styles, not the web's sizes, so that text grows with the user's
-  setting.
+- Write the type, spacing and radius scales by hand in Swift. On iPhone and iPad
+  they follow Apple's text styles, so that text grows with the user's setting.
+  The Mac uses the web's own sizes: its styles of the same names are 2 to 4
+  points smaller, which reads smaller than the desktop app. Other screens still
+  use those styles there.
 - Large figures, such as the portfolio total, use a scaled size. Today they are
   fixed at 34 or 36 points and ignore the setting.
 
