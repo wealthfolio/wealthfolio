@@ -42,6 +42,18 @@ export interface BreakdownEntry {
 /** A breakdown row selected for the detail drawer. */
 /** History key prefix the backend gives a credit card's balance (`CREDIT_CARD:<accountId>`). */
 export const CREDIT_CARD_KEY_PREFIX = "CREDIT_CARD:";
+/** Money borrowed in an investment or cash account (margin, line of credit). */
+export const BORROWING_KEY_PREFIX = "BORROWING:";
+
+/**
+ * The account behind a credit-card or borrowing liability key, or null for a loan or
+ * other liability asset. Borrowing keys may end in `:<currency>`.
+ */
+export function liabilityAccountId(key: string): string | null {
+  const prefix = [CREDIT_CARD_KEY_PREFIX, BORROWING_KEY_PREFIX].find((p) => key.startsWith(p));
+  if (!prefix) return null;
+  return key.slice(prefix.length).split(":")[0] || null;
+}
 const CASH_ACCOUNT_KEY_PREFIX = "CASH:";
 
 /** Only Net Worth cash breakdown keys identify accounts instead of assets. */
@@ -59,8 +71,9 @@ export function categoryItemDetailPath(category: string, assetId?: string): stri
  * page for a loan or other liability.
  */
 export function liabilityDetailPath(key: string): string {
-  return key.startsWith(CREDIT_CARD_KEY_PREFIX)
-    ? `/accounts/${encodeURIComponent(key.slice(CREDIT_CARD_KEY_PREFIX.length))}`
+  const accountId = liabilityAccountId(key);
+  return accountId
+    ? `/accounts/${encodeURIComponent(accountId)}`
     : `/holdings/${encodeURIComponent(key)}`;
 }
 

@@ -1236,7 +1236,7 @@ async fn test_net_worth_uses_stored_investment_valuation_and_keeps_alternatives(
 }
 
 #[tokio::test]
-async fn test_net_worth_preserves_signed_cash_balances() {
+async fn test_net_worth_lists_negative_cash_as_borrowing() {
     let date = NaiveDate::from_ymd_opt(2024, 1, 15).unwrap();
     for cash_balances in [
         vec![dec!(-10000)],
@@ -1288,24 +1288,38 @@ async fn test_net_worth_preserves_signed_cash_balances() {
             );
             let result = service.get_net_worth(date).await.unwrap();
             let cash_total: Decimal = cash_balances.iter().sum();
+            let positive_cash: Decimal = cash_balances.iter().filter(|c| **c > dec!(0)).sum();
+            let borrowed: Decimal = -cash_balances
+                .iter()
+                .filter(|c| **c < dec!(0))
+                .sum::<Decimal>();
+            // Net worth is unchanged; cash below zero moves from Cash to Liabilities.
             assert_eq!(result.net_worth, dec!(50000) + cash_total);
-            assert_eq!(result.assets.total, result.net_worth);
-            assert_eq!(result.liabilities.total, Decimal::ZERO);
+            assert_eq!(result.liabilities.total, borrowed);
+            assert_eq!(result.assets.total, result.net_worth + borrowed);
+            let borrowing_key = if use_stored_valuations {
+                "BORROWING:account-0".to_string()
+            } else {
+                "BORROWING:account-0:USD".to_string()
+            };
+            assert_eq!(result.liabilities.breakdown.len(), 1);
+            assert_eq!(
+                result.liabilities.breakdown[0].asset_id.as_deref(),
+                Some(borrowing_key.as_str())
+            );
+            assert_eq!(result.liabilities.breakdown[0].value, borrowed);
             let cash = result
                 .assets
                 .breakdown
                 .iter()
                 .find(|item| item.category == "cash");
-            if cash_total.is_zero() {
+            if positive_cash.is_zero() {
                 assert!(cash.is_none());
             } else {
                 let cash = cash.unwrap();
-                assert_eq!(cash.value, cash_total);
-                assert_eq!(cash.children.len(), cash_balances.len());
-                assert_eq!(
-                    cash.children.iter().map(|item| item.value).sum::<Decimal>(),
-                    cash_total
-                );
+                assert_eq!(cash.value, positive_cash);
+                assert_eq!(cash.children.len(), cash_balances.len() - 1);
+                assert!(cash.children.iter().all(|item| item.value > dec!(0)));
             }
         }
     }
@@ -2158,6 +2172,50 @@ async fn test_history_mixed_securities_cash_and_credit_card() {
         history[0].breakdown.get("CREDIT_CARD:card1"),
         Some(&dec!(1250))
     );
+}
+
+#[tokio::test]
+async fn test_history_lists_negative_cash_as_borrowing() {
+    let d1 = NaiveDate::from_ymd_opt(2024, 1, 1).unwrap();
+    let d2 = NaiveDate::from_ymd_opt(2024, 1, 2).unwrap();
+
+    // A margin account: $10K of stock bought with $2K borrowed (cash -2K), then repaid.
+    let mut borrowed = create_account_valuation("margin-1", d1, dec!(8000));
+    borrowed.cash_balance = dec!(-2000);
+    borrowed.cash_balance_base = dec!(-2000);
+    borrowed.investment_market_value = dec!(10000);
+    borrowed.investment_market_value_base = dec!(10000);
+    let mut repaid = create_account_valuation("margin-1", d2, dec!(10500));
+    repaid.cash_balance = dec!(500);
+    repaid.cash_balance_base = dec!(500);
+    repaid.investment_market_value = dec!(10000);
+    repaid.investment_market_value_base = dec!(10000);
+
+    let service = create_net_worth_service_with_valuations(
+        vec![create_test_account("margin-1", "SECURITIES", "USD")],
+        vec![],
+        vec![],
+        vec![],
+        vec![borrowed, repaid],
+    );
+
+    let history = service.get_net_worth_history(d1, d2).await.unwrap();
+
+    assert_eq!(history.len(), 2);
+    assert_eq!(history[0].net_worth, dec!(8000));
+    assert_eq!(history[0].total_assets, dec!(10000));
+    assert_eq!(history[0].total_liabilities, dec!(2000));
+    assert_eq!(history[0].breakdown.get("investments"), Some(&dec!(10000)));
+    assert_eq!(history[0].breakdown.get("cash"), None);
+    assert_eq!(
+        history[0].breakdown.get("BORROWING:margin-1"),
+        Some(&dec!(2000))
+    );
+
+    assert_eq!(history[1].net_worth, dec!(10500));
+    assert_eq!(history[1].total_liabilities, Decimal::ZERO);
+    assert_eq!(history[1].breakdown.get("cash"), Some(&dec!(500)));
+    assert_eq!(history[1].breakdown.get("BORROWING:margin-1"), None);
 }
 
 #[tokio::test]

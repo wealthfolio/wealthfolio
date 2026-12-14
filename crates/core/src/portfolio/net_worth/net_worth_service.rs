@@ -36,6 +36,12 @@ pub const STALENESS_THRESHOLD_DAYS: i64 = 90;
 /// History breakdown key prefix for a credit card account's balance.
 pub(crate) const CREDIT_CARD_KEY_PREFIX: &str = "CREDIT_CARD:";
 
+/// Key prefix for money borrowed in an investment or cash account (a margin loan or a
+/// line of credit): the account's cash below zero, shown as a liability rather than as
+/// negative cash. Followed by the account id, and by `:<currency>` for accounts valued
+/// from snapshots.
+pub(crate) const BORROWING_KEY_PREFIX: &str = "BORROWING:";
+
 /// Service for calculating net worth.
 #[derive(Clone)]
 pub struct NetWorthService {
@@ -360,15 +366,15 @@ impl NetWorthService {
         LiabilitiesSection { total, breakdown }
     }
 
-    /// Dates each credit-card row by the first day the card owed a balance. The
-    /// history omits a card on days it owes nothing, so without this a card paid
-    /// off before a range looks the same as one opened during it.
+    /// Dates each credit-card and borrowing row by the first day the account owed a
+    /// balance. The history omits a card or a margin loan on days nothing is owed, so
+    /// without this one paid off before a range looks the same as one opened during it.
     fn date_credit_card_first_balances(&self, liabilities: &mut LiabilitiesSection) -> Result<()> {
         let card_account_id = |item: &BreakdownItem| {
-            item.asset_id
-                .as_deref()?
-                .strip_prefix(CREDIT_CARD_KEY_PREFIX)
-                .map(str::to_string)
+            let key = item.asset_id.as_deref()?;
+            key.strip_prefix(CREDIT_CARD_KEY_PREFIX)
+                .or_else(|| key.strip_prefix(BORROWING_KEY_PREFIX))
+                .map(|rest| rest.split(':').next().unwrap_or(rest).to_string())
         };
         let account_ids: Vec<String> = liabilities
             .breakdown
@@ -577,7 +583,17 @@ impl NetWorthService {
                 let cash_base = account_valuation
                     .cash_balance_base
                     .round_dp(DECIMAL_PRECISION);
-                if !cash_base.is_zero() {
+                if cash_base < Decimal::ZERO {
+                    // Cash below zero is money borrowed against the account.
+                    valuations.push(ValuationInfo {
+                        asset_id: format!("{BORROWING_KEY_PREFIX}{}", account.id),
+                        name: Some(account.name.clone()),
+                        market_value_base: cash_base.abs(),
+                        valuation_date: account_valuation.valuation_date,
+                        category: AssetCategory::Liability,
+                        is_cash_like: true,
+                    });
+                } else if !cash_base.is_zero() {
                     valuations.push(ValuationInfo {
                         asset_id: format!("CASH:{}", account.id),
                         name: Some(account.name.clone()),
@@ -780,12 +796,22 @@ impl NetWorthService {
 
                 // Name by account (with currency suffix) so the Cash drill-down
                 // lists each account distinctly instead of repeating "Cash (USD)".
-                let (asset_id, name, market_value_base, category) = (
-                    format!("CASH:{}:{}", account.id, currency),
-                    Some(format!("{} ({})", account.name, currency)),
-                    cash_base,
-                    AssetCategory::Cash,
-                );
+                let (asset_id, name, market_value_base, category) = if cash_base < Decimal::ZERO {
+                    // Cash below zero is money borrowed against the account.
+                    (
+                        format!("{BORROWING_KEY_PREFIX}{}:{}", account.id, currency),
+                        Some(format!("{} ({})", account.name, currency)),
+                        cash_base.abs(),
+                        AssetCategory::Liability,
+                    )
+                } else {
+                    (
+                        format!("CASH:{}:{}", account.id, currency),
+                        Some(format!("{} ({})", account.name, currency)),
+                        cash_base,
+                        AssetCategory::Cash,
+                    )
+                };
 
                 valuations.push(ValuationInfo {
                     asset_id,
@@ -975,6 +1001,8 @@ impl NetWorthService {
             // Mirrors the point-in-time path (cash -> Cash, positions -> Investments).
             cash: Decimal,
             investments: Decimal,
+            // Money borrowed per account (cash below zero), as a positive amount owed.
+            borrowing: BTreeMap<String, Decimal>,
         }
 
         let mut portfolio_by_date: BTreeMap<NaiveDate, PortfolioState> = BTreeMap::new();
@@ -999,11 +1027,18 @@ impl NetWorthService {
                         net_contribution: Decimal::ZERO,
                         cash: Decimal::ZERO,
                         investments: Decimal::ZERO,
+                        borrowing: BTreeMap::new(),
                     });
                 entry.status = entry.status.combine(val.value_status);
                 entry.value += val.total_value_base;
                 entry.net_contribution += val.net_contribution_base;
-                entry.cash += val.cash_balance_base;
+                // Cash below zero is a liability, as in the point-in-time breakdown.
+                let cash = val.cash_balance_base.round_dp(DECIMAL_PRECISION);
+                if cash < Decimal::ZERO {
+                    entry.borrowing.insert(account.id.clone(), cash.abs());
+                } else {
+                    entry.cash += cash;
+                }
                 entry.investments += val.investment_market_value_base;
             }
         }
@@ -1266,6 +1301,7 @@ impl NetWorthService {
             net_contribution: Decimal::ZERO,
             cash: Decimal::ZERO,
             investments: Decimal::ZERO,
+            borrowing: BTreeMap::new(),
         };
         let mut portfolio_initialized = false;
 
@@ -1396,9 +1432,15 @@ impl NetWorthService {
             let credit_card_liabilities_value: Decimal =
                 current_credit_card_liabilities.values().sum();
             let credit_card_assets_value: Decimal = current_credit_card_assets.values().sum();
-            let total_assets =
-                current_portfolio.value + alt_assets_value + credit_card_assets_value;
-            let total_liabilities = liabilities_value + credit_card_liabilities_value;
+            // The portfolio's value already nets borrowing off; count it once as a
+            // liability and add it back to the assets, so net worth is unchanged.
+            let borrowing_value: Decimal = current_portfolio.borrowing.values().sum();
+            let total_assets = current_portfolio.value
+                + borrowing_value
+                + alt_assets_value
+                + credit_card_assets_value;
+            let total_liabilities =
+                liabilities_value + credit_card_liabilities_value + borrowing_value;
             let net_worth = total_assets - total_liabilities;
 
             // Build per-category / per-liability breakdown for this date. Asset
@@ -1434,6 +1476,9 @@ impl NetWorthService {
                 if !value.is_zero() {
                     breakdown.insert(format!("{CREDIT_CARD_KEY_PREFIX}{}", account_id), *value);
                 }
+            }
+            for (account_id, value) in &current_portfolio.borrowing {
+                breakdown.insert(format!("{BORROWING_KEY_PREFIX}{}", account_id), *value);
             }
             for value in breakdown.values_mut() {
                 *value = value.round_dp(DECIMAL_PRECISION);
