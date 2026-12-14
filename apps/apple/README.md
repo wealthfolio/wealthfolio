@@ -127,19 +127,11 @@ missing system framework or library to the `WealthfolioBridge` target's
 ## Next steps
 
 **Features:** see the
-[feature list](../../docs/architecture/native-apple-app.md#features).
+[parity list](../../docs/architecture/native-apple-parity.md).
 
-**Logic that still lives in TypeScript and should move to Rust before the native
-screens use it:**
-
-- Per-holding base-currency percentages
-  (`apps/frontend/src/lib/holding-performance.ts`).
-- Merging open and closed rows for asset detail
-  (`pages/asset/asset-profile-holding.ts`).
-- Account metrics on the account page (`account-metrics.tsx`).
-- Monthly and yearly return tables (`monthly-returns.ts`).
-- The trade total shown while typing (`lib/activity-final-amount.ts`).
-
+**Logic that still lives in TypeScript** should move to Rust before the native
+screens use it. See
+[the rules by area](../../docs/architecture/native-apple-parity.md#rules-to-move-to-rust-first).
 The native app currently shows the core's own percentages and amounts.
 
 **Translations and localization:**

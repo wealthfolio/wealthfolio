@@ -1,6 +1,6 @@
 # Native Apple app
 
-Status: draft, 13 December 2026. The app runs on iPhone and Mac from this
+Status: draft, 14 December 2026. The app runs on iPhone and Mac from this
 branch, but it is not released.
 
 This document describes how the SwiftUI app for iPhone, iPad and Mac is built
@@ -23,7 +23,9 @@ built yet.
 | The Mac app ships outside the Mac App Store: Developer ID, notarized, not sandboxed.                                  | Decided  |
 | Mac updates keep the existing update address and signing key, not Sparkle.                                            | Decided  |
 | Add-ons run in a web view using the web app's own host code. See [add-ons](../../apps/apple/docs/addons.md).          | Built    |
-| Screens follow the Signature theme, with Phosphor icons and the web app's translations.                               | Built    |
+| Everything people can do in the Tauri app on the same device works in the native app before it replaces it.           | Decided  |
+| All eight themes come along. Today only Signature is built.                                                           | Decided  |
+| Phosphor icons and the web app's translations.                                                                        | Built    |
 | The rules below for tokens, components, the ratchet, routes, refreshes, tests and performance.                        | Proposed |
 
 [Open questions](#open-questions) lists what still needs a decision.
@@ -52,7 +54,8 @@ crates/core and others     all rules, calculations and storage
 Rules:
 
 - If a screen needs a figure the core doesn't return, add it to the core. The
-  README lists the rules that still live in TypeScript.
+  [parity list](native-apple-parity.md#rules-to-move-to-rust-first) names the
+  rules that still live in TypeScript.
 - `presentation.rs` in the bridge holds copies of rules the web app computes in
   TypeScript, such as period ranges and period gain. Move them to `crates/core`
   when the web app can call them. Until then, change both copies together.
@@ -134,13 +137,14 @@ new data arrives, and a cancelled load is not shown as an error.
 colors copied by hand from the Signature theme. The copy is already wrong in one
 place: Net Worth uses Classic's gold (`#AD8301`, dark `#D0A215`) instead of
 Signature's (`#AA8C3E`, dark `#D4B66A`). There are tokens for one radius and one
-inset, and none for type or spacing.
+inset, and none for type or spacing. The colors are constants, so the app can't
+switch theme, and the bridge passes only light or dark mode to Swift.
 
 **Proposed.**
 
 - Extend [`theme-generate.mjs`](../../apps/frontend/scripts/theme-generate.mjs)
-  to write the Swift colors from the same theme definitions. Commit the output,
-  so `pnpm themes:check` catches a stale copy on any machine.
+  to write the Swift colors of all eight themes from the same definitions.
+  Commit the output, so `pnpm themes:check` catches a stale copy on any machine.
 - Keep role names the same as on the web: `gain`, `loss`, `success` and
   `destructive` stay separate even where the colors match.
 - Write the type, spacing and radius scales by hand in Swift. They follow
@@ -148,6 +152,34 @@ inset, and none for type or spacing.
   setting.
 - Large figures, such as the portfolio total, use a scaled size. Today they are
   fixed at 34 or 36 points and ignore the setting.
+
+### Themes
+
+Profiles that finished onboarding before version 3.12 without picking a theme
+were kept on Classic with the Mono font. Shipping Signature alone would change
+how the app looks for them, so every theme comes along.
+
+| Part of a theme                            | In the native app                            |
+| ------------------------------------------ | -------------------------------------------- |
+| Colors, light and dark, including charts   | Generated from the web definitions           |
+| Card corners, border and shadow            | Generated                                    |
+| Card title size, spacing and capitals      | Generated                                    |
+| Font: Sans, Serif or Mono                  | Apple's fonts, which grow with the text size |
+| Buttons, switches, inputs and glass effect | Apple's controls, tinted with the theme      |
+
+- Make colors switchable before adding more screens. About 160 places read a
+  `Theme` constant today. Keep the names, and let each color resolve from the
+  theme in the SwiftUI environment.
+- Add the saved theme, font, gain and loss colors to the bridge's settings.
+- **Gain and loss colors are required before the switch.** Someone who chose red
+  for gains must not see green gains. There are three choices: green up, red up,
+  and red up with blue down. Each changes the `gain` and `loss` roles in every
+  theme.
+- A theme ID this version doesn't know shows Signature and stays stored, as on
+  the web.
+- Finish Signature and Classic first. Then check the other six for readability
+  in both modes, using the pairs the web checks in
+  `e2e/design-system/colors.spec.ts`.
 
 ### Components
 
@@ -301,39 +333,68 @@ data.
 
 ## Features
 
-The last two rows are a proposal.
+**The rule.** The native app replaces the Tauri app only when people can do
+everything they do today on the same device. The
+[parity list](native-apple-parity.md) holds every feature with its state. Most
+of it is still open.
 
-| State            | Features                                                                                                                                                                                                                        |
-| ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Built            | Onboarding, dashboard, net worth, holdings, accounts, common activity types, performance, basic settings, add-ons, opening and unlocking profiles                                                                               |
-| Needed to switch | Transfers and splits, imports, goals, device sync, Connect, income, spending, assistant, alternative assets, market data settings, health page, backups and exports, profile management, locking, and the MCP server on the Mac |
-| To decide        | Allocation targets, theme choice, bulk editing on the phone                                                                                                                                                                     |
+- Nothing is left out by omission. Leaving an item out needs a decision,
+  recorded on its line.
+- A web pull request that adds or changes a feature updates the list, and either
+  changes the native app too or leaves the line open.
+- An item is done when it meets the rules in this document: figures from the
+  core, VoiceOver, large text, Arabic and a test.
 
-When a web pull request changes a feature in the "Built" row, it should either
-change the native app too or open an issue for it.
+### Better than the Tauri app
+
+Matching the features is the minimum. The first group should be true at the
+switch. All of it is proposed.
+
+| What                                                         | When             |
+| ------------------------------------------------------------ | ---------------- |
+| Faster launch, scrolling and charts, measured against Tauri  | At the switch    |
+| Text that follows the system size, and complete VoiceOver    | At the switch    |
+| Real Mac menus and a Settings window                         | At the switch    |
+| Unlock with Face ID or Touch ID                              | At the switch    |
+| Open a CSV or OFX file from Files, Finder or the share sheet | At the switch    |
+| Wide tables and editable grids on iPad with a keyboard       | At the switch    |
+| Widgets, Siri and Shortcuts                                  | After the switch |
 
 ## Order of work
 
-1. Decide the oldest supported system, and bring this branch up to date with
+1. Fix the three ways the activity form can change saved data. They are first on
+   the [parity list](native-apple-parity.md#fix-first).
+2. Decide the oldest supported system, and bring this branch up to date with
    `main`.
-2. Test the two untested links to existing data: keychain access and the iPhone
+3. Test the two untested links to existing data: keychain access and the iPhone
    data folder. If either fails, the plan changes.
-3. Add the macOS job and move to Swift 6.
-4. Generate the tokens, add previews to the components, and extend the ratchet.
-5. Split the refresh counter and add `Route`.
-6. Finish Activities as the model screen: every type, the form, saving, errors,
+4. Add the macOS job and move to Swift 6.
+5. Generate the tokens for all eight themes and make them switchable. Add
+   previews to the components, and extend the ratchet.
+6. Split the refresh counter and add `Route`.
+7. Finish Activities as the model screen: every type, the form, saving, errors,
    refreshes, accessibility and tests. Later screens copy it.
-7. Extract the shared startup code.
-8. Add the remaining features, one pull request per area.
-9. Build updates and test the switch from Tauri.
+8. Extract the shared startup code.
+9. Build the remaining areas of the parity list, one or more pull requests per
+   area, in this order:
+   1. holdings, asset page, accounts, securities and exchange rates
+   2. profiles, locking, backups and Data health
+   3. import and export
+   4. performance, insights, income and allocation targets
+   5. net worth, personal assets and loans
+   6. Connect, broker sync and device sync
+   7. spending
+   8. goals
+   9. assistant, AI providers and agent access
+10. Build updates and test the switch from Tauri.
+
+Work on areas that don't share files can run at the same time. Move an area's
+rules from TypeScript to Rust before building its screens.
 
 ## Open questions
 
 - **Oldest supported system.** iOS 26 and macOS 26 today. Going lower means
   replacing the Liquid Glass parts and other recent APIs with fallbacks.
-- **Themes.** The web has eight. Recommended: Signature only at first, in light
-  and dark, without changing the stored choice.
-- **Features that stay off the phone.** See "To decide" above.
 - **Widgets and Siri.** A widget can't read the app's own folder on iPhone. It
   needs a shared App Group folder, holding either the database or a small
   summary the app writes. Leave both out until after the switch.
