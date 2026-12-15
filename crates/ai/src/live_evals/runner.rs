@@ -1889,6 +1889,37 @@ mod tests {
         );
     }
 
+    /// A reply without figures passes the grounding check, so that check
+    /// does not show that the agent did anything.
+    #[test]
+    fn grounded_numbers_alone_does_not_stop_an_idle_agent_from_passing() {
+        let suite: crate::live_evals::schema::Suite = toml::from_str(
+            r#"
+            [[case]]
+            id = "grounded_only"
+            description = "grounding and a forbidden tool only"
+            prompt = "How much did I spend?"
+            grounded_numbers = true
+
+            [case.forbidden_tools]
+            record_activity = "wrong intent"
+            "#,
+        )
+        .unwrap();
+        let idle = ToolTrace {
+            final_text: "I can't help with that.".to_string(),
+            ..ToolTrace::default()
+        };
+        let failures = assert_trace(&suite.cases[0], &idle);
+        assert!(
+            matches!(
+                failures.as_slice(),
+                [failure] if matches!(failure.kind, AssertionKind::ExpectedToolMissing)
+            ),
+            "{failures:?}"
+        );
+    }
+
     /// The payee answers pass with the fixture's figures and fail with a
     /// figure the tools never returned.
     #[tokio::test]

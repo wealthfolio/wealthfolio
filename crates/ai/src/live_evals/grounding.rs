@@ -21,9 +21,11 @@ use super::trace::ToolTrace;
 const SMALL_COUNT: f64 = 10.0;
 
 /// Digits with optional `,` thousands groups and an optional decimal part,
-/// then an optional `%`.
+/// then an optional `%`. A decimal may start at the dot (`$.50`), unless the
+/// dot follows a word character or another dot (`v1.2.10`, `about...50`).
 static NUMBER: Lazy<Regex> = Lazy::new(|| {
-    Regex::new(r"\d{1,3}(?:,\d{3})+(?:\.\d+)?%?|\d+(?:\.\d+)?%?").expect("valid number regex")
+    Regex::new(r"(?:^|[^\w.])(\.\d+%?)|(\d{1,3}(?:,\d{3})+(?:\.\d+)?%?|\d+(?:\.\d+)?%?)")
+        .expect("valid number regex")
 });
 
 /// A number as the reply shows it.
@@ -37,9 +39,9 @@ struct Figure {
 
 fn figures(text: &str) -> Vec<Figure> {
     NUMBER
-        .find_iter(text)
+        .captures_iter(text)
         .filter_map(|found| {
-            let raw = found.as_str();
+            let raw = found.get(1).or_else(|| found.get(2))?.as_str();
             let percent = raw.ends_with('%');
             let digits = raw.trim_end_matches('%').replace(',', "");
             let decimals = digits
@@ -67,20 +69,24 @@ fn collect_numbers(value: &Value, out: &mut Vec<f64>) {
     }
 }
 
-/// True when `source` rounds to `figure` at the figure's decimals.
+/// True when `source` rounds to `figure` at the figure's decimals. The
+/// allowance covers binary rounding only, so it scales with the values and
+/// stays far below the shown precision.
 fn rounds_to(source: f64, figure: &Figure) -> bool {
     let half_step = 0.5 * 10f64.powi(-figure.decimals);
-    (source - figure.value).abs() <= half_step + 1e-9
+    let rounding = 4.0 * f64::EPSILON * source.max(figure.value);
+    (source - figure.value).abs() <= half_step + rounding
 }
 
 /// Figures in the reply that no number from the prompt, the tool arguments
 /// or a successful tool result accounts for, in reply order.
 pub fn ungrounded_figures(prompt: &str, trace: &ToolTrace) -> Vec<String> {
     let mut sources: Vec<f64> = figures(prompt).into_iter().map(|f| f.value).collect();
+    let mut results: Vec<f64> = Vec::new();
     for call in &trace.tool_calls {
         collect_numbers(&call.args, &mut sources);
         if let Some(result) = trace.tool_results.get(&call.id).filter(|r| r.success) {
-            collect_numbers(&result.data, &mut sources);
+            collect_numbers(&result.data, &mut results);
         }
     }
 
@@ -89,9 +95,14 @@ pub fn ungrounded_figures(prompt: &str, trace: &ToolTrace) -> Vec<String> {
         if figure.decimals == 0 && figure.value < SMALL_COUNT {
             continue;
         }
-        let grounded = sources.iter().any(|&source| {
-            rounds_to(source, &figure) || (figure.percent && rounds_to(source * 100.0, &figure))
-        });
+        let grounded = sources
+            .iter()
+            .chain(&results)
+            .any(|&source| rounds_to(source, &figure))
+            || (figure.percent
+                && results
+                    .iter()
+                    .any(|&fraction| rounds_to(fraction * 100.0, &figure)));
         if !grounded && !missing.contains(&figure.text) {
             missing.push(figure.text);
         }
@@ -175,6 +186,51 @@ mod tests {
             let trace = trace(json!({}), insight(), true, reply);
             assert_eq!(ungrounded_figures("", &trace), expected, "{reply}");
         }
+    }
+
+    #[test]
+    fn a_leading_dot_decimal_is_one_figure() {
+        let source = || json!({"fee": 0.5});
+        for reply in ["A $.50 fee.", "A fee of .5.", "It is 50%."] {
+            let trace = trace(json!({}), source(), true, reply);
+            assert!(ungrounded_figures("", &trace).is_empty(), "{reply}");
+        }
+        let trace = trace(json!({}), source(), true, "A .7% fee, then $.75.");
+        assert_eq!(ungrounded_figures("", &trace), vec![".7%", ".75"]);
+
+        // A dot inside a longer token does not start a decimal.
+        let texts =
+            |text: &str| -> Vec<String> { figures(text).into_iter().map(|f| f.text).collect() };
+        assert_eq!(
+            texts("v1.2.10 about...50 BRK.50"),
+            ["1.2", "10", "50", "50"]
+        );
+    }
+
+    #[test]
+    fn tolerance_stays_below_the_shown_precision() {
+        let check = |result: f64, reply: &str| {
+            let trace = trace(json!({}), json!({ "value": result }), true, reply);
+            ungrounded_figures("", &trace).is_empty()
+        };
+        assert!(check(0.0, "0.0000000000"));
+        assert!(!check(0.0, "0.0000000001"));
+        // Halves round up even though the binary values miss the half-step.
+        assert!(check(2.675, "2.68"));
+        assert!(check(1234567.885, "1,234,567.89"));
+    }
+
+    #[test]
+    fn only_a_tool_result_fraction_grounds_a_percentage() {
+        let from_prompt = ToolTrace {
+            final_text: "That is 50%.".to_string(),
+            ..ToolTrace::default()
+        };
+        assert_eq!(ungrounded_figures("Compare 0.5", &from_prompt), vec!["50%"]);
+        assert!(ungrounded_figures("Compare 50%", &from_prompt).is_empty());
+
+        let from_args = trace(json!({"ratio": 0.5}), json!({}), true, "That is 50%.");
+        assert_eq!(ungrounded_figures("", &from_args), vec!["50%"]);
     }
 
     #[test]
