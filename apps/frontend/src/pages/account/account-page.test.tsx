@@ -5,6 +5,7 @@ import { useRecalculatePortfolioMutation } from "@/hooks/use-calculate-portfolio
 import { useCurrentValuation } from "@/hooks/use-current-account-valuations";
 import { useIsMobileViewport } from "@/hooks/use-platform";
 import { useValuationHistory } from "@/hooks/use-valuation-history";
+import { QueryKeys } from "@/lib/query-keys";
 import { useSettingsContext } from "@/lib/settings-provider";
 import type {
   Account,
@@ -192,7 +193,9 @@ vi.mock("@wealthfolio/ui", async () => {
     CardContent: Passthrough,
     CardHeader: Passthrough,
     CardTitle: Passthrough,
-    GainAmount: ({ value }: { value: number }) => <span>{`gain-amount:${value}`}</span>,
+    GainAmount: ({ value, currency }: { value: number; currency: string }) => (
+      <span data-currency={currency}>{`gain-amount:${value}`}</span>
+    ),
     GainPercent: ({ value }: { value: number }) => <span>{`gain-percent:${value}`}</span>,
     Icons: {
       Activity: Icon,
@@ -403,6 +406,66 @@ describe("AccountPage", () => {
     expect(screen.getByText("value:USD:125")).toBeInTheDocument();
     expect(screen.queryByText("value:USD:100")).not.toBeInTheDocument();
   });
+
+  it("loads a separate lifetime summary only for a bounded transaction account", () => {
+    mockAccountPage([createAccount()]);
+    const summaryEnabled = () =>
+      mockUseQuery.mock.calls
+        .map(([query]) => query)
+        .filter((query) => query.queryKey[0] === QueryKeys.PERFORMANCE_SUMMARY)
+        .at(-1)?.enabled;
+    const { unmount } = render(<AccountPage />);
+    expect(summaryEnabled()).toBe(true);
+    fireEvent.click(screen.getByRole("button", { name: "All time" }));
+    expect(summaryEnabled()).toBe(false);
+    unmount();
+
+    mockAccountPage([{ ...createAccount(), trackingMode: "HOLDINGS" }]);
+    render(<AccountPage />);
+    expect(summaryEnabled()).toBe(false);
+  });
+
+  it.each(["USD", "CAD"])(
+    "keeps the receiving account's %s gain when switching to ALL after a share transfer",
+    (currency) => {
+      mockUseValuationHistory.mockReturnValue({
+        valuationHistory: [createHistoricalValuation({ totalValue: 1320, netContribution: 1000 })],
+        isLoading: false,
+      } as ReturnType<typeof useValuationHistory>);
+      mockUseCurrentValuation.mockReturnValue({
+        isLoading: false,
+        isFetching: false,
+        error: null,
+        currentValuation: {
+          summary: createCurrentSummary({ totalValueBase: 1320 }),
+          accounts: [createCurrentAccountValuation({ totalValue: 1320 })],
+        },
+      } as ReturnType<typeof useCurrentValuation>);
+      mockUseCalculatePerformanceHistory.mockReturnValue({
+        data: [
+          {
+            ...createPerformanceResult(),
+            scope: { id: "account-1", currency },
+            summary: {
+              amount: 60,
+              amountStatus: "complete",
+              basis: "marketValue",
+              quality: "ok",
+              basisStatus: "complete",
+              reasons: [],
+            },
+            returns: { twr: { period: 60 / 1260 }, moneyWeighted: {}, returnOnCost: {} },
+          },
+        ],
+      } as unknown as ReturnType<typeof useCalculatePerformanceHistory>);
+
+      render(<AccountPage />);
+      expect(screen.getByText("gain-amount:60")).toBeInTheDocument();
+      fireEvent.click(screen.getByRole("button", { name: "All time" }));
+      expect(screen.getByText(`return-percent:${60 / 1260}`)).toBeInTheDocument();
+      expect(screen.getByText("gain-amount:60")).toHaveAttribute("data-currency", currency);
+    },
+  );
 
   it.each(["complete", "unavailable", "partialUnpriced"] as const)(
     "uses account-currency completeness for ALL returns (%s)",

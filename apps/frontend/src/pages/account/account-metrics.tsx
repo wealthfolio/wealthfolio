@@ -1,6 +1,5 @@
 import { useReturnMethod } from "@/hooks/use-return-method";
-import { performancePeriodPnl, presentedReturn } from "@/lib/performance";
-import { isValuationComplete } from "@/lib/valuation";
+import { accountAllTimeGain, performancePeriodPnl, presentedReturn } from "@/lib/performance";
 import { AccountValuation, CurrentValuationSplit, PerformanceResult } from "@/lib/types";
 import { cn, formatDate } from "@/lib/utils";
 import { useIsMobileViewport } from "@/hooks/use-platform";
@@ -34,6 +33,8 @@ import { CashBalanceDialog } from "./cash-balance-dialog";
 interface AccountMetricsProps {
   valuation?: AccountValuation | null;
   performance?: PerformanceResult | null;
+  /** Omitted for accounts without performance support. Null while unavailable. */
+  allTimePerformance?: PerformanceResult | null;
   cashCurrencySplit?: CurrentValuationSplit[];
   className?: string;
   compact?: boolean;
@@ -97,6 +98,7 @@ function CashCurrencyBreakdown({ cashCurrencySplit, displayCurrency }: CashCurre
 const AccountMetrics: React.FC<AccountMetricsProps> = ({
   valuation,
   performance,
+  allTimePerformance,
   cashCurrencySplit,
   className,
   compact = false,
@@ -205,12 +207,24 @@ const AccountMetrics: React.FC<AccountMetricsProps> = ({
   const performanceCurrency = performance?.scope.currency || displayCurrency;
   const performancePnl = performancePeriodPnl(performance);
   const performanceReturn = presentedReturn(performance, returnView)?.value ?? null;
-  const allTimeReturnAmount = valuation.totalValue - valuation.netContribution;
-  const allTimeReturnValue = isValuationComplete(valuation.valueStatus) ? (
-    <GainAmount value={allTimeReturnAmount} currency={displayCurrency} className="text-sm" />
-  ) : (
+  const lifetimeCurrency = allTimePerformance?.scope.currency ?? displayCurrency;
+  const allTimeReturnAmount = accountAllTimeGain(valuation, allTimePerformance);
+  const flows = allTimePerformance?.attribution;
+  const netContribution =
+    allTimePerformance === undefined
+      ? valuation.netContribution
+      : flows && allTimeReturnAmount != null
+        ? flows.contributions - flows.distributions
+        : null;
+  const unavailable = (
     <span className="text-muted-foreground text-xs">{t("account:not_available")}</span>
   );
+  const allTimeReturnValue =
+    allTimeReturnAmount == null ? (
+      unavailable
+    ) : (
+      <GainAmount value={allTimeReturnAmount} currency={lifetimeCurrency} className="text-sm" />
+    );
   const unrealizedPnl = valuation.investmentMarketValue - valuation.costBasis;
   const canShowUnrealizedPnl = valuation.basisStatus === "complete";
   const unrealizedPnlValue = canShowUnrealizedPnl ? (
@@ -273,9 +287,12 @@ const AccountMetrics: React.FC<AccountMetricsProps> = ({
         },
         {
           label: t("account:net_contribution"),
-          value: (
-            <PrivacyAmount value={valuation?.netContribution || 0} currency={displayCurrency} />
-          ),
+          value:
+            netContribution == null ? (
+              unavailable
+            ) : (
+              <PrivacyAmount value={netContribution} currency={lifetimeCurrency} />
+            ),
         },
         {
           label: t("account:cost_basis"),
