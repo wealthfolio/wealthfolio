@@ -1040,12 +1040,15 @@ fn assert_trace(case: &Case, trace: &ToolTrace) -> Vec<AssertionFailure> {
     // (no tool calls = no forbidden tools fired). That's not a passing trace,
     // it's a model that ignored the prompt. Catch it as a case-design bug.
     // A call cap is not one: an agent that does nothing stays under it.
+    // A stream error is already reported above, and adding a second failure
+    // would stop `run_case` from retrying it.
     let has_positive_assertion = !case.expected_tools.is_empty()
         || case.expected_response.is_some()
         || case.expected_csv_import.is_some();
     if !has_positive_assertion
         && (!case.forbidden_tools.is_empty() || !case.max_tool_calls.is_empty())
         && trace.tool_calls.is_empty()
+        && !trace.had_error
     {
         failures.push(AssertionFailure {
             kind: AssertionKind::ExpectedToolMissing,
@@ -1333,11 +1336,28 @@ fn check_arg(
     }
 }
 
+/// The exact value of a whole number, however it is spelled. Large integers
+/// are not compared as `f64`, where 2^53 and 2^53 + 1 are the same.
+fn whole_number(number: &serde_json::Number) -> Option<i128> {
+    const LIMIT: f64 = u64::MAX as f64;
+    number
+        .as_i64()
+        .map(i128::from)
+        .or_else(|| number.as_u64().map(i128::from))
+        .or_else(|| {
+            let value = number.as_f64()?;
+            (value.fract() == 0.0 && value.abs() <= LIMIT).then_some(value as i128)
+        })
+}
+
 /// JSON equality that reads numbers by value: TOML's `20` and a model's
 /// `20.0` are the same quantity to a tool that takes a number.
 fn same_json_value(actual: &Value, expected: &Value) -> bool {
     match (actual, expected) {
-        (Value::Number(a), Value::Number(b)) => a == b || a.as_f64() == b.as_f64(),
+        (Value::Number(a), Value::Number(b)) => match (whole_number(a), whole_number(b)) {
+            (None, None) => a.as_f64() == b.as_f64(),
+            (a, b) => a == b,
+        },
         (Value::Array(a), Value::Array(b)) => {
             a.len() == b.len() && a.iter().zip(b).all(|(a, b)| same_json_value(a, b))
         }
@@ -1968,6 +1988,25 @@ mod tests {
         }
     }
 
+    /// 2^53 and 2^53 + 1 are the same `f64`, so the comparison must not go
+    /// through one.
+    #[test]
+    fn exact_tells_adjacent_large_integers_apart() {
+        let big = 9_007_199_254_740_992_u64;
+        let check = |expected: Value, actual: Value| {
+            let assertion = ArgAssertion::Predicate(ArgPredicate::Exact(expected));
+            check_arg("t", "a", &assertion, &json!({ "a": actual }))
+        };
+        assert!(check(json!(big), json!(big)).is_none());
+        assert!(check(json!(big), json!(big as f64)).is_none());
+        assert!(check(json!(big), json!(big + 1)).is_some());
+        assert!(check(json!(big + 1), json!(big as f64)).is_some());
+        assert!(check(json!(u64::MAX), json!(u64::MAX - 1)).is_some());
+        assert!(check(json!(u64::MAX), json!(u64::MAX as f64)).is_some());
+        assert!(check(json!([big]), json!([big + 1])).is_some());
+        assert!(check(json!({"id": big}), json!({"id": big + 1})).is_some());
+    }
+
     #[test]
     fn exact_matches_numbers_inside_arrays_and_objects_but_not_extra_keys() {
         let assertion =
@@ -2095,6 +2134,15 @@ mod tests {
             kinds(&assert_trace(&suite.cases[0], &idle)),
             ["ExpectedToolMissing"]
         );
+
+        // A stream that broke before the first call is not an idle agent, and
+        // the case must stay retryable.
+        let broken = ToolTrace {
+            had_error: true,
+            ..ToolTrace::default()
+        };
+        let failures = assert_trace(&suite.cases[0], &broken);
+        assert_eq!(kinds(&failures), ["StreamError"]);
     }
 
     /// get_holdings reads all accounts when accountId is omitted and has no
