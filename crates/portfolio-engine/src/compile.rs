@@ -788,9 +788,8 @@ mod tests {
                 event.attribution.fee,
                 if booked { dec!(3) } else { Decimal::ZERO }
             );
-            if booked {
-                assert_eq!(event.attribution.tax, dec!(2));
-            }
+            // Existing tax attribution is independent of the principal split.
+            assert_eq!(event.attribution.tax, dec!(2));
         }
     }
 

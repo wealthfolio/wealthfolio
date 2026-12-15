@@ -2018,6 +2018,8 @@ fn p_withdrawal_fee_matches_a_separate_fee() {
             a.activity_type == "WITHDRAWAL"
                 && a.status == "POSTED"
                 && a.fee.is_none()
+                && a.tax.is_none()
+                && a.amount.is_some_and(|amount| amount.0 > Decimal::ZERO)
                 && scenario.accounts.iter().any(|acc| {
                     acc.id == a.account && !acc.is_archived && acc.tracking_mode == "TRANSACTIONS"
                 })
