@@ -42,12 +42,22 @@ public final class AppModel {
     /// them to add-ons as the desktop app's window events.
     @ObservationIgnored public var onCoreEvent: ((CoreEvent) -> Void)?
 
+    /// Opens a profile's database; tests pass their own.
+    public typealias Opener = @Sendable (_ profileId: String?, _ password: String?) async throws -> CoreSession
+
     private static let privacyKey = "privacy.hidesAmounts"
     private let defaults: UserDefaults
+    private let open: Opener
     private var eventTask: Task<Void, Never>?
+    /// An open is under way: each window asks for one as it appears.
+    private var isOpening = false
 
-    public init(defaults: UserDefaults = .standard) {
+    public init(
+        defaults: UserDefaults = .standard,
+        open: @escaping Opener = { try await CoreSession.open(profileId: $0, password: $1) }
+    ) {
         self.defaults = defaults
+        self.open = open
         self.hidesAmounts = defaults.bool(forKey: Self.privacyKey)
     }
 
@@ -67,25 +77,40 @@ public final class AppModel {
 
     /// Opens the core, then decides between first-run setup and the app.
     /// Without a profile it opens the only one, as desktop startup does.
+    ///
+    /// The session is kept only once the profile and its settings are read.
+    /// When one of those reads fails the database is closed again, so Retry
+    /// starts from nothing instead of finding a half-open profile.
     public func start(profile: ProfileInfo? = nil, password: String? = nil) async {
-        guard session == nil else { return }
+        guard session == nil, !isOpening else { return }
+        isOpening = true
+        defer { isOpening = false }
         phase = .launching
+        var opened: CoreSession?
         do {
-            let session = try await CoreSession.open(profileId: profile?.id, password: password)
+            let session = try await open(profile?.id, password)
+            opened = session
+            let openProfile = try session.core.profile()
+            let count = Int(try session.core.profileCount())
+            let settings = try await session.core.getSettings()
             self.session = session
             listen(to: session.events)
-            self.profile = try session.core.profile()
-            profileCount = Int(try session.core.profileCount())
-            let settings = try await session.core.getSettings()
+            self.profile = openProfile
+            profileCount = count
             self.settings = settings
             phase = settings.onboardingCompleted ? .ready : .onboarding
             if settings.onboardingCompleted {
                 refreshInBackground()
             }
-        } catch BridgeError.Profile(let code, let message) {
-            await showProfileStep(code: code, message: message, profile: profile)
         } catch {
-            phase = .failed(displayMessage(for: error))
+            if let opened {
+                await Task.detached(priority: .userInitiated) { opened.releaseForExit() }.value
+            }
+            if case BridgeError.Profile(let code, let message) = error {
+                await showProfileStep(code: code, message: message, profile: profile)
+            } else {
+                phase = .failed(displayMessage(for: error))
+            }
         }
     }
 
