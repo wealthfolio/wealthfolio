@@ -9,6 +9,7 @@ struct DashboardAccounts: View {
     @Environment(AppModel.self) private var app
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.horizontalSizeClass) private var sizeClass
+    @Environment(\.colorScheme) private var colorScheme
     let model: InvestmentsModel
     let period: PortfolioPeriod
     @AppStorage("dashboard-accounts-grouped") private var grouped = true
@@ -32,7 +33,7 @@ struct DashboardAccounts: View {
             } else {
                 ProgressView()
                     .frame(maxWidth: .infinity, minHeight: 140)
-                    .dashboardCard()
+                    .glassCard()
             }
         }
         .opacity(model.valuation.isStale ? 0.5 : 1)
@@ -106,7 +107,8 @@ struct DashboardAccounts: View {
         }
         .multilineTextAlignment(.center)
         .frame(maxWidth: .infinity, minHeight: 80)
-        .dashboardCard()
+        .padding(inset)
+        .glassCard()
     }
 
     private func groupCard(_ group: AccountList.Group) -> some View {
@@ -138,7 +140,7 @@ struct DashboardAccounts: View {
                         .rotationEffect(.degrees(isExpanded ? 180 : 0))
                 }
                 .padding(.horizontal, inset)
-                .padding(.vertical, 14)
+                .padding(.vertical, 16)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
@@ -161,18 +163,20 @@ struct DashboardAccounts: View {
                         }
                     }
                 }
+                // Lighter than the glass in light, darker in dark, so the
+                // lines between and inside its rows still show.
                 .background(
-                    Theme.muted.opacity(0.5),
-                    in: RoundedRectangle(cornerRadius: Theme.cardRadius - Self.wellMargin, style: .continuous)
+                    colorScheme == .dark ? Color.black.opacity(0.25) : Theme.card.opacity(0.6),
+                    in: RoundedRectangle(cornerRadius: GlassCardSurface.radius - Self.wellMargin, style: .continuous)
                 )
                 .padding([.horizontal, .bottom], Self.wellMargin)
             }
         }
-        .card(padding: 0)
+        .glassCard()
     }
 
-    /// The card's side padding.
-    private var inset: CGFloat { sizeClass == .compact ? 12 : 16 }
+    /// The card's side padding, clear of its round corners.
+    private var inset: CGFloat { sizeClass == .compact ? 16 : 20 }
 
     /// How far an open group's accounts sit inside its card.
     private static let wellMargin: CGFloat = 6
@@ -189,8 +193,8 @@ struct DashboardAccounts: View {
         } label: {
             accountRow(row, isNested: false)
                 .padding(.horizontal, inset)
-                .padding(.vertical, 14)
-                .card(padding: 0)
+                .padding(.vertical, 16)
+                .glassCard()
         }
         .buttonStyle(.plain)
     }
@@ -201,7 +205,7 @@ struct DashboardAccounts: View {
         let usesOwnCurrency = row.account.currency != app.baseCurrency
         let report = model.returns.accounts[row.id]
         return AccountSummaryRow(
-            icon: nil,
+            icon: isNested ? nil : AccountTypeIcon.name(row.account.accountType),
             name: row.account.name,
             detail: usesOwnCurrency ? row.account.currency : app.baseCurrency,
             value: usesOwnCurrency
@@ -268,9 +272,10 @@ private struct AccountList {
     }
 }
 
-/// A group's icon, then name and detail on the leading side; value and period
-/// gain on the trailing side, then a chevron. The two sides stack when the
-/// text is large. An account inside a group is set a step smaller and lighter
+/// A card's icon, then name and detail on the leading side; value and period
+/// gain on the trailing side, then a chevron. A long name takes a second line
+/// rather than being cut. The two sides stack when the text is large. An
+/// account inside a group has no icon and is set a step smaller and lighter
 /// than its group.
 private struct AccountSummaryRow<Accessory: View>: View {
     @Environment(\.horizontalSizeClass) private var sizeClass
@@ -290,25 +295,31 @@ private struct AccountSummaryRow<Accessory: View>: View {
     var body: some View {
         let isStacked = typeSize.isAccessibilitySize
         let titleFont = isNested ? Theme.textSM.weight(.medium) : Theme.textBase.weight(.semibold)
-        let detailFont = isNested ? Theme.textXS : Theme.textSM
-        HStack(spacing: 12) {
+        // The second line is two steps under the first, so names and totals lead.
+        let detailFont = isNested ? Theme.textXS : Theme.textNote
+        // Names and amounts sit a little tighter, as headings do on the web.
+        let tightening: CGFloat = isNested ? -0.1 : -0.3
+        HStack(spacing: 0) {
             if let icon {
                 PhIcon(icon, size: 18)
                     .foregroundStyle(Theme.mutedForeground)
                     .frame(width: 36, height: 36)
-                    .background(Theme.muted, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    .background(Theme.foreground.opacity(0.06), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    .padding(.trailing, 12)
                     .accessibilityHidden(true)
             }
             let layout = isStacked
                 ? AnyLayout(VStackLayout(alignment: .leading, spacing: 6))
-                : AnyLayout(HStackLayout(spacing: 12))
+                : AnyLayout(HStackLayout(spacing: 0))
             layout {
-                VStack(alignment: .leading, spacing: 4) {
+                VStack(alignment: .leading, spacing: 3) {
                     HStack(spacing: 6) {
                         Text(verbatim: name)
                             .font(titleFont)
+                            .tracking(tightening)
                             .foregroundStyle(Theme.foreground)
-                            .lineLimit(isStacked ? 2 : 1)
+                            .lineLimit(2)
+                            .multilineTextAlignment(.leading)
                         if let warning {
                             Circle()
                                 .fill(Theme.warning)
@@ -322,14 +333,15 @@ private struct AccountSummaryRow<Accessory: View>: View {
                         .foregroundStyle(Theme.mutedForeground)
                         .lineLimit(1)
                 }
-                if !isStacked { Spacer(minLength: 8) }
-                VStack(alignment: isStacked ? .leading : .trailing, spacing: 4) {
+                if !isStacked { Spacer(minLength: 10) }
+                VStack(alignment: isStacked ? .leading : .trailing, spacing: 3) {
                     if let value {
                         AmountText(value: value, currency: currency)
                             .font(titleFont)
+                            .tracking(tightening)
                             .foregroundStyle(Theme.foreground)
                         period
-                            .font(detailFont)
+                            .font(detailFont.weight(.medium))
                     } else {
                         Text(L10n.t("performance:not_available"))
                             .font(titleFont)
@@ -341,6 +353,7 @@ private struct AccountSummaryRow<Accessory: View>: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             accessory()
                 .frame(width: 14)
+                .padding(.leading, 8)
                 .accessibilityHidden(true)
         }
         .frame(minHeight: isNested ? nil : sizeClass == .compact ? 48 : 54)

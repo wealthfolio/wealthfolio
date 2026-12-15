@@ -192,6 +192,40 @@ struct CardSurface: ViewModifier {
     }
 }
 
+/// A slightly glassy card, after the web's Cupertino cards: a see-through
+/// fill that takes a little of the page's tone, a rim brighter along the top,
+/// rounder corners and a short shadow. Only the page's wash sits behind a
+/// card, so it needs no blur. In dark the fill is nearly the card's own and
+/// the rim a thin line, since light edges read much stronger on black.
+struct GlassCardSurface: ViewModifier {
+    static let radius: CGFloat = 26
+    @Environment(\.colorScheme) private var colorScheme
+
+    func body(content: Content) -> some View {
+        let dark = colorScheme == .dark
+        let shape = RoundedRectangle(cornerRadius: Self.radius, style: .continuous)
+        content
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background {
+                shape
+                    .fill(dark ? Theme.card.opacity(0.9) : .white.opacity(0.72))
+                    .shadow(color: .black.opacity(dark ? 0.3 : 0.04), radius: 1, y: 1)
+                    .shadow(color: .black.opacity(dark ? 0.4 : 0.08), radius: 10, y: 6)
+            }
+            .overlay {
+                shape.strokeBorder(
+                    LinearGradient(
+                        colors: dark
+                            ? [.white.opacity(0.12), .white.opacity(0.04)]
+                            : [.white, .white.opacity(0.45)],
+                        startPoint: .top, endPoint: .bottom
+                    ),
+                    lineWidth: dark ? 0.5 : 1
+                )
+            }
+    }
+}
+
 private struct DashboardCardSurface: ViewModifier {
     @Environment(\.horizontalSizeClass) private var sizeClass
     let sides: Bool
@@ -206,6 +240,10 @@ private struct DashboardCardSurface: ViewModifier {
 extension View {
     func card(padding: CGFloat = 16) -> some View {
         modifier(CardSurface(padding: padding))
+    }
+
+    func glassCard() -> some View {
+        modifier(GlassCardSurface())
     }
 
     /// A dashboard card: 12 points inside on a phone, 16 elsewhere, as on the
