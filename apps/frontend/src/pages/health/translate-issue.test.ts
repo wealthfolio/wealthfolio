@@ -4,6 +4,10 @@ import { describe, expect, it } from "vitest";
 
 import enHealth from "@/i18n/locales/en/health.json";
 import frHealth from "@/i18n/locales/fr/health.json";
+import jaHealth from "@/i18n/locales/ja/health.json";
+import koHealth from "@/i18n/locales/ko/health.json";
+import zhHealth from "@/i18n/locales/zh/health.json";
+import zhHantHealth from "@/i18n/locales/zh-Hant/health.json";
 import type { EngineActivityIssue } from "@/lib/types";
 import enSettings from "@/i18n/locales/en/settings.json";
 import frSettings from "@/i18n/locales/fr/settings.json";
@@ -20,9 +24,15 @@ async function translator(language = "en") {
   const instance = createInstance();
   await instance.init({
     lng: language,
+    fallbackLng: "en",
+    load: "currentOnly",
     resources: {
       en: { health: enHealth, settings: enSettings },
       fr: { health: frHealth, settings: frSettings },
+      ja: { health: jaHealth },
+      ko: { health: koHealth },
+      zh: { health: zhHealth },
+      "zh-Hant": { health: zhHantHealth },
     },
   });
   return instance.getFixedT(language);
@@ -87,6 +97,42 @@ describe("activity reason translations", () => {
       );
     },
   );
+});
+
+describe("single-asset Health issue titles", () => {
+  const issue = (count: number) => ({
+    code: "quote_sync_warning",
+    params: { count, symbol: "AAPL" },
+    title: "fallback title",
+    message: "fallback message",
+  });
+
+  it.each([
+    ["ja", "AAPLの同期に問題があります", "資産2件の同期に問題があります"],
+    ["ko", "AAPL의 동기화 문제", "자산 2개의 동기화 문제"],
+    ["zh", "AAPL 存在同步问题", "2 项资产存在同步问题"],
+    ["zh-Hant", "AAPL 有同步問題", "2 項資產有同步問題"],
+  ])("names one asset and counts multiple assets in %s", async (locale, singular, plural) => {
+    const t = await translator(locale);
+    expect(translateIssueText(t, issue(1), "title")).toBe(singular);
+    expect(translateIssueText(t, issue(2), "title")).toBe(plural);
+  });
+
+  it("keeps the local title when the locale has no singular form", async () => {
+    const instance = createInstance();
+    await instance.init({
+      lng: "ja",
+      fallbackLng: "en",
+      resources: {
+        en: { health: enHealth },
+        ja: {
+          health: { issues: { quote_sync_warning: { title_other: "資産{{count}}件" } } },
+        },
+      },
+    });
+
+    expect(translateIssueText(instance.t, issue(1), "title")).toBe("資産1件");
+  });
 });
 
 describe("turned-off provider issue", () => {

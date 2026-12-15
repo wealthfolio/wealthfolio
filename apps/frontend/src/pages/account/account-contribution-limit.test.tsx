@@ -21,7 +21,7 @@ vi.mock("@/adapters", () => ({
 }));
 
 vi.mock("@/lib/settings-provider", () => ({
-  useSettingsContext: () => ({ settings: { timezone: mocks.timezone } }),
+  useSettingsContext: () => ({ settings: { timezone: mocks.timezone, baseCurrency: "GBP" } }),
 }));
 
 const isaLimit = (groupName: string, year: number): ContributionLimit => ({
@@ -38,7 +38,9 @@ const isaLimit = (groupName: string, year: number): ContributionLimit => ({
 function renderOn(today: string) {
   vi.useFakeTimers({ now: new Date(today), toFake: ["Date"] });
   mocks.deposits.mockResolvedValue({ total: 5000, baseCurrency: "GBP", byAccount: {} });
-  const client = new QueryClient({ defaultOptions: { queries: { staleTime: 5 * 60 * 1000 } } });
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false, staleTime: 5 * 60 * 1000 } },
+  });
   render(
     <QueryClientProvider client={client}>
       <AccountContributionLimit accountId="isa" />
@@ -53,6 +55,16 @@ describe("AccountContributionLimit", () => {
     vi.unstubAllEnvs();
     mocks.timezone = "Europe/London";
     mocks.deposits.mockReset();
+  });
+
+  it("keeps the limit in pounds without reporting zero deposits after a failed request", async () => {
+    mocks.limits = [isaLimit("ISA 2026/27", 2026)];
+    mocks.deposits.mockRejectedValueOnce(new Error("Calculation failed"));
+    renderOn("2027-02-15T12:00:00Z");
+
+    expect(await screen.findByText("Error calculating deposits")).toBeInTheDocument();
+    expect(screen.getByText(/£20,000/)).toBeInTheDocument();
+    expect(screen.queryByRole("progressbar")).not.toBeInTheDocument();
   });
 
   it("shows an April–March limit from January to March of its second year", async () => {

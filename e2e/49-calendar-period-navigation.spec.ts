@@ -175,9 +175,10 @@ for (const mobile of [false, true]) {
         const yearButton = (year: number) =>
           popup.getByRole("button", { name: new RegExp(`^\\u2068?${year}\\u2069?$`) });
         await expect(yearButton(2024)).toHaveAttribute("aria-pressed", "true");
-        await expect(yearButton(2017)).toBeInViewport({
-          ratio: 1,
-        });
+        // Years come by decade, so an earlier one is a step back.
+        await popup.getByRole("button", { name: "Previous decade" }).click();
+        await expect(yearButton(2017)).toBeInViewport({ ratio: 1 });
+        await popup.getByRole("button", { name: "Next decade" }).click();
         await page.screenshot({
           path: testInfo.outputPath("year-picker.png"),
           animations: "disabled",
@@ -278,11 +279,12 @@ for (const mobile of [false, true]) {
         await gotoAppPath(page, `/dashboard?tab=spending&dir=${direction}&spendingYear=2024`);
         await spendingPeriodButton("2024").click();
         await expect(popup).toBeVisible();
-        await popup.getByRole("button", { name: "Month", exact: true }).click();
-        await expect(
-          popup.locator('[data-slot="month-year-picker"]').getByRole("button", { pressed: true }),
-        ).toHaveCount(0);
-        await popup.getByRole("button", { name: /February/ }).click();
+        await popup.getByRole("tab", { name: "Month", exact: true }).click();
+        const months = popup.getByRole("tabpanel", { name: "Month" });
+        const february = months.getByRole("button", { name: /February/ });
+        await expect(february).toBeVisible();
+        await expect(months.getByRole("button", { pressed: true })).toHaveCount(0);
+        await february.click();
         await expect(periodButton("February 2024")).toBeVisible();
         await visible("Previous period").click();
         await expect(periodButton("January 2024")).toBeVisible();

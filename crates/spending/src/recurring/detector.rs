@@ -147,6 +147,23 @@ pub fn agree(a: Decimal, b: Decimal, unit: Decimal) -> bool {
     agrees(a, b, unit) || agrees(b, a, unit)
 }
 
+/// The slot a payment pays as a member of a saved subscription, and how many
+/// days off it is: a payment on a day it is due, at the expected amount, or
+/// at any amount when it varies.
+pub fn member_slot(
+    schedule: &Schedule,
+    expected_amount: Decimal,
+    varies: bool,
+    payment: (NaiveDate, Decimal),
+    unit: Decimal,
+) -> Option<(i64, u64)> {
+    let (date, amount) = payment;
+    if !varies && !agrees(amount, expected_amount, unit) {
+        return None;
+    }
+    schedule.slot_of(date)
+}
+
 /// Whether two schedules of one payee, direction and currency are the same
 /// series: they are due on the same dates and expect the same amount. One
 /// payee can bill two plans on one day, so the amounts count.
@@ -197,6 +214,20 @@ pub fn detect(
     (memberships, candidates)
 }
 
+/// The saved subscription, as a position in `saved`, that counts the payment
+/// at `index` as one of its members, as [`detect`] gives them.
+pub fn member_of(
+    payments: &[Payment],
+    saved: &[SavedSchedule],
+    unit: Decimal,
+    index: usize,
+) -> Option<usize> {
+    let linked = linked_to(payments, saved);
+    allocate_members(payments, saved, &linked, unit)
+        .iter()
+        .position(|membership| membership.members.values().any(|member| *member == index))
+}
+
 /// The saved subscription each payment is kept with, as a position in `saved`.
 fn linked_to(payments: &[Payment], saved: &[SavedSchedule]) -> Vec<Option<usize>> {
     payments
@@ -225,12 +256,16 @@ fn allocate_members(
     let mut near = Vec::new();
     for (position, subscription) in saved.iter().enumerate() {
         for (index, payment) in payments.iter().enumerate() {
-            let expected =
-                subscription.varies || agrees(payment.amount, subscription.expected_amount, unit);
-            if !expected || kept_elsewhere(linked, index, position) {
+            if kept_elsewhere(linked, index, position) {
                 continue;
             }
-            if let Some((slot, days)) = subscription.schedule.slot_of(payment.date) {
+            if let Some((slot, days)) = member_slot(
+                &subscription.schedule,
+                subscription.expected_amount,
+                subscription.varies,
+                (payment.date, payment.amount),
+                unit,
+            ) {
                 let difference = (payment.amount - subscription.expected_amount).abs();
                 near.push((days, difference, position, slot, index));
             }

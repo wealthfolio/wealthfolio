@@ -5,7 +5,7 @@ use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
 use wealthfolio_core::fx::currency::currency_minor_unit;
 
-use super::detector::{same_series, Payment};
+use super::detector::{member_slot, same_series, Payment};
 use super::schedule::{Cadence, Schedule};
 use crate::error::SpendingError;
 use crate::payees::{PayeeDirectory, PayeeSummary};
@@ -90,6 +90,22 @@ impl Subscription {
 
     pub fn is_dismissed(&self) -> bool {
         self.status == SubscriptionStatus::Dismissed
+    }
+
+    /// Whether a payment of its payee, direction and currency on this day of
+    /// the user's pays it by its expected amount and date, as the recurring
+    /// view's members do. A payment at a new price, which the view can also
+    /// count, does not.
+    pub fn fits(&self, date: NaiveDate, amount: Decimal) -> bool {
+        let unit = currency_minor_unit(&self.currency);
+        member_slot(
+            &self.schedule(),
+            self.expected_amount,
+            self.varies,
+            (date, amount.abs()),
+            unit,
+        )
+        .is_some()
     }
 
     /// Whether both are the same series, as two devices can each save it, and

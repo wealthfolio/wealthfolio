@@ -35,7 +35,7 @@ pub use impact::{impact, FactChange, Impact, BEGINNING};
 pub use measure::{
     measure_account, measure_price_series, measure_price_series_replayed,
     measure_price_series_unreplayed, measure_scope, scope_cash_flows, CashFxEffect, MeasureInputs,
-    MeasureProfile, ScopeCashFlows,
+    MeasureProfile, RiskFreeRate, ScopeCashFlows,
 };
 pub use normalize::{
     activity_same_instant_rank, fx_conflicts, is_usable_close, normalize, normalize_fx_rates,

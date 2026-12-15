@@ -581,6 +581,8 @@ it("does not show an addon link request made while profile settings are open", a
 });
 
 it("cancels a waiting addon sign-in when profile settings open", async () => {
+  // The desktop path: web flows also need a server relay.
+  mocks.isWeb = false;
   render(
     <QueryClientProvider client={new QueryClient()}>
       <ProfileShell>

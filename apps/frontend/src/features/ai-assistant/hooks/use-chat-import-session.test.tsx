@@ -235,6 +235,27 @@ describe("useChatImportSession", () => {
     expect(spendingInvalidationMocks.invalidateSpendingCaches).toHaveBeenCalledTimes(1);
   });
 
+  it("marks the chat once, through the card, after the import lands", async () => {
+    const markToolResult = vi.fn().mockResolvedValue(false);
+    const { result } = renderHook(() => useChatImportSession({ mapping, markToolResult }), {
+      wrapper: createWrapper(),
+    });
+    await waitFor(() => expect(result.current.status).toBe("ready"));
+
+    await act(async () => {
+      await result.current.confirm();
+    });
+
+    expect(markToolResult).toHaveBeenCalledTimes(1);
+    expect(markToolResult).toHaveBeenCalledWith(
+      expect.objectContaining({ submitted: true, importedCount: 1, importRunId: "run-1" }),
+    );
+    // A failed mark is the card's to show and retry; the import stays done.
+    expect(result.current.submitted).toBe(true);
+    expect(adapterMocks.importActivities).toHaveBeenCalledTimes(1);
+    expect(adapterMocks.updateToolResult).not.toHaveBeenCalled();
+  });
+
   it("reads the file with the importer the tool names and links its template", async () => {
     adapterMocks.linkAccountTemplate.mockResolvedValue(undefined);
     adapterMocks.parseStatement.mockResolvedValue({
@@ -833,11 +854,13 @@ describe("useChatImportSession", () => {
             { lineNumber: 1, isValid: false, errors: { general: ["Provider row diagnostic"] } },
           ],
         });
-        const { result } = renderHook(() => useChatImportSession({ mapping }), {
+        const markToolResult = vi.fn().mockResolvedValue(true);
+        const { result } = renderHook(() => useChatImportSession({ mapping, markToolResult }), {
           wrapper: createWrapper(),
         });
         await waitFor(() => expect(result.current.status).toBe("ready"));
         await act(() => result.current.confirm());
+        expect(markToolResult).not.toHaveBeenCalled();
         await expectHeldError(
           result,
           raw ?? enAi.importSessionErrors.reviewAndRetry,

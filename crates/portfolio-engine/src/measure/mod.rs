@@ -29,7 +29,7 @@ mod tests;
 use attribution::{finalize_attribution, gate_breakdown, scoped_unrealized_effects};
 use mixed::mixed_scope_performance;
 use money_weighted::{
-    funded_opening, money_weighted_return, opening_money, MoneyWeighted, Opening,
+    funded_opening, money_weighted_return, opening_capital, opening_money, MoneyWeighted, Opening,
 };
 pub use replay::{
     measure_price_series, measure_price_series_replayed, measure_price_series_unreplayed,
@@ -63,6 +63,34 @@ pub struct MeasureInputs<'a> {
     pub series: &'a BTreeMap<AccountId, ValuationSeries>,
     pub lots: &'a [LotRecord],
     pub disposals: &'a [LotDisposal],
+    /// Splits applied by each account's projection, independent of quote adjustment.
+    pub(crate) lot_splits: BTreeMap<AccountId, Vec<(EventId, crate::SplitEvent)>>,
+    /// Ordered changes for WAC purchases that no longer have individual lots.
+    pub(crate) pools: BTreeMap<(AccountId, AssetId), Vec<(NaiveDate, PoolChange)>>,
+    /// What Sharpe and Sortino measure the returns against. Accounts and
+    /// scopes are measured in the base currency, so it is the base
+    /// currency's rate or none.
+    pub risk_free: RiskFreeRate,
+}
+
+pub(crate) enum PoolChange {
+    Buy { units: Decimal, charge: Decimal },
+    Split(Decimal),
+    Remove { units: Decimal, realizes: bool },
+}
+
+/// The rate Sharpe and Sortino measure a series' returns against.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum RiskFreeRate {
+    /// No rate is set: they measure against 0%.
+    #[default]
+    Zero,
+    /// A yearly rate for the series' currency, compounded: 0.065 for 6.5%.
+    /// Above -100%.
+    Yearly(Decimal),
+    /// A yearly rate set for another currency than the series is in: Sharpe
+    /// and Sortino are withheld, and the rate is still reported.
+    OtherCurrency(Decimal),
 }
 
 /// Revaluation of opening cash exposure, priced before measurement. These
@@ -96,55 +124,74 @@ impl MeasureInputs<'_> {
 
     /// Stored rows of one account inside `window`; a transactions account's
     /// first row carries its opening day's money when the window starts at
-    /// inception ([`Self::stamp_opening_flow`]).
+    /// inception ([`Self::stamp_opening_flow`]), returning how the period opens.
     pub(super) fn measured_history(
         &self,
         account: &AccountId,
         window: Window,
-    ) -> Vec<DailyValuation> {
+    ) -> (Vec<DailyValuation>, Opening) {
         let mut history = self.history(account, window);
-        if self.tracking(account) != TrackingMode::Holdings {
+        let opening = if self.tracking(account) == TrackingMode::Holdings {
+            Opening::Close
+        } else {
             let scope = std::slice::from_ref(account);
             let baseline = self.attribution_baseline(false, window.start, scope);
-            self.stamp_opening_flow(scope, baseline, &mut history);
-        }
-        history
+            self.stamp_opening_flow(scope, baseline, &mut history)
+        };
+        (history, opening)
     }
 
-    /// A transactions history measured from inception opens with the money
-    /// its first day brought, which the first row holds only as a net
-    /// contribution: 1,000 in and 800 out reads as 200 in. The day's
-    /// deposits and withdrawals come from its activities, as every later
-    /// day's do, and are kept when they add up to that net amount (to within
-    /// a cent of rounding, the withdrawals as priced). A day with a flow of
-    /// unknown amount keeps the net contribution.
+    /// Recover the opening day's gross flows from its activities. Reconcile
+    /// rounding to the stored contribution when they agree within a cent.
+    /// A transfer can carry a different cost from its market value. Returns
+    /// `Opening::Close` when an unknown transfer or unpriced shortfall
+    /// falls back to opening at the first day's close.
     pub(super) fn stamp_opening_flow(
         &self,
         scope: &[AccountId],
         baseline: Baseline,
         history: &mut [DailyValuation],
-    ) {
+    ) -> Opening {
         if baseline != Baseline::Inception {
-            return;
+            return Opening::Close;
         }
         let Some(first) = history.first_mut() else {
-            return;
+            return Opening::Contribution;
         };
-        let Some(flow) = day_flow(&self.effects, scope, first.date) else {
-            return;
+        let flow = match day_flow(&self.effects, scope, first.date) {
+            Some(flow) => flow,
+            // A matched pair can be the only activity, with shares the
+            // sender acquired before its recorded history.
+            None if scope.len() > 1 => DailyFlow::default(),
+            None => return Opening::Contribution,
         };
-        if flow.source.is_unavailable_for_returns() || flow.outflow_base.is_zero() {
-            return;
-        }
         let inflow = first.net_contribution_base + flow.outflow_base;
-        if inflow.is_sign_negative() || (flow.inflow_base - inflow).abs() > OPENING_FLOW_TOLERANCE {
-            return;
+        let known = flow.source.has_known_amount();
+        if known
+            && !inflow.is_sign_negative()
+            && (flow.inflow_base - inflow).abs() <= OPENING_FLOW_TOLERANCE
+        {
+            first.flow = DailyFlow {
+                inflow_base: inflow,
+                ..flow
+            };
+            Opening::Contribution
+        } else if known && !flow.inflow_base.is_zero() {
+            // A priced transfer crossing the scope keeps first-day fees
+            // and trading gains, even alongside another account's deposit.
+            first.flow = flow;
+            Opening::Contribution
+        } else if first.total_value_base > Decimal::ZERO {
+            // Unknown transfers or unpriced shortfalls open at the close.
+            first.flow = DailyFlow {
+                inflow_base: first.total_value_base + flow.outflow_base,
+                outflow_base: flow.outflow_base,
+                source: FlowSource::QuoteDerivedMarketValue,
+            };
+            Opening::Close
+        } else {
+            Opening::Contribution
         }
-        first.flow = DailyFlow {
-            inflow_base: inflow,
-            outflow_base: flow.outflow_base,
-            source: flow.source,
-        };
     }
 
     /// Use the full stored history, not the first row left by the window:
@@ -361,7 +408,7 @@ pub fn measure_account(
     check_window(window)?;
     check_not_archived(inputs, std::slice::from_ref(account))?;
     check_cash_fx_prepared(inputs, std::slice::from_ref(account), window, profile)?;
-    let history = inputs.measured_history(account, window);
+    let (history, opening) = inputs.measured_history(account, window);
     if history.len() < 2 {
         return Ok(empty_response(
             account.as_str(),
@@ -379,16 +426,18 @@ pub fn measure_account(
         holdings,
         window.start,
         baseline,
+        opening,
         include_series,
         profile,
         inputs.account_is_base(account),
         inputs.base(),
+        inputs.risk_free,
     );
     result.scope = account.as_str().to_string();
     result.unclassified_transfers =
         unclassified_transfers(inputs, std::slice::from_ref(account), &result);
     if profile == MeasureProfile::Dashboard {
-        apply_dashboard_amount(&mut result, &history, holdings, baseline);
+        apply_dashboard_amount(&mut result, &history, holdings, opening);
         return Ok(result);
     }
     finalize_attribution(
@@ -397,6 +446,7 @@ pub fn measure_account(
         std::slice::from_ref(account),
         &history,
         baseline,
+        opening,
         Seed::default(),
     );
     Ok(result)
@@ -441,7 +491,7 @@ pub fn measure_scope(
         .any(|a| inputs.tracking(a) != TrackingMode::Holdings);
 
     if has_holdings && has_transactions {
-        let mut result = mixed_scope_performance(inputs, scope, window, profile, include_series);
+        let mut result = mixed_scope_performance(inputs, scope, window, profile, include_series)?;
         result.scope = scope_id.to_string();
         result.unclassified_transfers = unclassified_transfers(inputs, scope, &result);
         return Ok(result);
@@ -476,35 +526,69 @@ pub fn measure_scope(
     }
 
     let baseline = inputs.attribution_baseline(has_holdings, window.start, scope);
-    if !has_holdings {
-        inputs.stamp_opening_flow(scope, baseline, &mut history);
-    }
+    let opening = if has_holdings {
+        Opening::Close
+    } else {
+        inputs.stamp_opening_flow(scope, baseline, &mut history)
+    };
     let mut result = performance_core(
         &history,
         has_holdings,
         window.start,
         baseline,
+        opening,
         include_series,
         profile,
         true,
         base,
+        inputs.risk_free,
     );
     result.scope = scope_id.to_string();
     result.unclassified_transfers = unclassified_transfers(inputs, scope, &result);
     if profile == MeasureProfile::Dashboard {
-        apply_dashboard_amount(&mut result, &history, has_holdings, baseline);
+        apply_dashboard_amount(&mut result, &history, has_holdings, opening);
         return Ok(result);
     }
 
-    let unrealized = scoped_unrealized_effects(inputs, &result, scope, baseline);
+    let seed = scope_seed(inputs, &result, scope, baseline);
+    finalize_attribution(
+        inputs,
+        &mut result,
+        scope,
+        &history,
+        baseline,
+        opening,
+        seed,
+    );
+    Ok(result)
+}
+
+fn scope_seed(
+    inputs: &MeasureInputs<'_>,
+    result: &PerformanceResult,
+    scope: &[AccountId],
+    baseline: Baseline,
+) -> Seed {
     let mut seed = Seed::default();
+    let mut unrealized = scoped_unrealized_effects(inputs, result, scope, baseline);
     if unrealized.complete {
         seed.include_base_market_movement = false;
+        if result.is_holdings_mode {
+            // A holdings scope's gain is its value change less the inferred
+            // flows: counting an account that starts mid-period from its cost
+            // would add what its shares had gained before. Only the FX part
+            // is taken from here.
+            let fx_effect = unrealized.effects.iter().map(|e| e.fx_effect).sum();
+            unrealized.effects = vec![Effect {
+                unrealized: result.attribution.pnl() - fx_effect,
+                fx_effect,
+                ..Effect::default()
+            }];
+        }
         seed.effects.extend(unrealized.effects);
     }
     seed.warnings.extend(unrealized.warnings);
-    finalize_attribution(inputs, &mut result, scope, &history, baseline, seed);
-    Ok(result)
+    seed
 }
 
 // ------------------------------------------------------------ core math
@@ -516,10 +600,12 @@ pub(super) fn performance_core(
     holdings: bool,
     start_opt: Option<NaiveDate>,
     baseline: Baseline,
+    opening: Opening,
     include_series: bool,
     profile: MeasureProfile,
     account_is_base: bool,
     currency: &Currency,
+    risk_free: RiskFreeRate,
 ) -> PerformanceResult {
     debug_assert!(history.len() >= 2);
     let start_point = &history[0];
@@ -709,6 +795,7 @@ pub(super) fn performance_core(
                 actual_end,
                 MIN_ANNUALIZATION_DAYS,
             ),
+            risk_free,
         )
     } else {
         Risk::default()
@@ -731,12 +818,7 @@ pub(super) fn performance_core(
             metric: Metric::MoneyWeighted,
         })
     } else {
-        money_weighted_return(
-            history,
-            &flows,
-            include_series,
-            Opening::for_baseline(holdings, baseline),
-        )
+        money_weighted_return(history, &flows, include_series, opening)
     };
     let holdings_pnl_reason = holdings_value_return.and_then(|(amount, _)| {
         if amount.is_none() && start_opt.is_none() {
@@ -763,7 +845,7 @@ pub(super) fn performance_core(
             )
         } else {
             let (contributions, distributions) =
-                flows_for_attribution(&flows, start_point, baseline);
+                flows_for_attribution(&flows, start_point, baseline, opening);
             let (unrealized_change, fx_effect) =
                 unrealized_components(start_point, end_point, baseline, account_is_base);
             (contributions, distributions, unrealized_change, fx_effect)
@@ -862,7 +944,7 @@ pub(super) fn performance_core(
         false,
     );
     result.coverage_unavailable = coverage_unavailable;
-    result.amounts = period_amounts(history, &flows, holdings, start_opt.is_none(), baseline);
+    result.amounts = period_amounts(history, &flows, holdings, start_opt.is_none(), opening);
     if holdings {
         result.basis_status = end_point.basis_status;
         result.holdings_flows_unavailable = holdings_flows_unavailable;
@@ -910,24 +992,22 @@ fn simple_value_return_amount(history: &[DailyValuation], flows: &[PeriodFlow]) 
     Some(end.total_value_base - start.total_value_base - net)
 }
 
-/// Legacy dashboard profile: the headline is the exact value change net of
-/// external flows, with no attribution (holdings scopes already carry it).
-/// The Dashboard's gain amount: the value change net of flows, measured from
-/// the money contributed by the first close when the period starts at
-/// inception, as its money-weighted return is.
+/// The Dashboard shows the value change net of flows. From inception,
+/// use the same opening capital as the return and its breakdown.
 pub(super) fn apply_dashboard_amount(
     result: &mut PerformanceResult,
     history: &[DailyValuation],
     holdings: bool,
-    baseline: Baseline,
+    opening: Opening,
 ) {
     if result.coverage_unavailable {
         gate_breakdown(result);
     } else if !holdings {
         let flows = period_flows(history);
-        let opening_gain = match (Opening::for_baseline(holdings, baseline), history.first()) {
+        let opening_gain = match (opening, history.first()) {
             (Opening::Contribution, Some(first)) => {
-                first.total_value_base - first.net_contribution_base
+                let (money_in, money_out) = opening_capital(first);
+                first.total_value_base - money_in + money_out
             }
             _ => Decimal::ZERO,
         };
@@ -954,10 +1034,15 @@ pub(super) fn flows_for_attribution(
     flows: &[PeriodFlow],
     start_point: &DailyValuation,
     baseline: Baseline,
+    opening: Opening,
 ) -> (Decimal, Decimal) {
     let (mut contributions, mut distributions) = total_flows(flows);
     if baseline == Baseline::Inception {
-        let (money_in, money_out) = opening_money(start_point);
+        // A synthetic opening close funds returns, but is not a contribution.
+        let (money_in, money_out) = match opening {
+            Opening::Contribution => opening_capital(start_point),
+            Opening::Close => opening_money(start_point),
+        };
         contributions += money_in;
         distributions += money_out;
     }
@@ -1133,7 +1218,7 @@ pub(super) fn period_amounts(
     flows: &[PeriodFlow],
     holdings: bool,
     is_all_time: bool,
-    baseline: Baseline,
+    opening: Opening,
 ) -> Amounts {
     let (Some(first), Some(end)) = (history.first(), history.last()) else {
         return Amounts::default();
@@ -1158,8 +1243,7 @@ pub(super) fn period_amounts(
     }
     // The amounts open where the returns do: a history that starts with
     // income and no money put in opens on its funded close.
-    let (start_index, opening) =
-        funded_opening(history, flows, Opening::for_baseline(holdings, baseline));
+    let (start_index, opening) = funded_opening(history, flows, opening);
     let start = &history[start_index];
     let start_value = if opening == Opening::Contribution {
         Some(Decimal::ZERO)
@@ -1177,9 +1261,9 @@ pub(super) fn period_amounts(
     let (money_in, money_out) = if knowledge == FlowKnowledge::Missing {
         (None, None)
     } else if opening == Opening::Contribution {
-        let (money_in, money_out) =
-            flows_for_attribution(measured_flows, first, Baseline::Inception);
-        (Some(money_in), Some(money_out))
+        let (opened_in, opened_out) = opening_capital(first);
+        let (money_in, money_out) = total_flows(measured_flows);
+        (Some(money_in + opened_in), Some(money_out + opened_out))
     } else {
         let (money_in, money_out) = total_flows(measured_flows);
         (Some(money_in), Some(money_out))

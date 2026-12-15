@@ -528,11 +528,30 @@ impl PayeeRepositoryTrait for PayeeRepository {
                 if require_payee(&directory, &id)? != id {
                     return Err(invalid("This payee is already merged into another"));
                 }
-                for member in directory.group(&id) {
+                let group: Vec<String> = directory
+                    .group(&id)
+                    .into_iter()
+                    .map(str::to_string)
+                    .collect();
+                for member in &group {
                     diesel::delete(spending_payees::table.find(member))
                         .execute(tx.conn())
                         .map_err(StorageError::from)?;
-                    tx.delete::<PayeeDB>(member.to_string());
+                    tx.delete::<PayeeDB>(member.clone());
+                }
+                // Its transactions are left unresolved, not cleared by hand,
+                // so a rule can fill them again. One with an imported name
+                // keeps naming the deleted payee: unresolved, the next pass
+                // would create the payee again from that name.
+                let links = spending_activity_payees::table
+                    .filter(spending_activity_payees::payee_id.eq_any(&group))
+                    .filter(spending_activity_payees::imported_name.is_null())
+                    .select(ActivityPayeeDB::as_select())
+                    .load::<ActivityPayeeDB>(tx.conn())
+                    .map_err(StorageError::from)?;
+                let now = chrono::Utc::now().to_rfc3339();
+                for link in links {
+                    unresolve(tx, link, &now)?;
                 }
                 Ok(())
             })

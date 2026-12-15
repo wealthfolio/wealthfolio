@@ -180,6 +180,20 @@ fn merchant_questions_filter_the_insight_by_payee() {
 }
 
 #[test]
+fn spending_reviews_are_drafts_until_the_card_is_confirmed() {
+    for tool in [
+        "`prepare_payee_change`",
+        "`prepare_transaction_payees`",
+        "`prepare_recurring_payment_change`",
+    ] {
+        assert!(SYSTEM_PROMPT.contains(tool), "{tool}");
+    }
+    let lower = SYSTEM_PROMPT.to_lowercase();
+    assert!(lower.contains("do not say anything was changed until the user confirms the card"));
+    assert!(SYSTEM_PROMPT.contains("`anchorDate` and `expectedAmount`"));
+}
+
+#[test]
 fn empty_categorization_batch_is_not_called_a_draft() {
     let lower = SYSTEM_PROMPT.to_lowercase();
     assert!(

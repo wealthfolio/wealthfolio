@@ -254,8 +254,17 @@ export function PayeeSuggestionsDialog({ suggestions, onClose }: PayeeSuggestion
         chosen.map((suggestion) => ({ key: suggestion.key, name: nameOf(suggestion).trim() })),
       );
       // The rules suggested after: the payees stay set if they cannot be read.
+      // A payee set on transactions of a transfer suggestion keeps that flag.
+      const transferRows = new Set(
+        chosen.filter(({ transfer }) => transfer).flatMap(({ activityIds }) => activityIds),
+      );
       const rules = openSuggestedRules
-        ? await findSuggestedPayeeRules(applied.map(({ payeeId }) => payeeId)).catch(() => [])
+        ? await findSuggestedPayeeRules(
+            applied.map(({ payeeId, activityIds }) => ({
+              payeeId,
+              transfer: activityIds.some((id) => transferRows.has(id)),
+            })),
+          ).catch(() => [])
         : [];
       return { applied, rules };
     },

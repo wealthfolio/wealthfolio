@@ -607,6 +607,58 @@ async fn deleting_a_payee_deletes_its_merge_group_and_nothing_else() {
     assert_eq!(logos(), [(other.id, other.name)]);
 }
 
+/// Deleting a payee leaves its transactions unresolved, not cleared by hand,
+/// so a payee rule fills them on the next run. A row the user cleared by hand
+/// stays cleared. A row with an imported name keeps naming the deleted payee,
+/// so the next pass does not create it again from that name.
+#[tokio::test]
+async fn a_rule_fills_the_transactions_of_a_deleted_payee_on_the_next_run() {
+    let db = Db::new();
+    let (cafe, roaster) = (db.create("Cafe").await, db.create("Roaster").await);
+    db.repo
+        .set_manual(
+            &[IMPORTED.to_string(), PLAIN.to_string()],
+            Some(cafe.id.clone()),
+        )
+        .await
+        .unwrap();
+    db.repo
+        .set_manual(&[BROKER.to_string()], None)
+        .await
+        .unwrap();
+
+    db.service.delete(&cafe.id).await.unwrap();
+    let payees = db.payee_count();
+    db.assign(IMPORTED, named("CAFE*3021"), false).await;
+    for activity_id in [PLAIN, BROKER] {
+        db.assign(activity_id, AutomaticPayee::Rule(roaster.id.clone()), false)
+            .await;
+    }
+
+    let state = |link: Option<ActivityPayee>| {
+        link.map(|link| (link.payee_id, link.imported_name, link.source))
+    };
+    assert_eq!(
+        state(db.link(PLAIN).await),
+        Some((Some(roaster.id.clone()), None, "rule".into()))
+    );
+    assert_eq!(
+        state(db.link(BROKER).await),
+        Some((None, None, "manual".into())),
+        "cleared by hand"
+    );
+    assert_eq!(
+        state(db.link(IMPORTED).await),
+        Some((
+            Some(cafe.id.clone()),
+            Some("CAFE*3021".into()),
+            "manual".into()
+        )),
+        "stays deleted"
+    );
+    assert_eq!(db.payee_count(), payees, "not created again");
+}
+
 #[tokio::test]
 async fn setting_clearing_and_resuming_keep_the_imported_name() {
     let db = Db::new();
@@ -769,7 +821,7 @@ async fn the_smallest_id_is_used_when_payees_share_a_name() {
 }
 
 /// A user's choice made after a run planned its writes wins in both modes, as
-/// does a deleted payee; one a rule or an import set changes only when the run
+/// does a payee deleted elsewhere; one a rule or an import set changes only when the run
 /// overwrites. A payee deleted since the plan is skipped, and the rest of the
 /// run is written.
 #[tokio::test]
@@ -803,6 +855,16 @@ async fn automatic_writes_check_the_row_and_the_payee_when_they_commit() {
 
         db.assign(BROKER, rule(&gone), overwrite).await;
         db.service.delete(&gone).await.unwrap();
+        // Deleted here, its rows are left unresolved for the rule to fill.
+        db.assign(BROKER, rule(&found), overwrite).await;
+        let link = db.link(BROKER).await.unwrap();
+        assert_eq!(link.payee_id.as_deref(), Some(found.as_str()));
+        // A row naming a payee this device does not have, as one deleted
+        // on another device, stays as it is.
+        db.execute(&format!(
+            "UPDATE spending_activity_payees SET payee_id = '{gone}', source = 'rule' \
+             WHERE activity_id = '{BROKER}'"
+        ));
         db.assign(BROKER, rule(&found), overwrite).await;
         let link = db.link(BROKER).await.unwrap();
         assert_eq!(

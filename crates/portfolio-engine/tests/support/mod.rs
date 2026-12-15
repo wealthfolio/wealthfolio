@@ -1064,12 +1064,20 @@ impl Pipeline {
 
     /// The read-path inputs over this pipeline's own outputs.
     pub fn measure_inputs<'a>(&'a self, lots: &'a [LotRecord]) -> MeasureInputs<'a> {
+        self.inputs_for(lots, MeasureProfile::Full)
+    }
+
+    pub fn inputs_for<'a>(
+        &'a self,
+        lots: &'a [LotRecord],
+        profile: MeasureProfile,
+    ) -> MeasureInputs<'a> {
         self.engine.measure_inputs(
             &self.series,
             lots,
             &self.bundle.disposals,
             &self.bundle.rejected_activities(),
-            MeasureProfile::Full,
+            profile,
         )
     }
 

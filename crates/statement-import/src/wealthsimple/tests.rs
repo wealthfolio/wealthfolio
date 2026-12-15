@@ -412,6 +412,24 @@ fn reads_a_trade_side_from_its_signs_or_its_position_intent() {
     assert_eq!(option.kind, Some(ActivityKind::Sell));
     assert_eq!(option.subtype.as_deref(), Some("POSITION_OPEN"));
     assert_eq!(option.fee.as_deref(), Some("0.75"));
+    assert_eq!(option.unit_price.as_deref(), Some("3.50"));
+}
+
+/// A contract's price is stated per share or for the whole contract; the
+/// cash says which, and the app keeps it per share.
+#[test]
+fn an_option_price_is_per_share() {
+    for stated in ["2.00", "200.00"] {
+        let row = format!(
+            "2026-03-06,10:20:00,,WK0000001CAD,My TFSA,TFSA,Trade,BUY,Bought 2 contracts,LONG,ZZQR270618C00050000,ZZQR270618C00050000,ZZQR Jun 18 2027 50 Call,USD,2,{stated},1.50,-401.50"
+        );
+        let result = interpret(&export(&[&row]));
+        let price = result.rows[0]
+            .unit_price
+            .as_deref()
+            .and_then(crate::js::number);
+        assert_eq!(price, Some(2.0), "{stated}");
+    }
 }
 
 #[test]

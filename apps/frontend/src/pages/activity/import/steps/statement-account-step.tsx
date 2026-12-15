@@ -1,5 +1,6 @@
 import { getAccounts } from "@/adapters";
 import { AccountSelector } from "@/components/account-selector";
+import { useIsMobileViewport } from "@/hooks/use-platform";
 import { QueryKeys } from "@/lib/query-keys";
 import type { Account } from "@/lib/types";
 import { cn } from "@/lib/utils";
@@ -9,6 +10,7 @@ import { Icons } from "@wealthfolio/ui/components/ui/icons";
 import { useCallback, useMemo } from "react";
 import { useTranslation } from "react-i18next";
 import { ImportAlert } from "../components/import-alert";
+import { PhoneAccountField, PhoneAccountPicker } from "../components/phone-account-picker";
 import { setMapping } from "../context/import-actions";
 import { useImportContext } from "../context/import-context";
 import { statementAccountResolved, statementAccountsResolved } from "../utils/statement-accounts";
@@ -20,6 +22,7 @@ import { statementAccountResolved, statementAccountsResolved } from "../utils/st
 export function StatementAccountStep() {
   const { state, dispatch } = useImportContext();
   const { t } = useTranslation();
+  const isPhone = useIsMobileViewport();
   const { statementAccounts: sourceAccounts, mapping } = state;
 
   const { data: accounts = [] } = useQuery<Account[], Error>({
@@ -90,11 +93,20 @@ export function StatementAccountStep() {
                 </p>
               </div>
               <div className={cn("sm:ms-auto sm:w-64", !selected && "text-warning")}>
-                <AccountSelector
-                  selectedAccount={selected}
-                  setSelectedAccount={(account) => assign(reference, account)}
-                  variant="form"
-                />
+                {isPhone ? (
+                  <PhoneAccountPicker
+                    selectedAccountId={selected?.id}
+                    onSelect={(account) => assign(reference, account)}
+                    description={reference}
+                    trigger={<PhoneAccountField account={selected} />}
+                  />
+                ) : (
+                  <AccountSelector
+                    selectedAccount={selected}
+                    setSelectedAccount={(account) => assign(reference, account)}
+                    variant="form"
+                  />
+                )}
               </div>
             </div>
           );

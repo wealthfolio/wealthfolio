@@ -179,6 +179,12 @@ pub struct Device {
     /// App version
     #[serde(alias = "app_version")]
     pub app_version: Option<String>,
+    /// Explicitly confirmed applied sync sequence position, if reported by this device
+    #[serde(default)]
+    pub position: Option<i64>,
+    /// Timestamp of the latest synced change this device has applied
+    #[serde(default, alias = "changes_up_to")]
+    pub changes_up_to: Option<String>,
     /// Last time this device was seen
     #[serde(alias = "last_seen_at")]
     pub last_seen_at: Option<String>,
@@ -664,6 +670,143 @@ pub struct ReconcileReadyStateResponse {
     pub cursor: Option<i64>,
     #[serde(default, alias = "latestSnapshot")]
     pub latest_snapshot: Option<SyncLatestSnapshotRef>,
+    #[serde(default)]
+    pub generation: Option<i32>,
+    #[serde(default, alias = "userId")]
+    pub user_id: Option<String>,
+    #[serde(default, alias = "teamId")]
+    pub team_id: Option<String>,
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Direct-R2 Sync Event Manifest / Ack / Push Types
+// ─────────────────────────────────────────────────────────────────────────────
+
+/// Signed segment descriptor inside `GET /api/v1/sync/events/manifest`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SyncEventManifestSegment {
+    pub segment_id: String,
+    pub compression: String,
+    pub size_bytes: usize,
+    pub checksum: String,
+    pub transfer: crate::transfer::TransferDescriptor,
+}
+
+/// Ordered event index entry inside `GET /api/v1/sync/events/manifest`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SyncEventManifestItem {
+    pub seq: i64,
+    pub event_id: String,
+    pub device_id: String,
+    #[serde(rename = "type")]
+    pub event_type: String,
+    pub entity: String,
+    pub entity_id: String,
+    pub client_timestamp: String,
+    pub server_timestamp: String,
+    pub payload_key_version: i32,
+    pub segment_id: String,
+    pub segment_offset: usize,
+}
+
+/// Response from `GET /api/v1/sync/events/manifest`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SyncEventsManifestResponse {
+    pub protocol_version: u32,
+    pub generation: i32,
+    pub from: i64,
+    pub to: i64,
+    pub next_cursor: i64,
+    pub stream_head: i64,
+    pub has_more: bool,
+    pub gc_watermark: i64,
+    #[serde(default)]
+    pub latest_snapshot: Option<SyncLatestSnapshotRef>,
+    pub segments: Vec<SyncEventManifestSegment>,
+    pub events: Vec<SyncEventManifestItem>,
+}
+
+/// Request for `POST /api/v1/sync/events/ack`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SyncEventsAckRequest {
+    pub applied_seq: i64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub generation: Option<i32>,
+}
+
+/// Response from `POST /api/v1/sync/events/ack`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SyncEventsAckResponse {
+    pub applied_seq: i64,
+    pub cursor_seq: i64,
+    pub stream_head: i64,
+    pub generation: i32,
+}
+
+/// Metadata-only event entry for `POST /api/v1/sync/events/prepare-push`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SyncEventMetadataRequest {
+    pub event_id: String,
+    pub device_id: String,
+    #[serde(rename = "type")]
+    pub event_type: String,
+    pub entity: SyncEntity,
+    pub entity_id: String,
+    pub client_timestamp: String,
+    pub payload_key_version: i32,
+}
+
+/// Request for `POST /api/v1/sync/events/prepare-push`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SyncPreparePushRequest {
+    pub request_id: String,
+    pub compression: String,
+    pub size_bytes: usize,
+    pub checksum: String,
+    pub events: Vec<SyncEventMetadataRequest>,
+}
+
+/// Response from `POST /api/v1/sync/events/prepare-push`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum SyncPreparePushResponse {
+    Transfer {
+        ticket: String,
+        transfer: crate::transfer::TransferDescriptor,
+    },
+    Published {
+        published: SyncPushResponse,
+    },
+}
+
+/// Request for `POST /api/v1/sync/events/complete-push`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SyncCompletePushRequest {
+    pub ticket: String,
+}
+
+/// Stored event inside a direct-R2 segment envelope (byte-compatible with cloud SegmentEnvelope v1).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SegmentStoredEvent {
+    pub event_id: String,
+    pub device_id: String,
+    #[serde(rename = "type")]
+    pub event_type: String,
+    pub entity: String,
+    pub entity_id: String,
+    pub client_timestamp: String,
+    pub payload: String,
+    pub payload_key_version: i32,
+}
+
+/// JSON envelope stored inside R2 event segments (compressed with gzip or identity).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SegmentEnvelopeV1 {
+    pub version: u8,
+    pub team_id: String,
+    pub user_id: String,
+    pub created_at: String,
+    pub events: Vec<SegmentStoredEvent>,
 }
 
 /// Snapshot upload response.

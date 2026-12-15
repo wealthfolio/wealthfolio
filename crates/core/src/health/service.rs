@@ -59,6 +59,12 @@ struct CachedStatus {
     cached_at: chrono::DateTime<chrono::Utc>,
 }
 
+#[derive(Default)]
+struct HealthCache {
+    generation: u64,
+    entry: Option<CachedStatus>,
+}
+
 /// Service for running health checks and managing health status.
 pub struct HealthService {
     /// Storage for dismissals
@@ -68,7 +74,7 @@ pub struct HealthService {
     config: RwLock<HealthConfig>,
 
     /// Cached health status
-    cached_status: RwLock<Option<CachedStatus>>,
+    cache: RwLock<HealthCache>,
 
     /// Individual check implementations
     price_check: PriceStalenessCheck,
@@ -120,7 +126,7 @@ impl HealthService {
         Self {
             dismissal_store,
             config: RwLock::new(HealthConfig::default()),
-            cached_status: RwLock::new(None),
+            cache: RwLock::default(),
             price_check: PriceStalenessCheck::new(),
             quote_sync_check: QuoteSyncCheck::new(),
             fx_check: FxIntegrityCheck::new(),
@@ -165,7 +171,7 @@ impl HealthService {
         Self {
             dismissal_store,
             config: RwLock::new(config),
-            cached_status: RwLock::new(None),
+            cache: RwLock::default(),
             price_check: PriceStalenessCheck::new(),
             quote_sync_check: QuoteSyncCheck::new(),
             fx_check: FxIntegrityCheck::new(),
@@ -204,7 +210,9 @@ impl HealthService {
         invalid_transfer_groups: &[InvalidTransferGroupInfo],
         split_asset_pairs: &[SplitAssetPair],
     ) -> Result<HealthStatus> {
+        let generation = self.cache.read().await.generation;
         self.run_checks_with_stale_valuations(
+            generation,
             base_currency,
             Some(total_portfolio_value),
             holdings,
@@ -231,6 +239,7 @@ impl HealthService {
     #[allow(clippy::too_many_arguments)]
     async fn run_checks_with_stale_valuations(
         &self,
+        generation: u64,
         base_currency: &str,
         total_portfolio_value: Option<f64>,
         holdings: &[AssetHoldingInfo],
@@ -378,12 +387,15 @@ impl HealthService {
         let mut status = HealthStatus::from_issues(filtered_issues);
         status.dismissed_issues = dismissed_issues;
 
-        // Cache the result
-        let cached = CachedStatus {
-            status: status.clone(),
-            cached_at: Utc::now(),
-        };
-        *self.cached_status.write().await = Some(cached);
+        {
+            let mut cache = self.cache.write().await;
+            if cache.generation == generation {
+                cache.entry = Some(CachedStatus {
+                    status: status.clone(),
+                    cached_at: Utc::now(),
+                });
+            }
+        }
 
         info!(
             "Health check complete: {} issues found (overall severity: {:?})",
@@ -400,7 +412,7 @@ impl HealthService {
     #[allow(clippy::too_many_arguments)]
     pub async fn run_full_checks(
         &self,
-        base_currency: &str,
+        read_settings: &(dyn Fn() -> (String, Option<String>) + Sync),
         account_service: Arc<dyn AccountServiceTrait>,
         holdings_service: Arc<dyn HoldingsServiceTrait>,
         quote_service: Arc<dyn QuoteServiceTrait>,
@@ -410,9 +422,14 @@ impl HealthService {
         snapshot_service: Arc<dyn SnapshotServiceTrait>,
         activity_service: Arc<dyn ActivityServiceTrait>,
         lot_repository: Arc<dyn LotRepositoryTrait>,
-        configured_timezone: Option<&str>,
         client_timezone: Option<&str>,
     ) -> Result<HealthStatus> {
+        // Capture the generation before any reads whose results could be invalidated.
+        let generation = self.cache.read().await.generation;
+        let (base_currency, configured_timezone) = read_settings();
+        let base_currency = base_currency.as_str();
+        let configured_timezone = configured_timezone.as_deref();
+
         // Gather holdings data from all accounts
         let accounts = account_service.get_active_non_archived_accounts()?;
 
@@ -904,6 +921,7 @@ impl HealthService {
 
         // Run checks with gathered data
         self.run_checks_with_stale_valuations(
+            generation,
             base_currency,
             total_portfolio_value,
             &all_holdings,
@@ -2674,7 +2692,7 @@ impl HealthServiceTrait for HealthService {
         // This method requires external data gathering
         // In practice, the caller should use run_checks_with_data instead
         // Return cached status or empty status
-        if let Some(cached) = self.cached_status.read().await.as_ref() {
+        if let Some(cached) = self.cache.read().await.entry.as_ref() {
             return Ok(cached.status.clone());
         }
         Ok(HealthStatus::healthy())
@@ -2721,8 +2739,8 @@ impl HealthServiceTrait for HealthService {
     }
 
     async fn get_cached_status(&self) -> Option<HealthStatus> {
-        let cache = self.cached_status.read().await;
-        cache.as_ref().map(|c| {
+        let cache = self.cache.read().await;
+        cache.entry.as_ref().map(|c| {
             let mut status = c.status.clone();
             // Mark as stale if older than 5 minutes
             if Utc::now() - c.cached_at > Duration::minutes(5) {
@@ -2775,7 +2793,9 @@ impl HealthServiceTrait for HealthService {
     }
 
     async fn clear_cache(&self) {
-        *self.cached_status.write().await = None;
+        let mut cache = self.cache.write().await;
+        cache.generation = cache.generation.wrapping_add(1);
+        cache.entry = None;
         debug!("Health status cache cleared");
     }
 
@@ -2817,7 +2837,7 @@ impl HealthServiceTrait for HealthService {
 
     async fn run_full_checks(
         &self,
-        base_currency: &str,
+        read_settings: &(dyn Fn() -> (String, Option<String>) + Sync),
         account_service: Arc<dyn AccountServiceTrait>,
         holdings_service: Arc<dyn HoldingsServiceTrait>,
         quote_service: Arc<dyn QuoteServiceTrait>,
@@ -2827,12 +2847,11 @@ impl HealthServiceTrait for HealthService {
         snapshot_service: Arc<dyn SnapshotServiceTrait>,
         activity_service: Arc<dyn ActivityServiceTrait>,
         lot_repository: Arc<dyn LotRepositoryTrait>,
-        configured_timezone: Option<&str>,
         client_timezone: Option<&str>,
     ) -> Result<HealthStatus> {
         HealthService::run_full_checks(
             self,
-            base_currency,
+            read_settings,
             account_service,
             holdings_service,
             quote_service,
@@ -2842,7 +2861,6 @@ impl HealthServiceTrait for HealthService {
             snapshot_service,
             activity_service,
             lot_repository,
-            configured_timezone,
             client_timezone,
         )
         .await
@@ -5108,8 +5126,10 @@ mod tests {
         service: &HealthService,
         stale_valuations: &[StaleAssetInfo],
     ) -> Vec<HealthIssue> {
+        let generation = service.cache.read().await.generation;
         service
             .run_checks_with_stale_valuations(
+                generation,
                 "USD",
                 Some(0.0),
                 &[],
