@@ -2894,3 +2894,51 @@ fn p_forwarded_sale_and_split_reconcile_independently() {
         assert_eq!(checked, generate::generated_count() / 10);
     }
 }
+
+/// GEN-0207 sells four units for 40 after the transfer exhausted the position.
+/// The cash is real but there is no lot to dispose. Test this even on runs
+/// with fewer than 208 seeds, independently of the complete-history filter.
+#[test]
+fn gen_0207_reports_the_unmatched_sale_instead_of_inventing_a_gain() {
+    let scenario: Scenario = serde_yaml::from_str(&generate::scenario_yaml(207)).unwrap();
+    for mut s in under_every_method([scenario]) {
+        for with_sale in [true, false] {
+            if !with_sale {
+                s.activities.retain(|a| a.id != "x22");
+            }
+            let p = Pipeline::from_scenario(&s);
+            let lots = p.lots();
+            let r = measure_scope(
+                &p.measure_inputs(&lots),
+                "portfolio",
+                &p.portfolio_scope(),
+                Window::default(),
+                MeasureProfile::Full,
+                false,
+            )
+            .unwrap();
+            let missing = if with_sale {
+                Decimal::from(40)
+            } else {
+                Decimal::ZERO
+            };
+            assert_eq!(r.summary.amount, r.amounts.gain, "{}", s.id);
+            assert!(
+                (r.amounts.gain.unwrap() - r.attribution.pnl() - missing).abs() <= DUST,
+                "{}",
+                s.id
+            );
+            let warning = r.data_quality.warnings.iter().find_map(|n| match n {
+                QualityNote::AttributionIncomplete { difference, .. } => Some(*difference),
+                _ => None,
+            });
+            if with_sale {
+                assert_eq!(r.data_quality.status, QualityStatus::Partial);
+                assert!((warning.unwrap() - missing).abs() <= DUST);
+            } else {
+                assert_eq!(r.data_quality.status, QualityStatus::Ok);
+                assert_eq!(warning, None);
+            }
+        }
+    }
+}
