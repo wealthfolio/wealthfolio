@@ -39,7 +39,7 @@ export function useSettingsMutation(
       queryClient.invalidateQueries({ queryKey: [QueryKeys.SETTINGS] });
       if ("baseCurrency" in variables || "timezone" in variables) {
         invalidatePerformanceCaches(queryClient);
-      } else if ("riskFreeRatePercent" in variables) {
+      } else if ("riskFreeRatePercent" in variables || "riskFreeAssetId" in variables) {
         // Sharpe and Sortino come with the performance results, measured
         // against the rate when they are read. A read still on its way may
         // have measured against the old rate, and would settle as fresh after

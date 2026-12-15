@@ -1504,7 +1504,11 @@ fn risk_of(samples: &[RiskSample], opening_date: NaiveDate) -> Risk {
 }
 
 /// `risk_of`, with Sharpe and Sortino measured against `risk_free`.
-fn risk_against(samples: &[RiskSample], opening_date: NaiveDate, risk_free: RiskFreeRate) -> Risk {
+fn risk_against(
+    samples: &[RiskSample],
+    opening_date: NaiveDate,
+    risk_free: RiskFreeRate<'_>,
+) -> Risk {
     let end = samples.last().map_or(opening_date, |sample| sample.date);
     let growth = samples.iter().fold(Decimal::ONE, |growth, sample| {
         growth * (Decimal::ONE + sample.simple_return)
@@ -1512,6 +1516,7 @@ fn risk_against(samples: &[RiskSample], opening_date: NaiveDate, risk_free: Risk
     risk_from_samples(
         samples,
         Some(opening_date),
+        (opening_date, end),
         ratio_return(
             annualize(opening_date, end, Some(growth)),
             opening_date,
@@ -1520,6 +1525,90 @@ fn risk_against(samples: &[RiskSample], opening_date: NaiveDate, risk_free: Risk
         ),
         risk_free,
     )
+}
+
+#[test]
+fn security_proxy_interpolates_log_returns_and_requires_bracketing_prices() {
+    let opening = date("2024-01-01");
+    let day = |offset| opening + chrono::Duration::days(offset);
+    let samples: Vec<_> = [dec!(0.21), dec!(-0.1), dec!(0.1)]
+        .into_iter()
+        .enumerate()
+        .map(|(index, simple_return)| RiskSample {
+            date: day(122 * (index as i64 + 1)),
+            period_days: 122,
+            simple_return,
+        })
+        .collect();
+    let closes: Vec<_> = (-1..=367)
+        .step_by(2)
+        .map(|offset| {
+            let price = if (1..123).contains(&offset) || offset >= 245 {
+                dec!(121)
+            } else {
+                dec!(100)
+            };
+            (day(offset), price)
+        })
+        .collect();
+    let measure = |closes| {
+        risk_against(
+            &samples,
+            opening,
+            RiskFreeRate::Security(&RiskFreeSecurity {
+                asset: RiskFreeAsset {
+                    id: "proxy".into(),
+                    name: "Cash proxy".into(),
+                },
+                closes: Ok(closes),
+            }),
+        )
+    };
+    let risk = measure(closes.clone());
+    // At the four period boundaries the interpolated prices are 110, 110,
+    // 110, 121: excess log returns are ln(1.21), ln(0.9), and zero.
+    let annual_scale = (365.25_f64 / 122.0).sqrt();
+    let (a, b) = (1.21_f64.ln(), 0.9_f64.ln());
+    let mean = (a + b) / 3.0;
+    let deviation =
+        (((a - mean).powi(2) + (b - mean).powi(2) + mean.powi(2)) / 2.0).sqrt() * annual_scale;
+    let annual_rate = 1.1_f64.powf(365.25 / 366.0) - 1.0;
+    let excess = (1.21_f64 * 0.9 * 1.1).powf(365.25 / 366.0) - 1.0 - annual_rate;
+    let close_to = |value: Option<Decimal>, expected: f64| {
+        assert!((value.unwrap().to_string().parse::<f64>().unwrap() - expected).abs() < 0.000001);
+    };
+    close_to(risk.risk_free_rate, annual_rate);
+    close_to(risk.sharpe_volatility, deviation);
+    close_to(risk.sharpe_ratio, excess / deviation);
+    close_to(
+        risk.sortino_ratio,
+        excess / (-b / 3.0_f64.sqrt() * annual_scale),
+    );
+    assert_eq!(risk.volatility, risk_of(&samples, opening).volatility);
+    assert_eq!(risk.calmar_ratio, risk_of(&samples, opening).calmar_ratio);
+
+    let without = |offsets: std::ops::RangeInclusive<i64>| {
+        closes
+            .iter()
+            .copied()
+            .filter(|(date, _)| !offsets.contains(&(*date - opening).num_days()))
+            .collect()
+    };
+    assert_eq!(measure(without(3..=9)).sharpe_ratio, risk.sharpe_ratio); // exactly 10 days
+    for incomplete in [without(3..=11), without(-1..=-1), without(367..=367)] {
+        let risk = measure(incomplete);
+        assert_eq!(risk.risk_free_rate, None);
+        assert_eq!(risk.sharpe_ratio, None);
+        assert_eq!(risk.sortino_ratio, None);
+        assert_eq!(
+            risk.sharpe_unavailable_reason,
+            Some(RatioNote::RiskFreePricesMissing)
+        );
+        assert_eq!(
+            risk.sortino_unavailable_reason,
+            Some(RatioNote::RiskFreePricesMissing)
+        );
+    }
 }
 
 /// Each ratio's reason for being absent: Calmar, Sharpe, Sortino.

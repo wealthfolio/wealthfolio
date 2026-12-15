@@ -3,16 +3,19 @@ use diesel::prelude::*;
 use std::sync::Arc;
 
 use super::model::{AppPreferenceDB, AppSettingDB};
+use crate::assets::AssetDB;
 use crate::db::{get_connection, DbPool, WriteHandle};
 use crate::errors::StorageError;
 use crate::schema::app_settings::dsl::*;
 use crate::schema::{accounts, assets};
-use wealthfolio_core::assets::AssetKind;
+use wealthfolio_core::assets::{Asset, AssetKind};
 use wealthfolio_core::errors::Result;
+use wealthfolio_core::fx::currency::same_currency;
 use wealthfolio_core::settings::{
-    Settings, SettingsRepositoryTrait, SettingsUpdate, CURRENCY_FORMATTING_REGIONS_KEY,
-    DEFAULT_FONT, DEFAULT_GAIN_COLORS, DEFAULT_RETURN_METRIC, DEFAULT_THEME_ID, GAIN_COLORS,
-    GAIN_COLORS_KEY, INSIGHTS_OVERVIEW_LAYOUT_KEY, RISK_FREE_RATE_PERCENT_KEY, TEXT_SIZE_KEY,
+    validate_risk_free_asset, Settings, SettingsRepositoryTrait, SettingsUpdate,
+    CURRENCY_FORMATTING_REGIONS_KEY, DEFAULT_FONT, DEFAULT_GAIN_COLORS, DEFAULT_RETURN_METRIC,
+    DEFAULT_THEME_ID, GAIN_COLORS, GAIN_COLORS_KEY, INSIGHTS_OVERVIEW_LAYOUT_KEY,
+    RISK_FREE_ASSET_ID_KEY, RISK_FREE_RATE_PERCENT_KEY, SETTING_BASE_CURRENCY, TEXT_SIZE_KEY,
     THEME_ID_KEY,
 };
 
@@ -77,6 +80,9 @@ impl SettingsRepositoryTrait for SettingsRepository {
                 RISK_FREE_RATE_PERCENT_KEY => {
                     settings.risk_free_rate_percent = (!value.is_empty()).then_some(value);
                 }
+                RISK_FREE_ASSET_ID_KEY => {
+                    settings.risk_free_asset_id = (!value.is_empty()).then_some(value);
+                }
                 INSIGHTS_OVERVIEW_LAYOUT_KEY => {
                     settings.insights_overview_layout = serde_json::from_str(&value).ok();
                 }
@@ -88,9 +94,44 @@ impl SettingsRepositoryTrait for SettingsRepository {
     }
 
     async fn update_settings(&self, new_settings: &SettingsUpdate) -> Result<()> {
-        let settings = new_settings.clone();
+        let mut settings = new_settings.clone();
         self.writer
             .exec_tx(move |tx| {
+                let risk_asset_id = settings
+                    .risk_free_asset_id
+                    .as_deref()
+                    .filter(|id| !id.is_empty());
+                if settings.base_currency.is_some() || risk_asset_id.is_some() {
+                    // A concurrent save may have changed the base since service validation.
+                    let current_base = app_settings
+                        .filter(setting_key.eq(SETTING_BASE_CURRENCY))
+                        .select(setting_value)
+                        .first::<String>(tx.conn())
+                        .optional()
+                        .map_err(StorageError::from)?;
+                    if let Some(id) = risk_asset_id {
+                        let asset = assets::table
+                            .find(id)
+                            .select(AssetDB::as_select())
+                            .first::<AssetDB>(tx.conn())
+                            .optional()
+                            .map_err(StorageError::from)?
+                            .map(Asset::from);
+                        let base = settings
+                            .base_currency
+                            .as_deref()
+                            .or(current_base.as_deref());
+                        validate_risk_free_asset(asset.as_ref(), base)?;
+                    } else if settings
+                        .base_currency
+                        .as_deref()
+                        .zip(current_base.as_deref())
+                        .is_some_and(|(next, current)| !same_currency(next, current))
+                    {
+                        settings.risk_free_asset_id.get_or_insert_with(String::new);
+                    }
+                }
+
                 if let Some(ref theme_id) = settings.theme_id {
                     diesel::replace_into(app_settings)
                         .values(&AppSettingDB {
@@ -249,14 +290,19 @@ impl SettingsRepositoryTrait for SettingsRepository {
                         .map_err(StorageError::from)?;
                 }
 
-                if let Some(ref percent) = settings.risk_free_rate_percent {
-                    diesel::replace_into(app_settings)
-                        .values(&AppSettingDB {
-                            setting_key: RISK_FREE_RATE_PERCENT_KEY.to_string(),
-                            setting_value: percent.clone(),
-                        })
-                        .execute(tx.conn())
-                        .map_err(StorageError::from)?;
+                for (key, value) in [
+                    (RISK_FREE_RATE_PERCENT_KEY, settings.risk_free_rate_percent),
+                    (RISK_FREE_ASSET_ID_KEY, settings.risk_free_asset_id),
+                ] {
+                    if let Some(value) = value {
+                        diesel::replace_into(app_settings)
+                            .values(&AppSettingDB {
+                                setting_key: key.to_string(),
+                                setting_value: value,
+                            })
+                            .execute(tx.conn())
+                            .map_err(StorageError::from)?;
+                    }
                 }
 
                 if let Some(ref layout) = settings.insights_overview_layout {

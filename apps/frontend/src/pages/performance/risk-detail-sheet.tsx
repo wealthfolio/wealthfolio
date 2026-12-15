@@ -1,6 +1,6 @@
 import { performanceViewAnnualized, performanceViewSeries } from "@/lib/performance";
 import { useSettingsContext } from "@/lib/settings-provider";
-import type { PerformanceResult, ReturnData, RiskRatioNote } from "@/lib/types";
+import type { PerformanceResult, ReturnData, RiskRatioNote, Settings } from "@/lib/types";
 import { cn, parseLocalDate } from "@/lib/utils";
 import {
   Button,
@@ -21,7 +21,7 @@ import {
 import { differenceInCalendarDays } from "date-fns";
 import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import { RiskFreeRateRow } from "./risk-free-rate-row";
+import { RiskFreeRateRow, useRiskFreeAssetName } from "./risk-free-rate-row";
 
 function numberOrNull(value: number | string | null | undefined): number | null {
   return value == null ? null : Number(value);
@@ -35,6 +35,7 @@ const RATIO_NOTE_KEYS = {
   NO_LOSSES: "performance:risk.unavailable.no_losses",
   TOTAL_LOSS: "performance:risk.unavailable.total_loss",
   OTHER_CURRENCY: "performance:risk.unavailable.other_currency",
+  RISK_FREE_PRICES_MISSING: "performance:risk.unavailable.risk_free_prices_missing",
   NONE_BELOW_RISK_FREE: "performance:risk.unavailable.none_below_risk_free",
 } as const satisfies Record<RiskRatioNote, string>;
 
@@ -46,6 +47,9 @@ export function ratioNoteKey(
   // The return the ratios divide doesn't exist here, after a year of history either.
   if (note && result?.returns.twr.unavailableReasonCode === "HOLDINGS_TWR_NOT_APPLICABLE") {
     return "performance:return_view.reason.holdings_full_history";
+  }
+  if (note === "NO_VOLATILITY" && result?.risk.riskFreeAsset) {
+    return "performance:risk.unavailable.no_excess_volatility";
   }
   return note ? RATIO_NOTE_KEYS[note] : undefined;
 }
@@ -63,6 +67,9 @@ export function sameRiskFreeRate(
   a: PerformanceResult | null | undefined,
   b: PerformanceResult | null | undefined,
 ): boolean {
+  const assetA = a?.risk.riskFreeAsset?.id;
+  const assetB = b?.risk.riskFreeAsset?.id;
+  if (assetA || assetB) return assetA === assetB;
   return riskFreeRateOf(a) === riskFreeRateOf(b);
 }
 
@@ -73,6 +80,7 @@ function riskMeasured(result: PerformanceResult | null | undefined): boolean {
     risk != null &&
     (risk.periodCount != null ||
       risk.riskFreeRate != null ||
+      risk.riskFreeAsset != null ||
       risk.sharpeRatio != null ||
       risk.sortinoRatio != null)
   );
@@ -86,9 +94,12 @@ function riskMeasured(result: PerformanceResult | null | undefined): boolean {
  */
 function measuredAgainstAnotherRate(
   result: PerformanceResult | null | undefined,
-  saved: string | null | undefined,
+  settings: Settings | null,
 ): boolean {
   if (!riskMeasured(result)) return false;
+  const asset = result?.risk.riskFreeAsset?.id;
+  if (asset || settings?.riskFreeAssetId) return asset !== settings?.riskFreeAssetId;
+  const saved = settings?.riskFreeRatePercent;
   const measured = riskFreeRateOf(result);
   if (measured == null || !saved) return measured != null || !!saved;
   return Math.abs(measured - Number(saved) / 100) > 1e-9;
@@ -123,11 +134,24 @@ export function useRatioTexts(reference: PerformanceResult | null | undefined) {
   const { formatPercent } = useNumberFormatting();
   const { settings } = useSettingsContext();
   const saved = settings?.riskFreeRatePercent;
-  const rate = riskMeasured(reference)
-    ? riskFreeRateOf(reference)
-    : saved
-      ? Number(saved) / 100
-      : null;
+  const measured = riskMeasured(reference);
+  const rate = measured ? riskFreeRateOf(reference) : saved ? Number(saved) / 100 : null;
+  const asset = reference?.risk.riskFreeAsset;
+  const assetId = measured ? asset?.id : settings?.riskFreeAssetId;
+  const name = useRiskFreeAssetName(assetId, asset?.name);
+  if (assetId) {
+    const source =
+      !asset || rate == null
+        ? name
+        : t("performance:risk.rate.security_summary", { name, rate: formatPercent(rate) });
+    return {
+      sharpeDescription: t("performance:risk.sharpe_desc_security"),
+      sharpeInfo: t("performance:metric_info.sharpe_security", { source }),
+      sortinoDescription: t("performance:risk.sortino_desc_rate"),
+      sortinoInfo: t("performance:metric_info.sortino_security", { source }),
+      mapHint: t("performance:risk.map_hint_security"),
+    };
+  }
   if (rate == null) {
     return {
       sharpeDescription: t("performance:risk.sharpe_desc"),
@@ -380,9 +404,8 @@ export interface RiskLine {
 const LINE_DOT_FALLBACK_CLASS = "bg-muted-foreground/35";
 
 /**
- * Yearly return against volatility, one dot per line. The dashed line runs
- * from the risk-free rate (zero without one) through the line being read: its
- * slope is that line's Sharpe ratio.
+ * The dashed line through the active dot has Sharpe as its slope. With a
+ * security proxy the axes already show excess return and excess volatility.
  */
 function RiskReturnMap({
   lines,
@@ -398,12 +421,27 @@ function RiskReturnMap({
 }) {
   const { t } = useTranslation();
   const { formatPercent } = useNumberFormatting();
+  const usesSecurity = !!reference?.risk.riskFreeAsset;
+  const returnLabel = t(
+    usesSecurity ? "performance:risk.excess_return" : "performance:metric.annualized_twr",
+  );
+  const volatilityLabel = t(
+    usesSecurity ? "performance:risk.excess_volatility" : "performance:metric.volatility",
+  );
   // Only lines with a Sharpe ratio: the engine withholds it when its return and
   // volatility cannot be paired, and a dot would pair them anyway. And only
   // lines measured against the same rate.
   const points = lines.flatMap((line) => {
-    const yearlyReturn = performanceViewAnnualized(line.result, "twr");
-    const volatility = numberOrNull(line.result?.risk.volatility);
+    const annualized = performanceViewAnnualized(line.result, "twr");
+    const proxyRate = riskFreeRateOf(line.result);
+    const yearlyReturn = usesSecurity
+      ? annualized == null || proxyRate == null
+        ? null
+        : annualized - proxyRate
+      : annualized;
+    const volatility = numberOrNull(
+      usesSecurity ? line.result?.risk.sharpeVolatility : line.result?.risk.volatility,
+    );
     const sharpe = numberOrNull(line.result?.risk.sharpeRatio);
     return yearlyReturn == null ||
       volatility == null ||
@@ -418,7 +456,7 @@ function RiskReturnMap({
 
   // Sharpe is the return above the rate over the volatility, so the line
   // through the active dot starts at the rate.
-  const rate = riskFreeRateOf(active.line.result) ?? 0;
+  const rate = usesSecurity ? 0 : (riskFreeRateOf(active.line.result) ?? 0);
   const xMax = Math.max(...points.map((point) => point.volatility)) * 1.12 || 1;
   const low = Math.min(0, rate, ...points.map((point) => point.yearlyReturn));
   const high = Math.max(0, rate, ...points.map((point) => point.yearlyReturn));
@@ -437,14 +475,16 @@ function RiskReturnMap({
         ? { volatility: (yMin - rate) / slope, yearlyReturn: yMin }
         : { volatility: xMax, yearlyReturn: atEdge };
   const describe = (point: (typeof points)[number]) =>
-    `${point.line.name}: ${t("performance:metric.annualized_twr")} ${formatPercent(point.yearlyReturn)}, ${t("performance:metric.volatility")} ${formatPercent(point.volatility)}`;
+    `${point.line.name}: ${returnLabel} ${formatPercent(point.yearlyReturn)}, ${volatilityLabel} ${formatPercent(point.volatility)}`;
 
   return (
     <div>
       {/* A plot: it keeps its left-to-right axes in every language, like the charts. */}
       <div dir="ltr" aria-busy={updating || undefined} className={cn(updating && "opacity-50")}>
         {/* The axis captions sit outside the plot, clear of the dots. */}
-        <div className="text-muted-foreground text-2xs">{t("performance:risk.more_return")}</div>
+        <div className="text-muted-foreground text-2xs">
+          {usesSecurity ? returnLabel : t("performance:risk.more_return")}
+        </div>
         <div className="relative mx-2 my-2 h-32">
           <svg
             viewBox="0 0 100 100"
@@ -523,15 +563,13 @@ function RiskReturnMap({
                 </div>
                 <dl className="space-y-1.5">
                   <div className="flex items-center justify-between gap-6">
-                    <dt className="text-muted-foreground">
-                      {t("performance:metric.annualized_twr")}
-                    </dt>
+                    <dt className="text-muted-foreground">{returnLabel}</dt>
                     <dd>
                       <GainPercent value={point.yearlyReturn} className="text-xs font-medium" />
                     </dd>
                   </div>
                   <div className="flex items-center justify-between gap-6">
-                    <dt className="text-muted-foreground">{t("performance:metric.volatility")}</dt>
+                    <dt className="text-muted-foreground">{volatilityLabel}</dt>
                     <dd className="font-medium tabular-nums">{formatPercent(point.volatility)}</dd>
                   </div>
                   <div className="flex items-center justify-between gap-6">
@@ -549,7 +587,7 @@ function RiskReturnMap({
           ))}
         </div>
         <div className="text-muted-foreground text-2xs text-end">
-          {t("performance:risk.more_volatility")}
+          {usesSecurity ? volatilityLabel : t("performance:risk.more_volatility")}
         </div>
       </div>
       <p className="text-muted-foreground mt-2 text-xs leading-relaxed">{hint}</p>
@@ -671,7 +709,7 @@ export function RiskDetailSheet({
   const texts = useRatioTexts(reference);
   const { settings } = useSettingsContext();
   // Just after a change of rate, until the lines are read again.
-  const updating = measuredAgainstAnotherRate(reference, settings?.riskFreeRatePercent);
+  const updating = measuredAgainstAnotherRate(reference, settings);
 
   return (
     <Sheet open={open} onOpenChange={onOpenChange}>
@@ -749,7 +787,7 @@ export function RiskDetailSheet({
                 updating={updating}
               />
             </div>
-            <RiskFreeRateRow />
+            <RiskFreeRateRow risk={risk} />
             <div className="border-border/60 divide-border/60 mt-3 divide-y divide-dashed border-y">
               <RatioRow
                 label={t("performance:risk.sharpe")}

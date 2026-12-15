@@ -222,9 +222,8 @@ pub struct Risk {
     #[serde(default, with = "crate::model::decimal_serde::option")]
     pub calmar_ratio: Option<Decimal>,
     /// Annualised return less the risk-free rate, divided by annualised
-    /// volatility. The return is the compounded one reported beside it, not
-    /// the mean of the period returns, and the volatility is of log returns,
-    /// so it can be negative while the mean period return is positive.
+    /// log-return volatility. With a security source the divisor is
+    /// `sharpe_volatility`, the volatility of the excess log returns.
     /// Absent, with Sortino, when a loss of 100% or more leaves the
     /// volatility without one of the returns.
     #[serde(default, with = "crate::model::decimal_serde::option")]
@@ -234,11 +233,19 @@ pub struct Risk {
     /// risk-free rate (below zero without one).
     #[serde(default, with = "crate::model::decimal_serde::option")]
     pub sortino_ratio: Option<Decimal>,
-    /// The yearly rate of the `RiskFreeRate` the measurement was given, when
-    /// one is set; without one Sharpe and Sortino measure against 0%. A rate
-    /// for another currency is reported too, with the ratios withheld.
+    /// The fixed yearly rate or the security's annualised return over this
+    /// window. With no source the ratios measure against 0%.
     #[serde(default, with = "crate::model::decimal_serde::option")]
     pub risk_free_rate: Option<Decimal>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub risk_free_asset: Option<RiskFreeAsset>,
+    /// Annualised volatility of the excess log returns for a security proxy.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        with = "crate::model::decimal_serde::option"
+    )]
+    pub sharpe_volatility: Option<Decimal>,
     /// Why each ratio above is absent. Set whenever the risk figures were
     /// computed and the ratio was not.
     #[serde(default)]
@@ -252,6 +259,12 @@ pub struct Risk {
     /// observations less any loss of 100% or more, which has no log return.
     #[serde(default)]
     pub period_count: Option<usize>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RiskFreeAsset {
+    pub id: String,
+    pub name: String,
 }
 
 /// Why a risk ratio is absent: a stable code a host can localise.
@@ -276,6 +289,7 @@ pub enum RatioNote {
     /// than the series is in, so it says nothing about what cash in the
     /// series' currency earns.
     OtherCurrency,
+    RiskFreePricesMissing,
     /// Sortino with a nonzero risk-free rate: no return fell below its share
     /// of it. A zero rate keeps `NoLosses`.
     NoneBelowRiskFree,

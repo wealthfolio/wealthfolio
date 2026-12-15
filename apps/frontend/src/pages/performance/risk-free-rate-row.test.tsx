@@ -1,12 +1,13 @@
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { FormattingProvider } from "@wealthfolio/ui";
+import { DirectionProvider, FormattingProvider } from "@wealthfolio/ui";
 import { StrictMode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { RiskFreeRateRow } from "./risk-free-rate-row";
 
 const updateSettings = vi.fn();
 let saved: string | undefined;
+let savedAsset: string | undefined;
 let settingsSaving = false;
 
 vi.mock("@/hooks/use-settings-mutation", () => ({
@@ -15,8 +16,20 @@ vi.mock("@/hooks/use-settings-mutation", () => ({
 
 vi.mock("@/lib/settings-provider", () => ({
   useSettingsContext: () => ({
-    settings: { baseCurrency: "INR", riskFreeRatePercent: saved },
+    settings: { baseCurrency: "INR", riskFreeRatePercent: saved, riskFreeAssetId: savedAsset },
     updateSettings,
+  }),
+}));
+
+vi.mock("@/pages/asset/hooks/use-assets", () => ({
+  useAssets: () => ({
+    assets: [
+      { id: "proxy", kind: "INVESTMENT", quoteCcy: "INR", name: "Cash Fund" },
+      { id: "foreign", kind: "INVESTMENT", quoteCcy: "USD", name: "Foreign Fund" },
+      { id: "property", kind: "PROPERTY", quoteCcy: "INR", name: "Property" },
+    ],
+    isLoading: false,
+    isError: false,
   }),
 }));
 
@@ -52,14 +65,48 @@ const save = () => userEvent.click(screen.getByRole("button", { name: "Save" }))
 describe("RiskFreeRateRow", () => {
   beforeEach(() => {
     saved = undefined;
+    savedAsset = undefined;
     settingsSaving = false;
     // Saving updates the settings the row reads, as the app's mutation does.
     updateSettings
       .mockReset()
-      .mockImplementation(async (update: { riskFreeRatePercent: string }) => {
-        saved = update.riskFreeRatePercent || undefined;
-      });
+      .mockImplementation(
+        async (update: { riskFreeRatePercent?: string; riskFreeAssetId?: string }) => {
+          saved = update.riskFreeRatePercent || undefined;
+          savedAsset = update.riskFreeAssetId || undefined;
+        },
+      );
   });
+
+  it.each(["ltr", "rtl"] as const)(
+    "saves and clears an eligible security in %s",
+    async (direction) => {
+      render(
+        <DirectionProvider direction={direction}>
+          <div dir={direction}>
+            <RiskFreeRateRow />
+          </div>
+        </DirectionProvider>,
+      );
+      await edit();
+      await userEvent.click(screen.getByRole("radio", { name: /^Security/ }));
+      const picker = screen.getByRole("combobox", { name: "Choose a security" });
+      expect(screen.queryByRole("option", { name: "Foreign Fund" })).toBeNull();
+      expect(screen.queryByRole("option", { name: "Property" })).toBeNull();
+      expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
+      await userEvent.selectOptions(picker, "proxy");
+      await save();
+      expect(updateSettings).toHaveBeenLastCalledWith({ riskFreeAssetId: "proxy" });
+      await waitFor(() => expect(row()).toHaveTextContent("Cash Fund"));
+
+      await edit();
+      expect(screen.getByRole("combobox", { name: "Choose a security" })).toHaveValue("proxy");
+      await userEvent.click(screen.getByRole("radio", { name: /^None/ }));
+      await save();
+      expect(updateSettings).toHaveBeenLastCalledWith({ riskFreeRatePercent: "" });
+      await waitFor(() => expect(row()).toHaveTextContent("0% yearly"));
+    },
+  );
 
   it("shows the rate saved, to the decimals it was saved with, for the base currency", () => {
     const { rerender } = renderRow();

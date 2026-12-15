@@ -11,22 +11,21 @@ use futures::stream::{self, StreamExt};
 use log::{debug, warn};
 use rust_decimal::Decimal;
 use wealthfolio_portfolio_engine as engine;
-use wealthfolio_portfolio_engine::model::{AccountId, Currency};
+use wealthfolio_portfolio_engine::model::{AccountId, Currency, RatioNote, RiskFreeAsset};
 
 use super::performance_model::*;
 use crate::accounts::{Account, TrackingMode};
+use crate::assets::AssetKind;
 use crate::constants::DECIMAL_PRECISION;
 use crate::errors::{Error, Result, ValidationError};
-use crate::fx::currency::normalize_currency_code;
+use crate::fx::currency::{normalize_amount, same_currency};
 use crate::lots::LotRepositoryTrait;
 use crate::portfolio::coordinator::{account_history_pending, blocking, rows, FactSources};
 use crate::portfolio::economic_events::BasisStatus;
 use crate::portfolio::projection::MarkerScope;
 use crate::portfolio::valuation::{DailyAccountValuation, ValuationRepositoryTrait};
 use crate::quotes::QuoteServiceTrait;
-use crate::settings::{
-    risk_free_rate_from_percent, SettingsServiceTrait, RISK_FREE_RATE_PERCENT_KEY,
-};
+use crate::settings::{risk_free_rate_from_percent, SettingsServiceTrait};
 use crate::utils::time_utils::{parse_user_timezone_or_default, user_today};
 
 #[allow(clippy::too_many_arguments)]
@@ -305,8 +304,6 @@ struct ReadSettings {
     base_currency: String,
     timezone: String,
     as_of: NaiveDate,
-    /// The base currency's yearly risk-free rate, when one is set.
-    risk_free_rate: Option<Decimal>,
 }
 
 #[derive(Clone)]
@@ -359,30 +356,89 @@ impl PerformanceService {
         user_today(parse_user_timezone_or_default(&self.timezone()))
     }
 
-    /// The yearly risk-free rate set for the base currency, read for each
-    /// measurement so a change applies to the next one. A saved value that
-    /// is not a valid rate reads as none, as the settings show it. A storage
-    /// read: callers make it off the async workers.
-    fn risk_free_rate(&self) -> Result<Option<Decimal>> {
-        Ok(self
-            .settings
-            .get_setting_value(RISK_FREE_RATE_PERCENT_KEY)?
-            .as_deref()
-            .and_then(risk_free_rate_from_percent))
+    /// Full reads take both settings in one snapshot, and read the proxy's
+    /// actual stored closes (not the filled valuation or fetched benchmark series).
+    fn with_risk_free<T>(
+        &self,
+        currency: &str,
+        base: &str,
+        dates: Option<(NaiveDate, NaiveDate)>,
+        read: impl FnOnce(engine::RiskFreeRate<'_>) -> Result<T>,
+    ) -> Result<T> {
+        let settings = self.settings.get_settings()?;
+        if let Some(id) = settings.risk_free_asset_id.filter(|id| !id.is_empty()) {
+            let asset = self
+                .sources
+                .assets
+                .list_by_asset_ids(std::slice::from_ref(&id))?
+                .pop();
+            let closes = match (&asset, dates) {
+                (Some(asset), _)
+                    if !same_currency(currency, base) || !same_currency(&asset.quote_ccy, base) =>
+                {
+                    Err(RatioNote::OtherCurrency)
+                }
+                (Some(asset), Some((start, end))) if asset.kind == AssetKind::Investment => {
+                    let margin = Duration::days(engine::MAX_RISK_FREE_QUOTE_GAP_DAYS);
+                    let (start, end) = (
+                        start.checked_sub_signed(margin).unwrap_or(start),
+                        end.checked_add_signed(margin).unwrap_or(end),
+                    );
+                    let mut closes: Vec<_> = self
+                        .quotes
+                        .get_stored_daily_quotes(&id, start, end)?
+                        .into_iter()
+                        .filter(|quote| same_currency(&quote.currency, base))
+                        .map(|quote| {
+                            (
+                                quote.timestamp.date_naive(),
+                                normalize_amount(quote.close, &quote.currency).0,
+                            )
+                        })
+                        .collect();
+                    closes.sort_by_key(|(date, _)| *date);
+                    closes.dedup_by_key(|(date, _)| *date);
+                    Ok(closes)
+                }
+                _ => Err(RatioNote::RiskFreePricesMissing),
+            };
+            let name = asset
+                .and_then(|asset| {
+                    asset
+                        .name
+                        .filter(|name| !name.trim().is_empty())
+                        .or(asset.display_code)
+                })
+                .unwrap_or_default();
+            return read(engine::RiskFreeRate::Security(&engine::RiskFreeSecurity {
+                asset: RiskFreeAsset { id, name },
+                closes,
+            }));
+        }
+        read(
+            match settings
+                .risk_free_rate_percent
+                .as_deref()
+                .and_then(risk_free_rate_from_percent)
+            {
+                None => engine::RiskFreeRate::Zero,
+                Some(rate) if same_currency(currency, base) => engine::RiskFreeRate::Yearly(rate),
+                Some(rate) => engine::RiskFreeRate::OtherCurrency(rate),
+            },
+        )
     }
 
-    /// The rate a price series quoted in `currency` measures its Sharpe and
-    /// Sortino against: the base currency's says nothing about cash in
-    /// another, so there the ratios are withheld. Off the async workers, as
-    /// `risk_free_rate`.
-    fn price_series_risk_free(&self, currency: &Currency) -> Result<engine::RiskFreeRate> {
-        Ok(match self.risk_free_rate()? {
-            None => engine::RiskFreeRate::Zero,
-            Some(rate) if same_currency(currency.as_str(), &self.base_currency()) => {
-                engine::RiskFreeRate::Yearly(rate)
-            }
-            Some(rate) => engine::RiskFreeRate::OtherCurrency(rate),
-        })
+    fn with_price_series_risk_free<T>(
+        &self,
+        currency: &Currency,
+        points: &[(NaiveDate, Decimal)],
+        read: impl FnOnce(engine::RiskFreeRate<'_>) -> Result<T>,
+    ) -> Result<T> {
+        let dates = points
+            .first()
+            .zip(points.last())
+            .map(|(start, end)| (start.0, end.0));
+        self.with_risk_free(currency.as_str(), &self.base_currency(), dates, read)
     }
 
     fn validate_window(start: Option<NaiveDate>, end: Option<NaiveDate>) -> Result<()> {
@@ -423,17 +479,10 @@ impl PerformanceService {
             base_currency: self.base_currency(),
             as_of: user_today(parse_user_timezone_or_default(&timezone)),
             timezone,
-            risk_free_rate: None,
         };
         let service = self.clone();
         let handle = tokio::runtime::Handle::current();
         blocking(move || {
-            let mut settings = settings;
-            // A settings read, so off the async workers too. Only the full
-            // profile has ratios to measure against a rate.
-            if profile == PerformanceSummaryProfile::Full {
-                settings.risk_free_rate = service.risk_free_rate()?;
-            }
             handle.block_on(service.measure_rows(
                 &target,
                 start,
@@ -466,41 +515,48 @@ impl PerformanceService {
             PerformanceSummaryProfile::Dashboard => engine::MeasureProfile::Dashboard,
         };
         let result = self
-            .with_measure_inputs(account_ids, settings, kernel_profile, |inputs| {
-                Ok(match target {
-                    MeasureTarget::Account { id, .. } => engine::measure_account(
-                        inputs,
-                        &AccountId::new(id),
-                        window,
-                        kernel_profile,
-                        include_series,
-                    )?,
-                    MeasureTarget::Scope { id, accounts } => {
-                        let scope: Vec<AccountId> = accounts.iter().map(AccountId::new).collect();
-                        engine::measure_scope(
+            .with_measure_inputs(
+                account_ids,
+                settings,
+                kernel_profile,
+                (kernel_profile == engine::MeasureProfile::Full).then_some(window),
+                |inputs| {
+                    Ok(match target {
+                        MeasureTarget::Account { id, .. } => engine::measure_account(
                             inputs,
-                            id,
-                            &scope,
+                            &AccountId::new(id),
                             window,
                             kernel_profile,
                             include_series,
-                        )?
-                    }
-                })
-            })
+                        )?,
+                        MeasureTarget::Scope { id, accounts } => {
+                            let scope: Vec<AccountId> =
+                                accounts.iter().map(AccountId::new).collect();
+                            engine::measure_scope(
+                                inputs,
+                                id,
+                                &scope,
+                                window,
+                                kernel_profile,
+                                include_series,
+                            )?
+                        }
+                    })
+                },
+            )
             .await?;
         Ok(from_kernel(result))
     }
 
     /// Loads the stored rows of `account_ids` and runs `read` over the
-    /// measure inputs built from them. Lots and disposals are loaded for every
-    /// read because security transfer pairs also need disposals to determine
-    /// transferred-out units.
+    /// measure inputs built from them. Security transfer pairs use disposals
+    /// to determine transferred-out units.
     async fn with_measure_inputs<T>(
         &self,
         account_ids: &[String],
         settings: &ReadSettings,
         profile: engine::MeasureProfile,
+        risk_window: Option<engine::Window>,
         read: impl FnOnce(&engine::MeasureInputs<'_>) -> Result<T>,
     ) -> Result<T> {
         let currency = settings
@@ -582,13 +638,27 @@ impl PerformanceService {
                 rows::stored_rejections(&self.sources, &measured)?,
             )
         };
-        let mut inputs = measured.measure_inputs(&series, &lots, &disposals, &rejected, profile);
-        inputs.risk_free = match settings.risk_free_rate {
-            None => engine::RiskFreeRate::Zero,
-            Some(rate) if native => engine::RiskFreeRate::OtherCurrency(rate),
-            Some(rate) => engine::RiskFreeRate::Yearly(rate),
+        let measure = |risk_free: engine::RiskFreeRate<'_>| {
+            let mut inputs =
+                measured.measure_inputs(&series, &lots, &disposals, &rejected, profile);
+            inputs.risk_free = risk_free;
+            read(&inputs)
         };
-        read(&inputs)
+        match risk_window {
+            Some(window) => {
+                let dates = valuation_rows
+                    .iter()
+                    .map(|row| row.valuation_date)
+                    .filter(|date| window.contains(*date));
+                self.with_risk_free(
+                    currency,
+                    &settings.base_currency,
+                    dates.clone().min().zip(dates.max()),
+                    measure,
+                )
+            }
+            None => measure(engine::RiskFreeRate::Zero),
+        }
     }
 
     /// The scope's opening capital and dated deposits and withdrawals over
@@ -607,8 +677,6 @@ impl PerformanceService {
             base_currency: self.base_currency(),
             as_of: user_today(parse_user_timezone_or_default(&timezone)),
             timezone,
-            // The flows carry no ratio to measure against a rate.
-            risk_free_rate: None,
         };
         let service = self.clone();
         let handle = tokio::runtime::Handle::current();
@@ -620,6 +688,7 @@ impl PerformanceService {
                         &account_ids,
                         &settings,
                         engine::MeasureProfile::Full,
+                        None,
                         |inputs| {
                             Ok(engine::scope_cash_flows(
                                 inputs,
@@ -698,10 +767,11 @@ impl PerformanceService {
                     let service = self.clone();
                     let asset_id = asset_id.to_string();
                     blocking(move || {
-                        let risk_free = service.price_series_risk_free(&currency)?;
-                        Ok(from_kernel(engine::measure_price_series(
-                            &asset_id, &currency, &points, risk_free,
-                        )))
+                        service.with_price_series_risk_free(&currency, &points, |risk_free| {
+                            Ok(from_kernel(engine::measure_price_series(
+                                &asset_id, &currency, &points, risk_free,
+                            )))
+                        })
                     })
                     .await?
                 }
@@ -783,13 +853,6 @@ fn notes(notes: Vec<engine::model::QualityNote>) -> Vec<String> {
     notes.iter().map(ToString::to_string).collect()
 }
 
-/// Whether a quote currency is the base currency: a minor unit such as GBp
-/// counts as its major one, and a base saved in lowercase by older versions
-/// still matches.
-fn same_currency(quote: &str, base: &str) -> bool {
-    normalize_currency_code(quote.trim()).eq_ignore_ascii_case(normalize_currency_code(base.trim()))
-}
-
 fn ratio_note(note: engine::model::RatioNote) -> RiskRatioNote {
     match note {
         engine::model::RatioNote::UnderAYear => RiskRatioNote::UnderAYear,
@@ -799,6 +862,7 @@ fn ratio_note(note: engine::model::RatioNote) -> RiskRatioNote {
         engine::model::RatioNote::NoLosses => RiskRatioNote::NoLosses,
         engine::model::RatioNote::TotalLoss => RiskRatioNote::TotalLoss,
         engine::model::RatioNote::OtherCurrency => RiskRatioNote::OtherCurrency,
+        engine::model::RatioNote::RiskFreePricesMissing => RiskRatioNote::RiskFreePricesMissing,
         engine::model::RatioNote::NoneBelowRiskFree => RiskRatioNote::NoneBelowRiskFree,
     }
 }
@@ -895,6 +959,8 @@ pub fn from_kernel(result: engine::model::PerformanceResult) -> PerformanceResul
             sharpe_ratio: result.risk.sharpe_ratio,
             sortino_ratio: result.risk.sortino_ratio,
             risk_free_rate: result.risk.risk_free_rate,
+            risk_free_asset: result.risk.risk_free_asset,
+            sharpe_volatility: result.risk.sharpe_volatility,
             calmar_unavailable_reason: result.risk.calmar_unavailable_reason.map(ratio_note),
             sharpe_unavailable_reason: result.risk.sharpe_unavailable_reason.map(ratio_note),
             sortino_unavailable_reason: result.risk.sortino_unavailable_reason.map(ratio_note),
@@ -991,19 +1057,20 @@ impl PerformanceServiceTrait for PerformanceService {
         let service = self.clone();
         let symbol = symbol.to_string();
         blocking(move || {
-            let risk_free = service.price_series_risk_free(&currency)?;
-            Ok(from_kernel(match cash {
-                Some(cash) => engine::measure_price_series_replayed(
-                    &symbol, &currency, &points, earlier, &cash, risk_free,
-                ),
-                // Asked for a replay that cannot be made, including for a
-                // scope that could not be resolved or holds no performance
-                // account: say so, rather than show the price return as what
-                // the scope's money would earn.
-                None => {
-                    engine::measure_price_series_unreplayed(&symbol, &currency, &points, risk_free)
-                }
-            }))
+            service.with_price_series_risk_free(&currency, &points, |risk_free| {
+                Ok(from_kernel(match cash {
+                    Some(cash) => engine::measure_price_series_replayed(
+                        &symbol, &currency, &points, earlier, &cash, risk_free,
+                    ),
+                    // Asked for a replay that cannot be made, including for a
+                    // scope that could not be resolved or holds no performance
+                    // account: say so, rather than show the price return as what
+                    // the scope's money would earn.
+                    None => engine::measure_price_series_unreplayed(
+                        &symbol, &currency, &points, risk_free,
+                    ),
+                }))
+            })
         })
         .await
     }

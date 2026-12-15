@@ -510,10 +510,12 @@ async fn initialize_profile_state(
         Arc::new(FxService::new(fx_repo.clone()).with_event_sink(domain_event_sink.clone()));
     fx_service.initialize()?;
 
+    let asset_repository = Arc::new(AssetRepository::new(pool.clone(), writer.clone()));
     let settings_repo = Arc::new(SettingsRepository::new(pool.clone(), writer.clone()));
     let settings_service = Arc::new(SettingsService::new(
         settings_repo.clone(),
         fx_service.clone(),
+        asset_repository.clone(),
     ));
     let settings = settings_service.get_settings()?;
     let base_currency = Arc::new(RwLock::new(settings.base_currency));
@@ -568,7 +570,6 @@ async fn initialize_profile_state(
     let account_repo = Arc::new(AccountRepository::new(pool.clone(), writer.clone()));
 
     // Additional repositories/services for web API
-    let asset_repository = Arc::new(AssetRepository::new(pool.clone(), writer.clone()));
     let market_data_repository = Arc::new(MarketDataRepository::new(pool.clone(), writer.clone()));
     let activity_repository = Arc::new(ActivityRepository::new(pool.clone(), writer.clone()));
     let snapshot_repository = Arc::new(SnapshotRepository::new(pool.clone(), writer.clone()));
