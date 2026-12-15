@@ -2729,21 +2729,15 @@ fn p_gain_is_end_value_less_net_flows() {
 }
 
 /// Select a strict subset before asking the engine for any performance output.
-/// The chain always has prices. For other generated ledgers and nominal fixtures
-/// require a positive quote by the first activity on each asset. An explicit
+/// Require a positive quote by the first activity on each asset. An explicit
 /// zero-cash buy can add book value without a matching flow (NOM-TRADE-02).
 fn expects_reconciliation(s: &Scenario) -> bool {
-    if s.id.starts_with("GEN-CHAIN-") {
-        return true;
-    }
     let priced = |asset: &str, day| {
         s.quotes
             .iter()
             .any(|q| q.asset == asset && q.day <= day && q.close.0 > Decimal::ZERO)
     };
-    (s.markers.iter().any(|m| m == "INTACT_TRADES")
-        || s.id.starts_with("NOM-")
-        || s.id.starts_with("EDGE-MIX-08"))
+    (s.intact_trades || s.id.starts_with("NOM-") || s.id.starts_with("EDGE-MIX-08"))
         && s.activities.iter().all(|a| {
             !(a.activity_type == "BUY" && a.amount == Some(Dec(Decimal::ZERO)))
                 && a.asset
@@ -3009,7 +3003,7 @@ fn p_forwarded_sale_and_split_reconcile_independently() {
 /// with fewer than 208 seeds, independently of the complete-history filter.
 #[test]
 fn gen_0207_reports_the_unmatched_sale_instead_of_inventing_a_gain() {
-    let scenario: Scenario = serde_yaml::from_str(&generate::scenario_yaml(207)).unwrap();
+    let scenario: Scenario = serde_yaml::from_str(&generate::scenario_yaml(207).0).unwrap();
     for mut s in under_every_method([scenario]) {
         for with_sale in [true, false] {
             if !with_sale {

@@ -132,8 +132,8 @@ impl Ledger {
     }
 }
 
-/// One generated scenario, as YAML.
-pub fn scenario_yaml(seed: u64) -> String {
+/// One scenario and whether its trades keep the simulated quantities.
+pub fn scenario_yaml(seed: u64) -> (String, bool) {
     let mut rng = Rng::new(seed);
     let base = *rng.pick(&["USD", "USD", "CAD", "GBP"]);
     let start = 15 + rng.below(12);
@@ -630,11 +630,7 @@ pub fn scenario_yaml(seed: u64) -> String {
     let _ = writeln!(yaml, "id: GEN-{seed:04}");
     let _ = writeln!(yaml, "title: generated scenario {seed}");
     let _ = writeln!(yaml, "intent: generated");
-    if intact {
-        let _ = writeln!(yaml, "markers: [K, INTACT_TRADES]");
-    } else {
-        let _ = writeln!(yaml, "markers: [K]");
-    }
+    let _ = writeln!(yaml, "markers: [K]");
     let _ = writeln!(
         yaml,
         "policy: {{ base_currency: {base}, timezone: UTC, as_of: {} }}",
@@ -682,13 +678,18 @@ pub fn scenario_yaml(seed: u64) -> String {
     yaml.push_str(&section("quotes", &quotes));
     yaml.push_str(&section("fx_rates", &fx));
     yaml.push_str(&section("observed_snapshots", &snapshots));
-    yaml
+    (yaml, intact)
+}
+
+/// The shared fixture schema carries no property-test metadata.
+pub fn scenario_yamls() -> impl Iterator<Item = String> {
+    scenarios_with_history().map(|(yaml, _)| yaml)
 }
 
 /// Keep existing seed numbers reproducible. Every ten random histories add
 /// one delivery chain where a sale precedes a same-day split. Vary prices,
 /// units and the split while keeping the two entry values easy to audit.
-pub fn scenario_yamls() -> impl Iterator<Item = String> {
+pub fn scenarios_with_history() -> impl Iterator<Item = (String, bool)> {
     let count = generated_count();
     (0..count).map(scenario_yaml).chain((0..count / 10).map(|seed| {
         let mut rng = Rng::new(seed);
@@ -701,7 +702,7 @@ pub fn scenario_yamls() -> impl Iterator<Item = String> {
         let cost = units * price;
         let proceeds = sold * sale;
         let close = sale / ratio;
-        format!(r#"
+        let yaml = format!(r#"
 id: GEN-CHAIN-{seed:04}
 title: Partial sale before a split on a transferred position
 intent: generated
@@ -730,6 +731,7 @@ fx_rates:
   - {{ from: USD, to: CAD, day: 2025-02-01, rate: 1.40 }}
 performance_windows:
   - {{ label: forwarded, accounts: [hub, exit], start: 2025-02-03, end: 2025-02-07 }}
-"#)
+"#);
+        (yaml, true)
     }))
 }
