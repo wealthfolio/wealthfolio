@@ -1325,6 +1325,47 @@ fn idle_holdings_do_not_erase_cash_in_transit_fx() {
 }
 
 #[test]
+fn withdrawal_fee_reduces_gain_once_even_below_the_warning_threshold() {
+    for (kind, deposit) in [("CASH", 1000), ("SECURITIES", 10000)] {
+        let p = pipeline(&format!(
+            r#"
+id: WITHDRAWAL-FEE
+policy: {{ base_currency: USD, as_of: 2025-01-06 }}
+accounts:
+  - {{ id: a, currency: USD, account_type: {kind} }}
+activities:
+  - {{ id: dep, account: a, type: DEPOSIT, date: 2025-01-02, amount: {deposit} }}
+  - {{ id: out, account: a, type: WITHDRAWAL, date: 2025-01-03, amount: 105, fee: 5 }}
+"#
+        ));
+        let lots = p.lots();
+        for profile in [
+            MeasureProfile::Dashboard,
+            MeasureProfile::Summary,
+            MeasureProfile::Full,
+        ] {
+            let r = measure_account(
+                &p.inputs_for(&lots, profile),
+                &AccountId::new("a"),
+                Window::default(),
+                profile,
+                false,
+            )
+            .unwrap();
+            assert_eq!(r.amounts.end_value, Some(Decimal::from(deposit - 105)));
+            assert_eq!(r.amounts.money_out, Some(dec!(100)));
+            assert_eq!(r.amounts.gain, Some(dec!(-5)));
+            assert_eq!(r.summary.amount, Some(dec!(-5)), "{kind} {profile:?}");
+            assert_eq!(r.data_quality.status, QualityStatus::Ok);
+            if profile != MeasureProfile::Dashboard {
+                assert_eq!(r.attribution.fees, dec!(5));
+                assert_eq!(r.attribution.pnl(), dec!(-5));
+            }
+        }
+    }
+}
+
+#[test]
 fn cash_in_transit_excludes_unexplained_principal_differences_from_fx() {
     for (currency, receipt, expected_fx, gain) in [
         ("USD", "2025-01-05", dec!(0), dec!(-5)),
