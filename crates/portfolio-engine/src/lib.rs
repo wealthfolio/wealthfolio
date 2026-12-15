@@ -13,6 +13,7 @@
 //! stored-row runs. Everything else is private: the public surface is this
 //! file plus [`model`].
 
+mod account_currency;
 mod arith;
 mod compile;
 mod diagnostics;
@@ -27,6 +28,7 @@ mod resolve;
 mod scope;
 mod value;
 
+pub use account_currency::AccountCurrency;
 pub use compile::{compile, CompiledLedger};
 pub use diagnostics::{ActivityReason, Diagnostic, DiagnosticCode, Severity};
 pub use engine::Engine;
