@@ -209,13 +209,21 @@ const AccountMetrics: React.FC<AccountMetricsProps> = ({
   const performanceReturn = presentedReturn(performance, returnView)?.value ?? null;
   const lifetimeCurrency = allTimePerformance?.scope.currency ?? displayCurrency;
   const allTimeReturnAmount = accountAllTimeGain(valuation, allTimePerformance);
+  // A first-day deposit is already in the valuation before performance has
+  // two closes. Later, missing prices can hide gain without hiding flows.
+  const useStoredContribution =
+    allTimePerformance === undefined || allTimePerformance?.dataQuality.status === "noData";
   const flows = allTimePerformance?.attribution;
-  const netContribution =
-    allTimePerformance === undefined
-      ? valuation.netContribution
-      : flows && allTimeReturnAmount != null
-        ? flows.contributions - flows.distributions
-        : null;
+  const netContribution = useStoredContribution
+    ? valuation.netContribution
+    : flows && allTimePerformance?.amounts?.flows !== "missing"
+      ? flows.contributions - flows.distributions
+      : null;
+  const contributionCurrency = useStoredContribution ? displayCurrency : lifetimeCurrency;
+  const showCurrencyCodes =
+    !isHoldingsMode &&
+    lifetimeCurrency.toUpperCase() !== displayCurrency.toUpperCase() &&
+    (allTimeReturnAmount != null || (!useStoredContribution && netContribution != null));
   const unavailable = (
     <span className="text-muted-foreground text-xs">{t("account:not_available")}</span>
   );
@@ -230,14 +238,14 @@ const AccountMetrics: React.FC<AccountMetricsProps> = ({
   const unrealizedPnlValue = canShowUnrealizedPnl ? (
     <GainAmount value={unrealizedPnl} currency={displayCurrency} className="text-sm" />
   ) : (
-    <span className="text-muted-foreground text-xs">{t("account:not_available")}</span>
+    unavailable
   );
 
   // Book value includes position cost basis plus cash.
   const holdingsBookValue = valuation?.bookBasis ?? valuation?.costBasis ?? 0;
 
   // Different rows for Holdings vs Transactions mode
-  const rows = isHoldingsMode
+  const rows: { label: string; value: React.ReactNode; currency?: string }[] = isHoldingsMode
     ? [
         {
           label: t("account:investments"),
@@ -278,6 +286,7 @@ const AccountMetrics: React.FC<AccountMetricsProps> = ({
     : [
         {
           label: t("account:investments"),
+          currency: displayCurrency,
           value: (
             <PrivacyAmount
               value={valuation?.investmentMarketValue || 0}
@@ -287,23 +296,27 @@ const AccountMetrics: React.FC<AccountMetricsProps> = ({
         },
         {
           label: t("account:net_contribution"),
+          currency: netContribution == null ? undefined : contributionCurrency,
           value:
             netContribution == null ? (
               unavailable
             ) : (
-              <PrivacyAmount value={netContribution} currency={lifetimeCurrency} />
+              <PrivacyAmount value={netContribution} currency={contributionCurrency} />
             ),
         },
         {
           label: t("account:cost_basis"),
+          currency: displayCurrency,
           value: <PrivacyAmount value={valuation?.costBasis || 0} currency={displayCurrency} />,
         },
         {
           label: t("account:all_time_return"),
+          currency: allTimeReturnAmount == null ? undefined : lifetimeCurrency,
           value: allTimeReturnValue,
         },
         {
           label: t("account:unrealized_pnl"),
+          currency: canShowUnrealizedPnl ? displayCurrency : undefined,
           value: unrealizedPnlValue,
         },
       ];
@@ -355,6 +368,9 @@ const AccountMetrics: React.FC<AccountMetricsProps> = ({
             ) : null}
             <div data-testid="account-cash-balance-value" className="text-lg font-extrabold">
               <PrivacyAmount value={valuation.cashBalance || 0} currency={displayCurrency} />
+              {showCurrencyCodes && (
+                <bdi className="ms-1 text-xs font-normal">{displayCurrency}</bdi>
+              )}
             </div>
             {!hideBalanceEdit && (
               <TooltipProvider>
@@ -396,10 +412,20 @@ const AccountMetrics: React.FC<AccountMetricsProps> = ({
             />
             <Separator />
             <div className={cn(compact ? "space-y-2.5" : "space-y-4", "text-sm")}>
-              {rows.map(({ label, value }, idx) => (
+              {rows.map(({ label, value, currency }, idx) => (
                 <div key={idx} className="flex flex-wrap justify-between gap-x-3">
                   <span className="text-muted-foreground">{label}</span>
-                  <span className="ms-auto font-medium">{value}</span>
+                  <span
+                    className={cn(
+                      "ms-auto font-medium",
+                      showCurrencyCodes && "flex items-center gap-1",
+                    )}
+                  >
+                    {value}
+                    {showCurrencyCodes && currency && (
+                      <bdi className="text-muted-foreground text-xs">{currency}</bdi>
+                    )}
+                  </span>
                 </div>
               ))}
             </div>

@@ -667,6 +667,9 @@ const AccountPage = () => {
   const showGainLossCurrency =
     gainLossCurrencyToDisplay.toUpperCase() !== displayedValueCurrency.toUpperCase();
 
+  const showCurrencyCodes =
+    !isHoldingsMode && showGainLossCurrency && gainLossAmountToDisplay != null;
+
   const chartData: HistoryChartData[] = useMemo(() => {
     if (!valuationHistory) return [];
     // A day the engine could not fully convert carries a partial value; it
@@ -1073,6 +1076,13 @@ const AccountPage = () => {
                                 currency={displayedValueCurrency}
                               />
                             )}
+                            {showCurrencyCodes &&
+                              !isCurrentValuationLoading &&
+                              !isCurrentValuationUnavailable && (
+                                <bdi className="ms-1 text-xs font-normal">
+                                  {displayedValueCurrency}
+                                </bdi>
+                              )}
                           </p>
                         </PortfolioUpdateTrigger>
                         {!hasPerformanceError && (
@@ -1094,6 +1104,9 @@ const AccountPage = () => {
                                 currency={gainLossCurrencyToDisplay}
                                 displayCurrency={showGainLossCurrency}
                               />
+                            )}
+                            {showCurrencyCodes && (
+                              <bdi className="text-xs">{gainLossCurrencyToDisplay}</bdi>
                             )}
                             <ReturnPercent
                               result={accountReturnResult}

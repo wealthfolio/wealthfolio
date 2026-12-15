@@ -428,8 +428,22 @@ describe("AccountPage", () => {
   it.each(["USD", "CAD"])(
     "keeps the receiving account's %s gain when switching to ALL after a share transfer",
     (currency) => {
+      mockUseSettingsContext.mockReturnValue({
+        settings: { ...createSettings(), baseCurrency: currency },
+      } as ReturnType<typeof useSettingsContext>);
+      const fxRateToBase = currency === "USD" ? 1 : 1.25;
+      const totalValueBase = 1320 * fxRateToBase;
+      const gain = 60 * fxRateToBase;
       mockUseValuationHistory.mockReturnValue({
-        valuationHistory: [createHistoricalValuation({ totalValue: 1320, netContribution: 1000 })],
+        valuationHistory: [
+          createHistoricalValuation({
+            totalValue: 1320,
+            netContribution: 1000,
+            baseCurrency: currency,
+            fxRateToBase,
+            totalValueBase,
+          }),
+        ],
         isLoading: false,
       } as ReturnType<typeof useValuationHistory>);
       mockUseCurrentValuation.mockReturnValue({
@@ -437,8 +451,15 @@ describe("AccountPage", () => {
         isFetching: false,
         error: null,
         currentValuation: {
-          summary: createCurrentSummary({ totalValueBase: 1320 }),
-          accounts: [createCurrentAccountValuation({ totalValue: 1320 })],
+          summary: { ...createCurrentSummary({ totalValueBase }), baseCurrency: currency },
+          accounts: [
+            createCurrentAccountValuation({
+              totalValue: 1320,
+              baseCurrency: currency,
+              fxRateToBase,
+              totalValueBase,
+            }),
+          ],
         },
       } as ReturnType<typeof useCurrentValuation>);
       mockUseCalculatePerformanceHistory.mockReturnValue({
@@ -447,7 +468,7 @@ describe("AccountPage", () => {
             ...createPerformanceResult(),
             scope: { id: "account-1", currency },
             summary: {
-              amount: 60,
+              amount: gain,
               amountStatus: "complete",
               basis: "marketValue",
               quality: "ok",
@@ -460,10 +481,14 @@ describe("AccountPage", () => {
       } as unknown as ReturnType<typeof useCalculatePerformanceHistory>);
 
       render(<AccountPage />);
-      expect(screen.getByText("gain-amount:60")).toBeInTheDocument();
+      expect(screen.getByText(`gain-amount:${gain}`)).toBeInTheDocument();
       fireEvent.click(screen.getByRole("button", { name: "All time" }));
       expect(screen.getByText(`return-percent:${60 / 1260}`)).toBeInTheDocument();
-      expect(screen.getByText("gain-amount:60")).toHaveAttribute("data-currency", currency);
+      expect(screen.getByText(`gain-amount:${gain}`)).toHaveAttribute("data-currency", currency);
+      if (currency === "CAD") {
+        expect(screen.getByTestId("account-gain-row")).toHaveTextContent("CAD");
+        expect(screen.getByText("value:USD:1320").parentElement).toHaveTextContent(/1320.*USD/);
+      }
     },
   );
 
