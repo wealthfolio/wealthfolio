@@ -1425,7 +1425,37 @@ pub fn measure_inputs<'a>(
     } else {
         pool_changes(resolved.ledger, &effects, lots, disposals, rejected)
     };
+    // Stored lot disposals use closing FX. For performance use the cash
+    // actually booked by a broker-priced trade, including a partial sale.
+    let mut settlements = BTreeMap::new();
+    if profile != MeasureProfile::Dashboard {
+        let fx = resolved.fx();
+        for event in &resolved.ledger.events {
+            let (Some(cash), Action::Trade { quantity, .. }) = (&event.cash, &event.action) else {
+                continue;
+            };
+            if !matches!(cash.booking, Booking::AccountCurrency { .. })
+                || rejected.contains(&event.source)
+            {
+                continue;
+            }
+            let Some(account) = effects.account(&event.account) else {
+                continue;
+            };
+            if let Some((currency, amount)) = cash.booked(&event.currency, &account.currency) {
+                if let Some(base) = fx.convert(
+                    amount,
+                    currency.as_str(),
+                    effects.base_currency.as_str(),
+                    event.date,
+                ) {
+                    settlements.insert(event.id.clone(), (base, quantity.abs()));
+                }
+            }
+        }
+    }
     MeasureInputs {
+        settlements,
         pools,
         effects,
         cash_fx,
@@ -1880,9 +1910,18 @@ fn priced_events(
         }
         let trade_row = matches!(event.kind, ActivityKind::Buy | ActivityKind::Sell)
             && event.id.as_str() == event.source.as_str();
+        // Trade charges settle in the same currency as the net trade.
+        let charge_in_base = |charge: Decimal| {
+            if let Some(Booking::AccountCurrency { rate }) = event.cash.as_ref().map(|c| c.booking)
+            {
+                let account = facts.accounts.get(&event.account)?;
+                return convert(arith::mul(charge, rate)?, &account.currency, event.date);
+            }
+            convert(charge, &event.currency, event.date)
+        };
         let raw_charge = event.charges.fee + event.charges.tax;
         let trade_charge = (trade_row && !raw_charge.is_zero())
-            .then(|| convert(raw_charge, &event.currency, event.date))
+            .then(|| charge_in_base(raw_charge))
             .flatten()
             .map(|charge| TradeCharge {
                 charge,
@@ -1901,8 +1940,8 @@ fn priced_events(
             boundary: event.flow.boundary.clone(),
             flow,
             income: convert(attributed.income, &event.currency, event.date),
-            fee: convert(attributed.fee, &event.currency, event.date),
-            tax: convert(attributed.tax, &event.currency, event.date),
+            fee: charge_in_base(attributed.fee),
+            tax: charge_in_base(attributed.tax),
             realizes: matches!(
                 event.action,
                 Action::Trade { .. }

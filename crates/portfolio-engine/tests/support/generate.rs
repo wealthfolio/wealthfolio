@@ -676,3 +676,52 @@ pub fn scenario_yaml(seed: u64) -> String {
     yaml.push_str(&section("observed_snapshots", &snapshots));
     yaml
 }
+
+/// Keep existing seed numbers reproducible. Every ten random histories add
+/// one delivery chain where a sale precedes a same-day split. Vary prices,
+/// units and the split while keeping the two entry values easy to audit.
+pub fn scenario_yamls() -> impl Iterator<Item = String> {
+    let count = generated_count();
+    (0..count).map(scenario_yaml).chain((0..count / 10).map(|seed| {
+        let mut rng = Rng::new(seed);
+        let units = 10 + rng.below(20);
+        let sold = 1 + rng.below(units - 1);
+        let ratio = 2 + rng.below(2);
+        let price = (10 + rng.below(30)) * ratio;
+        let entry = price + ratio;
+        let sale = entry + ratio;
+        let cost = units * price;
+        let proceeds = sold * sale;
+        let close = sale / ratio;
+        format!(r#"
+id: GEN-CHAIN-{seed:04}
+title: Partial sale before a split on a transferred position
+intent: generated
+markers: [K]
+policy: {{ base_currency: CAD, timezone: UTC, as_of: 2025-02-07 }}
+accounts:
+  - {{ id: origin, currency: CAD }}
+  - {{ id: hub, currency: CAD }}
+  - {{ id: exit, currency: CAD }}
+assets:
+  - {{ id: fund, quote_ccy: USD }}
+activities:
+  - {{ id: dep, account: origin, date: 2025-02-01T08:00:00Z, type: DEPOSIT, amount: 10000 }}
+  - {{ id: buy, account: origin, date: 2025-02-01T09:00:00Z, type: BUY, asset: fund, quantity: {units}, unit_price: {price}, amount: {cost}, currency: USD, fx_rate: 1.40 }}
+  - {{ id: out1, account: origin, date: 2025-02-02T08:00:00Z, type: TRANSFER_OUT, asset: fund, quantity: {units}, source_group_id: first }}
+  - {{ id: in1, account: hub, date: 2025-02-03T08:00:00Z, type: TRANSFER_IN, asset: fund, quantity: {units}, source_group_id: first }}
+  - {{ id: out2, account: hub, date: 2025-02-04T08:00:00Z, type: TRANSFER_OUT, asset: fund, quantity: {units}, source_group_id: second }}
+  - {{ id: in2, account: exit, date: 2025-02-04T09:00:00Z, type: TRANSFER_IN, asset: fund, quantity: {units}, source_group_id: second }}
+  - {{ id: sell, account: exit, date: 2025-02-05T09:00:00Z, type: SELL, asset: fund, quantity: {sold}, unit_price: {sale}, amount: {proceeds}, currency: USD, fx_rate: 1.35 }}
+  - {{ id: split, account: exit, date: 2025-02-05T15:00:00Z, type: SPLIT, asset: fund, amount: {ratio} }}
+quotes:
+  - {{ asset: fund, day: 2025-02-01, close: {price} }}
+  - {{ asset: fund, day: 2025-02-03, close: {entry} }}
+  - {{ asset: fund, day: 2025-02-05, close: {close} }}
+fx_rates:
+  - {{ from: USD, to: CAD, day: 2025-02-01, rate: 1.40 }}
+performance_windows:
+  - {{ label: forwarded, accounts: [hub, exit], start: 2025-02-03, end: 2025-02-07 }}
+"#)
+    }))
+}

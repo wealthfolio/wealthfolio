@@ -481,9 +481,9 @@ pub fn under_every_method(
 
 /// The generated scenarios (`generate`), parsed like the fixtures.
 pub fn generated_scenarios() -> Vec<Scenario> {
-    (0..generate::generated_count())
-        .map(|seed| {
-            let yaml = generate::scenario_yaml(seed);
+    generate::scenario_yamls()
+        .enumerate()
+        .map(|(seed, yaml)| {
             serde_yaml::from_str(&yaml).unwrap_or_else(|e| panic!("seed {seed}: {e}\n{yaml}"))
         })
         .collect()
