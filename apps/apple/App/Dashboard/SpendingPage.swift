@@ -113,16 +113,13 @@ private struct SpendingHeader: View {
         if change.isAboutTheSame {
             Text(L10n.t("spending:tabContent.aboutSame")).foregroundStyle(Theme.mutedForeground)
         } else {
+            let color = change.amount > 0 ? Theme.destructive : Theme.success
             WrappingRow(spacing: 10) {
-                Group {
-                    Text(verbatim: app.formatter.signedNumber(change.amount))
-                    if let ratio = change.ratio {
-                        Rectangle().fill(Theme.secondary).frame(width: 1, height: 14).padding(.leading, 8)
-                        Text(verbatim: app.formatter.percent(ratio))
-                    }
+                RollingNumber(text: app.formatter.signedNumber(change.amount), value: change.amount, color: color)
+                if let ratio = change.ratio {
+                    Rectangle().fill(Theme.secondary).frame(width: 1, height: 14).padding(.leading, 8)
+                    RollingNumber(text: app.formatter.percent(ratio), value: ratio, color: color)
                 }
-                .monospacedDigit()
-                .foregroundStyle(change.amount > 0 ? Theme.destructive : Theme.success)
                 Text(L10n.t("spending:tabContent.fromPriorPeriod"))
                     .foregroundStyle(Theme.mutedForeground)
             }

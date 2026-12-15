@@ -17,7 +17,7 @@ struct ReturnButton: View {
         } label: {
             HStack(spacing: 6) {
                 if let presented {
-                    GainText(amount: nil, percent: presented.value, currency: app.baseCurrency)
+                    GainText(amount: nil, percent: presented.value, currency: app.baseCurrency, rollsPercent: true)
                         .underline(pattern: .dot, color: Theme.mutedForeground.opacity(0.5))
                     if presented.isFallback {
                         Text(Labels.returnShortName(presented.method))

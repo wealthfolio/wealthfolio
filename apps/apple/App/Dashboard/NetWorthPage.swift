@@ -79,7 +79,7 @@ private struct NetWorthHeader: View {
                     if let change = model.period.value?.history.change {
                         GainText(amount: change.amount, percent: nil, currency: app.baseCurrency, showsCurrency: false)
                         if let ratio = change.ratio {
-                            GainText(amount: nil, percent: ratio, currency: app.baseCurrency)
+                            GainText(amount: nil, percent: ratio, currency: app.baseCurrency, rollsPercent: true)
                         }
                     } else {
                         Text(L10n.t("performance:not_available")).foregroundStyle(Theme.mutedForeground)

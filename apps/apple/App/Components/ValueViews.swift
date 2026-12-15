@@ -2,8 +2,8 @@ import SwiftUI
 import WealthfolioBridge
 import WealthfolioKit
 
-/// An amount that respects privacy mode. A new value rolls its digits into
-/// place, as the web's NumberFlow does.
+/// An amount that respects privacy mode. It changes in place, as the web's
+/// `AmountDisplay` does; gains are the numbers that roll (`GainText`).
 struct AmountText: View {
     @Environment(AppModel.self) private var app
     let value: Decimal?
@@ -15,14 +15,13 @@ struct AmountText: View {
         let text = signed ? formatter.signedAmount(value, currency: currency) : formatter.amount(value, currency: currency)
         Text(text)
             .monospacedDigit()
-            .contentTransition(.numericText(value: value.map { NSDecimalNumber(decimal: $0).doubleValue } ?? 0))
-            .animation(.snappy, value: text)
             .accessibilityLabel(app.hidesAmounts ? L10n.t("native:hidden_amount") : text)
     }
 }
 
 /// A gain amount and/or percentage, colored by sign. Both together are
-/// split by a hairline, as on the web.
+/// split by a hairline, as on the web. The amount rolls to a new value, as
+/// the web's `GainAmount` does.
 struct GainText: View {
     @Environment(AppModel.self) private var app
     let amount: Decimal?
@@ -30,11 +29,19 @@ struct GainText: View {
     let currency: String
     /// Off where the total beside it already names the currency.
     var showsCurrency = true
+    /// On where the web passes `animated` to `GainPercent`: headline figures, not rows.
+    var rollsPercent = false
 
     var body: some View {
+        let color = GainText.color(for: amount ?? percent)
         HStack(spacing: 8) {
             if amount != nil || percent == nil {
-                Text(showsCurrency ? app.formatter.signedAmount(amount, currency: currency) : app.formatter.signedNumber(amount))
+                RollingNumber(
+                    text: showsCurrency
+                        ? app.formatter.signedAmount(amount, currency: currency) : app.formatter.signedNumber(amount),
+                    value: amount,
+                    color: color
+                )
             }
             if amount != nil, percent != nil {
                 Rectangle()
@@ -43,16 +50,17 @@ struct GainText: View {
                     .frame(maxHeight: .infinity)
             }
             if let percent {
-                Text(app.formatter.percent(percent))
+                if rollsPercent {
+                    RollingNumber(text: app.formatter.percent(percent), value: percent, color: color)
+                } else {
+                    Text(app.formatter.percent(percent))
+                }
             }
         }
         .lineLimit(1)
         .fixedSize(horizontal: false, vertical: true)
         .monospacedDigit()
-        .contentTransition(.numericText(value: (amount ?? percent).map { NSDecimalNumber(decimal: $0).doubleValue } ?? 0))
-        .animation(.snappy, value: amount)
-        .animation(.snappy, value: percent)
-        .foregroundStyle(GainText.color(for: amount ?? percent))
+        .foregroundStyle(color)
     }
 
     static func color(for value: Decimal?) -> Color {
