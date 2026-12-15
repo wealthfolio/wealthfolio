@@ -692,6 +692,7 @@ pub async fn calculate_accounts_simple_performance(
 /// return performance metrics for the item and also the cumulative performance metrics for all days.
 /// tracking_mode: Optional tracking mode for the account ("HOLDINGS" or "TRANSACTIONS")
 #[tauri::command]
+#[allow(clippy::too_many_arguments)]
 pub async fn calculate_performance_history(
     state: ProfileAccess,
     item_type: String,
