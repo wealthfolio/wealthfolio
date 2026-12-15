@@ -1905,6 +1905,88 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn html_custom_provider_stores_distinct_quote_days_across_auckland_dst() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        use wealthfolio_core::custom_provider::{CustomProviderRepository, NewCustomProvider};
+        use wealthfolio_core::quotes::{
+            custom_scraper_provider::CustomScraperProvider, MarketDataClient,
+        };
+
+        let (repo, _temp) = create_test_repository().await;
+        insert_test_asset(&repo, "NAV");
+        let assets = crate::assets::AssetRepository::new(repo.pool.clone(), repo.writer.clone());
+        let mut asset = assets.get_by_id_impl("NAV").unwrap();
+        asset.provider_config = Some(serde_json::json!({
+            "preferred_provider": wealthfolio_core::quotes::DATA_SOURCE_CUSTOM_SCRAPER,
+            "custom_provider_code": "auckland"
+        }));
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            // Auckland switches from UTC+12 to UTC+13 on September 27.
+            for (day, price) in [("2026-09-26", "129.32"), ("2026-09-27", "130.54")] {
+                let (mut socket, _) = listener.accept().await.unwrap();
+                let mut request = Vec::new();
+                let mut buffer = [0; 512];
+                while !request.ends_with(b"\r\n\r\n") {
+                    let read = socket.read(&mut buffer).await.unwrap();
+                    assert!(read > 0, "expected complete request headers");
+                    request.extend_from_slice(&buffer[..read]);
+                }
+                let body =
+                    format!(r#"<span class="date">{day}</span><span class="nav">{price}</span>"#);
+                let response = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                socket.write_all(response.as_bytes()).await.unwrap();
+            }
+        });
+
+        let providers = Arc::new(crate::custom_provider::CustomProviderSqliteRepository::new(
+            repo.pool.clone(),
+            repo.writer.clone(),
+        ));
+        let config: NewCustomProvider = serde_json::from_value(serde_json::json!({
+            "code": "auckland",
+            "name": "Auckland NAV",
+            "sources": [{
+                "kind": "latest",
+                "format": "html",
+                "url": format!("http://{address}/quote"),
+                "pricePath": ".nav",
+                "datePath": ".date",
+                "dateFormat": "%Y-%m-%d",
+                "dateTimezone": "Pacific/Auckland"
+            }]
+        }))
+        .unwrap();
+        providers.create(&config).await.unwrap();
+        let secrets = Arc::new(NoSecrets);
+        let scraper = Arc::new(CustomScraperProvider::new(providers, secrets.clone()));
+        let client = MarketDataClient::new_with_extra(secrets, vec![], vec![scraper])
+            .await
+            .unwrap();
+
+        for _ in 0..2 {
+            let quote = client.fetch_latest_quote(&asset).await.unwrap();
+            repo.upsert_quotes(&[quote]).await.unwrap();
+        }
+        server.await.unwrap();
+
+        let rows = raw_rows(&repo, "NAV");
+        let days_and_prices: Vec<_> = rows
+            .iter()
+            .map(|row| (row.day.as_str(), row.close.as_str()))
+            .collect();
+        assert_eq!(
+            days_and_prices,
+            [("2026-09-26", "129.32"), ("2026-09-27", "130.54")]
+        );
+    }
+
+    #[tokio::test]
     async fn explicit_refresh_merges_five_years_without_deleting_ten_years() {
         let (repo, _temp) = create_test_repository().await;
         insert_test_asset(&repo, "MERGE");

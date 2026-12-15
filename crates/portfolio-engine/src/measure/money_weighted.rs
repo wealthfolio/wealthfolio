@@ -6,7 +6,7 @@ use crate::arith;
 use crate::model::*;
 
 use super::twr::{contributed, funded_index};
-use super::{Baseline, PeriodFlow, MIN_RETURN_BASE};
+use super::{PeriodFlow, MIN_RETURN_BASE};
 
 /// Money-weighted return over a history: the internal rate of return, the
 /// one rate at which the opening capital and every deposit, less every
@@ -159,25 +159,13 @@ fn solve_period_return(
 
 /// What the first close of a money-weighted period opens with.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum Opening {
+pub(crate) enum Opening {
     /// The period starts after inception: the opening close is the capital
     /// already invested.
     Close,
     /// The period starts at inception: the capital is the money contributed
     /// by the first close, so the first day's gain counts.
     Contribution,
-}
-
-impl Opening {
-    /// Every profile counts the first day's gain from inception, so the
-    /// Dashboard and the account page report the same return and amount.
-    pub(super) fn for_baseline(holdings: bool, baseline: Baseline) -> Self {
-        if !holdings && baseline == Baseline::Inception {
-            Self::Contribution
-        } else {
-            Self::Close
-        }
-    }
 }
 
 /// Where a period measured from inception opens, and with what. A history
@@ -214,6 +202,18 @@ pub(super) fn opening_money(first: &DailyValuation) -> (Decimal, Decimal) {
         (Decimal::ZERO, -first.net_contribution_base)
     } else {
         (first.net_contribution_base, Decimal::ZERO)
+    }
+}
+
+/// The money a period's returns open with from inception, in and out:
+/// use the opening flows priced by [`MeasureInputs::stamp_opening_flow`]
+/// when available, otherwise [`opening_money`].
+pub(super) fn opening_capital(first: &DailyValuation) -> (Decimal, Decimal) {
+    let flow = first.flow;
+    if flow.source.has_known_amount() && !flow.inflow_base.is_zero() {
+        (flow.inflow_base, flow.outflow_base)
+    } else {
+        opening_money(first)
     }
 }
 
@@ -283,7 +283,10 @@ fn dietz_points_with_opening(
     let first = &scoped[0];
     let opening_value = match opening {
         Opening::Close => first.total_value_base,
-        Opening::Contribution => first.net_contribution_base,
+        Opening::Contribution => {
+            let (money_in, money_out) = opening_capital(first);
+            money_in - money_out
+        }
     };
     let days_since = |date: NaiveDate| Decimal::from((date - first.date).num_days());
 
@@ -361,7 +364,7 @@ pub(super) fn money_weighted_return(
     let (origin, opening_capital, opening_outflow) = match opening {
         Opening::Close => (first.date, first.total_value_base, Decimal::ZERO),
         Opening::Contribution => {
-            let (money_in, money_out) = opening_money(first);
+            let (money_in, money_out) = opening_capital(first);
             (
                 first.date.pred_opt().unwrap_or(first.date),
                 money_in,

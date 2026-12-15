@@ -42,7 +42,8 @@ const UNDER_DIM = 0.08;
 const KEPT_RECENT_SCREENS = 3;
 /**
  * Tabs whose screens stay mounted: the one shown and the two shown before it.
- * Others keep their place and open fresh when the user comes back to them.
+ * Others keep their place and open fresh when the user comes back to them,
+ * except a tab holding a screen with unsaved work (a leave guard), which stays.
  */
 const KEPT_TABS = 3;
 
@@ -211,7 +212,8 @@ interface MobileStackOutletProps {
  * another.
  */
 export function MobileStackOutlet({ scrollProps }: MobileStackOutletProps) {
-  const { state, back, historyDriven, popAnimated, guardedScreens } = useRequiredMobileStack();
+  const { state, back, historyDriven, popAnimated, guardedScreens, unsavedScreens } =
+    useRequiredMobileStack();
   const location = useLocation();
   const direction = useDirection();
   const reduceMotion = useReducedMotion();
@@ -371,10 +373,18 @@ export function MobileStackOutlet({ scrollProps }: MobileStackOutletProps) {
   const showUnder = transition !== null || gestureArmed;
 
   const keptTabs = new Set(state.recentTabs.slice(0, KEPT_TABS));
+  // Unmounting a screen with unsaved work would discard it without asking.
+  for (const [tab, stack] of Object.entries(state.stacks)) {
+    if (stack.some((screen) => unsavedScreens.has(screen.id))) keptTabs.add(tab);
+  }
   const screens = [
     ...Object.entries(state.stacks)
       .filter(([tab]) => keptTabs.has(tab))
-      .flatMap(([, stack]) => stack.filter((_, position) => isKept(position, stack.length))),
+      .flatMap(([, stack]) =>
+        stack.filter(
+          (screen, position) => isKept(position, stack.length) || unsavedScreens.has(screen.id),
+        ),
+      ),
     ...exiting,
   ];
 

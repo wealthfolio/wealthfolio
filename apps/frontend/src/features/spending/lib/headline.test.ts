@@ -46,4 +46,39 @@ describe("buildHeadline", () => {
 
     expect(headline.fragments).toContainEqual({ type: "text", text: " more than juil." });
   });
+
+  it("names what rose as the driver of a rise, not a larger drop", () => {
+    const mover = (id: string, delta: number, shareOfMovement: number) => ({
+      id,
+      name: id,
+      kind: "valid" as const,
+      current: 1000 + delta,
+      prior: 1000,
+      delta,
+      absDelta: Math.abs(delta),
+      pct: delta / 10,
+      showPct: true,
+      shareOfMovement,
+      shareOfNetChange: null,
+      shareOfSpend: null,
+      rankValue: Math.abs(delta),
+    });
+    const headline = buildHeadline({
+      periodState: { kind: "valid_comparison" },
+      movers: [mover("Travel", -300, 0.43), mover("Home", 250, 0.36), mover("Food", 150, 0.21)],
+      currentTotal: 3100,
+      priorTotal: 3000,
+      priorLabel: "October",
+      metaLabel: "",
+      t: (key) => key,
+    });
+    expect(
+      headline.fragments.flatMap((part) =>
+        part.type === "mover" ? [[part.descriptor.name, part.tone]] : [],
+      ),
+    ).toEqual([
+      ["Home", "up"],
+      ["Travel", "down"],
+    ]);
+  });
 });

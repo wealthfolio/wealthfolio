@@ -902,7 +902,7 @@ ctx.api.logger.debug(`Debug info: ${JSON.stringify(debugData)}`);
 | `contributionLimits.getAll()`              | Get contribution limits                     | `contribution-limits` |
 | `settings.get()`                           | Get application settings                    | `settings`            |
 | `navigation.openExternal(url)`             | Open an approved HTTPS page in the browser  | `external-links`      |
-| `navigation.startRedirectFlow(options)`    | Sign in at a provider, desktop app only     | `external-links`      |
+| `navigation.startRedirectFlow(options)`    | Sign in at a provider, desktop and web      | `external-links`      |
 | `navigation.getRedirectUri()`              | Get this addon's sign-in callback address   | None                  |
 | `query.getClient()`                        | Get this addon's QueryClient                | None                  |
 

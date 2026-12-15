@@ -23,6 +23,7 @@ import { Account } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { Icons } from "@wealthfolio/ui";
 import { AccountTypeIconTile, IconTile } from "@/components/account-type-icon";
+import { accountTypeGroupLabel } from "@/components/account-type-group-label";
 import { forwardRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
@@ -134,23 +135,6 @@ export const AccountSelectorMobile = forwardRef<HTMLButtonElement, AccountSelect
       setOpen(false);
     };
 
-    const getAccountTypeLabel = (type: string): string => {
-      switch (type) {
-        case PORTFOLIO_ACCOUNT_TYPE:
-          return t("common:component.account_type_portfolio");
-        case "SECURITIES":
-          return t("common:component.account_type_securities");
-        case "CASH":
-          return t("common:component.account_type_cash");
-        case "CREDIT_CARD":
-          return t("common:component.account_type_credit_card");
-        case "CRYPTOCURRENCY":
-          return t("common:component.account_type_cryptocurrency");
-        default:
-          return t("common:component.account_type_other");
-      }
-    };
-
     if (isLoading) {
       return (
         <Button variant="outline" className={cn("h-9 w-9 p-0", className)} size="icon" disabled>
@@ -213,7 +197,7 @@ export const AccountSelectorMobile = forwardRef<HTMLButtonElement, AccountSelect
               {Object.entries(groupedAccounts).map(([type, accountsInGroup]) => (
                 <div key={type}>
                   <h3 className="text-muted-foreground mb-1 px-3 text-xs font-medium">
-                    {getAccountTypeLabel(type)}
+                    {accountTypeGroupLabel(type, t)}
                   </h3>
                   <div>
                     {accountsInGroup.map((account) => {

@@ -223,14 +223,14 @@ baseline:
             realized_pnl: "0"
             residual: "0"
             taxes: "0"
-            unrealized_pnl_change: "0"
+            unrealized_pnl_change: "600"
           basis_status: notApplicable
           is_holdings_mode: false
           is_mixed_tracking_mode: false
           method: timeWeighted
           period_end: 2025-01-10
           period_start: 2025-01-02
-          quality: partial
+          quality: ok
           returns:
             money_weighted:
               annualized: ~
@@ -291,11 +291,11 @@ baseline:
             trough_date: 2025-01-05
             volatility: "1.99936134"
           summary:
-            amount: "0"
+            amount: "600"
             amount_status: complete
             basis: marketValue
             basis_status: notApplicable
-            quality: partial
+            quality: ok
       tracking_mode: TRANSACTIONS
       valuations:
         - basis_status: notApplicable
@@ -627,17 +627,17 @@ baseline:
             fees: "0"
             fx_effect: "0"
             income: "0"
-            realized_pnl: "150"
+            realized_pnl: "-50"
             residual: "0"
             taxes: "0"
-            unrealized_pnl_change: "400"
+            unrealized_pnl_change: "0"
           basis_status: notApplicable
           is_holdings_mode: false
           is_mixed_tracking_mode: false
           method: timeWeighted
           period_end: 2025-01-10
           period_start: 2025-01-02
-          quality: partial
+          quality: ok
           returns:
             money_weighted:
               annualized: ~
@@ -698,11 +698,11 @@ baseline:
             trough_date: 2025-01-07
             volatility: "1.05140791"
           summary:
-            amount: "550"
+            amount: "-50"
             amount_status: complete
             basis: marketValue
             basis_status: notApplicable
-            quality: partial
+            quality: ok
       tracking_mode: TRANSACTIONS
       valuations:
         - basis_status: notApplicable

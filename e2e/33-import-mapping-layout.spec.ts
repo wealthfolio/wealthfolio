@@ -126,10 +126,11 @@ test("mapping previews fit the visible step area", async ({ page }) => {
 });
 
 // Up to 1024px wide, globals.css clips every .flex and .grid and lets it shrink to
-// nothing in a flex parent. The step doesn't fit on a phone, so it scrolls.
-test("mapping step keeps its blocks whole on a phone", async ({ page }) => {
+// nothing in a flex parent. Phones map by field (56-phone-import); a tablet still shows
+// this table, which doesn't fit, so the step scrolls.
+test("mapping step keeps its blocks whole on a tablet", async ({ page }) => {
   test.setTimeout(120_000);
-  await page.setViewportSize({ width: 390, height: 844 });
+  await page.setViewportSize({ width: 820, height: 1180 });
   const { table, openFilePreview } = await openMapping(page);
 
   const fieldsCard = page.getByRole("alert").filter({ hasText: "Fields" });
@@ -148,9 +149,9 @@ test("mapping step keeps its blocks whole on a phone", async ({ page }) => {
 // The "Account assignment required" alert is a .grid too, so the same rule could let the step
 // squeeze it until its own text is cut.
 for (const dir of ["ltr", "rtl"]) {
-  test(`account warning keeps its text whole on a phone (${dir})`, async ({ page }) => {
+  test(`account warning keeps its text whole on a tablet (${dir})`, async ({ page }) => {
     test.setTimeout(120_000);
-    await page.setViewportSize({ width: 390, height: 844 });
+    await page.setViewportSize({ width: 820, height: 1180 });
     await openMapping(page, { withAccount: false, dir });
 
     const warning = page.getByRole("alert").filter({ hasText: "Account assignment required" });
@@ -204,11 +205,11 @@ test("empty mapping alert keeps its text whole on a landscape phone", async ({ p
   await expect.poll(() => clippingAncestors(text), { message: "empty-state text" }).toEqual([]);
 });
 
-// Filtering adds a Reset button, which wraps the toolbar on a narrow phone and leaves little
-// room for the CSV lines between it and the stacked pagination.
-test("filtered file preview keeps a whole line on a narrow phone", async ({ page }) => {
+// Filtering adds a Reset button, which wraps the toolbar on the narrowest tablet and leaves
+// little room for the CSV lines between it and the stacked pagination.
+test("filtered file preview keeps a whole line on a narrow tablet", async ({ page }) => {
   test.setTimeout(120_000);
-  await page.setViewportSize({ width: 320, height: 844 });
+  await page.setViewportSize({ width: 768, height: 1024 });
   const { openFilePreview } = await openMapping(page);
 
   const { panel, search, lines } = await openFilePreview();
@@ -223,9 +224,9 @@ test("filtered file preview keeps a whole line on a narrow phone", async ({ page
 // Issue #2266: the step names the CSV columns no field reads. The notice is a .grid alert too,
 // so it must keep its text whole on a phone.
 for (const dir of ["ltr", "rtl"]) {
-  test(`unused-columns notice keeps its text whole on a phone (${dir})`, async ({ page }) => {
+  test(`unused-columns notice keeps its text whole on a tablet (${dir})`, async ({ page }) => {
     test.setTimeout(120_000);
-    await page.setViewportSize({ width: 390, height: 844 });
+    await page.setViewportSize({ width: 820, height: 1180 });
     const extraColumns = ["exchange", "segment", "series", "auction", "trade_id", "order_id"];
     await openMapping(page, { dir, extraColumns });
 

@@ -67,9 +67,9 @@ quotes:
 expected_notes: >
   01-08 per account: acc-a external outflow 5000 (market), acc-b external
   inflow 5000 and cash 100 -> 75 (fee 25). The 25 fee is capitalised into
-  acc-b's carried lot (cost basis 5025, fee_allocated 25), so acc-b reports
-  unrealized 175 rather than 200 plus an unexplained -25, and its quality is
-  ok. Portfolio scope row for 01-08: inflow 0, outflow 0, keeping the legs'
+  acc-b's carried lot (cost basis 5025, fee_allocated 25). At the account
+  boundary the shares enter at 5000, so acc-b reports 200 of movement
+  less the 25 fee for a gain of 175. Portfolio scope row for 01-08: inflow 0, outflow 0, keeping the legs'
   QUOTE_DERIVED_MARKET_VALUE provenance (netting adds no source), so the
   portfolio quality is ok; the scope's net contribution is unchanged by the
   transfer. Before the

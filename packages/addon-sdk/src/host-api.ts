@@ -991,14 +991,19 @@ export interface NavigationAPI {
 
   /**
    * The address a sign-in provider, or the relay page you host, must send the
-   * user back to: `wealthfolio://addon/<addon-id>/callback`.
+   * user back to: `wealthfolio://addon/<addon-id>/callback` in the desktop app,
+   * `<instance-origin>/addon-callback/<addon-id>` on the web build, with the
+   * scheme the instance is served on. Providers that require HTTPS cannot
+   * redirect to an instance served over plain HTTP.
    * @returns Promise with the exact callback address for this addon
    */
   getRedirectUri(): Promise<string>;
 
   /**
    * Open a provider sign-in page and wait for its redirect back to this addon.
-   * Desktop app only: on web and mobile the call is refused.
+   * Works in the desktop app and on the web build; the mobile app refuses it.
+   * On the web build, the provider must answer in the query string and the
+   * user must register their instance's `getRedirectUri()` with it.
    *
    * Requires the `external-links` permission. The URL goes through the same
    * checks and the same user confirmation as `openExternal`; the dialog also

@@ -18,7 +18,7 @@ use crate::arith;
 use crate::compile::CompiledLedger;
 use crate::diagnostics::{Diagnostic, DiagnosticCode};
 use crate::error::EngineError;
-use crate::measure::{CashFxEffect, MeasureInputs, MeasureProfile};
+use crate::measure::{CashFxEffect, MeasureInputs, MeasureProfile, PoolChange, RiskFreeRate};
 use crate::model::*;
 use crate::project::{in_position_currency, lot_records, position_book_cost, QUANTITY_THRESHOLD};
 use crate::resolve::{FxResolver, ResolvedSurfaces};
@@ -1400,13 +1400,126 @@ pub fn measure_inputs<'a>(
     let effects = effects(resolved, disposals, lots, rejected);
     let cash_fx =
         (profile != MeasureProfile::Dashboard).then(|| cash_fx_effects(resolved, series, rejected));
+    // Transaction lots split only in the account recording the activity.
+    // The quote surface groups splits across accounts for pricing instead.
+    let mut lot_splits = BTreeMap::<_, Vec<_>>::new();
+    if profile != MeasureProfile::Dashboard && !resolved.surfaces.recorded_splits.is_empty() {
+        for event in &resolved.ledger.events {
+            let Action::Split { asset, ratio } = &event.action else {
+                continue;
+            };
+            if !rejected.contains(&event.source) {
+                lot_splits.entry(event.account.clone()).or_default().push((
+                    event.id.clone(),
+                    crate::SplitEvent {
+                        asset: asset.clone(),
+                        split_date: event.date,
+                        ratio: *ratio,
+                    },
+                ));
+            }
+        }
+    }
+    let pools = if profile == MeasureProfile::Dashboard {
+        BTreeMap::new()
+    } else {
+        pool_changes(resolved.ledger, &effects, lots, disposals, rejected)
+    };
     MeasureInputs {
+        pools,
         effects,
         cash_fx,
+        lot_splits,
         series,
         lots,
         disposals,
+        risk_free: RiskFreeRate::Zero,
     }
+}
+
+/// A WAC pool keeps its id across later purchases, but resets its original
+/// quantity and charges. Reconstruct only its unit changes from the same
+/// ledger and disposal rows on projected and stored-history reads.
+fn pool_changes(
+    ledger: &CompiledLedger,
+    effects: &Effects,
+    lots: &[LotRecord],
+    disposals: &[LotDisposal],
+    rejected: &BTreeSet<ActivityId>,
+) -> BTreeMap<(AccountId, AssetId), Vec<(NaiveDate, PoolChange)>> {
+    let mut pools = BTreeMap::new();
+    let mut anonymous = BTreeSet::new();
+    for lot in lots.iter().filter(|l| l.open_activity.is_none()) {
+        if effects
+            .account(&lot.account)
+            .is_some_and(|a| a.cost_basis_method == CostBasisMethod::Wac)
+        {
+            anonymous.insert((&lot.account, lot.id.as_str()));
+            pools.insert((lot.account.clone(), lot.asset.clone()), Vec::new());
+        }
+    }
+    if pools.is_empty() {
+        return pools;
+    }
+    let separate: BTreeSet<_> = lots
+        .iter()
+        .filter_map(|l| l.open_activity.as_ref())
+        .collect();
+    let mut removed = BTreeMap::new();
+    for d in disposals {
+        let (_, all, pooled) =
+            removed
+                .entry(&d.event)
+                .or_insert((&d.asset, Decimal::ZERO, Decimal::ZERO));
+        *all += d.quantity.abs();
+        if anonymous.contains(&(&d.account, d.lot_id.as_str())) {
+            *pooled += d.quantity.abs();
+        }
+    }
+    // priced_events preserves ledger order and excludes rejected rows.
+    let events = ledger
+        .events
+        .iter()
+        .filter(|e| !rejected.contains(&e.source));
+    for (event, priced) in events.zip(&effects.events) {
+        debug_assert_eq!(event.id, priced.id);
+        let mut covered = Decimal::ZERO;
+        if let Some(&(asset, disposed, relieved)) = removed.get(&event.id) {
+            covered = disposed;
+            if !relieved.is_zero() {
+                if let Some(pool) = pools.get_mut(&(event.account.clone(), asset.clone())) {
+                    pool.push((
+                        event.date,
+                        PoolChange::Remove {
+                            units: relieved,
+                            realizes: priced.realizes,
+                        },
+                    ));
+                }
+            }
+        }
+        let (asset, change) = match &event.action {
+            Action::Split { asset, ratio } => (asset, PoolChange::Split(*ratio)),
+            Action::Trade {
+                asset,
+                side: Side::Buy,
+                quantity,
+                ..
+            } if !separate.contains(&event.source) && quantity.abs() > covered => {
+                let units = quantity.abs() - covered;
+                let charge = priced
+                    .trade_charge
+                    .and_then(|t| arith::proportional(t.charge, units, t.quantity))
+                    .unwrap_or_default();
+                (asset, PoolChange::Buy { units, charge })
+            }
+            _ => continue,
+        };
+        if let Some(pool) = pools.get_mut(&(event.account.clone(), asset.clone())) {
+            pool.push((event.date, change));
+        }
+    }
+    pools
 }
 
 /// Price actual cash exposure before account/scope totals collapse its
@@ -1759,7 +1872,12 @@ fn priced_events(
                 })
             }
         };
-        let attributed = event.attribution;
+        let mut attributed = event.attribution;
+        // A quoted security crossing the scope opens at market, so its
+        // cash charge must be available separately from carried lot cost.
+        if flow.is_some_and(|f| f.source == FlowSource::QuoteDerivedMarketValue) {
+            attributed.fee = event.charges.fee;
+        }
         let trade_row = matches!(event.kind, ActivityKind::Buy | ActivityKind::Sell)
             && event.id.as_str() == event.source.as_str();
         let raw_charge = event.charges.fee + event.charges.tax;
@@ -1939,7 +2057,76 @@ pub(crate) fn day_flow(
         start: Some(date),
         end: Some(date),
     };
-    scope_flows(effects, scope, day).remove(&date)
+    let mut flows = scope_flows(effects, scope, day);
+    if scope.len() < 2 {
+        return flows.remove(&date);
+    }
+    // scope_flows omits both internal legs. At inception, count the same
+    // unmatched units as on subsequent days, but only at a known quote.
+    let holdings = |id: &AccountId| {
+        effects
+            .account(id)
+            .is_some_and(|account| account.tracking == TrackingMode::Holdings)
+    };
+    let leg = |source: &ActivityId| {
+        effects
+            .events
+            .iter()
+            .find(|event| event.source == *source)
+            .and_then(|event| event.flow.map(|flow| (event, flow)))
+    };
+    for pair in effects.pairs.iter().filter(|pair| {
+        pair.security
+            && pair.in_account != pair.out_account
+            && scope.contains(&pair.in_account)
+            && scope.contains(&pair.out_account)
+            && !holdings(&pair.in_account)
+            && !holdings(&pair.out_account)
+    }) {
+        let Some((event, incoming)) = leg(&pair.transfer_in) else {
+            continue;
+        };
+        if event.date != date {
+            continue;
+        }
+        let Some((_, outgoing)) = leg(&pair.transfer_out) else {
+            add_flow(&mut flows, date, Decimal::ZERO, false, FlowSource::Unknown);
+            continue;
+        };
+        if let Some(extra) = delivery_shortfall(incoming, outgoing) {
+            if extra.source == FlowSource::QuoteDerivedMarketValue {
+                add_flow(
+                    &mut flows,
+                    date,
+                    extra.amount.round_dp(STORED_PRECISION),
+                    extra.outflow,
+                    extra.source,
+                );
+            } else {
+                add_flow(&mut flows, date, Decimal::ZERO, false, FlowSource::Unknown);
+            }
+        }
+    }
+    flows.remove(&date)
+}
+
+/// Only units the sender actually supplied are internal. The remainder
+/// enters the scope at the receiving day's price (R2.1).
+pub(crate) fn delivery_shortfall(inflow: PricedFlow, outflow: PricedFlow) -> Option<PricedFlow> {
+    let units = inflow.units - outflow.units;
+    if units < QUANTITY_THRESHOLD {
+        return None;
+    }
+    let internal = if inflow.source == FlowSource::QuoteDerivedMarketValue {
+        arith::mul(inflow.amount, arith::div(outflow.units, inflow.units)?)?
+    } else {
+        outflow.amount.min(inflow.amount)
+    };
+    Some(PricedFlow {
+        units,
+        amount: inflow.amount - internal,
+        ..inflow
+    })
 }
 
 /// Legacy `internal_transfer_adjustments_from_scoped_inputs`: both legs of
@@ -1995,15 +2182,9 @@ fn internal_adjustments<'a>(
         // sum of the slices it relieved, which can fall short of what it sent
         // by a rounding.
         let incoming_netted = match (incoming, outgoing) {
-            (Some((_, inflow)), Some((_, outflow)))
-                if pair.security && inflow.units - outflow.units >= QUANTITY_THRESHOLD =>
-            {
-                if inflow.source == FlowSource::QuoteDerivedMarketValue {
-                    arith::div(outflow.units, inflow.units)
-                        .and_then(|share| arith::mul(inflow.amount, share))
-                } else {
-                    Some(outflow.amount.min(inflow.amount))
-                }
+            (Some((_, inflow)), Some((_, outflow))) if pair.security => {
+                let external = delivery_shortfall(inflow, outflow);
+                Some(inflow.amount - external.map_or(Decimal::ZERO, |flow| flow.amount))
             }
             _ => incoming.map(|(_, inflow)| inflow.amount),
         };

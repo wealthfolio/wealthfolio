@@ -49,6 +49,7 @@ pub const DEFAULT_TOOLS_ALLOWLIST: &[&str] = &[
     "get_net_worth",
     "get_contribution_limits",
     "get_allocation_drift",
+    "get_allocation_targets",
     "get_spending_context",
     "search_spending_transactions",
     "get_budget",
@@ -58,6 +59,16 @@ pub const DEFAULT_TOOLS_ALLOWLIST: &[&str] = &[
     "get_event_spending_summaries",
     "list_payees",
     "get_recurring_payments",
+    "prepare_payee_change",
+    "prepare_transaction_payees",
+    "prepare_recurring_payment_change",
+];
+
+/// The Spending review tools, which only draft; the user saves on the card.
+const SPENDING_REVIEW_TOOLS: &[&str] = &[
+    "prepare_payee_change",
+    "prepare_transaction_payees",
+    "prepare_recurring_payment_change",
 ];
 
 const SPENDING_TOOLS_BEFORE_PAYEES: &[&str] = &[
@@ -110,6 +121,7 @@ pub fn normalize_tools_allowlist(tools_allowlist: Option<Vec<String>>) -> Option
 
     if has(&tools, "get_asset_allocation") {
         push_tool_once(&mut tools, "get_allocation_drift");
+        push_tool_once(&mut tools, "get_allocation_targets");
     }
 
     if has(&tools, "search_activities") {
@@ -136,6 +148,18 @@ pub fn normalize_tools_allowlist(tools_allowlist: Option<Vec<String>>) -> Option
     {
         push_tool_once(&mut tools, "list_payees");
         push_tool_once(&mut tools, "get_recurring_payments");
+    }
+
+    // Settings saved before the Spending reviews hold the payee reads with the
+    // rest of the Spending group.
+    if SPENDING_TOOLS_BEFORE_PAYEES
+        .iter()
+        .chain(["list_payees", "get_recurring_payments"].iter())
+        .all(|tool| has(&tools, tool))
+    {
+        for tool in SPENDING_REVIEW_TOOLS {
+            push_tool_once(&mut tools, tool);
+        }
     }
 
     Some(tools)
@@ -433,6 +457,34 @@ impl ChatMessage {
     pub fn get_text(&self) -> String {
         self.content.get_text_content()
     }
+
+    /// Merges an object `patch` into the result of `tool_call_id`, in its data
+    /// and its meta. Returns false when this message has no such result.
+    pub fn patch_tool_result(&mut self, tool_call_id: &str, patch: &serde_json::Value) -> bool {
+        let Some((data, meta)) = self.content.parts.iter_mut().find_map(|part| match part {
+            ChatMessagePart::ToolResult {
+                tool_call_id: id,
+                data,
+                meta,
+                ..
+            } if id == tool_call_id => Some((data, meta)),
+            _ => None,
+        }) else {
+            return false;
+        };
+        if let serde_json::Value::Object(patch_obj) = patch {
+            if let serde_json::Value::Object(data_obj) = data {
+                for (key, value) in patch_obj {
+                    data_obj.insert(key.clone(), value.clone());
+                }
+            }
+            // Also store in meta for easier access
+            for (key, value) in patch_obj {
+                meta.insert(key.clone(), value.clone());
+            }
+        }
+        true
+    }
 }
 
 /// Structured message content with versioning.
@@ -598,7 +650,15 @@ pub trait ChatRepositoryTrait: Send + Sync {
     async fn create_message(&self, message: ChatMessage) -> ChatRepositoryResult<ChatMessage>;
     fn get_message(&self, message_id: &str) -> ChatRepositoryResult<Option<ChatMessage>>;
     fn get_messages_by_thread(&self, thread_id: &str) -> ChatRepositoryResult<Vec<ChatMessage>>;
-    async fn update_message(&self, message: ChatMessage) -> ChatRepositoryResult<ChatMessage>;
+    /// Merges `patch` into the result of `tool_call_id` in a stored message of
+    /// the thread, reading and writing in one step so that concurrent patches to
+    /// one message all land. Returns `None` while no stored message has it.
+    async fn patch_tool_result(
+        &self,
+        thread_id: &str,
+        tool_call_id: &str,
+        patch: serde_json::Value,
+    ) -> ChatRepositoryResult<Option<ChatMessage>>;
 
     // Tag operations
     async fn add_tag(&self, thread_id: &str, tag: &str) -> ChatRepositoryResult<()>;

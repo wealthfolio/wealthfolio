@@ -517,11 +517,11 @@ export const HoldingsEditMode = ({
 
               {/* Table Header */}
               <div className="text-muted-foreground grid grid-cols-12 gap-2 border-b pb-2 text-xs font-medium">
-                <div className="col-span-5">{t("holdings:symbol")}</div>
-                <div className="col-span-2 text-end">{t("holdings:shares")}</div>
-                <div className="col-span-2 text-end">{t("holdings:avg_cost")}</div>
-                <div className="col-span-2 text-end">{t("holdings:total")}</div>
-                <div className="col-span-1"></div>
+                <div className="hidden sm:col-span-5 sm:block">{t("holdings:symbol")}</div>
+                <div className="col-span-4 text-end sm:col-span-2">{t("holdings:shares")}</div>
+                <div className="col-span-4 text-end sm:col-span-2">{t("holdings:avg_cost")}</div>
+                <div className="col-span-4 text-end sm:col-span-2">{t("holdings:total")}</div>
+                <div className="hidden sm:col-span-1 sm:block"></div>
               </div>
 
               {/* Holdings Rows */}
@@ -539,8 +539,8 @@ export const HoldingsEditMode = ({
                         className="border-border/50 border-b last:border-b-0"
                       >
                         <div className="hover:bg-muted/50 -mx-2 grid grid-cols-12 items-center gap-2 rounded-lg px-2 py-2 transition-colors">
-                          {/* Symbol */}
-                          <div className="col-span-5">
+                          {/* Symbol: on a phone, above the three fields with Delete */}
+                          <div className="order-first col-span-10 sm:order-none sm:col-span-5">
                             <div className="flex items-center gap-2">
                               <TickerAvatar
                                 symbol={holding.symbol}
@@ -561,7 +561,7 @@ export const HoldingsEditMode = ({
                           </div>
 
                           {/* Shares */}
-                          <div className="col-span-2">
+                          <div className="col-span-4 sm:col-span-2">
                             <QuantityInput
                               ref={(el) => {
                                 holdingSharesInputRefs.current[holding.assetId] = el;
@@ -577,7 +577,7 @@ export const HoldingsEditMode = ({
                           </div>
 
                           {/* Avg Cost */}
-                          <div className="col-span-2">
+                          <div className="col-span-4 sm:col-span-2">
                             <MoneyInput
                               aria-label={t("holdings:avg_cost")}
                               value={holding.averageCost}
@@ -591,7 +591,7 @@ export const HoldingsEditMode = ({
                           </div>
 
                           {/* Total cost */}
-                          <div className="col-span-2">
+                          <div className="col-span-4 sm:col-span-2">
                             <MoneyInput
                               aria-label={t("holdings:total")}
                               value={holding.totalCost}
@@ -604,7 +604,7 @@ export const HoldingsEditMode = ({
                           </div>
 
                           {/* Delete */}
-                          <div className="col-span-1 flex justify-end">
+                          <div className="order-first col-span-2 flex justify-end sm:order-none sm:col-span-1">
                             <Button
                               type="button"
                               variant="ghost"

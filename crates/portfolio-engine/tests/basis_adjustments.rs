@@ -419,7 +419,18 @@ fn a_sale_of_known_zero_base_basis_is_realized_but_missing_fx_stays_excluded() {
         false,
     )
     .unwrap();
-    assert_eq!(result.attribution.realized_pnl, dec!(249));
+    // The disposal still realizes 200 against the exhausted book basis.
+    // Performance excludes half of the transferred unit's pre-arrival
+    // gain (10 market - 1 book) from the 249 of book realizations.
+    assert_eq!(
+        p.bundle
+            .disposals
+            .iter()
+            .map(|d| d.realized_pnl_base)
+            .sum::<Decimal>(),
+        dec!(249)
+    );
+    assert_eq!(result.attribution.realized_pnl, dec!(244.5));
     let missing: Vec<_> = lots
         .into_iter()
         .map(|mut lot| {

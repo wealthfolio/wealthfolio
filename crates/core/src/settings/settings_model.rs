@@ -1,5 +1,7 @@
 //! Settings domain models.
 
+use rust_decimal::Decimal;
+use rust_decimal_macros::dec;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
@@ -26,6 +28,23 @@ pub const TEXT_SIZE_KEY: &str = "text_size";
 pub const GAIN_COLORS_KEY: &str = "gain_colors";
 pub const GAIN_COLORS: [&str; 3] = ["green-up", "red-up", "red-up-blue-down"];
 pub const DEFAULT_GAIN_COLORS: &str = "green-up";
+/// The yearly risk-free rate Sharpe and Sortino measure returns against, in
+/// percent as entered ("6.5" for 6.5% a year), for cash in the base currency.
+/// Unset, or saved empty, they measure against 0%. Device-local, like the
+/// return method.
+pub const RISK_FREE_RATE_PERCENT_KEY: &str = "risk_free_rate_percent";
+
+/// The yearly rate a risk-free rate setting gives, as a fraction (0.065 for
+/// "6.5"). A rate must be above -100%, which has no log return, and at most
+/// 1000%, in hundredths of a percent at most, as the settings field takes it
+/// and the Risk panel shows it. `None` for an empty or invalid setting.
+pub fn risk_free_rate_from_percent(percent: &str) -> Option<Decimal> {
+    // Exact: a value with more digits than a Decimal holds is refused, not
+    // rounded into range.
+    let percent = Decimal::from_str_exact(percent.trim()).ok()?.normalize();
+    (percent > dec!(-100) && percent <= dec!(1000) && percent.scale() <= 2)
+        .then(|| percent / dec!(100))
+}
 
 #[derive(Serialize, Deserialize, Debug, Clone)]
 #[serde(rename_all = "camelCase")]
@@ -55,6 +74,9 @@ pub struct Settings {
     #[serde(default)]
     pub restore_reconnect_required: bool,
     pub default_return_metric: String,
+    /// See [`RISK_FREE_RATE_PERCENT_KEY`]; `None` without a rate.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub risk_free_rate_percent: Option<String>,
     /// Versioned dashboard preferences; the frontend validates the layout schema.
     #[serde(default)]
     pub insights_overview_layout: Option<serde_json::Map<String, serde_json::Value>>,
@@ -87,6 +109,7 @@ impl Default for Settings {
             sync_enabled: true,
             restore_reconnect_required: false,
             default_return_metric: "twr".to_string(),
+            risk_free_rate_percent: None,
             insights_overview_layout: None,
         }
     }
@@ -111,6 +134,8 @@ pub struct SettingsUpdate {
     pub menu_bar_visible: Option<bool>,
     pub sync_enabled: Option<bool>,
     pub default_return_metric: Option<String>,
+    /// A yearly rate in percent; an empty string removes the rate.
+    pub risk_free_rate_percent: Option<String>,
     pub insights_overview_layout: Option<serde_json::Map<String, serde_json::Value>>,
 }
 

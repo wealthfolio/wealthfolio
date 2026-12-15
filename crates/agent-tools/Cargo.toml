@@ -18,6 +18,8 @@ tokio = { workspace = true }
 chrono = { workspace = true }
 log = { workspace = true }
 rust_decimal = { workspace = true }
+sha2 = { workspace = true }
+hex = { workspace = true }
 uuid = { workspace = true }
 
 wealthfolio-core = { path = "../core" }

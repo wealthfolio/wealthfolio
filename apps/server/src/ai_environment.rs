@@ -328,14 +328,17 @@ impl AgentEnvironment for ServerAiEnvironment {
     }
 
     async fn run_health_checks(&self) -> wealthfolio_core::Result<HealthStatus> {
-        let configured_timezone = self
-            .timezone
-            .read()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .clone();
+        let read_settings = || {
+            let timezone = self
+                .timezone
+                .read()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .clone();
+            (self.base_currency(), Some(timezone))
+        };
         self.health_service
             .run_full_checks(
-                &self.base_currency(),
+                &read_settings,
                 self.account_service.clone(),
                 self.holdings_service.clone(),
                 self.quote_service.clone(),
@@ -345,7 +348,6 @@ impl AgentEnvironment for ServerAiEnvironment {
                 self.snapshot_service.clone(),
                 self.activity_service.clone(),
                 self.lot_repository.clone(),
-                Some(configured_timezone.as_str()),
                 None,
             )
             .await
