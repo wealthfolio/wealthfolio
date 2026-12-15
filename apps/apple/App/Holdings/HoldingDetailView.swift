@@ -7,8 +7,10 @@ struct HoldingDetailView: View {
     @Environment(AppModel.self) private var app
     @State private var model: HoldingDetailModel
 
-    init(holding: HoldingRecord) {
-        _model = State(initialValue: HoldingDetailModel(holding: holding))
+    /// `scope` is where the holding was opened from: the same asset is a
+    /// different position in all accounts and in one portfolio.
+    init(holding: HoldingRecord, scope: PortfolioScope) {
+        _model = State(initialValue: HoldingDetailModel(holding: holding, scope: scope))
     }
 
     private var holding: HoldingRecord { model.holding }
@@ -38,6 +40,11 @@ struct HoldingDetailView: View {
                         currency: holding.baseCurrency
                     )
                     .font(Theme.textSM)
+                    if model.isGone {
+                        Text(L10n.t("native:holding_gone"))
+                            .font(Theme.textXS)
+                            .foregroundStyle(Theme.mutedForeground)
+                    }
                 }
                 .card()
 

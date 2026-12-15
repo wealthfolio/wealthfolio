@@ -45,7 +45,7 @@ struct HoldingsView: View {
                     } else {
                         ForEach(model.visibleHoldings, id: \.id) { holding in
                             NavigationLink {
-                                HoldingDetailView(holding: holding)
+                                HoldingDetailView(holding: holding, scope: .all)
                             } label: {
                                 HoldingRow(holding: holding)
                                     .card(padding: 14)

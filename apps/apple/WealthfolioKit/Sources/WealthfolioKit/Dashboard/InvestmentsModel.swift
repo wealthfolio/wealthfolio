@@ -39,7 +39,7 @@ public final class InvestmentsModel {
         defaults.set(portfolioId, forKey: Self.portfolioKey)
     }
 
-    private var scope: PortfolioScope {
+    public var scope: PortfolioScope {
         portfolioId.map { .portfolio(portfolioId: $0) } ?? .all
     }
 

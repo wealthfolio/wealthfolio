@@ -53,6 +53,7 @@ enum DesktopDestination: Hashable {
 
 /// A screen the launcher opens on top of a destination.
 enum DesktopDetail: Hashable {
+    /// A holding among all accounts, as the launcher and the Holdings list show it.
     case holding(HoldingRecord)
     case account(String)
     case accounts
@@ -60,7 +61,7 @@ enum DesktopDetail: Hashable {
     @MainActor @ViewBuilder
     var screen: some View {
         switch self {
-        case .holding(let holding): HoldingDetailView(holding: holding)
+        case .holding(let holding): HoldingDetailView(holding: holding, scope: .all)
         case .account(let id): AccountDetailView(accountId: id)
         case .accounts: AccountsView()
         }

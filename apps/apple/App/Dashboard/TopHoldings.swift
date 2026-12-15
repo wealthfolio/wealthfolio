@@ -117,7 +117,7 @@ struct TopHoldingsCard: View {
             VStack(spacing: 0) {
                 ForEach(shown, id: \.id) { holding in
                     NavigationLink {
-                        HoldingDetailView(holding: holding)
+                        HoldingDetailView(holding: holding, scope: model.scope)
                     } label: {
                         row(holding)
                     }

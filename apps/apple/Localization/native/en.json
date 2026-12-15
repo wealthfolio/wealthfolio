@@ -77,6 +77,7 @@
   "fee": "Fee",
   "tax": "Tax",
   "notes": "Notes",
+  "invalid_number": "Not a number",
   "asset": "Asset",
   "account": "Account",
   "activity_type": "Type",

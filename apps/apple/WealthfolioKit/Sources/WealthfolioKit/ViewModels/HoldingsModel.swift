@@ -53,17 +53,45 @@ public final class HoldingsModel {
     }
 }
 
+/// One holding, as the scope it was opened from shows it.
+///
+/// A reload finds the holding again by its identity in that scope, so its
+/// figures follow the data. The same asset means different positions in
+/// "all accounts" and in one account, which is why the scope is kept.
 @MainActor
 @Observable
 public final class HoldingDetailModel {
-    public let holding: HoldingRecord
+    public private(set) var holding: HoldingRecord
+    public let scope: PortfolioScope
+    /// The scope no longer holds it (sold, or its account removed): the last
+    /// figures stay on screen, marked.
+    public private(set) var isGone = false
     public private(set) var prices: LoadState<[PricePoint]> = .idle
 
-    public init(holding: HoldingRecord) {
+    public init(holding: HoldingRecord, scope: PortfolioScope) {
         self.holding = holding
+        self.scope = scope
     }
 
     public func load(core: any WealthfolioCoreProtocol) async {
+        async let current: Void = loadHolding(core: core)
+        async let history: Void = loadPrices(core: core)
+        _ = await (current, history)
+    }
+
+    /// A failed read keeps what is shown.
+    private func loadHolding(core: any WealthfolioCoreProtocol) async {
+        guard let list = try? await core.getHoldings(scope: scope, includeClosed: false) else { return }
+        guard !Task.isCancelled else { return }
+        if let current = list.holdings.first(where: { $0.id == holding.id }) {
+            holding = current
+            isGone = false
+        } else {
+            isGone = true
+        }
+    }
+
+    private func loadPrices(core: any WealthfolioCoreProtocol) async {
         guard let assetId = holding.assetId, holding.holdingType != .cash else {
             prices = .loaded([])
             return
