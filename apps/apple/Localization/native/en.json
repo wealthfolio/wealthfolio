@@ -16,6 +16,7 @@
   "no_accounts_title": "No Accounts Yet",
   "no_accounts_message": "Add an account to start tracking your portfolio.",
   "no_holdings_title": "No Holdings",
+  "holding_gone": "No longer held. These are the last figures.",
   "no_activities_title": "No Activities",
   "add_account": "Add Account",
   "add_activity": "Add Activity",

@@ -181,12 +181,12 @@ struct ActivityFormView: View {
 
             Section {
                 if model.kind.isTrade {
-                    DecimalField(L10n.t("native:quantity"), value: $model.quantity)
-                    DecimalField(L10n.t("native:unit_price"), value: $model.unitPrice)
+                    decimalField("native:quantity", $model.quantity, .quantity, model)
+                    decimalField("native:unit_price", $model.unitPrice, .unitPrice, model)
                 } else {
-                    DecimalField(L10n.t("native:amount"), value: $model.amount)
+                    decimalField("native:amount", $model.amount, .amount, model)
                 }
-                DecimalField(L10n.t("native:fee"), value: $model.fee)
+                decimalField("native:fee", $model.fee, .fee, model)
                 if model.showsTotal {
                     totalRows(model)
                 }
@@ -230,6 +230,26 @@ struct ActivityFormView: View {
         .sensoryFeedback(.error, trigger: model.errorMessage)
     }
 
+    private func decimalField(
+        _ key: String, _ value: Binding<Decimal?>, _ field: ActivityFormModel.Field, _ model: ActivityFormModel
+    ) -> some View {
+        DecimalField(L10n.t(key), value: value, isInvalid: invalid(field, model), locale: app.formatter.locale)
+    }
+
+    /// Whether a field holds text that is not a number; Save waits for it.
+    private func invalid(_ field: ActivityFormModel.Field, _ model: ActivityFormModel) -> Binding<Bool> {
+        Binding(
+            get: { model.invalidFields.contains(field) },
+            set: { isInvalid in
+                if isInvalid {
+                    model.invalidFields.insert(field)
+                } else {
+                    model.invalidFields.remove(field)
+                }
+            }
+        )
+    }
+
     /// The trade's total: the user's own, which stays until they drop it, or
     /// the calculated one.
     @ViewBuilder
@@ -238,7 +258,7 @@ struct ActivityFormView: View {
         let title = L10n.t(model.kind == .buy ? "activity:form.total_debit" : "activity:form.total_credit")
         let calculated = app.formatter.amount(model.calculatedTotal, currency: model.currency)
         if model.hasCustomTotal {
-            DecimalField(title, value: $model.amount)
+            DecimalField(title, value: $model.amount, isInvalid: invalid(.amount, model), locale: app.formatter.locale)
             if model.calculatedTotal != nil {
                 Button(L10n.t("activity:form.use_calculated_total", calculated)) {
                     model.hasCustomTotal = false
@@ -251,36 +271,6 @@ struct ActivityFormView: View {
             Label(L10n.t("activity:detail.needs_review"), ph: "ph-warning-circle", size: 16)
                 .font(Theme.textSM)
                 .foregroundStyle(Theme.mutedForeground)
-        }
-    }
-}
-
-/// A decimal text field that keeps exact `Decimal` values (no Double round trip).
-struct DecimalField: View {
-    let title: String
-    @Binding var value: Decimal?
-    @State private var text = ""
-
-    init(_ title: String, value: Binding<Decimal?>) {
-        self.title = title
-        _value = value
-    }
-
-    var body: some View {
-        // A filled TextField hides its title, so label the row.
-        LabeledContent(title) {
-            TextField(title, text: $text)
-                #if os(iOS)
-                .keyboardType(.decimalPad)
-                #endif
-                .multilineTextAlignment(.trailing)
-        }
-        .onAppear {
-            if let value { text = value.formatted(.number.grouping(.never)) }
-        }
-        .onChange(of: text) { _, newText in
-            let trimmed = newText.trimmingCharacters(in: .whitespaces)
-            value = trimmed.isEmpty ? nil : Decimal(string: trimmed, locale: .current)
         }
     }
 }

@@ -139,6 +139,15 @@ public final class ActivityFormModel {
         // New activities start as a buy. The list opens the form only for the
         // types above, so an existing activity keeps its own.
         let kind = existing.flatMap { ActivityKind(rawValue: $0.activityType) } ?? .buy
+    /// The form's number fields.
+    public enum Field: Hashable, Sendable {
+        case quantity, unitPrice, amount, fee
+    }
+
+    /// Fields on screen whose text is not a number. Each keeps its last
+    /// value, so nothing is saved until the text is put right or cleared.
+    public var invalidFields: Set<Field> = []
+
         self.kind = kind
         // The picker shows the settings timezone; noon keeps the day stable.
         date = existing.flatMap { CalendarDay(instant: $0.date, in: timeZone)?.noon(in: timeZone) } ?? Date()
@@ -160,7 +169,7 @@ public final class ActivityFormModel {
     public var isEditing: Bool { existingId != nil }
 
     public var canSave: Bool {
-        guard !isSaving, !accountId.isEmpty, !currency.isEmpty else { return false }
+        guard !isSaving, !accountId.isEmpty, !currency.isEmpty, invalidFields.isEmpty else { return false }
         if kind.needsAsset, asset == nil { return false }
         if kind.isTrade { return quantity != nil && unitPrice != nil }
         return amount != nil
