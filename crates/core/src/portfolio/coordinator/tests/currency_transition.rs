@@ -131,7 +131,7 @@ async fn native_lots_and_disposals_match_a_fresh_build_after_revaluation() {
     let s: Scenario = serde_yaml::from_str(r#"
 id: NATIVE-STORED
 title: Currency facts for a closed lot
-policy: {base_currency: CAD, timezone: UTC, as_of: 2026-01-06}
+policy: {base_currency: CAD, timezone: UTC, as_of: 2026-01-07}
 accounts: [{id: acc, currency: USD}]
 assets: [{id: fund, quote_ccy: EUR}]
 activities:
@@ -148,13 +148,31 @@ fx_rates:
   - {from: EUR, to: USD, day: 2026-01-02, rate: 1.3}
   - {from: USD, to: CAD, day: 2026-01-01, rate: 1.5}
 "#).unwrap();
-    let h = harness(s.facts()).await;
+    let facts = s.facts();
+    let h = harness(facts.clone()).await;
     let run = h
         .coordinator
         .run_job(request(), &SilentObserver)
         .await
         .unwrap();
     assert!(run.failures.is_empty(), "{:?}", run.failures);
+    // A later cash activity only rewrites the tail of the history.
+    let mut later = facts.activities[0].clone();
+    later.id = "later".into();
+    later.activity_date += chrono::Duration::days(6);
+    let added_on = later.activity_date.date_naive();
+    h.change_activities(vec![later], vec![], &[], &facts.activities);
+    let run = h
+        .coordinator
+        .run_job(request(), &SilentObserver)
+        .await
+        .unwrap();
+    assert!(run.failures.is_empty());
+    assert!(matches!(
+        plan_of(&run, "acc"),
+        Some(RebuildPlan::Refold { from }) if from > GENESIS
+    ));
+    assert_eq!(h.rows("acc").last().unwrap().valuation_date, added_on);
     let lots =
         rows::account_lots(&h.lot_repo.get_all_lots_for_account("acc").await.unwrap()).unwrap();
     let disposals = rows::account_disposals(
@@ -204,4 +222,49 @@ fx_rates:
                 .unwrap()
         )
     );
+}
+
+#[tokio::test]
+async fn missing_native_lot_does_not_block_portfolio_revaluation() {
+    let s: Scenario = serde_yaml::from_str(r#"
+id: NATIVE-MISSING
+title: Missing supplementary facts
+policy: {base_currency: CAD, timezone: UTC, as_of: 2026-01-03}
+accounts: [{id: foreign, currency: USD}, {id: local, currency: CAD}]
+assets: [{id: fund, quote_ccy: USD}]
+activities:
+  - {id: a, account: foreign, type: BUY, asset: fund, date: 2026-01-01T10:00:00Z, currency: USD, quantity: 1, unit_price: 10, amount: 10}
+  - {id: b, account: local, type: BUY, asset: fund, date: 2026-01-01T10:00:00Z, currency: USD, quantity: 1, unit_price: 10, amount: 10}
+quotes:
+  - {asset: fund, day: 2026-01-01, close: 10, currency: USD}
+fx_rates:
+  - {from: USD, to: CAD, day: 2026-01-01, rate: 1.5}
+"#).unwrap();
+    let h = harness(s.facts()).await;
+    h.coordinator
+        .run_job(request(), &SilentObserver)
+        .await
+        .unwrap();
+    let mut lots = h
+        .lot_repo
+        .get_all_lots_for_account("foreign")
+        .await
+        .unwrap();
+    assert!(lots[0].account_performance.take().is_some());
+    h.lot_repo
+        .replace_lots_for_account("foreign", &lots)
+        .await
+        .unwrap();
+    h.store.mark(MarkerScope::Prices("fund".into()), GENESIS);
+    let run = h
+        .coordinator
+        .run_job(request(), &SilentObserver)
+        .await
+        .unwrap();
+    assert!(run.failures.is_empty());
+    assert!(matches!(
+        plan_of(&run, "local"),
+        Some(RebuildPlan::Revalue { .. })
+    ));
+    assert!(rows::account_series(&h.rows("foreign")).is_err());
 }

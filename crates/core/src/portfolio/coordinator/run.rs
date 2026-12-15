@@ -18,7 +18,7 @@ use super::native::{self, NativeBook};
 use super::persist::{self, Resolved, WindowCadence};
 use super::{blocking, facts, AccountPlan, FactSources, RebuildPlan};
 use crate::errors::Result;
-use crate::lots::{LotDisposal, LotRepositoryTrait};
+use crate::lots::LotRepositoryTrait;
 use crate::portfolio::projection::{
     ActivityIssue, ActivityIssueKind, LotBook, MarkerScope, ProjectionMarker, ProjectionStoreTrait,
     RunCompletion, WindowRows, GENESIS,
@@ -456,32 +456,37 @@ async fn stored_inputs(
     if accounts.is_empty() {
         return Ok(StoredInputs::default());
     }
-    let mut stored_disposals: Vec<LotDisposal> = Vec::new();
-    let mut stored_lots = Vec::new();
+    let mut inputs = StoredInputs::default();
+    let mut ready = BTreeSet::new();
+    let facts = &context.resolved.facts;
     for account in accounts.keys() {
-        stored_disposals.extend(context.lots.get_lot_disposals_for_account(account).await?);
-        stored_lots.extend(context.lots.get_all_lots_for_account(account).await?);
+        let disposals = context.lots.get_lot_disposals_for_account(account).await?;
+        let lots = context.lots.get_all_lots_for_account(account).await?;
+        inputs.lots.extend(super::rows::stored_lots(&lots));
+        inputs
+            .disposals
+            .extend(super::rows::stored_disposals(&disposals));
+        let id = AccountId::new(account);
+        if facts
+            .accounts()
+            .get(&id)
+            .is_some_and(|a| !a.archived && a.currency != facts.policy().base_currency)
+        {
+            // Missing supplementary facts withhold this account's native
+            // history until a refold. Portfolio revaluation is independent.
+            if let (Ok(lots), Ok(disposals)) = (
+                super::rows::account_lots(&lots),
+                super::rows::account_disposals(&disposals),
+            ) {
+                ready.insert(id);
+                inputs.native_lots.extend(lots);
+                inputs.native_disposals.extend(disposals);
+            }
+        }
     }
     let ids: Vec<String> = accounts.keys().cloned().collect();
-    let groups = engine::AccountCurrency::groups(
-        &context.resolved.facts,
-        &accounts.keys().map(AccountId::new).collect(),
-    );
-    let native = |id: &str| {
-        groups
-            .iter()
-            .any(|group| group.accounts().contains(&AccountId::new(id)))
-    };
-    let lots = super::rows::stored_lots(&stored_lots);
-    let disposals = super::rows::stored_disposals(&stored_disposals);
-    stored_lots.retain(|l| native(&l.account_id));
-    stored_disposals.retain(|d| native(&d.account_id));
     Ok(StoredInputs {
-        native_lots: super::rows::account_lots(&stored_lots)?,
-        native_disposals: super::rows::account_disposals(&stored_disposals)?,
-        groups,
-        disposals,
-        lots,
+        groups: engine::AccountCurrency::groups(facts, &ready),
         rejected: context
             .projections
             .activity_issues(&ids)?
@@ -492,6 +497,7 @@ async fn stored_inputs(
                     .with_reason(r.reason)
             })
             .collect(),
+        ..inputs
     })
 }
 
