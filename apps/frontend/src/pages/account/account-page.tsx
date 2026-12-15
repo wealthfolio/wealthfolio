@@ -47,7 +47,7 @@ import {
   HoldingType,
   isLiabilityAccountType,
 } from "@/lib/constants";
-import { performancePeriodPnl } from "@/lib/performance";
+import { accountAllTimeGain, performancePeriodPnl } from "@/lib/performance";
 import { getPerformanceDateRangeForRequest } from "@/lib/performance-date-range";
 import { QueryKeys } from "@/lib/query-keys";
 import { useSettingsContext } from "@/lib/settings-provider";
@@ -73,6 +73,7 @@ import { isConversionActivity } from "@/pages/activity/utils/conversion-counterp
 import { useActivitySearch } from "@/pages/activity/hooks/use-activity-search";
 import { PortfolioUpdateTrigger } from "@/pages/dashboard/portfolio-update-trigger";
 import { HoldingsEditMode } from "@/pages/holdings/components/holdings-edit-mode";
+import { usePerformanceSummary } from "@/pages/performance/hooks/use-performance-summary";
 import { useCalculatePerformanceHistory } from "@/pages/performance/hooks/use-performance-data";
 import { useQuery } from "@tanstack/react-query";
 import type { SortingState } from "@tanstack/react-table";
@@ -617,18 +618,28 @@ const AccountPage = () => {
     );
   }, [appTimezone, cashAuditActivities, selectedCashAuditTarget]);
 
-  const frontendGainLossAmount = performancePeriodPnl(accountPerformance);
-  // An account valued without every exchange rate has no all-time gain.
-  const isAllTimeIncomplete =
-    metricsValuation != null && !isValuationComplete(metricsValuation.valueStatus);
-  const allTimeReturnAmount =
-    metricsValuation && !isAllTimeIncomplete
-      ? metricsValuation.totalValue - metricsValuation.netContribution
-      : null;
-  const gainLossAmountToDisplay =
-    selectedIntervalCode === "ALL" && !isHoldingsMode
-      ? allTimeReturnAmount
-      : frontendGainLossAmount;
+  // Preserve the local valuation for accounts without performance support and
+  // when only the conversion to the reporting currency is missing.
+  const localOnly =
+    !supportsPerformance ||
+    (currentAccountValuation?.accountValueStatus === "complete" &&
+      !isValuationComplete(currentAccountValuation.valueStatus));
+  const isAllTime = performanceDateRange === undefined;
+  // The side panel always covers inception. ALL already has the same result.
+  const { data: lifetimeSummary } = usePerformanceSummary({
+    itemId: account?.id ?? "",
+    enabled: !isAllTime && !isHoldingsMode && !localOnly,
+  });
+  const lifetime = isAllTime ? accountPerformance : lifetimeSummary;
+  const allTimePerformance = localOnly ? undefined : (lifetime ?? null);
+  const showAllTime = isAllTime && !isHoldingsMode;
+  const gainLossAmountToDisplay = showAllTime
+    ? accountAllTimeGain(metricsValuation, allTimePerformance)
+    : performancePeriodPnl(accountPerformance);
+  const accountReturnResult =
+    showAllTime && metricsValuation && !isValuationComplete(metricsValuation.valueStatus)
+      ? null
+      : accountPerformance;
   const displayedValueCurrency =
     account?.currency ??
     currentAccountValuation?.accountCurrency ??
@@ -649,11 +660,10 @@ const AccountPage = () => {
     !isCurrentValuationLoading &&
     (!isValuationComplete(currentAccountValuation?.accountValueStatus) ||
       (!currentAccountValuation && Boolean(currentValuationError)));
-  const performanceCurrency = accountPerformance?.scope.currency ?? baseCurrency;
   const gainLossCurrencyToDisplay =
-    selectedIntervalCode === "ALL" && !isHoldingsMode
+    showAllTime && localOnly
       ? displayedValueCurrency
-      : performanceCurrency;
+      : (accountPerformance?.scope.currency ?? baseCurrency);
   const showGainLossCurrency =
     gainLossCurrencyToDisplay.toUpperCase() !== displayedValueCurrency.toUpperCase();
 
@@ -676,14 +686,6 @@ const AccountPage = () => {
   const handleIntervalSelect = (code: TimePeriod) => {
     setSelectedIntervalCode(code);
   };
-
-  // The return in the chosen method, or a labelled stand-in when the account
-  // cannot support it, opening the same popover as on the Dashboard. An
-  // incomplete all-time valuation has no return, as it has no gain.
-  const accountReturnResult =
-    selectedIntervalCode === "ALL" && !isHoldingsMode && isAllTimeIncomplete
-      ? null
-      : accountPerformance;
 
   const handleAccountSwitch = (selectedAccount: Account) => {
     navigate(`/accounts/${selectedAccount.id}`);
@@ -1178,6 +1180,7 @@ const AccountPage = () => {
                 <AccountMetrics
                   valuation={metricsValuation}
                   performance={accountPerformance}
+                  allTimePerformance={allTimePerformance}
                   cashCurrencySplit={liveCurrentValuation?.summary.cashCurrencySplit}
                   className="min-h-0 grow"
                   compact={showContributionLimitCard}
@@ -1187,7 +1190,7 @@ const AccountPage = () => {
                   hideBalanceEdit={isHoldingsMode || isLiabilityAccount}
                   balanceEditDisabled={isCurrentValuationLoading || Boolean(currentValuationError)}
                   isHoldingsMode={isHoldingsMode}
-                  isAllTime={selectedIntervalCode === "ALL"}
+                  isAllTime={isAllTime}
                   accountName={account?.name}
                   balanceLabel={
                     isLiabilityAccount ? t("account:balance_label") : t("account:cash_balance")

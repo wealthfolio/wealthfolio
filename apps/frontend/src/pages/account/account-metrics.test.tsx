@@ -147,6 +147,55 @@ describe("AccountMetrics", () => {
     expect(screen.getByRole("dialog")).toHaveTextContent("risk:Brokerage");
   });
 
+  it("keeps all-time performance separate from the selected period and lot cost", () => {
+    const lifetime = createPerformance({
+      attribution: {
+        ...createPerformance().attribution,
+        contributions: 1260,
+        unrealizedPnlChange: 60,
+      },
+      summary: {
+        amount: 60,
+        amountStatus: "complete",
+        basis: "marketValue",
+        quality: "ok",
+        basisStatus: "complete",
+        reasons: [],
+      },
+    });
+    render(
+      <AccountMetrics
+        valuation={createValuation({
+          totalValue: 1320,
+          investmentMarketValue: 1320,
+          costBasis: 1000,
+          netContribution: 1000,
+          basisStatus: "complete",
+        })}
+        performance={{ ...lifetime, summary: { ...lifetime.summary!, amount: 10 } }}
+        allTimePerformance={lifetime}
+      />,
+    );
+    expect(screen.getByText("value:USD:1260")).toBeInTheDocument();
+    expect(screen.getByText("gain-amount:60")).toBeInTheDocument();
+    expect(screen.getByText("value:USD:1000")).toBeInTheDocument();
+    expect(screen.getByText("gain-amount:320")).toBeInTheDocument();
+  });
+
+  it.each([null, createPerformance()])(
+    "never shows book gain for pending or unavailable performance",
+    (result) => {
+      render(
+        <AccountMetrics
+          valuation={createValuation({ totalValue: 1320, netContribution: 1000 })}
+          allTimePerformance={result}
+        />,
+      );
+      expect(screen.queryByText("gain-amount:320")).not.toBeInTheDocument();
+      expect(screen.getByText("All-time Return").parentElement).toHaveTextContent("N/A");
+    },
+  );
+
   it("shows unrealized P&L after cost basis for transaction accounts with complete basis", () => {
     render(
       <AccountMetrics

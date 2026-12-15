@@ -1,4 +1,6 @@
+import { isValuationComplete } from "./valuation";
 import type {
+  AccountValuation,
   PerformanceResult,
   PerformanceReturnView,
   PerformanceReturnViewKey,
@@ -37,6 +39,19 @@ function dateKeyToUtcMs(value: string | null | undefined): number | null {
 export function performancePeriodPnl(result: PerformanceResult | null | undefined): number | null {
   if (!result || result.summary?.amountStatus !== "complete") return null;
   return numberOrNull(result.summary.amount);
+}
+
+// Stored contributions carry lot cost. The engine prices shares at delivery.
+// Undefined means the account can only be valued locally. Null means the
+// performance query has no result yet, so keep the gain unavailable.
+export function accountAllTimeGain(
+  valuation: AccountValuation | null | undefined,
+  performance: PerformanceResult | null | undefined,
+): number | null {
+  if (!valuation || !isValuationComplete(valuation.valueStatus)) return null;
+  return performance === undefined
+    ? valuation.totalValue - valuation.netContribution
+    : performancePeriodPnl(performance);
 }
 
 /** The two methods a person can choose between. */
