@@ -426,14 +426,14 @@ describe("AccountPage", () => {
   });
 
   it.each(["USD", "CAD"])(
-    "keeps the receiving account's %s gain when switching to ALL after a share transfer",
+    "keeps USD gain in a %s portfolio when switching to ALL after a share transfer",
     (currency) => {
       mockUseSettingsContext.mockReturnValue({
         settings: { ...createSettings(), baseCurrency: currency },
       } as ReturnType<typeof useSettingsContext>);
       const fxRateToBase = currency === "USD" ? 1 : 1.25;
       const totalValueBase = 1320 * fxRateToBase;
-      const gain = 60 * fxRateToBase;
+      const gain = 60;
       mockUseValuationHistory.mockReturnValue({
         valuationHistory: [
           createHistoricalValuation({
@@ -466,7 +466,7 @@ describe("AccountPage", () => {
         data: [
           {
             ...createPerformanceResult(),
-            scope: { id: "account-1", currency },
+            scope: { id: "account-1", currency: "USD" },
             summary: {
               amount: gain,
               amountStatus: "complete",
@@ -484,11 +484,10 @@ describe("AccountPage", () => {
       expect(screen.getByText(`gain-amount:${gain}`)).toBeInTheDocument();
       fireEvent.click(screen.getByRole("button", { name: "All time" }));
       expect(screen.getByText(`return-percent:${60 / 1260}`)).toBeInTheDocument();
-      expect(screen.getByText(`gain-amount:${gain}`)).toHaveAttribute("data-currency", currency);
-      if (currency === "CAD") {
-        expect(screen.getByTestId("account-gain-row")).toHaveTextContent("CAD");
-        expect(screen.getByText("value:USD:1320").parentElement).toHaveTextContent(/1320.*USD/);
-      }
+      expect(screen.getByText(`gain-amount:${gain}`)).toHaveAttribute("data-currency", "USD");
+      expect(mockUseCalculatePerformanceHistory).toHaveBeenLastCalledWith(
+        expect.objectContaining({ reportingCurrency: "account" }),
+      );
     },
   );
 
@@ -520,6 +519,14 @@ describe("AccountPage", () => {
         data: [
           {
             ...createPerformanceResult(),
+            summary: {
+              amount: 60,
+              amountStatus: "complete",
+              basis: "marketValue",
+              basisStatus: "complete",
+              quality: "ok",
+              reasons: [],
+            },
             returns: { twr: { period: 0.25 }, moneyWeighted: { period: 0.25 }, returnOnCost: {} },
           },
         ],
@@ -529,7 +536,7 @@ describe("AccountPage", () => {
       } as unknown as ReturnType<typeof useCalculatePerformanceHistory>);
       render(<AccountPage />);
       fireEvent.click(screen.getByRole("button", { name: "All time" }));
-      expect(Boolean(screen.queryByText("gain-amount:25"))).toBe(accountValueStatus === "complete");
+      expect(Boolean(screen.queryByText("gain-amount:60"))).toBe(accountValueStatus === "complete");
       const accountReturn = screen.getByText(
         accountValueStatus === "complete" ? "return-percent:0.25" : "return-percent:none",
       );

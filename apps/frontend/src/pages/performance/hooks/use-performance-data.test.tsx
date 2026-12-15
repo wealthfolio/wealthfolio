@@ -207,6 +207,30 @@ describe("useCalculatePerformanceHistory", () => {
     );
   });
 
+  it("keeps native history separate from portfolio history for the same account", async () => {
+    const { rerender } = renderHook(
+      ({ native }) =>
+        useCalculatePerformanceHistory({
+          selectedItems: [{ id: "acc-1", type: "account", name: "Brokerage" }],
+          dateRange: undefined,
+          reportingCurrency: native ? "account" : undefined,
+        }),
+      { wrapper: createWrapper(), initialProps: { native: false } },
+    );
+    await waitFor(() => expect(mocks.calculatePerformanceHistory).toHaveBeenCalledTimes(1));
+    rerender({ native: true });
+    await waitFor(() => expect(mocks.calculatePerformanceHistory).toHaveBeenCalledTimes(2));
+    expect(mocks.calculatePerformanceHistory).toHaveBeenLastCalledWith(
+      "account",
+      "acc-1",
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      "account",
+    );
+  });
+
   it("allows all-time performance queries without explicit dates", async () => {
     const { result } = renderHook(
       () =>

@@ -92,12 +92,14 @@ export const calculatePerformanceHistory = async (
   endDate: string | undefined,
   trackingMode?: "HOLDINGS" | "TRANSACTIONS",
   filter?: AccountScope,
+  reportingCurrency?: "account",
 ): Promise<PerformanceResult> => {
   const args: Record<string, unknown> = { itemType, itemId };
   if (startDate) args.startDate = startDate;
   if (endDate) args.endDate = endDate;
   if (trackingMode) args.trackingMode = trackingMode;
   if (filter) args.filter = filter;
+  if (reportingCurrency) args.reportingCurrency = reportingCurrency;
   const response = await invoke<PerformanceResult>("calculate_performance_history", args);
 
   if (typeof response === "string" || !response || Object.keys(response).length === 0) {
@@ -110,6 +112,7 @@ export const calculatePerformanceHistory = async (
 };
 
 interface CalculatePerformanceSummaryArgs {
+  reportingCurrency?: "account";
   itemType: "account" | "symbol";
   itemId: string;
   startDate?: string | null;
@@ -127,6 +130,7 @@ export const calculatePerformanceSummary = async ({
   trackingMode,
   filter,
   profile,
+  reportingCurrency,
 }: CalculatePerformanceSummaryArgs): Promise<PerformanceResult> => {
   const args: Record<string, unknown> = {
     itemType,
@@ -144,6 +148,7 @@ export const calculatePerformanceSummary = async ({
   if (filter) {
     args.filter = filter;
   }
+  if (reportingCurrency) args.reportingCurrency = reportingCurrency;
   if (profile) {
     args.profile = profile;
   }

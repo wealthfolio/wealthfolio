@@ -491,6 +491,7 @@ const AccountPage = () => {
     hasErrors: hasPerformanceError,
     errorMessages: performanceErrorMessages,
   } = useCalculatePerformanceHistory({
+    reportingCurrency: "account",
     selectedItems: accountTrackedItem ? [accountTrackedItem] : [],
     dateRange: performanceDateRange,
     trackingMode: isHoldingsMode ? "HOLDINGS" : "TRANSACTIONS",
@@ -618,20 +619,15 @@ const AccountPage = () => {
     );
   }, [appTimezone, cashAuditActivities, selectedCashAuditTarget]);
 
-  // Preserve the local valuation for accounts without performance support and
-  // when only the conversion to the reporting currency is missing.
-  const localOnly =
-    !supportsPerformance ||
-    (currentAccountValuation?.accountValueStatus === "complete" &&
-      !isValuationComplete(currentAccountValuation.valueStatus));
   const isAllTime = performanceDateRange === undefined;
   // The side panel always covers inception. ALL already has the same result.
   const { data: lifetimeSummary } = usePerformanceSummary({
+    reportingCurrency: "account",
     itemId: account?.id ?? "",
-    enabled: !isAllTime && !isHoldingsMode && !localOnly,
+    enabled: !isAllTime && !isHoldingsMode && supportsPerformance,
   });
   const lifetime = isAllTime ? accountPerformance : lifetimeSummary;
-  const allTimePerformance = localOnly ? undefined : (lifetime ?? null);
+  const allTimePerformance = !supportsPerformance ? undefined : (lifetime ?? null);
   const showAllTime = isAllTime && !isHoldingsMode;
   const gainLossAmountToDisplay = showAllTime
     ? accountAllTimeGain(metricsValuation, allTimePerformance)
@@ -660,16 +656,6 @@ const AccountPage = () => {
     !isCurrentValuationLoading &&
     (!isValuationComplete(currentAccountValuation?.accountValueStatus) ||
       (!currentAccountValuation && Boolean(currentValuationError)));
-  const gainLossCurrencyToDisplay =
-    showAllTime && localOnly
-      ? displayedValueCurrency
-      : (accountPerformance?.scope.currency ?? baseCurrency);
-  const showGainLossCurrency =
-    gainLossCurrencyToDisplay.toUpperCase() !== displayedValueCurrency.toUpperCase();
-
-  const showCurrencyCodes =
-    !isHoldingsMode && showGainLossCurrency && gainLossAmountToDisplay != null;
-
   const chartData: HistoryChartData[] = useMemo(() => {
     if (!valuationHistory) return [];
     // A day the engine could not fully convert carries a partial value; it
@@ -1076,13 +1062,6 @@ const AccountPage = () => {
                                 currency={displayedValueCurrency}
                               />
                             )}
-                            {showCurrencyCodes &&
-                              !isCurrentValuationLoading &&
-                              !isCurrentValuationUnavailable && (
-                                <bdi className="ms-1 text-xs font-normal">
-                                  {displayedValueCurrency}
-                                </bdi>
-                              )}
                           </p>
                         </PortfolioUpdateTrigger>
                         {!hasPerformanceError && (
@@ -1101,12 +1080,9 @@ const AccountPage = () => {
                               <GainAmount
                                 className="text-sm font-light"
                                 value={gainLossAmountToDisplay}
-                                currency={gainLossCurrencyToDisplay}
-                                displayCurrency={showGainLossCurrency}
+                                currency={displayedValueCurrency}
+                                displayCurrency={false}
                               />
-                            )}
-                            {showCurrencyCodes && (
-                              <bdi className="text-xs">{gainLossCurrencyToDisplay}</bdi>
                             )}
                             <ReturnPercent
                               result={accountReturnResult}

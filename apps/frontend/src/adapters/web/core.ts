@@ -774,24 +774,44 @@ export const invoke = async <T>(command: string, payload?: Record<string, unknow
       break;
     }
     case "calculate_performance_history": {
-      const { itemType, itemId, startDate, endDate, trackingMode, filter } = payload as {
-        itemType: string;
-        itemId: string;
-        startDate?: string;
-        endDate?: string;
-        trackingMode?: string;
-        filter?: unknown;
-      };
-      body = JSON.stringify({ itemType, itemId, startDate, endDate, trackingMode, filter });
+      const { itemType, itemId, startDate, endDate, trackingMode, reportingCurrency, filter } =
+        payload as {
+          itemType: string;
+          itemId: string;
+          startDate?: string;
+          endDate?: string;
+          trackingMode?: string;
+          reportingCurrency?: "account";
+          filter?: unknown;
+        };
+      body = JSON.stringify({
+        itemType,
+        itemId,
+        startDate,
+        endDate,
+        trackingMode,
+        reportingCurrency,
+        filter,
+      });
       break;
     }
     case "calculate_performance_summary": {
-      const { itemType, itemId, startDate, endDate, trackingMode, filter, profile } = payload as {
+      const {
+        itemType,
+        itemId,
+        startDate,
+        endDate,
+        trackingMode,
+        reportingCurrency,
+        filter,
+        profile,
+      } = payload as {
         itemType: string;
         itemId: string;
         startDate?: string;
         endDate?: string;
         trackingMode?: string;
+        reportingCurrency?: "account";
         filter?: unknown;
         profile?: string;
       };
@@ -801,6 +821,7 @@ export const invoke = async <T>(command: string, payload?: Record<string, unknow
         startDate,
         endDate,
         trackingMode,
+        reportingCurrency,
         filter,
         profile,
       });

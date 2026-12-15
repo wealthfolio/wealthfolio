@@ -182,39 +182,6 @@ describe("AccountMetrics", () => {
     expect(screen.getByText("gain-amount:320")).toBeInTheDocument();
   });
 
-  it("distinguishes USD account balances from CAD performance after a transfer", () => {
-    const result = createPerformance();
-    render(
-      <AccountMetrics
-        valuation={createValuation({
-          baseCurrency: "CAD",
-          fxRateToBase: 1.25,
-          totalValue: 1320,
-          totalValueBase: 1650,
-          investmentMarketValue: 1320,
-          costBasis: 1000,
-          netContribution: 1000,
-          basisStatus: "complete",
-        })}
-        allTimePerformance={{
-          ...result,
-          scope: { id: "account-1", currency: "CAD" },
-          attribution: { ...result.attribution, contributions: 1575, unrealizedPnlChange: 75 },
-          summary: {
-            ...result.summary!,
-            amount: 75,
-            basis: "marketValue",
-            amountStatus: "complete",
-          },
-        }}
-      />,
-    );
-    expect(screen.getByText("All-time Return").parentElement).toHaveTextContent(/75.*CAD/);
-    expect(screen.getByText("Net Contribution").parentElement).toHaveTextContent(/1575.*CAD/);
-    expect(screen.getByText("Cost Basis").parentElement).toHaveTextContent(/1000.*USD/);
-    expect(screen.getByText("Unrealized P&L").parentElement).toHaveTextContent(/320.*USD/);
-  });
-
   it("keeps the first day's deposit before there are two valuation points", () => {
     render(
       <AccountMetrics
