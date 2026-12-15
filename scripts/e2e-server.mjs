@@ -1,6 +1,27 @@
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { once } from "node:events";
 import { readdirSync, readFileSync } from "node:fs";
+
+const groupedServers = new WeakSet();
+
+export const spawnServer = (command, args, options) => {
+  const detached = process.platform !== "win32";
+  const server = spawn(command, args, { stdio: "inherit", ...options, detached });
+  if (detached) groupedServers.add(server);
+  return server;
+};
+
+// Detached servers no longer receive terminal signals directly.
+export const cleanupOnSignals = (cleanup, signals) => {
+  if (process.platform === "win32") return;
+  for (const signal of signals) {
+    process.once(signal, () => {
+      cleanup(signal)
+        .catch(console.error)
+        .finally(() => process.kill(process.pid, signal));
+    });
+  }
+};
 
 // Lines of "pid ppid" from Linux's procfs, for when `ps` is missing or fails.
 const procTable = () =>
@@ -18,16 +39,17 @@ const procTable = () =>
     })
     .join("\n");
 
-const descendantsOf = (pid) => {
+const descendantsOf = (pid, platform) => {
   let table;
   try {
     table = execFileSync("ps", ["-A", "-o", "pid=", "-o", "ppid="], { encoding: "utf8" });
   } catch {
+    if (platform !== "linux") return null;
     try {
       table = procTable();
+      if (!table.trim()) return null;
     } catch {
-      // Without `ps` or procfs, stop only the direct child, as before.
-      return [];
+      return null;
     }
   }
   const childrenOf = new Map();
@@ -51,14 +73,25 @@ const descendantsOf = (pid) => {
 // Signalling only the direct child can leave the runner waiting forever: a pnpm
 // that hands off to the `packageManager` version waits for it synchronously and
 // doesn't pass the signal on (pnpm/pnpm#9948).
-export const stopServer = async (server, signal) => {
+export const stopServer = async (server, signal, platform = process.platform) => {
   if (server.exitCode !== null || server.signalCode !== null) {
     return;
   }
+  const descendants = platform === "win32" ? [] : descendantsOf(server.pid, platform);
+  if (descendants === null && groupedServers.has(server)) {
+    try {
+      // A negative PID targets the process group created by spawnServer.
+      process.kill(-server.pid, signal);
+    } catch (error) {
+      if (error.code !== "ESRCH") throw error;
+    }
+    await once(server, "exit");
+    return;
+  }
+
   const exited = once(server, "exit");
-  const descendants = process.platform === "win32" ? [] : descendantsOf(server.pid);
   server.kill(signal);
-  for (const pid of descendants) {
+  for (const pid of descendants ?? []) {
     try {
       process.kill(pid, signal);
     } catch {

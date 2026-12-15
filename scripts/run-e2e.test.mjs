@@ -3,7 +3,7 @@ import { spawn } from "node:child_process";
 import { once } from "node:events";
 import test from "node:test";
 import { setTimeout } from "node:timers/promises";
-import { stopServer } from "./e2e-server.mjs";
+import { spawnServer, stopServer } from "./e2e-server.mjs";
 import { splitWorkersArg, waitForBackend, waitForServer } from "./run-e2e.mjs";
 
 const BACKEND_URL = "http://127.0.0.1:8188";
@@ -45,14 +45,15 @@ test("a timeout names the URL that was polled", async () => {
 // synchronously and doesn't pass a signal on.
 const HANDOFF = `
   process.on("SIGINT", () => {});
+  process.on("SIGTERM", () => {});
   require("node:child_process").spawnSync(process.execPath, [
     "-e",
     "console.log(process.pid); setInterval(() => {}, 1000);",
   ], { stdio: "inherit" });
 `;
 
-const stopsTheChild = async (t) => {
-  const server = spawn(process.execPath, ["-e", HANDOFF], {
+const stopsTheChild = async (t, { launch = spawn, signal = "SIGINT", platform } = {}) => {
+  const server = launch(process.execPath, ["-e", HANDOFF], {
     stdio: ["ignore", "pipe", "inherit"],
   });
   let childPid;
@@ -60,7 +61,7 @@ const stopsTheChild = async (t) => {
     const [output] = await once(server.stdout, "data", { signal: t.signal });
     childPid = Number(String(output).trim());
     const stopped = await Promise.race([
-      stopServer(server, "SIGINT").then(() => true),
+      stopServer(server, signal, platform).then(() => true),
       setTimeout(5000, false, { ref: false }),
     ]);
     assert.equal(stopped, true);
@@ -82,20 +83,30 @@ test(
   stopsTheChild,
 );
 
+const withoutPs = (run) => async (t) => {
+  const path = process.env.PATH;
+  // An empty PATH leaves `ps` unfound; the server is spawned by absolute path.
+  process.env.PATH = "";
+  try {
+    await run(t);
+  } finally {
+    if (path === undefined) delete process.env.PATH;
+    else process.env.PATH = path;
+  }
+};
+
 test(
   "stopping a server reaches that child on Linux without ps",
   { skip: process.platform !== "linux", timeout: 10_000 },
-  async (t) => {
-    const path = process.env.PATH;
-    // An empty PATH leaves `ps` unfound; the server is spawned by absolute path.
-    process.env.PATH = "";
-    try {
-      await stopsTheChild(t);
-    } finally {
-      if (path === undefined) delete process.env.PATH;
-      else process.env.PATH = path;
-    }
-  },
+  withoutPs(stopsTheChild),
+);
+
+test(
+  "stopping a server reaches that child without ps or procfs",
+  { skip: process.platform === "win32", timeout: 10_000 },
+  withoutPs((t) =>
+    stopsTheChild(t, { launch: spawnServer, signal: "SIGTERM", platform: "darwin" }),
+  ),
 );
 
 test("a --workers argument sets the server count and leaves the rest", () => {
