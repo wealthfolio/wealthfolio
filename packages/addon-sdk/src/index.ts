@@ -4,7 +4,7 @@
  * TypeScript SDK for building Wealthfolio addons with enhanced functionality,
  * type safety, and comprehensive permission management.
  *
- * @version 3.13.1
+ * @version 3.14.0
  * @author Wealthfolio Team
  * @license MIT
  */

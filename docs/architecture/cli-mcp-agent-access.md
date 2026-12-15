@@ -454,6 +454,7 @@ get_portfolios
 get_net_worth
 get_contribution_limits
 get_allocation_drift
+get_allocation_targets
 ```
 
 `get_allocation_drift` compares each non-archived allocation target with the
@@ -465,6 +466,16 @@ that the tool is unavailable. Holding-level drift needs a `targetId`, so one
 call stays bounded. Without a `targetId`, a target whose drift cannot be
 computed is reported in `failedTargets` with the reason and the other targets
 are still returned; a target asked for by id fails the call instead.
+
+`get_allocation_targets` returns the non-archived targets as the user defined
+them: settings, weights in percent with category names from the target's
+taxonomy, each category's effective band, the sum of the weights, and the
+taxonomy categories that could carry a weight but have none. It reads only
+`AllocationTargetServiceTrait` and `TaxonomyServiceTrait`, never holdings,
+quotes or valuations; which categories can carry a weight comes from
+`is_targetable_category` in `crates/core`, the rule the target service validates
+weights with. Listing, `failedTargets` and archived targets work as in
+`get_allocation_drift`. Constraints (sell protection) are not returned yet.
 
 `get_health_status` reads the Health Center's cached status. With
 `refresh: true` it first runs the full checks through
@@ -1061,8 +1072,8 @@ Read scopes:
 ```text
 accounts:read            get_accounts, get_cash_balances, get_portfolios
 holdings:read            get_holdings, get_asset_allocation,
-                         get_allocation_drift, get_valuation_history,
-                         get_income, get_net_worth,
+                         get_allocation_drift, get_allocation_targets,
+                         get_valuation_history, get_income, get_net_worth,
                          get_asset, get_quote_history,
                          get_market_data_providers, get_holdings_snapshots,
                          get_exchange_rates

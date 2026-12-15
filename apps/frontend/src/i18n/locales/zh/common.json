@@ -34,6 +34,11 @@
   "addon_open_external_desc": "附加组件“<addon/>”想在浏览器中打开 <destination/>。",
   "addon_open_external_confirm": "打开",
   "addon_redirect_flow_note": "完成登录后，结果只会返回给此附加组件。",
+  "addon_callback_sending": "正在将登录结果发送到 Wealthfolio…",
+  "addon_callback_done_title": "请在 Wealthfolio 中继续",
+  "addon_callback_done_desc": "返回 Wealthfolio 标签页以完成操作。您可以关闭此标签页。",
+  "addon_callback_refused_title": "Wealthfolio 无法确认此登录",
+  "addon_callback_refused_desc": "请返回 Wealthfolio 标签页。如果登录未在那里完成，请重新开始。您可以关闭此标签页。",
   "refresh": "刷新",
   "export": "导出",
   "import": "导入",
@@ -705,7 +710,12 @@
     "weightedCategoryMove": "配置目标为此类别设置了高于 0% 的权重，因此它必须保留在顶层。请先将其权重设为 0%。",
     "rateLimited": "请求过多。请稍等一分钟后重试。",
     "spreadsheetPasswordProtected": "此电子表格受密码保护。请保存一份不带密码的副本，然后导入该副本。",
-    "spreadsheetUnreadable": "无法读取此电子表格。请将其另存为 Excel 工作簿 (.xlsx) 或 CSV 文件后重试。"
+    "spreadsheetUnreadable": "无法读取此电子表格。请将其另存为 Excel 工作簿 (.xlsx) 或 CSV 文件后重试。",
+    "spreadsheetEmpty": "此电子表格的第一个可见工作表是空的。请将数据移到该工作表后重试。",
+    "ofxNotAStatement": "此文件不是 OFX 对账单。请从银行重新下载，或改为导出 CSV 文件。",
+    "ofxInvestmentStatement": "此 OFX 文件包含投资账户对账单。目前只能从 OFX 导入银行账户和信用卡对账单；请改为将账户活动导出为 CSV。",
+    "ofxNoStatement": "此 OFX 文件中没有可导入的银行账户或信用卡对账单。",
+    "ofxNoTransactions": "此 OFX 对账单中没有交易。"
   },
   "image": {
     "title_asset": "资产 Logo",

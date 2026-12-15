@@ -122,7 +122,10 @@ Behavior and rules:
   placeholders, and `_one` / `_other` plural suffixes driven by
   `t('holdings', { count })`. `$t()` nesting inside translation values is
   disabled, and language-resolution options (`lng`, `fallbackLng`) are ignored —
-  the host language always wins.
+  the host language always wins. As in the host, a right-to-left language
+  isolates values that contain left-to-right letters, so pass text that leaves
+  the screen (storage, clipboard, files) through `stripBidiControls` from
+  `@wealthfolio/ui` (3.11.0 or newer) first.
 - Components re-render automatically on language changes and on (late)
   `registerTranslations` calls, but registering in `enable()` before the first
   render avoids a flash of untranslated keys.

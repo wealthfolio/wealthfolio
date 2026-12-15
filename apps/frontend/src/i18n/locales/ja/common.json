@@ -34,6 +34,11 @@
   "addon_open_external_desc": "アドオン「<addon/>」がブラウザで <destination/> を開こうとしています。",
   "addon_open_external_confirm": "開く",
   "addon_redirect_flow_note": "サインインが完了すると、結果はこのアドオンにのみ返されます。",
+  "addon_callback_sending": "サインイン結果を Wealthfolio に送信しています…",
+  "addon_callback_done_title": "Wealthfolio で続行してください",
+  "addon_callback_done_desc": "Wealthfolio のタブに戻って完了してください。このタブは閉じてかまいません。",
+  "addon_callback_refused_title": "Wealthfolio はこのサインインを確認できませんでした",
+  "addon_callback_refused_desc": "Wealthfolio のタブに戻ってください。そこでサインインが完了していない場合は、もう一度開始してください。このタブは閉じてかまいません。",
   "refresh": "更新",
   "export": "エクスポート",
   "import": "インポート",
@@ -705,7 +710,12 @@
     "weightedCategoryMove": "配分目標でこのカテゴリに0%を超える割合が設定されているため、最上位に置く必要があります。先に割合を0%にしてください。",
     "rateLimited": "リクエストが多すぎます。1 分ほど待ってから、もう一度お試しください。",
     "spreadsheetPasswordProtected": "このスプレッドシートはパスワードで保護されています。パスワードなしでコピーを保存し、そのコピーをインポートしてください。",
-    "spreadsheetUnreadable": "このスプレッドシートを読み取れません。Excel ブック (.xlsx) または CSV ファイルとして保存してから、もう一度お試しください。"
+    "spreadsheetUnreadable": "このスプレッドシートを読み取れません。Excel ブック (.xlsx) または CSV ファイルとして保存してから、もう一度お試しください。",
+    "spreadsheetEmpty": "このスプレッドシートの最初の表示シートは空です。そのシートにデータを移動して、もう一度お試しください。",
+    "ofxNotAStatement": "このファイルはOFX明細書ではありません。銀行から再度ダウンロードするか、代わりにCSVファイルをエクスポートしてください。",
+    "ofxInvestmentStatement": "このOFXファイルには投資口座の明細書が含まれています。現在、OFXからインポートできるのは銀行口座とクレジットカードの明細書のみです。代わりに口座の取引履歴をCSVでエクスポートしてください。",
+    "ofxNoStatement": "このOFXファイルには、インポートできる銀行口座やクレジットカードの明細書がありません。",
+    "ofxNoTransactions": "このOFX明細書には取引がありません。"
   },
   "image": {
     "title_asset": "資産のロゴ",

@@ -3,6 +3,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@wealthfolio/ui/compon
 import { Button } from "@wealthfolio/ui/components/ui/button";
 import { Icons } from "@wealthfolio/ui/components/ui/icons";
 import { Alert, AlertDescription, AlertTitle } from "@wealthfolio/ui/components/ui/alert";
+import { ProgressIndicator } from "@wealthfolio/ui/components/ui/progress-indicator";
 
 import { useMemo, useCallback, useState } from "react";
 import { useBackNavigation } from "@/pages/layouts/mobile-stack/use-mobile-stack";
@@ -15,8 +16,16 @@ import {
   saveAccountImportMapping,
   logger,
 } from "@/adapters";
+import { useAccounts } from "@/hooks/use-accounts";
+import { useIsMobileViewport } from "@/hooks/use-platform";
 import { useImportContext } from "../context";
-import { setImportResult, nextStep } from "../context/import-actions";
+import { PhoneStepBar } from "../components/phone-step-bar";
+import {
+  PhoneSummaryGroup,
+  PhoneSummaryLead,
+  PhoneSummaryRow,
+} from "../components/phone-summary-rows";
+import { setImportResult, setStep } from "../context/import-actions";
 import { buildNewAssetFromDraft } from "../utils/asset-review-utils";
 import {
   analyzeDateColumn,
@@ -75,6 +84,9 @@ export function HoldingsConfirmStep() {
   } = state;
   const goBack = useBackNavigation();
   const { t } = useTranslation();
+  const isPhone = useIsMobileViewport();
+  const { accounts } = useAccounts({ filterActive: false });
+  const accountName = accounts.find((account) => account.id === accountId)?.name;
   const [prepareError, setPrepareError] = useState<string | null>(null);
   const [isPreparingAssets, setIsPreparingAssets] = useState(false);
 
@@ -267,6 +279,7 @@ export function HoldingsConfirmStep() {
     mutationFn: async (snapshotsToImport) => {
       return await importHoldingsCsv(accountId, snapshotsToImport);
     },
+    // Both end on the result, not the step after this one: Back may have moved the wizard
     onSuccess: async (result, snapshotsToImport) => {
       if (enrichedMapping && accountId) {
         try {
@@ -294,7 +307,7 @@ export function HoldingsConfirmStep() {
           errorMessage: result.errors.length > 0 ? result.errors.join("; ") : undefined,
         }),
       );
-      dispatch(nextStep());
+      dispatch(setStep("result"));
     },
     onError: (error, snapshotsToImport) => {
       dispatch(
@@ -310,7 +323,7 @@ export function HoldingsConfirmStep() {
           errorMessage: error.message,
         }),
       );
-      dispatch(nextStep());
+      dispatch(setStep("result"));
     },
   });
   const { mutate: mutateImport, isPending: isImportPending } = importMutation;
@@ -414,11 +427,82 @@ export function HoldingsConfirmStep() {
   }, [goBack]);
 
   const isImporting = isImportPending || isPreparingAssets;
+  const loadingLabel = isPreparingAssets
+    ? t("activity:import.holdings.preparingAssets")
+    : t("activity:import.holdings.importing");
   const totalPositions = snapshots.reduce((sum, s) => sum + s.positions.length, 0);
   const totalCashEntries = snapshots.reduce(
     (sum, s) => sum + Object.keys(s.cashBalances).length,
     0,
   );
+
+  const prepareErrorAlert = prepareError && (
+    <Alert variant="destructive">
+      <Icons.AlertCircle className="h-4 w-4" />
+      <AlertTitle>{t("activity:import.holdings.prepareFailedTitle")}</AlertTitle>
+      <AlertDescription>{prepareError}</AlertDescription>
+    </Alert>
+  );
+
+  // Phones: one number, the counts as stacked rows, and Import in the sticky bar.
+  if (isPhone) {
+    return (
+      <div className="flex flex-col gap-5">
+        <PhoneSummaryLead
+          value={snapshots.length}
+          label={
+            accountName
+              ? t("activity:import.phone.confirm.snapshotsInto", {
+                  count: snapshots.length,
+                  account: accountName,
+                })
+              : t("activity:import.phone.confirm.snapshotsWillBeImported", {
+                  count: snapshots.length,
+                })
+          }
+          detail={
+            snapshots.length > 0
+              ? t("activity:import.holdings.dateRange", {
+                  from: snapshots[snapshots.length - 1].date,
+                  to: snapshots[0].date,
+                })
+              : undefined
+          }
+        />
+
+        <Alert>
+          <Icons.AlertTriangle className="h-4 w-4" />
+          <AlertTitle>{t("activity:import.holdings.importantTitle")}</AlertTitle>
+          <AlertDescription>{t("activity:import.holdings.importantDescription")}</AlertDescription>
+        </Alert>
+
+        <PhoneSummaryGroup>
+          <PhoneSummaryRow label={t("activity:import.holdings.positions")} value={totalPositions} />
+          <PhoneSummaryRow
+            label={t("activity:import.holdings.cashBalances")}
+            value={totalCashEntries}
+          />
+          <PhoneSummaryRow
+            label={t("activity:import.holdings.csvRows")}
+            value={parsedRows.length}
+          />
+        </PhoneSummaryGroup>
+
+        {prepareErrorAlert}
+
+        {/* As in the activity confirm: covers the header's Back, and Android's, until the write ends */}
+        <ProgressIndicator isLoading={isImporting} open={isImporting} message={loadingLabel} />
+
+        <PhoneStepBar
+          primaryLabel={t("activity:import.holdings.importSnapshots", { count: snapshots.length })}
+          onPrimary={handleImport}
+          primaryDisabled={snapshots.length === 0}
+          isLoading={isImporting}
+          loadingLabel={loadingLabel}
+        />
+      </div>
+    );
+  }
 
   return (
     <div className="flex flex-col gap-6">
@@ -480,13 +564,7 @@ export function HoldingsConfirmStep() {
         </CardContent>
       </Card>
 
-      {prepareError && (
-        <Alert variant="destructive">
-          <Icons.AlertCircle className="h-4 w-4" />
-          <AlertTitle>{t("activity:import.holdings.prepareFailedTitle")}</AlertTitle>
-          <AlertDescription>{prepareError}</AlertDescription>
-        </Alert>
-      )}
+      {prepareErrorAlert}
 
       <div className="flex justify-end gap-3">
         <Button variant="outline" onClick={handleCancel} disabled={isImporting}>

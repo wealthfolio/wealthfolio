@@ -86,6 +86,20 @@ pub trait AllocationTargetServiceTrait: Send + Sync {
     ) -> CoreResult<Vec<AllocationTargetConstraint>>;
 }
 
+// ── Targetable categories ─────────────────────────────────────────────────────
+
+/// Whether targets on `taxonomy_id` may only weight its top-level categories.
+/// Holdings in these taxonomies roll up to their top-level category.
+fn requires_top_level_target_weights(taxonomy_id: &str) -> bool {
+    TOP_LEVEL_TARGET_TAXONOMY_IDS.contains(&taxonomy_id)
+}
+
+/// Whether `category` can carry a weight in a target on `taxonomy_id`: any
+/// category of a custom taxonomy, only top-level ones of a rolled-up taxonomy.
+pub fn is_targetable_category(taxonomy_id: &str, category: &Category) -> bool {
+    !requires_top_level_target_weights(taxonomy_id) || category.parent_id.is_none()
+}
+
 // ── Implementation ────────────────────────────────────────────────────────────
 
 pub struct AllocationTargetService {
@@ -200,7 +214,7 @@ impl AllocationTargetService {
         for weight in &weights {
             if !valid_ids.contains(weight.category_id.as_str()) {
                 return Err(CoreError::Validation(ValidationError::InvalidInput(
-                    if Self::requires_top_level_target_weights(taxonomy_id) {
+                    if requires_top_level_target_weights(taxonomy_id) {
                         format!(
                             "category_id '{}' is not a top-level category in taxonomy '{}'",
                             weight.category_id, taxonomy_id
@@ -218,20 +232,13 @@ impl AllocationTargetService {
         Ok(weights)
     }
 
-    fn requires_top_level_target_weights(taxonomy_id: &str) -> bool {
-        TOP_LEVEL_TARGET_TAXONOMY_IDS.contains(&taxonomy_id)
-    }
-
     fn targetable_category_ids<'a>(
         taxonomy_id: &str,
         categories: &'a [Category],
     ) -> HashSet<&'a str> {
         categories
             .iter()
-            .filter(|category| {
-                !Self::requires_top_level_target_weights(taxonomy_id)
-                    || category.parent_id.is_none()
-            })
+            .filter(|category| is_targetable_category(taxonomy_id, category))
             .map(|category| category.id.as_str())
             .collect()
     }

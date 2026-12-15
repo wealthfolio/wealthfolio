@@ -94,6 +94,18 @@ export type {
   Permission,
 };
 
+/** Parsed provider callback of an addon sign-in redirect. */
+export interface AddonRedirectFlowResult {
+  code?: string;
+  state: string;
+  error?: string;
+  errorDescription?: string;
+}
+
+export type AddonRedirectFlowStatus =
+  | { status: "pending" }
+  | { status: "completed"; result: AddonRedirectFlowResult };
+
 export interface ExtractedAddon {
   metadata: AddonManifest;
   files: AddonFile[];
@@ -280,6 +292,48 @@ export interface BackendSyncEngineStatusResult {
   lastCycleDurationMs: number | null;
   backgroundRunning: boolean;
   bootstrapRequired: boolean;
+  busy?: boolean;
+  lastSuccessfulCheckAt?: string | null;
+  waitingToSend?: number;
+  unresolvedOutgoing?: number;
+  updateNeeded?: boolean;
+  paused?: boolean;
+}
+
+export interface BackendSyncUnresolvedActionResult {
+  outgoingRetried: number;
+}
+
+export interface BackendSyncCycleReportEntry {
+  finishedAt: string;
+  status: string;
+  pushedCount: number;
+  pulledCount: number;
+  cursor: number;
+  durationMs: number;
+}
+
+export interface BackendSyncDiagnosticReport {
+  generatedAt: string;
+  appVersion: string;
+  os: string;
+  syncSchemaVersion: number;
+  deviceIdPrefix: string | null;
+  paused: boolean;
+  busy: boolean;
+  backgroundRunning: boolean;
+  bootstrapRequired: boolean;
+  cursor: number;
+  waitingToSend: number;
+  unresolvedOutgoing: number;
+  updateNeeded: boolean;
+  consecutiveFailures: number;
+  lastCycleStatus: string | null;
+  lastSuccessfulCheckAt: string | null;
+  lastPushAt: string | null;
+  lastPullAt: string | null;
+  nextRetryAt: string | null;
+  recentCycles: BackendSyncCycleReportEntry[];
 }
 
 export interface BackendSyncPairingSourceStatusResult {

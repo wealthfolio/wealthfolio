@@ -95,4 +95,36 @@ describe("addon external URL confirmation", () => {
     expect(() => settleAddonExternalUrlConfirmation(true)).not.toThrow();
     expect(getAddonExternalUrlConfirmation()).toBeNull();
   });
+
+  it("keeps the confirm button disabled until the request is ready", async () => {
+    let ready!: () => void;
+    const confirmed = requestAddonExternalUrlConfirmation({
+      ...REQUEST,
+      ready: new Promise<void>((resolve) => (ready = resolve)),
+    });
+    expect(getAddonExternalUrlConfirmation()).toEqual({ ...REQUEST, preparing: true });
+    settleAddonExternalUrlConfirmation(true);
+    expect(getAddonExternalUrlConfirmation()).not.toBeNull();
+
+    ready();
+    await vi.waitFor(() => expect(getAddonExternalUrlConfirmation()).toEqual(REQUEST));
+    settleAddonExternalUrlConfirmation(true);
+    await expect(confirmed).resolves.toBe(true);
+  });
+
+  it("can still be cancelled while it prepares, and rejects if preparing fails", async () => {
+    const cancelled = requestAddonExternalUrlConfirmation({
+      ...REQUEST,
+      ready: new Promise<void>(() => undefined),
+    });
+    settleAddonExternalUrlConfirmation(false);
+    await expect(cancelled).resolves.toBe(false);
+
+    const failed = requestAddonExternalUrlConfirmation({
+      ...REQUEST,
+      ready: Promise.reject(new Error("Sign-in results cannot be received right now")),
+    });
+    await expect(failed).rejects.toThrow("Sign-in results cannot be received right now");
+    expect(getAddonExternalUrlConfirmation()).toBeNull();
+  });
 });

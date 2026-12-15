@@ -107,9 +107,11 @@ function SheetScreen({ open, onOpenChange, title, children, className, initialFo
     if (!open || !navigation) return;
     const opener = document.activeElement;
     const unregister = navigation.register();
-    // A list's keys (arrows, Enter) are handled on its command root, so a screen with
-    // one focuses it rather than itself; neither opens the keyboard on touch.
-    const commandRoot = screenRef.current?.querySelector<HTMLElement>("[cmdk-root]");
+    // A screen with a command list focuses the list: its keys (arrows, Enter) reach
+    // the command root, and neither opens the keyboard on touch. Not the root itself:
+    // while it has focus, cmdk moves focus to the search input whenever the
+    // highlighted row changes, which a finger scrolling over the rows does.
+    const commandList = screenRef.current?.querySelector<HTMLElement>("[cmdk-list]");
     // A screen opened from another screen covers it; the covered one leaves the tab
     // order and the accessibility tree until this one closes.
     const self = screenRef.current;
@@ -117,7 +119,7 @@ function SheetScreen({ open, onOpenChange, title, children, className, initialFo
       (element) => element !== self && element.hasAttribute("data-sheet-screen") && !element.hasAttribute("inert"),
     );
     covered.forEach((element) => element.setAttribute("inert", ""));
-    (initialFocus?.current ?? commandRoot ?? screenRef.current)?.focus({ preventScroll: true });
+    (initialFocus?.current ?? commandList ?? screenRef.current)?.focus({ preventScroll: true });
     return () => {
       covered.forEach((element) => element.removeAttribute("inert"));
       unregister();

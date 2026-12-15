@@ -1,4 +1,4 @@
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import { ResponsiveSelect } from "@wealthfolio/ui/components/ui/responsive-select";
@@ -133,6 +133,32 @@ describe("SearchableSelect in a phone form's sheet", () => {
     await user.keyboard("{Enter}");
 
     expect(onValueChange).toHaveBeenCalledWith("");
+  });
+
+  it("keeps the keyboard closed while a finger scrolls the list", async () => {
+    const user = userEvent.setup();
+    render(
+      <SheetNavigation>
+        <SearchableSelect
+          aria-label="Category"
+          options={[
+            { value: "food", label: "Food" },
+            { value: "rent", label: "Rent" },
+            { value: "travel", label: "Travel" },
+          ]}
+          value="food"
+          onValueChange={vi.fn()}
+        />
+      </SheetNavigation>,
+    );
+
+    await user.click(screen.getByRole("button", { name: "Category" }));
+    const search = screen.getByRole("combobox");
+    expect(search).not.toHaveFocus();
+
+    // A touch scroll sends pointermove to the rows it passes over.
+    fireEvent.pointerMove(screen.getByRole("option", { name: "Travel" }));
+    expect(search).not.toHaveFocus();
   });
 });
 

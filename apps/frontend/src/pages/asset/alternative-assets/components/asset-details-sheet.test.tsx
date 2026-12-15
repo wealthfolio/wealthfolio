@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from "@/test/render";
+import { fireEvent, render, screen, waitFor } from "@/test/render";
 import { describe, expect, it, vi } from "vitest";
 import { AlternativeAssetKind } from "@/lib/types";
 import { AssetDetailsSheet, type AssetDetailsSheetAsset } from "./asset-details-sheet";
@@ -74,5 +74,17 @@ describe("AssetDetailsSheet unsaved edits", () => {
     view.rerender(<AssetDetailsSheet {...props} open asset={other} />);
 
     expect(originalAmount()).toHaveValue("5000");
+  });
+
+  it("saves an emptied note as empty, not as unchanged", async () => {
+    const onSave = vi.fn();
+    render(
+      <AssetDetailsSheet {...props} onSave={onSave} open asset={{ ...loan, notes: "Old note" }} />,
+    );
+    fireEvent.change(screen.getByDisplayValue("Old note"), { target: { value: "" } });
+    fireEvent.click(screen.getByRole("button", { name: /save/i }));
+
+    await waitFor(() => expect(onSave).toHaveBeenCalled());
+    expect(onSave.mock.calls[0][3]).toBe("");
   });
 });

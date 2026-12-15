@@ -199,9 +199,13 @@ fn reads_every_action() {
         ("Sell to Open", Some(Sell), Some("POSITION_OPEN")),
         ("Buy to Close", Some(Buy), Some("POSITION_CLOSE")),
         ("Expired", Some(Adjustment), Some("OPTION_EXPIRY")),
-        ("Assigned", None, None),
-        ("Exercised", None, None),
-        ("Exchange or Exercise", None, None),
+        ("Assigned", Some(Adjustment), Some("OPTION_EXPIRY")),
+        ("Exercised", Some(Adjustment), Some("OPTION_EXPIRY")),
+        (
+            "Exchange or Exercise",
+            Some(Adjustment),
+            Some("OPTION_EXPIRY"),
+        ),
         ("Options Frwd Split", None, None),
         ("Stock Split", Some(Split), None),
         ("Reverse Split", None, None),
@@ -535,7 +539,7 @@ fn states_both_option_notations_as_one_occ_symbol() {
 }
 
 #[test]
-fn closes_an_expired_contract_and_leaves_assignments_in_review() {
+fn closes_expired_and_assigned_contracts() {
     let result = interpret(CURRENT);
     let expired = row(
         &result,
@@ -549,15 +553,21 @@ fn closes_an_expired_contract_and_leaves_assignments_in_review() {
         (expired.amount.as_deref(), expired.unit_price.as_deref()),
         (None, None)
     );
-    // The shares of an assignment come on their own row, which imports.
+    // An assigned contract leaves with no cash, as an expired one does. Its
+    // shares come on their own row, which imports as a trade.
     let assigned = row(
         &result,
         CURRENT,
         "Assigned",
         "PUT EXAMPLE INC $14 EXP 11/13/26",
     );
-    assert_eq!(assigned.kind, None);
+    assert_eq!(
+        (assigned.kind.clone(), assigned.subtype.as_deref()),
+        (Some(ActivityKind::Adjustment), Some("OPTION_EXPIRY"))
+    );
     assert_eq!(assigned.symbol.as_deref(), Some("EXMP261113P00014000"));
+    assert_eq!(assigned.quantity.as_deref(), Some("1"));
+    assert_eq!(assigned.amount, None);
     let shares = row(&result, CURRENT, "Buy", "EXAMPLE INC");
     assert_eq!(shares.kind, Some(ActivityKind::Buy));
     assert_eq!(shares.date, local(2026, 11, 16));
@@ -573,6 +583,94 @@ fn closes_an_expired_contract_and_leaves_assignments_in_review() {
     );
     assert_eq!(open.kind, None);
     assert_eq!(open.symbol.as_deref(), Some("SMPL1261218C00045000"));
+}
+
+/// A contract row closes the contract only when it moves no cash and states
+/// its units. Cash or a fee would settle the contract itself (an index
+/// option, say), which the adjustment doesn't book; a row without units
+/// closes nothing. Such a row waits in review with its action.
+#[test]
+fn a_contract_row_with_cash_or_no_units_stays_in_review() {
+    const EXERCISED: &str = "\"CALL SAMPLE CORP $35 EXP 12/18/26\",\"-1\",\"\",\"\",\"\"";
+    const EXPIRED: &str = "\"CALL SAMPLE CORP $50 EXP 11/13/26\",\"-1\",\"\",\"\",\"\"";
+    let cases = [
+        // (action, row as written, row as changed, closes the contract)
+        (
+            "Exercised",
+            EXERCISED,
+            "\"CALL SAMPLE CORP $35 EXP 12/18/26\",\"-1\",\"\",\"\",\"$500.00\"",
+            false,
+        ),
+        (
+            "Exercised",
+            EXERCISED,
+            "\"CALL SAMPLE CORP $35 EXP 12/18/26\",\"-1\",\"\",\"$0.65\",\"\"",
+            false,
+        ),
+        (
+            "Exercised",
+            EXERCISED,
+            "\"CALL SAMPLE CORP $35 EXP 12/18/26\",\"-1\",\"\",\"\",\"n/a\"",
+            false,
+        ),
+        (
+            "Exercised",
+            EXERCISED,
+            "\"CALL SAMPLE CORP $35 EXP 12/18/26\",\"\",\"\",\"\",\"\"",
+            false,
+        ),
+        (
+            "Exercised",
+            EXERCISED,
+            "\"CALL SAMPLE CORP $35 EXP 12/18/26\",\"0\",\"\",\"\",\"\"",
+            false,
+        ),
+        (
+            "Exercised",
+            EXERCISED,
+            "\"CALL SAMPLE CORP $35 EXP 12/18/26\",\"-1\",\"\",\"\",\"$0.00\"",
+            true,
+        ),
+        (
+            "Expired",
+            EXPIRED,
+            "\"CALL SAMPLE CORP $50 EXP 11/13/26\",\"-1\",\"\",\"$0.65\",\"\"",
+            false,
+        ),
+        (
+            "Expired",
+            EXPIRED,
+            "\"CALL SAMPLE CORP $50 EXP 11/13/26\",\"\",\"\",\"\",\"\"",
+            false,
+        ),
+    ];
+    for (action, written, changed, closes) in cases {
+        let file = CURRENT.replace(written, changed);
+        assert_ne!(file, CURRENT, "{changed}");
+        let description = changed
+            .split("\",\"")
+            .next()
+            .expect("description")
+            .trim_start_matches('"');
+        let result = interpret(&file);
+        let contract = row(&result, &file, action, description);
+        if closes {
+            assert_eq!(
+                (contract.kind.clone(), contract.subtype.as_deref()),
+                (Some(ActivityKind::Adjustment), Some("OPTION_EXPIRY")),
+                "{changed}"
+            );
+        } else {
+            assert_eq!(contract.kind, None, "{changed}");
+            assert!(
+                result.diagnostics.contains(&Diagnostic::UnknownType {
+                    source_row: contract.source_row,
+                    raw: action.to_string(),
+                }),
+                "{changed}"
+            );
+        }
+    }
 }
 
 #[test]

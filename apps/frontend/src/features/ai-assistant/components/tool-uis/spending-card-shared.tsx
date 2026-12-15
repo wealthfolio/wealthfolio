@@ -78,18 +78,23 @@ export function categoryMetaOrFallback(
 
 interface SpendingCardProps {
   title: string;
+  /** A small icon before the title. */
+  icon?: ReactNode;
   subtitle?: string;
   badge?: ReactNode;
   children: ReactNode;
 }
 
-export function SpendingCard({ title, subtitle, badge, children }: SpendingCardProps) {
+export function SpendingCard({ title, icon, subtitle, badge, children }: SpendingCardProps) {
   return (
     <Card className="bg-muted/40 border-primary/10 w-full overflow-hidden">
       <CardHeader className="pb-2">
         <div className="flex flex-wrap items-start justify-between gap-2">
           <div className="min-w-0">
-            <CardTitle className="text-sm font-medium">{title}</CardTitle>
+            <CardTitle className="flex items-center gap-2 text-sm font-medium">
+              {icon}
+              {title}
+            </CardTitle>
             {subtitle && <p className="text-muted-foreground mt-1 text-xs">{subtitle}</p>}
           </div>
           {badge}

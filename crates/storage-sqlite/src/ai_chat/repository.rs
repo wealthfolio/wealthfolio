@@ -31,6 +31,13 @@ fn core_to_ai_error(e: CoreError) -> AiError {
     AiError::Core(e)
 }
 
+fn ai_to_core_error(e: AiError) -> CoreError {
+    match e {
+        AiError::InvalidInput(msg) => CoreError::Validation(ValidationError::InvalidInput(msg)),
+        _ => CoreError::Database(DatabaseError::QueryFailed(e.to_string())),
+    }
+}
+
 // ============================================================================
 // Repository Implementation
 // ============================================================================
@@ -355,12 +362,49 @@ impl ChatRepositoryTrait for AiChatRepository {
             .collect::<ChatRepositoryResult<Vec<_>>>()
     }
 
-    async fn update_message(&self, message: ChatMessage) -> ChatRepositoryResult<ChatMessage> {
-        let message_id = message.id.clone();
-        let content_json = convert_content_to_json(&message.content)?;
+    async fn patch_tool_result(
+        &self,
+        thread_id: &str,
+        tool_call_id: &str,
+        patch: serde_json::Value,
+    ) -> ChatRepositoryResult<Option<ChatMessage>> {
+        // Find the message on a reader, so the writer doesn't decode the thread.
+        let Some(message_id) = self
+            .get_messages_by_thread(thread_id)?
+            .into_iter()
+            .find(|message| {
+                message.content.parts.iter().any(|part| {
+                    matches!(
+                        part,
+                        ChatMessagePart::ToolResult { tool_call_id: id, .. } if id == tool_call_id
+                    )
+                })
+            })
+            .map(|message| message.id)
+        else {
+            return Ok(None);
+        };
+        let tool_call_id = tool_call_id.to_string();
 
+        // Reread, patch and write that message in one writer transaction: a
+        // copy read beforehand could be stale by the time it is written back,
+        // dropping another patch.
         self.writer
-            .exec_tx(move |tx| -> CoreResult<ChatMessage> {
+            .exec_tx(move |tx| -> CoreResult<Option<ChatMessage>> {
+                let message_db = ai_messages::table
+                    .find(&message_id)
+                    .first::<AiMessageDB>(tx.conn())
+                    .optional()
+                    .map_err(|e| CoreError::Database(DatabaseError::QueryFailed(e.to_string())))?;
+                let Some(message_db) = message_db else {
+                    return Ok(None);
+                };
+                let mut message = db_to_message(&message_db).map_err(ai_to_core_error)?;
+                if !message.patch_tool_result(&tool_call_id, &patch) {
+                    return Ok(None);
+                }
+                let content_json =
+                    convert_content_to_json(&message.content).map_err(ai_to_core_error)?;
                 diesel::update(ai_messages::table.find(&message_id))
                     .set(ai_messages::content_json.eq(&content_json))
                     .execute(tx.conn())
@@ -370,15 +414,10 @@ impl ChatRepositoryTrait for AiChatRepository {
                     .find(&message_id)
                     .first::<AiMessageDB>(tx.conn())
                     .map_err(|e| CoreError::Database(DatabaseError::QueryFailed(e.to_string())))?;
-
                 tx.update(&db)?;
 
-                db_to_message(&db).map_err(|e| match e {
-                    AiError::InvalidInput(msg) => {
-                        CoreError::Validation(ValidationError::InvalidInput(msg))
-                    }
-                    _ => CoreError::Database(DatabaseError::QueryFailed(e.to_string())),
-                })
+                // As stored: size enforcement may have truncated it.
+                db_to_message(&db).map(Some).map_err(ai_to_core_error)
             })
             .await
             .map_err(core_to_ai_error)

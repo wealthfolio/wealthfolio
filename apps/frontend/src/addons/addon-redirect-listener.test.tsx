@@ -3,7 +3,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
   isTauri: true,
+  isWeb: false,
   isDesktop: true,
+  poll: vi.fn(),
   handler: undefined as ((event: { payload: unknown }) => void) | undefined,
   unlisten: vi.fn(),
   error: vi.fn(),
@@ -13,6 +15,12 @@ vi.mock("@/adapters", () => ({
   get isTauri() {
     return mocks.isTauri;
   },
+  get isWeb() {
+    return mocks.isWeb;
+  },
+  registerAddonRedirectFlow: vi.fn(async () => "flow-1"),
+  pollAddonRedirectFlow: mocks.poll,
+  releaseAddonRedirectFlow: vi.fn(async () => undefined),
   getPlatform: vi.fn(async () => ({ is_desktop: mocks.isDesktop })),
   listenAddonRedirect: vi.fn(async (handler: (event: { payload: unknown }) => void) => {
     mocks.handler = handler;
@@ -26,7 +34,11 @@ vi.mock("@/features/profiles/session", () => ({
 }));
 
 import { listenAddonRedirect } from "@/adapters";
-import { assertAddonRedirectFlowsAvailable, startAddonRedirectFlow } from "./addon-redirect-flow";
+import {
+  assertAddonRedirectFlowsAvailable,
+  reserveAddonRedirectRelay,
+  startAddonRedirectFlow,
+} from "./addon-redirect-flow";
 import { AddonRedirectListener } from "./addon-redirect-listener";
 
 const STATE = "state-0123456789abcdef";
@@ -35,7 +47,9 @@ const CALLBACK = `wealthfolio://addon/bank-addon/callback?code=very-secret-code&
 describe("AddonRedirectListener", () => {
   beforeEach(() => {
     mocks.isTauri = true;
+    mocks.isWeb = false;
     mocks.isDesktop = true;
+    mocks.poll.mockResolvedValue({ status: "pending" });
     mocks.handler = undefined;
   });
 
@@ -101,20 +115,44 @@ describe("AddonRedirectListener", () => {
     );
   });
 
-  it.each([
-    ["mobile", true, false],
-    ["web", false, true],
-  ])("marks flows unsupported on %s without listening", async (_name, isTauri, isDesktop) => {
-    mocks.isTauri = isTauri;
-    mocks.isDesktop = isDesktop;
+  it("marks flows unsupported on mobile without listening", async () => {
+    mocks.isDesktop = false;
     const { unmount } = render(<AddonRedirectListener />);
 
     await vi.waitFor(() =>
       expect(() => assertAddonRedirectFlowsAvailable()).toThrow(
-        "Sign-in redirects are available only in the desktop app",
+        "Sign-in redirects are not available in the mobile app",
       ),
     );
     expect(listenAddonRedirect).not.toHaveBeenCalled();
+    unmount();
+  });
+
+  it("supports web flows without deep links and polls them when the tab is shown", async () => {
+    mocks.isTauri = false;
+    mocks.isWeb = true;
+    const { unmount } = render(<AddonRedirectListener />);
+    await vi.waitFor(() => expect(() => assertAddonRedirectFlowsAvailable()).not.toThrow());
+    expect(listenAddonRedirect).not.toHaveBeenCalled();
+
+    const relay = reserveAddonRedirectRelay("bank-addon", STATE);
+    await relay!.ready;
+    const flow = startAddonRedirectFlow("bank-addon", STATE, "scope-1", relay);
+    mocks.poll.mockResolvedValueOnce({
+      status: "completed",
+      result: { code: "very-secret-code", state: STATE },
+    });
+    document.dispatchEvent(new Event("visibilitychange"));
+
+    await expect(flow).resolves.toEqual({ code: "very-secret-code", state: STATE });
+    expect(mocks.poll).toHaveBeenCalledWith("flow-1");
+
+    // The lock still ends web flows.
+    const relay2 = reserveAddonRedirectRelay("bank-addon", STATE);
+    await relay2!.ready;
+    const locked = startAddonRedirectFlow("bank-addon", STATE, "scope-1", relay2);
+    window.dispatchEvent(new Event("wealthfolio:profile-locked"));
+    await expect(locked).rejects.toThrow("The sign-in was cancelled");
     unmount();
   });
 });

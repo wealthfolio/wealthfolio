@@ -1,0 +1,19 @@
+---
+source: crates/ai/tests/tool_schemas.rs
+expression: snapshot
+---
+{
+  "name": "get_allocation_targets",
+  "parameters": {
+    "properties": {
+      "targetId": {
+        "type": [
+          "string",
+          "null"
+        ]
+      }
+    },
+    "required": [],
+    "type": "object"
+  }
+}

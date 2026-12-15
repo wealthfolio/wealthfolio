@@ -80,12 +80,8 @@ expected_notes: >
   residual lot in-1 of 6 units, basis 603 (fee 3), open_date 01-03;
   keyframe position +6, total_cost_basis 603, average 100.5. Flow 01-08
   inflow 1050 QUOTE_DERIVED_MARKET_VALUE; portfolio row nets to zero and
-  keeps that provenance. LEGACY BEHAVIOR: net_contribution 2000 -> 3003 = 2000 + 400
-  (covered short basis relieved) + 603 (residual lots), while acc-a gave up
-  1005: the pair is asymmetric by the -2 cover P&L, which leaks into the
-  contribution instead of staying in performance. Candidate for the
-  divergence ledger. Attribution: acc-b realizes the cover's -2 (rules
-  R3.5). The portfolio reports the whole gain, 43 (4043 held, 4000
-  deposited): the lots acc-a sent carry its 5 of fees, counted once as
-  fees, so the cover realizes 0 before them (400 against a short sold at
-  400) and the 6 units held 48 (648 against 600).
+  keeps that provenance.
+  For performance acc-a gains 1050 - 1000 - 5 = 45. At acc-b the four
+  shares cover at 105 for -20 and six gain 6 x (108 - 105) = 18, so
+  acc-b loses 2. The ledger cover remains -2 at carried cost. The
+  combined portfolio gains 43 after the original purchase fee of 5.

@@ -11,7 +11,6 @@ import {
   parseStatement,
   previewImportAssets,
   saveAccountImportMapping,
-  updateToolResult,
 } from "@/adapters";
 import { omitLocalDraftErrors } from "@/pages/activity/import/utils/draft-validation-messages";
 import { draftToActivityImport } from "@/pages/activity/import/utils/draft-utils";
@@ -588,8 +587,8 @@ function filterDrafts(drafts: DraftActivity[], filter: ChatImportFilter): DraftA
 
 interface UseChatImportSessionOptions {
   mapping: ImportCsvMappingOutput | null;
-  threadId?: string | null;
-  toolCallId?: string;
+  /** Records the import in the chat's tool result; see `useToolResultMark`. */
+  markToolResult?: (resultPatch: Record<string, unknown>) => Promise<boolean>;
   /** Flag from the persisted tool result — skips initialization if already submitted. */
   submittedFromResult?: boolean;
   submittedCountFromResult?: number;
@@ -624,8 +623,7 @@ export interface UseChatImportSessionResult {
 
 export function useChatImportSession({
   mapping,
-  threadId,
-  toolCallId,
+  markToolResult,
   submittedFromResult,
   submittedCountFromResult,
 }: UseChatImportSessionOptions): UseChatImportSessionResult {
@@ -1221,22 +1219,12 @@ export function useChatImportSession({
         }
       }
 
-      if (threadId && toolCallId) {
-        try {
-          await updateToolResult({
-            threadId,
-            toolCallId,
-            resultPatch: {
-              submitted: true,
-              importedCount,
-              importRunId: result.importRunId,
-              submittedAt: new Date().toISOString(),
-            },
-          });
-        } catch (err) {
-          logger.error("Failed to update tool result:", err);
-        }
-      }
+      await markToolResult?.({
+        submitted: true,
+        importedCount,
+        importRunId: result.importRunId,
+        submittedAt: new Date().toISOString(),
+      });
 
       dispatch({ type: "SUBMITTED", payload: importedCount });
     } catch (err) {
@@ -1256,8 +1244,7 @@ export function useChatImportSession({
     state.createdAssetIdsByKey,
     state.accountTypeById,
     importProfile,
-    threadId,
-    toolCallId,
+    markToolResult,
     queryClient,
   ]);
 

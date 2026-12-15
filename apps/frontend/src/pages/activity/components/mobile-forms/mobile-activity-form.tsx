@@ -555,9 +555,18 @@ export function MobileActivityForm({
     form.reset(defaultValues);
     onClose?.();
   };
-  const handleOpenChange = (isOpen: boolean) => {
+  const handleOpenChange = (isOpen: boolean, details?: { reason: string; cancel: () => void }) => {
     if (isOpen) {
       onClose?.();
+      return;
+    }
+    // Escape (Android's Back) on the details step goes back to the type step, as
+    // the footer's Back does, instead of closing the sheet. Not while a save runs:
+    // its success resets the form, which would drop a type picked meanwhile.
+    const canStepBack = currentStep > 1 && !shouldStartOnDetails && !isLoading;
+    if (details?.reason === "escape-key" && canStepBack) {
+      details.cancel();
+      handleBack();
       return;
     }
     // Picking the type of a new activity alone is not worth asking about; anything
