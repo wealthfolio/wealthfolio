@@ -281,6 +281,7 @@ pub fn lot_rows(
         .into_iter()
         .filter(|lot| lot.account.as_str() == account_id)
         .map(|lot| LotRecord {
+            account_performance: None,
             id: lot.id,
             account_id: account_id.to_string(),
             asset_id: lot.asset.as_str().to_string(),
@@ -336,6 +337,7 @@ pub fn disposal_rows(
     });
     rows.into_iter()
         .map(|d| LotDisposal {
+            account_performance: None,
             id: d.id.clone(),
             lot_id: d.lot_id.clone(),
             account_id: account_id.to_string(),
@@ -407,6 +409,7 @@ pub fn valuation_rows(
         .days
         .iter()
         .map(|day| DailyAccountValuation {
+            account_performance: None,
             id: format!("{}_{}", account_id, day.date),
             account_id: account_id.to_string(),
             valuation_date: day.date,

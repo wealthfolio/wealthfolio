@@ -59,6 +59,7 @@ pub(crate) struct LotRecordDB {
     close_activity_id: Option<String>,
     created_at: String,
     updated_at: String,
+    account_performance: Option<String>,
 }
 
 impl LotRecordDB {
@@ -99,6 +100,7 @@ pub(crate) struct LotDisposalDB {
     created_at: String,
     proceeds_base_known: Option<bool>,
     cost_basis_base_known: Option<bool>,
+    account_performance: Option<String>,
 }
 
 #[derive(Debug, QueryableByName)]
@@ -121,6 +123,7 @@ impl From<LotRecordDB> for LotRecord {
     fn from(r: LotRecordDB) -> Self {
         LotRecord {
             id: r.id,
+            account_performance: r.account_performance,
             account_id: r.account_id,
             asset_id: r.asset_id,
             open_date: r.open_date,
@@ -156,6 +159,7 @@ impl From<&LotRecord> for LotRecordDB {
     fn from(r: &LotRecord) -> Self {
         LotRecordDB {
             id: r.id.clone(),
+            account_performance: r.account_performance.clone(),
             account_id: r.account_id.clone(),
             asset_id: r.asset_id.clone(),
             open_date: r.open_date.clone(),
@@ -191,6 +195,7 @@ impl From<&LotDisposal> for LotDisposalDB {
     fn from(d: &LotDisposal) -> Self {
         Self {
             id: d.id.clone(),
+            account_performance: d.account_performance.clone(),
             lot_id: d.lot_id.clone(),
             account_id: d.account_id.clone(),
             asset_id: d.asset_id.clone(),
@@ -218,6 +223,7 @@ impl From<LotDisposalDB> for LotDisposal {
     fn from(d: LotDisposalDB) -> Self {
         Self {
             id: d.id,
+            account_performance: d.account_performance,
             lot_id: d.lot_id,
             account_id: d.account_id,
             asset_id: d.asset_id,
@@ -1131,6 +1137,7 @@ mod tests {
 
     fn make_lot_record(id: &str, account_id: &str, asset_id: &str, qty: &str) -> LotRecord {
         LotRecord {
+            account_performance: None,
             id: id.to_string(),
             account_id: account_id.to_string(),
             asset_id: asset_id.to_string(),
@@ -1213,6 +1220,7 @@ mod tests {
         lot.fx_rate_to_base = "1".to_string();
         lot.fx_rate_to_account = Some("1.1".to_string());
         lot.account_currency = Some("USD".to_string());
+        lot.account_performance = Some("native-lot".into());
 
         repo.replace_lots_for_account("acc1", &[lot]).await.unwrap();
 
@@ -1221,6 +1229,7 @@ mod tests {
         // Persisted columns survive the DB round trip.
         assert_eq!(stored[0].fx_rate_to_account.as_deref(), Some("1.1"));
         assert_eq!(stored[0].account_currency.as_deref(), Some("USD"));
+        assert_eq!(stored[0].account_performance.as_deref(), Some("native-lot"));
 
         // Hydrate back onto the in-memory Lot with no fallback.
         let record = stored.into_iter().next().unwrap();
@@ -1237,6 +1246,7 @@ mod tests {
         disposal_date: &str,
     ) -> LotDisposal {
         LotDisposal {
+            account_performance: None,
             id: id.to_string(),
             lot_id: lot_id.to_string(),
             account_id: account_id.to_string(),
@@ -1323,7 +1333,10 @@ mod tests {
             &[],
             &[
                 make_lot_disposal("disp-old", "acc1", "lot-old", "sell-old", "2026-01-01"),
-                make_lot_disposal("disp-1", "acc1", "lot-1", "sell-1", "2026-02-01"),
+                LotDisposal {
+                    account_performance: Some("native-disposal".into()),
+                    ..make_lot_disposal("disp-1", "acc1", "lot-1", "sell-1", "2026-02-01")
+                },
             ],
             true,
         )
@@ -1358,6 +1371,10 @@ mod tests {
             .map(|disposal| disposal.id.as_str())
             .collect();
         assert_eq!(ids, vec!["disp-1", "disp-2"]);
+        assert_eq!(
+            disposals[0].account_performance.as_deref(),
+            Some("native-disposal")
+        );
     }
 
     #[tokio::test]

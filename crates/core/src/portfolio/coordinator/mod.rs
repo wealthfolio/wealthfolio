@@ -9,6 +9,7 @@
 //! changed or whose day moved, one window at a time.
 
 mod facts;
+mod native;
 mod persist;
 pub mod rows;
 mod run;

@@ -14,6 +14,7 @@ use wealthfolio_portfolio_engine::model::{
 };
 use wealthfolio_portfolio_engine::{Diagnostic, DiagnosticCode, FactChange};
 
+use super::native::{self, NativeBook};
 use super::persist::{self, Resolved, WindowCadence};
 use super::{blocking, facts, AccountPlan, FactSources, RebuildPlan};
 use crate::errors::Result;
@@ -186,6 +187,8 @@ pub(super) async fn execute(
             end: as_of,
         }
     };
+    let groups = engine::AccountCurrency::groups(&resolved.facts, &folded_accounts);
+    let mut reports: Vec<_> = groups.into_iter().map(NativeBook::new).collect();
     let stored = Arc::new(stored_inputs(context, &plan.revalue).await?);
 
     let owner: HashMap<String, String> = resolved
@@ -253,9 +256,20 @@ pub(super) async fn execute(
         let job_resolved = Arc::clone(&resolved);
         let sources = context.sources.clone();
         let stored = Arc::clone(&stored);
-        let output =
-            blocking(move || run_window(&job_resolved, &sources, window, step, &revalue, &stored))
-                .await?;
+        let (output, next) = blocking(move || {
+            let output = run_window(
+                &job_resolved,
+                &sources,
+                window,
+                step,
+                &revalue,
+                &stored,
+                &mut reports,
+            )?;
+            Ok((output, reports))
+        })
+        .await?;
+        reports = next;
         if !output.rows.is_empty() {
             context.projections.write_window(output.rows).await?;
         }
@@ -329,6 +343,15 @@ pub(super) async fn execute(
             lots,
             disposals: persist::disposal_rows(&resolved, &own, account),
         });
+    }
+    for book in &mut completion.lot_books {
+        let id = AccountId::new(&book.account_id);
+        if let Some(report) = reports
+            .iter_mut()
+            .find(|r| r.group.accounts().contains(&id))
+        {
+            report.attach(book)?;
+        }
     }
     completion.activity_issues = activity_issues.into_iter().collect();
     Ok(completion)
@@ -416,7 +439,11 @@ struct FoldStep {
 /// outbound transfers, stored lots and disposals tell which way a transfer
 /// moved, stored rejections keep the activities the last fold rejected out of
 /// the flows.
+#[derive(Default)]
 struct StoredInputs {
+    groups: Vec<engine::AccountCurrency>,
+    native_lots: Vec<engine::model::LotRecord>,
+    native_disposals: Vec<KernelDisposal>,
     disposals: Vec<KernelDisposal>,
     lots: Vec<engine::model::LotRecord>,
     rejected: Vec<Diagnostic>,
@@ -427,11 +454,7 @@ async fn stored_inputs(
     accounts: &BTreeMap<String, NaiveDate>,
 ) -> Result<StoredInputs> {
     if accounts.is_empty() {
-        return Ok(StoredInputs {
-            disposals: Vec::new(),
-            lots: Vec::new(),
-            rejected: Vec::new(),
-        });
+        return Ok(StoredInputs::default());
     }
     let mut stored_disposals: Vec<LotDisposal> = Vec::new();
     let mut stored_lots = Vec::new();
@@ -440,9 +463,25 @@ async fn stored_inputs(
         stored_lots.extend(context.lots.get_all_lots_for_account(account).await?);
     }
     let ids: Vec<String> = accounts.keys().cloned().collect();
+    let groups = engine::AccountCurrency::groups(
+        &context.resolved.facts,
+        &accounts.keys().map(AccountId::new).collect(),
+    );
+    let native = |id: &str| {
+        groups
+            .iter()
+            .any(|group| group.accounts().contains(&AccountId::new(id)))
+    };
+    let lots = super::rows::stored_lots(&stored_lots);
+    let disposals = super::rows::stored_disposals(&stored_disposals);
+    stored_lots.retain(|l| native(&l.account_id));
+    stored_disposals.retain(|d| native(&d.account_id));
     Ok(StoredInputs {
-        disposals: super::rows::stored_disposals(&stored_disposals),
-        lots: super::rows::stored_lots(&stored_lots),
+        native_lots: super::rows::account_lots(&stored_lots)?,
+        native_disposals: super::rows::account_disposals(&stored_disposals)?,
+        groups,
+        disposals,
+        lots,
         rejected: context
             .projections
             .activity_issues(&ids)?
@@ -513,6 +552,7 @@ fn run_window(
     fold: Option<FoldStep>,
     revalue: &[Writer],
     stored: &StoredInputs,
+    reports: &mut [NativeBook],
 ) -> Result<WindowOutput> {
     let fx = engine::FxResolver {
         surface: &resolved.surfaces.fx,
@@ -534,7 +574,11 @@ fn run_window(
     };
     let refold: &[Writer] = fold.as_ref().map_or(&[], |(_, _, active)| active);
     let mut rows = Vec::new();
-    if !refold.is_empty() || !revalue.is_empty() {
+    if refold.is_empty() && revalue.is_empty() {
+        for report in reports {
+            report.fold(resolved, window, &resolved.surfaces, &mut [])?;
+        }
+    } else {
         let assets: BTreeSet<&String> = refold
             .iter()
             .chain(revalue)
@@ -548,6 +592,9 @@ fn run_window(
             rows.extend(refold_rows(
                 resolved, &surfaces, window, bundle, seed, active,
             ));
+        }
+        for report in reports {
+            report.fold(resolved, window, &surfaces, &mut rows)?;
         }
         if !revalue.is_empty() {
             rows.extend(revalue_rows(
@@ -697,7 +744,7 @@ fn revalue_rows(
         Some(&valued(active)),
     );
     let base = resolved.facts.policy().base_currency.as_str();
-    Ok(active
+    let mut rows: Vec<_> = active
         .iter()
         .map(|writer| {
             let first_day = writer.from.max(window.start);
@@ -715,5 +762,23 @@ fn revalue_rows(
                     .collect(),
             }
         })
-        .collect())
+        .collect();
+    for group in &stored.groups {
+        let r = engine::Resolved {
+            facts: &resolved.facts,
+            ledger: &resolved.ledger,
+            surfaces,
+            range: window,
+        };
+        native::revalue(
+            r,
+            group,
+            &seed,
+            &bundle,
+            &stored.native_lots,
+            &stored.native_disposals,
+            &mut rows,
+        )?;
+    }
+    Ok(rows)
 }

@@ -599,6 +599,7 @@ mod tests {
 
     fn lot(id: &str) -> LotRecord {
         LotRecord {
+            account_performance: None,
             id: id.to_string(),
             account_id: "acc1".to_string(),
             asset_id: "AAPL".to_string(),
@@ -632,6 +633,7 @@ mod tests {
 
     fn disposal(id: &str) -> LotDisposal {
         LotDisposal {
+            account_performance: None,
             id: id.to_string(),
             lot_id: "lot-1".to_string(),
             account_id: "acc1".to_string(),
@@ -657,6 +659,7 @@ mod tests {
 
     fn valuation(day: u32, total: i64) -> DailyAccountValuation {
         DailyAccountValuation {
+            account_performance: Some("native-day".into()),
             id: format!("acc1_{}", date(day)),
             account_id: "acc1".to_string(),
             valuation_date: date(day),
@@ -1012,7 +1015,10 @@ mod tests {
             .get_historical_valuations("acc1", None, None)
             .unwrap()
             .iter()
-            .map(|v| v.valuation_date)
+            .map(|v| {
+                assert_eq!(v.account_performance.as_deref(), Some("native-day"));
+                v.valuation_date
+            })
             .collect();
         assert_eq!(valued, vec![date(2), date(3), date(4), date(6)]);
         assert_eq!(

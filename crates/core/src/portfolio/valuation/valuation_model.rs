@@ -525,6 +525,9 @@ pub struct DailyCashBalance {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct DailyAccountValuation {
+    /// Lossless account reporting facts for foreign accounts, decoded only on native reads.
+    #[serde(skip)]
+    pub account_performance: Option<String>,
     pub id: String,
     pub account_id: String,
     pub valuation_date: NaiveDate,

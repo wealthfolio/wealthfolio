@@ -3103,6 +3103,7 @@ mod tests {
 
     fn valuation_row_on(account_id: &str, date: NaiveDate) -> DailyAccountValuation {
         DailyAccountValuation {
+            account_performance: None,
             id: format!("{}_{}", account_id, date),
             account_id: account_id.to_string(),
             valuation_date: date,
@@ -4059,6 +4060,7 @@ mod tests {
     /// Builds a synthetic short-lot record with a configurable remaining quantity.
     fn short_lot(remaining: Decimal) -> LotRecord {
         LotRecord {
+            account_performance: None,
             id: "short-lot".to_string(),
             account_id: "business".to_string(),
             asset_id: "aapl".to_string(),
@@ -4095,6 +4097,7 @@ mod tests {
         let proceeds = quantity * price - fee;
         let cost = quantity * dec!(20);
         LotDisposal {
+            account_performance: None,
             id: "cover-disposal".to_string(),
             lot_id: "short-lot".to_string(),
             account_id: "business".to_string(),
