@@ -47,6 +47,7 @@
   "appearance_system": "System",
   "appearance_light": "Light",
   "appearance_dark": "Dark",
+  "theme_not_in_app": "{{theme}} isn't in this app yet. It shows as {{fallback}} here, and your choice is kept.",
   "general": "General",
   "base_currency": "Base Currency",
   "timezone": "Timezone",

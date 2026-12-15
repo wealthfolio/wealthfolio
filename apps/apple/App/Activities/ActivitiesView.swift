@@ -17,46 +17,49 @@ struct ActivitiesView: View {
     var body: some View {
         @Bindable var model = model
         List {
-            if let message = model.errorMessage {
-                Text(message).foregroundStyle(Theme.destructive)
-            }
-            if model.activities.isEmpty, !model.isLoading {
-                ContentUnavailableView {
-                    EmptyStateLabel(L10n.t("native:no_activities_title"), icon: "ph-list-bullets")
+            Group {
+                if let message = model.errorMessage {
+                    Text(message).foregroundStyle(Theme.destructive)
                 }
-            }
-            ForEach(model.activities, id: \.id) { activity in
-                Button {
-                    editing = EditTarget(activity: activity)
-                } label: {
-                    ActivityRow(activity: activity, timeZone: app.timeZone)
-                }
-                .foregroundStyle(.primary)
-                // The form would save other types (transfers, splits…) as a
-                // different type; they are edited on desktop.
-                .disabled(ActivityKind(rawValue: activity.activityType) == nil)
-                .swipeActions {
-                    Button(role: .destructive) {
-                        pendingDelete = activity
-                    } label: {
-                        Label(L10n.t("native:delete"), ph: "ph-trash", size: 20)
+                if model.activities.isEmpty, !model.isLoading {
+                    ContentUnavailableView {
+                        EmptyStateLabel(L10n.t("native:no_activities_title"), icon: "ph-list-bullets")
                     }
                 }
-                .onAppear {
-                    if activity.id == model.activities.last?.id {
-                        Task {
-                            guard let core = app.core else { return }
-                            await model.loadMore(core: core)
+                ForEach(model.activities, id: \.id) { activity in
+                    Button {
+                        editing = EditTarget(activity: activity)
+                    } label: {
+                        ActivityRow(activity: activity, timeZone: app.timeZone)
+                    }
+                    .foregroundStyle(.primary)
+                    // The form would save other types (transfers, splits…) as a
+                    // different type; they are edited on desktop.
+                    .disabled(ActivityKind(rawValue: activity.activityType) == nil)
+                    .swipeActions {
+                        Button(role: .destructive) {
+                            pendingDelete = activity
+                        } label: {
+                            Label(L10n.t("native:delete"), ph: "ph-trash", size: 20)
+                        }
+                    }
+                    .onAppear {
+                        if activity.id == model.activities.last?.id {
+                            Task {
+                                guard let core = app.core else { return }
+                                await model.loadMore(core: core)
+                            }
                         }
                     }
                 }
+                if model.isLoading {
+                    ProgressView().frame(maxWidth: .infinity)
+                }
             }
-            if model.isLoading {
-                ProgressView().frame(maxWidth: .infinity)
-            }
+            .themeRows()
         }
         .searchable(text: $model.keyword, prompt: L10n.t("native:search_activities"))
-        .signaturePage()
+        .themePage()
         .navigationTitle(L10n.t("native:tab.activities"))
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
@@ -195,7 +198,7 @@ struct ActivityFormView: View {
                 Section { Text(message).foregroundStyle(Theme.destructive) }
             }
         }
-        .signaturePage()
+        .themePage()
         .navigationTitle(model.isEditing ? L10n.t("native:edit") : L10n.t("native:add_activity"))
         .task(id: model.symbolQuery) {
             try? await Task.sleep(for: .milliseconds(350))

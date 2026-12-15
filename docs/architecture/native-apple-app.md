@@ -24,7 +24,7 @@ built yet.
 | Mac updates keep the existing update address and signing key, not Sparkle.                                            | Decided  |
 | Add-ons run in a web view using the web app's own host code. See [add-ons](../../apps/apple/docs/addons.md).          | Built    |
 | Everything people can do in the Tauri app on the same device works in the native app before it replaces it.           | Decided  |
-| All eight themes come along. Today only Signature is built.                                                           | Decided  |
+| All eight themes come along. Today Signature, Classic and Ember are built.                                            | Decided  |
 | Phosphor icons and the web app's translations.                                                                        | Built    |
 | The rules below for tokens, components, the ratchet, routes, refreshes, tests and performance.                        | Proposed |
 
@@ -133,25 +133,31 @@ new data arrives, and a cancelled load is not shown as an error.
 
 ### Tokens
 
-**Today.** [`Theme.swift`](../../apps/apple/App/Components/Theme.swift) holds
-colors copied by hand from the Signature theme. The copy is already wrong in one
-place: Net Worth uses Classic's gold (`#AD8301`, dark `#D0A215`) instead of
-Signature's (`#AA8C3E`, dark `#D4B66A`). There are tokens for one radius and one
-inset, and the web's type scale (`textXS`, `textSM` and so on), which every
-screen uses. The colors are constants, so the app can't switch theme, and the
-bridge passes only light or dark mode to Swift.
+**Today.** [`Theme.swift`](../../apps/apple/App/Components/Theme.swift) is what
+every screen reads: `Theme.card`, `Theme.textSM` and so on. The names are the
+web's roles. The values come from the active theme, held by
+[`ThemeStore`](../../apps/apple/App/Themes/ThemeStore.swift), so a screen is
+drawn again when the profile's theme, font or gain colours change. Nothing is
+restarted and no screen is rebuilt.
 
-**Proposed.**
+[`generate-themes.py`](../../apps/apple/scripts/generate-themes.py) writes each
+theme's colours and card from the web definitions to
+[`GeneratedThemes.swift`](../../apps/apple/App/Themes/GeneratedThemes.swift),
+which is committed. Classic is the base there too: a theme inherits Classic's
+value for any role it leaves out. `generate-themes.py --check` fails when the
+committed file is stale.
 
-- Extend [`theme-generate.mjs`](../../apps/frontend/scripts/theme-generate.mjs)
-  to write the Swift colors of all eight themes from the same definitions.
-  Commit the output, so `pnpm themes:check` catches a stale copy on any machine.
-- Keep role names the same as on the web: `gain`, `loss`, `success` and
-  `destructive` stay separate even where the colors match.
-- Write the type, spacing and radius scales by hand in Swift. On iPhone and iPad
-  they follow Apple's text styles, so that text grows with the user's setting.
-  The Mac uses the web's own sizes: its styles of the same names are 2 to 4
-  points smaller, which reads smaller than the desktop app.
+The type scale (`textXS`, `textSM` and so on) is written by hand. There is one
+radius, the card's, and one inset.
+
+**Still to do.**
+
+- Run `generate-themes.py --check` with `pnpm themes:check` and in the macOS
+  job, so a stale copy fails on any machine. Today it is run by hand. It is a
+  script of its own rather than part of
+  [`theme-generate.mjs`](../../apps/frontend/scripts/theme-generate.mjs); fold
+  it in if one generator is preferred.
+- Write the spacing and control radius scales by hand in Swift.
 - Large figures, such as the portfolio total, use a scaled size. Today they are
   fixed at 34 or 36 points and ignore the setting.
 
@@ -161,27 +167,35 @@ Profiles that finished onboarding before version 3.12 without picking a theme
 were kept on Classic with the Mono font. Shipping Signature alone would change
 how the app looks for them, so every theme comes along.
 
-| Part of a theme                            | In the native app                            |
-| ------------------------------------------ | -------------------------------------------- |
-| Colors, light and dark, including charts   | Generated from the web definitions           |
-| Card corners, border and shadow            | Generated                                    |
-| Card title size, spacing and capitals      | Generated                                    |
-| Font: Sans, Serif or Mono                  | Apple's fonts, which grow with the text size |
-| Buttons, switches, inputs and glass effect | Apple's controls, tinted with the theme      |
+Signature, Classic and Ember are built. Cupertino, Newspaper, Cyber, Terminal
+and Poster are not: a profile saved on one of them shows Signature and keeps its
+choice, as an unknown ID does on the web. Settings lists that theme under its
+name and never changes it unless the user picks another.
 
-- Make colors switchable before adding more screens. About 160 places read a
-  `Theme` constant today. Keep the names, and let each color resolve from the
-  theme in the SwiftUI environment.
-- Add the saved theme, font, gain and loss colors to the bridge's settings.
-- **Gain and loss colors are required before the switch.** Someone who chose red
-  for gains must not see green gains. There are three choices: green up, red up,
-  and red up with blue down. Each changes the `gain` and `loss` roles in every
-  theme.
-- A theme ID this version doesn't know shows Signature and stays stored, as on
-  the web.
-- Finish Signature and Classic first. Then check the other six for readability
-  in both modes, using the pairs the web checks in
-  `e2e/design-system/colors.spec.ts`.
+| Part of a theme                            | In the native app                               |
+| ------------------------------------------ | ----------------------------------------------- |
+| Colors, light and dark, including charts   | Generated from the web definitions              |
+| Card corners, border and shadow            | Generated, except glass cards (below)           |
+| Card title size, spacing and capitals      | Not yet: the same in every theme                |
+| Font: Sans, Serif or Mono                  | Apple's fonts, which grow with the text size    |
+| Gain and loss colors                       | Green up, red up, or red up with blue down      |
+| Buttons, switches, inputs and glass effect | Apple's controls; not yet tinted with the theme |
+
+- **Glass cards.** Signature's cards are glassy in the native app: a see-through
+  fill, a rim that is brighter along the top and 26-point corners. Cupertino
+  takes the same card when it is built. This is the native app's own look,
+  decided in `generate-themes.py`; the other themes draw the web's card.
+- **Why a store and not the environment.** Colors keep their names and stay
+  plain `Color` values, which gradients, shadows and charts need, so about 370
+  call sites did not change. The store is one per app, as the open profile is.
+- The bridge's settings carry the saved theme, font and gain colors, and can
+  save them. Picking a theme also sets the font it suggests, as on the web.
+- Add-on pages are web pages and still receive only light or dark.
+- A debug build has a "Design system" screen in Settings that shows every shared
+  component in any theme, mode, font and gain colors.
+- To add a theme: put its ID in `PORTED` in `generate-themes.py`, run the
+  script, then check it for readability in both modes, using the pairs the web
+  checks in `e2e/design-system/colors.spec.ts`.
 
 ### Components
 
@@ -196,9 +210,10 @@ pickers, tab bar and toolbar. Build our own only for what Apple doesn't have:
 - amount and currency fields
 - empty, loading and error states
 
-Most of these exist in `App/Components`. None has a preview. Each one needs
-previews for light, dark, the largest text size, Arabic, hidden amounts and its
-empty or error state.
+Most of these exist in `App/Components`, and the debug "Design system" screen
+shows them together. None has a preview. Each one needs previews for light,
+dark, the largest text size, Arabic, hidden amounts and its empty or error
+state.
 
 ### Ratchet
 

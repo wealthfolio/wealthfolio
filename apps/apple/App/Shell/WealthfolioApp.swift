@@ -33,12 +33,7 @@ struct WealthfolioApp: App {
         // Named, so the Mac finds the window's saved size again: the name it
         // makes up otherwise changes with every launch.
         WindowGroup(id: "main") {
-            RootView()
-                #if os(macOS)
-                // Text that names no size, such as a form's, is 13 points on
-                // the Mac; the desktop app's is 14.
-                .font(Theme.textSM)
-                #endif
+            ThemedRoot(app: app)
                 .preferredColorScheme(colorScheme)
                 .task { await app.start() }
                 .modifier(AddonHostLifecycle(app: app, addons: addons))
@@ -65,6 +60,35 @@ struct WealthfolioApp: App {
         case "dark": .dark
         default: nil
         }
+    }
+}
+
+/// The app's screens in the open profile's theme and font. With no profile
+/// open (the launcher, a locked profile) they take the defaults.
+private struct ThemedRoot: View {
+    let app: AppModel
+
+    /// What the theme is built from, so it is applied when any part changes.
+    private var saved: [String?] {
+        [app.settings?.themeId, app.settings?.gainColors, app.settings?.font]
+    }
+
+    var body: some View {
+        RootView()
+            #if os(macOS)
+            // Text that names no size, such as a form's, is 13 points on
+            // the Mac; the desktop app's is 14.
+            .font(Theme.textSM)
+            #endif
+            // Text that names no font, such as a form's, takes the chosen one.
+            .fontDesign(Theme.fontDesign)
+            .onChange(of: saved, initial: true) {
+                ThemeStore.shared.apply(
+                    themeId: app.settings?.themeId,
+                    gainColors: app.settings?.gainColors,
+                    font: app.settings?.font
+                )
+            }
     }
 }
 

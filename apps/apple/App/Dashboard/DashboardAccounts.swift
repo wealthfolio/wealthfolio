@@ -9,7 +9,6 @@ struct DashboardAccounts: View {
     @Environment(AppModel.self) private var app
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.horizontalSizeClass) private var sizeClass
-    @Environment(\.colorScheme) private var colorScheme
     let model: InvestmentsModel
     let period: PortfolioPeriod
     @AppStorage("dashboard-accounts-grouped") private var grouped = true
@@ -33,7 +32,7 @@ struct DashboardAccounts: View {
             } else {
                 ProgressView()
                     .frame(maxWidth: .infinity, minHeight: 140)
-                    .glassCard()
+                    .card(padding: 0)
             }
         }
         .opacity(model.valuation.isStale ? 0.5 : 1)
@@ -108,7 +107,7 @@ struct DashboardAccounts: View {
         .multilineTextAlignment(.center)
         .frame(maxWidth: .infinity, minHeight: 80)
         .padding(inset)
-        .glassCard()
+        .card(padding: 0)
     }
 
     private func groupCard(_ group: AccountList.Group) -> some View {
@@ -163,16 +162,11 @@ struct DashboardAccounts: View {
                         }
                     }
                 }
-                // Lighter than the glass in light, darker in dark, so the
-                // lines between and inside its rows still show.
-                .background(
-                    colorScheme == .dark ? Color.black.opacity(0.25) : Theme.card.opacity(0.6),
-                    in: RoundedRectangle(cornerRadius: GlassCardSurface.radius - Self.wellMargin, style: .continuous)
-                )
+                .cardWell(margin: Self.wellMargin)
                 .padding([.horizontal, .bottom], Self.wellMargin)
             }
         }
-        .glassCard()
+        .card(padding: 0)
     }
 
     /// The card's side padding, clear of its round corners.
@@ -194,7 +188,7 @@ struct DashboardAccounts: View {
             accountRow(row, isNested: false)
                 .padding(.horizontal, inset)
                 .padding(.vertical, 16)
-                .glassCard()
+                .card(padding: 0)
         }
         .buttonStyle(.plain)
     }
@@ -301,12 +295,7 @@ private struct AccountSummaryRow<Accessory: View>: View {
         let tightening: CGFloat = isNested ? -0.1 : -0.3
         HStack(spacing: 0) {
             if let icon {
-                PhIcon(icon, size: 18)
-                    .foregroundStyle(Theme.mutedForeground)
-                    .frame(width: 36, height: 36)
-                    .background(Theme.foreground.opacity(0.06), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                    .padding(.trailing, 12)
-                    .accessibilityHidden(true)
+                IconTile(icon).padding(.trailing, 12)
             }
             let layout = isStacked
                 ? AnyLayout(VStackLayout(alignment: .leading, spacing: 6))

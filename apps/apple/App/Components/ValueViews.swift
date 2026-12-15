@@ -69,6 +69,25 @@ struct GainText: View {
     }
 }
 
+/// A gain percentage on a pill tinted with its colour, as the web's badge
+/// variant.
+struct GainBadge: View {
+    @Environment(AppModel.self) private var app
+    let percent: Decimal?
+
+    var body: some View {
+        let color = GainText.color(for: percent)
+        Text(app.formatter.percent(percent))
+            .monospacedDigit()
+            .foregroundStyle(color)
+            .lineLimit(1)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 2)
+            .frame(minWidth: 60)
+            .background(Capsule().fill(color.opacity(0.12)))
+    }
+}
+
 struct ErrorStateView: View {
     let message: String
     let retry: () -> Void

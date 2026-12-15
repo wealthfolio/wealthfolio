@@ -17,7 +17,8 @@ apps/apple/
   project.yml                 XcodeGen spec (the .xcodeproj is generated, not committed)
   App/                        SwiftUI app shared by the iOS and macOS targets
     Shell/                    @main app, root view (launch → onboarding → tabs)
-    Components/               amounts and gains (privacy-aware), states, period picker, chart
+    Components/               Theme (what screens draw with), cards, amounts and gains (privacy-aware), states, period picker, chart
+    Themes/                   theme tokens, the active theme (ThemeStore); GeneratedThemes.swift is generated
     Onboarding/ Dashboard/ Holdings/ Accounts/ Activities/ Performance/ Settings/
     Resources/                asset catalog; Localizable.xcstrings is generated here
   WealthfolioKit/             Swift package: bindings, session, view models, formatting
@@ -29,6 +30,7 @@ apps/apple/
     generate-swift-bindings.sh  bindings only (any host)
     generate-string-catalog.py  web locales → Localizable.xcstrings
     generate-icons.py         web's Phosphor icons → Assets.xcassets/Phosphor (committed)
+    generate-themes.py        web's theme definitions → App/Themes/GeneratedThemes.swift (committed)
 ```
 
 ## Build and run on a Mac

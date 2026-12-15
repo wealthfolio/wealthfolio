@@ -42,32 +42,35 @@ private struct CurrencyList: View {
 
     var body: some View {
         List {
-            if query.isEmpty {
-                Section {
-                    LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 3), spacing: 8) {
-                        ForEach(CurrencyList.popular, id: \.self) { code in
-                            tile(selected: code == selection) { choose(code) } label: {
-                                Text(verbatim: code).font(Theme.textBase.weight(.semibold))
+            Group {
+                if query.isEmpty {
+                    Section {
+                        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 3), spacing: 8) {
+                            ForEach(CurrencyList.popular, id: \.self) { code in
+                                tile(selected: code == selection) { choose(code) } label: {
+                                    Text(verbatim: code).font(Theme.textBase.weight(.semibold))
+                                }
+                                .accessibilityLabel(Text(verbatim: CurrencyList.name(for: code) ?? code))
                             }
-                            .accessibilityLabel(Text(verbatim: CurrencyList.name(for: code) ?? code))
+                            tile(selected: false) { searchFocused = true } label: {
+                                Label(L10n.t("ui:currency.more"), ph: "ph-magnifying-glass", size: 18)
+                                    .font(Theme.textBase.weight(.semibold))
+                            }
                         }
-                        tile(selected: false) { searchFocused = true } label: {
-                            Label(L10n.t("ui:currency.more"), ph: "ph-magnifying-glass", size: 18)
-                                .font(Theme.textBase.weight(.semibold))
-                        }
+                        .listRowInsets(EdgeInsets())
+                        .listRowBackground(Color.clear)
+                    } header: {
+                        ListSectionTitle(L10n.t("ui:currency.popular"))
                     }
-                    .listRowInsets(EdgeInsets())
-                    .listRowBackground(Color.clear)
-                } header: {
-                    ListSectionTitle(L10n.t("ui:currency.popular"))
+                }
+                Section {
+                    ForEach(matches, id: \.self) { code in
+                        Button { choose(code) } label: { row(code) }
+                            .accessibilityAddTraits(code == selection ? .isSelected : [])
+                    }
                 }
             }
-            Section {
-                ForEach(matches, id: \.self) { code in
-                    Button { choose(code) } label: { row(code) }
-                        .accessibilityAddTraits(code == selection ? .isSelected : [])
-                }
-            }
+            .themeRows()
         }
         .overlay {
             if matches.isEmpty {
@@ -77,7 +80,7 @@ private struct CurrencyList: View {
             }
         }
         .searchable(text: $query, isPresented: $searchFocused, prompt: L10n.t("ui:currency.searchAll"))
-        .signaturePage()
+        .themePage()
         .navigationTitle(title)
     }
 

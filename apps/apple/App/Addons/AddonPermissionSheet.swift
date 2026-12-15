@@ -34,74 +34,77 @@ struct AddonPermissionSheet: View {
     var body: some View {
         NavigationStack {
             List {
-                Section {
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text(verbatim: manifest.name).font(Theme.textXL.weight(.semibold))
-                        HStack(spacing: 8) {
-                            Text(verbatim: "v\(manifest.version)")
-                            if let author = manifest.author, !author.isEmpty {
-                                Text(verbatim: L10n.t("settings:addon_card_by", author))
-                            }
-                        }
-                        .font(Theme.textNote)
-                        .foregroundStyle(Theme.mutedForeground)
-                        if let description = manifest.description, !description.isEmpty {
-                            Text(verbatim: description).font(Theme.textCallout)
-                        }
-                    }
-                    .padding(.vertical, 4)
-                }
-
-                Section {
-                    Label(accessSummary, ph: functionCount > 8 ? "ph-warning" : "ph-info")
-                        .foregroundStyle(functionCount > 8 ? Theme.destructive : functionCount > 3 ? Theme.warning : Theme.foreground)
-                }
-
-                Section {
-                    if manifest.consentPermissions.isEmpty {
-                        Text(L10n.t("settings:addon_permission_none_detected"))
-                            .foregroundStyle(Theme.mutedForeground)
-                    }
-                    ForEach(manifest.consentPermissions, id: \.category) { permission in
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text(verbatim: Self.categoryName(permission.category)).font(Theme.textBase.weight(.medium))
-                            Text(verbatim: Self.categoryDescription(permission))
-                                .font(Theme.textNote)
-                                .foregroundStyle(Theme.mutedForeground)
-                            ForEach(permission.functions, id: \.name) { function in
-                                Label(
-                                    Self.functionName(category: permission.category, name: function.name),
-                                    ph: function.isDetected && !function.isDeclared ? "ph-warning" : "ph-check",
-                                    size: 13
-                                )
-                                .font(Theme.textNote)
-                                .foregroundStyle(function.isDetected && !function.isDeclared ? Theme.warning : Theme.foreground)
-                            }
-                        }
-                        .padding(.vertical, 2)
-                    }
-                } header: {
-                    ListSectionTitle(L10n.t("settings:addon_permission_list_title"))
-                }
-
-                if !manifest.networkHosts.isEmpty {
+                Group {
                     Section {
-                        ForEach(manifest.networkHosts, id: \.self) { host in
-                            Toggle(isOn: binding(for: host)) {
-                                VStack(alignment: .leading) {
-                                    Text(verbatim: host).font(Theme.textBase.monospaced())
-                                    Text(approvedHosts.contains(host)
-                                        ? L10n.t("settings:addon_permission_approved")
-                                        : L10n.t("settings:addon_permission_denied"))
-                                        .font(Theme.textXS)
-                                        .foregroundStyle(Theme.mutedForeground)
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text(verbatim: manifest.name).font(Theme.textXL.weight(.semibold))
+                            HStack(spacing: 8) {
+                                Text(verbatim: "v\(manifest.version)")
+                                if let author = manifest.author, !author.isEmpty {
+                                    Text(verbatim: L10n.t("settings:addon_card_by", author))
                                 }
                             }
+                            .font(Theme.textNote)
+                            .foregroundStyle(Theme.mutedForeground)
+                            if let description = manifest.description, !description.isEmpty {
+                                Text(verbatim: description).font(Theme.textCallout)
+                            }
+                        }
+                        .padding(.vertical, 4)
+                    }
+
+                    Section {
+                        Label(accessSummary, ph: functionCount > 8 ? "ph-warning" : "ph-info")
+                            .foregroundStyle(functionCount > 8 ? Theme.destructive : functionCount > 3 ? Theme.warning : Theme.foreground)
+                    }
+
+                    Section {
+                        if manifest.consentPermissions.isEmpty {
+                            Text(L10n.t("settings:addon_permission_none_detected"))
+                                .foregroundStyle(Theme.mutedForeground)
+                        }
+                        ForEach(manifest.consentPermissions, id: \.category) { permission in
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text(verbatim: Self.categoryName(permission.category)).font(Theme.textBase.weight(.medium))
+                                Text(verbatim: Self.categoryDescription(permission))
+                                    .font(Theme.textNote)
+                                    .foregroundStyle(Theme.mutedForeground)
+                                ForEach(permission.functions, id: \.name) { function in
+                                    Label(
+                                        Self.functionName(category: permission.category, name: function.name),
+                                        ph: function.isDetected && !function.isDeclared ? "ph-warning" : "ph-check",
+                                        size: 13
+                                    )
+                                    .font(Theme.textNote)
+                                    .foregroundStyle(function.isDetected && !function.isDeclared ? Theme.warning : Theme.foreground)
+                                }
+                            }
+                            .padding(.vertical, 2)
                         }
                     } header: {
-                        ListSectionTitle(L10n.t("settings:addon_permission_network_hosts"))
+                        ListSectionTitle(L10n.t("settings:addon_permission_list_title"))
+                    }
+
+                    if !manifest.networkHosts.isEmpty {
+                        Section {
+                            ForEach(manifest.networkHosts, id: \.self) { host in
+                                Toggle(isOn: binding(for: host)) {
+                                    VStack(alignment: .leading) {
+                                        Text(verbatim: host).font(Theme.textBase.monospaced())
+                                        Text(approvedHosts.contains(host)
+                                            ? L10n.t("settings:addon_permission_approved")
+                                            : L10n.t("settings:addon_permission_denied"))
+                                            .font(Theme.textXS)
+                                            .foregroundStyle(Theme.mutedForeground)
+                                    }
+                                }
+                            }
+                        } header: {
+                            ListSectionTitle(L10n.t("settings:addon_permission_network_hosts"))
+                        }
                     }
                 }
+                .themeRows()
             }
             .navigationTitle(L10n.t("settings:addon_permission_list_title"))
             #if os(iOS)

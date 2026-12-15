@@ -276,9 +276,9 @@ private struct ClassHoldingsView: View {
     var body: some View {
         Group {
             if let holdings = model.holdings.value {
-                List(holdings, id: \.assetId) { row($0) }
+                List(holdings, id: \.assetId) { row($0).themeRows() }
                     .listStyle(.plain)
-                    .signaturePage()
+                    .themePage()
             } else if let message = model.holdings.errorMessage {
                 ErrorStateView(message: message) { Task { await load() } }
             } else {

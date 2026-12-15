@@ -5,48 +5,115 @@ import UIKit
 import AppKit
 #endif
 
-/// The Signature theme's tokens (`apps/frontend/src/themes/definitions/signature.css`):
-/// a pale grey page, near-white cards lifted by a hairline and soft shadows,
-/// charcoal actions, and green kept to gains.
+/// What every screen draws with: the active theme's colours and card, the
+/// type scale in the chosen font, and the few values that are the app's own.
+/// The names are the web's roles (`apps/frontend/src/themes/definitions`).
+///
+/// The values come from `ThemeStore`, so a view that reads one is drawn again
+/// when the profile's theme, gain colours or font changes.
+@MainActor
 enum Theme {
+    /// The active theme.
+    static var tokens: ThemeTokens { ThemeStore.shared.tokens }
+
     // The web's type scale (`globals.css`). iPhone and iPad use the system style
     // nearest to each step, which follows the text size setting. The Mac's
     // styles of the same names are 2 to 4 points smaller, so it uses the web's
     // own sizes.
     #if os(macOS)
-    static let text2XS = Font.system(size: 11)
-    static let textXS = Font.system(size: 12)
-    static let textNote = Font.system(size: 12)
-    static let textSM = Font.system(size: 14)
-    static let textCallout = Font.system(size: 14)
-    static let textBase = Font.system(size: 16)
-    static let textXL = Font.system(size: 20)
-    static let text2XL = Font.system(size: 24)
-    static let textDisplay = Font.system(size: 32)
+    static var text2XS: Font { .system(size: 11, design: fontDesign) }
+    static var textXS: Font { .system(size: 12, design: fontDesign) }
+    static var textNote: Font { .system(size: 12, design: fontDesign) }
+    static var textSM: Font { .system(size: 14, design: fontDesign) }
+    static var textCallout: Font { .system(size: 14, design: fontDesign) }
+    static var textBase: Font { .system(size: 16, design: fontDesign) }
+    static var textXL: Font { .system(size: 20, design: fontDesign) }
+    static var text2XL: Font { .system(size: 24, design: fontDesign) }
+    static var textDisplay: Font { .system(size: 32, design: fontDesign) }
     #else
-    static let text2XS = Font.caption2
-    static let textXS = Font.caption
-    static let textNote = Font.footnote
-    static let textSM = Font.subheadline
-    static let textCallout = Font.callout
-    static let textBase = Font.body
-    static let textXL = Font.title3
-    static let text2XL = Font.title2
-    static let textDisplay = Font.title
+    static var text2XS: Font { .system(.caption2, design: fontDesign) }
+    static var textXS: Font { .system(.caption, design: fontDesign) }
+    static var textNote: Font { .system(.footnote, design: fontDesign) }
+    static var textSM: Font { .system(.subheadline, design: fontDesign) }
+    static var textCallout: Font { .system(.callout, design: fontDesign) }
+    static var textBase: Font { .system(.body, design: fontDesign) }
+    static var textXL: Font { .system(.title3, design: fontDesign) }
+    static var text2XL: Font { .system(.title2, design: fontDesign) }
+    static var textDisplay: Font { .system(.title, design: fontDesign) }
     #endif
+
+    /// The chosen font: Apple's sans, serif or monospaced.
+    static var fontDesign: Font.Design { ThemeStore.shared.font.design }
 
     /// "Wealthfolio" beside the logo.
     static let wordmark = Font.system(size: 20, weight: .bold, design: .serif)
 
-    static let pageTop = Color(light: 0xFAFAFA, dark: 0x121213)
-    static let pageBottom = Color(light: 0xF6F6F6, dark: 0x0D0D0E)
-    static let card = Color(light: 0xFDFDFD, dark: 0x1A1A1C)
-    static let foreground = Color(light: 0x121212, dark: 0xF4F4F5)
-    static let mutedForeground = Color(light: 0x5C5C5C, dark: 0xA3A3A8)
-    static let border = Color(light: 0xECECEC, dark: 0x262629)
-    static let secondary = Color(light: 0xE8E8E8, dark: 0x28282B)
+    static var pageTop: Color { tokens.pageTop }
+    static var pageBottom: Color { tokens.pageBottom }
+    static var card: Color { tokens.card }
+    static var foreground: Color { tokens.foreground }
+    static var mutedForeground: Color { tokens.mutedForeground }
+    static var border: Color { tokens.border }
+    static var secondary: Color { tokens.secondary }
     /// Under the pointer, or picked with the keyboard.
-    static let accent = Color(light: 0xEBEBEB, dark: 0x29292C)
+    static var accent: Color { tokens.accent }
+    static var primary: Color { tokens.primary }
+    static var primaryForeground: Color { tokens.primaryForeground }
+    static var warning: Color { tokens.warning }
+    /// Statuses and errors. Gains and losses take these hues, but which one
+    /// follows the gain colours setting, so the two pairs stay apart.
+    static var success: Color { tokens.success }
+    static var destructive: Color { tokens.destructive }
+    static var muted: Color { tokens.muted }
+    static var info: Color { tokens.info }
+    /// Tooltips and popovers, over cards.
+    static var popover: Color { tokens.popover }
+
+    /// A gain and a loss of a price or value (`--gain` and `--loss` in
+    /// `globals.css`): green up, red up, or red up with blue down.
+    static var gain: Color {
+        ThemeStore.shared.gainColors == .greenUp ? tokens.success : tokens.destructive
+    }
+
+    static var loss: Color {
+        switch ThemeStore.shared.gainColors {
+        case .greenUp: tokens.destructive
+        case .redUp: tokens.success
+        case .redUpBlueDown: tokens.lossBlue
+        }
+    }
+
+    /// The value chart and wash of each dashboard page. Investments turns to
+    /// `loss` below zero.
+    static var investments: Color { tokens.investments ?? gain }
+    static var netWorth: Color { tokens.netWorth }
+    static var spending: Color { tokens.spending }
+    /// Spending's bars, top to bottom.
+    static var spendingBar: [Color] { [tokens.spendingDeep.opacity(0.95), tokens.spendingMid.opacity(0.7)] }
+
+    /// The chart palette, in order.
+    static var chart: [Color] { tokens.chart }
+    static var chart1: Color { tokens.chart[0] }
+    static var chart2: Color { tokens.chart[1] }
+    static var chart3: Color { tokens.chart[2] }
+    static var chart4: Color { tokens.chart[3] }
+    static var chart5: Color { tokens.chart[4] }
+    static var chart6: Color { tokens.chart[5] }
+    static var chart7: Color { tokens.chart[6] }
+    static var chart8: Color { tokens.chart[7] }
+    static var chart9: Color { tokens.chart[8] }
+    static var chartStone: Color { tokens.chartStone }
+
+    /// The segmented control's thumb.
+    static var thumb: Color { tokens.thumb }
+
+    static var cardRadius: CGFloat { tokens.cardRadius }
+    nonisolated static let pageInset: CGFloat = 16
+
+    // The app's own, the same in every theme.
+
+    /// Money moved to savings in Spending's figures.
+    static let saving = Color(light: 0x6B8E54, dark: 0x6B8E54)
     /// Around a profile's picture under the pointer, or the one picked.
     static let avatarGlow = Color(light: 0xC09A5B, dark: 0xE2BD75).opacity(0.7)
     /// The moulded rim around a profile's picture.
@@ -68,48 +135,6 @@ enum Theme {
     static let avatarRimLight = Color(light: 0xFFFFFF, dark: 0xFFF6E8).opacity(0.6)
     static let avatarRimShade = Color(light: 0x67566B, dark: 0x2D243B).opacity(0.35)
     static let avatarShadow = Color(light: 0x66513E, dark: 0x000000).opacity(0.25)
-    static let primary = Color(light: 0x2A2A2A, dark: 0xF5F5F5)
-    static let primaryForeground = Color(light: 0xFFFFFF, dark: 0x0B0B0B)
-    static let gain = Color(light: 0x357941, dark: 0x86C09C)
-    static let loss = Color(light: 0xB3261E, dark: 0xF08A7E)
-    /// The value chart and wash of each dashboard page. Investments turns to
-    /// `loss` below zero.
-    static let investments = Color(light: 0x357941, dark: 0x86C09C)
-    static let netWorth = Color(light: 0xAA8C3E, dark: 0xD4B66A)
-    static let spending = chart1
-    static let warning = Color(light: 0x8A5A12, dark: 0xE8B262)
-    /// Statuses and errors. Gain and loss share these hues today but are kept
-    /// apart, as on the web, so a red-up gain setting can swap only them.
-    static let success = Color(light: 0x357941, dark: 0x86C09C)
-    static let destructive = Color(light: 0xB3261E, dark: 0xF08A7E)
-    static let muted = Color(light: 0xECECEC, dark: 0x202022)
-    static let info = Color(light: 0x5B3FC4, dark: 0xB3A3F7)
-    /// Tooltips and popovers, over cards.
-    static let popover = Color(light: 0xFFFFFF, dark: 0x212123)
-
-    /// Money moved to savings in Spending's figures.
-    static let saving = Color(light: 0x6B8E54, dark: 0x6B8E54)
-    /// Spending's bars, top to bottom.
-    static let spendingBar = [chart1.opacity(0.95), chart4.opacity(0.7)]
-
-    /// The chart palette, in order.
-    static let chart1 = Color(light: 0x4F6B92, dark: 0x8EA6CF)
-    static let chart2 = Color(light: 0xB89A4C, dark: 0xD4B66A)
-    static let chart3 = Color(light: 0x8E7CB3, dark: 0xB2A3D9)
-    static let chart4 = Color(light: 0x7B96C9, dark: 0xA8BEE8)
-    static let chart5 = Color(light: 0xB74583, dark: 0xDB7FAE)
-    static let chart6 = Color(light: 0x2F4F73, dark: 0x5F80B0)
-    static let chart7 = Color(light: 0xD2B98A, dark: 0xE8D3A6)
-    static let chart8 = Color(light: 0x9C998E, dark: 0xA8A59B)
-    static let chart9 = Color(light: 0xB3A2CC, dark: 0xCDBFE8)
-    static let chartStone = Color(light: 0xCFCCC6, dark: 0x5A5650)
-    static let chart = [chart1, chart2, chart3, chart4, chart5, chart6, chart7, chart8, chart9]
-
-    /// The segmented control's glass thumb.
-    static let thumb = Color(light: 0xFFFFFF, dark: 0x2C2C30)
-
-    static let cardRadius: CGFloat = 16
-    static let pageInset: CGFloat = 16
 }
 
 extension Color {
@@ -168,61 +193,95 @@ struct PageBackground: View {
     }
 }
 
-/// A card: near-white, a half-pixel hairline and soft layered shadows in
-/// light; a step lighter than the page with a glass rim in dark.
+/// A card, as the active theme draws it: filled, edged and shadowed as on the
+/// web, or the native app's glass.
 struct CardSurface: ViewModifier {
-    @Environment(\.colorScheme) private var colorScheme
     var padding: CGFloat
 
     func body(content: Content) -> some View {
-        let dark = colorScheme == .dark
-        let shape = RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous)
         content
             .padding(padding)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background {
-                shape
-                    .fill(Theme.card)
-                    .shadow(color: .black.opacity(dark ? 0.3 : 0.03), radius: 1, y: 1)
-                    .shadow(color: .black.opacity(dark ? 0.45 : 0.06), radius: dark ? 16 : 12, y: dark ? 10 : 6)
-            }
-            .overlay {
-                shape.strokeBorder(dark ? Color.white.opacity(0.07) : Color.black.opacity(0.05), lineWidth: 0.5)
-            }
+            .background { CardBackground() }
+            .overlay { CardRim() }
     }
 }
 
-/// A slightly glassy card, after the web's Cupertino cards: a see-through
-/// fill that takes a little of the page's tone, a rim brighter along the top,
-/// rounder corners and a short shadow. Only the page's wash sits behind a
-/// card, so it needs no blur. In dark the fill is nearly the card's own and
-/// the rim a thin line, since light edges read much stronger on black.
-struct GlassCardSurface: ViewModifier {
-    static let radius: CGFloat = 26
+/// A card's fill and shadow.
+///
+/// Glass, after the web's Cupertino cards, is a see-through fill that takes a
+/// little of the page's tone, with a short shadow. Only the page's wash sits
+/// behind a card, so it needs no blur. In dark the fill is nearly the card's
+/// own, since a pale pane reads much stronger on black.
+private struct CardBackground: View {
     @Environment(\.colorScheme) private var colorScheme
 
-    func body(content: Content) -> some View {
+    var body: some View {
+        let tokens = Theme.tokens
         let dark = colorScheme == .dark
-        let shape = RoundedRectangle(cornerRadius: Self.radius, style: .continuous)
-        content
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background {
-                shape
-                    .fill(dark ? Theme.card.opacity(0.9) : .white.opacity(0.72))
-                    .shadow(color: .black.opacity(dark ? 0.3 : 0.04), radius: 1, y: 1)
-                    .shadow(color: .black.opacity(dark ? 0.4 : 0.08), radius: 10, y: 6)
+        let shape = RoundedRectangle(cornerRadius: tokens.cardRadius, style: .continuous)
+        switch tokens.cardSurface {
+        case .glass:
+            shape
+                .fill(dark ? tokens.card.opacity(0.9) : .white.opacity(0.72))
+                .shadow(color: .black.opacity(dark ? 0.3 : 0.04), radius: 1, y: 1)
+                .shadow(color: .black.opacity(dark ? 0.4 : 0.08), radius: 10, y: 6)
+        case .solid:
+            // One filled shape under the card for each layer of its shadow.
+            let shadows = dark ? tokens.cardShadowDark : tokens.cardShadow
+            ZStack {
+                ForEach(shadows.indices, id: \.self) { index in
+                    shape.fill(tokens.card)
+                        .shadow(color: shadows[index].color, radius: shadows[index].radius, y: shadows[index].y)
+                }
+                shape.fill(tokens.card)
             }
-            .overlay {
-                shape.strokeBorder(
-                    LinearGradient(
-                        colors: dark
-                            ? [.white.opacity(0.12), .white.opacity(0.04)]
-                            : [.white, .white.opacity(0.45)],
-                        startPoint: .top, endPoint: .bottom
-                    ),
-                    lineWidth: dark ? 0.5 : 1
-                )
+        }
+    }
+}
+
+/// A card's edge: glass has a rim that is brighter along the top, a thin
+/// line in dark; a solid card has the theme's border, if it has one.
+private struct CardRim: View {
+    @Environment(\.colorScheme) private var colorScheme
+
+    var body: some View {
+        let tokens = Theme.tokens
+        let dark = colorScheme == .dark
+        let shape = RoundedRectangle(cornerRadius: tokens.cardRadius, style: .continuous)
+        switch tokens.cardSurface {
+        case .glass:
+            shape.strokeBorder(
+                LinearGradient(
+                    colors: dark
+                        ? [.white.opacity(0.12), .white.opacity(0.04)]
+                        : [.white, .white.opacity(0.45)],
+                    startPoint: .top, endPoint: .bottom
+                ),
+                lineWidth: dark ? 0.5 : 1
+            )
+        case .solid:
+            if let border = tokens.cardBorder {
+                shape.strokeBorder(border, lineWidth: 1)
             }
+        }
+    }
+}
+
+/// A panel set into a card, such as an open group's accounts: lighter than
+/// the card in light and darker in dark, so lines inside it still show. Its
+/// corners follow the card's, `margin` points in.
+private struct CardWell: View {
+    @Environment(\.colorScheme) private var colorScheme
+    let margin: CGFloat
+
+    var body: some View {
+        let tokens = Theme.tokens
+        let fill: Color = switch tokens.cardSurface {
+        case .glass: colorScheme == .dark ? .black.opacity(0.25) : tokens.card.opacity(0.6)
+        case .solid: tokens.pageTop.opacity(0.6)
+        }
+        RoundedRectangle(cornerRadius: max(0, tokens.cardRadius - margin), style: .continuous).fill(fill)
     }
 }
 
@@ -242,18 +301,25 @@ extension View {
         modifier(CardSurface(padding: padding))
     }
 
-    func glassCard() -> some View {
-        modifier(GlassCardSurface())
-    }
-
     /// A dashboard card: 12 points inside on a phone, 16 elsewhere, as on the
     /// web. `sides` pads only the sides, for a card whose rows pad themselves.
     func dashboardCard(sides: Bool = false) -> some View {
         modifier(DashboardCardSurface(sides: sides))
     }
 
-    /// Lists and forms on the Signature page instead of the grouped grey.
-    func signaturePage() -> some View {
+    /// A panel set into a card, `margin` points from the card's edge.
+    func cardWell(margin: CGFloat) -> some View {
+        background { CardWell(margin: margin) }
+    }
+
+    /// A list's or form's rows on the theme's card, with its lines between
+    /// them. Goes on the rows, or on a `Group` around them.
+    func themeRows() -> some View {
+        listRowBackground(Theme.card).listRowSeparatorTint(Theme.border)
+    }
+
+    /// Lists and forms on the theme's page instead of the grouped grey.
+    func themePage() -> some View {
         scrollContentBackground(.hidden)
             .background(PageBackground())
     }

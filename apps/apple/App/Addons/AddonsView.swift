@@ -30,29 +30,32 @@ struct AddonsView: View {
 
     var body: some View {
         List {
-            Section {
-                Picker(selection: $tab) {
-                    Text(L10n.t("settings:addons_tab_installed")).tag(Tab.installed)
-                    Text(L10n.t("settings:addons_tab_available")).tag(Tab.available)
-                } label: { EmptyView() }
-                    .pickerStyle(.segmented)
-                    .listRowBackground(Color.clear)
-                    .listRowInsets(EdgeInsets())
+            Group {
+                Section {
+                    Picker(selection: $tab) {
+                        Text(L10n.t("settings:addons_tab_installed")).tag(Tab.installed)
+                        Text(L10n.t("settings:addons_tab_available")).tag(Tab.available)
+                    } label: { EmptyView() }
+                        .pickerStyle(.segmented)
+                        .listRowBackground(Color.clear)
+                        .listRowInsets(EdgeInsets())
+                }
+                if let errorMessage {
+                    Section { Text(verbatim: errorMessage).foregroundStyle(Theme.destructive) }
+                }
+                switch tab {
+                case .installed: installedSection
+                case .available: storeSection
+                }
+                Section {
+                    Text(L10n.t("settings:addons_security_message"))
+                        .font(Theme.textNote)
+                        .foregroundStyle(Theme.mutedForeground)
+                }
             }
-            if let errorMessage {
-                Section { Text(verbatim: errorMessage).foregroundStyle(Theme.destructive) }
-            }
-            switch tab {
-            case .installed: installedSection
-            case .available: storeSection
-            }
-            Section {
-                Text(L10n.t("settings:addons_security_message"))
-                    .font(Theme.textNote)
-                    .foregroundStyle(Theme.mutedForeground)
-            }
+            .themeRows()
         }
-        .signaturePage()
+        .themePage()
         .navigationTitle(L10n.t("settings:addons"))
         .toolbar {
             ToolbarItem(placement: .primaryAction) {

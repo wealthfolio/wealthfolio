@@ -80,7 +80,7 @@ extension SpendingCategoryAmount {
         }
     }
 
-    var tint: Color {
+    @MainActor var tint: Color {
         kind == .savings ? Theme.saving : Color(stored: color) ?? Theme.spending
     }
 }

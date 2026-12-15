@@ -13,29 +13,32 @@ struct OnboardingView: View {
     var body: some View {
         NavigationStack {
             Form {
-                Section {
-                    VStack(alignment: .leading, spacing: 10) {
-                        Text(L10n.t("native:welcome_title"))
-                            .font(.largeTitle.weight(.bold))
-                            .tracking(-0.8)
-                            .foregroundStyle(Theme.foreground)
-                            .fixedSize(horizontal: false, vertical: true)
-                        Text(L10n.t("native:welcome_message"))
-                            .foregroundStyle(Theme.mutedForeground)
+                Group {
+                    Section {
+                        VStack(alignment: .leading, spacing: 10) {
+                            Text(L10n.t("native:welcome_title"))
+                                .font(.largeTitle.weight(.bold))
+                                .tracking(-0.8)
+                                .foregroundStyle(Theme.foreground)
+                                .fixedSize(horizontal: false, vertical: true)
+                            Text(L10n.t("native:welcome_message"))
+                                .foregroundStyle(Theme.mutedForeground)
+                        }
+                        .padding(.top, 24)
+                        .listRowBackground(Color.clear)
+                        .listRowInsets(EdgeInsets(top: 0, leading: 4, bottom: 8, trailing: 4))
                     }
-                    .padding(.top, 24)
-                    .listRowBackground(Color.clear)
-                    .listRowInsets(EdgeInsets(top: 0, leading: 4, bottom: 8, trailing: 4))
+                    Section {
+                        CurrencyPicker(title: L10n.t("native:base_currency"), selection: $currency)
+                        TimezonePicker(selection: $timezone)
+                    }
+                    if let errorMessage {
+                        Section { Text(errorMessage).foregroundStyle(Theme.destructive) }
+                    }
                 }
-                Section {
-                    CurrencyPicker(title: L10n.t("native:base_currency"), selection: $currency)
-                    TimezonePicker(selection: $timezone)
-                }
-                if let errorMessage {
-                    Section { Text(errorMessage).foregroundStyle(Theme.destructive) }
-                }
+                .themeRows()
             }
-            .signaturePage()
+            .themePage()
             .safeAreaInset(edge: .bottom) {
                 Button {
                     Task { await save() }
@@ -89,21 +92,24 @@ private struct TimezoneList: View {
 
     var body: some View {
         List(identifiers, id: \.self) { identifier in
-            Button {
-                selection = identifier
-                dismiss()
-            } label: {
-                HStack {
-                    Text(verbatim: identifier).foregroundStyle(.primary)
-                    Spacer()
-                    if identifier == selection {
-                        PhIcon("ph-check", size: 16).foregroundStyle(.tint)
+            Group {
+                Button {
+                    selection = identifier
+                    dismiss()
+                } label: {
+                    HStack {
+                        Text(verbatim: identifier).foregroundStyle(.primary)
+                        Spacer()
+                        if identifier == selection {
+                            PhIcon("ph-check", size: 16).foregroundStyle(.tint)
+                        }
                     }
                 }
             }
+            .themeRows()
         }
         .searchable(text: $query)
-        .signaturePage()
+        .themePage()
         .navigationTitle(L10n.t("native:timezone"))
     }
 }

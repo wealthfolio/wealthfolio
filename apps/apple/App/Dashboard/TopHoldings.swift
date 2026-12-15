@@ -164,7 +164,7 @@ struct TopHoldingsCard: View {
                     .foregroundStyle(Theme.foreground)
                 HStack(spacing: 8) {
                     GainText(amount: gain.amount, percent: nil, currency: holding.baseCurrency, showsCurrency: false)
-                    PercentBadge(value: gain.percent)
+                    GainBadge(percent: gain.percent)
                 }
                 .font(Theme.textSM)
             }
@@ -220,23 +220,5 @@ struct TopHoldingsCard: View {
         if let option = holding.option { return option.underlying }
         guard let symbol = holding.symbol, !symbol.isEmpty else { return holding.name ?? holding.localCurrency }
         return symbol.split(separator: ".").first.map(String.init) ?? symbol
-    }
-}
-
-/// A gain percentage on a tinted pill, as the web's badge variant.
-private struct PercentBadge: View {
-    @Environment(AppModel.self) private var app
-    let value: Decimal?
-
-    var body: some View {
-        let color = GainText.color(for: value)
-        Text(app.formatter.percent(value))
-            .monospacedDigit()
-            .foregroundStyle(color)
-            .lineLimit(1)
-            .padding(.horizontal, 8)
-            .padding(.vertical, 2)
-            .frame(minWidth: 60)
-            .background(Capsule().fill(color.opacity(0.12)))
     }
 }

@@ -11,30 +11,33 @@ struct AccountsView: View {
         @Bindable var model = model
         LoadStateView(state: model.state, retry: reload) { accounts in
             List {
-                if accounts.isEmpty {
-                    ContentUnavailableView {
-                        EmptyStateLabel(L10n.t("native:no_accounts_title"), icon: "ph-bank")
-                    } description: {
-                        Text(L10n.t("native:no_accounts_message"))
-                    }
-                }
-                ForEach(model.groups) { group in
-                    Section {
-                        ForEach(group.accounts, id: \.id) { account in
-                            NavigationLink {
-                                AccountDetailView(accountId: account.id)
-                            } label: {
-                                AccountRow(account: account, value: model.values[account.id])
-                            }
+                Group {
+                    if accounts.isEmpty {
+                        ContentUnavailableView {
+                            EmptyStateLabel(L10n.t("native:no_accounts_title"), icon: "ph-bank")
+                        } description: {
+                            Text(L10n.t("native:no_accounts_message"))
                         }
-                    } header: {
-                        if let title = group.title { ListSectionTitle(title) }
                     }
+                    ForEach(model.groups) { group in
+                        Section {
+                            ForEach(group.accounts, id: \.id) { account in
+                                NavigationLink {
+                                    AccountDetailView(accountId: account.id)
+                                } label: {
+                                    AccountRow(account: account, value: model.values[account.id])
+                                }
+                            }
+                        } header: {
+                            if let title = group.title { ListSectionTitle(title) }
+                        }
+                    }
+                    Toggle(L10n.t("native:show_archived"), isOn: $model.showsArchived)
                 }
-                Toggle(L10n.t("native:show_archived"), isOn: $model.showsArchived)
+                .themeRows()
             }
         }
-        .signaturePage()
+        .themePage()
         .navigationTitle(L10n.t("native:accounts"))
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
@@ -108,56 +111,59 @@ struct AccountDetailView: View {
         @Bindable var model = model
         LoadStateView(state: model.state, retry: reload) { snapshot in
             List {
-                Section {
-                    VStack(alignment: .leading, spacing: 6) {
-                        AmountText(value: snapshot.valuation.totalValue, currency: snapshot.valuation.baseCurrency)
-                            .font(.system(size: 34, weight: .regular))
-                            .tracking(-0.5)
-                        GainText(
-                            amount: snapshot.performance.gain,
-                            percent: snapshot.performance.presentedReturn?.value,
-                            currency: snapshot.performance.currency
+                Group {
+                    Section {
+                        VStack(alignment: .leading, spacing: 6) {
+                            AmountText(value: snapshot.valuation.totalValue, currency: snapshot.valuation.baseCurrency)
+                                .font(.system(size: 34, weight: .regular))
+                                .tracking(-0.5)
+                            GainText(
+                                amount: snapshot.performance.gain,
+                                percent: snapshot.performance.presentedReturn?.value,
+                                currency: snapshot.performance.currency
+                            )
+                            .font(Theme.textSM)
+                        }
+                        PeriodPicker(period: $model.period)
+                        ValueChart(
+                            points: snapshot.history.chartPoints,
+                            format: { app.formatter.compactAmount($0, currency: snapshot.valuation.baseCurrency) }
                         )
-                        .font(Theme.textSM)
                     }
-                    PeriodPicker(period: $model.period)
-                    ValueChart(
-                        points: snapshot.history.chartPoints,
-                        format: { app.formatter.compactAmount($0, currency: snapshot.valuation.baseCurrency) }
-                    )
-                }
-                .listRowSeparator(.hidden)
+                    .listRowSeparator(.hidden)
 
-                Section {
-                    LabeledContent(L10n.t("native:account_type"), value: Labels.accountType(snapshot.account.accountType))
-                    LabeledContent(L10n.t("native:currency"), value: snapshot.account.currency)
-                    LabeledContent(L10n.t("native:tracking_mode"), value: Labels.trackingMode(snapshot.account.trackingMode))
-                    if let group = snapshot.account.group {
-                        LabeledContent(L10n.t("native:group"), value: group)
-                    }
-                    if let last = snapshot.history.last {
-                        LabeledContent(L10n.t("native:net_contribution")) {
-                            AmountText(value: last.netContribution, currency: snapshot.valuation.baseCurrency)
+                    Section {
+                        LabeledContent(L10n.t("native:account_type"), value: Labels.accountType(snapshot.account.accountType))
+                        LabeledContent(L10n.t("native:currency"), value: snapshot.account.currency)
+                        LabeledContent(L10n.t("native:tracking_mode"), value: Labels.trackingMode(snapshot.account.trackingMode))
+                        if let group = snapshot.account.group {
+                            LabeledContent(L10n.t("native:group"), value: group)
+                        }
+                        if let last = snapshot.history.last {
+                            LabeledContent(L10n.t("native:net_contribution")) {
+                                AmountText(value: last.netContribution, currency: snapshot.valuation.baseCurrency)
+                            }
                         }
                     }
-                }
 
-                Section {
-                    if snapshot.recentActivities.isEmpty {
-                        Text(L10n.t("native:no_activities_title")).foregroundStyle(.secondary)
+                    Section {
+                        if snapshot.recentActivities.isEmpty {
+                            Text(L10n.t("native:no_activities_title")).foregroundStyle(.secondary)
+                        }
+                        ForEach(snapshot.recentActivities, id: \.id) { activity in
+                            ActivityRow(activity: activity, timeZone: app.timeZone)
+                        }
+                    } header: {
+                        ListSectionTitle(L10n.t("native:recent_activities"))
                     }
-                    ForEach(snapshot.recentActivities, id: \.id) { activity in
-                        ActivityRow(activity: activity, timeZone: app.timeZone)
-                    }
-                } header: {
-                    ListSectionTitle(L10n.t("native:recent_activities"))
-                }
 
-                if let deleteError {
-                    Section { Text(deleteError).foregroundStyle(Theme.destructive) }
+                    if let deleteError {
+                        Section { Text(deleteError).foregroundStyle(Theme.destructive) }
+                    }
                 }
+                .themeRows()
             }
-            .signaturePage()
+            .themePage()
             .navigationTitle(snapshot.account.name)
             .toolbar {
                 ToolbarItem(placement: .primaryAction) {
@@ -279,7 +285,7 @@ struct AccountFormView: View {
                 Section { Text(message).foregroundStyle(Theme.destructive) }
             }
         }
-        .signaturePage()
+        .themePage()
         .navigationTitle(model.isEditing ? L10n.t("native:edit") : L10n.t("native:add_account"))
         .toolbar {
             ToolbarItem(placement: .cancellationAction) {

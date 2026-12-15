@@ -31,6 +31,23 @@ extension Label where Title == Text, Icon == PhIcon {
     }
 }
 
+/// An icon on a soft rounded tile, at the leading edge of a card's row.
+struct IconTile: View {
+    let icon: String
+
+    init(_ icon: String) {
+        self.icon = icon
+    }
+
+    var body: some View {
+        PhIcon(icon, size: 18)
+            .foregroundStyle(Theme.mutedForeground)
+            .frame(width: 36, height: 36)
+            .background(Theme.foreground.opacity(0.06), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .accessibilityHidden(true)
+    }
+}
+
 /// The icon for each account type (`account-type-icons.ts`); anything else
 /// gets the wallet.
 enum AccountTypeIcon {

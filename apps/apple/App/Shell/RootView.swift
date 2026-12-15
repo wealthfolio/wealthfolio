@@ -317,14 +317,17 @@ struct MoreView: View {
 
     var body: some View {
         List(MoreDestination.all(addonPages: addons.pages)) { destination in
-            NavigationLink {
-                destination.screen
-            } label: {
-                Label(destination.title, ph: destination.image, size: 22)
+            Group {
+                NavigationLink {
+                    destination.screen
+                } label: {
+                    Label(destination.title, ph: destination.image, size: 22)
+                }
             }
+            .themeRows()
         }
         .tint(Theme.foreground)
-        .signaturePage()
+        .themePage()
         .navigationTitle(L10n.t("common:layout.more"))
     }
 }
