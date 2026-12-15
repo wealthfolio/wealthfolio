@@ -59,15 +59,20 @@ pub(super) fn finalize_attribution(
         recompute_residual(result, history, baseline);
     }
     refresh_summary(result);
-    // For priced deliveries the lot breakdown explains the economic gain.
-    // Keep the diagnostic if it falls short. Pre-funding income precedes
-    // the return breakdown's start date and belongs to the headline only.
-    // A synthetic opening close also excludes first-day book movement.
-    if priced_transfer
+    if result.summary.amount.is_none() || result.amounts.flows != FlowKnowledge::Confirmed {
+        return;
+    }
+    // A funded return can start after the first income, and a synthetic
+    // opening close can exclude first-day book movement. The inception
+    // headline still spans the full history and its actual external flows.
+    if !transfers.complete && baseline == Baseline::Inception {
+        if let Some(end) = result.amounts.end_value {
+            let a = &result.attribution;
+            result.summary.amount = Some(end - a.contributions + a.distributions);
+        }
+    } else if (priced_transfer || !transfers.complete)
         && !(baseline == Baseline::Inception && opening == super::Opening::Close)
-        && result.summary.amount.is_some()
         && result.amounts.start_date.is_none()
-        && result.amounts.flows == FlowKnowledge::Confirmed
     {
         result.summary.amount = result.amounts.gain.or(result.summary.amount);
     }
@@ -747,7 +752,7 @@ fn transfer_market_movement(
                 movement.fx_effect += base - price;
             }
             let local = inputs
-                .delivery_fx
+                .transfer_fx
                 .get(&event.id)
                 .and_then(|rate| arith::div(value, rate.round_dp(STORED_PRECISION)))
                 .map(|entry| local - entry);
@@ -1265,6 +1270,7 @@ fn transfer_pair_effects(
         .map(|e| (e.source.as_str(), e))
         .collect();
     let mut warnings = Vec::new();
+    let mut complete = true;
     let mut fx_total = Decimal::ZERO;
     for pair in &inputs.effects.pairs {
         if !scope.contains(&pair.in_account) || !scope.contains(&pair.out_account) {
@@ -1301,10 +1307,7 @@ fn transfer_pair_effects(
         }
         // A cash balance between accounts still has FX exposure while in
         // transit. A security delivery carries its lots through the gap.
-        if pair.security
-            || (transfer_in.date == transfer_out.date
-                && transfer_in.currency == transfer_out.currency)
-        {
+        if pair.security {
             continue;
         }
         // A cut pair leaves principal in transit under the valuation rules.
@@ -1315,10 +1318,32 @@ fn transfer_pair_effects(
         }
         let priced = |leg: &EventEffect| leg.flow.map_or(Decimal::ZERO, |flow| flow.amount);
         let (in_base, out_base) = (priced(transfer_in), priced(transfer_out));
-        if in_base.is_zero() && out_base.is_zero() {
+        if transfer_in.currency != transfer_out.currency {
+            fx_total += in_base - out_base;
             continue;
         }
-        fx_total += in_base - out_base;
+        // Revalue the amount sent. A difference in principal is unexplained,
+        // even when the two legs also have different exchange rates.
+        let transit_fx = if transfer_out.currency == inputs.effects.base_currency
+            || transfer_in.date == transfer_out.date
+        {
+            Decimal::ZERO
+        } else {
+            let (Some(&sent), Some(&received)) = (
+                inputs.transfer_fx.get(&transfer_out.id),
+                inputs.transfer_fx.get(&transfer_in.id),
+            ) else {
+                continue;
+            };
+            let Some(change) = arith::proportional(out_base, received - sent, sent) else {
+                continue;
+            };
+            change
+        };
+        complete &= (in_base - out_base - transit_fx)
+            .round_dp(STORED_PRECISION)
+            .is_zero();
+        fx_total += transit_fx;
     }
     let effects = if fx_total.is_zero() {
         Vec::new()
@@ -1331,6 +1356,6 @@ fn transfer_pair_effects(
     EffectSet {
         effects,
         warnings,
-        complete: true,
+        complete,
     }
 }

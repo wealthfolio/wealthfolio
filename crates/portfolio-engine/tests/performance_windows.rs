@@ -1324,10 +1324,87 @@ fn idle_holdings_do_not_erase_cash_in_transit_fx() {
     }
 }
 
-fn cash_in_transit(mixed: bool) -> Pipeline {
+#[test]
+fn cash_in_transit_excludes_unexplained_principal_differences_from_fx() {
+    for (currency, receipt, expected_fx, gain) in [
+        ("USD", "2025-01-05", dec!(0), dec!(-5)),
+        ("CAD", "2025-01-05", dec!(-1), dec!(-4.7)),
+        ("USD", "2025-01-03", dec!(0), dec!(-5)),
+        // When both legs settle on the 3rd, only the 95 received sees the rate change.
+        ("CAD", "2025-01-03", dec!(-0.95), dec!(-4.7)),
+    ] {
+        let mut s = cash_transfer_scenario();
+        s.accounts[0].currency = currency.into();
+        for a in &mut s.activities {
+            if a.id != "cash" {
+                a.currency = Some(currency.into());
+            }
+        }
+        s.activities[3].amount = Some(Dec(dec!(95)));
+        s.activities[3].date = format!("{receipt}T11:00:00Z");
+        let p = Pipeline::from_scenario(&s);
+        let r = scope(&p, &["a", "b"], Window::default());
+        // Neither a fee nor a currency loss can be inferred from the missing 5.
+        assert_eq!(r.attribution.fx_effect, expected_fx, "{currency}");
+        assert_eq!(r.amounts.gain, Some(gain));
+        assert_eq!(r.summary.amount, Some(gain));
+        assert_eq!(r.data_quality.status, QualityStatus::Partial);
+        assert!(matches!(
+            r.data_quality.warnings.as_slice(),
+            [QualityNote::AttributionIncomplete { difference, .. }] if *difference == gain - expected_fx
+        ));
+        assert_eq!(r.attribution.fees, dec!(0));
+    }
+}
+
+#[test]
+fn cash_shortfall_keeps_income_before_the_first_deposit_in_the_headline() {
+    let p = pipeline(
+        r#"
+id: CASH-SHORTFALL-AFTER-INTEREST
+policy: { base_currency: USD, timezone: UTC, as_of: 2025-01-06 }
+accounts:
+  - { id: a, currency: USD }
+  - { id: b, currency: USD }
+activities:
+  - { id: interest, account: a, type: INTEREST, date: 2024-12-30T10:00:00Z, amount: 10 }
+  - { id: deposit, account: a, type: DEPOSIT, date: 2025-01-02T10:00:00Z, amount: 100 }
+  - { id: out, account: a, type: TRANSFER_OUT, date: 2025-01-03T10:00:00Z, amount: 100, source_group_id: g }
+  - { id: in, account: b, type: TRANSFER_IN, date: 2025-01-05T10:00:00Z, amount: 95, source_group_id: g }
+"#,
+    );
+    let ids = ["a", "b"].map(AccountId::new);
+    let lots = p.lots();
+    for profile in [
+        MeasureProfile::Dashboard,
+        MeasureProfile::Summary,
+        MeasureProfile::Full,
+    ] {
+        let r = measure_scope(
+            &p.inputs_for(&lots, profile),
+            "all",
+            &ids,
+            Window::default(),
+            profile,
+            false,
+        )
+        .unwrap();
+        // The return starts just before funding. The headline spans the whole history.
+        assert!(r.amounts.start_date.is_some());
+        assert_eq!(r.amounts.gain, Some(dec!(-5)));
+        assert_eq!(r.summary.amount, Some(dec!(5)), "{profile:?}");
+        if profile != MeasureProfile::Dashboard {
+            assert_eq!(r.attribution.income, dec!(10));
+            assert_eq!(r.attribution.fx_effect, dec!(0));
+            assert_eq!(r.data_quality.status, QualityStatus::Partial);
+        }
+    }
+}
+
+fn cash_transfer_scenario() -> Scenario {
     // 100 CAD stays inside the portfolio while its USD value falls by 1.
     // The idle USD balance keeps this below the quality warning threshold.
-    let mut s:Scenario = serde_yaml::from_str(
+    serde_yaml::from_str(
         r#"
 id: CASH-IN-TRANSIT
 policy: { base_currency: USD, timezone: UTC, as_of: 2025-01-06 }
@@ -1344,7 +1421,11 @@ fx_rates:
   - { from: CAD, to: USD, day: 2025-01-03, rate: 0.75 }
   - { from: CAD, to: USD, day: 2025-01-05, rate: 0.74 }
 "#,
-    ).unwrap();
+    ).unwrap()
+}
+
+fn cash_in_transit(mixed: bool) -> Pipeline {
+    let mut s = cash_transfer_scenario();
     if mixed {
         s.accounts
             .push(serde_yaml::from_str("{id: h, currency: USD, tracking_mode: HOLDINGS}").unwrap());

@@ -2728,6 +2728,30 @@ fn p_gain_is_end_value_less_net_flows() {
     );
 }
 
+/// Select a strict subset before asking the engine for any performance output.
+/// Require a positive quote by the first activity on each asset. An explicit
+/// zero-cash buy can add book value without a matching flow (NOM-TRADE-02).
+fn expects_reconciliation(s: &Scenario) -> bool {
+    let priced = |asset: &str, day| {
+        s.quotes
+            .iter()
+            .any(|q| q.asset == asset && q.day <= day && q.close.0 > Decimal::ZERO)
+    };
+    (s.intact_trades || s.id.starts_with("NOM-") || s.id.starts_with("EDGE-MIX-08"))
+        && s.activities.iter().all(|a| {
+            !(a.activity_type == "BUY" && a.amount == Some(Dec(Decimal::ZERO)))
+                && a.asset
+                    .as_ref()
+                    .is_none_or(|asset| priced(asset, parse_instant(&a.date).date_naive()))
+        })
+        && s.observed_snapshots.iter().all(|snapshot| {
+            snapshot
+                .positions
+                .iter()
+                .all(|p| p.average_cost.is_some() && priced(&p.asset, snapshot.date))
+        })
+}
+
 /// Prepare the inputs each caller requests. Dashboard skips cash FX, split
 /// history and pool replay. Summary and Full must agree down to the components.
 #[test]
@@ -2738,8 +2762,23 @@ fn p_profiles_agree_on_performance() {
     let mut mixed = 0;
     let mut bounded = 0;
     let mut generated = BTreeSet::new();
+    let mut chains = BTreeSet::new();
+    let mut generated_mixed = BTreeSet::new();
+    let mut dated_mixed = 0;
     let mut differences = Vec::new();
     for scenario in corpus() {
+        let intact = expects_reconciliation(&scenario);
+        // Empty and scheduled-only accounts have no measured period.
+        let trader = |id: &AccountId| {
+            scenario
+                .accounts
+                .iter()
+                .any(|a| a.id == id.as_str() && a.tracking_mode == "TRANSACTIONS")
+                && scenario.activities.iter().any(|a| {
+                    a.account == id.as_str()
+                        && parse_instant(&a.date).date_naive() <= scenario.policy.as_of
+                })
+        };
         let p = Pipeline::from_scenario(&scenario);
         let lots = p.lots();
         let scope = p.portfolio_scope();
@@ -2759,6 +2798,19 @@ fn p_profiles_agree_on_performance() {
                 start: spec.start,
                 end: spec.end,
             };
+            let has_transactions = scope.iter().any(trader);
+            let has_holdings = scenario.observed_snapshots.iter().any(|s| {
+                s.date <= scenario.policy.as_of && scope.iter().any(|id| id.as_str() == s.account)
+            });
+            // Mixed scopes deliberately omit accounts with a negative daily value.
+            let complete_scope = has_transactions
+                && (!has_holdings
+                    || scope
+                        .iter()
+                        .filter_map(|id| p.series.get(id))
+                        .flat_map(|series| &series.days)
+                        .filter(|day| window.contains(day.date))
+                        .all(|day| day.total_value_base >= Decimal::ZERO));
             for account in p.series.keys().map(Some).chain([None]) {
                 let id = format!(
                     "{} {} {}",
@@ -2766,13 +2818,18 @@ fn p_profiles_agree_on_performance() {
                     spec.label,
                     account.map_or("portfolio", AccountId::as_str)
                 );
+                let required = intact && account.map_or(complete_scope, trader);
+                let mixed_scope = account.is_none() && has_transactions && has_holdings;
                 let [dashboard, summary, full] =
                     inputs.each_ref().map(|(profile, input)| match account {
                         Some(a) => measure_account(input, a, window, *profile, false),
                         None => measure_scope(input, "portfolio", scope, window, *profile, false),
                     });
                 let Ok(full) = full else {
-                    assert!(dashboard.is_err() && summary.is_err(), "{id}");
+                    assert!(
+                        !required && dashboard.is_err() && summary.is_err(),
+                        "{id}: {full:?}"
+                    );
                     continue;
                 };
                 let dashboard = dashboard.unwrap();
@@ -2781,13 +2838,35 @@ fn p_profiles_agree_on_performance() {
                 assert_eq!(summary.amounts, full.amounts, "{id} Summary");
                 assert_eq!(summary.summary.amount, full.summary.amount, "{id}");
                 assert_eq!(summary.attribution, full.attribution, "{id}");
+                if required {
+                    let expected: &[QualityNote] = if mixed_scope {
+                        &[QualityNote::MixedScope]
+                    } else {
+                        &[]
+                    };
+                    for (profile, result) in [
+                        ("Dashboard", &dashboard),
+                        ("Summary", &summary),
+                        ("Full", &full),
+                    ] {
+                        assert_eq!(result.data_quality.warnings, expected, "{id} {profile}");
+                    }
+                }
                 let a = &full.amounts;
-                let (Some(start), Some(end), Some(inflow), Some(outflow)) =
-                    (a.start_value, a.end_value, a.money_in, a.money_out)
-                else {
-                    continue;
+                let expected = match (a.start_value, a.end_value, a.money_in, a.money_out) {
+                    (Some(start), Some(end), Some(inflow), Some(outflow)) => {
+                        end - start - inflow + outflow
+                    }
+                    // A mixed inception read reports separate gains, without dated holdings flows.
+                    _ if required && mixed_scope && window.start.is_none() => {
+                        assert_eq!(a.parts.len(), 2, "{id}");
+                        a.parts.iter().map(|part| part.gain).sum()
+                    }
+                    _ => {
+                        assert!(!required, "{id}: missing amounts {a:?}");
+                        continue;
+                    }
                 };
-                let expected = end - start - inflow + outflow;
                 assert!(
                     a.gain.is_some_and(|g| (g - expected).abs() <= cent),
                     "{id}: {a:?}"
@@ -2805,10 +2884,27 @@ fn p_profiles_agree_on_performance() {
                         .iter()
                         .any(|n| !matches!(n, QualityNote::MixedScope))
                 {
+                    assert!(
+                        !required,
+                        "{id}: unexpected exclusion {a:?} {:?}",
+                        full.summary
+                    );
                     continue;
                 }
-                if account.is_none() && scenario.id.starts_with("GEN-") {
-                    generated.insert(scenario.id.split('@').next().unwrap().to_owned());
+                if required && account.is_none() {
+                    let seed = scenario.id.split('@').next().unwrap();
+                    if seed.starts_with("GEN-CHAIN-") {
+                        if spec.label == "forwarded" {
+                            chains.insert(seed.to_owned());
+                        }
+                    } else if seed.starts_with("GEN-") {
+                        if mixed_scope {
+                            generated_mixed.insert(seed.to_owned());
+                        } else {
+                            generated.insert(seed.to_owned());
+                        }
+                    }
+                    dated_mixed += usize::from(mixed_scope && spec.start.is_some());
                 }
                 checked += 1;
                 portfolios += usize::from(account.is_none());
@@ -2829,6 +2925,13 @@ fn p_profiles_agree_on_performance() {
     }
     if !filtered() {
         let seeds = generate::generated_count();
+        assert_eq!(chains.len() as u64, seeds / 10, "forwarded chains");
+        assert!(dated_mixed > 0, "no dated mixed scope");
+        assert!(
+            seeds < 100 || generated_mixed.len() as u64 >= seeds / 50,
+            "only {} of {seeds} generated mixed portfolios reached reconciliation",
+            generated_mixed.len()
+        );
         assert!(
             seeds < 100 || generated.len() as u64 >= seeds / 10,
             "only {} of {seeds} generated portfolios reached reconciliation",
@@ -2900,7 +3003,7 @@ fn p_forwarded_sale_and_split_reconcile_independently() {
 /// with fewer than 208 seeds, independently of the complete-history filter.
 #[test]
 fn gen_0207_reports_the_unmatched_sale_instead_of_inventing_a_gain() {
-    let scenario: Scenario = serde_yaml::from_str(&generate::scenario_yaml(207)).unwrap();
+    let scenario: Scenario = serde_yaml::from_str(&generate::scenario_yaml(207).0).unwrap();
     for mut s in under_every_method([scenario]) {
         for with_sale in [true, false] {
             if !with_sale {
@@ -2928,16 +3031,15 @@ fn gen_0207_reports_the_unmatched_sale_instead_of_inventing_a_gain() {
                 "{}",
                 s.id
             );
-            let warning = r.data_quality.warnings.iter().find_map(|n| match n {
-                QualityNote::AttributionIncomplete { difference, .. } => Some(*difference),
-                _ => None,
-            });
             if with_sale {
                 assert_eq!(r.data_quality.status, QualityStatus::Partial);
-                assert!((warning.unwrap() - missing).abs() <= DUST);
+                assert!(matches!(
+                    r.data_quality.warnings.as_slice(),
+                    [QualityNote::AttributionIncomplete { difference, .. }] if (*difference - missing).abs() <= DUST
+                ));
             } else {
                 assert_eq!(r.data_quality.status, QualityStatus::Ok);
-                assert_eq!(warning, None);
+                assert!(r.data_quality.warnings.is_empty());
             }
         }
     }

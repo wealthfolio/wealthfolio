@@ -63,8 +63,8 @@ pub struct MeasureInputs<'a> {
     pub series: &'a BTreeMap<AccountId, ValuationSeries>,
     pub lots: &'a [LotRecord],
     pub disposals: &'a [LotDisposal],
-    /// Lot currency to base at delivery, even if the receiving account is in base.
-    pub(crate) delivery_fx: BTreeMap<EventId, Decimal>,
+    /// Currency to base for incoming lots and each leg of an internal cash transfer.
+    pub(crate) transfer_fx: BTreeMap<EventId, Decimal>,
     /// Broker-settled cash in base and the trade quantity it covers.
     pub(crate) settlements: BTreeMap<EventId, (Decimal, Decimal)>,
     /// Splits applied by each account's projection, independent of quote adjustment.

@@ -132,8 +132,8 @@ impl Ledger {
     }
 }
 
-/// One generated scenario, as YAML.
-pub fn scenario_yaml(seed: u64) -> String {
+/// One scenario and whether its trades keep the simulated quantities.
+pub fn scenario_yaml(seed: u64) -> (String, bool) {
     let mut rng = Rng::new(seed);
     let base = *rng.pick(&["USD", "USD", "CAD", "GBP"]);
     let start = 15 + rng.below(12);
@@ -185,6 +185,9 @@ pub fn scenario_yaml(seed: u64) -> String {
         id: 0,
         skip_buys: if rng.chance(25) { 1 + rng.below(2) } else { 0 },
     };
+    // A split in transit also breaks the simulated quantities: the sender
+    // has already delivered, and the receiver has no shares to split yet.
+    let mut intact = ledger.skip_buys == 0;
     // Signed units each trading account holds (negative: short).
     let mut held: BTreeMap<(usize, usize), i64> = BTreeMap::new();
     // Securities in transit: (arrival day, account, asset, signed units).
@@ -244,6 +247,7 @@ pub fn scenario_yaml(seed: u64) -> String {
                     }
                 }
                 for pending in arriving.iter_mut().filter(|p| p.2 == a) {
+                    intact = false;
                     pending.3 *= ratio as i64;
                 }
             }
@@ -674,13 +678,18 @@ pub fn scenario_yaml(seed: u64) -> String {
     yaml.push_str(&section("quotes", &quotes));
     yaml.push_str(&section("fx_rates", &fx));
     yaml.push_str(&section("observed_snapshots", &snapshots));
-    yaml
+    (yaml, intact)
+}
+
+/// The shared fixture schema carries no property-test metadata.
+pub fn scenario_yamls() -> impl Iterator<Item = String> {
+    scenarios_with_history().map(|(yaml, _)| yaml)
 }
 
 /// Keep existing seed numbers reproducible. Every ten random histories add
 /// one delivery chain where a sale precedes a same-day split. Vary prices,
 /// units and the split while keeping the two entry values easy to audit.
-pub fn scenario_yamls() -> impl Iterator<Item = String> {
+pub fn scenarios_with_history() -> impl Iterator<Item = (String, bool)> {
     let count = generated_count();
     (0..count).map(scenario_yaml).chain((0..count / 10).map(|seed| {
         let mut rng = Rng::new(seed);
@@ -693,7 +702,7 @@ pub fn scenario_yamls() -> impl Iterator<Item = String> {
         let cost = units * price;
         let proceeds = sold * sale;
         let close = sale / ratio;
-        format!(r#"
+        let yaml = format!(r#"
 id: GEN-CHAIN-{seed:04}
 title: Partial sale before a split on a transferred position
 intent: generated
@@ -722,6 +731,7 @@ fx_rates:
   - {{ from: USD, to: CAD, day: 2025-02-01, rate: 1.40 }}
 performance_windows:
   - {{ label: forwarded, accounts: [hub, exit], start: 2025-02-03, end: 2025-02-07 }}
-"#)
+"#);
+        (yaml, true)
     }))
 }
