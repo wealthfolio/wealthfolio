@@ -14,7 +14,13 @@ public final class ActivitiesModel {
     public private(set) var totalCount: Int64 = 0
     public private(set) var isLoading = false
     public private(set) var errorMessage: String?
+    /// The current search has answered: an empty list means there is nothing.
+    public private(set) var hasLoaded = false
     private var nextPage: Int64 = 0
+    /// Counts reloads. An answer is kept only if no reload started after its
+    /// request: cancelling a task does not stop a call already in the core,
+    /// so a slow search can answer after a newer one.
+    private var generation = 0
 
     public init(accountIds: [String]? = nil) {
         self.accountIds = accountIds
@@ -34,36 +40,41 @@ public final class ActivitiesModel {
 
     /// Reloads from the first page.
     public func reload(core: any WealthfolioCoreProtocol) async {
+        generation += 1
+        let current = generation
         isLoading = true
-        defer { isLoading = false }
         do {
             let page = try await core.searchActivities(query: query(page: 0))
+            guard current == generation else { return }
             activities = page.activities
             totalCount = page.totalCount
             nextPage = 1
             errorMessage = nil
-        } catch is CancellationError {
-            return
+            hasLoaded = true
         } catch {
-            errorMessage = displayMessage(for: error)
+            guard current == generation else { return }
+            if !(error is CancellationError) { errorMessage = displayMessage(for: error) }
         }
+        isLoading = false
     }
 
     /// Appends the next page; call when the last row appears.
     public func loadMore(core: any WealthfolioCoreProtocol) async {
         guard hasMore, !isLoading else { return }
+        let current = generation
         isLoading = true
-        defer { isLoading = false }
         do {
             let page = try await core.searchActivities(query: query(page: nextPage))
+            // A reload started meanwhile: this page belongs to the old list.
+            guard current == generation else { return }
             activities.append(contentsOf: page.activities)
             totalCount = page.totalCount
             nextPage += 1
-        } catch is CancellationError {
-            return
         } catch {
-            errorMessage = displayMessage(for: error)
+            guard current == generation else { return }
+            if !(error is CancellationError) { errorMessage = displayMessage(for: error) }
         }
+        isLoading = false
     }
 
     public func delete(_ activity: ActivityRecord, core: any WealthfolioCoreProtocol) async -> Bool {
@@ -128,6 +139,15 @@ public final class ActivityFormModel {
     public private(set) var isSaving = false
     public private(set) var errorMessage: String?
 
+    /// The form's number fields.
+    public enum Field: Hashable, Sendable {
+        case quantity, unitPrice, amount, fee
+    }
+
+    /// Fields on screen whose text is not a number. Each keeps its last
+    /// value, so nothing is saved until the text is put right or cleared.
+    public var invalidFields: Set<Field> = []
+
     public var symbolQuery = ""
     public private(set) var symbolMatches: [SymbolMatch] = []
     public private(set) var isSearching = false
@@ -139,15 +159,6 @@ public final class ActivityFormModel {
         // New activities start as a buy. The list opens the form only for the
         // types above, so an existing activity keeps its own.
         let kind = existing.flatMap { ActivityKind(rawValue: $0.activityType) } ?? .buy
-    /// The form's number fields.
-    public enum Field: Hashable, Sendable {
-        case quantity, unitPrice, amount, fee
-    }
-
-    /// Fields on screen whose text is not a number. Each keeps its last
-    /// value, so nothing is saved until the text is put right or cleared.
-    public var invalidFields: Set<Field> = []
-
         self.kind = kind
         // The picker shows the settings timezone; noon keeps the day stable.
         date = existing.flatMap { CalendarDay(instant: $0.date, in: timeZone)?.noon(in: timeZone) } ?? Date()

@@ -21,7 +21,7 @@ struct ActivitiesView: View {
                 if let message = model.errorMessage {
                     Text(message).foregroundStyle(Theme.destructive)
                 }
-                if model.activities.isEmpty, !model.isLoading {
+                if model.activities.isEmpty, model.hasLoaded, !model.isLoading, model.errorMessage == nil {
                     ContentUnavailableView {
                         EmptyStateLabel(L10n.t("native:no_activities_title"), icon: "ph-list-bullets")
                     }
