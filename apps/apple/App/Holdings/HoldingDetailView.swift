@@ -34,7 +34,7 @@ struct HoldingDetailView: View {
                         .minimumScaleFactor(0.6)
                     GainText(
                         amount: holding.totalGain?.base,
-                        percent: holding.totalGainPct,
+                        percent: holding.baseRatios.totalGain,
                         currency: holding.baseCurrency
                     )
                     .font(Theme.textSM)
@@ -79,10 +79,10 @@ struct HoldingDetailView: View {
                         figure("native:cost_basis", AmountText(value: cost.base, currency: holding.baseCurrency))
                     }
                     if let gain = holding.unrealizedGain {
-                        figure("native:unrealized_gain", GainText(amount: gain.base, percent: holding.unrealizedGainPct, currency: holding.baseCurrency))
+                        figure("native:unrealized_gain", GainText(amount: gain.base, percent: holding.baseRatios.unrealized, currency: holding.baseCurrency))
                     }
                     if let totalReturn = holding.totalReturn {
-                        figure("native:total_return", GainText(amount: totalReturn.base, percent: holding.totalReturnPct, currency: holding.baseCurrency))
+                        figure("native:total_return", GainText(amount: totalReturn.base, percent: holding.baseRatios.totalReturn, currency: holding.baseCurrency))
                     }
                     if let dayChange = holding.dayChange {
                         figure("native:day_change", GainText(amount: dayChange.base, percent: holding.dayChangePct, currency: holding.baseCurrency))

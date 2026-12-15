@@ -107,7 +107,7 @@ private struct HoldingRow: View {
                             .foregroundStyle(Theme.mutedForeground)
                     }
                 } else {
-                    GainText(amount: holding.totalGain?.base, percent: holding.totalGainPct, currency: holding.baseCurrency)
+                    GainText(amount: holding.totalGain?.base, percent: holding.baseRatios.totalGain, currency: holding.baseCurrency)
                         .font(Theme.textNote)
                 }
             }
