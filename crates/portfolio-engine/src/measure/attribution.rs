@@ -384,13 +384,20 @@ fn lot_units_on(
     )
 }
 
+struct LotMove<'a> {
+    from: &'a LotDisposal,
+    // No lot opens when all incoming shares go toward a cover.
+    to: Option<&'a LotRecord>,
+    held: Decimal,
+}
+
 /// Projection numbers the disposals and received lots in the same order.
 /// Stored rows can come back in any order. Only carry an unambiguous match.
 fn internal_lot_moves<'a>(
     inputs: &'a MeasureInputs<'_>,
     event: &EventEffect,
     scope: &[AccountId],
-) -> Option<Vec<(&'a LotDisposal, &'a LotRecord)>> {
+) -> Option<Vec<LotMove<'a>>> {
     if !event.realizes || !matches!(event.boundary, Boundary::Internal { .. }) {
         return None;
     }
@@ -413,18 +420,38 @@ fn internal_lot_moves<'a>(
         .collect();
     let count = received.len();
     let mut moves = Vec::with_capacity(count);
+    let mut covered = Decimal::ZERO;
     for from in sent {
-        let index = if count == 1 {
+        let index = if count <= 1 {
             0
         } else {
             from.id.rsplit_once(':')?.1.parse().ok()?
         };
         let id = crate::project::transferred_lot_id(event.id.as_str(), index, count);
-        let to = received.remove(id.as_str())?;
-        if lot_units_on(inputs, to, event.date, &event.id)? != from.quantity.abs() {
+        let (to, held) = if count == 0 {
+            (None, Decimal::ZERO)
+        } else {
+            let to = received.remove(id.as_str())?;
+            (Some(to), lot_units_on(inputs, to, event.date, &event.id)?)
+        };
+        if held > from.quantity.abs() {
             return None;
         }
-        moves.push((from, to));
+        covered += from.quantity.abs() - held;
+        moves.push(LotMove { from, to, held });
+    }
+    // A missing lot alone is not evidence of a cover. Check the actual
+    // reduction of the opposite position on the receiving leg.
+    if !covered.is_zero() {
+        let closed: Decimal = inputs
+            .disposals
+            .iter()
+            .filter(|d| d.account == event.account && d.event == event.id)
+            .map(|d| d.quantity.abs())
+            .sum();
+        if covered != closed {
+            return None;
+        }
     }
     received.is_empty().then_some(moves)
 }
@@ -434,6 +461,14 @@ fn internal_lot_moves<'a>(
 struct TransferGap {
     base: Decimal,
     price: Decimal,
+}
+
+impl TransferGap {
+    fn realize(self, movement: &mut Effect) {
+        movement.realized_pnl += self.base;
+        movement.unrealized -= self.price;
+        movement.fx_effect -= self.base - self.price;
+    }
 }
 
 /// Match unrealized_components: compare the cost and delivery value in
@@ -480,11 +515,11 @@ fn transfer_market_movement(
     let period = Period::of(result, baseline)?;
     let mut priced = false;
     let mut gaps = HashMap::new();
-    let share = |lot: &LotRecord, gap: TransferGap, d: &LotDisposal| {
+    let share = |lot: &LotRecord, gap: TransferGap, d: &LotDisposal, quantity: Decimal| {
         let units = lot_units_on(inputs, lot, d.date, &d.event)?;
         Some(TransferGap {
-            base: arith::proportional(gap.base, d.quantity.abs(), units)?,
-            price: arith::proportional(gap.price, d.quantity.abs(), units)?,
+            base: arith::proportional(gap.base, quantity, units)?,
+            price: arith::proportional(gap.price, quantity, units)?,
         })
     };
     for event in inputs
@@ -500,13 +535,32 @@ fn transfer_market_movement(
             let Some(moves) = internal_lot_moves(inputs, event, scope) else {
                 continue;
             };
-            for (from, to) in moves {
-                // Carry the existing adjustment in ledger order, with no new gain.
-                if let Some(&(lot, gap)) = gaps.get(&(&from.account, from.lot_id.as_str())) {
-                    if let Some(carried) = share(lot, gap, from) {
-                        gaps.insert((&to.account, to.id.as_str()), (to, carried));
+            for LotMove { from, to, held } in moves {
+                let Some(&(lot, gap)) = gaps.get(&(&from.account, from.lot_id.as_str())) else {
+                    continue;
+                };
+                let covered = from.quantity.abs() - held;
+                if !covered.is_zero() && period.contains(event.date) {
+                    if let Some(closed) = share(lot, gap, from, covered) {
+                        closed.realize(&mut movement);
+                        priced = true;
                     }
                 }
+                let Some(to) = to else { continue };
+                let Some(mut carried) = share(lot, gap, from, held) else {
+                    continue;
+                };
+                // The base-currency account reports all its book movement
+                // as price. Offset the same component in the carried gap.
+                if inputs.account_is_base(&to.account) {
+                    if period.contains(event.date) {
+                        let change = carried.base - carried.price;
+                        movement.unrealized += change;
+                        movement.fx_effect -= change;
+                    }
+                    carried.price = carried.base;
+                }
+                gaps.insert((&to.account, to.id.as_str()), (to, carried));
             }
             continue;
         };
@@ -670,13 +724,11 @@ fn transfer_market_movement(
     // arrived before the selected period.
     for sale in disposals {
         if let Some(&(lot, gap)) = gaps.get(&(&sale.account, sale.lot_id.as_str())) {
-            if let Some(sold) = share(lot, gap, sale) {
+            if let Some(sold) = share(lot, gap, sale, sale.quantity.abs()) {
                 // Price and FX can cancel in base currency. The sale still
                 // releases both parts of a pre-period delivery.
                 priced = true;
-                movement.realized_pnl += sold.base;
-                movement.unrealized -= sold.price;
-                movement.fx_effect -= sold.base - sold.price;
+                sold.realize(&mut movement);
             }
         }
     }
@@ -839,32 +891,61 @@ fn trade_charge_effects(
     // Only internal delivery fees remain in the scope's lots. At a scope
     // boundary transfer_market_movement already replaces book cost with market.
     let mut delivery_fees = HashMap::new();
+    // Lots bought before the window keep their acquisition date on every
+    // transfer. Carry only the charges paid inside the window, in ledger order.
+    let mut window_fees: HashMap<_, (&LotRecord, Decimal)> = HashMap::new();
     for event in &inputs.effects.events {
-        let Some(fee) = event.fee.filter(|fee| !fee.is_zero()) else {
-            continue;
-        };
         if !event.realizes
             || !period.contains(event.date)
             || !scope.contains(&event.account)
             || !matches!(&event.boundary, Boundary::Internal { counterparty } if scope.contains(counterparty))
-            || !event
-                .flow
-                .is_some_and(|f| f.source == FlowSource::QuoteDerivedMarketValue)
+        {
+            continue;
+        }
+        if !window_fees.is_empty() {
+            for m in internal_lot_moves(inputs, event, scope).unwrap_or_default() {
+                let Some(to) = m.to else { continue };
+                let Some(&(lot, fee)) = window_fees.get(&(&m.from.account, m.from.lot_id.as_str()))
+                else {
+                    continue;
+                };
+                if let Some(carried) = lot_units_on(inputs, lot, m.from.date, &m.from.event)
+                    .and_then(|units| arith::proportional(fee, m.held, units))
+                {
+                    window_fees.insert((&to.account, to.id.as_str()), (to, carried));
+                }
+            }
+        }
+        let Some(fee) = event.fee.filter(|fee| !fee.is_zero()) else {
+            continue;
+        };
+        if !event
+            .flow
+            .is_some_and(|f| f.source == FlowSource::QuoteDerivedMarketValue)
         {
             continue;
         }
         // A delivery used entirely to cover an opposite position capitalizes
         // nothing. Otherwise projection spreads the charge by surviving units.
-        let units: Decimal = inputs
+        let opened = inputs
             .lots
             .iter()
             .filter(|lot| {
                 lot.account == event.account && lot.open_activity.as_ref() == Some(&event.source)
             })
-            .filter_map(|lot| lot_units_on(inputs, lot, event.date, &event.id))
-            .sum();
-        if !units.is_zero() {
-            delivery_fees.insert(event.source.as_str(), (fee, units, event));
+            .filter_map(|lot| Some((lot, lot_units_on(inputs, lot, event.date, &event.id)?)));
+        let units: Decimal = opened.clone().map(|(_, n)| n).sum();
+        if units.is_zero() {
+            continue;
+        }
+        delivery_fees.insert(event.source.as_str(), fee);
+        for (lot, n) in opened.filter(|(lot, _)| !period.contains(lot.open_date)) {
+            if let Some(part) = arith::proportional(fee, n, units) {
+                window_fees
+                    .entry((&lot.account, lot.id.as_str()))
+                    .or_insert((lot, Decimal::ZERO))
+                    .1 += part;
+            }
         }
     }
     if charge_by_activity.is_empty() && delivery_fees.is_empty() {
@@ -899,7 +980,7 @@ fn trade_charge_effects(
         .collect();
     let charged = |lot: &LotRecord| {
         lot.open_activity.as_ref().is_some_and(|activity| {
-            delivery_fees.contains_key(activity.as_str())
+            window_fees.contains_key(&(&lot.account, lot.id.as_str()))
                 || (period.contains(lot.open_date)
                     && (charge_by_activity.contains_key(activity.as_str())
                         || moved_in.contains(activity.as_str())))
@@ -909,19 +990,9 @@ fn trade_charge_effects(
         if period.contains(lot.open_date) {
             return lot.fee_allocated_base + lot.tax_allocated_base;
         }
-        // A carried lot keeps its acquisition date. A later window can
-        // include its receiving fee without including the purchase fee.
-        lot.open_activity
-            .as_ref()
-            .and_then(|id| delivery_fees.get(id.as_str()))
-            .and_then(|&(fee, units, event)| {
-                arith::proportional(
-                    fee,
-                    lot_units_on(inputs, lot, event.date, &event.id)?,
-                    units,
-                )
-            })
-            .unwrap_or_default()
+        window_fees
+            .get(&(&lot.account, lot.id.as_str()))
+            .map_or(Decimal::ZERO, |(_, fee)| *fee)
     };
     let charge_share = |lot: &LotRecord, disposal: &LotDisposal| {
         let charge = period_charge(lot);
@@ -997,7 +1068,8 @@ fn trade_charge_effects(
             .sum();
         let fee = delivery_fees
             .get(pair.transfer_in.as_str())
-            .map_or(Decimal::ZERO, |f| f.0);
+            .copied()
+            .unwrap_or_default();
         acquisition_charges_disposed +=
             (sent - (arrived - fee).max(Decimal::ZERO)).max(Decimal::ZERO);
     }
@@ -1016,7 +1088,7 @@ fn trade_charge_effects(
         period_open_charges = r(period_open_charges + pooled_charges);
     }
     acquisition_charges_disposed += pooled_relieved;
-    period_open_charges += delivery_fees.values().map(|f| f.0).sum::<Decimal>();
+    period_open_charges += delivery_fees.values().copied().sum::<Decimal>();
     let period_disposal_charges = r(disposed_quantity_by_activity
         .iter()
         .filter_map(|(id, disposed)| {
