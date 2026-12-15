@@ -72,6 +72,14 @@ pub struct PerformanceReturns {
     pub return_on_cost: PerformanceReturnView,
 }
 
+/// Only an unfiltered account request may opt into its own currency.
+#[derive(Debug, Clone, Copy, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum ReportingCurrency {
+    Account,
+    Portfolio,
+}
+
 #[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub enum PerformanceSummaryProfile {

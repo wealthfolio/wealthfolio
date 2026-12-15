@@ -54,11 +54,13 @@ export function useCalculatePerformanceHistory({
   selectedItems,
   dateRange,
   trackingMode,
+  reportingCurrency,
   benchmarkScope,
   benchmarkStartItemId,
 }: {
   selectedItems: TrackedItem[];
   dateRange: DateRange | undefined;
+  reportingCurrency?: "account";
   trackingMode?: "HOLDINGS" | "TRANSACTIONS";
   /** Benchmarks replay this scope's deposits and withdrawals for their money-weighted view. */
   benchmarkScope?: AccountScope;
@@ -91,6 +93,7 @@ export function useCalculatePerformanceHistory({
   ) => {
     const accountFilter = item.type === "account" ? item.accountScope : benchmarkScope;
 
+    const native = item.type === "account" && !accountFilter && reportingCurrency === "account";
     return {
       queryKey: [
         QueryKeys.PERFORMANCE_HISTORY,
@@ -100,6 +103,7 @@ export function useCalculatePerformanceHistory({
         itemStartDate,
         endDate,
         trackingMode,
+        ...(native ? ["account"] : []),
       ],
       queryFn: () =>
         calculatePerformanceHistory(
@@ -110,6 +114,7 @@ export function useCalculatePerformanceHistory({
           // Only pass trackingMode for accounts, not for symbols
           item.type === "account" ? trackingMode : undefined,
           accountFilter,
+          ...(native ? (["account"] as const) : []),
         ),
       enabled: itemEnabled,
       staleTime: 30 * 1000,

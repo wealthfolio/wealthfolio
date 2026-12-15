@@ -220,10 +220,7 @@ const AccountMetrics: React.FC<AccountMetricsProps> = ({
       ? flows.contributions - flows.distributions
       : null;
   const contributionCurrency = useStoredContribution ? displayCurrency : lifetimeCurrency;
-  const showCurrencyCodes =
-    !isHoldingsMode &&
-    lifetimeCurrency.toUpperCase() !== displayCurrency.toUpperCase() &&
-    (allTimeReturnAmount != null || (!useStoredContribution && netContribution != null));
+
   const unavailable = (
     <span className="text-muted-foreground text-xs">{t("account:not_available")}</span>
   );
@@ -245,7 +242,7 @@ const AccountMetrics: React.FC<AccountMetricsProps> = ({
   const holdingsBookValue = valuation?.bookBasis ?? valuation?.costBasis ?? 0;
 
   // Different rows for Holdings vs Transactions mode
-  const rows: { label: string; value: React.ReactNode; currency?: string }[] = isHoldingsMode
+  const rows = isHoldingsMode
     ? [
         {
           label: t("account:investments"),
@@ -286,7 +283,6 @@ const AccountMetrics: React.FC<AccountMetricsProps> = ({
     : [
         {
           label: t("account:investments"),
-          currency: displayCurrency,
           value: (
             <PrivacyAmount
               value={valuation?.investmentMarketValue || 0}
@@ -296,7 +292,6 @@ const AccountMetrics: React.FC<AccountMetricsProps> = ({
         },
         {
           label: t("account:net_contribution"),
-          currency: netContribution == null ? undefined : contributionCurrency,
           value:
             netContribution == null ? (
               unavailable
@@ -306,17 +301,14 @@ const AccountMetrics: React.FC<AccountMetricsProps> = ({
         },
         {
           label: t("account:cost_basis"),
-          currency: displayCurrency,
           value: <PrivacyAmount value={valuation?.costBasis || 0} currency={displayCurrency} />,
         },
         {
           label: t("account:all_time_return"),
-          currency: allTimeReturnAmount == null ? undefined : lifetimeCurrency,
           value: allTimeReturnValue,
         },
         {
           label: t("account:unrealized_pnl"),
-          currency: canShowUnrealizedPnl ? displayCurrency : undefined,
           value: unrealizedPnlValue,
         },
       ];
@@ -368,9 +360,6 @@ const AccountMetrics: React.FC<AccountMetricsProps> = ({
             ) : null}
             <div data-testid="account-cash-balance-value" className="text-lg font-extrabold">
               <PrivacyAmount value={valuation.cashBalance || 0} currency={displayCurrency} />
-              {showCurrencyCodes && (
-                <bdi className="ms-1 text-xs font-normal">{displayCurrency}</bdi>
-              )}
             </div>
             {!hideBalanceEdit && (
               <TooltipProvider>
@@ -412,20 +401,10 @@ const AccountMetrics: React.FC<AccountMetricsProps> = ({
             />
             <Separator />
             <div className={cn(compact ? "space-y-2.5" : "space-y-4", "text-sm")}>
-              {rows.map(({ label, value, currency }, idx) => (
+              {rows.map(({ label, value }, idx) => (
                 <div key={idx} className="flex flex-wrap justify-between gap-x-3">
                   <span className="text-muted-foreground">{label}</span>
-                  <span
-                    className={cn(
-                      "ms-auto font-medium",
-                      showCurrencyCodes && "flex items-center gap-1",
-                    )}
-                  >
-                    {value}
-                    {showCurrencyCodes && currency && (
-                      <bdi className="text-muted-foreground text-xs">{currency}</bdi>
-                    )}
-                  </span>
+                  <span className="ms-auto font-medium">{value}</span>
                 </div>
               ))}
             </div>
