@@ -460,6 +460,8 @@ fn internal_lot_moves<'a>(
 #[derive(Clone, Copy)]
 struct TransferGap {
     base: Decimal,
+    // Preserve the price gap in lot currency across intervening base accounts.
+    local: Option<Decimal>,
     price: Decimal,
 }
 
@@ -482,20 +484,34 @@ fn transfer_price_change(
     basis: Decimal,
     currency: &Currency,
 ) -> Option<Decimal> {
-    let series = inputs.series.get(&event.account)?;
-    if inputs.account_is_base(&event.account) || &series.currency != currency {
+    let days = &inputs.series.get(&event.account)?.days;
+    let delivery = days.binary_search_by_key(&event.date, |d| d.date).ok()?;
+    let rate = days[delivery].fx_rate_to_base.round_dp(STORED_PRECISION);
+    if rate <= Decimal::ZERO {
+        return None;
+    }
+    let local = arith::div(market, rate)?;
+    price_in_base(inputs, &event.account, end, local - basis, currency)
+}
+
+fn price_in_base(
+    inputs: &MeasureInputs<'_>,
+    account: &AccountId,
+    end: NaiveDate,
+    local: Decimal,
+    currency: &Currency,
+) -> Option<Decimal> {
+    let series = inputs.series.get(account)?;
+    if inputs.account_is_base(account) || &series.currency != currency {
         return None;
     }
     let days = &series.days;
-    let delivery = days.binary_search_by_key(&event.date, |d| d.date).ok()?;
     let last = days[..days.partition_point(|d| d.date <= end)].last()?;
-    let delivery_fx = days[delivery].fx_rate_to_base.round_dp(STORED_PRECISION);
-    let end_fx = last.fx_rate_to_base.round_dp(STORED_PRECISION);
-    if delivery_fx <= Decimal::ZERO || end_fx <= Decimal::ZERO {
+    let rate = last.fx_rate_to_base.round_dp(STORED_PRECISION);
+    if rate <= Decimal::ZERO {
         return None;
     }
-    let local = arith::div(market, delivery_fx)?;
-    arith::mul(local - basis, end_fx)
+    arith::mul(local, rate)
 }
 
 /// A quoted security crossing the reporting boundary moves at market for
@@ -520,6 +536,9 @@ fn transfer_market_movement(
         Some(TransferGap {
             base: arith::proportional(gap.base, quantity, units)?,
             price: arith::proportional(gap.price, quantity, units)?,
+            local: gap
+                .local
+                .and_then(|v| arith::proportional(v, quantity, units)),
         })
     };
     for event in inputs
@@ -550,16 +569,23 @@ fn transfer_market_movement(
                 let Some(mut carried) = share(lot, gap, from, held) else {
                     continue;
                 };
-                // The base-currency account reports all its book movement
-                // as price. Offset the same component in the carried gap.
-                if inputs.account_is_base(&to.account) {
-                    if period.contains(event.date) {
-                        let change = carried.base - carried.price;
-                        movement.unrealized += change;
-                        movement.fx_effect -= change;
-                    }
-                    carried.price = carried.base;
+                // Match the destination's unrealized components, retaining
+                // the entry price even when only part of the lot moves on.
+                let target = if inputs.account_is_base(&to.account) {
+                    carried.base
+                } else {
+                    carried
+                        .local
+                        .and_then(|local| {
+                            price_in_base(inputs, &to.account, period.end, local, &to.currency)
+                        })
+                        .unwrap_or(carried.price)
+                };
+                if period.contains(event.date) {
+                    movement.unrealized += target - carried.price;
+                    movement.fx_effect -= target - carried.price;
                 }
+                carried.price = target;
                 gaps.insert((&to.account, to.id.as_str()), (to, carried));
             }
             continue;
@@ -712,10 +738,15 @@ fn transfer_market_movement(
                 movement.unrealized += price;
                 movement.fx_effect += base - price;
             }
-            if !base.is_zero() || !price.is_zero() {
+            let local = inputs
+                .delivery_fx
+                .get(&event.id)
+                .and_then(|rate| arith::div(value, rate.round_dp(STORED_PRECISION)))
+                .map(|entry| local - entry);
+            if !base.is_zero() || !price.is_zero() || local.is_some_and(|v| !v.is_zero()) {
                 gaps.insert(
                     (&lot.account, lot.id.as_str()),
-                    (lot, TransferGap { base, price }),
+                    (lot, TransferGap { base, price, local }),
                 );
             }
         }

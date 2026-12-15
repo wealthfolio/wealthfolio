@@ -46,8 +46,7 @@ fn read(s: &Scenario, accounts: &[&str], window: Window) -> PerformanceResult {
     result
 }
 
-#[test]
-fn forwarding_into_base_currency_does_not_turn_prior_fx_into_price_gain() {
+fn fx_chain() -> Scenario {
     let mut s = chain();
     s.policy.base_currency = "CAD".into();
     s.fx_rates = serde_yaml::from_str(
@@ -57,6 +56,12 @@ fn forwarding_into_base_currency_does_not_turn_prior_fx_into_price_gain() {
 "#,
     )
     .unwrap();
+    s
+}
+
+#[test]
+fn forwarding_into_base_currency_does_not_turn_prior_fx_into_price_gain() {
+    let mut s = fx_chain();
     for currency in ["USD", "CAD"] {
         s.accounts[2].currency = currency.into();
         let r = read(&s, &["acc-b", "c"], Window::default());
@@ -74,6 +79,65 @@ fn forwarding_into_base_currency_does_not_turn_prior_fx_into_price_gain() {
         (r.attribution.unrealized_pnl_change, r.attribution.fx_effect),
         (dec!(90), dec!(0))
     );
+}
+
+// Moving through CAD must produce the same breakdown as a direct USD
+// delivery. The USD account may have no valuation on the entry date.
+#[test]
+fn forwarding_out_of_base_preserves_the_entry_rate() {
+    let mut s = fx_chain();
+    s.accounts[1].currency = "CAD".into();
+    let r = read(&s, &["acc-b", "c"], Window::default());
+    assert_eq!(r.amounts.gain, Some(dec!(0)));
+    assert_eq!(
+        (r.attribution.unrealized_pnl_change, r.attribution.fx_effect),
+        (dec!(0), dec!(0))
+    );
+}
+
+#[test]
+fn forwarding_through_base_is_neutral_for_the_units_forwarded() {
+    for (close, rate) in [(dec!(126), dec!(1.5)), (dec!(132), dec!(1.6))] {
+        let mut s = fx_chain();
+        s.quotes[2].close = Dec(close);
+        s.fx_rates.push(
+            serde_yaml::from_str(&format!(
+                "{{from: USD, to: CAD, day: 2025-01-06, rate: {rate}}}"
+            ))
+            .unwrap(),
+        );
+        let direct = read(&s, &["acc-b", "c"], Window::default());
+        // 10 shares entered at USD 126 and FX 1.5. Only subsequent
+        // changes in the underlying price and exchange rate belong here.
+        let price = dec!(10) * (close - dec!(126)) * rate;
+        let fx = dec!(1260) * (rate - dec!(1.5));
+        assert_eq!(
+            (
+                direct.attribution.unrealized_pnl_change,
+                direct.attribution.fx_effect
+            ),
+            (price, fx)
+        );
+        s.accounts[2].currency = "CAD".into();
+        s.accounts
+            .push(serde_yaml::from_str("{id: d, currency: USD}").unwrap());
+        for units in [10, 5] {
+            let mut routed = s.clone();
+            routed.activities.extend(serde_yaml::from_str::<Vec<_>>(&format!(r#"
+  - {{ id: out2, account: c, date: 2025-01-06T10:00:00Z, type: TRANSFER_OUT, asset: aapl, quantity: {units}, source_group_id: last }}
+  - {{ id: in2, account: d, date: 2025-01-06T10:01:00Z, type: TRANSFER_IN, asset: aapl, quantity: {units}, source_group_id: last }}
+"#)).unwrap());
+            let r = read(&routed, &["acc-b", "c", "d"], Window::default());
+            assert_eq!(r.amounts.gain, direct.amounts.gain);
+            // The units left in CAD report their entire change as price.
+            let forwarded_fx = fx * Decimal::from(units) / dec!(10);
+            assert_eq!(
+                (r.attribution.unrealized_pnl_change, r.attribution.fx_effect),
+                (price + fx - forwarded_fx, forwarded_fx),
+                "forwarded {units} at {rate}"
+            );
+        }
+    }
 }
 
 #[test]

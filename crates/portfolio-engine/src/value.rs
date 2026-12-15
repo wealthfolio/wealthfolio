@@ -1425,12 +1425,37 @@ pub fn measure_inputs<'a>(
     } else {
         pool_changes(resolved.ledger, &effects, lots, disposals, rejected)
     };
-    // Stored lot disposals use closing FX. For performance use the cash
-    // actually booked by a broker-priced trade, including a partial sale.
+    // Reuse the ledger pass for the two rates that stored disposals do not
+    // capture: delivery-day FX and the broker's trade settlement.
+    let mut delivery_fx = BTreeMap::new();
     let mut settlements = BTreeMap::new();
     if profile != MeasureProfile::Dashboard {
         let fx = resolved.fx();
         for event in &resolved.ledger.events {
+            if let Action::SecurityTransfer {
+                asset,
+                direction: Direction::In,
+                ..
+            } = &event.action
+            {
+                // The eventual holder may not have a valuation on this day.
+                let currency = resolved
+                    .facts
+                    .assets
+                    .get(asset)
+                    .and_then(|a| a.quote_currency.as_ref())
+                    .unwrap_or(&event.currency);
+                if currency != &effects.base_currency && !rejected.contains(&event.source) {
+                    if let Some(rate) = fx.rate(
+                        currency.as_str(),
+                        effects.base_currency.as_str(),
+                        event.date,
+                    ) {
+                        delivery_fx.insert(event.id.clone(), rate);
+                    }
+                }
+                continue;
+            }
             let (Some(cash), Action::Trade { quantity, .. }) = (&event.cash, &event.action) else {
                 continue;
             };
@@ -1455,6 +1480,7 @@ pub fn measure_inputs<'a>(
         }
     }
     MeasureInputs {
+        delivery_fx,
         settlements,
         pools,
         effects,
