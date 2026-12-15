@@ -185,6 +185,9 @@ pub fn scenario_yaml(seed: u64) -> String {
         id: 0,
         skip_buys: if rng.chance(25) { 1 + rng.below(2) } else { 0 },
     };
+    // A split in transit also breaks the simulated quantities: the sender
+    // has already delivered, and the receiver has no shares to split yet.
+    let mut intact = ledger.skip_buys == 0;
     // Signed units each trading account holds (negative: short).
     let mut held: BTreeMap<(usize, usize), i64> = BTreeMap::new();
     // Securities in transit: (arrival day, account, asset, signed units).
@@ -244,6 +247,7 @@ pub fn scenario_yaml(seed: u64) -> String {
                     }
                 }
                 for pending in arriving.iter_mut().filter(|p| p.2 == a) {
+                    intact = false;
                     pending.3 *= ratio as i64;
                 }
             }
@@ -626,7 +630,11 @@ pub fn scenario_yaml(seed: u64) -> String {
     let _ = writeln!(yaml, "id: GEN-{seed:04}");
     let _ = writeln!(yaml, "title: generated scenario {seed}");
     let _ = writeln!(yaml, "intent: generated");
-    let _ = writeln!(yaml, "markers: [K]");
+    if intact && holders.is_empty() {
+        let _ = writeln!(yaml, "markers: [K, INTACT_TRADES]");
+    } else {
+        let _ = writeln!(yaml, "markers: [K]");
+    }
     let _ = writeln!(
         yaml,
         "policy: {{ base_currency: {base}, timezone: UTC, as_of: {} }}",
