@@ -36,6 +36,16 @@ async fn switching_base_currency_rebuilds_all_historical_rows_and_flows() {
             .external_inflow_base,
         dec!(140)
     );
+    // The selected account is CAD even while this portfolio reports in USD.
+    let native_series = rows::account_series(&before).unwrap();
+    let native_days = &native_series[&engine::model::AccountId::new("acc-1")].days;
+    let native = native_days
+        .iter()
+        .find(|row| row.date == flow_day)
+        .unwrap()
+        .flow
+        .inflow_base;
+    assert_eq!(native, dec!(200));
     let scope = vec!["acc-1".to_string()];
     let (_, before_performance) = scope_reads(&harness, &scope).await;
     assert!(before_performance
@@ -69,6 +79,10 @@ async fn switching_base_currency_rebuilds_all_historical_rows_and_flows() {
             .iter()
             .map(|row| row.valuation_date)
             .collect::<Vec<_>>()
+    );
+    assert_eq!(
+        native_days,
+        &rows::stored_series(&after)[&engine::model::AccountId::new("acc-1")].days
     );
     for row in &after {
         assert_eq!(row.base_currency, "CAD");
@@ -110,4 +124,84 @@ async fn switching_base_currency_rebuilds_all_historical_rows_and_flows() {
         after_performance.returns.twr.period
     );
     assert!(harness.projections.pending_markers().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn native_lots_and_disposals_match_a_fresh_build_after_revaluation() {
+    let s: Scenario = serde_yaml::from_str(r#"
+id: NATIVE-STORED
+title: Currency facts for a closed lot
+policy: {base_currency: CAD, timezone: UTC, as_of: 2026-01-06}
+accounts: [{id: acc, currency: USD}]
+assets: [{id: fund, quote_ccy: EUR}]
+activities:
+  - {id: dep, account: acc, type: DEPOSIT, date: 2026-01-01T09:00:00Z, amount: 500, currency: USD}
+  - {id: buy, account: acc, type: BUY, asset: fund, date: 2026-01-01T10:00:00Z, currency: EUR, quantity: 10, unit_price: 10, fee: 2, amount: 100, fx_rate: 1.2}
+  - {id: roc, account: acc, type: DIVIDEND, subtype: RETURN_OF_CAPITAL, date: 2026-01-02T10:00:00Z, asset: fund, amount: 10, currency: EUR}
+  - {id: sell, account: acc, type: SELL, asset: fund, date: 2026-01-04T10:00:00Z, currency: EUR, quantity: 5, unit_price: 12, amount: 60, fx_rate: 1.25}
+  - {id: close, account: acc, type: SELL, asset: fund, date: 2026-01-05T10:00:00Z, currency: EUR, quantity: 5, unit_price: 12, amount: 60, fx_rate: 1.25}
+quotes:
+  - {asset: fund, day: 2026-01-01, close: 10, currency: EUR}
+  - {asset: fund, day: 2026-01-04, close: 12, currency: EUR}
+fx_rates:
+  - {from: EUR, to: USD, day: 2026-01-01, rate: 1.2}
+  - {from: EUR, to: USD, day: 2026-01-02, rate: 1.3}
+  - {from: USD, to: CAD, day: 2026-01-01, rate: 1.5}
+"#).unwrap();
+    let h = harness(s.facts()).await;
+    let run = h
+        .coordinator
+        .run_job(request(), &SilentObserver)
+        .await
+        .unwrap();
+    assert!(run.failures.is_empty(), "{:?}", run.failures);
+    let lots =
+        rows::account_lots(&h.lot_repo.get_all_lots_for_account("acc").await.unwrap()).unwrap();
+    let disposals = rows::account_disposals(
+        &h.lot_repo
+            .get_lot_disposals_for_account("acc")
+            .await
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(lots.len(), 1);
+    assert!(lots[0].is_closed());
+    assert_eq!(lots[0].fee_allocated_base, dec!(2.4));
+    assert_eq!(disposals.len(), 2);
+    h.store.mark(MarkerScope::Prices("fund".into()), GENESIS);
+    let run = h
+        .coordinator
+        .run_job(request(), &SilentObserver)
+        .await
+        .unwrap();
+    assert!(matches!(
+        plan_of(&run, "acc"),
+        Some(RebuildPlan::Revalue { .. })
+    ));
+    let native = rows::account_series(&h.rows("acc")).unwrap();
+    *h.base_currency.write().unwrap() = "USD".to_string();
+    h.coordinator
+        .run_job(
+            PortfolioJobRequest {
+                force_full: true,
+                ..request()
+            },
+            &SilentObserver,
+        )
+        .await
+        .unwrap();
+    assert_eq!(native, rows::stored_series(&h.rows("acc")));
+    assert_eq!(
+        lots,
+        rows::stored_lots(&h.lot_repo.get_all_lots_for_account("acc").await.unwrap())
+    );
+    assert_eq!(
+        disposals,
+        rows::stored_disposals(
+            &h.lot_repo
+                .get_lot_disposals_for_account("acc")
+                .await
+                .unwrap()
+        )
+    );
 }

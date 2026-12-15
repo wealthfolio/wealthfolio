@@ -1675,6 +1675,37 @@ mod migration_tests {
     }
 
     #[test]
+    fn account_performance_marks_foreign_history_and_keeps_base_rows() {
+        let conn = RusqliteConnection::open_in_memory().unwrap();
+        conn.execute_batch("CREATE TABLE lots(id TEXT);
+          CREATE TABLE lot_disposals(id TEXT);
+          CREATE TABLE daily_account_valuation(account_id TEXT,account_currency TEXT,base_currency TEXT);
+          CREATE TABLE projection_state(scope TEXT PRIMARY KEY,dirty_from TEXT,version INTEGER);
+          INSERT INTO daily_account_valuation VALUES('foreign','USD','CAD'),('foreign','USD','CAD'),('base','CAD','CAD');
+          INSERT INTO projection_state VALUES('foreign','2025-01-01',5);").unwrap();
+        conn.execute_batch(include_str!(
+            "../../migrations/2026-12-15-000001_account_performance/up.sql"
+        ))
+        .unwrap();
+        assert_eq!(
+            conn.query_row(
+                "SELECT COUNT(*) FROM daily_account_valuation WHERE account_performance IS NULL",
+                [],
+                |r| r.get::<_, i64>(0)
+            )
+            .unwrap(),
+            3
+        );
+        assert_eq!(
+            conn.query_row("SELECT COUNT(*) FROM projection_state", [], |r| r
+                .get::<_, i64>(0))
+                .unwrap(),
+            1
+        );
+        assert_eq!(conn.query_row("SELECT version FROM projection_state WHERE scope='foreign' AND dirty_from='0001-01-01'",[],|r|r.get::<_,i64>(0)).unwrap(),6);
+    }
+
+    #[test]
     fn lot_disposals_migration_clears_generated_data() {
         let mut conn = SqliteConnection::establish(":memory:").unwrap();
         conn.batch_execute(

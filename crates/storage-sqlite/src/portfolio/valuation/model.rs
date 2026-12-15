@@ -43,12 +43,14 @@ pub struct DailyAccountValuationDB {
     pub value_status: String,
     pub basis_status: String,
     pub calculated_at: String,
+    pub account_performance: Option<String>,
 }
 
 impl From<DailyAccountValuation> for DailyAccountValuationDB {
     fn from(value: DailyAccountValuation) -> Self {
         DailyAccountValuationDB {
             id: value.id,
+            account_performance: value.account_performance,
             account_id: value.account_id,
             valuation_date: value.valuation_date,
             account_currency: value.account_currency,
@@ -111,6 +113,7 @@ impl From<DailyAccountValuationDB> for DailyAccountValuation {
 
         DailyAccountValuation {
             id: value.id,
+            account_performance: value.account_performance,
             account_id: value.account_id,
             valuation_date: value.valuation_date,
             account_currency: value.account_currency,
@@ -168,6 +171,7 @@ mod tests {
     #[test]
     fn malformed_fx_rate_defaults_to_one_not_zero() {
         let db_value = DailyAccountValuationDB {
+            account_performance: None,
             id: "valuation-1".to_string(),
             account_id: "account-1".to_string(),
             valuation_date: NaiveDate::from_ymd_opt(2026, 4, 22).unwrap(),
@@ -212,6 +216,7 @@ mod tests {
     #[test]
     fn mixed_exact_flow_source_roundtrips_through_the_db_row() {
         let db_value = DailyAccountValuationDB {
+            account_performance: None,
             id: "valuation-2".to_string(),
             account_id: "account-1".to_string(),
             valuation_date: NaiveDate::from_ymd_opt(2026, 4, 23).unwrap(),

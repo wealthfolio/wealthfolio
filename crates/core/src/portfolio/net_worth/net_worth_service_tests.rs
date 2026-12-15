@@ -1065,6 +1065,7 @@ fn create_total_valuation(
     net_contribution: Decimal,
 ) -> DailyAccountValuation {
     DailyAccountValuation {
+        account_performance: None,
         id: format!("account-1_{}", date),
         account_id: "account-1".to_string(),
         valuation_date: date,
@@ -1103,6 +1104,7 @@ fn create_account_valuation(
     total_value: Decimal,
 ) -> DailyAccountValuation {
     DailyAccountValuation {
+        account_performance: None,
         id: format!("{}_{}", account_id, date),
         account_id: account_id.to_string(),
         valuation_date: date,

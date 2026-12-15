@@ -278,7 +278,7 @@ impl ValuationRepositoryTrait for ValuationRepository {
                     investment_market_value_base, total_value_base, cost_basis_base, \
                     net_contribution_base, external_inflow_base, external_outflow_base, \
                     external_flow_source, performance_eligible_value_base, value_status, \
-                    basis_status, calculated_at, \
+                    basis_status, calculated_at, account_performance, \
                     ROW_NUMBER() OVER (PARTITION BY account_id ORDER BY valuation_date DESC) as rn \
                 FROM {} \
                 WHERE account_id IN ({}) \
@@ -290,7 +290,7 @@ impl ValuationRepositoryTrait for ValuationRepository {
                 investment_market_value_base, total_value_base, cost_basis_base, \
                 net_contribution_base, external_inflow_base, external_outflow_base, \
                 external_flow_source, performance_eligible_value_base, value_status, \
-                basis_status, calculated_at \
+                basis_status, calculated_at, account_performance \
             FROM RankedValuations \
             WHERE rn = 1",
             "daily_account_valuation", // Use direct table name string
@@ -433,6 +433,7 @@ mod tests {
 
     fn valuation(account: &str, day: u32, cash: i64, total: i64) -> DailyAccountValuation {
         DailyAccountValuation {
+            account_performance: None,
             id: format!("{account}_{}", date(day)),
             account_id: account.to_string(),
             valuation_date: date(day),

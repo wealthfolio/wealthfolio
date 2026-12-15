@@ -29,6 +29,9 @@ use crate::errors::Result;
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LotDisposal {
+    /// Lossless account reporting facts for foreign accounts, decoded only on native reads.
+    #[serde(skip)]
+    pub account_performance: Option<String>,
     pub id: String,
     pub lot_id: String,
     pub account_id: String,
@@ -173,6 +176,9 @@ pub trait LotRepositoryTrait: Send + Sync {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LotRecord {
+    /// Lossless account reporting facts for foreign accounts, decoded only on native reads.
+    #[serde(skip)]
+    pub account_performance: Option<String>,
     pub id: String,
     pub account_id: String,
     pub asset_id: String,
