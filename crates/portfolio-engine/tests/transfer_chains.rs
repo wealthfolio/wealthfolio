@@ -195,3 +195,29 @@ fn forwarding_keeps_the_receiving_fee_paid_inside_the_window() {
     assert_eq!(r.attribution.unrealized_pnl_change, dec!(-104));
     assert_eq!(r.attribution.fees, dec!(25));
 }
+
+#[test]
+fn forwarding_with_no_quote_currency_converts_the_lot_gap() {
+    let mut s = chain();
+    s.policy.base_currency = "CAD".into();
+    s.assets[0].quote_ccy.clear();
+    for quote in &mut s.quotes {
+        quote.currency = Some("USD".into());
+    }
+    s.accounts[2].currency = "EUR".into();
+    s.activities[5].currency = Some("EUR".into());
+    s.fx_rates = serde_yaml::from_str(
+        r#"
+  - { from: USD, to: CAD, day: 2025-01-02, rate: 1.5 }
+  - { from: EUR, to: CAD, day: 2025-01-02, rate: 2 }
+"#,
+    )
+    .unwrap();
+    // USD 260 of pre-entry movement is EUR 195 on the forwarded lot.
+    let r = read(&s, &["acc-b", "c"], Window::default());
+    assert_eq!(r.amounts.gain, Some(dec!(0)));
+    assert_eq!(
+        (r.attribution.unrealized_pnl_change, r.attribution.fx_effect),
+        (dec!(0), dec!(0))
+    );
+}

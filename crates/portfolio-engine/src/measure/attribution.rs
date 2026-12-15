@@ -569,6 +569,14 @@ fn transfer_market_movement(
                 let Some(mut carried) = share(lot, gap, from, held) else {
                     continue;
                 };
+                // With no quote currency, staged_lots_in converts the lot
+                // at acquisition FX. Carry the local gap in those same units.
+                if lot.currency != to.currency {
+                    carried.local = carried.local.and_then(|gap| {
+                        let rate = arith::div(lot.fx_rate_to_base, to.fx_rate_to_base)?;
+                        arith::mul(gap, rate)
+                    });
+                }
                 // Match the destination's unrealized components, retaining
                 // the entry price even when only part of the lot moves on.
                 let target = if inputs.account_is_base(&to.account) {
