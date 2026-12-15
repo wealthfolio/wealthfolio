@@ -364,7 +364,7 @@ baseline:
         realized_pnl: "0"
         residual: "0"
         taxes: "0"
-        unrealized_pnl_change: "120"
+        unrealized_pnl_change: "0"
       basis_status: partialUnknown
       is_holdings_mode: true
       is_mixed_tracking_mode: false
@@ -411,7 +411,7 @@ baseline:
         realized_pnl: "0"
         residual: "0"
         taxes: "0"
-        unrealized_pnl_change: "120"
+        unrealized_pnl_change: "0"
       basis_status: partialUnknown
       is_holdings_mode: true
       is_mixed_tracking_mode: false

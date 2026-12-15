@@ -81,17 +81,27 @@ beforeEach(() => {
   mocks.create.mockImplementation((rule: unknown) => Promise.resolve(rule));
 });
 
+const payee = (payeeId: string, transfer = false) => ({ payeeId, transfer });
+
 it("suggests a rule only for payees with a suggestion that no rule sets yet", async () => {
-  expect(await findSuggestedPayeeRules(["p-cafe", "p-shop", "p-gym", "p-cafe"])).toEqual([
-    { payeeId: "p-cafe", pattern: "CORNER CAFE" },
-    { payeeId: "p-shop", pattern: "LAKE SHOP" },
+  expect(
+    await findSuggestedPayeeRules([
+      payee("p-cafe"),
+      payee("p-shop"),
+      payee("p-gym"),
+      payee("p-cafe", true),
+    ]),
+  ).toEqual([
+    // A payee one transfer suggestion was accepted for keeps that flag.
+    { payeeId: "p-cafe", pattern: "CORNER CAFE", transfer: true },
+    { payeeId: "p-shop", pattern: "LAKE SHOP", transfer: false },
   ]);
   expect(mocks.matching).toHaveBeenCalledExactlyOnceWith(["p-cafe", "p-shop", "p-gym"]);
 
   // A rule naming a payee merged into the shop sets the shop.
   mocks.rules.mockResolvedValue([{ id: "r1", payeeId: "p-old-shop" }]);
-  expect(await findSuggestedPayeeRules(["p-cafe", "p-shop"])).toEqual([
-    { payeeId: "p-cafe", pattern: "CORNER CAFE" },
+  expect(await findSuggestedPayeeRules([payee("p-cafe"), payee("p-shop")])).toEqual([
+    { payeeId: "p-cafe", pattern: "CORNER CAFE", transfer: false },
   ]);
 });
 
@@ -336,8 +346,8 @@ it("leaves the rules unticked and says so when their preview fails", async () =>
     >
       <SuggestedPayeeRulesDialog
         suggestions={[
-          { payeeId: "p-cafe", pattern: "CORNER CAFE" },
-          { payeeId: "p-shop", pattern: "LAKE SHOP" },
+          { payeeId: "p-cafe", pattern: "CORNER CAFE", transfer: false },
+          { payeeId: "p-shop", pattern: "LAKE SHOP", transfer: false },
         ]}
         onClose={vi.fn()}
       />
@@ -350,4 +360,125 @@ it("leaves the rules unticked and says so when their preview fails", async () =>
   expect(screen.getByRole("checkbox", { name: "Create a rule for Lake Shop" })).not.toBeChecked();
   // The user can still tick one and create it.
   expect(screen.getByRole("button", { name: "Create 0 rules" })).toBeDisabled();
+});
+
+it("leaves out a payee that a rule set since the rules were suggested", async () => {
+  mocks.accept.mockResolvedValue([
+    { payeeId: "p-cafe", created: true, activityIds: ["a1"] },
+    { payeeId: "p-shop", created: false, activityIds: ["a2"] },
+  ]);
+  const user = userEvent.setup();
+  render(
+    <PayeeSuggestionsDialog
+      suggestions={[suggestion("cafe", "Corner Cafe"), suggestion("shop", "Lake Shop")]}
+      onClose={vi.fn()}
+    />,
+    { wrapper },
+  );
+  await user.click(screen.getByRole("button", { name: "Add to 4 transactions" }));
+  await waitFor(() => expect(mocks.success).toHaveBeenCalledOnce());
+  mocks.success.mock.lastCall![1].cancel.onClick();
+  let dialog = await screen.findByRole("dialog", { name: "Create rules" });
+  await waitFor(() =>
+    expect(
+      within(dialog).getByRole("checkbox", { name: "Create a rule for Corner Cafe" }),
+    ).toBeChecked(),
+  );
+  await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
+  await waitFor(() => expect(mocks.success).toHaveBeenCalledTimes(2));
+
+  // The cafe got a rule elsewhere before the review was reopened.
+  mocks.rules.mockResolvedValue([{ id: "r1", payeeId: "p-cafe" }]);
+  mocks.success.mock.lastCall![1].cancel.onClick();
+  dialog = await screen.findByRole("dialog", { name: "Create rules" });
+  await within(dialog).findByText("Text contains “LAKE SHOP”: sets the payee");
+  expect(
+    within(dialog).queryByRole("checkbox", { name: "Create a rule for Corner Cafe" }),
+  ).not.toBeInTheDocument();
+  expect(within(dialog).getByRole("button", { name: "Create 0 rules" })).toBeDisabled();
+  expect(mocks.preview.mock.lastCall![0].map((rule: { payeeId: string }) => rule.payeeId)).toEqual([
+    "p-shop",
+  ]);
+});
+
+it("sends again only the rules a failed create did not save", async () => {
+  const saved: string[] = [];
+  mocks.rules.mockImplementation(() =>
+    Promise.resolve(saved.map((payeeId) => ({ id: `r-${payeeId}`, payeeId }))),
+  );
+  mocks.preview.mockImplementation((rules: { payeeId: string }[]) =>
+    Promise.resolve(
+      rules.map(() => ({ matchCount: 2, otherPayeeCount: 0, withoutPayeeCount: 0, examples: [] })),
+    ),
+  );
+  let failed = false;
+  mocks.create.mockImplementation((rule: { payeeId: string }) => {
+    if (rule.payeeId === "p-shop" && !failed) {
+      failed = true;
+      return Promise.reject(new Error("database busy"));
+    }
+    saved.push(rule.payeeId);
+    return Promise.resolve(rule);
+  });
+  const user = userEvent.setup();
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <SuggestedPayeeRulesDialog
+        suggestions={[
+          { payeeId: "p-cafe", pattern: "CORNER CAFE", transfer: false },
+          { payeeId: "p-shop", pattern: "LAKE SHOP", transfer: false },
+        ]}
+        onClose={vi.fn()}
+      />
+    </QueryClientProvider>,
+  );
+  await user.click(await screen.findByRole("button", { name: "Create 2 rules" }));
+  await waitFor(() => expect(mocks.error).toHaveBeenCalledOnce());
+
+  // The cafe's rule was saved before the shop's failed: only the shop is left.
+  await user.click(await screen.findByRole("button", { name: "Create 1 rule" }));
+  await waitFor(() => expect(mocks.success).toHaveBeenCalledWith("1 rule created."));
+  expect(mocks.create.mock.calls.map(([rule]) => rule.payeeId)).toEqual([
+    "p-cafe",
+    "p-shop",
+    "p-shop",
+  ]);
+});
+
+it("leaves the rule of a payee accepted from transfer texts unticked", async () => {
+  mocks.matching.mockResolvedValue({
+    "p-cafe": matching("CORNER CAFE"),
+    "p-gym": matching("IRON GYM"),
+  });
+  mocks.preview.mockImplementation((rules: { payeeId: string }[]) =>
+    Promise.resolve(
+      rules.map(() => ({ matchCount: 2, otherPayeeCount: 0, withoutPayeeCount: 0, examples: [] })),
+    ),
+  );
+  mocks.accept.mockResolvedValue([
+    { payeeId: "p-cafe", created: true, activityIds: ["cafe-1", "cafe-2"] },
+    { payeeId: "p-gym", created: true, activityIds: ["gym-1"] },
+  ]);
+  const user = userEvent.setup();
+  render(
+    <PayeeSuggestionsDialog
+      suggestions={[suggestion("cafe", "Corner Cafe"), suggestion("gym", "Iron Gym", true)]}
+      onClose={vi.fn()}
+    />,
+    { wrapper },
+  );
+  // The user ticks the transfer suggestion on purpose.
+  await user.click(screen.getByRole("checkbox", { name: "Include Iron Gym" }));
+  await user.click(screen.getByRole("button", { name: "Add to 4 transactions" }));
+  await waitFor(() => expect(mocks.success).toHaveBeenCalledOnce());
+  mocks.success.mock.lastCall![1].cancel.onClick();
+
+  const dialog = await screen.findByRole("dialog", { name: "Create rules" });
+  const cafe = await within(dialog).findByRole("checkbox", {
+    name: "Create a rule for Corner Cafe",
+  });
+  await waitFor(() => expect(cafe).toBeChecked());
+  expect(
+    within(dialog).getByRole("checkbox", { name: "Create a rule for Iron Gym" }),
+  ).not.toBeChecked();
 });

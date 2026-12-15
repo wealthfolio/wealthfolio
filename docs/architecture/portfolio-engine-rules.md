@@ -156,6 +156,21 @@ of the lots that carry them, including a lot a transfer moved within the scope
 charges the transfer out took less those its lots arrived with). Fixtures:
 NOM-OPT-01, NOM-TXF-02, NOM-TXF-04, EDGE-TXF-10, EDGE-POS-06.
 
+For performance, a quoted security enters or leaves the measured accounts at its
+value on the transfer date. The sender keeps the price movement up to delivery.
+The receiver measures subsequent gains, including a sale or cover, from delivery
+value. When both accounts are included the transfer is internal and the original
+purchase still determines the gain. A further internal transfer preserves each
+lot's entry value for the measured scope. Units the sender lacked (R2.1) enter
+at the delivery quote even on the first day. If delivery closes an opposite
+position, only the unmatched units used in that cover realize the difference
+between book and delivery value. The lots and disposal records keep their book
+costs throughout. When the lot cost is in the account currency, compare it with
+delivery value in that currency and translate the price change at the period-end
+rate. The remaining base-currency change is FX. A sale releases both parts for
+the shares sold, so realized P&L includes the currency move since delivery
+(R3.3). Fixtures: EDGE-TXF-25, EDGE-CB-08, EDGE-CB-09, REG-1229.
+
 ## 4. Dated reads
 
 **R4.1** A dated read equals the full read on every day after its first; its

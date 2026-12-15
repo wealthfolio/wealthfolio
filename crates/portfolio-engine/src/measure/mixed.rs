@@ -4,6 +4,7 @@ use chrono::NaiveDate;
 use rust_decimal::Decimal;
 
 use crate::arith;
+use crate::error::EngineError;
 use crate::model::*;
 use crate::value::Window;
 
@@ -17,10 +18,12 @@ use super::{
     MeasureInputs, MeasureProfile, PeriodFlow, Seed, MIN_RETURN_BASE,
 };
 
-struct MixedComponent {
+struct MixedComponent<'a> {
+    scope: &'a [AccountId],
     account: AccountId,
     tracking: TrackingMode,
     history: Vec<DailyValuation>,
+    opening: Opening,
 }
 
 struct ComponentMetrics {
@@ -52,7 +55,7 @@ pub(super) fn component_gain_and_capital(
     flows: &[PeriodFlow],
     tracking: TrackingMode,
     is_all_time: bool,
-    baseline: Baseline,
+    opening: Opening,
     amount: Option<Decimal>,
 ) -> (Option<Decimal>, Option<Decimal>) {
     // Like a single account's return, a component's gain needs both endpoints
@@ -72,7 +75,6 @@ pub(super) fn component_gain_and_capital(
         return (amount.filter(|_| capital.is_some()), capital);
     }
     let holdings = tracking == TrackingMode::Holdings;
-    let opening = Opening::for_baseline(holdings, baseline);
     match dietz_points(history, flows, holdings, opening)
         .ok()
         .and_then(|points| points.last().copied())
@@ -89,7 +91,7 @@ pub(super) fn mixed_scope_performance(
     window: Window,
     profile: MeasureProfile,
     include_series: bool,
-) -> PerformanceResult {
+) -> Result<PerformanceResult, EngineError> {
     let is_all_time = window.start.is_none();
     // Legacy: dashboard requests measure components with the dashboard
     // profile, everything else with the summary profile.
@@ -99,25 +101,28 @@ pub(super) fn mixed_scope_performance(
         MeasureProfile::Summary
     };
     let base = inputs.base();
-    let components: Vec<MixedComponent> = scope
+    let mut components: Vec<MixedComponent> = scope
         .iter()
-        .map(|account| MixedComponent {
-            account: account.clone(),
-            tracking: inputs.tracking(account),
-            history: inputs.measured_history(account, window),
+        .map(|account| {
+            let (history, opening) = inputs.measured_history(account, window);
+            MixedComponent {
+                scope: std::slice::from_ref(account),
+                account: account.clone(),
+                tracking: inputs.tracking(account),
+                history,
+                opening,
+            }
         })
         .collect();
 
-    let mut metrics = Vec::new();
     let mut skipped = Vec::new();
-    let mut series_unavailable = is_all_time;
-    for component in &components {
+    components.retain(|component| {
         let history = &component.history;
         if history.len() < 2 {
             skipped.push(QualityNote::MixedSkippedTwoPoints {
                 account: component.account.as_str().to_string(),
             });
-            continue;
+            return false;
         }
         if history
             .iter()
@@ -126,8 +131,86 @@ pub(super) fn mixed_scope_performance(
             skipped.push(QualityNote::MixedSkippedNegative {
                 account: component.account.as_str().to_string(),
             });
+            return false;
+        }
+        true
+    });
+
+    // Net linked deliveries before measuring gain, capital and attribution.
+    // An account-by-account sum loses the price change between delivery days.
+    // Leave excluded accounts separate so they keep their own diagnostics.
+    let trading: Vec<_> = components
+        .iter()
+        .filter(|c| {
+            c.tracking != TrackingMode::Holdings
+                && !c.history[0].value_status.is_unavailable_for_returns()
+                && !c.history[c.history.len() - 1]
+                    .value_status
+                    .is_unavailable_for_returns()
+        })
+        .map(|c| c.account.clone())
+        .collect();
+    // Only linked accounts share a return window. An unrelated account
+    // keeps its own opening capital, even when it started later.
+    let mut groups: Vec<Vec<AccountId>> = Vec::new();
+    for pair in &inputs.effects.pairs {
+        if !pair.security
+            || pair.in_account == pair.out_account
+            || !trading.contains(&pair.in_account)
+            || !trading.contains(&pair.out_account)
+        {
             continue;
         }
+        let leg = |source: &ActivityId| inputs.effects.events.iter().find(|e| e.source == *source);
+        let (Some(incoming), Some(outgoing)) = (leg(&pair.transfer_in), leg(&pair.transfer_out))
+        else {
+            continue;
+        };
+        if !window.contains(incoming.date) && !window.contains(outgoing.date) {
+            continue;
+        }
+        if incoming.flow.is_none() || outgoing.flow.is_none() {
+            continue;
+        }
+        // A new pair can join two previously independent groups.
+        let mut group = vec![pair.in_account.clone(), pair.out_account.clone()];
+        groups.retain(|members| {
+            if members.contains(&pair.in_account) || members.contains(&pair.out_account) {
+                group.extend_from_slice(members);
+                false
+            } else {
+                true
+            }
+        });
+        group.sort();
+        group.dedup();
+        groups.push(group);
+    }
+    for trading in &groups {
+        match super::aggregate_scope(&inputs.effects, inputs.series, trading, window) {
+            Ok(grouped) => {
+                let mut history: Vec<_> = grouped.days.iter().map(DailyValuation::stored).collect();
+                let baseline = inputs.attribution_baseline(false, window.start, trading);
+                let opening = inputs.stamp_opening_flow(trading, baseline, &mut history);
+                components.retain(|c| !trading.contains(&c.account));
+                components.push(MixedComponent {
+                    account: grouped.account,
+                    scope: trading,
+                    tracking: TrackingMode::Transactions,
+                    history,
+                    opening,
+                });
+            }
+            Err(error) => skipped.push(QualityNote::ScopeHistoryIncomplete {
+                detail: error.to_string(),
+            }),
+        }
+    }
+
+    let mut metrics = Vec::new();
+    let mut series_unavailable = is_all_time;
+    for component in &components {
+        let history = &component.history;
         let start_point = &history[0];
         let end_point = &history[history.len() - 1];
         let contributes_to_scope = start_point.total_value_base > Decimal::ZERO
@@ -172,41 +255,45 @@ pub(super) fn mixed_scope_performance(
             }
             (amount, attribution, end_point.basis_status)
         } else {
-            let baseline = inputs.attribution_baseline(
-                false,
-                window.start,
-                std::slice::from_ref(&component.account),
-            );
+            let baseline = inputs.attribution_baseline(false, window.start, component.scope);
             let mut component_result = performance_core(
                 history,
                 false,
                 window.start,
                 baseline,
+                component.opening,
                 false,
                 component_profile,
-                inputs.account_is_base(&component.account),
+                component.scope.len() > 1 || inputs.account_is_base(&component.account),
                 base,
+                inputs.risk_free,
             );
             component_result.scope = component.account.as_str().to_string();
             // The bounded series measures changes from the opening close; it
             // cannot represent a gain measured from inception.
             series_unavailable |= baseline == Baseline::Inception;
             if component_profile == MeasureProfile::Dashboard {
-                apply_dashboard_amount(&mut component_result, history, false, baseline);
+                apply_dashboard_amount(&mut component_result, history, false, component.opening);
             } else {
+                let seed = if component.scope.len() > 1 {
+                    super::scope_seed(inputs, &component_result, component.scope, baseline)
+                } else {
+                    Seed::default()
+                };
                 finalize_attribution(
                     inputs,
                     &mut component_result,
-                    std::slice::from_ref(&component.account),
+                    component.scope,
                     history,
                     baseline,
-                    Seed::default(),
+                    component.opening,
+                    seed,
                 );
             }
             warnings = component_result.data_quality.warnings;
             reasons = component_result.data_quality.not_applicable_reasons;
             (
-                Some(component_result.attribution.pnl()),
+                component_result.summary.amount,
                 component_result.attribution,
                 BasisStatus::NotApplicable,
             )
@@ -214,18 +301,13 @@ pub(super) fn mixed_scope_performance(
 
         let holdings = component.tracking == TrackingMode::Holdings;
         let flows = period_flows(history);
-        let baseline = inputs.attribution_baseline(
-            holdings,
-            window.start,
-            std::slice::from_ref(&component.account),
-        );
         let (gain, capital) = if amount.is_some() {
             component_gain_and_capital(
                 history,
                 &flows,
                 component.tracking,
                 is_all_time,
-                baseline,
+                component.opening,
                 amount,
             )
         } else {
@@ -239,7 +321,7 @@ pub(super) fn mixed_scope_performance(
             gain,
             capital,
             holdings,
-            amounts: period_amounts(history, &flows, holdings, is_all_time, baseline),
+            amounts: period_amounts(history, &flows, holdings, is_all_time, component.opening),
             contributes_to_scope,
             basis_status,
             attribution,
@@ -247,20 +329,20 @@ pub(super) fn mixed_scope_performance(
             reasons,
         });
     }
-    build_mixed_result(
+    Ok(build_mixed_result(
         &components,
-        metrics,
+        &metrics,
         skipped,
         base,
         window.start,
         include_series,
         series_unavailable,
-    )
+    ))
 }
 
 fn build_mixed_result(
-    components: &[MixedComponent],
-    metrics: Vec<ComponentMetrics>,
+    components: &[MixedComponent<'_>],
+    metrics: &[ComponentMetrics],
     skipped: Vec<QualityNote>,
     currency: &Currency,
     start_opt: Option<NaiveDate>,
@@ -311,7 +393,7 @@ fn build_mixed_result(
 
     let mut actual_start = metrics[0].start_date;
     let mut actual_end = metrics[0].end_date;
-    for component in &metrics {
+    for component in metrics {
         actual_start = actual_start.min(component.start_date);
         actual_end = actual_end.max(component.end_date);
         warnings.extend(component.warnings.iter().cloned());
@@ -369,7 +451,8 @@ fn build_mixed_result(
     }
 
     let residual = summary_amount - attribution.pnl();
-    if !residual.is_zero() {
+    // Storage rounding across components can leave a sub-cent difference.
+    if residual.abs() >= Decimal::new(1, 2) {
         warnings.push(QualityNote::MixedAttributionUnreconciled {
             delta: residual.round_dp(STORED_PRECISION),
         });
@@ -432,6 +515,9 @@ fn build_mixed_result(
         SummaryStatus::Unavailable
     };
     refresh_summary(&mut result);
+    if result.summary.amount.is_some() {
+        result.summary.amount = Some(summary_amount.round_dp(STORED_PRECISION));
+    }
     result
 }
 
@@ -461,15 +547,8 @@ fn add_attribution(target: &mut Attribution, source: &Attribution) {
 
 /// A component's gain and capital at each close, signed as the headline
 /// counts them: the scope adds them up before judging the capital.
-fn mixed_component_series(component: &MixedComponent) -> Vec<DietzPoint> {
+fn mixed_component_series(component: &MixedComponent<'_>) -> Vec<DietzPoint> {
     let history = &component.history;
-    if history.len() < 2
-        || history
-            .iter()
-            .any(|d| d.total_value_base.is_sign_negative())
-    {
-        return Vec::new();
-    }
     let flows = period_flows(history);
     let holdings = component.tracking == TrackingMode::Holdings;
     if holdings && flows.iter().any(|f| f.source.is_unavailable_for_returns()) {
@@ -489,7 +568,7 @@ fn mixed_component_series(component: &MixedComponent) -> Vec<DietzPoint> {
 }
 
 fn mixed_bounded_series(
-    components: &[MixedComponent],
+    components: &[MixedComponent<'_>],
     actual_start: NaiveDate,
 ) -> Vec<SeriesPoint> {
     let component_series: Vec<Vec<DietzPoint>> =

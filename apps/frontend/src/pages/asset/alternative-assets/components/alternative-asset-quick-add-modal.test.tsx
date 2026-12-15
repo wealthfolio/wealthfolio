@@ -3,7 +3,7 @@ import zhAsset from "@/i18n/locales/zh/asset.json";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { Activity, type ReactNode } from "react";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AlternativeAssetKind } from "@/lib/types";
 import { AlternativeAssetQuickAddModal } from "./alternative-asset-quick-add-modal";
 
@@ -462,4 +462,29 @@ it("localizes liability choices while submitting stable values and preserving th
       expect.objectContaining({ name: "My Custom Loan", metadata: { sub_type: "auto_loan" } }),
     ),
   );
+});
+
+describe("Escape on a phone", () => {
+  const innerWidth = window.innerWidth;
+  beforeEach(() => Object.defineProperty(window, "innerWidth", { value: 390, configurable: true }));
+  afterEach(() =>
+    Object.defineProperty(window, "innerWidth", { value: innerWidth, configurable: true }),
+  );
+
+  it("goes back from the details step to the kind step, keeping the dialog open", async () => {
+    const onOpenChange = vi.fn();
+    show(
+      <AlternativeAssetQuickAddModal
+        open
+        onOpenChange={onOpenChange}
+        defaultKind={AlternativeAssetKind.LIABILITY}
+        defaultName="Loan"
+      />,
+    );
+    await screen.findByRole("button", { name: "Add Liability" });
+
+    fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" });
+    expect(await screen.findByRole("button", { name: /Continue/ })).toBeInTheDocument();
+    expect(onOpenChange).not.toHaveBeenCalled();
+  });
 });

@@ -42,6 +42,11 @@
   "addon_open_external_desc": "Das Add-on <addon/> möchte <destination/> in Ihrem Browser öffnen.",
   "addon_open_external_confirm": "Öffnen",
   "addon_redirect_flow_note": "Nach der Anmeldung geht das Ergebnis nur an dieses Add-on zurück.",
+  "addon_callback_sending": "Anmeldeergebnis wird an Wealthfolio gesendet …",
+  "addon_callback_done_title": "In Wealthfolio fortfahren",
+  "addon_callback_done_desc": "Kehren Sie zum Wealthfolio-Tab zurück, um fortzufahren. Sie können diesen Tab schließen.",
+  "addon_callback_refused_title": "Wealthfolio konnte diese Anmeldung nicht bestätigen",
+  "addon_callback_refused_desc": "Kehren Sie zum Wealthfolio-Tab zurück. Wurde die Anmeldung dort nicht abgeschlossen, starten Sie sie erneut. Sie können diesen Tab schließen.",
   "refresh": "Aktualisieren",
   "export": "Exportieren",
   "import": "Importieren",
@@ -718,7 +723,12 @@
     "ambiguousCategoryKey": "Ein Kategorieschlüssel in der Datei passt zu mehr als einer Kategorie dieser Klassifizierung, daher kann die Datei nicht mit ihr zusammengeführt werden. Importieren Sie sie stattdessen als neue Klassifizierung.",
     "rateLimited": "Zu viele Anfragen. Warten Sie eine Minute und versuchen Sie es erneut.",
     "spreadsheetPasswordProtected": "Diese Tabelle ist passwortgeschützt. Speichern Sie eine Kopie ohne Passwort und importieren Sie diese Kopie.",
-    "spreadsheetUnreadable": "Diese Tabelle kann nicht gelesen werden. Speichern Sie sie als Excel-Arbeitsmappe (.xlsx) oder CSV-Datei und versuchen Sie es erneut."
+    "spreadsheetUnreadable": "Diese Tabelle kann nicht gelesen werden. Speichern Sie sie als Excel-Arbeitsmappe (.xlsx) oder CSV-Datei und versuchen Sie es erneut.",
+    "spreadsheetEmpty": "Das erste sichtbare Blatt dieser Tabelle ist leer. Verschieben Sie Ihre Daten dorthin und versuchen Sie es erneut.",
+    "ofxNotAStatement": "Diese Datei ist kein OFX-Auszug. Laden Sie sie erneut bei Ihrer Bank herunter oder exportieren Sie stattdessen eine CSV-Datei.",
+    "ofxInvestmentStatement": "Diese OFX-Datei enthält einen Depotauszug. Derzeit können aus OFX nur Auszüge von Bank- und Kreditkartenkonten importiert werden; exportieren Sie die Kontoaktivitäten stattdessen als CSV.",
+    "ofxNoStatement": "Diese OFX-Datei enthält keinen Auszug eines Bank- oder Kreditkartenkontos zum Importieren.",
+    "ofxNoTransactions": "Dieser OFX-Auszug enthält keine Transaktionen."
   },
   "image": {
     "title_asset": "Logo der Anlage",

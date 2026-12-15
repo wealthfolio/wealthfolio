@@ -106,6 +106,9 @@ pub async fn update_settings(
             previous_timezone, updated_settings.timezone
         );
         context.update_timezone(updated_settings.timezone.clone());
+    }
+
+    if base_currency_changed || timezone_changed {
         context.health_service().clear_cache().await;
     }
 

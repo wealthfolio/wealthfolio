@@ -34,6 +34,11 @@
   "addon_open_external_desc": "L'add-on <addon/> vuole aprire <destination/> nel browser.",
   "addon_open_external_confirm": "Apri",
   "addon_redirect_flow_note": "Al termine dell'accesso, il risultato torna solo a questo add-on.",
+  "addon_callback_sending": "Invio del risultato dell'accesso a Wealthfolio…",
+  "addon_callback_done_title": "Continua in Wealthfolio",
+  "addon_callback_done_desc": "Torna alla scheda di Wealthfolio per terminare. Puoi chiudere questa scheda.",
+  "addon_callback_refused_title": "Wealthfolio non ha potuto confermare questo accesso",
+  "addon_callback_refused_desc": "Torna alla scheda di Wealthfolio. Se l'accesso non è stato completato lì, riavvialo. Puoi chiudere questa scheda.",
   "refresh": "Aggiorna",
   "export": "Esporta",
   "import": "Importa",
@@ -735,7 +740,12 @@
     "ambiguousCategoryKey": "Una chiave di categoria nel file corrisponde a più di una categoria di questa classificazione, quindi il file non può esservi unito. Importalo invece come nuova classificazione.",
     "rateLimited": "Troppe richieste. Attendi un minuto e riprova.",
     "spreadsheetPasswordProtected": "Questo foglio di calcolo è protetto da password. Salvane una copia senza password e importa quella copia.",
-    "spreadsheetUnreadable": "Impossibile leggere questo foglio di calcolo. Salvalo come cartella di lavoro Excel (.xlsx) o come file CSV e riprova."
+    "spreadsheetUnreadable": "Impossibile leggere questo foglio di calcolo. Salvalo come cartella di lavoro Excel (.xlsx) o come file CSV e riprova.",
+    "spreadsheetEmpty": "Il primo foglio visibile di questo foglio di calcolo è vuoto. Sposta lì i tuoi dati e riprova.",
+    "ofxNotAStatement": "Questo file non è un estratto conto OFX. Scaricalo di nuovo dalla tua banca oppure esporta un file CSV.",
+    "ofxInvestmentStatement": "Questo file OFX contiene un estratto conto di investimento. Per ora da OFX si possono importare solo estratti conto di conti bancari e carte di credito; esporta invece le attività del conto in formato CSV.",
+    "ofxNoStatement": "Questo file OFX non contiene estratti conto di conti bancari o carte di credito da importare.",
+    "ofxNoTransactions": "Questo estratto conto OFX non contiene transazioni."
   },
   "image": {
     "title_asset": "Logo dell'asset",

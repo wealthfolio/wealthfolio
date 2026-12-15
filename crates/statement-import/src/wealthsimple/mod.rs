@@ -33,7 +33,8 @@
 //! - **Trade prices:** the cash amount is what moved. Where `unit_price`
 //!   disagrees with it by more than 5%, as on early crypto trades whose price
 //!   was converted twice, the price is the amount (less or plus the fee) per
-//!   unit.
+//!   unit. An option's price is per share of its 100, so one stated for the
+//!   whole contract is corrected the same way.
 //! - **Transfers between the user's accounts:** a withdrawal from one account
 //!   and a deposit into another at the same second, for the same amount (or the
 //!   amount at the stated FX rate), are one internal transfer.
@@ -56,7 +57,7 @@
 use crate::dates;
 use crate::js;
 use crate::numbers;
-use crate::symbols::{self, normalize_label};
+use crate::symbols::{self, looks_like_occ_symbol, normalize_label};
 use crate::{
     ActivityKind, Diagnostic, Interpretation, StatementDate, StatementImporter, StatementInput,
     StatementRow, StatementTable,
@@ -504,10 +505,17 @@ fn interpret_row(
         .flatten();
     let fee = columns.unsigned(row, "commission");
     let unit_price = columns.unsigned(row, "unit_price");
+    // An option's price is per share, and a contract covers 100.
+    let units_each = if symbol.as_deref().is_some_and(looks_like_occ_symbol) {
+        100.0
+    } else {
+        1.0
+    };
     let unit_price = match kind {
         Some(ActivityKind::Buy) | Some(ActivityKind::Sell) => price_from_cash(
             kind == Some(ActivityKind::Buy),
             quantity.as_deref(),
+            units_each,
             unit_price.as_deref(),
             signed_amount.as_deref(),
             fee.as_deref(),
@@ -561,16 +569,17 @@ fn read_date(date: &str, time: &str) -> Option<StatementDate> {
 }
 
 /// The price per unit from the cash that moved, when the stated price
-/// disagrees with it by more than 5%. A purchase's cash includes its fee; a
-/// sale's is net of it.
+/// disagrees with it by more than 5%. Each `quantity` covers `units_each`. A
+/// purchase's cash includes its fee; a sale's is net of it.
 fn price_from_cash(
     buying: bool,
     quantity: Option<&str>,
+    units_each: f64,
     unit_price: Option<&str>,
     signed_amount: Option<&str>,
     fee: Option<&str>,
 ) -> Option<String> {
-    let quantity = js::number(quantity?)?;
+    let quantity = js::number(quantity?)? * units_each;
     let price = js::number(unit_price?)?;
     let cash = js::number(signed_amount?)?.abs();
     let fee = fee.and_then(js::number).unwrap_or(0.0);

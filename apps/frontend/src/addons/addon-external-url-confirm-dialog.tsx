@@ -61,7 +61,10 @@ export function AddonExternalUrlConfirmDialog() {
           <AlertDialogCancel>{t("common:cancel")}</AlertDialogCancel>
           {/* Opening from this click gives the web build the user gesture its
               popup blocker expects. */}
-          <AlertDialogAction onClick={() => settleAddonExternalUrlConfirmation(true)}>
+          <AlertDialogAction
+            disabled={request?.preparing === true}
+            onClick={() => settleAddonExternalUrlConfirmation(true)}
+          >
             {t("common:addon_open_external_confirm")}
           </AlertDialogAction>
         </AlertDialogFooter>

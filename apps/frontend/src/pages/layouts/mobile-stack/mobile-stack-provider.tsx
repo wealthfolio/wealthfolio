@@ -18,7 +18,7 @@ import {
   type Location,
 } from "react-router-dom";
 import { readHistoryIndex } from "./history-index";
-import { MobileStackContext } from "./mobile-stack-contexts";
+import { MobileStackContext, type LeaveAttempt } from "./mobile-stack-contexts";
 import {
   applyNavigation,
   coldStart,
@@ -63,6 +63,25 @@ function subscribeToNothing() {
   return () => undefined;
 }
 
+/** Closes the popup on top, as its Escape key does. */
+function closeTopPopup() {
+  (document.activeElement ?? document.body).dispatchEvent(
+    new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }),
+  );
+}
+
+/** The part of the browser's CloseWatcher used here; TypeScript's DOM types lack it. */
+interface CloseWatcherLike {
+  onclose: (() => void) | null;
+  destroy: () => void;
+}
+
+/** The browser's CloseWatcher, through which a page hears Android's Back, where it has one. */
+function getCloseWatcher(): (new () => CloseWatcherLike) | undefined {
+  if (typeof window === "undefined") return undefined;
+  return (window as { CloseWatcher?: new () => CloseWatcherLike }).CloseWatcher;
+}
+
 /**
  * Scrolls a screen back to its top, as tapping its tab again does on iOS:
  * whatever scrolls in it, the page itself or the section a page scrolls in.
@@ -100,6 +119,9 @@ export function MobileStackProvider({ config, children }: MobileStackProviderPro
   const navigate = useNavigate();
   const { isAndroid, isTauri } = usePlatform();
   const isAndroidApp = isTauri && isAndroid;
+  // An Android browser that lets the page hear Back (CloseWatcher). Without it,
+  // Back there always steps back through history.
+  const isAndroidBrowser = !isTauri && isAndroid && getCloseWatcher() !== undefined;
   const [intent, setIntent] = useState<StackIntent | null>(null);
   const [state, setState] = useState(() =>
     coldStart(config, toStackLocation(location), undefined, readHistoryIndex(location) ?? 0),
@@ -117,8 +139,9 @@ export function MobileStackProvider({ config, children }: MobileStackProviderPro
   } | null>(null);
   // Screens holding unsaved work: leaving them goes through the page instead,
   // with the leave to make once the user agrees.
-  const leaveGuards = useRef(new Map<string, (proceed: () => void) => void>());
+  const leaveGuards = useRef(new Map<string, (proceed: () => void, via: LeaveAttempt) => void>());
   const [guardedScreens, setGuardedScreens] = useState<ReadonlySet<string>>(() => new Set());
+  const [unsavedScreens, setUnsavedScreens] = useState<ReadonlySet<string>>(() => new Set());
 
   // Whether the browser animated a history step itself (a back swipe or back
   // preview), so the screens don't animate it a second time. Listening in the
@@ -202,7 +225,7 @@ export function MobileStackProvider({ config, children }: MobileStackProviderPro
           }
         };
         const leaveGuard = leaveGuards.current.get(screens[screens.length - 1].id);
-        if (leaveGuard) leaveGuard(toFirstScreen);
+        if (leaveGuard) leaveGuard(toFirstScreen, "tab");
         else toFirstScreen();
         return;
       }
@@ -246,17 +269,30 @@ export function MobileStackProvider({ config, children }: MobileStackProviderPro
     void navigate({ pathname, search, hash }, { replace: true, state: locationState });
   }, [location.key, navigate, navigationType, pendingTabSwitch, seenKey]);
 
-  const guardScreen = useCallback((screenId: string, onAttempt: (proceed: () => void) => void) => {
-    leaveGuards.current.set(screenId, onAttempt);
-    setGuardedScreens((current) => new Set(current).add(screenId));
-    return () => {
-      if (leaveGuards.current.get(screenId) === onAttempt) leaveGuards.current.delete(screenId);
-      setGuardedScreens((current) => {
-        const next = new Set(current);
-        next.delete(screenId);
-        return next;
-      });
-    };
+  const guardScreen = useCallback(
+    (screenId: string, onAttempt: (proceed: () => void, via: LeaveAttempt) => void) => {
+      leaveGuards.current.set(screenId, onAttempt);
+      setGuardedScreens((current) => new Set(current).add(screenId));
+      return () => {
+        if (leaveGuards.current.get(screenId) === onAttempt) leaveGuards.current.delete(screenId);
+        setGuardedScreens((current) => {
+          const next = new Set(current);
+          next.delete(screenId);
+          return next;
+        });
+      };
+    },
+    [],
+  );
+
+  const markUnsaved = useCallback((screenId: string, unsaved: boolean) => {
+    setUnsavedScreens((current) => {
+      if (current.has(screenId) === unsaved) return current;
+      const next = new Set(current);
+      if (unsaved) next.add(screenId);
+      else next.delete(screenId);
+      return next;
+    });
   }, []);
 
   // Android's Back closes an open popup first, then steps back through the tab
@@ -265,9 +301,10 @@ export function MobileStackProvider({ config, children }: MobileStackProviderPro
   // With none of that to do, Android keeps its own Back: leaving the app.
   const canGoBack = getBackTarget(state) !== null;
   const topId = topScreen(state)?.id;
+  const watchesPopups = isAndroidApp || isAndroidBrowser;
   const popupShown = useSyncExternalStore(
-    isAndroidApp ? subscribeToPopups : subscribeToNothing,
-    () => isAndroidApp && isPopupShown(topId),
+    watchesPopups ? subscribeToPopups : subscribeToNothing,
+    () => watchesPopups && isPopupShown(topId),
   );
   const atOtherTabRoot =
     !canGoBack && state.activeTab !== null && state.activeTab !== config.homeTab;
@@ -275,11 +312,9 @@ export function MobileStackProvider({ config, children }: MobileStackProviderPro
   const onAndroidBack = useEffectEvent(() => {
     const leaveGuard = topId ? leaveGuards.current.get(topId) : undefined;
     if (isPopupShown(topId)) {
-      (document.activeElement ?? document.body).dispatchEvent(
-        new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }),
-      );
+      closeTopPopup();
     } else if (canGoBack && leaveGuard) {
-      leaveGuard(back);
+      leaveGuard(back, "back");
     } else if (canGoBack) {
       back();
     } else if (atOtherTabRoot && config.homeTab) {
@@ -303,6 +338,21 @@ export function MobileStackProvider({ config, children }: MobileStackProviderPro
     };
   }, [handlesBack, isAndroidApp]);
 
+  // In an Android browser, Back closes an open popup first too, as in the app;
+  // with none open it stays the browser's, stepping back through history. A
+  // watcher takes one Back, so another is set while a popup still shows.
+  const [closeRequests, setCloseRequests] = useState(0);
+  useEffect(() => {
+    const CloseWatcher = getCloseWatcher();
+    if (!isAndroidBrowser || !popupShown || !CloseWatcher) return;
+    const watcher = new CloseWatcher();
+    watcher.onclose = () => {
+      closeTopPopup();
+      setCloseRequests((count) => count + 1);
+    };
+    return () => watcher.destroy();
+  }, [isAndroidBrowser, popupShown, closeRequests]);
+
   const value = useMemo(
     () => ({
       state,
@@ -313,8 +363,21 @@ export function MobileStackProvider({ config, children }: MobileStackProviderPro
       popAnimated,
       guardScreen,
       guardedScreens,
+      markUnsaved,
+      unsavedScreens,
     }),
-    [state, config, back, openTab, historyDriven, popAnimated, guardScreen, guardedScreens],
+    [
+      state,
+      config,
+      back,
+      openTab,
+      historyDriven,
+      popAnimated,
+      guardScreen,
+      guardedScreens,
+      markUnsaved,
+      unsavedScreens,
+    ],
   );
 
   return <MobileStackContext.Provider value={value}>{children}</MobileStackContext.Provider>;

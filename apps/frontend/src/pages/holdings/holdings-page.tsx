@@ -207,6 +207,7 @@ export const HoldingsPage = () => {
       kind: apiKindToAlternativeAssetKind(holding.kind),
       currency: holding.currency,
       metadata: holding.metadata,
+      notes: holding.notes,
     };
     setEditAsset(assetForSheet);
   }, []);

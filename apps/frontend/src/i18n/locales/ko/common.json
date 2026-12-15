@@ -34,6 +34,11 @@
   "addon_open_external_desc": "<addon/> 애드온이 브라우저에서 <destination/>을(를) 열려고 합니다.",
   "addon_open_external_confirm": "열기",
   "addon_redirect_flow_note": "로그인을 마치면 결과는 이 애드온으로만 돌아옵니다.",
+  "addon_callback_sending": "로그인 결과를 Wealthfolio로 보내는 중…",
+  "addon_callback_done_title": "Wealthfolio에서 계속하세요",
+  "addon_callback_done_desc": "Wealthfolio 탭으로 돌아가 마무리하세요. 이 탭은 닫아도 됩니다.",
+  "addon_callback_refused_title": "Wealthfolio에서 이 로그인을 확인하지 못했습니다",
+  "addon_callback_refused_desc": "Wealthfolio 탭으로 돌아가세요. 그곳에서 로그인이 완료되지 않았다면 다시 시작하세요. 이 탭은 닫아도 됩니다.",
   "refresh": "새로고침",
   "export": "내보내기",
   "import": "가져오기",
@@ -707,7 +712,12 @@
     "ambiguousCategoryKey": "파일의 카테고리 키가 이 분류 체계의 카테고리 여러 개와 일치하여 이 분류 체계에 병합할 수 없습니다. 대신 새 분류 체계로 가져오세요.",
     "rateLimited": "요청이 너무 많습니다. 1분 후에 다시 시도하세요.",
     "spreadsheetPasswordProtected": "이 스프레드시트는 암호로 보호되어 있습니다. 암호 없이 사본을 저장한 뒤 그 사본을 가져오세요.",
-    "spreadsheetUnreadable": "이 스프레드시트를 읽을 수 없습니다. Excel 통합 문서(.xlsx) 또는 CSV 파일로 저장한 뒤 다시 시도하세요."
+    "spreadsheetUnreadable": "이 스프레드시트를 읽을 수 없습니다. Excel 통합 문서(.xlsx) 또는 CSV 파일로 저장한 뒤 다시 시도하세요.",
+    "spreadsheetEmpty": "이 스프레드시트의 첫 번째 표시 시트가 비어 있습니다. 데이터를 그 시트로 옮긴 뒤 다시 시도하세요.",
+    "ofxNotAStatement": "이 파일은 OFX 명세서가 아닙니다. 은행에서 다시 다운로드하거나 CSV 파일로 내보내세요.",
+    "ofxInvestmentStatement": "이 OFX 파일에는 투자 계좌 명세서가 들어 있습니다. 현재 OFX에서는 은행 계좌와 신용카드 명세서만 가져올 수 있습니다. 대신 계좌의 활동을 CSV로 내보내세요.",
+    "ofxNoStatement": "이 OFX 파일에는 가져올 은행 계좌나 신용카드 명세서가 없습니다.",
+    "ofxNoTransactions": "이 OFX 명세서에는 거래가 없습니다."
   },
   "image": {
     "title_asset": "자산 로고",

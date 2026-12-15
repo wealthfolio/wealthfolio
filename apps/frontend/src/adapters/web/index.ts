@@ -332,6 +332,10 @@ export {
   createPairing,
   deleteDevice,
   deviceSyncCancelSnapshotUpload,
+  getDeviceSyncReport,
+  dismissDeviceSyncUnresolved,
+  retryDeviceSyncUnresolved,
+  setDeviceSyncPaused,
   deviceSyncGenerateSnapshotNow,
   deviceSyncStartBackgroundEngine,
   deviceSyncStopBackgroundEngine,
@@ -536,6 +540,10 @@ export {
   updateAddonNetworkApprovals,
   registerDevAddonManifest,
   unregisterDevAddonManifest,
+  registerAddonRedirectFlow,
+  pollAddonRedirectFlow,
+  releaseAddonRedirectFlow,
+  postAddonRedirectCallback,
 } from "./addons";
 
 // FIRE Planner (desktop-only — stubs throw at runtime)

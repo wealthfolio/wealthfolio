@@ -9,10 +9,11 @@ use rust_decimal_macros::dec;
 use support::*;
 use wealthfolio_portfolio_engine::model::{
     AccountId, ActivityId, Amounts, AmountsPart, Currency, FlowKnowledge, PerformanceResult,
-    QualityNote, SummaryStatus, TrackingMode, UnclassifiedTransfer, ValueStatus,
+    QualityNote, QualityStatus, SummaryStatus, TrackingMode, UnclassifiedTransfer, ValueStatus,
 };
 use wealthfolio_portfolio_engine::{
-    measure_account, measure_scope, scope_cash_flows, MeasureProfile, Window,
+    measure_account, measure_price_series_replayed, measure_scope, scope_cash_flows,
+    MeasureProfile, RiskFreeRate, Window,
 };
 
 const REPORT: &str = r#"
@@ -940,4 +941,1742 @@ activities:
     assert!(after.unclassified_transfers.is_empty());
     assert_eq!(after.returns.twr.period, Some(dec!(0)));
     assert_eq!(after.amounts.flows, FlowKnowledge::Confirmed);
+}
+
+#[test]
+fn an_account_opened_by_a_share_transfer_measures_from_its_value_that_day() {
+    // 100 shares bought at 100 arrive at 126, fall to 120 and end at 132, in a
+    // matched transfer (`b`) and in one the user has not marked yet (`c`).
+    let p = pipeline(
+        r#"
+id: OPENED-BY-TRANSFER
+policy: { base_currency: USD, timezone: UTC, as_of: 2026-10-30 }
+accounts:
+  - { id: a, currency: USD }
+  - { id: b, currency: USD }
+  - { id: c, currency: USD }
+  - { id: h, currency: USD, tracking_mode: HOLDINGS }
+assets:
+  - { id: vt, quote_ccy: USD }
+activities:
+  - { id: dep, account: a, type: DEPOSIT, date: 2026-01-30T07:12:00Z, amount: 10000 }
+  - { id: buy, account: a, type: BUY, date: 2026-01-30T07:12:00Z, asset: vt, quantity: 100, unit_price: 100, amount: 10000 }
+  - { id: out, account: a, type: TRANSFER_OUT, date: 2026-05-29T07:12:00Z, asset: vt, quantity: 100, source_group_id: g }
+  - { id: in, account: b, type: TRANSFER_IN, date: 2026-05-29T07:12:00Z, asset: vt, quantity: 100, source_group_id: g }
+  - { id: unmarked, account: c, type: TRANSFER_IN, date: 2026-05-29T07:12:00Z, asset: vt, quantity: 100, unit_price: 100 }
+quotes:
+  - { asset: vt, day: 2026-01-30, close: 100 }
+  - { asset: vt, day: 2026-05-29, close: 126 }
+  - { asset: vt, day: 2026-08-31, close: 120 }
+  - { asset: vt, day: 2026-10-30, close: 132 }
+observed_snapshots:
+  - { account: h, date: 2026-01-30, positions: [{ asset: vt, quantity: 10, average_cost: 100 }], cash: {} }
+"#,
+    );
+    let lots = p.lots();
+    let inputs = p.measure_inputs(&lots);
+    for id in ["b", "c"] {
+        let ids = [AccountId::new(id)];
+        for (end, gain, rate) in [
+            ("2026-08-31", dec!(-600), dec!(-0.0476)),
+            ("2026-10-30", dec!(600), dec!(0.0476)),
+        ] {
+            for start in [None, Some("2026-01-01"), Some("2026-05-29")] {
+                let period = Window {
+                    end: Some(end.parse().unwrap()),
+                    ..window(start)
+                };
+                let result = account(&p, id, period);
+                assert_eq!(
+                    result.returns.money_weighted.period.unwrap().round_dp(4),
+                    rate
+                );
+                assert_eq!(result.amounts.gain, Some(gain));
+                let dashboard =
+                    measure_scope(&inputs, id, &ids, period, MeasureProfile::Dashboard, false)
+                        .unwrap();
+                assert_eq!(dashboard.summary.amount, Some(gain), "{id} {period:?}");
+                assert_eq!(dashboard.amounts.gain, Some(gain));
+            }
+        }
+    }
+
+    // The holdings account gained 320. The receiving account adds only 600.
+    let mixed = measure_scope(
+        &inputs,
+        "mixed",
+        &[AccountId::new("b"), AccountId::new("h")],
+        window(None),
+        MeasureProfile::Dashboard,
+        false,
+    )
+    .unwrap();
+    assert_eq!(mixed.summary.amount, Some(dec!(920)));
+    assert_eq!(mixed.amounts.gain, mixed.summary.amount);
+    let full = scope(&p, &["b", "h"], window(None));
+    assert_gain(&full, dec!(920));
+    assert_eq!(full.amounts.gain, mixed.amounts.gain);
+}
+
+#[test]
+fn transfer_day_fees_and_trading_gains_count_from_inception() {
+    // The ten shares gained 60 after arrival. A fee reduces that gain, and
+    // buying five more at 120 adds 60, including 30 earned on the first day.
+    for (activity, gain) in [
+        ("type: FEE, amount: 25", dec!(35)),
+        (
+            "type: BUY, asset: aapl, quantity: 5, unit_price: 120, amount: 600",
+            dec!(120),
+        ),
+    ] {
+        let mut scenario: Scenario =
+            serde_yaml::from_str(include_str!("fixtures/scenarios/edge/EDGE-TXF-25.yaml")).unwrap();
+        let extra: Vec<ActivitySpec> = serde_yaml::from_str(&format!(
+            r#"
+  - {{ id: cash, account: acc-b, type: DEPOSIT, date: 2025-01-03T09:00:00Z, amount: 1000 }}
+  - {{ id: extra, account: acc-b, date: 2025-01-03T11:00:00Z, {activity} }}
+"#
+        ))
+        .unwrap();
+        scenario.activities.extend(extra);
+        let p = Pipeline::from_scenario(&scenario);
+        let lots = p.lots();
+        let result = measure_account(
+            &p.measure_inputs(&lots),
+            &AccountId::new("acc-b"),
+            Window::default(),
+            MeasureProfile::Dashboard,
+            false,
+        )
+        .unwrap();
+        assert_eq!(result.amounts.money_in, Some(dec!(2260)));
+        assert_eq!(result.amounts.gain, Some(gain));
+        assert_eq!(result.summary.amount, Some(gain));
+    }
+}
+
+#[test]
+fn a_portfolio_opened_by_a_transfer_between_its_accounts_counts_the_shares() {
+    // The sender's purchases were never imported: 1,000 of cost arrives worth
+    // 1,260 and ends at 1,320, alone or with 1,000 deposited that day.
+    let deposit =
+        "  - { id: dep, account: a, type: DEPOSIT, date: 2026-05-29T07:12:00Z, amount: 1000 }";
+    for (deposit, money_in) in [("", dec!(1260)), (deposit, dec!(2260))] {
+        let mut s: Scenario = serde_yaml::from_str(&format!(
+            r#"
+id: OPENED-BY-PAIR
+policy: {{ base_currency: USD, timezone: UTC, as_of: 2026-10-30 }}
+accounts:
+  - {{ id: a, currency: USD }}
+  - {{ id: b, currency: USD }}
+assets:
+  - {{ id: vt, quote_ccy: USD }}
+activities:
+{deposit}
+  - {{ id: out, account: a, type: TRANSFER_OUT, date: 2026-05-29T07:12:00Z, asset: vt, quantity: 10, unit_price: 100, source_group_id: g }}
+  - {{ id: in, account: b, type: TRANSFER_IN, date: 2026-05-29T07:12:00Z, asset: vt, quantity: 10, unit_price: 100, source_group_id: g }}
+quotes:
+  - {{ asset: vt, day: 2026-05-29, close: 126 }}
+  - {{ asset: vt, day: 2026-10-30, close: 132 }}
+"#
+        )).unwrap();
+        let both = scope(&Pipeline::from_scenario(&s), &["a", "b"], window(None));
+        assert_eq!(both.amounts.start_value, Some(dec!(0)));
+        assert_eq!(both.amounts.money_in, Some(money_in));
+        assert_eq!(both.amounts.gain, Some(dec!(60)));
+        assert_eq!(
+            both.returns.money_weighted.period.unwrap().round_dp(4),
+            (dec!(60) / money_in).round_dp(4)
+        );
+        // The unmatched shares enter at the quoted 1,260. Selling at
+        // the last close changes only which component earns the 60.
+        s.activities.push(serde_yaml::from_str(
+            "{ id: sale, account: b, type: SELL, date: 2026-10-30T10:00:00Z, asset: vt, quantity: 10, unit_price: 132, amount: 1320 }",
+        ).unwrap());
+        let sold = scope(&Pipeline::from_scenario(&s), &["a", "b"], window(None));
+        for (r, realized) in [(&both, dec!(0)), (&sold, dec!(60))] {
+            assert_eq!(r.attribution.contributions, money_in);
+            assert_eq!(r.attribution.realized_pnl, realized);
+            assert_eq!(r.attribution.unrealized_pnl_change, dec!(60) - realized);
+            assert_gain(r, dec!(60));
+            assert_eq!(r.data_quality.status, QualityStatus::Ok);
+        }
+    }
+}
+
+#[test]
+fn close_derived_opening_uses_close_timing_in_mwr_and_benchmark_replay() {
+    // Unmarked transfer with book cost 50 and opening value 100 triggers the
+    // close-derived fallback. A Day-2 deposit of 100 ending at 220 must yield
+    // 10% (not 13.48%) and a benchmark flat from Day 1 must yield 0% (not +11.11%).
+    let p = pipeline(
+        r#"
+id: CLOSE-OPENING-TIMING
+policy: { base_currency: USD, timezone: UTC, as_of: 2026-05-30 }
+accounts:
+  - { id: acc, currency: USD }
+  - { id: cash_acc, currency: USD }
+assets:
+  - { id: vt, quote_ccy: USD }
+activities:
+  - { id: txf, account: acc, type: TRANSFER_IN, date: 2026-05-29T07:12:00Z, asset: vt, quantity: 1, unit_price: 50 }
+  - { id: dep, account: acc, type: DEPOSIT, date: 2026-05-30T07:12:00Z, amount: 100 }
+  - { id: dep_cash, account: cash_acc, type: DEPOSIT, date: 2026-05-29T07:12:00Z, amount: 100 }
+quotes:
+  - { asset: vt, day: 2026-05-29, close: 100 }
+  - { asset: vt, day: 2026-05-30, close: 120 }
+"#,
+    );
+    let lots = p.lots();
+    let inputs = p.measure_inputs(&lots);
+    let acc_id = AccountId::new("acc");
+    let result = measure_account(
+        &inputs,
+        &acc_id,
+        Window::default(),
+        MeasureProfile::Full,
+        false,
+    )
+    .unwrap();
+    assert_eq!(result.returns.twr.period.unwrap().round_dp(4), dec!(0.1000));
+    assert_eq!(
+        result.returns.money_weighted.period.unwrap().round_dp(4),
+        dec!(0.1000)
+    );
+    assert_eq!(result.amounts.start_value, Some(dec!(100)));
+    assert_eq!(result.amounts.money_in, Some(dec!(100)));
+    assert_eq!(result.amounts.gain, Some(dec!(20)));
+
+    let cash = scope_cash_flows(&inputs, std::slice::from_ref(&acc_id), Window::default())
+        .unwrap()
+        .unwrap();
+    assert!(!cash.invested_before_opening);
+    assert_eq!(cash.opening_capital, dec!(100));
+
+    let usd = Currency::parse("USD").unwrap();
+    let d0 = "2026-05-28".parse().unwrap();
+    let d1 = "2026-05-29".parse().unwrap();
+    let d2 = "2026-05-30".parse().unwrap();
+    let benchmark = measure_price_series_replayed(
+        "SPY",
+        &usd,
+        &[(d1, dec!(100)), (d2, dec!(100))],
+        Some((d0, dec!(90))),
+        &cash,
+        RiskFreeRate::Zero,
+    );
+    assert_eq!(
+        benchmark.returns.money_weighted.period.unwrap().round_dp(4),
+        dec!(0.0000)
+    );
+
+    // Reconciled first-day deposits retain contribution timing.
+    let cash_id = AccountId::new("cash_acc");
+    let cash_flows = scope_cash_flows(&inputs, std::slice::from_ref(&cash_id), Window::default())
+        .unwrap()
+        .unwrap();
+    assert!(cash_flows.invested_before_opening);
+}
+
+#[test]
+fn combined_scope_preserves_opening_fee_on_priced_transfer() {
+    let mut scenario: Scenario =
+        serde_yaml::from_str(include_str!("fixtures/scenarios/edge/EDGE-TXF-25.yaml")).unwrap();
+    scenario
+        .accounts
+        .push(serde_yaml::from_str("{ id: acc-d, currency: USD }").unwrap());
+    let extra: Vec<ActivitySpec> = serde_yaml::from_str(
+        r#"
+  - { id: dep-b, account: acc-b, type: DEPOSIT, date: 2025-01-03T09:00:00Z, amount: 1000 }
+  - { id: fee-b, account: acc-b, type: FEE, date: 2025-01-03T11:00:00Z, amount: 25 }
+  - { id: dep-d, account: acc-d, type: DEPOSIT, date: 2025-01-03T09:00:00Z, amount: 1000 }
+"#,
+    )
+    .unwrap();
+    scenario.activities.extend(extra);
+    let p = Pipeline::from_scenario(&scenario);
+    let lots = p.lots();
+    let inputs = p.measure_inputs(&lots);
+    let combined = measure_scope(
+        &inputs,
+        "b+d",
+        &[AccountId::new("acc-b"), AccountId::new("acc-d")],
+        Window::default(),
+        MeasureProfile::Dashboard,
+        false,
+    )
+    .unwrap();
+    assert_eq!(combined.amounts.money_in, Some(dec!(3260)));
+    assert_eq!(combined.amounts.gain, Some(dec!(35)));
+    assert_eq!(combined.summary.amount, Some(dec!(35)));
+}
+
+#[test]
+fn opening_counts_both_quoted_shortfall_and_external_delivery() {
+    // Scope [a, b] opens with an incomplete internal pair (10 VT worth 1260,
+    // sender had no prior lots) AND a same-day external priced transfer (1 AAPL
+    // worth 100). All 1360 entered the portfolio on day one.
+    let p = pipeline(
+        r#"
+id: INCOMPLETE-PAIR-WITH-EXTERNAL
+policy: { base_currency: USD, timezone: UTC, as_of: 2026-05-30 }
+accounts:
+  - { id: a, currency: USD }
+  - { id: b, currency: USD }
+assets:
+  - { id: vt, quote_ccy: USD }
+  - { id: aapl, quote_ccy: USD }
+activities:
+  - { id: out, account: a, type: TRANSFER_OUT, date: 2026-05-29T07:12:00Z, asset: vt, quantity: 10, unit_price: 100, source_group_id: g }
+  - { id: in, account: b, type: TRANSFER_IN, date: 2026-05-29T07:12:00Z, asset: vt, quantity: 10, unit_price: 100, source_group_id: g }
+  - { id: ext, account: b, type: TRANSFER_IN, date: 2026-05-29T08:00:00Z, asset: aapl, quantity: 1, unit_price: 100, metadata: { flow: { is_external: true } } }
+quotes:
+  - { asset: vt, day: 2026-05-29, close: 126 }
+  - { asset: vt, day: 2026-05-30, close: 132 }
+  - { asset: aapl, day: 2026-05-29, close: 100 }
+  - { asset: aapl, day: 2026-05-30, close: 100 }
+"#,
+    );
+    let lots = p.lots();
+    let inputs = p.measure_inputs(&lots);
+    let ids = [AccountId::new("a"), AccountId::new("b")];
+    let full = measure_scope(
+        &inputs,
+        "ab",
+        &ids,
+        Window::default(),
+        MeasureProfile::Full,
+        false,
+    )
+    .unwrap();
+    assert_eq!(full.amounts.start_value, Some(dec!(0)));
+    assert_eq!(full.amounts.money_in, Some(dec!(1360)));
+    assert_eq!(full.amounts.gain, Some(dec!(60)));
+    assert_eq!(
+        full.returns.money_weighted.period.unwrap().round_dp(4),
+        (dec!(60) / dec!(1360)).round_dp(4)
+    );
+    let dash = measure_scope(
+        &p.inputs_for(&lots, MeasureProfile::Dashboard),
+        "ab",
+        &ids,
+        Window::default(),
+        MeasureProfile::Dashboard,
+        false,
+    )
+    .unwrap();
+    assert_eq!(dash.summary.amount, Some(dec!(60)));
+    let summary = measure_scope(
+        &p.inputs_for(&lots, MeasureProfile::Summary),
+        "ab",
+        &ids,
+        Window::default(),
+        MeasureProfile::Summary,
+        false,
+    )
+    .unwrap();
+    for r in [summary, full] {
+        // Both quoted deliveries are external to the recorded history.
+        assert_eq!(r.attribution.contributions, dec!(1360));
+        assert_eq!(r.attribution.distributions, dec!(0));
+        assert_eq!(r.attribution.unrealized_pnl_change, dec!(60));
+        assert_gain(&r, dec!(60));
+        assert_eq!(r.data_quality.status, QualityStatus::Ok);
+    }
+}
+
+#[test]
+fn holdings_accounts_together_gain_the_sum_of_their_gains() {
+    // `late` starts inside the period: its first snapshot's 130 gain came before.
+    let p = pipeline(
+        r#"
+id: HOLDINGS-SCOPE-GAIN
+policy: { base_currency: USD, timezone: UTC, as_of: 2026-10-30 }
+accounts:
+  - { id: early, currency: USD, tracking_mode: HOLDINGS }
+  - { id: late, currency: USD, tracking_mode: HOLDINGS }
+assets:
+  - { id: vt, quote_ccy: USD }
+activities: []
+quotes:
+  - { asset: vt, day: 2025-06-01, close: 100 }
+  - { asset: vt, day: 2025-12-31, close: 110 }
+  - { asset: vt, day: 2026-05-29, close: 126 }
+  - { asset: vt, day: 2026-10-30, close: 132 }
+observed_snapshots:
+  - { account: early, date: 2025-06-01, positions: [{ asset: vt, quantity: 10, average_cost: 100 }], cash: {} }
+  - { account: late, date: 2026-05-29, positions: [{ asset: vt, quantity: 5, average_cost: 100 }], cash: {} }
+"#,
+    );
+    let year = window(Some("2026-01-01"));
+    assert_eq!(account(&p, "early", year).summary.amount, Some(dec!(220)));
+    assert_eq!(account(&p, "late", year).summary.amount, Some(dec!(30)));
+    let both = scope(&p, &["early", "late"], year);
+    assert_eq!(both.summary.amount, Some(dec!(250)));
+    assert_eq!(both.amounts.gain, Some(dec!(250)));
+}
+
+#[test]
+fn foreign_cash_alone_gains_in_a_holdings_scope() {
+    let p = pipeline(
+        r#"
+id: HOLDINGS-SCOPE-CASH
+policy: { base_currency: USD, timezone: UTC, as_of: 2026-10-30 }
+accounts:
+  - { id: a, currency: CAD, tracking_mode: HOLDINGS }
+  - { id: b, currency: CAD, tracking_mode: HOLDINGS }
+assets: []
+activities: []
+fx_rates:
+  - { from: CAD, to: USD, day: 2025-06-01, rate: 0.7 }
+  - { from: CAD, to: USD, day: 2026-10-30, rate: 0.8 }
+quotes: []
+observed_snapshots:
+  - { account: a, date: 2025-06-01, positions: [], cash: { CAD: 1000 } }
+  - { account: b, date: 2025-06-01, positions: [], cash: { CAD: 1000 } }
+"#,
+    );
+    let both = scope(&p, &["a", "b"], window(Some("2026-01-01")));
+    assert_eq!(both.summary.amount, Some(dec!(200)));
+}
+
+// Yahoo Finance daily Close, split-adjusted. The purchases are synthetic.
+// Both funds split 6:1 on April 21. A $450 lot becomes six shares at $75 cost.
+#[test]
+fn issue_885_etf_split_preserves_book_cost_and_unrealized_gain() {
+    for (symbol, prior, close) in [
+        ("VUG", dec!(82.0967), dec!(81.50)),
+        ("VOOG", dec!(76.7433), dec!(76.25)),
+    ] {
+        let p = pipeline(&format!(
+            r#"
+id: ETF-SPLIT-885
+policy: {{ base_currency: USD, timezone: UTC, as_of: 2026-04-21 }}
+accounts:
+  - {{ id: a, currency: USD }}
+assets:
+  - {{ id: {symbol}, quote_ccy: USD }}
+activities:
+  - {{ id: dep, account: a, type: DEPOSIT, date: 2026-04-20T13:30:00Z, amount: 450 }}
+  - {{ id: buy, account: a, type: BUY, date: 2026-04-20T14:00:00Z, asset: {symbol}, quantity: 1, unit_price: 450, amount: 450 }}
+  - {{ id: split, account: a, type: SPLIT, date: 2026-04-21T13:30:00Z, asset: {symbol}, amount: 6 }}
+quotes:
+  - {{ asset: {symbol}, day: 2026-04-20, close: {prior} }}
+  - {{ asset: {symbol}, day: 2026-04-21, close: {close} }}
+"#
+        ));
+        let days = &p.series[&AccountId::new("a")].days;
+        assert_eq!(
+            days[0].investment_market_value_base,
+            prior * dec!(6),
+            "{symbol}"
+        );
+        assert_eq!(
+            days[1].investment_market_value_base,
+            close * dec!(6),
+            "{symbol}"
+        );
+        assert_eq!(days[1].book_basis_base, dec!(450), "{symbol}");
+        let lot = &p.lots()[0];
+        assert_eq!(
+            lot.remaining_quantity * lot.split_ratio,
+            dec!(6),
+            "{symbol}"
+        );
+        assert_eq!(lot.remaining_cost_basis_base, dec!(450), "{symbol}");
+        let result = account(&p, "a", Window::default());
+        let gain = close * dec!(6) - dec!(450);
+        assert_gain(&result, gain);
+        assert_eq!(result.attribution.unrealized_pnl_change, gain, "{symbol}");
+        assert_eq!(result.attribution.realized_pnl, dec!(0), "{symbol}");
+    }
+}
+
+// #1804: Yahoo's AMZN closes already reflect the June 6 split. Recording the
+// 20:1 split on June 8 must not multiply the position's value a second time.
+#[test]
+fn issue_1804_late_split_keeps_daily_value_on_the_same_scale() {
+    for day in ["2022-06-06", "2022-06-08"] {
+        let p = pipeline(&format!(
+            r#"
+id: AMZN-SPLIT-1804
+policy: {{ base_currency: USD, timezone: UTC, as_of: 2022-06-09 }}
+accounts:
+  - {{ id: a, currency: USD }}
+assets:
+  - {{ id: amzn, quote_ccy: USD }}
+activities:
+  - {{ id: in, account: a, type: TRANSFER_IN, date: 2022-06-03T14:00:00Z, asset: amzn, quantity: 1, unit_price: 2000, metadata: {{ flow: {{ is_external: true }} }} }}
+  - {{ id: split, account: a, type: SPLIT, date: {day}T13:30:00Z, asset: amzn, amount: 20 }}
+quotes:
+  - {{ asset: amzn, day: 2022-06-03, close: 122.35 }}
+  - {{ asset: amzn, day: 2022-06-06, close: 124.79 }}
+  - {{ asset: amzn, day: 2022-06-07, close: 123.00 }}
+  - {{ asset: amzn, day: 2022-06-08, close: 121.18 }}
+  - {{ asset: amzn, day: 2022-06-09, close: 116.15 }}
+"#
+        ));
+        let days = &p.series[&AccountId::new("a")].days;
+        // Twenty shares at adjusted closes, carrying Friday across the weekend.
+        let values = [
+            dec!(2447),
+            dec!(2447),
+            dec!(2447),
+            dec!(2495.80),
+            dec!(2460),
+            dec!(2423.60),
+            dec!(2323),
+        ];
+        assert_eq!(days.len(), values.len());
+        for (row, expected) in days.iter().zip(values) {
+            assert_eq!(
+                row.investment_market_value_base, expected,
+                "split {day} on {}",
+                row.date
+            );
+            assert_eq!(row.book_basis_base, dec!(2000), "{}", row.date);
+        }
+    }
+}
+
+// #2785. Expected flows come from the quantities and quotes in the fixture.
+// Checking only the portfolio or adding the accounts misses a misallocation.
+mod transfer_attribution {
+    use super::*;
+
+    fn fixture() -> Scenario {
+        serde_yaml::from_str(include_str!("fixtures/scenarios/edge/EDGE-TXF-25.yaml")).unwrap()
+    }
+
+    fn check(
+        p: &Pipeline,
+        ids: &[&str],
+        period: Window,
+        money_in: i64,
+        money_out: i64,
+        gain: i64,
+    ) -> PerformanceResult {
+        let [money_in, money_out, gain] = [money_in, money_out, gain].map(Decimal::from);
+        let lots = p.lots();
+        let accounts: Vec<_> = ids.iter().copied().map(AccountId::new).collect();
+        let read = |profile| {
+            let inputs = p.inputs_for(&lots, profile);
+            measure_scope(&inputs, "scope", &accounts, period, profile, false).unwrap()
+        };
+        let dashboard = read(MeasureProfile::Dashboard);
+        let summary = read(MeasureProfile::Summary);
+        let full = read(MeasureProfile::Full);
+        for (profile, result) in [
+            ("Dashboard", &dashboard),
+            ("Summary", &summary),
+            ("Full", &full),
+        ] {
+            let amounts = &result.amounts;
+            assert_eq!(amounts.money_in, Some(money_in), "{ids:?} {profile}");
+            assert_eq!(amounts.money_out, Some(money_out), "{ids:?} {profile}");
+            assert_eq!(
+                amounts.end_value.unwrap() - amounts.start_value.unwrap() - money_in + money_out,
+                gain
+            );
+            assert_eq!(amounts.gain, Some(gain), "{ids:?} {profile}");
+        }
+        assert_eq!(
+            [
+                dashboard.summary.amount,
+                summary.summary.amount,
+                full.summary.amount
+            ],
+            [Some(gain); 3],
+            "{ids:?} {period:?} Dashboard, Summary, Full"
+        );
+        assert_gain(&summary, gain);
+        assert_gain(&full, gain);
+        assert_eq!(summary.attribution, full.attribution);
+        assert_eq!(full.attribution.contributions, money_in);
+        assert_eq!(full.attribution.distributions, money_out);
+        if let [id] = ids {
+            let direct = account(p, id, period);
+            assert_gain(&direct, gain);
+            assert_eq!(direct.attribution, full.attribution);
+        }
+        full
+    }
+
+    #[test]
+    fn transfer_inside_the_portfolio_leaves_the_purchase_intact() {
+        let p = Pipeline::from_scenario(&fixture());
+        let both = check(&p, &["acc-a", "acc-b"], Window::default(), 1000, 0, 320);
+        assert_eq!(both.attribution.realized_pnl, dec!(0));
+        assert_eq!(both.attribution.unrealized_pnl_change, dec!(320));
+        let lots = p.lots();
+        let received = lots
+            .iter()
+            .find(|lot| lot.account.as_str() == "acc-b")
+            .unwrap();
+        assert_eq!(received.remaining_cost_basis_base, dec!(1000));
+    }
+
+    #[test]
+    fn sender_keeps_the_move_before_delivery_without_a_sale() {
+        let p = Pipeline::from_scenario(&fixture());
+        let a = check(&p, &["acc-a"], Window::default(), 1000, 1260, 260);
+        assert_eq!(a.attribution.realized_pnl, dec!(0));
+        assert_eq!(a.attribution.unrealized_pnl_change, dec!(260));
+    }
+
+    #[test]
+    fn receiver_starts_at_market_value_even_on_the_transfer_date() {
+        let p = Pipeline::from_scenario(&fixture());
+        for start in [None, Some("2025-01-01"), Some("2025-01-03")] {
+            let period = Window {
+                start: start.map(|d| d.parse().unwrap()),
+                end: None,
+            };
+            let b = check(&p, &["acc-b"], period, 1260, 0, 60);
+            assert_eq!(b.attribution.unrealized_pnl_change, dec!(60));
+        }
+    }
+
+    #[test]
+    fn a_later_window_does_not_count_the_transfer_again() {
+        let p = Pipeline::from_scenario(&fixture());
+        let period = Window {
+            start: Some("2025-01-04".parse().unwrap()),
+            end: None,
+        };
+        check(&p, &["acc-b"], period, 0, 0, 60);
+    }
+
+    #[test]
+    fn a_fall_after_delivery_is_a_loss_even_above_purchase_price() {
+        let mut s = fixture();
+        s.quotes.last_mut().unwrap().close = Dec(dec!(120));
+        let p = Pipeline::from_scenario(&s);
+        check(&p, &["acc-a", "acc-b"], Window::default(), 1000, 0, 200);
+        check(&p, &["acc-b"], Window::default(), 1260, 0, -60);
+    }
+
+    #[test]
+    fn sale_realizes_only_the_receivers_gain_and_charges_the_fee_once() {
+        let mut s = fixture();
+        s.activities.push(serde_yaml::from_str(
+            "{ id: sell, account: acc-b, type: SELL, date: 2025-01-06T11:00:00Z, asset: aapl, quantity: 10, unit_price: 132, amount: 1315, fee: 5 }"
+        ).unwrap());
+        let p = Pipeline::from_scenario(&s);
+        let both = check(&p, &["acc-a", "acc-b"], Window::default(), 1000, 0, 315);
+        assert_eq!(both.attribution.realized_pnl, dec!(320));
+        let b = check(&p, &["acc-b"], Window::default(), 1260, 0, 55);
+        assert_eq!(b.attribution.realized_pnl, dec!(60));
+        assert_eq!(b.attribution.unrealized_pnl_change, dec!(0));
+        assert_eq!(b.attribution.fees, dec!(5));
+    }
+
+    #[test]
+    fn issue_2785_sale_after_an_internal_hop_realizes_only_the_selected_accounts_gain() {
+        let mut s = fixture();
+        s.accounts
+            .push(serde_yaml::from_str("{ id: acc-c, currency: USD }").unwrap());
+        s.quotes.insert(
+            2,
+            serde_yaml::from_str("{ asset: aapl, day: 2025-01-04, close: 130 }").unwrap(),
+        );
+        let hop: Vec<ActivitySpec> = serde_yaml::from_str(r#"
+  - { id: out-b, account: acc-b, type: TRANSFER_OUT, date: 2025-01-04T10:00:00Z, asset: aapl, quantity: 10, source_group_id: g2 }
+  - { id: in-c, account: acc-c, type: TRANSFER_IN, date: 2025-01-04T10:01:00Z, asset: aapl, quantity: 10, source_group_id: g2 }
+  - { id: sell, account: acc-c, type: SELL, date: 2025-01-06T11:00:00Z, asset: aapl, quantity: 10, unit_price: 132, amount: 1320 }
+"#).unwrap();
+        s.activities.extend(hop);
+        let p = Pipeline::from_scenario(&s);
+        // A paid 100, B received at 126, C received at 130 and sold at 132.
+        check(
+            &p,
+            &["acc-a", "acc-b", "acc-c"],
+            Window::default(),
+            1000,
+            0,
+            320,
+        );
+        check(&p, &["acc-c"], Window::default(), 1300, 0, 20);
+        let bc = check(&p, &["acc-b", "acc-c"], Window::default(), 1260, 0, 60);
+        assert_eq!(
+            (
+                bc.attribution.realized_pnl,
+                bc.attribution.unrealized_pnl_change
+            ),
+            (dec!(60), dec!(0))
+        );
+
+        // Only four shares move on to C. Selling two realizes 2 × (132 - 126).
+        for leg in s
+            .activities
+            .iter_mut()
+            .filter(|a| a.source_group_id.as_deref() == Some("g2"))
+        {
+            leg.quantity = Some(Dec(dec!(4)));
+        }
+        let sale = s.activities.last_mut().unwrap();
+        sale.quantity = Some(Dec(dec!(2)));
+        sale.amount = Some(Dec(dec!(264)));
+        let p = Pipeline::from_scenario(&s);
+        let bc = check(&p, &["acc-b", "acc-c"], Window::default(), 1260, 0, 60);
+        assert_eq!(bc.attribution.realized_pnl, dec!(12));
+        assert_eq!(bc.attribution.unrealized_pnl_change, dec!(48));
+    }
+
+    #[test]
+    fn a_funded_receiver_counts_a_transfer_day_fee_once() {
+        let mut s = fixture();
+        let extra: Vec<ActivitySpec> = serde_yaml::from_str(
+            r#"
+  - { id: cash, account: acc-b, type: DEPOSIT, date: 2025-01-02T09:00:00Z, amount: 100 }
+  - { id: fee, account: acc-b, type: FEE, date: 2025-01-03T12:00:00Z, amount: 25 }
+"#,
+        )
+        .unwrap();
+        s.activities.extend(extra);
+        let p = Pipeline::from_scenario(&s);
+        check(&p, &["acc-a", "acc-b"], Window::default(), 1100, 0, 295);
+        let b = check(&p, &["acc-b"], Window::default(), 1360, 0, 35);
+        assert_eq!(b.attribution.fees, dec!(25));
+    }
+
+    fn partial_transfer(method: &str) -> Pipeline {
+        let mut s = fixture();
+        let buys: Vec<ActivitySpec> = serde_yaml::from_str(r#"
+  - { id: low, account: acc-a, type: BUY, date: 2025-01-02T11:00:00Z, asset: aapl, quantity: 5, unit_price: 80, amount: 400 }
+  - { id: high, account: acc-a, type: BUY, date: 2025-01-02T12:00:00Z, asset: aapl, quantity: 5, unit_price: 120, amount: 600 }
+"#).unwrap();
+        s.activities.retain(|a| a.id != "buy");
+        for leg in s
+            .activities
+            .iter_mut()
+            .filter(|a| a.source_group_id.is_some())
+        {
+            leg.quantity = Some(Dec(dec!(4)));
+        }
+        s.activities.extend(buys);
+        for account in &mut s.accounts {
+            account.cost_basis_method = Some(method.into());
+        }
+        Pipeline::from_scenario(&s)
+    }
+
+    #[test]
+    fn partial_transfer_carries_the_selected_lots_at_cost() {
+        for (method, cost) in [
+            ("FIFO", dec!(320)),
+            ("LIFO", dec!(480)),
+            ("HIFO", dec!(480)),
+            ("WAC", dec!(400)),
+        ] {
+            let p = partial_transfer(method);
+            let carried: Decimal = p
+                .lots()
+                .iter()
+                .filter(|l| l.account.as_str() == "acc-b")
+                .map(|l| l.remaining_cost_basis_base)
+                .sum();
+            assert_eq!(carried, cost, "{method}");
+        }
+    }
+
+    #[test]
+    fn partial_transfer_gain_is_independent_of_the_lots_selected() {
+        for method in ["FIFO", "LIFO", "HIFO", "WAC"] {
+            let p = partial_transfer(method);
+            // A holds six at 132 and sent four at 126. B gained 4 x (132 - 126).
+            check(&p, &["acc-a", "acc-b"], Window::default(), 1000, 0, 320);
+            check(&p, &["acc-a"], Window::default(), 1000, 504, 296);
+            check(&p, &["acc-b"], Window::default(), 504, 0, 24);
+        }
+    }
+
+    #[test]
+    fn moving_the_transfer_price_only_redistributes_the_gain() {
+        let mut s = fixture();
+        for price in [80, 100, 126, 140] {
+            s.quotes[1].close = Dec(Decimal::from(price));
+            let p = Pipeline::from_scenario(&s);
+            let period = Window::default();
+            let a = check(&p, &["acc-a"], period, 1000, 10 * price, 10 * (price - 100));
+            let b = check(&p, &["acc-b"], period, 10 * price, 0, 10 * (132 - price));
+            let both = check(&p, &["acc-a", "acc-b"], period, 1000, 0, 320);
+            assert_eq!(
+                a.attribution.pnl() + b.attribution.pnl(),
+                both.attribution.pnl()
+            );
+        }
+    }
+
+    #[test]
+    fn partial_sale_uses_the_delivery_price_even_in_a_later_window() {
+        let mut s = fixture();
+        s.activities.push(serde_yaml::from_str(
+            "{ id: sell, account: acc-b, type: SELL, date: 2025-01-06T11:00:00Z, asset: aapl, quantity: 4, unit_price: 130, amount: 520 }"
+        ).unwrap());
+        let p = Pipeline::from_scenario(&s);
+        // Four sold at 130 and six held at 132, all received at 126.
+        for (start, money_in) in [(None, 1260), (Some("2025-01-04"), 0)] {
+            let period = Window {
+                start: start.map(|d| d.parse().unwrap()),
+                end: None,
+            };
+            let b = check(&p, &["acc-b"], period, money_in, 0, 52);
+            assert_eq!(b.attribution.realized_pnl, dec!(16));
+            assert_eq!(b.attribution.unrealized_pnl_change, dec!(36));
+        }
+        // A sale after the report must not turn earlier appreciation into realized P&L.
+        let before = Window {
+            start: None,
+            end: Some("2025-01-05".parse().unwrap()),
+        };
+        let b = check(&p, &["acc-b"], before, 1260, 0, 0);
+        assert_eq!(b.attribution.realized_pnl, dec!(0));
+    }
+
+    #[test]
+    fn a_fee_on_arrival_is_not_absorbed_into_a_combined_opening_value() {
+        let mut s = fixture();
+        s.accounts
+            .push(serde_yaml::from_str("{id: c, currency: USD}").unwrap());
+        let extra: Vec<ActivitySpec> = serde_yaml::from_str(
+            r#"
+  - { id: cash, account: c, type: DEPOSIT, date: 2025-01-03T09:00:00Z, amount: 100 }
+  - { id: fee, account: acc-b, type: FEE, date: 2025-01-03T12:00:00Z, amount: 25 }
+"#,
+        )
+        .unwrap();
+        s.activities.extend(extra);
+        let p = Pipeline::from_scenario(&s);
+        check(&p, &["acc-b"], Window::default(), 1260, 0, 35);
+        check(&p, &["acc-b", "c"], Window::default(), 1360, 0, 35);
+    }
+
+    // Yahoo Finance NVDA daily Close (split-adjusted, rounded to $0.001).
+    // The trades are synthetic, in trade-date units.
+    // https://query1.finance.yahoo.com/v8/finance/chart/NVDA?period1=1717372800&period2=1718150400&interval=1d&events=splits
+    fn nvda_split() -> Scenario {
+        serde_yaml::from_str(
+            r#"
+id: NVDA-SPLIT
+policy: { base_currency: USD, timezone: UTC, as_of: 2024-06-10 }
+accounts:
+  - { id: a, currency: USD }
+  - { id: b, currency: USD }
+assets:
+  - { id: nvda, quote_ccy: USD }
+activities:
+  - { id: dep, account: a, type: DEPOSIT, date: 2024-06-03T13:30:00Z, amount: 11500 }
+  - { id: buy, account: a, type: BUY, date: 2024-06-03T20:00:00Z, asset: nvda, quantity: 10, unit_price: 1150, amount: 11500 }
+  - { id: out, account: a, type: TRANSFER_OUT, date: 2024-06-04T15:00:00Z, asset: nvda, quantity: 10, source_group_id: move }
+  - { id: in, account: b, type: TRANSFER_IN, date: 2024-06-04T15:01:00Z, asset: nvda, quantity: 10, source_group_id: move }
+  - { id: sale, account: b, type: SELL, date: 2024-06-07T20:00:00Z, asset: nvda, quantity: 4, unit_price: 1208.88, amount: 4835.52 }
+  - { id: split, account: b, type: SPLIT, date: 2024-06-10T13:30:00Z, asset: nvda, amount: 10 }
+quotes:
+  - { asset: nvda, day: 2024-06-03, close: 115.000 }
+  - { asset: nvda, day: 2024-06-04, close: 116.437 }
+  - { asset: nvda, day: 2024-06-05, close: 122.440 }
+  - { asset: nvda, day: 2024-06-06, close: 120.998 }
+  - { asset: nvda, day: 2024-06-07, close: 120.888 }
+  - { asset: nvda, day: 2024-06-10, close: 121.790 }
+"#,
+        )
+        .unwrap()
+    }
+
+    fn check_nvda_sale(s: &Scenario, entry: Decimal, fee: Decimal) {
+        // Same investment three ways: Yahoo closes, original closes with a
+        // recorded split, and the equivalent unsplit shares throughout.
+        let mut original = s.clone();
+        for quote in original
+            .quotes
+            .iter_mut()
+            .filter(|q| q.day < s.policy.as_of)
+        {
+            quote.close.0 *= dec!(10);
+        }
+        let mut unsplit = original.clone();
+        unsplit.activities.retain(|a| a.activity_type != "SPLIT");
+        unsplit.quotes.last_mut().unwrap().close.0 *= dec!(10);
+        for scenario in [s, &original, &unsplit] {
+            assert_nvda_breakdown(scenario, entry, fee);
+        }
+    }
+
+    fn assert_nvda_breakdown(s: &Scenario, entry: Decimal, fee: Decimal) {
+        let p = Pipeline::from_scenario(s);
+        // Friday's sale stays realized at 4 x (1208.88 - entry). Only the
+        // six remaining shares participate in Monday's price movement.
+        let realized = dec!(4) * (dec!(1208.88) - entry);
+        let friday = Window {
+            start: None,
+            end: Some("2024-06-07".parse().unwrap()),
+        };
+        let before = dec!(6) * (dec!(1208.88) - entry);
+        let after = dec!(60) * dec!(121.79) - dec!(6) * entry;
+        let breakdown = |period, unrealized: Decimal| {
+            let b = account(&p, "b", period);
+            assert_gain(&b, realized + unrealized - fee);
+            let a = b.attribution;
+            (a.realized_pnl, a.unrealized_pnl_change, a.fees)
+        };
+        assert_eq!(
+            [
+                breakdown(friday, before),
+                breakdown(Window::default(), after)
+            ],
+            [(realized, before, fee), (realized, after, fee)],
+            "Friday and Monday (realized, unrealized, fees)"
+        );
+    }
+
+    #[test]
+    fn nvda_split_preserves_a_partial_sale_before_the_split() {
+        check_nvda_sale(&nvda_split(), dec!(1164.37), dec!(0));
+    }
+
+    #[test]
+    fn nvda_split_sales_on_both_sides_use_their_own_units() {
+        let mut s = nvda_split();
+        s.activities.push(serde_yaml::from_str(
+            "{ id: monday, account: b, type: SELL, date: 2024-06-10T20:00:00Z, asset: nvda, quantity: 60, unit_price: 121.79, amount: 7307.40 }"
+        ).unwrap());
+        let b = account(&Pipeline::from_scenario(&s), "b", Window::default());
+        assert_gain(&b, dec!(499.22));
+        assert_eq!(b.attribution.realized_pnl, dec!(499.22));
+        assert_eq!(b.attribution.unrealized_pnl_change, Decimal::ZERO);
+    }
+
+    #[test]
+    fn nvda_split_preserves_transfer_weights_when_one_lot_closed_before_the_split() {
+        let mut s = nvda_split();
+        // Same transfer, but the sale closes the first lot completely.
+        s.activities.retain(|a| a.id != "buy");
+        let buys: Vec<ActivitySpec> = serde_yaml::from_str(
+            r#"
+  - { id: first, account: a, type: BUY, date: 2024-06-03T19:59:00Z, asset: nvda, quantity: 4, unit_price: 1150, amount: 4600 }
+  - { id: second, account: a, type: BUY, date: 2024-06-03T20:00:00Z, asset: nvda, quantity: 6, unit_price: 1150, amount: 6900 }
+"#,
+        )
+        .unwrap();
+        s.activities.extend(buys);
+        check_nvda_sale(&s, dec!(1164.37), dec!(0));
+    }
+
+    fn nvda_purchase_with_fee() -> Scenario {
+        let mut s = nvda_split();
+        s.activities.retain(|a| a.source_group_id.is_none());
+        for activity in &mut s.activities {
+            activity.account = "b".into();
+            if activity.id == "buy" || activity.id == "dep" {
+                activity.amount = Some(Dec(dec!(11510)));
+            }
+            if activity.id == "buy" {
+                activity.fee = Some(Dec(dec!(10)));
+            }
+        }
+        s
+    }
+
+    #[test]
+    fn sale_before_a_later_split_on_the_same_day() {
+        // Four of ten shares at 11:00 are equivalent to forty of a hundred
+        // after the 13:30 split. A lot closed at 11:00 never splits.
+        for (time, units, price, realized, unrealized) in [
+            ("11:00", 4, dec!(1208.88), dec!(235.52), dec!(407.40)),
+            ("13:30", 40, dec!(120.888), dec!(235.52), dec!(407.40)),
+            ("15:00", 40, dec!(120.888), dec!(235.52), dec!(407.40)),
+            ("11:00", 10, dec!(1208.88), dec!(588.80), dec!(0)),
+        ] {
+            let mut s = nvda_purchase_with_fee();
+            let sale = s.activities.iter_mut().find(|a| a.id == "sale").unwrap();
+            sale.date = format!("2024-06-10T{time}:00Z");
+            sale.quantity = Some(Dec(Decimal::from(units)));
+            sale.unit_price = Some(Dec(price));
+            sale.amount = Some(Dec(Decimal::from(units) * price));
+            let r = scope(&Pipeline::from_scenario(&s), &["b"], Window::default());
+            assert_gain(&r, realized + unrealized - dec!(10));
+            let a = r.attribution;
+            assert_eq!(
+                (a.realized_pnl, a.unrealized_pnl_change, a.fees),
+                (realized, unrealized, dec!(10)),
+                "{time} {units}"
+            );
+        }
+    }
+
+    #[test]
+    fn nvda_split_preserves_purchase_fee_allocation_without_a_transfer() {
+        check_nvda_sale(&nvda_purchase_with_fee(), dec!(1150), dec!(10));
+    }
+
+    #[test]
+    fn a_purchase_fee_is_counted_once_across_a_split_sale_and_delivery() {
+        let p = pipeline(
+            r#"
+id: SPLIT-SALE-TRANSFER
+policy: { base_currency: USD, timezone: UTC, as_of: 2025-01-06 }
+accounts:
+  - { id: a, currency: USD }
+  - { id: b, currency: USD }
+assets:
+  - { id: x, quote_ccy: USD }
+activities:
+  - { id: dep, account: a, type: DEPOSIT, date: 2025-01-01T09:00:00Z, amount: 303 }
+  - { id: buy, account: a, type: BUY, date: 2025-01-01T10:00:00Z, asset: x, quantity: 3, unit_price: 100, fee: 3, amount: 303 }
+  - { id: split, account: a, type: SPLIT, date: 2025-01-02T11:00:00Z, asset: x, amount: 2 }
+  - { id: sale, account: a, type: SELL, date: 2025-01-03T10:00:00Z, asset: x, quantity: 4, unit_price: 55, amount: 220 }
+  - { id: out, account: a, type: TRANSFER_OUT, date: 2025-01-04T10:00:00Z, asset: x, quantity: 2, source_group_id: g }
+  - { id: in, account: b, type: TRANSFER_IN, date: 2025-01-04T11:00:00Z, asset: x, quantity: 2, source_group_id: g }
+quotes:
+  - { asset: x, day: 2025-01-01, close: 100 }
+  - { asset: x, day: 2025-01-02, close: 50 }
+  - { asset: x, day: 2025-01-03, close: 55 }
+  - { asset: x, day: 2025-01-04, close: 60 }
+  - { asset: x, day: 2025-01-06, close: 65 }
+"#,
+        );
+        let a = check(&p, &["a"], Window::default(), 303, 120, 37);
+        assert_eq!(a.attribution.fees, dec!(3));
+        assert_eq!(a.attribution.realized_pnl, dec!(20));
+        assert_eq!(a.attribution.unrealized_pnl_change, dec!(20));
+        check(&p, &["b"], Window::default(), 120, 0, 10);
+        check(&p, &["a", "b"], Window::default(), 303, 0, 47);
+    }
+
+    #[test]
+    fn a_delivery_covering_the_entire_short_still_charges_the_transfer_fee() {
+        let mut s = fixture();
+        let extra: Vec<ActivitySpec> = serde_yaml::from_str(r#"
+  - { id: cash, account: acc-b, type: DEPOSIT, date: 2025-01-02T08:00:00Z, amount: 500 }
+  - { id: short, account: acc-b, type: SELL, subtype: POSITION_OPEN, date: 2025-01-02T09:00:00Z, asset: aapl, quantity: 10, unit_price: 100, amount: 1000 }
+"#).unwrap();
+        s.activities.extend(extra);
+        s.activities.iter_mut().find(|a| a.id == "in").unwrap().fee = Some(Dec(dec!(5)));
+        let p = Pipeline::from_scenario(&s);
+        let b = check(&p, &["acc-b"], Window::default(), 1760, 0, -265);
+        assert_eq!(b.attribution.realized_pnl, dec!(-260));
+        let both = check(&p, &["acc-a", "acc-b"], Window::default(), 1500, 0, -5);
+        assert_eq!(both.attribution.fees, dec!(5));
+    }
+
+    // #1782: the sender's loss predates the transfer. The receiving account
+    // has no gain while the bond stays at the delivery price.
+    #[test]
+    fn issue_1782_bond_transferred_below_cost_reconciles_in_each_account() {
+        let p = pipeline(
+            r#"
+id: BOND-1782
+policy: { base_currency: EUR, timezone: UTC, as_of: 2026-01-09 }
+accounts:
+  - { id: a, currency: EUR }
+  - { id: b, currency: EUR }
+assets:
+  - { id: bond, quote_ccy: EUR, instrument_type: BOND }
+activities:
+  - { id: dep, account: a, type: DEPOSIT, date: 2026-01-05T09:00:00Z, amount: 12000 }
+  - { id: buy, account: a, type: BUY, date: 2026-01-05T10:00:00Z, asset: bond, quantity: 10000, unit_price: 1.20, amount: 12000 }
+  - { id: out, account: a, type: TRANSFER_OUT, date: 2026-01-07T10:00:00Z, asset: bond, quantity: 10000, unit_price: 1.20, source_group_id: g, metadata: { flow: { is_external: false } } }
+  - { id: in, account: b, type: TRANSFER_IN, date: 2026-01-07T10:01:00Z, asset: bond, quantity: 10000, unit_price: 1.20, source_group_id: g, metadata: { flow: { is_external: false } } }
+quotes:
+  - { asset: bond, day: 2026-01-05, close: 1.20 }
+  - { asset: bond, day: 2026-01-07, close: 1.10 }
+  - { asset: bond, day: 2026-01-09, close: 1.10 }
+"#,
+        );
+        let period = Window::default();
+        let receiver = check(&p, &["b"], period, 11000, 0, 0);
+        assert_eq!(receiver.attribution.unrealized_pnl_change, dec!(0));
+        let sender = check(&p, &["a"], period, 12000, 11000, -1000);
+        assert_eq!(sender.attribution.unrealized_pnl_change, dec!(-1000));
+        check(&p, &["a", "b"], period, 12000, 0, -1000);
+        let lots = p.lots();
+        let received = lots.iter().find(|l| l.account.as_str() == "b").unwrap();
+        assert_eq!(received.remaining_cost_basis_base, dec!(12000));
+    }
+
+    fn usd_transfer_in_cad() -> Scenario {
+        let mut s = fixture();
+        s.policy.base_currency = "CAD".into();
+        for quote in &mut s.quotes {
+            quote.close = Dec(dec!(100));
+        }
+        s.fx_rates = serde_yaml::from_str(
+            r#"
+  - { from: USD, to: CAD, day: 2025-01-02, rate: 1.4 }
+  - { from: USD, to: CAD, day: 2025-01-03, rate: 1.5 }
+  - { from: USD, to: CAD, day: 2025-01-06, rate: 1.5 }
+"#,
+        )
+        .unwrap();
+        s
+    }
+
+    #[test]
+    fn transfer_fx_before_delivery_belongs_to_sender_only() {
+        let p = Pipeline::from_scenario(&usd_transfer_in_cad());
+        let period = Window::default();
+        let sender = check(&p, &["acc-a"], period, 1400, 1500, 100);
+        let receiver = check(&p, &["acc-b"], period, 1500, 0, 0);
+        let both = check(&p, &["acc-a", "acc-b"], period, 1400, 0, 100);
+        for (result, fx) in [(sender, dec!(100)), (receiver, dec!(0)), (both, dec!(100))] {
+            assert_eq!(result.attribution.unrealized_pnl_change, Decimal::ZERO);
+            assert_eq!(result.attribution.fx_effect, fx);
+        }
+    }
+
+    #[test]
+    fn transfer_fx_and_price_can_cancel_at_delivery() {
+        let mut s = usd_transfer_in_cad();
+        for q in s.quotes.iter_mut().skip(1) {
+            q.close = Dec(dec!(112));
+        }
+        for fx in s.fx_rates.iter_mut().skip(1) {
+            fx.rate = Dec(dec!(1.25));
+        }
+        // The CAD value stayed at 1400, but the stock gained USD 120.
+        let p = Pipeline::from_scenario(&s);
+        let a = check(&p, &["acc-a"], Window::default(), 1400, 1400, 0);
+        let b = check(&p, &["acc-b"], Window::default(), 1400, 0, 0);
+        assert_eq!(a.attribution.unrealized_pnl_change, dec!(150));
+        assert_eq!(a.attribution.fx_effect, dec!(-150));
+        assert_eq!(b.attribution.unrealized_pnl_change, Decimal::ZERO);
+        assert_eq!(b.attribution.fx_effect, Decimal::ZERO);
+
+        // After delivery, a sale at the unchanged price and FX rate has no gain.
+        s.activities.push(serde_yaml::from_str(
+            "{ id: sale, account: acc-b, type: SELL, date: 2025-01-06T11:00:00Z, asset: aapl, quantity: 10, unit_price: 112, amount: 1120 }"
+        ).unwrap());
+        let p = Pipeline::from_scenario(&s);
+        let period = Window {
+            start: Some("2025-01-04".parse().unwrap()),
+            end: None,
+        };
+        let b = check(&p, &["acc-b"], period, 0, 0, 0);
+        assert_eq!(
+            (b.attribution.unrealized_pnl_change, b.attribution.fx_effect),
+            (Decimal::ZERO, Decimal::ZERO)
+        );
+    }
+
+    #[test]
+    fn transfer_fx_sale_releases_only_the_sold_shares_adjustment() {
+        let mut s = usd_transfer_in_cad();
+        s.quotes.last_mut().unwrap().close = Dec(dec!(110));
+        s.fx_rates.last_mut().unwrap().rate = Dec(dec!(1.6));
+        for (sold, realized, unrealized, fx) in [(4, 104, 96, 60), (10, 260, 0, 0)] {
+            let mut sale = s.clone();
+            sale.activities.push(serde_yaml::from_str(&format!(
+                "{{ id: sale, account: acc-b, type: SELL, date: 2025-01-06T11:00:00Z, asset: aapl, quantity: {sold}, unit_price: 110, amount: {} }}", sold * 110
+            )).unwrap());
+            let p = Pipeline::from_scenario(&sale);
+            // Per share: CAD 26 since delivery. For unsold shares this is
+            // USD 10 at 1.6 plus CAD 10 of FX on the USD 100 entry price.
+            for (start, inflow) in [(None, 1500), (Some("2025-01-04"), 0)] {
+                let period = Window {
+                    start: start.map(|d| d.parse().unwrap()),
+                    end: None,
+                };
+                let b = check(&p, &["acc-b"], period, inflow, 0, 260);
+                assert_eq!(b.attribution.realized_pnl, Decimal::from(realized));
+                assert_eq!(
+                    b.attribution.unrealized_pnl_change,
+                    Decimal::from(unrealized)
+                );
+                assert_eq!(b.attribution.fx_effect, Decimal::from(fx));
+            }
+        }
+    }
+
+    #[test]
+    fn issue_2785_flat_after_transfer_in_ron() {
+        let p = pipeline(
+            r#"
+id: ISSUE-2785
+policy: { base_currency: RON, timezone: UTC, as_of: 2026-01-09 }
+accounts:
+  - { id: a, currency: RON }
+  - { id: b, currency: USD }
+assets:
+  - { id: demo, quote_ccy: USD }
+activities:
+  - { id: dep, account: a, type: DEPOSIT, date: 2026-01-05T09:00:00Z, amount: 100 }
+  - { id: buy, account: a, type: BUY, date: 2026-01-05T10:00:00Z, asset: demo, quantity: 10, unit_price: 1, amount: 10, currency: USD, fx_rate: 5 }
+  - { id: out, account: a, type: TRANSFER_OUT, date: 2026-01-07T10:00:00Z, asset: demo, quantity: 10, unit_price: 2, currency: USD, source_group_id: g, metadata: { flow: { is_external: false } } }
+  - { id: in, account: b, type: TRANSFER_IN, date: 2026-01-07T10:01:00Z, asset: demo, quantity: 10, unit_price: 2, currency: USD, source_group_id: g, metadata: { flow: { is_external: false } } }
+quotes:
+  - { asset: demo, day: 2026-01-05, close: 1 }
+  - { asset: demo, day: 2026-01-06, close: 2 }
+  - { asset: demo, day: 2026-01-07, close: 2 }
+  - { asset: demo, day: 2026-01-08, close: 2 }
+  - { asset: demo, day: 2026-01-09, close: 2 }
+fx_rates:
+  - { from: USD, to: RON, day: 2026-01-05, rate: 5 }
+  - { from: USD, to: RON, day: 2026-01-06, rate: 5 }
+  - { from: USD, to: RON, day: 2026-01-07, rate: 5 }
+  - { from: USD, to: RON, day: 2026-01-08, rate: 5 }
+  - { from: USD, to: RON, day: 2026-01-09, rate: 5 }
+"#,
+        );
+        let lots = p.lots();
+        let received = lots.iter().find(|lot| lot.account.as_str() == "b").unwrap();
+        assert_eq!(received.remaining_cost_basis_base, dec!(50));
+        let period = Window::default();
+        check(&p, &["a", "b"], period, 100, 0, 50);
+        check(&p, &["a"], period, 100, 100, 50);
+        check(&p, &["b"], period, 100, 0, 0);
+    }
+
+    fn with_flat_holdings() -> Scenario {
+        let mut s = fixture();
+        s.accounts.push(
+            serde_yaml::from_str("{ id: h, currency: USD, tracking_mode: HOLDINGS }").unwrap(),
+        );
+        s.observed_snapshots = serde_yaml::from_str(
+            r#"
+  - { account: h, date: 2025-01-02, positions: [], cash: { USD: 500 } }
+  - { account: h, date: 2025-01-06, positions: [], cash: { USD: 500 } }
+"#,
+        )
+        .unwrap();
+        s
+    }
+
+    #[test]
+    fn sold_transfer_with_flat_holdings_account() {
+        let s = with_flat_holdings();
+        for sold in [4, 10] {
+            let mut sale = s.clone();
+            sale.activities.push(serde_yaml::from_str(&format!(
+                "{{ id: sale, account: acc-b, type: SELL, date: 2025-01-06T11:00:00Z, asset: aapl, quantity: {sold}, unit_price: 132, amount: {} }}", sold * 132
+            )).unwrap());
+            let p = Pipeline::from_scenario(&sale);
+            // Adding a flat holdings account must not move gain between buckets.
+            // A+B earned $32/share since purchase, B earned $6 since delivery.
+            for (ids, per_share) in [(&["acc-a", "acc-b"][..], 32), (&["acc-b"][..], 6)] {
+                let mut mixed = ids.to_vec();
+                mixed.push("h");
+                for accounts in [ids, &mixed] {
+                    let r = scope(&p, accounts, Window::default());
+                    assert_gain(&r, Decimal::from(10 * per_share));
+                    assert_eq!(
+                        (
+                            r.attribution.realized_pnl,
+                            r.attribution.unrealized_pnl_change
+                        ),
+                        (
+                            Decimal::from(sold * per_share),
+                            Decimal::from((10 - sold) * per_share)
+                        ),
+                        "{accounts:?} sold {sold}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn flat_holdings_preserve_gain_across_delivery_days() {
+        let mut s = with_flat_holdings();
+        s.activities.iter_mut().find(|a| a.id == "in").unwrap().date =
+            "2025-01-04T10:01:00Z".into();
+        s.quotes.insert(
+            2,
+            serde_yaml::from_str("{ asset: aapl, day: 2025-01-04, close: 132 }").unwrap(),
+        );
+        let p = Pipeline::from_scenario(&s);
+        let lots = p.lots();
+        let inputs = p.measure_inputs(&lots);
+        // All 10 units moved internally. The 126 -> 132 gain in transit
+        // belongs to the scope. A flat cash account earns nothing.
+        let ids = ["acc-a", "acc-b", "h"].map(AccountId::new);
+        for scope in [&ids[..2], &ids[..]] {
+            for profile in [
+                MeasureProfile::Dashboard,
+                MeasureProfile::Summary,
+                MeasureProfile::Full,
+            ] {
+                let r = measure_scope(&inputs, "scope", scope, Window::default(), profile, false)
+                    .unwrap();
+                assert_eq!(r.summary.amount, Some(dec!(320)), "{scope:?} {profile:?}");
+                assert_eq!(r.amounts.gain, Some(dec!(320)));
+                if profile != MeasureProfile::Dashboard {
+                    assert_gain(&r, dec!(320));
+                    assert_eq!(r.attribution.contributions, dec!(1000));
+                    assert_eq!(r.attribution.distributions, Decimal::ZERO);
+                }
+            }
+        }
+        // On the delivery close the entire change is already in the price.
+        let after = Window {
+            start: Some("2025-01-04".parse().unwrap()),
+            end: None,
+        };
+        assert_gain(&scope(&p, &["acc-a", "acc-b", "h"], after), Decimal::ZERO);
+    }
+
+    fn unrelated_late_purchase() -> Scenario {
+        let mut s = with_flat_holdings();
+        s.accounts
+            .push(serde_yaml::from_str("{ id: c, currency: USD }").unwrap());
+        s.assets
+            .push(serde_yaml::from_str("{ id: fund, quote_ccy: USD }").unwrap());
+        s.activities.extend(serde_yaml::from_str::<Vec<_>>(r#"
+  - { id: cash, account: c, type: DEPOSIT, date: 2025-01-05T10:00:00Z, amount: 1000 }
+  - { id: investment, account: c, type: BUY, date: 2025-01-05T11:00:00Z, asset: fund, quantity: 10, unit_price: 100, amount: 1000 }
+"#).unwrap());
+        for q in &mut s.quotes {
+            q.close = Dec(dec!(100));
+        }
+        s.quotes.extend(
+            serde_yaml::from_str::<Vec<_>>(
+                r#"
+  - { asset: fund, day: 2025-01-05, close: 100 }
+  - { asset: fund, day: 2025-01-06, close: 110 }
+"#,
+            )
+            .unwrap(),
+        );
+        s
+    }
+
+    #[test]
+    fn mixed_return_keeps_unrelated_capital_separate() {
+        let s = unrelated_late_purchase();
+        // C earns 100 on its own opening capital of 1000. Whether the A-to-B
+        // delivery falls inside the window cannot change C's denominator.
+        let p = Pipeline::from_scenario(&s);
+        for day in ["2025-01-02", "2025-01-04"] {
+            let period = Window {
+                start: Some(day.parse().unwrap()),
+                end: None,
+            };
+            let r = scope(&p, &["acc-a", "acc-b", "c", "h"], period);
+            assert_gain(&r, dec!(100));
+            assert_eq!(r.amounts.capital, Some(dec!(2500)));
+            assert_eq!(r.returns.return_on_cost.period, Some(dec!(0.04)));
+        }
+    }
+
+    #[test]
+    fn independent_deliveries_keep_their_own_opening_capital() {
+        let mut s = unrelated_late_purchase();
+        s.accounts
+            .push(serde_yaml::from_str("{ id: d, currency: USD }").unwrap());
+        s.activities.push(serde_yaml::from_str(
+            "{ id: cash-d, account: d, type: DEPOSIT, date: 2025-01-05T10:00:00Z, amount: 500 }",
+        ).unwrap());
+        let period = Window {
+            start: Some("2025-01-02".parse().unwrap()),
+            end: None,
+        };
+        let read = |s: &Scenario| {
+            scope(
+                &Pipeline::from_scenario(s),
+                &["acc-a", "acc-b", "c", "d", "h"],
+                period,
+            )
+        };
+        let held = read(&s);
+        s.activities.extend(serde_yaml::from_str::<Vec<_>>(r#"
+  - { id: out-c, account: c, type: TRANSFER_OUT, date: 2025-01-06T10:00:00Z, asset: fund, quantity: 10, unit_price: 110, source_group_id: cd }
+  - { id: in-d, account: d, type: TRANSFER_IN, date: 2025-01-06T10:01:00Z, asset: fund, quantity: 10, unit_price: 110, source_group_id: cd }
+"#).unwrap());
+        // A/B and C/D never interact. Moving the fund from C to D cannot
+        // turn their 1,500 of opening capital into a later deposit to A/B.
+        for r in [held, read(&s)] {
+            assert_gain(&r, dec!(100));
+            assert_eq!(r.amounts.capital, Some(dec!(3000)));
+            assert_eq!(r.returns.return_on_cost.period, Some(dec!(0.03333333)));
+        }
+    }
+
+    #[test]
+    fn mixed_scope_keeps_results_when_a_linked_history_ends_early() {
+        let mut p = Pipeline::from_scenario(&with_flat_holdings());
+        p.series
+            .get_mut(&AccountId::new("acc-b"))
+            .unwrap()
+            .days
+            .pop();
+        let r = scope(&p, &["acc-a", "acc-b", "h"], Window::default());
+        assert_eq!(r.summary.amount, Some(dec!(260)));
+        assert!(r
+            .data_quality
+            .warnings
+            .iter()
+            .any(|w| matches!(w, QualityNote::ScopeHistoryIncomplete { .. })));
+    }
+
+    #[test]
+    fn wac_split_does_not_move_fees_between_disposals() {
+        let mut s: Scenario = serde_yaml::from_str(r#"
+id: WAC-RESET
+policy: { base_currency: USD, timezone: UTC, as_of: 2025-01-09 }
+accounts:
+  - { id: a, currency: USD, cost_basis_method: WAC }
+assets:
+  - { id: x, quote_ccy: USD }
+activities:
+  - { id: dep, account: a, type: DEPOSIT, date: 2025-01-02T09:00:00Z, amount: 4000 }
+  - { id: buy1, account: a, type: BUY, date: 2025-01-02T10:00:00Z, asset: x, quantity: 10, unit_price: 100, amount: 1000 }
+  - { id: buy2, account: a, type: BUY, date: 2025-01-03T10:00:00Z, asset: x, quantity: 10, unit_price: 100, amount: 1000 }
+  - { id: sale, account: a, type: SELL, date: 2025-01-04T10:00:00Z, asset: x, quantity: 5, unit_price: 100, amount: 500 }
+  - { id: split, account: a, type: SPLIT, date: 2025-01-05T10:00:00Z, asset: x, amount: 2 }
+  - { id: later, account: a, type: BUY, date: 2025-01-06T10:00:00Z, asset: x, quantity: 10, unit_price: 50, amount: 540, fee: 40 }
+quotes:
+  - { asset: x, day: 2025-01-02, close: 50 }
+  - { asset: x, day: 2025-01-04, close: 50 }
+  - { asset: x, day: 2025-01-05, close: 50 }
+  - { asset: x, day: 2025-01-09, close: 50 }
+"#).unwrap();
+        let later_sale = serde_yaml::from_str("{ id: sale2, account: a, type: SELL, date: 2025-01-07T10:00:00Z, asset: x, quantity: 1, unit_price: 50, amount: 50 }").unwrap();
+        // The second sale re-pools the split shares and the new purchase.
+        // Neither sale has a price gain. The only loss is the purchase fee.
+        let before_sale = Window {
+            start: None,
+            end: Some("2025-01-06".parse().unwrap()),
+        };
+        for early_fee in [false, true] {
+            let mut scenario = s.clone();
+            if early_fee {
+                scenario.activities[1].fee = Some(Dec(dec!(40)));
+                scenario.activities[1].amount = Some(Dec(dec!(1040)));
+                scenario.activities.pop();
+            }
+            for period in [before_sale, Window::default()] {
+                let r = account(&Pipeline::from_scenario(&scenario), "a", period);
+                assert_gain(&r, dec!(-40));
+                assert_eq!(
+                    (
+                        r.attribution.realized_pnl,
+                        r.attribution.unrealized_pnl_change,
+                        r.attribution.fees
+                    ),
+                    (dec!(0), dec!(0), dec!(40))
+                );
+            }
+        }
+        s.activities.push(later_sale);
+        let p = Pipeline::from_scenario(&s);
+        for period in [before_sale, Window::default()] {
+            let r = account(&p, "a", period);
+            assert_gain(&r, dec!(-40));
+            assert_eq!(
+                (
+                    r.attribution.realized_pnl,
+                    r.attribution.unrealized_pnl_change,
+                    r.attribution.fees
+                ),
+                (dec!(0), dec!(0), dec!(40))
+            );
+        }
+    }
+
+    #[test]
+    fn relay_inside_scope_realizes_only_movement_since_entry() {
+        let mut p = pipeline(
+            r#"
+id: RELAY
+policy: {base_currency: EUR, timezone: UTC, as_of: 2024-11-29}
+accounts:
+  - {id: origin, currency: EUR, cost_basis_method: FIFO}
+  - {id: hub, currency: EUR, cost_basis_method: FIFO}
+  - {id: exit, currency: EUR, cost_basis_method: FIFO}
+assets:
+  - {id: loom, quote_ccy: EUR}
+activities:
+  - {id: seed, account: origin, date: 2024-11-01T09:00:00Z, type: DEPOSIT, amount: 1376}
+  - {id: early, account: origin, date: 2024-11-04T09:00:00Z, type: BUY, asset: loom, quantity: 7, unit_price: 34, amount: 238}
+  - {id: late, account: origin, date: 2024-11-06T09:00:00Z, type: BUY, asset: loom, quantity: 13, unit_price: 46, amount: 598}
+  - {id: first_out, account: origin, date: 2024-11-08T09:00:00Z, type: TRANSFER_OUT, asset: loom, quantity: 7, amount: 350, source_group_id: first}
+  - {id: z_in, account: hub, date: 2024-11-08T09:00:00Z, type: TRANSFER_IN, asset: loom, quantity: 7, amount: 350, source_group_id: first}
+  - {id: retain, account: origin, date: 2024-11-11T09:00:00Z, type: BUY, asset: loom, quantity: 9, unit_price: 60, amount: 540}
+  - {id: second_out, account: origin, date: 2024-11-13T09:00:00Z, type: TRANSFER_OUT, asset: loom, quantity: 13, amount: 754, source_group_id: second}
+  - {id: a_in, account: hub, date: 2024-11-13T09:00:00Z, type: TRANSFER_IN, asset: loom, quantity: 13, amount: 754, source_group_id: second}
+  - {id: move_out, account: hub, date: 2024-11-18T09:00:00Z, type: TRANSFER_OUT, asset: loom, quantity: 16, amount: 912, source_group_id: onward}
+  - {id: move_in, account: exit, date: 2024-11-18T09:00:00Z, type: TRANSFER_IN, asset: loom, quantity: 16, amount: 912, source_group_id: onward}
+  - {id: sale, account: exit, date: 2024-11-22T09:00:00Z, type: SELL, asset: loom, quantity: 11, unit_price: 63, amount: 693}
+quotes:
+  - {asset: loom, day: 2024-11-04, close: 34}
+  - {asset: loom, day: 2024-11-06, close: 46}
+  - {asset: loom, day: 2024-11-08, close: 50}
+  - {asset: loom, day: 2024-11-11, close: 60}
+  - {asset: loom, day: 2024-11-13, close: 58}
+  - {asset: loom, day: 2024-11-18, close: 57}
+  - {asset: loom, day: 2024-11-22, close: 63}
+  - {asset: loom, day: 2024-11-29, close: 52}
+"#,
+        );
+        // The sale consumes 7 at 34 and 4 at 46 in the full portfolio.
+        let all = check(
+            &p,
+            &["origin", "hub", "exit"],
+            Window::default(),
+            1376,
+            0,
+            253,
+        );
+        assert_eq!(all.attribution.realized_pnl, dec!(271));
+        assert_eq!(all.attribution.unrealized_pnl_change, dec!(-18));
+        // SQLite sorts disposal IDs alphabetically. The older lot is z_in.
+        p.bundle.disposals.sort_by(|a, b| a.id.cmp(&b.id));
+        for reverse in [false, true] {
+            let mut lots = p.lots();
+            if reverse {
+                lots.reverse();
+                p.bundle.disposals.reverse();
+            }
+            let ids = [AccountId::new("hub"), AccountId::new("exit")];
+            for profile in [MeasureProfile::Summary, MeasureProfile::Full] {
+                let r = measure_scope(
+                    &p.inputs_for(&lots, profile),
+                    "relay",
+                    &ids,
+                    Window::default(),
+                    profile,
+                    false,
+                )
+                .unwrap();
+                // The same sale uses entry prices of 50 and 58 for hub + exit.
+                // 7 x (63 - 50) + 4 x (63 - 58) = 111, and 9 x (52 - 58) = -54.
+                assert_gain(&r, dec!(57));
+                assert_eq!(
+                    (
+                        r.attribution.realized_pnl,
+                        r.attribution.unrealized_pnl_change
+                    ),
+                    (dec!(111), dec!(-54))
+                );
+            }
+        }
+    }
+
+    fn incomplete_delivery(cross_day: bool) -> Scenario {
+        let mut s = with_flat_holdings();
+        // Only ten of twenty incoming shares have a matching outgoing lot.
+        for a in &mut s.activities[2..] {
+            a.quantity = Some(Dec(dec!(20)));
+            a.unit_price = Some(Dec(dec!(100)));
+        }
+        if cross_day {
+            s.activities[3].date = "2025-01-04T10:01:00Z".into();
+            s.quotes.insert(
+                2,
+                serde_yaml::from_str("{ asset: aapl, day: 2025-01-04, close: 132 }").unwrap(),
+            );
+        } else {
+            s.quotes.last_mut().unwrap().close = Dec(dec!(126));
+        }
+        s
+    }
+
+    #[test]
+    fn first_day_shortfall_only_rebases_the_unmatched_shares() {
+        let mut s = incomplete_delivery(false);
+        // A buys ten at 100 then sends twenty. The missing ten arrive at
+        // 126. Only the purchased ten earned the opening day's 260.
+        s.activities[0].date = "2025-01-03T08:00:00Z".into();
+        s.activities[1].date = "2025-01-03T09:00:00Z".into();
+        s.quotes.remove(0);
+        let p = Pipeline::from_scenario(&s);
+        let r = check(&p, &["acc-a", "acc-b"], Window::default(), 2260, 0, 260);
+        assert_eq!(r.amounts.start_value, Some(dec!(0)));
+        assert_eq!(r.attribution.unrealized_pnl_change, dec!(260));
+        assert_eq!(r.data_quality.status, QualityStatus::Ok);
+        assert_eq!(r.returns.twr.period, Some(Decimal::ZERO));
+        assert_eq!(r.returns.money_weighted.period, Some(dec!(0.11504425)));
+        let lots = p.lots();
+        let cash = scope_cash_flows(
+            &p.measure_inputs(&lots),
+            &[AccountId::new("acc-a"), AccountId::new("acc-b")],
+            Window::default(),
+        )
+        .unwrap()
+        .unwrap();
+        assert!(cash.invested_before_opening);
+        assert_eq!(cash.opening_capital, dec!(2260));
+    }
+
+    #[test]
+    fn only_unmatched_units_start_at_market_when_covering_an_opposite_position() {
+        let mut s = incomplete_delivery(false);
+        s.activities.extend(serde_yaml::from_str::<Vec<_>>(r#"
+  - { id: cash, account: acc-b, type: DEPOSIT, date: 2025-01-02T08:00:00Z, amount: 500 }
+  - { id: short, account: acc-b, type: SELL, subtype: POSITION_OPEN, date: 2025-01-02T09:00:00Z, asset: aapl, quantity: 10, unit_price: 100, amount: 1000 }
+"#).unwrap());
+        // Both lots can have today's acquisition date. HIFO consumes
+        // the higher-cost missing lot, leaving the sender's ten intact.
+        let mut same_day = s.clone();
+        same_day.activities[1].date = "2025-01-03T09:00:00Z".into();
+        same_day.activities[3].unit_price = Some(Dec(dec!(110)));
+        same_day.accounts[1].cost_basis_method = Some("HIFO".into());
+        let r = check(
+            &Pipeline::from_scenario(&same_day),
+            &["acc-a", "acc-b"],
+            Window::default(),
+            2760,
+            0,
+            0,
+        );
+        assert_eq!(r.attribution.realized_pnl, dec!(-260));
+        assert_eq!(r.attribution.unrealized_pnl_change, dec!(260));
+
+        // The ten matched units carry 100 and the extra ten enter at 126.
+        // FIFO covers with matched units, LIFO with the extra units, WAC
+        // with half of each. Reverse both positions to check the signs.
+        for reverse in [false, true] {
+            if reverse {
+                s.activities[1].activity_type = "SELL".into();
+                s.activities[1].subtype = Some("POSITION_OPEN".into());
+                s.activities.last_mut().unwrap().activity_type = "BUY".into();
+                s.activities.last_mut().unwrap().subtype = None;
+            }
+            for (method, loss) in [
+                ("FIFO", dec!(0)),
+                ("LIFO", dec!(260)),
+                ("WAC", dec!(130)),
+                ("HIFO", dec!(0)),
+            ] {
+                s.accounts[1].cost_basis_method = Some(method.into());
+                let p = Pipeline::from_scenario(&s);
+                let r = scope(&p, &["acc-a", "acc-b"], Window::default());
+                let realized = if reverse { loss } else { -loss };
+                assert_eq!(
+                    (
+                        r.attribution.realized_pnl,
+                        r.attribution.unrealized_pnl_change
+                    ),
+                    (realized, -realized),
+                    "{method} reverse={reverse}"
+                );
+                assert_gain(&r, dec!(0));
+            }
+        }
+    }
+
+    #[test]
+    fn mixed_gain_keeps_the_unmatched_delivery_external() {
+        for (cross_day, gain) in [(true, dec!(320)), (false, dec!(260))] {
+            let p = Pipeline::from_scenario(&incomplete_delivery(cross_day));
+            let lots = p.lots();
+            let inputs = p.measure_inputs(&lots);
+            let ids = ["acc-a", "acc-b", "h"].map(AccountId::new);
+            for profile in [
+                MeasureProfile::Dashboard,
+                MeasureProfile::Summary,
+                MeasureProfile::Full,
+            ] {
+                let r = measure_scope(&inputs, "mixed", &ids, Window::default(), profile, false)
+                    .unwrap();
+                assert_eq!(r.amounts.gain, Some(gain));
+                assert_eq!(r.summary.amount, Some(gain));
+                if profile != MeasureProfile::Dashboard {
+                    assert_gain(&r, gain);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn only_unmatched_units_enter_at_the_delivery_quote() {
+        for (cross_day, price) in [(false, 126), (true, 132)] {
+            let mut s = incomplete_delivery(cross_day);
+            let ids = ["acc-a", "acc-b"];
+            let invested = 1000 + 10 * price;
+            let gain = 10 * (price - 100);
+            check(
+                &Pipeline::from_scenario(&s),
+                &ids,
+                Window::default(),
+                invested,
+                0,
+                gain,
+            );
+            // FIFO sells the ten carried shares and half the unrecorded ones.
+            // Only the carried shares earned a gain before delivery.
+            s.activities.push(serde_yaml::from_str(&format!(
+                "{{ id: sale, account: acc-b, type: SELL, date: 2025-01-06T10:00:00Z, asset: aapl, quantity: 15, unit_price: {price}, amount: {} }}", 15 * price
+            )).unwrap());
+            let p = Pipeline::from_scenario(&s);
+            let r = check(&p, &ids, Window::default(), invested, 0, gain);
+            assert_eq!(r.attribution.realized_pnl, Decimal::from(gain));
+            assert_eq!(r.attribution.unrealized_pnl_change, Decimal::ZERO);
+            let after = Window {
+                start: Some("2025-01-05".parse().unwrap()),
+                end: None,
+            };
+            let r = scope(&p, &ids, after);
+            assert_gain(&r, Decimal::ZERO);
+            // The sale realizes the pre-window gain on the carried shares.
+            assert_eq!(r.attribution.realized_pnl, Decimal::from(gain));
+            assert_eq!(r.attribution.unrealized_pnl_change, -Decimal::from(gain));
+        }
+    }
+
+    #[test]
+    fn synthetic_opening_close_is_not_a_book_contribution() {
+        let mut s = fixture();
+        s.activities = serde_yaml::from_str(r#"
+  - { id: unlinked, account: acc-a, type: TRANSFER_IN, date: 2025-01-02T10:00:00Z, asset: aapl, quantity: 1, unit_price: 100, amount: 100 }
+"#).unwrap();
+        for q in &mut s.quotes {
+            q.close = Dec(dec!(126));
+        }
+        let p = Pipeline::from_scenario(&s);
+        let r = account(&p, "acc-a", Window::default());
+        assert_eq!(r.amounts.start_value, Some(dec!(126)));
+        assert_eq!(r.amounts.gain, Some(Decimal::ZERO));
+        assert_eq!(r.attribution.contributions, dec!(100));
+        assert_gain(&r, dec!(26));
+
+        // A later delivery at its market price adds no gain and cannot
+        // turn the synthetic opening close into an actual contribution.
+        s.activities.push(serde_yaml::from_str(
+            "{ id: later, account: acc-a, type: TRANSFER_IN, date: 2025-01-03T10:00:00Z, asset: aapl, quantity: 1, unit_price: 126, amount: 126, metadata: { flow: { is_external: true } } }",
+        ).unwrap());
+        let r = account(&Pipeline::from_scenario(&s), "acc-a", Window::default());
+        assert_eq!(r.amounts.gain, Some(Decimal::ZERO));
+        assert_gain(&r, dec!(26));
+    }
+
+    #[test]
+    fn mixed_attribution_warns_only_for_material_differences() {
+        // A sale converted at a slightly different rate from the daily rate.
+        for (rate, warn) in [("1.39996", false), ("1.3999", true)] {
+            let p = pipeline(&format!(
+                r#"
+id: MIXED-ROUNDING
+policy: {{ base_currency: CAD, timezone: UTC, as_of: 2025-01-06 }}
+accounts:
+  - {{ id: a, currency: CAD }}
+  - {{ id: h, currency: CAD, tracking_mode: HOLDINGS }}
+assets:
+  - {{ id: fund, quote_ccy: USD }}
+activities:
+  - {{ id: t, account: a, type: TRANSFER_IN, date: 2025-01-02T10:00:00Z, asset: fund, quantity: 1, unit_price: 100, currency: USD, metadata: {{ flow: {{ is_external: true }} }} }}
+  - {{ id: s, account: a, type: SELL, date: 2025-01-06T10:00:00Z, asset: fund, quantity: 1, unit_price: 100, amount: 100, currency: USD, fx_rate: {rate} }}
+quotes:
+  - {{ asset: fund, day: 2025-01-02, close: 100 }}
+  - {{ asset: fund, day: 2025-01-06, close: 100 }}
+fx_rates:
+  - {{ from: USD, to: CAD, day: 2025-01-02, rate: 1.40 }}
+  - {{ from: USD, to: CAD, day: 2025-01-06, rate: 1.40 }}
+observed_snapshots:
+  - {{ account: h, date: 2025-01-02, positions: [], cash: {{ CAD: 500 }} }}
+  - {{ account: h, date: 2025-01-06, positions: [], cash: {{ CAD: 500 }} }}
+"#
+            ));
+            let r = scope(&p, &["a", "h"], Window::default());
+            assert_eq!(
+                r.data_quality
+                    .warnings
+                    .iter()
+                    .any(|w| matches!(w, QualityNote::MixedAttributionUnreconciled { .. })),
+                warn,
+                "{rate}: {:?}",
+                r.data_quality.warnings
+            );
+        }
+    }
 }

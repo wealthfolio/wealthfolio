@@ -2,13 +2,31 @@
 use crate::{
     crypto::sha256_checksum,
     limits::{
-        BACKUP_TRANSFER_TIMEOUT_SECONDS, MAX_ENCRYPTED_BACKUP_BYTES, MAX_ENCRYPTED_SNAPSHOT_BYTES,
-        SNAPSHOT_TRANSFER_TIMEOUT_SECONDS,
+        BACKUP_TRANSFER_TIMEOUT_SECONDS, EVENT_SEGMENT_TRANSFER_TIMEOUT_SECONDS,
+        MAX_ENCRYPTED_BACKUP_BYTES, MAX_ENCRYPTED_EVENT_SEGMENT_BYTES,
+        MAX_ENCRYPTED_SNAPSHOT_BYTES, SNAPSHOT_TRANSFER_TIMEOUT_SECONDS,
     },
     DeviceSyncError, Result,
 };
+use flate2::read::GzDecoder;
 use serde::{Deserialize, Serialize};
-use std::{collections::BTreeMap, sync::LazyLock, time::Duration};
+use std::{collections::BTreeMap, io::Read, sync::LazyLock, time::Duration};
+
+/// Decompresses a gzip stream with a hard upper bound on decoded bytes to block gzip bombs.
+pub fn decode_gzip_bounded(reader: impl Read, max_decoded_bytes: usize) -> Result<Vec<u8>> {
+    let decoder = GzDecoder::new(reader);
+    let mut limited = decoder.take((max_decoded_bytes as u64).saturating_add(1));
+    let mut out = Vec::new();
+    limited
+        .read_to_end(&mut out)
+        .map_err(|_| DeviceSyncError::invalid_request("Failed to decompress transfer payload"))?;
+    if out.len() > max_decoded_bytes {
+        return Err(DeviceSyncError::invalid_request(
+            "Decoded transfer payload exceeds size limit",
+        ));
+    }
+    Ok(out)
+}
 
 // Share connection pools without retaining capabilities, credentials, or profile state.
 static TRANSFER_CLIENT: LazyLock<std::result::Result<reqwest::Client, String>> =
@@ -94,6 +112,18 @@ impl ConnectTransferTransport {
     }
     pub fn configured_for_backups() -> Result<Self> {
         Self::configured_with_limits(MAX_ENCRYPTED_BACKUP_BYTES, BACKUP_TRANSFER_TIMEOUT_SECONDS)
+    }
+    pub fn configured_for_event_segments() -> Result<Self> {
+        let transport = Self::configured_with_limits(
+            MAX_ENCRYPTED_EVENT_SEGMENT_BYTES,
+            EVENT_SEGMENT_TRANSFER_TIMEOUT_SECONDS,
+        )?;
+        if transport.hosts.is_empty() {
+            return Err(DeviceSyncError::invalid_request(
+                "Connect transfer destinations are not configured in this build",
+            ));
+        }
+        Ok(transport)
     }
     fn configured_with_limits(max_bytes: usize, timeout_seconds: u64) -> Result<Self> {
         let runtime_hosts = std::env::var("CONNECT_STORAGE_ALLOWED_HOSTS").ok();

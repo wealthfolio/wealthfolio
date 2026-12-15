@@ -34,6 +34,11 @@
   "addon_open_external_desc": "<addon/> wants to open <destination/> in your browser.",
   "addon_open_external_confirm": "Open",
   "addon_redirect_flow_note": "When you finish signing in, the result comes back to this add-on only.",
+  "addon_callback_sending": "Sending the sign-in result to Wealthfolio…",
+  "addon_callback_done_title": "Continue in Wealthfolio",
+  "addon_callback_done_desc": "Go back to the Wealthfolio tab to finish. You can close this tab.",
+  "addon_callback_refused_title": "Wealthfolio could not confirm this sign-in",
+  "addon_callback_refused_desc": "Go back to the Wealthfolio tab. If the sign-in did not finish there, start it again. You can close this tab.",
   "refresh": "Refresh",
   "export": "Export",
   "import": "Import",
@@ -718,7 +723,12 @@
     "ambiguousCategoryKey": "A category key in the file matches more than one category in this classification, so the file cannot be merged into it. Import it as a new classification instead.",
     "rateLimited": "Too many requests. Wait a minute and try again.",
     "spreadsheetPasswordProtected": "This spreadsheet is password-protected. Save a copy without a password and import that copy.",
-    "spreadsheetUnreadable": "This spreadsheet can't be read. Save it as an Excel workbook (.xlsx) or a CSV file and try again."
+    "spreadsheetUnreadable": "This spreadsheet can't be read. Save it as an Excel workbook (.xlsx) or a CSV file and try again.",
+    "spreadsheetEmpty": "The first visible sheet of this spreadsheet is empty. Move your data there and try again.",
+    "ofxNotAStatement": "This file isn't an OFX statement. Download it again from your bank, or export a CSV file instead.",
+    "ofxInvestmentStatement": "This OFX file contains an investment statement. Only bank and credit card statements can be imported from OFX for now; export the account's activity as CSV instead.",
+    "ofxNoStatement": "This OFX file has no bank or credit card statement to import.",
+    "ofxNoTransactions": "This OFX statement has no transactions."
   },
   "image": {
     "title_asset": "Asset logo",
