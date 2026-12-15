@@ -390,6 +390,17 @@ impl<'a> TransferIndex<'a> {
         self.opened.get(source).into_iter().flatten().copied()
     }
 
+    /// Lots opened by this delivery, in units at the instant of arrival.
+    fn delivered_lots<'b>(
+        &'b self,
+        inputs: &'b MeasureInputs<'b>,
+        event: &'b EventEffect,
+    ) -> impl Iterator<Item = (&'a LotRecord, Decimal)> + Clone + 'b {
+        self.lots(&event.source)
+            .filter(|lot| lot.account == event.account)
+            .filter_map(|lot| Some((lot, lot_units_on(inputs, lot, event.date, &event.id)?)))
+    }
+
     fn disposals<'b>(
         &'b self,
         account: &'b AccountId,
@@ -401,6 +412,10 @@ impl<'a> TransferIndex<'a> {
             .flatten()
             .copied()
     }
+}
+
+fn has_scoped_counterparty(event: &EventEffect, scope: &[AccountId]) -> bool {
+    matches!(&event.boundary, Boundary::Internal { counterparty } if scope.contains(counterparty))
 }
 
 fn priced_delivery(
@@ -415,8 +430,7 @@ fn priced_delivery(
     {
         return None;
     }
-    if !matches!(&event.boundary, Boundary::Internal { counterparty } if scope.contains(counterparty))
-    {
+    if !has_scoped_counterparty(event, scope) {
         return Some(flow);
     }
     if !event.realizes {
@@ -710,14 +724,10 @@ fn transfer_market_movement(
         }
 
         let mut opened = market;
-        let mut lots: Vec<_> = index
-            .lots(&event.source)
-            .filter(|lot| lot.account == event.account)
-            .filter_map(|lot| Some((lot, lot_units_on(inputs, lot, event.date, &event.id)?)))
-            .collect();
+        let mut lots: Vec<_> = index.delivered_lots(inputs, event).collect();
         // Only the shortfall crosses the scope. Projection appends it
         // last, after the carried lots, then removes any immediate cover.
-        let shortfall = matches!(&event.boundary, Boundary::Internal { counterparty } if scope.contains(counterparty));
+        let shortfall = has_scoped_counterparty(event, scope);
         if shortfall {
             let count = lots.len();
             let id = crate::project::transferred_lot_id(
@@ -1002,7 +1012,7 @@ fn trade_charge_effects(
         if !event.realizes
             || !period.contains(event.date)
             || !scope.contains(&event.account)
-            || !matches!(&event.boundary, Boundary::Internal { counterparty } if scope.contains(counterparty))
+            || !has_scoped_counterparty(event, scope)
         {
             continue;
         }
@@ -1031,10 +1041,7 @@ fn trade_charge_effects(
         }
         // A delivery used entirely to cover an opposite position capitalizes
         // nothing. Otherwise projection spreads the charge by surviving units.
-        let opened = index
-            .lots(&event.source)
-            .filter(|lot| lot.account == event.account)
-            .filter_map(|lot| Some((lot, lot_units_on(inputs, lot, event.date, &event.id)?)));
+        let opened = index.delivered_lots(inputs, event);
         let units: Decimal = opened.clone().map(|(_, n)| n).sum();
         if units.is_zero() {
             continue;
