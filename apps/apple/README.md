@@ -31,6 +31,7 @@ apps/apple/
     generate-string-catalog.py  web locales → Localizable.xcstrings
     generate-icons.py         web's Phosphor icons → Assets.xcassets/Phosphor (committed)
     generate-themes.py        web's theme definitions → App/Themes/GeneratedThemes.swift (committed)
+    check.sh                  every check in one run: themes, design ratchet, Swift and Rust tests
 ```
 
 ## Build and run on a Mac
@@ -117,6 +118,38 @@ missing system framework or library to the `WealthfolioBridge` target's
   (`dashboard:total_value`), and `native:…` keys come from
   `Localization/native/en.json`. Layout uses leading and trailing edges, so
   Arabic mirrors automatically.
+
+## Rules a screen follows
+
+Each has a test to copy from in `WealthfolioKit/Tests`.
+
+- **Number entry.** A number the user edits goes through `DecimalField`
+  (`DecimalText` and `DecimalDraft` in the Kit). It opens on the stored value
+  with every digit, reads what is typed in the app's number format, and writes
+  only when the user edits. Text that is not a number keeps Save off.
+  `DecimalTextTests`, `ActivityEditRoundTripTests`.
+- **The latest request wins.** Cancelling a task does not stop a call already in
+  the core, so a model counts its loads and keeps an answer only if no newer
+  load started. Use `LoadablePart` for a part of a page; a paged list follows
+  `ActivitiesModel`. Show "nothing here" only after a load succeeded.
+  `LoadablePartTests`, `ActivitiesModelTests`.
+- **A detail screen holds an identity, not a copy.** It takes the record it was
+  opened with and where it came from (the scope), and finds it again on each
+  reload. `HoldingDetailModelTests`.
+- **Base amounts go with base ratios.** A holding's `…Pct` fields match its
+  local amounts; beside a base-currency amount use `baseRatios`. The design
+  ratchet fails on the local ones.
+- **Opening is all or nothing.** `AppModel.start` keeps the session only once
+  the profile and settings are read, and closes the database again when one of
+  those fails. `AppModelTests`.
+- **Fakes.** `FakeCore` in `TestSupport.swift` answers from closures; tests that
+  need real answers open the core on an empty folder, as
+  `ActivityEditRoundTripTests` does.
+
+Run `apps/apple/scripts/check.sh` before a commit, and with `--build` before a
+push. The design ratchet (`pnpm ui:design-ratchet`) counts text sizes in points
+and colours that bypass the theme in `App/`, per file, and fails when a file
+gains one.
 
 ## Screens
 

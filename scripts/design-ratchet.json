@@ -105,5 +105,26 @@
     "apps/frontend/src/features/profiles/profile-avatar.tsx": 3,
     "packages/ui/src/components/ui/animated-toggle-group.tsx": 1,
     "packages/ui/src/components/ui/sheet.tsx": 4
-  }
+  },
+  "swiftFixedTextSizes": {
+    "apps/apple/App/Accounts/AccountsView.swift": 1,
+    "apps/apple/App/Components/Pages.swift": 1,
+    "apps/apple/App/Components/Theme.swift": 10,
+    "apps/apple/App/Dashboard/DashboardHeader.swift": 1,
+    "apps/apple/App/Holdings/HoldingDetailView.swift": 1,
+    "apps/apple/App/Holdings/HoldingsView.swift": 2,
+    "apps/apple/App/Performance/PerformanceView.swift": 1
+  },
+  "swiftRawColors": {
+    "apps/apple/App/Components/Pages.swift": 3,
+    "apps/apple/App/Components/ProfileAvatar.swift": 11,
+    "apps/apple/App/Components/Theme.swift": 26,
+    "apps/apple/App/Components/TickerAvatar.swift": 1,
+    "apps/apple/App/Components/ValueChart.swift": 1,
+    "apps/apple/App/Dashboard/DashboardHeader.swift": 1,
+    "apps/apple/App/Holdings/HoldingsView.swift": 2,
+    "apps/apple/App/Shell/SidebarLogo.swift": 1,
+    "apps/apple/App/Shell/WealthfolioApp.swift": 1
+  },
+  "swiftLocalGainPercents": {}
 }

@@ -7,7 +7,8 @@
 // read against; those surfaces use bg-warning-subtle and its pair; success and
 // destructive colours picked by a number's sign, which gains and losses take from the
 // gain and loss roles instead. Borders, rings, outlines, shadows and offsets up to 4px
-// are hairlines and stay in px. Fails when a file gains a use; `--update`
+// are hairlines and stay in px. The native Apple app's Swift sources are counted too,
+// by the measures in design-ratchet-swift.mjs. Fails when a file gains a use; `--update`
 // records the current counts once uses are removed. Moving or renaming a file keeps
 // its counts. Runs in the PR checks.
 import { execFileSync } from "node:child_process";
@@ -15,6 +16,7 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { physicalDirections } from "./design-ratchet-direction.mjs";
 import { signColors } from "./design-ratchet-sign.mjs";
+import { isScannedSwift, swiftMeasures, swiftScopes } from "./design-ratchet-swift.mjs";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 const baselinePath = fileURLToPath(new URL("./design-ratchet.json", import.meta.url));
@@ -89,18 +91,28 @@ const measures = {
   },
 };
 
-const files = execFileSync("git", ["ls-files", "--", ...scopes], { cwd: root, encoding: "utf8" })
-  .split("\n")
-  .filter((file) => /\.(tsx?|jsx?)$/.test(file) && !/\.test\.|\/test\/|\.stories\./.test(file));
+const tracked = (paths) =>
+  execFileSync("git", ["ls-files", "--", ...paths], { cwd: root, encoding: "utf8" }).split("\n");
+const webFiles = tracked(scopes).filter(
+  (file) => /\.(tsx?|jsx?)$/.test(file) && !/\.test\.|\/test\/|\.stories\./.test(file),
+);
+const swiftFiles = tracked(swiftScopes).filter(isScannedSwift);
+const files = [...webFiles, ...swiftFiles];
 
-const current = Object.fromEntries(Object.keys(measures).map((name) => [name, {}]));
-for (const file of files) {
-  const source = readFileSync(new URL(file, `file://${root}/`), "utf8");
-  for (const [name, { count }] of Object.entries(measures)) {
-    const n = count(source);
-    if (n) current[name][file] = n;
+const current = {};
+function measure(sources, group) {
+  for (const name of Object.keys(group)) current[name] = {};
+  for (const file of sources) {
+    const source = readFileSync(new URL(file, `file://${root}/`), "utf8");
+    for (const [name, { count }] of Object.entries(group)) {
+      const n = count(source);
+      if (n) current[name][file] = n;
+    }
   }
 }
+measure(webFiles, measures);
+measure(swiftFiles, swiftMeasures);
+Object.assign(measures, swiftMeasures);
 const total = (counts) => Object.values(counts).reduce((sum, n) => sum + n, 0);
 
 if (process.argv.includes("--update")) {
