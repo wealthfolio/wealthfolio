@@ -1357,6 +1357,50 @@ fn cash_in_transit_excludes_unexplained_principal_differences_from_fx() {
     }
 }
 
+#[test]
+fn cash_shortfall_keeps_income_before_the_first_deposit_in_the_headline() {
+    let p = pipeline(
+        r#"
+id: CASH-SHORTFALL-AFTER-INTEREST
+policy: { base_currency: USD, timezone: UTC, as_of: 2025-01-06 }
+accounts:
+  - { id: a, currency: USD }
+  - { id: b, currency: USD }
+activities:
+  - { id: interest, account: a, type: INTEREST, date: 2024-12-30T10:00:00Z, amount: 10 }
+  - { id: deposit, account: a, type: DEPOSIT, date: 2025-01-02T10:00:00Z, amount: 100 }
+  - { id: out, account: a, type: TRANSFER_OUT, date: 2025-01-03T10:00:00Z, amount: 100, source_group_id: g }
+  - { id: in, account: b, type: TRANSFER_IN, date: 2025-01-05T10:00:00Z, amount: 95, source_group_id: g }
+"#,
+    );
+    let ids = ["a", "b"].map(AccountId::new);
+    let lots = p.lots();
+    for profile in [
+        MeasureProfile::Dashboard,
+        MeasureProfile::Summary,
+        MeasureProfile::Full,
+    ] {
+        let r = measure_scope(
+            &p.inputs_for(&lots, profile),
+            "all",
+            &ids,
+            Window::default(),
+            profile,
+            false,
+        )
+        .unwrap();
+        // The return starts just before funding. The headline spans the whole history.
+        assert!(r.amounts.start_date.is_some());
+        assert_eq!(r.amounts.gain, Some(dec!(-5)));
+        assert_eq!(r.summary.amount, Some(dec!(5)), "{profile:?}");
+        if profile != MeasureProfile::Dashboard {
+            assert_eq!(r.attribution.income, dec!(10));
+            assert_eq!(r.attribution.fx_effect, dec!(0));
+            assert_eq!(r.data_quality.status, QualityStatus::Partial);
+        }
+    }
+}
+
 fn cash_transfer_scenario() -> Scenario {
     // 100 CAD stays inside the portfolio while its USD value falls by 1.
     // The idle USD balance keeps this below the quality warning threshold.

@@ -59,15 +59,20 @@ pub(super) fn finalize_attribution(
         recompute_residual(result, history, baseline);
     }
     refresh_summary(result);
-    // Keep the measured gain for priced deliveries and unexplained cash
-    // differences, even if the breakdown falls short. Pre-funding income precedes
-    // the return breakdown's start date and belongs to the headline only.
-    // A synthetic opening close also excludes first-day book movement.
-    if (priced_transfer || !transfers.complete)
+    if result.summary.amount.is_none() || result.amounts.flows != FlowKnowledge::Confirmed {
+        return;
+    }
+    // A funded return can start after the first income, and a synthetic
+    // opening close can exclude first-day book movement. The inception
+    // headline still spans the full history and its actual external flows.
+    if !transfers.complete && baseline == Baseline::Inception {
+        if let Some(end) = result.amounts.end_value {
+            let a = &result.attribution;
+            result.summary.amount = Some(end - a.contributions + a.distributions);
+        }
+    } else if (priced_transfer || !transfers.complete)
         && !(baseline == Baseline::Inception && opening == super::Opening::Close)
-        && result.summary.amount.is_some()
         && result.amounts.start_date.is_none()
-        && result.amounts.flows == FlowKnowledge::Confirmed
     {
         result.summary.amount = result.amounts.gain.or(result.summary.amount);
     }
