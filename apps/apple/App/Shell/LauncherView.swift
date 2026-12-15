@@ -34,7 +34,7 @@ struct LauncherView: View {
         }
         .task {
             guard let core = app.core else { return }
-            await model.load(core: core, accountIcon: Self.accountIcon)
+            await model.load(core: core, accountIcon: AccountTypeIcon.name)
         }
         #if os(macOS)
         .background(ClickAway { dismiss() })
@@ -161,16 +161,6 @@ struct LauncherView: View {
         case .tools: L10n.t("common:component.launcher_tools")
         case .holdings: L10n.t("common:component.holdings")
         case .accounts: L10n.t("common:component.accounts")
-        }
-    }
-
-    private static func accountIcon(_ type: String) -> String {
-        switch type {
-        case "SECURITIES": "category-Briefcase"
-        case "CASH": "category-DollarSign"
-        case "CREDIT_CARD": "category-CreditCard"
-        case "CRYPTOCURRENCY": "ph-bitcoin"
-        default: "ph-wallet"
         }
     }
 

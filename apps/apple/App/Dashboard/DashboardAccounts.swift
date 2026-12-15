@@ -119,6 +119,7 @@ struct DashboardAccounts: View {
                 }
             } label: {
                 AccountSummaryRow(
+                    icon: groupIcon(group),
                     name: group.name,
                     detail: L10n.plural("dashboard:accounts_count", count: group.rows.count),
                     value: group.value.valueStatus == .complete ? group.value.totalValue : nil,
@@ -132,11 +133,11 @@ struct DashboardAccounts: View {
                         tracksHoldings: group.rows.allSatisfy { $0.account.trackingMode == .holdings }
                     )
                 ) {
-                    PhIcon("ph-caret-down", size: 20)
+                    PhIcon("ph-caret-down", size: 14)
                         .foregroundStyle(Theme.mutedForeground)
                         .rotationEffect(.degrees(isExpanded ? 180 : 0))
                 }
-                .padding(.horizontal, sizeClass == .compact ? 12 : 16)
+                .padding(.horizontal, inset)
                 .padding(.vertical, 14)
                 .contentShape(Rectangle())
             }
@@ -144,22 +145,42 @@ struct DashboardAccounts: View {
             .accessibilityValue(L10n.t(isExpanded ? "native:expanded" : "native:collapsed"))
 
             if isExpanded {
-                Hairline()
-                ForEach(group.rows) { row in
-                    NavigationLink {
-                        AccountDetailView(accountId: row.account.id)
-                    } label: {
-                        accountRow(row, isNested: true)
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    if row.id != group.rows.last?.id {
-                        Hairline().padding(.leading, 20)
+                VStack(spacing: 0) {
+                    ForEach(group.rows) { row in
+                        NavigationLink {
+                            AccountDetailView(accountId: row.account.id)
+                        } label: {
+                            accountRow(row, isNested: true)
+                                .padding(.horizontal, 12)
+                                .padding(.vertical, 10)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        if row.id != group.rows.last?.id {
+                            Hairline().padding(.horizontal, 12)
+                        }
                     }
                 }
+                .background(
+                    Theme.muted.opacity(0.5),
+                    in: RoundedRectangle(cornerRadius: Theme.cardRadius - Self.wellMargin, style: .continuous)
+                )
+                .padding([.horizontal, .bottom], Self.wellMargin)
             }
         }
         .card(padding: 0)
+    }
+
+    /// The card's side padding.
+    private var inset: CGFloat { sizeClass == .compact ? 12 : 16 }
+
+    /// How far an open group's accounts sit inside its card.
+    private static let wellMargin: CGFloat = 6
+
+    /// A group of one type of account wears that type's icon.
+    private func groupIcon(_ group: AccountList.Group) -> String {
+        let types = Set(group.rows.map(\.account.accountType))
+        return types.count == 1 ? AccountTypeIcon.name(types.first ?? "") : "ph-group"
     }
 
     private func accountCard(_ row: AccountList.Row) -> some View {
@@ -167,6 +188,8 @@ struct DashboardAccounts: View {
             AccountDetailView(accountId: row.account.id)
         } label: {
             accountRow(row, isNested: false)
+                .padding(.horizontal, inset)
+                .padding(.vertical, 14)
                 .card(padding: 0)
         }
         .buttonStyle(.plain)
@@ -178,6 +201,7 @@ struct DashboardAccounts: View {
         let usesOwnCurrency = row.account.currency != app.baseCurrency
         let report = model.returns.accounts[row.id]
         return AccountSummaryRow(
+            icon: nil,
             name: row.account.name,
             detail: usesOwnCurrency ? row.account.currency : app.baseCurrency,
             value: usesOwnCurrency
@@ -194,11 +218,9 @@ struct DashboardAccounts: View {
                 report, value: value?.totalValueBase ?? 0, tracksHoldings: row.account.trackingMode == .holdings
             )
         ) {
-            PhIcon("ph-caret-right", size: 20)
+            PhIcon("ph-caret-right", size: isNested ? 12 : 14)
                 .foregroundStyle(Theme.mutedForeground)
         }
-        .padding(.horizontal, sizeClass == .compact ? 16 : 20)
-        .padding(.vertical, 14)
     }
 
     /// There is a gain but no return to go with it.
@@ -246,11 +268,14 @@ private struct AccountList {
     }
 }
 
-/// Name and detail on the leading side; value and period gain on the trailing
-/// side, then a chevron. The two sides stack when the text is large.
+/// A group's icon, then name and detail on the leading side; value and period
+/// gain on the trailing side, then a chevron. The two sides stack when the
+/// text is large. An account inside a group is set a step smaller and lighter
+/// than its group.
 private struct AccountSummaryRow<Accessory: View>: View {
     @Environment(\.horizontalSizeClass) private var sizeClass
     @Environment(\.dynamicTypeSize) private var typeSize
+    let icon: String?
     let name: String
     let detail: String
     let value: Decimal?
@@ -264,7 +289,16 @@ private struct AccountSummaryRow<Accessory: View>: View {
 
     var body: some View {
         let isStacked = typeSize.isAccessibilitySize
+        let titleFont = isNested ? Theme.textSM.weight(.medium) : Theme.textBase.weight(.semibold)
+        let detailFont = isNested ? Theme.textXS : Theme.textSM
         HStack(spacing: 12) {
+            if let icon {
+                PhIcon(icon, size: 18)
+                    .foregroundStyle(Theme.mutedForeground)
+                    .frame(width: 36, height: 36)
+                    .background(Theme.muted, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    .accessibilityHidden(true)
+            }
             let layout = isStacked
                 ? AnyLayout(VStackLayout(alignment: .leading, spacing: 6))
                 : AnyLayout(HStackLayout(spacing: 12))
@@ -272,7 +306,7 @@ private struct AccountSummaryRow<Accessory: View>: View {
                 VStack(alignment: .leading, spacing: 4) {
                     HStack(spacing: 6) {
                         Text(verbatim: name)
-                            .font(Theme.textBase.weight(.semibold))
+                            .font(titleFont)
                             .foregroundStyle(Theme.foreground)
                             .lineLimit(isStacked ? 2 : 1)
                         if let warning {
@@ -284,7 +318,7 @@ private struct AccountSummaryRow<Accessory: View>: View {
                         }
                     }
                     Text(verbatim: detail)
-                        .font(Theme.textSM)
+                        .font(detailFont)
                         .foregroundStyle(Theme.mutedForeground)
                         .lineLimit(1)
                 }
@@ -292,13 +326,13 @@ private struct AccountSummaryRow<Accessory: View>: View {
                 VStack(alignment: isStacked ? .leading : .trailing, spacing: 4) {
                     if let value {
                         AmountText(value: value, currency: currency)
-                            .font(Theme.textBase.weight(.semibold))
+                            .font(titleFont)
                             .foregroundStyle(Theme.foreground)
                         period
-                            .font(Theme.textSM)
+                            .font(detailFont)
                     } else {
                         Text(L10n.t("performance:not_available"))
-                            .font(Theme.textBase.weight(.semibold))
+                            .font(titleFont)
                             .foregroundStyle(Theme.foreground)
                     }
                 }
@@ -306,10 +340,10 @@ private struct AccountSummaryRow<Accessory: View>: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             accessory()
-                .frame(width: 20)
+                .frame(width: 14)
                 .accessibilityHidden(true)
         }
-        .frame(minHeight: sizeClass == .compact ? 48 : 54)
+        .frame(minHeight: isNested ? nil : sizeClass == .compact ? 48 : 54)
         .accessibilityElement(children: .combine)
     }
 

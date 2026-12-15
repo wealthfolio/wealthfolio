@@ -31,6 +31,20 @@ extension Label where Title == Text, Icon == PhIcon {
     }
 }
 
+/// The icon for each account type (`account-type-icons.ts`); anything else
+/// gets the wallet.
+enum AccountTypeIcon {
+    static func name(_ type: String) -> String {
+        switch type {
+        case "SECURITIES": "category-Briefcase"
+        case "CASH": "category-DollarSign"
+        case "CREDIT_CARD": "category-CreditCard"
+        case "CRYPTOCURRENCY": "ph-bitcoin"
+        default: "ph-wallet"
+        }
+    }
+}
+
 /// An empty or error state's headline with its Phosphor icon.
 struct EmptyStateLabel: View {
     let title: String
