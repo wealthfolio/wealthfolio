@@ -104,8 +104,16 @@ impl From<PortfolioScope> for wealthfolio_core::portfolios::AccountScope {
 pub struct AppSettings {
     pub base_currency: String,
     pub timezone: String,
+    /// The theme's id, as the web's theme picker saves it ("signature",
+    /// "classic"…). May name a theme this app does not have.
+    pub theme_id: String,
+    /// "green-up", "red-up" or "red-up-blue-down": which colours gains and
+    /// losses take.
+    pub gain_colors: String,
     /// "light", "dark" or "system".
     pub theme: String,
+    /// "font-sans", "font-serif" or "font-mono".
+    pub font: String,
     pub language: String,
     /// "system" or a two-letter region (`US`, `DE`…) whose conventions write
     /// numbers and dates, as the web's Region & formats setting.
@@ -123,7 +131,13 @@ pub struct SettingsPatch {
     #[uniffi(default = None)]
     pub timezone: Option<String>,
     #[uniffi(default = None)]
+    pub theme_id: Option<String>,
+    #[uniffi(default = None)]
+    pub gain_colors: Option<String>,
+    #[uniffi(default = None)]
     pub theme: Option<String>,
+    #[uniffi(default = None)]
+    pub font: Option<String>,
     #[uniffi(default = None)]
     pub language: Option<String>,
     #[uniffi(default = None)]

@@ -168,7 +168,10 @@ fn settings_record(settings: wealthfolio_core::settings::Settings) -> AppSetting
     AppSettings {
         base_currency: settings.base_currency,
         timezone: settings.timezone,
+        theme_id: settings.theme_id,
+        gain_colors: settings.gain_colors,
         theme: settings.theme,
+        font: settings.font,
         language: settings.language,
         formatting_region: settings.formatting_region,
         onboarding_completed: settings.onboarding_completed,
@@ -554,10 +557,10 @@ impl WealthfolioCore {
                 let previous_base = context.base_currency();
                 let previous_timezone = context.timezone();
                 let update = SettingsUpdate {
-                    theme_id: None,
-                    gain_colors: None,
+                    theme_id: patch.theme_id,
+                    gain_colors: patch.gain_colors,
                     theme: patch.theme,
-                    font: None,
+                    font: patch.font,
                     text_size: None,
                     language: patch.language,
                     formatting_region: patch.formatting_region,
