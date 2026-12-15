@@ -69,6 +69,10 @@ keeps its results and HTML report in its own folder: `test-results/onboarding`
 and `playwright-report/onboarding`, `test-results/app` and
 `playwright-report/app`.
 
+On Linux and macOS, the main and add-on sandbox runners stop their servers and
+descendants using `ps` (or `/proc` on Linux if `ps` fails). When neither listing
+is available, they signal the server's own process group instead.
+
 The runner replaces supported market-data providers with fixtures and disables
 other providers. Treasury fixtures supply security terms and yield curves to the
 real Treasury parser and calculator. See
