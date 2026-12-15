@@ -61,7 +61,7 @@ export interface PayeeSuggestion {
   missingRates: boolean;
   /** The bank texts, most frequent first. */
   texts: string[];
-  /** Every text says money was moved: it may name the user's own account. */
+  /** A text says money was moved: it may name the user's own account. */
   transfer: boolean;
   /** The transactions it covers. */
   activityIds: string[];

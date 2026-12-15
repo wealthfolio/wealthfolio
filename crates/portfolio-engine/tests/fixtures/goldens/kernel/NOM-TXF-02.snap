@@ -111,14 +111,14 @@ baseline:
             realized_pnl: "0"
             residual: "0"
             taxes: "0"
-            unrealized_pnl_change: "0"
+            unrealized_pnl_change: "100"
           basis_status: notApplicable
           is_holdings_mode: false
           is_mixed_tracking_mode: false
           method: timeWeighted
           period_end: 2025-01-12
           period_start: 2025-01-02
-          quality: partial
+          quality: ok
           returns:
             money_weighted:
               annualized: ~
@@ -187,11 +187,11 @@ baseline:
             trough_date: 2025-01-03
             volatility: "0.29764987"
           summary:
-            amount: "-5"
+            amount: "95"
             amount_status: complete
             basis: marketValue
             basis_status: notApplicable
-            quality: partial
+            quality: ok
       tracking_mode: TRANSACTIONS
       valuations:
         - basis_status: notApplicable
@@ -487,14 +487,14 @@ baseline:
             realized_pnl: "0"
             residual: "0"
             taxes: "0"
-            unrealized_pnl_change: "145"
+            unrealized_pnl_change: "50"
           basis_status: notApplicable
           is_holdings_mode: false
           is_mixed_tracking_mode: false
           method: timeWeighted
           period_end: 2025-01-12
           period_start: 2025-01-02
-          quality: partial
+          quality: ok
           returns:
             money_weighted:
               annualized: ~
@@ -563,11 +563,11 @@ baseline:
             trough_date: 2025-01-03
             volatility: "0.24671147"
           summary:
-            amount: "145"
+            amount: "50"
             amount_status: complete
             basis: marketValue
             basis_status: notApplicable
-            quality: partial
+            quality: ok
       tracking_mode: TRANSACTIONS
       valuations:
         - basis_status: notApplicable

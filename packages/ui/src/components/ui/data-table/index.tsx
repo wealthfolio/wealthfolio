@@ -36,6 +36,8 @@ interface DataTableProps<TData, TValue> {
   defaultColumnVisibility?: VisibilityState;
   defaultSorting?: SortingState;
   defaultColumnFilters?: ColumnFiltersState;
+  /** Normalize restored or persisted column filters before passing them to the table. */
+  normalizeColumnFilters?: (filters: ColumnFiltersState) => ColumnFiltersState;
   storageKey?: string;
   /** Read old preferences when the primary key is absent; updates use storageKey. */
   fallbackStorageKey?: string;
@@ -93,6 +95,7 @@ export function DataTable<TData, TValue>({
   defaultColumnVisibility,
   defaultSorting,
   defaultColumnFilters,
+  normalizeColumnFilters,
   storageKey,
   fallbackStorageKey,
   scrollable = false,
@@ -118,13 +121,17 @@ export function DataTable<TData, TValue>({
     ...(defaultColumnVisibility || {}),
     ...storedColumnVisibility,
   };
-  const [columnFilters, setColumnFilters] = storageKey
+  const [storedColumnFilters, setColumnFilters] = storageKey
     ? usePersistentState<ColumnFiltersState>(
         `${storageKey}:column-filters`,
         defaultColumnFilters || [],
         fallbackStorageKey ? `${fallbackStorageKey}:column-filters` : undefined,
       )
     : React.useState<ColumnFiltersState>(defaultColumnFilters || []);
+  const columnFilters = React.useMemo(
+    () => (normalizeColumnFilters ? normalizeColumnFilters(storedColumnFilters) : storedColumnFilters),
+    [normalizeColumnFilters, storedColumnFilters],
+  );
   const [storedSorting, setSorting] = storageKey
     ? usePersistentState<SortingState>(
         `${storageKey}:sorting`,
@@ -185,7 +192,8 @@ export function DataTable<TData, TValue>({
     // Resolve the updater against the sorting the table is actually showing, not the
     // stored value it may have fallen back from.
     onSortingChange: (updater) => setSorting(typeof updater === "function" ? updater(sorting) : updater),
-    onColumnFiltersChange: setColumnFilters,
+    onColumnFiltersChange: (updater) =>
+      setColumnFilters(typeof updater === "function" ? updater(columnFilters) : updater),
     onColumnVisibilityChange: setColumnVisibility,
     onColumnOrderChange: setColumnOrder,
     getCoreRowModel: getCoreRowModel(),

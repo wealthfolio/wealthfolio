@@ -1,6 +1,7 @@
 import { AccountSelector } from "@/components/account-selector";
 import TickerSearchInput from "@/components/ticker-search";
 import { Button } from "@wealthfolio/ui/components/ui/button";
+import { Icons } from "@wealthfolio/ui/components/ui/icons";
 import { IMPORT_REQUIRED_FIELDS } from "@/lib/constants";
 import {
   Account,
@@ -26,6 +27,11 @@ import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { findMappedActivityType } from "../utils/activity-type-mapping";
 import { ACTIVITY_SKIP } from "../utils/draft-utils";
+import {
+  allowedMappedActivityType,
+  mappableActivityTypes,
+  unmappedColumnLabelKey,
+} from "../utils/mapping-fields";
 
 const SKIP_FIELD_VALUE = "__skip__";
 
@@ -61,12 +67,7 @@ export function MappingHeaderCell({
   const isMapped = displayHeader ? headers.includes(displayHeader) : false;
   const isEditing = editingHeader === field || !isMapped;
   const isRequired = requiredFields.includes(field);
-  const skipLabel =
-    field === ImportFormat.CURRENCY
-      ? t("activity:import.mapping.accountCurrency")
-      : field === ImportFormat.ACCOUNT
-        ? t("activity:import.mapping.defaultAccount")
-        : t("activity:import.mapping.ignore");
+  const skipLabel = t(unmappedColumnLabelKey(field));
 
   return (
     <div>
@@ -183,7 +184,10 @@ function ActivityTypeDisplayCell({
         </span>
         {showSubtype && <span className="text-muted-foreground text-2xs ms-1">{subtype}</span>}
       </div>
-      <span className="text-muted-foreground shrink-0">→</span>
+      <Icons.ArrowRight
+        className="text-muted-foreground size-3.5 shrink-0 rtl:rotate-180"
+        aria-hidden="true"
+      />
       <div className="ms-auto">
         {appType ? (
           <Badge
@@ -203,13 +207,10 @@ function ActivityTypeDisplayCell({
         ) : (
           <SearchableSelect
             options={[
-              ...Object.values(ActivityType)
-                .filter(
-                  (t) =>
-                    t !== ActivityType.UNKNOWN &&
-                    (!allowedActivityTypes || allowedActivityTypes.includes(t)),
-                )
-                .map((type) => ({ value: type, label: getActivityTypeLabel(type) })),
+              ...mappableActivityTypes(allowedActivityTypes).map((type) => ({
+                value: type,
+                label: getActivityTypeLabel(type),
+              })),
               {
                 value: ACTIVITY_SKIP,
                 label: t("activity:import.mapping.skip"),
@@ -266,7 +267,10 @@ function AccountIdDisplayCell({
         <span className="text-muted-foreground shrink-0 truncate text-xs" title={trimmedAccountId}>
           {trimmedAccountId}
         </span>
-        <span className="text-muted-foreground shrink-0">→</span>
+        <Icons.ArrowRight
+          className="text-muted-foreground size-3.5 shrink-0 rtl:rotate-180"
+          aria-hidden="true"
+        />
         <Badge
           variant="secondary"
           className="hover:bg-secondary/80 ms-auto cursor-pointer text-xs transition-colors"
@@ -289,7 +293,10 @@ function AccountIdDisplayCell({
       >
         {sourceLabel}
       </span>
-      <span className="text-muted-foreground shrink-0">→</span>
+      <Icons.ArrowRight
+        className="text-muted-foreground size-3.5 shrink-0 rtl:rotate-180"
+        aria-hidden="true"
+      />
       <div className="ms-auto min-w-45">
         <AccountSelector
           selectedAccount={selectedAccount}
@@ -344,7 +351,10 @@ function SymbolDisplayCell({
         >
           {csvSymbol || "-"}
         </span>
-        <span className="text-muted-foreground shrink-0">→</span>
+        <Icons.ArrowRight
+          className="text-muted-foreground size-3.5 shrink-0 rtl:rotate-180"
+          aria-hidden="true"
+        />
         <div className="ms-auto min-w-45">
           <TickerSearchInput
             defaultValue={mappedSymbol || ""}
@@ -367,7 +377,10 @@ function SymbolDisplayCell({
         <span className="text-muted-foreground shrink-0 truncate text-xs" title={csvSymbol}>
           {csvSymbol}
         </span>
-        <span className="text-muted-foreground shrink-0">→</span>
+        <Icons.ArrowRight
+          className="text-muted-foreground size-3.5 shrink-0 rtl:rotate-180"
+          aria-hidden="true"
+        />
         <Badge
           variant="secondary"
           className="hover:bg-secondary/80 ms-auto cursor-pointer text-xs transition-colors"
@@ -440,12 +453,7 @@ export function MappingCell({
   // Special fields with custom renderers
   if (field === ImportFormat.ACTIVITY_TYPE) {
     const mappedType = findMappedActivityType(value, mapping.activityMappings) as string | null;
-    const appType =
-      mappedType === ACTIVITY_SKIP ||
-      !allowedActivityTypes ||
-      allowedActivityTypes.includes(mappedType as ActivityType)
-        ? mappedType
-        : null;
+    const appType = allowedMappedActivityType(mappedType, allowedActivityTypes);
     const subtype = getMappedValue(row, ImportFormat.SUBTYPE)?.trim();
     return (
       <ActivityTypeDisplayCell

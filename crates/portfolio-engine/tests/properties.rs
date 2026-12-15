@@ -1084,6 +1084,37 @@ fn p_hold_holdings_flows_come_from_snapshots() {
     );
 }
 
+/// What a transaction account brought in on its first day, and whether
+/// every amount is known. Same-account conversions never cross its boundary.
+fn opening_activity_net(
+    effects: &Effects,
+    id: &AccountId,
+    row: &DailyValuation,
+) -> (Decimal, bool) {
+    let flows: Vec<_> = effects.events.iter()
+        .filter(|event| {
+            &event.account == id
+                && event.date == row.date
+                && !matches!(&event.boundary, Boundary::Internal { counterparty } if counterparty == id)
+        })
+        .filter_map(|event| event.flow)
+        .collect();
+    if flows.is_empty() {
+        return (row.net_contribution_base, true);
+    }
+    let net = flows
+        .iter()
+        .map(|flow| {
+            if flow.outflow {
+                -flow.amount
+            } else {
+                flow.amount
+            }
+        })
+        .sum();
+    (net, flows.iter().all(|flow| flow.source.has_known_amount()))
+}
+
 /// P-AGG (I9): scope aggregation adds up its accounts. A one-account scope is
 /// that account's stored rows unchanged; values sum and statuses absorb on
 /// every day. On every day after the first, the scope's net flow is what
@@ -1228,30 +1259,7 @@ fn p_agg_scope_aggregation_is_exact() {
                 }
                 row.total_value_base
             } else if opening {
-                let brought: Vec<PricedFlow> = effects
-                    .events
-                    .iter()
-                    .filter(|event| {
-                        &event.account == id
-                            && event.date == row.date
-                            && !matches!(&event.boundary, Boundary::Internal { counterparty } if counterparty == id)
-                    })
-                    .filter_map(|event| event.flow)
-                    .collect();
-                if brought.is_empty() {
-                    row.net_contribution_base
-                } else {
-                    brought
-                        .iter()
-                        .map(|flow| {
-                            if flow.outflow {
-                                -flow.amount
-                            } else {
-                                flow.amount
-                            }
-                        })
-                        .sum()
-                }
+                opening_activity_net(&effects, id, row).0
             } else {
                 row.flow.inflow_base - row.flow.outflow_base
             };
@@ -2612,5 +2620,110 @@ fn p_curve_ends_on_its_headline_and_ignores_unvalued_closes() {
     assert!(
         filtered() || unvalued_points > 0,
         "no curve crosses an unvalued close"
+    );
+}
+
+/// P-GAIN: from inception a transaction account earns the closing value
+/// less net flows. Its first stored row has no flow, so price that day
+/// from the activities, independently of the return calculation.
+#[test]
+fn p_gain_is_end_value_less_net_flows() {
+    let mut checked = 0;
+    for scenario in corpus() {
+        let pipeline = Pipeline::from_scenario(&scenario);
+        let lots = pipeline.lots();
+        let inputs = pipeline.measure_inputs(&lots);
+        for (id, series) in &pipeline.series {
+            let account = &inputs.effects.accounts[id];
+            let [first, .., last] = series.days.as_slice() else {
+                continue;
+            };
+            if account.archived
+                || account.tracking == TrackingMode::Holdings
+                || first.value_status.is_unavailable_for_returns()
+                || last.value_status.is_unavailable_for_returns()
+                || series
+                    .days
+                    .iter()
+                    .any(|day| day.flow.source.is_unavailable_for_returns())
+            {
+                continue;
+            }
+            let (opened, known) = opening_activity_net(&inputs.effects, id, first);
+            if !known {
+                continue;
+            }
+            let later: Decimal = series.days[1..]
+                .iter()
+                .map(|day| day.flow.inflow_base - day.flow.outflow_base)
+                .sum();
+            let expected = last.total_value_base - opened - later;
+            let result = measure_account(
+                &inputs,
+                id,
+                Window::default(),
+                MeasureProfile::Dashboard,
+                false,
+            )
+            .unwrap();
+            let check = |label: &str, gain: Option<Decimal>| {
+                assert!(
+                    gain.is_some_and(|g| (g - expected).abs() <= Decimal::new(1, 2)),
+                    "{} {id}: {label} gain {gain:?}, expected {expected}",
+                    scenario.id
+                );
+            };
+            check("dashboard", result.summary.amount);
+            checked += 1;
+            // Income before funding belongs to the headline only (REG-1425).
+            if result.amounts.start_date.is_some() {
+                continue;
+            }
+            check("breakdown", result.amounts.gain);
+            let quoted_transfer = inputs.effects.events.iter().any(|e| {
+                &e.account == id
+                    && e.flow
+                        .is_some_and(|f| f.source == FlowSource::QuoteDerivedMarketValue)
+            });
+            if !quoted_transfer || result.amounts.flows != FlowKnowledge::Confirmed {
+                continue;
+            }
+            for profile in [MeasureProfile::Summary, MeasureProfile::Full] {
+                let measured =
+                    measure_account(&inputs, id, Window::default(), profile, false).unwrap();
+                check(&format!("{profile:?}"), measured.summary.amount);
+                // A correct headline can still hide a broken breakdown.
+                if (measured.attribution.pnl() - expected).abs() <= Decimal::new(1, 2) {
+                    continue;
+                }
+                // A generated sale can exceed the position held. Its cash
+                // is known but some units have no basis to attribute.
+                let unmatched = pipeline.bundle.diagnostics.iter().any(|d| {
+                    matches!(
+                        d.code,
+                        DiagnosticCode::InsufficientQuantity | DiagnosticCode::NoPositionToReduce
+                    ) && inputs
+                        .effects
+                        .events
+                        .iter()
+                        .any(|e| &e.account == id && e.realizes && e.source.as_str() == d.source)
+                });
+                let warned = measured
+                    .data_quality
+                    .warnings
+                    .iter()
+                    .any(|w| matches!(w, QualityNote::AttributionIncomplete { .. }));
+                assert!(
+                    unmatched && warned,
+                    "{} {id} {profile:?}: unexplained attribution {:?}, expected {expected}",
+                    scenario.id,
+                    measured.attribution
+                );
+            }
+        }
+    }
+    assert!(
+        filtered() || checked > 250,
+        "only {checked} accounts checked"
     );
 }

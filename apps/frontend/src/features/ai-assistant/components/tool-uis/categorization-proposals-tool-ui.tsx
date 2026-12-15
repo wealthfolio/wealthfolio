@@ -1,6 +1,5 @@
 import { activityTexts } from "@/lib/activity-utils";
 import { getCategoryPathLabel } from "@/lib/taxonomy-labels";
-import { updateToolResult } from "@/adapters";
 import { QuickCategorizePopover } from "@/features/spending/components/quick-categorize-popover";
 import { useBulkAssignCategories } from "@/features/spending/hooks/use-cash-activities";
 import { useBalancePrivacy } from "@/hooks/use-balance-privacy";
@@ -27,7 +26,8 @@ import {
 import { Icons } from "@wealthfolio/ui/components/ui/icons";
 import { memo, useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { useRuntimeContext } from "../../hooks/use-runtime-context";
+import { useToolResultMark } from "../../hooks/use-tool-result-mark";
+import { ChatNotUpdated } from "./chat-not-updated";
 import type {
   ProposeCategoriesArgs,
   ProposeCategoriesOutput,
@@ -128,8 +128,7 @@ export function CategorizationProposalsContentImpl({
   const { settings } = useSettingsContext();
   const baseCurrency = settings?.baseCurrency ?? "USD";
   const { isBalanceHidden } = useBalancePrivacy();
-  const runtime = useRuntimeContext();
-  const threadId = runtime.currentThreadId;
+  const { mark, retryMark, markFailed, isRetrying, isStreaming } = useToolResultMark(toolCallId);
   const amountFormatter = useMemo(
     () => createActivityAmountFormatter(amountFormatting),
     [amountFormatting],
@@ -198,7 +197,7 @@ export function CategorizationProposalsContentImpl({
   const isSubmitted = localSubmitted || result?.submitted === true;
   const selectedCount = rows.filter((r) => r.selected).length;
   const isSubmitting = bulkAssign.isPending;
-  const canSubmit = !isSubmitted && !isSubmitting && selectedCount > 0;
+  const canSubmit = !isSubmitted && !isSubmitting && !isStreaming && selectedCount > 0;
   const appliedCount = localAppliedCount ?? result?.appliedCount ?? 0;
 
   if (isLoading) return <ProposalsLoadingState />;
@@ -282,22 +281,12 @@ export function CategorizationProposalsContentImpl({
       setLocalSubmitted(true);
       setLocalAppliedCount(applied.length);
 
-      if (threadId && toolCallId) {
-        try {
-          await updateToolResult({
-            threadId,
-            toolCallId,
-            resultPatch: {
-              submitted: true,
-              draftStatus: "applied",
-              appliedCount: applied.length,
-              submittedAt: new Date().toISOString(),
-            },
-          });
-        } catch (error) {
-          console.error("Failed to persist categorization tool state:", error);
-        }
-      }
+      await mark({
+        submitted: true,
+        draftStatus: "applied",
+        appliedCount: applied.length,
+        submittedAt: new Date().toISOString(),
+      });
     } catch (error) {
       setSubmitError(error instanceof Error ? error.message : t("ai:categorization.failedApply"));
     }
@@ -530,6 +519,11 @@ export function CategorizationProposalsContentImpl({
                 {t("ai:categorization.categoriesSaved")}
               </AlertDescription>
             </Alert>
+            {markFailed ? (
+              <div className="mt-2">
+                <ChatNotUpdated onRetry={() => void retryMark()} isRetrying={isRetrying} />
+              </div>
+            ) : null}
           </div>
         )}
 

@@ -1,6 +1,8 @@
 import { render, screen } from "@/test/render";
 import { describe, expect, it, vi } from "vitest";
 
+import enCommon from "@/i18n/locales/en/common.json";
+
 import type { NetSummary } from "../types/cash-activity";
 import { TransactionsFilterBar } from "./transactions-filter-bar";
 
@@ -151,5 +153,15 @@ describe("TransactionsFilterBar cash flow", () => {
     expect(screen.queryByRole("button", { name: /Cash flow/ })).not.toBeInTheDocument();
     renderBar({}, { selectedFlows: new Set(["income"]) });
     expect(screen.getByRole("button", { name: /Cash flow/ })).toHaveTextContent("Income");
+  });
+});
+
+describe("TransactionsFilterBar search box", () => {
+  it("uses the translated placeholder, as Activities does", () => {
+    for (const isMobile of [false, true]) {
+      const { unmount } = renderBar({}, { isMobile });
+      expect(screen.getByPlaceholderText(enCommon.search_placeholder)).toBeInTheDocument();
+      unmount();
+    }
   });
 });
