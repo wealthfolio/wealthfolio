@@ -203,9 +203,9 @@ final class RollingDigitsLayer: CALayer {
     private var look: GlyphLook?
     private var width: CGFloat = 0
 
-    // NumberFlow's motion: a spring with no bounce for the roll, a shorter ease-out for fades.
-    private static let rollDuration = 0.61
-    private static let fadeDuration = 0.45
+    // NumberFlow's motion, quicker: a spring with no bounce for the roll, a shorter ease-out for fades.
+    private static let rollDuration = 0.4
+    private static let fadeDuration = 0.25
 
     static func monospacedDigits(_ font: CTFont) -> CTFont {
         let feature: [CFString: Any] = [
@@ -272,7 +272,7 @@ final class RollingDigitsLayer: CALayer {
                 wheel.bounds.size = size
                 wheel.contents = strip
                 wheel.contentsScale = look.scale
-                Self.roll(wheel, to: digit, trend: trend, rowHeight: metrics.rowHeight, animated: rolls)
+                Self.roll(wheel, in: window, to: digit, trend: trend, metrics: metrics, animated: rolls)
                 next.append(Slot(piece: piece, layer: window, strip: wheel))
             } else {
                 let image = GlyphImages.symbol(piece.text, look, phase: phase)
@@ -317,8 +317,12 @@ final class RollingDigitsLayer: CALayer {
         return CTLineCreateWithAttributedString(CFAttributedStringCreate(nil, text as CFString, attributes))
     }
 
-    /// Moves a strip to `digit`, from wherever a roll under way has it.
-    private static func roll(_ strip: CALayer, to digit: Int, trend: Double, rowHeight: CGFloat, animated: Bool) {
+    /// Moves a strip to `digit`, from wherever a roll under way has it. While it
+    /// moves, digits fade at the window's top and bottom instead of being cut.
+    private static func roll(
+        _ strip: CALayer, in window: CALayer, to digit: Int, trend: Double, metrics: GlyphImages.Metrics, animated: Bool
+    ) {
+        let rowHeight = metrics.rowHeight
         let isRolling = strip.animation(forKey: "roll") != nil
         let shown = (isRolling ? strip.presentation()?.position.y : nil) ?? strip.position.y
         strip.position.y = -CGFloat(digit) * rowHeight
@@ -331,7 +335,24 @@ final class RollingDigitsLayer: CALayer {
         spring.fromValue = -turn.from * rowHeight
         spring.toValue = -turn.to * rowHeight
         spring.duration = spring.settlingDuration
+        spring.preferredFrameRateRange = CAFrameRateRange(minimum: 80, maximum: 120, preferred: 120)
+        if window.mask == nil { window.mask = edgeFade(metrics, size: window.bounds.size) }
+        CATransaction.begin()
+        CATransaction.setCompletionBlock {
+            if strip.animation(forKey: "roll") == nil { window.mask = nil }
+        }
         strip.add(spring, forKey: "roll")
+        CATransaction.commit()
+    }
+
+    /// Clear at the top and bottom edges, solid over the digit at rest.
+    private static func edgeFade(_ metrics: GlyphImages.Metrics, size: CGSize) -> CALayer {
+        let fade = CAGradientLayer()
+        fade.frame = CGRect(origin: .zero, size: size)
+        let (clear, solid) = (CGColor(gray: 0, alpha: 0), CGColor(gray: 0, alpha: 1))
+        fade.colors = [clear, solid, solid, clear]
+        fade.locations = [0, metrics.inkTop / size.height, metrics.inkBottom / size.height, 1].map { NSNumber(value: $0) }
+        return fade
     }
 
     private static func fade(_ layer: CALayer, from: Float, to: Float) {
@@ -363,6 +384,9 @@ final class RollingDigitsLayer: CALayer {
     struct Metrics {
         let ascent: CGFloat
         let rowHeight: CGFloat
+        /// Where a digit's ink starts and ends in its row, with room for curves that overshoot.
+        let inkTop: CGFloat
+        let inkBottom: CGFloat
     }
 
     private struct Key: Hashable {
@@ -382,9 +406,14 @@ final class RollingDigitsLayer: CALayer {
     static func metrics(_ look: GlyphLook) -> Metrics {
         let ascent = CTFontGetAscent(look.font)
         let height = ascent + CTFontGetDescent(look.font) + CTFontGetLeading(look.font)
+        let baseline = (ascent * look.scale).rounded(.up) / look.scale
+        let rowHeight = (height * look.scale).rounded(.up) / look.scale
+        let overshoot = max(0.5, CTFontGetSize(look.font) * 0.04)
         return Metrics(
-            ascent: (ascent * look.scale).rounded(.up) / look.scale,
-            rowHeight: (height * look.scale).rounded(.up) / look.scale
+            ascent: baseline,
+            rowHeight: rowHeight,
+            inkTop: max(0, baseline - CTFontGetCapHeight(look.font) - overshoot),
+            inkBottom: min(rowHeight, baseline + overshoot)
         )
     }
 

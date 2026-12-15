@@ -77,6 +77,9 @@ targets:
         INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone: UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight
         INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad: UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight
         INFOPLIST_KEY_ITSAppUsesNonExemptEncryption: NO
+        # Merged into the generated Info.plist: the key that lets Core Animation
+        # animations, such as the rolling numbers, run at 120 Hz on iPhone.
+        INFOPLIST_FILE: Support/Info-iOS.plist
 
   # Builds the same shell for the Mac. Not a release target yet. Like the
   # desktop app's DMG it ships outside the Mac App Store, unsandboxed, so it
