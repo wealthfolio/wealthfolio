@@ -20,13 +20,7 @@ fn run(yaml: &str) -> Pipeline {
 fn result(p: &Pipeline, ids: &[&str], profile: MeasureProfile) -> PerformanceResult {
     let scope = ids.iter().copied().map(AccountId::new).collect::<Vec<_>>();
     let lots = p.lots();
-    let inputs = p.engine.measure_inputs(
-        &p.series,
-        &lots,
-        &p.bundle.disposals,
-        &p.bundle.rejected_activities(),
-        profile,
-    );
+    let inputs = p.inputs_for(&lots, profile);
     measure_scope(
         &inputs,
         "reference",
@@ -442,75 +436,4 @@ fx_rates:
             }
         }
     }
-}
-
-fn relay() -> Pipeline {
-    run(r#"
-id: RELAY
-policy: {base_currency: EUR, timezone: UTC, as_of: 2024-11-29}
-accounts:
-  - {id: origin, currency: EUR, cost_basis_method: FIFO}
-  - {id: hub, currency: EUR, cost_basis_method: FIFO}
-  - {id: exit, currency: EUR, cost_basis_method: FIFO}
-assets:
-  - {id: loom, quote_ccy: EUR}
-activities:
-  - {id: seed, account: origin, date: 2024-11-01T09:00:00Z, type: DEPOSIT, amount: 1376}
-  - {id: early, account: origin, date: 2024-11-04T09:00:00Z, type: BUY, asset: loom, quantity: 7, unit_price: 34, amount: 238}
-  - {id: late, account: origin, date: 2024-11-06T09:00:00Z, type: BUY, asset: loom, quantity: 13, unit_price: 46, amount: 598}
-  - {id: first_out, account: origin, date: 2024-11-08T09:00:00Z, type: TRANSFER_OUT, asset: loom, quantity: 7, amount: 350, source_group_id: first}
-  - {id: z_in, account: hub, date: 2024-11-08T09:00:00Z, type: TRANSFER_IN, asset: loom, quantity: 7, amount: 350, source_group_id: first}
-  - {id: retain, account: origin, date: 2024-11-11T09:00:00Z, type: BUY, asset: loom, quantity: 9, unit_price: 60, amount: 540}
-  - {id: second_out, account: origin, date: 2024-11-13T09:00:00Z, type: TRANSFER_OUT, asset: loom, quantity: 13, amount: 754, source_group_id: second}
-  - {id: a_in, account: hub, date: 2024-11-13T09:00:00Z, type: TRANSFER_IN, asset: loom, quantity: 13, amount: 754, source_group_id: second}
-  - {id: move_out, account: hub, date: 2024-11-18T09:00:00Z, type: TRANSFER_OUT, asset: loom, quantity: 16, amount: 912, source_group_id: onward}
-  - {id: move_in, account: exit, date: 2024-11-18T09:00:00Z, type: TRANSFER_IN, asset: loom, quantity: 16, amount: 912, source_group_id: onward}
-  - {id: sale, account: exit, date: 2024-11-22T09:00:00Z, type: SELL, asset: loom, quantity: 11, unit_price: 63, amount: 693}
-quotes:
-  - {asset: loom, day: 2024-11-04, close: 34}
-  - {asset: loom, day: 2024-11-06, close: 46}
-  - {asset: loom, day: 2024-11-08, close: 50}
-  - {asset: loom, day: 2024-11-11, close: 60}
-  - {asset: loom, day: 2024-11-13, close: 58}
-  - {asset: loom, day: 2024-11-18, close: 57}
-  - {asset: loom, day: 2024-11-22, close: 63}
-  - {asset: loom, day: 2024-11-29, close: 52}
-"#)
-}
-
-#[test]
-fn relay_preserves_acquisition_cost_across_two_transfers() {
-    let p = relay();
-    for (id, units, basis, gain) in [
-        ("origin", dec!(9), dec!(540), dec!(196)),
-        ("hub", dec!(4), dec!(184), dec!(16)),
-        ("exit", dec!(5), dec!(230), dec!(41)),
-    ] {
-        let pos =
-            &p.bundle.final_state.accounts[&AccountId::new(id)].positions[&AssetId::new("loom")];
-        assert_eq!(pos.quantity, units);
-        assert_eq!(pos.total_cost_basis.round_dp(2), basis);
-        check_gain(&p, &[id], gain);
-    }
-    // FIFO sold 7 at cost 34 and 4 at cost 46. Nine units at 46 and
-    // nine at 60 remain across the three accounts.
-    let all = &["origin", "hub", "exit"];
-    check_gain(&p, all, dec!(253));
-    let a = result(&p, all, MeasureProfile::Full).attribution;
-    assert_eq!(a.realized_pnl, dec!(271));
-    assert_eq!(a.unrealized_pnl_change, dec!(-18));
-}
-
-#[test]
-fn relay_inside_scope_realizes_only_movement_since_entry() {
-    let p = relay();
-    let scope = &["hub", "exit"];
-    check_gain(&p, scope, dec!(57));
-    // Entry prices were 50 and 58. Sale gain = 7 x (63 - 50) + 4 x (63 - 58).
-    // All nine remaining shares entered at 58 and now trade at 52.
-    let components = [MeasureProfile::Summary, MeasureProfile::Full].map(|profile| {
-        let a = result(&p, scope, profile).attribution;
-        (a.realized_pnl, a.unrealized_pnl_change)
-    });
-    assert_eq!(components, [(dec!(111), dec!(-54)); 2]);
 }

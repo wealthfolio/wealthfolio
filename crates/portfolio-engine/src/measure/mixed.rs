@@ -154,8 +154,7 @@ pub(super) fn mixed_scope_performance(
     // keeps its own opening capital, even when it started later.
     let mut groups: Vec<Vec<AccountId>> = Vec::new();
     for pair in &inputs.effects.pairs {
-        if !pair.security
-            || pair.in_account == pair.out_account
+        if pair.in_account == pair.out_account
             || !trading.contains(&pair.in_account)
             || !trading.contains(&pair.out_account)
         {
@@ -169,7 +168,12 @@ pub(super) fn mixed_scope_performance(
         if !window.contains(incoming.date) && !window.contains(outgoing.date) {
             continue;
         }
-        if incoming.flow.is_none() || outgoing.flow.is_none() {
+        let (Some(received), Some(sent)) = (incoming.flow, outgoing.flow) else {
+            continue;
+        };
+        // Cash with an FX difference needs the same netting as securities.
+        // A flat cash transfer need not join independent return windows.
+        if !pair.security && received.amount == sent.amount {
             continue;
         }
         // A new pair can join two previously independent groups.

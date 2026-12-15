@@ -62,7 +62,7 @@ Moving all 320 to the receiver would still pass an addition check.
 | EDGE-CB-08 | A gains 2100 − 1000 = 1100. B sells its newer lot for a gain of 250 and has 650 unrealized, totaling 900. |
 | EDGE-CB-09 | A gains 2850 − 2250 = 600. B covers five at 190 after selling at 180, losing 50. Its other ten arrive at the ending price. |
 | EDGE-POS-05 | A gains 4 on the sale and 2 on the delivered unit. B has no price change. |
-| EDGE-TXF-02 and EDGE-TXF-04 | B shows the delivery fee separately. Net gains stay 200 − 25 = 175 and 0 − 5 = −5. |
+| EDGE-TXF-02 and EDGE-TXF-04 | B and the combined portfolio show the delivery fee separately. Net gains stay 200 − 25 = 175 and 0 − 5 = −5. |
 | EDGE-TXF-11 and EDGE-TXF-15 | The cost fallback includes the 5 purchase fee. A ends with 995 and sends 1005 against 2000 deposited, for zero gain. |
 | EDGE-TXF-16 | The same 995 cash doubles in base currency. The gain is 1990 + 1005 − 2000 = 995. |
 | LIFE-CHK-01 and LIFE-CHK-02 | Ten of 40 post-split shares carry 1.25 of the 5 purchase fee. Gross realized gain is 10 × (55 − 50) = 50. A gains 4420 + 800 − 5000 = 220 and B gains 40. |
@@ -200,10 +200,21 @@ positions, the latest quotes and the FX surface, so a wrong valuation cannot
 hide behind the valuer's own identities. Same-instant activities fold by
 `created_at`, then id; `EDGE-ORD-04` pins it.
 
+## Generated regression coverage
+
+`GENERATED_SCENARIOS=1000 INSTA_UPDATE=no cargo test --locked -p wealthfolio-portfolio-engine --no-fail-fast`
+runs the nightly engine checks. Each ten random seeds also produce one
+`GEN-CHAIN` history. A position crosses two account boundaries, sells in part
+at the broker's rate, then splits on the sale date. The forwarded account
+subset has a different performance basis from the whole portfolio. The tests
+calculate realized and unrealized movement separately and check that all
+generated chains were exercised. Use `SCENARIO_FILTER=GEN-CHAIN-0000` to
+isolate one chain in the property suite.
+
 ## Independent numerical references
 
 Run `cargo test --locked -p wealthfolio-portfolio-engine --test external_references`.
-These tests use the same scenario reader as the goldens. The expected amounts
+RELAY runs in `performance_windows.rs` with reordered storage rows. These tests use the same scenario reader as the goldens. The expected amounts
 come from public examples and independent calculations. No downloads or
 external runtimes are needed. Recheck the original inputs before changing an
 expectation. The transfer and sale cases check each profile using its own

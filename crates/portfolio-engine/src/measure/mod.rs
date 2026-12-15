@@ -63,6 +63,8 @@ pub struct MeasureInputs<'a> {
     pub series: &'a BTreeMap<AccountId, ValuationSeries>,
     pub lots: &'a [LotRecord],
     pub disposals: &'a [LotDisposal],
+    /// Broker-settled cash in base and the trade quantity it covers.
+    pub(crate) settlements: BTreeMap<EventId, (Decimal, Decimal)>,
     /// Splits applied by each account's projection, independent of quote adjustment.
     pub(crate) lot_splits: BTreeMap<AccountId, Vec<(EventId, crate::SplitEvent)>>,
     /// Ordered changes for WAC purchases that no longer have individual lots.

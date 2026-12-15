@@ -1,16 +1,9 @@
 id: PERF-ATTR-02
 title: Activity in a currency with no FX rate at all
 intent: >
-  JPY has no exchange rates in the facts. acc-div receives a 5000 JPY dividend:
-  the holdings calculator books it into a JPY cash bucket, adds it UNCONVERTED
-  to cash_total_account_currency, and every valuation day from 01-04 fails on
-  the missing JPY->USD rate, so the whole account has no valuation rows and no
-  performance (the attribution skip is never reached). acc-trade buys a
-  USD-quoted asset with a JPY-denominated trade carrying fx_rate 0.0067: cash
-  and lot basis settle in USD through the activity rate, so valuation succeeds,
-  but attribution cannot convert the 1500 JPY fee and skips it with a warning.
-  Because the trade-charge gross-up is skipped too, the fee stays inside
-  unrealized P&L and the residual does NOT fire (fees reported 0).
+  The JPY dividend has no conversion rate and remains unvalued. The trade
+  carries a broker rate of 0.0067, so both its cash and its fee settle in USD
+  even without a JPY market rate.
 markers: [L]
 policy:
   base_currency: USD
@@ -68,8 +61,6 @@ expected_notes: >
   and reports the gap instead of dropping the account.
   acc-trade: lot buy-jpy cost_per_unit 100.5 USD, basis 1015.05 incl.
   fee_allocated 10.05, fx_rate_to_account 0.0067; cash 984.95; value 1984.95
-  from 01-03 and 2084.95 from 01-06; TWR 0.042475. Attribution: contributions
-  2000, fees 0 with warning "Fee attribution skipped for activity buy-jpy
-  because FX conversion failed.", unrealized 1100 - 1015.05 = 84.95 -> sums to
-  2084.95 = delta, so no residual warning even though 10.05 of fee is hidden
-  inside unrealized P&L (quality partial from the warning).
+  from 01-03 and 2084.95 from 01-06. The return is 0.042475. The broker
+  charges 1500 × 0.0067 = 10.05. Gross appreciation is 1100 − 1005 = 95.
+  The 2000 contribution plus 95 less 10.05 reconciles to 2084.95.

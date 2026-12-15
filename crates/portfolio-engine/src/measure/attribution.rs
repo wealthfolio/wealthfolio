@@ -265,21 +265,6 @@ fn activity_effects(
             if priced.is_some_and(|amount| amount.is_zero()) {
                 continue;
             }
-            // An internal delivery capitalizes its fee in the lots opened.
-            // A leg used entirely to cover a short opens no lot.
-            if matches!(component, Component::Fee)
-                && event.realizes
-                && event
-                    .flow
-                    .is_some_and(|flow| flow.source == FlowSource::QuoteDerivedMarketValue)
-                && matches!(&event.boundary, Boundary::Internal { counterparty } if scope.contains(counterparty))
-                && inputs.lots.iter().any(|lot| {
-                    lot.account == event.account
-                        && lot.open_activity.as_ref() == Some(&event.source)
-                })
-            {
-                continue;
-            }
             match priced {
                 Some(amount) => {
                     *slot = amount;
@@ -571,8 +556,8 @@ fn transfer_market_movement(
             .collect();
         // Only the shortfall crosses the scope. Projection appends it
         // last, after the carried lots, then removes any immediate cover.
-        if matches!(&event.boundary, Boundary::Internal { counterparty } if scope.contains(counterparty))
-        {
+        let shortfall = matches!(&event.boundary, Boundary::Internal { counterparty } if scope.contains(counterparty));
+        if shortfall {
             let count = lots.len();
             let id = crate::project::transferred_lot_id(
                 event.id.as_str(),
@@ -598,7 +583,12 @@ fn transfer_market_movement(
                 // The delivery's book cost is what remained open plus
                 // what closed the opposite position (signed proceeds).
                 let remaining: Decimal = lots.iter().map(|(l, _)| l.original_cost_basis_base).sum();
-                let extra = remaining - leg.map(|d| d.proceeds_base).sum::<Decimal>() - sent;
+                let fee = if lots.is_empty() {
+                    Decimal::ZERO
+                } else {
+                    event.fee.unwrap_or_default()
+                };
+                let extra = remaining - fee - leg.map(|d| d.proceeds_base).sum::<Decimal>() - sent;
                 let method = inputs.effects.account(&event.account)?.cost_basis_method;
                 lots.retain(|(lot, units)| {
                     if lot.id != id || lot.open_date != event.date {
@@ -624,7 +614,7 @@ fn transfer_market_movement(
                 let mut realized = extra - market;
                 if let Some((lot, units)) = lots.first() {
                     opened = arith::proportional(market, *units, flow.units)?;
-                    realized -= lot.original_cost_basis_base - opened;
+                    realized -= lot.original_cost_basis_base - lot.fee_allocated_base - opened;
                 }
                 if in_period {
                     movement.realized_pnl += realized;
@@ -650,16 +640,20 @@ fn transfer_market_movement(
             let Some(value) = arith::proportional(opened, units, total) else {
                 continue;
             };
-            let base = lot.original_cost_basis_base - value;
-            let price = transfer_price_change(
-                inputs,
-                event,
-                period.end,
-                value,
-                lot.original_cost_basis,
-                &lot.currency,
-            )
-            .map_or(base, |gain| -gain);
+            // For an internal shortfall the new lot has only the delivery
+            // fee. Its gross-up belongs to trade_charge_effects exactly once.
+            let (basis, local) = if shortfall {
+                (
+                    lot.original_cost_basis_base - lot.fee_allocated_base,
+                    lot.original_cost_basis - lot.fee_allocated,
+                )
+            } else {
+                (lot.original_cost_basis_base, lot.original_cost_basis)
+            };
+            let base = basis - value;
+            let price =
+                transfer_price_change(inputs, event, period.end, value, local, &lot.currency)
+                    .map_or(base, |gain| -gain);
             if in_period {
                 movement.unrealized += price;
                 movement.fx_effect += base - price;
@@ -725,11 +719,18 @@ fn realized_effects(inputs: &MeasureInputs<'_>, disposals: &[&LotDisposal]) -> E
                 });
             continue;
         }
-        if disposal.realized_pnl_base.is_zero() {
+        let realized_pnl = inputs
+            .settlements
+            .get(&disposal.event)
+            .and_then(|&(cash, units)| arith::proportional(cash, disposal.quantity.abs(), units))
+            .map_or(disposal.realized_pnl_base, |proceeds| {
+                proceeds - disposal.cost_basis_base
+            });
+        if realized_pnl.is_zero() {
             continue;
         }
         set.effects.push(Effect {
-            realized_pnl: disposal.realized_pnl_base,
+            realized_pnl,
             ..Effect::default()
         });
     }
@@ -835,7 +836,38 @@ fn trade_charge_effects(
             },
         );
     }
-    if charge_by_activity.is_empty() {
+    // Only internal delivery fees remain in the scope's lots. At a scope
+    // boundary transfer_market_movement already replaces book cost with market.
+    let mut delivery_fees = HashMap::new();
+    for event in &inputs.effects.events {
+        let Some(fee) = event.fee.filter(|fee| !fee.is_zero()) else {
+            continue;
+        };
+        if !event.realizes
+            || !period.contains(event.date)
+            || !scope.contains(&event.account)
+            || !matches!(&event.boundary, Boundary::Internal { counterparty } if scope.contains(counterparty))
+            || !event
+                .flow
+                .is_some_and(|f| f.source == FlowSource::QuoteDerivedMarketValue)
+        {
+            continue;
+        }
+        // A delivery used entirely to cover an opposite position capitalizes
+        // nothing. Otherwise projection spreads the charge by surviving units.
+        let units: Decimal = inputs
+            .lots
+            .iter()
+            .filter(|lot| {
+                lot.account == event.account && lot.open_activity.as_ref() == Some(&event.source)
+            })
+            .filter_map(|lot| lot_units_on(inputs, lot, event.date, &event.id))
+            .sum();
+        if !units.is_zero() {
+            delivery_fees.insert(event.source.as_str(), (fee, units, event));
+        }
+    }
+    if charge_by_activity.is_empty() && delivery_fees.is_empty() {
         return EffectSet::default();
     }
 
@@ -867,13 +899,32 @@ fn trade_charge_effects(
         .collect();
     let charged = |lot: &LotRecord| {
         lot.open_activity.as_ref().is_some_and(|activity| {
-            charge_by_activity.contains_key(activity.as_str())
-                || moved_in.contains(activity.as_str())
-        }) && period.contains(lot.open_date)
+            delivery_fees.contains_key(activity.as_str())
+                || (period.contains(lot.open_date)
+                    && (charge_by_activity.contains_key(activity.as_str())
+                        || moved_in.contains(activity.as_str())))
+        })
     };
-    // The share of a lot's charges this disposal carries.
+    let period_charge = |lot: &LotRecord| {
+        if period.contains(lot.open_date) {
+            return lot.fee_allocated_base + lot.tax_allocated_base;
+        }
+        // A carried lot keeps its acquisition date. A later window can
+        // include its receiving fee without including the purchase fee.
+        lot.open_activity
+            .as_ref()
+            .and_then(|id| delivery_fees.get(id.as_str()))
+            .and_then(|&(fee, units, event)| {
+                arith::proportional(
+                    fee,
+                    lot_units_on(inputs, lot, event.date, &event.id)?,
+                    units,
+                )
+            })
+            .unwrap_or_default()
+    };
     let charge_share = |lot: &LotRecord, disposal: &LotDisposal| {
-        let charge = lot.fee_allocated_base + lot.tax_allocated_base;
+        let charge = period_charge(lot);
         let effective_units =
             lot_units_on(inputs, lot, disposal.date, &disposal.event).unwrap_or_default();
         if effective_units > Decimal::ZERO {
@@ -940,15 +991,15 @@ fn trade_charge_effects(
             .sum();
         let arrived: Decimal = lots
             .iter()
-            .filter(|lot| {
-                lot.open_activity
-                    .as_ref()
-                    .is_some_and(|activity| activity.as_str() == pair.transfer_in.as_str())
-                    && period.contains(lot.open_date)
-            })
-            .map(|lot| lot.fee_allocated_base + lot.tax_allocated_base)
+            .copied()
+            .filter(|lot| lot.open_activity.as_ref() == Some(&pair.transfer_in))
+            .map(period_charge)
             .sum();
-        acquisition_charges_disposed += (sent - arrived).max(Decimal::ZERO);
+        let fee = delivery_fees
+            .get(pair.transfer_in.as_str())
+            .map_or(Decimal::ZERO, |f| f.0);
+        acquisition_charges_disposed +=
+            (sent - (arrived - fee).max(Decimal::ZERO)).max(Decimal::ZERO);
     }
 
     let (pooled_charges, pooled_relieved) = pool_charges(inputs, scope, period);
@@ -965,6 +1016,7 @@ fn trade_charge_effects(
         period_open_charges = r(period_open_charges + pooled_charges);
     }
     acquisition_charges_disposed += pooled_relieved;
+    period_open_charges += delivery_fees.values().map(|f| f.0).sum::<Decimal>();
     let period_disposal_charges = r(disposed_quantity_by_activity
         .iter()
         .filter_map(|(id, disposed)| {
@@ -1085,7 +1137,7 @@ pub(super) fn scoped_unrealized_effects(
 }
 
 /// Legacy `collect_scoped_transfer_pair_attribution_event_effects`: the FX
-/// gap between the two legs of cross-currency pairs inside the scope.
+/// gap between conversion legs or cash in transit inside the scope.
 fn transfer_pair_effects(
     inputs: &MeasureInputs<'_>,
     result: &PerformanceResult,
@@ -1136,10 +1188,11 @@ fn transfer_pair_effects(
                 group: pair.group.clone(),
             });
         }
-        if transfer_in
-            .currency
-            .as_str()
-            .eq_ignore_ascii_case(transfer_out.currency.as_str())
+        // A cash balance between accounts still has FX exposure while in
+        // transit. A security delivery carries its lots through the gap.
+        if pair.security
+            || (transfer_in.date == transfer_out.date
+                && transfer_in.currency == transfer_out.currency)
         {
             continue;
         }
