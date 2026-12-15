@@ -2005,6 +2005,60 @@ fn revalue(
     Some(total)
 }
 
+/// Paying the same fee separately must leave the withdrawal's principal,
+/// the measured gain and its breakdown unchanged.
+#[test]
+fn p_withdrawal_fee_matches_a_separate_fee() {
+    let mut checked = 0;
+    for mut scenario in generated_scenarios()
+        .into_iter()
+        .filter(|s| scenario_selected(&s.id))
+    {
+        let Some(index) = scenario.activities.iter().position(|a| {
+            a.activity_type == "WITHDRAWAL"
+                && a.status == "POSTED"
+                && a.fee.is_none()
+                && a.tax.is_none()
+                && a.amount.is_some_and(|amount| amount.0 > Decimal::ZERO)
+                && scenario.accounts.iter().any(|acc| {
+                    acc.id == a.account && !acc.is_archived && acc.tracking_mode == "TRANSACTIONS"
+                })
+        }) else {
+            continue;
+        };
+        let mut separate = scenario.clone();
+        let out = &mut scenario.activities[index];
+        let account = AccountId::new(out.account.clone());
+        let mut fee = out.clone();
+        fee.id = format!("{}-fee", out.id);
+        fee.activity_type = "FEE".into();
+        fee.amount = Some(Dec(Decimal::ONE));
+
+        out.amount.as_mut().unwrap().0 += Decimal::ONE;
+        out.fee = fee.amount;
+        separate.activities.push(fee);
+        let read = |s: &Scenario| {
+            let p = Pipeline::from_scenario(s);
+            measure_account(
+                &p.measure_inputs(&p.lots()),
+                &account,
+                Window::default(),
+                MeasureProfile::Full,
+                false,
+            )
+            .unwrap()
+        };
+        assert_eq!(read(&scenario), read(&separate), "{}", scenario.id);
+        checked += 1;
+    }
+    assert!(
+        filtered()
+            || generate::generated_count() < 100
+            || checked >= generate::generated_count() / 10,
+        "only {checked} withdrawals checked"
+    );
+}
+
 /// P-FLOW: money moved in or out is what the account's value moved by. On a
 /// day whose only events for an account are deposits, withdrawals and
 /// transfers without charges, the account's value less its previous state's
