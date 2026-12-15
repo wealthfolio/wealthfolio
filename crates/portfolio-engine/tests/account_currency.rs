@@ -246,3 +246,43 @@ fn checkpoint_preserves_lots_in_transit_and_excludes_base_accounts() {
         .unwrap();
     assert_eq!(resumed.final_state, whole.final_state);
 }
+
+#[test]
+fn only_active_foreign_accounts_share_a_projection_in_their_currency() {
+    use wealthfolio_portfolio_engine::AccountCurrency;
+    let mut s = transfer();
+    for (name, currency, is_archived) in [
+        ("another", "USD", false),
+        ("closed", "USD", true),
+        ("europe", "EUR", false),
+    ] {
+        s.accounts.push(support::AccountSpec {
+            id: name.into(),
+            currency: currency.into(),
+            is_archived,
+            ..s.accounts[1].clone()
+        });
+    }
+    let p = Pipeline::from_scenario(&s);
+    let groups =
+        AccountCurrency::groups(p.facts(), &p.facts().accounts().keys().cloned().collect());
+    let members: std::collections::BTreeMap<_, _> = groups
+        .iter()
+        .map(|g| {
+            (
+                g.resolved(p.ledger(), p.surfaces(), p.range())
+                    .facts
+                    .policy()
+                    .base_currency
+                    .as_str(),
+                g.accounts()
+                    .iter()
+                    .map(AccountId::as_str)
+                    .collect::<Vec<_>>(),
+            )
+        })
+        .collect();
+    assert_eq!(groups.len(), 2);
+    assert_eq!(members["USD"], ["another", "receiver"]);
+    assert_eq!(members["EUR"], ["europe"]);
+}
