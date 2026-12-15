@@ -31,7 +31,8 @@ pub(super) fn finalize_attribution(
     let cash_fx = cash_fx_attribution(inputs, result, scope);
     effects.extend(cash_fx.effects);
     warnings.extend(cash_fx.warnings);
-    let transfers = transfer_pair_effects(inputs, result, scope, baseline);
+    let index = TransferIndex::new(inputs);
+    let transfers = transfer_pair_effects(inputs, result, scope, baseline, &index);
     effects.extend(transfers.effects);
     warnings.extend(transfers.warnings);
 
@@ -40,14 +41,14 @@ pub(super) fn finalize_attribution(
     warnings.extend(activity.warnings);
 
     let disposals = period_disposals(inputs, result, scope, baseline);
-    let transfer = transfer_market_movement(inputs, result, scope, baseline, &disposals);
+    let transfer = transfer_market_movement(inputs, result, scope, baseline, &disposals, &index);
     let priced_transfer = transfer.is_some();
     effects.extend(transfer);
     let realized = realized_effects(inputs, &disposals);
     effects.extend(realized.effects);
     warnings.extend(realized.warnings);
 
-    let charges = trade_charge_effects(inputs, result, scope, baseline, &disposals);
+    let charges = trade_charge_effects(inputs, result, scope, baseline, &disposals, &index);
     effects.extend(charges.effects);
     warnings.extend(charges.warnings);
 
@@ -317,8 +318,93 @@ fn period_disposals<'a>(
         .collect()
 }
 
+/// Lookup only. Keep each group in input order so matching, allocation
+/// and rounding follow the same order as the underlying rows.
+#[derive(Default)]
+struct TransferIndex<'a> {
+    legs: HashMap<&'a ActivityId, Vec<&'a EventEffect>>,
+    incoming: HashMap<&'a ActivityId, Vec<&'a PairEffect>>,
+    opened: HashMap<&'a ActivityId, Vec<&'a LotRecord>>,
+    disposed: HashMap<(&'a AccountId, &'a str), Vec<&'a LotDisposal>>,
+}
+
+impl<'a> TransferIndex<'a> {
+    fn new(inputs: &'a MeasureInputs<'_>) -> Self {
+        let mut index = Self {
+            legs: crate::value::pair_events(&inputs.effects),
+            ..Self::default()
+        };
+        for pair in &inputs.effects.pairs {
+            index
+                .incoming
+                .entry(&pair.transfer_in)
+                .or_default()
+                .push(pair);
+            if pair.security {
+                index.opened.entry(&pair.transfer_in).or_default();
+            }
+            index
+                .disposed
+                .entry((&pair.out_account, pair.transfer_out.as_str()))
+                .or_default();
+        }
+        // A priced boundary leg can be unpaired. An internal delivery
+        // can also close an opposite position, even when unpriced.
+        for event in &inputs.effects.events {
+            if index.opened.contains_key(&event.source)
+                || event
+                    .flow
+                    .is_some_and(|f| f.source == FlowSource::QuoteDerivedMarketValue)
+            {
+                index.opened.entry(&event.source).or_default();
+                index
+                    .disposed
+                    .entry((&event.account, event.id.as_str()))
+                    .or_default();
+            }
+        }
+        if index.opened.is_empty() {
+            return index;
+        }
+        for lot in inputs.lots {
+            if let Some(rows) = lot
+                .open_activity
+                .as_ref()
+                .and_then(|id| index.opened.get_mut(id))
+            {
+                rows.push(lot);
+            }
+        }
+        for disposal in inputs.disposals {
+            if let Some(rows) = index
+                .disposed
+                .get_mut(&(&disposal.account, disposal.event.as_str()))
+            {
+                rows.push(disposal);
+            }
+        }
+        index
+    }
+
+    fn lots(&self, source: &ActivityId) -> impl Iterator<Item = &'a LotRecord> + Clone + '_ {
+        self.opened.get(source).into_iter().flatten().copied()
+    }
+
+    fn disposals<'b>(
+        &'b self,
+        account: &'b AccountId,
+        event: &'b str,
+    ) -> impl Iterator<Item = &'a LotDisposal> + Clone + 'b {
+        self.disposed
+            .get(&(account, event))
+            .into_iter()
+            .flatten()
+            .copied()
+    }
+}
+
 fn priced_delivery(
-    inputs: &MeasureInputs<'_>,
+    index: &TransferIndex<'_>,
     event: &EventEffect,
     scope: &[AccountId],
 ) -> Option<PricedFlow> {
@@ -336,17 +422,12 @@ fn priced_delivery(
     if !event.realizes {
         return None;
     }
-    let pair = inputs
-        .effects
-        .pairs
+    let pair = index
+        .incoming
+        .get(&event.source)?
         .iter()
-        .find(|p| p.security && p.transfer_in == event.source)?;
-    let sent = inputs
-        .effects
-        .events
-        .iter()
-        .find(|e| e.source == pair.transfer_out)?
-        .flow?;
+        .find(|p| p.security)?;
+    let sent = index.legs.get(&pair.transfer_out)?.first()?.flow?;
     crate::value::delivery_shortfall(flow, sent)
 }
 
@@ -399,6 +480,7 @@ struct LotMove<'a> {
 /// Projection numbers the disposals and received lots in the same order.
 /// Stored rows can come back in any order. Only carry an unambiguous match.
 fn internal_lot_moves<'a>(
+    index: &TransferIndex<'a>,
     inputs: &'a MeasureInputs<'_>,
     event: &EventEffect,
     scope: &[AccountId],
@@ -406,21 +488,14 @@ fn internal_lot_moves<'a>(
     if !event.realizes || !matches!(event.boundary, Boundary::Internal { .. }) {
         return None;
     }
-    let pair = inputs.effects.pairs.iter().find(|p| {
-        p.security
-            && p.transfer_in == event.source
-            && scope.contains(&p.in_account)
-            && scope.contains(&p.out_account)
-    })?;
-    let sent = inputs.disposals.iter().filter(|d| {
-        d.account == pair.out_account && d.event.as_str() == pair.transfer_out.as_str()
-    });
-    let mut received: HashMap<_, _> = inputs
-        .lots
-        .iter()
-        .filter(|l| {
-            l.account == pair.in_account && l.open_activity.as_ref() == Some(&pair.transfer_in)
-        })
+    let pair =
+        index.incoming.get(&event.source)?.iter().find(|p| {
+            p.security && scope.contains(&p.in_account) && scope.contains(&p.out_account)
+        })?;
+    let sent = index.disposals(&pair.out_account, pair.transfer_out.as_str());
+    let mut received: HashMap<_, _> = index
+        .lots(&pair.transfer_in)
+        .filter(|l| l.account == pair.in_account)
         .map(|lot| (lot.id.as_str(), lot))
         .collect();
     let count = received.len();
@@ -448,10 +523,8 @@ fn internal_lot_moves<'a>(
     // A missing lot alone is not evidence of a cover. Check the actual
     // reduction of the opposite position on the receiving leg.
     if !covered.is_zero() {
-        let closed: Decimal = inputs
-            .disposals
-            .iter()
-            .filter(|d| d.account == event.account && d.event == event.id)
+        let closed: Decimal = index
+            .disposals(&event.account, event.id.as_str())
             .map(|d| d.quantity.abs())
             .sum();
         if covered != closed {
@@ -528,6 +601,7 @@ fn transfer_market_movement(
     scope: &[AccountId],
     baseline: Baseline,
     disposals: &[&LotDisposal],
+    index: &TransferIndex<'_>,
 ) -> Option<Effect> {
     if result.is_holdings_mode {
         return None;
@@ -552,11 +626,11 @@ fn transfer_market_movement(
         .iter()
         .filter(|e| e.date <= period.end)
     {
-        let Some(flow) = priced_delivery(inputs, event, scope) else {
+        let Some(flow) = priced_delivery(index, event, scope) else {
             if gaps.is_empty() || scope.len() == 1 {
                 continue;
             }
-            let Some(moves) = internal_lot_moves(inputs, event, scope) else {
+            let Some(moves) = internal_lot_moves(index, inputs, event, scope) else {
                 continue;
             };
             for LotMove { from, to, held } in moves {
@@ -612,10 +686,7 @@ fn transfer_market_movement(
         } else {
             flow.amount
         };
-        let leg = inputs
-            .disposals
-            .iter()
-            .filter(|d| d.account == event.account && d.event == event.id);
+        let leg = index.disposals(&event.account, event.id.as_str());
         if !event.realizes {
             if in_period {
                 // All slices of the outgoing leg belong to the same position.
@@ -639,12 +710,9 @@ fn transfer_market_movement(
         }
 
         let mut opened = market;
-        let mut lots: Vec<_> = inputs
-            .lots
-            .iter()
-            .filter(|lot| {
-                lot.account == event.account && lot.open_activity.as_ref() == Some(&event.source)
-            })
+        let mut lots: Vec<_> = index
+            .lots(&event.source)
+            .filter(|lot| lot.account == event.account)
             .filter_map(|lot| Some((lot, lot_units_on(inputs, lot, event.date, &event.id)?)))
             .collect();
         // Only the shortfall crosses the scope. Projection appends it
@@ -659,18 +727,9 @@ fn transfer_market_movement(
             );
             let covered: Decimal = leg.clone().map(|d| d.quantity.abs()).sum();
             if !covered.is_zero() {
-                let pair = inputs
-                    .effects
-                    .pairs
-                    .iter()
-                    .find(|p| p.transfer_in == event.source)?;
-                let sent: Decimal = inputs
-                    .disposals
-                    .iter()
-                    .filter(|d| {
-                        d.account == pair.out_account
-                            && d.event.as_str() == pair.transfer_out.as_str()
-                    })
+                let pair = index.incoming.get(&event.source)?.first()?;
+                let sent: Decimal = index
+                    .disposals(&pair.out_account, pair.transfer_out.as_str())
                     .map(|d| d.cost_basis_base)
                     .sum();
                 // The delivery's book cost is what remained open plus
@@ -904,6 +963,7 @@ fn trade_charge_effects(
     scope: &[AccountId],
     baseline: Baseline,
     disposals: &[&LotDisposal],
+    index: &TransferIndex<'_>,
 ) -> EffectSet {
     let Some(period) = Period::of(result, baseline) else {
         return EffectSet::default();
@@ -947,7 +1007,7 @@ fn trade_charge_effects(
             continue;
         }
         if !window_fees.is_empty() {
-            for m in internal_lot_moves(inputs, event, scope).unwrap_or_default() {
+            for m in internal_lot_moves(index, inputs, event, scope).unwrap_or_default() {
                 let Some(to) = m.to else { continue };
                 let Some(&(lot, fee)) = window_fees.get(&(&m.from.account, m.from.lot_id.as_str()))
                 else {
@@ -971,12 +1031,9 @@ fn trade_charge_effects(
         }
         // A delivery used entirely to cover an opposite position capitalizes
         // nothing. Otherwise projection spreads the charge by surviving units.
-        let opened = inputs
-            .lots
-            .iter()
-            .filter(|lot| {
-                lot.account == event.account && lot.open_activity.as_ref() == Some(&event.source)
-            })
+        let opened = index
+            .lots(&event.source)
+            .filter(|lot| lot.account == event.account)
             .filter_map(|lot| Some((lot, lot_units_on(inputs, lot, event.date, &event.id)?)));
         let units: Decimal = opened.clone().map(|(_, n)| n).sum();
         if units.is_zero() {
@@ -1091,23 +1148,17 @@ fn trade_charge_effects(
     // what the transfer out took from charged lots less what its lots opened
     // with on arrival.
     for pair in &moved_pairs {
-        let sent: Decimal = inputs
-            .disposals
-            .iter()
-            .filter(|d| {
-                d.account == pair.out_account
-                    && d.event.as_str() == pair.transfer_out.as_str()
-                    && period.contains(d.date)
-            })
+        let sent: Decimal = index
+            .disposals(&pair.out_account, pair.transfer_out.as_str())
+            .filter(|d| period.contains(d.date))
             .filter_map(|d| {
                 let lot = lot_by_id.get(&(&d.account, d.lot_id.as_str()))?;
                 charged(lot).then(|| charge_share(lot, d))
             })
             .sum();
-        let arrived: Decimal = lots
-            .iter()
-            .copied()
-            .filter(|lot| lot.open_activity.as_ref() == Some(&pair.transfer_in))
+        let arrived: Decimal = index
+            .lots(&pair.transfer_in)
+            .filter(|lot| scope.contains(&lot.account))
             .map(period_charge)
             .sum();
         let fee = delivery_fees
@@ -1259,16 +1310,12 @@ fn transfer_pair_effects(
     result: &PerformanceResult,
     scope: &[AccountId],
     baseline: Baseline,
+    index: &TransferIndex<'_>,
 ) -> EffectSet {
     let Some(period) = Period::of(result, baseline) else {
         return EffectSet::default();
     };
-    let by_source: HashMap<&str, &EventEffect> = inputs
-        .effects
-        .events
-        .iter()
-        .map(|e| (e.source.as_str(), e))
-        .collect();
+    let leg = |id: &ActivityId| index.legs.get(id)?.last().copied();
     let mut warnings = Vec::new();
     let mut complete = true;
     let mut fx_total = Decimal::ZERO;
@@ -1288,10 +1335,9 @@ fn transfer_pair_effects(
         if pair.in_account == pair.out_account && !pair.contribution_neutral {
             continue;
         }
-        let (Some(transfer_in), Some(transfer_out)) = (
-            by_source.get(pair.transfer_in.as_str()),
-            by_source.get(pair.transfer_out.as_str()),
-        ) else {
+        let (Some(transfer_in), Some(transfer_out)) =
+            (leg(&pair.transfer_in), leg(&pair.transfer_out))
+        else {
             continue;
         };
         let touches_period = [transfer_in, transfer_out]
