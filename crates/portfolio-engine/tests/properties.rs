@@ -2736,16 +2736,25 @@ fn expects_reconciliation(s: &Scenario) -> bool {
     if s.id.starts_with("GEN-CHAIN-") {
         return true;
     }
-    (s.markers.iter().any(|m| m == "INTACT_TRADES") || s.id.starts_with("NOM-"))
-        && s.accounts.iter().any(|a| a.tracking_mode == "TRANSACTIONS")
+    let priced = |asset: &str, day| {
+        s.quotes
+            .iter()
+            .any(|q| q.asset == asset && q.day <= day && q.close.0 > Decimal::ZERO)
+    };
+    (s.markers.iter().any(|m| m == "INTACT_TRADES")
+        || s.id.starts_with("NOM-")
+        || s.id.starts_with("EDGE-MIX-08"))
         && s.activities.iter().all(|a| {
             !(a.activity_type == "BUY" && a.amount == Some(Dec(Decimal::ZERO)))
-                && a.asset.as_ref().is_none_or(|asset| {
-                    let day = parse_instant(&a.date).date_naive();
-                    s.quotes
-                        .iter()
-                        .any(|q| &q.asset == asset && q.day <= day && q.close.0 > Decimal::ZERO)
-                })
+                && a.asset
+                    .as_ref()
+                    .is_none_or(|asset| priced(asset, parse_instant(&a.date).date_naive()))
+        })
+        && s.observed_snapshots.iter().all(|snapshot| {
+            snapshot
+                .positions
+                .iter()
+                .all(|p| p.average_cost.is_some() && priced(&p.asset, snapshot.date))
         })
 }
 
@@ -2760,9 +2769,22 @@ fn p_profiles_agree_on_performance() {
     let mut bounded = 0;
     let mut generated = BTreeSet::new();
     let mut chains = BTreeSet::new();
+    let mut generated_mixed = BTreeSet::new();
+    let mut dated_mixed = 0;
     let mut differences = Vec::new();
     for scenario in corpus() {
         let intact = expects_reconciliation(&scenario);
+        // Empty and scheduled-only accounts have no measured period.
+        let trader = |id: &AccountId| {
+            scenario
+                .accounts
+                .iter()
+                .any(|a| a.id == id.as_str() && a.tracking_mode == "TRANSACTIONS")
+                && scenario.activities.iter().any(|a| {
+                    a.account == id.as_str()
+                        && parse_instant(&a.date).date_naive() <= scenario.policy.as_of
+                })
+        };
         let p = Pipeline::from_scenario(&scenario);
         let lots = p.lots();
         let scope = p.portfolio_scope();
@@ -2782,6 +2804,19 @@ fn p_profiles_agree_on_performance() {
                 start: spec.start,
                 end: spec.end,
             };
+            let has_transactions = scope.iter().any(trader);
+            let has_holdings = scenario.observed_snapshots.iter().any(|s| {
+                s.date <= scenario.policy.as_of && scope.iter().any(|id| id.as_str() == s.account)
+            });
+            // Mixed scopes deliberately omit accounts with a negative daily value.
+            let complete_scope = has_transactions
+                && (!has_holdings
+                    || scope
+                        .iter()
+                        .filter_map(|id| p.series.get(id))
+                        .flat_map(|series| &series.days)
+                        .filter(|day| window.contains(day.date))
+                        .all(|day| day.total_value_base >= Decimal::ZERO));
             for account in p.series.keys().map(Some).chain([None]) {
                 let id = format!(
                     "{} {} {}",
@@ -2789,19 +2824,8 @@ fn p_profiles_agree_on_performance() {
                     spec.label,
                     account.map_or("portfolio", AccountId::as_str)
                 );
-                // Empty and scheduled-only accounts have no measured period.
-                let required = intact
-                    && account.is_none_or(|id| {
-                        scenario
-                            .accounts
-                            .iter()
-                            .any(|a| a.id == id.as_str() && a.tracking_mode == "TRANSACTIONS")
-                            && scenario.activities.iter().any(|a| {
-                                a.account == id.as_str()
-                                    && parse_instant(&a.date).date_naive() <= scenario.policy.as_of
-                            })
-                    });
-                let mixed_scope = account.is_none() && !scenario.observed_snapshots.is_empty();
+                let required = intact && account.map_or(complete_scope, trader);
+                let mixed_scope = account.is_none() && has_transactions && has_holdings;
                 let [dashboard, summary, full] =
                     inputs.each_ref().map(|(profile, input)| match account {
                         Some(a) => measure_account(input, a, window, *profile, false),
@@ -2821,8 +2845,8 @@ fn p_profiles_agree_on_performance() {
                 assert_eq!(summary.summary.amount, full.summary.amount, "{id}");
                 assert_eq!(summary.attribution, full.attribution, "{id}");
                 if required {
-                    let expected = if mixed_scope {
-                        &[QualityNote::MixedScope][..]
+                    let expected: &[QualityNote] = if mixed_scope {
+                        &[QualityNote::MixedScope]
                     } else {
                         &[]
                     };
@@ -2840,7 +2864,7 @@ fn p_profiles_agree_on_performance() {
                         end - start - inflow + outflow
                     }
                     // A mixed inception read reports separate gains, without dated holdings flows.
-                    _ if required && mixed_scope => {
+                    _ if required && mixed_scope && window.start.is_none() => {
                         assert_eq!(a.parts.len(), 2, "{id}");
                         a.parts.iter().map(|part| part.gain).sum()
                     }
@@ -2880,8 +2904,13 @@ fn p_profiles_agree_on_performance() {
                             chains.insert(seed.to_owned());
                         }
                     } else if seed.starts_with("GEN-") {
-                        generated.insert(seed.to_owned());
+                        if mixed_scope {
+                            generated_mixed.insert(seed.to_owned());
+                        } else {
+                            generated.insert(seed.to_owned());
+                        }
                     }
+                    dated_mixed += usize::from(mixed_scope && spec.start.is_some());
                 }
                 checked += 1;
                 portfolios += usize::from(account.is_none());
@@ -2903,6 +2932,12 @@ fn p_profiles_agree_on_performance() {
     if !filtered() {
         let seeds = generate::generated_count();
         assert_eq!(chains.len() as u64, seeds / 10, "forwarded chains");
+        assert!(dated_mixed > 0, "no dated mixed scope");
+        assert!(
+            seeds < 100 || generated_mixed.len() as u64 >= seeds / 50,
+            "only {} of {seeds} generated mixed portfolios reached reconciliation",
+            generated_mixed.len()
+        );
         assert!(
             seeds < 100 || generated.len() as u64 >= seeds / 10,
             "only {} of {seeds} generated portfolios reached reconciliation",

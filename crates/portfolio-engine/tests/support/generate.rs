@@ -630,7 +630,7 @@ pub fn scenario_yaml(seed: u64) -> String {
     let _ = writeln!(yaml, "id: GEN-{seed:04}");
     let _ = writeln!(yaml, "title: generated scenario {seed}");
     let _ = writeln!(yaml, "intent: generated");
-    if intact && holders.is_empty() {
+    if intact {
         let _ = writeln!(yaml, "markers: [K, INTACT_TRADES]");
     } else {
         let _ = writeln!(yaml, "markers: [K]");
