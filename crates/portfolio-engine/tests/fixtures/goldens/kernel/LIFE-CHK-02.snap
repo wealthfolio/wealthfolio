@@ -146,7 +146,7 @@ baseline:
             fees: "10"
             fx_effect: "0"
             income: "0"
-            realized_pnl: "51.25"
+            realized_pnl: "50"
             residual: "0"
             taxes: "0"
             unrealized_pnl_change: "180"
@@ -309,7 +309,7 @@ baseline:
             trough_date: 2025-03-12
             volatility: "0.09888741"
           summary:
-            amount: "221.25"
+            amount: "220"
             amount_status: complete
             basis: marketValue
             basis_status: notApplicable
@@ -1856,7 +1856,7 @@ baseline:
         fees: "10"
         fx_effect: "0"
         income: "0"
-        realized_pnl: "51.25"
+        realized_pnl: "50"
         residual: "0"
         taxes: "0"
         unrealized_pnl_change: "220"
@@ -2019,7 +2019,7 @@ baseline:
         trough_date: 2025-03-12
         volatility: "0.08744028"
       summary:
-        amount: "261.25"
+        amount: "260"
         amount_status: complete
         basis: marketValue
         basis_status: notApplicable

@@ -184,19 +184,25 @@ impl MessageContent {
                 }
                 MessagePart::Text { content } => {
                     if content.len() > per_part_budget {
-                        content.truncate(per_part_budget.saturating_sub(20));
+                        content.truncate(
+                            content.floor_char_boundary(per_part_budget.saturating_sub(20)),
+                        );
                         content.push_str("... [truncated]");
                     }
                 }
                 MessagePart::Reasoning { content } => {
                     if content.len() > per_part_budget {
-                        content.truncate(per_part_budget.saturating_sub(20));
+                        content.truncate(
+                            content.floor_char_boundary(per_part_budget.saturating_sub(20)),
+                        );
                         content.push_str("... [truncated]");
                     }
                 }
                 MessagePart::Error { message, .. } => {
                     if message.len() > per_part_budget {
-                        message.truncate(per_part_budget.saturating_sub(20));
+                        message.truncate(
+                            message.floor_char_boundary(per_part_budget.saturating_sub(20)),
+                        );
                         message.push_str("... [truncated]");
                     }
                 }
@@ -392,6 +398,36 @@ mod tests {
 
         let parsed = MessageContent::from_json(&json).unwrap();
         assert!(parsed.truncated);
+    }
+
+    #[test]
+    fn test_truncation_keeps_multibyte_characters_whole() {
+        // Three-byte characters, so the truncation budget falls inside one.
+        let long = "€".repeat(100);
+        let content = MessageContent::new(vec![
+            MessagePart::Text {
+                content: long.clone(),
+            },
+            MessagePart::Reasoning {
+                content: long.clone(),
+            },
+            MessagePart::Error {
+                code: "ERR".to_string(),
+                message: long,
+            },
+        ]);
+
+        let json = content.to_json_with_limit(200).unwrap();
+        let back = MessageContent::from_json(&json).unwrap();
+        assert!(back.truncated);
+        for part in back.parts {
+            let text = match part {
+                MessagePart::Text { content } | MessagePart::Reasoning { content } => content,
+                MessagePart::Error { message, .. } => message,
+                _ => unreachable!("only text parts were stored"),
+            };
+            assert!(text.starts_with('€') && text.ends_with("... [truncated]"));
+        }
     }
 
     #[test]

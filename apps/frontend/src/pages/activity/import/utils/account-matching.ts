@@ -119,3 +119,16 @@ export function autoMatchAccountMappings(
   if (Object.keys(matched).length === 0) return accountMappings;
   return { ...accountMappings, ...matched };
 }
+
+/**
+ * The account mappings a template keeps. "" maps the rows that name no account
+ * to the account of the import the template was saved in: it belongs to that
+ * import, so an import into another account must not inherit it.
+ */
+export function templateAccountMappings(
+  accountMappings: Record<string, string> | undefined,
+): Record<string, string> {
+  return Object.fromEntries(
+    Object.entries(accountMappings ?? {}).filter(([value]) => value !== ""),
+  );
+}

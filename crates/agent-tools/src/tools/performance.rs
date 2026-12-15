@@ -169,15 +169,30 @@ fn serialized_value<T: Serialize>(value: &T, fallback: &str) -> String {
         .unwrap_or_else(|| fallback.to_string())
 }
 
-/// Convert a period string to a start date.
+/// Periods the tool accepts, as the schema lists them.
+const PERIODS: [&str; 6] = ["1M", "3M", "6M", "YTD", "1Y", "ALL"];
+
+/// Rejects a period outside the schema. Treating it as ALL would return a
+/// since-inception return under the period the model asked for.
+fn validate_period(period: &str) -> Result<(), AgentToolError> {
+    if PERIODS.contains(&period) {
+        Ok(())
+    } else {
+        Err(AgentToolError::InvalidInput(format!(
+            "Invalid period '{period}'. Must be 1M, 3M, 6M, YTD, 1Y or ALL."
+        )))
+    }
+}
+
+/// Convert a validated period to a start date; `None` for ALL.
 fn period_to_start_date(period: &str, end_date: NaiveDate) -> Option<NaiveDate> {
-    match period.to_uppercase().as_str() {
+    match period {
         "1M" => Some(end_date - chrono::Duration::days(30)),
         "3M" => Some(end_date - chrono::Duration::days(90)),
         "6M" => Some(end_date - chrono::Duration::days(180)),
         "YTD" => NaiveDate::from_ymd_opt(end_date.year(), 1, 1),
         "1Y" => Some(end_date - chrono::Duration::days(365)),
-        _ => None, // None means no start date filter
+        _ => None,
     }
 }
 
@@ -232,6 +247,7 @@ impl AgentTool for GetPerformance {
         let base_currency = env.base_currency();
         let account_id = args.account_id.as_deref().filter(|id| !id.is_empty());
         let period = args.period.to_uppercase();
+        validate_period(&period)?;
 
         // Calculate date range
         let settings = env
@@ -392,5 +408,21 @@ mod tests {
         // Test ALL - returns None (no start date filter)
         let all_start = period_to_start_date("ALL", today);
         assert_eq!(all_start, None);
+    }
+
+    #[test]
+    fn only_the_schema_periods_are_valid() {
+        for period in PERIODS {
+            assert!(validate_period(period).is_ok(), "{period}");
+        }
+        for period in ["5Y", "1D", "1W", "ytd", "", "ALL TIME"] {
+            assert!(
+                matches!(
+                    validate_period(period),
+                    Err(AgentToolError::InvalidInput(_))
+                ),
+                "{period}"
+            );
+        }
     }
 }

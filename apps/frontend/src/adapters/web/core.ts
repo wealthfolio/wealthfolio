@@ -197,6 +197,9 @@ export const COMMANDS: CommandMap = {
   get_addon_secret: { method: "GET", path: "/addons" },
   delete_addon_secret: { method: "DELETE", path: "/addons" },
   addon_network_request: { method: "POST", path: "/addons" },
+  start_addon_redirect_flow: { method: "POST", path: "/addon-redirect-flows" },
+  get_addon_redirect_flow: { method: "GET", path: "/addon-redirect-flows" },
+  cancel_addon_redirect_flow: { method: "DELETE", path: "/addon-redirect-flows" },
   // Taxonomies
   get_taxonomies: { method: "GET", path: "/taxonomies" },
   get_taxonomy: { method: "GET", path: "/taxonomies" },
@@ -408,6 +411,22 @@ export const COMMANDS: CommandMap = {
   device_sync_cancel_snapshot_upload: {
     method: "POST",
     path: "/connect/device/cancel-snapshot",
+  },
+  device_sync_set_paused: {
+    method: "POST",
+    path: "/connect/device/set-paused",
+  },
+  device_sync_retry_unresolved: {
+    method: "POST",
+    path: "/connect/device/retry-unresolved",
+  },
+  device_sync_dismiss_unresolved: {
+    method: "POST",
+    path: "/connect/device/dismiss-unresolved",
+  },
+  device_sync_get_report: {
+    method: "GET",
+    path: "/connect/device/report",
   },
   // Net Worth
   get_net_worth: { method: "GET", path: "/net-worth" },
@@ -1823,6 +1842,17 @@ export const invoke = async <T>(command: string, payload?: Record<string, unknow
       url += `/${encodeURIComponent(addonId)}`;
       break;
     }
+    case "start_addon_redirect_flow": {
+      const { addonId, state } = payload as { addonId: string; state: string };
+      body = JSON.stringify({ addonId, state });
+      break;
+    }
+    case "get_addon_redirect_flow":
+    case "cancel_addon_redirect_flow": {
+      const { flowId } = payload as { flowId: string };
+      url += `/${encodeURIComponent(flowId)}`;
+      break;
+    }
     case "get_addon_storage_item":
     case "delete_addon_storage_item": {
       const { addonId, key } = payload as { addonId: string; key: string };
@@ -2033,7 +2063,15 @@ export const invoke = async <T>(command: string, payload?: Record<string, unknow
     case "enable_device_sync":
     case "clear_device_sync_data":
     case "reinitialize_device_sync":
+    case "device_sync_retry_unresolved":
+    case "device_sync_dismiss_unresolved":
+    case "device_sync_get_report":
       break;
+    case "device_sync_set_paused": {
+      const { paused } = (payload ?? {}) as { paused: boolean };
+      body = JSON.stringify({ paused });
+      break;
+    }
     case "get_import_runs":
     case "get_data_import_runs": {
       const { runType, limit, offset } = (payload ?? {}) as {

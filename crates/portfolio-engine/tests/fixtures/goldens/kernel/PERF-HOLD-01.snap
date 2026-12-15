@@ -494,7 +494,7 @@ baseline:
         realized_pnl: "0"
         residual: "0"
         taxes: "0"
-        unrealized_pnl_change: "100"
+        unrealized_pnl_change: "200"
       basis_status: complete
       is_holdings_mode: true
       is_mixed_tracking_mode: false
@@ -556,7 +556,7 @@ baseline:
         trough_date: 2025-01-03
         volatility: "0.14588661"
       summary:
-        amount: "100"
+        amount: "200"
         amount_status: complete
         basis: bookBasis
         basis_status: complete

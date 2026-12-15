@@ -4,6 +4,7 @@ import { Button } from "@wealthfolio/ui/components/ui/button";
 import { Icons } from "@wealthfolio/ui/components/ui/icons";
 
 import { checkHoldingsImport } from "@/adapters";
+import { useIsMobileViewport } from "@/hooks/use-platform";
 import { useImportContext } from "../context";
 import { setParsedData, setHoldingsCheckPassed, setIsValidating } from "../context/import-actions";
 import { ImportAlert } from "../components/import-alert";
@@ -22,7 +23,11 @@ import {
   parseNumericValue,
   type ParseOptions,
 } from "../utils/holdings-import-utils";
-import { HoldingsDataGrid, type HoldingsRow } from "../components/holdings-data-grid";
+import {
+  HoldingsDataGrid,
+  HoldingsReviewList,
+  type HoldingsRow,
+} from "../components/holdings-data-grid";
 import type { CheckHoldingsImportResult } from "@/lib/types";
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -118,6 +123,7 @@ function buildHoldingsRows(
 export function HoldingsReviewStep() {
   const { state, dispatch } = useImportContext();
   const { t } = useTranslation();
+  const isPhone = useIsMobileViewport();
   const { headers, parsedRows, mapping, parseConfig, accountId, draftActivities } = state;
 
   // Holdings imports never use fallback-column arrays — narrow to Record<string, string>
@@ -431,12 +437,20 @@ export function HoldingsReviewStep() {
         </div>
       )}
 
-      {/* Editable Data Grid */}
-      <HoldingsDataGrid
-        rows={holdingsRows}
-        onDataChange={handleDataChange}
-        enableSymbolEditing={false}
-      />
+      {/* Editable Data Grid; cards on phones */}
+      {isPhone ? (
+        <HoldingsReviewList
+          rows={holdingsRows}
+          onDataChange={handleDataChange}
+          accountId={accountId}
+        />
+      ) : (
+        <HoldingsDataGrid
+          rows={holdingsRows}
+          onDataChange={handleDataChange}
+          enableSymbolEditing={false}
+        />
+      )}
     </div>
   );
 }

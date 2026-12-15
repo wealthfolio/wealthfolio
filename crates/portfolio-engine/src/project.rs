@@ -3945,6 +3945,15 @@ fn open_lot_signed(
     Ok(cost_basis)
 }
 
+/// A transfer opens the carried lots first and the shortfall, if any, last.
+pub(crate) fn transferred_lot_id(prefix: &str, index: usize, count: usize) -> String {
+    if count == 1 {
+        prefix.to_string()
+    } else {
+        format!("{prefix}_lot{index}")
+    }
+}
+
 /// Legacy `add_transferred_lots` (no FX re-rating: same asset, same currency).
 fn add_transferred_lots(
     position: &mut Position,
@@ -3959,11 +3968,7 @@ fn add_transferred_lots(
             continue;
         }
         let lot = Lot {
-            id: if lots.len() == 1 {
-                prefix.to_string()
-            } else {
-                format!("{prefix}_lot{i}")
-            },
+            id: transferred_lot_id(prefix, i, lots.len()),
             acquisition: source.acquisition,
             acquisition_date: source.acquisition_date,
             quantity: source.quantity,

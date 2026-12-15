@@ -26,6 +26,7 @@ import {
   applyTransactionUpdate,
   createCurrencyResolver,
   createDraftTransaction,
+  hasAutomaticAmount,
   hasUserInstrumentType,
   isPairedInternalCashTransfer,
   partitionReviewRowsForApproval,
@@ -238,6 +239,10 @@ export function ActivityDataGrid({
         isNew: true,
         idempotencyKey: generateId("manual-duplicate"),
         sourceGroupId: undefined,
+        // The copied amount is sent, unless the row derives it (a trade's total)
+        // and nobody typed another one.
+        _amountEdited:
+          source._amountEdited === true || !hasAutomaticAmount(source.activityType, source.subtype),
       };
       setLocalTransactions((prev) => [duplicated, ...prev]);
       markDirtyBatch([duplicated.id]);

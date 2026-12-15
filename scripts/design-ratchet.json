@@ -69,7 +69,6 @@
     "apps/frontend/src/pages/asset/alternative-assets/components/loan-terms-strip.tsx": 1,
     "apps/frontend/src/pages/dashboard/portfolio-update-trigger.tsx": 1,
     "apps/frontend/src/pages/income/income-page.tsx": 3,
-    "apps/frontend/src/pages/settings/contribution-limits/components/contribution-limit-item.tsx": 1,
     "apps/frontend/src/pages/settings/market-data/components/quote-preview-table.tsx": 4,
     "apps/frontend/src/pages/settings/market-data/live-preview-pane.tsx": 1,
     "apps/frontend/src/pages/settings/spending/components/module-card.tsx": 2

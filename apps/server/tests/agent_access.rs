@@ -375,8 +375,8 @@ async fn mcp_pat_lifecycle() {
         .collect();
     assert_eq!(
         tools.len(),
-        53,
-        "read-only catalog must expose 53 tools (including Spending reads and proposals): {names:?}"
+        54,
+        "read-only catalog must expose 54 tools (including Spending reads and proposals): {names:?}"
     );
 
     // (h) tools/call succeeds and writes an audit row (awaited before the
@@ -570,8 +570,8 @@ async fn mcp_write_scoped_token_sees_write_tools() {
     let names: Vec<&str> = tools.iter().map(|t| t["name"].as_str().unwrap()).collect();
     assert_eq!(
         tools.len(),
-        94,
-        "full-scope token must see all 94 tools: {names:?}"
+        95,
+        "full-scope token must see all 95 tools: {names:?}"
     );
     for name in [
         "list_categorization_rules",
@@ -7100,7 +7100,8 @@ async fn internal_transfer_pair_reviews_match_commits_and_reject_stale_legs_atom
     }
 }
 
-/// Calls a prepare tool, then its commit with the reviewed change unchanged.
+/// Calls a prepare tool, then its commit with the reviewed change and its
+/// reviewId unchanged.
 async fn mcp_prepare_commit(
     server: &TestServer,
     pat: &str,
@@ -7115,7 +7116,7 @@ async fn mcp_prepare_commit(
         pat,
         session,
         commit,
-        serde_json::json!({"change": prepared["change"]}),
+        serde_json::json!({"change": prepared["change"], "reviewId": prepared["reviewId"]}),
     )
     .await
 }
@@ -7227,6 +7228,19 @@ async fn mcp_sets_merges_payees_and_changes_a_recurring_payment() {
         serde_json::json!({"activityIds": [cafe[0]], "newPayeeName": "Bakery"}),
     )
     .await;
+    // The same change under another name is refused, and creates nothing.
+    let mut renamed = stale["change"].clone();
+    renamed["newPayeeName"] = serde_json::json!("Bakeshop");
+    let error = mcp_call_tool_error(
+        &server,
+        pat,
+        session,
+        "commit_transaction_payees",
+        serde_json::json!({"change": renamed, "reviewId": stale["reviewId"]}),
+    )
+    .await;
+    assert!(error.contains("differs from the one reviewed"), "{error}");
+    assert!(mcp_payee(&server, pat, session, "bakeshop").await.is_none());
     mcp_prepare_commit(
         &server,
         pat,
@@ -7241,14 +7255,39 @@ async fn mcp_sets_merges_payees_and_changes_a_recurring_payment() {
         pat,
         session,
         "commit_transaction_payees",
-        serde_json::json!({"change": stale["change"]}),
+        serde_json::json!({"change": stale["change"], "reviewId": stale["reviewId"]}),
     )
     .await;
     assert!(error.contains("changed since review"), "{error}");
     assert!(mcp_payee(&server, pat, session, "bakery").await.is_none());
 
-    // Merge Cafe Two into Corner Cafe.
+    // Merge Cafe Two into Corner Cafe. The reviewed merge sent with another
+    // target, under that target's current name, is refused first.
     let cafe_two = mcp_payee(&server, pat, session, "cafe two").await.unwrap();
+    let gym_club = mcp_payee(&server, pat, session, "gym").await.unwrap();
+    let merge = mcp_call_tool(
+        &server,
+        pat,
+        session,
+        "prepare_payee_change",
+        serde_json::json!({
+            "payeeId": cafe_two["id"], "action": "merge", "targetPayeeId": corner["id"]
+        }),
+    )
+    .await;
+    let mut swapped = merge["change"].clone();
+    swapped["targetPayeeId"] = gym_club["id"].clone();
+    swapped["expectedTargetName"] = gym_club["name"].clone();
+    let error = mcp_call_tool_error(
+        &server,
+        pat,
+        session,
+        "commit_payee_change",
+        serde_json::json!({"change": swapped, "reviewId": merge["reviewId"]}),
+    )
+    .await;
+    assert!(error.contains("differs from the one reviewed"), "{error}");
+    assert!(mcp_payee(&server, pat, session, "cafe two").await.is_some());
     mcp_prepare_commit(
         &server,
         pat,
@@ -7301,6 +7340,18 @@ async fn mcp_sets_merges_payees_and_changes_a_recurring_payment() {
         serde_json::json!({"subscriptionId": subscription, "status": "paused"}),
     )
     .await;
+    // The reviewed pause made a cancellation is refused.
+    let mut cancel = pause["change"].clone();
+    cancel["update"]["patch"]["status"] = serde_json::json!("cancelled");
+    let error = mcp_call_tool_error(
+        &server,
+        pat,
+        session,
+        "commit_recurring_payment_change",
+        serde_json::json!({"change": cancel, "reviewId": pause["reviewId"]}),
+    )
+    .await;
+    assert!(error.contains("differs from the one reviewed"), "{error}");
     // Cancelled meanwhile: the reviewed pause is refused.
     mcp_prepare_commit(
         &server,
@@ -7316,7 +7367,7 @@ async fn mcp_sets_merges_payees_and_changes_a_recurring_payment() {
         pat,
         session,
         "commit_recurring_payment_change",
-        serde_json::json!({"change": pause["change"]}),
+        serde_json::json!({"change": pause["change"], "reviewId": pause["reviewId"]}),
     )
     .await;
     assert!(error.contains("changed since the review"), "{error}");
@@ -7377,7 +7428,7 @@ async fn mcp_sets_merges_payees_and_changes_a_recurring_payment() {
         pat,
         session,
         "commit_payee_change",
-        serde_json::json!({"change": stale["change"]}),
+        serde_json::json!({"change": stale["change"], "reviewId": stale["reviewId"]}),
     )
     .await;
     assert!(error.contains("changed since review"), "{error}");
