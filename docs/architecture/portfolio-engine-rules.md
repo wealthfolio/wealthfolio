@@ -185,7 +185,9 @@ first day carries no flow.
 days belong to neither account. A window starting between the legs reads their
 return as gain; a window spanning both legs is unaffected (§8). A cash pair's FX
 difference includes changes in the base value of cash in transit, even if both
-legs use the same currency. Both legs must be inside the period. Securities
+legs use the same currency. For those pairs, revalue the amount sent at the
+receipt date. Any difference in principal stays unexplained and is subject to
+the usual diagnostic tolerance. Both legs must be inside the period. Securities
 already carry their price and currency movement through the lots. A cut pair's
 principal stays unreconciled, subject to the existing diagnostic tolerance,
 rather than being labelled as FX.

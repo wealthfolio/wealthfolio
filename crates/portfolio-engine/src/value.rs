@@ -1426,32 +1426,41 @@ pub fn measure_inputs<'a>(
         pool_changes(resolved.ledger, &effects, lots, disposals, rejected)
     };
     // Reuse the ledger pass for the two rates that stored disposals do not
-    // capture: delivery-day FX and the broker's trade settlement.
-    let mut delivery_fx = BTreeMap::new();
+    // capture: transfer FX and the broker's trade settlement.
+    let mut transfer_fx = BTreeMap::new();
     let mut settlements = BTreeMap::new();
     if profile != MeasureProfile::Dashboard {
         let fx = resolved.fx();
         for event in &resolved.ledger.events {
-            if let Action::SecurityTransfer {
-                asset,
-                direction: Direction::In,
-                ..
-            } = &event.action
-            {
+            let transfer_currency = match &event.action {
                 // The eventual holder may not have a valuation on this day.
-                let currency = resolved
-                    .facts
-                    .assets
-                    .get(asset)
-                    .and_then(|a| a.quote_currency.as_ref())
-                    .unwrap_or(&event.currency);
+                Action::SecurityTransfer {
+                    asset,
+                    direction: Direction::In,
+                    ..
+                } => Some(
+                    resolved
+                        .facts
+                        .assets
+                        .get(asset)
+                        .and_then(|a| a.quote_currency.as_ref())
+                        .unwrap_or(&event.currency),
+                ),
+                _ if matches!(event.flow.boundary, Boundary::Internal { .. })
+                    && matches!(event.flow.value, FlowValue::Cash(_)) =>
+                {
+                    Some(&event.currency)
+                }
+                _ => None,
+            };
+            if let Some(currency) = transfer_currency {
                 if currency != &effects.base_currency && !rejected.contains(&event.source) {
                     if let Some(rate) = fx.rate(
                         currency.as_str(),
                         effects.base_currency.as_str(),
                         event.date,
                     ) {
-                        delivery_fx.insert(event.id.clone(), rate);
+                        transfer_fx.insert(event.id.clone(), rate);
                     }
                 }
                 continue;
@@ -1480,7 +1489,7 @@ pub fn measure_inputs<'a>(
         }
     }
     MeasureInputs {
-        delivery_fx,
+        transfer_fx,
         settlements,
         pools,
         effects,

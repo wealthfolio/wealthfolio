@@ -1324,10 +1324,36 @@ fn idle_holdings_do_not_erase_cash_in_transit_fx() {
     }
 }
 
-fn cash_in_transit(mixed: bool) -> Pipeline {
+#[test]
+fn cash_in_transit_excludes_unexplained_principal_differences_from_fx() {
+    for (currency, expected_fx, gain) in [("USD", dec!(0), dec!(-5)), ("CAD", dec!(-1), dec!(-4.7))]
+    {
+        let mut s = cash_transfer_scenario();
+        s.accounts[0].currency = currency.into();
+        for a in &mut s.activities {
+            if a.id != "cash" {
+                a.currency = Some(currency.into());
+            }
+        }
+        s.activities[3].amount = Some(Dec(dec!(95)));
+        let p = Pipeline::from_scenario(&s);
+        let r = scope(&p, &["a", "b"], Window::default());
+        // Only the exchange-rate change on the 100 sent is FX.
+        // Neither a fee nor a currency loss can be inferred from the missing 5.
+        assert_eq!(r.attribution.fx_effect, expected_fx, "{currency}");
+        assert_eq!(r.amounts.gain, Some(gain));
+        assert_eq!(r.summary.amount, Some(gain));
+        assert!(r.data_quality.warnings.iter().any(|note| matches!(
+            note, QualityNote::AttributionIncomplete { difference, .. } if *difference == gain - expected_fx
+        )));
+        assert_eq!(r.attribution.fees, dec!(0));
+    }
+}
+
+fn cash_transfer_scenario() -> Scenario {
     // 100 CAD stays inside the portfolio while its USD value falls by 1.
     // The idle USD balance keeps this below the quality warning threshold.
-    let mut s:Scenario = serde_yaml::from_str(
+    serde_yaml::from_str(
         r#"
 id: CASH-IN-TRANSIT
 policy: { base_currency: USD, timezone: UTC, as_of: 2025-01-06 }
@@ -1344,7 +1370,11 @@ fx_rates:
   - { from: CAD, to: USD, day: 2025-01-03, rate: 0.75 }
   - { from: CAD, to: USD, day: 2025-01-05, rate: 0.74 }
 "#,
-    ).unwrap();
+    ).unwrap()
+}
+
+fn cash_in_transit(mixed: bool) -> Pipeline {
+    let mut s = cash_transfer_scenario();
     if mixed {
         s.accounts
             .push(serde_yaml::from_str("{id: h, currency: USD, tracking_mode: HOLDINGS}").unwrap());
