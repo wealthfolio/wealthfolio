@@ -1326,8 +1326,13 @@ fn idle_holdings_do_not_erase_cash_in_transit_fx() {
 
 #[test]
 fn cash_in_transit_excludes_unexplained_principal_differences_from_fx() {
-    for (currency, expected_fx, gain) in [("USD", dec!(0), dec!(-5)), ("CAD", dec!(-1), dec!(-4.7))]
-    {
+    for (currency, receipt, expected_fx, gain) in [
+        ("USD", "2025-01-05", dec!(0), dec!(-5)),
+        ("CAD", "2025-01-05", dec!(-1), dec!(-4.7)),
+        ("USD", "2025-01-03", dec!(0), dec!(-5)),
+        // When both legs settle on the 3rd, only the 95 received sees the rate change.
+        ("CAD", "2025-01-03", dec!(-0.95), dec!(-4.7)),
+    ] {
         let mut s = cash_transfer_scenario();
         s.accounts[0].currency = currency.into();
         for a in &mut s.activities {
@@ -1336,16 +1341,18 @@ fn cash_in_transit_excludes_unexplained_principal_differences_from_fx() {
             }
         }
         s.activities[3].amount = Some(Dec(dec!(95)));
+        s.activities[3].date = format!("{receipt}T11:00:00Z");
         let p = Pipeline::from_scenario(&s);
         let r = scope(&p, &["a", "b"], Window::default());
-        // Only the exchange-rate change on the 100 sent is FX.
         // Neither a fee nor a currency loss can be inferred from the missing 5.
         assert_eq!(r.attribution.fx_effect, expected_fx, "{currency}");
         assert_eq!(r.amounts.gain, Some(gain));
         assert_eq!(r.summary.amount, Some(gain));
-        assert!(r.data_quality.warnings.iter().any(|note| matches!(
-            note, QualityNote::AttributionIncomplete { difference, .. } if *difference == gain - expected_fx
-        )));
+        assert_eq!(r.data_quality.status, QualityStatus::Partial);
+        assert!(matches!(
+            r.data_quality.warnings.as_slice(),
+            [QualityNote::AttributionIncomplete { difference, .. }] if *difference == gain - expected_fx
+        ));
         assert_eq!(r.attribution.fees, dec!(0));
     }
 }

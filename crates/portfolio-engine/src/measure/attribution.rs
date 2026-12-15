@@ -1302,10 +1302,7 @@ fn transfer_pair_effects(
         }
         // A cash balance between accounts still has FX exposure while in
         // transit. A security delivery carries its lots through the gap.
-        if pair.security
-            || (transfer_in.date == transfer_out.date
-                && transfer_in.currency == transfer_out.currency)
-        {
+        if pair.security {
             continue;
         }
         // A cut pair leaves principal in transit under the valuation rules.
@@ -1322,7 +1319,9 @@ fn transfer_pair_effects(
         }
         // Revalue the amount sent. A difference in principal is unexplained,
         // even when the two legs also have different exchange rates.
-        let transit_fx = if transfer_out.currency == inputs.effects.base_currency {
+        let transit_fx = if transfer_out.currency == inputs.effects.base_currency
+            || transfer_in.date == transfer_out.date
+        {
             Decimal::ZERO
         } else {
             let (Some(&sent), Some(&received)) = (
