@@ -23,6 +23,8 @@ export interface HistoryChartData {
   isUnavailable?: boolean;
   date: string;
   totalValue: number;
+  /** Actual balance when totalValue plots a cash-flow-adjusted curve. */
+  balanceValue?: number;
   netContribution: number;
   currency: string;
 }
@@ -127,7 +129,7 @@ const CustomTooltip = ({
           </span>
         </div>
         <AmountDisplay
-          value={tvPayload.totalValue}
+          value={tvPayload.balanceValue ?? tvPayload.totalValue}
           currency={tvPayload.currency}
           isHidden={isBalanceHidden}
           className="text-xs font-semibold"
@@ -424,7 +426,7 @@ export function HistoryChart({
           fill={`url(#${fillGradientId})`}
           style={{ pointerEvents: "none" }}
         />
-        {scaleConfig.showNetContribution && (
+        {scaleConfig.showNetContribution && data[0]?.balanceValue === undefined && (
           <Area
             animationDuration={300}
             animationEasing="ease-out"

@@ -569,6 +569,66 @@ describe("DashboardContent", () => {
     expect(screen.getByText("gain-percent:0.4")).toBeInTheDocument();
   });
 
+  it.each(["1D", "1W"] as const)(
+    "removes posted and backdated cash from the %s curve",
+    async (interval) => {
+      uiMocks.intervalCode = interval;
+      mockCurrentValuation(1095);
+      mockUseSettingsContext.mockReturnValue({
+        settings: { baseCurrency: "USD" },
+      } as ReturnType<typeof useSettingsContext>);
+      mockUseHoldings.mockReturnValue({
+        holdings: [{ holdingType: "security", dayChange: { local: 20, base: 20 } }],
+        isLoading: false,
+        isComplete: true,
+      } as unknown as ReturnType<typeof useHoldings>);
+      // 60 was added retroactively to Friday's close. Only 100 is new on Monday.
+      mockUseValuationHistory.mockReturnValue({
+        valuationHistory: [
+          { valuationDate: "2026-12-11", totalValueBase: 1000, netContributionBase: 900 },
+          { valuationDate: "2026-12-14", totalValueBase: 1095, netContributionBase: 1000 },
+        ],
+        isLoading: false,
+      } as ReturnType<typeof useValuationHistory>);
+      const points = [
+        { timestamp: "2026-12-14T14:30:30Z", totalValueBase: 940, netContributionBase: 840 },
+        { timestamp: "2026-12-14T14:55:30Z", totalValueBase: 1097, netContributionBase: 1000 },
+        { timestamp: "2026-12-14T15:00:30Z", totalValueBase: 1095, netContributionBase: 1000 },
+      ];
+      mockUseQuery.mockImplementation(
+        (options) =>
+          ({
+            isLoading: false,
+            data:
+              options.queryKey[1] === "intraday"
+                ? points
+                : {
+                    period: { startDate: "2026-12-11", endDate: "2026-12-14" },
+                    summary: {
+                      method: "timeWeighted",
+                      amount: -5,
+                      amountStatus: "complete",
+                      percent: -0.00454545,
+                      percentStatus: "complete",
+                    },
+                  },
+          }) as ReturnType<typeof useQuery>,
+      );
+
+      render(<DashboardContent />);
+      const chart = screen.getByTestId("history-chart");
+      expect(chart).toHaveAttribute("data-chart-values", "[1000,997,995]");
+      expect(chart).toHaveAttribute("data-reference-value", "1000");
+      expect(screen.getByText("balance:1095")).toBeInTheDocument();
+      expect(screen.getByText("gain-amount:-5")).toBeInTheDocument();
+      expect(screen.getByText("gain-percent:-0.00454545")).toBeInTheDocument();
+      await userEvent.hover(chart);
+      expect(screen.getByText("balance:1097")).toBeInTheDocument();
+      expect(screen.getByText("gain-amount:-3")).toBeInTheDocument();
+      expect(screen.getByText(`gain-percent:${-3 / 1100}`)).toBeInTheDocument();
+    },
+  );
+
   it("preserves the 1D curve while aligning observations to a corrected daily endpoint", async () => {
     uiMocks.intervalCode = "1D";
     vi.useFakeTimers({ toFake: ["Date"] });
@@ -602,7 +662,18 @@ describe("DashboardContent", () => {
         (options) =>
           ({
             isLoading: false,
-            data: options.queryKey[1] === "intraday" ? intradayPoints : undefined,
+            data:
+              options.queryKey[1] === "intraday"
+                ? intradayPoints
+                : {
+                    period: { startDate: "2026-12-01", endDate: "2026-12-02" },
+                    summary: {
+                      amount: -3400,
+                      amountStatus: "complete",
+                      percent: -0.034,
+                      percentStatus: "complete",
+                    },
+                  },
           }) as ReturnType<typeof useQuery>,
       );
 
@@ -628,169 +699,105 @@ describe("DashboardContent", () => {
     }
   });
 
-  it("waits for the 1D baseline before showing hover gains", async () => {
-    uiMocks.intervalCode = "1D";
-    mockCurrentValuation(1130);
-    mockUseHoldings.mockReturnValue({
-      holdings: [],
-      isLoading: true,
-      isComplete: false,
-    } as unknown as ReturnType<typeof useHoldings>);
-    mockUseValuationHistory.mockReturnValue({ valuationHistory: [], isLoading: false });
-    const intradayPoints = [
-      {
-        timestamp: "2026-10-02T13:30:00Z",
-        totalValueBase: 1020,
-        netContributionBase: 900,
-      },
-      {
-        timestamp: "2026-10-02T16:45:00Z",
-        totalValueBase: 1125,
-        netContributionBase: 1000,
-      },
-    ];
-    mockUseQuery.mockImplementation(
-      (options) =>
-        ({
-          isLoading: false,
-          data: options.queryKey[1] === "intraday" ? intradayPoints : undefined,
-        }) as ReturnType<typeof useQuery>,
-    );
-
-    const { rerender } = render(<DashboardContent />);
-    const chart = screen.getByTestId("history-chart");
-    await userEvent.hover(chart);
-    expect(screen.getByText("balance:1125")).toBeInTheDocument();
-    expect(screen.queryByText(/^gain-amount:/)).toBeNull();
-    expect(chart).not.toHaveAttribute("data-reference-value");
-
-    mockUseHoldings.mockReturnValue({
-      holdings: [{ holdingType: "security", dayChange: { local: 30, base: 30 } }],
-      isLoading: false,
-      isComplete: true,
-    } as unknown as ReturnType<typeof useHoldings>);
-    rerender(<DashboardContent />);
-    expect(chart).toHaveAttribute("data-reference-value", "1000");
-    expect(screen.getByText("gain-amount:25")).toBeInTheDocument();
-    expect(screen.getByText(`gain-percent:${25 / 1100}`)).toBeInTheDocument();
-  });
-
-  it("drops the prior session's moves as soon as the first opening observation arrives", () => {
-    uiMocks.intervalCode = "1D";
-    mockUseSettingsContext.mockReturnValue({
-      settings: { baseCurrency: "USD", timezone: "Pacific/Auckland" },
-    } as ReturnType<typeof useSettingsContext>);
-    mockUseValuationHistory.mockReturnValue({ valuationHistory: [], isLoading: false });
-    const setQuotes = (asOfDate: string, change: number) =>
+  it.each([
+    ["2026-12-14", "2026-12-11"],
+    ["2026-12-11", "2026-12-10"],
+  ])(
+    "shares the observed session ending %s between the first dot, gain and account rows",
+    (endDate, startDate) => {
+      uiMocks.intervalCode = "1D";
+      mockUseSettingsContext.mockReturnValue({
+        settings: { baseCurrency: "USD", timezone: "Pacific/Auckland" },
+      } as ReturnType<typeof useSettingsContext>);
+      mockCurrentValuation(1100);
       mockUseHoldings.mockReturnValue({
         holdings: [
-          { holdingType: "security", asOfDate, dayChange: { local: change, base: change } },
-          { holdingType: "security", asOfDate: "2026-12-11", dayChange: { local: -50, base: -50 } },
+          { holdingType: "security", asOfDate: startDate, dayChange: { local: -50, base: -50 } },
         ],
         isLoading: false,
         isComplete: true,
       } as unknown as ReturnType<typeof useHoldings>);
-    const observations = [
-      { timestamp: "2026-12-14T14:30:30Z", totalValueBase: 1000, netContributionBase: 900 },
-    ];
-    mockUseQuery.mockImplementation(
-      (options) =>
-        ({
-          isLoading: false,
-          data: options.queryKey[1] === "intraday" ? observations : undefined,
-        }) as ReturnType<typeof useQuery>,
-    );
+      mockUseValuationHistory.mockReturnValue({
+        valuationHistory: [
+          { valuationDate: startDate, totalValueBase: 1000, netContributionBase: 900 },
+          { valuationDate: endDate, totalValueBase: 1100, netContributionBase: 1000 },
+        ],
+        isLoading: false,
+      } as ReturnType<typeof useValuationHistory>);
+      const points = [
+        { timestamp: endDate + "T14:30:30Z", totalValueBase: 1100, netContributionBase: 1000 },
+      ];
+      mockUseQuery.mockImplementation(
+        (options) =>
+          ({
+            isLoading: false,
+            data:
+              options.queryKey[1] === "intraday"
+                ? points
+                : {
+                    period: { startDate, endDate },
+                    summary: {
+                      amount: 0,
+                      amountStatus: "complete",
+                      percent: 0,
+                      percentStatus: "complete",
+                    },
+                  },
+          }) as ReturnType<typeof useQuery>,
+      );
+      const { rerender } = render(<DashboardContent />);
+      const chart = screen.getByTestId("history-chart");
+      expect(screen.getByText("gain-amount:0")).toBeInTheDocument();
+      expect(screen.getByText("gain-percent:0")).toBeInTheDocument();
+      expect(chart).toHaveAttribute("data-chart-values", "[1000]");
+      expect(chart).toHaveAttribute("data-reference-value", "1000");
+      const performanceQuery = mockUseQuery.mock.calls.find(
+        ([options]) => options.queryKey[0] === QueryKeys.PERFORMANCE_SUMMARY,
+      );
+      expect(performanceQuery?.[0].enabled).toBe(true);
+      expect(performanceQuery?.[0].queryKey.slice(-2)).toEqual([startDate, endDate]);
+      const range = vi.mocked(AccountsSummary).mock.calls.at(-1)?.[0].dateRange;
+      expect(range).toEqual({
+        from: new Date(startDate + "T00:00:00"),
+        to: new Date(endDate + "T00:00:00"),
+      });
+      expect(mockUseValuationHistory.mock.calls.at(-1)?.[0]).toEqual(range);
+      mockUseHoldings.mockReturnValue({
+        ...mockUseHoldings.mock.results.at(-1)?.value,
+        isComplete: false,
+      });
+      rerender(<DashboardContent />);
+      expect(screen.queryByText("gain-amount:0")).toBeNull();
+    },
+  );
 
-    mockCurrentValuation(1000);
-    setQuotes("2026-12-11", -20);
-    const { rerender } = render(<DashboardContent />);
-    const chart = screen.getByTestId("history-chart");
-    expect(screen.getByText("gain-amount:0")).toBeInTheDocument();
-    expect(screen.getByText("gain-percent:0")).toBeInTheDocument();
-    expect(chart).toHaveAttribute("data-reference-value", "1000");
-
-    mockCurrentValuation(1010);
-    setQuotes("2026-12-14", 10);
-    rerender(<DashboardContent />);
-    expect(screen.getByText("balance:1010")).toBeInTheDocument();
-    expect(screen.getByText("gain-amount:10")).toBeInTheDocument();
-    expect(screen.getByText("gain-percent:0.01")).toBeInTheDocument();
-    expect(chart).toHaveAttribute("data-reference-value", "1000");
-    expect(vi.mocked(AccountsSummary).mock.calls.at(-1)?.[0].sessionDate).toBe("2026-12-14");
-  });
-
-  it("sums holdings' last-session moves for 1D instead of the flat weekend period", () => {
+  it("keeps observed balances but withholds hover gains until the session is priced", async () => {
     uiMocks.intervalCode = "1D";
-    mockCurrentValuation(1030);
+    mockCurrentValuation(930);
     mockUseHoldings.mockReturnValue({
-      holdings: [
-        { holdingType: "security", asOfDate: "2026-10-02", dayChange: { local: 20, base: 20 } },
-        { holdingType: "security", asOfDate: "2026-10-02", dayChange: { local: 10, base: 10 } },
-      ],
+      holdings: [],
       isLoading: false,
       isComplete: true,
-      error: null,
     } as unknown as ReturnType<typeof useHoldings>);
-    mockUseValuationHistory.mockReturnValue({
-      valuationHistory: [],
-      isLoading: false,
-      error: null,
-    } as unknown as ReturnType<typeof useValuationHistory>);
-    mockUseSettingsContext.mockReturnValue({
-      settings: { baseCurrency: "USD" },
-    } as unknown as ReturnType<typeof useSettingsContext>);
-    // Friday's session, half done: 9:30 to 12:45 ET.
-    const intradayPoints = [
-      { timestamp: "2026-10-02T13:30:00Z", totalValueBase: 1000, netContributionBase: 900 },
-      { timestamp: "2026-10-02T16:45:00Z", totalValueBase: 1030, netContributionBase: 900 },
+    mockUseValuationHistory.mockReturnValue({ valuationHistory: [], isLoading: true });
+    const points = [
+      { timestamp: "2026-10-02T13:30:00Z", totalValueBase: 1020, netContributionBase: 900 },
+      { timestamp: "2026-10-02T16:45:00Z", totalValueBase: 925, netContributionBase: 800 },
     ];
     mockUseQuery.mockImplementation(
       (options) =>
         ({
-          isLoading: false,
-          isPending: false,
-          // The period summary for a weekend would be flat; it must not be used.
-          data:
-            (options.queryKey as unknown[])[1] === "intraday"
-              ? intradayPoints
-              : {
-                  summary: {
-                    amount: 0,
-                    amountStatus: "complete",
-                    percent: 0,
-                    percentStatus: "complete",
-                  },
-                },
-        }) as unknown as ReturnType<typeof useQuery>,
+          isLoading: options.queryKey[1] !== "intraday",
+          data: options.queryKey[1] === "intraday" ? points : undefined,
+        }) as ReturnType<typeof useQuery>,
     );
-
-    const { rerender } = render(<DashboardContent />);
-
-    expect(screen.getByText("gain-amount:30")).toBeInTheDocument();
-    expect(screen.getByText("gain-percent:0.03")).toBeInTheDocument();
-    const performanceQuery = mockUseQuery.mock.calls.find(
-      ([options]) => (options.queryKey as unknown[])[0] === QueryKeys.PERFORMANCE_SUMMARY,
-    );
-    expect(performanceQuery?.[0].enabled).toBe(false);
-    // The axis spans the full 6.5-hour session, so the line stops halfway.
-    const open = Date.parse("2026-10-02T13:30:00Z");
-    expect(screen.getByTestId("history-chart")).toHaveAttribute(
-      "data-time-domain",
-      JSON.stringify([open, open + 6.5 * 60 * 60 * 1000]),
-    );
-    expect(screen.getByTestId("history-chart")).toHaveAttribute("data-reference-value", "1000");
-
-    const completeHoldings = mockUseHoldings.mock.results.at(-1)?.value;
-    mockUseHoldings.mockReturnValue({
-      ...completeHoldings,
-      isComplete: false,
-      incompleteAccounts: [
-        { accountId: "pending", status: "pending", reasonCode: "PROJECTION_PENDING" },
-      ],
-    });
-    rerender(<DashboardContent />);
-    expect(screen.queryByText("gain-amount:30")).toBeNull();
-    expect(screen.queryByText("gain-percent:0.03")).toBeNull();
+    render(<DashboardContent />);
+    const chart = screen.getByTestId("history-chart");
+    expect(chart).toHaveAttribute("data-chart-values", "[1020,1025]");
+    await userEvent.hover(chart);
+    expect(screen.getByText("balance:925")).toBeInTheDocument();
+    expect(screen.queryByText(/^gain-amount:/)).toBeNull();
+    expect(chart).not.toHaveAttribute("data-reference-value");
   });
 
   it("requests all-time valuation history without the 1970 sentinel range", () => {
@@ -823,7 +830,7 @@ describe("DashboardContent", () => {
     expect(mockUseValuationHistory).toHaveBeenCalledWith(
       undefined,
       { type: "all" },
-      { keepPrevious: false },
+      { keepPrevious: false, enabled: true },
     );
   });
 
@@ -927,7 +934,7 @@ describe("DashboardContent", () => {
           to: new Date(2027, 0, 1),
         },
         { type: "all" },
-        { keepPrevious: false },
+        { keepPrevious: false, enabled: true },
       );
     } finally {
       vi.useRealTimers();
@@ -1033,7 +1040,7 @@ describe("DashboardContent", () => {
     rerender(<DashboardContent scope={scope} />);
     expect(screen.getByTestId("history-chart")).toHaveAttribute("data-chart-values", "[450]");
     expect(mockUseHoldings).toHaveBeenLastCalledWith(scope, { enabled: true });
-    expect(performanceQuery()?.enabled).toBe(interval !== "1D");
+    expect(performanceQuery()?.enabled).toBe(true);
     expect(vi.mocked(AccountsSummary).mock.calls.at(-1)?.[0].loadDetails).toBe(true);
   });
 

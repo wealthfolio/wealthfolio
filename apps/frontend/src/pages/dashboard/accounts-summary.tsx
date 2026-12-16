@@ -27,7 +27,8 @@ import { format } from "date-fns";
 import React, { useCallback, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router-dom";
-import { useAccountPeriodGains, useManagedHoldingsByAccount } from "./fork-accounts-summary";
+import { performancePeriodPnl, performanceSummaryReturn } from "@/lib/performance";
+import { useManagedHoldingsByAccount } from "./fork-accounts-summary";
 import { AccountTotalValue } from "./fork-dashboard-parts";
 import { Alert, AlertDescription, AlertTitle } from "@wealthfolio/ui/components/ui/alert";
 import { cardSurfaceClassName } from "@wealthfolio/ui/components/ui/card";
@@ -413,7 +414,6 @@ export const AccountsSummary = React.memo(
     dateRange,
     isAllTime,
     isDayChange = false,
-    sessionDate,
     loadDetails = true,
     currentAccountValuations: currentAccountValuationsProp,
     isLoadingCurrentValuations: isLoadingCurrentValuationsProp,
@@ -421,9 +421,7 @@ export const AccountsSummary = React.memo(
     accountIds?: string[];
     dateRange?: DateRange;
     isAllTime?: boolean;
-    /** 1D uses holding moves for the observed session. */
     isDayChange?: boolean;
-    sessionDate?: string;
     loadDetails?: boolean;
     currentAccountValuations?: CurrentAccountValuation[];
     isLoadingCurrentValuations?: boolean;
@@ -493,21 +491,13 @@ export const AccountsSummary = React.memo(
       ],
       queryFn: () =>
         calculatePerformanceSummaries(performanceScopes, startDate, endDate, "dashboard"),
-      enabled: loadDetails && shouldFetchPerformance && !isDayChange,
-      placeholderData: keepPreviousData,
+      enabled: loadDetails && shouldFetchPerformance,
+      placeholderData: isDayChange ? undefined : keepPreviousData,
       staleTime: 30 * 1000,
       retry: 1,
     });
 
-    const { periodGains, isLoadingPerformanceQueries } = useAccountPeriodGains({
-      isDayChange,
-      sessionDate,
-      loadDetails,
-      performanceScopes,
-      performanceSummaries,
-      isLoadingPerformanceSummaries,
-      currentAccountValuations,
-    });
+    const isLoadingPerformanceQueries = !loadDetails || isLoadingPerformanceSummaries;
 
     const combinedAccountViews = useMemo((): AccountSummaryDisplayData[] => {
       if (!accounts || accounts.length === 0) return [];
@@ -538,12 +528,12 @@ export const AccountsSummary = React.memo(
           };
         }
 
-        const gain = periodGains[performanceSummaryScopeKey([acc.id])];
+        const gain = performanceSummaries?.[performanceSummaryScopeKey([acc.id])];
         const totalValueAccountCurrency = valuation.totalValue;
         const totalValueBaseCurrency = valuation.totalValueBase;
 
-        const gainLossBaseCurrency = gain?.amount ?? null;
-        const gainPercent = gain?.percent ?? null;
+        const gainLossBaseCurrency = performancePeriodPnl(gain);
+        const gainPercent = performanceSummaryReturn(gain);
 
         return {
           accountName: acc.name,
@@ -571,7 +561,7 @@ export const AccountsSummary = React.memo(
           isActive: acc.isActive,
         };
       });
-    }, [accounts, currentAccountValuations, periodGains, settings?.baseCurrency]);
+    }, [accounts, currentAccountValuations, performanceSummaries, settings?.baseCurrency]);
 
     const toggleGroup = useCallback((groupName: string) => {
       setExpandedGroups((prev) => ({
@@ -668,15 +658,15 @@ export const AccountsSummary = React.memo(
           const groupAccountIds = groupAccounts
             .map((account) => account.accountId)
             .filter((id): id is string => Boolean(id));
-          const groupGain = periodGains[performanceSummaryScopeKey(groupAccountIds)];
+          const groupGain = performanceSummaries?.[performanceSummaryScopeKey(groupAccountIds)];
 
           const totalValueBaseCurrency = groupAccounts.reduce(
             (sum, acc) => sum + Number(acc.totalValueBaseCurrency),
             0,
           );
 
-          const totalGainLossAmountBase = groupGain?.amount ?? null;
-          const groupTotalReturnPercentBase = groupGain?.percent ?? null;
+          const totalGainLossAmountBase = performancePeriodPnl(groupGain);
+          const groupTotalReturnPercentBase = performanceSummaryReturn(groupGain);
 
           actualGroups.push({
             accountName: groupName,
@@ -792,7 +782,7 @@ export const AccountsSummary = React.memo(
       isLoadingAccounts,
       isLoadingCurrentValuations,
       isLoadingPerformanceQueries,
-      periodGains,
+      performanceSummaries,
       isErrorAccounts,
       errorAccounts,
       settings?.baseCurrency,

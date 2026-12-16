@@ -9,7 +9,8 @@ import { useHoldings } from "@/hooks/use-holdings";
 import { HoldingsScopeNotice } from "@/components/holdings-scope-notice";
 import { useValuationHistory } from "@/hooks/use-valuation-history";
 import { HoldingType, isAlternativeAssetKind } from "@/lib/constants";
-import { holdingsForSession } from "@/lib/fork-performance";
+import { performancePeriodPnl, performanceSummaryReturn } from "@/lib/performance";
+import { holdingsForSession, performanceMoneyWeightedReturn } from "@/lib/fork-performance";
 import { QueryKeys } from "@/lib/query-keys";
 import { useSettingsContext } from "@/lib/settings-provider";
 import { PortfolioUpdateTrigger } from "@/pages/dashboard/portfolio-update-trigger";
@@ -26,7 +27,13 @@ import { PrivacyToggle } from "@/components/privacy-toggle";
 import type { AccountScope } from "@/lib/types";
 import { accountScopeKey } from "@/pages/allocation-targets/components/target-scope";
 import { AccountsSummary } from "./accounts-summary";
-import { getDashboardChartGain, useDashboardChart, useDashboardGain } from "./fork-dashboard";
+import {
+  getDashboardChartGain,
+  useDashboardChart,
+  useDashboardIntraday,
+  performanceCurve,
+  matchesValuation,
+} from "./fork-dashboard";
 import { DashboardMoneyWeightedReturn } from "./fork-dashboard-parts";
 import Balance from "./balance";
 import SavingGoals from "./goals";
@@ -93,16 +100,19 @@ export function DashboardContent({
   const { settings } = useSettingsContext();
   const todayISO = formatZonedDateKey(new Date(), settings?.timezone);
   const period = useDashboardPeriod(todayISO);
-  const { code: selectedInterval, range: dateRange } = period;
+  const { code: selectedInterval } = period;
   const isAllTime = selectedInterval === "ALL";
-  // 1D uses holding moves because stored daily totals stay flat over weekends.
   const isDayChange = selectedInterval === "1D";
 
+  const baseCurrency = settings?.baseCurrency ?? "USD";
+  const scopeKey = accountScopeKey(scope);
+  const intraday = useDashboardIntraday({ selectedInterval, scope, scopeKey, baseCurrency });
+  const dateRange = intraday.sessionRange ?? period.range;
   const valuationHistoryRange = isAllTime ? undefined : dateRange;
   const { valuationHistory, isLoading: isValuationHistoryLoading } = useValuationHistory(
     valuationHistoryRange,
     scope,
-    { keepPrevious: false },
+    { keepPrevious: false, enabled: !isDayChange || !intraday.isIntradayLoading },
   );
 
   const {
@@ -111,8 +121,6 @@ export function DashboardContent({
     error: currentValuationError,
   } = useCurrentValuation(scope, { includeAccounts: true });
   const { triggerHaptic } = useHapticFeedback();
-  const baseCurrency = settings?.baseCurrency ?? "USD";
-  const scopeKey = accountScopeKey(scope);
   const totalValue = portfolioCurrentValuation?.summary.totalValueBase ?? 0;
 
   const chartData = useMemo(
@@ -128,26 +136,23 @@ export function DashboardContent({
     [valuationHistory, baseCurrency],
   );
   const forkChart = useDashboardChart({
-    selectedInterval,
-    scope,
-    scopeKey,
+    intraday,
     totalValue,
     baseCurrency,
-    timezone: settings?.timezone,
     dailyChartData: chartData,
   });
 
   const isInitialHistoryLoading = !valuationHistory && isValuationHistoryLoading;
   const isChartLoading =
-    forkChart.isIntradayLoading || (!forkChart.hasIntradayData && isInitialHistoryLoading);
+    intraday.isIntradayLoading || (!forkChart.hasIntradayData && isInitialHistoryLoading);
   // On a cold web scope, account cards can issue several costly reads. Give
   // the chart's selected data source and the main balance a head start.
   const loadDetails = !isWeb || !isChartLoading;
   const holdingsQuery = useHoldings(scope, { enabled: loadDetails });
   const { holdings: rawHoldings, isComplete: isHoldingsComplete } = holdingsQuery;
   const allHoldings = useMemo(
-    () => holdingsForSession(rawHoldings, forkChart.sessionDate),
-    [rawHoldings, forkChart.sessionDate],
+    () => holdingsForSession(rawHoldings, intraday.sessionDate),
+    [rawHoldings, intraday.sessionDate],
   );
   const isHoldingsLoading = !loadDetails || holdingsQuery.isLoading;
 
@@ -183,8 +188,8 @@ export function DashboardContent({
         filter: scope,
         profile: "dashboard",
       }),
-    enabled: loadDetails && datesReady && !isDayChange,
-    placeholderData: isWeb ? undefined : keepPreviousData,
+    enabled: loadDetails && datesReady,
+    placeholderData: isWeb || isDayChange ? undefined : keepPreviousData,
     staleTime: 30 * 1000,
     retry: 1,
   });
@@ -195,18 +200,18 @@ export function DashboardContent({
     ((endDate === undefined || endDate >= todayISO) &&
       !isValuationComplete(portfolioCurrentValuation?.summary.valueStatus)) ||
     hasIncompleteHistory;
-  const { dayChange, gainLossAmount, simpleReturn, moneyWeightedReturn, isGainLoading } =
-    useDashboardGain({
-      isDayChange,
-      hasIncompletePeriod,
-      holdings: allHoldings,
-      totalValue,
-      performance: portfolioPerformance,
-      isPerformanceLoading: !loadDetails || isPortfolioPerformanceLoading,
-      isHoldingsLoading,
-      isHoldingsComplete,
-      isCurrentValuationLoading,
-    });
+  const shortPeriod = isDayChange || selectedInterval === "1W";
+  const performance =
+    hasIncompletePeriod || (isDayChange && isHoldingsComplete === false)
+      ? undefined
+      : portfolioPerformance;
+  const gainLossAmount = performancePeriodPnl(performance);
+  const simpleReturn = performanceSummaryReturn(performance);
+  const moneyWeightedReturn = isDayChange ? null : performanceMoneyWeightedReturn(performance);
+  const isGainLoading =
+    !loadDetails ||
+    isPortfolioPerformanceLoading ||
+    (isDayChange && (isHoldingsLoading || isCurrentValuationLoading));
   const isCurrentValuationUnavailable =
     !isCurrentValuationLoading &&
     (!isValuationComplete(portfolioCurrentValuation?.summary.valueStatus) ||
@@ -218,53 +223,40 @@ export function DashboardContent({
       : undefined);
 
   const performancePeriod = !isPerformancePlaceholder ? portfolioPerformance?.period : undefined;
-  // The weekly intraday curve can start days after the performance period opens.
-  const openingPoint = isDayChange
-    ? forkChart.chartData[0]
-    : performancePeriod?.startDate
-      ? chartData.find((point) => point.date === performancePeriod.startDate)
-      : chartData[0];
-  const lastChartPoint = forkChart.chartData.at(-1);
-  const dayReturnBase =
-    dayChange && portfolioCurrentValuation ? totalValue - dayChange.amount : undefined;
-  // The live balance includes cash added since the first observation.
-  const referenceValue = isDayChange
-    ? dayReturnBase !== undefined && openingPoint && lastChartPoint && forkChart.timeDomain
-      ? dayReturnBase - (lastChartPoint.netContribution - openingPoint.netContribution)
-      : undefined
-    : !isAllTime && forkChart.chartData.length > 1 && !openingPoint?.isUnavailable
-      ? openingPoint?.totalValue
+  // The first observation can be hours or days after the period opened.
+  const openingDate = performancePeriod?.startDate ?? (isDayChange ? startDate : undefined);
+  const openingPoint = openingDate
+    ? chartData.find((point) => point.date === openingDate)
+    : chartData[0];
+  const endPoint = chartData.at(-1);
+  const performanceEnd = endPoint?.date === performancePeriod?.endDate ? endPoint : undefined;
+  const baseline =
+    openingPoint && !openingPoint.isUnavailable && openingPoint.currency === baseCurrency
+      ? openingPoint
       : undefined;
+  const displayData = useMemo(
+    () =>
+      shortPeriod
+        ? performanceCurve(forkChart.chartData, baseline, performanceEnd, gainLossAmount)
+        : forkChart.chartData,
+    [shortPeriod, forkChart.chartData, baseline, performanceEnd, gainLossAmount],
+  );
+  const referenceValue =
+    !isAllTime && (isDayChange || displayData.length > 1) ? baseline?.totalValue : undefined;
   const [activePoint, setActivePoint] = useState<HistoryChartData | null>(null);
   const hoveredPoint =
-    activePoint && !isChartLoading && forkChart.chartData.includes(activePoint)
-      ? activePoint
-      : null;
+    activePoint && !isChartLoading && displayData.includes(activePoint) ? activePoint : null;
   let hoveredGain = null;
   if (hoveredPoint) {
-    const hoveredDate = hoveredPoint.date.slice(0, 10);
-    const endPoint = chartData.at(-1);
-    const isPerformanceEnd =
-      !isDayChange &&
-      hoveredDate === performancePeriod?.endDate &&
-      hoveredDate === endPoint?.date &&
-      hoveredPoint.currency === endPoint.currency &&
-      hoveredPoint.totalValue === endPoint.totalValue &&
-      hoveredPoint.netContribution === endPoint.netContribution;
-    if (isPerformanceEnd) {
+    if (matchesValuation(hoveredPoint, performanceEnd)) {
       hoveredGain = { amount: gainLossAmount, percent: simpleReturn };
     } else if (
-      openingPoint &&
-      hoveredDate >= openingPoint.date.slice(0, 10) &&
+      baseline &&
+      hoveredPoint.date.slice(0, 10) >= baseline.date &&
       !hasIncompleteHistory &&
-      (!isDayChange || referenceValue !== undefined)
+      (!shortPeriod || gainLossAmount != null)
     ) {
-      hoveredGain = getDashboardChartGain(
-        hoveredPoint,
-        openingPoint,
-        referenceValue,
-        dayReturnBase,
-      );
+      hoveredGain = getDashboardChartGain(hoveredPoint, baseline, performance?.summary?.method);
     } else if (!isGainLoading) {
       hoveredGain = { amount: null, percent: null };
     }
@@ -320,7 +312,7 @@ export function DashboardContent({
               <Balance
                 isLoading={!hoveredPoint && isCurrentValuationLoading}
                 isUnavailable={!hoveredPoint && isCurrentValuationUnavailable}
-                targetValue={hoveredPoint?.totalValue ?? totalValue}
+                targetValue={hoveredPoint?.balanceValue ?? hoveredPoint?.totalValue ?? totalValue}
                 currency={displayedCurrency}
                 displayCurrency={true}
               />
@@ -384,7 +376,7 @@ export function DashboardContent({
       >
         <div className="h-70">
           <HistoryChart
-            data={forkChart.chartData}
+            data={displayData}
             isLoading={isChartLoading}
             scaleMode="fit-visible"
             minDomainSpanRatio={chartMinDomainSpanRatio}
@@ -393,7 +385,11 @@ export function DashboardContent({
             referenceValue={referenceValue}
             onActivePointChange={setActivePoint}
             keepTooltipWithinChart
-            color="var(--investments)"
+            color={
+              shortPeriod && gainLossAmount != null && gainLossAmount < 0
+                ? "var(--loss)"
+                : "var(--investments)"
+            }
           />
           {forkChart.chartData.length > 0 && (
             <div className="flex w-full justify-center">
@@ -433,7 +429,6 @@ export function DashboardContent({
                 dateRange={dateRange}
                 isAllTime={isAllTime}
                 isDayChange={isDayChange}
-                sessionDate={forkChart.sessionDate}
                 loadDetails={loadDetails}
                 currentAccountValuations={portfolioCurrentValuation?.accounts}
                 isLoadingCurrentValuations={isCurrentValuationLoading}

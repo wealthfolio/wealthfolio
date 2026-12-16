@@ -25,11 +25,6 @@ export function performanceMoneyWeightedReturn(
   return period == null ? null : { value: period, annualized: false };
 }
 
-export interface DayChangeSummary {
-  amount: number;
-  percent: number | null;
-}
-
 /** A carried-forward close hasn't moved in the chart's session. Keep the
  * original quote and its last-session change intact in the holdings cache. */
 export function holdingsForSession(holdings: Holding[], sessionDate?: string): Holding[] {
@@ -46,25 +41,4 @@ export function holdingsForSession(holdings: Holding[], sessionDate?: string): H
       dayChangePct: holding.dayChangePct == null ? null : 0,
     };
   });
-}
-
-/**
- * Sums the supplied holding moves. The percent is against the
- * scope's value before that move. Null when no holding has a day change.
- */
-export function summarizeDayChange(
-  holdings: Pick<Holding, "dayChange">[],
-  totalValueBase: number,
-): DayChangeSummary | null {
-  let amount = 0;
-  let hasDayChange = false;
-  for (const holding of holdings) {
-    const change = holding.dayChange?.base;
-    if (change == null) continue;
-    amount += change;
-    hasDayChange = true;
-  }
-  if (!hasDayChange) return null;
-  const previousValue = totalValueBase - amount;
-  return { amount, percent: previousValue > 0 ? amount / previousValue : null };
 }

@@ -4,7 +4,12 @@ import type { ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { getIntradayValuations } from "@/adapters";
-import { useDashboardChart } from "./fork-dashboard";
+import {
+  getDashboardChartGain,
+  performanceCurve,
+  useDashboardChart as useChart,
+  useDashboardIntraday,
+} from "./fork-dashboard";
 
 vi.mock("@/adapters", () => ({
   getIntradayValuations: vi.fn(),
@@ -30,7 +35,13 @@ const bar = (timestamp: string, totalValueBase: number) => ({
   netContributionBase: 900,
 });
 
-type ChartInput = Parameters<typeof useDashboardChart>[0];
+type ChartInput = Parameters<typeof useDashboardIntraday>[0] &
+  Omit<Parameters<typeof useChart>[0], "intraday">;
+
+function useDashboardChart(input: ChartInput) {
+  const intraday = useDashboardIntraday(input);
+  return useChart({ ...input, intraday });
+}
 
 function input(overrides: Partial<ChartInput>): ChartInput {
   return {
@@ -129,4 +140,28 @@ describe("useDashboardChart", () => {
       expect(mockIntraday).not.toHaveBeenCalled();
     },
   );
+});
+
+describe("performanceCurve", () => {
+  it("removes a withdrawal without reducing the opening return denominator", () => {
+    const opening = daily[0];
+    const last = { ...daily[1], totalValue: 810, netContribution: 700 };
+    const curve = performanceCurve([opening, last], opening, last, 10);
+    expect(curve.map((point) => point.totalValue)).toEqual([1000, 1010]);
+    expect(curve[1].balanceValue).toBe(810);
+    expect(getDashboardChartGain(curve[1], opening, "timeWeighted")).toEqual({
+      amount: 10,
+      percent: 0.01,
+    });
+  });
+
+  it("uses scoped performance only when the recorded endpoint matches", () => {
+    const opening = daily[0];
+    const last = { ...daily[1], totalValue: 1110, netContribution: 995 };
+    const point = { ...last, date: last.date + "T14:00:00Z" };
+    expect(performanceCurve([point], opening, last, 10)[0].totalValue).toBe(1010);
+    const stale = { ...point, totalValue: 1100 };
+    expect(performanceCurve([stale], opening, last, 10)[0].totalValue).toBe(1005);
+    expect(stale.totalValue).toBe(1100);
+  });
 });

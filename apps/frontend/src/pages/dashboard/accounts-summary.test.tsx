@@ -21,7 +21,6 @@ import { AccountsSummary } from "./accounts-summary";
 
 vi.mock("@/adapters", () => ({
   calculatePerformanceSummaries: vi.fn(),
-  getHoldingsList: vi.fn(),
   performanceSummaryScopeKey: (accountIds: string[]) =>
     `accounts:${[...new Set(accountIds)].sort().join(",")}`,
 }));
@@ -42,33 +41,9 @@ vi.mock("@/lib/settings-provider", () => ({
   useSettingsContext: vi.fn(),
 }));
 
-const queryMocks = vi.hoisted(() => ({
-  holdingsByScope: [] as (
-    | {
-        holdings: { dayChange: { local: number; base: number } | null }[];
-        incompleteAccounts: {
-          accountId: string;
-          status: "pending" | "unavailable";
-          reasonCode: string;
-        }[];
-      }
-    | undefined
-  )[],
-}));
-
 vi.mock("@tanstack/react-query", () => ({
   keepPreviousData: Symbol("keepPreviousData"),
   useQuery: vi.fn(),
-  useQueries: ({
-    queries,
-    combine,
-  }: {
-    queries: unknown[];
-    combine: (results: { data?: unknown; isLoading: boolean }[]) => unknown;
-  }) =>
-    combine(
-      queries.map((_, index) => ({ data: queryMocks.holdingsByScope[index], isLoading: false })),
-    ),
 }));
 
 vi.mock("@wealthfolio/ui", () => ({
@@ -394,7 +369,13 @@ function renderAccountsSummary({
 
   return render(
     <MemoryRouter>
-      <AccountsSummary accountIds={accountIds} isDayChange={isDayChange} />
+      <AccountsSummary
+        accountIds={accountIds}
+        isDayChange={isDayChange}
+        dateRange={
+          isDayChange ? { from: new Date(2026, 11, 11), to: new Date(2026, 11, 14) } : undefined
+        }
+      />
     </MemoryRouter>,
   );
 }
@@ -414,7 +395,6 @@ function getLastPerformanceQueryPlaceholderData(): unknown {
 describe("AccountsSummary", () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    queryMocks.holdingsByScope = [];
   });
 
   it("waits for the dashboard valuation before using its independent fallback", () => {
@@ -440,21 +420,13 @@ describe("AccountsSummary", () => {
     });
   });
 
-  it("shows each row's summed holding day changes on 1D", () => {
-    queryMocks.holdingsByScope = [
-      {
-        holdings: [{ dayChange: { local: 20, base: 20 } }, { dayChange: null }],
-        incompleteAccounts: [],
-      },
-    ];
-
+  it("loads 1D rows in one batch for the observed session without stale gains", () => {
     renderAccountsSummary({
       accounts: [createAccount({ id: "brokerage", name: "Brokerage" })],
       valuations: [
         createValuation({ accountId: "brokerage", totalValue: 1020, totalValueBase: 1020 }),
       ],
-      // A weekend period summary is flat; 1D must not use it.
-      performanceByAccountId: { brokerage: { pnl: 0, returnValue: 0 } },
+      performanceByAccountId: { brokerage: { pnl: 20, returnValue: 0.02 } },
       isDayChange: true,
     });
 
@@ -462,7 +434,11 @@ describe("AccountsSummary", () => {
     expect(within(row).getByText("gain-amount:USD:true:20")).toBeInTheDocument();
     expect(within(row).getByText("gain-percent:0.02")).toBeInTheDocument();
     const lastCall = mockUseQuery.mock.calls[mockUseQuery.mock.calls.length - 1];
-    expect((lastCall?.[0] as { enabled?: boolean }).enabled).toBe(false);
+    expect(lastCall?.[0]).toMatchObject({
+      enabled: true,
+      placeholderData: undefined,
+    });
+    expect(lastCall?.[0].queryKey.slice(-2)).toEqual(["2026-12-11", "2026-12-14"]);
   });
 
   it("keeps a group total unavailable while retaining complete local balances", async () => {

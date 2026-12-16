@@ -80,10 +80,13 @@ To see the full divergence:
 - **Dashboard gains.** The web server prepares 1W through All Time together from
   one read per scope for All Accounts and saved portfolios. Startup, portfolio
   edits, and refreshes with changed prices prepare these ranges. The first
-  request on a cold scope can also prepare them. The web 1D gain uses the
-  chart's latest observed New York session. A holding still priced at an earlier
-  close contributes zero until its quote updates. Without an intraday
-  observation, the dashboard uses each holding's last available move.
+  request on a cold scope can also prepare them. The 1D headline and account
+  rows use the dashboard performance summaries from the previous weekday close
+  through the latest observed New York session. Without observations they use
+  the selected daily range. The 1D and 1W curves remove changes in contributed
+  capital at each point. Tooltips retain the balance, and the dotted line marks
+  the opening valuation. Top holdings suppress stale quotes' prior-session
+  moves.
 - **Background updates (#15).** The server refreshes prices every 5 minutes
   during NYSE/TSX hours and hourly otherwise. The first scheduled opening
   refresh targets 09:30:30 New York to allow opening prices to arrive. It skips

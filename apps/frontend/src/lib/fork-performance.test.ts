@@ -1,11 +1,7 @@
 import type { Holding, PerformanceResult } from "@/lib/types";
 import { describe, expect, it } from "vitest";
 
-import {
-  holdingsForSession,
-  performanceMoneyWeightedReturn,
-  summarizeDayChange,
-} from "./fork-performance";
+import { holdingsForSession, performanceMoneyWeightedReturn } from "./fork-performance";
 
 const baseResult = (): PerformanceResult => ({
   scope: { id: "account-1", currency: "CAD" },
@@ -80,32 +76,5 @@ describe("holdingsForSession", () => {
     expect(holdingsForSession(holdings)).toBe(holdings);
     expect(holdings[1].dayChange?.base).toBe(10);
     expect(holdings[1].dayChangePct).toBe(0.01);
-  });
-});
-
-describe("summarizeDayChange", () => {
-  it("sums each holding's last-session move against the value before it", () => {
-    // Over a weekend each holding still carries its last trading day's move.
-    const holdings = [
-      { dayChange: { local: 100, base: 100 } },
-      { dayChange: { local: -50, base: -40 } },
-      { dayChange: null }, // e.g. cash or a manual asset
-    ];
-
-    const summary = summarizeDayChange(holdings, 10060);
-
-    expect(summary?.amount).toBe(60);
-    expect(summary?.percent).toBeCloseTo(60 / 10000);
-  });
-
-  it("is unavailable when no holding has a day change", () => {
-    expect(summarizeDayChange([{ dayChange: null }, {}], 5000)).toBeNull();
-  });
-
-  it("has no percent when the prior value is not positive", () => {
-    expect(summarizeDayChange([{ dayChange: { local: 10, base: 10 } }], 10)).toEqual({
-      amount: 10,
-      percent: null,
-    });
   });
 });
