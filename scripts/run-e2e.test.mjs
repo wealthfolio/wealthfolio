@@ -51,10 +51,34 @@ const handoff = (childScript, separateGroup = false) => `
   ], { stdio: "inherit", detached: ${separateGroup} });
 `;
 
+const killFixtureProcess = (pid) => {
+  try {
+    process.kill(pid, "SIGKILL");
+  } catch (error) {
+    if (error.code !== "ESRCH") throw error;
+  }
+};
+
+const cleanupFixture = (server, childPid) => {
+  try {
+    // Killing just the supervisor leaves the launcher blocked in spawnSync.
+    if (server.pid > 1 && server.exitCode === null && server.signalCode === null) {
+      killFixtureProcess(-server.pid);
+    }
+    if (childPid) killFixtureProcess(childPid);
+  } finally {
+    // A child in a separate process group can outlive the group kill before it reports its PID.
+    server.stdin?.destroy();
+  }
+};
+
 const stopsTheChild = async (t, { separateGroup = true, signal = "SIGINT", platform } = {}) => {
-  const childScript = "console.log(process.pid); setInterval(() => {}, 1000);";
+  const childScript = `
+    process.stdin.on("end", () => process.exit(0)).resume();
+    console.log(process.pid);
+  `;
   const server = spawnServer(process.execPath, ["-e", handoff(childScript, separateGroup)], {
-    stdio: ["ignore", "pipe", "inherit"],
+    stdio: ["pipe", "pipe", "inherit"],
   });
   let childPid;
   try {
@@ -68,14 +92,7 @@ const stopsTheChild = async (t, { separateGroup = true, signal = "SIGINT", platf
     assert.throws(() => process.kill(childPid, 0), { code: "ESRCH" });
     childPid = undefined;
   } finally {
-    if (server.exitCode === null && server.signalCode === null) server.kill("SIGKILL");
-    if (childPid) {
-      try {
-        process.kill(childPid, "SIGKILL");
-      } catch {
-        // already stopped
-      }
-    }
+    cleanupFixture(server, childPid);
   }
 };
 
@@ -149,14 +166,7 @@ test(
       ]);
       childPid = undefined;
     } finally {
-      if (childPid) {
-        try {
-          process.kill(childPid, "SIGKILL");
-        } catch (error) {
-          if (error.code !== "ESRCH") throw error;
-        }
-      }
-      if (server.exitCode === null && server.signalCode === null) server.kill("SIGKILL");
+      cleanupFixture(server, childPid);
     }
   }),
 );
