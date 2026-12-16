@@ -459,9 +459,15 @@ impl AccountProjection {
         surfaces: &engine::ResolvedSurfaces,
         rows: &mut [WindowRows],
     ) -> Result<()> {
+        let active: BTreeSet<_> = rows
+            .iter()
+            .map(|row| AccountId::new(&row.account_id))
+            .filter(|id| self.group.accounts().contains(id))
+            .collect();
         let seed = self
             .state
             .as_ref()
+            .filter(|_| !active.is_empty())
             .map(|s| {
                 s.accounts
                     .iter()
@@ -474,11 +480,6 @@ impl AccountProjection {
             .group
             .project(&resolved.ledger, surfaces, self.state.take(), range)?;
         let r = self.group.resolved(&resolved.ledger, surfaces, range);
-        let active: BTreeSet<_> = rows
-            .iter()
-            .map(|row| AccountId::new(&row.account_id))
-            .filter(|id| self.group.accounts().contains(id))
-            .collect();
         if !active.is_empty() {
             let lots = engine::lot_records(&bundle, r.facts, &r.fx());
             let series = engine::value_window(
