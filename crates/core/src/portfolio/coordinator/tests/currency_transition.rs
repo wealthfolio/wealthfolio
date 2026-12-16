@@ -342,13 +342,10 @@ fx_rates:
     assert_eq!(h.rows("local")[0].total_value, expected);
 }
 
-#[tokio::test]
-async fn native_history_matches_portfolio_in_account_currency() {
-    use crate::portfolio::performance::{PerformanceService, PerformanceServiceTrait};
-    let mut count = 0;
+fn cash_receiver() -> Scenario {
     // The receiver has no position actions even though its cash transfer
     // links it to a sender with a security lot.
-    let cash_receiver: Scenario = serde_yaml::from_str(r#"
+    serde_yaml::from_str(r#"
 id: NATIVE-CASH-RECEIVER
 title: Cash sent by an account with investments
 policy: {base_currency: CAD, timezone: UTC, as_of: 2026-01-05}
@@ -362,13 +359,55 @@ activities:
   - {id: interest, account: receiver, type: INTEREST, date: 2026-01-04T10:00:00Z, amount: 2, currency: USD}
 quotes: [{asset: fund, day: 2026-01-01, close: 10, currency: CAD}]
 fx_rates: [{from: USD, to: CAD, day: 2026-01-01, rate: 1.3}]
-"#).unwrap();
+"#).unwrap()
+}
+
+#[tokio::test]
+async fn pending_transfer_partner_blocks_native_history_and_summary_until_recalculation() {
+    use crate::portfolio::performance::{
+        PerformanceService, PerformanceServiceTrait, PerformanceSummaryProfile,
+    };
+    let h = harness(cash_receiver().facts()).await;
+    h.coordinator
+        .run_job(request(), &SilentObserver)
+        .await
+        .unwrap();
+    let receiver = h.sources.accounts.get_by_id("receiver").unwrap();
+    let service = PerformanceService::new(
+        h.base_currency.clone(),
+        h.timezone.clone(),
+        h.sources.clone(),
+        h.valuation_repo.clone(),
+        h.lot_repo.clone(),
+        Arc::new(InMemorySettings::default()),
+    );
+    let read = |profile| service.account_performance(&receiver, None, None, profile);
+    let expected = read(None).await.unwrap().summary.amount;
+    h.store.mark(MarkerScope::Account("sender".into()), GENESIS);
+    for profile in [None, Some(PerformanceSummaryProfile::Summary)] {
+        let error = read(profile).await.unwrap_err();
+        assert_eq!(
+            error.public_error().error_code,
+            "ACCOUNT_PERFORMANCE_PENDING"
+        );
+    }
+    h.coordinator
+        .run_job(request(), &SilentObserver)
+        .await
+        .unwrap();
+    assert_eq!(read(None).await.unwrap().summary.amount, expected);
+}
+
+#[tokio::test]
+async fn native_history_matches_portfolio_in_account_currency() {
+    use crate::portfolio::performance::{PerformanceService, PerformanceServiceTrait};
+    let mut count = 0;
     let generated = crate::test_support::generate::scenario_yamls()
         .map(|yaml| serde_yaml::from_str::<Scenario>(&yaml).unwrap());
     for scenario in load_all_scenarios()
         .into_iter()
         .filter(|s| s.is_parity_eligible())
-        .chain([cash_receiver, adjustment_without_portfolio_fx()])
+        .chain([cash_receiver(), adjustment_without_portfolio_fx()])
         .chain(generated)
     {
         let facts = scenario.facts();
@@ -708,8 +747,11 @@ fx_rates: [{from: USD, to: CAD, day: 2026-01-01, rate: 1.3}]
     h.store.mark(MarkerScope::Prices("fund".into()), GENESIS);
     assert_eq!(read().await.unwrap().summary.amount, Some(dec!(15)));
     h.change_activities(vec![sale], vec![], &[], &facts.activities);
-    let pending = read().await;
-    assert!(pending.is_err_and(|e| e.to_string().contains("pending recalculation")));
+    let pending = read().await.unwrap_err();
+    assert_eq!(
+        pending.public_error().error_code,
+        "ACCOUNT_PERFORMANCE_PENDING"
+    );
     service
         .calculate_performance_history("account", "acc", None, None, None, None)
         .await

@@ -526,7 +526,7 @@ impl PerformanceService {
                         .get(&AccountId::new(id))
                         .is_some_and(|a| !a.archived)
                     {
-                        return Err(account_history_pending());
+                        return Err(Error::AccountPerformancePending);
                     }
                 }
             }

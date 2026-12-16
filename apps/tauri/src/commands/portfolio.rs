@@ -822,7 +822,7 @@ pub async fn calculate_performance_history(
                     .performance_service()
                     .account_performance(&account, start_date_opt, end_date_opt, None)
                     .await
-                    .map_err(|e| e.to_string());
+                    .map_err(|e| e.public_error().error_code);
             }
             (Some(account.tracking_mode), Some(account.account_type))
         } else {
@@ -1004,7 +1004,7 @@ pub async fn calculate_performance_summary(
                     .performance_service()
                     .account_performance(&account, start_date_opt, end_date_opt, Some(profile))
                     .await
-                    .map_err(|e| e.to_string());
+                    .map_err(|e| e.public_error().error_code);
             }
             (Some(account.tracking_mode), Some(account.account_type))
         } else {

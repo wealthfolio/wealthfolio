@@ -47,6 +47,7 @@ import {
   HoldingType,
   isLiabilityAccountType,
 } from "@/lib/constants";
+import { isAccountPerformancePending } from "@/lib/backend-error";
 import { accountAllTimeGain, performancePeriodPnl } from "@/lib/performance";
 import { getPerformanceDateRangeForRequest } from "@/lib/performance-date-range";
 import { QueryKeys } from "@/lib/query-keys";
@@ -488,6 +489,7 @@ const AccountPage = () => {
   const {
     data: performanceResponse,
     isLoading: isPerformanceHistoryLoading,
+    isRecalculating,
     hasErrors: hasPerformanceError,
     errorMessages: performanceErrorMessages,
   } = useCalculatePerformanceHistory({
@@ -497,7 +499,9 @@ const AccountPage = () => {
     trackingMode: isHoldingsMode ? "HOLDINGS" : "TRANSACTIONS",
   });
 
-  const accountPerformance = performanceResponse?.[0] || null;
+  const history = performanceResponse?.[0];
+  const accountPerformance =
+    history && history.scope.currency === account?.currency ? history : null;
 
   const { valuationHistory, isLoading: isValuationHistoryLoading } = useValuationHistory(
     dateRange,
@@ -621,13 +625,21 @@ const AccountPage = () => {
 
   const isAllTime = performanceDateRange === undefined;
   // The side panel always covers inception. ALL already has the same result.
-  const { data: lifetimeSummary } = usePerformanceSummary({
+  const needsSummary = !isAllTime && !isHoldingsMode && supportsPerformance;
+  const { data: lifetimeSummary, error: summaryError } = usePerformanceSummary({
     reportingCurrency: "account",
     itemId: account?.id ?? "",
-    enabled: !isAllTime && !isHoldingsMode && supportsPerformance,
+    enabled: needsSummary,
   });
-  const lifetime = isAllTime ? accountPerformance : lifetimeSummary;
-  const allTimePerformance = !supportsPerformance ? undefined : (lifetime ?? null);
+  const summaryPending = needsSummary && isAccountPerformancePending(summaryError);
+  const validSummary =
+    needsSummary &&
+    (!summaryError || summaryPending) &&
+    lifetimeSummary?.scope?.currency === account?.currency
+      ? lifetimeSummary
+      : null;
+  const lifetime = isAllTime ? accountPerformance : validSummary;
+  const allTimePerformance = supportsPerformance ? lifetime : undefined;
   const showAllTime = isAllTime && !isHoldingsMode;
   const gainLossAmountToDisplay = showAllTime
     ? accountAllTimeGain(metricsValuation, allTimePerformance)
@@ -1175,6 +1187,7 @@ const AccountPage = () => {
                   compact={showContributionLimitCard}
                   isLoading={isLoading}
                   isPerformanceLoading={isPerformanceHistoryLoading}
+                  isRecalculating={isRecalculating || summaryPending}
                   performanceError={hasPerformanceError ? performanceErrorMessages[0] : undefined}
                   hideBalanceEdit={isHoldingsMode || isLiabilityAccount}
                   balanceEditDisabled={isCurrentValuationLoading || Boolean(currentValuationError)}

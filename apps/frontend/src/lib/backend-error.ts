@@ -11,6 +11,7 @@ export const SYNC_IDENTITY_CHANGED = "SYNC_IDENTITY_CHANGED";
 // Backend identifiers are an API contract; translation keys belong to the UI.
 const ERROR_KEYS: Record<string, string> = {
   internal_error: "common:backendErrors.internal",
+  ACCOUNT_PERFORMANCE_PENDING: "common:globalEvents.calculatingPortfolioPerformance",
   invalid_input: "common:backendErrors.invalidInput",
   conflict: "common:backendErrors.conflict",
   not_found: "common:backendErrors.notFound",
@@ -82,6 +83,10 @@ export class BackendError extends Error {
   override toString(): string {
     return this.message;
   }
+}
+
+export function isAccountPerformancePending(error: unknown): boolean {
+  return error instanceof BackendError && error.errorCode === "ACCOUNT_PERFORMANCE_PENDING";
 }
 
 /** Normalize both HTTP error envelopes and Tauri CommandError payloads. */

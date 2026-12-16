@@ -23,6 +23,12 @@ afterEach(async () => {
 });
 
 describe("public backend errors", () => {
+  it("preserves pending account performance across HTTP and Tauri errors", () => {
+    const code = "ACCOUNT_PERFORMANCE_PENDING";
+    expect(backendError({ errorCode: code })?.errorCode).toBe(code);
+    expect(backendError(code)?.errorCode).toBe(code);
+  });
+
   it.each([
     ["SECRET_TOO_LARGE", "secretTooLarge"],
     ["SECRET_STORE_UNAVAILABLE", "secretStoreUnavailable"],

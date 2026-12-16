@@ -247,6 +247,10 @@ impl Error {
             }
             // Expected states, not faults: holdings are rebuilt for a moment
             // after each import, and some accounts lack the inputs to value them.
+            Self::AccountPerformancePending => PublicError::new(
+                "ACCOUNT_PERFORMANCE_PENDING",
+                "Account performance is being recalculated.",
+            ),
             Self::HoldingsPending(_) => PublicError::new(
                 "HOLDINGS_PENDING",
                 "Holdings are updating. Try again in a moment.",
@@ -342,6 +346,9 @@ pub enum Error {
 
     #[error("Holdings values are unavailable: {0}")]
     HoldingsUnavailable(String),
+
+    #[error("Account currency history is pending recalculation")]
+    AccountPerformancePending,
 
     #[error("Holdings are updating for accounts {0:?}")]
     HoldingsPending(Vec<String>),
