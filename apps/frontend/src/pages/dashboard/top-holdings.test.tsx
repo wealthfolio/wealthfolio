@@ -126,6 +126,12 @@ describe("TopHoldings", () => {
       },
       securityHolding("FULL", {}),
     ]);
+    const mixed = screen.getByRole("link", { name: /MIX/ });
+    expect(mixed.querySelector('[tabindex="0"]')).toBeNull();
+    expect(mixed).toHaveAccessibleDescription(
+      "Unrealized gain only. Excludes past sales and income.",
+    );
+    expect(screen.getByRole("link", { name: /FULL/ })).not.toHaveAttribute("aria-description");
     expect(screen.getByText("gain:20")).toBeInTheDocument();
     expect(screen.getByText("gain:381583.22")).toBeInTheDocument();
     expect(screen.queryByText("*")).not.toBeInTheDocument();

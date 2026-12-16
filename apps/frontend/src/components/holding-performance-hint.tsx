@@ -4,10 +4,15 @@ import { useTranslation } from "react-i18next";
 
 interface HoldingPerformanceHintProps {
   isFallback: boolean;
+  insideLink?: boolean;
   children: ReactElement;
 }
 
-export function HoldingPerformanceHint({ isFallback, children }: HoldingPerformanceHintProps) {
+export function HoldingPerformanceHint({
+  isFallback,
+  insideLink,
+  children,
+}: HoldingPerformanceHintProps) {
   const { t } = useTranslation();
   const [open, setOpen] = useState(false);
   if (!isFallback) return children;
@@ -16,7 +21,7 @@ export function HoldingPerformanceHint({ isFallback, children }: HoldingPerforma
     <Tooltip open={open} onOpenChange={setOpen}>
       <TooltipTrigger
         render={children}
-        tabIndex={0}
+        tabIndex={insideLink ? undefined : 0}
         onClick={(event) => {
           // The figure sits inside a row link on mobile. Only a tap on
           // this figure opens the explanation instead of following the link.
