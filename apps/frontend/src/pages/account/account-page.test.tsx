@@ -780,6 +780,7 @@ describe("AccountPage", () => {
   });
 
   it("marks an activity on its day in the configured time zone", async () => {
+    mockAccountPage([createAccount()]);
     // 03:00 UTC on Dec 1 is still Nov 30 in Chicago, the settings' zone.
     vi.mocked(searchActivities).mockResolvedValue({
       data: [createActivity("2026-12-01T03:00:00+00:00")],
