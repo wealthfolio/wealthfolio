@@ -34,7 +34,7 @@ export const usePerformanceSummary = ({
     // Unique query key based on the function and its parameters
     queryKey: [QueryKeys.PERFORMANCE_SUMMARY, itemId, { startDate, endDate, reportingCurrency }],
 
-    // The function that will fetch the data
+    meta: { accountPerformance: reportingCurrency === "account" },
     queryFn: () =>
       calculatePerformanceSummary({
         itemId,
