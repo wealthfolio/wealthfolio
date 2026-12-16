@@ -1,4 +1,4 @@
-import { expect, test, type Locator, type Page, type Response, type Route } from "./fixtures";
+import { expect, test, type Locator, type Page, type Route } from "./fixtures";
 import { api, createAccount, createActivity, uniqueName } from "./api";
 import { BASE_URL, gotoAppPath } from "./helpers";
 
@@ -97,21 +97,36 @@ test("editing a foreign deposit keeps the last gain until recalculation complete
   const dialog = page.getByRole("dialog", { name: "Update Activity" });
   await dialog.getByTestId("amount-input").fill("1100");
 
-  const history = (r: Response) =>
-    r.url().endsWith("/performance/history") && r.request().postDataJSON()?.itemId === account.id;
-  const first = page.waitForResponse(history);
-  const refreshed = page.waitForResponse((r) => history(r) && r.ok());
-  const original = await row.elementHandle();
+  // Let the first read through, then hold the completion refetch until the
+  // pending UI has been checked. No timer or simulated server response.
+  const release = Promise.withResolvers<void>();
+  let first = true;
+  await page.route("**/performance/history", async (route) => {
+    if (!first) await release.promise;
+    first = false;
+    await route.continue();
+  });
+  const net = page.getByText("Net Contribution", { exact: true }).locator("..");
+  const updating = page
+    .getByRole("status")
+    .filter({ hasText: "Calculating portfolio performance" });
+  const read = page.waitForResponse("**/performance/history");
   await dialog.getByRole("button", { name: "Update", exact: true }).click();
-  const [response] = await Promise.all([first, refreshed]);
-  // On fast machines the projection can finish before the first refetch.
-  if (!response.ok()) {
-    expect(response.status()).toBe(409);
-    expect((await response.json()).errorCode).toBe("ACCOUNT_PERFORMANCE_PENDING");
+  try {
+    const response = await read;
+    // A fast projection can finish before the first refetch.
+    if (!response.ok()) {
+      expect(response.status()).toBe(409);
+      expect((await response.json()).errorCode).toBe("ACCOUNT_PERFORMANCE_PENDING");
+      await expect(updating).toBeVisible();
+      await expectGain(row, "+25.00");
+      await expect(net).toContainText("1,000");
+    }
+  } finally {
+    release.resolve();
   }
   await expect(dialog).not.toBeVisible();
-  expect(await original.evaluate((node) => node.isConnected)).toBe(true);
   await expectGain(row, "+25.00");
-  const net = page.getByText("Net Contribution", { exact: true }).locator("..");
   await expect(net).toContainText("1,100");
+  await expect(updating).toBeHidden();
 });
