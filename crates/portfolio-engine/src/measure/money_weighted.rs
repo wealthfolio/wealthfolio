@@ -5,7 +5,7 @@ use rust_decimal::Decimal;
 use crate::arith;
 use crate::model::*;
 
-use super::twr::{contributed, funded_index};
+use super::twr::{annualize, contributed, funded_index};
 use super::{PeriodFlow, MIN_RETURN_BASE};
 
 /// Money-weighted return over a history: the internal rate of return, the
@@ -15,9 +15,8 @@ use super::{PeriodFlow, MIN_RETURN_BASE};
 /// previous close, as the time-weighted step does (`prev + inflow` is its
 /// base); a withdrawal counts until the close of the day it leaves.
 pub(super) struct MoneyWeighted {
-    /// The day the measurement opens, after any rebase: the yearly rate
-    /// counts from it.
-    pub(super) start: Option<NaiveDate>,
+    /// The interval used in the solve, excluding idle days after a full exit.
+    interval: Option<(NaiveDate, NaiveDate)>,
     pub(super) period: Option<Decimal>,
     pub(super) reason: Option<QualityNote>,
     pub(super) series: Vec<SeriesPoint>,
@@ -34,9 +33,14 @@ pub(super) struct DietzPoint {
 }
 
 impl MoneyWeighted {
+    pub(super) fn annualized(&self) -> Option<Decimal> {
+        let (start, end) = self.interval?;
+        annualize(start, end, self.period)
+    }
+
     pub(super) fn unavailable(reason: QualityNote) -> Self {
         Self {
-            start: None,
+            interval: None,
             period: None,
             reason: Some(reason),
             series: Vec::new(),
@@ -432,8 +436,20 @@ pub(super) fn money_weighted_return(
         ),
     };
     plot(&mut series, first.date, &last);
+    let mut exited_on =
+        (!opening_outflow.is_zero() && first.total_value_base.is_zero()).then_some(first.date);
     for (index, (pair, flow)) in scoped.windows(2).zip(scoped_flows).enumerate() {
         let (prev, curr) = (&pair[0], &pair[1]);
+        // Extending the IRR horizon after all capital left would compound
+        // the gain on money no longer invested. Carry the exit point until
+        // another flow or balance resumes the original cash-flow history.
+        let empty =
+            curr.total_value_base.is_zero() && !curr.value_status.is_unavailable_for_returns();
+        if exited_on.is_some() && empty && flow.inflow.is_zero() && flow.outflow.is_zero() {
+            plot(&mut series, curr.date, &last);
+            continue;
+        }
+        exited_on = (empty && !flow.outflow.is_zero()).then_some(curr.date);
         push(&mut terms, day_of(prev.date), flow.inflow);
         push(&mut terms, day_of(curr.date), -flow.outflow);
         let is_last = curr.date == scoped[scoped.len() - 1].date;
@@ -445,7 +461,7 @@ pub(super) fn money_weighted_return(
                 curr.date,
                 &Err(QualityNote::MoneyWeightedNoCapital),
             );
-        } else if include_series || is_last {
+        } else if include_series || is_last || exited_on.is_some() {
             last = solve_at(&terms, curr, seed_of(step_points.get(index)));
             plot(&mut series, curr.date, &last);
         }
@@ -456,7 +472,7 @@ pub(super) fn money_weighted_return(
         Err(reason) => (None, Some(reason)),
     };
     MoneyWeighted {
-        start: Some(origin),
+        interval: Some((origin, exited_on.unwrap_or(scoped[scoped.len() - 1].date))),
         period,
         reason,
         series: if period.is_some() { series } else { Vec::new() },
