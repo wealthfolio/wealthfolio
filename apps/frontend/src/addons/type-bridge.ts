@@ -13,6 +13,7 @@ import type {
   ActivityCreate,
   ActivityDetails,
   ActivityImport,
+  ActivitySearchResponse,
   ActivityUpdate,
   Asset,
   CheckHoldingsImportResult,
@@ -291,7 +292,9 @@ export interface InternalHostAPI {
   updateAccount(account: unknown): Promise<Account>;
 
   // Activity management
-  searchActivities: SDKHostAPI["activities"]["search"];
+  searchActivities: (
+    ...args: Parameters<SDKHostAPI["activities"]["search"]>
+  ) => Promise<ActivitySearchResponse>;
   createActivity(activity: ActivityCreate): Promise<Activity>;
   updateActivity(activity: ActivityUpdate): Promise<Activity>;
   saveActivities(request: ActivityBulkMutationRequest): Promise<ActivityBulkMutationResult>;
