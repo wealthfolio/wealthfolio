@@ -1690,7 +1690,7 @@ mod migration_tests {
         ))
         .unwrap();
         let count = |sql| conn.query_row(sql, [], |r| r.get::<_, i64>(0)).unwrap();
-        assert_eq!(count("SELECT COUNT(*) FROM daily_account_valuation WHERE external_flow_source_base='CASH_AMOUNT' AND value_status_base='UNAVAILABLE' AND basis_status_base='UNKNOWN' AND external_flow_source IS NULL AND value_status IS NULL AND basis_status IS NULL AND external_inflow IS NULL AND external_outflow IS NULL"),5);
+        assert_eq!(count("SELECT COUNT(*) FROM daily_account_valuation WHERE external_flow_source_base='CASH_AMOUNT' AND value_status_base='UNAVAILABLE' AND basis_status_base='UNKNOWN' AND external_flow_source IS NULL AND value_status IS NULL AND basis_status IS NULL AND external_inflow IS NULL AND external_outflow IS NULL AND performance_cost_basis IS NULL"),5);
         assert_eq!(count("SELECT COUNT(*) FROM projection_state"), 2);
         assert_eq!(count("SELECT version FROM projection_state WHERE scope='foreign' AND dirty_from='0001-01-01'"),6);
         assert_eq!(

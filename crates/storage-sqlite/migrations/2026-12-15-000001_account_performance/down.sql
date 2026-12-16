@@ -1,3 +1,4 @@
+ALTER TABLE daily_account_valuation DROP COLUMN performance_cost_basis;
 ALTER TABLE daily_account_valuation DROP COLUMN performance_net_contribution;
 ALTER TABLE daily_account_valuation DROP COLUMN basis_status;
 ALTER TABLE daily_account_valuation DROP COLUMN value_status;

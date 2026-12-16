@@ -665,6 +665,7 @@ mod tests {
                     value_status: ValuationStatus::Unavailable,
                     basis_status: BasisStatus::Unknown,
                     net_contribution: Decimal::new(11845, 2),
+                    cost_basis: Decimal::new(120, 0),
                 },
             ),
             id: format!("acc1_{}", date(day)),
@@ -1029,6 +1030,12 @@ mod tests {
             })
             .collect();
         assert_eq!(valued, vec![date(2), date(3), date(4), date(6)]);
+        let latest = valuations.get_latest_valuations(&["acc1".into()]).unwrap();
+        assert_eq!(latest[0].valuation_date, date(6));
+        assert_eq!(
+            latest[0].account_performance,
+            valuation(6, 1).account_performance
+        );
         assert_eq!(
             store.last_valued_days().unwrap().get("acc1"),
             Some(&date(6))

@@ -284,7 +284,7 @@ impl ValuationRepositoryTrait for ValuationRepository {
                     net_contribution_base, external_inflow_base, external_outflow_base, \
                     external_flow_source_base, performance_eligible_value_base, value_status_base, \
                     basis_status_base, calculated_at, external_inflow, external_outflow, \
-                    external_flow_source, value_status, basis_status, performance_net_contribution, \
+                    external_flow_source, value_status, basis_status, performance_net_contribution, performance_cost_basis, \
                     ROW_NUMBER() OVER (PARTITION BY account_id ORDER BY valuation_date DESC) as rn \
                 FROM {} \
                 WHERE account_id IN ({}) \
@@ -297,7 +297,7 @@ impl ValuationRepositoryTrait for ValuationRepository {
                 net_contribution_base, external_inflow_base, external_outflow_base, \
                 external_flow_source_base, performance_eligible_value_base, value_status_base, \
                 basis_status_base, calculated_at, external_inflow, external_outflow, \
-                external_flow_source, value_status, basis_status, performance_net_contribution \
+                external_flow_source, value_status, basis_status, performance_net_contribution, performance_cost_basis \
             FROM RankedValuations \
             WHERE rn = 1",
             "daily_account_valuation", // Use direct table name string
