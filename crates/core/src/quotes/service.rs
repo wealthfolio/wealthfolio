@@ -2377,12 +2377,11 @@ where
             let Some(asset) = assets_by_id.get(asset_id) else {
                 continue;
             };
-            // FX assets have no positions in the holdings sense: currency conversion
-            // needs them whenever foreign-currency activities exist, so they are never
-            // marked inactive here. A market FX pair whose sync state carries a
-            // closed date is reactivated, or incremental sync would keep skipping it.
+            // FX pairs have no holding-based positions. Repair stale closed dates
+            // only for active market pairs so incremental sync can fetch them.
             if asset.kind == AssetKind::Fx {
-                if asset.quote_mode == QuoteMode::Market
+                if asset.is_active
+                    && asset.quote_mode == QuoteMode::Market
                     && (!sync_state.is_active || sync_state.position_closed_date.is_some())
                 {
                     debug!("Reactivating FX asset {} (stale closed date)", asset_id);
