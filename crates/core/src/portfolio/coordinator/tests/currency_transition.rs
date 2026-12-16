@@ -54,6 +54,54 @@ async fn switching_base_currency_rebuilds_all_historical_rows_and_flows() {
         .period
         .is_some_and(|value| value != Decimal::ZERO));
 
+    use crate::portfolio::performance::{
+        PerformanceService, PerformanceServiceTrait, PerformanceSummaryProfile,
+    };
+    let service = PerformanceService::new(
+        harness.base_currency.clone(),
+        harness.timezone.clone(),
+        harness.sources.clone(),
+        harness.valuation_repo.clone(),
+        harness.lot_repo.clone(),
+        Arc::new(InMemorySettings::default()),
+    );
+    let account = harness.sources.accounts.get_by_id("acc-1").unwrap();
+    let default = service
+        .calculate_performance_history("account", &account.id, None, None, None, None)
+        .await
+        .unwrap();
+    assert_eq!(default.scope.currency, "USD");
+    let native = service
+        .account_performance(&account, None, None, None)
+        .await
+        .unwrap();
+    assert_eq!(native.scope.currency, "CAD");
+    // An edit can arrive before the background refold. Never label old
+    // CAD facts as EUR or block the portfolio's independent USD result.
+    let mut edited = account.clone();
+    edited.currency = "EUR".into();
+    let error = service
+        .account_performance(&edited, None, None, None)
+        .await
+        .unwrap_err();
+    assert!(error.to_string().contains("pending recalculation"));
+    assert_eq!(
+        service
+            .calculate_performance_history("account", &account.id, None, None, None, None)
+            .await
+            .unwrap(),
+        default
+    );
+
+    let bounded = service
+        .account_performance(
+            &account,
+            Some(flow_day),
+            None,
+            Some(PerformanceSummaryProfile::Summary),
+        )
+        .await
+        .unwrap();
     *harness.base_currency.write().unwrap() = "CAD".to_string();
     let report = harness
         .coordinator
@@ -112,6 +160,26 @@ async fn switching_base_currency_rebuilds_all_historical_rows_and_flows() {
             .unwrap()
             .external_inflow_base,
         dec!(200)
+    );
+    let fresh = service
+        .calculate_performance_history("account", &account.id, None, None, None, None)
+        .await
+        .unwrap();
+    assert_eq!(native, fresh);
+    assert_eq!(
+        bounded,
+        service
+            .calculate_performance_summary(
+                "account",
+                &account.id,
+                Some(flow_day),
+                None,
+                None,
+                None,
+                PerformanceSummaryProfile::Summary
+            )
+            .await
+            .unwrap()
     );
     let (history, after_performance) = scope_reads(&harness, &scope).await;
     assert!(history
@@ -173,15 +241,10 @@ fx_rates:
         Some(RebuildPlan::Refold { from }) if from > GENESIS
     ));
     assert_eq!(h.rows("acc").last().unwrap().valuation_date, added_on);
-    let lots =
-        rows::account_lots(&h.lot_repo.get_all_lots_for_account("acc").await.unwrap()).unwrap();
-    let disposals = rows::account_disposals(
-        &h.lot_repo
-            .get_lot_disposals_for_account("acc")
-            .await
-            .unwrap(),
-    )
-    .unwrap();
+    let engine = rows::measure_engine(&h.sources, &["acc".into()], "USD", "UTC", added_on).unwrap();
+    let bundle = engine.project().unwrap();
+    let lots = engine.lots(&bundle);
+    let disposals = bundle.disposals;
     assert_eq!(lots.len(), 1);
     assert!(lots[0].is_closed());
     assert_eq!(lots[0].fee_allocated_base, dec!(2.4));
@@ -225,7 +288,7 @@ fx_rates:
 }
 
 #[tokio::test]
-async fn missing_native_lot_does_not_block_portfolio_revaluation() {
+async fn missing_native_day_is_unavailable_and_does_not_block_portfolio_revaluation() {
     let s: Scenario = serde_yaml::from_str(r#"
 id: NATIVE-MISSING
 title: Missing supplementary facts
@@ -245,16 +308,9 @@ fx_rates:
         .run_job(request(), &SilentObserver)
         .await
         .unwrap();
-    let mut lots = h
-        .lot_repo
-        .get_all_lots_for_account("foreign")
-        .await
-        .unwrap();
-    assert!(lots[0].account_performance.take().is_some());
-    h.lot_repo
-        .replace_lots_for_account("foreign", &lots)
-        .await
-        .unwrap();
+    let mut rows = h.rows("foreign");
+    rows[0].account_performance = None;
+    assert!(rows::account_series(&rows).is_err());
     h.store.mark(MarkerScope::Prices("fund".into()), GENESIS);
     let run = h
         .coordinator
@@ -266,5 +322,268 @@ fx_rates:
         plan_of(&run, "local"),
         Some(RebuildPlan::Revalue { .. })
     ));
-    assert!(rows::account_series(&h.rows("foreign")).is_err());
+    assert!(rows::account_series(&h.rows("foreign")).is_ok());
+}
+
+#[tokio::test]
+async fn native_history_matches_portfolio_in_account_currency() {
+    use crate::portfolio::performance::{PerformanceService, PerformanceServiceTrait};
+    let mut count = 0;
+    // The receiver has no position actions even though its cash transfer
+    // links it to a sender with a security lot.
+    let cash_receiver: Scenario = serde_yaml::from_str(r#"
+id: NATIVE-CASH-RECEIVER
+title: Cash sent by an account with investments
+policy: {base_currency: CAD, timezone: UTC, as_of: 2026-01-05}
+accounts: [{id: sender, currency: CAD}, {id: receiver, currency: USD}]
+assets: [{id: fund, quote_ccy: CAD}]
+activities:
+  - {id: dep, account: sender, type: DEPOSIT, date: 2026-01-01T09:00:00Z, amount: 500, currency: CAD}
+  - {id: buy, account: sender, type: BUY, asset: fund, date: 2026-01-01T10:00:00Z, currency: CAD, quantity: 1, unit_price: 10, amount: 10}
+  - {id: out, account: sender, type: TRANSFER_OUT, date: 2026-01-02T09:00:00Z, amount: 130, currency: CAD, source_group_id: pair}
+  - {id: in, account: receiver, type: TRANSFER_IN, date: 2026-01-02T10:00:00Z, amount: 100, currency: USD, source_group_id: pair}
+  - {id: interest, account: receiver, type: INTEREST, date: 2026-01-04T10:00:00Z, amount: 2, currency: USD}
+quotes: [{asset: fund, day: 2026-01-01, close: 10, currency: CAD}]
+fx_rates: [{from: USD, to: CAD, day: 2026-01-01, rate: 1.3}]
+"#).unwrap();
+    let generated = crate::test_support::generate::scenario_yamls()
+        .map(|yaml| serde_yaml::from_str::<Scenario>(&yaml).unwrap());
+    for scenario in load_all_scenarios()
+        .into_iter()
+        .filter(|s| s.is_parity_eligible())
+        .chain([cash_receiver])
+        .chain(generated)
+    {
+        let facts = scenario.facts();
+        for account in facts
+            .accounts
+            .iter()
+            .filter(|a| !a.is_archived && a.currency != facts.base_currency)
+        {
+            let mut expected = facts.clone();
+            expected.base_currency = account.currency.clone();
+            // A holdings snapshot supplies user observations in both currencies.
+            // The reference portfolio must receive its own base amounts.
+            for snapshot in expected
+                .observed_snapshots
+                .iter_mut()
+                .filter(|s| s.account_id == account.id)
+            {
+                snapshot.base_currency = Some(account.currency.clone());
+                snapshot.net_contribution_base = snapshot.net_contribution;
+                snapshot.cash_total_base_currency = snapshot.cash_total_account_currency;
+                for position in snapshot.positions.values_mut() {
+                    position.cost_basis_base = position.cost_basis_account;
+                }
+            }
+            let read = |input, native: bool| async move {
+                let h = harness(input).await;
+                let report = h
+                    .coordinator
+                    .run_job(request(), &SilentObserver)
+                    .await
+                    .unwrap();
+                assert!(report.failures.is_empty());
+                let service = PerformanceService::new(
+                    h.base_currency.clone(),
+                    h.timezone.clone(),
+                    h.sources.clone(),
+                    h.valuation_repo.clone(),
+                    h.lot_repo.clone(),
+                    Arc::new(InMemorySettings::default()),
+                );
+                if native {
+                    service
+                        .account_performance(account, None, None, None)
+                        .await
+                        .unwrap()
+                } else {
+                    service
+                        .calculate_performance_history(
+                            "account",
+                            &account.id,
+                            None,
+                            None,
+                            None,
+                            None,
+                        )
+                        .await
+                        .unwrap()
+                }
+            };
+            let actual = read(facts.clone(), true).await;
+            let fresh = read(expected, false).await;
+            assert_eq!(actual, fresh, "{}", scenario.id);
+            count += 1;
+        }
+    }
+    assert!(count > 0);
+    eprintln!("Verified {count} foreign account histories");
+}
+
+#[tokio::test]
+async fn native_return_of_capital_can_realize_in_only_one_currency() {
+    use crate::portfolio::performance::{PerformanceService, PerformanceServiceTrait};
+    for (currency, realized, gain) in [("USD", dec!(0), dec!(5)), ("EUR", dec!(10), dec!(16.5))] {
+        let scenario: Scenario = serde_yaml::from_str(&format!(r#"
+id: NATIVE-ROC
+title: A full distribution creates a disposal in only one reporting currency
+policy: {{base_currency: CAD, timezone: UTC, as_of: 2026-01-03}}
+accounts: [{{id: acc, currency: USD}}]
+assets: [{{id: fund, quote_ccy: {currency}}}]
+activities:
+  - {{id: deposit, account: acc, type: DEPOSIT, amount: 100, currency: {currency}, date: 2026-01-01T09:00:00Z}}
+  - {{id: buy, account: acc, type: BUY, asset: fund, quantity: 1, unit_price: 100, amount: 100, currency: {currency}, date: 2026-01-01T10:00:00Z}}
+  - {{id: roc, account: acc, type: DIVIDEND, subtype: RETURN_OF_CAPITAL, asset: fund, amount: 100, currency: {currency}, date: 2026-01-03T10:00:00Z}}
+quotes:
+  - {{asset: fund, day: 2026-01-01, close: 100, currency: {currency}}}
+  - {{asset: fund, day: 2026-01-03, close: 5, currency: {currency}}}
+fx_rates:
+  - {{from: USD, to: CAD, day: 2026-01-01, rate: 1.30}}
+  - {{from: USD, to: CAD, day: 2026-01-03, rate: 1.40}}
+  - {{from: EUR, to: USD, day: 2026-01-01, rate: 1.20}}
+  - {{from: EUR, to: USD, day: 2026-01-03, rate: 1.30}}
+  - {{from: EUR, to: CAD, day: 2026-01-01, rate: 1.50}}
+  - {{from: EUR, to: CAD, day: 2026-01-03, rate: 1.50}}
+"#)).unwrap();
+        let h = harness(scenario.facts()).await;
+        let run = h
+            .coordinator
+            .run_job(request(), &SilentObserver)
+            .await
+            .unwrap();
+        assert!(run.failures.is_empty(), "{:?}", run.failures);
+        let service = PerformanceService::new(
+            h.base_currency.clone(),
+            h.timezone.clone(),
+            h.sources.clone(),
+            h.valuation_repo.clone(),
+            h.lot_repo.clone(),
+            Arc::new(InMemorySettings::default()),
+        );
+        let account = h.sources.accounts.get_by_id("acc").unwrap();
+        let result = service
+            .account_performance(&account, None, None, None)
+            .await
+            .unwrap();
+        assert_eq!(result.attribution.realized_pnl, realized);
+        assert_eq!(result.summary.amount, Some(gain));
+    }
+}
+
+#[tokio::test]
+async fn native_revaluation_keeps_historical_contributions_at_market_fx() {
+    let s: Scenario = serde_yaml::from_str(r#"
+id: NATIVE-CASH
+title: A later price update must preserve third-currency cash flows
+policy: {base_currency: CAD, timezone: UTC, as_of: 2026-01-05}
+accounts: [{id: acc, currency: USD}]
+assets: [{id: fund, quote_ccy: USD}]
+activities:
+  - {id: dep, account: acc, type: DEPOSIT, date: 2026-01-01T09:00:00Z, amount: 100, currency: EUR, fx_rate: 1.25}
+  - {id: buy, account: acc, type: BUY, asset: fund, date: 2026-01-01T10:00:00Z, currency: USD, quantity: 1, unit_price: 10, amount: 10}
+  - {id: out, account: acc, type: WITHDRAWAL, date: 2026-01-02T09:00:00Z, amount: 10, currency: EUR, fx_rate: 1.25}
+quotes:
+  - {asset: fund, day: 2026-01-01, close: 10, currency: USD}
+fx_rates:
+  - {from: EUR, to: USD, day: 2026-01-01, rate: 1.2}
+  - {from: USD, to: CAD, day: 2026-01-01, rate: 1.5}
+"#).unwrap();
+    let h = harness(s.facts()).await;
+    let run = h
+        .coordinator
+        .run_job(request(), &SilentObserver)
+        .await
+        .unwrap();
+    assert!(run.failures.is_empty());
+    let before = rows::account_series(&h.rows("acc")).unwrap();
+    let days = &before[&engine::model::AccountId::new("acc")].days;
+    assert_eq!(days.last().unwrap().net_contribution_base, dec!(108));
+    h.store
+        .mark(MarkerScope::Prices("fund".into()), days[3].date);
+    let run = h
+        .coordinator
+        .run_job(request(), &SilentObserver)
+        .await
+        .unwrap();
+    assert!(run.failures.is_empty());
+    assert!(matches!(
+        plan_of(&run, "acc"),
+        Some(RebuildPlan::Revalue { .. })
+    ));
+    let after = rows::account_series(&h.rows("acc")).unwrap();
+    assert_eq!(
+        after[&engine::model::AccountId::new("acc")]
+            .days
+            .last()
+            .unwrap()
+            .net_contribution_base,
+        dec!(108)
+    );
+    assert_eq!(before, after);
+}
+
+#[tokio::test]
+async fn native_revaluation_matches_a_fresh_build_after_a_transfer_or_holdings_change() {
+    for (fixture, account, expected_inflow) in [
+        ("NOM-TXF-02", "acc-b", dec!(1100)),
+        ("PERF-HOLD-01", "acc-h", dec!(300)),
+    ] {
+        let mut facts = scenario(fixture).facts();
+        facts.base_currency = "CAD".into();
+        if fixture == "NOM-TXF-02" {
+            facts
+                .accounts
+                .iter_mut()
+                .find(|a| a.id == "acc-a")
+                .unwrap()
+                .currency = "CAD".into();
+        }
+        let first = facts.quotes[0].clone();
+        facts.fx_rates.push(crate::fx::ExchangeRate {
+            id: "usd-cad".into(),
+            from_currency: "USD".into(),
+            to_currency: "CAD".into(),
+            rate: dec!(1.3),
+            source: "MANUAL".into(),
+            timestamp: first.timestamp - chrono::Duration::days(2),
+        });
+        let live = harness(facts.clone()).await;
+        let report = live
+            .coordinator
+            .run_job(request(), &SilentObserver)
+            .await
+            .unwrap();
+        assert!(report.failures.is_empty());
+        let mut late = first;
+        late.id = "late".into();
+        late.timestamp += chrono::Duration::days(8);
+        late.close = dec!(125);
+        live.add_quotes(vec![late.clone()]);
+        let report = live
+            .coordinator
+            .run_job(request(), &SilentObserver)
+            .await
+            .unwrap();
+        assert!(report.failures.is_empty());
+        assert!(matches!(
+            plan_of(&report, account),
+            Some(RebuildPlan::Revalue { .. })
+        ));
+        facts.quotes.push(late);
+        let fresh = harness(facts).await;
+        let report = fresh
+            .coordinator
+            .run_job(request(), &SilentObserver)
+            .await
+            .unwrap();
+        assert!(report.failures.is_empty());
+        let actual = rows::account_series(&live.rows(account)).unwrap();
+        assert_eq!(actual, rows::account_series(&fresh.rows(account)).unwrap());
+        let days = &actual[&engine::model::AccountId::new(account)].days;
+        assert!(
+            days.iter().any(|d| d.flow.inflow_base == expected_inflow),
+            "{fixture}"
+        );
+    }
 }

@@ -599,7 +599,6 @@ mod tests {
 
     fn lot(id: &str) -> LotRecord {
         LotRecord {
-            account_performance: None,
             id: id.to_string(),
             account_id: "acc1".to_string(),
             asset_id: "AAPL".to_string(),
@@ -633,7 +632,6 @@ mod tests {
 
     fn disposal(id: &str) -> LotDisposal {
         LotDisposal {
-            account_performance: None,
             id: id.to_string(),
             lot_id: "lot-1".to_string(),
             account_id: "acc1".to_string(),
@@ -659,7 +657,16 @@ mod tests {
 
     fn valuation(day: u32, total: i64) -> DailyAccountValuation {
         DailyAccountValuation {
-            account_performance: Some("native-day".into()),
+            account_performance: Some(
+                wealthfolio_core::portfolio::valuation::AccountPerformanceDay {
+                    inflow: Decimal::new(12345, 2),
+                    outflow: Decimal::from(5),
+                    source: ExternalFlowSource::CashAmount,
+                    value_status: ValuationStatus::Unavailable,
+                    basis_status: BasisStatus::Unknown,
+                    net_contribution: Decimal::new(11845, 2),
+                },
+            ),
             id: format!("acc1_{}", date(day)),
             account_id: "acc1".to_string(),
             valuation_date: date(day),
@@ -1016,7 +1023,8 @@ mod tests {
             .unwrap()
             .iter()
             .map(|v| {
-                assert_eq!(v.account_performance.as_deref(), Some("native-day"));
+                assert_eq!(v.account_performance, valuation(1, 1).account_performance);
+                assert_eq!(v.value_status, ValuationStatus::Complete);
                 v.valuation_date
             })
             .collect();
@@ -2402,7 +2410,7 @@ mod tests {
                     "INSERT INTO daily_account_valuation (id, account_id, valuation_date, \
                      account_currency, base_currency, fx_rate_to_base, cash_balance, \
                      investment_market_value, total_value, cost_basis, net_contribution, \
-                     external_flow_source, value_status, basis_status) \
+                     external_flow_source_base, value_status_base, basis_status_base) \
                      VALUES ('{account}-{day}', '{account}', '2025-01-0{day}', 'USD', 'USD', '1', \
                      '0', '0', '0', '0', '0', 'NO_FLOW', '{status}', 'COMPLETE')"
                 ),
@@ -2410,6 +2418,11 @@ mod tests {
         }
 
         let mut conn = get_connection(&db.pool).unwrap();
+        // This historical migration reads the portfolio status under its original name.
+        conn.batch_execute(include_str!(
+            "../../../migrations/2026-12-15-000001_account_performance/down.sql"
+        ))
+        .unwrap();
         conn.batch_execute(include_str!(
             "../../../migrations/2026-11-23-000001_revalue_unquoted_positions/up.sql"
         ))
