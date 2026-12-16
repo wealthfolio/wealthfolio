@@ -675,13 +675,57 @@ describe("DashboardContent", () => {
     expect(screen.getByText(`gain-percent:${25 / 1100}`)).toBeInTheDocument();
   });
 
+  it("drops the prior session's moves as soon as the first opening observation arrives", () => {
+    uiMocks.intervalCode = "1D";
+    mockUseSettingsContext.mockReturnValue({
+      settings: { baseCurrency: "USD", timezone: "Pacific/Auckland" },
+    } as ReturnType<typeof useSettingsContext>);
+    mockUseValuationHistory.mockReturnValue({ valuationHistory: [], isLoading: false });
+    const setQuotes = (asOfDate: string, change: number) =>
+      mockUseHoldings.mockReturnValue({
+        holdings: [
+          { holdingType: "security", asOfDate, dayChange: { local: change, base: change } },
+          { holdingType: "security", asOfDate: "2026-12-11", dayChange: { local: -50, base: -50 } },
+        ],
+        isLoading: false,
+        isComplete: true,
+      } as unknown as ReturnType<typeof useHoldings>);
+    const observations = [
+      { timestamp: "2026-12-14T14:30:30Z", totalValueBase: 1000, netContributionBase: 900 },
+    ];
+    mockUseQuery.mockImplementation(
+      (options) =>
+        ({
+          isLoading: false,
+          data: options.queryKey[1] === "intraday" ? observations : undefined,
+        }) as ReturnType<typeof useQuery>,
+    );
+
+    mockCurrentValuation(1000);
+    setQuotes("2026-12-11", -20);
+    const { rerender } = render(<DashboardContent />);
+    const chart = screen.getByTestId("history-chart");
+    expect(screen.getByText("gain-amount:0")).toBeInTheDocument();
+    expect(screen.getByText("gain-percent:0")).toBeInTheDocument();
+    expect(chart).toHaveAttribute("data-reference-value", "1000");
+
+    mockCurrentValuation(1010);
+    setQuotes("2026-12-14", 10);
+    rerender(<DashboardContent />);
+    expect(screen.getByText("balance:1010")).toBeInTheDocument();
+    expect(screen.getByText("gain-amount:10")).toBeInTheDocument();
+    expect(screen.getByText("gain-percent:0.01")).toBeInTheDocument();
+    expect(chart).toHaveAttribute("data-reference-value", "1000");
+    expect(vi.mocked(AccountsSummary).mock.calls.at(-1)?.[0].sessionDate).toBe("2026-12-14");
+  });
+
   it("sums holdings' last-session moves for 1D instead of the flat weekend period", () => {
     uiMocks.intervalCode = "1D";
     mockCurrentValuation(1030);
     mockUseHoldings.mockReturnValue({
       holdings: [
-        { holdingType: "security", dayChange: { local: 20, base: 20 } },
-        { holdingType: "security", dayChange: { local: 10, base: 10 } },
+        { holdingType: "security", asOfDate: "2026-10-02", dayChange: { local: 20, base: 20 } },
+        { holdingType: "security", asOfDate: "2026-10-02", dayChange: { local: 10, base: 10 } },
       ],
       isLoading: false,
       isComplete: true,

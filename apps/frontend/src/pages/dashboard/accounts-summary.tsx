@@ -413,6 +413,7 @@ export const AccountsSummary = React.memo(
     dateRange,
     isAllTime,
     isDayChange = false,
+    sessionDate,
     loadDetails = true,
     currentAccountValuations: currentAccountValuationsProp,
     isLoadingCurrentValuations: isLoadingCurrentValuationsProp,
@@ -420,8 +421,9 @@ export const AccountsSummary = React.memo(
     accountIds?: string[];
     dateRange?: DateRange;
     isAllTime?: boolean;
-    /** 1D: sum each holding's last-session move instead of period performance. */
+    /** 1D uses holding moves for the observed session. */
     isDayChange?: boolean;
+    sessionDate?: string;
     loadDetails?: boolean;
     currentAccountValuations?: CurrentAccountValuation[];
     isLoadingCurrentValuations?: boolean;
@@ -499,6 +501,7 @@ export const AccountsSummary = React.memo(
 
     const { periodGains, isLoadingPerformanceQueries } = useAccountPeriodGains({
       isDayChange,
+      sessionDate,
       loadDetails,
       performanceScopes,
       performanceSummaries,

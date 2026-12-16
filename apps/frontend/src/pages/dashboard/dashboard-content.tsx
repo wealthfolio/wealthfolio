@@ -9,6 +9,7 @@ import { useHoldings } from "@/hooks/use-holdings";
 import { HoldingsScopeNotice } from "@/components/holdings-scope-notice";
 import { useValuationHistory } from "@/hooks/use-valuation-history";
 import { HoldingType, isAlternativeAssetKind } from "@/lib/constants";
+import { holdingsForSession } from "@/lib/fork-performance";
 import { QueryKeys } from "@/lib/query-keys";
 import { useSettingsContext } from "@/lib/settings-provider";
 import { PortfolioUpdateTrigger } from "@/pages/dashboard/portfolio-update-trigger";
@@ -94,8 +95,7 @@ export function DashboardContent({
   const period = useDashboardPeriod(todayISO);
   const { code: selectedInterval, range: dateRange } = period;
   const isAllTime = selectedInterval === "ALL";
-  // 1D sums each holding's last-session move instead of comparing stored daily
-  // totals, which stay flat over weekends and holidays.
+  // 1D uses holding moves because stored daily totals stay flat over weekends.
   const isDayChange = selectedInterval === "1D";
 
   const valuationHistoryRange = isAllTime ? undefined : dateRange;
@@ -144,7 +144,11 @@ export function DashboardContent({
   // the chart's selected data source and the main balance a head start.
   const loadDetails = !isWeb || !isChartLoading;
   const holdingsQuery = useHoldings(scope, { enabled: loadDetails });
-  const { holdings: allHoldings, isComplete: isHoldingsComplete } = holdingsQuery;
+  const { holdings: rawHoldings, isComplete: isHoldingsComplete } = holdingsQuery;
+  const allHoldings = useMemo(
+    () => holdingsForSession(rawHoldings, forkChart.sessionDate),
+    [rawHoldings, forkChart.sessionDate],
+  );
   const isHoldingsLoading = !loadDetails || holdingsQuery.isLoading;
 
   // Filter holdings for display (exclude alternative assets and cash for TopHoldings)
@@ -429,6 +433,7 @@ export function DashboardContent({
                 dateRange={dateRange}
                 isAllTime={isAllTime}
                 isDayChange={isDayChange}
+                sessionDate={forkChart.sessionDate}
                 loadDetails={loadDetails}
                 currentAccountValuations={portfolioCurrentValuation?.accounts}
                 isLoadingCurrentValuations={isCurrentValuationLoading}

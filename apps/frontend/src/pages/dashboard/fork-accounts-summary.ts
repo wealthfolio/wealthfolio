@@ -1,10 +1,9 @@
 // Fork: account rows on the dashboard.
-// - 1D: each row's gain sums its holdings' last-session move instead of the
-//   period performance summary.
+// - 1D: each row uses the same session as the dashboard headline.
 // - Managed accounts (manually priced holdings) get an in-place total editor.
 import { getHoldingsList, performanceSummaryScopeKey } from "@/adapters";
 import { useHoldings } from "@/hooks/use-holdings";
-import { summarizeDayChange } from "@/lib/fork-performance";
+import { holdingsForSession, summarizeDayChange } from "@/lib/fork-performance";
 import { managedHoldings } from "@/lib/managed-account";
 import { performancePeriodPnl, performanceSummaryReturn } from "@/lib/performance";
 import { QueryKeys } from "@/lib/query-keys";
@@ -35,6 +34,7 @@ function combineDayChangeHoldings(results: { data?: HoldingsListResponse; isLoad
 
 interface AccountPeriodGainsInput {
   isDayChange: boolean;
+  sessionDate?: string;
   loadDetails?: boolean;
   performanceScopes: PerformanceSummaryScope[];
   performanceSummaries: PerformanceSummaryMap | undefined;
@@ -45,6 +45,7 @@ interface AccountPeriodGainsInput {
 /** Gains keyed by `performanceSummaryScopeKey`. */
 export function useAccountPeriodGains({
   isDayChange,
+  sessionDate,
   loadDetails = true,
   performanceScopes,
   performanceSummaries,
@@ -89,7 +90,10 @@ export function useAccountPeriodGains({
         return;
       }
       const totalValueBase = scope.accountIds.reduce((sum, id) => sum + (totals.get(id) ?? 0), 0);
-      const dayChange = summarizeDayChange(holdings, totalValueBase);
+      const dayChange = summarizeDayChange(
+        holdingsForSession(holdings, sessionDate),
+        totalValueBase,
+      );
       gains[performanceSummaryScopeKey(scope.accountIds)] = {
         amount: dayChange?.amount ?? null,
         percent: dayChange?.percent ?? null,
@@ -98,6 +102,7 @@ export function useAccountPeriodGains({
     return gains;
   }, [
     isDayChange,
+    sessionDate,
     performanceSummaries,
     currentAccountValuations,
     performanceScopes,

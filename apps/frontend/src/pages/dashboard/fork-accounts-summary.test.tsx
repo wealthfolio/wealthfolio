@@ -27,15 +27,16 @@ describe("useAccountPeriodGains", () => {
     mockHoldings.mockReset();
   });
 
-  it("on 1D sums each account's holdings' last-session move", async () => {
+  it("excludes prior-session moves from each account's 1D gain", async () => {
     mockHoldings.mockImplementation(async (filter) => {
       const ids = (filter as { accountIds: string[] }).accountIds;
       return (
         ids[0] === "a"
           ? {
               holdings: [
-                { dayChange: { local: 30, base: 30 } },
-                { dayChange: { local: -10, base: -10 } },
+                { asOfDate: "2026-12-14", dayChange: { local: 30, base: 30 } },
+                { asOfDate: "2026-12-14", dayChange: { local: -10, base: -10 } },
+                { asOfDate: "2026-12-11", dayChange: { local: -50, base: -50 } },
               ],
               incompleteAccounts: [],
             }
@@ -46,6 +47,7 @@ describe("useAccountPeriodGains", () => {
       (loadDetails: boolean) =>
         useAccountPeriodGains({
           isDayChange: true,
+          sessionDate: "2026-12-14",
           loadDetails,
           performanceScopes: scopes,
           performanceSummaries: undefined,

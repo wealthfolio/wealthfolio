@@ -1,7 +1,6 @@
 // Fork: dashboard behaviour attached to upstream's DashboardContent through
 // hooks, so the upstream component keeps its own data flow and markup.
-// - 1D: the headline gain sums each holding's last-session move (stored daily
-//   totals stay flat over weekends and holidays).
+// - 1D: the headline gain sums holding moves for the observed session.
 // - 1D/1W: the chart uses intraday values, with a faint guide where the period started.
 // - Other periods: money-weighted return beside the simple return.
 import { getIntradayValuations, isWeb } from "@/adapters";
@@ -203,6 +202,9 @@ export function useDashboardChart({
   return {
     chartData,
     timeDomain,
+    sessionDate: lastWebDayPoint
+      ? formatZonedDateKey(new Date(lastWebDayPoint.timestamp), "America/New_York")
+      : undefined,
     isIntradayLoading,
     hasIntradayData: chartData !== dailyChartData,
   };

@@ -30,10 +30,26 @@ export interface DayChangeSummary {
   percent: number | null;
 }
 
+/** A carried-forward close hasn't moved in the chart's session. Keep the
+ * original quote and its last-session change intact in the holdings cache. */
+export function holdingsForSession(holdings: Holding[], sessionDate?: string): Holding[] {
+  if (!sessionDate) return holdings;
+  return holdings.map((holding) => {
+    const change = holding.dayChange;
+    if (!change || !holding.asOfDate || holding.asOfDate >= sessionDate) return holding;
+    return {
+      ...holding,
+      dayChange: {
+        local: change.local == null ? null : 0,
+        base: change.base == null ? null : 0,
+      },
+      dayChangePct: holding.dayChangePct == null ? null : 0,
+    };
+  });
+}
+
 /**
- * Sums each holding's own last-session move (latest close vs the close before
- * it, dated by its exchange), so weekends and holidays show the last trading
- * day and each market counts its own session. The percent is against the
+ * Sums the supplied holding moves. The percent is against the
  * scope's value before that move. Null when no holding has a day change.
  */
 export function summarizeDayChange(
