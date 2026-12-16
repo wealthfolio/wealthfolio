@@ -19,7 +19,7 @@ use crate::constants::DECIMAL_PRECISION;
 use crate::errors::{Error, Result, ValidationError};
 use crate::fx::currency::normalize_currency_code;
 use crate::lots::LotRepositoryTrait;
-use crate::portfolio::coordinator::{blocking, rows, FactSources};
+use crate::portfolio::coordinator::{account_history_pending, blocking, rows, FactSources};
 use crate::portfolio::economic_events::BasisStatus;
 use crate::portfolio::valuation::{DailyAccountValuation, ValuationRepositoryTrait};
 use crate::quotes::QuoteServiceTrait;
@@ -533,9 +533,7 @@ impl PerformanceService {
                 .iter()
                 .any(|v| !same_currency(&v.account_currency, &settings.base_currency))
             {
-                return Err(Error::Unexpected(
-                    "Account currency history is pending recalculation".into(),
-                ));
+                return Err(account_history_pending());
             }
             rows::account_series(&valuation_rows)?
         } else {

@@ -14,7 +14,6 @@ use wealthfolio_portfolio_engine::model::{
 };
 use wealthfolio_portfolio_engine::{Diagnostic, DiagnosticCode, FactChange};
 
-use super::native::AccountProjection;
 use super::persist::{self, Resolved, WindowCadence};
 use super::{blocking, facts, AccountPlan, FactSources, RebuildPlan};
 use crate::errors::Result;
@@ -24,6 +23,7 @@ use crate::portfolio::projection::{
     RunCompletion, WindowRows, GENESIS,
 };
 use crate::portfolio::snapshot::SnapshotSource;
+use crate::portfolio::valuation::AccountPerformanceDay;
 
 /// First day each account's stored rows must be rewritten from.
 #[derive(Debug, Default)]
@@ -433,6 +433,95 @@ struct FoldStep {
     state: Option<ProjectionState>,
     seed: BTreeMap<AccountId, AccountState>,
     active: Vec<Writer>,
+}
+
+/// Each group carries its own checkpoint across windows. No prices are read
+/// here. The same quote window feeds both views before either is written.
+struct AccountProjection {
+    group: engine::AccountCurrency,
+    state: Option<ProjectionState>,
+    started: BTreeSet<AccountId>,
+}
+
+impl AccountProjection {
+    fn new(group: engine::AccountCurrency) -> Self {
+        Self {
+            group,
+            state: None,
+            started: BTreeSet::new(),
+        }
+    }
+
+    fn fold(
+        &mut self,
+        resolved: &Resolved,
+        range: DateRange,
+        surfaces: &engine::ResolvedSurfaces,
+        rows: &mut [WindowRows],
+    ) -> Result<()> {
+        let seed = self
+            .state
+            .as_ref()
+            .map(|s| {
+                s.accounts
+                    .iter()
+                    .filter(|(id, _)| self.started.contains(*id))
+                    .map(|(id, account)| (id.clone(), account.without_lots()))
+                    .collect()
+            })
+            .unwrap_or_default();
+        let bundle = self
+            .group
+            .project(&resolved.ledger, surfaces, self.state.take(), range)?;
+        let r = self.group.resolved(&resolved.ledger, surfaces, range);
+        let active: BTreeSet<_> = rows
+            .iter()
+            .map(|row| AccountId::new(&row.account_id))
+            .filter(|id| self.group.accounts().contains(id))
+            .collect();
+        if !active.is_empty() {
+            let lots = engine::lot_records(&bundle, r.facts, &r.fx());
+            let series = engine::value_window(
+                &engine::ValueInputs {
+                    resolved: r,
+                    bundle: &bundle,
+                    lots: Some(&lots),
+                },
+                &seed,
+                Some(&active),
+            );
+            for row in rows {
+                let id = AccountId::new(&row.account_id);
+                if !active.contains(&id) || row.valuations.is_empty() {
+                    continue;
+                }
+                let mut days = series
+                    .get(&id)
+                    .ok_or_else(super::account_history_pending)?
+                    .days
+                    .iter();
+                for v in &mut row.valuations {
+                    let d = days
+                        .find(|d| d.date == v.valuation_date)
+                        .ok_or_else(super::account_history_pending)?
+                        .stored();
+                    #[cfg(test)]
+                    assert_eq!(v.cost_basis, d.cost_basis_base, "account cost differs");
+                    v.account_performance = Some(AccountPerformanceDay {
+                        inflow: d.flow.inflow_base,
+                        outflow: d.flow.outflow_base,
+                        source: persist::flow_source(d.flow.source),
+                        value_status: persist::value_status(d.value_status),
+                        basis_status: persist::basis_status(d.basis_status),
+                        net_contribution: d.net_contribution_base,
+                    });
+                }
+            }
+        }
+        self.started.extend(bundle.keyframes.keys().cloned());
+        self.state = Some(bundle.final_state);
+        Ok(())
+    }
 }
 
 /// What revaluing reads from the last run: stored disposals price unquoted

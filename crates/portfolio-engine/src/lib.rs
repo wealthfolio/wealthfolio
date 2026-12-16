@@ -13,7 +13,6 @@
 //! stored-row runs. Everything else is private: the public surface is this
 //! file plus [`model`].
 
-mod account_currency;
 mod arith;
 mod compile;
 mod diagnostics;
@@ -28,7 +27,6 @@ mod resolve;
 mod scope;
 mod value;
 
-pub use account_currency::AccountCurrency;
 pub use compile::{compile, CompiledLedger};
 pub use diagnostics::{ActivityReason, Diagnostic, DiagnosticCode, Severity};
 pub use engine::Engine;
@@ -43,8 +41,7 @@ pub use normalize::{
     activity_same_instant_rank, fx_conflicts, is_usable_close, normalize, normalize_fx_rates,
     normalize_quotes, FxConflict, Normalized, FX_CONFLICT_TOLERANCE,
 };
-pub use project::lot_records;
-pub use project::{project, project_accounts};
+pub use project::{lot_records, project, project_accounts, AccountCurrency};
 pub use resolve::{
     group_splits, resolve_surfaces, split_quantity_factor, FxResolver, FxSurface, QuoteSurface,
     ResolvedSurfaces, SplitEvent, SplitRow,
