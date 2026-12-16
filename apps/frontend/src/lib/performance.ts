@@ -61,7 +61,7 @@ export type ChosenReturnView = Extract<PerformanceReturnViewKey, "twr" | "moneyW
 export function chosenReturnView(
   metric: Settings["defaultReturnMetric"] | null | undefined,
 ): ChosenReturnView {
-  return metric === "irr" || metric === "valueReturn" ? "moneyWeighted" : "twr";
+  return metric === "twr" ? "twr" : "moneyWeighted";
 }
 
 export function returnMetricForView(view: ChosenReturnView): Settings["defaultReturnMetric"] {
