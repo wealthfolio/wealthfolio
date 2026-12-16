@@ -342,11 +342,30 @@ pub(super) fn dietz_return(point: &DietzPoint) -> Result<Decimal, QualityNote> {
     arith::div(point.gain, point.capital).ok_or(QualityNote::MoneyWeightedOutOfRange)
 }
 
+/// A known zero balance after a withdrawal stays idle until another flow
+/// or balance resumes the original cash-flow history.
+pub(super) fn exit_date(
+    previous: Option<NaiveDate>,
+    day: &DailyValuation,
+    flow: &PeriodFlow,
+) -> Option<NaiveDate> {
+    if !day.total_value_base.is_zero() || day.value_status.is_unavailable_for_returns() {
+        None
+    } else if !flow.outflow.is_zero() {
+        Some(day.date)
+    } else if flow.inflow.is_zero() {
+        previous
+    } else {
+        None
+    }
+}
+
 pub(super) fn money_weighted_return(
     history: &[DailyValuation],
     flows: &[PeriodFlow],
     include_series: bool,
     opening: Opening,
+    scope_idle_days: &[NaiveDate],
 ) -> MoneyWeighted {
     // The Dietz points carry the checks on the flows and the opening, and
     // each one's gain over capital is where its close's solve starts.
@@ -440,16 +459,18 @@ pub(super) fn money_weighted_return(
         (!opening_outflow.is_zero() && first.total_value_base.is_zero()).then_some(first.date);
     for (index, (pair, flow)) in scoped.windows(2).zip(scoped_flows).enumerate() {
         let (prev, curr) = (&pair[0], &pair[1]);
-        // Extending the IRR horizon after all capital left would compound
-        // the gain on money no longer invested. Carry the exit point until
-        // another flow or balance resumes the original cash-flow history.
-        let empty =
-            curr.total_value_base.is_zero() && !curr.value_status.is_unavailable_for_returns();
-        if exited_on.is_some() && empty && flow.inflow.is_zero() && flow.outflow.is_zero() {
+        // An outperforming benchmark may still hold units after the scope
+        // exits. Carry the same reporting date without inventing a larger
+        // withdrawal, so a later deposit resumes the original dated flows.
+        if scope_idle_days.binary_search(&curr.date).is_ok() {
+            exited_on.get_or_insert(prev.date);
+        } else {
+            exited_on = exit_date(exited_on, curr, flow);
+        }
+        if exited_on.is_some_and(|exit| exit < curr.date) {
             plot(&mut series, curr.date, &last);
             continue;
         }
-        exited_on = (empty && !flow.outflow.is_zero()).then_some(curr.date);
         push(&mut terms, day_of(prev.date), flow.inflow);
         push(&mut terms, day_of(curr.date), -flow.outflow);
         let is_last = curr.date == scoped[scoped.len() - 1].date;

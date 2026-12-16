@@ -837,7 +837,7 @@ fn performance_core(
             metric: Metric::MoneyWeighted,
         })
     } else {
-        money_weighted_return(history, flows, include_series, opening)
+        money_weighted_return(history, flows, include_series, opening, &[])
     };
     let holdings_pnl_reason = holdings_value_return.and_then(|(amount, _)| {
         if amount.is_none() && is_all_time {
