@@ -496,7 +496,7 @@ export function FeesPage({ ctx }: FeesPageProps) {
                 <div>
                   <p className="font-medium">{activity.activityType}</p>
                   <p className="text-sm text-gray-600">
-                    {activity.date.toLocaleDateString()}
+                    {new Date(activity.date).toLocaleDateString()}
                   </p>
                 </div>
                 <span className="text-red-600 font-medium">
