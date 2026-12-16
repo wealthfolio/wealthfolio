@@ -216,3 +216,28 @@ async fn saved_risk_free_rate_the_ratios_cannot_use_reads_as_none() {
         None
     );
 }
+
+#[tokio::test]
+async fn default_return_is_money_weighted_unless_a_method_was_saved() {
+    let fixture = fixture().await;
+    let settings = fixture.settings;
+    assert_eq!(
+        settings.get_settings().unwrap().default_return_metric,
+        "irr"
+    );
+    assert_eq!(
+        settings
+            .get_setting_value("default_return_metric")
+            .unwrap()
+            .as_deref(),
+        Some("irr")
+    );
+    settings
+        .update_settings(&update(json!({"defaultReturnMetric": "twr"})))
+        .await
+        .unwrap();
+    assert_eq!(
+        settings.get_settings().unwrap().default_return_metric,
+        "twr"
+    );
+}
