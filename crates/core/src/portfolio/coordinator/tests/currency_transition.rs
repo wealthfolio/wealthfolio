@@ -103,6 +103,11 @@ async fn switching_base_currency_rebuilds_all_historical_rows_and_flows() {
         .await
         .unwrap();
     *harness.base_currency.write().unwrap() = "CAD".to_string();
+    // USD base rows must not be presented as CAD while the rebuild is pending.
+    assert!(service
+        .account_performance(&account, None, None, None)
+        .await
+        .is_err_and(|e| e.to_string().contains("pending recalculation")));
     let report = harness
         .coordinator
         .run_job(
@@ -310,7 +315,18 @@ fx_rates:
         .unwrap();
     let mut rows = h.rows("foreign");
     rows[0].account_performance = None;
-    assert!(rows::account_series(&rows).is_err());
+    h.valuation_repo
+        .replace_valuations_for_account("foreign", None, &rows)
+        .await
+        .unwrap();
+    assert!(rows::account_series(&h.rows("foreign")).is_err());
+    let mut local = h.rows("local");
+    let expected = local[0].total_value;
+    local[0].total_value += dec!(1);
+    h.valuation_repo
+        .replace_valuations_for_account("local", None, &local)
+        .await
+        .unwrap();
     h.store.mark(MarkerScope::Prices("fund".into()), GENESIS);
     let run = h
         .coordinator
@@ -323,6 +339,7 @@ fx_rates:
         Some(RebuildPlan::Revalue { .. })
     ));
     assert!(rows::account_series(&h.rows("foreign")).is_ok());
+    assert_eq!(h.rows("local")[0].total_value, expected);
 }
 
 #[tokio::test]
@@ -652,4 +669,56 @@ async fn native_basis_preserves_an_adjustment_without_portfolio_fx() {
         assert_eq!(result.attribution.unrealized_pnl_change, dec!(-20));
         assert_eq!(result.summary.amount, Some(dec!(-20)));
     }
+}
+
+#[tokio::test]
+async fn account_performance_waits_for_a_pending_sale() {
+    use crate::portfolio::performance::{PerformanceService, PerformanceServiceTrait};
+    let scenario: Scenario = serde_yaml::from_str(r#"
+id: NATIVE-PENDING-SALE
+title: A sale entered before the next calculation
+policy: {base_currency: CAD, timezone: UTC, as_of: 2026-01-04}
+accounts: [{id: acc, currency: USD}]
+assets: [{id: fund, quote_ccy: USD}]
+activities:
+  - {id: dep, account: acc, type: DEPOSIT, date: 2026-01-01T09:00:00Z, amount: 100, currency: USD}
+  - {id: buy, account: acc, type: BUY, asset: fund, date: 2026-01-01T10:00:00Z, currency: USD, quantity: 1, unit_price: 100, amount: 100}
+  - {id: sale, account: acc, type: SELL, asset: fund, date: 2026-01-03T10:00:00Z, currency: USD, quantity: 1, unit_price: 120, amount: 120}
+quotes: [{asset: fund, day: 2026-01-01, close: 100, currency: USD}, {asset: fund, day: 2026-01-03, close: 115, currency: USD}]
+fx_rates: [{from: USD, to: CAD, day: 2026-01-01, rate: 1.3}]
+"#).unwrap();
+    let mut facts = scenario.facts();
+    let sale = facts.activities.pop().unwrap();
+    let h = harness(facts.clone()).await;
+    let account = h.sources.accounts.get_by_id("acc").unwrap();
+    let service = PerformanceService::new(
+        h.base_currency.clone(),
+        h.timezone.clone(),
+        h.sources.clone(),
+        h.valuation_repo.clone(),
+        h.lot_repo.clone(),
+        Arc::new(InMemorySettings::default()),
+    );
+    h.coordinator
+        .run_job(request(), &SilentObserver)
+        .await
+        .unwrap();
+    let read = || service.account_performance(&account, None, None, None);
+    // A pending price update alone does not introduce a new disposal.
+    h.store.mark(MarkerScope::Prices("fund".into()), GENESIS);
+    assert_eq!(read().await.unwrap().summary.amount, Some(dec!(15)));
+    h.change_activities(vec![sale], vec![], &[], &facts.activities);
+    let pending = read().await;
+    assert!(pending.is_err_and(|e| e.to_string().contains("pending recalculation")));
+    service
+        .calculate_performance_history("account", "acc", None, None, None, None)
+        .await
+        .unwrap();
+    h.coordinator
+        .run_job(request(), &SilentObserver)
+        .await
+        .unwrap();
+    let result = read().await.unwrap();
+    assert_eq!(result.summary.amount, Some(dec!(20)));
+    assert_eq!(result.attribution.realized_pnl, dec!(20));
 }
