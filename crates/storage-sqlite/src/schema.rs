@@ -217,12 +217,17 @@ diesel::table! {
         net_contribution_base -> Text,
         external_inflow_base -> Text,
         external_outflow_base -> Text,
-        external_flow_source -> Text,
+        external_flow_source_base -> Text,
         performance_eligible_value_base -> Text,
-        value_status -> Text,
-        basis_status -> Text,
+        value_status_base -> Text,
+        basis_status_base -> Text,
         calculated_at -> Text,
-        account_performance -> Nullable<Text>,
+        external_inflow -> Nullable<Text>,
+        external_outflow -> Nullable<Text>,
+        external_flow_source -> Nullable<Text>,
+        value_status -> Nullable<Text>,
+        basis_status -> Nullable<Text>,
+        performance_net_contribution -> Nullable<Text>,
     }
 }
 
@@ -372,7 +377,6 @@ diesel::table! {
         created_at -> Text,
         proceeds_base_known -> Nullable<Bool>,
         cost_basis_base_known -> Nullable<Bool>,
-        account_performance -> Nullable<Text>,
     }
 }
 
@@ -406,7 +410,6 @@ diesel::table! {
         close_activity_id -> Nullable<Text>,
         created_at -> Text,
         updated_at -> Text,
-        account_performance -> Nullable<Text>,
     }
 }
 

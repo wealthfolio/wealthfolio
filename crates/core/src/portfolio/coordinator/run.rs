@@ -14,11 +14,11 @@ use wealthfolio_portfolio_engine::model::{
 };
 use wealthfolio_portfolio_engine::{Diagnostic, DiagnosticCode, FactChange};
 
-use super::native::{self, NativeBook};
+use super::native::AccountProjection;
 use super::persist::{self, Resolved, WindowCadence};
 use super::{blocking, facts, AccountPlan, FactSources, RebuildPlan};
 use crate::errors::Result;
-use crate::lots::LotRepositoryTrait;
+use crate::lots::{LotDisposal, LotRepositoryTrait};
 use crate::portfolio::projection::{
     ActivityIssue, ActivityIssueKind, LotBook, MarkerScope, ProjectionMarker, ProjectionStoreTrait,
     RunCompletion, WindowRows, GENESIS,
@@ -179,7 +179,17 @@ pub(super) async fn execute(
             .collect(),
     );
     let as_of = resolved.facts.policy().as_of;
-    let range = if folds {
+    // Account-currency basis and contributions depend on historical FX.
+    // Advance the transaction state from inception even on a price update.
+    // Only writer windows load prices and produce valuation rows.
+    let targets = plan
+        .refold
+        .keys()
+        .chain(plan.revalue.keys())
+        .map(AccountId::new)
+        .collect();
+    let groups = engine::AccountCurrency::groups(&resolved.facts, &targets);
+    let range = if folds || !groups.is_empty() {
         resolved.range()
     } else {
         DateRange {
@@ -187,8 +197,7 @@ pub(super) async fn execute(
             end: as_of,
         }
     };
-    let groups = engine::AccountCurrency::groups(&resolved.facts, &folded_accounts);
-    let mut reports: Vec<_> = groups.into_iter().map(NativeBook::new).collect();
+    let mut reports: Vec<_> = groups.into_iter().map(AccountProjection::new).collect();
     let stored = Arc::new(stored_inputs(context, &plan.revalue).await?);
 
     let owner: HashMap<String, String> = resolved
@@ -344,15 +353,6 @@ pub(super) async fn execute(
             disposals: persist::disposal_rows(&resolved, &own, account),
         });
     }
-    for book in &mut completion.lot_books {
-        let id = AccountId::new(&book.account_id);
-        if let Some(report) = reports
-            .iter_mut()
-            .find(|r| r.group.accounts().contains(&id))
-        {
-            report.attach(book)?;
-        }
-    }
     completion.activity_issues = activity_issues.into_iter().collect();
     Ok(completion)
 }
@@ -439,11 +439,7 @@ struct FoldStep {
 /// outbound transfers, stored lots and disposals tell which way a transfer
 /// moved, stored rejections keep the activities the last fold rejected out of
 /// the flows.
-#[derive(Default)]
 struct StoredInputs {
-    groups: Vec<engine::AccountCurrency>,
-    native_lots: Vec<engine::model::LotRecord>,
-    native_disposals: Vec<KernelDisposal>,
     disposals: Vec<KernelDisposal>,
     lots: Vec<engine::model::LotRecord>,
     rejected: Vec<Diagnostic>,
@@ -454,39 +450,22 @@ async fn stored_inputs(
     accounts: &BTreeMap<String, NaiveDate>,
 ) -> Result<StoredInputs> {
     if accounts.is_empty() {
-        return Ok(StoredInputs::default());
+        return Ok(StoredInputs {
+            disposals: Vec::new(),
+            lots: Vec::new(),
+            rejected: Vec::new(),
+        });
     }
-    let mut inputs = StoredInputs::default();
-    let mut ready = BTreeSet::new();
-    let facts = &context.resolved.facts;
+    let mut stored_disposals: Vec<LotDisposal> = Vec::new();
+    let mut stored_lots = Vec::new();
     for account in accounts.keys() {
-        let disposals = context.lots.get_lot_disposals_for_account(account).await?;
-        let lots = context.lots.get_all_lots_for_account(account).await?;
-        inputs.lots.extend(super::rows::stored_lots(&lots));
-        inputs
-            .disposals
-            .extend(super::rows::stored_disposals(&disposals));
-        let id = AccountId::new(account);
-        if facts
-            .accounts()
-            .get(&id)
-            .is_some_and(|a| !a.archived && a.currency != facts.policy().base_currency)
-        {
-            // Missing supplementary facts withhold this account's native
-            // history until a refold. Portfolio revaluation is independent.
-            if let (Ok(lots), Ok(disposals)) = (
-                super::rows::account_lots(&lots),
-                super::rows::account_disposals(&disposals),
-            ) {
-                ready.insert(id);
-                inputs.native_lots.extend(lots);
-                inputs.native_disposals.extend(disposals);
-            }
-        }
+        stored_disposals.extend(context.lots.get_lot_disposals_for_account(account).await?);
+        stored_lots.extend(context.lots.get_all_lots_for_account(account).await?);
     }
     let ids: Vec<String> = accounts.keys().cloned().collect();
     Ok(StoredInputs {
-        groups: engine::AccountCurrency::groups(facts, &ready),
+        disposals: super::rows::stored_disposals(&stored_disposals),
+        lots: super::rows::stored_lots(&stored_lots),
         rejected: context
             .projections
             .activity_issues(&ids)?
@@ -497,7 +476,6 @@ async fn stored_inputs(
                     .with_reason(r.reason)
             })
             .collect(),
-        ..inputs
     })
 }
 
@@ -558,7 +536,7 @@ fn run_window(
     fold: Option<FoldStep>,
     revalue: &[Writer],
     stored: &StoredInputs,
-    reports: &mut [NativeBook],
+    reports: &mut [AccountProjection],
 ) -> Result<WindowOutput> {
     let fx = engine::FxResolver {
         surface: &resolved.surfaces.fx,
@@ -599,13 +577,13 @@ fn run_window(
                 resolved, &surfaces, window, bundle, seed, active,
             ));
         }
-        for report in reports {
-            report.fold(resolved, window, &surfaces, &mut rows)?;
-        }
         if !revalue.is_empty() {
             rows.extend(revalue_rows(
                 resolved, sources, &surfaces, window, revalue, stored,
             )?);
+        }
+        for report in reports {
+            report.fold(resolved, window, &surfaces, &mut rows)?;
         }
     }
     Ok(WindowOutput {
@@ -750,7 +728,7 @@ fn revalue_rows(
         Some(&valued(active)),
     );
     let base = resolved.facts.policy().base_currency.as_str();
-    let mut rows: Vec<_> = active
+    Ok(active
         .iter()
         .map(|writer| {
             let first_day = writer.from.max(window.start);
@@ -768,23 +746,5 @@ fn revalue_rows(
                     .collect(),
             }
         })
-        .collect();
-    for group in &stored.groups {
-        let r = engine::Resolved {
-            facts: &resolved.facts,
-            ledger: &resolved.ledger,
-            surfaces,
-            range: window,
-        };
-        native::revalue(
-            r,
-            group,
-            &seed,
-            &bundle,
-            &stored.native_lots,
-            &stored.native_disposals,
-            &mut rows,
-        )?;
-    }
-    Ok(rows)
+        .collect())
 }

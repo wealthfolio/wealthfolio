@@ -4060,7 +4060,6 @@ mod tests {
     /// Builds a synthetic short-lot record with a configurable remaining quantity.
     fn short_lot(remaining: Decimal) -> LotRecord {
         LotRecord {
-            account_performance: None,
             id: "short-lot".to_string(),
             account_id: "business".to_string(),
             asset_id: "aapl".to_string(),
@@ -4097,7 +4096,6 @@ mod tests {
         let proceeds = quantity * price - fee;
         let cost = quantity * dec!(20);
         LotDisposal {
-            account_performance: None,
             id: "cover-disposal".to_string(),
             lot_id: "short-lot".to_string(),
             account_id: "business".to_string(),

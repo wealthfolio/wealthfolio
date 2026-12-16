@@ -303,7 +303,6 @@ mod tests {
         proceeds: Decimal,
     ) -> LotDisposal {
         LotDisposal {
-            account_performance: None,
             id: format!("{activity}-{lot}"),
             lot_id: lot.to_string(),
             account_id: "broker".to_string(),

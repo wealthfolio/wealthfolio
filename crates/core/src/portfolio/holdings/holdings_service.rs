@@ -2632,7 +2632,6 @@ mod tests {
     ) -> LotRecord {
         let now = Utc::now().format("%Y-%m-%dT%H:%M:%S%.3fZ").to_string();
         LotRecord {
-            account_performance: None,
             id: format!("LOT-{asset_id}-{base_currency}"),
             account_id: account_id.to_string(),
             asset_id: asset_id.to_string(),
@@ -2674,7 +2673,6 @@ mod tests {
     ) -> crate::lots::LotDisposal {
         let now = Utc::now().format("%Y-%m-%dT%H:%M:%S%.3fZ").to_string();
         crate::lots::LotDisposal {
-            account_performance: None,
             id: format!("DISP-{account_id}-{asset_id}"),
             lot_id: format!("LOT-{account_id}-{asset_id}"),
             account_id: account_id.to_string(),

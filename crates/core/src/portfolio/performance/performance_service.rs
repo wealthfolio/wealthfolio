@@ -31,6 +31,19 @@ use crate::utils::time_utils::{parse_user_timezone_or_default, user_today};
 #[allow(clippy::too_many_arguments)]
 #[async_trait]
 pub trait PerformanceServiceTrait: Send + Sync {
+    /// Account page only. A summary profile omits the history curves.
+    async fn account_performance(
+        &self,
+        _account: &Account,
+        _start: Option<NaiveDate>,
+        _end: Option<NaiveDate>,
+        _summary: Option<PerformanceSummaryProfile>,
+    ) -> Result<PerformanceResult> {
+        Err(Error::Unexpected(
+            "Account currency reporting unavailable".into(),
+        ))
+    }
+
     async fn calculate_performance_history(
         &self,
         item_type: &str,
@@ -273,14 +286,21 @@ where
 
 /// What `measure` evaluates: one account's own history, or a scope.
 enum MeasureTarget {
-    Account(String),
-    Scope { id: String, accounts: Vec<String> },
+    Account {
+        id: String,
+        currency: Option<String>,
+    },
+    Scope {
+        id: String,
+        accounts: Vec<String>,
+    },
 }
 
 /// The settings one `measure` uses, read together before it leaves the
 /// caller's thread; the risk-free rate, a stored setting, is read with the
 /// rows off the async workers.
 struct ReadSettings {
+    native: bool,
     base_currency: String,
     timezone: String,
     as_of: NaiveDate,
@@ -394,8 +414,17 @@ impl PerformanceService {
     ) -> Result<PerformanceResult> {
         Self::validate_window(start, end)?;
         let timezone = self.timezone();
+        let portfolio = self.base_currency();
+        let native = match &target {
+            MeasureTarget::Account {
+                currency: Some(ccy),
+                ..
+            } if !same_currency(ccy, &portfolio) => Some(ccy),
+            _ => None,
+        };
         let settings = ReadSettings {
-            base_currency: self.base_currency(),
+            native: native.is_some(),
+            base_currency: native.cloned().unwrap_or(portfolio),
             as_of: user_today(parse_user_timezone_or_default(&timezone)),
             timezone,
             risk_free_rate: None,
@@ -431,7 +460,7 @@ impl PerformanceService {
         settings: &ReadSettings,
     ) -> Result<PerformanceResult> {
         let account_ids: &[String] = match target {
-            MeasureTarget::Account(id) => std::slice::from_ref(id),
+            MeasureTarget::Account { id, .. } => std::slice::from_ref(id),
             MeasureTarget::Scope { accounts, .. } => accounts,
         };
         let window = engine::Window { start, end };
@@ -443,7 +472,7 @@ impl PerformanceService {
         let result = self
             .with_measure_inputs(account_ids, settings, kernel_profile, |inputs| {
                 Ok(match target {
-                    MeasureTarget::Account(id) => engine::measure_account(
+                    MeasureTarget::Account { id, .. } => engine::measure_account(
                         inputs,
                         &AccountId::new(id),
                         window,
@@ -494,17 +523,53 @@ impl PerformanceService {
                 self.valuations
                     .get_historical_valuations(account_id, None, None)?,
             );
-            lot_rows.extend(self.lots.get_all_lots_for_account(account_id).await?);
-            disposal_rows.extend(self.lots.get_lot_disposals_for_account(account_id).await?);
+            if !settings.native {
+                lot_rows.extend(self.lots.get_all_lots_for_account(account_id).await?);
+                disposal_rows.extend(self.lots.get_lot_disposals_for_account(account_id).await?);
+            }
         }
-        let series = rows::stored_series(&valuation_rows);
-        let lots = rows::stored_lots(&lot_rows);
-        let disposals = rows::stored_disposals(&disposal_rows);
-        let rejected = rows::stored_rejections(&self.sources, &measured)?;
+        let series = if settings.native {
+            if valuation_rows
+                .iter()
+                .any(|v| !same_currency(&v.account_currency, &settings.base_currency))
+            {
+                return Err(Error::Unexpected(
+                    "Account currency history is pending recalculation".into(),
+                ));
+            }
+            rows::account_series(&valuation_rows)?
+        } else {
+            rows::stored_series(&valuation_rows)
+        };
+        // Cash transfers can link a cash-only account to a large investment
+        // history. Only a position action in the requested account needs lots.
+        let (lots, disposals, rejected) = if settings.native
+            && measured.ledger().events.iter().any(|event| {
+                !matches!(event.action, engine::model::Action::None)
+                    && series.contains_key(&event.account)
+            }) {
+            // The existing measurement facts include transfer partners and FX.
+            // Fold the ledger in account currency without pricing daily holdings.
+            let bundle = measured.project()?;
+            let rejected = bundle.rejected_activities();
+            let mut lots = measured.lots(&bundle);
+            let mut disposals = bundle.disposals;
+            lots.retain(|l| series.contains_key(&l.account));
+            disposals.retain(|d| series.contains_key(&d.account));
+            (lots, disposals, rejected)
+        } else {
+            (
+                rows::stored_lots(&lot_rows),
+                rows::stored_disposals(&disposal_rows),
+                rows::stored_rejections(&self.sources, &measured)?,
+            )
+        };
         let mut inputs = measured.measure_inputs(&series, &lots, &disposals, &rejected, profile);
-        inputs.risk_free = settings
-            .risk_free_rate
-            .map_or(engine::RiskFreeRate::Zero, engine::RiskFreeRate::Yearly);
+        inputs.risk_free = match settings.risk_free_rate {
+            None => engine::RiskFreeRate::Zero,
+            Some(rate) if settings.native => engine::RiskFreeRate::OtherCurrency(rate),
+            Some(rate) => engine::RiskFreeRate::Yearly(rate),
+        };
         read(&inputs)
     }
 
@@ -520,6 +585,7 @@ impl PerformanceService {
         Self::validate_window(start, end)?;
         let timezone = self.timezone();
         let settings = ReadSettings {
+            native: false,
             base_currency: self.base_currency(),
             as_of: user_today(parse_user_timezone_or_default(&timezone)),
             timezone,
@@ -924,6 +990,26 @@ impl PerformanceServiceTrait for PerformanceService {
         .await
     }
 
+    async fn account_performance(
+        &self,
+        account: &Account,
+        start: Option<NaiveDate>,
+        end: Option<NaiveDate>,
+        summary: Option<PerformanceSummaryProfile>,
+    ) -> Result<PerformanceResult> {
+        self.measure(
+            MeasureTarget::Account {
+                id: account.id.clone(),
+                currency: Some(account.currency.clone()),
+            },
+            start,
+            end,
+            summary.unwrap_or_default(),
+            summary.is_none(),
+        )
+        .await
+    }
+
     async fn calculate_performance_history(
         &self,
         item_type: &str,
@@ -936,7 +1022,10 @@ impl PerformanceServiceTrait for PerformanceService {
         match item_type {
             "account" => {
                 self.measure(
-                    MeasureTarget::Account(item_id.to_string()),
+                    MeasureTarget::Account {
+                        id: item_id.to_string(),
+                        currency: None,
+                    },
                     start_date,
                     end_date,
                     PerformanceSummaryProfile::Full,
@@ -996,7 +1085,10 @@ impl PerformanceServiceTrait for PerformanceService {
         match item_type {
             "account" => {
                 self.measure(
-                    MeasureTarget::Account(item_id.to_string()),
+                    MeasureTarget::Account {
+                        id: item_id.to_string(),
+                        currency: None,
+                    },
                     start_date,
                     end_date,
                     profile,

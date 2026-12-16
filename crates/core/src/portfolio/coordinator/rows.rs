@@ -194,11 +194,9 @@ pub fn account_series(
 ) -> crate::errors::Result<BTreeMap<AccountId, ValuationSeries>> {
     let mut series = stored_series(rows);
     for row in rows {
-        let day: super::native::Day = serde_json::from_str(
-            row.account_performance
-                .as_deref()
-                .ok_or_else(super::native::unavailable)?,
-        )?;
+        let day = row
+            .account_performance
+            .ok_or_else(super::native::unavailable)?;
         let days = &mut series
             .get_mut(&AccountId::new(&row.account_id))
             .ok_or_else(super::native::unavailable)?
@@ -211,54 +209,23 @@ pub fn account_series(
         d.cash_balance_base = d.cash_balance;
         d.investment_market_value_base = d.investment_market_value;
         d.total_value_base = d.total_value;
-        d.cost_basis_base = day.cost;
-        d.book_basis_base = day.cost + d.cash_balance;
-        d.net_contribution_base = day.net;
-        d.performance_eligible_value_base = day.eligible;
-        d.basis_status = day.basis;
-        d.value_status = day.value;
-        d.flow = day.flow;
+        d.cost_basis_base = d.cost_basis;
+        d.book_basis_base = d.book_basis;
+        d.net_contribution_base = day.net_contribution;
+        // This series is only used for measurement, which does not consume
+        // eligible value. Never pass a portfolio-currency subtotal through.
+        d.performance_eligible_value_base = if day.basis_status == BasisStatus::Complete {
+            d.total_value
+        } else {
+            d.cash_balance
+        };
+        d.basis_status = basis_status(day.basis_status);
+        d.value_status = value_status(day.value_status);
+        d.flow = DailyFlow {
+            inflow_base: day.inflow,
+            outflow_base: day.outflow,
+            source: flow_source(day.source),
+        };
     }
     Ok(series)
-}
-
-pub fn account_lots(rows: &[LotRecord]) -> crate::errors::Result<Vec<KernelLot>> {
-    let mut lots = stored_lots(rows);
-    if lots.len() != rows.len() {
-        return Err(super::native::unavailable());
-    }
-    for (lot, row) in lots.iter_mut().zip(rows) {
-        let facts: super::native::Lot = serde_json::from_str(
-            row.account_performance
-                .as_deref()
-                .ok_or_else(super::native::unavailable)?,
-        )?;
-        lot.original_cost_basis_base = facts.original;
-        lot.remaining_cost_basis_base = facts.remaining;
-        lot.fee_allocated_base = facts.fee;
-        lot.tax_allocated_base = facts.tax;
-        lot.fx_rate_to_base = facts.rate;
-    }
-    Ok(lots)
-}
-
-pub fn account_disposals(rows: &[LotDisposal]) -> crate::errors::Result<Vec<KernelDisposal>> {
-    let mut disposals = stored_disposals(rows);
-    if disposals.len() != rows.len() {
-        return Err(super::native::unavailable());
-    }
-    for (d, row) in disposals.iter_mut().zip(rows) {
-        let facts: super::native::Disposal = serde_json::from_str(
-            row.account_performance
-                .as_deref()
-                .ok_or_else(super::native::unavailable)?,
-        )?;
-        d.proceeds_base = facts.proceeds;
-        d.cost_basis_base = facts.cost;
-        d.realized_pnl_base = facts.realized;
-        d.proceeds_base_known = facts.proceeds_known;
-        d.cost_basis_base_known = facts.cost_known;
-        d.fx_rate_to_base = facts.rate;
-    }
-    Ok(disposals)
 }
