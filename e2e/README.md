@@ -70,8 +70,10 @@ and `playwright-report/onboarding`, `test-results/app` and
 `playwright-report/app`.
 
 On Linux and macOS, the main and add-on sandbox runners stop their servers and
-descendants using `ps` (or `/proc` on Linux if `ps` fails). When neither listing
-is available, they signal the server's own process group instead.
+descendants using `ps` (or `/proc` on Linux if `ps` fails). If discovery fails
+or finds no descendants, the supervisor signals its own process group. The
+runner waits for the supervisor, which signals surviving group members when the
+launcher exits and then exits without waiting for them to terminate.
 
 The runner replaces supported market-data providers with fixtures and disables
 other providers. Treasury fixtures supply security terms and yield curves to the

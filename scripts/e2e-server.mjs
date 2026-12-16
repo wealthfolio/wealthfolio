@@ -1,13 +1,18 @@
 import { execFileSync, spawn } from "node:child_process";
 import { once } from "node:events";
 import { readdirSync, readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 
-const groupedServers = new WeakSet();
+const supervisedServers = new WeakSet();
+const supervisor = fileURLToPath(new URL("./e2e-server-supervisor.mjs", import.meta.url));
 
 export const spawnServer = (command, args, options) => {
   const detached = process.platform !== "win32";
-  const server = spawn(command, args, { stdio: "inherit", ...options, detached });
-  if (detached) groupedServers.add(server);
+  const spawnOptions = { stdio: "inherit", ...options, detached };
+  if (!detached) return spawn(command, args, spawnOptions);
+
+  const server = spawn(process.execPath, [supervisor, command, ...args], spawnOptions);
+  supervisedServers.add(server);
   return server;
 };
 
@@ -78,19 +83,10 @@ export const stopServer = async (server, signal, platform = process.platform) =>
     return;
   }
   const descendants = platform === "win32" ? [] : descendantsOf(server.pid, platform);
-  if (descendants === null && groupedServers.has(server)) {
-    try {
-      // A negative PID targets the process group created by spawnServer.
-      process.kill(-server.pid, signal);
-    } catch (error) {
-      if (error.code !== "ESRCH") throw error;
-    }
-    await once(server, "exit");
-    return;
-  }
-
   const exited = once(server, "exit");
-  server.kill(signal);
+  // The supervisor stays alive until the launcher exits. It forwards the signal
+  // to its group when discovery cannot supply descendants to signal directly.
+  if (!supervisedServers.has(server) || !descendants?.length) server.kill(signal);
   for (const pid of descendants ?? []) {
     try {
       process.kill(pid, signal);
