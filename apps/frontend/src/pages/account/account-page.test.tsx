@@ -1,5 +1,5 @@
 import { cloneElement } from "react";
-import { getHoldingsList } from "@/adapters";
+import { getHoldingsList, searchActivities } from "@/adapters";
 import { useAccounts } from "@/hooks/use-accounts";
 import { useRecalculatePortfolioMutation } from "@/hooks/use-calculate-portfolio";
 import { useCurrentValuation } from "@/hooks/use-current-account-valuations";
@@ -8,9 +8,11 @@ import { useValuationHistory } from "@/hooks/use-valuation-history";
 import { BackendError } from "@/lib/backend-error";
 import { QueryKeys } from "@/lib/query-keys";
 import { useSettingsContext } from "@/lib/settings-provider";
+import { ActivityType } from "@/lib/constants";
 import type {
   Account,
   AccountValuation,
+  ActivityDetails,
   CurrentAccountValuation,
   Holding,
   PerformanceResult,
@@ -777,6 +779,26 @@ describe("AccountPage", () => {
     expect(markerQuery?.enabled).toBe(true);
   });
 
+  it("marks an activity on its day in the configured time zone", async () => {
+    // 03:00 UTC on Dec 1 is still Nov 30 in Chicago, the settings' zone.
+    vi.mocked(searchActivities).mockResolvedValue({
+      data: [createActivity("2026-12-01T03:00:00+00:00")],
+      meta: { totalRowCount: 1 },
+    });
+
+    render(<AccountPage />);
+
+    const markerQuery = mockUseQuery.mock.calls
+      .map(
+        ([options]) =>
+          options as { queryKey: unknown[]; queryFn: () => Promise<Map<string, Set<string>>> },
+      )
+      .filter((options) => options.queryKey[1] === "markerTypes")
+      .at(-1);
+    const markers = await markerQuery?.queryFn();
+    expect([...(markers?.keys() ?? [])]).toEqual(["2026-11-30"]);
+  });
+
   it("defaults to the snapshots tab for holdings-mode accounts without a holdings tab", () => {
     mockUseAccounts.mockReturnValue({
       accounts: [{ ...createAccount(), trackingMode: "HOLDINGS" }],
@@ -875,6 +897,27 @@ function createAccount(): Account {
     trackingMode: "TRANSACTIONS",
     createdAt: new Date("2026-01-01T00:00:00Z"),
     updatedAt: new Date("2026-01-01T00:00:00Z"),
+  };
+}
+
+function createActivity(date: string): ActivityDetails {
+  return {
+    id: "activity-1",
+    activityType: ActivityType.DEPOSIT,
+    date,
+    quantity: "0",
+    unitPrice: "0",
+    amount: "100",
+    fee: "0",
+    currency: "USD",
+    needsReview: false,
+    createdAt: date,
+    assetId: "",
+    updatedAt: date,
+    accountId: "account-1",
+    accountName: "Brokerage",
+    accountCurrency: "USD",
+    assetSymbol: "",
   };
 }
 

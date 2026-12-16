@@ -400,7 +400,7 @@ const AccountPage = () => {
   // In TRANSACTIONS mode, fetch activity dates for markers (snapshot dates include
   // carry-forward days with no activities, so we need actual activity dates instead)
   const { data: activityMarkerTypes } = useQuery<Map<string, Set<ActivityType>>, Error>({
-    queryKey: ["activities", "markerTypes", id, snapshotDateFrom, snapshotDateTo],
+    queryKey: ["activities", "markerTypes", id, snapshotDateFrom, snapshotDateTo, appTimezone],
     queryFn: async () => {
       const response = await searchActivities(
         0,
@@ -411,7 +411,9 @@ const AccountPage = () => {
       );
       const types = new Map<string, Set<ActivityType>>();
       response.data.forEach((a) => {
-        const d = a.date.split("T")[0];
+        // The day the backend filtered by, in the configured time zone.
+        const d = toDateKey(a.date, appTimezone);
+        if (!d) return;
         if (!types.has(d)) types.set(d, new Set());
         types.get(d)!.add(a.activityType);
       });
