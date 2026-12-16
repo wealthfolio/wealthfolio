@@ -1,4 +1,5 @@
 import { calculatePerformanceHistory } from "@/adapters";
+import { isAccountPerformancePending } from "@/lib/backend-error";
 import { QueryKeys } from "@/lib/query-keys";
 import type { AccountScope, PerformanceResult, TrackedItem } from "@/lib/types";
 import { keepPreviousData, useQueries, type UseQueryResult } from "@tanstack/react-query";
@@ -170,9 +171,16 @@ export function useCalculatePerformanceHistory({
   // one-year result or error: report it as loading and leave it out.
   const isWaiting = (index: number) => waitingForAccounts && validItems[index].type === "symbol";
 
-  const isLoading = performanceQueries.some((query, index) => query.isLoading || isWaiting(index));
+  // A save refetches before the projection finishes. React Query retains the
+  // last result for this key until the portfolio completion event refetches it.
+  const pending = (query: UseQueryResult<PerformanceResult>) =>
+    reportingCurrency === "account" && isAccountPerformancePending(query.error);
+  const failed = (query: UseQueryResult<PerformanceResult>) => query.isError && !pending(query);
+  const isLoading = performanceQueries.some(
+    (query, index) => query.isLoading || isWaiting(index) || (pending(query) && !query.data),
+  );
   const failedQueries = performanceQueries.filter(
-    (query, index) => query.isError && !isWaiting(index),
+    (query, index) => failed(query) && !isWaiting(index),
   );
   const hasErrors = failedQueries.length > 0;
   const errorMessages = failedQueries
@@ -183,7 +191,7 @@ export function useCalculatePerformanceHistory({
   // Format chart data directly from query results
   const chartData = performanceQueries
     .map((query, index) => {
-      if (isWaiting(index) || query.isError || !query.data) return null;
+      if (isWaiting(index) || failed(query) || !query.data) return null;
 
       const item = validItems[index];
       const symbolName =
@@ -224,6 +232,7 @@ export function useCalculatePerformanceHistory({
 
   return {
     data: chartData,
+    isRecalculating: performanceQueries.some(pending),
     allTimeFrom,
     isLoading,
     hasErrors,

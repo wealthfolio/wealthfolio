@@ -40,6 +40,7 @@ interface AccountMetricsProps {
   compact?: boolean;
   isLoading?: boolean;
   isPerformanceLoading?: boolean;
+  isRecalculating?: boolean;
   performanceError?: string;
   /** HOLDINGS mode accounts should use the Update Holdings sheet. */
   hideBalanceEdit?: boolean;
@@ -104,6 +105,7 @@ const AccountMetrics: React.FC<AccountMetricsProps> = ({
   compact = false,
   isLoading,
   isPerformanceLoading,
+  isRecalculating,
   performanceError,
   hideBalanceEdit = false,
   balanceEditDisabled = false,
@@ -421,7 +423,11 @@ const AccountMetrics: React.FC<AccountMetricsProps> = ({
           />
         </CardContent>
         <CardFooter className="mt-auto flex flex-col items-start gap-1 px-3 pt-0 pb-3">
-          {performanceError ? (
+          {isRecalculating && !performanceError ? (
+            <p role="status" className="text-muted-foreground m-0 p-0 text-xs">
+              {t("common:globalEvents.calculatingPortfolioPerformance")}
+            </p>
+          ) : performanceError ? (
             <p className="text-muted-foreground m-0 p-0 text-xs">
               {lastUpdated && <>{t("account:last_updated", { date: lastUpdated })}</>}
             </p>

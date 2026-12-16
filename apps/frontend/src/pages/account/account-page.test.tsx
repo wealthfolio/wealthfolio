@@ -407,6 +407,24 @@ describe("AccountPage", () => {
     expect(screen.queryByText("value:USD:100")).not.toBeInTheDocument();
   });
 
+  it("never displays a cached gain in another currency during recalculation", () => {
+    mockAccountPage([createAccount()]);
+    mockUseCalculatePerformanceHistory.mockReturnValue({
+      data: [
+        {
+          ...createPerformanceResult(),
+          scope: { id: "account-1", currency: "EUR" },
+          summary: { amount: 42, amountStatus: "complete" },
+        },
+      ],
+      isRecalculating: true,
+    } as unknown as ReturnType<typeof useCalculatePerformanceHistory>);
+    render(<AccountPage />);
+    expect(screen.queryByText("gain-amount:42")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "All time" }));
+    expect(screen.queryByText("gain-amount:42")).not.toBeInTheDocument();
+  });
+
   it("loads a separate lifetime summary only for a bounded transaction account", () => {
     mockAccountPage([createAccount()]);
     const summaryEnabled = () =>

@@ -182,6 +182,15 @@ describe("AccountMetrics", () => {
     expect(screen.getByText("gain-amount:320")).toBeInTheDocument();
   });
 
+  it("marks the last lifetime result as updating until the refreshed data arrives", () => {
+    const props = { valuation: createValuation(), allTimePerformance: createPerformance() };
+    const { rerender } = render(<AccountMetrics {...props} isRecalculating />);
+    expect(screen.getByRole("status")).toHaveTextContent("Calculating portfolio performance");
+    expect(screen.getByText("Net Contribution").parentElement).not.toHaveTextContent("N/A");
+    rerender(<AccountMetrics {...props} />);
+    expect(screen.queryByRole("status")).toBeNull();
+  });
+
   it("keeps the first day's deposit before there are two valuation points", () => {
     render(
       <AccountMetrics
