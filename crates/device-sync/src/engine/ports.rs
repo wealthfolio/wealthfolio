@@ -246,17 +246,13 @@ pub trait CredentialStore: Send + Sync {
         &self,
         plaintext_payload: &str,
         identity: &SyncIdentity,
-        payload_key_version: i32,
+        aad: &crate::event_envelope::EventEnvelopeAad<'_>,
     ) -> Result<String, String> {
         let root_key = identity
             .root_key
             .as_deref()
             .ok_or_else(|| "Sync root key is not configured".to_string())?;
-        crate::event_envelope::encrypt_event_payload_v1(
-            root_key,
-            payload_key_version,
-            plaintext_payload,
-        )
+        crate::event_envelope::encrypt_event_payload_v2(root_key, aad, plaintext_payload)
     }
     fn decrypt_sync_payload(
         &self,

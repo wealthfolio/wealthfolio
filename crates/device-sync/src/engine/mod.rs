@@ -618,8 +618,25 @@ where
                     .await
             }
         };
+        // The version tells the cloud which apps can read this change.
+        let entity_name = sync_entity_name(&event.entity);
+        let event_type = format!(
+            "{}.{}.v{}",
+            entity_name,
+            sync_operation_name(&event.op),
+            SNAPSHOT_SCHEMA_VERSION
+        );
+        let aad = crate::event_envelope::EventEnvelopeAad {
+            event_id: &event.event_id,
+            device_id: &device_id,
+            event_type: &event_type,
+            entity: entity_name,
+            entity_id: &event.entity_id,
+            client_timestamp: &event.client_timestamp,
+            payload_key_version,
+        };
         let encrypted_payload =
-            match ports.encrypt_sync_payload(&plaintext_payload, &identity, payload_key_version) {
+            match ports.encrypt_sync_payload(&plaintext_payload, &identity, &aad) {
                 Ok(payload) => payload,
                 Err(err) => {
                     return ctx
@@ -646,13 +663,6 @@ where
         }
         push_batch_chars += encrypted_payload.len();
         max_retry_count = max_retry_count.max(event.retry_count);
-        // The version tells the cloud which apps can read this change.
-        let event_type = format!(
-            "{}.{}.v{}",
-            sync_entity_name(&event.entity),
-            sync_operation_name(&event.op),
-            SNAPSHOT_SCHEMA_VERSION
-        );
         push_event_ids.push(event.event_id.clone());
         if payload_key_version < current_key_version {
             stale_key_version_event_ids.push(event.event_id.clone());
@@ -1533,7 +1543,7 @@ mod tests {
         pull_complete_counts: Arc<Mutex<Vec<usize>>>,
         push_error: Option<TransportError>,
         push_batches: Arc<Mutex<Vec<Vec<String>>>>,
-        pushed_payloads: Arc<Mutex<Vec<String>>>,
+        pushed_events: Arc<Mutex<Vec<SyncPushEventRequest>>>,
         pushed_event_types: Arc<Mutex<Vec<String>>>,
         push_server_cursor: Option<i64>,
         pull_error: Option<TransportError>,
@@ -1570,7 +1580,7 @@ mod tests {
                 pull_complete_counts: Arc::new(Mutex::new(Vec::new())),
                 push_error: None,
                 push_batches: Arc::new(Mutex::new(Vec::new())),
-                pushed_payloads: Arc::new(Mutex::new(Vec::new())),
+                pushed_events: Arc::new(Mutex::new(Vec::new())),
                 pushed_event_types: Arc::new(Mutex::new(Vec::new())),
                 push_server_cursor: None,
                 pull_error: None,
@@ -1825,10 +1835,10 @@ mod tests {
                     .map(|event| event.event_id.clone())
                     .collect(),
             );
-            self.pushed_payloads
+            self.pushed_events
                 .lock()
                 .await
-                .extend(request.events.iter().map(|event| event.payload.clone()));
+                .extend(request.events.iter().cloned());
             self.pushed_event_types
                 .lock()
                 .await
@@ -1930,7 +1940,7 @@ mod tests {
             &self,
             plaintext_payload: &str,
             _identity: &SyncIdentity,
-            _payload_key_version: i32,
+            _aad: &crate::event_envelope::EventEnvelopeAad<'_>,
         ) -> Result<String, String> {
             Ok(plaintext_payload.to_string())
         }
@@ -2570,11 +2580,29 @@ mod tests {
             "updated_at": "2026-11-29T21:56:26.440073123+00:00",
         });
         let plaintext = serde_json::to_string(&row).expect("serialize row");
-        let dek = crate::crypto::derive_dek(&crate::crypto::generate_root_key(), 1).expect("dek");
-        let encrypted = crate::crypto::encrypt(&dek, &plaintext).expect("encrypt");
+        let root_key = crate::crypto::generate_root_key();
+        let dek = crate::crypto::derive_dek(&root_key, 1).expect("dek");
+        let encrypted_v1 = crate::crypto::encrypt(&dek, &plaintext).expect("encrypt v1");
+        assert_eq!(encrypted_v1.len(), MAX_LOGO_EVENT_CHARS);
+        assert!(encrypted_v1.len() <= RELAY_MAX_EVENT_PAYLOAD_CHARS);
 
-        assert_eq!(encrypted.len(), MAX_LOGO_EVENT_CHARS);
-        assert!(encrypted.len() <= RELAY_MAX_EVENT_PAYLOAD_CHARS);
+        let aad = crate::event_envelope::EventEnvelopeAad {
+            event_id: "019b606a-e90b-76a3-94ef-f719b67faa90",
+            device_id: "019b606a-e90b-76a3-94ef-f719b67faa91",
+            event_type: "entity_image.update.v8",
+            entity: "entity_image",
+            entity_id: &entity_id,
+            client_timestamp: "2026-11-29T21:56:26.440073123+00:00",
+            payload_key_version: 1,
+        };
+        let encrypted_v2 =
+            crate::event_envelope::encrypt_event_payload_v2(&root_key, &aad, &plaintext)
+                .expect("encrypt wf-ev2");
+        assert_eq!(
+            encrypted_v2.len(),
+            MAX_LOGO_EVENT_CHARS + crate::event_envelope::EVENT_ENVELOPE_V2_PREFIX.len()
+        );
+        assert!(encrypted_v2.len() <= RELAY_MAX_EVENT_PAYLOAD_CHARS);
     }
 
     #[tokio::test]
@@ -3738,10 +3766,10 @@ mod tests {
             &self,
             plaintext_payload: &str,
             identity: &SyncIdentity,
-            payload_key_version: i32,
+            aad: &crate::event_envelope::EventEnvelopeAad<'_>,
         ) -> Result<String, String> {
             self.0
-                .encrypt_sync_payload(plaintext_payload, identity, payload_key_version)
+                .encrypt_sync_payload(plaintext_payload, identity, aad)
         }
         fn decrypt_sync_payload(
             &self,
@@ -3930,10 +3958,10 @@ mod tests {
             &self,
             plaintext_payload: &str,
             identity: &SyncIdentity,
-            payload_key_version: i32,
+            aad: &crate::event_envelope::EventEnvelopeAad<'_>,
         ) -> Result<String, String> {
             self.inner
-                .encrypt_sync_payload(plaintext_payload, identity, payload_key_version)
+                .encrypt_sync_payload(plaintext_payload, identity, aad)
         }
         fn decrypt_sync_payload(
             &self,
@@ -4908,27 +4936,159 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn real_crypto_release_a_push_continues_writing_legacy_v1_payloads() {
-        let (identity, root_key) = real_crypto_identity();
-        let inner = TestPorts::new(Some(identity), Ok(SyncState::Ready));
-        let mut event = outbox_event("evt-push-1", "acc-push-1", 1);
+    async fn real_crypto_push_writes_wf_ev2_and_roundtrips_through_cloud_normalization() {
+        let (sender_identity, root_key) = real_crypto_identity();
+        let sender_inner = TestPorts::new(Some(sender_identity), Ok(SyncState::Ready));
+        let mut event = outbox_event("019b606a-e90b-76a3-94ef-f719b67faa90", "acc-push-1", 1);
+        // Match real SQLite outbox format (`Utc::now().to_rfc3339()` nanoseconds + `+00:00`).
+        event.client_timestamp = "2026-04-29T12:00:00.123999999+00:00".to_string();
         event.payload = r#"{"id":"acc-push-1","name":"Checking"}"#.to_string();
-        inner.pending_outbox.lock().await.push(event);
+        sender_inner.pending_outbox.lock().await.push(event);
 
-        let ports = RealCryptoPorts(inner);
-        let result = run_sync_cycle(&ports, false).await.expect("cycle");
-        assert_eq!(result.status, "ok");
+        let sender = RealCryptoPorts(sender_inner);
+        let push_result = run_sync_cycle(&sender, false).await.expect("push cycle");
+        assert_eq!(push_result.status, "ok");
 
-        let payloads = ports.0.pushed_payloads.lock().await;
-        assert_eq!(payloads.len(), 1);
+        let pushed = sender.0.pushed_events.lock().await.clone();
+        assert_eq!(pushed.len(), 1);
+        let wire_pushed = &pushed[0];
         assert!(
-            !payloads[0].starts_with(crate::event_envelope::EVENT_ENVELOPE_V2_PREFIX),
-            "Release A must continue writing legacy v1 payloads"
+            wire_pushed
+                .payload
+                .starts_with(crate::event_envelope::EVENT_ENVELOPE_V2_PREFIX),
+            "push must emit wf-ev2 authenticated payloads"
         );
-        // Legacy v1 readers (without wf-ev2 support) must decrypt pushed payloads directly.
+        // Empty-AAD legacy decryption must fail even if the prefix is stripped.
         let dek = crate::crypto::derive_dek(&root_key, 1).expect("dek");
-        let plaintext = crate::crypto::decrypt(&dek, &payloads[0]).expect("legacy v1 decrypt");
-        assert!(plaintext.contains("acc-push-1"));
+        let stripped = wire_pushed
+            .payload
+            .strip_prefix(crate::event_envelope::EVENT_ENVELOPE_V2_PREFIX)
+            .expect("wf-ev2 prefix");
+        assert!(crate::crypto::decrypt(&dek, stripped).is_err());
+
+        // Simulate Cloud normalizing `client_timestamp` via JS `Date.toISOString()`
+        // and delivering the pushed event to a peer device on the same root key.
+        let cloud_delivered = crate::SyncEvent {
+            event_id: wire_pushed.event_id.clone(),
+            device_id: wire_pushed.device_id.clone(),
+            event_type: wire_pushed.event_type.clone(),
+            entity: serde_json::to_string(&wire_pushed.entity)
+                .expect("serialize entity")
+                .trim_matches('"')
+                .to_string(),
+            entity_id: wire_pushed.entity_id.clone(),
+            client_timestamp: "2026-04-29T12:00:00.123Z".to_string(),
+            payload: wire_pushed.payload.clone(),
+            payload_key_version: wire_pushed.payload_key_version,
+            seq: 1,
+            user_id: "user-1".to_string(),
+            team_id: "team-1".to_string(),
+            server_timestamp: "2026-04-29T12:00:01.000Z".to_string(),
+        };
+
+        let peer_identity = SyncIdentity {
+            device_id: Some("019b606a-e90b-76a3-94ef-f719b67faa99".to_string()),
+            root_key: Some(root_key.clone()),
+            key_version: Some(1),
+        };
+        let mut peer_inner = TestPorts::new(Some(peer_identity.clone()), Ok(SyncState::Ready));
+        peer_inner.reconcile_response.action = "PULL_TAIL".to_string();
+        peer_inner.reconcile_response.cursor = Some(1);
+        peer_inner
+            .pull_responses
+            .lock()
+            .await
+            .push_back(single_event_pull_response(1, cloud_delivered.clone()));
+
+        let peer = RealCryptoPorts(peer_inner);
+        let pull_result = run_sync_cycle(&peer, false).await.expect("pull cycle");
+        assert_eq!(pull_result.status, "ok");
+        assert_eq!(pull_result.cursor, 1);
+        assert_eq!(pull_result.pulled_count, 1);
+        let applied = peer.0.applied_events.lock().await;
+        assert_eq!(applied.len(), 1);
+        assert_eq!(applied[0].event_id, wire_pushed.event_id);
+        assert_eq!(applied[0].client_timestamp, "2026-04-29T12:00:00.123Z");
+        assert_eq!(applied[0].payload["name"], "Checking");
+
+        // Tampering with metadata on the pushed event must fail authentication on the peer.
+        let mut tampered = cloud_delivered;
+        tampered.entity_id = "acc-hijacked".to_string();
+        let mut tampered_inner = TestPorts::new(Some(peer_identity), Ok(SyncState::Ready));
+        tampered_inner.reconcile_response.action = "PULL_TAIL".to_string();
+        tampered_inner.reconcile_response.cursor = Some(1);
+        tampered_inner
+            .pull_responses
+            .lock()
+            .await
+            .push_back(single_event_pull_response(1, tampered));
+
+        let tampered_peer = RealCryptoPorts(tampered_inner);
+        let tampered_result = run_sync_cycle(&tampered_peer, false)
+            .await
+            .expect("tampered cycle");
+        assert_eq!(tampered_result.status, "replay_error");
+        assert_eq!(tampered_result.cursor, 0);
+    }
+
+    #[test]
+    fn sync_entity_name_matches_serde_wire_name_for_aad_parity() {
+        // Direct-R2 push serializes `SyncEntity` via serde while AAD uses `sync_entity_name`.
+        // Verify they match identically so pushed segments and pulled manifests always verify.
+        let entities = [
+            SyncEntity::Account,
+            SyncEntity::Asset,
+            SyncEntity::Quote,
+            SyncEntity::AssetTaxonomyAssignment,
+            SyncEntity::Activity,
+            SyncEntity::BrokerActivityUserPatch,
+            SyncEntity::ActivityImportProfile,
+            SyncEntity::ImportTemplate,
+            SyncEntity::Goal,
+            SyncEntity::GoalPlan,
+            SyncEntity::GoalsAllocation,
+            SyncEntity::AiThread,
+            SyncEntity::AiMessage,
+            SyncEntity::AiThreadTag,
+            SyncEntity::ContributionLimit,
+            SyncEntity::ContributionLimitV2,
+            SyncEntity::Platform,
+            SyncEntity::Snapshot,
+            SyncEntity::CustomProvider,
+            SyncEntity::CustomTaxonomy,
+            SyncEntity::ImportRun,
+            SyncEntity::Portfolio,
+            SyncEntity::PortfolioAccount,
+            SyncEntity::AllocationTarget,
+            SyncEntity::AllocationTargetWeight,
+            SyncEntity::AllocationTargetConstraint,
+            SyncEntity::SpendingSetting,
+            SyncEntity::AppPreference,
+            SyncEntity::ActivityTaxonomyAssignment,
+            SyncEntity::SpendingActivitySplit,
+            SyncEntity::SpendingActivityEvent,
+            SyncEntity::SpendingCategorizationRule,
+            SyncEntity::SpendingPresetRuleDeletion,
+            SyncEntity::SpendingEvent,
+            SyncEntity::SpendingEventType,
+            SyncEntity::SpendingPayee,
+            SyncEntity::SpendingActivityPayee,
+            SyncEntity::SpendingPayeeMerge,
+            SyncEntity::SpendingSubscription,
+            SyncEntity::BudgetGroup,
+            SyncEntity::BudgetGroupAssignment,
+            SyncEntity::BudgetTarget,
+            SyncEntity::BudgetRolloverSetting,
+            SyncEntity::AddonStorage,
+            SyncEntity::AssetLogo,
+            SyncEntity::EntityImage,
+        ];
+        for entity in entities {
+            let wire_name = sync_entity_name(&entity);
+            let serde_name = serde_json::to_string(&entity).expect("serialize entity");
+            assert_eq!(serde_name.trim_matches('"'), wire_name);
+            assert_eq!(sync_entity_from_remote(wire_name), Some(entity));
+        }
     }
 
     #[tokio::test]

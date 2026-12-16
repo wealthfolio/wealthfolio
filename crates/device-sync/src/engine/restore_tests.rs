@@ -243,7 +243,7 @@ impl CredentialStore for FakePorts {
         &self,
         plaintext_payload: &str,
         _identity: &SyncIdentity,
-        _payload_key_version: i32,
+        _aad: &crate::event_envelope::EventEnvelopeAad<'_>,
     ) -> Result<String, String> {
         Ok(plaintext_payload.to_string())
     }
