@@ -1108,9 +1108,12 @@ fn a_replay_sells_no_more_than_it_holds() {
     let result =
         measure_price_series_replayed("SPY", &currency, &prices, None, &flows, RiskFreeRate::Zero);
     assert_eq!(result.returns.twr.period, Some(Decimal::ZERO));
-    // 1000 in, 500 out halfway, nothing left: 1000 (1+R) = 500 (1+R)^(1/2),
-    // so (1+R)^(1/2) = 1/2. A zero close after a withdrawal still solves.
-    assert_eq!(result.returns.money_weighted.period, Some(dec!(-0.75)));
+    // The replay liquidates 500 of the original 1000. The recovery the next
+    // day cannot change the 50% loss once there are no units left.
+    let mwr = result.returns.money_weighted;
+    assert_eq!(mwr.period, Some(dec!(-0.5)));
+    assert_eq!(mwr.series[1].value, dec!(-0.5));
+    assert_eq!(mwr.series[2].value, mwr.series[1].value);
     let history = replay_history(&prices, &flows).unwrap();
     assert!(history
         .iter()

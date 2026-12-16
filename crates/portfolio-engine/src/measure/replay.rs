@@ -7,7 +7,7 @@ use crate::model::*;
 use crate::value::{aggregate_scope, has_started, Window};
 
 use super::money_weighted::{money_weighted_return, opening_capital, opening_index, Opening};
-use super::twr::{annualize, annualize_from, period_flows, ratio_return, risk_from_samples};
+use super::twr::{annualize_from, period_flows, ratio_return, risk_from_samples};
 use super::{
     build_result, check_window, data_quality, empty_response, MeasureInputs, RiskFreeRate,
     RiskSample, MIN_ANNUALIZATION_DAYS,
@@ -337,10 +337,7 @@ pub fn measure_price_series_replayed(
         Ok(history) => {
             let flows = period_flows(&history);
             let replayed = money_weighted_return(&history, &flows, true, Opening::Close);
-            let annualized = replayed
-                .start
-                .zip(history.last())
-                .and_then(|(start, last)| annualize(start, last.date, replayed.period));
+            let annualized = replayed.annualized();
             let mut series = replayed.series;
             // When the opening day's deposits were anchored on the calendar day
             // before, drop that synthetic 0 % point so the benchmark's curve

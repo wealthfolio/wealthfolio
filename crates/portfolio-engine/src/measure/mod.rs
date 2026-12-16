@@ -929,11 +929,7 @@ fn performance_core(
                 // The same rate over a year, counted from the day the
                 // measurement opens, so the two never disagree.
                 annualized: if full {
-                    annualize(
-                        money_weighted.start.unwrap_or(actual_start),
-                        actual_end,
-                        money_weighted.period,
-                    )
+                    money_weighted.annualized()
                 } else {
                     None
                 },

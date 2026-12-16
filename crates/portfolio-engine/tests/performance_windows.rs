@@ -3099,3 +3099,134 @@ fx_rates:
         assert_eq!(r.attribution.realized_pnl, dec!(-5));
     }
 }
+
+#[test]
+fn money_weighted_return_stops_at_full_withdrawal_and_resumes_after_a_new_deposit() {
+    let p = pipeline(
+        r#"
+id: MWR-EMPTY
+policy: { base_currency: USD, timezone: UTC, as_of: 2026-10-30 }
+accounts:
+  - { id: acc, currency: USD }
+activities:
+  - { id: deposit, account: acc, type: DEPOSIT, date: 2024-01-01, amount: 100 }
+  - { id: income, account: acc, type: INTEREST, date: 2024-12-30, amount: 10 }
+  - { id: exit, account: acc, type: WITHDRAWAL, date: 2024-12-31, amount: 110 }
+  - { id: resume, account: acc, type: DEPOSIT, date: 2026-01-01, amount: 200 }
+  - { id: gain, account: acc, type: INTEREST, date: 2026-01-02, amount: 50 }
+"#,
+    );
+    let through = |end: &str| Window {
+        start: None,
+        end: Some(end.parse().unwrap()),
+    };
+    let exit = account(&p, "acc", through("2024-12-31"))
+        .returns
+        .money_weighted;
+    assert_eq!(exit.period, Some(dec!(0.1)));
+    assert!(exit.annualized.is_some());
+    let lots = p.lots();
+    let inputs = p.measure_inputs(&lots);
+    for profile in [
+        MeasureProfile::Full,
+        MeasureProfile::Summary,
+        MeasureProfile::Dashboard,
+    ] {
+        for series in [false, true] {
+            let result = measure_account(
+                &inputs,
+                &AccountId::new("acc"),
+                through("2025-12-31"),
+                profile,
+                series,
+            )
+            .unwrap();
+            let mwr = result.returns.money_weighted;
+            assert_eq!(mwr.period, exit.period, "{profile:?}, series={series}");
+            if profile == MeasureProfile::Full {
+                assert_eq!(mwr.annualized, exit.annualized);
+                if series {
+                    assert_eq!(Some(mwr.series.last().unwrap().date), result.period_end);
+                    assert!(mwr
+                        .series
+                        .iter()
+                        .rev()
+                        .take(366)
+                        .all(|pt| pt.value == dec!(0.1)));
+                }
+            }
+        }
+    }
+    let day = |s: &str| s.parse().unwrap();
+    let cash = scope_cash_flows(&inputs, &[AccountId::new("acc")], through("2025-12-31"))
+        .unwrap()
+        .unwrap();
+    // The same withdrawal sells all the benchmark units. Later quotes cannot
+    // extend the holding period or change its annualization.
+    let benchmark = measure_price_series_replayed(
+        "index",
+        &Currency::parse("USD").unwrap(),
+        &[
+            (day("2024-01-01"), dec!(100)),
+            (day("2024-12-31"), dec!(110)),
+            (day("2025-12-31"), dec!(150)),
+        ],
+        Some((day("2023-12-31"), dec!(100))),
+        &cash,
+        RiskFreeRate::Zero,
+    )
+    .returns
+    .money_weighted;
+    assert_eq!(benchmark.period, exit.period);
+    assert_eq!(benchmark.annualized, exit.annualized);
+
+    let reopened = account(&p, "acc", window(None));
+    assert_gain(&reopened, dec!(60));
+    let mwr = reopened.returns.money_weighted;
+    // Full dated cash flows resume. For g = 1 + return over the 1,034 days,
+    // 100g - 110g^(668/1034) + 200g^(303/1034) = 250.
+    assert_eq!(mwr.period, Some(dec!(0.716367)));
+    assert_eq!(
+        mwr.series
+            .iter()
+            .find(|pt| pt.date.to_string() == "2025-12-31")
+            .unwrap()
+            .value,
+        dec!(0.1)
+    );
+    assert_eq!(mwr.series.last().unwrap().value, mwr.period.unwrap());
+}
+
+#[test]
+fn only_a_full_exit_stops_the_money_weighted_clock() {
+    let p = pipeline(
+        r#"
+id: MWR-EXIT
+policy: { base_currency: USD, timezone: UTC, as_of: 2026-10-30 }
+accounts:
+  - { id: exit, currency: USD }
+  - { id: partial, currency: USD }
+  - { id: loss, currency: USD }
+activities:
+  - { id: d1, account: exit, type: DEPOSIT, date: 2025-01-01, amount: 100 }
+  - { id: fee, account: exit, type: FEE, date: 2025-01-15, amount: 10 }
+  - { id: out, account: exit, type: WITHDRAWAL, date: 2025-01-31, amount: 90 }
+  - { id: d2, account: partial, type: DEPOSIT, date: 2025-01-01, amount: 100 }
+  - { id: part, account: partial, type: WITHDRAWAL, date: 2025-01-31, amount: 50 }
+  - { id: income, account: partial, type: INTEREST, date: 2026-10-30, amount: 10 }
+  - { id: d3, account: loss, type: DEPOSIT, date: 2025-01-01, amount: 100 }
+  - { id: all, account: loss, type: FEE, date: 2025-01-31, amount: 100 }
+"#,
+    );
+    let mwr = |id| account(&p, id, window(None)).returns.money_weighted;
+    let exit = mwr("exit");
+    assert_eq!(exit.period, Some(dec!(-0.1)));
+    assert_eq!(
+        exit.annualized, None,
+        "idle days cannot turn a month into a year"
+    );
+    let partial = mwr("partial");
+    assert!(partial.period.unwrap() > dec!(0.1));
+    assert!(partial.annualized.is_some());
+    assert_eq!(mwr("loss").period, Some(dec!(-1)));
+}
