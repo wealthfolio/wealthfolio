@@ -1,5 +1,4 @@
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
 import { once } from "node:events";
 import test from "node:test";
 import { setTimeout } from "node:timers/promises";
@@ -43,17 +42,18 @@ test("a timeout names the URL that was polled", async () => {
 
 // Like a pnpm that hands off to the pinned version: it waits on its child
 // synchronously and doesn't pass a signal on.
-const HANDOFF = `
+const handoff = (childScript, separateGroup = false) => `
   process.on("SIGINT", () => {});
   process.on("SIGTERM", () => {});
   require("node:child_process").spawnSync(process.execPath, [
     "-e",
-    "console.log(process.pid); setInterval(() => {}, 1000);",
-  ], { stdio: "inherit" });
+    ${JSON.stringify(childScript)},
+  ], { stdio: "inherit", detached: ${separateGroup} });
 `;
 
-const stopsTheChild = async (t, { launch = spawn, signal = "SIGINT", platform } = {}) => {
-  const server = launch(process.execPath, ["-e", HANDOFF], {
+const stopsTheChild = async (t, { separateGroup = true, signal = "SIGINT", platform } = {}) => {
+  const childScript = "console.log(process.pid); setInterval(() => {}, 1000);";
+  const server = spawnServer(process.execPath, ["-e", handoff(childScript, separateGroup)], {
     stdio: ["ignore", "pipe", "inherit"],
   });
   let childPid;
@@ -66,10 +66,12 @@ const stopsTheChild = async (t, { launch = spawn, signal = "SIGINT", platform } 
     ]);
     assert.equal(stopped, true);
     assert.throws(() => process.kill(childPid, 0), { code: "ESRCH" });
+    childPid = undefined;
   } finally {
-    for (const pid of [childPid, server.pid].filter(Boolean)) {
+    if (server.exitCode === null && server.signalCode === null) server.kill("SIGKILL");
+    if (childPid) {
       try {
-        process.kill(pid, "SIGKILL");
+        process.kill(childPid, "SIGKILL");
       } catch {
         // already stopped
       }
@@ -105,8 +107,58 @@ test(
   "stopping a server reaches that child without ps or procfs",
   { skip: process.platform === "win32", timeout: 10_000 },
   withoutPs((t) =>
-    stopsTheChild(t, { launch: spawnServer, signal: "SIGTERM", platform: "darwin" }),
+    stopsTheChild(t, { separateGroup: false, signal: "SIGTERM", platform: "darwin" }),
   ),
+);
+
+test(
+  "cleanup reaches a surviving child after fallback SIGINT and launcher death",
+  { skip: process.platform === "win32", timeout: 10_000 },
+  withoutPs(async (t) => {
+    const childScript = `
+      const launcherPid = process.ppid;
+      process.on("SIGINT", () => console.log("interrupted"));
+      process.on("SIGTERM", () => {
+        const status = process.ppid === launcherPid ? "launcher alive" : "launcher exited";
+        process.stdout.write(status + "\\n", () => process.exit(0));
+      });
+      console.log(process.pid, launcherPid);
+      setInterval(() => {}, 1000);
+    `;
+    const server = spawnServer(process.execPath, ["-e", handoff(childScript)], {
+      stdio: ["ignore", "pipe", "inherit"],
+    });
+    let childPid;
+    try {
+      const [ready] = await once(server.stdout, "data", { signal: t.signal });
+      const [pid, launcherPid] = String(ready).trim().split(" ").map(Number);
+      assert.ok(Number.isInteger(pid) && pid > 1);
+      childPid = pid;
+      assert.ok(Number.isInteger(launcherPid) && launcherPid > 1);
+      const interrupted = once(server.stdout, "data", { signal: t.signal });
+      await Promise.all([
+        stopServer(server, "SIGINT", "darwin"),
+        interrupted.then(async ([output]) => {
+          assert.equal(String(output).trim(), "interrupted");
+          const [[stopped]] = await Promise.all([
+            once(server.stdout, "data", { signal: t.signal }),
+            Promise.resolve().then(() => process.kill(launcherPid, "SIGKILL")),
+          ]);
+          assert.equal(String(stopped).trim(), "launcher exited");
+        }),
+      ]);
+      childPid = undefined;
+    } finally {
+      if (childPid) {
+        try {
+          process.kill(childPid, "SIGKILL");
+        } catch (error) {
+          if (error.code !== "ESRCH") throw error;
+        }
+      }
+      if (server.exitCode === null && server.signalCode === null) server.kill("SIGKILL");
+    }
+  }),
 );
 
 test("a --workers argument sets the server count and leaves the rest", () => {
