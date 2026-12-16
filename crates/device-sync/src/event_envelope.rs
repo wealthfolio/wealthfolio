@@ -17,6 +17,9 @@ use crate::SyncEvent;
 /// Wire prefix for authenticated v2 event envelopes.
 pub const EVENT_ENVELOPE_V2_PREFIX: &str = "wf-ev2:";
 
+/// Error string returned when an event carries a newer versioned envelope prefix (`wf-ev3:`, etc.).
+pub const UNSUPPORTED_EVENT_ENVELOPE_VERSION: &str = "Unsupported event envelope version";
+
 /// Prefix shared by versioned event envelopes (`wf-ev<N>:`).
 const EVENT_ENVELOPE_VERSIONED_PREFIX: &str = "wf-ev";
 
@@ -195,7 +198,7 @@ pub fn decrypt_event_payload_verified(
     }
 
     if encrypted_payload.starts_with(EVENT_ENVELOPE_VERSIONED_PREFIX) {
-        return Err("Unsupported event envelope version".to_string());
+        return Err(UNSUPPORTED_EVENT_ENVELOPE_VERSION.to_string());
     }
 
     let key_version = aad.payload_key_version.max(1) as u32;
