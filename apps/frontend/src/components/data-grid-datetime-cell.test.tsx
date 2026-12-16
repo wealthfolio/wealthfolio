@@ -80,6 +80,8 @@ describe("DateTimeCell timezone handling", () => {
     const { onDataUpdate, stopEditing } = renderCell({ isEditing: true });
     const input = screen.getByDisplayValue("2026-08-18T09:00");
     fireEvent.change(input, { target: { value: "2026-08-18T10:00" } });
+    // The grid's native key listener can move focus before React handles bubbling.
+    input.addEventListener("keydown", () => input.blur(), { once: true });
     fireEvent.keyDown(input, { key: "Escape" });
     fireEvent.blur(input);
     stopEditing();

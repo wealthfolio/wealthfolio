@@ -1866,14 +1866,23 @@ export function DateTimeCell<TData>({
     if (!isEditing) commitEdit();
   }, [isEditing, commitEdit]);
 
+  // The grid's native key handler can blur the input before React's bubbling
+  // handler runs. Discard the pending change before that blur can commit it.
+  const onInputKeyDownCapture = React.useCallback(
+    (event: React.KeyboardEvent<HTMLInputElement>) => {
+      if (event.key !== "Escape" || isKeyboardEventComposing(event.nativeEvent)) return;
+      event.preventDefault();
+      event.stopPropagation();
+      pendingEditRef.current = false;
+      setValue(toDateTimeLocalString(initialValue, effectiveTimezone));
+      tableMeta?.onCellEditingStop?.();
+    },
+    [initialValue, effectiveTimezone, tableMeta],
+  );
+
   const onWrapperKeyDown = React.useCallback(
     (event: React.KeyboardEvent<HTMLDivElement>) => {
-      if (isEditing && event.key === "Escape") {
-        event.preventDefault();
-        pendingEditRef.current = false;
-        setValue(toDateTimeLocalString(initialValue, effectiveTimezone));
-        tableMeta?.onCellEditingStop?.();
-      } else if (isEditing && event.key === "Enter") {
+      if (isEditing && event.key === "Enter") {
         event.preventDefault();
         commitEdit();
         tableMeta?.onCellEditingStop?.({ moveToNextRow: true });
@@ -1885,7 +1894,7 @@ export function DateTimeCell<TData>({
         });
       }
     },
-    [isEditing, isFocused, initialValue, tableMeta, commitEdit, effectiveTimezone],
+    [isEditing, isFocused, tableMeta, commitEdit],
   );
 
   React.useEffect(() => {
@@ -1919,6 +1928,7 @@ export function DateTimeCell<TData>({
           value={value}
           onChange={onChange}
           onBlur={onBlur}
+          onKeyDownCapture={onInputKeyDownCapture}
           className="w-full border-none bg-transparent p-0 text-sm outline-none"
         />
       ) : (
