@@ -1,7 +1,7 @@
 //! Yahoo Finance market data provider.
 //!
 //! This provider uses the Yahoo Finance API to fetch market data for:
-//! - Equities/ETFs (e.g., AAPL, SHOP.TO)
+//! - Equities, ETFs and indices (e.g., AAPL, VAS.AX, ^AXJO)
 //! - Cryptocurrencies (e.g., BTC-USD)
 //! - Foreign exchange rates (e.g., EURUSD=X)
 //! - Bonds (e.g., AO28D.BA, quoted as a percentage of par)
@@ -79,7 +79,7 @@ lazy_static! {
 
 /// Yahoo Finance market data provider.
 ///
-/// Provides access to market data for equities, ETFs, cryptocurrencies,
+/// Provides access to market data for equities, ETFs, indices, cryptocurrencies,
 /// and foreign exchange rates through the Yahoo Finance API.
 pub struct YahooProvider {
     connector: yahoo::YahooConnector,
@@ -461,9 +461,9 @@ impl YahooProvider {
         })
     }
 
-    /// Yahoo stamps daily stocks and ETFs at the exchange open, which can
-    /// fall on the previous UTC day. Quote IDs, storage and valuations all
-    /// take their day from the UTC date of the timestamp.
+    /// Yahoo timestamps daily stock, ETF and index bars at the exchange open,
+    /// which can fall on the previous UTC day. Quote IDs, storage, valuations
+    /// and benchmark comparisons use the UTC date of the timestamp.
     fn align_equity_history(
         quotes: &mut Vec<Quote>,
         instrument: &InstrumentId,
@@ -472,7 +472,7 @@ impl YahooProvider {
         end: NaiveDate,
     ) {
         if !matches!(instrument, InstrumentId::Equity { .. })
-            || !matches!(meta.instrument_type.as_str(), "EQUITY" | "ETF")
+            || !matches!(meta.instrument_type.as_str(), "EQUITY" | "ETF" | "INDEX")
         {
             return;
         }
@@ -1424,6 +1424,9 @@ mod tests {
         for (symbol, kind, zone, hour) in [
             ("BHP.AX", "EQUITY", "Australia/Sydney", 23),
             ("VAS.AX", "ETF", "Australia/Sydney", 23),
+            ("^AXJO", "INDEX", "Australia/Sydney", 23),
+            ("^AORD", "INDEX", "Australia/Sydney", 23),
+            ("^NZ50", "INDEX", "Pacific/Auckland", 21),
             ("AIR.NZ", "EQUITY", "Pacific/Auckland", 21),
         ] {
             let mut quotes = vec![
@@ -1441,6 +1444,27 @@ mod tests {
             assert_eq!(quotes[0].timestamp.date_naive(), monday, "{symbol}");
             assert_eq!(quotes[0].close, Decimal::ONE, "{symbol}");
         }
+    }
+
+    #[test]
+    fn equity_history_excludes_mondays_index_open_from_a_weekend_range() {
+        // In July the NZX still opens on the previous UTC day, unlike the ASX.
+        let friday = NaiveDate::from_ymd_opt(2026, 7, 3).unwrap();
+        let sunday = NaiveDate::from_ymd_opt(2026, 7, 5).unwrap();
+        let mut quotes = vec![
+            daily_quote("2026-07-02T22:00:00Z", Decimal::ONE),
+            daily_quote("2026-07-05T22:00:00Z", Decimal::TEN),
+        ];
+        YahooProvider::align_equity_history(
+            &mut quotes,
+            &equity("^NZ50"),
+            &chart_meta("INDEX", "Pacific/Auckland"),
+            friday,
+            sunday,
+        );
+        assert_eq!(quotes.len(), 1);
+        assert_eq!(quotes[0].timestamp.date_naive(), friday);
+        assert_eq!(quotes[0].close, Decimal::ONE);
     }
 
     #[test]
@@ -1477,6 +1501,12 @@ mod tests {
                 "EQUITY",
                 "America/New_York",
                 "2026-01-12T14:30:00Z",
+            ),
+            (
+                equity("^AXJO"),
+                "INDEX",
+                "Australia/Sydney",
+                "2026-07-03T00:00:00Z",
             ),
             (
                 equity("BHP.AX"),
