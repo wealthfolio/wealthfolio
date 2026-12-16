@@ -7,7 +7,12 @@ import type {
   SidebarItemConfig,
 } from "@wealthfolio/addon-sdk";
 import { toast } from "sonner";
-import { createPermissionGuard, createSDKHostAPIBridge, type PermissionGuard } from "./type-bridge";
+import {
+  createPermissionGuard,
+  createSDKHostAPIBridge,
+  type InternalHostAPI,
+  type PermissionGuard,
+} from "./type-bridge";
 import { normalizeAddonExternalUrl } from "./addon-external-url";
 import {
   assertAddonExternalUrlConfirmationAvailable,
@@ -652,7 +657,9 @@ export function createAddonHostAPI(
       createAccount,
       updateAccount,
 
-      searchActivities,
+      // The app types activity dates as `Date`, but the backend sends the RFC 3339
+      // strings the SDK declares.
+      searchActivities: searchActivities as unknown as InternalHostAPI["searchActivities"],
       createActivity,
       updateActivity,
       saveActivities,
