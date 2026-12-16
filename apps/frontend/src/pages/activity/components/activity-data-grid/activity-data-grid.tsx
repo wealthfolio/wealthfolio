@@ -122,6 +122,7 @@ export function ActivityDataGrid({
   // Derived values - use app base currency as the ultimate fallback
   const baseCurrency = settings?.baseCurrency ?? "USD";
   const fallbackCurrency = baseCurrency;
+  const timezone = settings?.timezone;
 
   const accountLookup = useMemo(
     () => new Map(accounts.map((account) => [account.id, account])),
@@ -586,6 +587,7 @@ export function ActivityDataGrid({
                 assetCurrencyLookup,
                 fallbackCurrency,
                 resolveTransactionCurrency,
+                timezone,
               });
               changed = true;
             }
@@ -612,6 +614,7 @@ export function ActivityDataGrid({
       resolveTransactionCurrency,
       setLocalTransactions,
       t,
+      timezone,
     ],
   );
 

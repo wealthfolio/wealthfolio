@@ -140,6 +140,8 @@ export interface TransactionUpdateParams {
     transaction: LocalTransaction,
     options?: { includeFallback?: boolean },
   ) => string | undefined;
+  /** Time zone a typed date without an offset is read in; the device's when unset. */
+  timezone?: string;
 }
 
 /**

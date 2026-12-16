@@ -1,3 +1,4 @@
+import { parseDateTimeInTimezone } from "@wealthfolio/ui";
 import i18n from "i18next";
 import { getActivityCurrencyPatch } from "../../activity-currency";
 import {
@@ -11,7 +12,7 @@ import { buildAssetResolutionInput, normalizeOptionalString } from "@/lib/asset-
 import { ActivityStatus, ActivityType, SUBTYPES_BY_ACTIVITY_TYPE } from "@/lib/constants";
 import { chargeLinesForCopy } from "@/lib/activity-charges";
 import type { Account } from "@/lib/types";
-import { normalizeDecimalString, parseLocalDateTime } from "@/lib/utils";
+import { normalizeDecimalString } from "@/lib/utils";
 import type {
   ActivityCreatePayload,
   ActivityUpdatePayload,
@@ -363,6 +364,7 @@ export function applyTransactionUpdate(params: TransactionUpdateParams): LocalTr
     assetCurrencyLookup,
     fallbackCurrency,
     resolveTransactionCurrency,
+    timezone,
   } = params;
 
   let updated: LocalTransaction = { ...transaction };
@@ -373,7 +375,8 @@ export function applyTransactionUpdate(params: TransactionUpdateParams): LocalTr
 
   if (field === "date") {
     if (typeof value === "string") {
-      updated = { ...updated, date: parseLocalDateTime(value).toISOString() };
+      const date = parseDateTimeInTimezone(value, timezone);
+      if (date) updated = { ...updated, date: date.toISOString() };
     } else if (value instanceof Date) {
       updated = { ...updated, date: value.toISOString() };
     }
@@ -681,7 +684,7 @@ export function buildSavePayload(
       id: transaction.id,
       accountId: transaction.accountId,
       activityType: transaction.activityType,
-      activityDate: new Date(transaction.date).toISOString(),
+      activityDate: transaction.date,
       // Activity data
       subtype: transaction.subtype ?? undefined,
       quantity: toDecimalString(transaction.quantity),
