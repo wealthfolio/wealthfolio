@@ -196,14 +196,14 @@ pub fn account_series(
     for row in rows {
         let day = row
             .account_performance
-            .ok_or_else(super::native::unavailable)?;
+            .ok_or_else(super::account_history_pending)?;
         let days = &mut series
             .get_mut(&AccountId::new(&row.account_id))
-            .ok_or_else(super::native::unavailable)?
+            .ok_or_else(super::account_history_pending)?
             .days;
         let i = days
             .binary_search_by_key(&row.valuation_date, |d| d.date)
-            .map_err(|_| super::native::unavailable())?;
+            .map_err(|_| super::account_history_pending())?;
         let d = &mut days[i];
         d.fx_rate_to_base = Decimal::ONE;
         d.cash_balance_base = d.cash_balance;
