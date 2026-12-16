@@ -3207,6 +3207,7 @@ accounts:
   - { id: exit, currency: USD }
   - { id: partial, currency: USD }
   - { id: loss, currency: USD }
+  - { id: same, currency: USD }
 activities:
   - { id: d1, account: exit, type: DEPOSIT, date: 2025-01-01, amount: 100 }
   - { id: fee, account: exit, type: FEE, date: 2025-01-15, amount: 10 }
@@ -3216,6 +3217,9 @@ activities:
   - { id: income, account: partial, type: INTEREST, date: 2026-10-30, amount: 10 }
   - { id: d3, account: loss, type: DEPOSIT, date: 2025-01-01, amount: 100 }
   - { id: all, account: loss, type: FEE, date: 2025-01-31, amount: 100 }
+  - { id: d4, account: same, type: DEPOSIT, date: 2025-01-01T09:00:00Z, amount: 100 }
+  - { id: fee4, account: same, type: FEE, date: 2025-01-01T10:00:00Z, amount: 1 }
+  - { id: out4, account: same, type: WITHDRAWAL, date: 2025-01-01T11:00:00Z, amount: 99 }
 "#,
     );
     let mwr = |id| account(&p, id, window(None)).returns.money_weighted;
@@ -3229,4 +3233,22 @@ activities:
     assert!(partial.period.unwrap() > dec!(0.1));
     assert!(partial.annualized.is_some());
     assert_eq!(mwr("loss").period, Some(dec!(-1)));
+
+    // The first close can already be empty. A one-day fee stays a 1% loss.
+    let same = mwr("same");
+    assert_eq!(same.period, Some(dec!(-0.01)));
+    assert_eq!(same.annualized, None);
+    assert!(!same.series.is_empty());
+    assert!(same.series.iter().all(|pt| pt.value == dec!(-0.01)));
+    let lots = p.lots();
+    let summary = measure_account(
+        &p.measure_inputs(&lots),
+        &AccountId::new("same"),
+        window(None),
+        MeasureProfile::Full,
+        false,
+    )
+    .unwrap();
+    assert_eq!(summary.returns.money_weighted.period, same.period);
+    assert_eq!(summary.returns.money_weighted.annualized, same.annualized);
 }
