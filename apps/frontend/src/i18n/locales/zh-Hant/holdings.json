@@ -158,6 +158,7 @@
   "total_pnl": "總損益",
   "total_return": "總報酬",
   "day_pnl": "當日損益",
+  "unrealized_only_hint": "僅顯示未實現損益，不含過去賣出的損益及股息等收入。",
   "unrealized_pnl": "未實現損益",
   "realized_pnl": "已實現損益",
   "income": "收入",

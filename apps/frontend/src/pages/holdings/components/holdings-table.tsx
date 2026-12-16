@@ -22,6 +22,7 @@ import {
 import { Icons } from "@wealthfolio/ui/components/ui/icons";
 
 import { TickerAvatar } from "@/components/ticker-avatar";
+import { HoldingPerformanceHint } from "@/components/holding-performance-hint";
 import { HoldingPerformancePercent } from "@/components/holding-performance-percent";
 import {
   HOLDINGS_TABLE_DENSITY,
@@ -30,7 +31,10 @@ import {
 } from "./holdings-table-styles";
 import { useBalancePrivacy } from "@/hooks/use-balance-privacy";
 import { HoldingType } from "@/lib/constants";
-import { getBaseHoldingPerformancePercent } from "@/lib/holding-performance";
+import {
+  getBaseHoldingPerformancePercent,
+  presentHoldingPerformance,
+} from "@/lib/holding-performance";
 import { subtractAmounts, sumAmounts } from "@/lib/monetary-value";
 import { useSettingsContext } from "@/lib/settings-provider";
 import { Account, AccountScope, Holding, MonetaryValue } from "@/lib/types";
@@ -363,6 +367,50 @@ export const HoldingsTable = ({
 };
 
 export default HoldingsTable;
+
+function totalColumn(
+  mode: "pnl" | "return",
+  label: string,
+  showConvertedValues: boolean,
+  isHidden: boolean,
+): ColumnDef<Holding> {
+  return {
+    id: mode === "pnl" ? "totalPnl" : "totalReturn",
+    accessorFn: (holding) => presentHoldingPerformance(holding, mode, "base").amount ?? undefined,
+    sortingFn: "basic",
+    sortUndefined: "last",
+    enableHiding: true,
+    header: ({ column }) => (
+      <DataTableColumnHeader className="justify-end" column={column} title={label} />
+    ),
+    meta: { label },
+    cell: ({ row }) => {
+      const holding = row.original;
+      if (isCashHolding(holding)) {
+        return <div className="text-muted-foreground px-4 text-end">—</div>;
+      }
+      const currency = showConvertedValues ? holding.baseCurrency : holding.localCurrency;
+      const { amount, percent, isFallback } = presentHoldingPerformance(
+        holding,
+        mode,
+        showConvertedValues ? "base" : "local",
+      );
+      return (
+        <HoldingPerformanceHint isFallback={isFallback}>
+          <div className="flex min-h-10 flex-col items-end justify-center px-4">
+            <AmountDisplay
+              value={amount}
+              currency={currency}
+              colorFormat={true}
+              isHidden={isHidden}
+            />
+            <HoldingPerformancePercent variant="badge" className={PERCENT_BADGE} value={percent} />
+          </div>
+        </HoldingPerformanceHint>
+      );
+    },
+  };
+}
 
 const getColumns = (
   t: TFunction,
@@ -881,89 +929,8 @@ const getColumns = (
       ),
     sortingFn: (rowA, rowB) => (rowA.original.weight ?? 0) - (rowB.original.weight ?? 0),
   },
-  {
-    id: "totalPnl",
-    accessorFn: (row) => row.totalGain?.base ?? undefined,
-    sortUndefined: "last",
-    enableHiding: true,
-    header: ({ column }) => (
-      <DataTableColumnHeader
-        className="justify-end"
-        column={column}
-        title={t("holdings:total_pnl")}
-      />
-    ),
-    meta: {
-      label: t("holdings:total_pnl"),
-    },
-    cell: ({ row }) => {
-      const holding = row.original;
-      if (isCashHolding(holding)) {
-        return <div className="text-muted-foreground px-4 text-end">—</div>;
-      }
-      const value = showConvertedValues ? holding.totalGain?.base : holding.totalGain?.local;
-      const currency = showConvertedValues ? holding.baseCurrency : holding.localCurrency;
-      const percentage = showConvertedValues
-        ? getBaseHoldingPerformancePercent(holding, "totalGain")
-        : holding.totalGainPct;
-
-      return (
-        <div className="flex min-h-10 flex-col items-end justify-center px-4">
-          <AmountDisplay value={value} currency={currency} colorFormat={true} isHidden={isHidden} />
-          <HoldingPerformancePercent variant="badge" className={PERCENT_BADGE} value={percentage} />
-        </div>
-      );
-    },
-    sortingFn: (rowA, rowB) => {
-      const holdingA = rowA.original;
-      const holdingB = rowB.original;
-
-      // Always sort by base currency value for consistency
-      const valueA = holdingA.totalGain?.base ?? 0;
-      const valueB = holdingB.totalGain?.base ?? 0;
-
-      return valueA - valueB;
-    },
-  },
-  {
-    id: "totalReturn",
-    accessorFn: (row) => row.totalReturn?.base ?? row.totalGain?.base ?? undefined,
-    sortUndefined: "last",
-    enableHiding: true,
-    header: ({ column }) => (
-      <DataTableColumnHeader
-        className="justify-end"
-        column={column}
-        title={t("holdings:total_return")}
-      />
-    ),
-    meta: {
-      label: t("holdings:total_return"),
-    },
-    cell: ({ row }) => {
-      const holding = row.original;
-      if (isCashHolding(holding)) {
-        return <div className="text-muted-foreground px-4 text-end">—</div>;
-      }
-      const value = showConvertedValues ? holding.totalReturn?.base : holding.totalReturn?.local;
-      const currency = showConvertedValues ? holding.baseCurrency : holding.localCurrency;
-      const percentage = showConvertedValues
-        ? getBaseHoldingPerformancePercent(holding, "totalReturn")
-        : holding.totalReturnPct;
-
-      return (
-        <div className="flex min-h-10 flex-col items-end justify-center px-4">
-          <AmountDisplay value={value} currency={currency} colorFormat={true} isHidden={isHidden} />
-          <HoldingPerformancePercent variant="badge" className={PERCENT_BADGE} value={percentage} />
-        </div>
-      );
-    },
-    sortingFn: (rowA, rowB) => {
-      const valueA = rowA.original.totalReturn?.base ?? rowA.original.totalGain?.base ?? 0;
-      const valueB = rowB.original.totalReturn?.base ?? rowB.original.totalGain?.base ?? 0;
-      return valueA - valueB;
-    },
-  },
+  totalColumn("pnl", t("holdings:total_pnl"), showConvertedValues, isHidden),
+  totalColumn("return", t("holdings:total_return"), showConvertedValues, isHidden),
   {
     id: "dayPnl",
     accessorFn: (row) => row.dayChange?.base ?? undefined,

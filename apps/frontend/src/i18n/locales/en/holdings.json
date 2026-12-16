@@ -158,6 +158,7 @@
   "total_pnl": "Total P&L",
   "total_return": "Total Return",
   "day_pnl": "Day P&L",
+  "unrealized_only_hint": "Unrealized gain only. Excludes past sales and income.",
   "unrealized_pnl": "Unrealized P&L",
   "realized_pnl": "Realized P&L",
   "income": "Income",
