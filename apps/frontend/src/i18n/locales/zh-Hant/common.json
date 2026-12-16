@@ -3,6 +3,8 @@
   "known_subtotal": "已知小計",
   "periodReturn": "{{period}}報酬",
   "currentValue": "目前價值",
+  "valueOnDate": "{{date}} 的價值",
+  "clearSelectedPeriod": "清除所選時間段",
   "app_name": "Wealthfolio",
   "welcome": "歡迎",
   "loading": "載入中…",

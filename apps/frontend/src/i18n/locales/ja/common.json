@@ -3,6 +3,8 @@
   "known_subtotal": "確認済みの小計",
   "periodReturn": "{{period}}のリターン",
   "currentValue": "現在の評価額",
+  "valueOnDate": "{{date}}時点の評価額",
+  "clearSelectedPeriod": "選択した期間をクリア",
   "app_name": "Wealthfolio",
   "welcome": "ようこそ",
   "loading": "読み込み中...",

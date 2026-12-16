@@ -7,6 +7,7 @@ import {
   Bar,
   BarChart,
   Cell,
+  ReferenceArea,
   ReferenceLine,
   ResponsiveContainer,
   Tooltip,
@@ -21,7 +22,8 @@ import { useBalancePrivacy } from "@/hooks/use-balance-privacy";
 import { useTaxonomy } from "@/hooks/use-taxonomies";
 import { useSettingsContext } from "@/lib/settings-provider";
 import type { DateRange, TaxonomyCategory } from "@/lib/types";
-import { cn, formatDateISO } from "@/lib/utils";
+import { useChartRangeSelection } from "@/hooks/use-chart-range-selection";
+import { cn, formatDateISO, parseLocalDate } from "@/lib/utils";
 import Balance from "@/pages/dashboard/balance";
 
 import {
@@ -92,6 +94,7 @@ import {
 import { BudgetLineChartCard } from "./budget-line-chart-card";
 import { CashFlowStrip } from "./cash-flow-strip";
 import { EventsCard } from "./events-card";
+import { ObligationsCard } from "./obligations-card";
 import { RecentActivityCard } from "./recent-activity-card";
 import { SpendingCategoryRow } from "./spending-category-row";
 import { SpendingDeltaLine } from "./spending-delta-line";
@@ -937,6 +940,26 @@ export default function SpendingTabContent({ compareEnabled = false }: SpendingT
     numberFormatting,
   ]);
 
+  // Dragging across bars picks the period from the first bar's start to the last bar's
+  // end, kept inside the period shown.
+  const barRangeSelection = useChartRangeSelection((start, end) => {
+    const bucketOf = (entry: ComparisonChartRow) =>
+      entry.from && entry.to
+        ? { from: entry.from, to: entry.to }
+        : barKeyToRange(entry.key, granularity);
+    const first = chartData[start];
+    const last = chartData[end];
+    if (!first || !last) return;
+    const rangeStart = dateRange?.from ? formatDateISO(dateRange.from) : undefined;
+    const rangeEnd = dateRange?.to ? formatDateISO(dateRange.to) : undefined;
+    let from = bucketOf(first).from;
+    let to = bucketOf(last).to;
+    if (rangeStart && from < rangeStart) from = rangeStart;
+    if (rangeEnd && to > rangeEnd) to = rangeEnd;
+    if (to > todayISO) to = todayISO;
+    if (from <= to) handleCustomRangeSelect({ from: parseLocalDate(from), to: parseLocalDate(to) });
+  });
+
   const comparisonLabels = useMemo(() => {
     const label = (range: DateRange | undefined) =>
       range?.from && range.to
@@ -1229,6 +1252,8 @@ export default function SpendingTabContent({ compareEnabled = false }: SpendingT
             <ResponsiveContainer width="100%" height="100%">
               <BarChart
                 data={chartData}
+                className="cursor-crosshair select-none"
+                {...barRangeSelection.handlers}
                 barGap={showComparison ? 2 : undefined}
                 margin={{ top: 8, right: 24, left: 16, bottom: 8 }}
               >
@@ -1238,8 +1263,12 @@ export default function SpendingTabContent({ compareEnabled = false }: SpendingT
                     <stop offset="100%" stopColor={theme.mid} stopOpacity={0.7} />
                   </linearGradient>
                 </defs>
+                {/* Keys are unique per bar; labels such as "16" repeat across months. */}
                 <XAxis
-                  dataKey="label"
+                  dataKey="key"
+                  tickFormatter={(key: string) =>
+                    chartData.find((row) => row.key === key)?.label ?? key
+                  }
                   axisLine={false}
                   tickLine={false}
                   tick={{ fontSize: "0.6875rem", fill: "var(--muted-foreground)" }}
@@ -1342,6 +1371,16 @@ export default function SpendingTabContent({ compareEnabled = false }: SpendingT
                     );
                   }}
                 />
+                {barRangeSelection.selection && (
+                  <ReferenceArea
+                    x1={chartData[barRangeSelection.selection.start]?.key}
+                    x2={chartData[barRangeSelection.selection.end]?.key}
+                    fill="var(--foreground)"
+                    fillOpacity={0.08}
+                    stroke="var(--foreground)"
+                    strokeOpacity={0.2}
+                  />
+                )}
                 {!showComparison && avgValue > 0 && (
                   <ReferenceLine
                     y={avgValue}
@@ -1357,6 +1396,7 @@ export default function SpendingTabContent({ compareEnabled = false }: SpendingT
                   maxBarSize={showComparison ? 20 : 28}
                   isAnimationActive={false}
                   onClick={(data: unknown) => {
+                    if (barRangeSelection.consumeDrag()) return;
                     const entry = ((data as { payload?: ComparisonChartRow })?.payload ??
                       data) as ComparisonChartRow;
                     if (!entry || entry.future || entry.value === null || entry.value <= 0) return;
@@ -1614,6 +1654,14 @@ export default function SpendingTabContent({ compareEnabled = false }: SpendingT
                     dateRange?.from ? formatDateISO(dateRange.from) : reportReq.startDate
                   }
                   theme={theme}
+                />
+              </div>
+
+              <div className="order-6 @min-[53rem]:order-none">
+                <ObligationsCard
+                  theme={theme}
+                  currency={currency}
+                  periodEndDate={dateRange?.to ? formatDateISO(dateRange.to) : reportReq.endDate}
                 />
               </div>
             </div>

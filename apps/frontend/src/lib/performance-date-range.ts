@@ -6,7 +6,7 @@ const ALL_TIME_DAY = 1;
 /** The All time preset's first day, as a request date. */
 export const ALL_TIME_START_DATE = "1970-01-01";
 
-function isAllTimeStartDate(date: Date): boolean {
+export function isAllTimeStartDate(date: Date): boolean {
   // UI controls build the 1970 sentinel with both local and ISO constructors.
   return (
     (date.getFullYear() === ALL_TIME_YEAR &&

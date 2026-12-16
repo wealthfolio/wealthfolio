@@ -200,6 +200,31 @@ describe("net worth utils", () => {
     expect(velocity?.perMonth).toBeCloseTo(220 / expectedMonths);
   });
 
+  it("does not count repaid margin borrowing twice", () => {
+    // Investments 10,000; a 1,000 deposit takes cash from -2,000 to -1,000.
+    const velocity = computeVelocity([
+      point({
+        date: "2024-01-01",
+        netWorth: 8000,
+        totalAssets: 10000,
+        totalLiabilities: 2000,
+        portfolioValue: 8000,
+        netContribution: 8000,
+        breakdown: { "BORROWING:margin-1": 2000 },
+      }),
+      point({
+        date: "2024-02-01",
+        netWorth: 9000,
+        totalAssets: 10000,
+        totalLiabilities: 1000,
+        portfolioValue: 9000,
+        netContribution: 9000,
+        breakdown: { "BORROWING:margin-1": 1000 },
+      }),
+    ]);
+    expect(velocity).toMatchObject({ netChange: 1000, contributions: 1000, equityBuilt: 0 });
+  });
+
   it("keeps portfolio gains separate from vehicle depreciation", () => {
     const velocity = computeVelocity([
       point({

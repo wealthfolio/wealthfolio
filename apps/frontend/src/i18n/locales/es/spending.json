@@ -1513,5 +1513,19 @@
     "howOften": "Con qué frecuencia",
     "from": "A partir del {{date}}, el día de esta transacción.",
     "save": "Seguir como recurrente"
+  },
+  "obligationsCard": {
+    "title": "Obligaciones",
+    "totalOwed": "Total adeudado",
+    "creditCard": "Tarjeta de crédito",
+    "loan": "Préstamo",
+    "paidOff": "Pagado",
+    "borrowing": "Margen / línea de crédito",
+    "owedToday": "Adeudado hoy",
+    "owedOn": "Adeudado al {{date}}",
+    "nothingOwed": "No se debía nada al final de este período.",
+    "unavailable": "No disponible",
+    "loadError": "No se pudieron cargar los saldos.",
+    "incomplete": "No se pudieron valorar algunos saldos, por lo que esta lista puede estar incompleta."
   }
 }
