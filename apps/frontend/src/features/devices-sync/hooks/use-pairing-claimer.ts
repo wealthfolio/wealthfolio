@@ -7,6 +7,8 @@
 import { beginPairingRestore, logger } from "@/adapters";
 import {
   backendError,
+  PAIRING_INVALID_CODE,
+  PAIRING_SESSION_EXPIRED,
   SYNC_IDENTITY_CHANGED,
   SYNC_PAIRING_SESSION_EXPIRED,
   SYNC_PAIRING_SESSION_INVALID,
@@ -32,6 +34,7 @@ export type ClaimerStep =
 const TERMINAL_PAIRING_SESSION_ERROR_CODES = new Set<string>([
   SYNC_PAIRING_SESSION_INVALID,
   SYNC_PAIRING_SESSION_EXPIRED,
+  PAIRING_SESSION_EXPIRED,
   SYNC_IDENTITY_CHANGED,
   SyncErrorCodes.PAIRING_ENDED,
 ]);
@@ -39,6 +42,18 @@ const TERMINAL_PAIRING_SESSION_ERROR_CODES = new Set<string>([
 function isTerminalPairingError(err: unknown): boolean {
   const code = err instanceof SyncError ? err.code : backendError(err)?.errorCode;
   return code !== undefined && TERMINAL_PAIRING_SESSION_ERROR_CODES.has(code);
+}
+
+function pairingErrorState(err: unknown): string {
+  const code = err instanceof SyncError ? err.code : backendError(err)?.errorCode;
+  if (
+    code === PAIRING_INVALID_CODE ||
+    code === PAIRING_SESSION_EXPIRED ||
+    code === SYNC_PAIRING_SESSION_EXPIRED
+  ) {
+    return code;
+  }
+  return err instanceof Error ? err.message : String(err);
 }
 
 export function usePairingClaimer() {
@@ -123,7 +138,7 @@ export function usePairingClaimer() {
       } catch (err) {
         logger.error(`[usePairingClaimer] Pairing confirmation error: ${err}`);
         setCanRetryConfirm(!isTerminalPairingError(err));
-        setError(err instanceof Error ? err.message : String(err));
+        setError(pairingErrorState(err));
         setPhase("error");
       }
     },
@@ -162,7 +177,7 @@ export function usePairingClaimer() {
       if (attempt !== claimAttemptRef.current || !mountedRef.current) return;
       logger.error(`[usePairingClaimer] Claim error: ${err}`);
       // Usually a mistyped or expired code: keep it on screen to fix.
-      setError(err instanceof Error ? err.message : String(err));
+      setError(pairingErrorState(err));
       setPhase("idle");
     }
   }, []);

@@ -131,6 +131,14 @@ impl PublicError {
                 SYNC_PAIRING_SESSION_EXPIRED,
                 "This pairing session has expired.",
             )),
+            PAIRING_SESSION_EXPIRED => Some(Self::new(
+                PAIRING_SESSION_EXPIRED,
+                "This pairing session has expired.",
+            )),
+            PAIRING_INVALID_CODE => Some(Self::new(
+                PAIRING_INVALID_CODE,
+                "This pairing code is invalid or no longer active.",
+            )),
             SYNC_PAIRING_SESSION_INVALID => Some(Self::new(
                 SYNC_PAIRING_SESSION_INVALID,
                 "This pairing session is no longer active.",
@@ -293,6 +301,8 @@ pub const AGENT_SCOPE_UNKNOWN: &str = "AGENT_SCOPE_UNKNOWN";
 pub const AGENT_SCOPE_DEPENDENCY: &str = "AGENT_SCOPE_DEPENDENCY";
 pub const SYNC_PAIRING_SESSION_INVALID: &str = "SYNC_PAIRING_SESSION_INVALID";
 pub const SYNC_PAIRING_SESSION_EXPIRED: &str = "SYNC_PAIRING_SESSION_EXPIRED";
+pub const PAIRING_INVALID_CODE: &str = "PAIRING_INVALID_CODE";
+pub const PAIRING_SESSION_EXPIRED: &str = "PAIRING_SESSION_EXPIRED";
 pub const SYNC_IDENTITY_CHANGED: &str = "SYNC_IDENTITY_CHANGED";
 
 /// Type alias for Result using our Error type.
@@ -619,6 +629,8 @@ mod public_error_tests {
             AGENT_SCOPE_DEPENDENCY,
             SYNC_PAIRING_SESSION_INVALID,
             SYNC_PAIRING_SESSION_EXPIRED,
+            PAIRING_SESSION_EXPIRED,
+            PAIRING_INVALID_CODE,
             SYNC_IDENTITY_CHANGED,
         ] {
             for message in [

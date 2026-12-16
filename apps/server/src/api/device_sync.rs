@@ -455,3 +455,29 @@ pub fn router<S: Clone + Send + Sync + 'static>() -> Router<S> {
         .route("/sync/restore/cancel", post(cancel_restore))
         .route_layer(axum::middleware::from_fn(crate::profiles::admit_connect))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use axum::http::StatusCode;
+    use axum::response::IntoResponse;
+
+    #[test]
+    fn pairing_error_maps_invalid_and_expired_codes_to_bad_request() {
+        for raw in [
+            "API error (400): PAIRING_INVALID_CODE: Invalid or already used pairing code",
+            "API error (400): PAIRING_SESSION_EXPIRED: Pairing session expired",
+        ] {
+            let response = pairing_error(raw.to_string()).into_response();
+            assert_eq!(
+                response.status(),
+                StatusCode::BAD_REQUEST,
+                "expected 400 for {raw}"
+            );
+        }
+
+        let unknown =
+            pairing_error("API error (500): DB_ERROR: connection lost".to_string()).into_response();
+        assert_eq!(unknown.status(), StatusCode::INTERNAL_SERVER_ERROR);
+    }
+}
