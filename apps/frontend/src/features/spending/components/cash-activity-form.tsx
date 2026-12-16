@@ -20,7 +20,7 @@ import { TypeChoice } from "@/components/type-choice";
 import { useTaxonomy } from "@/hooks/use-taxonomies";
 import { editableNote } from "@/lib/activity-utils";
 import { QueryKeys } from "@/lib/query-keys";
-import { cn } from "@/lib/utils";
+import { cn, currentMinute } from "@/lib/utils";
 import { invalidateSpendingCaches } from "../lib/invalidation";
 import type {
   Account,
@@ -334,7 +334,7 @@ export function CashActivityForm({
     defaultValues: {
       accountId: activity?.accountId ?? "",
       activityType: savedType ?? initialType,
-      activityDate: activity?.activityDate ? new Date(activity.activityDate) : new Date(),
+      activityDate: activity?.activityDate ? new Date(activity.activityDate) : currentMinute(),
       amount: activity?.amount != null ? Math.abs(parseFloat(activity.amount)) : 0,
       currency: activity?.currency ?? "",
       fxRate: activity?.fxRate != null ? Number(activity.fxRate) : undefined,
@@ -354,7 +354,7 @@ export function CashActivityForm({
           activity?.accountId ??
           (isQuickEntry && spendingAccounts.length !== 1 ? "" : (spendingAccounts[0]?.id ?? "")),
         activityType: savedType ?? initialType,
-        activityDate: activity?.activityDate ? new Date(activity.activityDate) : new Date(),
+        activityDate: activity?.activityDate ? new Date(activity.activityDate) : currentMinute(),
         amount: activity?.amount != null ? Math.abs(parseFloat(activity.amount)) : 0,
         // Seeded from the activity, not the account: recomputing it on save is
         // what would silently turn a 9.59 USD charge into 9.59 CAD.
