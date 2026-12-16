@@ -62,6 +62,8 @@ pub struct DeviceSyncRuntimeState {
     cycle_history: std::sync::Mutex<VecDeque<SyncCycleReportEntry>>,
     /// The profile's single restore operation; see `restore.rs`.
     pub(super) restore: std::sync::Mutex<super::restore::RestoreSlot>,
+    /// The profile's single active pairing session; see `pairing.rs`.
+    pub(crate) pairing: std::sync::Mutex<crate::pairing::PairingSlot>,
 }
 
 impl DeviceSyncRuntimeState {
@@ -80,6 +82,7 @@ impl DeviceSyncRuntimeState {
                 MAX_CYCLE_HISTORY_ENTRIES,
             )),
             restore: std::sync::Mutex::new(Default::default()),
+            pairing: std::sync::Mutex::new(Default::default()),
         }
     }
 

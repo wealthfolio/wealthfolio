@@ -4,6 +4,9 @@ import { LOAN_ERROR_KEYS } from "./loan-error-codes";
 export const CONNECT_REBIND_REQUIRED = "CONNECT_REBIND_REQUIRED";
 export const BACKUP_REAUTHENTICATION_REQUIRED = "BACKUP_REAUTHENTICATION_REQUIRED";
 export const BACKUP_MANUAL_LIMIT = "BACKUP_MANUAL_LIMIT";
+export const SYNC_PAIRING_SESSION_INVALID = "SYNC_PAIRING_SESSION_INVALID";
+export const SYNC_PAIRING_SESSION_EXPIRED = "SYNC_PAIRING_SESSION_EXPIRED";
+export const SYNC_IDENTITY_CHANGED = "SYNC_IDENTITY_CHANGED";
 
 // Backend identifiers are an API contract; translation keys belong to the UI.
 const ERROR_KEYS: Record<string, string> = {
@@ -43,6 +46,9 @@ const ERROR_KEYS: Record<string, string> = {
   SUBSCRIPTION_REQUIRED: "connect:subscription.syncPausedDescription",
   PLAN_UPGRADE_REQUIRED: "connect:upgrade.title",
   RATE_LIMITED: "common:backendErrors.rateLimited",
+  [SYNC_PAIRING_SESSION_INVALID]: "sync:result.connectionFailed",
+  [SYNC_PAIRING_SESSION_EXPIRED]: "sync:displayCode.expiredDescription",
+  [SYNC_IDENTITY_CHANGED]: "sync:stale.keysNeedUpdatingDescription",
 };
 
 /** Retains a code, never the server's arbitrary message, cause, or parameters. */
@@ -96,8 +102,16 @@ export function backendError(cause: unknown): BackendError | undefined {
       )?.[1];
     if (backupCode) return new BackendError(backupCode);
   }
-  if (typeof cause === "string" && cause.split(":")[0] === CONNECT_REBIND_REQUIRED) {
-    return new BackendError(CONNECT_REBIND_REQUIRED);
+  if (typeof cause === "string") {
+    const prefix = cause.split(":")[0];
+    if (
+      prefix === CONNECT_REBIND_REQUIRED ||
+      prefix === SYNC_PAIRING_SESSION_INVALID ||
+      prefix === SYNC_PAIRING_SESSION_EXPIRED ||
+      prefix === SYNC_IDENTITY_CHANGED
+    ) {
+      return new BackendError(prefix);
+    }
   }
   if (
     typeof cause === "string" &&
