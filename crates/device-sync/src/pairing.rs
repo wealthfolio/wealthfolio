@@ -329,6 +329,10 @@ impl DeviceSyncRuntimeState {
     }
 
     /// Remove and zeroize `handle_id` after successful claimer handoff or terminal status.
+    ///
+    /// Unlike `clear_pairing_sessions()`, finishing an already-terminated handle is not a
+    /// profile teardown, so it drops the entry without bumping `generation`—avoiding a race
+    /// where a late poll for an expired code invalidates a newly requested code.
     pub fn finish_pairing_handle(&self, handle_id: &str) {
         if let Ok(mut slot) = self.pairing.lock() {
             let matches = match &slot.entry {
@@ -337,7 +341,7 @@ impl DeviceSyncRuntimeState {
                 None => false,
             };
             if matches {
-                slot.clear();
+                slot.entry = None;
             }
         }
     }
@@ -2444,6 +2448,22 @@ mod tests {
         )
         .unwrap();
         assert_eq!(saved.root_key.as_deref(), Some(issuer_root.as_str()));
+
+        // 4. Finishing an expired handle while a new code is starting must not invalidate the new session.
+        let old_started = start_issuer_session(&issuer_rt, &issuer_store, &client, || async {
+            Ok("tok".to_string())
+        })
+        .await
+        .unwrap();
+        let old_handle = old_started.handle_id.clone();
+        let new_started = start_issuer_session(&issuer_rt, &issuer_store, &client, || {
+            issuer_rt.finish_pairing_handle(&old_handle);
+            async { Ok("tok".to_string()) }
+        })
+        .await
+        .unwrap();
+        assert!(issuer_rt.is_pairing_handle_active(&new_started.handle_id));
+        assert!(!issuer_rt.is_pairing_handle_active(&old_started.handle_id));
 
         server.abort();
     }
