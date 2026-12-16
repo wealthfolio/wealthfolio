@@ -3158,27 +3158,66 @@ activities:
         }
     }
     let day = |s: &str| s.parse().unwrap();
-    let cash = scope_cash_flows(&inputs, &[AccountId::new("acc")], through("2025-12-31"))
-        .unwrap()
-        .unwrap();
-    // The same withdrawal sells all the benchmark units. Later quotes cannot
-    // extend the holding period or change its annualization.
-    let benchmark = measure_price_series_replayed(
-        "index",
-        &Currency::parse("USD").unwrap(),
-        &[
+    let replay = |end: &str, exit_price: Decimal| {
+        let cash = scope_cash_flows(&inputs, &[AccountId::new("acc")], through(end))
+            .unwrap()
+            .unwrap();
+        let prices = [
             (day("2024-01-01"), dec!(100)),
-            (day("2024-12-31"), dec!(110)),
+            (day("2024-12-31"), exit_price),
             (day("2025-12-31"), dec!(150)),
-        ],
-        Some((day("2023-12-31"), dec!(100))),
-        &cash,
-        RiskFreeRate::Zero,
-    )
-    .returns
-    .money_weighted;
-    assert_eq!(benchmark.period, exit.period);
-    assert_eq!(benchmark.annualized, exit.annualized);
+            (day("2026-10-30"), dec!(150)),
+        ];
+        let points = &prices[..prices.partition_point(|(date, _)| *date <= day(end))];
+        measure_price_series_replayed(
+            "index",
+            &Currency::parse("USD").unwrap(),
+            points,
+            Some((day("2023-12-31"), dec!(100))),
+            &cash,
+            RiskFreeRate::Zero,
+        )
+        .returns
+    };
+    // Re-entry resumes the original dated flows. Withdrawing 110 at 120
+    // leaves 10/120 units, worth 12.50 at 150, plus the new 200 deposit.
+    // Solve the same equation as below with 212.50 on the right.
+    let resumed = replay("2026-10-30", dec!(120)).money_weighted;
+    assert_eq!(resumed.period, Some(dec!(0.26236232)));
+    assert_eq!(
+        resumed.series.last().unwrap().value,
+        resumed.period.unwrap()
+    );
+    assert_eq!(
+        resumed
+            .series
+            .iter()
+            .find(|pt| pt.date == day("2025-12-31"))
+            .unwrap()
+            .value,
+        dec!(0.2)
+    );
+
+    for price in [dec!(105), dec!(110), dec!(120)] {
+        let at_exit = replay("2024-12-31", price).money_weighted;
+        let idle = replay("2025-12-31", price);
+        assert_eq!(idle.twr.period, Some(dec!(0.5)));
+        let expected = price / dec!(100) - dec!(1);
+        assert_eq!(at_exit.period, Some(expected));
+        assert_eq!(idle.money_weighted.period, Some(expected), "price={price}");
+        assert_eq!(idle.money_weighted.annualized, at_exit.annualized);
+        assert_eq!(
+            idle.money_weighted.series.last().unwrap().date,
+            day("2025-12-31")
+        );
+        assert!(idle
+            .money_weighted
+            .series
+            .iter()
+            .rev()
+            .take(366)
+            .all(|pt| pt.value == expected));
+    }
 
     let reopened = account(&p, "acc", window(None));
     assert_gain(&reopened, dec!(60));
