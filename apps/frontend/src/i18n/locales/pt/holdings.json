@@ -158,6 +158,7 @@
   "total_pnl": "L/P total",
   "total_return": "Rentabilidade total",
   "day_pnl": "L/P do dia",
+  "unrealized_only_hint": "Apenas ganhos ou perdas não realizados. Exclui vendas anteriores e rendimentos.",
   "unrealized_pnl": "L/P não realizado",
   "realized_pnl": "L/P realizado",
   "income": "Rendimentos",

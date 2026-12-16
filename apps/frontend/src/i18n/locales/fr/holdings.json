@@ -158,6 +158,7 @@
   "total_pnl": "P&L total",
   "total_return": "Rendement total",
   "day_pnl": "P&L du jour",
+  "unrealized_only_hint": "Plus-value ou moins-value latente uniquement. Les ventes passées et les revenus sont exclus.",
   "unrealized_pnl": "P&L latent",
   "realized_pnl": "Plus/moins-value réalisée",
   "income": "Revenu",
