@@ -5,6 +5,7 @@ import { useRecalculatePortfolioMutation } from "@/hooks/use-calculate-portfolio
 import { useCurrentValuation } from "@/hooks/use-current-account-valuations";
 import { useIsMobileViewport } from "@/hooks/use-platform";
 import { useValuationHistory } from "@/hooks/use-valuation-history";
+import { BackendError } from "@/lib/backend-error";
 import { QueryKeys } from "@/lib/query-keys";
 import { useSettingsContext } from "@/lib/settings-provider";
 import type {
@@ -23,6 +24,7 @@ import { useCalculatePerformanceHistory } from "@/pages/performance/hooks/use-pe
 import { useQuery } from "@tanstack/react-query";
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import AccountMetrics from "./account-metrics";
 import AccountPage from "./account-page";
 
 vi.mock("@/adapters", () => ({
@@ -317,7 +319,7 @@ vi.mock("./account-holdings", () => ({
 }));
 
 vi.mock("./account-metrics", () => ({
-  default: () => <div>account-metrics</div>,
+  default: vi.fn(() => <div>account-metrics</div>),
 }));
 
 vi.mock("./account-snapshot-history", () => ({
@@ -423,6 +425,25 @@ describe("AccountPage", () => {
     expect(screen.queryByText("gain-amount:42")).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "All time" }));
     expect(screen.queryByText("gain-amount:42")).not.toBeInTheDocument();
+  });
+
+  it.each([
+    ["ACCOUNT_PERFORMANCE_PENDING", "USD", true],
+    ["ACCOUNT_PERFORMANCE_PENDING", "EUR", false],
+    ["internal_error", "USD", false],
+  ] as const)("filters cached lifetime summaries on %s in %s", (code, currency, keep) => {
+    mockAccountPage([createAccount()]);
+    const data = { ...createPerformanceResult(), scope: { id: "account-1", currency } };
+    const original = mockUseQuery.getMockImplementation()!;
+    mockUseQuery.mockImplementation((options) =>
+      options.queryKey[0] === QueryKeys.PERFORMANCE_SUMMARY
+        ? ({ data, error: new BackendError(code) } as unknown as ReturnType<typeof useQuery>)
+        : original(options),
+    );
+    render(<AccountPage />);
+    const metrics = vi.mocked(AccountMetrics).mock.calls.at(-1)![0];
+    expect(metrics.allTimePerformance).toBe(keep ? data : null);
+    expect(metrics.isRecalculating).toBe(code === "ACCOUNT_PERFORMANCE_PENDING");
   });
 
   it("loads a separate lifetime summary only for a bounded transaction account", () => {
