@@ -1,4 +1,4 @@
-import { expect, test, type Locator } from "./fixtures";
+import { expect, test, type Locator, type Route } from "./fixtures";
 import { api, createAccount, createActivity, uniqueName } from "./api";
 import { BASE_URL, gotoAppPath } from "./helpers";
 
@@ -59,7 +59,17 @@ test("account gain and lifetime summary use the account currency", async ({ page
     const row = page.getByTestId("account-gain-row");
     const lifetime = page.getByText("All-time Return", { exact: true }).locator("..");
     await expectGain(lifetime, "€25.00");
+    // A bounded gain must never appear as lifetime gain while ALL loads.
+    const pending = Promise.withResolvers<Route>();
+    await page.route("**/api/v1/performance/history", pending.resolve, { times: 1 });
     await page.getByRole("button", { name: "ALL", exact: true }).click();
+    const route = await pending.promise;
+    await expect(row.getByText("N/A", { exact: true })).toHaveCount(2);
+    await expect(lifetime).toContainText("N/A");
+    await expect(page.getByText("Net Contribution", { exact: true }).locator("..")).toContainText(
+      "N/A",
+    );
+    await route.continue();
     await expectGain(row, "+25.00");
   }
 });
