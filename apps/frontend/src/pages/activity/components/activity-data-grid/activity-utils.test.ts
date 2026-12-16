@@ -1303,7 +1303,7 @@ describe("activity-utils", () => {
       expect(result.updates.map((u) => u.id)).not.toContain("tx-2");
     });
 
-    it("should convert date to ISO string", () => {
+    it("should send the date as received", () => {
       // The backend sends RFC 3339 with an offset.
       const transactions: LocalTransaction[] = [
         createMockTransaction({ id: "tx-1", date: "2024-06-15T14:30:00+00:00" }),
@@ -1320,22 +1320,22 @@ describe("activity-utils", () => {
         "USD",
       );
 
-      expect(result.updates[0].activityDate).toBe("2024-06-15T14:30:00.000Z");
+      expect(result.updates[0].activityDate).toBe("2024-06-15T14:30:00+00:00");
     });
 
-    describe("a date edited in the grid keeps its day and format on save", () => {
-      // A calendar day as the backend stores it (calendar_day_instant).
+    describe("a date in the grid keeps its instant and precision on save", () => {
+      // As the backend sends it: more precise than a JavaScript Date.
+      const received = "2026-11-30T10:15:30.123456+00:00";
       const edit = (field: keyof LocalTransaction, value: unknown) =>
         applyTransactionUpdate({
-          transaction: toLocalTransaction(
-            createMockTransaction({ id: "tx-1", date: "2026-11-30T00:00:00+00:00" }),
-          ),
+          transaction: toLocalTransaction(createMockTransaction({ id: "tx-1", date: received })),
           field,
           value,
           accountLookup: new Map(),
           assetCurrencyLookup,
           fallbackCurrency: "USD",
           resolveTransactionCurrency: mockResolveTransactionCurrency,
+          timezone: "Asia/Shanghai",
         });
       const savedDate = (edited: LocalTransaction) =>
         buildSavePayload(
@@ -1348,24 +1348,32 @@ describe("activity-utils", () => {
           "USD",
         ).updates[0].activityDate;
 
-      it("keeps a saved day when another cell is edited", () => {
-        expect(savedDate(edit("comment", "Note"))).toBe("2026-11-30T00:00:00.000Z");
+      it("keeps the received timestamp when another cell is edited", () => {
+        expect(savedDate(edit("comment", "Note"))).toBe(received);
       });
 
       it("saves the instant the date cell picked", () => {
-        // The date cell sends a Date, read in the user's time zone.
+        // The date cell sends a Date, read in the configured time zone.
         const edited = edit("date", new Date("2026-12-01T23:30:00.000Z"));
 
         expect(edited.date).toBe("2026-12-01T23:30:00.000Z");
         expect(savedDate(edited)).toBe("2026-12-01T23:30:00.000Z");
       });
 
-      it("reads a typed date and time as local time", () => {
+      it("reads a typed date and time in the configured time zone", () => {
+        // 09:15 in Shanghai (UTC+8), whatever the device's zone.
         const edited = edit("date", "2026-12-01T09:15");
-        const local = new Date(2026, 11, 1, 9, 15).toISOString();
 
-        expect(edited.date).toBe(local);
-        expect(savedDate(edited)).toBe(local);
+        expect(edited.date).toBe("2026-12-01T01:15:00.000Z");
+        expect(savedDate(edited)).toBe("2026-12-01T01:15:00.000Z");
+      });
+
+      it("keeps the instant of a typed date with an offset", () => {
+        expect(edit("date", "2026-12-01T09:15:00+01:00").date).toBe("2026-12-01T08:15:00.000Z");
+      });
+
+      it("keeps the date when the typed one can't be read", () => {
+        expect(savedDate(edit("date", "not a date"))).toBe(received);
       });
     });
 

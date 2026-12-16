@@ -49,7 +49,7 @@ export function toActivityDetails(activity: CashActivity, account?: Account): Ac
     activityType: activityType as ActivityType,
     subtype: activity.subtype ?? null,
     status: activity.status,
-    date: new Date(activity.activityDate).toISOString(),
+    date: activity.activityDate,
     activityDate: activity.activityDate,
     quantity: activity.quantity ?? null,
     unitPrice: activity.unitPrice ?? null,

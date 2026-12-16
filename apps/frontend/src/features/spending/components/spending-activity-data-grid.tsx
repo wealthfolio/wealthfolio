@@ -225,6 +225,7 @@ export function SpendingActivityDataGrid({
   const queryClient = useQueryClient();
   const { settings } = useSettingsContext();
   const fallbackCurrency = settings?.baseCurrency ?? "USD";
+  const timezone = settings?.timezone;
 
   const accountById = useMemo(() => new Map(accounts.map((a) => [a.id, a])), [accounts]);
   const accountTypeOf = useCallback(
@@ -769,6 +770,7 @@ export function SpendingActivityDataGrid({
                 assetCurrencyLookup: NO_ASSET_CURRENCIES,
                 fallbackCurrency,
                 resolveTransactionCurrency,
+                timezone,
               }) as SpendingGridRow;
               changed = true;
             }
@@ -798,6 +800,7 @@ export function SpendingActivityDataGrid({
       rows,
       setRows,
       t,
+      timezone,
     ],
   );
 
