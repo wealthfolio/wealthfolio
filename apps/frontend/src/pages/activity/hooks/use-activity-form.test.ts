@@ -655,7 +655,7 @@ describe("useActivityForm conversions", () => {
           counterpartActivityId: "row-in",
           // The leaving row at 12:00, the arriving row at 10:00: the pair
           // folds at 10:00, the time the form opens on.
-          date: new Date("2026-02-03T12:00:00Z"),
+          date: "2026-02-03T12:00:00Z",
           counterpartDate: "2026-02-03T10:00:00Z",
         },
       }),

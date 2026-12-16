@@ -261,7 +261,11 @@ export interface ActivityDetails {
   activityType: ActivityType;
   subtype?: string | null;
   status?: ActivityStatus;
-  date: Date;
+  /**
+   * RFC 3339 timestamp in UTC, e.g. `2026-11-30T00:00:00+00:00`. Rows made in
+   * the app use `toISOString()`, so compare instants, not the text.
+   */
+  date: string;
   /** Original timestamp when a cash row is adapted for editing. */
   activityDate?: string;
   quantity: string | null;
@@ -275,9 +279,11 @@ export interface ActivityDetails {
   /** The source's statement text; `comment` is the user's note. */
   description?: string | null;
   fxRate?: string | null;
-  createdAt: Date;
+  /** RFC 3339 timestamp in UTC. */
+  createdAt: string;
   assetId: string;
-  updatedAt: Date;
+  /** RFC 3339 timestamp in UTC. */
+  updatedAt: string;
   accountId: string;
   accountName: string;
   accountCurrency: string;
