@@ -1015,6 +1015,29 @@ where
             let mut decoded_events: Vec<ReplayEvent> =
                 Vec::with_capacity(pull_response.events.len());
             for remote_event in pull_response.events {
+                // Authenticate and decrypt BEFORE interpreting event metadata
+                // (`device_id`, `entity`, `event_type`). For `wf-ev2:` envelopes, this
+                // cryptographically binds every metadata field to the ciphertext so a
+                // tampered event cannot spoof a self-originated, unknown-entity, or
+                // snapshot control skip; stripping `wf-ev2:` also fails Poly1305 verification.
+                let decrypted = match ports.decrypt_sync_payload(&remote_event, &identity) {
+                    Ok(payload) => payload,
+                    Err(err) => {
+                        if pulled_count > 0 {
+                            let _ = ports.on_pull_complete(pulled_count).await;
+                        }
+                        return ctx
+                            .fail(
+                                "replay_error",
+                                format!(
+                                    "Replay decrypt failed for event {}: {}",
+                                    remote_event.event_id, err
+                                ),
+                                Some(10),
+                            )
+                            .await;
+                    }
+                };
                 if remote_event.device_id == device_id
                     && known_self_event_ids.contains(&remote_event.event_id)
                 {
@@ -1056,28 +1079,10 @@ where
                             .await;
                     }
                 };
-                let decrypted_payload = match ports.decrypt_sync_payload(
-                    &remote_event.payload,
-                    &identity,
-                    remote_event.payload_key_version,
-                ) {
-                    Ok(payload) => payload,
-                    Err(err) => {
-                        return ctx
-                            .fail(
-                                "replay_error",
-                                format!(
-                                    "Replay decrypt failed for event {}: {}",
-                                    remote_event.event_id, err
-                                ),
-                                Some(10),
-                            )
-                            .await;
-                    }
-                };
-                let decoded_payload = decrypted_payload
+                let decoded_payload = decrypted
+                    .plaintext
                     .strip_prefix(CATEGORY_MERGE_PAYLOAD_HEADER)
-                    .unwrap_or(&decrypted_payload);
+                    .unwrap_or(&decrypted.plaintext);
                 let payload_json: serde_json::Value = match serde_json::from_str(decoded_payload) {
                     Ok(payload) => payload,
                     Err(err) => {
@@ -1094,12 +1099,20 @@ where
                     }
                 };
 
+                // For `wf-ev2:` events, forward the exact canonical UTC millisecond timestamp
+                // authenticated in the AAD so LWW never observes non-RFC3339 offsets (e.g.
+                // `+02`/`+0200`) that would trigger lexical fallback. Legacy `v1` events keep
+                // their wire timestamp unchanged.
+                let client_timestamp = decrypted
+                    .authenticated_client_timestamp
+                    .unwrap_or(remote_event.client_timestamp);
+
                 decoded_events.push(ReplayEvent {
                     entity: local_entity,
                     entity_id: remote_event.entity_id,
                     op: local_op,
                     event_id: remote_event.event_id,
-                    client_timestamp: remote_event.client_timestamp,
+                    client_timestamp,
                     seq: remote_event.seq,
                     payload: payload_json,
                 });
@@ -1511,6 +1524,7 @@ mod tests {
         pull_complete_counts: Arc<Mutex<Vec<usize>>>,
         push_error: Option<TransportError>,
         push_batches: Arc<Mutex<Vec<Vec<String>>>>,
+        pushed_payloads: Arc<Mutex<Vec<String>>>,
         pushed_event_types: Arc<Mutex<Vec<String>>>,
         push_server_cursor: Option<i64>,
         pull_error: Option<TransportError>,
@@ -1547,6 +1561,7 @@ mod tests {
                 pull_complete_counts: Arc::new(Mutex::new(Vec::new())),
                 push_error: None,
                 push_batches: Arc::new(Mutex::new(Vec::new())),
+                pushed_payloads: Arc::new(Mutex::new(Vec::new())),
                 pushed_event_types: Arc::new(Mutex::new(Vec::new())),
                 push_server_cursor: None,
                 pull_error: None,
@@ -1801,6 +1816,10 @@ mod tests {
                     .map(|event| event.event_id.clone())
                     .collect(),
             );
+            self.pushed_payloads
+                .lock()
+                .await
+                .extend(request.events.iter().map(|event| event.payload.clone()));
             self.pushed_event_types
                 .lock()
                 .await
@@ -1909,11 +1928,13 @@ mod tests {
 
         fn decrypt_sync_payload(
             &self,
-            encrypted_payload: &str,
+            event: &crate::SyncEvent,
             _identity: &SyncIdentity,
-            _payload_key_version: i32,
-        ) -> Result<String, String> {
-            Ok(encrypted_payload.to_string())
+        ) -> Result<crate::event_envelope::DecryptedEventPayload, String> {
+            Ok(crate::event_envelope::DecryptedEventPayload {
+                plaintext: event.payload.clone(),
+                authenticated_client_timestamp: None,
+            })
         }
     }
 
@@ -3715,12 +3736,10 @@ mod tests {
         }
         fn decrypt_sync_payload(
             &self,
-            encrypted_payload: &str,
+            event: &crate::SyncEvent,
             identity: &SyncIdentity,
-            payload_key_version: i32,
-        ) -> Result<String, String> {
-            self.0
-                .decrypt_sync_payload(encrypted_payload, identity, payload_key_version)
+        ) -> Result<crate::event_envelope::DecryptedEventPayload, String> {
+            self.0.decrypt_sync_payload(event, identity)
         }
     }
 
@@ -3909,12 +3928,10 @@ mod tests {
         }
         fn decrypt_sync_payload(
             &self,
-            encrypted_payload: &str,
+            event: &crate::SyncEvent,
             identity: &SyncIdentity,
-            payload_key_version: i32,
-        ) -> Result<String, String> {
-            self.inner
-                .decrypt_sync_payload(encrypted_payload, identity, payload_key_version)
+        ) -> Result<crate::event_envelope::DecryptedEventPayload, String> {
+            self.inner.decrypt_sync_payload(event, identity)
         }
     }
 
@@ -4109,5 +4126,754 @@ mod tests {
         let applied = ports.applied_events.lock().await;
         assert_eq!(applied.len(), 1);
         assert_eq!(applied[0].event_id, "evt-self-lost");
+    }
+
+    fn real_crypto_identity() -> (SyncIdentity, String) {
+        let root_key = crate::crypto::generate_root_key();
+        (
+            SyncIdentity {
+                device_id: Some("device-local".to_string()),
+                root_key: Some(root_key.clone()),
+                key_version: Some(1),
+            },
+            root_key,
+        )
+    }
+
+    /// Test wrapper that delegates storage and transport to `TestPorts` while
+    /// intentionally inheriting the production `CredentialStore::encrypt_sync_payload`
+    /// and `CredentialStore::decrypt_sync_payload` default implementations directly.
+    struct RealCryptoPorts(TestPorts);
+
+    #[async_trait]
+    impl OutboxStore for RealCryptoPorts {
+        async fn list_pending_outbox(
+            &self,
+            limit: i64,
+        ) -> Result<Vec<wealthfolio_core::sync::SyncOutboxEvent>, String> {
+            self.0.list_pending_outbox(limit).await
+        }
+        async fn mark_outbox_dead(
+            &self,
+            event_ids: Vec<String>,
+            error_message: Option<String>,
+            error_code: Option<String>,
+        ) -> Result<(), String> {
+            self.0
+                .mark_outbox_dead(event_ids, error_message, error_code)
+                .await
+        }
+        async fn mark_outbox_sent(&self, event_ids: Vec<String>) -> Result<(), String> {
+            self.0.mark_outbox_sent(event_ids).await
+        }
+        async fn schedule_outbox_retry(
+            &self,
+            event_ids: Vec<String>,
+            delay_seconds: i64,
+            error_message: Option<String>,
+            error_code: Option<String>,
+        ) -> Result<(), String> {
+            self.0
+                .schedule_outbox_retry(event_ids, delay_seconds, error_message, error_code)
+                .await
+        }
+        async fn mark_push_completed(&self) -> Result<(), String> {
+            self.0.mark_push_completed().await
+        }
+        async fn has_pending_outbox(&self) -> Result<bool, String> {
+            self.0.has_pending_outbox().await
+        }
+        async fn next_outbox_retry_at(&self) -> Result<Option<String>, String> {
+            self.0.next_outbox_retry_at().await
+        }
+        async fn known_outbox_event_ids(
+            &self,
+            event_ids: Vec<String>,
+        ) -> Result<std::collections::HashSet<String>, String> {
+            self.0.known_outbox_event_ids(event_ids).await
+        }
+    }
+
+    #[async_trait]
+    impl ReplayStore for RealCryptoPorts {
+        async fn acquire_cycle_lock(&self) -> Result<i64, String> {
+            self.0.acquire_cycle_lock().await
+        }
+        async fn verify_cycle_lock(&self, lock_version: i64) -> Result<bool, String> {
+            self.0.verify_cycle_lock(lock_version).await
+        }
+        async fn get_cursor(&self) -> Result<i64, String> {
+            self.0.get_cursor().await
+        }
+        async fn set_cursor(&self, cursor: i64) -> Result<(), String> {
+            self.0.set_cursor(cursor).await
+        }
+        async fn apply_remote_events_lww_batch(
+            &self,
+            events: Vec<ReplayEvent>,
+        ) -> Result<usize, String> {
+            self.0.apply_remote_events_lww_batch(events).await
+        }
+        async fn apply_remote_event_lww(&self, event: ReplayEvent) -> Result<bool, String> {
+            self.0.apply_remote_event_lww(event).await
+        }
+        async fn mark_pull_completed(&self) -> Result<(), String> {
+            self.0.mark_pull_completed().await
+        }
+        async fn mark_cycle_outcome(
+            &self,
+            status: String,
+            duration_ms: i64,
+            next_retry_at: Option<String>,
+        ) -> Result<(), String> {
+            self.0
+                .mark_cycle_outcome(status, duration_ms, next_retry_at)
+                .await
+        }
+        async fn mark_engine_error(&self, message: String) -> Result<(), String> {
+            self.0.mark_engine_error(message).await
+        }
+        async fn prune_sync_outbox(
+            &self,
+            sent_before: chrono::DateTime<chrono::Utc>,
+            dead_before: chrono::DateTime<chrono::Utc>,
+        ) -> Result<usize, String> {
+            self.0.prune_sync_outbox(sent_before, dead_before).await
+        }
+        async fn prune_applied_events_up_to_seq(&self, seq: i64) -> Result<(), String> {
+            self.0.prune_applied_events_up_to_seq(seq).await
+        }
+        async fn get_engine_status(&self) -> Result<SyncEngineStatus, String> {
+            self.0.get_engine_status().await
+        }
+        async fn on_pull_complete(&self, pulled_count: usize) -> Result<(), String> {
+            self.0.on_pull_complete(pulled_count).await
+        }
+    }
+
+    #[async_trait]
+    impl SyncTransport for RealCryptoPorts {
+        async fn get_events_cursor(
+            &self,
+            token: &str,
+            device_id: &str,
+        ) -> Result<crate::SyncCursorResponse, TransportError> {
+            self.0.get_events_cursor(token, device_id).await
+        }
+        async fn push_events(
+            &self,
+            token: &str,
+            device_id: &str,
+            request: SyncPushRequest,
+        ) -> Result<crate::SyncPushResponse, TransportError> {
+            self.0.push_events(token, device_id, request).await
+        }
+        async fn pull_events(
+            &self,
+            token: &str,
+            device_id: &str,
+            from_cursor: Option<i64>,
+            limit: Option<i64>,
+        ) -> Result<crate::SyncPullResponse, TransportError> {
+            self.0
+                .pull_events(token, device_id, from_cursor, limit)
+                .await
+        }
+        async fn get_reconcile_ready_state(
+            &self,
+            token: &str,
+            device_id: &str,
+        ) -> Result<crate::ReconcileReadyStateResponse, TransportError> {
+            self.0.get_reconcile_ready_state(token, device_id).await
+        }
+    }
+
+    #[async_trait]
+    impl CredentialStore for RealCryptoPorts {
+        fn has_cloud_session(&self) -> Result<bool, String> {
+            self.0.has_cloud_session()
+        }
+        fn get_sync_identity(&self) -> Option<SyncIdentity> {
+            self.0.get_sync_identity()
+        }
+        async fn get_access_token(&self) -> Result<String, String> {
+            self.0.get_access_token().await
+        }
+        async fn get_sync_state(&self) -> Result<SyncState, String> {
+            self.0.get_sync_state().await
+        }
+        async fn persist_device_config(&self, identity: &SyncIdentity, trust_state: &str) {
+            self.0.persist_device_config(identity, trust_state).await
+        }
+    }
+
+    fn seal_pull_event_v1(root_key: &str, mut event: crate::SyncEvent) -> crate::SyncEvent {
+        event.payload = crate::event_envelope::encrypt_event_payload_v1(
+            root_key,
+            event.payload_key_version,
+            &event.payload,
+        )
+        .expect("v1 seal");
+        event
+    }
+
+    fn seal_pull_event_v2(root_key: &str, mut event: crate::SyncEvent) -> crate::SyncEvent {
+        let aad = crate::event_envelope::EventEnvelopeAad::from_sync_event(&event);
+        event.payload =
+            crate::event_envelope::encrypt_event_payload_v2(root_key, &aad, &event.payload)
+                .expect("v2 seal");
+        event
+    }
+
+    #[tokio::test]
+    async fn real_crypto_dual_read_applies_mixed_v1_and_wf_ev2_with_cloud_timestamp_normalization()
+    {
+        let (identity, root_key) = real_crypto_identity();
+        let mut inner = TestPorts::new(Some(identity), Ok(SyncState::Ready));
+        inner.reconcile_response.action = "PULL_TAIL".to_string();
+        inner.reconcile_response.cursor = Some(2);
+
+        let v1_event = seal_pull_event_v1(
+            &root_key,
+            pull_event(
+                "evt-v1",
+                "account",
+                "account.update.v8",
+                "acc-v1",
+                1,
+                r#"{"id":"acc-v1","name":"Legacy V1"}"#,
+            ),
+        );
+
+        // Encrypt wf-ev2 using Rust's nanosecond `+00:00` timestamp, then deliver
+        // Cloud's normalized UTC millisecond `...sssZ` timestamp on pull.
+        let mut v2_producer = pull_event(
+            "evt-v2",
+            "account",
+            "account.update.v8",
+            "acc-v2",
+            2,
+            r#"{"id":"acc-v2","name":"Authenticated V2"}"#,
+        );
+        v2_producer.client_timestamp = "2026-04-29T12:00:00.123999999+00:00".to_string();
+        let mut v2_delivered = seal_pull_event_v2(&root_key, v2_producer);
+        v2_delivered.client_timestamp = "2026-04-29T12:00:00.123Z".to_string();
+
+        inner
+            .pull_responses
+            .lock()
+            .await
+            .push_back(crate::SyncPullResponse {
+                from: 0,
+                to: 2,
+                next_cursor: 2,
+                has_more: false,
+                events: vec![v1_event, v2_delivered],
+                gc_watermark: Some(0),
+                latest_snapshot_seq: None,
+            });
+
+        let ports = RealCryptoPorts(inner);
+        let result = run_sync_cycle(&ports, false).await.expect("cycle");
+        assert_eq!(result.status, "ok");
+        assert_eq!(result.cursor, 2);
+        assert_eq!(result.pulled_count, 2);
+        assert_eq!(ports.0.set_cursor_calls.lock().await.as_slice(), [2]);
+
+        let applied = ports.0.applied_events.lock().await;
+        assert_eq!(applied.len(), 2);
+        assert_eq!(applied[0].event_id, "evt-v1");
+        assert_eq!(applied[1].event_id, "evt-v2");
+        assert_eq!(applied[1].client_timestamp, "2026-04-29T12:00:00.123Z");
+        assert_eq!(applied[1].payload["name"], "Authenticated V2");
+    }
+
+    #[tokio::test]
+    async fn real_crypto_wf_ev2_lww_uses_authenticated_canonical_timestamp() {
+        let (identity, root_key) = real_crypto_identity();
+        let local_timestamp = "2026-04-29T13:00:00Z";
+        let local_event_id = "evt-local";
+
+        let mut producer = pull_event(
+            "evt-remote-v2",
+            "account",
+            "account.update.v8",
+            "acc-lww",
+            1,
+            r#"{"id":"acc-lww","name":"Older Remote Edit"}"#,
+        );
+        producer.client_timestamp = "2026-04-29T12:00:00.123Z".to_string();
+        let sealed = seal_pull_event_v2(&root_key, producer);
+
+        // All four representations denote 12:00:00.123Z (1 hour older than local 13:00:00Z).
+        // Without forwarding the canonical authenticated timestamp into ReplayEvent, `+02` and
+        // `+0200` fail strict RFC3339 parsing in `should_apply_lww` and win via lexical fallback.
+        for delivered_ts in [
+            "2026-04-29T12:00:00.123Z",
+            "2026-04-29T14:00:00.123+02:00",
+            "2026-04-29T14:00:00.123+02",
+            "2026-04-29T14:00:00.123+0200",
+        ] {
+            let mut inner = TestPorts::new(Some(identity.clone()), Ok(SyncState::Ready));
+            inner.reconcile_response.action = "PULL_TAIL".to_string();
+            inner.reconcile_response.cursor = Some(1);
+
+            let mut delivered = sealed.clone();
+            delivered.client_timestamp = delivered_ts.to_string();
+            inner
+                .pull_responses
+                .lock()
+                .await
+                .push_back(single_event_pull_response(1, delivered));
+
+            let ports = RealCryptoPorts(inner);
+            let result = run_sync_cycle(&ports, false).await.expect("cycle");
+            assert_eq!(result.status, "ok", "timestamp {delivered_ts}");
+
+            let applied = ports.0.applied_events.lock().await;
+            assert_eq!(applied.len(), 1);
+            assert_eq!(
+                applied[0].client_timestamp, "2026-04-29T12:00:00.123Z",
+                "wf-ev2 replay must forward canonical UTC millis for {delivered_ts}"
+            );
+            assert!(
+                !wealthfolio_core::sync::should_apply_lww(
+                    local_timestamp,
+                    local_event_id,
+                    &applied[0].client_timestamp,
+                    &applied[0].event_id,
+                ),
+                "older authenticated remote edit must not beat newer local edit for {delivered_ts}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn real_crypto_wf_ev2_invalid_timestamp_error_does_not_echo_untrusted_input() {
+        let (identity, root_key) = real_crypto_identity();
+        let mut inner = TestPorts::new(Some(identity), Ok(SyncState::Ready));
+        inner.reconcile_response.action = "PULL_TAIL".to_string();
+        inner.reconcile_response.cursor = Some(1);
+
+        let mut event = seal_pull_event_v2(
+            &root_key,
+            pull_event(
+                "evt-bad-ts",
+                "account",
+                "account.update.v8",
+                "acc-1",
+                1,
+                r#"{"id":"acc-1","name":"Checking"}"#,
+            ),
+        );
+        event.client_timestamp = "UNTRUSTED_REMOTE_MARKER_98765".to_string();
+        inner
+            .pull_responses
+            .lock()
+            .await
+            .push_back(single_event_pull_response(1, event));
+
+        let ports = RealCryptoPorts(inner);
+        let result = run_sync_cycle(&ports, false).await.expect("cycle");
+        assert_eq!(result.status, "replay_error");
+        assert_eq!(result.cursor, 0);
+
+        let errors = ports.0.engine_errors.lock().await;
+        assert_eq!(errors.len(), 1);
+        assert!(
+            !errors[0].contains("UNTRUSTED_REMOTE_MARKER_98765"),
+            "engine error must not persist arbitrary remote timestamp input: {}",
+            errors[0]
+        );
+    }
+
+    #[tokio::test]
+    async fn real_crypto_wf_ev2_authenticates_before_self_event_skip() {
+        let (identity, root_key) = real_crypto_identity();
+        let mut inner = TestPorts::new(Some(identity), Ok(SyncState::Ready));
+        inner.cursor = 10;
+        inner.reconcile_response.action = "PULL_TAIL".to_string();
+        inner.reconcile_response.cursor = Some(11);
+
+        // Local device knows `evt-known` in its outbox.
+        let mut known_sent = outbox_event("evt-known", "acc-known", 1);
+        known_sent.sent = true;
+        known_sent.status = wealthfolio_core::sync::SyncOutboxStatus::Sent;
+        inner.pending_outbox.lock().await.push(known_sent);
+
+        // Peer authored a genuine wf-ev2 event under `device-remote` / `evt-peer`.
+        let mut peer_event = seal_pull_event_v2(
+            &root_key,
+            pull_event(
+                "evt-peer",
+                "account",
+                "account.update.v8",
+                "acc-peer",
+                11,
+                r#"{"id":"acc-peer","name":"Peer Edit"}"#,
+            ),
+        );
+        // Compromised server rewrites device_id + event_id to trick local device into
+        // skipping it as a known self-originated event.
+        peer_event.device_id = "device-local".to_string();
+        peer_event.event_id = "evt-known".to_string();
+
+        inner
+            .pull_responses
+            .lock()
+            .await
+            .push_back(single_event_pull_response(11, peer_event));
+
+        let ports = RealCryptoPorts(inner);
+        let result = run_sync_cycle(&ports, false).await.expect("cycle");
+        assert_eq!(result.status, "replay_error");
+        assert_eq!(result.cursor, 10);
+        assert!(ports.0.applied_events.lock().await.is_empty());
+        assert!(ports.0.set_cursor_calls.lock().await.is_empty());
+    }
+
+    #[tokio::test]
+    async fn real_crypto_stripped_wf_ev2_prefix_cannot_bypass_via_self_event_skip() {
+        let (identity, root_key) = real_crypto_identity();
+        let mut inner = TestPorts::new(Some(identity), Ok(SyncState::Ready));
+        inner.cursor = 10;
+        inner.reconcile_response.action = "PULL_TAIL".to_string();
+        inner.reconcile_response.cursor = Some(11);
+
+        let mut known_sent = outbox_event("evt-known", "acc-known", 1);
+        known_sent.sent = true;
+        known_sent.status = wealthfolio_core::sync::SyncOutboxStatus::Sent;
+        inner.pending_outbox.lock().await.push(known_sent);
+
+        let mut peer_event = seal_pull_event_v2(
+            &root_key,
+            pull_event(
+                "evt-peer",
+                "account",
+                "account.update.v8",
+                "acc-peer",
+                11,
+                r#"{"id":"acc-peer","name":"Peer Edit"}"#,
+            ),
+        );
+        // Attacker strips `wf-ev2:` AND spoofs `(device_id, event_id)` to a known self event.
+        peer_event.payload = peer_event
+            .payload
+            .strip_prefix(crate::event_envelope::EVENT_ENVELOPE_V2_PREFIX)
+            .expect("v2 prefix")
+            .to_string();
+        peer_event.device_id = "device-local".to_string();
+        peer_event.event_id = "evt-known".to_string();
+
+        inner
+            .pull_responses
+            .lock()
+            .await
+            .push_back(single_event_pull_response(11, peer_event));
+
+        let ports = RealCryptoPorts(inner);
+        let result = run_sync_cycle(&ports, false).await.expect("cycle");
+        assert_eq!(result.status, "replay_error");
+        assert_eq!(result.cursor, 10);
+        assert!(ports.0.set_cursor_calls.lock().await.is_empty());
+    }
+
+    #[tokio::test]
+    async fn real_crypto_wf_ev2_authenticates_before_unknown_entity_and_snapshot_skips() {
+        let (identity, root_key) = real_crypto_identity();
+
+        // 1. Valid wf-ev2 unknown-entity event authenticates and skips cleanly.
+        let mut inner_valid = TestPorts::new(Some(identity.clone()), Ok(SyncState::Ready));
+        inner_valid.reconcile_response.action = "PULL_TAIL".to_string();
+        inner_valid.reconcile_response.cursor = Some(1);
+        let valid_unknown = seal_pull_event_v2(
+            &root_key,
+            pull_event(
+                "evt-future",
+                "future_entity",
+                "future_entity.create.v8",
+                "future-1",
+                1,
+                "not-json-future-format",
+            ),
+        );
+        inner_valid
+            .pull_responses
+            .lock()
+            .await
+            .push_back(single_event_pull_response(1, valid_unknown));
+
+        let ports_valid = RealCryptoPorts(inner_valid);
+        let res = run_sync_cycle(&ports_valid, false).await.expect("cycle");
+        assert_eq!(res.status, "ok");
+        assert_eq!(res.cursor, 1);
+        assert_eq!(res.pulled_count, 0);
+
+        // 2. Tampered wf-ev2 event relabeled as unknown entity MUST fail (no silent skip).
+        let mut inner_spoof_unknown = TestPorts::new(Some(identity.clone()), Ok(SyncState::Ready));
+        inner_spoof_unknown.reconcile_response.action = "PULL_TAIL".to_string();
+        inner_spoof_unknown.reconcile_response.cursor = Some(2);
+        let mut spoofed_unknown = seal_pull_event_v2(
+            &root_key,
+            pull_event(
+                "evt-real",
+                "account",
+                "account.update.v8",
+                "acc-1",
+                2,
+                r#"{"id":"acc-1","name":"Checking"}"#,
+            ),
+        );
+        spoofed_unknown.entity = "future_entity".to_string();
+        inner_spoof_unknown
+            .pull_responses
+            .lock()
+            .await
+            .push_back(single_event_pull_response(2, spoofed_unknown));
+
+        let ports_spoof_unknown = RealCryptoPorts(inner_spoof_unknown);
+        let res = run_sync_cycle(&ports_spoof_unknown, false)
+            .await
+            .expect("cycle");
+        assert_eq!(res.status, "replay_error");
+        assert_eq!(res.cursor, 0);
+        assert!(ports_spoof_unknown
+            .0
+            .set_cursor_calls
+            .lock()
+            .await
+            .is_empty());
+
+        // 3. Tampered wf-ev2 event relabeled as snapshot control event MUST fail.
+        let mut inner_spoof_snap = TestPorts::new(Some(identity), Ok(SyncState::Ready));
+        inner_spoof_snap.reconcile_response.action = "PULL_TAIL".to_string();
+        inner_spoof_snap.reconcile_response.cursor = Some(3);
+        let mut spoofed_snap = seal_pull_event_v2(
+            &root_key,
+            pull_event(
+                "evt-real-2",
+                "account",
+                "account.update.v8",
+                "acc-2",
+                3,
+                r#"{"id":"acc-2","name":"Savings"}"#,
+            ),
+        );
+        spoofed_snap.entity = "snapshot".to_string();
+        spoofed_snap.event_type = "snapshot.created.v1".to_string();
+        inner_spoof_snap
+            .pull_responses
+            .lock()
+            .await
+            .push_back(single_event_pull_response(3, spoofed_snap));
+
+        let ports_spoof_snap = RealCryptoPorts(inner_spoof_snap);
+        let res = run_sync_cycle(&ports_spoof_snap, false)
+            .await
+            .expect("cycle");
+        assert_eq!(res.status, "replay_error");
+        assert_eq!(res.cursor, 0);
+        assert!(ports_spoof_snap.0.set_cursor_calls.lock().await.is_empty());
+    }
+
+    #[tokio::test]
+    async fn real_crypto_valid_self_wf_ev2_skips_known_and_replays_missing_outbox() {
+        let (identity, root_key) = real_crypto_identity();
+        let mut inner = TestPorts::new(Some(identity), Ok(SyncState::Ready));
+        inner.cursor = 50;
+        inner.reconcile_response.action = "PULL_TAIL".to_string();
+        inner.reconcile_response.cursor = Some(52);
+
+        let mut known_sent = outbox_event("evt-self-v2-known", "acc-known", 1);
+        known_sent.sent = true;
+        known_sent.status = wealthfolio_core::sync::SyncOutboxStatus::Sent;
+        inner.pending_outbox.lock().await.push(known_sent);
+
+        let mut self_known = pull_event(
+            "evt-self-v2-known",
+            "account",
+            "account.update.v8",
+            "acc-known",
+            51,
+            r#"{"id":"acc-known","name":"Already local"}"#,
+        );
+        self_known.device_id = "device-local".to_string();
+        let self_known = seal_pull_event_v2(&root_key, self_known);
+
+        let mut self_lost = pull_event(
+            "evt-self-v2-lost",
+            "account",
+            "account.update.v8",
+            "acc-lost",
+            52,
+            r#"{"id":"acc-lost","name":"Recovered after restore"}"#,
+        );
+        self_lost.device_id = "device-local".to_string();
+        let self_lost = seal_pull_event_v2(&root_key, self_lost);
+
+        inner
+            .pull_responses
+            .lock()
+            .await
+            .push_back(crate::SyncPullResponse {
+                from: 50,
+                to: 52,
+                next_cursor: 52,
+                has_more: false,
+                events: vec![self_known, self_lost],
+                gc_watermark: Some(0),
+                latest_snapshot_seq: Some(50),
+            });
+
+        let ports = RealCryptoPorts(inner);
+        let result = run_sync_cycle(&ports, false).await.expect("cycle");
+        assert_eq!(result.status, "ok");
+        assert_eq!(result.cursor, 52);
+        assert_eq!(result.pulled_count, 1);
+
+        let applied = ports.0.applied_events.lock().await;
+        assert_eq!(applied.len(), 1);
+        assert_eq!(applied[0].event_id, "evt-self-v2-lost");
+    }
+
+    #[tokio::test]
+    async fn real_crypto_tampered_wf_ev2_aborts_entire_page_without_advancing_cursor() {
+        let (identity, root_key) = real_crypto_identity();
+        let mut inner = TestPorts::new(Some(identity), Ok(SyncState::Ready));
+        inner.cursor = 20;
+        inner.reconcile_response.action = "PULL_TAIL".to_string();
+        inner.reconcile_response.cursor = Some(22);
+
+        let valid = seal_pull_event_v2(
+            &root_key,
+            pull_event(
+                "evt-ok",
+                "account",
+                "account.update.v8",
+                "acc-ok",
+                21,
+                r#"{"id":"acc-ok","name":"Valid"}"#,
+            ),
+        );
+        let mut tampered = seal_pull_event_v2(
+            &root_key,
+            pull_event(
+                "evt-bad",
+                "account",
+                "account.update.v8",
+                "acc-bad",
+                22,
+                r#"{"id":"acc-bad","name":"Tampered"}"#,
+            ),
+        );
+        // Server tampers with client_timestamp to manipulate LWW ordering.
+        tampered.client_timestamp = "2099-01-01T00:00:00.000Z".to_string();
+
+        inner
+            .pull_responses
+            .lock()
+            .await
+            .push_back(crate::SyncPullResponse {
+                from: 20,
+                to: 22,
+                next_cursor: 22,
+                has_more: false,
+                events: vec![valid, tampered],
+                gc_watermark: Some(0),
+                latest_snapshot_seq: None,
+            });
+
+        let ports = RealCryptoPorts(inner);
+        let result = run_sync_cycle(&ports, false).await.expect("cycle");
+        assert_eq!(result.status, "replay_error");
+        assert_eq!(result.cursor, 20);
+        assert!(ports.0.applied_events.lock().await.is_empty());
+        assert!(ports.0.set_cursor_calls.lock().await.is_empty());
+    }
+
+    #[tokio::test]
+    async fn real_crypto_release_a_push_continues_writing_legacy_v1_payloads() {
+        let (identity, root_key) = real_crypto_identity();
+        let inner = TestPorts::new(Some(identity), Ok(SyncState::Ready));
+        let mut event = outbox_event("evt-push-1", "acc-push-1", 1);
+        event.payload = r#"{"id":"acc-push-1","name":"Checking"}"#.to_string();
+        inner.pending_outbox.lock().await.push(event);
+
+        let ports = RealCryptoPorts(inner);
+        let result = run_sync_cycle(&ports, false).await.expect("cycle");
+        assert_eq!(result.status, "ok");
+
+        let payloads = ports.0.pushed_payloads.lock().await;
+        assert_eq!(payloads.len(), 1);
+        assert!(
+            !payloads[0].starts_with(crate::event_envelope::EVENT_ENVELOPE_V2_PREFIX),
+            "Release A must continue writing legacy v1 payloads"
+        );
+        // Legacy v1 readers (without wf-ev2 support) must decrypt pushed payloads directly.
+        let dek = crate::crypto::derive_dek(&root_key, 1).expect("dek");
+        let plaintext = crate::crypto::decrypt(&dek, &payloads[0]).expect("legacy v1 decrypt");
+        assert!(plaintext.contains("acc-push-1"));
+    }
+
+    #[tokio::test]
+    async fn real_crypto_page_two_tamper_preserves_page_one_cursor_and_notifies_pull_complete() {
+        let (identity, root_key) = real_crypto_identity();
+        let mut inner = TestPorts::new(Some(identity), Ok(SyncState::Ready));
+        inner.reconcile_response.action = "PULL_TAIL".to_string();
+        inner.reconcile_response.cursor = Some(2);
+
+        let page1_valid = seal_pull_event_v2(
+            &root_key,
+            pull_event(
+                "evt-p1",
+                "account",
+                "account.update.v8",
+                "acc-p1",
+                1,
+                r#"{"id":"acc-p1","name":"Page 1"}"#,
+            ),
+        );
+        let mut page2_tampered = seal_pull_event_v2(
+            &root_key,
+            pull_event(
+                "evt-p2",
+                "account",
+                "account.update.v8",
+                "acc-p2",
+                2,
+                r#"{"id":"acc-p2","name":"Page 2"}"#,
+            ),
+        );
+        page2_tampered.entity_id = "acc-hijacked".to_string();
+
+        {
+            let mut responses = inner.pull_responses.lock().await;
+            responses.push_back(crate::SyncPullResponse {
+                from: 0,
+                to: 1,
+                next_cursor: 1,
+                has_more: true,
+                events: vec![page1_valid],
+                gc_watermark: Some(0),
+                latest_snapshot_seq: None,
+            });
+            responses.push_back(crate::SyncPullResponse {
+                from: 1,
+                to: 2,
+                next_cursor: 2,
+                has_more: false,
+                events: vec![page2_tampered],
+                gc_watermark: Some(0),
+                latest_snapshot_seq: None,
+            });
+        }
+
+        let ports = RealCryptoPorts(inner);
+        let result = run_sync_cycle(&ports, false).await.expect("cycle");
+        assert_eq!(result.status, "replay_error");
+        assert_eq!(result.cursor, 1);
+        assert_eq!(result.pulled_count, 1);
+        assert_eq!(ports.0.set_cursor_calls.lock().await.as_slice(), [1]);
+        assert_eq!(ports.0.pull_complete_counts.lock().await.as_slice(), [1]);
     }
 }

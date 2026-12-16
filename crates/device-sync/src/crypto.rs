@@ -8,7 +8,7 @@
 
 use base64::{engine::general_purpose::STANDARD as BASE64, Engine};
 use chacha20poly1305::{
-    aead::{Aead, KeyInit},
+    aead::{Aead, KeyInit, Payload},
     XChaCha20Poly1305, XNonce,
 };
 use hkdf::Hkdf;
@@ -147,6 +147,27 @@ pub fn encrypt(key_b64: &str, plaintext: &str) -> Result<String, String> {
 
 /// Encrypt binary data, returning the nonce followed by authenticated ciphertext.
 pub fn encrypt_bytes(key_b64: &str, plaintext: &[u8]) -> Result<Vec<u8>, String> {
+    encrypt_bytes_with_aad(key_b64, plaintext, &[])
+}
+
+/// Encrypt binary data with Additional Authenticated Data (AAD), returning the
+/// 24-byte nonce followed by authenticated ciphertext.
+pub fn encrypt_bytes_with_aad(
+    key_b64: &str,
+    plaintext: &[u8],
+    aad: &[u8],
+) -> Result<Vec<u8>, String> {
+    let mut nonce_bytes = [0u8; NONCE_SIZE];
+    UnwrapErr(SysRng).fill_bytes(&mut nonce_bytes);
+    encrypt_bytes_with_nonce_and_aad(key_b64, nonce_bytes, plaintext, aad)
+}
+
+pub(crate) fn encrypt_bytes_with_nonce_and_aad(
+    key_b64: &str,
+    nonce_bytes: [u8; NONCE_SIZE],
+    plaintext: &[u8],
+    aad: &[u8],
+) -> Result<Vec<u8>, String> {
     let key_vec = Zeroizing::new(
         BASE64
             .decode(key_b64)
@@ -162,17 +183,17 @@ pub fn encrypt_bytes(key_b64: &str, plaintext: &[u8]) -> Result<Vec<u8>, String>
     let cipher = XChaCha20Poly1305::new_from_slice(&*key_bytes)
         .map_err(|e| format!("Failed to create cipher: {}", e))?;
 
-    // Generate random nonce
-    let mut nonce_bytes = [0u8; NONCE_SIZE];
-    UnwrapErr(SysRng).fill_bytes(&mut nonce_bytes);
     let nonce = &XNonce::from(nonce_bytes);
-
-    // Encrypt
     let ciphertext = cipher
-        .encrypt(nonce, plaintext)
+        .encrypt(
+            nonce,
+            Payload {
+                msg: plaintext,
+                aad,
+            },
+        )
         .map_err(|e| format!("Encryption failed: {}", e))?;
 
-    // Prepend nonce to ciphertext
     let mut result = Vec::with_capacity(NONCE_SIZE + ciphertext.len());
     result.extend_from_slice(&nonce_bytes);
     result.extend_from_slice(&ciphertext);
@@ -191,6 +212,11 @@ pub fn decrypt(key_b64: &str, ciphertext_b64: &str) -> Result<String, String> {
 
 /// Decrypt a binary nonce and authenticated ciphertext.
 pub fn decrypt_bytes(key_b64: &str, data: &[u8]) -> Result<Vec<u8>, String> {
+    decrypt_bytes_with_aad(key_b64, data, &[])
+}
+
+/// Decrypt a binary nonce and authenticated ciphertext with Additional Authenticated Data (AAD).
+pub fn decrypt_bytes_with_aad(key_b64: &str, data: &[u8], aad: &[u8]) -> Result<Vec<u8>, String> {
     let key_vec = Zeroizing::new(
         BASE64
             .decode(key_b64)
@@ -215,7 +241,13 @@ pub fn decrypt_bytes(key_b64: &str, data: &[u8]) -> Result<Vec<u8>, String> {
         .map_err(|e| format!("Failed to create cipher: {}", e))?;
 
     let plaintext = cipher
-        .decrypt(nonce, ciphertext)
+        .decrypt(
+            nonce,
+            Payload {
+                msg: ciphertext,
+                aad,
+            },
+        )
         .map_err(|_| "Decryption failed - invalid key or corrupted data")?;
 
     Ok(plaintext)
