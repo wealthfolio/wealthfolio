@@ -1,5 +1,7 @@
 import {
   backendError,
+  PAIRING_INVALID_CODE,
+  PAIRING_SESSION_EXPIRED,
   SYNC_IDENTITY_CHANGED,
   SYNC_PAIRING_SESSION_EXPIRED,
   SYNC_PAIRING_SESSION_INVALID,
@@ -248,13 +250,18 @@ export class SyncError extends Error {
     if (error instanceof SyncError) return error;
 
     const normalizedBackend = backendError(error);
-    if (
-      normalizedBackend &&
-      (normalizedBackend.errorCode === SYNC_PAIRING_SESSION_INVALID ||
+    if (normalizedBackend) {
+      if (normalizedBackend.errorCode === PAIRING_INVALID_CODE) {
+        return new SyncError(normalizedBackend.errorCode, normalizedBackend.message, true);
+      }
+      if (
+        normalizedBackend.errorCode === PAIRING_SESSION_EXPIRED ||
+        normalizedBackend.errorCode === SYNC_PAIRING_SESSION_INVALID ||
         normalizedBackend.errorCode === SYNC_PAIRING_SESSION_EXPIRED ||
-        normalizedBackend.errorCode === SYNC_IDENTITY_CHANGED)
-    ) {
-      return new SyncError(normalizedBackend.errorCode, normalizedBackend.message, false);
+        normalizedBackend.errorCode === SYNC_IDENTITY_CHANGED
+      ) {
+        return new SyncError(normalizedBackend.errorCode, normalizedBackend.message, false);
+      }
     }
 
     const message = error instanceof Error ? error.message : String(error);

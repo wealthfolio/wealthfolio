@@ -68,7 +68,10 @@ const serviceMocks = vi.hoisted(() => ({
 
 vi.mock("../services/sync-service", () => serviceMocks);
 
+import { SyncError } from "../types";
+import { userFacingSyncErrorMessage } from "../utils/error-messages";
 import { usePairingClaimer } from "./use-pairing-claimer";
+import i18n from "i18next";
 
 function createWrapper() {
   const queryClient = new QueryClient({
@@ -230,4 +233,73 @@ describe("usePairingClaimer real Tauri and Web adapter error boundaries", () => 
     await waitFor(() => expect(result.current.step).toBe("restoring"));
     expect(tauriMocks.profileFetch).toHaveBeenCalledTimes(2);
   });
+
+  it.each([
+    [
+      "tauri" as const,
+      "PAIRING_INVALID_CODE",
+      "API error (400): PAIRING_INVALID_CODE: Invalid or already used pairing code",
+      "sync:errors.invalidCode",
+    ],
+    [
+      "web" as const,
+      "PAIRING_INVALID_CODE",
+      JSON.stringify({
+        errorCode: "PAIRING_INVALID_CODE",
+        message: "This pairing code is invalid or no longer active.",
+      }),
+      "sync:errors.invalidCode",
+    ],
+    [
+      "tauri" as const,
+      "PAIRING_SESSION_EXPIRED",
+      "API error (400): PAIRING_SESSION_EXPIRED: Pairing session expired",
+      "sync:errors.expired",
+    ],
+    [
+      "web" as const,
+      "PAIRING_SESSION_EXPIRED",
+      JSON.stringify({
+        errorCode: "PAIRING_SESSION_EXPIRED",
+        message: "This pairing session has expired.",
+      }),
+      "sync:errors.expired",
+    ],
+  ])(
+    "%s adapter preserves %s during code claim for localized display",
+    async (mode, expectedCode, payload, expectedTranslationKey) => {
+      runtimeAdapter.mode = mode;
+      serviceMocks.syncService.claimPairingSession.mockImplementationOnce(async (code: string) => {
+        try {
+          if (mode === "tauri") {
+            tauriMocks.rawInvoke.mockRejectedValueOnce(payload);
+            await tauriInvoke("claim_pairing_session", { code });
+          } else {
+            tauriMocks.profileFetch.mockResolvedValueOnce(
+              new Response(payload, {
+                status: 400,
+                headers: { "content-type": "application/json" },
+              }),
+            );
+            await webInvoke("claim_pairing_session", { code });
+          }
+          throw new Error("expected claim failure");
+        } catch (err) {
+          throw SyncError.from(err);
+        }
+      });
+
+      const { result } = renderHook(() => usePairingClaimer(), {
+        wrapper: createWrapper(),
+      });
+
+      await act(async () => {
+        await result.current.submitCode("CANCEL");
+      });
+
+      expect(result.current.step).toBe("enter_code");
+      expect(result.current.error).toBe(expectedCode);
+      expect(userFacingSyncErrorMessage(result.current.error)).toBe(i18n.t(expectedTranslationKey));
+    },
+  );
 });

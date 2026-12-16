@@ -6,6 +6,8 @@ export const BACKUP_REAUTHENTICATION_REQUIRED = "BACKUP_REAUTHENTICATION_REQUIRE
 export const BACKUP_MANUAL_LIMIT = "BACKUP_MANUAL_LIMIT";
 export const SYNC_PAIRING_SESSION_INVALID = "SYNC_PAIRING_SESSION_INVALID";
 export const SYNC_PAIRING_SESSION_EXPIRED = "SYNC_PAIRING_SESSION_EXPIRED";
+export const PAIRING_INVALID_CODE = "PAIRING_INVALID_CODE";
+export const PAIRING_SESSION_EXPIRED = "PAIRING_SESSION_EXPIRED";
 export const SYNC_IDENTITY_CHANGED = "SYNC_IDENTITY_CHANGED";
 
 // Backend identifiers are an API contract; translation keys belong to the UI.
@@ -49,6 +51,8 @@ const ERROR_KEYS: Record<string, string> = {
   RATE_LIMITED: "common:backendErrors.rateLimited",
   [SYNC_PAIRING_SESSION_INVALID]: "sync:result.connectionFailed",
   [SYNC_PAIRING_SESSION_EXPIRED]: "sync:displayCode.expiredDescription",
+  [PAIRING_INVALID_CODE]: "sync:errors.invalidCode",
+  [PAIRING_SESSION_EXPIRED]: "sync:errors.expired",
   [SYNC_IDENTITY_CHANGED]: "sync:stale.keysNeedUpdatingDescription",
 };
 
@@ -100,12 +104,12 @@ export function backendError(cause: unknown): BackendError | undefined {
     ) {
       return new BackendError("PROFILE_BUSY");
     }
-    // Legacy desktop backup commands stringify DeviceSyncError::ApiError.
-    const backupCode =
-      /^(?:API error \(\d{3}\): )?(BACKUP_REAUTHENTICATION_REQUIRED|BACKUP_MANUAL_LIMIT)(?::|$)/.exec(
+    // Legacy desktop commands stringify DeviceSyncError::ApiError.
+    const apiCode =
+      /^(?:API error \(\d{3}\): )?(BACKUP_REAUTHENTICATION_REQUIRED|BACKUP_MANUAL_LIMIT|PAIRING_INVALID_CODE|PAIRING_SESSION_EXPIRED)(?::|$)/.exec(
         cause,
       )?.[1];
-    if (backupCode) return new BackendError(backupCode);
+    if (apiCode) return new BackendError(apiCode);
   }
   if (typeof cause === "string") {
     const prefix = cause.split(":")[0];
