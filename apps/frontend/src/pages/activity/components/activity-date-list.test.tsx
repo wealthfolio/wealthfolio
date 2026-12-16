@@ -7,10 +7,32 @@ import { ActivityDateList } from "./activity-date-list";
 
 vi.mock("@/components/ticker-avatar", () => ({ TickerAvatar: () => null }));
 vi.mock("@/lib/settings-provider", () => ({
-  useSettingsContext: () => ({ settings: { timezone: "UTC" } }),
+  useSettingsContext: () => ({ settings: { timezone: "America/Chicago" } }),
 }));
 
 afterEach(cleanup);
+
+it("links to the same Chicago day as the account marker across UTC midnight", () => {
+  const activity = {
+    id: "deposit",
+    accountId: "account",
+    activityType: ActivityType.DEPOSIT,
+    date: "2026-12-01T03:00:00+00:00",
+    amount: "42",
+    currency: "USD",
+  } as ActivityDetails;
+
+  render(
+    <MemoryRouter>
+      <ActivityDateList activities={[activity]} />
+    </MemoryRouter>,
+  );
+
+  expect(screen.getByRole("link")).toHaveAttribute(
+    "href",
+    "/activities?account=account&from=2026-11-30&to=2026-11-30&types=DEPOSIT",
+  );
+});
 
 describe("cash audit ledger", () => {
   it.each(["HUF", "IDR", "IQD", "USD", "KWD"])(
