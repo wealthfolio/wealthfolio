@@ -1026,16 +1026,25 @@ where
                         if pulled_count > 0 {
                             let _ = ports.on_pull_complete(pulled_count).await;
                         }
-                        return ctx
-                            .fail(
-                                "replay_error",
-                                format!(
-                                    "Replay decrypt failed for event {}: {}",
-                                    remote_event.event_id, err
-                                ),
-                                Some(10),
+                        if err == crate::event_envelope::UNSUPPORTED_EVENT_ENVELOPE_VERSION {
+                            return ctx
+                                .fail(
+                                    "update_required",
+                                    "Update this app to receive changes from your other devices"
+                                        .to_string(),
+                                    Some(UPDATE_REQUIRED_RETRY_SECS),
+                                )
+                                .await;
+                        }
+                        let message = if uuid::Uuid::parse_str(&remote_event.event_id).is_ok() {
+                            format!(
+                                "Replay decrypt failed for event {}: {}",
+                                remote_event.event_id, err
                             )
-                            .await;
+                        } else {
+                            format!("Replay decrypt failed: {}", err)
+                        };
+                        return ctx.fail("replay_error", message, Some(10)).await;
                     }
                 };
                 if remote_event.device_id == device_id
@@ -4451,7 +4460,7 @@ mod tests {
     #[tokio::test]
     async fn real_crypto_wf_ev2_invalid_timestamp_error_does_not_echo_untrusted_input() {
         let (identity, root_key) = real_crypto_identity();
-        let mut inner = TestPorts::new(Some(identity), Ok(SyncState::Ready));
+        let mut inner = TestPorts::new(Some(identity.clone()), Ok(SyncState::Ready));
         inner.reconcile_response.action = "PULL_TAIL".to_string();
         inner.reconcile_response.cursor = Some(1);
 
@@ -4484,6 +4493,113 @@ mod tests {
             !errors[0].contains("UNTRUSTED_REMOTE_MARKER_98765"),
             "engine error must not persist arbitrary remote timestamp input: {}",
             errors[0]
+        );
+        assert!(
+            !errors[0].contains("evt-bad-ts"),
+            "engine error must not persist non-UUID remote event_id: {}",
+            errors[0]
+        );
+
+        // Valid UUID event IDs are still included for diagnostics.
+        let valid_uuid = "019b606a-e90b-76a3-94ef-f719b67faa90";
+        let mut inner_uuid = TestPorts::new(Some(identity), Ok(SyncState::Ready));
+        inner_uuid.reconcile_response.action = "PULL_TAIL".to_string();
+        inner_uuid.reconcile_response.cursor = Some(1);
+        let mut uuid_event = seal_pull_event_v2(
+            &root_key,
+            pull_event(
+                valid_uuid,
+                "account",
+                "account.update.v8",
+                "acc-1",
+                1,
+                r#"{"id":"acc-1","name":"Checking"}"#,
+            ),
+        );
+        uuid_event.entity_id = "acc-tampered".to_string();
+        inner_uuid
+            .pull_responses
+            .lock()
+            .await
+            .push_back(single_event_pull_response(1, uuid_event));
+
+        let ports_uuid = RealCryptoPorts(inner_uuid);
+        let res = run_sync_cycle(&ports_uuid, false).await.expect("cycle");
+        assert_eq!(res.status, "replay_error");
+        let uuid_errors = ports_uuid.0.engine_errors.lock().await;
+        assert!(uuid_errors[0].contains(valid_uuid), "{}", uuid_errors[0]);
+    }
+
+    #[tokio::test]
+    async fn real_crypto_unsupported_wf_ev_version_triggers_update_required_without_moving_cursor()
+    {
+        let (identity, root_key) = real_crypto_identity();
+        let mut inner = TestPorts::new(Some(identity), Ok(SyncState::Ready));
+        inner.reconcile_response.action = "PULL_TAIL".to_string();
+        inner.reconcile_response.cursor = Some(2);
+
+        let page1_valid = seal_pull_event_v2(
+            &root_key,
+            pull_event(
+                "019b606a-e90b-76a3-94ef-f719b67faa91",
+                "account",
+                "account.update.v8",
+                "acc-p1",
+                1,
+                r#"{"id":"acc-p1","name":"Page 1"}"#,
+            ),
+        );
+        let page2_future_envelope = pull_event(
+            "019b606a-e90b-76a3-94ef-f719b67faa92",
+            "account",
+            "account.update.v8",
+            "acc-p2",
+            2,
+            "wf-ev3:AAAA",
+        );
+
+        {
+            let mut responses = inner.pull_responses.lock().await;
+            responses.push_back(crate::SyncPullResponse {
+                from: 0,
+                to: 1,
+                next_cursor: 1,
+                has_more: true,
+                events: vec![page1_valid],
+                gc_watermark: Some(0),
+                latest_snapshot_seq: None,
+            });
+            responses.push_back(crate::SyncPullResponse {
+                from: 1,
+                to: 2,
+                next_cursor: 2,
+                has_more: false,
+                events: vec![page2_future_envelope],
+                gc_watermark: Some(0),
+                latest_snapshot_seq: None,
+            });
+        }
+
+        let ports = RealCryptoPorts(inner);
+        let result = run_sync_cycle(&ports, false).await.expect("cycle");
+        assert_eq!(result.status, "update_required");
+        assert_eq!(result.cursor, 1);
+        assert_eq!(result.pulled_count, 1);
+        assert_eq!(ports.0.set_cursor_calls.lock().await.as_slice(), [1]);
+        assert_eq!(ports.0.pull_complete_counts.lock().await.as_slice(), [1]);
+
+        let retry_at = ports
+            .0
+            .last_cycle_retry_at
+            .lock()
+            .await
+            .clone()
+            .expect("update_required retry_at");
+        let wait_ms = millis_until_rfc3339(&retry_at).expect("valid retry_at");
+        assert!(
+            wait_ms > (UPDATE_REQUIRED_RETRY_SECS as u64 - 60) * 1000,
+            "expected ~6h update_required retry, got {}ms",
+            wait_ms
         );
     }
 
