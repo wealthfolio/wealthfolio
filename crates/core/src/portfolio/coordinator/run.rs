@@ -505,8 +505,6 @@ impl AccountProjection {
                         .find(|d| d.date == v.valuation_date)
                         .ok_or_else(super::account_history_pending)?
                         .stored();
-                    #[cfg(test)]
-                    assert_eq!(v.cost_basis, d.cost_basis_base, "account cost differs");
                     v.account_performance = Some(AccountPerformanceDay {
                         inflow: d.flow.inflow_base,
                         outflow: d.flow.outflow_base,
@@ -514,6 +512,7 @@ impl AccountProjection {
                         value_status: persist::value_status(d.value_status),
                         basis_status: persist::basis_status(d.basis_status),
                         net_contribution: d.net_contribution_base,
+                        cost_basis: d.cost_basis_base,
                     });
                 }
             }

@@ -228,6 +228,7 @@ diesel::table! {
         value_status -> Nullable<Text>,
         basis_status -> Nullable<Text>,
         performance_net_contribution -> Nullable<Text>,
+        performance_cost_basis -> Nullable<Text>,
     }
 }
 

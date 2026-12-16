@@ -11,6 +11,7 @@ ALTER TABLE daily_account_valuation ADD COLUMN external_flow_source TEXT;
 ALTER TABLE daily_account_valuation ADD COLUMN value_status TEXT;
 ALTER TABLE daily_account_valuation ADD COLUMN basis_status TEXT;
 ALTER TABLE daily_account_valuation ADD COLUMN performance_net_contribution TEXT;
+ALTER TABLE daily_account_valuation ADD COLUMN performance_cost_basis TEXT;
 
 -- Match the coordinator's scope, including non-archived holdings accounts.
 INSERT INTO projection_state (scope, dirty_from, version)

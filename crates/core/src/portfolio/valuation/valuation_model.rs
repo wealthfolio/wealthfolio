@@ -531,6 +531,8 @@ pub struct AccountPerformanceDay {
     pub value_status: ValuationStatus,
     pub basis_status: BasisStatus,
     pub net_contribution: Decimal,
+    /// An adjustment priced in account currency can lack portfolio FX.
+    pub cost_basis: Decimal,
 }
 
 /// Domain model for daily account valuation

@@ -49,6 +49,7 @@ pub struct DailyAccountValuationDB {
     pub value_status: Option<String>,
     pub basis_status: Option<String>,
     pub performance_net_contribution: Option<String>,
+    pub performance_cost_basis: Option<String>,
 }
 
 impl From<DailyAccountValuation> for DailyAccountValuationDB {
@@ -69,6 +70,9 @@ impl From<DailyAccountValuation> for DailyAccountValuationDB {
             performance_net_contribution: value
                 .account_performance
                 .map(|day| day.net_contribution.to_string()),
+            performance_cost_basis: value
+                .account_performance
+                .map(|day| day.cost_basis.to_string()),
             account_id: value.account_id,
             valuation_date: value.valuation_date,
             account_currency: value.account_currency,
@@ -135,6 +139,7 @@ impl DailyAccountValuationDB {
             value_status: ValuationStatus::from_code(self.value_status.as_deref()?),
             basis_status: BasisStatus::from_code(self.basis_status.as_deref()?),
             net_contribution: self.performance_net_contribution.as_deref()?.parse().ok()?,
+            cost_basis: self.performance_cost_basis.as_deref()?.parse().ok()?,
         })
     }
 }
@@ -210,6 +215,7 @@ mod tests {
             value_status: None,
             basis_status: None,
             performance_net_contribution: None,
+            performance_cost_basis: None,
             id: "valuation-1".to_string(),
             account_id: "account-1".to_string(),
             valuation_date: NaiveDate::from_ymd_opt(2026, 4, 22).unwrap(),
@@ -260,6 +266,7 @@ mod tests {
             value_status: None,
             basis_status: None,
             performance_net_contribution: None,
+            performance_cost_basis: None,
             id: "valuation-2".to_string(),
             account_id: "account-1".to_string(),
             valuation_date: NaiveDate::from_ymd_opt(2026, 4, 23).unwrap(),

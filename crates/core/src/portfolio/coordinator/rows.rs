@@ -209,6 +209,8 @@ pub fn account_series(
         d.cash_balance_base = d.cash_balance;
         d.investment_market_value_base = d.investment_market_value;
         d.total_value_base = d.total_value;
+        d.cost_basis = day.cost_basis;
+        d.book_basis = day.cost_basis + d.cash_balance;
         d.cost_basis_base = d.cost_basis;
         d.book_basis_base = d.book_basis;
         d.net_contribution_base = day.net_contribution;

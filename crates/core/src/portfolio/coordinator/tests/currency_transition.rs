@@ -351,7 +351,7 @@ fx_rates: [{from: USD, to: CAD, day: 2026-01-01, rate: 1.3}]
     for scenario in load_all_scenarios()
         .into_iter()
         .filter(|s| s.is_parity_eligible())
-        .chain([cash_receiver])
+        .chain([cash_receiver, adjustment_without_portfolio_fx()])
         .chain(generated)
     {
         let facts = scenario.facts();
@@ -585,5 +585,71 @@ async fn native_revaluation_matches_a_fresh_build_after_a_transfer_or_holdings_c
             days.iter().any(|d| d.flow.inflow_base == expected_inflow),
             "{fixture}"
         );
+    }
+}
+
+fn adjustment_without_portfolio_fx() -> Scenario {
+    serde_yaml::from_str(r#"
+id: NATIVE-NOTIONAL
+title: Adjustment has an execution rate into USD but no EUR to CAD rate
+policy: {base_currency: CAD, timezone: UTC, as_of: 2026-01-04}
+accounts: [{id: acc, currency: USD}]
+assets: [{id: fund, quote_ccy: USD}]
+activities:
+  - {id: dep, account: acc, type: DEPOSIT, date: 2026-01-01T09:00:00Z, amount: 100, currency: USD}
+  - {id: buy, account: acc, type: BUY, asset: fund, date: 2026-01-01T10:00:00Z, currency: USD, quantity: 1, unit_price: 100, amount: 100}
+  - {id: nd, account: acc, type: ADJUSTMENT, subtype: NOTIONAL_DISTRIBUTION, date: 2026-01-02T10:00:00Z, asset: fund, quantity: 0, unit_price: 0, amount: 10, currency: EUR, fx_rate: 2}
+quotes: [{asset: fund, day: 2026-01-01, close: 100, currency: USD}]
+fx_rates: [{from: USD, to: CAD, day: 2026-01-01, rate: 1.3}]
+"#).unwrap()
+}
+
+#[tokio::test]
+async fn native_basis_preserves_an_adjustment_without_portfolio_fx() {
+    use crate::portfolio::performance::{PerformanceService, PerformanceServiceTrait};
+
+    // The broker's EUR/USD rate books the adjustment at USD 20. Without
+    // EUR/CAD the portfolio rejects it and keeps its original USD 100 basis.
+    let h = harness(adjustment_without_portfolio_fx().facts()).await;
+    let account = h.sources.accounts.get_by_id("acc").unwrap();
+    let service = PerformanceService::new(
+        h.base_currency.clone(),
+        h.timezone.clone(),
+        h.sources.clone(),
+        h.valuation_repo.clone(),
+        h.lot_repo.clone(),
+        Arc::new(InMemorySettings::default()),
+    );
+    for revalue in [false, true] {
+        if revalue {
+            h.store.mark(MarkerScope::Prices("fund".into()), GENESIS);
+        }
+        let run = h
+            .coordinator
+            .run_job(request(), &SilentObserver)
+            .await
+            .unwrap();
+        assert!(run.failures.is_empty());
+        if revalue {
+            assert!(matches!(
+                plan_of(&run, "acc"),
+                Some(RebuildPlan::Revalue { .. })
+            ));
+        }
+        let stored = h.rows("acc");
+        assert_eq!(stored.last().unwrap().cost_basis, dec!(100));
+        let native = rows::account_series(&stored).unwrap();
+        let day = native[&engine::model::AccountId::new("acc")]
+            .days
+            .last()
+            .unwrap();
+        assert_eq!(day.cost_basis_base, dec!(120));
+        assert_eq!(day.book_basis_base, dec!(120));
+        let result = service
+            .account_performance(&account, None, None, None)
+            .await
+            .unwrap();
+        assert_eq!(result.attribution.unrealized_pnl_change, dec!(-20));
+        assert_eq!(result.summary.amount, Some(dec!(-20)));
     }
 }
