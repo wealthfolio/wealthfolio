@@ -106,6 +106,7 @@ export function useCalculatePerformanceHistory({
         trackingMode,
         ...(native ? ["account"] : []),
       ],
+      meta: { accountPerformance: native },
       queryFn: () =>
         calculatePerformanceHistory(
           item.type,
