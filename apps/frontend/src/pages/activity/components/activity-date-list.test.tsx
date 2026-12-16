@@ -20,7 +20,7 @@ describe("cash audit ledger", () => {
         id: "sell",
         accountId: "account",
         activityType: ActivityType.SELL,
-        date: new Date("2026-05-01T12:00:00Z"),
+        date: "2026-05-01T12:00:00Z",
         assetSymbol: "TEST",
         assetId: "test-asset",
         quantity: "10",

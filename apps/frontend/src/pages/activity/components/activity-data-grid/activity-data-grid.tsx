@@ -192,7 +192,7 @@ export function ActivityDataGrid({
         duplicateActivityMutation.mutate(activity);
         return;
       }
-      const now = new Date();
+      const now = new Date().toISOString();
       const source = toLocalTransaction(activity);
       try {
         const exchange = await buildSameAccountFxDuplicate(activity);
@@ -203,7 +203,7 @@ export function ActivityDataGrid({
             idempotencyKey: leg.idempotencyKey,
             sourceGroupId: leg.sourceGroupId,
             activityType: leg.activityType,
-            date: leg.activityDate,
+            date: leg.activityDate.toISOString(),
             createdAt: now,
             updatedAt: now,
             isNew: true,

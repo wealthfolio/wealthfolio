@@ -409,7 +409,7 @@ const AccountPage = () => {
       );
       const types = new Map<string, Set<ActivityType>>();
       response.data.forEach((a) => {
-        const d = (typeof a.date === "string" ? a.date : a.date.toISOString()).split("T")[0];
+        const d = a.date.split("T")[0];
         if (!types.has(d)) types.set(d, new Set());
         types.get(d)!.add(a.activityType);
       });

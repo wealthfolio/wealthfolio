@@ -229,13 +229,12 @@ export function createDraftTransaction(
   fallbackCurrency: string,
 ): LocalTransaction {
   const defaultAccount = accounts.find((account) => account.isActive) ?? accounts[0];
-  const now = new Date();
+  const now = new Date().toISOString();
 
   return {
     id: generateTempActivityId(),
     activityType: ActivityType.BUY,
-    // Use ISO string to match server data format for consistent sorting
-    date: now.toISOString() as unknown as Date,
+    date: now,
     quantity: null,
     unitPrice: null,
     amount: null,
@@ -374,9 +373,9 @@ export function applyTransactionUpdate(params: TransactionUpdateParams): LocalTr
 
   if (field === "date") {
     if (typeof value === "string") {
-      updated = { ...updated, date: parseLocalDateTime(value) };
+      updated = { ...updated, date: parseLocalDateTime(value).toISOString() };
     } else if (value instanceof Date) {
-      updated = { ...updated, date: value };
+      updated = { ...updated, date: value.toISOString() };
     }
   } else if (field === "quantity") {
     const newQty = normalizedDecimalOrNull(value);
@@ -551,7 +550,7 @@ export function applyTransactionUpdate(params: TransactionUpdateParams): LocalTr
   if (FINAL_AMOUNT_INPUT_FIELDS.has(field)) {
     updated = applyAutomaticFinalAmount(updated);
   }
-  return { ...updated, updatedAt: new Date() };
+  return { ...updated, updatedAt: new Date().toISOString() };
 }
 
 /**
@@ -682,10 +681,7 @@ export function buildSavePayload(
       id: transaction.id,
       accountId: transaction.accountId,
       activityType: transaction.activityType,
-      activityDate:
-        transaction.date instanceof Date
-          ? transaction.date.toISOString()
-          : new Date(transaction.date).toISOString(),
+      activityDate: new Date(transaction.date).toISOString(),
       // Activity data
       subtype: transaction.subtype ?? undefined,
       quantity: toDecimalString(transaction.quantity),
