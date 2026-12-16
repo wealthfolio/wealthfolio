@@ -250,11 +250,13 @@ impl CredentialStore for FakePorts {
 
     fn decrypt_sync_payload(
         &self,
-        encrypted_payload: &str,
+        event: &crate::SyncEvent,
         _identity: &SyncIdentity,
-        _payload_key_version: i32,
-    ) -> Result<String, String> {
-        Ok(encrypted_payload.to_string())
+    ) -> Result<crate::event_envelope::DecryptedEventPayload, String> {
+        Ok(crate::event_envelope::DecryptedEventPayload {
+            plaintext: event.payload.clone(),
+            authenticated_client_timestamp: None,
+        })
     }
 }
 

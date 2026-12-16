@@ -40,6 +40,7 @@ pub mod crypto;
 pub mod engine;
 mod enroll_service;
 mod error;
+pub mod event_envelope;
 pub mod limits;
 pub mod pairing;
 pub mod snapshot;

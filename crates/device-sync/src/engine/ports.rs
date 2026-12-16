@@ -247,11 +247,27 @@ pub trait CredentialStore: Send + Sync {
         plaintext_payload: &str,
         identity: &SyncIdentity,
         payload_key_version: i32,
-    ) -> Result<String, String>;
+    ) -> Result<String, String> {
+        let root_key = identity
+            .root_key
+            .as_deref()
+            .ok_or_else(|| "Sync root key is not configured".to_string())?;
+        crate::event_envelope::encrypt_event_payload_v1(
+            root_key,
+            payload_key_version,
+            plaintext_payload,
+        )
+    }
     fn decrypt_sync_payload(
         &self,
-        encrypted_payload: &str,
+        event: &crate::SyncEvent,
         identity: &SyncIdentity,
-        payload_key_version: i32,
-    ) -> Result<String, String>;
+    ) -> Result<crate::event_envelope::DecryptedEventPayload, String> {
+        let root_key = identity
+            .root_key
+            .as_deref()
+            .ok_or_else(|| "Sync root key is not configured".to_string())?;
+        let aad = crate::event_envelope::EventEnvelopeAad::from_sync_event(event);
+        crate::event_envelope::decrypt_event_payload_verified(root_key, &aad, &event.payload)
+    }
 }
