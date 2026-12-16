@@ -271,7 +271,10 @@ export const HoldingsTableMobile = ({
                     (isClosed && performanceMode === "daily" ? (
                       <p className="text-muted-foreground text-xs">—</p>
                     ) : (
-                      <HoldingPerformanceHint isFallback={performance.isFallback}>
+                      <HoldingPerformanceHint
+                        isFallback={performance.isFallback}
+                        insideLink={Boolean(isNavigable)}
+                      >
                         <div className="flex items-center justify-end gap-1">
                           <AmountDisplay
                             value={performance.amount}
@@ -322,6 +325,9 @@ export const HoldingsTableMobile = ({
                 key={holding.id}
                 to={`/holdings/${encodeURIComponent(assetId)}`}
                 state={{ holding }}
+                aria-description={
+                  performance.isFallback ? t("holdings:unrealized_only_hint") : undefined
+                }
                 className={cn(
                   cardSurfaceClassName,
                   "hover:bg-muted/50 block p-3 transition-colors",

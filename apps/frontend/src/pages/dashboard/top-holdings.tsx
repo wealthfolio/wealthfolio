@@ -126,7 +126,12 @@ function HoldingRow({
   return (
     <Item
       size="sm"
-      render={<Link to={to} />}
+      render={
+        <Link
+          to={to}
+          aria-description={isFallback ? t("holdings:unrealized_only_hint") : undefined}
+        />
+      }
       className="-mx-2 flex-nowrap gap-3 border-0 px-2 md:py-4"
     >
       {/* Not in ItemMedia, which pins media to the top whenever a row has a description. */}
@@ -156,7 +161,7 @@ function HoldingRow({
           isHidden={isHidden}
           className="text-base font-semibold"
         />
-        <HoldingPerformanceHint isFallback={isFallback}>
+        <HoldingPerformanceHint isFallback={isFallback} insideLink>
           <div className="flex items-center gap-2">
             <GainAmount
               value={amount}

@@ -67,6 +67,8 @@ test("mixed holdings show the open gain with a tooltip and preserve row navigati
   await page.setViewportSize({ width: 390, height: 844 });
   await gotoAppPath(page, "/holdings?dir=rtl");
   const link = page.getByRole("link").filter({ hasText: symbol });
+  await expect(link).toHaveAccessibleDescription(hint);
+  await expect(link.locator('[tabindex="0"]')).toHaveCount(0);
   await link
     .getByText(/100\.00/)
     .first()
