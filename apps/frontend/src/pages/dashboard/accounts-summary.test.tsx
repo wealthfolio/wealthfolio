@@ -7,12 +7,13 @@ import type {
   AccountValuation,
   CurrentAccountValuation,
   PerformanceResult,
+  PerformanceSummaryMap,
   PerformanceSummaryScope,
   Settings,
   TrackingMode,
 } from "@/lib/types";
 import { AccountType } from "@/lib/types";
-import { keepPreviousData, useQuery } from "@tanstack/react-query";
+import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
 import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
@@ -40,6 +41,7 @@ vi.mock("@/lib/settings-provider", () => ({
 vi.mock("@tanstack/react-query", () => ({
   keepPreviousData: Symbol("keepPreviousData"),
   useQuery: vi.fn(),
+  useQueryClient: vi.fn(),
 }));
 
 vi.mock("@wealthfolio/ui", () => ({
@@ -819,6 +821,62 @@ describe("AccountsSummary", () => {
         "Return % unavailable - activity history may be inconsistent.",
       ),
     ).toBeInTheDocument();
+  });
+
+  it("keeps a foreign account's last figure while it waits for a recalculation", async () => {
+    const pendingReturns = {
+      twr: { unavailableReasonCode: "ACCOUNT_PERFORMANCE_PENDING" },
+      moneyWeighted: { unavailableReasonCode: "ACCOUNT_PERFORMANCE_PENDING" },
+      returnOnCost: { unavailableReasonCode: "ACCOUNT_PERFORMANCE_PENDING" },
+    };
+    // What the cache held for the same request before this read.
+    const last = createPerformanceResult({ pnl: 10, returnValue: 0.08 });
+    const usdBefore = createPerformanceResult({ pnl: 4, returnValue: 0.02 });
+    vi.mocked(useQueryClient).mockReturnValue({
+      getQueryData: vi.fn(() => ({
+        "accounts:cad-account|account": last,
+        "accounts:usd-account": usdBefore,
+      })),
+    } as unknown as ReturnType<typeof useQueryClient>);
+    renderAccountsSummary({
+      accounts: [
+        createAccount({ id: "cad-account", name: "CAD Account", currency: "CAD" }),
+        createAccount({ id: "usd-account", name: "USD Account" }),
+      ],
+      valuations: [
+        createValuation({
+          accountId: "cad-account",
+          accountCurrency: "CAD",
+          baseCurrency: "USD",
+          totalValue: 150,
+          totalValueBase: 120,
+        }),
+        createValuation({ accountId: "usd-account", totalValue: 200 }),
+      ],
+      performanceByAccountId: {
+        "cad-account": { pnl: null, returnValue: null, returns: pendingReturns },
+        "usd-account": { pnl: 5, returnValue: 0.03 },
+      },
+    });
+
+    // With no earlier figure, the card waits as it does while loading.
+    const row = screen.getByText("CAD Account").closest("a") as HTMLElement;
+    expect(within(row).getByTestId("account-summary-performance-placeholder")).toBeInTheDocument();
+    expect(within(row).queryByText(/^gain-amount:/)).not.toBeInTheDocument();
+
+    // A read in flight when the recalculation ends is read again, as on the account page.
+    const options = mockUseQuery.mock.calls.at(-1)?.[0] as unknown as {
+      queryFn: (context: { queryKey: unknown[] }) => Promise<PerformanceSummaryMap>;
+      queryKey: unknown[];
+      meta?: Record<string, unknown>;
+    };
+    expect(options.meta).toEqual({ accountPerformance: true });
+
+    // A later read for the same request keeps the figure it had.
+    const next = await options.queryFn({ queryKey: options.queryKey });
+    expect(next["accounts:cad-account|account"]).toBe(last);
+    // Scopes that are not waiting take the new figures.
+    expect(next["accounts:usd-account"].summary?.amount).toBe(5);
   });
 
   it("keeps the group header behavior unchanged when grouped totals have zero gain", async () => {

@@ -16,10 +16,13 @@ import type {
   Account,
   CurrentAccountValuation,
   DateRange,
+  PerformanceResult,
+  PerformanceSummaryMap,
   PerformanceSummaryScope,
   TrackingMode,
 } from "@/lib/types";
-import { keepPreviousData, useQuery } from "@tanstack/react-query";
+import { ACCOUNT_PERFORMANCE_PENDING } from "@/lib/backend-error";
+import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
 import { GainAmount, GainPercent, PrivacyAmount } from "@wealthfolio/ui";
 import { Button } from "@wealthfolio/ui/components/ui/button";
 import { Icons } from "@wealthfolio/ui/components/ui/icons";
@@ -48,6 +51,8 @@ interface AccountSummaryDisplayData {
   totalGainLossPercent: number | null;
   /** The view the percent comes from when the chosen method is unavailable. */
   totalGainLossFallbackView?: PerformanceReturnViewKey | null;
+  /** Waits for its account's recalculation, with no earlier figure to show. */
+  isPerformancePending?: boolean;
   accountId?: string;
   accountType?: string;
   accountGroup?: string | null;
@@ -88,6 +93,29 @@ function accountReportingCurrency(
   baseCurrency: string,
 ): PerformanceSummaryScope["reportingCurrency"] {
   return account.currency !== baseCurrency ? "account" : undefined;
+}
+
+/** Whether the scope waits for its account's recalculation. */
+function isPerformancePending(result: PerformanceResult | undefined): boolean {
+  return result?.returns.twr.unavailableReasonCode === ACCOUNT_PERFORMANCE_PENDING;
+}
+
+/**
+ * A scope waiting for its account's recalculation keeps the figures it had for the
+ * same request, as the account page keeps its last figure.
+ */
+function keepFiguresWhilePending(
+  next: PerformanceSummaryMap,
+  previous: PerformanceSummaryMap | undefined,
+): PerformanceSummaryMap {
+  const kept = { ...next };
+  for (const [key, result] of Object.entries(next)) {
+    const last = previous?.[key];
+    if (isPerformancePending(result) && last && !isPerformancePending(last)) {
+      kept[key] = last;
+    }
+  }
+  return kept;
 }
 
 function getDashboardAccountPerformanceScopes(
@@ -271,7 +299,7 @@ const AccountSummaryComponent = React.memo(
     let secondaryMetricContent: React.ReactNode = null;
     let shouldExposeSecondaryMetric = false;
 
-    if (isLoadingPerformance) {
+    if (isLoadingPerformance || item.isPerformancePending) {
       secondaryMetricContent = (
         <div
           aria-hidden="true"
@@ -455,6 +483,7 @@ export const AccountsSummary = React.memo(
     const { t } = useTranslation();
     const { accountsGrouped, setAccountsGrouped, settings } = useSettingsContext();
     const { returnView } = useReturnMethod();
+    const queryClient = useQueryClient();
     const [expandedGroups, setExpandedGroups] = useState<Record<string, boolean>>({});
 
     // Hidden accounts are excluded from the rendered rows below, but they still carry value
@@ -517,8 +546,14 @@ export const AccountsSummary = React.memo(
         startDate,
         endDate,
       ],
-      queryFn: () =>
-        calculatePerformanceSummaries(performanceScopes, startDate, endDate, "dashboard"),
+      queryFn: async ({ queryKey }) =>
+        keepFiguresWhilePending(
+          await calculatePerformanceSummaries(performanceScopes, startDate, endDate, "dashboard"),
+          queryClient.getQueryData<PerformanceSummaryMap>(queryKey),
+        ),
+      // Like the account page, so a first read in flight when a recalculation ends is
+      // read again.
+      meta: { accountPerformance: performanceScopes.some((scope) => scope.reportingCurrency) },
       enabled: shouldFetchPerformance,
       placeholderData: keepPreviousData,
       staleTime: 30 * 1000,
@@ -576,6 +611,7 @@ export const AccountsSummary = React.memo(
           totalGainLossAmountAccountCurrency: gainLoss,
           totalGainLossPercent: gainPercent?.value ?? null,
           totalGainLossFallbackView: gainPercent?.isFallback ? gainPercent.view : null,
+          isPerformancePending: isPerformancePending(perf),
           accountId: acc.id,
           accountType: acc.accountType,
           accountGroup: acc.group ?? null,

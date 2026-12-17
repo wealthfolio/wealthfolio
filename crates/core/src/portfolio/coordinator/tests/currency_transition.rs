@@ -841,4 +841,43 @@ fx_rates: [{from: USD, to: CAD, day: 2026-01-01, rate: 1.3}, {from: USD, to: CAD
         .unwrap();
     assert_eq!(&batch.results["accounts:acc"], &in_base);
     assert_ne!(in_base.summary.amount, in_account.summary.amount);
+
+    // While the account waits for a recalculation, its page is told so, and the
+    // batch says the same, so the dashboard can keep its last figure.
+    h.store.mark(MarkerScope::Account("acc".into()), GENESIS);
+    let pending = calculate_performance_summary_batch_for_accounts(
+        Arc::clone(&service),
+        vec![scope(Some(ReportingCurrency::Account)), scope(None)],
+        HashMap::from([("acc".to_string(), account.clone())]),
+        "CAD".to_string(),
+        None,
+        None,
+        profile,
+    )
+    .await;
+    let returns = &pending.results["accounts:acc|account"].returns;
+    for view in [
+        &returns.twr,
+        &returns.money_weighted,
+        &returns.return_on_cost,
+    ] {
+        assert_eq!(
+            view.unavailable_reason_code.as_deref(),
+            Some(crate::errors::ACCOUNT_PERFORMANCE_PENDING)
+        );
+    }
+    assert_eq!(
+        service
+            .account_performance(&account, None, None, Some(profile))
+            .await
+            .unwrap_err()
+            .public_error()
+            .error_code,
+        crate::errors::ACCOUNT_PERFORMANCE_PENDING
+    );
+    let base_returns = &pending.results["accounts:acc"].returns;
+    assert_ne!(
+        base_returns.twr.unavailable_reason_code.as_deref(),
+        Some(crate::errors::ACCOUNT_PERFORMANCE_PENDING)
+    );
 }
