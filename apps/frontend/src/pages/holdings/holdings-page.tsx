@@ -36,6 +36,8 @@ import {
 } from "@/lib/types";
 import { canAddHoldings } from "@/lib/activity-restrictions";
 import { useIsMobileViewport } from "@/hooks/use-platform";
+import { useExchangeRates } from "@/pages/settings/general/exchange-rates/use-exchange-rate";
+import { useHoldingCurrency } from "./components/holding-currency";
 import { HoldingsTable } from "./components/holdings-table";
 import { HoldingsTableMobile } from "./components/holdings-table-mobile";
 import { AlternativeHoldingsTable } from "./components/alternative-holdings-table";
@@ -80,6 +82,7 @@ export const HoldingsPage = () => {
   const healthFilter = searchParams.get("filter");
   const healthContext = searchParams.get("healthContext");
   const { settings } = useSettingsContext();
+  const { exchangeRates } = useExchangeRates();
   const baseCurrency = settings?.baseCurrency ?? "USD";
 
   const [visibilityFilters, setVisibilityFilters] = usePersistentState<HoldingsVisibilityFilter[]>(
@@ -403,6 +406,8 @@ export const HoldingsPage = () => {
     };
   }, [holdings, effectiveVisibilityFilters, selectedTypes, investmentsFilter, healthFilter, t]);
 
+  const holdingCurrency = useHoldingCurrency(baseCurrency, filteredHoldings, exchangeRates ?? []);
+
   // Combined loading state
   const isDataLoading = isLoading || isAccountsLoading || isAlternativeHoldingsLoading;
   const hasHiddenInvestmentPositions =
@@ -524,6 +529,7 @@ export const HoldingsPage = () => {
           {/* Desktop View */}
           <div className="hidden md:block">
             <HoldingsTable
+              holdingCurrency={holdingCurrency}
               holdings={filteredHoldings ?? []}
               accountFilter={accountFilter}
               accounts={accounts}
@@ -538,6 +544,7 @@ export const HoldingsPage = () => {
           {/* Mobile View */}
           <div className="block md:hidden">
             <HoldingsTableMobile
+              holdingCurrency={holdingCurrency}
               holdings={filteredHoldings ?? []}
               isLoading={isDataLoading}
               selectedTypes={selectedTypes}

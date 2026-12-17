@@ -1,3 +1,5 @@
+import type { HoldingCurrency } from "./holding-currency";
+import { convert, holdingRate } from "./display-rates";
 import { HoldingPerformanceHint } from "@/components/holding-performance-hint";
 import { presentHoldingPerformance } from "@/lib/holding-performance";
 import { HoldingPerformancePercent } from "@/components/holding-performance-percent";
@@ -58,6 +60,7 @@ interface HoldingsTableMobileProps {
   showClosedPositions?: boolean;
   showRealizedPnl?: boolean;
   hasHiddenPositions?: boolean;
+  holdingCurrency?: HoldingCurrency;
   toolbarActions?: ReactNode;
 }
 
@@ -83,6 +86,7 @@ export const HoldingsTableMobile = ({
   showClosedPositions = true,
   showRealizedPnl = false,
   hasHiddenPositions = false,
+  holdingCurrency,
   toolbarActions,
 }: HoldingsTableMobileProps) => {
   const numberFormatting = useNumberFormatting();
@@ -185,6 +189,7 @@ export const HoldingsTableMobile = ({
               )}
             </Button>
           )}
+          {holdingCurrency?.selector}
           {toolbarActions}
         </div>
       )}
@@ -201,7 +206,9 @@ export const HoldingsTableMobile = ({
             const symbol = holding.instrument?.symbol ?? holding.id;
             const isCash = holding.holdingType === HoldingType.CASH || symbol.startsWith("$CASH");
             const isClosed = isClosedPosition(holding);
-            const performance = presentHoldingPerformance(holding, performanceMode, "local");
+            const display = holdingRate(holding, holdingCurrency?.display);
+            const basis = display ? "base" : "local";
+            const performance = presentHoldingPerformance(holding, performanceMode, basis);
             const parsedOption = isCash ? null : parseOccSymbol(symbol);
             const avatarSymbol = isCash
               ? `CASH:${holding.localCurrency}`
@@ -253,8 +260,8 @@ export const HoldingsTableMobile = ({
                     <p className="text-muted-foreground font-medium">—</p>
                   ) : (
                     <AmountDisplay
-                      value={holding.marketValue?.local}
-                      currency={holding.localCurrency}
+                      value={convert(holding.marketValue?.[basis], display)}
+                      currency={display?.currency ?? holding.localCurrency}
                       isHidden={isBalanceHidden}
                       className="font-medium"
                     />
@@ -277,8 +284,8 @@ export const HoldingsTableMobile = ({
                       >
                         <div className="flex items-center justify-end gap-1">
                           <AmountDisplay
-                            value={performance.amount}
-                            currency={holding.localCurrency}
+                            value={convert(performance.amount, display)}
+                            currency={display?.currency ?? holding.localCurrency}
                             isHidden={isBalanceHidden}
                             colorFormat
                             className="text-xs"
@@ -295,8 +302,8 @@ export const HoldingsTableMobile = ({
                     <p className="text-muted-foreground text-xs">
                       {t("holdings:realized_pnl")}{" "}
                       <AmountDisplay
-                        value={holding.realizedGain?.local}
-                        currency={holding.localCurrency}
+                        value={convert(holding.realizedGain?.[basis], display)}
+                        currency={display?.currency ?? holding.localCurrency}
                         isHidden={isBalanceHidden}
                         colorFormat
                       />

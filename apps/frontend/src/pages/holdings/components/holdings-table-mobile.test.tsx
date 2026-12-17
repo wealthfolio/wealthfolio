@@ -1,3 +1,5 @@
+import userEvent from "@testing-library/user-event";
+import { useHoldingCurrency } from "./holding-currency";
 import { fireEvent, render, screen } from "@/test/render";
 import { HoldingType, QuoteMode } from "@/lib/constants";
 import type { Holding } from "@/lib/types";
@@ -96,6 +98,48 @@ const cashHolding: Holding = {
 };
 
 describe("HoldingsTableMobile", () => {
+  it("converts the cash display while keeping details in the original currency", async () => {
+    function MobileTable() {
+      const holdingCurrency = useHoldingCurrency(
+        "USD",
+        [cashHolding],
+        [
+          {
+            id: "fx",
+            source: "MANUAL",
+            fromCurrency: "USD",
+            toCurrency: "ARS",
+            rate: 10,
+            timestamp: "2026-01-01",
+          },
+        ],
+      );
+      return (
+        <div dir="rtl">
+          <HoldingsTableMobile
+            holdings={[cashHolding]}
+            isLoading={false}
+            selectedTypes={[]}
+            setSelectedTypes={vi.fn()}
+            accountFilter={{ type: "all" }}
+            onAccountScopeChange={vi.fn()}
+            accounts={[]}
+            portfolios={[]}
+            holdingCurrency={holdingCurrency}
+          />
+        </div>
+      );
+    }
+    render(<MobileTable />);
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: /show values in/i }));
+    await user.click(await screen.findByRole("menuitemradio", { name: "ARS" }));
+    const cashButton = screen.getByRole("button", { name: "Details for Cash (USD)" });
+    expect(cashButton).toHaveTextContent("2,500.00");
+    fireEvent.click(cashButton);
+    expect(screen.getByRole("dialog", { name: "Cash (USD)" })).toBeInTheDocument();
+  });
+
   it("does not reopen cash details when a removed balance returns", () => {
     const view = (holdings: Holding[]) => (
       <HoldingsTableMobile
