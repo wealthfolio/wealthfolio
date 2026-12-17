@@ -151,6 +151,16 @@ it.each(["SECRET_TOO_LARGE", "SECRET_STORE_UNAVAILABLE"])(
   },
 );
 
+it("keeps the unapproved host code sent by the addon network command", async () => {
+  mocks.invoke.mockRejectedValueOnce("ADDON_HOST_NOT_APPROVED");
+  const failure = await invoke("addon_network_request", {
+    addonId: "bank-addon",
+    request: { url: "https://api.example.com/v1" },
+  }).catch((cause: unknown) => cause);
+  expect(failure).toHaveProperty("errorCode", "ADDON_HOST_NOT_APPROVED");
+  expect(String(failure)).not.toBe("ADDON_HOST_NOT_APPROVED");
+});
+
 it("does not trust transport Error objects as public messages", async () => {
   mocks.invoke.mockRejectedValue(new Error("FAKE-KEY-2531 /private/portfolio.db"));
   const failure = await tauriInvoke("get_settings").catch((error: unknown) => error);

@@ -19,6 +19,15 @@ and this project adheres to
   measured window and may be absent. Recomputing Sharpe in this mode requires an
   available `riskFreeRate` and a nonzero `sharpeVolatility`.
 
+- `network.getApprovedHosts()` returns the manifest's `network.allowedHosts`
+  entries that the user approved, lowercase and without a trailing dot, so an
+  addon can tell whether a host it needs is approved. It needs no permission;
+  older hosts reject it as an unknown method.
+- A `network.request()` call to a host the user has not approved rejects with an
+  error whose `code` is `ADDON_HOST_NOT_APPROVED`, in the desktop app and on the
+  web build. Before, the desktop app reported `internal_error` and the web build
+  `invalid_input`, the same codes as unrelated failures.
+
 ### Fixed
 
 - `ActivityDetails.date`, `createdAt` and `updatedAt` are typed as `string`
