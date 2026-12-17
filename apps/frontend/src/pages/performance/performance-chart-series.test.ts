@@ -295,7 +295,10 @@ describe("real performance curves", () => {
 
   it("uses the replay's opening close and carried end only for the money-weighted return", () => {
     const nominal = result("SPY", { twr: 0.1, moneyWeighted: 0.21 });
-    nominal.returns.moneyWeighted.replayPeriod = { startDate: "2025-12-31", endDate: "2026-02-01" };
+    nominal.returns.moneyWeighted.measurementPeriod = {
+      startDate: "2025-12-31",
+      endDate: "2026-02-01",
+    };
     nominal.returns.moneyWeighted.series = [
       { date: "2026-01-01", value: 0.1 },
       { date: "2026-02-01", value: 0.21 },
@@ -306,6 +309,19 @@ describe("real performance curves", () => {
     expect(moneyWeighted.period).toBeCloseTo(1.21 / 1.2 - 1);
     expect(moneyWeighted.series?.[0].value).toBeCloseTo(0);
     expect(moneyWeighted.series?.at(-1)?.value).toBeCloseTo(1.21 / 1.2 - 1);
+  });
+
+  it("keeps an account's exit return flat while prices rise after withdrawal", () => {
+    const nominal = result("account", { moneyWeighted: 0.1 });
+    nominal.period.endDate = "2026-03-01";
+    nominal.returns.moneyWeighted.measurementPeriod = {
+      startDate: "2026-01-01",
+      endDate: "2026-01-31",
+    };
+    nominal.returns.moneyWeighted.series?.push({ date: "2026-03-01", value: 0.1 });
+    const { moneyWeighted } = realPerformance(nominal, index).returns;
+    expect(moneyWeighted.period).toBeCloseTo(0.1);
+    expect(moneyWeighted.series?.at(-1)?.value).toBeCloseTo(0.1);
   });
 
   it("excludes pre-funding points without mutating the nominal curve", () => {

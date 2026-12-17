@@ -34,8 +34,8 @@ type Deflator = NonNullable<ReturnType<typeof deflator>>;
 export function realPerformance<T extends PerformanceResult>(result: T, index: Deflator): T {
   function adjust(view: PerformanceReturnView): PerformanceReturnView {
     const start =
-      view.replayPeriod?.startDate ?? result.amounts?.startDate ?? result.period.startDate;
-    const end = view.replayPeriod?.endDate ?? result.period.endDate;
+      view.measurementPeriod?.startDate ?? result.amounts?.startDate ?? result.period.startDate;
+    const end = view.measurementPeriod?.endDate ?? result.period.endDate;
     if (!start || !end) return { ...view, period: null, annualized: null, series: [] };
     return {
       ...view,
@@ -44,7 +44,7 @@ export function realPerformance<T extends PerformanceResult>(result: T, index: D
       annualized: null,
       series: view.series?.flatMap(({ date, value }) => {
         if (date < start) return [];
-        // After a full withdrawal the replay can carry the exit return forward.
+        // After a full withdrawal the curve carries the exit return forward.
         const adjusted = index.realReturn(value, start, date > end ? end : date);
         return adjusted == null ? [] : [{ date, value: adjusted }];
       }),

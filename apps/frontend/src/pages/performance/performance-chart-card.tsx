@@ -1106,8 +1106,8 @@ export function usePerformanceChartCard({
     ? results
         .flatMap((item) => [
           item.amounts?.startDate ?? item.period.startDate,
-          ...(item.returns.moneyWeighted.replayPeriod?.startDate
-            ? [item.returns.moneyWeighted.replayPeriod.startDate]
+          ...(item.returns.moneyWeighted.measurementPeriod?.startDate
+            ? [item.returns.moneyWeighted.measurementPeriod.startDate]
             : []),
         ])
         .sort()[0]

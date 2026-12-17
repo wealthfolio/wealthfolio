@@ -3143,6 +3143,11 @@ activities:
             .unwrap();
             let mwr = result.returns.money_weighted;
             assert_eq!(mwr.period, exit.period, "{profile:?}, series={series}");
+            let dates = mwr
+                .measurement_period
+                .expect("retain the solve interval after exit");
+            assert_eq!(dates.start, "2023-12-31".parse().unwrap());
+            assert_eq!(dates.end, "2024-12-31".parse().unwrap());
             if profile == MeasureProfile::Full {
                 assert_eq!(mwr.annualized, exit.annualized);
                 if series {
@@ -3225,6 +3230,7 @@ activities:
     // Full dated cash flows resume. For g = 1 + return over the 1,034 days,
     // 100g - 110g^(668/1034) + 200g^(303/1034) = 250.
     assert_eq!(mwr.period, Some(dec!(0.716367)));
+    assert_eq!(mwr.measurement_period.unwrap().end, day("2026-10-30"));
     assert_eq!(
         mwr.series
             .iter()

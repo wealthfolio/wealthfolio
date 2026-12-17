@@ -785,9 +785,9 @@ fn a_replay_counts_the_first_days_money_in_and_out_apart() {
             Some(dec!(0.21)),
             "{money_in} in, {money_out} out"
         );
-        assert_eq!(result.returns.twr.replay_period, None);
+        assert_eq!(result.returns.twr.measurement_period, None);
         assert_eq!(
-            result.returns.money_weighted.replay_period,
+            result.returns.money_weighted.measurement_period,
             Some(DateRange {
                 start: earlier.0,
                 end: prices[1].0
