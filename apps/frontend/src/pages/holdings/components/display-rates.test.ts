@@ -42,3 +42,20 @@ it("prefers dated rates and retains an undated fallback", () => {
     { currency: "CAD", factor: 1.5 },
   ]);
 });
+
+it("accepts desktop decimal strings and prefers the latest valid quote in either direction", () => {
+  expect(
+    displayRates("USD", [
+      { fromCurrency: "USD", toCurrency: "EUR", rate: "0.91" },
+      { fromCurrency: "ARS", toCurrency: "USD", rate: "0.001", timestamp: "2026-01-01" },
+      { fromCurrency: "USD", toCurrency: "ARS", rate: "1100.50", timestamp: "2026-01-02" },
+      { fromCurrency: "USD", toCurrency: "ARS", rate: "invalid", timestamp: "2026-01-03" },
+      { fromCurrency: "GBP", toCurrency: "USD", rate: "1.25" },
+    ]),
+  ).toEqual([
+    { currency: "USD", factor: 1 },
+    { currency: "ARS", factor: 1100.5 },
+    { currency: "EUR", factor: 0.91 },
+    { currency: "GBP", factor: 0.8 },
+  ]);
+});
