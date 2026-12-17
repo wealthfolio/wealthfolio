@@ -1,7 +1,6 @@
 import type { HoldingCurrency } from "./holding-currency";
-import { type DisplayRate, convert, holdingRate } from "./display-rates";
+import { type DisplayRate, holdingDisplay } from "./display-rates";
 import { HoldingPerformanceHint } from "@/components/holding-performance-hint";
-import { presentHoldingPerformance } from "@/lib/holding-performance";
 import { TickerAvatar } from "@/components/ticker-avatar";
 import { ListDisplayMenu, ViewMenuOptions, type ListDisplayOption } from "@/components/view-menu";
 import { useBalancePrivacy } from "@/hooks/use-balance-privacy";
@@ -65,10 +64,7 @@ function groupTotal(
     return value === null ? null : { value, currency: holdings[0].baseCurrency };
   }
   const value = sumAmounts(
-    holdings.map((holding) => {
-      const display = holdingRate(holding, selected);
-      return convert(holding.marketValue?.[display ? "base" : "local"], display);
-    }),
+    holdings.map((holding) => holdingDisplay(holding, selected).amount(holding.marketValue)),
   );
   return value === null ? null : { value, currency: selected.currency };
 }
@@ -181,9 +177,11 @@ export const HoldingsTableMobile = ({
       if (cashOrder !== 0) return cashOrder;
 
       if (sortBy === "marketValue") {
-        const valA = a.marketValue?.base ?? 0;
-        const valB = b.marketValue?.base ?? 0;
-        return valB - valA; // Descending
+        const valA = holdingDisplay(a, selected).amount(a.marketValue);
+        const valB = holdingDisplay(b, selected).amount(b.marketValue);
+        if (valA == null) return valB == null ? 0 : 1;
+        if (valB == null) return -1;
+        return valB - valA;
       }
 
       const symbolA = a.instrument?.symbol?.toLowerCase() ?? "";
@@ -199,7 +197,7 @@ export const HoldingsTableMobile = ({
       }
       return 0;
     });
-  }, [holdings, selectedTypes, searchQuery, sortBy]);
+  }, [holdings, selectedTypes, searchQuery, sortBy, selected]);
 
   const performanceLabels: Record<PerformanceMode, string> = {
     daily: t("holdings:daily"),
@@ -239,9 +237,7 @@ export const HoldingsTableMobile = ({
   const renderRow = (holding: Holding) => {
     const symbol = holding.instrument?.symbol ?? holding.id;
     const weight = holding.weight == null ? null : formatting.formatPercent(holding.weight);
-    const displayRate = holdingRate(holding, selected);
-    const basis = displayRate ? "base" : "local";
-    const currency = displayRate?.currency ?? holding.localCurrency;
+    const rowDisplay = holdingDisplay(holding, selected);
 
     if (isCashRow(holding)) {
       return (
@@ -271,8 +267,8 @@ export const HoldingsTableMobile = ({
             }
             value={
               <AmountDisplay
-                value={convert(holding.marketValue?.[basis], displayRate)}
-                currency={currency}
+                value={rowDisplay.amount(holding.marketValue)}
+                currency={rowDisplay.currency}
                 isHidden={isBalanceHidden}
               />
             }
@@ -282,7 +278,7 @@ export const HoldingsTableMobile = ({
     }
 
     const isClosed = isClosedPosition(holding);
-    const performance = presentHoldingPerformance(holding, performanceMode, basis);
+    const performance = rowDisplay.performance(performanceMode);
     const parsedOption = parseOccSymbol(symbol);
     const title = parsedOption ? parsedOption.underlying : symbol;
     const name = parsedOption
@@ -321,8 +317,8 @@ export const HoldingsTableMobile = ({
             <span className="text-muted-foreground">—</span>
           ) : (
             <AmountDisplay
-              value={convert(holding.marketValue?.[basis], displayRate)}
-              currency={currency}
+              value={rowDisplay.amount(holding.marketValue)}
+              currency={rowDisplay.currency}
               isHidden={isBalanceHidden}
             />
           )
@@ -333,9 +329,9 @@ export const HoldingsTableMobile = ({
           ) : (
             <HoldingPerformanceHint isFallback={performance.isFallback} insideLink={isNavigable}>
               <HoldingPhonePerformance
-                amount={convert(performance.amount, displayRate)}
+                amount={performance.amount}
                 percent={performance.percent}
-                currency={currency}
+                currency={rowDisplay.currency}
                 isHidden={isBalanceHidden}
               />
             </HoldingPerformanceHint>
@@ -348,8 +344,8 @@ export const HoldingsTableMobile = ({
             <>
               <span className="text-muted-foreground">{t("holdings:realized_pnl")}</span>{" "}
               <SignedAmount
-                value={convert(holding.realizedGain?.[basis], displayRate)}
-                currency={currency}
+                value={rowDisplay.amount(holding.realizedGain)}
+                currency={rowDisplay.currency}
                 isHidden={isBalanceHidden}
               />
             </>
