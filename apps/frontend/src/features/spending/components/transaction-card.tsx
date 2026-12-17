@@ -3,7 +3,6 @@ import { memo, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import type { Account } from "@/lib/types";
-import { activityTexts } from "@/lib/activity-utils";
 import { AccountType } from "@/lib/constants";
 import { cn } from "@/lib/utils";
 import { Card, Icons, PrivacyAmount, useDateFormatting } from "@wealthfolio/ui";
@@ -13,6 +12,7 @@ import {
   getTransactionDisplay,
   getTransferLinkStatus,
   hasPayee,
+  textsBesidePayee,
   isTransferCashActivity,
   secondaryTexts,
   type TransactionRowVM,
@@ -100,9 +100,9 @@ function TransactionCardImpl({
 
   const { t } = useTranslation();
   const a = row.activity;
-  const texts = activityTexts(a.description, a.notes);
   const payee = hasPayee(a) ? a.payee : null;
-  const secondary = secondaryTexts(a, payee);
+  const texts = textsBesidePayee(a, payee);
+  const secondary = secondaryTexts(a, payee, texts);
   const payeeButton = (className: string) => (
     <ActivityPayeeButton
       payee={payee}

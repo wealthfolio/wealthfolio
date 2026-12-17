@@ -196,6 +196,7 @@
   },
   "attribution": {
     "partial_data": "Dados parciais",
+    "gain_loss_info": "Ganho ou perda total durante o período selecionado.",
     "title": "Atribuição",
     "close": "Fechar atribuição",
     "period_gain_loss": "Ganho/perda do período",
