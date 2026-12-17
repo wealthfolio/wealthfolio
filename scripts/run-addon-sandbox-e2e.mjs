@@ -36,21 +36,23 @@ if (process.env.WF_ADDON_SANDBOX_SKIP_BUILD !== "true") {
 }
 
 const previewUrl = new URL(BASE_URL);
-const preview = spawnServer("pnpm", [
-  "--filter",
-  "frontend",
-  "preview",
-  "--host",
-  previewUrl.hostname,
-  "--port",
-  previewUrl.port || "4174",
-  "--strictPort",
-]);
-
-const stopPreview = (signal = "SIGTERM") => stopServer(preview, signal);
+let preview;
+const stopPreview = async (signal = "SIGTERM") => {
+  if (preview) await stopServer(preview, signal);
+};
 cleanupOnSignals(stopPreview, ["SIGINT", "SIGTERM", "SIGHUP"]);
 
 try {
+  preview = spawnServer("pnpm", [
+    "--filter",
+    "frontend",
+    "preview",
+    "--host",
+    previewUrl.hostname,
+    "--port",
+    previewUrl.port || "4174",
+    "--strictPort",
+  ]);
   await waitForPreview(preview);
   await runCommand("pnpm", [
     "exec",
