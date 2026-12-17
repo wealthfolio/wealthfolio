@@ -556,7 +556,9 @@ export const AccountsSummary = React.memo(
       meta: { accountPerformance: performanceScopes.some((scope) => scope.reportingCurrency) },
       enabled: shouldFetchPerformance,
       placeholderData: keepPreviousData,
-      staleTime: 30 * 1000,
+      // A read that still waits for a recalculation is read again on the next visit.
+      staleTime: (query) =>
+        Object.values(query.state.data ?? {}).some(isPerformancePending) ? 0 : 30 * 1000,
       retry: 1,
     });
 

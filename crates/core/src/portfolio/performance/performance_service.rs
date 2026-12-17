@@ -190,7 +190,9 @@ where
                     performance_account_types_from_map(&accounts_by_id, &account_ids);
                 let tracking_composition =
                     performance_tracking_composition(&tracking_modes, &account_ids);
-                let requested_account_count = scope.account_ids.len();
+                // Counted as the key counts them, so a repeated id is one account.
+                let requested_account_count =
+                    unique_account_ids(scope.account_ids.iter().cloned()).len();
                 let in_account_currency =
                     scope.reporting_currency == Some(ReportingCurrency::Account);
                 let own_account = match account_ids.as_slice() {
