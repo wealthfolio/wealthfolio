@@ -213,7 +213,7 @@
     "fees": "수수료",
     "fees_desc": "거래 수수료 및 계좌 수수료",
     "taxes": "세금",
-    "taxes_desc": "수입에 대한 원천징수 세액",
+    "taxes_desc": "수입에 대한 원천징수 세액과 거래 세금",
     "contributions": "납입액",
     "contributions_desc": "계좌에 추가로 입금한 현금",
     "distributions": "인출액",

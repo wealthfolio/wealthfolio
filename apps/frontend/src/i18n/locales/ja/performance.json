@@ -213,7 +213,7 @@
     "fees": "手数料",
     "fees_desc": "売買手数料と口座管理手数料",
     "taxes": "税金",
-    "taxes_desc": "収入に対する源泉徴収税",
+    "taxes_desc": "収入に対する源泉徴収税と取引にかかる税",
     "contributions": "入金",
     "contributions_desc": "口座に入金した資金",
     "distributions": "出金",

@@ -214,7 +214,7 @@
     "fees": "Taxas",
     "fees_desc": "Taxas de operação e de conta",
     "taxes": "Impostos",
-    "taxes_desc": "Retenções fiscais sobre as receitas",
+    "taxes_desc": "Retenções fiscais sobre as receitas e impostos sobre negociações",
     "contributions": "Aportes",
     "contributions_desc": "Dinheiro que você adicionou à conta",
     "distributions": "Distribuições",
