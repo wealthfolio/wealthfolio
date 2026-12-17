@@ -14,6 +14,10 @@ const mocks = vi.hoisted(() => ({
   showConnectAccountLink: false,
 }));
 
+vi.mock("@/pages/settings/general/exchange-rates/use-exchange-rate", () => ({
+  useExchangeRates: () => ({ exchangeRates: [] }),
+}));
+
 vi.mock("@/hooks/use-holdings", () => ({
   useHoldingsWithClosedProbe: mocks.useHoldingsWithClosedProbe,
 }));

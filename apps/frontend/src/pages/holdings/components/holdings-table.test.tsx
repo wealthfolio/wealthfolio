@@ -2,7 +2,9 @@ import { fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 
 import { HoldingType, QuoteMode } from "@/lib/constants";
-import type { Holding } from "@/lib/types";
+import userEvent from "@testing-library/user-event";
+import { useHoldingCurrency } from "./holding-currency";
+import type { Holding, ExchangeRate } from "@/lib/types";
 import { TooltipProvider } from "@wealthfolio/ui/components/ui/tooltip";
 import type { ReactNode } from "react";
 
@@ -70,6 +72,12 @@ vi.mock("@wealthfolio/ui/components/ui/data-table", () => ({
           {columns.find((column) => column.id === "saleProceeds")?.meta?.label}
         </div>
         <div data-testid="realized-return-cell">{realizedReturnCell}</div>
+        {["bookValue", "totalPnl", "totalReturn", "marketValue"].map((id) => (
+          <div key={id} data-testid={id}>
+            {data[0] &&
+              columns.find((column) => column.id === id)?.cell?.({ row: { original: data[0] } })}
+          </div>
+        ))}
         <div data-testid="income-cell">
           {data[0] &&
             columns
@@ -109,6 +117,21 @@ vi.mock("react-router-dom", async (importOriginal) => ({
   useNavigate: () => vi.fn(),
 }));
 
+function CurrencyTable({
+  holdings,
+  exchangeRates = [],
+}: {
+  holdings: Holding[];
+  exchangeRates?: ExchangeRate[];
+}) {
+  const holdingCurrency = useHoldingCurrency("USD", holdings, exchangeRates);
+  return <HoldingsTable holdings={holdings} isLoading={false} holdingCurrency={holdingCurrency} />;
+}
+async function chooseCurrency(code: string) {
+  await userEvent.click(screen.getByRole("button", { name: /show values in/i }));
+  await userEvent.click(await screen.findByRole("menuitemradio", { name: code }));
+}
+
 describe("HoldingsTable columns", () => {
   it("uses market columns for open positions", () => {
     render(<HoldingsTable holdings={[]} isLoading={false} visibilityFilters={["open"]} />);
@@ -124,7 +147,7 @@ describe("HoldingsTable columns", () => {
     { local: 0, base: null, assetDisplay: "0.00", baseDisplay: "—" },
   ])(
     "distinguishes unavailable income from zero in both currencies ($local, $base)",
-    ({ local, base, assetDisplay, baseDisplay }) => {
+    async ({ local, base, assetDisplay, baseDisplay }) => {
       const holding: Holding = {
         id: "open-position",
         accountId: "account-1",
@@ -141,15 +164,99 @@ describe("HoldingsTable columns", () => {
 
       render(
         <TooltipProvider>
-          <HoldingsTable holdings={[holding]} isLoading={false} visibilityFilters={["open"]} />
+          <CurrencyTable holdings={[holding]} />
         </TooltipProvider>,
       );
 
       expect(screen.getByTestId("income-cell")).toHaveTextContent(assetDisplay);
-      fireEvent.click(screen.getByRole("button", { name: "Show values in Base Currency" }));
+      await chooseCurrency("USD");
       expect(screen.getByTestId("income-cell")).toHaveTextContent(baseDisplay);
     },
   );
+
+  it("uses native costs and returns when the selected currency matches the asset", async () => {
+    const holding: Holding = {
+      id: "position",
+      accountId: "account",
+      holdingType: HoldingType.SECURITY,
+      quantity: 1,
+      localCurrency: "ars",
+      baseCurrency: "USD",
+      marketValue: { local: 1200, base: 12 },
+      costBasis: { local: 1000, base: 8 },
+      returnBasis: { local: 1000, base: 8 },
+      totalGain: { local: 200, base: 4 },
+      totalGainPct: 0.2,
+      totalReturn: { local: 200, base: 4 },
+      totalReturnPct: 0.2,
+      weight: 1,
+      asOfDate: "2026-01-01",
+    };
+    render(
+      <CurrencyTable
+        holdings={[holding]}
+        exchangeRates={[
+          {
+            id: "fx",
+            source: "MANUAL",
+            fromCurrency: "USD",
+            toCurrency: "ARS",
+            rate: 100,
+            timestamp: "2026-01-01",
+          },
+        ]}
+      />,
+    );
+    await chooseCurrency("USD");
+    expect(screen.getByTestId("bookValue")).toHaveTextContent("8.00");
+    expect(screen.getByTestId("totalReturn")).toHaveTextContent(/50(?:\.00)?%/);
+    await chooseCurrency("ARS");
+    expect(screen.getByTestId("bookValue")).toHaveTextContent("1,000.00");
+    expect(screen.getByTestId("totalPnl")).toHaveTextContent("200.00");
+    expect(screen.getByTestId("totalReturn")).toHaveTextContent(/20(?:\.00)?%/);
+  });
+
+  it("can show a second currency when all holdings use the base currency", async () => {
+    const holding: Holding = {
+      id: "position",
+      accountId: "account",
+      holdingType: HoldingType.SECURITY,
+      quantity: 1,
+      localCurrency: "USD",
+      baseCurrency: "USD",
+      marketValue: { local: 100, base: 100 },
+      income: { local: 2, base: 2 },
+      costBasis: { local: 80, base: 80 },
+      returnBasis: { local: 80, base: 80 },
+      totalGain: { local: 20, base: 20 },
+      totalGainPct: 0.25,
+      weight: 1,
+      asOfDate: "2026-01-01",
+    };
+    render(
+      <CurrencyTable
+        holdings={[holding]}
+        exchangeRates={[
+          {
+            id: "fx",
+            source: "MANUAL",
+            fromCurrency: "ARS",
+            toCurrency: "USD",
+            rate: 0.01,
+            timestamp: "2026-01-01",
+          },
+        ]}
+      />,
+    );
+    await chooseCurrency("ARS");
+    expect(screen.getByTestId("marketValue")).toHaveTextContent("10,000.00");
+    expect(screen.getByTestId("bookValue")).toHaveTextContent("8,000.00");
+    expect(screen.getByTestId("totalPnl")).toHaveTextContent("2,000.00");
+    expect(screen.getByTestId("totalPnl")).toHaveTextContent(/25(?:\.00)?%/);
+    expect(screen.getByTestId("income-cell")).toHaveTextContent("200.00");
+    await chooseCurrency("USD");
+    expect(screen.getByTestId("income-cell")).toHaveTextContent("2.00");
+  });
 
   it("uses realized-performance columns for closed positions", () => {
     render(<HoldingsTable holdings={[]} isLoading={false} visibilityFilters={["closed"]} />);
