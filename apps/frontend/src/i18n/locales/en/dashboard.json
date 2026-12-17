@@ -112,5 +112,15 @@
     "unavailable": "The selected portfolio is no longer available. Showing all accounts.",
     "load_error": "Unable to load the selected portfolio.",
     "empty": "No accounts to display in this portfolio."
+  },
+  "liabilities": {
+    "title": "Liabilities",
+    "credit_card": "Credit card",
+    "loan": "Loan",
+    "owed": "Owed",
+    "paid_off": "Paid off",
+    "total_owed": "Total owed",
+    "borrowing": "Margin / credit line",
+    "unavailable": "Unavailable"
   }
 }

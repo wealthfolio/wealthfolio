@@ -8,7 +8,15 @@ import { ChartConfig, ChartContainer } from "@wealthfolio/ui/components/ui/chart
 import type { TFunction } from "i18next";
 import { useId, useRef } from "react";
 import { useTranslation } from "react-i18next";
-import { Area, AreaChart, ReferenceLine, Tooltip, YAxis } from "recharts";
+import {
+  Area,
+  AreaChart,
+  ReferenceDot,
+  ReferenceLine,
+  Tooltip,
+  XAxis,
+  YAxis,
+} from "recharts";
 import type { MouseHandlerDataParam } from "recharts/types/synchronisation/types";
 import { THEME_COLOR } from "./components/utils";
 
@@ -35,9 +43,16 @@ interface TooltipBaseProps {
 interface CustomTooltipProps extends TooltipBaseProps {
   isBalanceHidden: boolean;
   t: TFunction;
+  showSelectHint: boolean;
 }
 
-const CustomTooltip = ({ active, payload, isBalanceHidden, t }: CustomTooltipProps) => {
+const CustomTooltip = ({
+  active,
+  payload,
+  isBalanceHidden,
+  t,
+  showSelectHint,
+}: CustomTooltipProps) => {
   const dateFormatting = useDateFormatting();
 
   if (!active || !payload?.length) {
@@ -102,6 +117,11 @@ const CustomTooltip = ({ active, payload, isBalanceHidden, t }: CustomTooltipPro
           </div>
         </div>
       )}
+      {showSelectHint && (
+        <p className="text-muted-foreground/70 border-border mt-1 border-t pt-1.5 text-xs">
+          {t("insights:networth.chart.select_day_hint")}
+        </p>
+      )}
     </div>
   );
 };
@@ -122,9 +142,18 @@ function transformData(data: NetWorthHistoryPoint[]): ChartDataPoint[] {
 interface NetWorthChartProps {
   data: NetWorthHistoryPoint[];
   isLoading?: boolean;
+  /** Day the breakdown is pinned to (YYYY-MM-DD), marked on the chart. */
+  selectedDate?: string | null;
+  /** Called with the clicked day so the breakdown can show that day's balance sheet. */
+  onSelectDate?: (date: string) => void;
 }
 
-export function NetWorthChart({ data, isLoading }: NetWorthChartProps) {
+export function NetWorthChart({
+  data,
+  isLoading,
+  selectedDate,
+  onSelectDate,
+}: NetWorthChartProps) {
   const { t } = useTranslation();
   const { triggerHaptic } = useHapticFeedback();
   const { formatAmount } = useAmountFormatting();
@@ -153,6 +182,10 @@ export function NetWorthChart({ data, isLoading }: NetWorthChartProps) {
   if (isLoading || chartData.length === 0) {
     return null;
   }
+
+  const selectedPoint = selectedDate
+    ? chartData.find((point) => point.date === selectedDate && point.netWorth !== null)
+    : undefined;
 
   const firstValue = chartData.find((point) => point.netWorth !== null)?.netWorth ?? 0;
   const isFlat = chartData.every((point) => point.netWorth === firstValue);
@@ -194,6 +227,15 @@ export function NetWorthChart({ data, isLoading }: NetWorthChartProps) {
           bottom: 0,
         }}
         onMouseLeave={resetTouchScrubState}
+        onClick={(chartState) => {
+          if (!onSelectDate) return;
+          // Over a margin Recharts reports no index, which Number() would turn into 0.
+          const rawIndex = chartState.activeTooltipIndex;
+          const index = rawIndex === null || rawIndex === undefined ? NaN : Number(rawIndex);
+          const point = Number.isInteger(index) ? chartData[index] : undefined;
+          if (point && point.netWorth !== null) onSelectDate(point.date);
+        }}
+        className={onSelectDate ? "cursor-pointer" : undefined}
         onTouchStart={(chartState) => {
           isTouchScrubbingRef.current = true;
           maybeTriggerScrubHaptic(chartState);
@@ -215,9 +257,11 @@ export function NetWorthChart({ data, isLoading }: NetWorthChartProps) {
               {...(props as unknown as TooltipBaseProps)}
               isBalanceHidden={isBalanceHidden}
               t={t}
+              showSelectHint={!!onSelectDate && !isMobile}
             />
           )}
         />
+        <XAxis dataKey="date" hide />
         <YAxis
           hide
           type="number"
@@ -239,7 +283,28 @@ export function NetWorthChart({ data, isLoading }: NetWorthChartProps) {
           stroke={THEME_COLOR}
           fillOpacity={1}
           fill={`url(#${fillGradientId})`}
+          // The filled area would take the click itself; let it reach the chart so a click
+          // anywhere in a day's column, under the line included, picks that day.
+          style={{ pointerEvents: "none" }}
         />
+        {selectedPoint && (
+          <>
+            <ReferenceLine
+              x={selectedPoint.date}
+              stroke={THEME_COLOR}
+              strokeOpacity={0.6}
+              strokeDasharray="3 3"
+            />
+            <ReferenceDot
+              x={selectedPoint.date}
+              y={selectedPoint.netWorth ?? 0}
+              r={4}
+              fill={THEME_COLOR}
+              stroke="var(--background)"
+              strokeWidth={2}
+            />
+          </>
+        )}
         {crossesZero && (
           <ReferenceLine
             y={0}

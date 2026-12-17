@@ -21,8 +21,8 @@ interface HistoryChartMarkerShapeProps extends RechartsMarkerShapeProps {
 }
 
 /** A value line's colour at one value: its own at or above zero, --loss below. */
-export function lineColorAt(value: number, color = "var(--gain)") {
-  return value >= 0 ? color : "var(--loss)";
+export function lineColorAt(value: number, color = "var(--gain)", negativeColor = "var(--loss)") {
+  return value >= 0 ? color : negativeColor;
 }
 
 export function HistoryChartActiveDot({ cx, cy, stroke = "var(--gain)" }: RechartsActiveDotProps) {

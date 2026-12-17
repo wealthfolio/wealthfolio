@@ -96,7 +96,8 @@
       "net_worth": "Valeur nette",
       "net_worth_label": "Valeur nette :",
       "assets_label": "Actifs :",
-      "liabilities_label": "Passifs :"
+      "liabilities_label": "Passifs :",
+      "select_day_hint": "Cliquez pour le détail de ce jour"
     },
     "breakdown_table": {
       "change_over": "Évolution sur {{period}}",
@@ -112,7 +113,8 @@
       "over_period": "sur {{period}}",
       "trend_period": "Tendance · {{period}}",
       "items": "Éléments",
-      "view_details": "Voir les détails"
+      "view_details": "Voir les détails",
+      "transactions": "Transactions ({{count}})"
     },
     "trend": {
       "not_enough_history": "Historique insuffisant"
@@ -151,6 +153,14 @@
       "other_holdings_other": "{{count}} positions plus petites",
       "unattributed": "Autres",
       "node_aria": "{{name}} — {{amount}}"
+    },
+    "back_to_period_end": "Revenir à la fin de la période",
+    "row_preview": {
+      "largest_transactions": "Plus grosses transactions de la période",
+      "largest_items": "Principaux éléments",
+      "empty": "Rien pour cette période",
+      "view_all": "Tout voir ({{count}})",
+      "load_error": "Impossible de charger les transactions."
     }
   },
   "highlights": {

@@ -42,6 +42,18 @@ export interface BreakdownEntry {
 /** A breakdown row selected for the detail drawer. */
 /** History key prefix the backend gives a credit card's balance (`CREDIT_CARD:<accountId>`). */
 export const CREDIT_CARD_KEY_PREFIX = "CREDIT_CARD:";
+/** Money borrowed in an investment or cash account (margin, line of credit). */
+export const BORROWING_KEY_PREFIX = "BORROWING:";
+
+/**
+ * The account behind a credit-card or borrowing liability key, or null for a loan or
+ * other liability asset. Borrowing keys may end in `:<currency>`.
+ */
+export function liabilityAccountId(key: string): string | null {
+  const prefix = [CREDIT_CARD_KEY_PREFIX, BORROWING_KEY_PREFIX].find((p) => key.startsWith(p));
+  if (!prefix) return null;
+  return key.slice(prefix.length).split(":")[0] || null;
+}
 const CASH_ACCOUNT_KEY_PREFIX = "CASH:";
 
 /** Only Net Worth cash breakdown keys identify accounts instead of assets. */
@@ -59,8 +71,9 @@ export function categoryItemDetailPath(category: string, assetId?: string): stri
  * page for a loan or other liability.
  */
 export function liabilityDetailPath(key: string): string {
-  return key.startsWith(CREDIT_CARD_KEY_PREFIX)
-    ? `/accounts/${encodeURIComponent(key.slice(CREDIT_CARD_KEY_PREFIX.length))}`
+  const accountId = liabilityAccountId(key);
+  return accountId
+    ? `/accounts/${encodeURIComponent(accountId)}`
     : `/holdings/${encodeURIComponent(key)}`;
 }
 
@@ -258,6 +271,15 @@ export interface Velocity {
   startDate: string;
 }
 
+/** Money borrowed in accounts (margin, credit lines) at a history point. */
+function borrowingTotal(point: ParsedHistoryPoint): number {
+  let total = 0;
+  for (const [key, value] of Object.entries(point.breakdown)) {
+    if (key.startsWith(BORROWING_KEY_PREFIX)) total += value;
+  }
+  return total;
+}
+
 /**
  * Separate contribution-adjusted portfolio gains from other asset balance
  * changes, contributions, and equity built (liability reduction). Other asset
@@ -272,7 +294,10 @@ export function computeVelocity(history: ParsedHistoryPoint[]): Velocity | null 
     last.portfolioValue - last.netContribution - (first.portfolioValue - first.netContribution);
   const altGain = last.alternativeAssetsValue - first.alternativeAssetsValue;
   const contributions = last.netContribution - first.netContribution;
-  const equityBuilt = first.totalLiabilities - last.totalLiabilities;
+  // Borrowing (cash below zero) is already inside the portfolio value, so repaying it shows up
+  // as portfolio change or contributions; count only the other liabilities as equity built.
+  const equityBuilt =
+    first.totalLiabilities - borrowingTotal(first) - (last.totalLiabilities - borrowingTotal(last));
   const netChange = last.netWorth - first.netWorth;
 
   const months = daysBetween(first.date, last.date) / DAYS_PER_MONTH;

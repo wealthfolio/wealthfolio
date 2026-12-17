@@ -14,6 +14,7 @@ import {
   GainAmount,
   GainPercent,
   IntervalSelector,
+  useDateFormatting,
   useNumberFormatting,
   type TimePeriod,
 } from "@wealthfolio/ui";
@@ -56,16 +57,9 @@ const MS_PER_DAY = 86_400_000;
 export function NetWorthContent() {
   const { t } = useTranslation();
   const formatting = useNumberFormatting();
+  const dateFormatting = useDateFormatting();
   const { settings } = useSettingsContext();
   const currentDateISO = formatZonedDateKey(new Date(), settings?.timezone);
-  const {
-    data: netWorthData,
-    isLoading,
-    isError,
-    error,
-  } = useNetWorth({
-    date: currentDateISO,
-  });
   const isMobile = useIsMobileViewport();
 
   const period = useDashboardPeriod(currentDateISO, {
@@ -99,6 +93,31 @@ export function NetWorthContent() {
     const start = priorStart < yearStart ? priorStart : yearStart;
     return { startDate: formatDateISO(start), endDate: formatDateISO(end) };
   }, [currentDate, dateRange, periodCode, period.customYear]);
+
+  // A day clicked on the chart pins the balance sheet to that day. The pin belongs to the
+  // range it was made in, so changing the period drops it.
+  const rangeKey = historyDates ? `${historyDates.startDate}:${historyDates.endDate}` : "";
+  const [pin, setPin] = useState<{ date: string; rangeKey: string } | null>(null);
+  const pinnedDate = pin && pin.rangeKey === rangeKey ? pin.date : null;
+  // Drop a pin from another range, so returning to that range does not bring it back.
+  if (pin && pin.rangeKey !== rangeKey) setPin(null);
+
+  // Otherwise a past period shows the balance sheet on its last day, so values, breakdown
+  // and change all describe the same period; the current period shows today's.
+  // A period that ends before today (a past month or year, or a range dragged out on the
+  // chart) is valued on its last day.
+  const periodEndISO =
+    historyDates && historyDates.endDate < currentDateISO ? historyDates.endDate : currentDateISO;
+  const endsBeforeToday = periodEndISO !== currentDateISO;
+  const valuationDateISO = pinnedDate ?? periodEndISO;
+  const {
+    data: netWorthData,
+    isLoading,
+    isError,
+    error,
+  } = useNetWorth({
+    date: valuationDateISO,
+  });
 
   const { data: historyData, isLoading: isHistoryLoading } = useNetWorthHistory({
     startDate: historyDates?.startDate ?? "",
@@ -145,6 +164,11 @@ export function NetWorthContent() {
   }, [netWorthData, t]);
 
   const parsedHistory = useMemo(() => parseHistory(historyData), [historyData]);
+  // The breakdown's change column runs from the period start to the pinned day.
+  const breakdownHistory = useMemo(
+    () => (pinnedDate ? parsedHistory.filter((point) => point.date <= pinnedDate) : parsedHistory),
+    [parsedHistory, pinnedDate],
+  );
   const longHistory = useMemo(() => parseHistory(longHistoryData), [longHistoryData]);
   const hasIncompleteValuation =
     !isValuationComplete(netWorthData?.valueStatus) ||
@@ -179,26 +203,35 @@ export function NetWorthContent() {
     );
   }, [longHistory, historyDates, periodCode, period.customYear]);
 
-  // Net worth change over the selected range, on the same baseline rules as the
-  // breakdown rows so the header and the table agree.
+  // Net worth change over the selected range (to the pinned day, when one is pinned), on the
+  // same history and baseline rules as the breakdown rows so the header and the table agree.
   const netWorthChange = useMemo(
     () =>
       deriveChange(
-        parsedHistory.map((point) => point.netWorth),
+        breakdownHistory.map((point) => point.netWorth),
         false,
       ),
-    [parsedHistory],
+    [breakdownHistory],
   );
 
   // Show percentages and multiples for positive starts and nonnegative ends.
   // Keep the shared change calculation unchanged for the breakdown rows.
   const showChangeRatio =
-    parsedHistory.length >= 2 &&
-    parsedHistory[0].netWorth > 0 &&
-    parsedHistory[parsedHistory.length - 1].netWorth >= 0;
+    breakdownHistory.length >= 2 &&
+    breakdownHistory[0].netWorth > 0 &&
+    breakdownHistory[breakdownHistory.length - 1].netWorth >= 0;
 
   const currency = netWorthData?.currency || settings?.baseCurrency || "USD";
   const periodLabel = periodCode ?? period.label;
+  // All Time starts at the epoch; the first day with history is the meaningful start.
+  const breakdownStartISO =
+    historyDates && parsedHistory[0] && parsedHistory[0].date > historyDates.startDate
+      ? parsedHistory[0].date
+      : historyDates?.startDate;
+  const breakdownPeriodLabel =
+    pinnedDate && breakdownStartISO
+      ? `${dateFormatting.formatCalendarDate(breakdownStartISO)} – ${dateFormatting.formatCalendarDate(pinnedDate)}`
+      : periodLabel;
   const localizedPeriodLabel = period.label;
 
   // Breakdown row → detail drawer. Investments open the existing asset-class
@@ -251,9 +284,22 @@ export function NetWorthContent() {
               <PeriodNavigation navigation={period.navigation} />
             </div>
             <div className="flex flex-wrap items-center gap-2">
-              {period.isHistorical && (
+              {(endsBeforeToday || pinnedDate) && (
                 <span className="text-muted-foreground w-full text-xs">
-                  {t("common:currentValue")}
+                  {valuationDateISO === currentDateISO
+                    ? t("common:currentValue")
+                    : t("common:valueOnDate", {
+                        date: dateFormatting.formatCalendarDate(valuationDateISO),
+                      })}
+                  {pinnedDate && (
+                    <button
+                      type="button"
+                      className="hover:text-foreground ms-2 underline underline-offset-4"
+                      onClick={() => setPin(null)}
+                    >
+                      {t("insights:networth.back_to_period_end")}
+                    </button>
+                  )}
                 </span>
               )}
               <Balance
@@ -313,7 +359,7 @@ export function NetWorthContent() {
                   )}
                 </>
               )}
-              {period.isHistorical && (
+              {(period.isHistorical || !!period.customRange) && (
                 <span className="text-muted-foreground text-sm font-light">
                   {t("insights:networth.breakdown_table.change_over", {
                     period: localizedPeriodLabel,
@@ -339,7 +385,12 @@ export function NetWorthContent() {
               <Skeleton className="h-full w-full" />
             </div>
           ) : historyData && historyData.length > 0 ? (
-            <NetWorthChart data={historyData} isLoading={isHistoryLoading} />
+            <NetWorthChart
+              data={historyData}
+              isLoading={isHistoryLoading}
+              selectedDate={pinnedDate}
+              onSelectDate={(date) => setPin(date === periodEndISO ? null : { date, rangeKey })}
+            />
           ) : (
             <div className="flex h-full flex-col items-center justify-center">
               <Icons.TrendingUp className="text-muted-foreground/30 mb-3 h-12 w-12" />
@@ -394,9 +445,11 @@ export function NetWorthContent() {
               ) : parsedData ? (
                 <BreakdownTable
                   data={parsedData}
-                  history={parsedHistory}
+                  history={breakdownHistory}
                   currency={currency}
-                  periodLabel={periodLabel}
+                  periodLabel={breakdownPeriodLabel}
+                  dateFrom={historyDates?.startDate}
+                  dateTo={valuationDateISO}
                   isIncomplete={!isValuationComplete(netWorthData?.valueStatus)}
                   onSelect={setSelected}
                 />
@@ -459,9 +512,11 @@ export function NetWorthContent() {
           if (!open) setSelected(null);
         }}
         selected={selected}
-        history={parsedHistory}
+        history={breakdownHistory}
         currency={currency}
-        periodLabel={periodLabel}
+        periodLabel={breakdownPeriodLabel}
+        dateFrom={historyDates?.startDate}
+        dateTo={valuationDateISO}
       />
     </div>
   );
