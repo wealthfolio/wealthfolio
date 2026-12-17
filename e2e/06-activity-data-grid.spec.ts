@@ -194,12 +194,16 @@ test.describe("Activity Data Grid Inline Editing", () => {
       for (const url of [activitiesUrl, `${activitiesUrl}&dir=rtl`]) {
         await page.setViewportSize({ width: 1023, height: 768 });
         await page.goto(url, { waitUntil: "domcontentloaded" });
+        await expect(page.locator("html")).toHaveAttribute(
+          "dir",
+          url.includes("dir=rtl") ? "rtl" : "ltr",
+        );
         const grid = page.locator('[data-slot="grid"]');
         await expect(page.getByPlaceholder("Search...")).toBeVisible({ timeout: 10000 });
         for (const option of options) await expect(option, url).toBeHidden();
 
         await page.setViewportSize({ width: 1024, height: 768 });
-        await expect(page.getByTestId("edit-mode-toggle")).toBeVisible({ timeout: 10000 });
+        for (const option of options) await expect(option, url).toBeVisible({ timeout: 10000 });
         if (!(await grid.isVisible())) await page.getByTestId("edit-mode-toggle").click();
         await expect(page.locator('[data-slot="grid-row"]')).toHaveCount(SEEDED_ROWS - 1, {
           timeout: 10000,
@@ -231,6 +235,7 @@ test.describe("Activity Data Grid Inline Editing", () => {
         await expect(grid, url).toBeHidden();
         for (const option of options) await expect(option, url).toBeHidden();
         await page.setViewportSize({ width: 1024, height: 768 });
+        for (const option of options) await expect(option, url).toBeVisible({ timeout: 10000 });
         await expect(page.locator('[data-slot="grid-row"]')).toHaveCount(SEEDED_ROWS - 1, {
           timeout: 10000,
         });
