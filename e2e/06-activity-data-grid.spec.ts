@@ -203,10 +203,18 @@ test.describe("Activity Data Grid Inline Editing", () => {
           const rows = [...el.querySelectorAll('[data-slot="grid-row"]')].map((row) =>
             edges([...row.querySelectorAll('[role="gridcell"]')]),
           );
-          return { headers, rows, scrolls: el.scrollWidth > el.clientWidth };
+          return { headers, rows };
         });
         for (const row of layout.rows) expect(row, url).toEqual(layout.headers);
-        expect(layout.scrolls, url).toBe(true);
+
+        // A wheel turned sideways over the grid moves it: right to left scrolls negative.
+        const box = await grid.boundingBox();
+        expect(box, url).not.toBeNull();
+        await page.mouse.move(box!.x + box!.width / 2, box!.y + box!.height / 2);
+        await page.mouse.wheel(url.includes("dir=rtl") ? -400 : 400, 0);
+        await expect
+          .poll(() => grid.evaluate((el) => Math.abs(el.scrollLeft)), { message: url })
+          .toBeGreaterThan(0);
       }
     } finally {
       if (viewport) await page.setViewportSize(viewport);

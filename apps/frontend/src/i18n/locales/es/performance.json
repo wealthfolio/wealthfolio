@@ -214,7 +214,7 @@
     "fees": "Comisiones",
     "fees_desc": "Comisiones de operación y de cuenta",
     "taxes": "Impuestos",
-    "taxes_desc": "Retenciones fiscales sobre los ingresos",
+    "taxes_desc": "Retenciones fiscales sobre los ingresos e impuestos sobre operaciones",
     "contributions": "Aportaciones",
     "contributions_desc": "Efectivo que añadiste a la cuenta",
     "distributions": "Distribuciones",

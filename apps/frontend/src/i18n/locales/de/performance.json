@@ -213,7 +213,7 @@
     "fees": "Gebühren",
     "fees_desc": "Handelsprovisionen und Kontogebühren",
     "taxes": "Steuern",
-    "taxes_desc": "Steuereinbehalte auf Erträge",
+    "taxes_desc": "Steuereinbehalte auf Erträge und Steuern auf Trades",
     "contributions": "Einlagen",
     "contributions_desc": "Zum Konto hinzugefügte Barmittel",
     "distributions": "Ausschüttungen",

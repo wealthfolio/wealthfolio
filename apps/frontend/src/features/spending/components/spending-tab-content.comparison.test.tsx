@@ -244,3 +244,15 @@ it("stops this month's comparison at the end of a shorter last month", () => {
     }),
   );
 });
+
+it("compares a whole February with the whole of January", () => {
+  vi.setSystemTime(new Date("2026-02-28T12:00:00Z"));
+  localStorage.setItem("dashboard-period", JSON.stringify({ kind: "spending", code: "MTD" }));
+  setup();
+  expect(mocks.reportQuery).toHaveBeenCalledWith(
+    expect.objectContaining({
+      startDate: "2026-01-01T00:00:00.000Z",
+      endDate: "2026-01-31T23:59:59.999Z",
+    }),
+  );
+});
