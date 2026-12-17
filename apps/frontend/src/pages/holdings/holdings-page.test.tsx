@@ -12,6 +12,9 @@ const mocks = vi.hoisted(() => ({
   alternativeHoldings: [] as AlternativeAssetHolding[],
 }));
 
+vi.mock("@/hooks/use-exchange-rates-query", () => ({
+  useExchangeRatesQuery: () => ({ data: [] }),
+}));
 vi.mock("@/hooks/use-accounts", () => ({ useAccounts: mocks.useAccounts }));
 vi.mock("@/hooks/use-holdings", () => ({
   useHoldingsWithClosedProbe: mocks.useHoldingsWithClosedProbe,
