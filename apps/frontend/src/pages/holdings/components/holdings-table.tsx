@@ -36,11 +36,11 @@ import {
   presentHoldingPerformance,
 } from "@/lib/holding-performance";
 import { subtractAmounts, sumAmounts } from "@/lib/monetary-value";
-import { useSettingsContext } from "@/lib/settings-provider";
+import type { HoldingCurrency } from "./holding-currency";
 import { Account, AccountScope, Holding, MonetaryValue } from "@/lib/types";
 import { AmountDisplay, PriceDisplay, QuantityDisplay } from "@wealthfolio/ui";
 import { Skeleton } from "@wealthfolio/ui/components/ui/skeleton";
-import { Tooltip, TooltipContent, TooltipTrigger } from "@wealthfolio/ui/components/ui/tooltip";
+import { type DisplayRate, convert, holdingRate } from "./display-rates";
 import type { TFunction } from "i18next";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -75,18 +75,6 @@ function normalizeHoldingsColumnFilters(filters: ColumnFiltersState): ColumnFilt
   });
   return changed ? next : filters;
 }
-
-// Helper function to get display value and currency based on toggle state
-const getDisplayValueAndCurrency = (
-  holding: Holding,
-  valueInBase: number | null | undefined,
-  showConvertedToBase: boolean,
-): { value: number | null; currency: string } => {
-  return {
-    value: showConvertedToBase ? (valueInBase ?? null) : holding.marketValue.local,
-    currency: showConvertedToBase ? holding.baseCurrency : holding.localCurrency,
-  };
-};
 
 const getAveragePrice = (holding: Holding): number | null => {
   const costBasis = holding.costBasis?.local;
@@ -154,6 +142,7 @@ export const HoldingsTable = ({
   showClosedPositions = true,
   accountFilter = { type: "all" },
   accounts = [],
+  holdingCurrency,
 }: {
   holdings: Holding[];
   isLoading: boolean;
@@ -163,6 +152,7 @@ export const HoldingsTable = ({
   showClosedPositions?: boolean;
   accountFilter?: AccountScope;
   accounts?: Account[];
+  holdingCurrency?: HoldingCurrency;
 }) => {
   const { t, i18n } = useTranslation();
   const formatting = useNumberFormatting();
@@ -170,8 +160,7 @@ export const HoldingsTable = ({
   const dateFormatting = useDateFormatting();
   const navigate = useNavigate();
   const { isBalanceHidden } = useBalancePrivacy();
-  const { settings } = useSettingsContext();
-  const [showConvertedValues, setShowConvertedValues] = useState(false);
+  const display = holdingCurrency?.display;
   const [cashCurrency, setCashCurrency] = useState<string | null>(null);
   // Column changes remount cells, so restore focus to the current cash button.
   const cashTriggers = useRef(new Map<string, HTMLButtonElement>());
@@ -191,22 +180,13 @@ export const HoldingsTable = ({
   );
   const isClosedView = visibilityFilters?.length === 1 && visibilityFilters[0] === "closed";
 
-  const baseCurrency = settings?.baseCurrency ?? holdings[0]?.baseCurrency;
-  const hasMultipleCurrencies = holdings.some((holding) => {
-    if (!baseCurrency || !holding.localCurrency) {
-      return false;
-    }
-
-    return holding.localCurrency.toUpperCase() !== baseCurrency.toUpperCase();
-  });
-
   // DataTable renders each `cell` as a component, so a new column array remounts every cell.
   const columns = useMemo(
     () =>
       getColumns(
         t,
         isBalanceHidden,
-        showConvertedValues,
+        display,
         formatting,
         amountFormatting,
         dateFormatting,
@@ -223,7 +203,7 @@ export const HoldingsTable = ({
     [
       t,
       isBalanceHidden,
-      showConvertedValues,
+      display,
       formatting,
       amountFormatting,
       dateFormatting,
@@ -315,42 +295,7 @@ export const HoldingsTable = ({
           ) : undefined
         }
         toolbarActions={
-          <div className="me-2 flex items-center gap-2">
-            {hasMultipleCurrencies && (
-              <Tooltip>
-                <TooltipTrigger
-                  render={
-                    <Button
-                      variant="outline"
-                      size="icon"
-                      onClick={() => setShowConvertedValues(!showConvertedValues)}
-                      className="h-8 w-8 rounded-lg"
-                      aria-label={t("holdings:show_values_in", {
-                        currency: showConvertedValues
-                          ? t("holdings:asset_currency")
-                          : t("holdings:base_currency"),
-                      })}
-                    />
-                  }
-                >
-                  {showConvertedValues ? (
-                    <Icons.Globe className="h-4 w-4" />
-                  ) : (
-                    <Icons.DollarSign className="h-4 w-4" />
-                  )}
-                </TooltipTrigger>
-                <TooltipContent>
-                  <p>
-                    {t("holdings:show_values_in", {
-                      currency: showConvertedValues
-                        ? t("holdings:asset_currency")
-                        : t("holdings:base_currency"),
-                    })}
-                  </p>
-                </TooltipContent>
-              </Tooltip>
-            )}
-          </div>
+          <div className="me-2 flex items-center gap-2">{holdingCurrency?.selector}</div>
         }
       />
       {cashHolding && (
@@ -371,7 +316,7 @@ export default HoldingsTable;
 function totalColumn(
   mode: "pnl" | "return",
   label: string,
-  showConvertedValues: boolean,
+  selected: DisplayRate | undefined,
   isHidden: boolean,
 ): ColumnDef<Holding> {
   return {
@@ -389,17 +334,18 @@ function totalColumn(
       if (isCashHolding(holding)) {
         return <div className="text-muted-foreground px-4 text-end">—</div>;
       }
-      const currency = showConvertedValues ? holding.baseCurrency : holding.localCurrency;
+      const display = holdingRate(holding, selected);
+      const currency = display?.currency ?? holding.localCurrency;
       const { amount, percent, isFallback } = presentHoldingPerformance(
         holding,
         mode,
-        showConvertedValues ? "base" : "local",
+        display ? "base" : "local",
       );
       return (
         <HoldingPerformanceHint isFallback={isFallback}>
           <div className="flex min-h-10 flex-col items-end justify-center px-4">
             <AmountDisplay
-              value={amount}
+              value={convert(amount, display)}
               currency={currency}
               colorFormat={true}
               isHidden={isHidden}
@@ -415,7 +361,7 @@ function totalColumn(
 const getColumns = (
   t: TFunction,
   isHidden: boolean,
-  showConvertedValues: boolean,
+  selected: DisplayRate | undefined,
   formatting: Pick<FormattingApi, "formatPercent">,
   amountFormatting: Pick<FormattingApi, "formatPrice">,
   dateFormatting: Pick<FormattingApi, "formatCalendarDate">,
@@ -557,11 +503,12 @@ const getColumns = (
         return <div className="text-muted-foreground px-4 text-end">—</div>;
       }
 
-      const value = showConvertedValues ? costBasis.base : costBasis.local;
-      const currency = showConvertedValues ? holding.baseCurrency : holding.localCurrency;
+      const display = holdingRate(holding, selected);
+      const value = display ? costBasis.base : costBasis.local;
+      const currency = display?.currency ?? holding.localCurrency;
       return (
         <div className="flex min-h-10 flex-col items-end justify-center px-4">
-          <AmountDisplay value={value} currency={currency} isHidden={isHidden} />
+          <AmountDisplay value={convert(value, display)} currency={currency} isHidden={isHidden} />
           <div className="text-muted-foreground text-xs">{currency}</div>
         </div>
       );
@@ -592,11 +539,12 @@ const getColumns = (
         return <div className="text-muted-foreground px-4 text-end">—</div>;
       }
 
-      const value = showConvertedValues ? cashFlow.base : cashFlow.local;
-      const currency = showConvertedValues ? holding.baseCurrency : holding.localCurrency;
+      const display = holdingRate(holding, selected);
+      const value = display ? cashFlow.base : cashFlow.local;
+      const currency = display?.currency ?? holding.localCurrency;
       return (
         <div className="flex min-h-10 flex-col items-end justify-center px-4">
-          <AmountDisplay value={value} currency={currency} isHidden={isHidden} />
+          <AmountDisplay value={convert(value, display)} currency={currency} isHidden={isHidden} />
           <div className="text-muted-foreground text-xs">{currency}</div>
         </div>
       );
@@ -626,11 +574,17 @@ const getColumns = (
         return <div className="text-muted-foreground px-4 text-end">—</div>;
       }
 
-      const value = showConvertedValues ? holding.realizedGain.base : holding.realizedGain.local;
-      const currency = showConvertedValues ? holding.baseCurrency : holding.localCurrency;
+      const display = holdingRate(holding, selected);
+      const value = display ? holding.realizedGain.base : holding.realizedGain.local;
+      const currency = display?.currency ?? holding.localCurrency;
       return (
         <div className="flex min-h-10 flex-col items-end justify-center px-4">
-          <AmountDisplay value={value} currency={currency} colorFormat={true} isHidden={isHidden} />
+          <AmountDisplay
+            value={convert(value, display)}
+            currency={currency}
+            colorFormat={true}
+            isHidden={isHidden}
+          />
           <div className="text-muted-foreground text-xs">{currency}</div>
         </div>
       );
@@ -655,7 +609,7 @@ const getColumns = (
     },
     cell: ({ row }) => {
       const holding = row.original;
-      const percentage = showConvertedValues
+      const percentage = holdingRate(holding, selected)
         ? getBaseHoldingPerformancePercent(holding, "realizedGain")
         : holding.realizedGainPct;
 
@@ -674,10 +628,10 @@ const getColumns = (
       );
     },
     sortingFn: (rowA, rowB) => {
-      const percentageA = showConvertedValues
+      const percentageA = holdingRate(rowA.original, selected)
         ? getBaseHoldingPerformancePercent(rowA.original, "realizedGain")
         : rowA.original.realizedGainPct;
-      const percentageB = showConvertedValues
+      const percentageB = holdingRate(rowB.original, selected)
         ? getBaseHoldingPerformancePercent(rowB.original, "realizedGain")
         : rowB.original.realizedGainPct;
       return (percentageA ?? 0) - (percentageB ?? 0);
@@ -835,12 +789,13 @@ const getColumns = (
       if (isCashHolding(holding) || isClosedPosition(holding)) {
         return <div className="text-muted-foreground px-4 text-end">—</div>;
       }
-      const value = holding.costBasis?.local ?? null;
-      const currency = holding.localCurrency;
+      const display = holdingRate(holding, selected);
+      const value = display ? holding.costBasis?.base : holding.costBasis?.local;
+      const currency = display?.currency ?? holding.localCurrency;
 
       return (
         <div className="flex min-h-10 flex-col items-end justify-center px-4">
-          <AmountDisplay value={value} currency={currency} isHidden={isHidden} />
+          <AmountDisplay value={convert(value, display)} currency={currency} isHidden={isHidden} />
           <div className="text-xs text-transparent">-</div>
         </div>
       );
@@ -876,15 +831,13 @@ const getColumns = (
           </div>
         );
       }
-      const { value, currency } = getDisplayValueAndCurrency(
-        holding,
-        holding.marketValue.base,
-        showConvertedValues,
-      );
+      const display = holdingRate(holding, selected);
+      const value = display ? holding.marketValue.base : holding.marketValue.local;
+      const currency = display?.currency ?? holding.localCurrency;
 
       return (
         <div className="flex min-h-10 flex-col items-end justify-center px-4">
-          <AmountDisplay value={value} currency={currency} isHidden={isHidden} />
+          <AmountDisplay value={convert(value, display)} currency={currency} isHidden={isHidden} />
           <div className="text-muted-foreground text-xs">{currency}</div>
         </div>
       );
@@ -929,8 +882,8 @@ const getColumns = (
       ),
     sortingFn: (rowA, rowB) => (rowA.original.weight ?? 0) - (rowB.original.weight ?? 0),
   },
-  totalColumn("pnl", t("holdings:total_pnl"), showConvertedValues, isHidden),
-  totalColumn("return", t("holdings:total_return"), showConvertedValues, isHidden),
+  totalColumn("pnl", t("holdings:total_pnl"), selected, isHidden),
+  totalColumn("return", t("holdings:total_return"), selected, isHidden),
   {
     id: "dayPnl",
     accessorFn: (row) => row.dayChange?.base ?? undefined,
@@ -951,12 +904,18 @@ const getColumns = (
       if (isCashHolding(holding) || isClosedPosition(holding)) {
         return <div className="text-muted-foreground px-4 text-end">—</div>;
       }
-      const value = showConvertedValues ? holding.dayChange?.base : holding.dayChange?.local;
-      const currency = showConvertedValues ? holding.baseCurrency : holding.localCurrency;
+      const display = holdingRate(holding, selected);
+      const value = display ? holding.dayChange?.base : holding.dayChange?.local;
+      const currency = display?.currency ?? holding.localCurrency;
 
       return (
         <div className="flex min-h-10 flex-col items-end justify-center px-4">
-          <AmountDisplay value={value} currency={currency} colorFormat={true} isHidden={isHidden} />
+          <AmountDisplay
+            value={convert(value, display)}
+            currency={currency}
+            colorFormat={true}
+            isHidden={isHidden}
+          />
           <GainPercent
             variant="badge"
             className={PERCENT_BADGE}
@@ -991,17 +950,21 @@ const getColumns = (
       if (isCashHolding(holding) || isClosedPosition(holding)) {
         return <div className="text-muted-foreground px-4 text-end">—</div>;
       }
-      const value = showConvertedValues
-        ? holding.unrealizedGain?.base
-        : holding.unrealizedGain?.local;
-      const currency = showConvertedValues ? holding.baseCurrency : holding.localCurrency;
-      const percentage = showConvertedValues
+      const display = holdingRate(holding, selected);
+      const value = display ? holding.unrealizedGain?.base : holding.unrealizedGain?.local;
+      const currency = display?.currency ?? holding.localCurrency;
+      const percentage = display
         ? getBaseHoldingPerformancePercent(holding, "unrealizedGain")
         : holding.unrealizedGainPct;
 
       return (
         <div className="flex min-h-10 flex-col items-end justify-center px-4">
-          <AmountDisplay value={value} currency={currency} colorFormat={true} isHidden={isHidden} />
+          <AmountDisplay
+            value={convert(value, display)}
+            currency={currency}
+            colorFormat={true}
+            isHidden={isHidden}
+          />
           <HoldingPerformancePercent variant="badge" className={PERCENT_BADGE} value={percentage} />
         </div>
       );
@@ -1032,15 +995,21 @@ const getColumns = (
       if (isCashHolding(holding)) {
         return <div className="text-muted-foreground px-4 text-end">—</div>;
       }
-      const value = showConvertedValues ? holding.realizedGain?.base : holding.realizedGain?.local;
-      const currency = showConvertedValues ? holding.baseCurrency : holding.localCurrency;
-      const percentage = showConvertedValues
+      const display = holdingRate(holding, selected);
+      const value = display ? holding.realizedGain?.base : holding.realizedGain?.local;
+      const currency = display?.currency ?? holding.localCurrency;
+      const percentage = display
         ? getBaseHoldingPerformancePercent(holding, "realizedGain")
         : holding.realizedGainPct;
 
       return (
         <div className="flex min-h-10 flex-col items-end justify-center px-4">
-          <AmountDisplay value={value} currency={currency} colorFormat={true} isHidden={isHidden} />
+          <AmountDisplay
+            value={convert(value, display)}
+            currency={currency}
+            colorFormat={true}
+            isHidden={isHidden}
+          />
           <HoldingPerformancePercent variant="badge" className={PERCENT_BADGE} value={percentage} />
         </div>
       );
@@ -1067,12 +1036,18 @@ const getColumns = (
       if (isCashHolding(holding)) {
         return <div className="text-muted-foreground px-4 text-end">—</div>;
       }
-      const value = showConvertedValues ? holding.income?.base : holding.income?.local;
-      const currency = showConvertedValues ? holding.baseCurrency : holding.localCurrency;
+      const display = holdingRate(holding, selected);
+      const value = display ? holding.income?.base : holding.income?.local;
+      const currency = display?.currency ?? holding.localCurrency;
 
       return (
         <div className="flex min-h-10 flex-col items-end justify-center px-4">
-          <AmountDisplay value={value} currency={currency} colorFormat={true} isHidden={isHidden} />
+          <AmountDisplay
+            value={convert(value, display)}
+            currency={currency}
+            colorFormat={true}
+            isHidden={isHidden}
+          />
           <div className="text-xs text-transparent">-</div>
         </div>
       );
