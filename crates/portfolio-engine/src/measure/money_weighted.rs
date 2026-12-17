@@ -425,6 +425,7 @@ pub(super) fn money_weighted_return(
     // holds the last value; a close the solve cannot answer has no point.
     let mut series = Vec::new();
     let mut current = Decimal::ZERO;
+    let mut measured_on = None;
     let mut plot = |series: &mut Vec<SeriesPoint>,
                     date: NaiveDate,
                     effective_date: Option<NaiveDate>,
@@ -433,12 +434,15 @@ pub(super) fn money_weighted_return(
             return;
         }
         match solved {
-            Ok(value) => current = value.round_dp(STORED_PRECISION),
+            Ok(value) => {
+                current = value.round_dp(STORED_PRECISION);
+                measured_on = Some(effective_date.unwrap_or(date));
+            }
             Err(QualityNote::MoneyWeightedNoCapital) => {}
             Err(_) => return,
         }
         series.push(SeriesPoint {
-            effective_date,
+            effective_date: measured_on.filter(|day| *day != date),
             date,
             value: current,
         });

@@ -44,7 +44,7 @@ export function realPerformance<T extends PerformanceResult>(result: T, index: D
       annualized: null,
       series: view.series?.flatMap(({ date, value, effectiveDate }) => {
         if (date < start) return [];
-        // After a full withdrawal the curve carries the exit return forward.
+        // Carried returns keep their measurement date across withdrawals and valuation gaps.
         const adjusted = index.realReturn(value, start, effectiveDate ?? (date > end ? end : date));
         return adjusted == null ? [] : [{ date, value: adjusted }];
       }),
