@@ -206,7 +206,7 @@
     "unrealized_pnl": "P&L latent",
     "unrealized_pnl_desc": "Profit et perte des positions ouvertes",
     "realized_pnl": "P&L réalisé",
-    "realized_pnl_desc": "Profit et perte des positions clôturées, avant les frais de transaction, indiqués sous Frais",
+    "realized_pnl_desc": "Profit et perte des positions clôturées, avant les frais et taxes de transaction de la période, qui ont leurs propres lignes",
     "income": "Revenus",
     "income_desc": "Dividendes et intérêts reçus",
     "fx_effect": "Effet de change",

@@ -205,7 +205,7 @@
     "unrealized_pnl": "未實現損益",
     "unrealized_pnl_desc": "來自未平倉部位的損益",
     "realized_pnl": "已實現損益",
-    "realized_pnl_desc": "來自已平倉部位的損益，未扣交易手續費（手續費另列於「手續費」）",
+    "realized_pnl_desc": "來自已平倉部位的損益，未扣本期間的交易手續費與稅費（兩者另列）",
     "income": "收入",
     "income_desc": "已收股利與利息",
     "fx_effect": "匯率影響",

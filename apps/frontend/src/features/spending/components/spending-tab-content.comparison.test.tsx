@@ -223,7 +223,7 @@ it("preserves the prior calendar block for an Insights window shared with Spendi
 });
 
 it("compares this month so far with the same days of last month", () => {
-  localStorage.setItem("dashboard-period", JSON.stringify({ kind: "period", code: "MTD" }));
+  localStorage.setItem("dashboard-period", JSON.stringify({ kind: "spending", code: "MTD" }));
   setup();
   expect(mocks.reportQuery).toHaveBeenCalledWith(
     expect.objectContaining({
@@ -235,7 +235,7 @@ it("compares this month so far with the same days of last month", () => {
 
 it("stops this month's comparison at the end of a shorter last month", () => {
   vi.setSystemTime(new Date("2026-03-30T12:00:00Z"));
-  localStorage.setItem("dashboard-period", JSON.stringify({ kind: "period", code: "MTD" }));
+  localStorage.setItem("dashboard-period", JSON.stringify({ kind: "spending", code: "MTD" }));
   setup();
   expect(mocks.reportQuery).toHaveBeenCalledWith(
     expect.objectContaining({

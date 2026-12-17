@@ -143,14 +143,14 @@ describe("performance-view-model", () => {
         returnOnCost: {},
       },
     });
-    const build = (returnView: "twr" | "moneyWeighted", isSymbol = false) =>
+    const build = (returnView: "twr" | "moneyWeighted", isSymbol = false, replayed = false) =>
       buildSelectedItemData({
         id: isSymbol ? "SPY" : "portfolio:all",
         name: isSymbol ? "SPY" : "All Portfolio",
         result: yearResult,
         isSymbol,
         returnView,
-        hasBenchmarkReplayScope: false,
+        hasBenchmarkReplayScope: replayed,
         accountNamesById: new Map(),
         numberFormatting,
         t,
@@ -169,6 +169,13 @@ describe("performance-view-model", () => {
     // A benchmark's time-weighted view is its price return: the plain name stays.
     expect(build("twr", true).annualizedReturnShortLabel).toBe(
       enPerformance.metric.annualized_short,
+    );
+    // A benchmark not replayed with the scope's money has no money-weighted rate.
+    expect(build("moneyWeighted", true).annualizedReturnShortLabel).toBe(
+      enPerformance.metric.annualized_short,
+    );
+    expect(build("moneyWeighted", true, true).annualizedReturnShortLabel).toBe(
+      enPerformance.metric.ann_mwr_short,
     );
   });
 

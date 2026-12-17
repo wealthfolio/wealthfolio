@@ -205,7 +205,7 @@
     "unrealized_pnl": "Unrealized P&L",
     "unrealized_pnl_desc": "Profit and loss from open positions",
     "realized_pnl": "Realized P&L",
-    "realized_pnl_desc": "Profit and loss from closed positions, before trading fees, which are shown under Fees",
+    "realized_pnl_desc": "Profit and loss from closed positions, before this period's trading fees and taxes, which have their own lines",
     "income": "Income",
     "income_desc": "Dividends and interest received",
     "fx_effect": "FX effect",

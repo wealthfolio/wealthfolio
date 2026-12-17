@@ -470,9 +470,14 @@ export function buildSelectedItemData({
   ];
   const showSecondaryReturn = shownView !== otherView && (!isSymbol || benchmarkReplayed);
   // The yearly rate is of the shown method; name it, as the other method's tile is.
-  // A benchmark's time-weighted view is its price return, which keeps the plain name.
+  // A benchmark's time-weighted view is its price return, which keeps the plain name;
+  // so does one not replayed with the scope's money, as its tile title does.
   const annualizedMethod =
-    shownView === "moneyWeighted" ? "mwr" : shownView === "twr" && !isSymbol ? "twr" : null;
+    shownView === "moneyWeighted" && (!isSymbol || benchmarkReplayed)
+      ? "mwr"
+      : shownView === "twr" && !isSymbol
+        ? "twr"
+        : null;
   const annualizedReturnLabel =
     annualizedMethod === "mwr"
       ? t("performance:metric.annualized_mwr")

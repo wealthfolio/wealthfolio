@@ -205,7 +205,7 @@
     "unrealized_pnl": "Nicht realisierter G&V",
     "unrealized_pnl_desc": "Gewinn und Verlust aus offenen Positionen",
     "realized_pnl": "Realisierter G&V",
-    "realized_pnl_desc": "Gewinn und Verlust aus geschlossenen Positionen, vor den Handelsgebühren, die unter Gebühren stehen",
+    "realized_pnl_desc": "Gewinn und Verlust aus geschlossenen Positionen, vor den Handelsgebühren und -steuern dieses Zeitraums, die eigene Zeilen haben",
     "income": "Erträge",
     "income_desc": "Erhaltene Dividenden und Zinsen",
     "fx_effect": "Währungseffekt",
