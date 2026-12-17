@@ -1,10 +1,12 @@
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
-import { AccountScope, PortfolioAllocations } from "@/lib/types";
+import { AccountScope, HoldingTypeFilter, PortfolioAllocations } from "@/lib/types";
 import { getPortfolioAllocations } from "@/adapters";
 import { QueryKeys } from "@/lib/query-keys";
 
 interface UsePortfolioAllocationsOptions {
   keepPreviousData?: boolean;
+  /** Counts only these holding types; omit to count every holding. */
+  holdingTypes?: HoldingTypeFilter;
 }
 
 export function usePortfolioAllocations(
@@ -19,8 +21,8 @@ export function usePortfolioAllocations(
     isError,
     error,
   } = useQuery<PortfolioAllocations, Error>({
-    queryKey: [QueryKeys.PORTFOLIO_ALLOCATIONS, accountFilter],
-    queryFn: () => getPortfolioAllocations(accountFilter),
+    queryKey: [QueryKeys.PORTFOLIO_ALLOCATIONS, accountFilter, options.holdingTypes ?? null],
+    queryFn: () => getPortfolioAllocations(accountFilter, options.holdingTypes),
     enabled: isEnabled,
     placeholderData: options.keepPreviousData ? keepPreviousData : undefined,
   });

@@ -1,6 +1,7 @@
 use std::collections::HashMap;
 
 use serde::{Deserialize, Serialize};
+use wealthfolio_core::portfolio::allocation::HoldingTypeFilter;
 use wealthfolio_core::portfolio::snapshot::ManualHoldingEntry;
 use wealthfolio_core::portfolios::AccountScope;
 
@@ -12,12 +13,21 @@ pub struct FilterBody {
 }
 
 #[derive(Deserialize)]
+pub struct AllocationsBody {
+    pub filter: AccountScope,
+    #[serde(rename = "holdingTypes", default)]
+    pub holding_types: Option<HoldingTypeFilter>,
+}
+
+#[derive(Deserialize)]
 pub struct AllocationFilterBody {
     pub filter: AccountScope,
     #[serde(rename = "taxonomyId")]
     pub taxonomy_id: String,
     #[serde(rename = "categoryId")]
     pub category_id: String,
+    #[serde(rename = "holdingTypes", default)]
+    pub holding_types: Option<HoldingTypeFilter>,
 }
 
 #[derive(Deserialize)]
