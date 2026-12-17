@@ -803,6 +803,7 @@ fn return_view(view: engine::model::ReturnView) -> PerformanceReturnView {
             .series
             .into_iter()
             .map(|p| ReturnData {
+                effective_date: p.effective_date,
                 date: p.date,
                 value: p.value,
             })

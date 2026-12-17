@@ -1073,7 +1073,13 @@ export function usePerformanceChartCard({
 
   const results = nominalData?.filter((item) => item != null);
   const firstDate = results?.every(
-    (item) => item.scope.currency === "USD" && item.period.startDate && item.period.endDate,
+    (item) =>
+      item.scope.currency === "USD" &&
+      item.period.startDate &&
+      item.period.endDate &&
+      // Keep the entire comparison nominal if a cost basis has no date.
+      (item.returns.returnOnCost.period == null ||
+        item.returns.returnOnCost.measurementPeriod?.startDate),
   )
     ? results
         .flatMap((item) => [

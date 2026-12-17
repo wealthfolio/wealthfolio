@@ -94,6 +94,7 @@ pub fn measure_price_series(
     let mut cumulative = Decimal::ONE;
     let mut previous = start_price;
     series.push(SeriesPoint {
+        effective_date: None,
         date: start_date,
         value: Decimal::ZERO,
     });
@@ -131,6 +132,7 @@ pub fn measure_price_series(
         };
         cumulative = next;
         series.push(SeriesPoint {
+            effective_date: None,
             date,
             value: (cumulative - Decimal::ONE).round_dp(STORED_PRECISION),
         });

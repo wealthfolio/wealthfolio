@@ -671,6 +671,7 @@ fn performance_core(
     let mut series = Vec::new();
     if include_series {
         series.push(SeriesPoint {
+            effective_date: None,
             date: actual_start,
             value: Decimal::ZERO,
         });
@@ -711,6 +712,7 @@ fn performance_core(
             }
             if include_series {
                 series.push(SeriesPoint {
+                    effective_date: None,
                     date: pair[1].date,
                     value: (factor - Decimal::ONE).round_dp(STORED_PRECISION),
                 });
@@ -734,6 +736,7 @@ fn performance_core(
             period_start = *date;
             if include_series {
                 series.push(SeriesPoint {
+                    effective_date: None,
                     date: *date,
                     value: sample.cumulative.round_dp(STORED_PRECISION),
                 });
@@ -915,7 +918,10 @@ fn performance_core(
         method,
         Returns {
             twr: ReturnView {
-                measurement_period: None,
+                measurement_period: twr.start.map(|start| DateRange {
+                    start,
+                    end: actual_end,
+                }),
                 period: twr_period.map(|v| v.round_dp(STORED_PRECISION)),
                 annualized: twr_annualized,
                 series: if twr_period.is_some() {
@@ -1183,6 +1189,7 @@ pub(super) fn return_on_cost_series(history: &[DailyValuation]) -> Vec<SeriesPoi
                 }
             }
             SeriesPoint {
+                effective_date: None,
                 date: day.date,
                 value: current,
             }

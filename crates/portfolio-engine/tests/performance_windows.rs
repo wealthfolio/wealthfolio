@@ -3101,6 +3101,37 @@ fx_rates:
 }
 
 #[test]
+fn bounded_twr_starts_at_the_funded_close() {
+    let p = pipeline(
+        r#"
+id: TWR-FUNDED
+policy: { base_currency: USD, timezone: UTC, as_of: 2025-03-01 }
+accounts:
+  - { id: acc, currency: USD }
+activities:
+  - { id: initial, account: acc, type: DEPOSIT, date: 2025-01-01, amount: 100 }
+  - { id: exit, account: acc, type: WITHDRAWAL, date: 2025-01-02, amount: 100 }
+  - { id: resume, account: acc, type: DEPOSIT, date: 2025-02-01, amount: 100 }
+  - { id: gain, account: acc, type: INTEREST, date: 2025-03-01, amount: 10 }
+"#,
+    );
+    let twr = account(
+        &p,
+        "acc",
+        Window {
+            start: Some("2025-01-15".parse().unwrap()),
+            end: Some("2025-03-01".parse().unwrap()),
+        },
+    )
+    .returns
+    .twr;
+    assert_eq!(twr.period, Some(dec!(0.1)));
+    let dates = twr.measurement_period.unwrap();
+    assert_eq!(dates.start.to_string(), "2025-02-01");
+    assert_eq!(dates.end.to_string(), "2025-03-01");
+}
+
+#[test]
 fn money_weighted_return_stops_at_full_withdrawal_and_resumes_after_a_new_deposit() {
     let p = pipeline(
         r#"
@@ -3231,14 +3262,14 @@ activities:
     // 100g - 110g^(668/1034) + 200g^(303/1034) = 250.
     assert_eq!(mwr.period, Some(dec!(0.716367)));
     assert_eq!(mwr.measurement_period.unwrap().end, day("2026-10-30"));
-    assert_eq!(
-        mwr.series
-            .iter()
-            .find(|pt| pt.date.to_string() == "2025-12-31")
-            .unwrap()
-            .value,
-        dec!(0.1)
-    );
+    let idle = mwr
+        .series
+        .iter()
+        .find(|pt| pt.date == day("2025-12-31"))
+        .unwrap();
+    assert_eq!(idle.value, dec!(0.1));
+    assert_eq!(idle.effective_date, Some(day("2024-12-31")));
+    assert_eq!(mwr.series.last().unwrap().effective_date, None);
     assert_eq!(mwr.series.last().unwrap().value, mwr.period.unwrap());
 }
 

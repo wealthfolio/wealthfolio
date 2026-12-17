@@ -42,10 +42,10 @@ export function realPerformance<T extends PerformanceResult>(result: T, index: D
       period: view.period == null ? null : index.realReturn(view.period, start, end),
       // The engine's annualized rate is nominal. Only show the adjusted period return.
       annualized: null,
-      series: view.series?.flatMap(({ date, value }) => {
+      series: view.series?.flatMap(({ date, value, effectiveDate }) => {
         if (date < start) return [];
         // After a full withdrawal the curve carries the exit return forward.
-        const adjusted = index.realReturn(value, start, date > end ? end : date);
+        const adjusted = index.realReturn(value, start, effectiveDate ?? (date > end ? end : date));
         return adjusted == null ? [] : [{ date, value: adjusted }];
       }),
     };
@@ -56,7 +56,10 @@ export function realPerformance<T extends PerformanceResult>(result: T, index: D
     returns: {
       twr: adjust(twr),
       moneyWeighted: adjust(moneyWeighted),
-      returnOnCost: adjust(returnOnCost),
+      // Lifetime book cost can predate the first snapshot by years.
+      returnOnCost: returnOnCost.measurementPeriod
+        ? adjust(returnOnCost)
+        : { ...returnOnCost, period: null, annualized: null, series: [] },
     },
   };
 }

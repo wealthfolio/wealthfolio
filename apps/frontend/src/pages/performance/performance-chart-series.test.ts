@@ -324,6 +324,47 @@ describe("real performance curves", () => {
     expect(moneyWeighted.series?.at(-1)?.value).toBeCloseTo(0.1);
   });
 
+  it("keeps an idle point at its exit value after a later deposit", () => {
+    const nominal = result("account", { moneyWeighted: 0.25 });
+    nominal.period.endDate = "2026-03-01";
+    nominal.returns.moneyWeighted.series = [
+      { date: "2026-01-31", value: 0.1 },
+      { date: "2026-02-28", effectiveDate: "2026-01-31", value: 0.1 },
+      { date: "2026-03-01", value: 0.25 },
+    ];
+    const { moneyWeighted } = realPerformance(nominal, index).returns;
+    expect(moneyWeighted.series?.[1].value).toBeCloseTo(0.1);
+    expect(moneyWeighted.period).toBeCloseTo(1.25 / (125 / 110) - 1);
+  });
+
+  it("deflates TWR from its first funded close, even when amounts open earlier", () => {
+    const nominal = result("account", { twr: 0.1 });
+    nominal.amounts = { startDate: "2026-01-01", flows: "confirmed" };
+    nominal.period.endDate = "2026-03-01";
+    nominal.returns.twr.measurementPeriod = { startDate: "2026-02-01", endDate: "2026-03-01" };
+    nominal.returns.twr.series?.push({ date: "2026-03-01", value: 0.1 });
+    const { twr } = realPerformance(nominal, index).returns;
+    expect(twr.period).toBeCloseTo(1.1 / (125 / 120) - 1);
+    expect(twr.series).toEqual([{ date: "2026-03-01", value: twr.period }]);
+  });
+
+  it("only adjusts ROI with a dated basis", () => {
+    const nominal = result("holdings", {});
+    nominal.returns.returnOnCost = { period: 0.25, series: [{ date: "2026-03-01", value: 0.25 }] };
+    expect(realPerformance(nominal, index).returns.returnOnCost).toMatchObject({
+      period: null,
+      series: [],
+    });
+    expect(nominal.returns.returnOnCost.period).toBe(0.25);
+    nominal.returns.returnOnCost.measurementPeriod = {
+      startDate: "2026-01-01",
+      endDate: "2026-03-01",
+    };
+    expect(realPerformance(nominal, index).returns.returnOnCost.period).toBeCloseTo(
+      1.25 / (125 / 110) - 1,
+    );
+  });
+
   it("excludes pre-funding points without mutating the nominal curve", () => {
     const nominal = result("account", { twr: 0.1 });
     nominal.amounts = { startDate: "2026-01-01", flows: "confirmed" };
