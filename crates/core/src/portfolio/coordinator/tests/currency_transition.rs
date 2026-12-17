@@ -855,7 +855,11 @@ fx_rates: [{from: USD, to: CAD, day: 2026-01-01, rate: 1.3}, {from: USD, to: CAD
         profile,
     )
     .await;
-    let returns = &pending.results["accounts:acc|account"].returns;
+    let waiting = &pending.results["accounts:acc|account"];
+    // It describes itself as the account's own result does.
+    assert_eq!(waiting.scope, own_page.scope);
+    assert_eq!(waiting.scope.currency, "USD");
+    let returns = &waiting.returns;
     for view in [
         &returns.twr,
         &returns.money_weighted,

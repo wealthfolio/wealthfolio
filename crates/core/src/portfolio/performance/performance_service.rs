@@ -191,15 +191,17 @@ where
                 let tracking_composition =
                     performance_tracking_composition(&tracking_modes, &account_ids);
                 let requested_account_count = scope.account_ids.len();
-                let calculation = if scope.reporting_currency == Some(ReportingCurrency::Account) {
+                let in_account_currency =
+                    scope.reporting_currency == Some(ReportingCurrency::Account);
+                let own_account = match account_ids.as_slice() {
+                    [account_id] if in_account_currency && requested_account_count == 1 => {
+                        accounts_by_id.get(account_id)
+                    }
+                    _ => None,
+                };
+                let calculation = if in_account_currency {
                     // The account page's own measure, so the two agree.
-                    let account = match account_ids.as_slice() {
-                        [account_id] if requested_account_count == 1 => {
-                            accounts_by_id.get(account_id)
-                        }
-                        _ => None,
-                    };
-                    match account {
+                    match own_account {
                         Some(account) => {
                             performance_service
                                 .account_performance(account, start_date, end_date, Some(profile))
@@ -228,9 +230,14 @@ where
                     Ok(result) => result,
                     Err(error) => {
                         let pending = matches!(error, Error::AccountPerformancePending);
+                        // Described as the account's own result would be.
+                        let (id, currency) = match own_account {
+                            Some(account) => (account.id.as_str(), account.currency.clone()),
+                            None => (key.as_str(), base_currency.clone()),
+                        };
                         let mut result = unavailable_performance_metrics(
-                            &key,
-                            base_currency.clone(),
+                            id,
+                            currency,
                             start_date,
                             end_date,
                             format!(
