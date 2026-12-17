@@ -213,7 +213,7 @@
     "fees": "手續費",
     "fees_desc": "交易與帳戶手續費",
     "taxes": "稅款",
-    "taxes_desc": "收入的預扣稅與交易稅",
+    "taxes_desc": "已繳或預扣的稅款，包括收入與交易的稅款",
     "contributions": "投入",
     "contributions_desc": "你向帳戶新增的現金",
     "distributions": "出金",

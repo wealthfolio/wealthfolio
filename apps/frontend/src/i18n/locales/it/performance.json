@@ -214,7 +214,7 @@
     "fees": "Commissioni",
     "fees_desc": "Commissioni di trading e spese di conto",
     "taxes": "Imposte",
-    "taxes_desc": "Ritenute fiscali sul reddito e imposte sulle negoziazioni",
+    "taxes_desc": "Imposte pagate o trattenute, comprese quelle su redditi e negoziazioni",
     "contributions": "Contributi",
     "contributions_desc": "Liquidità aggiunta al conto",
     "distributions": "Distribuzioni",

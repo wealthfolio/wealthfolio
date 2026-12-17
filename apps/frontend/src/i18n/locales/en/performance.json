@@ -213,7 +213,7 @@
     "fees": "Fees",
     "fees_desc": "Trading commissions and account fees",
     "taxes": "Taxes",
-    "taxes_desc": "Taxes withheld on income and taxes on trades",
+    "taxes_desc": "Taxes paid or withheld, including taxes on income and trades",
     "contributions": "Contributions",
     "contributions_desc": "Cash you added to the account",
     "distributions": "Distributions",
