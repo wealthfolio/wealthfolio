@@ -16,7 +16,7 @@ use super::{PeriodFlow, MIN_RETURN_BASE};
 /// base); a withdrawal counts until the close of the day it leaves.
 pub(super) struct MoneyWeighted {
     /// The interval used in the solve, excluding idle days after a full exit.
-    interval: Option<(NaiveDate, NaiveDate)>,
+    pub(super) interval: Option<(NaiveDate, NaiveDate)>,
     pub(super) period: Option<Decimal>,
     pub(super) reason: Option<QualityNote>,
     pub(super) series: Vec<SeriesPoint>,

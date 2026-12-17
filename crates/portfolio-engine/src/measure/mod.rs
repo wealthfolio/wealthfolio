@@ -915,6 +915,7 @@ fn performance_core(
         method,
         Returns {
             twr: ReturnView {
+                replay_period: None,
                 period: twr_period.map(|v| v.round_dp(STORED_PRECISION)),
                 annualized: twr_annualized,
                 series: if twr_period.is_some() {
@@ -925,6 +926,7 @@ fn performance_core(
                 unavailable_reason: twr_reason,
             },
             money_weighted: ReturnView {
+                replay_period: None,
                 period: money_weighted.period.map(|v| v.round_dp(STORED_PRECISION)),
                 // The same rate over a year, counted from the day the
                 // measurement opens, so the two never disagree.
@@ -937,6 +939,7 @@ fn performance_core(
                 unavailable_reason: money_weighted.reason,
             },
             return_on_cost: ReturnView {
+                replay_period: None,
                 period: return_on_cost.map(|v| v.round_dp(STORED_PRECISION)),
                 // How long the positions were held is not known: no yearly rate.
                 annualized: None,

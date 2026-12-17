@@ -172,8 +172,18 @@ fn resolve_performance_scope_accounts(
 }
 
 async fn get_us_cpi(
+    axum::Extension(profiles): axum::Extension<Arc<crate::profiles::WebProfiles>>,
+    headers: axum::http::HeaderMap,
     axum::Extension(state): axum::Extension<Arc<AppState>>,
 ) -> ApiResult<Json<wealthfolio_core::quotes::cpi::MonthlyIndex>> {
+    // Admission validates explicit scopes, but can also auto-open an unlocked profile.
+    if !headers.contains_key(wealthfolio_core::profiles::PROFILE_SCOPE_HEADER)
+        || !profiles.allows_profile_origin(&headers)
+    {
+        return Err(crate::error::ApiError::Forbidden(
+            "CPI requires a scoped application request".into(),
+        ));
+    }
     Ok(Json(state.quote_service.get_us_cpi().await?))
 }
 
