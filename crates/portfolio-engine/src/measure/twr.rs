@@ -587,13 +587,22 @@ pub(super) fn risk_from_samples(
 
 pub(super) fn single_point_risk(date: Option<NaiveDate>, risk_free: RiskFreeRate<'_>) -> Risk {
     match (date, risk_free) {
-        (Some(date), RiskFreeRate::Security(_)) => risk_from_samples(
-            &[],
-            Some(date),
-            (date, date),
-            Err(RatioNote::IncompleteHistory),
-            risk_free,
-        ),
+        (Some(date), RiskFreeRate::Security(security)) => {
+            let mut risk = risk_from_samples(
+                &[],
+                Some(date),
+                (date, date),
+                Err(RatioNote::IncompleteHistory),
+                risk_free,
+            );
+            if security.closes.is_ok() {
+                risk.sharpe_unavailable_reason
+                    .get_or_insert(RatioNote::IncompleteHistory);
+                risk.sortino_unavailable_reason
+                    .get_or_insert(RatioNote::IncompleteHistory);
+            }
+            risk
+        }
         _ => Risk::default(),
     }
 }

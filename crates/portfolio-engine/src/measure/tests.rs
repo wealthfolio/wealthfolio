@@ -2096,6 +2096,46 @@ fn price_series_ratios_divide_the_return_it_reports() {
 }
 
 #[test]
+fn price_series_with_one_date_reports_why_security_ratios_are_unavailable() {
+    let currency = Currency::parse("USD").unwrap();
+    let prices = quotes(&[("2025-01-01", dec!(100))]);
+    let security = RiskFreeSecurity {
+        asset: RiskFreeAsset {
+            id: "proxy".into(),
+            name: "Cash proxy".into(),
+        },
+        closes: Ok(prices.clone()),
+    };
+
+    let result = measure_price_series("X", &currency, &prices, RiskFreeRate::Security(&security));
+
+    assert_eq!(result.risk.risk_free_asset, Some(security.asset.clone()));
+    assert_eq!(result.risk.risk_free_rate, None);
+    assert_eq!(result.risk.sharpe_ratio, None);
+    assert_eq!(result.risk.sortino_ratio, None);
+    assert_eq!(
+        ratio_reasons(&result.risk),
+        [
+            None,
+            Some(RatioNote::IncompleteHistory),
+            Some(RatioNote::IncompleteHistory),
+        ]
+    );
+
+    let other_currency = RiskFreeSecurity {
+        closes: Err(RatioNote::OtherCurrency),
+        ..security
+    };
+    let result = measure_price_series(
+        "X",
+        &Currency::parse("CAD").unwrap(),
+        &prices,
+        RiskFreeRate::Security(&other_currency),
+    );
+    assert_eq!(ratio_reasons(&result.risk), [None; 3]);
+}
+
+#[test]
 fn price_series_ratios_measure_the_return_above_the_rate() {
     let currency = Currency::parse("USD").unwrap();
     let prices = quotes(&[

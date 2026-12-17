@@ -6,6 +6,7 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::str::FromStr;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, RwLock};
 
 use async_trait::async_trait;
@@ -1175,6 +1176,7 @@ pub struct InMemoryQuoteService {
     quotes_by_asset: RwLock<HashMap<String, Vec<Quote>>>,
     assets: HashMap<String, Asset>,
     symbol_fetches: Mutex<Vec<String>>,
+    fail_stored_daily_quotes: AtomicBool,
 }
 
 impl InMemoryQuoteService {
@@ -1211,6 +1213,7 @@ impl InMemoryQuoteService {
                 .map(|asset| (asset.id.clone(), asset))
                 .collect(),
             symbol_fetches: Mutex::default(),
+            fail_stored_daily_quotes: AtomicBool::default(),
         };
         service.add_quotes(quotes);
         service
@@ -1248,6 +1251,10 @@ impl InMemoryQuoteService {
                 .lock()
                 .unwrap_or_else(|p| p.into_inner()),
         )
+    }
+
+    pub fn fail_next_stored_daily_quotes(&self) {
+        self.fail_stored_daily_quotes.store(true, Ordering::Relaxed);
     }
 
     fn series(&self, asset_id: &str) -> Vec<Quote> {
@@ -1405,6 +1412,11 @@ impl QuoteServiceTrait for InMemoryQuoteService {
         start: NaiveDate,
         end: NaiveDate,
     ) -> Result<Vec<Quote>> {
+        if self.fail_stored_daily_quotes.swap(false, Ordering::Relaxed) {
+            return Err(Error::Database(DatabaseError::QueryFailed(
+                "synthetic stored quote read failure".into(),
+            )));
+        }
         Ok(self
             .series(asset_id)
             .into_iter()

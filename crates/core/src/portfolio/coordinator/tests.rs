@@ -2243,6 +2243,25 @@ async fn risk_free_security_reads_only_stored_closes() {
     assert!(measured.risk.sortino_ratio.is_some());
     assert_eq!(h.quote_service.take_symbol_fetches(), ["benchmark"]);
 
+    h.quote_service.fail_next_stored_daily_quotes();
+    let failed = benchmark().await.unwrap();
+    assert_eq!(failed.returns, measured.returns);
+    assert_eq!(failed.risk.volatility, measured.risk.volatility);
+    assert_eq!(failed.risk.max_drawdown, measured.risk.max_drawdown);
+    assert_eq!(failed.risk.risk_free_asset, measured.risk.risk_free_asset);
+    assert_eq!(failed.risk.risk_free_rate, None);
+    assert_eq!(failed.risk.sharpe_ratio, None);
+    assert_eq!(failed.risk.sortino_ratio, None);
+    assert_eq!(
+        failed.risk.sharpe_unavailable_reason,
+        Some(RiskRatioNote::RiskFreePricesMissing)
+    );
+    assert_eq!(
+        failed.risk.sortino_unavailable_reason,
+        Some(RiskRatioNote::RiskFreePricesMissing)
+    );
+    assert_eq!(h.quote_service.take_symbol_fetches(), ["benchmark"]);
+
     *h.base_currency.write().unwrap() = "CAD".to_string();
     let other = benchmark().await.unwrap();
     assert_eq!(

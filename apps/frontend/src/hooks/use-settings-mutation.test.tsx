@@ -212,6 +212,29 @@ describe("useSettingsMutation", () => {
     },
   );
 
+  it("reports failure when the server does not confirm the selected risk-free security", async () => {
+    vi.mocked(updateSettings).mockResolvedValue({
+      onboardingCompleted: true,
+    } as Settings);
+    const queryClient = new QueryClient();
+    const wrapper = ({ children }: { children: ReactNode }) => (
+      <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
+    );
+    const setSettings = vi.fn();
+    const { result } = renderHook(() => useSettingsMutation(setSettings, vi.fn()), { wrapper });
+
+    await act(async () => {
+      await expect(result.current.mutateAsync({ riskFreeAssetId: "proxy" })).rejects.toThrow(
+        "Settings response did not confirm the risk-free security",
+      );
+    });
+
+    expect(setSettings).not.toHaveBeenCalled();
+    expect(toast).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ variant: "destructive" }),
+    );
+  });
+
   it("says a save is on its way to whoever asks, until it settles", async () => {
     let finish!: () => void;
     vi.mocked(updateSettings).mockReturnValue(

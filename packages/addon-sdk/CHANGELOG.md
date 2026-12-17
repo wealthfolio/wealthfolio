@@ -6,6 +6,19 @@ and this project adheres to
 
 ## [Unreleased]
 
+### Added
+
+- `Settings.riskFreeAssetId` selects a base-currency investment as the risk-free
+  source. `PerformanceRisk.riskFreeAsset` identifies it, `riskFreeRate` reports
+  its annualized return over the measured window, and `sharpeVolatility` reports
+  the volatility of excess returns used for Sharpe. `RISK_FREE_PRICES_MISSING`
+  means usable stored prices were unavailable for the window. (#2875)
+
+  Addons should use the returned `sharpeRatio` and `sortinoRatio`. When
+  `riskFreeAsset` is present, `riskFreeRate` is the annualized return for the
+  measured window and may be absent. Recomputing Sharpe in this mode requires an
+  available `riskFreeRate` and a nonzero `sharpeVolatility`.
+
 ### Fixed
 
 - `ActivityDetails.date`, `createdAt` and `updatedAt` are typed as `string`
@@ -129,11 +142,6 @@ and this project adheres to
   `NO_LOSSES`, as without a rate. `Settings.riskFreeRatePercent` is the rate as
   saved, in percent with up to two decimals (`"6.5"`); updating it to `""`
   removes it. (#2955)
-- `Settings.riskFreeAssetId` selects a base-currency investment as the risk-free
-  source. `PerformanceRisk.riskFreeAsset` identifies it, `riskFreeRate` reports
-  its annualized return over the measured window, and `sharpeVolatility` reports
-  the volatility of excess returns used for Sharpe. `RISK_FREE_PRICES_MISSING`
-  means the stored prices do not cover the window. (#2875)
 - `@wealthfolio/ui`:
   - `HistoryChartMarkerShape`, `HistoryChartActiveDot` and `lineColorAt`, the
     markers and hover dot of the host's account and asset charts as Recharts

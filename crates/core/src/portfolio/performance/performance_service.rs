@@ -370,7 +370,11 @@ impl PerformanceService {
             let asset = self
                 .sources
                 .assets
-                .list_by_asset_ids(std::slice::from_ref(&id))?
+                .list_by_asset_ids(std::slice::from_ref(&id))
+                .unwrap_or_else(|_| {
+                    warn!("Could not read the risk-free security from storage");
+                    Vec::new()
+                })
                 .pop();
             let closes = match (&asset, dates) {
                 (Some(asset), _)
@@ -384,21 +388,27 @@ impl PerformanceService {
                         start.checked_sub_signed(margin).unwrap_or(start),
                         end.checked_add_signed(margin).unwrap_or(end),
                     );
-                    let mut closes: Vec<_> = self
-                        .quotes
-                        .get_stored_daily_quotes(&id, start, end)?
-                        .into_iter()
-                        .filter(|quote| same_currency(&quote.currency, base))
-                        .map(|quote| {
-                            (
-                                quote.timestamp.date_naive(),
-                                normalize_amount(quote.close, &quote.currency).0,
-                            )
+                    self.quotes
+                        .get_stored_daily_quotes(&id, start, end)
+                        .map_err(|_| {
+                            warn!("Could not read stored risk-free prices");
+                            RatioNote::RiskFreePricesMissing
                         })
-                        .collect();
-                    closes.sort_by_key(|(date, _)| *date);
-                    closes.dedup_by_key(|(date, _)| *date);
-                    Ok(closes)
+                        .map(|quotes| {
+                            let mut closes: Vec<_> = quotes
+                                .into_iter()
+                                .filter(|quote| same_currency(&quote.currency, base))
+                                .map(|quote| {
+                                    (
+                                        quote.timestamp.date_naive(),
+                                        normalize_amount(quote.close, &quote.currency).0,
+                                    )
+                                })
+                                .collect();
+                            closes.sort_by_key(|(date, _)| *date);
+                            closes.dedup_by_key(|(date, _)| *date);
+                            closes
+                        })
                 }
                 _ => Err(RatioNote::RiskFreePricesMissing),
             };
