@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { once } from "node:events";
+import { EventEmitter, once } from "node:events";
 import test from "node:test";
 import { setTimeout } from "node:timers/promises";
 import { spawnServer, stopServer } from "./e2e-server.mjs";
@@ -42,105 +42,63 @@ test("a timeout names the URL that was polled", async () => {
 
 // Like a pnpm that hands off to the pinned version: it waits on its child
 // synchronously and doesn't pass a signal on.
-const handoff = (childScript, separateGroup = false) => `
+const handoff = (childScript) => `
   process.on("SIGINT", () => {});
   process.on("SIGTERM", () => {});
   require("node:child_process").spawnSync(process.execPath, [
     "-e",
     ${JSON.stringify(childScript)},
-  ], { stdio: "inherit", detached: ${separateGroup} });
+  ], { stdio: "inherit" });
 `;
 
-const killFixtureProcess = (pid) => {
+const cleanupFixture = (server) => {
   try {
-    process.kill(pid, "SIGKILL");
+    // Killing the whole group also reaches children that have not reported their PID.
+    if (server.pid > 1 && server.exitCode === null && server.signalCode === null) {
+      process.kill(-server.pid, "SIGKILL");
+    }
   } catch (error) {
     if (error.code !== "ESRCH") throw error;
-  }
-};
-
-const cleanupFixture = (server, childPid) => {
-  try {
-    // Killing just the supervisor leaves the launcher blocked in spawnSync.
-    if (server.pid > 1 && server.exitCode === null && server.signalCode === null) {
-      killFixtureProcess(-server.pid);
-    }
-    if (childPid) killFixtureProcess(childPid);
   } finally {
-    // A child in a separate process group can outlive the group kill before it reports its PID.
     server.stdin?.destroy();
-  }
-};
-
-const stopsTheChild = async (t, { separateGroup = true, signal = "SIGINT", platform } = {}) => {
-  const childScript = `
-    process.stdin.on("end", () => process.exit(0)).resume();
-    console.log(process.pid);
-  `;
-  const server = spawnServer(process.execPath, ["-e", handoff(childScript, separateGroup)], {
-    stdio: ["pipe", "pipe", "inherit"],
-  });
-  let childPid;
-  try {
-    const [output] = await once(server.stdout, "data", { signal: t.signal });
-    childPid = Number(String(output).trim());
-    const stopped = await Promise.race([
-      stopServer(server, signal, platform).then(() => true),
-      setTimeout(5000, false, { ref: false }),
-    ]);
-    assert.equal(stopped, true);
-    assert.throws(() => process.kill(childPid, 0), { code: "ESRCH" });
-    childPid = undefined;
-  } finally {
-    cleanupFixture(server, childPid);
   }
 };
 
 test(
   "stopping a server reaches a child its launcher doesn't signal",
   { skip: process.platform === "win32", timeout: 10_000 },
-  stopsTheChild,
-);
-
-const withoutPs = (run) => async (t) => {
-  const path = process.env.PATH;
-  // An empty PATH leaves `ps` unfound; the server is spawned by absolute path.
-  process.env.PATH = "";
-  try {
-    await run(t);
-  } finally {
-    if (path === undefined) delete process.env.PATH;
-    else process.env.PATH = path;
-  }
-};
-
-test(
-  "stopping a server reaches that child on Linux without ps",
-  { skip: process.platform !== "linux", timeout: 10_000 },
-  withoutPs(stopsTheChild),
-);
-
-test(
-  "stopping a server reaches that child without ps or procfs",
-  { skip: process.platform === "win32", timeout: 10_000 },
-  withoutPs((t) =>
-    stopsTheChild(t, { separateGroup: false, signal: "SIGTERM", platform: "darwin" }),
-  ),
-);
-
-test(
-  "cleanup reaches a surviving child after fallback SIGINT and launcher death",
-  { skip: process.platform === "win32", timeout: 10_000 },
-  withoutPs(async (t) => {
+  async (t) => {
     const childScript = `
-      const launcherPid = process.ppid;
-      process.on("SIGINT", () => console.log("interrupted"));
-      process.on("SIGTERM", () => {
-        const status = process.ppid === launcherPid ? "launcher alive" : "launcher exited";
-        process.stdout.write(status + "\\n", () => process.exit(0));
-      });
-      console.log(process.pid, launcherPid);
-      setInterval(() => {}, 1000);
+      process.stdin.on("end", () => process.exit(0)).resume();
+      console.log(process.pid);
+    `;
+    const server = spawnServer(process.execPath, ["-e", handoff(childScript)], {
+      stdio: ["pipe", "pipe", "inherit"],
+    });
+    try {
+      const [output] = await once(server.stdout, "data", { signal: t.signal });
+      const childPid = Number(String(output).trim());
+      assert.ok(Number.isInteger(childPid) && childPid > 1);
+      const stopped = await Promise.race([
+        stopServer(server, "SIGINT").then(() => true),
+        setTimeout(5000, false, { ref: false }),
+      ]);
+      assert.equal(stopped, true, "server cleanup hung");
+      assert.throws(() => process.kill(childPid, 0), { code: "ESRCH" });
+    } finally {
+      cleanupFixture(server);
+    }
+  },
+);
+
+test(
+  "stopping a server reaches the group after its launcher exits",
+  { skip: process.platform === "win32", timeout: 10_000 },
+  async (t) => {
+    const childScript = `
+      process.on("SIGTERM", () => process.stdout.write("stopped\\n", () => process.exit(0)));
+      console.log(process.pid);
+      setTimeout(() => process.exit(1), 15000);
     `;
     const server = spawnServer(process.execPath, ["-e", handoff(childScript)], {
       stdio: ["ignore", "pipe", "inherit"],
@@ -148,28 +106,72 @@ test(
     let childPid;
     try {
       const [ready] = await once(server.stdout, "data", { signal: t.signal });
-      const [pid, launcherPid] = String(ready).trim().split(" ").map(Number);
+      const pid = Number(String(ready).trim());
       assert.ok(Number.isInteger(pid) && pid > 1);
       childPid = pid;
-      assert.ok(Number.isInteger(launcherPid) && launcherPid > 1);
-      const interrupted = once(server.stdout, "data", { signal: t.signal });
-      await Promise.all([
-        stopServer(server, "SIGINT", "darwin"),
-        interrupted.then(async ([output]) => {
-          assert.equal(String(output).trim(), "interrupted");
-          const [[stopped]] = await Promise.all([
-            once(server.stdout, "data", { signal: t.signal }),
-            Promise.resolve().then(() => process.kill(launcherPid, "SIGKILL")),
-          ]);
-          assert.equal(String(stopped).trim(), "launcher exited");
-        }),
+      const exited = once(server, "exit", { signal: t.signal });
+      server.kill("SIGKILL");
+      assert.deepEqual(await exited, [null, "SIGKILL"]);
+      process.kill(childPid, 0);
+
+      const [[output]] = await Promise.all([
+        once(server.stdout, "data", { signal: t.signal }),
+        stopServer(server, "SIGTERM"),
       ]);
+      assert.equal(String(output).trim(), "stopped");
       childPid = undefined;
     } finally {
-      cleanupFixture(server, childPid);
+      if (childPid) {
+        try {
+          process.kill(childPid, "SIGKILL");
+        } catch (error) {
+          if (error.code !== "ESRCH") throw error;
+        }
+      }
+      cleanupFixture(server);
     }
-  }),
+  },
 );
+
+test("repeated POSIX cleanup shares the first promise and signals the group once", async (t) => {
+  const server = new EventEmitter();
+  server.pid = 12345;
+  server.exitCode = null;
+  server.signalCode = null;
+  const kill = t.mock.method(process, "kill", () => true);
+
+  const first = stopServer(server, "SIGINT", "linux");
+  const second = stopServer(server, "SIGTERM", "linux");
+  assert.equal(second, first);
+  assert.equal(kill.mock.callCount(), 1);
+  assert.deepEqual(kill.mock.calls[0].arguments, [-server.pid, "SIGINT"]);
+
+  server.exitCode = 0;
+  server.emit("exit", 0, null);
+  await first;
+  assert.equal(stopServer(server, "SIGTERM", "linux"), first);
+  assert.equal(kill.mock.callCount(), 1);
+});
+
+test("Windows cleanup signals the direct child and waits for its exit", async (t) => {
+  const server = new EventEmitter();
+  server.exitCode = null;
+  server.signalCode = null;
+  const kill = t.mock.fn();
+  server.kill = kill;
+
+  const stopped = stopServer(server, "SIGTERM", "win32");
+  assert.equal(kill.mock.callCount(), 1);
+  assert.deepEqual(kill.mock.calls[0].arguments, ["SIGTERM"]);
+  const finished = await Promise.race([stopped.then(() => true), setTimeout(0, false)]);
+  assert.equal(finished, false);
+
+  server.exitCode = 0;
+  server.emit("exit", 0, null);
+  await stopped;
+  await stopServer(server, "SIGTERM", "win32");
+  assert.equal(kill.mock.callCount(), 1);
+});
 
 test("a --workers argument sets the server count and leaves the rest", () => {
   assert.deepEqual(splitWorkersArg(["--workers", "2", "e2e/a.spec.ts"]), {
