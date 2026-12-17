@@ -1813,6 +1813,64 @@ await ctx.api.secrets.delete("old-api-key");
 
 ---
 
+## Network API
+
+Sends HTTPS requests through the host to the hosts declared in the manifest's
+`network.allowedHosts`. The user approves each host when installing the addon
+and can change these approvals later in the addon settings.
+
+### Methods
+
+#### `request(request: NetworkRequest): Promise<NetworkResponse>`
+
+Requires the `network` permission. The host must be declared and approved. A
+request to a host the user has not approved rejects before anything is sent,
+with an `Error` whose `code` property is `ADDON_HOST_NOT_APPROVED`, in the
+desktop app and on the web build. Messages are localized; read the `code`. Older
+host versions report this refusal without that code.
+
+```typescript
+try {
+  const response = await ctx.api.network.request({
+    url: "https://api.example.com/v1/accounts",
+  });
+} catch (error) {
+  if (
+    error instanceof Error &&
+    "code" in error &&
+    error.code === "ADDON_HOST_NOT_APPROVED"
+  ) {
+    // Ask the user to approve api.example.com in the addon settings.
+    await ctx.api.navigation.navigate("/settings/addons");
+  }
+}
+```
+
+#### `getApprovedHosts(): Promise<string[]>`
+
+Returns the entries of `network.allowedHosts` that the user approved, as written
+in the manifest, wildcard entries included. It needs no permission: an addon
+reads only its own approvals. An addon loaded from a dev server has all its
+declared hosts approved.
+
+Wealthfolio reloads every addon after the user saves host approvals, so reading
+the list once when the addon loads is enough. Older host versions reject the
+call as an unknown method
+(`Unknown addon host API method 'network.getApprovedHosts'`); treat that as
+"unknown" rather than "none".
+
+```typescript
+let approvedHosts: string[] | undefined;
+try {
+  approvedHosts = await ctx.api.network.getApprovedHosts();
+} catch {
+  // Older Wealthfolio: approvals are unknown.
+}
+const canReachApi = approvedHosts?.includes("api.example.com");
+```
+
+---
+
 ## Logger API
 
 Provides logging functionality with automatic addon prefix.

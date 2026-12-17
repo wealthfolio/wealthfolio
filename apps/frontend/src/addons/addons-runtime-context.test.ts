@@ -242,6 +242,25 @@ describe("addon portfolio holdings", () => {
   });
 });
 
+describe("addon approved network hosts", () => {
+  it("returns the approved manifest entries as written, without a permission", async () => {
+    const approved = ["api.bank.example", "*.provider.example"];
+    const api = createAddonHostAPI("bank-addon", [], { approvedNetworkHosts: approved });
+
+    const hosts = await api.network.getApprovedHosts();
+    expect(hosts).toEqual(["api.bank.example", "*.provider.example"]);
+
+    // The addon gets a copy: changing it leaves the host's list intact.
+    hosts.push("evil.example");
+    expect(await api.network.getApprovedHosts()).toEqual(approved);
+  });
+
+  it("returns an empty list when the user approved no host", async () => {
+    const api = createAddonHostAPI("bank-addon", []);
+    expect(await api.network.getApprovedHosts()).toEqual([]);
+  });
+});
+
 describe("addon external links", () => {
   const permissions = [
     {

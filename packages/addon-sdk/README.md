@@ -904,6 +904,7 @@ ctx.api.logger.debug(`Debug info: ${JSON.stringify(debugData)}`);
 | `navigation.openExternal(url)`             | Open an approved HTTPS page in the browser  | `external-links`      |
 | `navigation.startRedirectFlow(options)`    | Sign in at a provider, desktop and web      | `external-links`      |
 | `navigation.getRedirectUri()`              | Get this addon's sign-in callback address   | None                  |
+| `network.getApprovedHosts()`               | List the network hosts the user approved    | None                  |
 | `query.getClient()`                        | Get this addon's QueryClient                | None                  |
 
 The Spending and dated exchange-rate APIs require Wealthfolio 3.8 or newer. See
