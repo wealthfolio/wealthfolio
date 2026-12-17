@@ -69,11 +69,11 @@ keeps its results and HTML report in its own folder: `test-results/onboarding`
 and `playwright-report/onboarding`, `test-results/app` and
 `playwright-report/app`.
 
-On Linux and macOS, the main and add-on sandbox runners stop their servers and
-descendants using `ps` (or `/proc` on Linux if `ps` fails). If discovery fails
-or finds no descendants, the supervisor signals its own process group. The
-runner waits for the supervisor, which signals surviving group members when the
-launcher exits and then exits without waiting for them to terminate.
+On POSIX, the main and add-on sandbox runners start each server in its own
+process group. Cleanup signals the group even if the launcher has exited and
+waits for the launcher if it is still running. A runner killed with `SIGKILL`
+leaves its detached server groups running. On Windows, cleanup signals and waits
+for the direct child.
 
 The runner replaces supported market-data providers with fixtures and disables
 other providers. Treasury fixtures supply security terms and yield curves to the
