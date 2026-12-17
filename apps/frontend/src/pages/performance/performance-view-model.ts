@@ -52,6 +52,8 @@ export interface SelectedPerformanceItemData {
   selectedMetricReason: string | undefined;
   warningTerms: string[];
   annualizedReturn: number | null;
+  annualizedReturnLabel: string;
+  annualizedReturnShortLabel: string;
   secondaryReturn: number | null;
   secondaryReturnLabel: string;
   secondaryReturnShortLabel: string;
@@ -467,6 +469,22 @@ export function buildSelectedItemData({
       : []),
   ];
   const showSecondaryReturn = shownView !== otherView && (!isSymbol || benchmarkReplayed);
+  // The yearly rate is of the shown method; name it, as the other method's tile is.
+  // A benchmark's time-weighted view is its price return, which keeps the plain name.
+  const annualizedMethod =
+    shownView === "moneyWeighted" ? "mwr" : shownView === "twr" && !isSymbol ? "twr" : null;
+  const annualizedReturnLabel =
+    annualizedMethod === "mwr"
+      ? t("performance:metric.annualized_mwr")
+      : annualizedMethod === "twr"
+        ? t("performance:metric.annualized_twr")
+        : t("performance:metric.annualized_return");
+  const annualizedReturnShortLabel =
+    annualizedMethod === "mwr"
+      ? t("performance:metric.ann_mwr_short")
+      : annualizedMethod === "twr"
+        ? t("performance:metric.ann_twr_short")
+        : t("performance:metric.annualized_short");
   const secondaryReturnInfoText = otherBenchmarkPresentation
     ? otherBenchmarkPresentation.infoText
     : metricPresentation(otherView, t).infoText;
@@ -491,7 +509,7 @@ export function buildSelectedItemData({
         ]
       : []),
     {
-      label: t("performance:metric.annualized_return"),
+      label: annualizedReturnLabel,
       infoText: t(annualizedReturnInfo),
     },
     {
@@ -529,6 +547,8 @@ export function buildSelectedItemData({
       shouldDisplayAnnualizedPerformanceReturn(result)
         ? (presented?.annualized ?? null)
         : null,
+    annualizedReturnLabel,
+    annualizedReturnShortLabel,
     secondaryReturn: otherFigure.value,
     secondaryReturnLabel: otherFigure.label,
     secondaryReturnShortLabel: otherFigure.shortLabel,

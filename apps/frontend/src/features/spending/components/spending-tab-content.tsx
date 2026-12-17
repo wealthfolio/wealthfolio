@@ -314,6 +314,26 @@ function previousFullMonthRange(range: DateRange): DateRange | undefined {
   return monthRange(monthKeyFromParts(priorMonth));
 }
 
+/**
+ * This month so far against the same days of last month, as Insights compares it. A
+ * day past the end of last month stops at its end; a month ended compares in full.
+ */
+function previousMonthToDateRange(range: DateRange): DateRange | undefined {
+  if (!range.from || !range.to) return undefined;
+  const start = localDateParts(range.from);
+  const end = localDateParts(range.to);
+  const priorStart = addCalendarMonths({ year: start.year, month: start.month, day: 1 }, -1);
+  const priorLastDay = daysInCalendarMonth(priorStart.year, priorStart.month);
+  const monthEnded = end.day === daysInCalendarMonth(end.year, end.month);
+  return {
+    from: localDateFromParts(priorStart),
+    to: localDateFromParts({
+      ...priorStart,
+      day: monthEnded ? priorLastDay : Math.min(end.day, priorLastDay),
+    }),
+  };
+}
+
 function usesCalendarMonthComparison(selection: SpendingSelection) {
   return (
     selection.kind === "month" || (selection.kind === "period" && selection.code === "LAST_MONTH")
@@ -338,6 +358,9 @@ function priorRange(
   if (selection?.kind === "year") return yearRange(selection.year - 1);
   if (selection && usesCalendarMonthComparison(selection)) {
     return previousFullMonthRange(range);
+  }
+  if (selection?.kind === "period" && selection.code === "MTD") {
+    return previousMonthToDateRange(range);
   }
   const start = localDateParts(range.from);
   const end = localDateParts(range.to);

@@ -205,7 +205,7 @@
     "unrealized_pnl": "評価損益",
     "unrealized_pnl_desc": "保有中のポジションから生じる損益",
     "realized_pnl": "実現損益",
-    "realized_pnl_desc": "決済済みポジションから生じる損益",
+    "realized_pnl_desc": "決済済みポジションから生じる損益（取引手数料を差し引く前。手数料は「手数料」に表示）",
     "income": "収入",
     "income_desc": "受け取った配当と利息",
     "fx_effect": "為替影響",

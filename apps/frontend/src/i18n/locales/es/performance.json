@@ -206,7 +206,7 @@
     "unrealized_pnl": "G/P no realizada",
     "unrealized_pnl_desc": "Ganancia y pérdida de posiciones abiertas",
     "realized_pnl": "G/P realizada",
-    "realized_pnl_desc": "Ganancia y pérdida de posiciones cerradas",
+    "realized_pnl_desc": "Ganancia y pérdida de posiciones cerradas, antes de las comisiones de operación, que se muestran en Comisiones",
     "income": "Ingresos",
     "income_desc": "Dividendos e intereses recibidos",
     "fx_effect": "Efecto cambiario",

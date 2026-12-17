@@ -160,7 +160,7 @@ fn resolve_performance_scope_accounts(
         .clone();
     let resolved = state
         .portfolio_service
-        .resolve_account_scope(filter, &base)
+        .resolve_performance_account_scope(filter, &base)
         .map_err(crate::error::ApiError::from)?;
     let accounts_by_id = performance_accounts_by_id(state, &resolved.account_ids)?;
     let account_ids = performance_account_ids_from_map(&accounts_by_id, &resolved.account_ids);
@@ -300,7 +300,7 @@ async fn calculate_performance_summary(
             .clone();
         let resolved = state
             .portfolio_service
-            .resolve_account_scope(filter, &base)
+            .resolve_performance_account_scope(filter, &base)
             .map_err(crate::error::ApiError::from)?;
         let accounts_by_id = performance_accounts_by_id(&state, &resolved.account_ids)?;
         let account_ids = performance_account_ids_from_map(&accounts_by_id, &resolved.account_ids);

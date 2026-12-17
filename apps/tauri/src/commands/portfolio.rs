@@ -142,7 +142,7 @@ fn resolve_performance_scope_accounts(
     let account_filter = filter.into_account_filter()?;
     let resolved = state
         .portfolio_service()
-        .resolve_account_scope(&account_filter, &base_currency)
+        .resolve_performance_account_scope(&account_filter, &base_currency)
         .map_err(|e| e.to_string())?;
     let accounts_by_id = performance_accounts_by_id(state, &resolved.account_ids)?;
     let account_ids = performance_account_ids_from_map(&accounts_by_id, &resolved.account_ids);
@@ -928,7 +928,7 @@ pub async fn calculate_performance_summary(
         let account_filter = filter.into_account_filter()?;
         let resolved = context
             .portfolio_service()
-            .resolve_account_scope(&account_filter, &base_currency)
+            .resolve_performance_account_scope(&account_filter, &base_currency)
             .map_err(|e| e.to_string())?;
         let accounts_by_id = performance_accounts_by_id(context.as_ref(), &resolved.account_ids)?;
         let account_ids = performance_account_ids_from_map(&accounts_by_id, &resolved.account_ids);
