@@ -70,6 +70,7 @@
         "update_portfolio",
         "recalculate_portfolio",
         "calculate_accounts_simple_performance",
+        "get_us_cpi",
         "calculate_performance_history",
         "calculate_performance_summary",
         "get_performance_summaries",
