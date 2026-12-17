@@ -21,7 +21,10 @@ pub struct TotalReturn {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
 pub struct ReturnData {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub effective_date: Option<NaiveDate>,
     pub date: NaiveDate,
     pub value: Decimal,
 }
@@ -45,7 +48,7 @@ pub struct PerformancePeriod {
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct PerformanceReturnView {
-    /// A money-weighted return may open before the first close or end at a full withdrawal.
+    /// The return can start or end on a different date than the requested window.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub measurement_period: Option<PerformancePeriod>,
     pub period: Option<Decimal>,
@@ -586,6 +589,7 @@ mod tests {
                 money_weighted: PerformanceReturnView {
                     period: Some(Decimal::new(12, 2)),
                     series: vec![ReturnData {
+                        effective_date: NaiveDate::from_ymd_opt(2026, 6, 15),
                         date: NaiveDate::from_ymd_opt(2026, 6, 30).unwrap(),
                         value: Decimal::new(12, 2),
                     }],
@@ -639,6 +643,10 @@ mod tests {
         assert!(value.get("mode").is_none());
         assert!(value.get("series").is_none());
         assert_eq!(value["returns"]["moneyWeighted"]["period"], json!(0.12));
+        assert_eq!(
+            value["returns"]["moneyWeighted"]["series"][0]["effectiveDate"],
+            json!("2026-06-15")
+        );
         assert_eq!(
             value["returns"]["moneyWeighted"]["series"][0]["date"],
             json!("2026-06-30")

@@ -311,6 +311,7 @@ describe("PerformancePage comparisons", () => {
   });
 
   beforeEach(() => {
+    mocks.cpi.mockReset();
     mocks.settings = { timezone: "Asia/Shanghai" };
     mocks.mobile = false;
     mocks.nearScreen = false;
@@ -414,6 +415,34 @@ describe("PerformancePage comparisons", () => {
     await userEvent.click(screen.getByRole("button", { name: "Nominal" }));
     expect(last).toHaveTextContent("0.1");
     expect(mocks.cpi).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps undated holdings ROI nominal without requesting CPI", async () => {
+    mocks.performance.mockReturnValue({
+      data: [
+        {
+          ...resultWithWarning,
+          isHoldingsMode: true,
+          returns: {
+            twr: {},
+            moneyWeighted: {},
+            returnOnCost: {
+              period: 0.3,
+              series: [
+                { date: "2026-01-01", value: 0 },
+                { date: "2026-03-01", value: 0.3 },
+              ],
+            },
+          },
+        },
+      ],
+      errorMessages: [],
+    });
+    saveFirstChart([ALL_PORTFOLIO_ITEM]);
+    renderPage();
+    expect(await screen.findByTestId("last-return")).toHaveTextContent("0.3");
+    expect(screen.queryByRole("button", { name: /Real \(inflation-adjusted\)/ })).toBeNull();
+    expect(mocks.cpi).not.toHaveBeenCalled();
   });
 
   it("keeps the risk recovery on the nominal peak in Real mode", async () => {
