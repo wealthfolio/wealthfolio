@@ -309,5 +309,12 @@
     "choose_account": "계좌 또는 포트폴리오 선택",
     "change_account": "계좌 변경, 현재 {{name}}",
     "search_market": "시장 데이터에서 \"{{query}}\" 검색"
+  },
+  "inflation": {
+    "nominal": "명목",
+    "real": "실질(물가 상승률 반영)",
+    "returns": "미국 CPI {{month}}까지(FRED). 기간 수익률과 해당 그래프만 조정합니다.",
+    "balances": "미국 CPI {{month}}까지(FRED). 차트와 기간 변동만 조정합니다.",
+    "unavailable": "해당 기간의 CPI가 없어 명목 금액을 표시합니다."
   }
 }

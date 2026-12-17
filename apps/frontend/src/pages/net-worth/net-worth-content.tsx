@@ -1,3 +1,5 @@
+import { useInflationToggle } from "@/components/inflation-toggle";
+import { realBalances } from "@/lib/inflation";
 import { isValuationComplete } from "@/lib/valuation";
 import { useNetWorth, useNetWorthHistory } from "@/hooks/use-alternative-assets";
 import { usePortfolioAllocations } from "@/hooks/use-portfolio-allocations";
@@ -181,15 +183,26 @@ export function NetWorthContent() {
     );
   }, [longHistory, historyDates, periodCode, period.customYear]);
 
-  // Net worth change over the selected range, on the same baseline rules as the
-  // breakdown rows so the header and the table agree.
+  const firstDate = historyData?.every((point) => point.currency === "USD")
+    ? historyData[0]?.date
+    : undefined;
+  const { index, control: inflationControl } = useInflationToggle(firstDate, "balances");
+  const chartHistory = useMemo(
+    () => (index && historyData ? realBalances(historyData, index) : historyData),
+    [historyData, index],
+  );
+  // Only the chart and its period change use constant dollars. Cash flows and breakdowns stay nominal.
+  const changeHistory = useMemo(
+    () => (index ? parseHistory(chartHistory) : parsedHistory),
+    [index, chartHistory, parsedHistory],
+  );
   const netWorthChange = useMemo(
     () =>
       deriveChange(
-        parsedHistory.map((point) => point.netWorth),
+        changeHistory.map((point) => point.netWorth),
         false,
       ),
-    [parsedHistory],
+    [changeHistory],
   );
 
   // Show percentages and multiples for positive starts and nonnegative ends.
@@ -260,6 +273,7 @@ export function NetWorthContent() {
     <div className="flex min-h-full flex-col">
       {/* Top section: Net Worth value */}
       <div className="px-4 pt-2 pb-6 md:px-6 md:pb-2 lg:px-8">
+        {inflationControl}
         <div className="flex items-start gap-2">
           <div className="min-w-0">
             <div
@@ -362,8 +376,8 @@ export function NetWorthContent() {
             <div className="flex h-full items-center justify-center">
               <Skeleton className="h-full w-full" />
             </div>
-          ) : historyData && historyData.length > 0 ? (
-            <NetWorthChart data={historyData} isLoading={isHistoryLoading} />
+          ) : chartHistory && chartHistory.length > 0 ? (
+            <NetWorthChart data={chartHistory} isLoading={isHistoryLoading} />
           ) : (
             <div className="flex h-full flex-col items-center justify-center">
               <Icons.TrendingUp className="text-muted-foreground/30 mb-3 h-12 w-12" />

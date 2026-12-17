@@ -309,5 +309,12 @@
     "choose_account": "口座またはポートフォリオを選択",
     "change_account": "口座を変更（現在: {{name}}）",
     "search_market": "市場データで「{{query}}」を検索"
+  },
+  "inflation": {
+    "nominal": "名目",
+    "real": "実質（インフレ調整後）",
+    "returns": "米国CPIは{{month}}まで（FRED）。期間収益率とその推移のみを調整します。",
+    "balances": "米国CPIは{{month}}まで（FRED）。グラフと期間中の増減のみを調整します。",
+    "unavailable": "この期間のCPIを取得できないため、名目値を表示します。"
   }
 }

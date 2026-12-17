@@ -19,6 +19,7 @@ import { ALL_PORTFOLIO_ITEM } from "./performance-selection";
 
 const mocks = vi.hoisted(() => ({
   performance: vi.fn(),
+  cpi: vi.fn(),
   getAccounts: vi.fn(),
   settings: { timezone: "Asia/Shanghai" } as { timezone: string } | null,
   mobile: false,
@@ -29,7 +30,7 @@ const mocks = vi.hoisted(() => ({
 vi.mock("@/lib/settings-provider", () => ({
   useSettingsContext: () => ({ settings: mocks.settings }),
 }));
-vi.mock("@/adapters", () => ({ getAccounts: mocks.getAccounts }));
+vi.mock("@/adapters", () => ({ getUsCpi: mocks.cpi, getAccounts: mocks.getAccounts }));
 vi.mock("@/hooks/use-portfolios", () => ({
   usePortfolios: () => ({ data: [{ id: "p", name: "Retirement" }] }),
 }));
@@ -59,6 +60,7 @@ vi.mock("@/components/performance-chart", async (importOriginal) => {
     PerformanceChart: (props: Parameters<typeof actual.PerformanceChart>[0]) => (
       <>
         <actual.PerformanceChart {...props} />
+        <output data-testid="last-return">{props.data[0]?.returns.at(-1)?.value}</output>
         {["2026-01-15", "2026-02-15"].map((date) => (
           <button key={date} onClick={() => props.onScrub?.(date)}>
             {`scrub ${date}`}
@@ -175,6 +177,10 @@ vi.mock("@wealthfolio/ui", async (importOriginal) => {
   const Container = ({ children }: { children: ReactNode }) => <div>{children}</div>;
   return {
     ...actual,
+    // jsdom lacks the NumberFlow animation lifecycle when CPI changes the value.
+    GainPercent: (props: Parameters<typeof actual.GainPercent>[0]) => (
+      <actual.GainPercent {...props} animated={false} />
+    ),
     Carousel: Container,
     CarouselContent: Container,
     CarouselItem: Container,
@@ -326,7 +332,13 @@ describe("PerformancePage comparisons", () => {
       saveFirstChart([brokerageItem]);
       const huge = { period: 2196, annualized: null, series: [] };
       mocks.performance.mockReturnValue({
-        data: [{ ...resultWithWarning, id: "a", returns: { twr: huge, moneyWeighted: huge } }],
+        data: [
+          {
+            ...resultWithWarning,
+            id: "a",
+            returns: { ...resultWithWarning.returns, twr: huge, moneyWeighted: huge },
+          },
+        ],
         isLoading: false,
         hasErrors: false,
         errorMessages: [],
@@ -353,6 +365,7 @@ describe("PerformancePage comparisons", () => {
       ...resultWithWarning,
       id,
       returns: {
+        ...resultWithWarning.returns,
         twr: { period, annualized: null, series: [] },
         moneyWeighted: { period, annualized: null, series: [] },
       },
@@ -369,6 +382,38 @@ describe("PerformancePage comparisons", () => {
     await userEvent.click(within(table).getByRole("button", { name: "+219,600.00%" }));
     expect(await screen.findByRole("dialog")).toHaveTextContent("+219,600.00%");
     expect(JSON.parse(localStorage.getItem("performance:selectedItemId") ?? "null")).toBe("a");
+  });
+
+  it("adjusts the USD curve only on request and restores the nominal data", async () => {
+    mocks.cpi.mockResolvedValue({ "2026-01": 100, "2026-03": 105 });
+    mocks.performance.mockReturnValue({
+      data: [
+        {
+          ...resultWithWarning,
+          returns: {
+            ...resultWithWarning.returns,
+            twr: {
+              period: 0.1,
+              series: [
+                { date: "2026-01-01", value: 0 },
+                { date: "2026-03-01", value: 0.1 },
+              ],
+            },
+          },
+        },
+      ],
+      errorMessages: [],
+    });
+    saveFirstChart([ALL_PORTFOLIO_ITEM]);
+    renderPage();
+    const last = await screen.findByTestId("last-return");
+    expect(last).toHaveTextContent("0.1");
+    expect(mocks.cpi).not.toHaveBeenCalled();
+    await userEvent.click(screen.getByRole("button", { name: /Real \(inflation-adjusted\)/ }));
+    await waitFor(() => expect(Number(last.textContent)).toBeCloseTo(1.1 / 1.05 - 1));
+    await userEvent.click(screen.getByRole("button", { name: "Nominal" }));
+    expect(last).toHaveTextContent("0.1");
+    expect(mocks.cpi).toHaveBeenCalledTimes(1);
   });
 
   it("shows the highlighted line's range on a phone only once that line has started", async () => {

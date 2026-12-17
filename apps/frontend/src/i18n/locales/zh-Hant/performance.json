@@ -309,5 +309,12 @@
     "choose_account": "選擇帳戶或投資組合",
     "change_account": "變更帳戶，目前為 {{name}}",
     "search_market": "在市場資料中搜尋「{{query}}」"
+  },
+  "inflation": {
+    "nominal": "名目",
+    "real": "實質（經通膨調整）",
+    "returns": "美國 CPI 資料截至 {{month}}（FRED）。僅調整期間報酬率及其曲線。",
+    "balances": "美國 CPI 資料截至 {{month}}（FRED）。僅調整圖表和期間變化。",
+    "unavailable": "無法取得該期間的 CPI，顯示名目值。"
   }
 }
