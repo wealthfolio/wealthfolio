@@ -23,6 +23,7 @@ import { useEffectOnChange } from "@/hooks/use-effect-on-change";
 import { HoldingType } from "@/lib/constants";
 import type {
   AccountScope,
+  HoldingTypeFilter,
   TaxonomyAllocation,
   CategoryAllocation,
   HoldingSummary,
@@ -36,17 +37,26 @@ interface AllocationDetailSheetProps {
   onOpenChange: (open: boolean) => void;
   allocation?: TaxonomyAllocation;
   accountFilter: AccountScope;
+  /** Lists only holdings of these types; omit to list every holding. */
+  holdingTypes?: HoldingTypeFilter;
   baseCurrency: string;
   initialCategoryId?: string | null;
 }
 
-type HoldingsByAllocationQueryKey = readonly [string, AccountScope, string, string];
+type HoldingsByAllocationQueryKey = readonly [
+  string,
+  AccountScope,
+  string,
+  string,
+  HoldingTypeFilter | null,
+];
 
 export function AllocationDetailSheet({
   isOpen,
   onOpenChange,
   allocation,
   accountFilter,
+  holdingTypes,
   baseCurrency,
   initialCategoryId,
 }: AllocationDetailSheetProps) {
@@ -109,6 +119,7 @@ export function AllocationDetailSheet({
     accountFilter,
     taxonomyId,
     categoryId,
+    holdingTypes ?? null,
   ];
 
   // Fetch holdings for the selected category
@@ -121,8 +132,13 @@ export function AllocationDetailSheet({
   } = useQuery({
     queryKey: holdingsQueryKey,
     queryFn: ({ queryKey }) => {
-      const [, filter, selectedTaxonomyId, selectedCategoryId] = queryKey;
-      return getHoldingsByAllocation(filter, selectedTaxonomyId, selectedCategoryId);
+      const [, filter, selectedTaxonomyId, selectedCategoryId, selectedHoldingTypes] = queryKey;
+      return getHoldingsByAllocation(
+        filter,
+        selectedTaxonomyId,
+        selectedCategoryId,
+        selectedHoldingTypes ?? undefined,
+      );
     },
     enabled: !!categoryId && !!taxonomyId,
     staleTime: 30000,

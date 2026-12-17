@@ -47,6 +47,7 @@ interface SetupOptions {
   language?: string;
   accounts?: Account[];
   accountValuations?: AccountValueSource[];
+  accountsUnavailableMessage?: string;
 }
 
 async function setup(
@@ -55,6 +56,7 @@ async function setup(
     language = "zh",
     accounts = [{ id: "account-1", name: "Equity" } as Account],
     accountValuations = [{ accountId: "account-1", totalValueBase: 100 }],
+    accountsUnavailableMessage,
   }: SetupOptions = {},
 ) {
   const i18n = createInstance();
@@ -77,6 +79,7 @@ async function setup(
         holdings={[]}
         accounts={accounts}
         accountValuations={accountValuations}
+        accountsUnavailableMessage={accountsUnavailableMessage}
         currency="USD"
         onOpenAllocation={onOpenAllocation}
       />
@@ -265,4 +268,25 @@ describe("PortfolioExplorer collapsed row counts", () => {
       }
     },
   );
+});
+
+describe("PortfolioExplorer unavailable accounts", () => {
+  it("shows the message instead of account rows and keeps other lenses", async () => {
+    const { i18n } = await setup(allocations(), {
+      language: "en",
+      accountsUnavailableMessage: "Not filtered",
+    });
+
+    fireEvent.click(
+      screen.getByRole("button", { name: i18n.t("insights:insights.explorer.lens_accounts") }),
+    );
+    expect(screen.getByText("Not filtered")).toBeInTheDocument();
+    expect(screen.queryByText("Equity")).toBeNull();
+
+    fireEvent.click(
+      screen.getByRole("button", { name: i18n.t("insights:insights.explorer.lens_allocation") }),
+    );
+    expect(screen.queryByText("Not filtered")).toBeNull();
+    expect(screen.getAllByText("Fixed Income").length).toBeGreaterThan(0);
+  });
 });

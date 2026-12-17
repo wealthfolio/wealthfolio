@@ -13,8 +13,8 @@ use crate::portfolio::holdings::{Holding, HoldingSummary, HoldingType, HoldingsS
 use crate::taxonomies::{AssetTaxonomyAssignment, Category, TaxonomyServiceTrait};
 
 use super::{
-    AllocationHoldings, CategoryAllocation, HoldingAllocationContribution, PortfolioAllocations,
-    TaxonomyAllocation, TaxonomyHoldingContributions,
+    AllocationHoldings, CategoryAllocation, HoldingAllocationContribution, HoldingTypeFilter,
+    PortfolioAllocations, TaxonomyAllocation, TaxonomyHoldingContributions,
 };
 
 const CUSTOM_GROUPS_TAXONOMY_ID: &str = "custom_groups";
@@ -53,11 +53,13 @@ struct HoldingTaxonomyShare {
 /// Trait for allocation service.
 #[async_trait]
 pub trait AllocationServiceTrait: Send + Sync {
-    /// Computes portfolio allocations for a real account.
+    /// Computes portfolio allocations for a real account. `type_filter` narrows the holdings
+    /// counted; `None` counts them all.
     async fn get_portfolio_allocations(
         &self,
         account_id: &str,
         base_currency: &str,
+        type_filter: Option<&HoldingTypeFilter>,
     ) -> Result<PortfolioAllocations>;
 
     /// Computes portfolio allocations aggregated across multiple accounts (portfolio filter).
@@ -66,6 +68,7 @@ pub trait AllocationServiceTrait: Send + Sync {
         account_ids: &[String],
         base_currency: &str,
         aggregated_account_id: &str,
+        type_filter: Option<&HoldingTypeFilter>,
     ) -> Result<PortfolioAllocations>;
 
     /// Returns holdings filtered by a taxonomy category with full category metadata.
@@ -76,6 +79,7 @@ pub trait AllocationServiceTrait: Send + Sync {
         base_currency: &str,
         taxonomy_id: &str,
         category_id: &str,
+        type_filter: Option<&HoldingTypeFilter>,
     ) -> Result<AllocationHoldings>;
 
     /// Returns holdings by allocation aggregated across multiple accounts.
@@ -86,6 +90,7 @@ pub trait AllocationServiceTrait: Send + Sync {
         taxonomy_id: &str,
         category_id: &str,
         aggregated_account_id: &str,
+        type_filter: Option<&HoldingTypeFilter>,
     ) -> Result<AllocationHoldings>;
 
     /// Returns weighted holding contributions for every category in a taxonomy.
@@ -1209,11 +1214,13 @@ impl AllocationServiceTrait for AllocationService {
         &self,
         account_id: &str,
         base_currency: &str,
+        type_filter: Option<&HoldingTypeFilter>,
     ) -> Result<PortfolioAllocations> {
         let holdings = self
             .holdings_service
             .get_holdings(account_id, base_currency)
             .await?;
+        let holdings = HoldingTypeFilter::apply(type_filter, holdings);
         self.compute_allocations_from_holdings(&holdings, base_currency, &[account_id.to_string()])
             .await
     }
@@ -1223,6 +1230,7 @@ impl AllocationServiceTrait for AllocationService {
         account_ids: &[String],
         base_currency: &str,
         aggregated_account_id: &str,
+        type_filter: Option<&HoldingTypeFilter>,
     ) -> Result<PortfolioAllocations> {
         let cash_overrides = self.load_cash_overrides(account_ids);
         let holdings = self
@@ -1233,6 +1241,7 @@ impl AllocationServiceTrait for AllocationService {
                 &cash_overrides,
             )
             .await?;
+        let holdings = HoldingTypeFilter::apply(type_filter, holdings);
         self.compute_allocations_from_holdings(&holdings, base_currency, account_ids)
             .await
     }
@@ -1243,11 +1252,13 @@ impl AllocationServiceTrait for AllocationService {
         base_currency: &str,
         taxonomy_id: &str,
         category_id: &str,
+        type_filter: Option<&HoldingTypeFilter>,
     ) -> Result<AllocationHoldings> {
         let holdings = self
             .holdings_service
             .get_holdings(account_id, base_currency)
             .await?;
+        let holdings = HoldingTypeFilter::apply(type_filter, holdings);
         let overrides = self.load_cash_overrides(&[account_id.to_string()]);
         self.compute_holdings_by_allocation_from_holdings(
             &holdings,
@@ -1266,6 +1277,7 @@ impl AllocationServiceTrait for AllocationService {
         taxonomy_id: &str,
         category_id: &str,
         aggregated_account_id: &str,
+        type_filter: Option<&HoldingTypeFilter>,
     ) -> Result<AllocationHoldings> {
         let overrides = self.load_cash_overrides(account_ids);
         let holdings = if Self::should_load_cash_detail_by_account(taxonomy_id, category_id) {
@@ -1280,6 +1292,7 @@ impl AllocationServiceTrait for AllocationService {
             )
             .await?
         };
+        let holdings = HoldingTypeFilter::apply(type_filter, holdings);
         self.compute_holdings_by_allocation_from_holdings(
             &holdings,
             base_currency,
@@ -3297,5 +3310,183 @@ mod tests {
             .find(|c| c.category_id == "FIXED_INCOME");
         assert!(fi.is_some(), "all sources agree → FIXED_INCOME");
         assert_eq!(fi.unwrap().value, dec!(10000));
+    }
+
+    struct StaticHoldings(Vec<Holding>);
+
+    #[async_trait]
+    impl HoldingsServiceTrait for StaticHoldings {
+        async fn get_holdings(&self, _: &str, _: &str) -> Result<Vec<Holding>> {
+            Ok(self.0.clone())
+        }
+        async fn get_asset_lot_view(
+            &self,
+            _: &str,
+            _: bool,
+        ) -> Result<Vec<crate::lots::AssetLotView>> {
+            unimplemented!()
+        }
+        async fn get_holdings_for_accounts(
+            &self,
+            _: &[String],
+            _: &str,
+            _: &str,
+        ) -> Result<Vec<Holding>> {
+            Ok(self.0.clone())
+        }
+        async fn get_holding(&self, _: &str, _: &str, _: &str) -> Result<Option<Holding>> {
+            unimplemented!()
+        }
+        async fn holdings_from_snapshot(
+            &self,
+            _: &crate::portfolio::snapshot::AccountStateSnapshot,
+            _: &str,
+        ) -> Result<Vec<Holding>> {
+            unimplemented!()
+        }
+    }
+
+    fn make_typed_holding(asset_id: &str, asset_type: &str, base_value: Decimal) -> Holding {
+        let mut holding = make_holding(asset_id, base_value);
+        if let Some(instrument) = holding.instrument.as_mut() {
+            instrument.classifications = Some(crate::assets::AssetClassifications {
+                asset_type: Some(make_category_for_taxonomy(
+                    "instrument_type",
+                    asset_type,
+                    None,
+                )),
+                ..Default::default()
+            });
+        }
+        holding
+    }
+
+    fn category_total(allocation: &TaxonomyAllocation) -> Decimal {
+        allocation.categories.iter().map(|c| c.value).sum()
+    }
+
+    fn equities_only() -> HoldingTypeFilter {
+        HoldingTypeFilter {
+            asset_types: vec!["EQUITY".to_string()],
+            include_cash: false,
+        }
+    }
+
+    fn typed_holdings_service() -> AllocationService {
+        let holdings = vec![
+            make_typed_holding("STOCK", "EQUITY", dec!(600)),
+            make_typed_holding("BOND", "BOND", dec!(400)),
+            make_holding("UNTYPED", dec!(100)),
+            make_cash_holding("USD", dec!(50)),
+        ];
+        let taxonomies = StaticTaxonomies {
+            taxonomies: vec![TaxonomyWithCategories {
+                taxonomy: make_taxonomy("regions", "Regions", true),
+                categories: vec![make_category("EUROPE", None), make_category("US", None)],
+            }],
+            assignments_by_asset: HashMap::from([
+                (
+                    "STOCK".to_string(),
+                    vec![make_assignment("STOCK", "regions", "EUROPE", 10000)],
+                ),
+                (
+                    "BOND".to_string(),
+                    vec![make_assignment("BOND", "regions", "US", 10000)],
+                ),
+                (
+                    "UNTYPED".to_string(),
+                    vec![make_assignment("UNTYPED", "regions", "US", 10000)],
+                ),
+            ]),
+        };
+        AllocationService::new(Arc::new(StaticHoldings(holdings)), Arc::new(taxonomies))
+    }
+
+    #[test]
+    fn holding_type_filter_keeps_chosen_types_and_cash_only_when_asked() {
+        let stock = make_typed_holding("STOCK", "EQUITY", dec!(1));
+        let bond = make_typed_holding("BOND", "BOND", dec!(1));
+        let untyped = make_holding("UNTYPED", dec!(1));
+        let cash = make_cash_holding("USD", dec!(1));
+        // A property manually classified as an ETF is still an alternative asset.
+        let mut property = make_typed_holding("HOUSE", "ETF", dec!(1));
+        property.holding_type = HoldingType::AlternativeAsset;
+
+        let filter = equities_only();
+        assert!(filter.matches(&stock));
+        assert!(!filter.matches(&bond));
+        assert!(!filter.matches(&untyped));
+        assert!(!filter.matches(&cash));
+
+        let etfs = HoldingTypeFilter {
+            asset_types: vec!["ETF".to_string()],
+            include_cash: true,
+        };
+        assert!(!etfs.matches(&property));
+
+        let cash_only = HoldingTypeFilter {
+            asset_types: vec![],
+            include_cash: true,
+        };
+        assert!(cash_only.matches(&cash));
+        assert!(!cash_only.matches(&stock));
+
+        let all = vec![stock, bond, untyped, cash];
+        assert_eq!(HoldingTypeFilter::apply(None, all.clone()).len(), 4);
+        assert_eq!(HoldingTypeFilter::apply(Some(&filter), all).len(), 1);
+    }
+
+    #[tokio::test]
+    async fn allocations_count_only_the_filtered_holding_types() {
+        let svc = typed_holdings_service();
+
+        let unfiltered = svc
+            .get_portfolio_allocations("acc", "USD", None)
+            .await
+            .unwrap();
+        assert_eq!(category_total(&unfiltered.regions), dec!(1100));
+
+        let filtered = svc
+            .get_portfolio_allocations("acc", "USD", Some(&equities_only()))
+            .await
+            .unwrap();
+        assert_eq!(category_total(&filtered.regions), dec!(600));
+        assert_eq!(filtered.regions.categories.len(), 1);
+        assert_eq!(filtered.regions.categories[0].category_id, "EUROPE");
+        assert_eq!(filtered.regions.categories[0].percentage, dec!(100));
+
+        let aggregated = svc
+            .get_portfolio_allocations_for_accounts(
+                &["acc".to_string(), "acc2".to_string()],
+                "USD",
+                "all",
+                Some(&equities_only()),
+            )
+            .await
+            .unwrap();
+        assert_eq!(category_total(&aggregated.regions), dec!(600));
+    }
+
+    #[tokio::test]
+    async fn holdings_by_allocation_lists_only_the_filtered_holding_types() {
+        let svc = typed_holdings_service();
+
+        let unfiltered = svc
+            .get_holdings_by_allocation("acc", "USD", "regions", "US", None)
+            .await
+            .unwrap();
+        assert_eq!(unfiltered.holdings.len(), 2);
+
+        let bonds = HoldingTypeFilter {
+            asset_types: vec!["BOND".to_string()],
+            include_cash: false,
+        };
+        let filtered = svc
+            .get_holdings_by_allocation("acc", "USD", "regions", "US", Some(&bonds))
+            .await
+            .unwrap();
+        assert_eq!(filtered.holdings.len(), 1);
+        assert_eq!(filtered.holdings[0].symbol, "BOND");
+        assert_eq!(filtered.total_value, dec!(400));
     }
 }

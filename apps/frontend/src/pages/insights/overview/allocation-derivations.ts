@@ -4,8 +4,10 @@ import type {
   CategoryAllocation,
   CurrentValuationSummary,
   Holding,
+  ValuationStatus,
 } from "@/lib/types";
 import { namedChildren } from "@/lib/allocation-children";
+import { isValuationComplete } from "@/lib/valuation";
 import { chartSliceColor, type FormattingApi } from "@wealthfolio/ui";
 
 export const OTHER_COLOR = "var(--chart-stone)";
@@ -112,6 +114,30 @@ function computeHoldingsUnrealizedPnl(holdings: Holding[]): number | null {
   return total;
 }
 
+/**
+ * Whether the value strip has to show its figures as unavailable. Unfiltered, it shows the
+ * valuation summary, so the summary decides. A type-filtered strip sums the holdings instead, so
+ * it also needs every account's holdings and a base value on each one: a missing one is unknown,
+ * not zero.
+ */
+export function isValueStripUnavailable({
+  summaryStatus,
+  isTypeFiltered,
+  isHoldingsResponseComplete,
+  holdings,
+}: {
+  summaryStatus?: ValuationStatus;
+  isTypeFiltered: boolean;
+  isHoldingsResponseComplete: boolean;
+  holdings: Holding[];
+}): boolean {
+  if (!isValuationComplete(summaryStatus)) return true;
+  if (!isTypeFiltered) return false;
+  return (
+    !isHoldingsResponseComplete || holdings.some((holding) => holding.marketValue?.base == null)
+  );
+}
+
 export function computeValueStrip(holdings: Holding[], accounts: Account[]): ValueStripData {
   let total = 0;
   let cash = 0;
@@ -122,7 +148,12 @@ export function computeValueStrip(holdings: Holding[], accounts: Account[]): Val
   for (const holding of holdings) {
     const base = num(holding.marketValue?.base);
     total += base;
-    if (holding.accountId) accountIds.add(holding.accountId);
+    // Aggregated holdings carry a synthetic accountId; their accounts are in sourceAccountIds.
+    if (holding.sourceAccountIds?.length) {
+      for (const accountId of holding.sourceAccountIds) accountIds.add(accountId);
+    } else if (holding.accountId) {
+      accountIds.add(holding.accountId);
+    }
     const currency = holding.localCurrency || holding.baseCurrency;
     byCurrency.set(currency, (byCurrency.get(currency) ?? 0) + base);
 
