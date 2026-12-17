@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 
 import enHealth from "@/i18n/locales/en/health.json";
 import frHealth from "@/i18n/locales/fr/health.json";
+import itHealth from "@/i18n/locales/it/health.json";
 import jaHealth from "@/i18n/locales/ja/health.json";
 import koHealth from "@/i18n/locales/ko/health.json";
 import zhHealth from "@/i18n/locales/zh/health.json";
@@ -11,6 +12,9 @@ import zhHantHealth from "@/i18n/locales/zh-Hant/health.json";
 import type { EngineActivityIssue } from "@/lib/types";
 import enSettings from "@/i18n/locales/en/settings.json";
 import frSettings from "@/i18n/locales/fr/settings.json";
+import itSettings from "@/i18n/locales/it/settings.json";
+import koSettings from "@/i18n/locales/ko/settings.json";
+import zhHantSettings from "@/i18n/locales/zh-Hant/settings.json";
 import {
   translateActivityReason,
   translateDiagnosticText,
@@ -194,6 +198,22 @@ describe("diagnostic copy translations", () => {
     expect(
       translateDiagnosticText(t, diagnostic("stale_manual_valuation", { days: 90 }), "explanation"),
     ).toContain("90 jours");
+    expect(
+      translateDiagnosticText(t, diagnostic("quote_sync_failed"), "explanation"),
+    ).not.toContain("plusieurs reprises");
+    expect(
+      translateDiagnosticText(t, diagnostic("stale_fx_rate_outdated"), "explanation"),
+    ).not.toContain("3 jours");
+  });
+
+  it.each([
+    ["it", itHealth, itSettings],
+    ["ko", koHealth, koSettings],
+    ["zh-Hant", zhHantHealth, zhHantSettings],
+  ])("uses the actual Settings button name in %s", (_locale, health, settings) => {
+    expect(health.diagnostics.preferred_provider_turned_off.explanation).toContain(
+      settings.market_data_page.add_provider,
+    );
   });
 
   it("interpolates the same localized provider name as the issue", async () => {

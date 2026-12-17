@@ -260,7 +260,7 @@ impl FxIntegrityCheck {
                     .param("count", count as u32)
                     .title(title)
                     .message(
-                        "Some exchange rates haven't been updated in over 3 days. Currency conversions may be inaccurate.",
+                        "Some exchange rates haven't been updated recently. Currency conversions may be inaccurate.",
                     )
                     .affected_count(count as u32)
                     .affected_mv_pct(mv_pct)
@@ -269,7 +269,7 @@ impl FxIntegrityCheck {
                         "STALE_FX_RATE",
                         "stale_fx_rate_outdated",
                         "Outdated exchange rate",
-                        "These exchange rates are more than 3 days old, so currency conversions \
+                        "These exchange rates are out of date, so currency conversions \
                          for the affected holdings may be inaccurate.",
                         NavigateAction::to_market_data(),
                     )])
@@ -636,6 +636,33 @@ mod tests {
                 }
             );
         }
+    }
+
+    #[test]
+    fn stale_fx_copy_does_not_assume_three_days() {
+        let ctx = HealthContext::with_timestamp(
+            HealthConfig {
+                fx_stale_warning_hours: 12,
+                fx_stale_critical_hours: 24,
+                ..HealthConfig::default()
+            },
+            "USD",
+            100_000.0,
+            at("2026-10-28T12:00:00Z"),
+        );
+        let pair = FxPairInfo {
+            pair_id: "EUR:USD".to_string(),
+            from_currency: "EUR".to_string(),
+            to_currency: "USD".to_string(),
+            affected_mv: Some(10_000.0),
+            latest_quote_time: Some(ctx.now - Duration::hours(25)),
+        };
+        let issues = FxIntegrityCheck::new().analyze(&[pair], &ctx);
+        assert_eq!(issues[0].severity, Severity::Error);
+        assert!(!issues[0].message.contains("3 days"));
+        assert!(!issues[0].diagnostics.as_ref().unwrap()[0]
+            .explanation
+            .contains("3 days"));
     }
 
     #[test]

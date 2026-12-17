@@ -6,7 +6,7 @@
     },
     "quote_sync_failed": {
       "title": "Falla la sincronización de precios",
-      "explanation": "Estos activos no han podido sincronizar un precio varias veces. Puede ser un problema temporal del proveedor, o puede que haya que corregir el símbolo o el proveedor."
+      "explanation": "Estos activos no han podido sincronizar un precio. Puede ser un problema temporal del proveedor, o puede que haya que corregir el símbolo o el proveedor."
     },
     "preferred_provider_turned_off": {
       "title": "{{provider}} está desactivado",
@@ -38,7 +38,7 @@
     },
     "stale_fx_rate_outdated": {
       "title": "Tipo de cambio desactualizado",
-      "explanation": "Estos tipos de cambio tienen más de 3 días de antigüedad; las conversiones de las posiciones afectadas pueden ser inexactas."
+      "explanation": "Estos tipos de cambio están desactualizados; las conversiones de las posiciones afectadas pueden ser inexactas."
     },
     "stale_fx_rate_warning": {
       "title": "Es necesario actualizar el tipo de cambio",
@@ -174,7 +174,7 @@
       "title_one": "Tipo de cambio desactualizado",
       "title_other": "Tipos de cambio desactualizados en {{count}} divisas",
       "title_many": "Tipos de cambio desactualizados en {{count}} divisas",
-      "message": "Algunos tipos de cambio no se han actualizado en más de 3 días. Las conversiones de divisas pueden ser inexactas."
+      "message": "Algunos tipos de cambio no se han actualizado recientemente. Las conversiones de divisas pueden ser inexactas."
     },
     "fx_stale_warning": {
       "title_one": "Es necesario actualizar el tipo de cambio",

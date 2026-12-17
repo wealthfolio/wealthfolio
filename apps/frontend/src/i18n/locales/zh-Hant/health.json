@@ -6,11 +6,11 @@
     },
     "quote_sync_failed": {
       "title": "價格同步失敗",
-      "explanation": "這些資產多次同步價格失敗。可能是供應商的暫時問題，也可能需要更正代號或供應商。"
+      "explanation": "這些資產同步價格失敗。可能是供應商的暫時問題，也可能需要更正代號或供應商。"
     },
     "preferred_provider_turned_off": {
       "title": "{{provider}} 已停用",
-      "explanation": "價格同步失敗。偏好的供應商 {{provider}} 目前已停用。請在市場資料設定的「新增供應商」中啟用，再重試。"
+      "explanation": "價格同步失敗。偏好的供應商 {{provider}} 目前已停用。請在市場資料設定的「新增資料來源」中啟用，再重試。"
     },
     "price_missing_manual_valuation": {
       "title": "缺少手動估值",
@@ -38,7 +38,7 @@
     },
     "stale_fx_rate_outdated": {
       "title": "匯率已過期",
-      "explanation": "這些匯率已超過 3 天，受影響部位的幣別換算可能不準確。"
+      "explanation": "這些匯率已過期，受影響部位的幣別換算可能不準確。"
     },
     "stale_fx_rate_warning": {
       "title": "需要更新匯率",
@@ -167,7 +167,7 @@
     "fx_stale_error": {
       "title_one": "匯率已過期",
       "title_other": "{{count}} 種幣別的匯率已過期",
-      "message": "部分匯率已超過 3 天未更新。幣別換算可能不準確。"
+      "message": "部分匯率近期未更新。幣別換算可能不準確。"
     },
     "fx_stale_warning": {
       "title_one": "需要更新匯率",

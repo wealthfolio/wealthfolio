@@ -6,11 +6,11 @@
     },
     "quote_sync_failed": {
       "title": "가격 동기화 실패",
-      "explanation": "이 자산들은 가격 동기화에 반복해서 실패했습니다. 제공업체의 일시적인 문제이거나 심볼 또는 제공업체를 수정해야 할 수 있습니다."
+      "explanation": "이 자산들은 가격 동기화에 실패했습니다. 제공업체의 일시적인 문제이거나 심볼 또는 제공업체를 수정해야 할 수 있습니다."
     },
     "preferred_provider_turned_off": {
       "title": "{{provider}}이(가) 꺼져 있음",
-      "explanation": "가격 동기화에 실패했습니다. 선호 제공업체인 {{provider}}이(가) 현재 꺼져 있습니다. 시장 데이터 설정의 '제공업체 추가'에서 켠 다음 다시 시도하세요."
+      "explanation": "가격 동기화에 실패했습니다. 선호 제공업체인 {{provider}}이(가) 현재 꺼져 있습니다. 시장 데이터 설정의 '제공자 추가'에서 켠 다음 다시 시도하세요."
     },
     "price_missing_manual_valuation": {
       "title": "수동 평가액 누락",
@@ -38,7 +38,7 @@
     },
     "stale_fx_rate_outdated": {
       "title": "환율이 오래됨",
-      "explanation": "이 환율들은 3일 넘게 오래되어 영향을 받는 보유 종목의 통화 환산이 부정확할 수 있습니다."
+      "explanation": "이 환율들은 오래되어 영향을 받는 보유 종목의 통화 환산이 부정확할 수 있습니다."
     },
     "stale_fx_rate_warning": {
       "title": "환율 업데이트 필요",
@@ -167,7 +167,7 @@
     "fx_stale_error": {
       "title_one": "환율 정보가 오래됨",
       "title_other": "통화 {{count}}개의 환율 정보가 오래됨",
-      "message": "일부 환율이 3일 넘게 업데이트되지 않았습니다. 통화 환산이 부정확할 수 있습니다."
+      "message": "일부 환율이 최근에 업데이트되지 않았습니다. 통화 환산이 부정확할 수 있습니다."
     },
     "fx_stale_warning": {
       "title_one": "환율 업데이트 필요",

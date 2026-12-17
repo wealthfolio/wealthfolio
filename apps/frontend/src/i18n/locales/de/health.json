@@ -6,7 +6,7 @@
     },
     "quote_sync_failed": {
       "title": "Kurssynchronisierung schlägt fehl",
-      "explanation": "Die Synchronisierung eines Kurses für diese Vermögenswerte ist wiederholt fehlgeschlagen. Das kann ein vorübergehendes Anbieterproblem sein, oder Symbol bzw. Anbieter müssen korrigiert werden."
+      "explanation": "Die Synchronisierung eines Kurses für diese Vermögenswerte ist fehlgeschlagen. Das kann ein vorübergehendes Anbieterproblem sein, oder Symbol bzw. Anbieter müssen korrigiert werden."
     },
     "preferred_provider_turned_off": {
       "title": "{{provider}} ist deaktiviert",
@@ -38,7 +38,7 @@
     },
     "stale_fx_rate_outdated": {
       "title": "Veralteter Wechselkurs",
-      "explanation": "Diese Wechselkurse sind mehr als 3 Tage alt. Währungsumrechnungen für die betroffenen Positionen können daher ungenau sein."
+      "explanation": "Diese Wechselkurse sind veraltet. Währungsumrechnungen für die betroffenen Positionen können daher ungenau sein."
     },
     "stale_fx_rate_warning": {
       "title": "Wechselkursaktualisierung erforderlich",
@@ -167,7 +167,7 @@
     "fx_stale_error": {
       "title_one": "Veralteter Wechselkurs",
       "title_other": "Veraltete Wechselkurse für {{count}} Währungen",
-      "message": "Einige Wechselkurse wurden seit mehr als 3 Tagen nicht aktualisiert. Währungsumrechnungen sind möglicherweise ungenau."
+      "message": "Einige Wechselkurse wurden kürzlich nicht aktualisiert. Währungsumrechnungen sind möglicherweise ungenau."
     },
     "fx_stale_warning": {
       "title_one": "Aktualisierung des Wechselkurses erforderlich",

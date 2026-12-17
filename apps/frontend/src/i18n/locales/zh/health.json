@@ -6,7 +6,7 @@
     },
     "quote_sync_failed": {
       "title": "价格同步失败",
-      "explanation": "这些资产多次同步价格失败。可能是提供商的临时问题，也可能需要更正代码或提供商。"
+      "explanation": "这些资产同步价格失败。可能是提供商的临时问题，也可能需要更正代码或提供商。"
     },
     "preferred_provider_turned_off": {
       "title": "{{provider}} 已关闭",
@@ -38,7 +38,7 @@
     },
     "stale_fx_rate_outdated": {
       "title": "汇率已过期",
-      "explanation": "这些汇率已超过 3 天，受影响持仓的货币换算可能不准确。"
+      "explanation": "这些汇率已过期，受影响持仓的货币换算可能不准确。"
     },
     "stale_fx_rate_warning": {
       "title": "需要更新汇率",
@@ -167,7 +167,7 @@
     "fx_stale_error": {
       "title_one": "汇率已过期",
       "title_other": "{{count}} 种货币的汇率已过期",
-      "message": "部分汇率已超过 3 天未更新。货币换算可能不准确。"
+      "message": "部分汇率近期未更新。货币换算可能不准确。"
     },
     "fx_stale_warning": {
       "title_one": "需要更新汇率",

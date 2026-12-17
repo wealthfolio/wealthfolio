@@ -6,7 +6,7 @@
     },
     "quote_sync_failed": {
       "title": "Échec de la synchronisation des cours",
-      "explanation": "Ces actifs n'ont pas réussi à synchroniser un cours à plusieurs reprises. Il peut s'agir d'un problème temporaire du fournisseur, ou le symbole ou le fournisseur doit être corrigé."
+      "explanation": "Ces actifs n'ont pas réussi à synchroniser un cours. Il peut s'agir d'un problème temporaire du fournisseur, ou le symbole ou le fournisseur doit être corrigé."
     },
     "preferred_provider_turned_off": {
       "title": "{{provider}} est désactivé",
@@ -38,7 +38,7 @@
     },
     "stale_fx_rate_outdated": {
       "title": "Taux de change obsolète",
-      "explanation": "Ces taux de change datent de plus de 3 jours ; les conversions de devises pour les positions concernées peuvent donc être inexactes."
+      "explanation": "Ces taux de change ne sont plus à jour ; les conversions de devises pour les positions concernées peuvent donc être inexactes."
     },
     "stale_fx_rate_warning": {
       "title": "Mise à jour du taux de change nécessaire",
@@ -174,7 +174,7 @@
       "title_one": "Taux de change obsolète",
       "title_other": "Taux de change obsolètes pour {{count}} devises",
       "title_many": "Taux de change obsolètes pour {{count}} devises",
-      "message": "Certains taux de change n'ont pas été mis à jour depuis plus de 3 jours. Les conversions de devises peuvent être inexactes."
+      "message": "Certains taux de change n'ont pas été mis à jour récemment. Les conversions de devises peuvent être inexactes."
     },
     "fx_stale_warning": {
       "title_one": "Mise à jour du taux de change nécessaire",

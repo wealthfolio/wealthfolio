@@ -6,11 +6,11 @@
     },
     "quote_sync_failed": {
       "title": "Sincronizzazione prezzi non riuscita",
-      "explanation": "Questi asset non sono riusciti più volte a sincronizzare un prezzo. Potrebbe essere un problema temporaneo del fornitore, oppure il simbolo o il fornitore deve essere corretto."
+      "explanation": "Questi asset non sono riusciti a sincronizzare un prezzo. Potrebbe essere un problema temporaneo del fornitore, oppure il simbolo o il fornitore deve essere corretto."
     },
     "preferred_provider_turned_off": {
       "title": "{{provider}} è disattivato",
-      "explanation": "Sincronizzazione prezzi non riuscita. Il fornitore preferito, {{provider}}, è attualmente disattivato. Attivalo da «Aggiungi fornitore» nelle impostazioni Dati di mercato, poi riprova."
+      "explanation": "Sincronizzazione prezzi non riuscita. Il fornitore preferito, {{provider}}, è attualmente disattivato. Attivalo da «Aggiungi provider» nelle impostazioni Dati di mercato, poi riprova."
     },
     "price_missing_manual_valuation": {
       "title": "Valutazione manuale mancante",
@@ -38,7 +38,7 @@
     },
     "stale_fx_rate_outdated": {
       "title": "Tasso di cambio non aggiornato",
-      "explanation": "Questi tassi di cambio risalgono a più di 3 giorni fa; le conversioni per le posizioni interessate potrebbero essere imprecise."
+      "explanation": "Questi tassi di cambio non sono aggiornati; le conversioni per le posizioni interessate potrebbero essere imprecise."
     },
     "stale_fx_rate_warning": {
       "title": "Aggiornamento del tasso di cambio necessario",
@@ -174,7 +174,7 @@
       "title_one": "Tasso di cambio obsoleto",
       "title_many": "Tassi di cambio obsoleti per {{count}} valute",
       "title_other": "Tassi di cambio obsoleti per {{count}} valute",
-      "message": "Alcuni tassi di cambio non sono stati aggiornati da oltre 3 giorni. Le conversioni valutarie potrebbero essere imprecise."
+      "message": "Alcuni tassi di cambio non sono stati aggiornati di recente. Le conversioni valutarie potrebbero essere imprecise."
     },
     "fx_stale_warning": {
       "title_one": "Aggiornamento tasso di cambio necessario",

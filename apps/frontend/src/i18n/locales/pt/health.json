@@ -6,7 +6,7 @@
     },
     "quote_sync_failed": {
       "title": "Falha na sincronização de preços",
-      "explanation": "Esses ativos falharam repetidamente ao sincronizar uma cotação. Pode ser um problema temporário do provedor, ou o símbolo ou provedor pode precisar de correção."
+      "explanation": "Esses ativos falharam ao sincronizar uma cotação. Pode ser um problema temporário do provedor, ou o símbolo ou provedor pode precisar de correção."
     },
     "preferred_provider_turned_off": {
       "title": "{{provider}} está desativado",
@@ -38,7 +38,7 @@
     },
     "stale_fx_rate_outdated": {
       "title": "Taxa de câmbio desatualizada",
-      "explanation": "Essas taxas de câmbio têm mais de 3 dias; as conversões para as posições afetadas podem ficar imprecisas."
+      "explanation": "Essas taxas de câmbio estão desatualizadas; as conversões para as posições afetadas podem ficar imprecisas."
     },
     "stale_fx_rate_warning": {
       "title": "Atualização da taxa de câmbio necessária",
@@ -174,7 +174,7 @@
       "title_one": "Taxa de câmbio desatualizada",
       "title_other": "Taxas de câmbio desatualizadas em {{count}} moedas",
       "title_many": "Taxas de câmbio desatualizadas em {{count}} moedas",
-      "message": "Algumas taxas de câmbio não foram atualizadas há mais de 3 dias. As conversões de moeda podem estar imprecisas."
+      "message": "Algumas taxas de câmbio não foram atualizadas recentemente. As conversões de moeda podem estar imprecisas."
     },
     "fx_stale_warning": {
       "title_one": "É necessário atualizar a taxa de câmbio",
