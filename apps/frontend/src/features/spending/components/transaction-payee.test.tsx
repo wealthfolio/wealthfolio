@@ -197,6 +197,48 @@ describe.each([
     expect(screen.getByText(/SQ \*CORNER 3021/)).toBeInTheDocument();
   });
 
+  it("hides a description that only repeats the payee once trimmed", () => {
+    renderItem(
+      activity({
+        payee: { id: "p-cafe", name: "Corner Cafe" },
+        description: "  Corner Cafe ",
+        notes: undefined,
+      }),
+    );
+    expect(screen.getByRole("button", { name: "Change payee: Corner Cafe" })).toBeInTheDocument();
+    expect(screen.getAllByText(/Corner Cafe/)).toHaveLength(1);
+  });
+
+  it("keeps a note that differs when the description repeats the payee", () => {
+    renderItem(
+      activity({ payee: { id: "p-cafe", name: "Corner Cafe" }, description: "Corner Cafe" }),
+    );
+    expect(screen.getAllByText(/Corner Cafe/)).toHaveLength(1);
+    expect(screen.getByText("Lunch")).toBeInTheDocument();
+  });
+
+  it("keeps a description that says more than the payee", () => {
+    renderItem(
+      activity({ payee: { id: "p-cafe", name: "Corner Cafe" }, description: "Corner Cafe #12" }),
+    );
+    expect(screen.getByText(/Corner Cafe #12/)).toBeInTheDocument();
+  });
+
+  it("keeps the description of a transfer whose hidden payee has the same name", () => {
+    renderItem(
+      activity({
+        activityType: "TRANSFER_OUT",
+        cashFlowBucket: "neutral",
+        transferLinkStatus: "linked",
+        payee: { id: "p-cafe", name: "Corner Cafe" },
+        description: "Corner Cafe",
+        notes: undefined,
+      }),
+    );
+    expect(screen.queryByRole("button", { name: /payee/ })).not.toBeInTheDocument();
+    expect(screen.getByText("Corner Cafe")).toBeInTheDocument();
+  });
+
   it("lays out a name by its own direction, and shows no name the source gave", () => {
     renderItem(
       activity({

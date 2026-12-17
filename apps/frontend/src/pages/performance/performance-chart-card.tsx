@@ -572,7 +572,7 @@ function AttributionDetailMetric({
               className="py-3.5"
             >
               <MetricInfoPopoverBody
-                infoText={t("performance:metric.gain_loss_info")}
+                infoText={t("performance:attribution.gain_loss_info")}
                 warningItems={metricWarningItems(attributionWarnings)}
                 boldTerms={warningTerms}
               />
@@ -1639,7 +1639,7 @@ export function PerformanceChartCard({
               {selectedItemData?.annualizedReturn != null && (
                 <MetricTile
                   variant="mini"
-                  label={t("performance:metric.annualized_short")}
+                  label={selectedItemData.annualizedReturnShortLabel}
                   value={selectedItemData.annualizedReturn}
                   infoText={t(annualizedReturnInfo)}
                 />
@@ -1691,7 +1691,7 @@ export function PerformanceChartCard({
             {/* Only from one year: annualizing a few months misleads, and N/A would say why not. */}
             {selectedItemData?.annualizedReturn != null && (
               <MetricTile
-                label={t("performance:metric.annualized_short")}
+                label={selectedItemData.annualizedReturnLabel}
                 value={selectedItemData.annualizedReturn}
                 infoText={t(annualizedReturnInfo)}
               />

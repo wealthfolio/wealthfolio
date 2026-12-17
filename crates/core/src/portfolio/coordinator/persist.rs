@@ -371,7 +371,7 @@ fn activity_of(resolved: &Resolved, event: &engine::model::EventId) -> Option<St
         .map(|a| a.as_str().to_string())
 }
 
-fn flow_source(source: FlowSource) -> ExternalFlowSource {
+pub(super) fn flow_source(source: FlowSource) -> ExternalFlowSource {
     let code = serde_json::to_value(source)
         .ok()
         .and_then(|v| v.as_str().map(str::to_string))
@@ -379,7 +379,7 @@ fn flow_source(source: FlowSource) -> ExternalFlowSource {
     ExternalFlowSource::from_code(&code)
 }
 
-fn value_status(status: ValueStatus) -> ValuationStatus {
+pub(super) fn value_status(status: ValueStatus) -> ValuationStatus {
     match status {
         ValueStatus::Complete => ValuationStatus::Complete,
         ValueStatus::PartialUnpriced => ValuationStatus::PartialUnpriced,
@@ -387,7 +387,7 @@ fn value_status(status: ValueStatus) -> ValuationStatus {
     }
 }
 
-fn basis_status(status: KernelBasisStatus) -> BasisStatus {
+pub(super) fn basis_status(status: KernelBasisStatus) -> BasisStatus {
     match status {
         KernelBasisStatus::Complete => BasisStatus::Complete,
         KernelBasisStatus::PartialUnknown => BasisStatus::PartialUnknown,
@@ -407,6 +407,7 @@ pub fn valuation_rows(
         .days
         .iter()
         .map(|day| DailyAccountValuation {
+            account_performance: None,
             id: format!("{}_{}", account_id, day.date),
             account_id: account_id.to_string(),
             valuation_date: day.date,

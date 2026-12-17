@@ -93,6 +93,22 @@ describe("BudgetLineChartCard with Hide Balance", () => {
   });
 });
 
+describe("BudgetLineChartCard day axis", () => {
+  it("keeps the day labels left to right in a right-to-left page, as the plot is", () => {
+    document.documentElement.dir = "rtl";
+    try {
+      setup();
+      const first = screen.getByText("Day 1");
+      const last = screen.getByText("Day 31");
+      expect(first.parentElement).toHaveAttribute("dir", "ltr");
+      expect(first.parentElement).toBe(last.parentElement);
+      expect(first.compareDocumentPosition(last) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    } finally {
+      document.documentElement.dir = "";
+    }
+  });
+});
+
 describe("BudgetLineChartCard spending rings", () => {
   it("rings only expense categories, not savings goals", () => {
     setup([food, savingsGoal]);

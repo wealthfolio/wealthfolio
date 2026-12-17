@@ -75,7 +75,7 @@ const accounts: AccountSelectOption[] = [{ value: "acc-1", label: "Brokerage", c
 // A manually priced USD equity, bought in a CAD account.
 const storedActivity: Partial<ActivityDetails> = {
   accountId: "acc-1",
-  date: new Date("2026-05-11T16:00:00Z"),
+  date: "2026-05-11T16:00:00Z",
   assetId: "asset-retypeold",
   assetSymbol: "RETYPEOLD",
   assetQuoteMode: QuoteMode.MANUAL,

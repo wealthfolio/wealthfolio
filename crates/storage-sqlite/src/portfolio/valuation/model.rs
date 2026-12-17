@@ -10,7 +10,7 @@ use std::str::FromStr;
 use wealthfolio_core::constants::DECIMAL_PRECISION;
 use wealthfolio_core::portfolio::economic_events::BasisStatus;
 use wealthfolio_core::portfolio::valuation::{
-    DailyAccountValuation, ExternalFlowSource, ValuationStatus,
+    AccountPerformanceDay, DailyAccountValuation, ExternalFlowSource, ValuationStatus,
 };
 
 /// Database model for daily account valuations
@@ -38,17 +38,41 @@ pub struct DailyAccountValuationDB {
     pub net_contribution_base: String,
     pub external_inflow_base: String,
     pub external_outflow_base: String,
-    pub external_flow_source: String,
+    pub external_flow_source_base: String,
     pub performance_eligible_value_base: String,
-    pub value_status: String,
-    pub basis_status: String,
+    pub value_status_base: String,
+    pub basis_status_base: String,
     pub calculated_at: String,
+    pub external_inflow: Option<String>,
+    pub external_outflow: Option<String>,
+    pub external_flow_source: Option<String>,
+    pub value_status: Option<String>,
+    pub basis_status: Option<String>,
+    pub performance_net_contribution: Option<String>,
+    pub performance_cost_basis: Option<String>,
 }
 
 impl From<DailyAccountValuation> for DailyAccountValuationDB {
     fn from(value: DailyAccountValuation) -> Self {
         DailyAccountValuationDB {
             id: value.id,
+            external_inflow: value.account_performance.map(|day| day.inflow.to_string()),
+            external_outflow: value.account_performance.map(|day| day.outflow.to_string()),
+            external_flow_source: value
+                .account_performance
+                .map(|day| day.source.as_str().to_string()),
+            value_status: value
+                .account_performance
+                .map(|day| day.value_status.as_str().to_string()),
+            basis_status: value
+                .account_performance
+                .map(|day| day.basis_status.as_str().to_string()),
+            performance_net_contribution: value
+                .account_performance
+                .map(|day| day.net_contribution.to_string()),
+            performance_cost_basis: value
+                .account_performance
+                .map(|day| day.cost_basis.to_string()),
             account_id: value.account_id,
             valuation_date: value.valuation_date,
             account_currency: value.account_currency,
@@ -93,24 +117,41 @@ impl From<DailyAccountValuation> for DailyAccountValuationDB {
                 .external_outflow_base
                 .round_dp(DECIMAL_PRECISION)
                 .to_string(),
-            external_flow_source: value.external_flow_source.as_str().to_string(),
+            external_flow_source_base: value.external_flow_source.as_str().to_string(),
             performance_eligible_value_base: value
                 .performance_eligible_value_base
                 .round_dp(DECIMAL_PRECISION)
                 .to_string(),
-            value_status: value.value_status.as_str().to_string(),
-            basis_status: value.basis_status.as_str().to_string(),
+            value_status_base: value.value_status.as_str().to_string(),
+            basis_status_base: value.basis_status.as_str().to_string(),
             calculated_at: value.calculated_at.to_rfc3339(),
         }
+    }
+}
+
+impl DailyAccountValuationDB {
+    // A partial row must not silently fill in missing currency amounts with zero.
+    fn account_day(&self) -> Option<AccountPerformanceDay> {
+        Some(AccountPerformanceDay {
+            inflow: self.external_inflow.as_deref()?.parse().ok()?,
+            outflow: self.external_outflow.as_deref()?.parse().ok()?,
+            source: ExternalFlowSource::from_code(self.external_flow_source.as_deref()?),
+            value_status: ValuationStatus::from_code(self.value_status.as_deref()?),
+            basis_status: BasisStatus::from_code(self.basis_status.as_deref()?),
+            net_contribution: self.performance_net_contribution.as_deref()?.parse().ok()?,
+            cost_basis: self.performance_cost_basis.as_deref()?.parse().ok()?,
+        })
     }
 }
 
 impl From<DailyAccountValuationDB> for DailyAccountValuation {
     fn from(value: DailyAccountValuationDB) -> Self {
         let fx_rate_to_base = parse_fx_rate_to_base(&value);
+        let account_performance = value.account_day();
 
         DailyAccountValuation {
             id: value.id,
+            account_performance,
             account_id: value.account_id,
             valuation_date: value.valuation_date,
             account_currency: value.account_currency,
@@ -137,13 +178,13 @@ impl From<DailyAccountValuationDB> for DailyAccountValuation {
                 .unwrap_or_default(),
             external_outflow_base: Decimal::from_str(&value.external_outflow_base)
                 .unwrap_or_default(),
-            external_flow_source: ExternalFlowSource::from_code(&value.external_flow_source),
+            external_flow_source: ExternalFlowSource::from_code(&value.external_flow_source_base),
             performance_eligible_value_base: Decimal::from_str(
                 &value.performance_eligible_value_base,
             )
             .unwrap_or_default(),
-            value_status: ValuationStatus::from_code(&value.value_status),
-            basis_status: BasisStatus::from_code(&value.basis_status),
+            value_status: ValuationStatus::from_code(&value.value_status_base),
+            basis_status: BasisStatus::from_code(&value.basis_status_base),
             calculated_at: DateTime::parse_from_rfc3339(&value.calculated_at)
                 .map(|dt| dt.with_timezone(&Utc))
                 .unwrap_or_else(|_| Utc::now()),
@@ -168,6 +209,13 @@ mod tests {
     #[test]
     fn malformed_fx_rate_defaults_to_one_not_zero() {
         let db_value = DailyAccountValuationDB {
+            external_inflow: None,
+            external_outflow: None,
+            external_flow_source: None,
+            value_status: None,
+            basis_status: None,
+            performance_net_contribution: None,
+            performance_cost_basis: None,
             id: "valuation-1".to_string(),
             account_id: "account-1".to_string(),
             valuation_date: NaiveDate::from_ymd_opt(2026, 4, 22).unwrap(),
@@ -186,10 +234,10 @@ mod tests {
             net_contribution_base: "5".to_string(),
             external_inflow_base: "0".to_string(),
             external_outflow_base: "0".to_string(),
-            external_flow_source: "NET_CONTRIBUTION_FALLBACK".to_string(),
+            external_flow_source_base: "NET_CONTRIBUTION_FALLBACK".to_string(),
             performance_eligible_value_base: "30".to_string(),
-            value_status: "PARTIAL_UNPRICED".to_string(),
-            basis_status: "PARTIAL_UNKNOWN".to_string(),
+            value_status_base: "PARTIAL_UNPRICED".to_string(),
+            basis_status_base: "PARTIAL_UNKNOWN".to_string(),
             calculated_at: "2026-04-22T00:00:00Z".to_string(),
         };
 
@@ -212,6 +260,13 @@ mod tests {
     #[test]
     fn mixed_exact_flow_source_roundtrips_through_the_db_row() {
         let db_value = DailyAccountValuationDB {
+            external_inflow: None,
+            external_outflow: None,
+            external_flow_source: None,
+            value_status: None,
+            basis_status: None,
+            performance_net_contribution: None,
+            performance_cost_basis: None,
             id: "valuation-2".to_string(),
             account_id: "account-1".to_string(),
             valuation_date: NaiveDate::from_ymd_opt(2026, 4, 23).unwrap(),
@@ -230,10 +285,10 @@ mod tests {
             net_contribution_base: "5".to_string(),
             external_inflow_base: "50".to_string(),
             external_outflow_base: "70".to_string(),
-            external_flow_source: "MIXED_EXACT".to_string(),
+            external_flow_source_base: "MIXED_EXACT".to_string(),
             performance_eligible_value_base: "30".to_string(),
-            value_status: "COMPLETE".to_string(),
-            basis_status: "COMPLETE".to_string(),
+            value_status_base: "COMPLETE".to_string(),
+            basis_status_base: "COMPLETE".to_string(),
             calculated_at: "2026-04-23T00:00:00Z".to_string(),
         };
 
@@ -245,7 +300,7 @@ mod tests {
         assert!(!valuation.external_flow_source.is_degraded());
 
         let stored = DailyAccountValuationDB::from(valuation);
-        assert_eq!(stored.external_flow_source, "MIXED_EXACT");
+        assert_eq!(stored.external_flow_source_base, "MIXED_EXACT");
         assert_eq!(stored.external_inflow_base, "50");
         assert_eq!(stored.external_outflow_base, "70");
     }

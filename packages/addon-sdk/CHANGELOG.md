@@ -4,6 +4,28 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+
+- `network.getApprovedHosts()` returns the manifest's `network.allowedHosts`
+  entries that the user approved, lowercase and without a trailing dot, so an
+  addon can tell whether a host it needs is approved. It needs no permission;
+  older hosts reject it as an unknown method.
+- A `network.request()` call to a host the user has not approved rejects with an
+  error whose `code` is `ADDON_HOST_NOT_APPROVED`, in the desktop app and on the
+  web build. Before, the desktop app reported `internal_error` and the web build
+  `invalid_input`, the same codes as unrelated failures.
+
+### Fixed
+
+- `ActivityDetails.date`, `createdAt` and `updatedAt` are typed as `string`
+  instead of `Date`, to match what `activities.getAll()` and
+  `activities.search()` return: RFC 3339 timestamps in UTC, such as
+  `2026-11-30T00:00:00+00:00`. The values addons receive do not change, but code
+  that used them as `Date` objects no longer compiles; parse them with
+  `new Date(activity.date)`.
+
 ## [3.14.0] - 2026-12-13
 
 ### Breaking

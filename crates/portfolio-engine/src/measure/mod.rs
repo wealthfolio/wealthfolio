@@ -837,7 +837,7 @@ fn performance_core(
             metric: Metric::MoneyWeighted,
         })
     } else {
-        money_weighted_return(history, flows, include_series, opening)
+        money_weighted_return(history, flows, include_series, opening, &[])
     };
     let holdings_pnl_reason = holdings_value_return.and_then(|(amount, _)| {
         if amount.is_none() && is_all_time {
@@ -929,11 +929,7 @@ fn performance_core(
                 // The same rate over a year, counted from the day the
                 // measurement opens, so the two never disagree.
                 annualized: if full {
-                    annualize(
-                        money_weighted.start.unwrap_or(actual_start),
-                        actual_end,
-                        money_weighted.period,
-                    )
+                    money_weighted.annualized()
                 } else {
                     None
                 },

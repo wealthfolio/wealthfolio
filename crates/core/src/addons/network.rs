@@ -13,6 +13,7 @@ use tokio::net::lookup_host;
 use url::Url;
 
 use super::validate_addon_id;
+use crate::errors::ADDON_HOST_NOT_APPROVED;
 use crate::secrets::{addon_secret_service_id, legacy_addon_secret_service_id, SecretStore};
 
 const MAX_REQUEST_BODY_BYTES: usize = 1024 * 1024;
@@ -207,7 +208,9 @@ fn validate_url(url: &str, allowed_hosts: &[String]) -> Result<Url, String> {
         .iter()
         .any(|allowed| host_matches_allowed(&host, allowed))
     {
-        return Err(format!("Addon network host '{host}' is not approved"));
+        return Err(format!(
+            "{ADDON_HOST_NOT_APPROVED}: Addon network host '{host}' is not approved"
+        ));
     }
 
     Ok(parsed)
@@ -491,6 +494,19 @@ mod tests {
         assert!(validate_url("https://127.0.0.1/v1", &["127.0.0.1".into()]).is_err());
         assert!(validate_url("https://[::1]/v1", &["::1".into()]).is_err());
         assert!(validate_url("https://localhost/v1", &["localhost".into()]).is_err());
+    }
+
+    #[test]
+    fn an_unapproved_host_is_refused_with_its_public_code() {
+        let error =
+            validate_url("https://api.example.com/v1", &["other.example.com".into()]).unwrap_err();
+        let public = crate::errors::PublicError::from_control_message(&error).unwrap();
+        assert_eq!(public.error_code, ADDON_HOST_NOT_APPROVED);
+        assert!(!public.message.contains("api.example.com"));
+
+        // A blocked host keeps its own refusal: approving it cannot help.
+        let blocked = validate_url("https://localhost/v1", &[]).unwrap_err();
+        assert!(crate::errors::PublicError::from_control_message(&blocked).is_none());
     }
 
     #[test]

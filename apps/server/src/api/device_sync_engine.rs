@@ -210,29 +210,13 @@ fn encrypt_sync_payload(
 ) -> Result<String, String> {
     let root_key = identity
         .root_key
-        .as_ref()
+        .as_deref()
         .ok_or_else(|| "Sync root key is not configured".to_string())?;
-    let key_version = payload_key_version.max(1) as u32;
-    let dek = wealthfolio_device_sync::crypto::derive_dek(root_key, key_version)
-        .map_err(|e| format!("Failed to derive event DEK: {}", e))?;
-    wealthfolio_device_sync::crypto::encrypt(&dek, plaintext_payload)
-        .map_err(|e| format!("Failed to encrypt sync payload: {}", e))
-}
-
-fn decrypt_sync_payload(
-    encrypted_payload: &str,
-    identity: &SyncIdentity,
-    payload_key_version: i32,
-) -> Result<String, String> {
-    let root_key = identity
-        .root_key
-        .as_ref()
-        .ok_or_else(|| "Sync root key is not configured".to_string())?;
-    let key_version = payload_key_version.max(1) as u32;
-    let dek = wealthfolio_device_sync::crypto::derive_dek(root_key, key_version)
-        .map_err(|e| format!("Failed to derive event DEK: {}", e))?;
-    wealthfolio_device_sync::crypto::decrypt(&dek, encrypted_payload)
-        .map_err(|e| format!("Failed to decrypt sync payload: {}", e))
+    wealthfolio_device_sync::event_envelope::encrypt_event_payload_v1(
+        root_key,
+        payload_key_version,
+        plaintext_payload,
+    )
 }
 
 fn sha256_checksum(bytes: &[u8]) -> String {
@@ -539,24 +523,6 @@ impl CredentialStore for ServerEnginePorts {
 
     async fn persist_device_config(&self, identity: &SyncIdentity, trust_state: &str) {
         persist_device_config_from_identity(&self.state, identity, trust_state).await;
-    }
-
-    fn encrypt_sync_payload(
-        &self,
-        plaintext_payload: &str,
-        identity: &SyncIdentity,
-        payload_key_version: i32,
-    ) -> Result<String, String> {
-        encrypt_sync_payload(plaintext_payload, identity, payload_key_version)
-    }
-
-    fn decrypt_sync_payload(
-        &self,
-        encrypted_payload: &str,
-        identity: &SyncIdentity,
-        payload_key_version: i32,
-    ) -> Result<String, String> {
-        decrypt_sync_payload(encrypted_payload, identity, payload_key_version)
     }
 }
 

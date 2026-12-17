@@ -69,6 +69,28 @@ pub trait PortfolioServiceTrait: Send + Sync {
         purpose: AccountPurpose,
     ) -> Result<ResolvedAccountScope>;
 
+    /// Resolve the accounts a performance view covers. All accounts and a
+    /// portfolio leave out the types that never have performance, such as cards
+    /// and loans, as a matter of course. Accounts picked one by one are kept, so
+    /// the caller can say which of them it left out.
+    fn resolve_performance_account_scope(
+        &self,
+        filter: &AccountScope,
+        base_currency: &str,
+    ) -> Result<ResolvedAccountScope> {
+        match filter {
+            AccountScope::All | AccountScope::Portfolio { .. } => self
+                .resolve_account_scope_for_purpose(
+                    filter,
+                    base_currency,
+                    AccountPurpose::Performance,
+                ),
+            AccountScope::Account { .. } | AccountScope::Accounts { .. } => {
+                self.resolve_account_scope(filter, base_currency)
+            }
+        }
+    }
+
     /// Resolve an AccountScope into its runtime reporting form using the app
     /// default base currency. Prefer `resolve_account_scope` where the current
     /// base currency is available.
