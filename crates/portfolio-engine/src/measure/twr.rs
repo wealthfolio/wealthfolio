@@ -595,12 +595,14 @@ pub(super) fn single_point_risk(date: Option<NaiveDate>, risk_free: RiskFreeRate
                 Err(RatioNote::IncompleteHistory),
                 risk_free,
             );
-            if security.closes.is_ok() {
-                risk.sharpe_unavailable_reason
-                    .get_or_insert(RatioNote::IncompleteHistory);
-                risk.sortino_unavailable_reason
-                    .get_or_insert(RatioNote::IncompleteHistory);
-            }
+            let reason = security
+                .closes
+                .as_ref()
+                .err()
+                .copied()
+                .unwrap_or(RatioNote::IncompleteHistory);
+            risk.sharpe_unavailable_reason.get_or_insert(reason);
+            risk.sortino_unavailable_reason.get_or_insert(reason);
             risk
         }
         _ => Risk::default(),

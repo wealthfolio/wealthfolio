@@ -2132,7 +2132,14 @@ fn price_series_with_one_date_reports_why_security_ratios_are_unavailable() {
         &prices,
         RiskFreeRate::Security(&other_currency),
     );
-    assert_eq!(ratio_reasons(&result.risk), [None; 3]);
+    assert_eq!(
+        ratio_reasons(&result.risk),
+        [
+            None,
+            Some(RatioNote::OtherCurrency),
+            Some(RatioNote::OtherCurrency),
+        ]
+    );
 }
 
 #[test]
