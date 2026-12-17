@@ -17,6 +17,7 @@ import {
 import { SandboxAddonAssetRegistry, type SandboxAddonAsset } from "./addon-sandbox-asset-registry";
 import { applyHostTheme, type AddonThemeSnapshot } from "./addon-sandbox-theme";
 import { rewriteModuleSpecifiers } from "./addon-module-rewriter";
+import { observeSandboxDialogState } from "./addon-sandbox-dialog-state";
 import {
   isSameAddonLocalization,
   type AddonLocalizationSnapshot,
@@ -839,5 +840,7 @@ window.addEventListener("message", (event: MessageEvent<SandboxMessage>) => {
     }
   })();
 });
+
+observeSandboxDialogState(document, (open) => post("dialogState", { open }));
 
 post("ready", { runtimeProtocolVersion: RUNTIME_PROTOCOL_VERSION });
