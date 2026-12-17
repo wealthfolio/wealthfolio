@@ -842,6 +842,23 @@ fx_rates: [{from: USD, to: CAD, day: 2026-01-01, rate: 1.3}, {from: USD, to: CAD
     assert_eq!(&batch.results["accounts:acc"], &in_base);
     assert_ne!(in_base.summary.amount, in_account.summary.amount);
 
+    // A repeated id shares the key, so it must get the same answer.
+    let repeated = calculate_performance_summary_batch_for_accounts(
+        Arc::clone(&service),
+        vec![PerformanceSummaryBatchScope {
+            account_ids: vec!["acc".to_string(), "acc".to_string()],
+            reporting_currency: Some(ReportingCurrency::Account),
+        }],
+        HashMap::from([("acc".to_string(), account.clone())]),
+        "CAD".to_string(),
+        None,
+        None,
+        profile,
+    )
+    .await;
+    assert_eq!(repeated.failed_scope_count, 0);
+    assert_eq!(&repeated.results["accounts:acc|account"], &own_page);
+
     // While the account waits for a recalculation, its page is told so, and the
     // batch says the same, so the dashboard can keep its last figure.
     h.store.mark(MarkerScope::Account("acc".into()), GENESIS);

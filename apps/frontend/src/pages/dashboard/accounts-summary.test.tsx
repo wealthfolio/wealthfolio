@@ -869,6 +869,7 @@ describe("AccountsSummary", () => {
       queryFn: (context: { queryKey: unknown[] }) => Promise<PerformanceSummaryMap>;
       queryKey: unknown[];
       meta?: Record<string, unknown>;
+      staleTime: unknown;
     };
     expect(options.meta).toEqual({ accountPerformance: true });
 
@@ -877,6 +878,12 @@ describe("AccountsSummary", () => {
     expect(next["accounts:cad-account|account"]).toBe(last);
     // Scopes that are not waiting take the new figures.
     expect(next["accounts:usd-account"].summary?.amount).toBe(5);
+
+    // A read still waiting is never fresh, so a later visit reads it again.
+    const staleTime = options.staleTime as (query: { state: { data: unknown } }) => number;
+    const waiting = createPerformanceResult({ returns: pendingReturns });
+    expect(staleTime({ state: { data: { "accounts:cad-account|account": waiting } } })).toBe(0);
+    expect(staleTime({ state: { data: next } })).toBe(30 * 1000);
   });
 
   it("keeps the group header behavior unchanged when grouped totals have zero gain", async () => {
