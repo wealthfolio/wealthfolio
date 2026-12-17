@@ -10,7 +10,8 @@ export interface DisplayRate {
   factor: number;
 }
 
-type Rate = Pick<ExchangeRate, "fromCurrency" | "toCurrency" | "rate"> & {
+type Rate = Pick<ExchangeRate, "fromCurrency" | "toCurrency"> & {
+  rate: number | string;
   timestamp?: string | null;
 };
 
@@ -31,7 +32,7 @@ export function displayRates(base: string | undefined, rates: Rate[]): DisplayRa
   for (const entry of ordered) {
     const fromCurrency = entry.fromCurrency.toUpperCase();
     const toCurrency = entry.toCurrency.toUpperCase();
-    const rate = entry.rate;
+    const rate = Number(entry.rate);
     if (fromCurrency !== baseCode && toCurrency !== baseCode) continue;
     const direct = fromCurrency === baseCode;
     const currency = direct ? toCurrency : fromCurrency;
