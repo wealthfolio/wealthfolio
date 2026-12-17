@@ -79,6 +79,34 @@ test("account gain and lifetime summary use the account currency", async ({ page
   }
 });
 
+test("the dashboard card shows a foreign account's own gain, as its page does", async ({
+  page,
+}) => {
+  const { account, endpoint, scope } = await fundedAccount(page);
+  const own = await page.request.post(endpoint, {
+    data: { ...scope, profile: "dashboard", reportingCurrency: "account" },
+  });
+  const batch = await page.request.post(BASE_URL + "/api/v1/performance/summaries", {
+    data: {
+      scopes: [{ accountIds: [account.id], reportingCurrency: "account" }],
+      profile: "dashboard",
+    },
+  });
+  expect(own.ok()).toBeTruthy();
+  expect(batch.ok()).toBeTruthy();
+  expect((await batch.json())[`accounts:${account.id}|account`]).toEqual(await own.json());
+
+  for (const direction of ["ltr", "rtl"]) {
+    await gotoAppPath(page, `/dashboard?dir=${direction}`);
+    await page.getByRole("button", { name: "ALL", exact: true }).click();
+    const card = page.locator(`a[href="/accounts/${account.id}"]:visible`).first();
+    // The card's value in euros, then the euro gain and its return.
+    await expect
+      .poll(async () => (await card.ariaSnapshot()).replace(/\s/g, ""))
+      .toMatch(/€1,025\.00.*\+25\.00.*\+2\.50%/);
+  }
+});
+
 test("editing a foreign deposit keeps the last gain until recalculation completes", async ({
   page,
 }) => {
