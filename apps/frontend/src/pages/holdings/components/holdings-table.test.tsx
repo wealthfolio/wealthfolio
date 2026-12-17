@@ -21,7 +21,7 @@ vi.mock("@wealthfolio/ui/components/ui/data-table", () => ({
     columns: {
       id?: string;
       accessorFn?: (row: Holding, index: number) => unknown;
-      cell?: (context: { row: { original: Holding } }) => ReactNode;
+      cell?: (context: { row: { original: Holding }; getValue?: () => unknown }) => ReactNode;
       meta?: { label?: string };
       filterFn?: (
         row: { getValue: (id: string) => unknown },
@@ -66,6 +66,13 @@ vi.mock("@wealthfolio/ui/components/ui/data-table", () => ({
         <div data-testid="symbol-name-hidden">
           {String(defaultColumnVisibility?.symbolName === false)}
         </div>
+        <div data-testid="book-cost-values">
+          {data
+            .map((holding, index) =>
+              columns.find((column) => column.id === "bookValue")?.accessorFn?.(holding, index),
+            )
+            .join(",")}
+        </div>
         <div data-testid="closed-cost-basis">{getNumericValue("closedCostBasis")}</div>
         <div data-testid="sale-proceeds">{getNumericValue("saleProceeds")}</div>
         <div data-testid="closing-cash-flow-label">
@@ -75,7 +82,9 @@ vi.mock("@wealthfolio/ui/components/ui/data-table", () => ({
         {["bookValue", "totalPnl", "totalReturn", "marketValue"].map((id) => (
           <div key={id} data-testid={id}>
             {data[0] &&
-              columns.find((column) => column.id === id)?.cell?.({ row: { original: data[0] } })}
+              columns
+                .find((column) => column.id === id)
+                ?.cell?.({ row: { original: data[0] }, getValue: () => getValue(id) })}
           </div>
         ))}
         <div data-testid="income-cell">
@@ -192,9 +201,15 @@ describe("HoldingsTable columns", () => {
       weight: 1,
       asOfDate: "2026-01-01",
     };
+    const dollarHolding = {
+      ...holding,
+      id: "dollar",
+      localCurrency: "USD",
+      costBasis: { local: 10, base: 10 },
+    };
     render(
       <CurrencyTable
-        holdings={[holding]}
+        holdings={[holding, dollarHolding]}
         exchangeRates={[
           {
             id: "fx",
@@ -207,10 +222,13 @@ describe("HoldingsTable columns", () => {
         ]}
       />,
     );
+    expect(screen.getByTestId("book-cost-values")).toHaveTextContent("1000,10");
     await chooseCurrency("USD");
+    expect(screen.getByTestId("book-cost-values")).toHaveTextContent("8,10");
     expect(screen.getByTestId("bookValue")).toHaveTextContent("8.00");
     expect(screen.getByTestId("totalReturn")).toHaveTextContent(/50(?:\.00)?%/);
     await chooseCurrency("ARS");
+    expect(screen.getByTestId("book-cost-values")).toHaveTextContent("1000,1000");
     expect(screen.getByTestId("bookValue")).toHaveTextContent("1,000.00");
     expect(screen.getByTestId("totalPnl")).toHaveTextContent("200.00");
     expect(screen.getByTestId("totalReturn")).toHaveTextContent(/20(?:\.00)?%/);

@@ -1,3 +1,4 @@
+import { QueryKeys } from "@/lib/query-keys";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { FormattingProvider } from "@wealthfolio/ui";
@@ -77,6 +78,17 @@ function renderSettings() {
   );
   return client;
 }
+
+it("lists a manual pair once while caching both directions for Holdings", async () => {
+  const rates = [
+    { ...manualRate("ars-usd", "ARS", "USD", 0.001), timestamp: "2026-01-01" },
+    { ...manualRate("usd-ars", "USD", "ARS", 900), timestamp: "2026-01-02" },
+  ];
+  mocks.getExchangeRates.mockResolvedValue(rates);
+  const client = renderSettings();
+  expect(await screen.findByRole("button", { name: "Edit" })).toBeInTheDocument();
+  expect(client.getQueryData([QueryKeys.EXCHANGE_RATES])).toEqual(rates);
+});
 
 it("keeps a manual rate being edited when the rates refetch", async () => {
   mocks.getExchangeRates.mockResolvedValue([manualRate("usd-eur", "USD", "EUR", 1.2345)]);
