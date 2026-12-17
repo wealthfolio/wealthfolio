@@ -1,4 +1,9 @@
-import type { ExchangeRate, Holding } from "@/lib/types";
+import {
+  presentHoldingPerformance,
+  getBaseHoldingPerformancePercent,
+  type HoldingPerformanceMode,
+} from "@/lib/holding-performance";
+import type { ExchangeRate, Holding, MonetaryValue } from "@/lib/types";
 
 export interface DisplayRate {
   currency: string;
@@ -38,16 +43,23 @@ export function displayRates(base: string | undefined, rates: Rate[]): DisplayRa
   return Array.from(result, ([currency, factor]) => ({ currency, factor }));
 }
 
-// A native match must use the original cost and performance, even when a spot rate exists.
-export function holdingRate(
-  holding: Pick<Holding, "localCurrency" | "baseCurrency">,
-  selected?: DisplayRate,
-) {
-  if (!selected || selected.currency.toUpperCase() === holding.localCurrency.toUpperCase())
-    return undefined;
-  if (selected.currency.toUpperCase() === holding.baseCurrency.toUpperCase())
-    return { currency: selected.currency, factor: 1 };
-  return selected;
+export function holdingDisplay(holding: Holding, selected?: DisplayRate) {
+  const code = selected?.currency.toUpperCase();
+  const native = !code || code === holding.localCurrency.toUpperCase();
+  const basis = native ? "local" : "base";
+  const rate = native || code === holding.baseCurrency.toUpperCase() ? undefined : selected;
+  return {
+    currency: native ? holding.localCurrency : code,
+    amount(value?: MonetaryValue | null) {
+      return convert(value?.[basis], rate) ?? undefined;
+    },
+    performance(mode: HoldingPerformanceMode) {
+      const result = presentHoldingPerformance(holding, mode, basis);
+      return { ...result, amount: convert(result.amount, rate) ?? undefined };
+    },
+    realizedPercent: () =>
+      native ? holding.realizedGainPct : getBaseHoldingPerformancePercent(holding, "realizedGain"),
+  };
 }
 
 export function convert(value: number | null | undefined, display?: DisplayRate) {

@@ -5,14 +5,13 @@ import {
   logger,
   addExchangeRate as addExchangeRateApi,
   deleteExchangeRate as deleteExchangeRateApi,
-  getExchangeRates,
   updateExchangeRate as updateExchangeRateApi,
 } from "@/adapters";
 import { toast } from "@wealthfolio/ui/components/ui/use-toast";
 import { QueryKeys } from "@/lib/query-keys";
 import { invalidatePerformanceCaches } from "@/lib/performance-cache";
-import { ExchangeRate } from "@/lib/types";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useExchangeRatesQuery } from "@/hooks/use-exchange-rates-query";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { getCurrencyDisplayName } from "@wealthfolio/ui";
 
 export function useExchangeRates() {
@@ -23,10 +22,7 @@ export function useExchangeRates() {
     data: rawExchangeRates,
     isLoading: isLoadingRates,
     dataUpdatedAt,
-  } = useQuery<ExchangeRate[], Error>({
-    queryKey: [QueryKeys.EXCHANGE_RATES],
-    queryFn: getExchangeRates,
-  });
+  } = useExchangeRatesQuery();
 
   const exchangeRates = useMemo(
     () =>

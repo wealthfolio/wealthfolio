@@ -37,7 +37,7 @@ import {
 import { canAddHoldings } from "@/lib/activity-restrictions";
 import type { HoldingPerformanceMode } from "@/lib/holding-performance";
 import { useIsMobileViewport } from "@/hooks/use-platform";
-import { useExchangeRates } from "@/pages/settings/general/exchange-rates/use-exchange-rate";
+import { useExchangeRatesQuery } from "@/hooks/use-exchange-rates-query";
 import { useHoldingCurrency } from "./components/holding-currency";
 import { HoldingsTable } from "./components/holdings-table";
 import { HoldingsTableMobile } from "./components/holdings-table-mobile";
@@ -83,7 +83,7 @@ export const HoldingsPage = () => {
   const healthFilter = searchParams.get("filter");
   const healthContext = searchParams.get("healthContext");
   const { settings } = useSettingsContext();
-  const { exchangeRates } = useExchangeRates();
+  const { data: exchangeRates } = useExchangeRatesQuery();
   const baseCurrency = settings?.baseCurrency ?? "USD";
 
   const [visibilityFilters, setVisibilityFilters] = usePersistentState<HoldingsVisibilityFilter[]>(

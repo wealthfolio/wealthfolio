@@ -31,16 +31,12 @@ import {
 } from "./holdings-table-styles";
 import { useBalancePrivacy } from "@/hooks/use-balance-privacy";
 import { HoldingType } from "@/lib/constants";
-import {
-  getBaseHoldingPerformancePercent,
-  presentHoldingPerformance,
-} from "@/lib/holding-performance";
 import { subtractAmounts, sumAmounts } from "@/lib/monetary-value";
 import type { HoldingCurrency } from "./holding-currency";
 import { Account, AccountScope, Holding, MonetaryValue } from "@/lib/types";
 import { AmountDisplay, PriceDisplay, QuantityDisplay } from "@wealthfolio/ui";
 import { Skeleton } from "@wealthfolio/ui/components/ui/skeleton";
-import { type DisplayRate, convert, holdingRate } from "./display-rates";
+import { type DisplayRate, holdingDisplay } from "./display-rates";
 import type { TFunction } from "i18next";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -316,6 +312,42 @@ export const HoldingsTable = ({
 
 export default HoldingsTable;
 
+function closedAmountColumn(
+  id: "closedCostBasis" | "saleProceeds" | "closedRealizedPnl",
+  label: string,
+  amount: (holding: Holding) => MonetaryValue | null | undefined,
+  selected: DisplayRate | undefined,
+  isHidden: boolean,
+): ColumnDef<Holding> {
+  return {
+    id,
+    accessorFn: (holding) => holdingDisplay(holding, selected).amount(amount(holding)),
+    sortingFn: "basic",
+    sortUndefined: "last",
+    enableHiding: true,
+    header: ({ column }) => (
+      <DataTableColumnHeader className="justify-end text-end" column={column} title={label} />
+    ),
+    meta: { label },
+    cell: ({ row, getValue }) => {
+      const value = getValue<number | undefined>();
+      if (value == null) return <div className="text-muted-foreground px-4 text-end">—</div>;
+      const { currency } = holdingDisplay(row.original, selected);
+      return (
+        <div className="flex min-h-10 flex-col items-end justify-center px-4">
+          <AmountDisplay
+            value={value}
+            currency={currency}
+            colorFormat={id === "closedRealizedPnl"}
+            isHidden={isHidden}
+          />
+          <div className="text-muted-foreground text-xs">{currency}</div>
+        </div>
+      );
+    },
+  };
+}
+
 function totalColumn(
   mode: "pnl" | "return",
   label: string,
@@ -324,7 +356,10 @@ function totalColumn(
 ): ColumnDef<Holding> {
   return {
     id: mode === "pnl" ? "totalPnl" : "totalReturn",
-    accessorFn: (holding) => presentHoldingPerformance(holding, mode, "base").amount ?? undefined,
+    accessorFn: (holding) =>
+      isCashHolding(holding)
+        ? undefined
+        : holdingDisplay(holding, selected).performance(mode).amount,
     sortingFn: "basic",
     sortUndefined: "last",
     enableHiding: true,
@@ -337,19 +372,14 @@ function totalColumn(
       if (isCashHolding(holding)) {
         return <div className="text-muted-foreground px-4 text-end">—</div>;
       }
-      const display = holdingRate(holding, selected);
-      const currency = display?.currency ?? holding.localCurrency;
-      const { amount, percent, isFallback } = presentHoldingPerformance(
-        holding,
-        mode,
-        display ? "base" : "local",
-      );
+      const display = holdingDisplay(holding, selected);
+      const { amount, percent, isFallback } = display.performance(mode);
       return (
         <HoldingPerformanceHint isFallback={isFallback}>
           <div className="flex min-h-10 flex-col items-end justify-center px-4">
             <AmountDisplay
-              value={convert(amount, display)}
-              currency={currency}
+              value={amount}
+              currency={display.currency}
               colorFormat={true}
               isHidden={isHidden}
             />
@@ -484,120 +514,31 @@ const getColumns = (
     },
     enableHiding: false,
   },
-  {
-    id: "closedCostBasis",
-    accessorFn: (row) => getDisposedCostBasis(row)?.base ?? undefined,
-    sortUndefined: "last",
-    enableHiding: true,
-    header: ({ column }) => (
-      <DataTableColumnHeader
-        className="justify-end text-end"
-        column={column}
-        title={t("holdings:cost_basis")}
-      />
-    ),
-    meta: {
-      label: t("holdings:cost_basis"),
-    },
-    cell: ({ row }) => {
-      const holding = row.original;
-      const costBasis = getDisposedCostBasis(holding);
-      if (costBasis == null) {
-        return <div className="text-muted-foreground px-4 text-end">—</div>;
-      }
-
-      const display = holdingRate(holding, selected);
-      const value = display ? costBasis.base : costBasis.local;
-      const currency = display?.currency ?? holding.localCurrency;
-      return (
-        <div className="flex min-h-10 flex-col items-end justify-center px-4">
-          <AmountDisplay value={convert(value, display)} currency={currency} isHidden={isHidden} />
-          <div className="text-muted-foreground text-xs">{currency}</div>
-        </div>
-      );
-    },
-    sortingFn: (rowA, rowB) =>
-      (getDisposedCostBasis(rowA.original)?.base ?? 0) -
-      (getDisposedCostBasis(rowB.original)?.base ?? 0),
-  },
-  {
-    id: "saleProceeds",
-    accessorFn: (row) => getClosingCashFlow(row)?.base ?? undefined,
-    sortUndefined: "last",
-    enableHiding: true,
-    header: ({ column }) => (
-      <DataTableColumnHeader
-        className="justify-end text-end"
-        column={column}
-        title={t("holdings:closing_cash_flow")}
-      />
-    ),
-    meta: {
-      label: t("holdings:closing_cash_flow"),
-    },
-    cell: ({ row }) => {
-      const holding = row.original;
-      const cashFlow = getClosingCashFlow(holding);
-      if (cashFlow == null) {
-        return <div className="text-muted-foreground px-4 text-end">—</div>;
-      }
-
-      const display = holdingRate(holding, selected);
-      const value = display ? cashFlow.base : cashFlow.local;
-      const currency = display?.currency ?? holding.localCurrency;
-      return (
-        <div className="flex min-h-10 flex-col items-end justify-center px-4">
-          <AmountDisplay value={convert(value, display)} currency={currency} isHidden={isHidden} />
-          <div className="text-muted-foreground text-xs">{currency}</div>
-        </div>
-      );
-    },
-    sortingFn: (rowA, rowB) =>
-      (getClosingCashFlow(rowA.original)?.base ?? 0) -
-      (getClosingCashFlow(rowB.original)?.base ?? 0),
-  },
-  {
-    id: "closedRealizedPnl",
-    accessorFn: (row) => row.realizedGain?.base ?? undefined,
-    sortUndefined: "last",
-    enableHiding: true,
-    header: ({ column }) => (
-      <DataTableColumnHeader
-        className="justify-end text-end"
-        column={column}
-        title={t("holdings:realized_pnl")}
-      />
-    ),
-    meta: {
-      label: t("holdings:realized_pnl"),
-    },
-    cell: ({ row }) => {
-      const holding = row.original;
-      if (holding.realizedGain == null) {
-        return <div className="text-muted-foreground px-4 text-end">—</div>;
-      }
-
-      const display = holdingRate(holding, selected);
-      const value = display ? holding.realizedGain.base : holding.realizedGain.local;
-      const currency = display?.currency ?? holding.localCurrency;
-      return (
-        <div className="flex min-h-10 flex-col items-end justify-center px-4">
-          <AmountDisplay
-            value={convert(value, display)}
-            currency={currency}
-            colorFormat={true}
-            isHidden={isHidden}
-          />
-          <div className="text-muted-foreground text-xs">{currency}</div>
-        </div>
-      );
-    },
-    sortingFn: (rowA, rowB) =>
-      (rowA.original.realizedGain?.base ?? 0) - (rowB.original.realizedGain?.base ?? 0),
-  },
+  closedAmountColumn(
+    "closedCostBasis",
+    t("holdings:cost_basis"),
+    getDisposedCostBasis,
+    selected,
+    isHidden,
+  ),
+  closedAmountColumn(
+    "saleProceeds",
+    t("holdings:closing_cash_flow"),
+    getClosingCashFlow,
+    selected,
+    isHidden,
+  ),
+  closedAmountColumn(
+    "closedRealizedPnl",
+    t("holdings:realized_pnl"),
+    (holding) => holding.realizedGain,
+    selected,
+    isHidden,
+  ),
   {
     id: "realizedReturn",
-    accessorFn: (row) => row.realizedGainPct ?? undefined,
+    accessorFn: (row) => holdingDisplay(row, selected).realizedPercent() ?? undefined,
+    sortingFn: "basic",
     sortUndefined: "last",
     enableHiding: true,
     header: ({ column }) => (
@@ -612,9 +553,7 @@ const getColumns = (
     },
     cell: ({ row }) => {
       const holding = row.original;
-      const percentage = holdingRate(holding, selected)
-        ? getBaseHoldingPerformancePercent(holding, "realizedGain")
-        : holding.realizedGainPct;
+      const percentage = holdingDisplay(holding, selected).realizedPercent();
 
       return (
         <div className="flex min-h-10 items-center justify-end px-4">
@@ -629,15 +568,6 @@ const getColumns = (
           )}
         </div>
       );
-    },
-    sortingFn: (rowA, rowB) => {
-      const percentageA = holdingRate(rowA.original, selected)
-        ? getBaseHoldingPerformancePercent(rowA.original, "realizedGain")
-        : rowA.original.realizedGainPct;
-      const percentageB = holdingRate(rowB.original, selected)
-        ? getBaseHoldingPerformancePercent(rowB.original, "realizedGain")
-        : rowB.original.realizedGainPct;
-      return (percentageA ?? 0) - (percentageB ?? 0);
     },
   },
   {
@@ -776,9 +706,7 @@ const getColumns = (
     id: "bookValue",
     accessorFn: (holding) => {
       if (isCashHolding(holding) || isClosedPosition(holding)) return undefined;
-      const display = holdingRate(holding, selected);
-      const cost = display ? holding.costBasis?.base : holding.costBasis?.local;
-      return convert(cost, display) ?? undefined;
+      return holdingDisplay(holding, selected).amount(holding.costBasis);
     },
     sortingFn: "basic",
     sortUndefined: "last",
@@ -798,7 +726,7 @@ const getColumns = (
       if (isCashHolding(holding) || isClosedPosition(holding)) {
         return <div className="text-muted-foreground px-4 text-end">—</div>;
       }
-      const currency = selected?.currency ?? holding.localCurrency;
+      const { currency } = holdingDisplay(holding, selected);
       return (
         <div className="flex min-h-10 flex-col items-end justify-center px-4">
           <AmountDisplay
@@ -813,7 +741,9 @@ const getColumns = (
   },
   {
     id: "marketValue",
-    accessorFn: (row) => row.marketValue.base ?? undefined,
+    accessorFn: (row) =>
+      isClosedPosition(row) ? undefined : holdingDisplay(row, selected).amount(row.marketValue),
+    sortingFn: "basic",
     sortUndefined: "last",
     enableHiding: false,
     header: ({ column }) => (
@@ -826,7 +756,7 @@ const getColumns = (
     meta: {
       label: t("holdings:total_value"),
     },
-    cell: ({ row }) => {
+    cell: ({ row, getValue }) => {
       const holding = row.original;
       if (isClosedPosition(holding)) {
         return (
@@ -836,26 +766,18 @@ const getColumns = (
           </div>
         );
       }
-      const display = holdingRate(holding, selected);
-      const value = display ? holding.marketValue.base : holding.marketValue.local;
-      const currency = display?.currency ?? holding.localCurrency;
+      const display = holdingDisplay(holding, selected);
 
       return (
         <div className="flex min-h-10 flex-col items-end justify-center px-4">
-          <AmountDisplay value={convert(value, display)} currency={currency} isHidden={isHidden} />
-          <div className="text-muted-foreground text-xs">{currency}</div>
+          <AmountDisplay
+            value={getValue<number | undefined>()}
+            currency={display.currency}
+            isHidden={isHidden}
+          />
+          <div className="text-muted-foreground text-xs">{display.currency}</div>
         </div>
       );
-    },
-    sortingFn: (rowA, rowB) => {
-      const holdingA = rowA.original;
-      const holdingB = rowB.original;
-
-      // Always sort by base currency value for consistency
-      const valueA = holdingA.marketValue.base ?? 0;
-      const valueB = holdingB.marketValue.base ?? 0;
-
-      return valueA - valueB;
     },
   },
   {
@@ -891,7 +813,11 @@ const getColumns = (
   totalColumn("return", t("holdings:total_return"), selected, isHidden),
   {
     id: "dayPnl",
-    accessorFn: (row) => row.dayChange?.base ?? undefined,
+    accessorFn: (row) =>
+      isCashHolding(row) || isClosedPosition(row)
+        ? undefined
+        : holdingDisplay(row, selected).amount(row.dayChange),
+    sortingFn: "basic",
     sortUndefined: "last",
     enableHiding: true,
     header: ({ column }) => (
@@ -904,20 +830,18 @@ const getColumns = (
     meta: {
       label: t("holdings:day_pnl"),
     },
-    cell: ({ row }) => {
+    cell: ({ row, getValue }) => {
       const holding = row.original;
       if (isCashHolding(holding) || isClosedPosition(holding)) {
         return <div className="text-muted-foreground px-4 text-end">—</div>;
       }
-      const display = holdingRate(holding, selected);
-      const value = display ? holding.dayChange?.base : holding.dayChange?.local;
-      const currency = display?.currency ?? holding.localCurrency;
+      const display = holdingDisplay(holding, selected);
 
       return (
         <div className="flex min-h-10 flex-col items-end justify-center px-4">
           <AmountDisplay
-            value={convert(value, display)}
-            currency={currency}
+            value={getValue<number | undefined>()}
+            currency={display.currency}
             colorFormat={true}
             isHidden={isHidden}
           />
@@ -929,15 +853,14 @@ const getColumns = (
         </div>
       );
     },
-    sortingFn: (rowA, rowB) => {
-      const valueA = rowA.original.dayChange?.base ?? 0;
-      const valueB = rowB.original.dayChange?.base ?? 0;
-      return valueA - valueB;
-    },
   },
   {
     id: "unrealizedPnl",
-    accessorFn: (row) => row.unrealizedGain?.base ?? undefined,
+    accessorFn: (row) =>
+      isCashHolding(row) || isClosedPosition(row)
+        ? undefined
+        : holdingDisplay(row, selected).amount(row.unrealizedGain),
+    sortingFn: "basic",
     sortUndefined: "last",
     enableHiding: true,
     header: ({ column }) => (
@@ -950,23 +873,19 @@ const getColumns = (
     meta: {
       label: t("holdings:unrealized_pnl"),
     },
-    cell: ({ row }) => {
+    cell: ({ row, getValue }) => {
       const holding = row.original;
       if (isCashHolding(holding) || isClosedPosition(holding)) {
         return <div className="text-muted-foreground px-4 text-end">—</div>;
       }
-      const display = holdingRate(holding, selected);
-      const value = display ? holding.unrealizedGain?.base : holding.unrealizedGain?.local;
-      const currency = display?.currency ?? holding.localCurrency;
-      const percentage = display
-        ? getBaseHoldingPerformancePercent(holding, "unrealizedGain")
-        : holding.unrealizedGainPct;
+      const display = holdingDisplay(holding, selected);
+      const percentage = display.performance("unrealized").percent;
 
       return (
         <div className="flex min-h-10 flex-col items-end justify-center px-4">
           <AmountDisplay
-            value={convert(value, display)}
-            currency={currency}
+            value={getValue<number | undefined>()}
+            currency={display.currency}
             colorFormat={true}
             isHidden={isHidden}
           />
@@ -974,15 +893,12 @@ const getColumns = (
         </div>
       );
     },
-    sortingFn: (rowA, rowB) => {
-      const valueA = rowA.original.unrealizedGain?.base ?? 0;
-      const valueB = rowB.original.unrealizedGain?.base ?? 0;
-      return valueA - valueB;
-    },
   },
   {
     id: "realizedPnl",
-    accessorFn: (row) => row.realizedGain?.base ?? undefined,
+    accessorFn: (row) =>
+      isCashHolding(row) ? undefined : holdingDisplay(row, selected).amount(row.realizedGain),
+    sortingFn: "basic",
     sortUndefined: "last",
     enableHiding: true,
     header: ({ column }) => (
@@ -995,23 +911,19 @@ const getColumns = (
     meta: {
       label: t("holdings:realized_pnl"),
     },
-    cell: ({ row }) => {
+    cell: ({ row, getValue }) => {
       const holding = row.original;
       if (isCashHolding(holding)) {
         return <div className="text-muted-foreground px-4 text-end">—</div>;
       }
-      const display = holdingRate(holding, selected);
-      const value = display ? holding.realizedGain?.base : holding.realizedGain?.local;
-      const currency = display?.currency ?? holding.localCurrency;
-      const percentage = display
-        ? getBaseHoldingPerformancePercent(holding, "realizedGain")
-        : holding.realizedGainPct;
+      const display = holdingDisplay(holding, selected);
+      const percentage = display.realizedPercent();
 
       return (
         <div className="flex min-h-10 flex-col items-end justify-center px-4">
           <AmountDisplay
-            value={convert(value, display)}
-            currency={currency}
+            value={getValue<number | undefined>()}
+            currency={display.currency}
             colorFormat={true}
             isHidden={isHidden}
           />
@@ -1019,15 +931,12 @@ const getColumns = (
         </div>
       );
     },
-    sortingFn: (rowA, rowB) => {
-      const valueA = rowA.original.realizedGain?.base ?? 0;
-      const valueB = rowB.original.realizedGain?.base ?? 0;
-      return valueA - valueB;
-    },
   },
   {
     id: "income",
-    accessorFn: (row) => row.income?.base ?? undefined,
+    accessorFn: (row) =>
+      isCashHolding(row) ? undefined : holdingDisplay(row, selected).amount(row.income),
+    sortingFn: "basic",
     sortUndefined: "last",
     enableHiding: true,
     header: ({ column }) => (
@@ -1036,31 +945,24 @@ const getColumns = (
     meta: {
       label: t("holdings:income"),
     },
-    cell: ({ row }) => {
+    cell: ({ row, getValue }) => {
       const holding = row.original;
       if (isCashHolding(holding)) {
         return <div className="text-muted-foreground px-4 text-end">—</div>;
       }
-      const display = holdingRate(holding, selected);
-      const value = display ? holding.income?.base : holding.income?.local;
-      const currency = display?.currency ?? holding.localCurrency;
+      const display = holdingDisplay(holding, selected);
 
       return (
         <div className="flex min-h-10 flex-col items-end justify-center px-4">
           <AmountDisplay
-            value={convert(value, display)}
-            currency={currency}
+            value={getValue<number | undefined>()}
+            currency={display.currency}
             colorFormat={true}
             isHidden={isHidden}
           />
           <div className="text-xs text-transparent">-</div>
         </div>
       );
-    },
-    sortingFn: (rowA, rowB) => {
-      const valueA = rowA.original.income?.base ?? 0;
-      const valueB = rowB.original.income?.base ?? 0;
-      return valueA - valueB;
     },
   },
   {
