@@ -16,7 +16,7 @@ use wealthfolio_portfolio_engine::model::{AccountId, Currency};
 use super::performance_model::*;
 use crate::accounts::{Account, TrackingMode};
 use crate::constants::DECIMAL_PRECISION;
-use crate::errors::{Error, Result, ValidationError};
+use crate::errors::{Error, Result, ValidationError, ACCOUNT_PERFORMANCE_PENDING};
 use crate::fx::currency::normalize_currency_code;
 use crate::lots::LotRepositoryTrait;
 use crate::portfolio::coordinator::{account_history_pending, blocking, rows, FactSources};
@@ -222,19 +222,32 @@ where
                             profile,
                         )
                         .await
-                }
-                .map_err(|e| format!("Failed to calculate performance summary: {}", e));
+                };
 
                 let mut result = match calculation {
                     Ok(result) => result,
                     Err(error) => {
+                        let pending = matches!(error, Error::AccountPerformancePending);
                         let mut result = unavailable_performance_metrics(
                             &key,
                             base_currency.clone(),
                             start_date,
                             end_date,
-                            format!("Performance unavailable for this scope: {error}"),
+                            format!(
+                                "Performance unavailable for this scope: Failed to calculate performance summary: {error}"
+                            ),
                         );
+                        if pending {
+                            // As the account page is told, so the host can keep the last figure.
+                            for view in [
+                                &mut result.returns.twr,
+                                &mut result.returns.money_weighted,
+                                &mut result.returns.return_on_cost,
+                            ] {
+                                view.unavailable_reason_code =
+                                    Some(ACCOUNT_PERFORMANCE_PENDING.to_string());
+                            }
+                        }
                         result.data_quality.status = DataQualityStatus::Partial;
                         sync_performance_summary_quality(&mut result);
                         let timing = PerformanceSummaryScopeTiming {

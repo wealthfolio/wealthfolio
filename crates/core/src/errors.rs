@@ -256,7 +256,7 @@ impl Error {
             // Expected states, not faults: holdings are rebuilt for a moment
             // after each import, and some accounts lack the inputs to value them.
             Self::AccountPerformancePending => PublicError::new(
-                "ACCOUNT_PERFORMANCE_PENDING",
+                ACCOUNT_PERFORMANCE_PENDING,
                 "Account performance is being recalculated.",
             ),
             Self::HoldingsPending(_) => PublicError::new(
@@ -271,6 +271,10 @@ impl Error {
         }
     }
 }
+
+/// Code of `Error::AccountPerformancePending`, also set on each return of a
+/// batch scope that waits for the same recalculation.
+pub const ACCOUNT_PERFORMANCE_PENDING: &str = "ACCOUNT_PERFORMANCE_PENDING";
 
 /// Prefix of the core refusal raised when an asset profile edit would collide
 /// with another asset's identity (symbol, exchange, instrument type).
