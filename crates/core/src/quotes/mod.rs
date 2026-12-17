@@ -38,6 +38,7 @@
 
 pub mod client;
 pub mod constants;
+pub mod cpi;
 pub mod custom_scraper_provider;
 pub mod errors;
 pub mod import;

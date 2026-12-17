@@ -308,5 +308,12 @@
     "choose_account": "Konto oder Portfolio wählen",
     "change_account": "Konto ändern, aktuell {{name}}",
     "search_market": "Marktdaten nach „{{query}}“ durchsuchen"
+  },
+  "inflation": {
+    "nominal": "Nominal",
+    "real": "Real (inflationsbereinigt)",
+    "returns": "US-VPI bis {{month}} (FRED). Nur die Periodenrenditen und ihre Kurven sind bereinigt.",
+    "balances": "US-VPI bis {{month}} (FRED). Nur das Diagramm und die Änderung im Zeitraum sind bereinigt.",
+    "unavailable": "Kein VPI für diesen Zeitraum verfügbar. Nominalwerte werden angezeigt."
   }
 }

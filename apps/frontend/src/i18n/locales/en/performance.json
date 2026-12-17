@@ -308,5 +308,12 @@
     "choose_account": "Choose an account or portfolio",
     "change_account": "Change account, now {{name}}",
     "search_market": "Search market data for “{{query}}”"
+  },
+  "inflation": {
+    "nominal": "Nominal",
+    "real": "Real (inflation-adjusted)",
+    "returns": "US CPI through {{month}} (FRED). Only period returns and curves are adjusted.",
+    "balances": "US CPI through {{month}} (FRED). Only the chart and period change are adjusted.",
+    "unavailable": "CPI unavailable for this period. Showing nominal values."
   }
 }
