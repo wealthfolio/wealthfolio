@@ -11,7 +11,11 @@ import zhHantHealth from "@/i18n/locales/zh-Hant/health.json";
 import type { EngineActivityIssue } from "@/lib/types";
 import enSettings from "@/i18n/locales/en/settings.json";
 import frSettings from "@/i18n/locales/fr/settings.json";
-import { translateActivityReason, translateIssueText } from "./translate-issue";
+import {
+  translateActivityReason,
+  translateDiagnosticText,
+  translateIssueText,
+} from "./translate-issue";
 
 const activity = (code: string, params?: Record<string, string>): EngineActivityIssue => ({
   activityId: "buy-1",
@@ -163,4 +167,86 @@ describe("turned-off provider issue", () => {
     expect(message).toContain(frSettings.market_data_page.us_treasury_name);
     expect(message).not.toContain(enSettings.market_data_page.us_treasury_name);
   });
+});
+
+describe("diagnostic copy translations", () => {
+  const diagnostic = (messageKey?: string, params?: Record<string, unknown>) => ({
+    messageKey,
+    params,
+    title: "Backend title",
+    explanation: "Backend explanation",
+  });
+
+  it("translates distinct presentations of the same diagnostic code", async () => {
+    const t = await translator("fr");
+    expect(translateDiagnosticText(t, diagnostic("stale_market_quote_outdated"), "title")).toBe(
+      "Cours obsolète",
+    );
+    expect(translateDiagnosticText(t, diagnostic("stale_market_quote_warning"), "title")).toBe(
+      "Mise à jour du cours nécessaire",
+    );
+    expect(translateDiagnosticText(t, diagnostic("price_missing_market_quote"), "title")).toBe(
+      "Aucun cours de marché",
+    );
+    expect(translateDiagnosticText(t, diagnostic("valuation_missing_market_quote"), "title")).toBe(
+      "Aucun cours utilisable",
+    );
+    expect(
+      translateDiagnosticText(t, diagnostic("stale_manual_valuation", { days: 90 }), "explanation"),
+    ).toContain("90 jours");
+  });
+
+  it("interpolates the same localized provider name as the issue", async () => {
+    const t = await translator("fr");
+    const params = {
+      providerId: "US_TREASURY_CALC",
+      provider: enSettings.market_data_page.us_treasury_name,
+    };
+    expect(
+      translateDiagnosticText(t, diagnostic("preferred_provider_turned_off", params), "title"),
+    ).toBe(`${frSettings.market_data_page.us_treasury_name} est désactivé`);
+    expect(
+      translateDiagnosticText(
+        t,
+        diagnostic("preferred_provider_turned_off", params),
+        "explanation",
+      ),
+    ).toContain(frSettings.market_data_page.us_treasury_name);
+  });
+
+  it("reuses issue copy and its parameters for generated fallback diagnostics", async () => {
+    const t = await translator("fr");
+    const fallback = diagnostic("issue:account_unconfigured", { count: 1 });
+    expect(translateDiagnosticText(t, fallback, "title")).toBe(
+      frHealth.issues.account_unconfigured.title_one.replace("{{count}}", "1"),
+    );
+    expect(translateDiagnosticText(t, fallback, "explanation")).toBe(
+      frHealth.issues.account_unconfigured.message_one,
+    );
+    expect(
+      translateDiagnosticText(
+        t,
+        diagnostic("issue:account_unconfigured", { count: 2 }),
+        "explanation",
+      ),
+    ).toBe(frHealth.issues.account_unconfigured.message_other);
+    expect(
+      translateDiagnosticText(
+        t,
+        diagnostic("issue:data_missing_activity_currency", { count: 2 }),
+        "title",
+      ),
+    ).toBe(frHealth.issues.data_missing_activity_currency.title_other.replace("{{count}}", "2"));
+  });
+
+  it.each([undefined, "future_diagnostic", "issue:future_issue", "__proto__"])(
+    "keeps backend copy for missing or unknown keys (%s)",
+    async (key) => {
+      const t = await translator("fr");
+      expect(translateDiagnosticText(t, diagnostic(key), "title")).toBe("Backend title");
+      expect(translateDiagnosticText(t, diagnostic(key), "explanation")).toBe(
+        "Backend explanation",
+      );
+    },
+  );
 });

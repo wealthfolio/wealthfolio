@@ -206,6 +206,7 @@ impl FxIntegrityCheck {
                     .diagnostics(vec![fx_diagnostic(
                         &missing_pairs,
                         "MISSING_FX_RATE",
+                        "fx_missing_rate",
                         "Missing exchange rate",
                         "No exchange rate is on record for these currency pairs, so holdings in \
                          those currencies can't be converted to your base currency.",
@@ -266,6 +267,7 @@ impl FxIntegrityCheck {
                     .diagnostics(vec![fx_diagnostic(
                         &stale_error_pairs,
                         "STALE_FX_RATE",
+                        "stale_fx_rate_outdated",
                         "Outdated exchange rate",
                         "These exchange rates are more than 3 days old, so currency conversions \
                          for the affected holdings may be inaccurate.",
@@ -326,6 +328,7 @@ impl FxIntegrityCheck {
                     .diagnostics(vec![fx_diagnostic(
                         &stale_warning_pairs,
                         "STALE_FX_RATE",
+                        "stale_fx_rate_warning",
                         "Exchange rate update needed",
                         "These exchange rates haven't been refreshed recently; conversions for the \
                          affected holdings may drift until they are updated.",
@@ -404,12 +407,14 @@ impl FxIntegrityCheck {
 fn fx_diagnostic(
     pairs: &[&FxPairInfo],
     code: &str,
+    message_key: &str,
     title: &str,
     explanation: &str,
     navigate_action: NavigateAction,
 ) -> HealthDiagnostic {
-    let mut diagnostic =
-        HealthDiagnostic::new(code, title, explanation).domain(DiagnosticDomain::Fx);
+    let mut diagnostic = HealthDiagnostic::new(code, title, explanation)
+        .domain(DiagnosticDomain::Fx)
+        .message_key(message_key);
     for pair in pairs {
         let rate_state = match pair.latest_quote_time {
             Some(ts) => format!("last rate {}", ts.format("%Y-%m-%d")),
@@ -539,6 +544,10 @@ mod tests {
         let diagnostics = issues[0].diagnostics.as_ref().expect("fx diagnostics");
         assert_eq!(diagnostics[0].code, "MISSING_FX_RATE");
         assert_eq!(
+            diagnostics[0].message_key.as_deref(),
+            Some("fx_missing_rate")
+        );
+        assert_eq!(
             diagnostics[0].actions[0].action,
             crate::health::model::ActionRef::Navigate {
                 action: NavigateAction::to_general_settings(),
@@ -601,6 +610,16 @@ mod tests {
             let issues = check.analyze(&pairs, &ctx);
             assert_eq!(issues.len(), 1);
             assert_eq!(issues[0].severity, severity);
+            assert_eq!(
+                issues[0].diagnostics.as_ref().unwrap()[0]
+                    .message_key
+                    .as_deref(),
+                Some(if severity == Severity::Warning {
+                    "stale_fx_rate_warning"
+                } else {
+                    "stale_fx_rate_outdated"
+                })
+            );
             assert_eq!(
                 issues[0].navigate_action,
                 Some(NavigateAction::to_market_data())
