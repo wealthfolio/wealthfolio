@@ -37,6 +37,8 @@ import { Alert, AlertDescription, AlertTitle } from "@wealthfolio/ui/components/
 import { cardSurfaceClassName } from "@wealthfolio/ui/components/ui/card";
 import { statusSurfaceVariants } from "@wealthfolio/ui/components/ui/status-surface";
 import { cn } from "@/lib/utils";
+import { useLiabilities } from "@/hooks/use-liabilities";
+import { LiabilitiesSummary } from "./liabilities-summary";
 
 interface AccountSummaryDisplayData {
   isBaseUnavailable?: boolean;
@@ -494,6 +496,7 @@ export const AccountsSummary = React.memo(
       isError: isErrorAccounts,
       error: errorAccounts,
     } = useAccounts({ accountPurpose: AccountPurpose.PERFORMANCE, filterActive: false });
+    const { items: liabilityItems } = useLiabilities();
 
     const accounts = useMemo(
       () =>
@@ -870,7 +873,12 @@ export const AccountsSummary = React.memo(
                 ? t("dashboard:switch_to_list_view")
                 : t("dashboard:switch_to_group_view")
             }
-            disabled={isLoadingAccounts || combinedAccountViews.length === 0}
+            // Card-only users still see liabilities, which also switch between the two views.
+            disabled={
+              isLoadingAccounts ||
+              (combinedAccountViews.length === 0 &&
+                (selectedAccountIds !== undefined || liabilityItems.length === 0))
+            }
           >
             {accountsGrouped ? (
               <Icons.ListCollapse className="h-4 w-4" />
@@ -888,7 +896,10 @@ export const AccountsSummary = React.memo(
             </AlertDescription>
           </Alert>
         )}
-        <div className="space-y-2 md:space-y-3">{renderedContent}</div>
+        <div className="space-y-2 md:space-y-3">
+          {renderedContent}
+          {selectedAccountIds === undefined && <LiabilitiesSummary grouped={accountsGrouped} />}
+        </div>
       </div>
     );
   },

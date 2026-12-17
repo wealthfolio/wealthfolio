@@ -1422,5 +1422,19 @@
     "howOften": "Wie oft",
     "from": "Ab {{date}}, dem Tag dieser Transaktion.",
     "save": "Als wiederkehrend verfolgen"
+  },
+  "obligationsCard": {
+    "title": "Verpflichtungen",
+    "totalOwed": "Gesamt geschuldet",
+    "creditCard": "Kreditkarte",
+    "loan": "Darlehen",
+    "paidOff": "Abbezahlt",
+    "borrowing": "Margin / Kreditlinie",
+    "owedToday": "Heute offen",
+    "owedOn": "Offen am {{date}}",
+    "nothingOwed": "Am Ende dieses Zeitraums war nichts offen.",
+    "unavailable": "Nicht verfügbar",
+    "loadError": "Salden konnten nicht geladen werden.",
+    "incomplete": "Einige Salden konnten nicht bewertet werden, daher ist diese Liste möglicherweise unvollständig."
   }
 }

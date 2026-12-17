@@ -1422,5 +1422,19 @@
     "howOften": "頻率",
     "from": "從這筆交易的日期 {{date}} 開始。",
     "save": "作為定期付款追蹤"
+  },
+  "obligationsCard": {
+    "title": "待還款項",
+    "totalOwed": "欠款總額",
+    "creditCard": "信用卡",
+    "loan": "貸款",
+    "paidOff": "已還清",
+    "borrowing": "保證金 / 信用額度",
+    "owedToday": "今日欠款",
+    "owedOn": "{{date}} 欠款",
+    "nothingOwed": "本期末沒有欠款。",
+    "unavailable": "無法使用",
+    "loadError": "無法載入餘額。",
+    "incomplete": "部分餘額無法估值，此清單可能不完整。"
   }
 }

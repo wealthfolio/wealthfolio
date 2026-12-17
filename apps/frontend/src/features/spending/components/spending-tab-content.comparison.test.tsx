@@ -66,6 +66,7 @@ vi.mock("@/pages/dashboard/balance", () => ({ default: () => null }));
 vi.mock("./budget-line-chart-card", () => ({ BudgetLineChartCard: () => null }));
 vi.mock("./cash-flow-strip", () => ({ CashFlowStrip: () => null }));
 vi.mock("./events-card", () => ({ EventsCard: () => null }));
+vi.mock("./obligations-card", () => ({ ObligationsCard: () => null }));
 vi.mock("./recent-activity-card", () => ({
   RecentActivityCard: (props: Record<string, unknown>) => {
     mocks.recentProps = props;
