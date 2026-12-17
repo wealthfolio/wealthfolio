@@ -4788,6 +4788,68 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn monthly_report_ignores_voids_in_both_windows_and_card_counterparts() {
+        let march = "2024-03-15T12:00:00Z";
+        let feb = "2024-02-20T12:00:00Z";
+        let charge = dated_leg("charge", "WITHDRAWAL", 25, None, "account-1", march);
+        let mut duplicate = dated_leg("duplicate", "WITHDRAWAL", 25, None, "account-1", march);
+        duplicate.status = ActivityStatus::Void;
+        let mut prior = dated_leg("prior", "WITHDRAWAL", 50, None, "account-1", feb);
+        prior.status = ActivityStatus::Void;
+        let out = dated_leg("out", "TRANSFER_OUT", 40, Some("pair"), "account-1", march);
+        // Outside Spending, this leg is only loaded by the liability group lookup.
+        let mut other = dated_leg("in", "TRANSFER_IN", 40, Some("pair"), "other-card", feb);
+        other.status = ActivityStatus::Void;
+
+        let (mut cash, assignments, _) =
+            make_service_with(vec![charge, duplicate, prior, out, other]);
+        cash.account_repo = Arc::new(MockAccountRepo {
+            accounts: vec![
+                account(account_types::CREDIT_CARD),
+                Account {
+                    id: "other-card".to_string(),
+                    ..account(account_types::CREDIT_CARD)
+                },
+            ],
+        });
+        let analytics = crate::analytics::AnalyticsService::new(
+            cash.activity_repo.clone(),
+            cash.account_repo.clone(),
+            assignments,
+            cash.splits.clone(),
+            cash.settings.clone(),
+            cash.taxonomy_service.clone(),
+            cash.events.clone(),
+            cash.fx.clone(),
+            cash.activity_events.clone(),
+            cash.payees.clone(),
+        );
+        let report = analytics
+            .monthly_report(
+                crate::analytics::ReportRequest {
+                    start_date: "2024-03-01T00:00:00Z".to_string(),
+                    end_date: "2024-03-31T23:59:59Z".to_string(),
+                    account_ids: None,
+                },
+                "UTC",
+                "USD",
+            )
+            .await
+            .unwrap();
+
+        assert_eq!(report.current.outflow, 25.0);
+        assert_eq!(report.current.saved, 40.0);
+        assert_eq!(report.current.net, -65.0);
+        assert_eq!(report.current.count, 2);
+        assert_eq!(report.prior.count, 0);
+        assert_eq!(report.by_day.len(), 1);
+        assert_eq!(report.by_day[0].outflow, 25.0);
+        assert_eq!(report.spending_breakdown.len(), 1);
+        assert_eq!(report.spending_breakdown[0].amount, 25.0);
+        assert_eq!(report.spending_breakdown[0].count, 1);
+    }
+
+    #[tokio::test]
     async fn liability_balance_transfer_across_spending_boundary_is_neutral() {
         for activity_type in ["TRANSFER_OUT", "TRANSFER_IN"] {
             for archived in [false, true] {

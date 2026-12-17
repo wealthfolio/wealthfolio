@@ -109,8 +109,10 @@ pub(crate) fn neutral_transfer_groups(
         return Ok(neutral);
     }
 
-    let counterparts = activity_repo
+    let mut counterparts = activity_repo
         .get_activities_by_source_group_ids(&liability_groups.into_iter().collect::<Vec<_>>())?;
+    // The group lookup can reintroduce a voided leg from outside Spending.
+    counterparts.retain(Activity::is_posted);
     let pairs = TransferPairResolution::from_activities(&counterparts);
     let counterpart_account_ids: HashSet<String> = pairs
         .pairs()
