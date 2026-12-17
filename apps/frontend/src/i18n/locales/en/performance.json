@@ -195,6 +195,7 @@
   },
   "attribution": {
     "partial_data": "Partial data",
+    "gain_loss_info": "Total profit or loss over the selected period.",
     "title": "Attribution",
     "close": "Close attribution",
     "period_gain_loss": "Period Gain/Loss",

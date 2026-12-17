@@ -572,7 +572,7 @@ function AttributionDetailMetric({
               className="py-3.5"
             >
               <MetricInfoPopoverBody
-                infoText={t("performance:metric.gain_loss_info")}
+                infoText={t("performance:attribution.gain_loss_info")}
                 warningItems={metricWarningItems(attributionWarnings)}
                 boldTerms={warningTerms}
               />

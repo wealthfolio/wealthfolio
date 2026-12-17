@@ -182,14 +182,23 @@ test.describe("Activity Data Grid Inline Editing", () => {
     await expect(dataRows).toHaveCount(SEEDED_ROWS - 1, { timeout: 10000 });
   });
 
-  // The grid shows from 1024px, where the small-screen layout rules still apply.
+  // The grid shows from 1024px, where the small-screen layout rules still apply. The
+  // view and edit options show from the same width, and the chosen mode outlasts a resize.
   test("7. At 1024px, cells sit under their headers and the grid scrolls sideways", async () => {
     const viewport = page.viewportSize();
-    await page.setViewportSize({ width: 1024, height: 768 });
+    const options = [
+      page.getByTitle("View mode", { exact: true }),
+      page.getByTitle("Edit mode", { exact: true }),
+    ];
     try {
       for (const url of [activitiesUrl, `${activitiesUrl}&dir=rtl`]) {
+        await page.setViewportSize({ width: 1023, height: 768 });
         await page.goto(url, { waitUntil: "domcontentloaded" });
         const grid = page.locator('[data-slot="grid"]');
+        await expect(page.getByPlaceholder("Search...")).toBeVisible({ timeout: 10000 });
+        for (const option of options) await expect(option, url).toBeHidden();
+
+        await page.setViewportSize({ width: 1024, height: 768 });
         await expect(page.getByTestId("edit-mode-toggle")).toBeVisible({ timeout: 10000 });
         if (!(await grid.isVisible())) await page.getByTestId("edit-mode-toggle").click();
         await expect(page.locator('[data-slot="grid-row"]')).toHaveCount(SEEDED_ROWS - 1, {
@@ -215,6 +224,16 @@ test.describe("Activity Data Grid Inline Editing", () => {
         await expect
           .poll(() => grid.evaluate((el) => Math.abs(el.scrollLeft)), { message: url })
           .toBeGreaterThan(0);
+
+        // Below 1024 the list replaces the grid and neither option shows; back at 1024
+        // the grid returns without choosing Edit again.
+        await page.setViewportSize({ width: 1023, height: 768 });
+        await expect(grid, url).toBeHidden();
+        for (const option of options) await expect(option, url).toBeHidden();
+        await page.setViewportSize({ width: 1024, height: 768 });
+        await expect(page.locator('[data-slot="grid-row"]')).toHaveCount(SEEDED_ROWS - 1, {
+          timeout: 10000,
+        });
       }
     } finally {
       if (viewport) await page.setViewportSize(viewport);

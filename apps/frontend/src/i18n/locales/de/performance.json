@@ -195,6 +195,7 @@
   },
   "attribution": {
     "partial_data": "Unvollständige Daten",
+    "gain_loss_info": "Gesamtgewinn oder -verlust über den ausgewählten Zeitraum.",
     "title": "Attribution",
     "close": "Attribution schließen",
     "period_gain_loss": "Periodengewinn/-verlust",
