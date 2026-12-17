@@ -214,7 +214,7 @@
     "fees": "Frais",
     "fees_desc": "Commissions de courtage et frais de compte",
     "taxes": "Impôts",
-    "taxes_desc": "Retenues fiscales sur les revenus et taxes sur les transactions",
+    "taxes_desc": "Impôts payés ou retenus, y compris sur les revenus et les transactions",
     "contributions": "Contributions",
     "contributions_desc": "Liquidités ajoutées au compte",
     "distributions": "Distributions",
