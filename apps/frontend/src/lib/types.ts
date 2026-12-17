@@ -1590,7 +1590,7 @@ export interface ContributionLimitDetails {
 
 // Renamed from CumulativeReturn to match Rust struct ReturnData
 export interface ReturnData {
-  /** Date of the exit return carried through an idle day. */
+  /** Measurement date of a return carried across idle or unvalued days. */
   effectiveDate?: string;
   date: string; // Changed from CumulativeReturn
   value: number;

@@ -324,18 +324,21 @@ describe("real performance curves", () => {
     expect(moneyWeighted.series?.at(-1)?.value).toBeCloseTo(0.1);
   });
 
-  it("keeps an idle point at its exit value after a later deposit", () => {
-    const nominal = result("account", { moneyWeighted: 0.25 });
-    nominal.period.endDate = "2026-03-01";
-    nominal.returns.moneyWeighted.series = [
-      { date: "2026-01-31", value: 0.1 },
-      { date: "2026-02-28", effectiveDate: "2026-01-31", value: 0.1 },
-      { date: "2026-03-01", value: 0.25 },
-    ];
-    const { moneyWeighted } = realPerformance(nominal, index).returns;
-    expect(moneyWeighted.series?.[1].value).toBeCloseTo(0.1);
-    expect(moneyWeighted.period).toBeCloseTo(1.25 / (125 / 110) - 1);
-  });
+  it.each(["twr", "moneyWeighted"] as const)(
+    "keeps a carried %s point at its measured value when returns resume",
+    (metric) => {
+      const nominal = result("account", { [metric]: 0.25 });
+      nominal.period.endDate = "2026-03-01";
+      nominal.returns[metric].series = [
+        { date: "2026-01-31", value: 0.1 },
+        { date: "2026-02-28", effectiveDate: "2026-01-31", value: 0.1 },
+        { date: "2026-03-01", value: 0.25 },
+      ];
+      const adjusted = realPerformance(nominal, index).returns[metric];
+      expect(adjusted.series?.[1].value).toBeCloseTo(0.1);
+      expect(adjusted.period).toBeCloseTo(1.25 / (125 / 110) - 1);
+    },
+  );
 
   it("deflates TWR from its first funded close, even when amounts open earlier", () => {
     const nominal = result("account", { twr: 0.1 });

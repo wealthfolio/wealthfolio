@@ -638,7 +638,7 @@ impl Default for Summary {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SeriesPoint {
-    /// When a point carries a prior exit return, the date that return was measured.
+    /// When a point carries a prior return, the date that return was measured.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub effective_date: Option<NaiveDate>,
     pub date: NaiveDate,
