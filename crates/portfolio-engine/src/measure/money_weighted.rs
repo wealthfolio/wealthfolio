@@ -16,7 +16,7 @@ use super::{PeriodFlow, MIN_RETURN_BASE};
 /// base); a withdrawal counts until the close of the day it leaves.
 pub(super) struct MoneyWeighted {
     /// The interval used in the solve, excluding idle days after a full exit.
-    pub(super) interval: Option<(NaiveDate, NaiveDate)>,
+    pub(super) interval: Option<DateRange>,
     pub(super) period: Option<Decimal>,
     pub(super) reason: Option<QualityNote>,
     pub(super) series: Vec<SeriesPoint>,
@@ -34,7 +34,7 @@ pub(super) struct DietzPoint {
 
 impl MoneyWeighted {
     pub(super) fn annualized(&self) -> Option<Decimal> {
-        let (start, end) = self.interval?;
+        let DateRange { start, end } = self.interval?;
         annualize(start, end, self.period)
     }
 
@@ -493,7 +493,10 @@ pub(super) fn money_weighted_return(
         Err(reason) => (None, Some(reason)),
     };
     MoneyWeighted {
-        interval: Some((origin, exited_on.unwrap_or(scoped[scoped.len() - 1].date))),
+        interval: Some(DateRange {
+            start: origin,
+            end: exited_on.unwrap_or(scoped[scoped.len() - 1].date),
+        }),
         period,
         reason,
         series: if period.is_some() { series } else { Vec::new() },

@@ -793,7 +793,7 @@ impl PerformanceService {
 
 fn return_view(view: engine::model::ReturnView) -> PerformanceReturnView {
     PerformanceReturnView {
-        replay_period: view.replay_period.map(|dates| PerformancePeriod {
+        measurement_period: view.measurement_period.map(|dates| PerformancePeriod {
             start_date: Some(dates.start),
             end_date: Some(dates.end),
         }),

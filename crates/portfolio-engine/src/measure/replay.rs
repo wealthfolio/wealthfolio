@@ -43,7 +43,7 @@ fn price_returns(
     series: Vec<SeriesPoint>,
 ) -> Returns {
     let view = ReturnView {
-        replay_period: None,
+        measurement_period: None,
         period: Some(total_return.round_dp(STORED_PRECISION)),
         annualized: annualize_price_series(start, end, total_return),
         series,
@@ -366,9 +366,7 @@ pub fn measure_price_series_replayed(
                 series.retain(|point| point.date >= cash.opening_date);
             }
             ReturnView {
-                replay_period: replayed
-                    .interval
-                    .map(|(start, end)| DateRange { start, end }),
+                measurement_period: replayed.interval,
                 period: replayed.period.map(|v| v.round_dp(STORED_PRECISION)),
                 annualized,
                 series,
