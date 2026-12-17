@@ -32,9 +32,10 @@ export function deflator(levels: MonthlyIndex) {
 type Deflator = NonNullable<ReturnType<typeof deflator>>;
 
 export function realPerformance<T extends PerformanceResult>(result: T, index: Deflator): T {
-  const start = result.amounts?.startDate ?? result.period.startDate;
-  const end = result.period.endDate;
   function adjust(view: PerformanceReturnView): PerformanceReturnView {
+    const start =
+      view.replayPeriod?.startDate ?? result.amounts?.startDate ?? result.period.startDate;
+    const end = view.replayPeriod?.endDate ?? result.period.endDate;
     if (!start || !end) return { ...view, period: null, annualized: null, series: [] };
     return {
       ...view,
@@ -42,7 +43,9 @@ export function realPerformance<T extends PerformanceResult>(result: T, index: D
       // The engine's annualized rate is nominal. Only show the adjusted period return.
       annualized: null,
       series: view.series?.flatMap(({ date, value }) => {
-        const adjusted = index.realReturn(value, start, date);
+        if (date < start) return [];
+        // After a full withdrawal the replay can carry the exit return forward.
+        const adjusted = index.realReturn(value, start, date > end ? end : date);
         return adjusted == null ? [] : [{ date, value: adjusted }];
       }),
     };

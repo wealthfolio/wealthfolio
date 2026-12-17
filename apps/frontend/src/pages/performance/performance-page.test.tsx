@@ -416,6 +416,44 @@ describe("PerformancePage comparisons", () => {
     expect(mocks.cpi).toHaveBeenCalledTimes(1);
   });
 
+  it("keeps the risk recovery on the nominal peak in Real mode", async () => {
+    mocks.cpi.mockResolvedValue({ "2026-01": 100, "2026-03": 105 });
+    const series = [
+      { date: "2026-01-01", value: 0 },
+      { date: "2026-01-15", value: 0.1 },
+      { date: "2026-02-01", value: 0 },
+      { date: "2026-03-01", value: 0.1 },
+    ];
+    mocks.performance.mockReturnValue({
+      data: [
+        {
+          ...resultWithWarning,
+          returns: { ...resultWithWarning.returns, twr: { period: 0.1, series } },
+          risk: {
+            maxDrawdown: -0.09,
+            peakDate: series[1].date,
+            troughDate: series[2].date,
+            recoveryDate: series[3].date,
+          },
+        },
+      ],
+      errorMessages: [],
+    });
+    saveFirstChart([ALL_PORTFOLIO_ITEM]);
+    renderPage();
+    await userEvent.click(
+      await screen.findByRole("button", { name: /Real \(inflation-adjusted\)/ }),
+    );
+    await waitFor(() =>
+      expect(Number(screen.getByTestId("last-return").textContent)).toBeCloseTo(1.1 / 1.05 - 1),
+    );
+    await userEvent.click(screen.getByRole("button", { name: "Max drawdown" }));
+    const panel = await screen.findByRole("dialog", { name: "Risk" });
+    expect(panel.querySelector("svg path[stroke-width='1.25']")?.getAttribute("d")).toMatch(
+      /L100 0$/,
+    );
+  });
+
   it("shows the highlighted line's range on a phone only once that line has started", async () => {
     mocks.mobile = true;
     const line = (id: string, name: string, dates: string[]) => ({

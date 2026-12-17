@@ -1103,7 +1103,14 @@ export function usePerformanceChartCard({
   const firstDate = results?.every(
     (item) => item.scope.currency === "USD" && item.period.startDate && item.period.endDate,
   )
-    ? results.map((item) => item.amounts?.startDate ?? item.period.startDate).sort()[0]
+    ? results
+        .flatMap((item) => [
+          item.amounts?.startDate ?? item.period.startDate,
+          ...(item.returns.moneyWeighted.replayPeriod?.startDate
+            ? [item.returns.moneyWeighted.replayPeriod.startDate]
+            : []),
+        ])
+        .sort()[0]
     : undefined;
   const { index, control: inflationControl } = useInflationToggle(
     firstDate ?? undefined,
@@ -1460,6 +1467,7 @@ export function usePerformanceChartCard({
     accountsError,
     performanceData,
     inflationControl,
+    nominalData,
     allTimeFrom,
     isLoadingPerformance,
     hasErrors,
@@ -1548,6 +1556,8 @@ export function PerformanceChartCard({
     toggleSeriesHidden,
     toggleItem,
   } = card;
+  // The risk dates and ratios belong to the original time-weighted series.
+  const riskResult = card.nominalData?.find((item) => item?.id === activeChartAnchorId);
 
   const [isRiskOpen, setIsRiskOpen] = useState(false);
   const openRisk = () => setIsRiskOpen(true);
@@ -1826,18 +1836,18 @@ export function PerformanceChartCard({
           )}
         </div>
       </CardContent>
-      {selectedItemData && (
+      {selectedItemData && riskResult && (
         <RiskDetailSheet
           open={isRiskOpen}
           onOpenChange={setIsRiskOpen}
-          result={selectedItemData.result}
+          result={riskResult}
           itemName={selectedItemData.name}
           dateRangeLabel={measuredDateRange ?? displayDateRange}
           lines={seriesRows.map((row) => ({
             id: row.item.id,
             name: performanceItemLabel(row.item, t),
             color: row.isHidden ? undefined : row.color,
-            result: row.result,
+            result: card.nominalData?.find((item) => item?.id === row.item.id) ?? null,
             isActive: row.isActive,
           }))}
           isMobile={isMobile}

@@ -1688,6 +1688,8 @@ export interface PerformanceSummary {
 
 /** One way of measuring return; `period` is missing when the scope cannot support it. */
 export interface PerformanceReturnView {
+  /** Actual benchmark replay window, including any synthetic opening close. */
+  replayPeriod?: PerformancePeriod;
   period?: number | null;
   /** Yearly rate: the same return over a year, from one year of history. ROI has none. */
   annualized?: number | null;

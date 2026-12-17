@@ -45,6 +45,9 @@ pub struct PerformancePeriod {
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct PerformanceReturnView {
+    /// The replay can span different dates than the benchmark price return.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub replay_period: Option<PerformancePeriod>,
     pub period: Option<Decimal>,
     pub annualized: Option<Decimal>,
     /// Cumulative curve; filled for history requests only.

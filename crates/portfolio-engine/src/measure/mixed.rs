@@ -480,6 +480,7 @@ fn build_mixed_result(
             // they were earned on. How long that capital was held is not
             // known for a holdings account, so it has no yearly rate.
             return_on_cost: ReturnView {
+                replay_period: None,
                 period: value_return.map(|v| v.round_dp(STORED_PRECISION)),
                 annualized: None,
                 series,

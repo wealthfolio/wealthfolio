@@ -1,3 +1,4 @@
+import { deflator, realPerformance } from "@/lib/inflation";
 import { describe, expect, it } from "vitest";
 import type { PerformanceResult } from "@/lib/types";
 import {
@@ -286,5 +287,34 @@ describe("earliestPerformanceStartDate", () => {
     const item = result("item", { twr: 0 }, [{ date: "not-a-date", value: 0 }]);
     item.period.startDate = undefined;
     expect(earliestPerformanceStartDate([item])).toBeUndefined();
+  });
+});
+
+describe("real performance curves", () => {
+  const index = deflator({ "2025-12": 100, "2026-01": 110, "2026-02": 120, "2026-03": 125 })!;
+
+  it("uses the replay's opening close and carried end only for the money-weighted return", () => {
+    const nominal = result("SPY", { twr: 0.1, moneyWeighted: 0.21 });
+    nominal.returns.moneyWeighted.replayPeriod = { startDate: "2025-12-31", endDate: "2026-02-01" };
+    nominal.returns.moneyWeighted.series = [
+      { date: "2026-01-01", value: 0.1 },
+      { date: "2026-02-01", value: 0.21 },
+      { date: "2026-03-01", value: 0.21 },
+    ];
+    const { twr, moneyWeighted } = realPerformance(nominal, index).returns;
+    expect(twr.period).toBeCloseTo(0.1);
+    expect(moneyWeighted.period).toBeCloseTo(1.21 / 1.2 - 1);
+    expect(moneyWeighted.series?.[0].value).toBeCloseTo(0);
+    expect(moneyWeighted.series?.at(-1)?.value).toBeCloseTo(1.21 / 1.2 - 1);
+  });
+
+  it("excludes pre-funding points without mutating the nominal curve", () => {
+    const nominal = result("account", { twr: 0.1 });
+    nominal.amounts = { startDate: "2026-01-01", flows: "confirmed" };
+    nominal.period.startDate = "2025-12-01";
+    nominal.returns.twr.series?.unshift({ date: "2025-12-01", value: 0 });
+    const real = realPerformance(nominal, index);
+    expect(real.returns.twr.series?.[0]).toEqual({ date: "2026-01-01", value: 0 });
+    expect(nominal.returns.twr.series?.[0].date).toBe("2025-12-01");
   });
 });
