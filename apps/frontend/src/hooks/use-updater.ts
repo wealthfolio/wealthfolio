@@ -1,5 +1,6 @@
 import i18n from "i18next";
 import { profilePreferenceKey } from "@/hooks/use-persistent-state";
+import { useRemoteMode } from "@/features/remote-mode/remote-mode-context";
 import {
   isTauri,
   logger,
@@ -34,10 +35,14 @@ function clearUpdateSnooze() {
  */
 export function useCheckUpdateOnStartup() {
   const queryClient = useQueryClient();
+  // In Remote Mode the app is the Tauri shell around a server build: the
+  // server's update check is not this app's update, and the shell cannot
+  // install it. Skip the check entirely instead of showing a wrong dialog.
+  const { isRemoteMode } = useRemoteMode();
 
   // Listen for menu-triggered update available events (desktop only)
   useEffect(() => {
-    if (!isTauri) return;
+    if (!isTauri || isRemoteMode) return;
 
     let unlisten: (() => void) | undefined;
 
@@ -52,7 +57,7 @@ export function useCheckUpdateOnStartup() {
     });
 
     return () => unlisten?.();
-  }, [queryClient]);
+  }, [queryClient, isRemoteMode]);
 
   return useQuery({
     queryKey: UPDATE_QUERY_KEY,
@@ -61,6 +66,7 @@ export function useCheckUpdateOnStartup() {
       if (!enabled) return null;
       return checkForUpdates();
     },
+    enabled: !isRemoteMode,
     staleTime: Infinity,
     gcTime: Infinity,
     refetchOnMount: false,

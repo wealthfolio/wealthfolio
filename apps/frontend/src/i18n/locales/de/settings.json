@@ -1979,5 +1979,12 @@
       "internalTransfer": "Interne Übertragung",
       "notExternal": "Nicht als extern markiert"
     }
+  },
+  "remoteMode": {
+    "changeServer": "Server wechseln",
+    "connectionFailed": "Verbindung fehlgeschlagen. Prüfe, ob der Server erreichbar und die Authentifizierung aktiviert ist.",
+    "setup": {
+      "authRequired": "Aktiviere die Passwortanmeldung oder Single Sign-on auf diesem Server, um den Remote-Modus zu verwenden."
+    }
   }
 }

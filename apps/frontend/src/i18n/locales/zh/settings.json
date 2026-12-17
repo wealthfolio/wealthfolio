@@ -1952,5 +1952,12 @@
       "internalTransfer": "内部转账",
       "notExternal": "未标记为外部"
     }
+  },
+  "remoteMode": {
+    "changeServer": "更换服务器",
+    "connectionFailed": "无法连接。请检查服务器是否可以访问并且已启用身份验证。",
+    "setup": {
+      "authRequired": "要使用远程模式，请在此服务器上启用密码验证或单点登录。"
+    }
   }
 }

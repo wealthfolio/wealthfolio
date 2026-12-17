@@ -48,6 +48,8 @@ keyring-core = "1.0.0"
 regex = "1"
 dotenvy = "0.15.7"
 base64 = "0.22"
+hex = "0.4"
+sha2 = "0.11"
 
 # Embedded MCP server
 tokio-util = "0.7"
@@ -64,6 +66,7 @@ custom-protocol = ["tauri/custom-protocol"]
 appstore = [] # Feature flag for App Store builds
 connect-sync = []
 device-sync = []
+remote-mode = []
 
 [lib]
 name = "wealthfolio_app_lib"

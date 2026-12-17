@@ -2031,5 +2031,12 @@
       "internalTransfer": "Transferencia interna",
       "notExternal": "Sin marcar como externa"
     }
+  },
+  "remoteMode": {
+    "changeServer": "Cambiar de servidor",
+    "connectionFailed": "No se pudo conectar. Comprueba que el servidor esté disponible y tenga la autenticación habilitada.",
+    "setup": {
+      "authRequired": "Habilita la autenticación por contraseña o el inicio de sesión único en este servidor para usar el modo remoto."
+    }
   }
 }

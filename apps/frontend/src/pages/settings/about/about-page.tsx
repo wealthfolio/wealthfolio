@@ -6,6 +6,7 @@ import { useTranslation } from "react-i18next";
 import { getAppInfo } from "@/adapters";
 import { ExternalLink } from "@/components/external-link";
 import { usePlatform } from "@/hooks/use-platform";
+import { useRemoteMode } from "@/features/remote-mode/remote-mode-context";
 import { useCheckForUpdates } from "@/hooks/use-updater";
 import { Button } from "@wealthfolio/ui/components/ui/button";
 import {
@@ -27,6 +28,8 @@ export default function AboutSettingsPage() {
   const [dbPath, setDbPath] = useState<string>("");
   const [logsDir, setLogsDir] = useState<string>("");
   const { isMobile } = usePlatform();
+  // In Remote Mode the server's update check is not this app's update.
+  const { isRemoteMode } = useRemoteMode();
   const checkUpdateMutation = useCheckForUpdates();
 
   useEffect(() => {
@@ -95,7 +98,7 @@ export default function AboutSettingsPage() {
           <div className="space-y-4">
             <p className="text-muted-foreground text-sm">{t("settings:about_tagline")}</p>
             <div className="flex flex-wrap items-center gap-2">
-              {!isMobile && (
+              {!isMobile && !isRemoteMode && (
                 <Button size="sm" onClick={handleCheckForUpdates} disabled={isCheckingUpdate}>
                   {t("settings:about_check_update_button")}
                 </Button>

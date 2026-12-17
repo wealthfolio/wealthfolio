@@ -4,6 +4,7 @@ import { useMemo } from "react";
 import { useTranslation } from "react-i18next";
 import { Outlet, useLocation, useNavigate } from "react-router-dom";
 import { useIsCompactTableViewport, usePlatform } from "@/hooks/use-platform";
+import { useRemoteMode } from "@/features/remote-mode/remote-mode-context";
 import { SidebarNav } from "./sidebar-nav";
 import { cardSurfaceClassName } from "@wealthfolio/ui/components/ui/card";
 import { cn } from "@/lib/utils";
@@ -15,6 +16,10 @@ export default function SettingsLayout() {
   const { isTauri, isMobile } = usePlatform();
   // The embedded MCP server only ships in the desktop build & web server, not on iOS/Android app.
   const hasMcpServer = !(isTauri && isMobile);
+  // In Remote Mode the device never signs in to Connect itself, so the
+  // Connect entry is hidden; the Remote server entry (shown whenever this
+  // build can offer Remote Mode) is where the server is changed or forgotten.
+  const { isRemoteMode, canUseRemoteMode } = useRemoteMode();
 
   const sections = useMemo(
     () => [
@@ -90,12 +95,30 @@ export default function SettingsLayout() {
       {
         title: t("settings:nav.sections.connections"),
         items: [
-          {
-            title: t("settings:nav.items.connect"),
-            href: "connect",
-            subtitle: t("settings:nav.subtitles.connect"),
-            icon: <Icons.CloudSync2 className="text-info size-6" />,
-          },
+          ...(isRemoteMode
+            ? []
+            : [
+                {
+                  title: t("settings:nav.items.connect"),
+                  href: "connect",
+                  subtitle: t("settings:nav.subtitles.connect"),
+                  icon: <Icons.CloudSync2 className="text-info size-6" />,
+                },
+              ]),
+          ...(canUseRemoteMode
+            ? [
+                {
+                  title: t("settings:remoteMode.navItem", {
+                    defaultValue: "Remote server",
+                  }),
+                  href: "remote-server",
+                  subtitle: t("settings:remoteMode.navSubtitle", {
+                    defaultValue: "Server connection",
+                  }),
+                  icon: <Icons.Globe className="size-5" />,
+                },
+              ]
+            : []),
           {
             title: t("settings:nav.items.market_data"),
             href: "market-data",
@@ -143,7 +166,7 @@ export default function SettingsLayout() {
         ],
       },
     ],
-    [t, hasMcpServer],
+    [t, hasMcpServer, isRemoteMode, canUseRemoteMode],
   );
 
   // Check if we're on the main settings page (mobile) or a specific setting page

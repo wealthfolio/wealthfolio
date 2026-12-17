@@ -22,6 +22,7 @@ import { useTranslation } from "react-i18next";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import { useMobileStack } from "../mobile-stack/use-mobile-stack";
 import { type NavLink, type NavigationProps, isPathActive } from "./app-navigation";
+import { useRemoteMode } from "@/features/remote-mode/remote-mode-context";
 import { resolveNavigationIcon } from "./navigation-icons";
 
 interface MobileNavBarProps {
@@ -47,6 +48,8 @@ export function MobileNavBar({ navigation }: MobileNavBarProps) {
   }, []);
 
   const profileContext = useProfile();
+  // In Remote Mode the device never signs in to Connect itself.
+  const { isRemoteMode } = useRemoteMode();
   const backButtonRef = useRef<HTMLButtonElement>(null);
   const profileButtonRef = useRef<HTMLButtonElement>(null);
   const showProfileView = (show: boolean) => {
@@ -172,11 +175,16 @@ export function MobileNavBar({ navigation }: MobileNavBarProps) {
   const standardMenuItems: NavLink[] = [
     ...primaryItems.slice(visiblePrimaryCount),
     ...secondaryItems,
-    {
-      title: t("common:connect"),
-      href: "/connect",
-      icon: <SyncStatusIcon status={syncStatus} className="size-6" />,
-    },
+    // Connect is hidden in Remote Mode: broker sync runs on the server.
+    ...(isRemoteMode
+      ? []
+      : [
+          {
+            title: t("common:connect"),
+            href: "/connect",
+            icon: <SyncStatusIcon status={syncStatus} className="size-6" />,
+          },
+        ]),
   ];
   const moreItems = [...standardMenuItems, ...addonItems];
   const hasMenu = moreItems.length > 0;

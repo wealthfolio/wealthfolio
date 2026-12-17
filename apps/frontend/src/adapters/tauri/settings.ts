@@ -84,6 +84,9 @@ export const getDatabaseBackupDownloadUrl = (_filename: string): string => {
   throw new Error("Server backup downloads are only supported in web mode");
 };
 
+export const downloadDatabaseBackup = (_filename: string): Promise<void> =>
+  Promise.reject(new Error("Server backup downloads are only supported in web mode"));
+
 export interface PendingExport {
   relativePath: string;
   filename: string;
