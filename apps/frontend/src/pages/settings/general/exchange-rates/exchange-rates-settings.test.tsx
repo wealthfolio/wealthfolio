@@ -1,17 +1,21 @@
 import { QueryKeys } from "@/lib/query-keys";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { FormattingProvider } from "@wealthfolio/ui";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import userEvent from "@testing-library/user-event";
 import { ExchangeRatesSettings } from "./exchange-rates-settings";
 
-const mocks = vi.hoisted(() => ({ getExchangeRates: vi.fn(), addExchangeRate: vi.fn() }));
+const mocks = vi.hoisted(() => ({
+  getExchangeRates: vi.fn(),
+  updateExchangeRate: vi.fn(),
+  addExchangeRate: vi.fn(),
+}));
 vi.mock("@/adapters", () => ({
   getExchangeRates: mocks.getExchangeRates,
   addExchangeRate: mocks.addExchangeRate,
-  updateExchangeRate: vi.fn(),
+  updateExchangeRate: mocks.updateExchangeRate,
   deleteExchangeRate: vi.fn(),
   logger: { error: vi.fn() },
 }));
@@ -79,14 +83,23 @@ function renderSettings() {
   return client;
 }
 
-it("lists a manual pair once while caching both directions for Holdings", async () => {
+it("lets users correct the newer manual rate when both directions are saved", async () => {
   const rates = [
     { ...manualRate("ars-usd", "ARS", "USD", 0.001), timestamp: "2026-01-01" },
     { ...manualRate("usd-ars", "USD", "ARS", 900), timestamp: "2026-01-02" },
   ];
   mocks.getExchangeRates.mockResolvedValue(rates);
   const client = renderSettings();
-  expect(await screen.findByRole("button", { name: "Edit" })).toBeInTheDocument();
+  const row = await screen.findByRole("row", { name: /USD.*ARS.*900/ });
+  expect(screen.getAllByRole("button", { name: "Edit" })).toHaveLength(2);
+  fireEvent.click(within(row).getByRole("button", { name: "Edit" }));
+  fireEvent.change(within(row).getByRole("textbox", { name: "Rate" }), {
+    target: { value: "950" },
+  });
+  fireEvent.click(within(row).getByRole("button", { name: "Save" }));
+  await waitFor(() =>
+    expect(mocks.updateExchangeRate.mock.calls[0]?.[0]).toMatchObject({ id: "usd-ars", rate: 950 }),
+  );
   expect(client.getQueryData([QueryKeys.EXCHANGE_RATES])).toEqual(rates);
 });
 
