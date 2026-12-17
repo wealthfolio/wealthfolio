@@ -243,16 +243,26 @@ describe("addon portfolio holdings", () => {
 });
 
 describe("addon approved network hosts", () => {
-  it("returns the approved manifest entries as written, without a permission", async () => {
-    const approved = ["api.bank.example", "*.provider.example"];
+  it("returns the approved manifest entries without asking for a permission", async () => {
+    const approved = ["*.provider.example", "api.bank.example"];
     const api = createAddonHostAPI("bank-addon", [], { approvedNetworkHosts: approved });
 
     const hosts = await api.network.getApprovedHosts();
-    expect(hosts).toEqual(["api.bank.example", "*.provider.example"]);
+    expect(hosts).toEqual(["*.provider.example", "api.bank.example"]);
 
     // The addon gets a copy: changing it leaves the host's list intact.
     hosts.push("evil.example");
     expect(await api.network.getApprovedHosts()).toEqual(approved);
+  });
+
+  it("normalizes dev manifest entries the way installed manifests store them", async () => {
+    const api = createAddonHostAPI("bank-addon", [], {
+      approvedNetworkHosts: [" API.Bank.Example. ", "api.bank.example", "*.Provider.example"],
+    });
+    expect(await api.network.getApprovedHosts()).toEqual([
+      "*.provider.example",
+      "api.bank.example",
+    ]);
   });
 
   it("returns an empty list when the user approved no host", async () => {

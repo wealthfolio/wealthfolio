@@ -1826,8 +1826,10 @@ and can change these approvals later in the addon settings.
 Requires the `network` permission. The host must be declared and approved. A
 request to a host the user has not approved rejects before anything is sent,
 with an `Error` whose `code` property is `ADDON_HOST_NOT_APPROVED`, in the
-desktop app and on the web build. Messages are localized; read the `code`. Older
-host versions report this refusal without that code.
+desktop app and on the web build. A host missing from `network.allowedHosts`
+gets the same refusal, but the user cannot approve it: declare every host your
+addon calls. Messages are localized; read the `code`. Older host versions report
+this refusal without that code.
 
 ```typescript
 try {
@@ -1848,16 +1850,18 @@ try {
 
 #### `getApprovedHosts(): Promise<string[]>`
 
-Returns the entries of `network.allowedHosts` that the user approved, as written
-in the manifest, wildcard entries included. It needs no permission: an addon
-reads only its own approvals. An addon loaded from a dev server has all its
-declared hosts approved.
+Returns the entries of `network.allowedHosts` that the user approved, wildcard
+entries included, in the form Wealthfolio stores them: trimmed, lowercase,
+without a trailing dot, sorted and without duplicates. It needs no permission:
+an addon reads only its own approvals. An addon loaded from a dev server has all
+its declared hosts approved.
 
 Wealthfolio reloads every addon after the user saves host approvals, so reading
-the list once when the addon loads is enough. Older host versions reject the
-call as an unknown method
-(`Unknown addon host API method 'network.getApprovedHosts'`); treat that as
-"unknown" rather than "none".
+the list once when the addon loads is enough. On the web build, approvals saved
+in another browser tab reach an addon once its own tab reloads; requests always
+use the saved approvals. Older host versions reject the call as an unknown
+method (`Unknown addon host API method 'network.getApprovedHosts'`); treat that
+as "unknown" rather than "none".
 
 ```typescript
 let approvedHosts: string[] | undefined;
@@ -1866,7 +1870,17 @@ try {
 } catch {
   // Older Wealthfolio: approvals are unknown.
 }
-const canReachApi = approvedHosts?.includes("api.example.com");
+
+// A wildcard entry such as `*.example.com` covers subdomains, not example.com.
+function isApproved(hosts: string[], host: string): boolean {
+  return hosts.some((entry) =>
+    entry.startsWith("*.") ? host.endsWith(entry.slice(1)) : entry === host,
+  );
+}
+
+// `undefined` when the approvals are unknown.
+const canReachApi =
+  approvedHosts && isApproved(approvedHosts, "api.example.com");
 ```
 
 ---
