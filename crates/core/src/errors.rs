@@ -119,6 +119,10 @@ impl PublicError {
                 ADDON_NEEDS_NEWER_VERSION,
                 "This add-on needs a newer version of Wealthfolio.",
             )),
+            ADDON_HOST_NOT_APPROVED => Some(Self::new(
+                ADDON_HOST_NOT_APPROVED,
+                "The add-on's network host is not approved.",
+            )),
             AGENT_SCOPE_UNKNOWN => Some(Self::new(
                 AGENT_SCOPE_UNKNOWN,
                 "A requested scope is not recognized.",
@@ -291,12 +295,13 @@ pub const SPREADSHEET_EMPTY_MESSAGE: &str =
 pub const QUOTE_CURRENCY_REQUIRED_MESSAGE: &str =
     "Quote currency is required. Please re-select the symbol.";
 
-// Refusals that add-on packages and agent token scopes raise as text start
-// with one of these codes and a colon. `PublicError::from_control_message`
-// gives each a fixed public message.
+// Refusals that add-on packages, add-on network requests and agent token
+// scopes raise as text start with one of these codes and a colon.
+// `PublicError::from_control_message` gives each a fixed public message.
 pub const ADDON_MANIFEST_MISSING: &str = "ADDON_MANIFEST_MISSING";
 pub const ADDON_MAIN_FILE_MISSING: &str = "ADDON_MAIN_FILE_MISSING";
 pub const ADDON_NEEDS_NEWER_VERSION: &str = "ADDON_NEEDS_NEWER_VERSION";
+pub const ADDON_HOST_NOT_APPROVED: &str = "ADDON_HOST_NOT_APPROVED";
 pub const AGENT_SCOPE_UNKNOWN: &str = "AGENT_SCOPE_UNKNOWN";
 pub const AGENT_SCOPE_DEPENDENCY: &str = "AGENT_SCOPE_DEPENDENCY";
 pub const SYNC_PAIRING_SESSION_INVALID: &str = "SYNC_PAIRING_SESSION_INVALID";
@@ -625,6 +630,7 @@ mod public_error_tests {
             ADDON_MANIFEST_MISSING,
             ADDON_MAIN_FILE_MISSING,
             ADDON_NEEDS_NEWER_VERSION,
+            ADDON_HOST_NOT_APPROVED,
             AGENT_SCOPE_UNKNOWN,
             AGENT_SCOPE_DEPENDENCY,
             SYNC_PAIRING_SESSION_INVALID,

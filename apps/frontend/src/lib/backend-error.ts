@@ -36,6 +36,7 @@ const ERROR_KEYS: Record<string, string> = {
   ADDON_MANIFEST_MISSING: "common:backendErrors.addonManifestMissing",
   ADDON_MAIN_FILE_MISSING: "common:backendErrors.addonMainFileMissing",
   ADDON_NEEDS_NEWER_VERSION: "common:backendErrors.addonNeedsNewerVersion",
+  ADDON_HOST_NOT_APPROVED: "common:backendErrors.addonHostNotApproved",
   QUOTE_CURRENCY_REQUIRED: "common:backendErrors.quoteCurrencyRequired",
   DUPLICATE_ACTIVITY: "common:backendErrors.duplicateActivity",
   ALTERNATIVE_ASSET_NOT_IN_ACCOUNT: "common:backendErrors.alternativeAssetNotInAccount",

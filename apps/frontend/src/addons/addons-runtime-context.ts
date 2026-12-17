@@ -788,6 +788,7 @@ export function createAddonHostAPI(
       },
 
       addonNetworkRequest: (request) => addonNetworkRequest(addonId, request),
+      getAddonApprovedHosts: async () => [...approvedNetworkHosts],
 
       toastSuccess: (message: string) => toast.success(message),
       toastError: (message: string) => toast.error(message),
