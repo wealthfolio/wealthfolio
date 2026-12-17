@@ -193,26 +193,7 @@ const run = async () => {
   const urls = Array.from({ length: WORKERS }, (_, index) => workerUrl(index));
   const folders = urls.map((_, index) => join(dataDirectory, `worker-${index}`));
   await Promise.all(folders.map((folder) => mkdir(folder, { recursive: true })));
-  const servers = urls.map((url, index) => {
-    const folder = folders[index];
-    return spawnServer("node", [join(REPO_ROOT, "scripts", "dev-web.mjs"), "--server-only"], {
-      env: {
-        ...process.env,
-        WEALTHFOLIO_E2E: "1",
-        WEALTHFOLIO_FIXTURE_DIR: QUOTE_FIXTURE_DIR,
-        WEALTHFOLIO_FIXTURE_AS_OF: process.env.WEALTHFOLIO_FIXTURE_AS_OF || "2026-05-12",
-        // dev:web keeps a shell value over .env.web; the agent access specs need MCP on.
-        WF_MCP_ENABLED: "true",
-        RUST_LOG: process.env.WF_E2E_RUST_LOG || DEFAULT_RUST_LOG,
-        WF_STATIC_DIR: join(REPO_ROOT, "dist"),
-        WF_LISTEN_ADDR: `127.0.0.1:${new URL(url).port}`,
-        WF_DATA_DIR: folder,
-        WF_DB_PATH: join(folder, "app.db"),
-        WF_SECRET_FILE: join(folder, "vault.bin"),
-        WF_ADDONS_DIR: join(folder, "addons"),
-      },
-    });
-  });
+  const servers = [];
 
   const cleanup = (signal = "SIGINT") =>
     Promise.all(servers.map((server) => stopServer(server, signal)));
@@ -234,6 +215,29 @@ const run = async () => {
   };
 
   try {
+    for (const [index, url] of urls.entries()) {
+      const folder = folders[index];
+      servers.push(
+        spawnServer("node", [join(REPO_ROOT, "scripts", "dev-web.mjs"), "--server-only"], {
+          env: {
+            ...process.env,
+            WEALTHFOLIO_E2E: "1",
+            WEALTHFOLIO_FIXTURE_DIR: QUOTE_FIXTURE_DIR,
+            WEALTHFOLIO_FIXTURE_AS_OF: process.env.WEALTHFOLIO_FIXTURE_AS_OF || "2026-05-12",
+            // dev:web keeps a shell value over .env.web; the agent access specs need MCP on.
+            WF_MCP_ENABLED: "true",
+            RUST_LOG: process.env.WF_E2E_RUST_LOG || DEFAULT_RUST_LOG,
+            WF_STATIC_DIR: join(REPO_ROOT, "dist"),
+            WF_LISTEN_ADDR: `127.0.0.1:${new URL(url).port}`,
+            WF_DATA_DIR: folder,
+            WF_DB_PATH: join(folder, "app.db"),
+            WF_SECRET_FILE: join(folder, "vault.bin"),
+            WF_ADDONS_DIR: join(folder, "addons"),
+          },
+        }),
+      );
+    }
+
     console.log(`Waiting for ${WORKERS} servers...`);
     await Promise.all(
       urls.map(async (url, index) => {
