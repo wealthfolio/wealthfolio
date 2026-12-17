@@ -351,7 +351,7 @@ fn quote_sync_diagnostic(errors: &[&QuoteSyncErrorInfo]) -> HealthDiagnostic {
             "QUOTE_SYNC_FAILED",
             "quote_sync_failed",
             "Price sync failing",
-            "These assets have repeatedly failed to sync a quote. This may be a temporary \
+            "These assets have failed to sync a quote. This may be a temporary \
              provider issue, or the symbol/provider may need correcting.",
         )
     };
@@ -574,11 +574,11 @@ mod tests {
         let check = QuoteSyncCheck::new();
         let ctx = HealthContext::new(HealthConfig::default(), "USD", 100_000.0);
 
-        // 2 failures - should show as warning (matches toast behavior)
+        // One failure should show as a warning (matches toast behavior).
         let sync_errors = vec![QuoteSyncErrorInfo {
             asset_id: "SEC:AAPL:XNAS".to_string(),
             symbol: "AAPL".to_string(),
-            error_count: 2,
+            error_count: 1,
             last_error: Some("Network timeout".to_string()),
             market_value: 10_000.0,
             has_synced_before: true,
@@ -597,6 +597,7 @@ mod tests {
             diagnostics[0].message_key.as_deref(),
             Some("quote_sync_failed")
         );
+        assert!(!diagnostics[0].explanation.contains("repeatedly"));
         assert!(diagnostics[0].evidence[0].value.contains("Network timeout"));
     }
 

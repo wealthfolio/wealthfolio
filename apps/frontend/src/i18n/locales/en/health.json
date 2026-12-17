@@ -6,7 +6,7 @@
     },
     "quote_sync_failed": {
       "title": "Price sync failing",
-      "explanation": "These assets have repeatedly failed to sync a quote. This may be a temporary provider issue, or the symbol/provider may need correcting."
+      "explanation": "These assets have failed to sync a quote. This may be a temporary provider issue, or the symbol/provider may need correcting."
     },
     "preferred_provider_turned_off": {
       "title": "{{provider}} is turned off",
@@ -38,7 +38,7 @@
     },
     "stale_fx_rate_outdated": {
       "title": "Outdated exchange rate",
-      "explanation": "These exchange rates are more than 3 days old, so currency conversions for the affected holdings may be inaccurate."
+      "explanation": "These exchange rates are out of date, so currency conversions for the affected holdings may be inaccurate."
     },
     "stale_fx_rate_warning": {
       "title": "Exchange rate update needed",
@@ -167,7 +167,7 @@
     "fx_stale_error": {
       "title_one": "Outdated exchange rate",
       "title_other": "Outdated exchange rates for {{count}} currencies",
-      "message": "Some exchange rates haven't been updated in over 3 days. Currency conversions may be inaccurate."
+      "message": "Some exchange rates haven't been updated recently. Currency conversions may be inaccurate."
     },
     "fx_stale_warning": {
       "title_one": "Exchange rate update needed",
