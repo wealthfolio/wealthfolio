@@ -205,7 +205,7 @@
     "unrealized_pnl": "未实现盈亏",
     "unrealized_pnl_desc": "来自未平仓持仓的盈亏",
     "realized_pnl": "已实现盈亏",
-    "realized_pnl_desc": "来自已平仓持仓的盈亏，未扣交易费用（费用另列于“费用”）",
+    "realized_pnl_desc": "来自已平仓持仓的盈亏，未扣本期间的交易费用与税费（两者另列）",
     "income": "收入",
     "income_desc": "已收股息与利息",
     "fx_effect": "汇率影响",

@@ -205,7 +205,7 @@
     "unrealized_pnl": "미실현 손익",
     "unrealized_pnl_desc": "보유 중인 포지션의 손익",
     "realized_pnl": "실현 손익",
-    "realized_pnl_desc": "청산된 포지션의 손익(거래 수수료 차감 전, 수수료는 '수수료'에 표시)",
+    "realized_pnl_desc": "청산된 포지션의 손익(이 기간의 거래 수수료와 세금 차감 전, 이들은 별도 항목에 표시)",
     "income": "수입",
     "income_desc": "수령한 배당금 및 이자",
     "fx_effect": "환율 효과",
