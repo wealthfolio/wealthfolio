@@ -180,6 +180,9 @@ export const HoldingsTable = ({
   );
   const isClosedView = visibilityFilters?.length === 1 && visibilityFilters[0] === "closed";
 
+  // TanStack caches accessors and sorted rows by data identity.
+  const tableData = useMemo(() => (display ? holdings.slice() : holdings), [holdings, display]);
+
   // DataTable renders each `cell` as a component, so a new column array remounts every cell.
   const columns = useMemo(
     () =>
@@ -253,7 +256,7 @@ export const HoldingsTable = ({
   return (
     <div className={`flex h-full flex-col ${HOLDINGS_TABLE_DENSITY}`}>
       <DataTable
-        data={holdings}
+        data={tableData}
         columns={columns}
         searchBy="symbol"
         filters={filters}
@@ -771,7 +774,13 @@ const getColumns = (
   },
   {
     id: "bookValue",
-    accessorFn: (row) => row.costBasis?.local ?? undefined,
+    accessorFn: (holding) => {
+      if (isCashHolding(holding) || isClosedPosition(holding)) return undefined;
+      const display = holdingRate(holding, selected);
+      const cost = display ? holding.costBasis?.base : holding.costBasis?.local;
+      return convert(cost, display) ?? undefined;
+    },
+    sortingFn: "basic",
     sortUndefined: "last",
     enableHiding: true,
     header: ({ column }) => (
@@ -784,26 +793,22 @@ const getColumns = (
     meta: {
       label: t("holdings:book_cost"),
     },
-    cell: ({ row }) => {
+    cell: ({ row, getValue }) => {
       const holding = row.original;
       if (isCashHolding(holding) || isClosedPosition(holding)) {
         return <div className="text-muted-foreground px-4 text-end">—</div>;
       }
-      const display = holdingRate(holding, selected);
-      const value = display ? holding.costBasis?.base : holding.costBasis?.local;
-      const currency = display?.currency ?? holding.localCurrency;
-
+      const currency = selected?.currency ?? holding.localCurrency;
       return (
         <div className="flex min-h-10 flex-col items-end justify-center px-4">
-          <AmountDisplay value={convert(value, display)} currency={currency} isHidden={isHidden} />
+          <AmountDisplay
+            value={getValue<number | undefined>()}
+            currency={currency}
+            isHidden={isHidden}
+          />
           <div className="text-xs text-transparent">-</div>
         </div>
       );
-    },
-    sortingFn: (rowA, rowB) => {
-      const valueA = rowA.original.costBasis?.local ?? 0;
-      const valueB = rowB.original.costBasis?.local ?? 0;
-      return valueA - valueB;
     },
   },
   {

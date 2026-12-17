@@ -25,22 +25,7 @@ export function useExchangeRates() {
     dataUpdatedAt,
   } = useQuery<ExchangeRate[], Error>({
     queryKey: [QueryKeys.EXCHANGE_RATES],
-    queryFn: async () => {
-      const rates = await getExchangeRates();
-      // For manual rates, keep only from->to and filter out the reverse
-      return rates.filter((rate) => {
-        if (rate.source === "MANUAL") {
-          const reverseManualRate = rates.find(
-            (r) =>
-              r.fromCurrency === rate.toCurrency &&
-              r.toCurrency === rate.fromCurrency &&
-              r.source === "MANUAL",
-          );
-          return !reverseManualRate || rate.fromCurrency < rate.toCurrency;
-        }
-        return true; // Keep all non-manual rates
-      });
-    },
+    queryFn: getExchangeRates,
   });
 
   const exchangeRates = useMemo(
