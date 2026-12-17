@@ -171,6 +171,22 @@ fn resolve_performance_scope_accounts(
     })
 }
 
+async fn get_us_cpi(
+    axum::Extension(profiles): axum::Extension<Arc<crate::profiles::WebProfiles>>,
+    headers: axum::http::HeaderMap,
+    axum::Extension(state): axum::Extension<Arc<AppState>>,
+) -> ApiResult<Json<wealthfolio_core::quotes::cpi::MonthlyIndex>> {
+    // Admission validates explicit scopes, but can also auto-open an unlocked profile.
+    if !headers.contains_key(wealthfolio_core::profiles::PROFILE_SCOPE_HEADER)
+        || !profiles.allows_profile_origin(&headers)
+    {
+        return Err(crate::error::ApiError::Forbidden(
+            "CPI requires a scoped application request".into(),
+        ));
+    }
+    Ok(Json(state.quote_service.get_us_cpi().await?))
+}
+
 async fn calculate_performance_history(
     axum::Extension(state): axum::Extension<Arc<AppState>>,
     Json(body): Json<PerfBody>,
@@ -614,6 +630,7 @@ pub fn router<S: Clone + Send + Sync + 'static>() -> Router<S> {
             "/performance/accounts/simple",
             post(calculate_accounts_simple_performance),
         )
+        .route("/performance/us-cpi", get(get_us_cpi))
         .route("/performance/history", post(calculate_performance_history))
         .route("/performance/summary", post(calculate_performance_summary))
         .route("/performance/summaries", post(get_performance_summaries))

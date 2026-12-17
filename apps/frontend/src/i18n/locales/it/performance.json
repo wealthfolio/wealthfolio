@@ -311,5 +311,12 @@
     "choose_account": "Scegli un conto o un portafoglio",
     "change_account": "Cambia conto, ora {{name}}",
     "search_market": "Cerca «{{query}}» nei dati di mercato"
+  },
+  "inflation": {
+    "nominal": "Nominale",
+    "real": "Reale (al netto dell’inflazione)",
+    "returns": "IPC statunitense fino a {{month}} (FRED). Sono corretti solo i rendimenti del periodo e le relative curve.",
+    "balances": "IPC statunitense fino a {{month}} (FRED). Sono corretti solo il grafico e la variazione del periodo.",
+    "unavailable": "IPC non disponibile per il periodo. Sono mostrati i valori nominali."
   }
 }

@@ -53,6 +53,9 @@ pub enum SummaryStatus {
 /// series was requested, and why the period value is missing when it is.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 pub struct ReturnView {
+    /// Dates used for the return, including any synthetic opening close and excluding idle days after exit.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub measurement_period: Option<super::state::DateRange>,
     #[serde(default, with = "crate::model::decimal_serde::option")]
     pub period: Option<Decimal>,
     #[serde(default, with = "crate::model::decimal_serde::option")]
@@ -635,6 +638,9 @@ impl Default for Summary {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SeriesPoint {
+    /// When a point carries a prior return, the date that return was measured.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub effective_date: Option<NaiveDate>,
     pub date: NaiveDate,
     #[serde(with = "crate::model::decimal_serde")]
     pub value: Decimal,

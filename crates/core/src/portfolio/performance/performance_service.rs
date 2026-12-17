@@ -793,12 +793,17 @@ impl PerformanceService {
 
 fn return_view(view: engine::model::ReturnView) -> PerformanceReturnView {
     PerformanceReturnView {
+        measurement_period: view.measurement_period.map(|dates| PerformancePeriod {
+            start_date: Some(dates.start),
+            end_date: Some(dates.end),
+        }),
         period: view.period,
         annualized: view.annualized,
         series: view
             .series
             .into_iter()
             .map(|p| ReturnData {
+                effective_date: p.effective_date,
                 date: p.date,
                 value: p.value,
             })

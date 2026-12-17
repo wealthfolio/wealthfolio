@@ -186,6 +186,13 @@ pub struct SnapshotInfo {
 }
 
 #[tauri::command]
+pub async fn get_us_cpi(
+    state: ProfileAccess,
+) -> super::error::CommandResult<wealthfolio_core::quotes::cpi::MonthlyIndex> {
+    Ok(state.context()?.quote_service.get_us_cpi().await?)
+}
+
+#[tauri::command]
 pub async fn recalculate_portfolio(handle: AppHandle, state: ProfileAccess) -> Result<(), String> {
     let context = state.context()?;
     debug!("Emitting PORTFOLIO_TRIGGER_RECALCULATE event...");
