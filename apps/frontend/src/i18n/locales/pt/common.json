@@ -288,6 +288,7 @@
     "total_value": "Valor total",
     "total_value_label": "Valor total:",
     "net_contribution": "Aporte líquido",
+    "break_even_label": "Valor de equilíbrio",
     "net_deposit_label": "Depósito líquido:",
     "risk_unknown": "Desconhecido",
     "risk_low": "Baixo",

@@ -283,6 +283,7 @@
     "total_value": "Total Value",
     "total_value_label": "Total Value:",
     "net_contribution": "Net Contribution",
+    "break_even_label": "Break-even value",
     "net_deposit_label": "Net Deposit:",
     "risk_unknown": "Unknown",
     "risk_low": "Low",

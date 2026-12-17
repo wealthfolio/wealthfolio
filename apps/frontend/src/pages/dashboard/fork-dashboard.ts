@@ -1,5 +1,4 @@
-// Intraday observations supply the shape of the short-period performance curve.
-// The dashboard performance summary and daily valuations supply its baseline.
+// The dashboard uses observed balances and the performance period's opening valuation.
 import { getIntradayValuations, isWeb } from "@/adapters";
 import type { HistoryChartData } from "@/components/history-chart";
 import { formatZonedDateKey } from "@/features/spending/lib/timezone";
@@ -15,29 +14,50 @@ import { useMemo } from "react";
 // Regular North American session (9:30-16:00 ET); bars exclude extended hours.
 const REGULAR_SESSION_MS = 6.5 * 60 * 60 * 1000;
 
-/** Strip changes in contributed capital at each observation, including
- * retroactive ledger entries that first appear partway through a session. */
-export function performanceCurve(
+/** Keep the observed balance intact. Only capital added or removed since
+ * the opening valuation moves break-even. All Time starts before funding. */
+export function withBreakEven(
   points: HistoryChartData[],
   opening: HistoryChartData | undefined,
   endpoint: HistoryChartData | undefined,
   gain: number | null,
+  isAllTime: boolean,
 ): HistoryChartData[] {
-  const first = opening ?? points.find((point) => !point.isUnavailable);
-  if (!first) return points;
-  // Scope-level flows can differ from summed contributions. Reconcile to
-  // the engine only when the recorded balance is the performance endpoint.
+  if (isAllTime) {
+    return points.map((point) =>
+      !point.isUnavailable && Number.isFinite(point.netContribution)
+        ? { ...point, breakEven: point.netContribution }
+        : point,
+    );
+  }
+  if (!opening || opening.isUnavailable || !Number.isFinite(opening.netContribution)) return points;
+
+  // The performance engine nets transfers within the selected accounts.
+  // Reconcile the final contribution level only when the endpoint matches.
+  // Changing just the last dot would invent a second step days after a flow.
   const last = points.at(-1);
-  const anchor =
-    opening && gain != null && last && matchesValuation(last, endpoint)
-      ? last.netContribution + (opening.totalValue + gain - last.totalValue)
-      : first.netContribution;
-  return points.map((point) => ({
-    ...point,
-    balanceValue: point.totalValue,
-    totalValue:
-      point === opening ? opening.totalValue : point.totalValue - (point.netContribution - anchor),
-  }));
+  const finalLevel =
+    last && gain != null && matchesValuation(last, endpoint) ? last.totalValue - gain : undefined;
+  let lastChange = points.length;
+  while (lastChange > 0 && points[lastChange - 1].netContribution === last?.netContribution) {
+    lastChange--;
+  }
+  const hasChange = lastChange > 0 || last?.netContribution !== opening.netContribution;
+
+  return points.map((point, index) => {
+    if (
+      point.isUnavailable ||
+      point.currency !== opening.currency ||
+      point.date.slice(0, 10) < opening.date
+    ) {
+      return point;
+    }
+    const breakEven =
+      hasChange && index >= lastChange && finalLevel != null
+        ? finalLevel
+        : opening.totalValue + (point.netContribution - opening.netContribution);
+    return Number.isFinite(breakEven) ? { ...point, breakEven } : point;
+  });
 }
 
 export function matchesValuation(point: HistoryChartData, end?: HistoryChartData) {
@@ -46,7 +66,7 @@ export function matchesValuation(point: HistoryChartData, end?: HistoryChartData
     !end.isUnavailable &&
     point.date.slice(0, 10) === end.date &&
     point.currency === end.currency &&
-    (point.balanceValue ?? point.totalValue) === end.totalValue &&
+    point.totalValue === end.totalValue &&
     point.netContribution === end.netContribution
   );
 }
@@ -56,19 +76,14 @@ export function getDashboardChartGain(
   first: HistoryChartData,
   method?: ReturnMethod,
 ): { amount: number | null; percent: number | null } {
-  if (first.isUnavailable || point.currency !== first.currency) {
+  if (point.breakEven == null || first.isUnavailable || point.currency !== first.currency) {
     return { amount: null, percent: null };
   }
-  const netDeposits =
-    point.balanceValue === undefined ? point.netContribution - first.netContribution : 0;
-  const amount = point.totalValue - first.totalValue - netDeposits;
+  const amount = point.totalValue - point.breakEven;
   // Observations expose net capital only. Include positive contributions
   // in capital at work for time-weighted periods. At the actual endpoint
   // the caller uses the engine's exact return, including gross flows.
-  const inflow =
-    method === "timeWeighted" && point.balanceValue !== undefined
-      ? Math.max(0, point.balanceValue - point.totalValue)
-      : 0;
+  const inflow = method === "timeWeighted" ? Math.max(0, point.breakEven - first.totalValue) : 0;
   const capital = first.totalValue + inflow;
   return { amount, percent: capital > 0 ? amount / capital : null };
 }

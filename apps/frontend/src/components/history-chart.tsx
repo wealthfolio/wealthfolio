@@ -6,7 +6,17 @@ import { AmountDisplay, useDateFormatting } from "@wealthfolio/ui";
 import { ChartConfig, ChartContainer } from "@wealthfolio/ui/components/ui/chart";
 import { useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Area, AreaChart, ReferenceDot, ReferenceLine, Tooltip, XAxis, YAxis } from "recharts";
+import {
+  Area,
+  AreaChart,
+  AreaRevealShape,
+  type AreaRevealShapeProps,
+  ReferenceDot,
+  ReferenceLine,
+  Tooltip,
+  XAxis,
+  YAxis,
+} from "recharts";
 import type { MouseHandlerDataParam } from "recharts/types/synchronisation/types";
 import {
   HistoryChartActiveDot,
@@ -23,8 +33,8 @@ export interface HistoryChartData {
   isUnavailable?: boolean;
   date: string;
   totalValue: number;
-  /** Actual balance when totalValue plots a cash-flow-adjusted curve. */
-  balanceValue?: number;
+  /** Balance at zero investment gain for the selected period. */
+  breakEven?: number;
   netContribution: number;
   currency: string;
 }
@@ -42,8 +52,8 @@ interface HistoryChartProps {
   onMarkerClick?: (date: string) => void;
   /** Controls how the Y-axis domain is calculated. */
   scaleMode?: HistoryChartScaleMode;
-  /** Expands the domain to show net contribution when the widened span stays under this ratio. */
-  netContributionMaxDomainSpanRatio?: number;
+  /** Replace the optional net contribution overlay with the period break-even line. */
+  showBreakEven?: boolean;
   /** Keeps narrow ranges from zooming too aggressively. Ratio is relative to the visible center. */
   minDomainSpanRatio?: number;
   /**
@@ -51,8 +61,6 @@ interface HistoryChartProps {
    * spacing them evenly, so a partial span leaves the rest of the axis empty.
    */
   timeDomain?: [number, number];
-  /** Draws a faint horizontal guide at this value (e.g. previous close). */
-  referenceValue?: number;
   /** The line's colour at or above zero, e.g. `var(--investments)`; below zero it is --loss. */
   color?: string;
   /** Called with the currently selected point, or null when selection ends. */
@@ -76,6 +84,7 @@ interface TooltipBaseProps {
 interface CustomTooltipProps extends TooltipBaseProps {
   isBalanceHidden: boolean;
   isChartHovered: boolean;
+  showBreakEven: boolean;
   color: string;
   onActivePointChange?: (point: HistoryChartData | null) => void;
 }
@@ -85,6 +94,7 @@ const CustomTooltip = ({
   payload,
   isBalanceHidden,
   isChartHovered,
+  showBreakEven,
   color,
   onActivePointChange,
 }: CustomTooltipProps) => {
@@ -95,13 +105,7 @@ const CustomTooltip = ({
     (item): item is TooltipEntry & { dataKey: "totalValue"; payload: HistoryChartData } =>
       item?.dataKey === "totalValue" && item.payload !== undefined,
   );
-  const netContributionData = payload?.find(
-    (item): item is TooltipEntry & { dataKey: "netContribution"; payload: HistoryChartData } =>
-      item?.dataKey === "netContribution" && item.payload !== undefined,
-  );
-
   const tvPayload = active ? totalValueData?.payload : undefined;
-  const ncPayload = netContributionData?.payload;
   useLayoutEffect(() => {
     onActivePointChange?.(tvPayload ?? null);
   }, [onActivePointChange, tvPayload]);
@@ -110,7 +114,7 @@ const CustomTooltip = ({
     return null;
   }
 
-  const netContributionPayload = ncPayload ?? tvPayload;
+  const comparisonValue = showBreakEven ? tvPayload.breakEven : tvPayload.netContribution;
   const tooltipColor = lineColorAt(tvPayload.totalValue, color);
 
   return (
@@ -129,13 +133,13 @@ const CustomTooltip = ({
           </span>
         </div>
         <AmountDisplay
-          value={tvPayload.balanceValue ?? tvPayload.totalValue}
+          value={tvPayload.totalValue}
           currency={tvPayload.currency}
           isHidden={isBalanceHidden}
           className="text-xs font-semibold"
         />
       </div>
-      {isChartHovered && netContributionPayload && (
+      {isChartHovered && comparisonValue != null && (
         <div className="flex items-center justify-between space-x-2">
           <div className="flex items-center space-x-1.5">
             <span
@@ -143,12 +147,14 @@ const CustomTooltip = ({
               style={{ borderColor: "var(--muted-foreground)" }}
             />
             <span className="text-muted-foreground text-xs">
-              {t("common:component.net_deposit_label")}
+              {showBreakEven
+                ? t("common:component.break_even_label")
+                : t("common:component.net_deposit_label")}
             </span>
           </div>
           <AmountDisplay
-            value={netContributionPayload.netContribution}
-            currency={netContributionPayload.currency}
+            value={comparisonValue}
+            currency={tvPayload.currency}
             isHidden={isBalanceHidden}
             className="text-xs font-semibold"
           />
@@ -166,10 +172,9 @@ export function HistoryChart({
   showMarkers,
   onMarkerClick,
   scaleMode,
-  netContributionMaxDomainSpanRatio,
+  showBreakEven = false,
   minDomainSpanRatio,
   timeDomain,
-  referenceValue,
   color = "var(--gain)",
   onActivePointChange,
   keepTooltipWithinChart,
@@ -191,7 +196,9 @@ export function HistoryChart({
   const plotData = useMemo(
     () =>
       sourceData.map((point) =>
-        point.isUnavailable ? { ...point, totalValue: null, netContribution: null } : point,
+        point.isUnavailable
+          ? { ...point, totalValue: null, netContribution: null, breakEven: null }
+          : point,
       ),
     [sourceData],
   );
@@ -199,13 +206,9 @@ export function HistoryChart({
     () =>
       getAutomaticHistoryChartScale(data, {
         ...(scaleMode ? { mode: scaleMode } : {}),
-        ...(netContributionMaxDomainSpanRatio === undefined
-          ? {}
-          : { netContributionMaxDomainSpanRatio }),
         ...(minDomainSpanRatio === undefined ? {} : { minDomainSpanRatio }),
-        ...(referenceValue === undefined ? {} : { referenceValue }),
       }),
-    [data, scaleMode, netContributionMaxDomainSpanRatio, minDomainSpanRatio, referenceValue],
+    [data, scaleMode, minDomainSpanRatio],
   );
 
   const chartConfig = {
@@ -270,6 +273,29 @@ export function HistoryChart({
   );
   const singleDataPoint =
     data.length === 1 && !markerDateSet.has(data[0].date) ? data[0] : undefined;
+
+  // A flat guide spans the session even when only the first dot has arrived.
+  const flatBreakEven =
+    showBreakEven &&
+    sourceData.every((point) => !point.isUnavailable && point.breakEven === data[0]?.breakEven)
+      ? data[0]?.breakEven
+      : undefined;
+  const steppedBreakEven =
+    showBreakEven && flatBreakEven == null && data.some((point) => point.breakEven != null);
+
+  // Jump at the observation that booked the flow. Smoothing across it would
+  // show a gain before a deposit or a loss before a withdrawal.
+  function renderBalance(props: AreaRevealShapeProps) {
+    const points = props.points?.flatMap((point, index) => {
+      const previous = props.points?.[index - 1];
+      const before = plotData[index - 1]?.breakEven;
+      const after = plotData[index]?.breakEven;
+      return previous && before != null && after != null && before !== after
+        ? [{ x: point.x, y: previous.y }, point]
+        : [point];
+    });
+    return <AreaRevealShape {...props} points={points} />;
+  }
 
   if (isLoading && data.length === 0) {
     return null;
@@ -382,6 +408,7 @@ export function HistoryChart({
             <CustomTooltip
               isBalanceHidden={isBalanceHidden}
               isChartHovered={isChartHovered}
+              showBreakEven={showBreakEven}
               color={color}
               onActivePointChange={onActivePointChange}
             />
@@ -398,12 +425,12 @@ export function HistoryChart({
           scale={scaleConfig.scale === "log" ? "log" : "auto"}
           domain={scaleConfig.domain}
         />
-        {referenceValue !== undefined && (
+        {flatBreakEven != null && (
           <ReferenceLine
-            y={referenceValue}
+            y={flatBreakEven}
             stroke="var(--muted-foreground)"
             strokeDasharray="2 4"
-            strokeOpacity={0.4}
+            strokeOpacity={isChartHovered ? 0.8 : 0.55}
             ifOverflow="hidden"
           />
         )}
@@ -413,6 +440,7 @@ export function HistoryChart({
           connectNulls={false}
           type="monotone"
           dataKey="totalValue"
+          shape={steppedBreakEven ? renderBalance : undefined}
           stroke={`url(#${strokeGradientId})`}
           activeDot={(props: RechartsActiveDotProps & { payload?: HistoryChartData }) =>
             showMarkers && props.payload?.date && markerDateSet.has(props.payload.date) ? null : (
@@ -426,7 +454,22 @@ export function HistoryChart({
           fill={`url(#${fillGradientId})`}
           style={{ pointerEvents: "none" }}
         />
-        {scaleConfig.showNetContribution && data[0]?.balanceValue === undefined && (
+        {steppedBreakEven && (
+          <Area
+            animationDuration={300}
+            animationEasing="ease-out"
+            connectNulls={false}
+            type="stepAfter"
+            dataKey="breakEven"
+            stroke="var(--muted-foreground)"
+            activeDot={false}
+            fill="none"
+            strokeDasharray="2 4"
+            strokeOpacity={isChartHovered ? 0.8 : 0.55}
+            style={{ pointerEvents: "none" }}
+          />
+        )}
+        {!showBreakEven && scaleConfig.showNetContribution && (
           <Area
             animationDuration={300}
             animationEasing="ease-out"

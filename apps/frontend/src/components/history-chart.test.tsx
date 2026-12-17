@@ -23,14 +23,27 @@ vi.mock("recharts", () => ({
       {children}
     </div>
   ),
-  Area: ({ connectNulls, dataKey }: { connectNulls: boolean; dataKey: string }) => (
-    <output data-testid={dataKey}>{String(connectNulls)}</output>
+  Area: ({
+    connectNulls,
+    dataKey,
+    type,
+    strokeOpacity,
+  }: {
+    connectNulls: boolean;
+    dataKey: string;
+    type: string;
+    strokeOpacity?: number;
+  }) => (
+    <output data-testid={dataKey} data-type={type} data-opacity={strokeOpacity}>
+      {String(connectNulls)}
+    </output>
   ),
   YAxis: ({ domain }: { domain: number[] }) => (
     <output data-testid="domain">{JSON.stringify(domain)}</output>
   ),
   XAxis: () => null,
   ReferenceDot: () => null,
+  ReferenceLine: ({ y }: { y: number }) => <output data-testid="guide">{y}</output>,
   Tooltip: () => null,
 }));
 
@@ -60,5 +73,28 @@ describe("HistoryChart incomplete values", () => {
     expect(screen.getByTestId("totalValue")).toHaveTextContent("false");
     const domain: number[] = JSON.parse(screen.getByTestId("domain").textContent ?? "[]");
     expect(Math.max(...domain)).toBeLessThan(1000);
+  });
+});
+
+describe("HistoryChart break-even guide", () => {
+  const points = [
+    { date: "2026-01-01", totalValue: 100, netContribution: 99, currency: "USD", breakEven: 100 },
+    { date: "2026-01-02", totalValue: 115, netContribution: 119, currency: "USD", breakEven: 120 },
+  ];
+
+  it("shows one stepped guide before hover and suppresses the legacy contribution overlay", () => {
+    render(<HistoryChart data={points} showBreakEven scaleMode="fit-visible" />);
+    const line = screen.getByTestId("breakEven");
+    expect(line).toHaveAttribute("data-type", "stepAfter");
+    expect(Number(line.dataset.opacity)).toBeGreaterThan(0);
+    expect(line).toHaveTextContent("false");
+    expect(screen.queryByTestId("netContribution")).toBeNull();
+    expect(screen.queryByTestId("guide")).toBeNull();
+  });
+
+  it("draws the break-even level even for the first intraday dot", () => {
+    render(<HistoryChart data={[points[1]]} showBreakEven scaleMode="fit-visible" />);
+    expect(screen.getByTestId("guide")).toHaveTextContent("120");
+    expect(screen.queryByTestId("breakEven")).toBeNull();
   });
 });

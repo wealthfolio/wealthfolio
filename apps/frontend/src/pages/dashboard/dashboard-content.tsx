@@ -31,7 +31,7 @@ import {
   getDashboardChartGain,
   useDashboardChart,
   useDashboardIntraday,
-  performanceCurve,
+  withBreakEven,
   matchesValuation,
 } from "./fork-dashboard";
 import { DashboardMoneyWeightedReturn } from "./fork-dashboard-parts";
@@ -60,28 +60,6 @@ function getDashboardChartMinDomainSpanRatio(period: UITimePeriod | null): numbe
       return 0.2;
     default:
       return 0.12;
-  }
-}
-
-function getDashboardNetContributionMaxDomainSpanRatio(
-  period: UITimePeriod | null,
-): number | undefined {
-  switch (period) {
-    case "1D":
-    case "1W":
-      return undefined;
-    case "1M":
-    case "3M":
-      return 1.4;
-    case "6M":
-    case "YTD":
-    case "1Y":
-      return 2.2;
-    case "5Y":
-    case "ALL":
-      return 2.8;
-    default:
-      return 1.8;
   }
 }
 
@@ -235,14 +213,9 @@ export function DashboardContent({
       ? openingPoint
       : undefined;
   const displayData = useMemo(
-    () =>
-      shortPeriod
-        ? performanceCurve(forkChart.chartData, baseline, performanceEnd, gainLossAmount)
-        : forkChart.chartData,
-    [shortPeriod, forkChart.chartData, baseline, performanceEnd, gainLossAmount],
+    () => withBreakEven(forkChart.chartData, baseline, performanceEnd, gainLossAmount, isAllTime),
+    [forkChart.chartData, baseline, performanceEnd, gainLossAmount, isAllTime],
   );
-  const referenceValue =
-    !isAllTime && (isDayChange || displayData.length > 1) ? baseline?.totalValue : undefined;
   const [activePoint, setActivePoint] = useState<HistoryChartData | null>(null);
   const hoveredPoint =
     activePoint && !isChartLoading && displayData.includes(activePoint) ? activePoint : null;
@@ -256,7 +229,11 @@ export function DashboardContent({
       !hasIncompleteHistory &&
       (!shortPeriod || gainLossAmount != null)
     ) {
-      hoveredGain = getDashboardChartGain(hoveredPoint, baseline, performance?.summary?.method);
+      hoveredGain = getDashboardChartGain(
+        hoveredPoint,
+        baseline,
+        shortPeriod ? performance?.summary?.method : undefined,
+      );
     } else if (!isGainLoading) {
       hoveredGain = { amount: null, percent: null };
     }
@@ -269,11 +246,6 @@ export function DashboardContent({
     () => getDashboardChartMinDomainSpanRatio(selectedInterval),
     [selectedInterval],
   );
-  const chartNetContributionMaxDomainSpanRatio = useMemo(
-    () => getDashboardNetContributionMaxDomainSpanRatio(selectedInterval),
-    [selectedInterval],
-  );
-
   const isNegative = totalValue < 0;
 
   return (
@@ -312,7 +284,7 @@ export function DashboardContent({
               <Balance
                 isLoading={!hoveredPoint && isCurrentValuationLoading}
                 isUnavailable={!hoveredPoint && isCurrentValuationUnavailable}
-                targetValue={hoveredPoint?.balanceValue ?? hoveredPoint?.totalValue ?? totalValue}
+                targetValue={hoveredPoint?.totalValue ?? totalValue}
                 currency={displayedCurrency}
                 displayCurrency={true}
               />
@@ -380,9 +352,8 @@ export function DashboardContent({
             isLoading={isChartLoading}
             scaleMode="fit-visible"
             minDomainSpanRatio={chartMinDomainSpanRatio}
-            netContributionMaxDomainSpanRatio={chartNetContributionMaxDomainSpanRatio}
+            showBreakEven
             timeDomain={forkChart.timeDomain}
-            referenceValue={referenceValue}
             onActivePointChange={setActivePoint}
             keepTooltipWithinChart
             color={

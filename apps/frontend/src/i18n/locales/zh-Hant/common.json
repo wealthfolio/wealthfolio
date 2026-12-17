@@ -283,6 +283,7 @@
     "total_value": "總價值",
     "total_value_label": "總價值：",
     "net_contribution": "淨投入",
+    "break_even_label": "損益平衡值",
     "net_deposit_label": "淨入金：",
     "risk_unknown": "未知",
     "risk_low": "低",

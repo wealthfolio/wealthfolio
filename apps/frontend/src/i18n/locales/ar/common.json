@@ -163,6 +163,7 @@
     "name_max_length": "يجب ألا يتجاوز الاسم 100 حرف",
     "name_required": "الاسم مطلوب",
     "net_contribution": "صافي المساهمة",
+    "break_even_label": "قيمة التعادل",
     "net_deposit_label": "صافي الإيداع:",
     "new_update_available": "يتوفر تحديث جديد",
     "no_accounts_found": "لم يتم العثور على حسابات.",

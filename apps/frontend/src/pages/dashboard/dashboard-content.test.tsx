@@ -41,19 +41,21 @@ vi.mock("@/components/history-chart", () => ({
   HistoryChart: ({
     data,
     timeDomain,
-    referenceValue,
+    showBreakEven,
     onActivePointChange,
   }: {
     data: HistoryChartData[];
     timeDomain?: [number, number];
-    referenceValue?: number;
+    showBreakEven?: boolean;
     onActivePointChange: (point: HistoryChartData | null) => void;
   }) => (
     <div
       data-testid="history-chart"
       data-time-domain={JSON.stringify(timeDomain ?? null)}
       data-chart-values={JSON.stringify(data.map((point) => point.totalValue))}
-      data-reference-value={referenceValue}
+      data-break-even={
+        showBreakEven ? JSON.stringify(data.map((point) => point.breakEven)) : undefined
+      }
       onMouseEnter={() => onActivePointChange(data[1] ?? null)}
       onMouseLeave={() => onActivePointChange(null)}
     >
@@ -479,7 +481,7 @@ describe("DashboardContent", () => {
     render(<DashboardContent />);
     const user = userEvent.setup();
     const chart = screen.getByTestId("history-chart");
-    expect(chart).toHaveAttribute("data-reference-value", "100");
+    expect(chart).toHaveAttribute("data-break-even", "[100,120,120]");
     await user.hover(chart);
     expect(screen.getByText("balance:130")).toBeInTheDocument();
     expect(screen.getByText("gain-amount:10")).toBeInTheDocument();
@@ -515,6 +517,7 @@ describe("DashboardContent", () => {
     } as ReturnType<typeof useQuery>);
 
     render(<DashboardContent />);
+    expect(screen.getByTestId("history-chart")).toHaveAttribute("data-break-even", "[100,100]");
     await userEvent.hover(screen.getByTestId("history-chart"));
     expect(screen.getByText("gain-amount:30")).toBeInTheDocument();
     expect(screen.getByText("gain-percent:0.25")).toBeInTheDocument();
@@ -563,14 +566,14 @@ describe("DashboardContent", () => {
 
     render(<DashboardContent />);
     const chart = screen.getByTestId("history-chart");
-    expect(chart).toHaveAttribute("data-reference-value", "100");
+    expect(chart).toHaveAttribute("data-break-even", "[120,120]");
     await userEvent.hover(chart);
     expect(screen.getByText("gain-amount:40")).toBeInTheDocument();
     expect(screen.getByText("gain-percent:0.4")).toBeInTheDocument();
   });
 
   it.each(["1D", "1W"] as const)(
-    "removes posted and backdated cash from the %s curve",
+    "steps %s break-even with posted and backdated cash, preserving actual balances",
     async (interval) => {
       uiMocks.intervalCode = interval;
       mockCurrentValuation(1095);
@@ -617,8 +620,8 @@ describe("DashboardContent", () => {
 
       render(<DashboardContent />);
       const chart = screen.getByTestId("history-chart");
-      expect(chart).toHaveAttribute("data-chart-values", "[1000,997,995]");
-      expect(chart).toHaveAttribute("data-reference-value", "1000");
+      expect(chart).toHaveAttribute("data-chart-values", "[940,1097,1095]");
+      expect(chart).toHaveAttribute("data-break-even", "[940,1100,1100]");
       expect(screen.getByText("balance:1095")).toBeInTheDocument();
       expect(screen.getByText("gain-amount:-5")).toBeInTheDocument();
       expect(screen.getByText("gain-percent:-0.00454545")).toBeInTheDocument();
@@ -687,7 +690,7 @@ describe("DashboardContent", () => {
           Date.parse(intradayPoints[1].timestamp),
         ]),
       );
-      expect(chart).toHaveAttribute("data-reference-value", "100000");
+      expect(chart).toHaveAttribute("data-break-even", "[100000,100000]");
       expect(screen.getByText("balance:96600")).toBeInTheDocument();
       expect(screen.getByText("gain-amount:-3400")).toBeInTheDocument();
 
@@ -749,8 +752,8 @@ describe("DashboardContent", () => {
       const chart = screen.getByTestId("history-chart");
       expect(screen.getByText("gain-amount:0")).toBeInTheDocument();
       expect(screen.getByText("gain-percent:0")).toBeInTheDocument();
-      expect(chart).toHaveAttribute("data-chart-values", "[1000]");
-      expect(chart).toHaveAttribute("data-reference-value", "1000");
+      expect(chart).toHaveAttribute("data-chart-values", "[1100]");
+      expect(chart).toHaveAttribute("data-break-even", "[1100]");
       const performanceQuery = mockUseQuery.mock.calls.find(
         ([options]) => options.queryKey[0] === QueryKeys.PERFORMANCE_SUMMARY,
       );
@@ -793,11 +796,11 @@ describe("DashboardContent", () => {
     );
     render(<DashboardContent />);
     const chart = screen.getByTestId("history-chart");
-    expect(chart).toHaveAttribute("data-chart-values", "[1020,1025]");
+    expect(chart).toHaveAttribute("data-chart-values", "[1020,925]");
     await userEvent.hover(chart);
     expect(screen.getByText("balance:925")).toBeInTheDocument();
     expect(screen.queryByText(/^gain-amount:/)).toBeNull();
-    expect(chart).not.toHaveAttribute("data-reference-value");
+    expect(chart).toHaveAttribute("data-break-even", "[null,null]");
   });
 
   it("requests all-time valuation history without the 1970 sentinel range", () => {
@@ -825,7 +828,7 @@ describe("DashboardContent", () => {
     } as unknown as ReturnType<typeof useQuery>);
 
     render(<DashboardContent />);
-    expect(screen.getByTestId("history-chart")).not.toHaveAttribute("data-reference-value");
+    expect(screen.getByTestId("history-chart")).toHaveAttribute("data-break-even", "[80,80]");
 
     expect(mockUseValuationHistory).toHaveBeenCalledWith(
       undefined,

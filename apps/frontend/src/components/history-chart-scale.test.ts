@@ -101,48 +101,18 @@ describe("getAutomaticHistoryChartScale", () => {
     expect(scale.domain[1] - scale.domain[0]).toBeCloseTo(19);
   });
 
-  it("keeps the reference value in view", () => {
+  it("keeps every break-even step in view without scaling to lifetime deposits", () => {
     const scale = getAutomaticHistoryChartScale(
       [
-        { totalValue: 101_000, netContribution: 0 },
-        { totalValue: 101_500, netContribution: 0 },
+        { totalValue: 101_000, netContribution: 0, breakEven: 95_000 },
+        { totalValue: 101_500, netContribution: 15_000, breakEven: 110_000 },
       ],
-      { mode: "fit-visible", minDomainSpanRatio: 0.004, referenceValue: 100_000 },
+      { mode: "fit-visible", minDomainSpanRatio: 0.004 },
     );
 
-    expect(scale.domain[0]).toBeLessThan(100_000);
-    expect(scale.domain[1]).toBeGreaterThan(101_500);
-  });
-
-  it("expands fit-visible scale to show net contribution when the span stays reasonable", () => {
-    const scale = getAutomaticHistoryChartScale(
-      [
-        { totalValue: 650_000, netContribution: 531_202.07 },
-        { totalValue: 706_926.56, netContribution: 531_202.07 },
-        { totalValue: 690_000, netContribution: 531_202.07 },
-      ],
-      { mode: "fit-visible", netContributionMaxDomainSpanRatio: 5 },
-    );
-
-    expect(scale.scale).toBe("linear");
-    expect(scale.showNetContribution).toBe(true);
-    expect(scale.domain[0]).toBeLessThan(531_202.07);
-    expect(scale.domain[1]).toBeGreaterThan(706_926.56);
-  });
-
-  it("keeps net contribution hidden when including it would flatten fit-visible data", () => {
-    const scale = getAutomaticHistoryChartScale(
-      [
-        { totalValue: 700_000, netContribution: 531_202.07 },
-        { totalValue: 706_926.56, netContribution: 531_202.07 },
-        { totalValue: 704_000, netContribution: 531_202.07 },
-      ],
-      { mode: "fit-visible", netContributionMaxDomainSpanRatio: 5 },
-    );
-
-    expect(scale.scale).toBe("linear");
-    expect(scale.showNetContribution).toBe(false);
-    expect(scale.domain[0]).toBeGreaterThan(531_202.07);
+    expect(scale.domain[0]).toBeLessThan(95_000);
+    expect(scale.domain[0]).toBeGreaterThan(90_000);
+    expect(scale.domain[1]).toBeGreaterThan(110_000);
   });
 
   it("keeps high-value low-volatility periods readable", () => {

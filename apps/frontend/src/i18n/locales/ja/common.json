@@ -283,6 +283,7 @@
     "total_value": "評価額合計",
     "total_value_label": "評価額合計:",
     "net_contribution": "純入金額",
+    "break_even_label": "損益分岐点",
     "net_deposit_label": "純入金額:",
     "risk_unknown": "不明",
     "risk_low": "低",

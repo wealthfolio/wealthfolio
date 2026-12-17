@@ -6,7 +6,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { getIntradayValuations } from "@/adapters";
 import {
   getDashboardChartGain,
-  performanceCurve,
+  withBreakEven,
   useDashboardChart as useChart,
   useDashboardIntraday,
 } from "./fork-dashboard";
@@ -142,26 +142,60 @@ describe("useDashboardChart", () => {
   );
 });
 
-describe("performanceCurve", () => {
-  it("removes a withdrawal without reducing the opening return denominator", () => {
+describe("withBreakEven", () => {
+  it("keeps a loss below break-even after a deposit and a gain above it after a withdrawal", () => {
     const opening = daily[0];
-    const last = { ...daily[1], totalValue: 810, netContribution: 700 };
-    const curve = performanceCurve([opening, last], opening, last, 10);
-    expect(curve.map((point) => point.totalValue)).toEqual([1000, 1010]);
-    expect(curve[1].balanceValue).toBe(810);
+    const deposit = { ...daily[1], totalValue: 1095, netContribution: 1000 };
+    const withdrawal = { ...daily[2], totalValue: 810, netContribution: 700 };
+    const curve = withBreakEven([opening, deposit, withdrawal], opening, withdrawal, 10, false);
+    expect(curve.map((point) => point.totalValue)).toEqual([1000, 1095, 810]);
+    expect(curve.map((point) => point.breakEven)).toEqual([1000, 1100, 800]);
     expect(getDashboardChartGain(curve[1], opening, "timeWeighted")).toEqual({
+      amount: -5,
+      percent: -5 / 1100,
+    });
+    expect(getDashboardChartGain(curve[2], opening, "timeWeighted")).toEqual({
       amount: 10,
       percent: 0.01,
     });
   });
 
-  it("uses scoped performance only when the recorded endpoint matches", () => {
+  it("reconciles the final step only when the endpoint matches", () => {
     const opening = daily[0];
     const last = { ...daily[1], totalValue: 1110, netContribution: 995 };
     const point = { ...last, date: last.date + "T14:00:00Z" };
-    expect(performanceCurve([point], opening, last, 10)[0].totalValue).toBe(1010);
-    const stale = { ...point, totalValue: 1100 };
-    expect(performanceCurve([stale], opening, last, 10)[0].totalValue).toBe(1005);
-    expect(stale.totalValue).toBe(1100);
+    const stale = { ...point, date: last.date + "T13:45:00Z", totalValue: 1100 };
+    const curve = withBreakEven([opening, stale, point], opening, last, 10, false);
+    expect(curve.map((p) => p.breakEven)).toEqual([1000, 1100, 1100]);
+    expect(withBreakEven([stale], opening, last, 10, false)[0].breakEven).toBe(1095);
+  });
+
+  it("keeps break-even flat for an internal transfer the engine nets to zero", () => {
+    const transfer = { ...daily[1], netContribution: 950 };
+    const end = { ...daily[2], netContribution: 950 };
+    const curve = withBreakEven([daily[0], transfer, end], daily[0], end, 20, false);
+    expect(curve.map((point) => point.breakEven)).toEqual([1000, 1000, 1000]);
+  });
+
+  it("starts All Time before the first contribution and preserves unavailable days", () => {
+    const points = [
+      daily[0],
+      { ...daily[1], isUnavailable: true },
+      { ...daily[2], netContribution: 750 },
+    ];
+    const curve = withBreakEven(points, daily[0], daily[2], null, true);
+    expect(curve.map((p) => p.breakEven)).toEqual([900, undefined, 750]);
+  });
+
+  it("never substitutes a late observation for a missing opening valuation", () => {
+    expect(withBreakEven(daily, undefined, daily[2], 10, false)).toBe(daily);
+    const curve = withBreakEven(
+      [daily[0], daily[1], { ...daily[2], currency: "EUR" }],
+      daily[1],
+      undefined,
+      null,
+      false,
+    );
+    expect(curve.map((p) => p.breakEven)).toEqual([undefined, 1010, undefined]);
   });
 });

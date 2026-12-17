@@ -283,6 +283,7 @@
     "total_value": "총 가치",
     "total_value_label": "총 가치:",
     "net_contribution": "순 납입금",
+    "break_even_label": "손익분기점",
     "net_deposit_label": "순 입금액:",
     "risk_unknown": "알 수 없음",
     "risk_low": "낮음",

@@ -12,14 +12,12 @@ export type HistoryChartScaleMode = "automatic" | "fit-visible";
 export interface HistoryChartScaleDataPoint {
   totalValue: number;
   netContribution: number;
+  breakEven?: number;
 }
 
 export interface HistoryChartScaleOptions {
   mode?: HistoryChartScaleMode;
-  netContributionMaxDomainSpanRatio?: number;
   minDomainSpanRatio?: number;
-  /** A horizontal guide (e.g. previous close) the domain must keep in view. */
-  referenceValue?: number;
 }
 
 export interface HistoryChartScaleConfig {
@@ -76,10 +74,6 @@ function containsAllValues(domain: [number, number], values: number[]) {
   return values.every((value) => Number.isFinite(value) && value >= lower && value <= upper);
 }
 
-function domainSpan(domain: [number, number]) {
-  return domain[1] - domain[0];
-}
-
 export function getAutomaticHistoryChartScale(
   data: HistoryChartScaleDataPoint[],
   options: HistoryChartScaleOptions = {},
@@ -93,41 +87,18 @@ export function getAutomaticHistoryChartScale(
   const mode = options.mode ?? "automatic";
   const upperPaddingRatio =
     mode === "fit-visible" ? FIT_VISIBLE_UPPER_PADDING_RATIO : LINEAR_DOMAIN_PADDING_RATIO;
-  const domainValues =
-    options.referenceValue !== undefined && Number.isFinite(options.referenceValue)
-      ? [...totalValues, options.referenceValue]
-      : totalValues;
-  let linearDomain = getLinearDomain(
+  const domainValues = [...totalValues];
+  for (const { breakEven } of data) {
+    if (breakEven != null && Number.isFinite(breakEven)) domainValues.push(breakEven);
+  }
+  const linearDomain = getLinearDomain(
     domainValues,
     mode === "automatic",
     options.minDomainSpanRatio,
     upperPaddingRatio,
   );
   const netContributionValues = data.map((item) => item.netContribution);
-  let showNetContributionInLinearScale = containsAllValues(linearDomain, netContributionValues);
-
-  if (
-    !showNetContributionInLinearScale &&
-    options.netContributionMaxDomainSpanRatio &&
-    netContributionValues.every(Number.isFinite)
-  ) {
-    const combinedValues = [...domainValues, ...netContributionValues];
-    const combinedDomain = getLinearDomain(
-      combinedValues,
-      mode === "automatic",
-      options.minDomainSpanRatio,
-      upperPaddingRatio,
-    );
-    const maxSpan = domainSpan(linearDomain) * options.netContributionMaxDomainSpanRatio;
-
-    if (
-      containsAllValues(combinedDomain, netContributionValues) &&
-      domainSpan(combinedDomain) <= maxSpan
-    ) {
-      linearDomain = combinedDomain;
-      showNetContributionInLinearScale = true;
-    }
-  }
+  const showNetContributionInLinearScale = containsAllValues(linearDomain, netContributionValues);
 
   if (mode === "fit-visible") {
     return {
