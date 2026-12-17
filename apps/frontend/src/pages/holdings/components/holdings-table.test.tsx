@@ -73,6 +73,19 @@ vi.mock("@wealthfolio/ui/components/ui/data-table", () => ({
             )
             .join(",")}
         </div>
+        <div data-testid="sort-values">
+          {[
+            "marketValue",
+            "dayPnl",
+            "unrealizedPnl",
+            "realizedPnl",
+            "totalPnl",
+            "totalReturn",
+            "income",
+          ]
+            .map(getNumericValue)
+            .join(",")}
+        </div>
         <div data-testid="closed-cost-basis">{getNumericValue("closedCostBasis")}</div>
         <div data-testid="sale-proceeds">{getNumericValue("saleProceeds")}</div>
         <div data-testid="closing-cash-flow-label">
@@ -91,7 +104,7 @@ vi.mock("@wealthfolio/ui/components/ui/data-table", () => ({
           {data[0] &&
             columns
               .find((column) => column.id === "income")
-              ?.cell?.({ row: { original: data[0] } })}
+              ?.cell?.({ row: { original: data[0] }, getValue: () => getValue("income") })}
         </div>
         <div data-testid="holding-type-cell">{holdingTypeCell}</div>
         <div data-testid="parent-type-match">{matchesHoldingType("FUND") ? "true" : "false"}</div>
@@ -194,6 +207,10 @@ describe("HoldingsTable columns", () => {
       marketValue: { local: 1200, base: 12 },
       costBasis: { local: 1000, base: 8 },
       returnBasis: { local: 1000, base: 8 },
+      dayChange: { local: 20, base: 0.4 },
+      unrealizedGain: { local: 150, base: 3 },
+      realizedGain: { local: 50, base: 1 },
+      income: { local: 10, base: 0.2 },
       totalGain: { local: 200, base: 4 },
       totalGainPct: 0.2,
       totalReturn: { local: 200, base: 4 },
@@ -224,10 +241,12 @@ describe("HoldingsTable columns", () => {
     );
     expect(screen.getByTestId("book-cost-values")).toHaveTextContent("1000,10");
     await chooseCurrency("USD");
+    expect(screen.getByTestId("sort-values")).toHaveTextContent("12,0.4,3,1,4,4,0.2");
     expect(screen.getByTestId("book-cost-values")).toHaveTextContent("8,10");
     expect(screen.getByTestId("bookValue")).toHaveTextContent("8.00");
     expect(screen.getByTestId("totalReturn")).toHaveTextContent(/50(?:\.00)?%/);
     await chooseCurrency("ARS");
+    expect(screen.getByTestId("sort-values")).toHaveTextContent("1200,20,150,50,200,200,10");
     expect(screen.getByTestId("book-cost-values")).toHaveTextContent("1000,1000");
     expect(screen.getByTestId("bookValue")).toHaveTextContent("1,000.00");
     expect(screen.getByTestId("totalPnl")).toHaveTextContent("200.00");
@@ -314,8 +333,8 @@ describe("HoldingsTable columns", () => {
 
     render(<HoldingsTable holdings={[holding]} isLoading={false} visibilityFilters={["closed"]} />);
 
-    expect(screen.getByTestId("closed-cost-basis")).toHaveTextContent("125");
-    expect(screen.getByTestId("sale-proceeds")).toHaveTextContent("150");
+    expect(screen.getByTestId("closed-cost-basis")).toHaveTextContent("100");
+    expect(screen.getByTestId("sale-proceeds")).toHaveTextContent("120");
     expect(screen.getByTestId("closing-cash-flow-label")).toHaveTextContent("Closing Cash Flow");
     expect(screen.getByTestId("realized-return-cell")).toHaveTextContent("—");
   });

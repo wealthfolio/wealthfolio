@@ -140,6 +140,50 @@ describe("HoldingsTableMobile", () => {
     expect(screen.getByRole("dialog", { name: "Cash (USD)" })).toBeInTheDocument();
   });
 
+  it("reorders positions by displayed market value when switching currencies", async () => {
+    const positions = [
+      {
+        ...security,
+        id: "local",
+        localCurrency: "ARS",
+        baseCurrency: "USD",
+        quantity: 1,
+        marketValue: { local: 1000, base: 8 },
+      },
+      {
+        ...security,
+        id: "dollar",
+        baseCurrency: "USD",
+        quantity: 1,
+        marketValue: { local: 10, base: 10 },
+        instrument: { ...security.instrument!, symbol: "OTHER" },
+      },
+    ];
+    function Table() {
+      const holdingCurrency = useHoldingCurrency("USD", positions, []);
+      return (
+        <MemoryRouter>
+          <HoldingsTableMobile
+            holdings={positions}
+            holdingCurrency={holdingCurrency}
+            isLoading={false}
+            selectedTypes={[]}
+            setSelectedTypes={vi.fn()}
+            accountFilter={{ type: "all" }}
+            onAccountScopeChange={vi.fn()}
+            accounts={[]}
+            portfolios={[]}
+          />
+        </MemoryRouter>
+      );
+    }
+    render(<Table />);
+    expect(screen.getAllByRole("link")[0]).toHaveTextContent("TEST");
+    await userEvent.click(screen.getByRole("button", { name: /show values in/i }));
+    await userEvent.click(await screen.findByRole("menuitemradio", { name: "USD" }));
+    expect(screen.getAllByRole("link")[0]).toHaveTextContent("OTHER");
+  });
+
   it("does not reopen cash details when a removed balance returns", () => {
     const view = (holdings: Holding[]) => (
       <HoldingsTableMobile

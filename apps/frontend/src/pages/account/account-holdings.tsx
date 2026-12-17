@@ -7,7 +7,7 @@ import { useIsMobileViewport } from "@/hooks/use-platform";
 import { AccountType, isLiabilityAccountType } from "@/lib/constants";
 import { canAddHoldings } from "@/lib/activity-restrictions";
 import { useHoldingCurrency } from "@/pages/holdings/components/holding-currency";
-import { useExchangeRates } from "@/pages/settings/general/exchange-rates/use-exchange-rate";
+import { useExchangeRatesQuery } from "@/hooks/use-exchange-rates-query";
 import { HoldingsTable } from "@/pages/holdings/components/holdings-table";
 import { HoldingsTableMobile } from "@/pages/holdings/components/holdings-table-mobile";
 import {
@@ -118,7 +118,7 @@ const AccountHoldings = ({
     ) : null;
 
   const filteredHoldings = filterHoldingsByVisibility(holdings ?? [], effectiveVisibilityFilters);
-  const { exchangeRates } = useExchangeRates();
+  const { data: exchangeRates } = useExchangeRatesQuery();
   const holdingCurrency = useHoldingCurrency(
     holdings[0]?.baseCurrency,
     filteredHoldings,
