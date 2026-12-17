@@ -2,7 +2,7 @@ use crate::fx::fx_errors::FxError;
 use crate::fx::fx_model::{ExchangeRate, ExchangeRateInfo};
 use chrono::{DateTime, NaiveDate, Utc};
 use rust_decimal::Decimal;
-use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 
 #[derive(Clone, Copy)]
 struct RateObservation {
@@ -15,8 +15,10 @@ struct RateObservation {
 /// It supports exact matching and "nearest neighbor" lookups (past or future).
 pub struct CurrencyConverter {
     /// Graph adjacency list: Currency -> Set of connected currencies.
-    /// Used to quickly find valid paths during conversion.
-    adj: HashMap<String, HashSet<String>>,
+    /// Used to quickly find valid paths during conversion. Sorted, so the path search
+    /// visits neighbors in code order as the valuation engine's resolver does: routes of
+    /// equal length then resolve the same way in both, on every run.
+    adj: HashMap<String, BTreeSet<String>>,
 
     /// The actual rate data.
     /// Key: (From_Currency, To_Currency)
@@ -247,6 +249,7 @@ impl CurrencyConverter {
 
 #[cfg(test)]
 mod tests {
+
     use super::*;
     use chrono::{NaiveDate, TimeZone, Utc};
 
@@ -265,6 +268,26 @@ mod tests {
             rate: Decimal::from_f64_retain(rate).unwrap(),
             source: "MANUAL".to_string(),
             timestamp: date_time,
+        }
+    }
+
+    #[test]
+    fn equal_length_routes_resolve_in_code_order() {
+        // GBP -> USD has no direct rate; GBP->CHF->USD gives 1 and GBP->EUR->USD gives
+        // 1.01. Like the valuation engine, the search takes CHF (sorted first) every time.
+        let date = NaiveDate::from_ymd_opt(2024, 1, 15).unwrap();
+        for _ in 0..20 {
+            let converter = CurrencyConverter::new(vec![
+                make_rate("GBP", "EUR", 1.0, 2024, 1, 15),
+                make_rate("EUR", "USD", 1.01, 2024, 1, 15),
+                make_rate("GBP", "CHF", 1.0, 2024, 1, 15),
+                make_rate("CHF", "USD", 1.0, 2024, 1, 15),
+            ])
+            .unwrap();
+            assert_eq!(
+                converter.get_rate_info("GBP", "USD", date).unwrap().rate,
+                Decimal::ONE
+            );
         }
     }
 
