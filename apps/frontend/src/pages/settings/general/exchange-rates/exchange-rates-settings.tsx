@@ -26,7 +26,7 @@ export function ExchangeRatesSettings() {
 
   const { t } = useTranslation();
   const {
-    exchangeRates,
+    exchangeRates: rates,
     isLoadingRates,
     updateExchangeRate,
     addExchangeRate,
@@ -34,6 +34,22 @@ export function ExchangeRatesSettings() {
     deleteExchangeRate,
     isDeletingRate,
   } = useExchangeRates();
+  // Keep both directions in the shared cache. Only the settings list folds manual pairs.
+  const exchangeRates = useMemo(
+    () =>
+      rates?.filter(
+        (rate) =>
+          rate.source !== "MANUAL" ||
+          rate.fromCurrency < rate.toCurrency ||
+          !rates.some(
+            (other) =>
+              other.source === "MANUAL" &&
+              other.fromCurrency === rate.toCurrency &&
+              other.toCurrency === rate.fromCurrency,
+          ),
+      ),
+    [rates],
+  );
   const [isAddDialogOpen, setIsAddDialogOpen] = useState(false);
 
   // The table renders each `cell` as a component, so new cell functions on every
