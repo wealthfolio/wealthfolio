@@ -146,7 +146,7 @@ where
             let accounts_by_id = accounts_by_id.clone();
             let base_currency = base_currency.clone();
             async move {
-                let key = performance_summary_scope_key(&scope.account_ids);
+                let key = scope.key();
                 let account_ids =
                     performance_account_ids_from_map(&accounts_by_id, &scope.account_ids);
                 let scope_start = Instant::now();
@@ -191,19 +191,39 @@ where
                 let tracking_composition =
                     performance_tracking_composition(&tracking_modes, &account_ids);
                 let requested_account_count = scope.account_ids.len();
-                let calculation = performance_service
-                    .calculate_performance_summary_for_accounts(
-                        &key,
-                        &account_ids,
-                        &base_currency,
-                        &tracking_modes,
-                        &account_types,
-                        start_date,
-                        end_date,
-                        profile,
-                    )
-                    .await
-                    .map_err(|e| format!("Failed to calculate performance summary: {}", e));
+                let calculation = if scope.reporting_currency == Some(ReportingCurrency::Account) {
+                    // The account page's own measure, so the two agree.
+                    let account = match account_ids.as_slice() {
+                        [account_id] if requested_account_count == 1 => {
+                            accounts_by_id.get(account_id)
+                        }
+                        _ => None,
+                    };
+                    match account {
+                        Some(account) => {
+                            performance_service
+                                .account_performance(account, start_date, end_date, Some(profile))
+                                .await
+                        }
+                        None => Err(Error::Validation(ValidationError::InvalidInput(
+                            "Account currency reporting covers a single account.".to_string(),
+                        ))),
+                    }
+                } else {
+                    performance_service
+                        .calculate_performance_summary_for_accounts(
+                            &key,
+                            &account_ids,
+                            &base_currency,
+                            &tracking_modes,
+                            &account_types,
+                            start_date,
+                            end_date,
+                            profile,
+                        )
+                        .await
+                }
+                .map_err(|e| format!("Failed to calculate performance summary: {}", e));
 
                 let mut result = match calculation {
                     Ok(result) => result,

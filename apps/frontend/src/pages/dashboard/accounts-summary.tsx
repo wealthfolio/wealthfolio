@@ -63,29 +63,51 @@ function addPerformanceScope(
   scopes: PerformanceSummaryScope[],
   seenScopeKeys: Set<string>,
   accountIds: string[],
+  reportingCurrency?: PerformanceSummaryScope["reportingCurrency"],
 ) {
   const uniqueAccountIds = [...new Set(accountIds)].filter(Boolean);
   if (uniqueAccountIds.length === 0) return;
 
-  const key = performanceSummaryScopeKey(uniqueAccountIds);
+  const key = performanceSummaryScopeKey(uniqueAccountIds, reportingCurrency);
   if (seenScopeKeys.has(key)) return;
 
   seenScopeKeys.add(key);
-  scopes.push({ accountIds: uniqueAccountIds });
+  scopes.push(
+    reportingCurrency
+      ? { accountIds: uniqueAccountIds, reportingCurrency }
+      : { accountIds: uniqueAccountIds },
+  );
+}
+
+/**
+ * An account in another currency than the base shows its own currency's gain and
+ * return, as its page does; the base currency's return differs by the rate's move.
+ */
+function accountReportingCurrency(
+  account: Account,
+  baseCurrency: string,
+): PerformanceSummaryScope["reportingCurrency"] {
+  return account.currency !== baseCurrency ? "account" : undefined;
 }
 
 function getDashboardAccountPerformanceScopes(
   accounts: Account[],
   accountsGrouped: boolean,
   expandedGroups: Record<string, boolean>,
+  baseCurrency: string,
 ): PerformanceSummaryScope[] {
   const scopes: PerformanceSummaryScope[] = [];
   const seenScopeKeys = new Set<string>();
+  const addAccountScope = (account: Account) =>
+    addPerformanceScope(
+      scopes,
+      seenScopeKeys,
+      [account.id],
+      accountReportingCurrency(account, baseCurrency),
+    );
 
   if (!accountsGrouped) {
-    accounts
-      .filter((account) => account.isActive)
-      .forEach((account) => addPerformanceScope(scopes, seenScopeKeys, [account.id]));
+    accounts.filter((account) => account.isActive).forEach(addAccountScope);
     return scopes;
   }
 
@@ -93,12 +115,12 @@ function getDashboardAccountPerformanceScopes(
   // every non-archived account. Only visible accounts get a row, and therefore a scope, of
   // their own.
   const groupedAccounts = new Map<string, Account[]>();
-  const standaloneAccountIds: string[] = [];
+  const standaloneAccounts: Account[] = [];
 
   for (const account of accounts) {
     const groupName = account.group ?? "Uncategorized";
     if (groupName === "Uncategorized") {
-      if (account.isActive) standaloneAccountIds.push(account.id);
+      if (account.isActive) standaloneAccounts.push(account);
       continue;
     }
 
@@ -115,15 +137,11 @@ function getDashboardAccountPerformanceScopes(
     );
 
     if (expandedGroups[groupName]) {
-      groupAccounts
-        .filter((account) => account.isActive)
-        .forEach((account) => addPerformanceScope(scopes, seenScopeKeys, [account.id]));
+      groupAccounts.filter((account) => account.isActive).forEach(addAccountScope);
     }
   }
 
-  standaloneAccountIds.forEach((accountId) =>
-    addPerformanceScope(scopes, seenScopeKeys, [accountId]),
-  );
+  standaloneAccounts.forEach(addAccountScope);
 
   return scopes;
 }
@@ -235,8 +253,8 @@ const AccountSummaryComponent = React.memo(
     const hasBadData =
       totalValue > 0 &&
       gainPercentToDisplay === null &&
-      item.totalGainLossAmountBaseCurrency !== null &&
-      item.totalGainLossAmountBaseCurrency !== 0;
+      gainAmountToDisplay != null &&
+      gainAmountToDisplay !== 0;
     const warningMessages = hasBadData
       ? [
           item.trackingMode === "HOLDINGS"
@@ -475,9 +493,15 @@ export const AccountsSummary = React.memo(
     const endDate = !isAllTime && dateRange?.to ? format(dateRange.to, "yyyy-MM-dd") : undefined;
     const datesReady = isAllTime || (!!startDate && !!endDate);
 
+    const reportingBaseCurrency = settings?.baseCurrency ?? "USD";
     const performanceScopes = useMemo((): PerformanceSummaryScope[] => {
-      return getDashboardAccountPerformanceScopes(accounts, accountsGrouped, expandedGroups);
-    }, [accounts, accountsGrouped, expandedGroups]);
+      return getDashboardAccountPerformanceScopes(
+        accounts,
+        accountsGrouped,
+        expandedGroups,
+        reportingBaseCurrency,
+      );
+    }, [accounts, accountsGrouped, expandedGroups, reportingBaseCurrency]);
     const shouldFetchPerformance = datesReady && performanceScopes.length > 0;
 
     const {
@@ -530,11 +554,13 @@ export const AccountsSummary = React.memo(
           };
         }
 
-        const perf = performanceSummaries?.[performanceSummaryScopeKey([acc.id])];
+        const reportingCurrency = accountReportingCurrency(acc, baseCurrency);
+        const perf =
+          performanceSummaries?.[performanceSummaryScopeKey([acc.id], reportingCurrency)];
         const totalValueAccountCurrency = valuation.totalValue;
         const totalValueBaseCurrency = valuation.totalValueBase;
 
-        const gainLossBaseCurrency = performancePeriodPnl(perf);
+        const gainLoss = performancePeriodPnl(perf);
         const gainPercent = presentedReturn(perf, returnView);
 
         return {
@@ -543,17 +569,11 @@ export const AccountsSummary = React.memo(
           isAccountUnavailable: !isValuationComplete(valuation.accountValueStatus),
           totalValueBaseCurrency,
           baseCurrency,
-          totalGainLossAmountBaseCurrency: gainLossBaseCurrency,
+          // An account in its own currency has no base-currency gain of its own here.
+          totalGainLossAmountBaseCurrency: reportingCurrency ? null : gainLoss,
           totalValueAccountCurrency,
           accountCurrency: valuation.accountCurrency,
-          totalGainLossAmountAccountCurrency:
-            valuation.accountCurrency === valuation.baseCurrency
-              ? gainLossBaseCurrency
-              : gainLossBaseCurrency != null &&
-                  valuation.fxRateToBase != null &&
-                  valuation.fxRateToBase > 0
-                ? gainLossBaseCurrency / valuation.fxRateToBase
-                : null,
+          totalGainLossAmountAccountCurrency: gainLoss,
           totalGainLossPercent: gainPercent?.value ?? null,
           totalGainLossFallbackView: gainPercent?.isFallback ? gainPercent.view : null,
           accountId: acc.id,

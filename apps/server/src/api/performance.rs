@@ -82,6 +82,8 @@ struct PerfBody {
 struct PerformanceSummaryScopeBody {
     #[serde(rename = "accountIds")]
     account_ids: Vec<String>,
+    #[serde(rename = "reportingCurrency")]
+    reporting_currency: Option<ReportingCurrency>,
 }
 
 #[derive(serde::Deserialize)]
@@ -429,6 +431,7 @@ async fn get_performance_summaries(
         .into_iter()
         .map(|scope| PerformanceSummaryBatchScope {
             account_ids: scope.account_ids,
+            reporting_currency: scope.reporting_currency,
         })
         .collect();
     let batch = calculate_performance_summary_batch_for_accounts(

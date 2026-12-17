@@ -1765,6 +1765,8 @@ export interface PerformanceDataQuality {
 
 export interface PerformanceSummaryScope {
   accountIds: string[];
+  /** A scope of one account in the account's own currency, as its page reports it. */
+  reportingCurrency?: "account";
 }
 
 export type PerformanceSummaryMap = Record<string, PerformanceResult>;
