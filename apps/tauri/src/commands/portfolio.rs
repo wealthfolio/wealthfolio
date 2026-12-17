@@ -69,6 +69,7 @@ pub struct AccountScopeInput {
 #[serde(rename_all = "camelCase")]
 pub struct PerformanceSummaryScopeInput {
     pub account_ids: Vec<String>,
+    pub reporting_currency: Option<ReportingCurrency>,
 }
 
 impl AccountScopeInput {
@@ -141,7 +142,7 @@ fn resolve_performance_scope_accounts(
     let account_filter = filter.into_account_filter()?;
     let resolved = state
         .portfolio_service()
-        .resolve_account_scope(&account_filter, &base_currency)
+        .resolve_performance_account_scope(&account_filter, &base_currency)
         .map_err(|e| e.to_string())?;
     let accounts_by_id = performance_accounts_by_id(state, &resolved.account_ids)?;
     let account_ids = performance_account_ids_from_map(&accounts_by_id, &resolved.account_ids);
@@ -927,7 +928,7 @@ pub async fn calculate_performance_summary(
         let account_filter = filter.into_account_filter()?;
         let resolved = context
             .portfolio_service()
-            .resolve_account_scope(&account_filter, &base_currency)
+            .resolve_performance_account_scope(&account_filter, &base_currency)
             .map_err(|e| e.to_string())?;
         let accounts_by_id = performance_accounts_by_id(context.as_ref(), &resolved.account_ids)?;
         let account_ids = performance_account_ids_from_map(&accounts_by_id, &resolved.account_ids);
@@ -1073,6 +1074,7 @@ pub async fn get_performance_summaries(
         .into_iter()
         .map(|scope| PerformanceSummaryBatchScope {
             account_ids: scope.account_ids,
+            reporting_currency: scope.reporting_currency,
         })
         .collect();
     let batch = calculate_performance_summary_batch_for_accounts(

@@ -164,9 +164,13 @@ export const calculatePerformanceSummary = async ({
   return response;
 };
 
-export const performanceSummaryScopeKey = (accountIds: string[]): string => {
+export const performanceSummaryScopeKey = (
+  accountIds: string[],
+  reportingCurrency?: PerformanceSummaryScope["reportingCurrency"],
+): string => {
   const sortedAccountIds = [...new Set(accountIds)].sort();
-  return `accounts:${sortedAccountIds.join(",")}`;
+  const key = `accounts:${sortedAccountIds.join(",")}`;
+  return reportingCurrency === "account" ? `${key}|account` : key;
 };
 
 export const calculatePerformanceSummaries = async (

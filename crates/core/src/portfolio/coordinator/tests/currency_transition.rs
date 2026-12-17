@@ -764,3 +764,147 @@ fx_rates: [{from: USD, to: CAD, day: 2026-01-01, rate: 1.3}]
     assert_eq!(result.summary.amount, Some(dec!(20)));
     assert_eq!(result.attribution.realized_pnl, dec!(20));
 }
+
+#[tokio::test]
+async fn a_summary_batch_reports_an_account_in_its_own_currency_as_its_page_does() {
+    use crate::portfolio::performance::{
+        calculate_performance_summary_batch_for_accounts, PerformanceService,
+        PerformanceServiceTrait, PerformanceSummaryBatchScope, PerformanceSummaryProfile,
+        ReportingCurrency,
+    };
+    use std::collections::HashMap;
+    let scenario: Scenario = serde_yaml::from_str(r#"
+id: NATIVE-BATCH-ACCOUNT-CURRENCY
+title: A USD account in a CAD portfolio, on the dashboard and on its own page
+policy: {base_currency: CAD, timezone: UTC, as_of: 2026-01-04}
+accounts: [{id: acc, currency: USD}]
+assets: [{id: fund, quote_ccy: USD}]
+activities:
+  - {id: dep, account: acc, type: DEPOSIT, date: 2026-01-01T09:00:00Z, amount: 100, currency: USD}
+  - {id: buy, account: acc, type: BUY, asset: fund, date: 2026-01-01T10:00:00Z, currency: USD, quantity: 1, unit_price: 100, amount: 100}
+quotes: [{asset: fund, day: 2026-01-01, close: 100, currency: USD}, {asset: fund, day: 2026-01-03, close: 115, currency: USD}]
+fx_rates: [{from: USD, to: CAD, day: 2026-01-01, rate: 1.3}, {from: USD, to: CAD, day: 2026-01-03, rate: 1.4}]
+"#).unwrap();
+    let h = harness(scenario.facts()).await;
+    let account = h.sources.accounts.get_by_id("acc").unwrap();
+    let service = Arc::new(PerformanceService::new(
+        h.base_currency.clone(),
+        h.timezone.clone(),
+        h.sources.clone(),
+        h.valuation_repo.clone(),
+        h.lot_repo.clone(),
+        Arc::new(InMemorySettings::default()),
+    ));
+    h.coordinator
+        .run_job(request(), &SilentObserver)
+        .await
+        .unwrap();
+    let profile = PerformanceSummaryProfile::Dashboard;
+    let scope = |reporting_currency| PerformanceSummaryBatchScope {
+        account_ids: vec!["acc".to_string()],
+        reporting_currency,
+    };
+    let batch = calculate_performance_summary_batch_for_accounts(
+        Arc::clone(&service),
+        vec![scope(Some(ReportingCurrency::Account)), scope(None)],
+        HashMap::from([("acc".to_string(), account.clone())]),
+        "CAD".to_string(),
+        None,
+        None,
+        profile,
+    )
+    .await;
+    assert_eq!(batch.failed_scope_count, 0);
+
+    let own_page = service
+        .account_performance(&account, None, None, Some(profile))
+        .await
+        .unwrap();
+    let in_account = &batch.results["accounts:acc|account"];
+    assert_eq!(in_account, &own_page);
+    assert_eq!(in_account.summary.amount, Some(dec!(15)));
+
+    // The same account in the base currency keeps its key and its figures.
+    let accounts = ["acc".to_string()];
+    let in_base = service
+        .calculate_performance_summary_for_accounts(
+            "accounts:acc",
+            &accounts,
+            "CAD",
+            &HashMap::from([("acc".to_string(), account.tracking_mode)]),
+            &HashMap::from([("acc".to_string(), account.account_type.clone())]),
+            None,
+            None,
+            profile,
+        )
+        .await
+        .unwrap();
+    assert_eq!(&batch.results["accounts:acc"], &in_base);
+    assert_ne!(in_base.summary.amount, in_account.summary.amount);
+
+    // A repeated id shares the key, so it must get the same answer. A scope that
+    // also names an excluded account is not one account, so it fails alone.
+    let in_own = |ids: &[&str]| PerformanceSummaryBatchScope {
+        account_ids: ids.iter().map(|id| id.to_string()).collect(),
+        reporting_currency: Some(ReportingCurrency::Account),
+    };
+    let checked = calculate_performance_summary_batch_for_accounts(
+        Arc::clone(&service),
+        vec![in_own(&["acc", "acc"]), in_own(&["acc", "gone"])],
+        HashMap::from([("acc".to_string(), account.clone())]),
+        "CAD".to_string(),
+        None,
+        None,
+        profile,
+    )
+    .await;
+    assert_eq!(checked.failed_scope_count, 1);
+    assert_eq!(&checked.results["accounts:acc|account"], &own_page);
+    assert_eq!(
+        checked.results["accounts:acc,gone|account"].summary.amount,
+        None
+    );
+
+    // While the account waits for a recalculation, its page is told so, and the
+    // batch says the same, so the dashboard can keep its last figure.
+    h.store.mark(MarkerScope::Account("acc".into()), GENESIS);
+    let pending = calculate_performance_summary_batch_for_accounts(
+        Arc::clone(&service),
+        vec![scope(Some(ReportingCurrency::Account)), scope(None)],
+        HashMap::from([("acc".to_string(), account.clone())]),
+        "CAD".to_string(),
+        None,
+        None,
+        profile,
+    )
+    .await;
+    let waiting = &pending.results["accounts:acc|account"];
+    // It describes itself as the account's own result does.
+    assert_eq!(waiting.scope, own_page.scope);
+    assert_eq!(waiting.scope.currency, "USD");
+    let returns = &waiting.returns;
+    for view in [
+        &returns.twr,
+        &returns.money_weighted,
+        &returns.return_on_cost,
+    ] {
+        assert_eq!(
+            view.unavailable_reason_code.as_deref(),
+            Some(crate::errors::ACCOUNT_PERFORMANCE_PENDING)
+        );
+    }
+    assert_eq!(
+        service
+            .account_performance(&account, None, None, Some(profile))
+            .await
+            .unwrap_err()
+            .public_error()
+            .error_code,
+        crate::errors::ACCOUNT_PERFORMANCE_PENDING
+    );
+    let base_returns = &pending.results["accounts:acc"].returns;
+    assert_ne!(
+        base_returns.twr.unavailable_reason_code.as_deref(),
+        Some(crate::errors::ACCOUNT_PERFORMANCE_PENDING)
+    );
+}

@@ -249,9 +249,25 @@ pub fn sync_performance_summary_quality(result: &mut PerformanceResult) {
         .collect();
 }
 
+/// One scope of a summary batch. A scope of one account may ask for the
+/// account's own currency, as the account page does.
 #[derive(Debug, Clone)]
 pub struct PerformanceSummaryBatchScope {
     pub account_ids: Vec<String>,
+    pub reporting_currency: Option<ReportingCurrency>,
+}
+
+impl PerformanceSummaryBatchScope {
+    /// The scope's key in the batch's answer. An account in its own currency
+    /// has a key of its own, apart from the same account in the base currency.
+    pub fn key(&self) -> String {
+        let key = performance_summary_scope_key(&self.account_ids);
+        if self.reporting_currency == Some(ReportingCurrency::Account) {
+            format!("{key}|account")
+        } else {
+            key
+        }
+    }
 }
 
 #[derive(Debug, Clone)]

@@ -181,4 +181,43 @@ test.describe("Activity Data Grid Inline Editing", () => {
     await expect(page.getByText(/pending change/i)).not.toBeVisible({ timeout: 10000 });
     await expect(dataRows).toHaveCount(SEEDED_ROWS - 1, { timeout: 10000 });
   });
+
+  // The grid shows from 1024px, where the small-screen layout rules still apply.
+  test("7. At 1024px, cells sit under their headers and the grid scrolls sideways", async () => {
+    const viewport = page.viewportSize();
+    await page.setViewportSize({ width: 1024, height: 768 });
+    try {
+      for (const url of [activitiesUrl, `${activitiesUrl}&dir=rtl`]) {
+        await page.goto(url, { waitUntil: "domcontentloaded" });
+        const grid = page.locator('[data-slot="grid"]');
+        await expect(page.getByTestId("edit-mode-toggle")).toBeVisible({ timeout: 10000 });
+        if (!(await grid.isVisible())) await page.getByTestId("edit-mode-toggle").click();
+        await expect(page.locator('[data-slot="grid-row"]')).toHaveCount(SEEDED_ROWS - 1, {
+          timeout: 10000,
+        });
+
+        const layout = await grid.evaluate((el) => {
+          const edges = (cells: Element[]) =>
+            cells.map((cell) => Math.round(cell.getBoundingClientRect().left));
+          const headers = edges([...el.querySelectorAll('[role="columnheader"]')]);
+          const rows = [...el.querySelectorAll('[data-slot="grid-row"]')].map((row) =>
+            edges([...row.querySelectorAll('[role="gridcell"]')]),
+          );
+          return { headers, rows };
+        });
+        for (const row of layout.rows) expect(row, url).toEqual(layout.headers);
+
+        // A wheel turned sideways over the grid moves it: right to left scrolls negative.
+        const box = await grid.boundingBox();
+        expect(box, url).not.toBeNull();
+        await page.mouse.move(box!.x + box!.width / 2, box!.y + box!.height / 2);
+        await page.mouse.wheel(url.includes("dir=rtl") ? -400 : 400, 0);
+        await expect
+          .poll(() => grid.evaluate((el) => Math.abs(el.scrollLeft)), { message: url })
+          .toBeGreaterThan(0);
+      }
+    } finally {
+      if (viewport) await page.setViewportSize(viewport);
+    }
+  });
 });

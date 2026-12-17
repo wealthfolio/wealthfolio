@@ -82,6 +82,8 @@ struct PerfBody {
 struct PerformanceSummaryScopeBody {
     #[serde(rename = "accountIds")]
     account_ids: Vec<String>,
+    #[serde(rename = "reportingCurrency")]
+    reporting_currency: Option<ReportingCurrency>,
 }
 
 #[derive(serde::Deserialize)]
@@ -158,7 +160,7 @@ fn resolve_performance_scope_accounts(
         .clone();
     let resolved = state
         .portfolio_service
-        .resolve_account_scope(filter, &base)
+        .resolve_performance_account_scope(filter, &base)
         .map_err(crate::error::ApiError::from)?;
     let accounts_by_id = performance_accounts_by_id(state, &resolved.account_ids)?;
     let account_ids = performance_account_ids_from_map(&accounts_by_id, &resolved.account_ids);
@@ -298,7 +300,7 @@ async fn calculate_performance_summary(
             .clone();
         let resolved = state
             .portfolio_service
-            .resolve_account_scope(filter, &base)
+            .resolve_performance_account_scope(filter, &base)
             .map_err(crate::error::ApiError::from)?;
         let accounts_by_id = performance_accounts_by_id(&state, &resolved.account_ids)?;
         let account_ids = performance_account_ids_from_map(&accounts_by_id, &resolved.account_ids);
@@ -429,6 +431,7 @@ async fn get_performance_summaries(
         .into_iter()
         .map(|scope| PerformanceSummaryBatchScope {
             account_ids: scope.account_ids,
+            reporting_currency: scope.reporting_currency,
         })
         .collect();
     let batch = calculate_performance_summary_batch_for_accounts(

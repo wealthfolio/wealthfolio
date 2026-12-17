@@ -17,7 +17,7 @@ use super::performance_model::*;
 use crate::accounts::{Account, TrackingMode};
 use crate::assets::AssetKind;
 use crate::constants::DECIMAL_PRECISION;
-use crate::errors::{Error, Result, ValidationError};
+use crate::errors::{Error, Result, ValidationError, ACCOUNT_PERFORMANCE_PENDING};
 use crate::fx::currency::{normalize_amount, same_currency};
 use crate::lots::LotRepositoryTrait;
 use crate::portfolio::coordinator::{account_history_pending, blocking, rows, FactSources};
@@ -145,7 +145,7 @@ where
             let accounts_by_id = accounts_by_id.clone();
             let base_currency = base_currency.clone();
             async move {
-                let key = performance_summary_scope_key(&scope.account_ids);
+                let key = scope.key();
                 let account_ids =
                     performance_account_ids_from_map(&accounts_by_id, &scope.account_ids);
                 let scope_start = Instant::now();
@@ -189,31 +189,73 @@ where
                     performance_account_types_from_map(&accounts_by_id, &account_ids);
                 let tracking_composition =
                     performance_tracking_composition(&tracking_modes, &account_ids);
-                let requested_account_count = scope.account_ids.len();
-                let calculation = performance_service
-                    .calculate_performance_summary_for_accounts(
-                        &key,
-                        &account_ids,
-                        &base_currency,
-                        &tracking_modes,
-                        &account_types,
-                        start_date,
-                        end_date,
-                        profile,
-                    )
-                    .await
-                    .map_err(|e| format!("Failed to calculate performance summary: {}", e));
+                // Counted as the key counts them, so a repeated id is one account.
+                let requested_account_count =
+                    unique_account_ids(scope.account_ids.iter().cloned()).len();
+                let in_account_currency =
+                    scope.reporting_currency == Some(ReportingCurrency::Account);
+                let own_account = match account_ids.as_slice() {
+                    [account_id] if in_account_currency && requested_account_count == 1 => {
+                        accounts_by_id.get(account_id)
+                    }
+                    _ => None,
+                };
+                let calculation = if in_account_currency {
+                    // The account page's own measure, so the two agree.
+                    match own_account {
+                        Some(account) => {
+                            performance_service
+                                .account_performance(account, start_date, end_date, Some(profile))
+                                .await
+                        }
+                        None => Err(Error::Validation(ValidationError::InvalidInput(
+                            "Account currency reporting covers a single account.".to_string(),
+                        ))),
+                    }
+                } else {
+                    performance_service
+                        .calculate_performance_summary_for_accounts(
+                            &key,
+                            &account_ids,
+                            &base_currency,
+                            &tracking_modes,
+                            &account_types,
+                            start_date,
+                            end_date,
+                            profile,
+                        )
+                        .await
+                };
 
                 let mut result = match calculation {
                     Ok(result) => result,
                     Err(error) => {
+                        let pending = matches!(error, Error::AccountPerformancePending);
+                        // Described as the account's own result would be.
+                        let (id, currency) = match own_account {
+                            Some(account) => (account.id.as_str(), account.currency.clone()),
+                            None => (key.as_str(), base_currency.clone()),
+                        };
                         let mut result = unavailable_performance_metrics(
-                            &key,
-                            base_currency.clone(),
+                            id,
+                            currency,
                             start_date,
                             end_date,
-                            format!("Performance unavailable for this scope: {error}"),
+                            format!(
+                                "Performance unavailable for this scope: Failed to calculate performance summary: {error}"
+                            ),
                         );
+                        if pending {
+                            // As the account page is told, so the host can keep the last figure.
+                            for view in [
+                                &mut result.returns.twr,
+                                &mut result.returns.money_weighted,
+                                &mut result.returns.return_on_cost,
+                            ] {
+                                view.unavailable_reason_code =
+                                    Some(ACCOUNT_PERFORMANCE_PENDING.to_string());
+                            }
+                        }
                         result.data_quality.status = DataQualityStatus::Partial;
                         sync_performance_summary_quality(&mut result);
                         let timing = PerformanceSummaryScopeTiming {

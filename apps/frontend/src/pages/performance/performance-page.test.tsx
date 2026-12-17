@@ -1843,7 +1843,7 @@ describe("PerformancePage comparisons", () => {
     });
     renderPage();
 
-    expect(await screen.findByText("Annualized")).toBeVisible();
+    expect(await screen.findByText("Annualized MWR")).toBeVisible();
     expect(screen.getAllByText("+12.00%").length).toBeGreaterThanOrEqual(2);
   });
 
