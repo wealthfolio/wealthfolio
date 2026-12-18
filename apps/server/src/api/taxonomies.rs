@@ -150,6 +150,19 @@ async fn import_taxonomy_json(
     Ok(Json(taxonomy))
 }
 
+async fn merge_taxonomy_json(
+    axum::Extension(state): axum::Extension<Arc<AppState>>,
+    Path(id): Path<String>,
+    Json(request): Json<ImportTaxonomyRequest>,
+) -> ApiResult<Json<Taxonomy>> {
+    debug!("Merging taxonomy JSON into {}...", id);
+    let taxonomy = state
+        .taxonomy_service
+        .merge_taxonomy_json(&id, &request.json_str)
+        .await?;
+    Ok(Json(taxonomy))
+}
+
 async fn export_taxonomy_json(
     Path(id): Path<String>,
     axum::Extension(state): axum::Extension<Arc<AppState>>,
@@ -268,6 +281,7 @@ pub fn router<S: Clone + Send + Sync + 'static>() -> Router<S> {
         .route("/taxonomies/categories/move", post(move_category))
         // Import/Export
         .route("/taxonomies/import", post(import_taxonomy_json))
+        .route("/taxonomies/{id}/import", post(merge_taxonomy_json))
         .route("/taxonomies/{id}/export", get(export_taxonomy_json))
         // Assignment operations
         .route(

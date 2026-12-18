@@ -750,15 +750,21 @@ impl AllocationService {
         result
     }
 
-    /// Recursively finds the top-level ancestor of a category.
+    /// Finds the top-level ancestor of a category. A parent cycle already in the data
+    /// ends the walk at the last category before one repeats.
     fn find_top_level_ancestor<'a>(
         category_id: &'a str,
         parent_map: &HashMap<&str, Option<&'a str>>,
     ) -> &'a str {
-        match parent_map.get(category_id) {
-            Some(Some(parent_id)) => Self::find_top_level_ancestor(parent_id, parent_map),
-            _ => category_id, // No parent - this is the top level
+        let mut current = category_id;
+        let mut visited = HashSet::from([current]);
+        while let Some(Some(parent_id)) = parent_map.get(current) {
+            if !visited.insert(*parent_id) {
+                break;
+            }
+            current = *parent_id;
         }
+        current
     }
 
     async fn compute_allocations_from_holdings(
@@ -1506,6 +1512,9 @@ mod tests {
         async fn import_taxonomy_json(&self, _: &str) -> Result<Taxonomy> {
             unimplemented!()
         }
+        async fn merge_taxonomy_json(&self, _: &str, _: &str) -> Result<Taxonomy> {
+            unimplemented!()
+        }
         fn export_taxonomy_json(&self, _: &str) -> Result<String> {
             unimplemented!()
         }
@@ -1607,6 +1616,9 @@ mod tests {
             unimplemented!()
         }
         async fn import_taxonomy_json(&self, _: &str) -> Result<Taxonomy> {
+            unimplemented!()
+        }
+        async fn merge_taxonomy_json(&self, _: &str, _: &str) -> Result<Taxonomy> {
             unimplemented!()
         }
         fn export_taxonomy_json(&self, _: &str) -> Result<String> {
@@ -3297,5 +3309,19 @@ mod tests {
             .find(|c| c.category_id == "FIXED_INCOME");
         assert!(fi.is_some(), "all sources agree → FIXED_INCOME");
         assert_eq!(fi.unwrap().value, dec!(10000));
+    }
+
+    #[test]
+    fn top_level_map_stops_at_a_cycle() {
+        // Saving refuses a cycle, but the walk must not hang on data that has one.
+        let categories = vec![
+            make_category("metals", Some("gold")),
+            make_category("gold", Some("metals")),
+        ];
+
+        let map = AllocationService::build_top_level_map(&categories);
+
+        assert_eq!(map.get("gold"), Some(&"metals"));
+        assert_eq!(map.get("metals"), Some(&"gold"));
     }
 }

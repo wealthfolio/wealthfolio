@@ -412,6 +412,9 @@ impl TaxonomyServiceTrait for MockTaxonomyService {
     async fn import_taxonomy_json(&self, _json_str: &str) -> CoreResult<Taxonomy> {
         unimplemented!("MockTaxonomyService::import_taxonomy_json")
     }
+    async fn merge_taxonomy_json(&self, _: &str, _: &str) -> CoreResult<Taxonomy> {
+        unimplemented!("MockTaxonomyService::merge_taxonomy_json")
+    }
 
     fn export_taxonomy_json(&self, _id: &str) -> CoreResult<String> {
         unimplemented!("MockTaxonomyService::export_taxonomy_json")

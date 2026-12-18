@@ -1,7 +1,10 @@
 //! Taxonomy service implementation.
 
 use async_trait::async_trait;
-use std::{collections::HashSet, sync::Arc};
+use std::{
+    collections::{HashMap, HashSet},
+    sync::Arc,
+};
 use uuid::Uuid;
 
 use crate::errors::{DatabaseError, ValidationError};
@@ -11,8 +14,87 @@ use crate::Result;
 use super::{
     AssetTaxonomyAssignment, Category, CategoryJson, NewAssetTaxonomyAssignment, NewCategory,
     NewTaxonomy, Taxonomy, TaxonomyJson, TaxonomyRepositoryTrait, TaxonomyServiceTrait,
-    TaxonomyWithCategories,
+    TaxonomyWithCategories, EXTENSIBLE_SYSTEM_TAXONOMY_IDS,
 };
+
+/// Checks a taxonomy file's categories as the category form would: each needs a
+/// name, a key and a colour, and no key may appear twice. Collects the keys.
+fn check_file_categories<'a>(
+    categories: &'a [CategoryJson],
+    keys: &mut HashSet<&'a str>,
+) -> Result<()> {
+    for category in categories {
+        for (field, value) in [
+            ("name", &category.name),
+            ("key", &category.key),
+            ("color", &category.color),
+        ] {
+            if value.trim().is_empty() {
+                return Err(ValidationError::MissingField(format!("category {field}")).into());
+            }
+        }
+        if !keys.insert(category.key.as_str()) {
+            return Err(ValidationError::DuplicateCategoryKey(category.key.clone()).into());
+        }
+        check_file_categories(&category.children, keys)?;
+    }
+    Ok(())
+}
+
+/// Plans an import merge: a category whose key matches an existing one takes the
+/// file's name, colour and description and keeps its place; any other is created
+/// under its parent in the file, after the categories already there.
+fn plan_merge(
+    taxonomy_id: &str,
+    categories: &[CategoryJson],
+    parent_id: Option<&str>,
+    existing_by_key: &HashMap<&str, &Category>,
+    next_sort: &mut i32,
+    matches: &mut Vec<(Category, Category)>,
+    creates: &mut Vec<NewCategory>,
+) {
+    for category in categories {
+        let id = match existing_by_key.get(category.key.as_str()) {
+            Some(existing) => {
+                matches.push((
+                    (*existing).clone(),
+                    Category {
+                        name: category.name.clone(),
+                        color: category.color.clone(),
+                        description: category.description.clone(),
+                        ..(*existing).clone()
+                    },
+                ));
+                existing.id.clone()
+            }
+            None => {
+                let id = Uuid::new_v4().to_string();
+                creates.push(NewCategory {
+                    id: Some(id.clone()),
+                    taxonomy_id: taxonomy_id.to_string(),
+                    parent_id: parent_id.map(str::to_string),
+                    name: category.name.clone(),
+                    key: category.key.clone(),
+                    color: category.color.clone(),
+                    description: category.description.clone(),
+                    sort_order: *next_sort,
+                    icon: None,
+                });
+                *next_sort = next_sort.saturating_add(1);
+                id
+            }
+        };
+        plan_merge(
+            taxonomy_id,
+            &category.children,
+            Some(&id),
+            existing_by_key,
+            next_sort,
+            matches,
+            creates,
+        );
+    }
+}
 
 pub struct TaxonomyService {
     repository: Arc<dyn TaxonomyRepositoryTrait>,
@@ -354,6 +436,7 @@ impl TaxonomyServiceTrait for TaxonomyService {
     async fn import_taxonomy_json(&self, json_str: &str) -> Result<Taxonomy> {
         let taxonomy_json: TaxonomyJson = serde_json::from_str(json_str)
             .map_err(|e| ValidationError::InvalidInput(format!("Invalid JSON: {}", e)))?;
+        check_file_categories(&taxonomy_json.categories, &mut HashSet::new())?;
 
         // Create taxonomy (user-imported taxonomies are never system taxonomies)
         let taxonomy = self
@@ -384,6 +467,60 @@ impl TaxonomyServiceTrait for TaxonomyService {
         }
 
         Ok(taxonomy)
+    }
+
+    async fn merge_taxonomy_json(&self, taxonomy_id: &str, json_str: &str) -> Result<Taxonomy> {
+        let taxonomy_json: TaxonomyJson = serde_json::from_str(json_str)
+            .map_err(|e| ValidationError::InvalidInput(format!("Invalid JSON: {}", e)))?;
+        let existing = self
+            .repository
+            .get_taxonomy_with_categories(taxonomy_id)?
+            .ok_or_else(|| DatabaseError::NotFound("Taxonomy not found".to_string()))?;
+        // The taxonomies a user can add categories to: their own, Custom Groups,
+        // and the seeded asset taxonomies that take user categories.
+        let taxonomy = &existing.taxonomy;
+        if taxonomy.is_system
+            && taxonomy.id != "custom_groups"
+            && !EXTENSIBLE_SYSTEM_TAXONOMY_IDS.contains(&taxonomy.id.as_str())
+        {
+            return Err(ValidationError::InvalidInput(
+                "This classification does not take an import".to_string(),
+            )
+            .into());
+        }
+
+        // A key must name one category in the file and at most one in the taxonomy.
+        let mut file_keys = HashSet::new();
+        check_file_categories(&taxonomy_json.categories, &mut file_keys)?;
+        let mut existing_by_key: HashMap<&str, &Category> = HashMap::new();
+        for category in &existing.categories {
+            let key = category.key.as_str();
+            if file_keys.contains(key) && existing_by_key.insert(key, category).is_some() {
+                return Err(ValidationError::AmbiguousCategoryKey(key.to_string()).into());
+            }
+        }
+
+        let mut next_sort = existing
+            .categories
+            .iter()
+            .map(|c| c.sort_order)
+            .max()
+            .map_or(0, |max| max.saturating_add(1));
+        let mut matches = Vec::new();
+        let mut creates = Vec::new();
+        plan_merge(
+            taxonomy_id,
+            &taxonomy_json.categories,
+            None,
+            &existing_by_key,
+            &mut next_sort,
+            &mut matches,
+            &mut creates,
+        );
+        self.repository
+            .merge_categories(taxonomy_id, matches, creates)
+            .await?;
+        Ok(existing.taxonomy)
     }
 
     fn export_taxonomy_json(&self, id: &str) -> Result<String> {
@@ -470,5 +607,60 @@ impl TaxonomyServiceTrait for TaxonomyService {
             self.emit_asset_classifications_changed(Vec::new(), Vec::new());
         }
         Ok(deleted)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use chrono::NaiveDateTime;
+
+    /// The merge transaction checks every matched row it is given, and a new
+    /// category may sit under one the file leaves unchanged, so that one is
+    /// planned too rather than dropped as a no-op.
+    #[test]
+    fn a_merge_plans_an_unchanged_match_that_parents_a_new_category() {
+        let metals = Category {
+            id: "metals-id".to_string(),
+            taxonomy_id: "custom_groups".to_string(),
+            parent_id: None,
+            name: "metals".to_string(),
+            key: "metals".to_string(),
+            color: "#808080".to_string(),
+            description: None,
+            sort_order: 0,
+            created_at: NaiveDateTime::default(),
+            updated_at: NaiveDateTime::default(),
+            icon: None,
+        };
+        let file = [CategoryJson {
+            name: "metals".to_string(),
+            key: "metals".to_string(),
+            color: "#808080".to_string(),
+            description: None,
+            children: vec![CategoryJson {
+                name: "gold".to_string(),
+                key: "gold".to_string(),
+                color: "#808080".to_string(),
+                description: None,
+                children: Vec::new(),
+            }],
+        }];
+        let existing = HashMap::from([("metals", &metals)]);
+        let (mut matches, mut creates) = (Vec::new(), Vec::new());
+
+        plan_merge(
+            "custom_groups",
+            &file,
+            None,
+            &existing,
+            &mut 1,
+            &mut matches,
+            &mut creates,
+        );
+
+        assert_eq!(matches, vec![(metals.clone(), metals)]);
+        assert_eq!(creates.len(), 1);
+        assert_eq!(creates[0].parent_id.as_deref(), Some("metals-id"));
     }
 }
