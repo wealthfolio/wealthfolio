@@ -222,16 +222,19 @@ function Summary({
   const spending = totals.find(({ direction }) => direction === "outflow");
   const income = totals.find(({ direction }) => direction === "inflow");
   const month = useToday().slice(0, 7);
-  const groups = groupByMonth(active, month);
-  // Of what is paid out, as the bar and what is left are.
-  const paidCount = groups.paid.filter(isSpending).length;
-  // One late from an earlier month with nothing due in this one is not counted,
-  // as it is not in what is left.
+  // Payments, not subscriptions, as the amounts paid and left count them: one due
+  // twice this month and paid once is one paid of two. What is left is each due day
+  // from the next date on, so a late one from an earlier month with nothing due in
+  // this one is not counted.
+  const spendingOnes = active.filter(isSpending);
+  const paidCount = spendingOnes.flatMap(({ payments }) =>
+    payments.filter(({ date }) => date.startsWith(month)),
+  ).length;
   const dueCount =
     paidCount +
-    groups.comingUp
-      .filter(isSpending)
-      .filter(({ dueDates }) => dueDates.some((day) => day.startsWith(month))).length;
+    spendingOnes.flatMap(({ nextDate, dueDates }) =>
+      nextDate ? dueDates.filter((day) => day.startsWith(month) && day >= nextDate) : [],
+    ).length;
   const progress = spending?.thisMonth;
   const share =
     progress && progress.paid + progress.left > 0

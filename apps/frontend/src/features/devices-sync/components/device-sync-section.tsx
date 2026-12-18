@@ -51,7 +51,7 @@ import {
   TooltipProvider,
   TooltipTrigger,
 } from "@wealthfolio/ui/components/ui/tooltip";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
 import { toast } from "sonner";
@@ -119,10 +119,6 @@ export function DeviceSyncSection() {
   const status = useSyncStatus();
   const actions = useSyncActions();
   const queryClient = useQueryClient();
-  const { data: myDevices } = useDevices("my");
-  const otherConnectedDevices = (myDevices ?? []).filter(
-    (d) => d.trustState !== "revoked" && !d.isCurrent,
-  ).length;
 
   // Chosen when pairing opens and kept for the whole flow, even if the device's
   // trust changes underneath it (keys arrive while joining).
@@ -161,6 +157,15 @@ export function DeviceSyncSection() {
     setPairingMode(pairingModeForDevice);
   }, [pairingModeForDevice]);
 
+  const devicesRefreshTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(() => {
+    return () => {
+      if (devicesRefreshTimerRef.current) {
+        clearTimeout(devicesRefreshTimerRef.current);
+      }
+    };
+  }, []);
+
   const handlePairingComplete = useCallback(() => {
     // The pairing window already showed this restore finishing; the recovery
     // dialog must not open with the same result as the window closes.
@@ -169,7 +174,18 @@ export function DeviceSyncSection() {
     setIsPreparing(false);
     setPrepareError(null);
     queryClient.invalidateQueries({ queryKey: ["sync", "device", "current"] });
+    queryClient.invalidateQueries({ queryKey: ["sync", "devices"] });
     status.refetch();
+    // On the issuer, the newly paired device may finish its `/confirm` call a
+    // couple seconds after the issuer closes the wizard; schedule one bounded
+    // follow-up refresh so its status flips from "Needs setup" to "Connected".
+    if (devicesRefreshTimerRef.current) {
+      clearTimeout(devicesRefreshTimerRef.current);
+    }
+    devicesRefreshTimerRef.current = setTimeout(() => {
+      devicesRefreshTimerRef.current = null;
+      queryClient.invalidateQueries({ queryKey: ["sync", "devices"] });
+    }, 4000);
   }, [queryClient, status.refetch, restoreOperation, restoreVisibility]);
 
   const handlePairingCancel = useCallback(() => {
@@ -178,7 +194,8 @@ export function DeviceSyncSection() {
     setPairingMode(null);
     setIsPreparing(false);
     setPrepareError(null);
-  }, [restoreOperation, restoreVisibility]);
+    queryClient.invalidateQueries({ queryKey: ["sync", "devices"] });
+  }, [queryClient, restoreOperation, restoreVisibility]);
 
   const handleRefresh = useCallback(() => {
     queryClient.invalidateQueries({ queryKey: ["sync", "device", "current"] });
@@ -322,12 +339,9 @@ export function DeviceSyncSection() {
     try {
       const pairingSource = await syncService.getPairingSourceStatus();
       if (pairingSource.status === "restore_required") {
-        if (otherConnectedDevices === 0) {
-          await actions.reinitializeSync.mutateAsync();
-          setIsPreparing(false);
-          return;
-        }
-
+        // Always confirm before running an account-wide sync reinitialization,
+        // even when this is the only connected device, so backup recovery impact
+        // is surfaced before resetting.
         setIsPreparing(false);
         setShowReinitConfirmDialog(true);
         return;
@@ -340,7 +354,7 @@ export function DeviceSyncSection() {
       setPrepareError(userFacingSyncErrorMessage(err));
       openPairingDialog();
     }
-  }, [actions.reinitializeSync, openPairingDialog, otherConnectedDevices]);
+  }, [openPairingDialog]);
 
   const handleLinkAnotherDevice = useCallback(() => {
     void beginPairingFlow();

@@ -8965,6 +8965,7 @@ version = "3.14.0"
 dependencies = [
  "async-trait",
  "chrono",
+ "chrono-tz",
  "lazy_static",
  "log",
  "num-traits",

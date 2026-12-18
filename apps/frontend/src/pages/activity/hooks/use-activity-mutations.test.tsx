@@ -81,14 +81,14 @@ describe("useActivityMutations", () => {
           accountId: "a",
           sourceGroupId: "old-group",
           metadata: { flow: { is_external: false } },
-          date: new Date(),
+          date: new Date().toISOString(),
           amount: "100",
           currency: "USD",
           quantity: null,
           unitPrice: null,
           fee: null,
-          createdAt: new Date(),
-          updatedAt: new Date(),
+          createdAt: new Date().toISOString(),
+          updatedAt: new Date().toISOString(),
           assetId: "",
           assetSymbol: "CASH",
           accountName: "Account",
@@ -233,7 +233,7 @@ describe("useActivityMutations", () => {
         id: "activity-original",
         accountId: "acc-1",
         activityType: ActivityType.DEPOSIT,
-        date: new Date("2024-01-15T10:00:00Z"),
+        date: "2024-01-15T10:00:00Z",
         amount: "100",
         currency: "USD",
         comment,
@@ -252,7 +252,7 @@ describe("useActivityMutations", () => {
           amount: source.amount,
         }),
       );
-      expect(source.date).toEqual(new Date("2024-01-15T10:00:00Z"));
+      expect(source.date).toBe("2024-01-15T10:00:00Z");
       expect(source.comment).toBe(comment);
       expect(adapterMocks.updateActivity).not.toHaveBeenCalled();
     },
@@ -431,7 +431,7 @@ describe("useActivityMutations", () => {
       accountName: "Taxable",
       accountCurrency: "CAD",
       activityType,
-      date: new Date("2026-04-30T16:00:00Z"),
+      date: "2026-04-30T16:00:00Z",
       assetId: "asset-bond",
       assetSymbol: "CA135087Q988",
       assetName: "Canada Bond",
@@ -443,8 +443,8 @@ describe("useActivityMutations", () => {
       fee: "0",
       currency: "CAD",
       needsReview: false,
-      createdAt: new Date("2026-04-30T16:00:00Z"),
-      updatedAt: new Date("2026-04-30T16:00:00Z"),
+      createdAt: "2026-04-30T16:00:00Z",
+      updatedAt: "2026-04-30T16:00:00Z",
     });
 
     await act(async () => {

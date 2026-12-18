@@ -1601,6 +1601,104 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn incremental_sync_resumes_only_for_active_fx_after_reconciliation() {
+        use wealthfolio_core::quotes::{
+            AssetSkipReason, MarketDataClient, QuoteService, QuoteServiceTrait, QuoteSyncService,
+            QuoteSyncServiceTrait, QuoteSyncState, SyncCategory, SyncMode, SyncStateStore,
+        };
+        let (repo, _temp) = create_test_repository().await;
+        let mut conn = get_connection(&repo.pool).unwrap();
+        diesel::sql_query("UPDATE market_data_providers SET enabled=0")
+            .execute(&mut conn)
+            .unwrap();
+        diesel::sql_query(
+            "INSERT INTO assets (id,kind,quote_mode,quote_ccy,instrument_type,instrument_symbol,is_active)
+             VALUES ('CNYUSD','FX','MARKET','USD','FX','CNY',1),
+                    ('EURUSD','FX','MARKET','USD','FX','EUR',0)",
+        )
+        .execute(&mut conn)
+        .unwrap();
+        drop(conn);
+
+        let repo = Arc::new(repo);
+        let states = Arc::new(crate::market_data::QuoteSyncStateRepository::new(
+            repo.pool.clone(),
+            repo.writer.clone(),
+        ));
+        let assets = Arc::new(crate::assets::AssetRepository::new(
+            repo.pool.clone(),
+            repo.writer.clone(),
+        ));
+        let activities = Arc::new(crate::activities::ActivityRepository::new(
+            repo.pool.clone(),
+            repo.writer.clone(),
+        ));
+        let quotes = QuoteService::new(
+            repo.clone(),
+            states.clone(),
+            repo.clone(),
+            assets.clone(),
+            activities.clone(),
+            Arc::new(NoSecrets),
+        )
+        .await
+        .unwrap();
+        let client = MarketDataClient::new_with_extra(
+            Arc::new(NoSecrets),
+            vec![],
+            vec![Arc::new(ShortHistoryProvider::default())],
+        )
+        .await
+        .unwrap();
+        let sync = QuoteSyncService::new(
+            Arc::new(tokio::sync::RwLock::new(client)),
+            repo.clone(),
+            states.clone(),
+            assets,
+            activities,
+        );
+
+        // Both pairs closed beyond the grace period. ShortHistoryProvider has one later quote.
+        let closed = NaiveDate::from_ymd_opt(2018, 12, 1).unwrap();
+        for id in ["CNYUSD", "EURUSD"] {
+            let mut state = QuoteSyncState::new(id.into(), "YAHOO".into());
+            state.mark_synced();
+            state.mark_closed(closed);
+            states.upsert(&state).await.unwrap();
+        }
+        repo.save_quote(&quote_with_source("CNYUSD", closed, "YAHOO", Decimal::ONE))
+            .await
+            .unwrap();
+        let before = sync.sync(SyncMode::Incremental, None).await.unwrap();
+        assert!(before
+            .skipped_reasons
+            .contains(&("CNYUSD".into(), AssetSkipReason::ClosedPosition)));
+
+        // FX pairs have no positions even when foreign cash needs conversion.
+        quotes
+            .update_position_status_from_holdings(&HashMap::new())
+            .await
+            .unwrap();
+        let active = states.get_by_asset_id("CNYUSD").unwrap().unwrap();
+        assert_eq!(active.position_closed_date, None);
+        assert_eq!(
+            active.sync_priority,
+            SyncCategory::Active.default_priority()
+        );
+        let inactive = states.get_by_asset_id("EURUSD").unwrap().unwrap();
+        assert_eq!(inactive.position_closed_date, Some(closed));
+
+        let after = sync.sync(SyncMode::Incremental, None).await.unwrap();
+        assert_eq!(after.failed, 0, "{:?}", after.failures);
+        assert_eq!(after.synced, 1);
+        let rows = raw_rows(&repo, "CNYUSD");
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0].day, "2018-12-01");
+        assert_eq!(rows[1].day, "2019-01-04");
+        assert!(raw_rows(&repo, "EURUSD").is_empty());
+    }
+
+    #[tokio::test]
     async fn scheduled_fx_sync_retries_initial_history_after_failure() {
         use wealthfolio_core::quotes::{
             MarketDataClient, QuoteSyncService, QuoteSyncServiceTrait, QuoteSyncState, SyncMode,

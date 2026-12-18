@@ -101,11 +101,20 @@ const pairingMounts = vi.hoisted(() => ({ count: 0 }));
 
 vi.mock("./pairing-flow", async () => {
   const { useEffect } = await vi.importActual<typeof import("react")>("react");
-  function WizardStub({ title }: { title?: string }) {
+  function WizardStub({ title, onComplete }: { title?: string; onComplete?: () => void }) {
     useEffect(() => {
       pairingMounts.count += 1;
     }, []);
-    return <div>{title ?? "Setup wizard"}</div>;
+    return (
+      <div>
+        <span>{title ?? "Setup wizard"}</span>
+        {onComplete && (
+          <button type="button" onClick={onComplete}>
+            Complete pairing stub
+          </button>
+        )}
+      </div>
+    );
   }
   return {
     AddDeviceWizard: WizardStub,
@@ -694,6 +703,106 @@ describe("DeviceSyncSection", () => {
     expect(screen.getByRole("button", { name: "Copy sync report" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Upload fresh copy" })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /Reset sync/i })).not.toBeInTheDocument();
+  });
+
+  it("confirms before reinitializing sync when restore_required is hit on the only connected device", async () => {
+    const reinitializeSync = {
+      mutateAsync: vi.fn().mockResolvedValue(undefined),
+      isPending: false,
+      error: null,
+    };
+    hookMocks.useSyncActions.mockReturnValue(createActions({ reinitializeSync }));
+    hookMocks.useSyncStatus.mockReturnValue(
+      readyStatus({
+        engineStatus: {
+          lastCycleStatus: "ok",
+          bootstrapRequired: false,
+          backgroundRunning: true,
+          paused: false,
+        },
+      }),
+    );
+    // Only the current device is connected (zero other connected devices).
+    hookMocks.useDevices.mockReturnValue({
+      data: [
+        {
+          id: "device-current",
+          displayName: "This Mac",
+          platform: "mac",
+          trustState: "trusted",
+          isCurrent: true,
+          lastSeenAt: "2026-12-16T12:00:00Z",
+        },
+      ],
+      isLoading: false,
+      error: null,
+    });
+    hookMocks.getPairingSourceStatus.mockResolvedValue({ status: "restore_required" });
+
+    renderWithQueryClient(<DeviceSyncSection />);
+
+    fireEvent.click(screen.getByRole("button", { name: "Connect another device" }));
+
+    // Must show the confirmation dialog (with backup warning) instead of immediately resetting.
+    expect(await screen.findByText("Set up sync again from this device?")).toBeInTheDocument();
+    expect(reinitializeSync.mutateAsync).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole("button", { name: "Continue" }));
+    await waitFor(() => {
+      expect(reinitializeSync.mutateAsync).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  it("refreshes the devices list when issuer pairing completes", async () => {
+    vi.useFakeTimers();
+    try {
+      hookMocks.useSyncStatus.mockReturnValue(
+        readyStatus({
+          engineStatus: {
+            lastCycleStatus: "ok",
+            bootstrapRequired: false,
+            backgroundRunning: true,
+            paused: false,
+          },
+        }),
+      );
+      hookMocks.getPairingSourceStatus.mockResolvedValue({ status: "ready" });
+
+      const queryClient = new QueryClient({
+        defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+      });
+      const invalidateSpy = vi.spyOn(queryClient, "invalidateQueries");
+
+      render(
+        <QueryClientProvider client={queryClient}>
+          <DeviceSyncSection />
+        </QueryClientProvider>,
+      );
+
+      await act(async () => {
+        fireEvent.click(screen.getByRole("button", { name: "Connect another device" }));
+        await Promise.resolve();
+      });
+
+      const completeBtn = screen.getByRole("button", { name: "Complete pairing stub" });
+      fireEvent.click(completeBtn);
+
+      expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ["sync", "devices"] });
+
+      // Follow-up invalidation catches a claimer whose /confirm landed right after Done.
+      const callsBefore = invalidateSpy.mock.calls.filter(
+        ([arg]) => JSON.stringify(arg) === JSON.stringify({ queryKey: ["sync", "devices"] }),
+      ).length;
+      act(() => {
+        vi.advanceTimersByTime(4000);
+      });
+      const callsAfter = invalidateSpy.mock.calls.filter(
+        ([arg]) => JSON.stringify(arg) === JSON.stringify({ queryKey: ["sync", "devices"] }),
+      ).length;
+      expect(callsAfter).toBe(callsBefore + 1);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 

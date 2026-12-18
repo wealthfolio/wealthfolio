@@ -17,7 +17,7 @@
           "priceBased": "Kursbasierte Performance",
           "fastSetup": "Schnelle & schlanke Einrichtung"
         },
-        "limit": "Einschränkung: Kein transaktionsbasierter TWR/IRR.",
+        "limit": "Einschränkung: Renditen ergeben sich aus Ihren Momentaufnahmen, daher gibt es keine geldgewichtete Rendite (MWR).",
         "note": "Hinweis: Erfordert die Pflege der Bestände/Positionen."
       },
       "transactions": {

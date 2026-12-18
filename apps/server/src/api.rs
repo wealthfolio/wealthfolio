@@ -66,8 +66,6 @@ mod secrets;
 mod settings;
 pub mod shared;
 mod spending;
-#[cfg(feature = "device-sync")]
-mod sync_crypto;
 mod taxonomies;
 
 #[utoipa::path(get, path = "/api/v1/healthz", responses((status = 200, description = "Health")))]
@@ -229,9 +227,7 @@ fn app_router_with_profiles(
 
     #[cfg(feature = "device-sync")]
     {
-        protected_api = protected_api
-            .merge(device_sync::router())
-            .merge(sync_crypto::router());
+        protected_api = protected_api.merge(device_sync::router());
     }
 
     #[cfg(any(feature = "connect-sync", feature = "device-sync"))]

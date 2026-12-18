@@ -22919,6 +22919,7 @@ pub(crate) mod tests {
     fn day_valuation(account_id: &str, day: &str, cash: Decimal) -> DailyAccountValuation {
         let valuation_date: NaiveDate = day.parse().unwrap();
         DailyAccountValuation {
+            account_performance: None,
             id: format!("{account_id}_{valuation_date}"),
             account_id: account_id.to_string(),
             valuation_date,
