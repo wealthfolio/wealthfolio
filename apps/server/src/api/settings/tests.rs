@@ -218,13 +218,17 @@ async fn currency_rebuild_rewrites_history_after_another_job_consumes_settings_i
     let projections = ProjectionStore::new(pool.clone(), state.writer.clone());
     assert!(projections.pending_markers().unwrap().is_empty());
     let repository = Arc::new(PausedSettingsRepository {
-        inner: Arc::new(SettingsRepository::new(pool, state.writer.clone())),
+        inner: Arc::new(SettingsRepository::new(pool.clone(), state.writer.clone())),
         persisted: tokio::sync::Notify::new(),
         release: tokio::sync::Notify::new(),
     });
     let settings = Arc::new(SettingsService::new(
         repository.clone(),
         state.fx_service.clone(),
+        Arc::new(wealthfolio_storage_sqlite::assets::AssetRepository::new(
+            pool,
+            state.writer.clone(),
+        )),
     ));
     Arc::get_mut(&mut state)
         .expect("fixture workers and startup jobs have stopped")

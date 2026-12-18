@@ -5,7 +5,7 @@ import { isAlternativeAssetKind } from "@/lib/constants";
 import { QueryKeys } from "@/lib/query-keys";
 import { Asset } from "@/lib/types";
 
-export function useAssets() {
+export function useAssets(enabled = true) {
   const {
     data: assets = [],
     isLoading,
@@ -14,6 +14,7 @@ export function useAssets() {
   } = useQuery<Asset[], Error>({
     queryKey: [QueryKeys.ASSETS],
     queryFn: getAssets,
+    enabled,
   });
 
   const filteredAssets = assets.filter((asset) => {

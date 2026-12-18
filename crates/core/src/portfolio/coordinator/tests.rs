@@ -2144,6 +2144,189 @@ async fn sharpe_and_sortino_measure_against_the_base_currencys_risk_free_rate() 
     assert!(same.risk.sortino_ratio < plain.risk.sortino_ratio);
 }
 
+#[tokio::test]
+async fn risk_free_security_reads_only_stored_closes() {
+    use crate::portfolio::performance::{
+        PerformanceService, PerformanceServiceTrait, RiskRatioNote,
+    };
+    use crate::settings::{SettingsServiceTrait, RISK_FREE_ASSET_ID_KEY};
+    use chrono::TimeZone;
+
+    let mut facts = scenario("NOM-TRADE-01").facts();
+    facts.base_currency = "USD".into();
+    let foreign_account = facts.accounts[0].clone();
+    let mut proxy = facts.assets[0].clone();
+    proxy.id = "proxy".into();
+    proxy.name = Some("Synthetic cash fund".into());
+    proxy.quote_ccy = "USX".into();
+    let mut benchmark = proxy.clone();
+    benchmark.id = "benchmark".into();
+    benchmark.quote_ccy = "USD".into();
+    facts.assets.push(proxy);
+    facts.assets.push(benchmark);
+    let template = facts.quotes[0].clone();
+    let first = chrono::Utc.with_ymd_and_hms(2024, 1, 3, 0, 0, 0).unwrap();
+    for week in 0..56 {
+        let timestamp = first + chrono::Duration::weeks(week);
+        // A major-unit close among cent-denominated closes must keep its stored unit.
+        let proxy_currency = if week == 1 { "USD" } else { "USX" };
+        let proxy_close = if week == 1 { 1001 } else { (1000 + week) * 100 };
+        for (asset_id, currency, close) in [
+            ("proxy", proxy_currency, proxy_close),
+            ("benchmark", "USD", 100 + week % 4 * 3 + week / 4),
+        ] {
+            let mut quote = template.clone();
+            quote.id = format!("{asset_id}-{week}");
+            quote.asset_id = asset_id.into();
+            quote.currency = currency.into();
+            quote.timestamp = timestamp;
+            quote.close = Decimal::from(close);
+            facts.quotes.push(quote);
+        }
+    }
+    let h = harness(facts).await;
+    h.coordinator
+        .run_job(request(), &SilentObserver)
+        .await
+        .unwrap();
+    let settings = Arc::new(InMemorySettings::default());
+    settings
+        .set_setting_value(RISK_FREE_ASSET_ID_KEY, "proxy")
+        .await
+        .unwrap();
+    let service = PerformanceService::new(
+        h.base_currency.clone(),
+        h.timezone.clone(),
+        h.sources.clone(),
+        h.valuation_repo.clone(),
+        h.lot_repo.clone(),
+        settings,
+    );
+    let end = chrono::NaiveDate::from_ymd_opt(2025, 1, 16);
+    let account = service
+        .calculate_performance_history("account", "acc-1", None, end, None, None)
+        .await
+        .unwrap();
+    assert_eq!(
+        account.risk.risk_free_asset.unwrap().name,
+        "Synthetic cash fund"
+    );
+    // Both endpoints of the account's window are between stored closes.
+    assert!(account.risk.risk_free_rate.unwrap() > Decimal::ZERO);
+    // The account page measures this account in CAD. Its USD risk-free
+    // security remains identified, but its return does not apply.
+    let native = service
+        .account_performance(&foreign_account, None, end, None)
+        .await
+        .unwrap();
+    assert_eq!(native.scope.currency, "CAD");
+    assert_eq!(native.risk.risk_free_asset.unwrap().id, "proxy");
+    assert_eq!(native.risk.risk_free_rate, None);
+    assert!(h.quote_service.take_symbol_fetches().is_empty());
+
+    // An ordinary benchmark still uses its existing path, but the proxy is
+    // never fetched for it, even when the currencies match.
+    let benchmark = || {
+        service.calculate_performance_history(
+            "symbol",
+            "benchmark",
+            Some(first.date_naive()),
+            end,
+            None,
+            None,
+        )
+    };
+    let measured = benchmark().await.unwrap();
+    assert!(measured.risk.risk_free_rate.unwrap() > Decimal::ZERO);
+    assert!(measured.risk.sharpe_volatility.unwrap() < dec!(0.5));
+    assert!(measured.risk.sharpe_ratio.is_some());
+    assert!(measured.risk.sortino_ratio.is_some());
+    assert_eq!(h.quote_service.take_symbol_fetches(), ["benchmark"]);
+
+    h.quote_service.fail_next_stored_daily_quotes();
+    let failed = benchmark().await.unwrap();
+    assert_eq!(failed.returns, measured.returns);
+    assert_eq!(failed.risk.volatility, measured.risk.volatility);
+    assert_eq!(failed.risk.max_drawdown, measured.risk.max_drawdown);
+    assert_eq!(failed.risk.risk_free_asset, measured.risk.risk_free_asset);
+    assert_eq!(failed.risk.risk_free_rate, None);
+    assert_eq!(failed.risk.sharpe_ratio, None);
+    assert_eq!(failed.risk.sortino_ratio, None);
+    assert_eq!(
+        failed.risk.sharpe_unavailable_reason,
+        Some(RiskRatioNote::RiskFreePricesMissing)
+    );
+    assert_eq!(
+        failed.risk.sortino_unavailable_reason,
+        Some(RiskRatioNote::RiskFreePricesMissing)
+    );
+    assert_eq!(h.quote_service.take_symbol_fetches(), ["benchmark"]);
+
+    *h.base_currency.write().unwrap() = "CAD".to_string();
+    let other = benchmark().await.unwrap();
+    assert_eq!(
+        other.risk.sharpe_unavailable_reason,
+        Some(RiskRatioNote::OtherCurrency)
+    );
+    assert_eq!(h.quote_service.take_symbol_fetches(), ["benchmark"]);
+    *h.base_currency.write().unwrap() = "USD".to_string();
+
+    // Replace two stored closes with prices in the wrong currency. A filled
+    // series would hide the gap, and a fresh fetch must never repair it.
+    let mut missing: Vec<_> = h
+        .quote_service
+        .all_quotes()
+        .into_iter()
+        .filter(|quote| quote.id == "proxy-52" || quote.id == "proxy-53")
+        .collect();
+    for quote in &mut missing {
+        quote.currency = "EUR".into();
+    }
+    h.quote_service.add_quotes(missing);
+    let missing = benchmark().await.unwrap();
+    assert_eq!(
+        missing.risk.sharpe_unavailable_reason,
+        Some(RiskRatioNote::RiskFreePricesMissing)
+    );
+    assert_eq!(
+        missing.risk.sortino_unavailable_reason,
+        Some(RiskRatioNote::RiskFreePricesMissing)
+    );
+    assert_eq!(missing.risk.risk_free_rate, None);
+    assert_eq!(h.quote_service.take_symbol_fetches(), ["benchmark"]);
+
+    let short = service
+        .calculate_performance_history("account", "acc-1", None, end, None, None)
+        .await
+        .unwrap();
+    assert_eq!(
+        short.risk.calmar_unavailable_reason,
+        Some(RiskRatioNote::UnderAYear)
+    );
+    assert_eq!(
+        short.risk.sharpe_unavailable_reason,
+        Some(RiskRatioNote::RiskFreePricesMissing)
+    );
+    assert_eq!(
+        short.risk.sortino_unavailable_reason,
+        Some(RiskRatioNote::RiskFreePricesMissing)
+    );
+    let day = chrono::NaiveDate::from_ymd_opt(2025, 1, 6);
+    let one_day = service
+        .calculate_performance_history("account", "acc-1", day, day, None, None)
+        .await
+        .unwrap();
+    assert_eq!(
+        one_day.risk.sharpe_unavailable_reason,
+        Some(RiskRatioNote::RiskFreePricesMissing)
+    );
+    assert_eq!(
+        one_day.risk.sortino_unavailable_reason,
+        Some(RiskRatioNote::RiskFreePricesMissing)
+    );
+    assert!(h.quote_service.take_symbol_fetches().is_empty());
+}
+
 /// A holdings account without a snapshot has not started: the portfolio
 /// reads as it does without it, with no history gap and no mix of tracking
 /// modes.
@@ -3498,7 +3681,11 @@ struct GatedSettings(Arc<GatedValuations>);
 #[async_trait]
 impl crate::settings::SettingsServiceTrait for GatedSettings {
     fn get_settings(&self) -> Result<crate::settings::Settings> {
-        unimplemented!("performance reads take single settings")
+        self.0.hold();
+        Ok(crate::settings::Settings {
+            risk_free_rate_percent: Some("4".into()),
+            ..crate::settings::Settings::default()
+        })
     }
     async fn update_settings(&self, _: &crate::settings::SettingsUpdate) -> Result<()> {
         unimplemented!("performance reads write no settings")
@@ -3512,10 +3699,8 @@ impl crate::settings::SettingsServiceTrait for GatedSettings {
     fn is_sync_enabled(&self) -> Result<bool> {
         unimplemented!("not a performance setting")
     }
-    fn get_setting_value(&self, key: &str) -> Result<Option<String>> {
-        assert_eq!(key, crate::settings::RISK_FREE_RATE_PERCENT_KEY);
-        self.0.hold();
-        Ok(Some("4".to_string()))
+    fn get_setting_value(&self, _: &str) -> Result<Option<String>> {
+        unimplemented!("performance reads take a settings snapshot")
     }
     async fn set_setting_value(&self, _: &str, _: &str) -> Result<()> {
         unimplemented!("performance reads write no settings")

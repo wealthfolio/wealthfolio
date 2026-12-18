@@ -34,12 +34,19 @@ export function useSettingsMutation(
   const { t, i18n } = useTranslation();
   return useMutation({
     mutationKey: UPDATE_SETTINGS_KEY,
-    mutationFn: updateSettings,
+    mutationFn: async (variables: Partial<Settings>) => {
+      const updatedSettings = await updateSettings(variables);
+      const { riskFreeAssetId } = variables;
+      if (riskFreeAssetId && updatedSettings.riskFreeAssetId !== riskFreeAssetId) {
+        throw new Error("Settings response did not confirm the risk-free security");
+      }
+      return updatedSettings;
+    },
     onSuccess: async (updatedSettings, variables) => {
       queryClient.invalidateQueries({ queryKey: [QueryKeys.SETTINGS] });
       if ("baseCurrency" in variables || "timezone" in variables) {
         invalidatePerformanceCaches(queryClient);
-      } else if ("riskFreeRatePercent" in variables) {
+      } else if ("riskFreeRatePercent" in variables || "riskFreeAssetId" in variables) {
         // Sharpe and Sortino come with the performance results, measured
         // against the rate when they are read. A read still on its way may
         // have measured against the old rate, and would settle as fresh after

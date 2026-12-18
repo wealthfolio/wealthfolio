@@ -6,6 +6,19 @@ and this project adheres to
 
 ## [Unreleased]
 
+### Added
+
+- `Settings.riskFreeAssetId` selects a base-currency investment as the risk-free
+  source. `PerformanceRisk.riskFreeAsset` identifies it, `riskFreeRate` reports
+  its annualized return over the measured window, and `sharpeVolatility` reports
+  the volatility of excess returns used for Sharpe. `RISK_FREE_PRICES_MISSING`
+  means usable stored prices were unavailable for the window. (#2875)
+
+  Addons should use the returned `sharpeRatio` and `sortinoRatio`. When
+  `riskFreeAsset` is present, `riskFreeRate` is the annualized return for the
+  measured window and may be absent. Recomputing Sharpe in this mode requires an
+  available `riskFreeRate` and a nonzero `sharpeVolatility`.
+
 ## [3.14.0] - 2026-12-17
 
 ### Breaking

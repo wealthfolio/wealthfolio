@@ -133,6 +133,11 @@ pub fn normalize_currency_code(currency: &str) -> &str {
     }
 }
 
+/// Minor units count as their major currency, including a legacy lowercase base.
+pub fn same_currency(quote: &str, base: &str) -> bool {
+    normalize_currency_code(quote.trim()).eq_ignore_ascii_case(normalize_currency_code(base.trim()))
+}
+
 /// Returns the multiplier to convert an amount expressed in the normalized major unit
 /// back into the requested (potentially minor) currency.
 pub fn denormalization_multiplier(currency: &str) -> Decimal {

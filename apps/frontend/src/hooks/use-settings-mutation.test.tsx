@@ -167,46 +167,72 @@ describe("useSettingsMutation", () => {
    * afterwards. Marking it stale alone would not refetch it: a first read with
    * no data yet is joined, not restarted, and its result then counts as fresh.
    */
-  it("drops a performance read still on its way when the risk-free rate changes", async () => {
+  it.each([{ riskFreeRatePercent: "6.5" }, { riskFreeAssetId: "proxy" }])(
+    "drops a performance read still on its way when saving %j",
+    async (update) => {
+      vi.mocked(updateSettings).mockResolvedValue({
+        ...update,
+        onboardingCompleted: true,
+      } as Settings);
+      const queryClient = new QueryClient({
+        defaultOptions: { mutations: { retry: false }, queries: { retry: false } },
+      });
+      let finishOldRead!: (value: string) => void;
+      const read = vi
+        .fn<() => Promise<string>>()
+        .mockReturnValueOnce(
+          new Promise((resolve) => {
+            finishOldRead = resolve;
+          }),
+        )
+        .mockResolvedValue("read against saved source");
+      const queryKey = [QueryKeys.PERFORMANCE_HISTORY, "account", "a1"];
+      const wrapper = ({ children }: { children: ReactNode }) => (
+        <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
+      );
+      const { result } = renderHook(
+        () => ({
+          history: useQuery({ queryKey, queryFn: read }),
+          mutation: useSettingsMutation(vi.fn(), vi.fn()),
+        }),
+        { wrapper },
+      );
+      await waitFor(() => expect(read).toHaveBeenCalledTimes(1));
+
+      await act(async () => {
+        await result.current.mutation.mutateAsync(update);
+      });
+      // The read sent before the save settles after it.
+      await act(async () => {
+        finishOldRead("read against old source");
+      });
+
+      await waitFor(() => expect(result.current.history.data).toBe("read against saved source"));
+      expect(read).toHaveBeenCalledTimes(2);
+    },
+  );
+
+  it("reports failure when the server does not confirm the selected risk-free security", async () => {
     vi.mocked(updateSettings).mockResolvedValue({
-      riskFreeRatePercent: "6.5",
       onboardingCompleted: true,
     } as Settings);
-    const queryClient = new QueryClient({
-      defaultOptions: { mutations: { retry: false }, queries: { retry: false } },
-    });
-    let finishOldRead!: (value: string) => void;
-    const read = vi
-      .fn<() => Promise<string>>()
-      .mockReturnValueOnce(
-        new Promise((resolve) => {
-          finishOldRead = resolve;
-        }),
-      )
-      .mockResolvedValue("read at 6.5%");
-    const queryKey = [QueryKeys.PERFORMANCE_HISTORY, "account", "a1"];
+    const queryClient = new QueryClient();
     const wrapper = ({ children }: { children: ReactNode }) => (
       <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
     );
-    const { result } = renderHook(
-      () => ({
-        history: useQuery({ queryKey, queryFn: read }),
-        mutation: useSettingsMutation(vi.fn(), vi.fn()),
-      }),
-      { wrapper },
+    const setSettings = vi.fn();
+    const { result } = renderHook(() => useSettingsMutation(setSettings, vi.fn()), { wrapper });
+
+    await act(async () => {
+      await expect(result.current.mutateAsync({ riskFreeAssetId: "proxy" })).rejects.toThrow(
+        "Settings response did not confirm the risk-free security",
+      );
+    });
+
+    expect(setSettings).not.toHaveBeenCalled();
+    expect(toast).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ variant: "destructive" }),
     );
-    await waitFor(() => expect(read).toHaveBeenCalledTimes(1));
-
-    await act(async () => {
-      await result.current.mutation.mutateAsync({ riskFreeRatePercent: "6.5" });
-    });
-    // The read sent before the save settles after it.
-    await act(async () => {
-      finishOldRead("read at 0%");
-    });
-
-    await waitFor(() => expect(result.current.history.data).toBe("read at 6.5%"));
-    expect(read).toHaveBeenCalledTimes(2);
   });
 
   it("says a save is on its way to whoever asks, until it settles", async () => {
