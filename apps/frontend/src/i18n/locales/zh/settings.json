@@ -646,6 +646,7 @@
   "tax_create_category": "创建类别",
   "tax_save_changes": "保存更改",
   "tax_delete_category": "删除类别",
+  "tax_delete_has_children": "请先移动或删除其子类别。",
   "tax_error_loading": "加载分类法出错",
   "tax_no_categories_available": "无可用类别",
   "tax_select_category_aria": "选择一个类别",

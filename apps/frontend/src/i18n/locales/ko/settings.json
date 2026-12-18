@@ -646,6 +646,7 @@
   "tax_create_category": "카테고리 생성",
   "tax_save_changes": "변경 사항 저장",
   "tax_delete_category": "카테고리 삭제",
+  "tax_delete_has_children": "먼저 하위 카테고리를 이동하거나 삭제하세요.",
   "tax_error_loading": "분류 체계를 불러오는 중 오류가 발생했습니다",
   "tax_no_categories_available": "사용 가능한 카테고리가 없습니다",
   "tax_select_category_aria": "카테고리 선택",
