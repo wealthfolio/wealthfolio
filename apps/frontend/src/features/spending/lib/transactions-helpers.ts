@@ -1,4 +1,4 @@
-import { activityTexts } from "@/lib/activity-utils";
+import { activityTexts, type ActivityTexts } from "@/lib/activity-utils";
 import type { TaxonomyCategory } from "@/lib/types";
 
 import {
@@ -123,10 +123,25 @@ export function getTransferLinkStatus(
 export function secondaryTexts(
   activity: Pick<CashActivity, "description" | "notes">,
   payee: PayeeSummary | null | undefined,
+  texts: ActivityTexts = activityTexts(activity.description, activity.notes),
 ): string | null {
-  const { description, note } = activityTexts(activity.description, activity.notes);
-  const texts = payee || description ? [payee && description, note] : [];
-  return texts.filter(Boolean).join(" · ") || null;
+  const { description, note } = texts;
+  const shown = payee || description ? [payee && description, note] : [];
+  return shown.filter(Boolean).join(" · ") || null;
+}
+
+/**
+ * An activity's texts beside its shown payee: the statement's description
+ * only when it says more than the payee's name.
+ */
+export function textsBesidePayee(
+  activity: Pick<CashActivity, "description" | "notes">,
+  payee: PayeeSummary | null | undefined,
+): ActivityTexts {
+  const texts = activityTexts(activity.description, activity.notes);
+  return payee && texts.description === payee.name.trim()
+    ? { ...texts, description: undefined }
+    : texts;
 }
 
 /**

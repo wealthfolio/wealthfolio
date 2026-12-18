@@ -1,3 +1,4 @@
+import { BackendError } from "@/lib/backend-error";
 import { createInstance } from "i18next";
 import { I18nextProvider, initReactI18next } from "react-i18next";
 import enPerformance from "@/i18n/locales/en/performance.json";
@@ -205,6 +206,73 @@ describe("useCalculatePerformanceHistory", () => {
       "TRANSACTIONS",
       undefined,
     );
+  });
+
+  it("keeps native history separate from portfolio history for the same account", async () => {
+    const { rerender } = renderHook(
+      ({ native }) =>
+        useCalculatePerformanceHistory({
+          selectedItems: [{ id: "acc-1", type: "account", name: "Brokerage" }],
+          dateRange: undefined,
+          reportingCurrency: native ? "account" : undefined,
+        }),
+      { wrapper: createWrapper(), initialProps: { native: false } },
+    );
+    await waitFor(() => expect(mocks.calculatePerformanceHistory).toHaveBeenCalledTimes(1));
+    rerender({ native: true });
+    await waitFor(() => expect(mocks.calculatePerformanceHistory).toHaveBeenCalledTimes(2));
+    expect(mocks.calculatePerformanceHistory).toHaveBeenLastCalledWith(
+      "account",
+      "acc-1",
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      "account",
+    );
+  });
+
+  it("retains only the current period while account performance is recalculating", async () => {
+    const pending = new BackendError("ACCOUNT_PERFORMANCE_PENDING");
+    const { result, rerender } = renderHook(
+      ({ all }) =>
+        useCalculatePerformanceHistory({
+          selectedItems: [{ id: "acc-1", type: "account", name: "Brokerage" }],
+          dateRange: all ? undefined : { from: new Date(2026, 2, 1), to: new Date(2026, 2, 10) },
+          reportingCurrency: "account",
+        }),
+      { wrapper: createWrapper(), initialProps: { all: false } },
+    );
+    await waitFor(() => expect(result.current.data).toHaveLength(1));
+    const bounded = result.current.data;
+    mocks.calculatePerformanceHistory.mockRejectedValueOnce(pending);
+    await act(async () => {
+      await result.current.queries[0].refetch();
+    });
+    await waitFor(() => expect(result.current.queries[0].error).toBe(pending));
+    expect(result.current.hasErrors).toBe(false);
+    expect(result.current.data).toEqual(bounded);
+    expect(result.current.isLoading).toBe(false);
+
+    // No ALL result has ever loaded. Never show the cached bounded period here.
+    mocks.calculatePerformanceHistory.mockRejectedValueOnce(pending);
+    rerender({ all: true });
+    await waitFor(() => expect(result.current.queries[0].error).toBe(pending));
+    expect(result.current.data).toHaveLength(0);
+    expect(result.current.hasErrors).toBe(false);
+    expect(result.current.isLoading).toBe(true);
+
+    await act(async () => {
+      await result.current.queries[0].refetch();
+    });
+    await waitFor(() => expect(result.current.data).toHaveLength(1));
+    expect(result.current.isLoading).toBe(false);
+    mocks.calculatePerformanceHistory.mockRejectedValueOnce(new BackendError("internal_error"));
+    await act(async () => {
+      await result.current.queries[0].refetch();
+    });
+    await waitFor(() => expect(result.current.hasErrors).toBe(true));
+    expect(result.current.data).toHaveLength(0);
   });
 
   it("allows all-time performance queries without explicit dates", async () => {

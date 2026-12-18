@@ -455,7 +455,11 @@ export function BudgetLineChartCard({
           </div>
         )}
       </div>
-      <div className="text-muted-foreground/70 text-2xs mt-1 flex justify-between tabular-nums">
+      {/* The plot runs left to right in every language, so its day axis does too. */}
+      <div
+        dir="ltr"
+        className="text-muted-foreground/70 text-2xs mt-1 flex justify-between tabular-nums"
+      >
         <span>{t("spending:budgetChart.dayN", { day: 1 })}</span>
         <span>{t("spending:budgetChart.dayN", { day: daysInMonth })}</span>
       </div>

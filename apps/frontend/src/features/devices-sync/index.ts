@@ -5,12 +5,6 @@
 // Types
 export * from "./types";
 
-// Crypto utilities
-export * from "./crypto";
-
-// Storage
-export { syncStorage } from "./storage/keyring";
-
 // Service
 export { deviceSyncService, syncService } from "./services/sync-service";
 

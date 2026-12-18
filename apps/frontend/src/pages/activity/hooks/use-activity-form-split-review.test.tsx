@@ -42,7 +42,7 @@ function Editor({
       id: "a",
       accountId: "account",
       activityType: transfer ? ActivityType.TRANSFER_OUT : ActivityType.WITHDRAWAL,
-      date: new Date("2026-04-01T12:00:00Z"),
+      date: "2026-04-01T12:00:00Z",
       currency: "USD",
       amount: "12.5",
       ...(transfer ? { sourceGroupId: "pair", transferOutId: "a", transferInId: "b" } : {}),

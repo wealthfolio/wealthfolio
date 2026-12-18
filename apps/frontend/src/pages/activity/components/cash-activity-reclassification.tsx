@@ -32,7 +32,7 @@ interface CashReclassificationActivity {
   sourceGroupId?: string;
   counterpartActivityId?: string;
   currency?: string;
-  date?: Date;
+  date?: string;
   activityDate?: string;
   comment?: string;
   notes?: string;

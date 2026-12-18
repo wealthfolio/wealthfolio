@@ -60,6 +60,8 @@ impl<'de> Deserialize<'de> for Dec {
 #[derive(Debug, Clone, Deserialize)]
 pub struct Scenario {
     pub id: String,
+    #[serde(skip)]
+    pub intact_trades: bool,
     #[serde(default)]
     pub markers: Vec<String>,
     pub policy: PolicySpec,
@@ -481,10 +483,13 @@ pub fn under_every_method(
 
 /// The generated scenarios (`generate`), parsed like the fixtures.
 pub fn generated_scenarios() -> Vec<Scenario> {
-    (0..generate::generated_count())
-        .map(|seed| {
-            let yaml = generate::scenario_yaml(seed);
-            serde_yaml::from_str(&yaml).unwrap_or_else(|e| panic!("seed {seed}: {e}\n{yaml}"))
+    generate::scenarios_with_history()
+        .enumerate()
+        .map(|(seed, (yaml, intact))| {
+            let mut scenario: Scenario =
+                serde_yaml::from_str(&yaml).unwrap_or_else(|e| panic!("seed {seed}: {e}\n{yaml}"));
+            scenario.intact_trades = intact;
+            scenario
         })
         .collect()
 }

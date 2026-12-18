@@ -14,15 +14,15 @@ function activity(
     activityType: ActivityType.BUY,
     // The grouping reads the displayed date through the caller; this field
     // carries it so the tests can say which day each row shows.
-    date: shownDate as unknown as Date,
+    date: shownDate,
     quantity: "1",
     unitPrice: "10",
     amount: null,
     fee: "0",
     currency: "USD",
     needsReview: false,
-    createdAt: new Date("2026-04-02T15:00:00Z"),
-    updatedAt: new Date("2026-04-02T15:00:00Z"),
+    createdAt: "2026-04-02T15:00:00Z",
+    updatedAt: "2026-04-02T15:00:00Z",
     assetId: "AAPL",
     assetSymbol: "AAPL",
     accountId: "account-1",

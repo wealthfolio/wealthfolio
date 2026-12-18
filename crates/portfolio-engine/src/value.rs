@@ -9,7 +9,7 @@
 //! transfer-day market values, removed-lot basis, holdings transitions) and
 //! fall back to net-contribution deltas.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use chrono::NaiveDate;
 use rust_decimal::Decimal;
@@ -136,7 +136,6 @@ fn value_series(
     // range: pricing anything else would be thrown away.
     let (effects, mut pricing_diagnostics) = priced_events(
         resolved,
-        &inputs.bundle.disposals,
         &transfers,
         &rejected,
         Some(EventSelection {
@@ -158,12 +157,7 @@ fn value_series(
         let Some(first) = keyframes.first().map(|k| k.date) else {
             continue;
         };
-        let mut valuer = Valuer::new(
-            resolved,
-            &inputs.bundle.disposals,
-            account_id,
-            &account.currency,
-        );
+        let mut valuer = Valuer::new(resolved, account_id, &account.currency);
         let end = resolved.range.end;
         // A window is valued from the day before it (holdings flows compare
         // consecutive days), not from its first keyframe: for a holdings
@@ -621,9 +615,6 @@ fn keyframes_for(
 
 struct Valuer<'a> {
     resolved: &'a Resolved<'a>,
-    /// Disposals of the projected range (removed-lot basis for outbound
-    /// security transfers).
-    disposals: &'a [LotDisposal],
     fx: FxResolver<'a>,
     account: AccountId,
     account_currency: String,
@@ -633,22 +624,13 @@ struct Valuer<'a> {
     carried: BTreeMap<AssetId, (i64, NaiveDate, NaiveDate)>,
     /// Longest distance seen per FX pair: (days, valued day).
     carried_fx: BTreeMap<(String, String), (i64, NaiveDate)>,
-    /// Cost in base of the lots each incoming transfer booked, when pricing
-    /// flows (`TransferRecords::booked`).
-    booked: Option<&'a BTreeMap<(AccountId, ActivityId), BookedCost>>,
 }
 
 impl<'a> Valuer<'a> {
-    fn new(
-        resolved: &'a Resolved<'a>,
-        disposals: &'a [LotDisposal],
-        account: &AccountId,
-        account_currency: &Currency,
-    ) -> Self {
+    fn new(resolved: &'a Resolved<'a>, account: &AccountId, account_currency: &Currency) -> Self {
         let policy = &resolved.facts.policy;
         Self {
             resolved,
-            disposals,
             fx: FxResolver {
                 surface: &resolved.surfaces.fx,
                 policy,
@@ -659,7 +641,6 @@ impl<'a> Valuer<'a> {
             reported: BTreeSet::new(),
             carried: BTreeMap::new(),
             carried_fx: BTreeMap::new(),
-            booked: None,
         }
     }
 
@@ -1050,32 +1031,13 @@ impl<'a> Valuer<'a> {
             .is_some_and(|a| !a.archived && a.tracking != TrackingMode::Holdings)
     }
 
-    /// The units a security transfer moves. An outgoing leg moves what its
-    /// account held: units its history lacks (it starts after they were
-    /// acquired) leave nothing. An incoming leg receives what its activity
-    /// records.
-    fn transfer_units(
-        &self,
-        event: &EconomicEvent,
-        direction: Direction,
-        recorded: Decimal,
-    ) -> Decimal {
-        if direction == Direction::Out && self.projected(event) {
-            self.disposals
-                .iter()
-                .filter(|d| d.event == event.id && d.account == event.account)
-                .map(|d| d.quantity.abs())
-                .sum()
-        } else {
-            recorded
-        }
-    }
-
     /// Legacy transfer-flow ladder + removed-lot-basis substitution.
     fn price_flow(
         &mut self,
         event: &EconomicEvent,
         boundary: ScopeBoundary,
+        transfers: &TransferRecords<'_>,
+        removed_units: Option<Decimal>,
     ) -> (Decimal, FlowSource) {
         let policy = &self.resolved.facts.policy;
         let unknown = boundary == ScopeBoundary::Unknown;
@@ -1120,8 +1082,8 @@ impl<'a> Valuer<'a> {
                     .get(asset)
                     .map(|a| a.contract_multiplier)
                     .unwrap_or(Decimal::ONE);
-                let quantity = self.transfer_units(event, direction, *quantity);
-                if quantity.is_zero() && direction == Direction::Out && self.projected(event) {
+                let quantity = removed_units.unwrap_or(*quantity);
+                if quantity.is_zero() && removed_units.is_some() {
                     return (
                         Decimal::ZERO,
                         if unknown {
@@ -1183,10 +1145,10 @@ impl<'a> Valuer<'a> {
                 }
                 if direction == Direction::Out {
                     // Deferred: the removed lots' basis (already in base).
-                    let removed: Decimal = self
-                        .disposals
+                    let removed: Decimal = transfers
+                        .disposals(&event.id)
                         .iter()
-                        .filter(|d| d.event == event.id && !d.cost_basis_base.is_zero())
+                        .filter(|d| !d.cost_basis_base.is_zero())
                         .map(|d| d.cost_basis_base.abs())
                         .sum();
                     return if !removed.is_zero() {
@@ -1227,10 +1189,9 @@ impl<'a> Valuer<'a> {
                     .transfer_pairs
                     .pair_for(&event.source)
                     .is_some();
-                let booked = self
+                let booked = transfers
                     .booked
-                    .and_then(|b| b.get(&(event.account.clone(), event.source.clone())))
-                    .cloned();
+                    .get(&(event.account.clone(), event.source.clone()));
                 if let (true, Some(booked)) = (paired, booked) {
                     // The fee comes off as it was capitalised: in the lots'
                     // currency, at their rates (rules R2.4).
@@ -1384,7 +1345,7 @@ pub fn effects(
     rejected: &BTreeSet<ActivityId>,
 ) -> Effects {
     let transfers = transfer_records(resolved.ledger, lots, disposals);
-    priced_events(resolved, disposals, &transfers, rejected, None).0
+    priced_events(resolved, &transfers, rejected, None).0
 }
 
 /// Prepare the priced inputs for a stored-row performance read. Dashboard
@@ -1425,7 +1386,72 @@ pub fn measure_inputs<'a>(
     } else {
         pool_changes(resolved.ledger, &effects, lots, disposals, rejected)
     };
+    // Reuse the ledger pass for the two rates that stored disposals do not
+    // capture: transfer FX and the broker's trade settlement.
+    let mut transfer_fx = BTreeMap::new();
+    let mut settlements = BTreeMap::new();
+    if profile != MeasureProfile::Dashboard {
+        let fx = resolved.fx();
+        for event in &resolved.ledger.events {
+            let transfer_currency = match &event.action {
+                // The eventual holder may not have a valuation on this day.
+                Action::SecurityTransfer {
+                    asset,
+                    direction: Direction::In,
+                    ..
+                } => Some(
+                    resolved
+                        .facts
+                        .assets
+                        .get(asset)
+                        .and_then(|a| a.quote_currency.as_ref())
+                        .unwrap_or(&event.currency),
+                ),
+                _ if matches!(event.flow.boundary, Boundary::Internal { .. })
+                    && matches!(event.flow.value, FlowValue::Cash(_)) =>
+                {
+                    Some(&event.currency)
+                }
+                _ => None,
+            };
+            if let Some(currency) = transfer_currency {
+                if currency != &effects.base_currency && !rejected.contains(&event.source) {
+                    if let Some(rate) = fx.rate(
+                        currency.as_str(),
+                        effects.base_currency.as_str(),
+                        event.date,
+                    ) {
+                        transfer_fx.insert(event.id.clone(), rate);
+                    }
+                }
+                continue;
+            }
+            let (Some(cash), Action::Trade { quantity, .. }) = (&event.cash, &event.action) else {
+                continue;
+            };
+            if !matches!(cash.booking, Booking::AccountCurrency { .. })
+                || rejected.contains(&event.source)
+            {
+                continue;
+            }
+            let Some(account) = effects.account(&event.account) else {
+                continue;
+            };
+            if let Some((currency, amount)) = cash.booked(&event.currency, &account.currency) {
+                if let Some(base) = fx.convert(
+                    amount,
+                    currency.as_str(),
+                    effects.base_currency.as_str(),
+                    event.date,
+                ) {
+                    settlements.insert(event.id.clone(), (base, quantity.abs()));
+                }
+            }
+        }
+    }
     MeasureInputs {
+        transfer_fx,
+        settlements,
         pools,
         effects,
         cash_fx,
@@ -1628,7 +1654,10 @@ pub(crate) fn cash_fx_effects(
 /// What each security transfer leg's own account recorded, so no path needs
 /// the partner's records (a window, a revalue and a read each have only
 /// their own accounts').
-struct TransferRecords {
+#[derive(Default)]
+struct TransferRecords<'a> {
+    /// In input order, including zero-quantity rows for the basis fallback.
+    by_event: HashMap<&'a EventId, Vec<&'a LotDisposal>>,
     /// Transfers that moved a short position. A short is a liability:
     /// sending it out is an inflow, receiving it an outflow. An outgoing leg
     /// that disposed only short lots, an incoming leg that opened short lots
@@ -1638,7 +1667,12 @@ struct TransferRecords {
     booked: BTreeMap<(AccountId, ActivityId), BookedCost>,
 }
 
-#[derive(Clone)]
+impl TransferRecords<'_> {
+    fn disposals(&self, id: &EventId) -> &[&LotDisposal] {
+        self.by_event.get(id).map(Vec::as_slice).unwrap_or_default()
+    }
+}
+
 struct BookedCost {
     /// Cost in base of the lots the leg opened and the opposite position it
     /// covered.
@@ -1663,14 +1697,32 @@ struct Opened {
     weight: Decimal,
 }
 
-fn transfer_records(
-    ledger: &CompiledLedger,
+fn transfer_records<'a>(
+    ledger: &'a CompiledLedger,
     lots: &[LotRecord],
-    disposals: &[LotDisposal],
-) -> TransferRecords {
+    disposals: &'a [LotDisposal],
+) -> TransferRecords<'a> {
+    // Seed lookups from transfers first: a large history may have only
+    // one pair among thousands of unrelated trades.
+    let mut records = TransferRecords::default();
+    let mut sources = HashSet::new();
+    for event in &ledger.events {
+        if matches!(event.action, Action::SecurityTransfer { .. }) {
+            records.by_event.insert(&event.id, Vec::new());
+            sources.insert(&event.source);
+        }
+    }
+    if sources.is_empty() {
+        return records;
+    }
+    for disposal in disposals {
+        if let Some(rows) = records.by_event.get_mut(&disposal.event) {
+            rows.push(disposal);
+        }
+    }
     let mut opened: BTreeMap<(AccountId, ActivityId), Opened> = BTreeMap::new();
     for lot in lots {
-        if let Some(activity) = &lot.open_activity {
+        if let Some(activity) = lot.open_activity.as_ref().filter(|id| sources.contains(id)) {
             let entry = opened
                 .entry((lot.account.clone(), activity.clone()))
                 .or_insert_with(|| Opened {
@@ -1699,25 +1751,25 @@ fn transfer_records(
             }
         }
     }
-    let mut short = BTreeSet::new();
     let mut covered: BTreeMap<(AccountId, ActivityId), Option<Decimal>> = BTreeMap::new();
     for event in &ledger.events {
         let Action::SecurityTransfer { direction, .. } = event.action else {
             continue;
         };
-        let own: Vec<&LotDisposal> = disposals
+        let mut own = records
+            .disposals(&event.id)
             .iter()
-            .filter(|d| d.event == event.id && d.account == event.account && !d.quantity.is_zero())
-            .collect();
-        let disposed: Vec<Decimal> = own.iter().map(|d| d.quantity).collect();
-        if matches!(direction, Direction::In) && !own.is_empty() {
+            .filter(|d| d.account == event.account && !d.quantity.is_zero())
+            .peekable();
+        let disposed = own.peek().is_some();
+        if matches!(direction, Direction::In) && disposed {
             // Units an incoming leg used to cover an opposite position were
             // delivered too, at the cost the cover's proceeds record, signed
             // like the units delivered (against the lots they closed).
             let cost = covered
                 .entry((event.account.clone(), event.source.clone()))
                 .or_insert(Some(Decimal::ZERO));
-            for disposal in &own {
+            for disposal in own.clone() {
                 // Base proceeds are zero only when unknown (`record_disposals`).
                 let known = !disposal.proceeds_base.is_zero() || disposal.proceeds.is_zero();
                 let delivered = if disposal.quantity.is_sign_negative() {
@@ -1729,14 +1781,14 @@ fn transfer_records(
             }
         }
         let moved_short = match direction {
-            Direction::Out => !disposed.is_empty() && disposed.iter().all(|q| q.is_sign_negative()),
+            Direction::Out => disposed && own.all(|d| d.quantity.is_sign_negative()),
             Direction::In => match opened.get(&(event.account.clone(), event.source.clone())) {
                 Some(opened) if !opened.units.is_zero() => opened.units.is_sign_negative(),
-                _ => !disposed.is_empty() && disposed.iter().all(|q| q.is_sign_positive()),
+                _ => disposed && own.all(|d| d.quantity.is_sign_positive()),
             },
         };
         if moved_short {
-            short.insert(event.source.clone());
+            records.short.insert(event.source.clone());
         }
     }
     let mut booked: BTreeMap<(AccountId, ActivityId), (Option<Decimal>, FeeRate)> = opened
@@ -1751,15 +1803,11 @@ fn transfer_records(
         let total = booked.entry(key).or_insert((Some(Decimal::ZERO), None));
         total.0 = total.0.zip(cost).map(|(opened, covered)| opened + covered);
     }
-    TransferRecords {
-        short,
-        booked: booked
-            .into_iter()
-            .filter_map(|(key, (cost, fee_rate))| {
-                cost.map(|cost| (key, BookedCost { cost, fee_rate }))
-            })
-            .collect(),
-    }
+    records.booked = booked
+        .into_iter()
+        .filter_map(|(key, (cost, fee_rate))| cost.map(|cost| (key, BookedCost { cost, fee_rate })))
+        .collect();
+    records
 }
 
 /// The events a valuation prices: those inside `range`, of `accounts` when
@@ -1772,8 +1820,7 @@ struct EventSelection<'a> {
 /// [`effects`] plus the pricing diagnostics, by the account of the event.
 fn priced_events(
     resolved: &Resolved<'_>,
-    disposals: &[LotDisposal],
-    transfers: &TransferRecords,
+    transfers: &TransferRecords<'_>,
     rejected: &BTreeSet<ActivityId>,
     selection: Option<EventSelection<'_>>,
 ) -> (Effects, BTreeMap<AccountId, Vec<Diagnostic>>) {
@@ -1798,8 +1845,7 @@ fn priced_events(
         .filter(|a| a.external_transfer == Some(true))
         .map(|a| a.id.as_str())
         .collect();
-    let mut valuer = Valuer::new(resolved, disposals, &AccountId::new("effects"), &base);
-    valuer.booked = Some(&transfers.booked);
+    let mut valuer = Valuer::new(resolved, &AccountId::new("effects"), &base);
     let mut diagnostics: BTreeMap<AccountId, Vec<Diagnostic>> = BTreeMap::new();
     let mut events = Vec::with_capacity(resolved.ledger.events.len());
     for event in resolved.ledger.events.iter().filter(|event| {
@@ -1823,7 +1869,24 @@ fn priced_events(
                     ScopeBoundary::External
                 };
                 let reported = valuer.diagnostics.len();
-                let (amount, source) = valuer.price_flow(event, priced_as);
+                // A projected outgoing leg can remove only what its account
+                // held. Use the same units for pricing and pair netting.
+                let removed_units = match event.action {
+                    Action::SecurityTransfer {
+                        direction: Direction::Out,
+                        ..
+                    } if valuer.projected(event) => Some(
+                        transfers
+                            .disposals(&event.id)
+                            .iter()
+                            .filter(|d| d.account == event.account)
+                            .map(|d| d.quantity.abs())
+                            .sum(),
+                    ),
+                    _ => None,
+                };
+                let (amount, source) =
+                    valuer.price_flow(event, priced_as, transfers, removed_units);
                 diagnostics
                     .entry(event.account.clone())
                     .or_default()
@@ -1839,11 +1902,7 @@ fn priced_events(
                     _ => None,
                 };
                 let units = match &event.action {
-                    Action::SecurityTransfer {
-                        direction,
-                        quantity,
-                        ..
-                    } => valuer.transfer_units(event, *direction, *quantity),
+                    Action::SecurityTransfer { quantity, .. } => removed_units.unwrap_or(*quantity),
                     _ => Decimal::ZERO,
                 };
                 let unclassified = match &event.flow.value {
@@ -1880,9 +1939,18 @@ fn priced_events(
         }
         let trade_row = matches!(event.kind, ActivityKind::Buy | ActivityKind::Sell)
             && event.id.as_str() == event.source.as_str();
+        // Trade charges settle in the same currency as the net trade.
+        let charge_in_base = |charge: Decimal| {
+            if let Some(Booking::AccountCurrency { rate }) = event.cash.as_ref().map(|c| c.booking)
+            {
+                let account = facts.accounts.get(&event.account)?;
+                return convert(arith::mul(charge, rate)?, &account.currency, event.date);
+            }
+            convert(charge, &event.currency, event.date)
+        };
         let raw_charge = event.charges.fee + event.charges.tax;
         let trade_charge = (trade_row && !raw_charge.is_zero())
-            .then(|| convert(raw_charge, &event.currency, event.date))
+            .then(|| charge_in_base(raw_charge))
             .flatten()
             .map(|charge| TradeCharge {
                 charge,
@@ -1901,8 +1969,8 @@ fn priced_events(
             boundary: event.flow.boundary.clone(),
             flow,
             income: convert(attributed.income, &event.currency, event.date),
-            fee: convert(attributed.fee, &event.currency, event.date),
-            tax: convert(attributed.tax, &event.currency, event.date),
+            fee: charge_in_base(attributed.fee),
+            tax: charge_in_base(attributed.tax),
             realizes: matches!(
                 event.action,
                 Action::Trade { .. }
@@ -2043,6 +2111,25 @@ fn scope_flows(
     flows
 }
 
+/// Only index activities referenced by pairs. Keep ledger order: a
+/// composite activity may have more than one event.
+pub(crate) fn pair_events(effects: &Effects) -> HashMap<&ActivityId, Vec<&EventEffect>> {
+    let mut legs = HashMap::new();
+    if effects.pairs.is_empty() {
+        return legs;
+    }
+    for pair in &effects.pairs {
+        legs.insert(&pair.transfer_in, Vec::new());
+        legs.insert(&pair.transfer_out, Vec::new());
+    }
+    for event in &effects.events {
+        if let Some(rows) = legs.get_mut(&event.source) {
+            rows.push(event);
+        }
+    }
+    legs
+}
+
 /// The money that crossed into `scope` on `date`: each account's
 /// activities that day priced as flows, less transfers between the scope's
 /// accounts. A history's first row opens it and carries no flow, so a
@@ -2068,12 +2155,10 @@ pub(crate) fn day_flow(
             .account(id)
             .is_some_and(|account| account.tracking == TrackingMode::Holdings)
     };
+    let by_source = pair_events(effects);
     let leg = |source: &ActivityId| {
-        effects
-            .events
-            .iter()
-            .find(|event| event.source == *source)
-            .and_then(|event| event.flow.map(|flow| (event, flow)))
+        let event = *by_source.get(source)?.first()?;
+        event.flow.map(|flow| (event, flow))
     };
     for pair in effects.pairs.iter().filter(|pair| {
         pair.security
@@ -2140,11 +2225,7 @@ fn internal_adjustments<'a>(
     scope: &[AccountId],
     window: Window,
 ) -> BTreeMap<(&'a AccountId, NaiveDate), (Decimal, Decimal)> {
-    let by_source: BTreeMap<&str, &EventEffect> = effects
-        .events
-        .iter()
-        .map(|event| (event.source.as_str(), event))
-        .collect();
+    let by_source = pair_events(effects);
     // A holdings account's flows come from its snapshots, not its legs: a
     // transfer with one is not netted as a pair, its side shows up in that
     // account's next snapshot (the same day, or in transit until then).
@@ -2165,7 +2246,8 @@ fn internal_adjustments<'a>(
         // and only the legs inside the window are netted.
         let leg = |source: &ActivityId| {
             by_source
-                .get(source.as_str())
+                .get(source)?
+                .last()
                 .and_then(|event| event.flow.map(|flow| (*event, flow)))
         };
         let (incoming, outgoing) = (leg(&pair.transfer_in), leg(&pair.transfer_out));
