@@ -132,6 +132,32 @@ describe("getAutomaticHistoryChartScale", () => {
     expect(scale.domain[0]).toBeGreaterThan(531_202.07);
   });
 
+  it("includes net contributions for very low-volatility accounts when expansion is unlimited", () => {
+    const scale = getAutomaticHistoryChartScale(
+      [
+        { totalValue: 1_021_150, netContribution: 1_000_000 },
+        { totalValue: 1_021_210, netContribution: 1_000_000 },
+      ],
+      { netContributionMaxDomainSpanRatio: Number.POSITIVE_INFINITY },
+    );
+
+    expect(scale.showNetContribution).toBe(true);
+    expect(scale.domain[0]).toBeLessThan(1_000_000);
+  });
+
+  it("does not anchor an expanded net-contribution domain at zero", () => {
+    const scale = getAutomaticHistoryChartScale(
+      [
+        { totalValue: 90, netContribution: 79 },
+        { totalValue: 100, netContribution: 79 },
+      ],
+      { netContributionMaxDomainSpanRatio: 20 },
+    );
+
+    expect(scale.showNetContribution).toBe(true);
+    expect(scale.domain[0]).toBeGreaterThan(0);
+  });
+
   it("keeps high-value low-volatility periods readable", () => {
     const scale = getAutomaticHistoryChartScale([
       { totalValue: 1_021_150, netContribution: 1_000_000 },
@@ -193,6 +219,21 @@ describe("getAutomaticHistoryChartScale", () => {
     expect(scale.showNetContribution).toBe(true);
     expect(scale.domain[0]).toBeCloseTo(0.097);
     expect(scale.domain[1]).toBeCloseTo(0.123);
+  });
+
+  it("keeps the contribution line visible by using linear scale when log cannot include it", () => {
+    const scale = getAutomaticHistoryChartScale(
+      [
+        { totalValue: 100, netContribution: 2000 },
+        { totalValue: 1000, netContribution: 2000 },
+        { totalValue: 1500, netContribution: 2000 },
+      ],
+      { netContributionMaxDomainSpanRatio: Number.POSITIVE_INFINITY },
+    );
+
+    expect(scale.scale).toBe("linear");
+    expect(scale.showNetContribution).toBe(true);
+    expect(scale.domain[1]).toBeGreaterThanOrEqual(2000);
   });
 
   it("uses log scale for positive periods spanning at least one order of magnitude", () => {

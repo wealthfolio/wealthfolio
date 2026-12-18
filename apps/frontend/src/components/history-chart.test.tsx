@@ -23,8 +23,18 @@ vi.mock("recharts", () => ({
       {children}
     </div>
   ),
-  Area: ({ connectNulls, dataKey }: { connectNulls: boolean; dataKey: string }) => (
-    <output data-testid={dataKey}>{String(connectNulls)}</output>
+  Area: ({
+    connectNulls,
+    dataKey,
+    yAxisId,
+  }: {
+    connectNulls: boolean;
+    dataKey: string;
+    yAxisId?: string;
+  }) => (
+    <output data-testid={dataKey} data-y-axis-id={yAxisId ?? ""}>
+      {String(connectNulls)}
+    </output>
   ),
   YAxis: ({ domain }: { domain: number[] }) => (
     <output data-testid="domain">{JSON.stringify(domain)}</output>
