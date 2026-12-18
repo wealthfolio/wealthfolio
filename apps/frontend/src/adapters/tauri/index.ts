@@ -49,7 +49,6 @@ export type {
   BackendSyncCycleResult,
   BackendSyncBackgroundEngineResult,
   BackendSyncSnapshotUploadResult,
-  EphemeralKeyPair,
   DataExportResult,
   McpServerStatus,
   AgentAccessStatus,
@@ -272,22 +271,6 @@ export {
   stagePickedDatabaseFileForRestore,
   openUrlInBrowser,
 } from "./files";
-
-// Crypto Commands (sync crypto operations)
-export {
-  syncGenerateRootKey,
-  syncDeriveDek,
-  syncGenerateKeypair,
-  syncComputeSharedSecret,
-  syncDeriveSessionKey,
-  syncEncrypt,
-  syncDecrypt,
-  syncGeneratePairingCode,
-  syncHashPairingCode,
-  syncComputeSas,
-  syncGenerateDeviceId,
-  syncHmacSha256,
-} from "./crypto";
 
 // FIRE Planner (desktop-only feature)
 export {

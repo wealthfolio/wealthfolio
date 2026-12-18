@@ -3,6 +3,12 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+import {
+  BackendError,
+  SYNC_IDENTITY_CHANGED,
+  SYNC_PAIRING_SESSION_EXPIRED,
+  SYNC_PAIRING_SESSION_INVALID,
+} from "@/lib/backend-error";
 import { usePairingClaimer } from "./use-pairing-claimer";
 
 const adapterMocks = vi.hoisted(() => ({
@@ -31,21 +37,8 @@ const serviceMocks = vi.hoisted(() => ({
   },
 }));
 
-const storageMocks = vi.hoisted(() => ({
-  syncStorage: {
-    setE2EECredentials: vi.fn(),
-  },
-}));
-
-const cryptoMocks = vi.hoisted(() => ({
-  computeSAS: vi.fn(),
-  hmacSha256: vi.fn(),
-}));
-
 vi.mock("@/adapters", () => adapterMocks);
 vi.mock("../services/sync-service", () => serviceMocks);
-vi.mock("../storage/keyring", () => storageMocks);
-vi.mock("../crypto", () => cryptoMocks);
 
 function createWrapper() {
   const queryClient = new QueryClient({
@@ -73,13 +66,9 @@ describe("usePairingClaimer", () => {
     vi.clearAllMocks();
 
     serviceMocks.syncService.claimPairingSession.mockResolvedValue({
+      handleId: "handle-1",
       pairingId: "pair-1",
-      deviceId: "device-1",
-      code: "ABC123",
-      ephemeralSecretKey: "ephemeral-secret",
-      ephemeralPublicKey: "ephemeral-public",
-      issuerPublicKey: "issuer-public",
-      sessionKey: "session-key",
+      sas: "123456",
       e2eeKeyVersion: 2,
       requireSas: true,
       expiresAt: new Date("2026-04-29T12:00:00Z"),
@@ -87,19 +76,11 @@ describe("usePairingClaimer", () => {
     });
     serviceMocks.syncService.pollForKeyBundle.mockResolvedValue({
       received: true,
-      keyBundle: {
-        version: 1,
-        rootKey: "root-key",
-        keyVersion: 2,
-      },
-      keyBundleCreatedAt: "2026-04-29T12:01:00Z",
+      keyVersion: 2,
       status: "completed",
     });
-    serviceMocks.syncService.cancelPairing.mockResolvedValue({ success: true });
+    serviceMocks.syncService.cancelPairing.mockResolvedValue(undefined);
     serviceMocks.syncService.clearSyncData.mockResolvedValue(undefined);
-    storageMocks.syncStorage.setE2EECredentials.mockResolvedValue(undefined);
-    cryptoMocks.computeSAS.mockResolvedValue("123456");
-    cryptoMocks.hmacSha256.mockResolvedValue("proof");
     adapterMocks.listenDeviceSyncRestore.mockResolvedValue(async () => {});
     adapterMocks.getDeviceSyncRestore.mockResolvedValue(null);
     adapterMocks.beginPairingRestore.mockResolvedValue(restoreOperation);
@@ -118,25 +99,20 @@ describe("usePairingClaimer", () => {
       await result.current.submitCode("ABC123");
     });
     await waitFor(() => expect(result.current.step).toBe("preparing"));
-    expect(storageMocks.syncStorage.setE2EECredentials).not.toHaveBeenCalled();
+    expect(result.current.sas).toBe("123456");
     expect(adapterMocks.beginPairingRestore).not.toHaveBeenCalled();
 
     serviceMocks.syncService.pollForKeyBundle.mockResolvedValue({
       received: true,
       status: "completed",
-      keyBundle: { version: 1, rootKey: "root-key", keyVersion: 2 },
-      keyBundleCreatedAt: "2026-04-29T12:01:00Z",
+      keyVersion: 2,
     });
     await waitFor(() => expect(result.current.step).toBe("restoring"), { timeout: 4000 });
     expect(adapterMocks.beginPairingRestore).toHaveBeenCalledTimes(1);
-    expect(adapterMocks.beginPairingRestore).toHaveBeenCalledWith(
-      "pair-1",
-      "proof",
-      "2026-04-29T12:01:00Z",
-    );
+    expect(adapterMocks.beginPairingRestore).toHaveBeenCalledWith("handle-1");
   });
 
-  it("hands restoration to the runtime after key exchange instead of reporting success", async () => {
+  it("hands restoration to the runtime by opaque handle after key exchange", async () => {
     const { result } = renderHook(() => usePairingClaimer(), {
       wrapper: createWrapper(),
     });
@@ -147,12 +123,7 @@ describe("usePairingClaimer", () => {
 
     await waitFor(() => expect(result.current.step).toBe("restoring"));
     expect(adapterMocks.beginPairingRestore).toHaveBeenCalledTimes(1);
-    expect(adapterMocks.beginPairingRestore).toHaveBeenCalledWith(
-      "pair-1",
-      "proof",
-      "2026-04-29T12:01:00Z",
-    );
-    expect(storageMocks.syncStorage.setE2EECredentials).toHaveBeenCalledTimes(1);
+    expect(adapterMocks.beginPairingRestore).toHaveBeenCalledWith("handle-1");
     expect(result.current.operation?.operationId).toBe("op-1");
     expect(result.current.operation?.phase).toBe("awaiting_consent");
   });
@@ -177,7 +148,7 @@ describe("usePairingClaimer", () => {
     expect(result.current.step).toBe("enter_code");
   });
 
-  it("cancels the pairing session when dismissed before keys arrive", async () => {
+  it("cancels the pairing session by opaque handle when dismissed before keys arrive", async () => {
     serviceMocks.syncService.pollForKeyBundle.mockResolvedValue({
       received: false,
       status: "claimed",
@@ -195,12 +166,14 @@ describe("usePairingClaimer", () => {
       await result.current.cancel();
     });
 
-    expect(serviceMocks.syncService.cancelPairing).toHaveBeenCalledWith("pair-1");
+    expect(serviceMocks.syncService.cancelPairing).toHaveBeenCalledWith("handle-1");
     expect(adapterMocks.beginPairingRestore).not.toHaveBeenCalled();
   });
 
-  it("reports an error when pairing confirmation fails", async () => {
-    adapterMocks.beginPairingRestore.mockRejectedValue(new Error("confirm failed"));
+  it("reports an error when pairing confirmation fails and retries with the existing handle", async () => {
+    adapterMocks.beginPairingRestore
+      .mockRejectedValueOnce(new Error("confirm failed (502)"))
+      .mockResolvedValueOnce(restoreOperation);
 
     const { result } = renderHook(() => usePairingClaimer(), {
       wrapper: createWrapper(),
@@ -211,9 +184,42 @@ describe("usePairingClaimer", () => {
     });
 
     await waitFor(() => expect(result.current.step).toBe("error"));
-    expect(result.current.error).toBe("confirm failed");
+    expect(result.current.error).toBe("confirm failed (502)");
     expect(result.current.operation).toBeNull();
+
+    act(() => {
+      result.current.retry();
+    });
+
+    await waitFor(() => expect(result.current.step).toBe("restoring"));
+    expect(adapterMocks.beginPairingRestore).toHaveBeenCalledTimes(2);
+    expect(adapterMocks.beginPairingRestore).toHaveBeenNthCalledWith(2, "handle-1");
+    expect(result.current.operation?.operationId).toBe("op-1");
   });
+
+  it.each([SYNC_PAIRING_SESSION_INVALID, SYNC_PAIRING_SESSION_EXPIRED, SYNC_IDENTITY_CHANGED])(
+    "returns to code entry on retry for terminal backend error %s",
+    async (code) => {
+      adapterMocks.beginPairingRestore.mockRejectedValueOnce(new BackendError(code));
+
+      const { result } = renderHook(() => usePairingClaimer(), {
+        wrapper: createWrapper(),
+      });
+
+      await act(async () => {
+        await result.current.submitCode("ABC123");
+      });
+
+      await waitFor(() => expect(result.current.step).toBe("error"));
+
+      act(() => {
+        result.current.retry();
+      });
+
+      expect(result.current.step).toBe("enter_code");
+      expect(adapterMocks.beginPairingRestore).toHaveBeenCalledTimes(1);
+    },
+  );
 
   // A mistyped or expired code returns to code entry instead of a failure screen.
   it("keeps the user on code entry when the code is rejected", async () => {
@@ -230,5 +236,67 @@ describe("usePairingClaimer", () => {
 
     expect(result.current.step).toBe("enter_code");
     expect(result.current.error).toBe("Invalid pairing code");
+  });
+
+  it("retries the same handle after a transient SECRET_STORE_UNAVAILABLE error", async () => {
+    adapterMocks.beginPairingRestore
+      .mockRejectedValueOnce(new BackendError("SECRET_STORE_UNAVAILABLE"))
+      .mockResolvedValueOnce(restoreOperation);
+
+    const { result } = renderHook(() => usePairingClaimer(), {
+      wrapper: createWrapper(),
+    });
+
+    await act(async () => {
+      await result.current.submitCode("ABC123");
+    });
+    await waitFor(() => expect(result.current.step).toBe("error"));
+
+    act(() => {
+      result.current.retry();
+    });
+
+    await waitFor(() => expect(result.current.step).toBe("restoring"));
+    expect(adapterMocks.beginPairingRestore).toHaveBeenCalledTimes(2);
+    expect(adapterMocks.beginPairingRestore).toHaveBeenNthCalledWith(2, "handle-1");
+  });
+
+  it("cancels a late-arriving claimer session when cancelled while connecting", async () => {
+    let resolveClaim!: (value: unknown) => void;
+    serviceMocks.syncService.claimPairingSession.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveClaim = resolve;
+        }),
+    );
+
+    const { result, unmount } = renderHook(() => usePairingClaimer(), {
+      wrapper: createWrapper(),
+    });
+
+    let claimPromise!: Promise<void>;
+    act(() => {
+      claimPromise = result.current.submitCode("ABC123");
+    });
+
+    await act(async () => {
+      await result.current.cancel();
+    });
+    unmount();
+
+    await act(async () => {
+      resolveClaim({
+        handleId: "late-claimer-handle",
+        pairingId: "pair-late",
+        sas: "123456",
+        e2eeKeyVersion: 2,
+        requireSas: true,
+        expiresAt: new Date(Date.now() + 600_000),
+        status: "claimed",
+      });
+      await claimPromise;
+    });
+
+    expect(serviceMocks.syncService.cancelPairing).toHaveBeenCalledWith("late-claimer-handle");
   });
 });

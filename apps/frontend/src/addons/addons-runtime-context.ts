@@ -500,6 +500,15 @@ interface AddonHostAPIOptions {
   approvedNetworkHosts?: readonly string[];
 }
 
+// Installed manifests hold hosts as the core normalizes them; a dev manifest
+// holds them as written. Answer both the same way.
+function normalizeApprovedHosts(hosts: readonly string[]): string[] {
+  const normalized = hosts
+    .map((host) => host.trim().replace(/\.+$/, "").toLowerCase())
+    .filter((host) => host.length > 0);
+  return [...new Set(normalized)].sort();
+}
+
 function checkedAccountScope<T extends AccountScope | undefined>(scope: T): T {
   if (
     scope?.type === "accounts" &&
@@ -788,6 +797,7 @@ export function createAddonHostAPI(
       },
 
       addonNetworkRequest: (request) => addonNetworkRequest(addonId, request),
+      getAddonApprovedHosts: async () => normalizeApprovedHosts(approvedNetworkHosts),
 
       toastSuccess: (message: string) => toast.success(message),
       toastError: (message: string) => toast.error(message),

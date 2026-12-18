@@ -260,6 +260,13 @@ const useGlobalEventListener = () => {
       } else {
         toast.dismiss(TOAST_IDS.portfolioUpdateStart);
       }
+      // Invalidation reuses an in-flight first read. Discard it first so a late
+      // pending response cannot swallow the only post-calculation refresh.
+      void queryClientRef.current.cancelQueries({
+        fetchStatus: "fetching",
+        predicate: (query) =>
+          query.meta?.accountPerformance === true && query.state.data === undefined,
+      });
       queryClientRef.current.invalidateQueries({
         predicate: (query) => shouldInvalidateAfterPortfolioUpdate(query.queryKey),
       });

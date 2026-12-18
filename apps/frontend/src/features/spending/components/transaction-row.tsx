@@ -3,7 +3,6 @@ import { memo, type Ref } from "react";
 import { useTranslation } from "react-i18next";
 
 import type { Account } from "@/lib/types";
-import { activityTexts } from "@/lib/activity-utils";
 import { TruncatedText } from "@/components/truncated-text";
 import { HOVER_SLOT, SELECTION_SLOT } from "@/lib/hover-slot";
 import { isRowBodyClick } from "@/lib/row-click";
@@ -20,6 +19,7 @@ import {
 import {
   getTransactionDisplay,
   hasPayee,
+  textsBesidePayee,
   type TransactionRowVM,
 } from "../lib/transactions-helpers";
 import type { PayeeValue } from "../types/payee";
@@ -100,8 +100,8 @@ function TransactionRowImpl({
 
   const { t } = useTranslation();
   const a = row.activity;
-  const texts = activityTexts(a.description, a.notes);
   const payee = hasPayee(a) ? a.payee : null;
+  const texts = textsBesidePayee(a, payee);
   const { isOutflow, isIncome, isSaving, isNeutral, sign, safeAmount } = getTransactionDisplay(
     a,
     account?.accountType,
