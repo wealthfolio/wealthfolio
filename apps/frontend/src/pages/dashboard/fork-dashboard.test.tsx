@@ -83,6 +83,94 @@ describe("useDashboardChart", () => {
     expect(mockIntraday).toHaveBeenCalledWith({ type: "all" }, "1D");
   });
 
+  it.each(["1D", "1W"] as const)(
+    "bridges %s to a newer valuation until the next sample",
+    async (selectedInterval) => {
+      const recorded = [bar("2026-10-15T13:45:00Z", 990), bar("2026-10-15T13:50:00Z", 1005)];
+      mockIntraday.mockResolvedValue(recorded);
+      const args = input({ selectedInterval, dailyCalculatedAt: "2026-10-15T13:51:48Z" });
+      const { result, rerender } = renderHook(() => useDashboardChart(args), { wrapper });
+      await waitFor(() => expect(result.current.hasIntradayData).toBe(true));
+      expect(result.current.chartData.map((p) => p.totalValue)).toEqual([990, 1005, 1020]);
+      expect(result.current.chartData.at(-1)?.date).toBe("2026-10-15T13:51:48.000Z");
+      expect(recorded).toHaveLength(2);
+      args.dailyCalculatedAt = "2026-10-15T13:50:00Z";
+      rerender();
+      expect(result.current.chartData.map((p) => p.totalValue)).toEqual([990, 1005]);
+    },
+  );
+
+  it("replaces the temporary point when a later observation arrives", () => {
+    const timestamp = "2026-10-15T13:50:00Z";
+    const first = bar(timestamp, 1005);
+    const args = input({
+      selectedInterval: "1D",
+      totalValue: 1030,
+      dailyCalculatedAt: "2026-10-15T13:51:00Z",
+      currentAsOf: "2026-10-15T13:52:00Z",
+    });
+    const { result, rerender } = renderHook(
+      (points: (typeof first)[]) =>
+        useChart({
+          ...args,
+          intraday: {
+            intradayRange: "1D",
+            intradayPoints: points,
+            lastWebDayPoint: points.at(-1),
+            minimumPoints: 1,
+            sessionDate: "2026-10-15",
+            sessionRange: undefined,
+            isIntradayLoading: false,
+          },
+        }),
+      { initialProps: [first] },
+    );
+    expect(result.current.chartData.map((p) => p.totalValue)).toEqual([1005, 1030]);
+    rerender([first, bar("2026-10-15T13:55:00Z", 1025)]);
+    expect(result.current.chartData.map((p) => p.totalValue)).toEqual([1005, 1025]);
+  });
+
+  it("keeps a new deposit on the temporary point without shifting earlier balances", async () => {
+    mockIntraday.mockResolvedValue([bar("2026-10-15T13:50:00Z", 1005)]);
+    const args = input({
+      selectedInterval: "1D",
+      dailyCalculatedAt: "2026-10-15T13:51:48Z",
+      dailyChartData: [daily[1], { ...daily[2], totalValue: 1100, netContribution: 1000 }],
+    });
+    const { result } = renderHook(() => useDashboardChart(args), { wrapper });
+    await waitFor(() => expect(result.current.hasIntradayData).toBe(true));
+    const curve = withBreakEven(
+      result.current.chartData,
+      daily[1],
+      args.dailyChartData[1],
+      -10,
+      false,
+    );
+    expect(curve.map((p) => [p.totalValue, p.breakEven])).toEqual([
+      [1005, 1010],
+      [1100, 1110],
+    ]);
+  });
+
+  it.each([
+    { dailyCalculatedAt: "2026-10-15T20:10:00Z" },
+    { dailyCalculatedAt: "2026-10-16T14:00:00Z" },
+    { dailyCalculatedAt: "invalid" },
+    { baseCurrency: "USD" },
+    { dailyChartData: [{ ...daily[2], isUnavailable: true }] },
+    { dailyChartData: [daily[1]] },
+  ])("rejects an incompatible endpoint %o", async (overrides) => {
+    mockIntraday.mockResolvedValue([bar("2026-10-15T13:50:00Z", 1005)]);
+    const args = input({
+      selectedInterval: "1D",
+      dailyCalculatedAt: "2026-10-15T13:51:48Z",
+      ...overrides,
+    });
+    const { result } = renderHook(() => useDashboardChart(args), { wrapper });
+    await waitFor(() => expect(result.current.hasIntradayData).toBe(true));
+    expect(result.current.chartData.map((p) => p.totalValue)).toEqual([1005]);
+  });
+
   it("shows the first 1D snapshot", async () => {
     const timestamp = "2026-10-15T13:30:30Z";
     mockIntraday.mockResolvedValue([bar(timestamp, 1000)]);

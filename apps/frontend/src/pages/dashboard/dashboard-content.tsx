@@ -118,6 +118,12 @@ export function DashboardContent({
     totalValue,
     baseCurrency,
     dailyChartData: chartData,
+    dailyCalculatedAt: valuationHistory?.at(-1)?.calculatedAt,
+    currentAsOf:
+      portfolioCurrentValuation?.summary.baseCurrency === baseCurrency &&
+      isValuationComplete(portfolioCurrentValuation.summary.valueStatus)
+        ? portfolioCurrentValuation.summary.sourceDataAsOf
+        : undefined,
   });
 
   const isInitialHistoryLoading = !valuationHistory && isValuationHistoryLoading;

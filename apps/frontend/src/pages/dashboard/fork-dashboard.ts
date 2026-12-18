@@ -152,6 +152,8 @@ interface DashboardChartInput {
   totalValue: number;
   baseCurrency: string;
   dailyChartData: HistoryChartData[];
+  dailyCalculatedAt?: string;
+  currentAsOf?: string | null;
 }
 
 export function useDashboardChart({
@@ -159,13 +161,58 @@ export function useDashboardChart({
   totalValue,
   baseCurrency,
   dailyChartData,
+  dailyCalculatedAt,
+  currentAsOf,
 }: DashboardChartInput) {
   const { intradayRange, minimumPoints, intradayPoints, lastWebDayPoint } = intraday;
   const dailyEndpoint = dailyChartData.at(-1);
+  const lastSample =
+    intradayRange && intradayPoints && intradayPoints.length >= minimumPoints
+      ? intradayPoints.at(-1)
+      : undefined;
+  const livePoint = useMemo(() => {
+    if (
+      !isWeb ||
+      !lastSample ||
+      !dailyEndpoint ||
+      dailyEndpoint.isUnavailable ||
+      dailyEndpoint.currency !== baseCurrency ||
+      !Number.isFinite(dailyEndpoint.netContribution)
+    ) {
+      return undefined;
+    }
+
+    // Only bridge the observed session. A weekend recalculation must not extend Friday.
+    const lastTime = Date.parse(lastSample.timestamp);
+    const session = formatZonedDateKey(new Date(lastTime), "America/New_York");
+    if (dailyEndpoint.date !== session) return undefined;
+    const close = fromAbsolute(lastTime, "America/New_York")
+      .set({ hour: 16, minute: 0, second: 0, millisecond: 0 })
+      .toDate()
+      .getTime();
+    const until = Math.min(close, Date.now());
+
+    // Use the newest actual data, never the time the page fetched the balance.
+    const dailyTime = Date.parse(dailyCalculatedAt ?? "");
+    const currentTime = Date.parse(currentAsOf ?? "");
+    const hasDaily = dailyTime > lastTime && dailyTime <= until;
+    const hasCurrent = currentTime > lastTime && currentTime <= until;
+    if (!hasDaily && !hasCurrent) return undefined;
+    const useCurrent = hasCurrent && (!hasDaily || currentTime >= dailyTime);
+    const value = useCurrent ? totalValue : dailyEndpoint.totalValue;
+    if (!Number.isFinite(value)) return undefined;
+    return {
+      ...dailyEndpoint,
+      date: new Date(useCurrent ? currentTime : dailyTime).toISOString(),
+      totalValue: value,
+    };
+  }, [lastSample, dailyEndpoint, baseCurrency, dailyCalculatedAt, currentAsOf, totalValue]);
+
   // A ledger correction can leave a session's saved observations on an old
   // cash-flow basis. Anchor them to the corrected daily endpoint while
   // preserving their timestamps and point-to-point changes.
   const correctedDayEndpoint =
+    !livePoint &&
     lastWebDayPoint !== undefined &&
     dailyEndpoint !== undefined &&
     !dailyEndpoint.isUnavailable &&
@@ -188,7 +235,7 @@ export function useDashboardChart({
       const contributionOffset = correctedDayEndpoint
         ? correctedDayEndpoint.netContribution - last.netContributionBase
         : 0;
-      return intradayPoints.map((point) => ({
+      const observations = intradayPoints.map((point) => ({
         date: point.timestamp,
         totalValue:
           point.totalValueBase +
@@ -196,6 +243,8 @@ export function useDashboardChart({
         netContribution: point.netContributionBase + contributionOffset,
         currency: baseCurrency,
       }));
+      if (livePoint) observations.push(livePoint);
+      return observations;
     }
     return dailyChartData;
   }, [
@@ -203,6 +252,7 @@ export function useDashboardChart({
     intradayPoints,
     minimumPoints,
     correctedDayEndpoint,
+    livePoint,
     totalValue,
     dailyChartData,
     baseCurrency,

@@ -83,7 +83,9 @@ To see the full divergence:
   request on a cold scope can also prepare them. The 1D headline and account
   rows use the dashboard performance summaries from the previous weekday close
   through the latest observed New York session. Without observations they use
-  the selected daily range. The Investments chart shows actual balances and one
+  the selected daily range. Between web 1D/1W snapshots, a newer same-session
+  valuation supplies a temporary final point until the next observation. This
+  point is never stored. The Investments chart shows actual balances and one
   dotted break-even line for every range. It steps from the opening balance with
   changes in net contributions. All Time uses cumulative net contributions. For
   dated ranges, the final contribution step uses the performance summary when
