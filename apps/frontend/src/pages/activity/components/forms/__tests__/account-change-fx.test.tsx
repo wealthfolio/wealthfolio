@@ -41,7 +41,7 @@ function EditDeposit({
       id: "synthetic-activity",
       accountId: "old",
       activityType: ActivityType[type],
-      date: new Date("2026-09-01T12:00:00Z"),
+      date: "2026-09-01T12:00:00Z",
       currency: "EUR",
       amount: "100",
       fxRate: storedRate,

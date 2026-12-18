@@ -37,7 +37,6 @@
 		2BB1545FEB33DE002315AD91 /* connect_service.rs */ = {isa = PBXFileReference; lastKnownFileType = text; path = connect_service.rs; sourceTree = "<group>"; };
 		2F10C6936C8FFE1A41EF8C2B /* snapshot.rs */ = {isa = PBXFileReference; lastKnownFileType = text; path = snapshot.rs; sourceTree = "<group>"; };
 		34D6F0F66577621761735308 /* main.mm */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.objcpp; path = main.mm; sourceTree = "<group>"; };
-		372A659E33EE984F7E484A42 /* sync_crypto.rs */ = {isa = PBXFileReference; lastKnownFileType = text; path = sync_crypto.rs; sourceTree = "<group>"; };
 		4B76727B7CDC898953550445 /* ai_providers.rs */ = {isa = PBXFileReference; lastKnownFileType = text; path = ai_providers.rs; sourceTree = "<group>"; };
 		4E84394A175F80C164B7A005 /* alternative_assets.rs */ = {isa = PBXFileReference; lastKnownFileType = text; path = alternative_assets.rs; sourceTree = "<group>"; };
 		5B0778423025288BA358523F /* health.rs */ = {isa = PBXFileReference; lastKnownFileType = text; path = health.rs; sourceTree = "<group>"; };
@@ -257,7 +256,6 @@
 				07CB9DEAA7F957332ABCD395 /* providers_settings.rs */,
 				ADB02ECA825523C54BAE6C51 /* secrets.rs */,
 				8167741C3A93FCA609430547 /* settings.rs */,
-				372A659E33EE984F7E484A42 /* sync_crypto.rs */,
 				A808D0809909572A63FD6981 /* taxonomy.rs */,
 				A23835D8F6C9598050516AE2 /* utilities.rs */,
 				F78C9F28C93DBD86DA139B8A /* wealthfolio_connect.rs */,

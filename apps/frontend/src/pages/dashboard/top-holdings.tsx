@@ -1,9 +1,10 @@
 import { DashboardCard } from "@/components/dashboard-card";
+import { HoldingPerformanceHint } from "@/components/holding-performance-hint";
 import { HoldingPerformancePercent } from "@/components/holding-performance-percent";
 import { TickerAvatar } from "@/components/ticker-avatar";
 import { useBalancePrivacy } from "@/hooks/use-balance-privacy";
 import { HoldingType, isAlternativeAssetKind } from "@/lib/constants";
-import { getBaseHoldingPerformancePercentForMode } from "@/lib/holding-performance";
+import { presentHoldingPerformance, type HoldingPerformanceMode } from "@/lib/holding-performance";
 import { formatOptionSubtitle, parseOccSymbol } from "@/lib/occ-symbol";
 import { Holding } from "@/lib/types";
 import { cn } from "@/lib/utils";
@@ -34,7 +35,6 @@ import { Link, useNavigate } from "react-router-dom";
 const MAX_DISPLAYED_HOLDINGS = 7;
 const MAX_STACKED_AVATARS = 5;
 const PERFORMANCE_MODE_KEY = "dashboard-holdings-widget-performance-mode";
-type PerformanceMode = "daily" | "unrealized" | "pnl" | "return";
 const AMFI_PROVIDER_ID = "AMFI";
 const MAX_FUND_INITIALS = 4;
 
@@ -77,7 +77,7 @@ interface HoldingRowProps {
   holding: Holding;
   baseCurrency: string;
   isHidden?: boolean;
-  performanceMode: PerformanceMode;
+  performanceMode: HoldingPerformanceMode;
   showName: boolean;
   to: string;
 }
@@ -115,22 +115,23 @@ function HoldingRow({
       });
   const avatarSymbol = parsedOption ? parsedOption.underlying : symbol;
   const marketValue = holding.marketValue?.base;
-  const gainAmount =
-    performanceMode === "return"
-      ? holding.totalReturn?.base
-      : performanceMode === "pnl"
-        ? holding.totalGain?.base
-        : performanceMode === "unrealized"
-          ? holding.unrealizedGain?.base
-          : holding.dayChange?.base;
-  const gainPercent = getBaseHoldingPerformancePercentForMode(holding, performanceMode);
+  const { amount, percent, isFallback } = presentHoldingPerformance(
+    holding,
+    performanceMode,
+    "base",
+  );
 
   // An Item link: its padding and rounded corners carry the hover, and the negative
   // margin keeps the content on the card's padding.
   return (
     <Item
       size="sm"
-      render={<Link to={to} />}
+      render={
+        <Link
+          to={to}
+          aria-description={isFallback ? t("holdings:unrealized_only_hint") : undefined}
+        />
+      }
       className="-mx-2 flex-nowrap gap-3 border-0 px-2 md:py-4"
     >
       {/* Not in ItemMedia, which pins media to the top whenever a row has a description. */}
@@ -160,20 +161,22 @@ function HoldingRow({
           isHidden={isHidden}
           className="text-base font-semibold"
         />
-        <div className="flex items-center gap-2">
-          <GainAmount
-            value={gainAmount}
-            currency={baseCurrency}
-            displayCurrency={false}
-            className="text-sm"
-          />
-          {/* The badge variant draws light text; normal matches the amount beside it. */}
-          <HoldingPerformancePercent
-            value={gainPercent}
-            variant="badge"
-            className="min-w-15 justify-center text-center text-sm font-normal"
-          />
-        </div>
+        <HoldingPerformanceHint isFallback={isFallback} insideLink>
+          <div className="flex items-center gap-2">
+            <GainAmount
+              value={amount}
+              currency={baseCurrency}
+              displayCurrency={false}
+              className="text-sm"
+            />
+            {/* The badge variant draws light text; normal matches the amount beside it. */}
+            <HoldingPerformancePercent
+              value={percent}
+              variant="badge"
+              className="min-w-15 justify-center text-center text-sm font-normal"
+            />
+          </div>
+        </HoldingPerformanceHint>
       </ItemActions>
     </Item>
   );
@@ -275,7 +278,7 @@ export function TopHoldings({ holdings, isLoading, baseCurrency }: TopHoldingsPr
   const { t } = useTranslation();
   const navigate = useNavigate();
   const { isBalanceHidden } = useBalancePrivacy();
-  const [performanceMode, setPerformanceMode] = usePersistentState<PerformanceMode>(
+  const [performanceMode, setPerformanceMode] = usePersistentState<HoldingPerformanceMode>(
     PERFORMANCE_MODE_KEY,
     "pnl",
   );
@@ -301,22 +304,8 @@ export function TopHoldings({ holdings, isLoading, baseCurrency }: TopHoldingsPr
       })
       .sort((a, b) => {
         if (sortBy === "gain") {
-          const gainA =
-            performanceMode === "return"
-              ? (a.totalReturn?.base ?? a.totalGain?.base ?? 0)
-              : performanceMode === "pnl"
-                ? (a.totalGain?.base ?? a.unrealizedGain?.base ?? 0)
-                : performanceMode === "unrealized"
-                  ? (a.unrealizedGain?.base ?? 0)
-                  : (a.dayChange?.base ?? 0);
-          const gainB =
-            performanceMode === "return"
-              ? (b.totalReturn?.base ?? b.totalGain?.base ?? 0)
-              : performanceMode === "pnl"
-                ? (b.totalGain?.base ?? b.unrealizedGain?.base ?? 0)
-                : performanceMode === "unrealized"
-                  ? (b.unrealizedGain?.base ?? 0)
-                  : (b.dayChange?.base ?? 0);
+          const gainA = presentHoldingPerformance(a, performanceMode, "base").amount ?? 0;
+          const gainB = presentHoldingPerformance(b, performanceMode, "base").amount ?? 0;
           return gainB - gainA;
         }
         return (b.marketValue?.base ?? 0) - (a.marketValue?.base ?? 0);

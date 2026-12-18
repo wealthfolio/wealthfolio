@@ -22,7 +22,6 @@ export function useSyncActions() {
   const resetSync = useMutation({
     mutationFn: async () => {
       await syncService.resetSync();
-      await syncService.clearSyncData();
     },
     onSuccess: invalidateSync,
   });

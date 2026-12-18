@@ -460,13 +460,13 @@ baseline:
       attribution:
         contributions: "1000"
         distributions: "0"
-        fees: "0"
+        fees: "5"
         fx_effect: "0"
         income: "0"
         realized_pnl: "0"
         residual: "0"
         taxes: "0"
-        unrealized_pnl_change: "-5"
+        unrealized_pnl_change: "0"
       basis_status: notApplicable
       is_holdings_mode: false
       is_mixed_tracking_mode: false

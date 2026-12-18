@@ -63,6 +63,10 @@ pub struct MeasureInputs<'a> {
     pub series: &'a BTreeMap<AccountId, ValuationSeries>,
     pub lots: &'a [LotRecord],
     pub disposals: &'a [LotDisposal],
+    /// Currency to base for incoming lots and each leg of an internal cash transfer.
+    pub(crate) transfer_fx: BTreeMap<EventId, Decimal>,
+    /// Broker-settled cash in base and the trade quantity it covers.
+    pub(crate) settlements: BTreeMap<EventId, (Decimal, Decimal)>,
     /// Splits applied by each account's projection, independent of quote adjustment.
     pub(crate) lot_splits: BTreeMap<AccountId, Vec<(EventId, crate::SplitEvent)>>,
     /// Ordered changes for WAC purchases that no longer have individual lots.
@@ -406,8 +410,9 @@ pub fn measure_account(
     include_series: bool,
 ) -> Result<PerformanceResult, EngineError> {
     check_window(window)?;
-    check_not_archived(inputs, std::slice::from_ref(account))?;
-    check_cash_fx_prepared(inputs, std::slice::from_ref(account), window, profile)?;
+    let scope = std::slice::from_ref(account);
+    check_not_archived(inputs, scope)?;
+    check_cash_fx_prepared(inputs, scope, window, profile)?;
     let (history, opening) = inputs.measured_history(account, window);
     if history.len() < 2 {
         return Ok(empty_response(
@@ -419,31 +424,31 @@ pub fn measure_account(
         ));
     }
     let holdings = inputs.tracking(account) == TrackingMode::Holdings;
-    let baseline =
-        inputs.attribution_baseline(holdings, window.start, std::slice::from_ref(account));
+    let baseline = inputs.attribution_baseline(holdings, window.start, scope);
     let mut result = performance_core(
         &history,
-        holdings,
-        window.start,
-        baseline,
-        opening,
-        include_series,
-        profile,
-        inputs.account_is_base(account),
-        inputs.base(),
-        inputs.risk_free,
+        &period_flows(&history),
+        PerformanceOptions {
+            holdings,
+            window_start: window.start,
+            baseline,
+            opening,
+            include_series,
+            profile,
+            account_is_base: inputs.account_is_base(account),
+            currency: inputs.base(),
+            risk_free: inputs.risk_free,
+        },
     );
     result.scope = account.as_str().to_string();
-    result.unclassified_transfers =
-        unclassified_transfers(inputs, std::slice::from_ref(account), &result);
+    result.unclassified_transfers = unclassified_transfers(inputs, scope, &result);
     if profile == MeasureProfile::Dashboard {
-        apply_dashboard_amount(&mut result, &history, holdings, opening);
         return Ok(result);
     }
     finalize_attribution(
         inputs,
         &mut result,
-        std::slice::from_ref(account),
+        scope,
         &history,
         baseline,
         opening,
@@ -533,20 +538,22 @@ pub fn measure_scope(
     };
     let mut result = performance_core(
         &history,
-        has_holdings,
-        window.start,
-        baseline,
-        opening,
-        include_series,
-        profile,
-        true,
-        base,
-        inputs.risk_free,
+        &period_flows(&history),
+        PerformanceOptions {
+            holdings: has_holdings,
+            window_start: window.start,
+            baseline,
+            opening,
+            include_series,
+            profile,
+            account_is_base: true,
+            currency: base,
+            risk_free: inputs.risk_free,
+        },
     );
     result.scope = scope_id.to_string();
     result.unclassified_transfers = unclassified_transfers(inputs, scope, &result);
     if profile == MeasureProfile::Dashboard {
-        apply_dashboard_amount(&mut result, &history, has_holdings, opening);
         return Ok(result);
     }
 
@@ -593,21 +600,40 @@ fn scope_seed(
 
 // ------------------------------------------------------------ core math
 
-/// Legacy `compute_account_performance_with_flow_basis` (base currency).
-#[allow(clippy::too_many_arguments)]
-pub(super) fn performance_core(
-    history: &[DailyValuation],
+struct PerformanceOptions<'a> {
     holdings: bool,
-    start_opt: Option<NaiveDate>,
+    /// A dated window can still cover inception. Holdings use the requested
+    /// start to distinguish a dated return from a return on book cost.
+    window_start: Option<NaiveDate>,
     baseline: Baseline,
     opening: Opening,
     include_series: bool,
     profile: MeasureProfile,
     account_is_base: bool,
-    currency: &Currency,
+    currency: &'a Currency,
     risk_free: RiskFreeRate,
+}
+
+/// Legacy `compute_account_performance_with_flow_basis` (base currency).
+fn performance_core(
+    history: &[DailyValuation],
+    flows: &[PeriodFlow],
+    options: PerformanceOptions<'_>,
 ) -> PerformanceResult {
+    let PerformanceOptions {
+        holdings,
+        window_start,
+        baseline,
+        opening,
+        include_series,
+        profile,
+        account_is_base,
+        currency,
+        risk_free,
+    } = options;
+    let is_all_time = window_start.is_none();
     debug_assert!(history.len() >= 2);
+    debug_assert_eq!(flows.len(), history.len() - 1);
     let start_point = &history[0];
     let end_point = &history[history.len() - 1];
     let actual_start = start_point.date;
@@ -615,15 +641,13 @@ pub(super) fn performance_core(
     let full = profile == MeasureProfile::Full;
 
     let end_value = end_point.total_value_base;
-    let flows = period_flows(history);
     // A gain needs both endpoints valued: an UNAVAILABLE endpoint carries a
     // partial (or zero) base value, so IRR, value return and the headline
     // amount are unavailable rather than silently zero (legacy had no row).
     let coverage_unavailable = start_point.value_status.is_unavailable_for_returns()
         || end_point.value_status.is_unavailable_for_returns();
-    let holdings_flows_unavailable = holdings
-        && start_opt.is_some()
-        && flows.iter().any(|f| f.source.is_unavailable_for_returns());
+    let holdings_flows_unavailable =
+        holdings && !is_all_time && flows.iter().any(|f| f.source.is_unavailable_for_returns());
 
     // A holdings scope has no transaction flows: its time-weighted return
     // for a dated window is the chained snapshot return below, and over the
@@ -634,14 +658,14 @@ pub(super) fn performance_core(
             cumulative: None,
             samples: Vec::new(),
             warnings: Vec::new(),
-            reasons: if start_opt.is_none() {
+            reasons: if is_all_time {
                 vec![QualityNote::HoldingsTwrNotApplicable]
             } else {
                 Vec::new()
             },
         }
     } else {
-        time_weighted_returns(history, &flows, baseline == Baseline::Inception)
+        time_weighted_returns(history, flows, baseline == Baseline::Inception)
     };
     let mut risk_samples = Vec::new();
     let mut series = Vec::new();
@@ -684,13 +708,8 @@ pub(super) fn performance_core(
                         period_days: (pair[1].date - pair[0].date).num_days(),
                     });
                 }
-                if include_series {
-                    series.push(SeriesPoint {
-                        date: pair[1].date,
-                        value: (factor - Decimal::ONE).round_dp(STORED_PRECISION),
-                    });
-                }
-            } else if include_series {
+            }
+            if include_series {
                 series.push(SeriesPoint {
                     date: pair[1].date,
                     value: (factor - Decimal::ONE).round_dp(STORED_PRECISION),
@@ -726,14 +745,14 @@ pub(super) fn performance_core(
         Some(if holdings_flows_unavailable {
             (None, None)
         } else {
-            holdings_return(start_point, end_point, &flows, start_opt.is_none())
+            holdings_return(start_point, end_point, flows, is_all_time)
         })
     } else {
         None
     };
 
     let holdings_return_reason = |metric: Metric| {
-        if holdings_out_of_range && start_opt.is_some() {
+        if holdings_out_of_range && !is_all_time {
             QualityNote::HoldingsReturnOutOfRange
         } else if holdings_flows_unavailable {
             QualityNote::FlowsNotInferred {
@@ -742,7 +761,7 @@ pub(super) fn performance_core(
             }
         } else if coverage_unavailable {
             QualityNote::CoverageUnavailable { metric }
-        } else if start_opt.is_none() {
+        } else if is_all_time {
             holdings_all_time_unavailable_reason(end_point, metric, Subject::HoldingsScope)
                 .unwrap_or(QualityNote::HoldingsValueReturnUnavailable)
         } else {
@@ -764,7 +783,7 @@ pub(super) fn performance_core(
             .then(|| twr.reasons.first().cloned())
             .flatten();
         (twr.cumulative, reason)
-    } else if start_opt.is_none() {
+    } else if is_all_time {
         (None, Some(QualityNote::HoldingsTwrNotApplicable))
     } else {
         // The chained return ends on the last snapshot's value: an
@@ -801,7 +820,7 @@ pub(super) fn performance_core(
         Risk::default()
     };
     let (return_on_cost, return_on_cost_reason) = match holdings_value_return {
-        Some((_, all_time_return)) if start_opt.is_none() => (
+        Some((_, all_time_return)) if is_all_time => (
             all_time_return,
             all_time_return
                 .is_none()
@@ -818,10 +837,10 @@ pub(super) fn performance_core(
             metric: Metric::MoneyWeighted,
         })
     } else {
-        money_weighted_return(history, &flows, include_series, opening)
+        money_weighted_return(history, flows, include_series, opening, &[])
     };
     let holdings_pnl_reason = holdings_value_return.and_then(|(amount, _)| {
-        if amount.is_none() && start_opt.is_none() {
+        if amount.is_none() && is_all_time {
             holdings_all_time_unavailable_reason(end_point, Metric::Pnl, Subject::HoldingsScope)
         } else if amount.is_none() && holdings_flows_unavailable {
             Some(QualityNote::FlowsNotInferred {
@@ -845,7 +864,7 @@ pub(super) fn performance_core(
             )
         } else {
             let (contributions, distributions) =
-                flows_for_attribution(&flows, start_point, baseline, opening);
+                flows_for_attribution(flows, start_point, baseline, opening);
             let (unrealized_change, fx_effect) =
                 unrealized_components(start_point, end_point, baseline, account_is_base);
             (contributions, distributions, unrealized_change, fx_effect)
@@ -859,19 +878,15 @@ pub(super) fn performance_core(
         ..Attribution::default()
     };
 
-    let mut warnings = flow_quality_warnings(&flows);
-    if holdings && start_opt.is_some() && has_estimated_holdings_flows(&flows) {
+    let mut warnings = flow_quality_warnings(flows);
+    if holdings && !is_all_time && has_estimated_holdings_flows(flows) {
         warnings.push(QualityNote::HoldingsFlowsEstimated);
     }
     warnings.extend(twr.warnings);
     let mut reasons = twr.reasons;
     if holdings {
-        reasons.extend(twr_reason.clone().filter(|_| start_opt.is_some()));
-        reasons.extend(
-            return_on_cost_reason
-                .clone()
-                .filter(|_| start_opt.is_none()),
-        );
+        reasons.extend(twr_reason.clone().filter(|_| !is_all_time));
+        reasons.extend(return_on_cost_reason.clone().filter(|_| is_all_time));
     }
     reasons.extend(money_weighted.reason.clone());
     reasons.extend(holdings_pnl_reason);
@@ -914,11 +929,7 @@ pub(super) fn performance_core(
                 // The same rate over a year, counted from the day the
                 // measurement opens, so the two never disagree.
                 annualized: if full {
-                    annualize(
-                        money_weighted.start.unwrap_or(actual_start),
-                        actual_end,
-                        money_weighted.period,
-                    )
+                    money_weighted.annualized()
                 } else {
                     None
                 },
@@ -944,7 +955,7 @@ pub(super) fn performance_core(
         false,
     );
     result.coverage_unavailable = coverage_unavailable;
-    result.amounts = period_amounts(history, &flows, holdings, start_opt.is_none(), opening);
+    result.amounts = period_amounts(history, flows, holdings, is_all_time, opening);
     if holdings {
         result.basis_status = end_point.basis_status;
         result.holdings_flows_unavailable = holdings_flows_unavailable;
@@ -982,40 +993,35 @@ pub(super) fn performance_core(
         }
         refresh_summary(&mut result);
     }
+    if profile == MeasureProfile::Dashboard {
+        apply_dashboard_amount(&mut result, start_point, end_point, flows, opening);
+    }
     result
-}
-
-fn simple_value_return_amount(history: &[DailyValuation], flows: &[PeriodFlow]) -> Option<Decimal> {
-    let start = history.first()?;
-    let end = history.last()?;
-    let net: Decimal = flows.iter().map(|f| f.net()).sum();
-    Some(end.total_value_base - start.total_value_base - net)
 }
 
 /// The Dashboard shows the value change net of flows. From inception,
 /// use the same opening capital as the return and its breakdown.
-pub(super) fn apply_dashboard_amount(
+fn apply_dashboard_amount(
     result: &mut PerformanceResult,
-    history: &[DailyValuation],
-    holdings: bool,
+    start: &DailyValuation,
+    end: &DailyValuation,
+    flows: &[PeriodFlow],
     opening: Opening,
 ) {
     if result.coverage_unavailable {
         gate_breakdown(result);
-    } else if !holdings {
-        let flows = period_flows(history);
-        let opening_gain = match (opening, history.first()) {
-            (Opening::Contribution, Some(first)) => {
-                let (money_in, money_out) = opening_capital(first);
-                first.total_value_base - money_in + money_out
+    } else if !result.is_holdings_mode {
+        let opening_gain = match opening {
+            Opening::Contribution => {
+                let (money_in, money_out) = opening_capital(start);
+                start.total_value_base - money_in + money_out
             }
-            _ => Decimal::ZERO,
+            Opening::Close => Decimal::ZERO,
         };
+        let net: Decimal = flows.iter().map(|f| f.net()).sum();
+        let change = end.total_value_base - start.total_value_base - net;
         result.attribution = Attribution {
-            unrealized_pnl_change: (simple_value_return_amount(history, &flows)
-                .unwrap_or(Decimal::ZERO)
-                + opening_gain)
-                .round_dp(STORED_PRECISION),
+            unrealized_pnl_change: (change + opening_gain).round_dp(STORED_PRECISION),
             ..Attribution::default()
         };
     }

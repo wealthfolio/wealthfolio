@@ -3103,6 +3103,7 @@ mod tests {
 
     fn valuation_row_on(account_id: &str, date: NaiveDate) -> DailyAccountValuation {
         DailyAccountValuation {
+            account_performance: None,
             id: format!("{}_{}", account_id, date),
             account_id: account_id.to_string(),
             valuation_date: date,

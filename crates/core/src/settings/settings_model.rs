@@ -28,6 +28,8 @@ pub const TEXT_SIZE_KEY: &str = "text_size";
 pub const GAIN_COLORS_KEY: &str = "gain_colors";
 pub const GAIN_COLORS: [&str; 3] = ["green-up", "red-up", "red-up-blue-down"];
 pub const DEFAULT_GAIN_COLORS: &str = "green-up";
+/// The persisted name of the money-weighted return method.
+pub const DEFAULT_RETURN_METRIC: &str = "irr";
 /// The yearly risk-free rate Sharpe and Sortino measure returns against, in
 /// percent as entered ("6.5" for 6.5% a year), for cash in the base currency.
 /// Unset, or saved empty, they measure against 0%. Device-local, like the
@@ -108,7 +110,7 @@ impl Default for Settings {
             menu_bar_visible: true,
             sync_enabled: true,
             restore_reconnect_required: false,
-            default_return_metric: "twr".to_string(),
+            default_return_metric: DEFAULT_RETURN_METRIC.to_string(),
             risk_free_rate_percent: None,
             insights_overview_layout: None,
         }

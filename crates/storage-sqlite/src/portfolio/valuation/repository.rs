@@ -126,7 +126,12 @@ impl ValuationRepositoryTrait for ValuationRepository {
 
         let mut query = daily_account_valuation::table
             .filter(account_id.eq(input_account_id))
-            .select((valuation_date, cash_balance, account_currency, value_status))
+            .select((
+                valuation_date,
+                cash_balance,
+                account_currency,
+                value_status_base,
+            ))
             .order(valuation_date.asc())
             .into_boxed();
         if let Some(start_date_val) = start_date_opt {
@@ -277,8 +282,9 @@ impl ValuationRepositoryTrait for ValuationRepository {
                     total_value, cost_basis, net_contribution, cash_balance_base, \
                     investment_market_value_base, total_value_base, cost_basis_base, \
                     net_contribution_base, external_inflow_base, external_outflow_base, \
-                    external_flow_source, performance_eligible_value_base, value_status, \
-                    basis_status, calculated_at, \
+                    external_flow_source_base, performance_eligible_value_base, value_status_base, \
+                    basis_status_base, calculated_at, external_inflow, external_outflow, \
+                    external_flow_source, value_status, basis_status, performance_net_contribution, performance_cost_basis, \
                     ROW_NUMBER() OVER (PARTITION BY account_id ORDER BY valuation_date DESC) as rn \
                 FROM {} \
                 WHERE account_id IN ({}) \
@@ -289,8 +295,9 @@ impl ValuationRepositoryTrait for ValuationRepository {
                 total_value, cost_basis, net_contribution, cash_balance_base, \
                 investment_market_value_base, total_value_base, cost_basis_base, \
                 net_contribution_base, external_inflow_base, external_outflow_base, \
-                external_flow_source, performance_eligible_value_base, value_status, \
-                basis_status, calculated_at \
+                external_flow_source_base, performance_eligible_value_base, value_status_base, \
+                basis_status_base, calculated_at, external_inflow, external_outflow, \
+                external_flow_source, value_status, basis_status, performance_net_contribution, performance_cost_basis \
             FROM RankedValuations \
             WHERE rn = 1",
             "daily_account_valuation", // Use direct table name string
@@ -433,6 +440,7 @@ mod tests {
 
     fn valuation(account: &str, day: u32, cash: i64, total: i64) -> DailyAccountValuation {
         DailyAccountValuation {
+            account_performance: None,
             id: format!("{account}_{}", date(day)),
             account_id: account.to_string(),
             valuation_date: date(day),

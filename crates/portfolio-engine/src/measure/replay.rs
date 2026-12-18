@@ -6,8 +6,10 @@ use crate::error::EngineError;
 use crate::model::*;
 use crate::value::{aggregate_scope, has_started, Window};
 
-use super::money_weighted::{money_weighted_return, opening_capital, opening_index, Opening};
-use super::twr::{annualize, annualize_from, period_flows, ratio_return, risk_from_samples};
+use super::money_weighted::{
+    exit_date, money_weighted_return, opening_capital, opening_index, Opening,
+};
+use super::twr::{annualize_from, period_flows, ratio_return, risk_from_samples};
 use super::{
     build_result, check_window, data_quality, empty_response, MeasureInputs, RiskFreeRate,
     RiskSample, MIN_ANNUALIZATION_DAYS,
@@ -189,6 +191,8 @@ pub struct ScopeCashFlows {
     pub invested_before_opening: bool,
     /// `(date, inflow, outflow)`, both legs non-negative.
     pub flows: Vec<(NaiveDate, Decimal, Decimal)>,
+    /// Sorted closes after a full scope withdrawal, excluding the exit itself.
+    pub idle_days: Vec<NaiveDate>,
 }
 
 /// The scope's opening capital and dated flows over `window`, on the same
@@ -254,12 +258,22 @@ pub fn scope_cash_flows(
     {
         return Ok(None);
     }
-    let flows = all_flows
-        .into_iter()
-        .skip(start_index)
-        .filter(|f| f.source.has_known_amount() && (!f.inflow.is_zero() || !f.outflow.is_zero()))
-        .map(|f| (f.date, f.inflow, f.outflow))
-        .collect();
+    let mut flows = Vec::new();
+    let mut idle_days = Vec::new();
+    let mut exited_on =
+        (!opening_outflow.is_zero() && first.total_value_base.is_zero()).then_some(first.date);
+    for (day, flow) in history[start_index + 1..]
+        .iter()
+        .zip(&all_flows[start_index..])
+    {
+        exited_on = exit_date(exited_on, day, flow);
+        if exited_on.is_some_and(|exit| exit < day.date) {
+            idle_days.push(day.date);
+        }
+        if flow.source.has_known_amount() && (!flow.inflow.is_zero() || !flow.outflow.is_zero()) {
+            flows.push((flow.date, flow.inflow, flow.outflow));
+        }
+    }
     let end_date = history.last().map_or(first.date, |day| day.date);
     Ok(Some(ScopeCashFlows {
         opening_date: first.date,
@@ -267,6 +281,7 @@ pub fn scope_cash_flows(
         opening_capital,
         opening_outflow,
         invested_before_opening: opening == Opening::Contribution,
+        idle_days,
         flows,
     }))
 }
@@ -336,11 +351,9 @@ pub fn measure_price_series_replayed(
     result.returns.money_weighted = match replay_history(&replayable, cash) {
         Ok(history) => {
             let flows = period_flows(&history);
-            let replayed = money_weighted_return(&history, &flows, true, Opening::Close);
-            let annualized = replayed
-                .start
-                .zip(history.last())
-                .and_then(|(start, last)| annualize(start, last.date, replayed.period));
+            let replayed =
+                money_weighted_return(&history, &flows, true, Opening::Close, &cash.idle_days);
+            let annualized = replayed.annualized();
             let mut series = replayed.series;
             // When the opening day's deposits were anchored on the calendar day
             // before, drop that synthetic 0 % point so the benchmark's curve
