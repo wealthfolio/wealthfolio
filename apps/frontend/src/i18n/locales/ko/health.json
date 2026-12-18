@@ -1,4 +1,138 @@
 {
+  "diagnostics": {
+    "invalid_symbol_or_provider": {
+      "title": "심볼 또는 제공업체 문제",
+      "explanation": "이 자산들은 한 번도 가격을 반환하지 않았습니다. 일반적으로 심볼을 확인할 수 없거나 설정된 데이터 제공업체가 가격을 제공할 수 없다는 뜻입니다. 시장 데이터 설정에서 심볼과 제공업체를 확인하세요."
+    },
+    "quote_sync_failed": {
+      "title": "가격 동기화 실패",
+      "explanation": "이 자산들은 가격 동기화에 실패했습니다. 제공업체의 일시적인 문제이거나 심볼 또는 제공업체를 수정해야 할 수 있습니다."
+    },
+    "preferred_provider_turned_off": {
+      "title": "{{provider}}이(가) 꺼져 있음",
+      "explanation": "가격 동기화에 실패했습니다. 선호 제공업체인 {{provider}}이(가) 현재 꺼져 있습니다. 시장 데이터 설정의 '제공자 추가'에서 켠 다음 다시 시도하세요."
+    },
+    "price_missing_manual_valuation": {
+      "title": "수동 평가액 누락",
+      "explanation": "수동 또는 사용자 지정 보유 종목에 수동 평가액이 입력되지 않았습니다. 가격을 추가할 때까지 시장 가치를 판단할 수 없습니다."
+    },
+    "price_missing_market_quote": {
+      "title": "시장 가격 없음",
+      "explanation": "이 보유 종목에는 시장 가격이 기록되어 있지 않습니다. 가격이 나올 때까지 취득원가로 평가하며, 옵션 계약, 취득원가가 없는 종목, 취득원가에 대한 환율이 없는 종목은 제외됩니다. 심볼을 확인할 수 없거나 데이터 제공업체에 데이터가 없을 수 있습니다."
+    },
+    "stale_market_quote_outdated": {
+      "title": "가격이 오래됨",
+      "explanation": "이 가격들은 며칠 전의 것입니다. 업데이트될 때까지 영향을 받는 보유 종목의 포트폴리오 가치가 부정확할 수 있습니다."
+    },
+    "stale_market_quote_warning": {
+      "title": "가격 업데이트 필요",
+      "explanation": "이 가격들은 최근에 업데이트되지 않았습니다. 동기화될 때까지 영향을 받는 보유 종목의 포트폴리오 가치가 실제와 다를 수 있습니다."
+    },
+    "stale_manual_valuation": {
+      "title": "평가액이 업데이트되지 않음",
+      "explanation": "이 값들은 직접 입력되었으며 {{days}}일 넘게 업데이트되지 않았습니다. 순자산이 현재 가치를 반영하지 못할 수 있습니다."
+    },
+    "fx_missing_rate": {
+      "title": "환율 누락",
+      "explanation": "이 통화 쌍에 대한 환율이 기록되어 있지 않아 해당 통화의 보유 종목을 기준 통화로 환산할 수 없습니다."
+    },
+    "stale_fx_rate_outdated": {
+      "title": "환율이 오래됨",
+      "explanation": "이 환율들은 오래되어 영향을 받는 보유 종목의 통화 환산이 부정확할 수 있습니다."
+    },
+    "stale_fx_rate_warning": {
+      "title": "환율 업데이트 필요",
+      "explanation": "이 환율들은 최근에 업데이트되지 않았습니다. 업데이트될 때까지 영향을 받는 보유 종목의 환산 값이 실제와 다를 수 있습니다."
+    },
+    "missing_asset_class": {
+      "title": "자산 클래스 누락",
+      "explanation": "이 보유 종목에는 자산 클래스가 지정되지 않아 배분 차트와 분석이 불완전합니다."
+    },
+    "missing_sector": {
+      "title": "업종 누락",
+      "explanation": "이 보유 종목에는 업종이 지정되지 않아 배분 차트와 분석이 불완전합니다."
+    },
+    "missing_country": {
+      "title": "국가 누락",
+      "explanation": "이 보유 종목에는 국가가 지정되지 않아 배분 차트와 분석이 불완전합니다."
+    },
+    "missing_classification": {
+      "title": "분류 누락",
+      "explanation": "이 보유 종목에는 분류가 지정되지 않아 배분 차트와 분석이 불완전합니다."
+    },
+    "legacy_classification_migration": {
+      "title": "이전 분류 데이터",
+      "explanation": "이 자산들은 아직 이전 업종/국가 필드를 사용합니다. 배분 보고서의 일관성을 유지하려면 분류 체계로 마이그레이션하세요."
+    },
+    "invalid_transfer_group": {
+      "title": "이체 검토 필요",
+      "explanation": "이 이체에는 상대 거래가 없습니다. 본인 계좌 사이에서 이동한 경우 두 거래를 짝지어 주고, 돈이 포트폴리오에 들어오거나 나간 경우 외부로 표시하세요."
+    },
+    "option_expiry_without_contract": {
+      "title": "연결할 만기",
+      "explanation": "각 행에는 만기가 이동할 계약과 종료되는 수량이 표시됩니다. 계약이 없는 행을 열어 직접 선택하세요."
+    },
+    "invalid_activity_date": {
+      "title": "이 거래들이 건너뛰어진 이유",
+      "explanation": "이 원본 거래들이 수정될 때까지 계좌의 기존 포트폴리오 내역은 변경되지 않습니다."
+    },
+    "invalid_holdings_date_malformed": {
+      "title": "이 보유 종목 항목이 건너뛰어진 이유",
+      "explanation": "이 원본 보유 종목 항목에 잘못된 형식의 날짜가 저장되어 있어 보유 종목 및 평가 계산에 포함할 수 없습니다."
+    },
+    "invalid_holdings_date_unsupported": {
+      "title": "이 보유 종목 항목이 건너뛰어진 이유",
+      "explanation": "이 원본 보유 종목 항목은 지원되는 포트폴리오 내역 범위를 벗어나 보유 종목 및 평가 계산에서 제외됩니다."
+    },
+    "cash_account_went_negative": {
+      "title": "잔액이 0 미만으로 떨어짐",
+      "explanation": "정상적인 은행 마이너스 통장일 수 있습니다. 그렇지 않다면 누락된 입금 또는 이체를 이 날짜 또는 그 이전으로 추가하세요."
+    },
+    "cash_went_negative": {
+      "title": "현금이 0 미만으로 떨어짐",
+      "explanation": "매수 또는 출금에 계좌에 있던 현금보다 많은 금액이 사용되어 이 계좌의 수익률이 잘못될 수 있습니다. 이를 지불한 입금 또는 이체 입금을 이 날짜 또는 그 이전으로 추가하세요."
+    },
+    "holdings_went_negative": {
+      "title": "보유 종목이 0 미만으로 떨어짐",
+      "explanation": "매도 또는 이체 출금에 대응하는 매수가 없어 계좌에 음수 포지션이 있습니다. 누락된 매수 또는 이체 입금을 이 날짜 또는 그 이전으로 추가하세요."
+    },
+    "cash_and_holdings_went_negative": {
+      "title": "현금과 보유 종목이 0 미만으로 떨어짐",
+      "explanation": "이 날짜의 거래가 계좌에 없던 현금과 주식을 사용했습니다. 누락된 입금, 매수 또는 이체를 이 날짜 또는 그 이전으로 추가하세요."
+    },
+    "transfer_date_needs_review": {
+      "title": "이체 검토 필요",
+      "explanation": "이 날짜의 이체를 검토하세요. 본인 계좌 사이에서 돈이 이동했다면 두 거래를 짝지어 주고, 포트폴리오에 돈이 들어오거나 나갔다면 외부로 표시하세요."
+    },
+    "valuation_missing_market_quote": {
+      "title": "사용할 가격 없음",
+      "explanation": "해당 날짜나 그 이전에 사용할 가격이 없으며 0인 가격은 사용되지 않습니다. 심볼이 잘못되었거나 가격이 너무 작아 제공업체가 보고하지 못할 수 있습니다. 해당 날짜에는 가능하면 이 보유 종목을 취득원가로 평가합니다. 옵션이거나 취득원가 또는 그에 대한 환율이 없으면 제외됩니다. 심볼을 확인하고 자산 페이지에서 가격을 다시 가져오세요. 해결되지 않으면 수동 가격 설정으로 전환하여 가격을 추가하세요."
+    },
+    "valuation_missing_manual_valuation": {
+      "title": "사용할 가격 없음",
+      "explanation": "해당 날짜나 그 이전에 사용할 가격이 없으며 0인 가격은 사용되지 않습니다. 해당 날짜에는 가능하면 이 보유 종목을 취득원가로 평가합니다. 옵션이거나 취득원가 또는 그에 대한 환율이 없으면 제외됩니다. 첫 번째 해당 날짜나 그 이전 날짜에 0보다 큰 가격을 추가하세요."
+    },
+    "valuation_missing_fx_rate": {
+      "title": "환율 없음",
+      "explanation": "환율이 없어 이 보유 종목을 기준 통화로 환산할 수 없습니다."
+    },
+    "unavailable_valuation": {
+      "title": "계좌 가치 누락",
+      "explanation": "해당 날짜에 이 계좌를 평가할 수 없었습니다. Wealthfolio는 오해의 소지가 있는 숫자를 표시하는 대신 해당 기간의 수익률을 숨깁니다."
+    },
+    "incomplete_valuation": {
+      "title": "보유 종목 가치 검토 필요",
+      "explanation": "해당 날짜에 적어도 한 보유 종목을 평가할 수 없었습니다. 누락된 가격이나 가치를 추가해 완전한 수익률을 복원하세요."
+    },
+    "incomplete_basis_activity": {
+      "title": "매수가격 누락",
+      "explanation": "이 거래에는 가격이 없어 Wealthfolio가 지불한 금액이나 손익을 계산할 수 없습니다. 지불한 가격을 추가하세요. 주식이 무료였다면 이체 입금으로 기록하세요."
+    },
+    "incomplete_basis_snapshot": {
+      "title": "취득원가 누락",
+      "explanation": "이 보유 종목에는 취득원가가 없어 Wealthfolio가 손익을 계산할 수 없습니다. 보유 종목 항목에 지불한 금액을 추가하세요."
+    }
+  },
   "issues": {
     "price_manual_valuation_missing": {
       "title_one": "{{symbol}}의 수동 평가액 누락",
@@ -33,7 +167,7 @@
     "fx_stale_error": {
       "title_one": "환율 정보가 오래됨",
       "title_other": "통화 {{count}}개의 환율 정보가 오래됨",
-      "message": "일부 환율이 3일 넘게 업데이트되지 않았습니다. 통화 환산이 부정확할 수 있습니다."
+      "message": "일부 환율이 최근에 업데이트되지 않았습니다. 통화 환산이 부정확할 수 있습니다."
     },
     "fx_stale_warning": {
       "title_one": "환율 업데이트 필요",
@@ -79,6 +213,11 @@
       "title_one": "현금 계좌에 음수 잔액이 있었음",
       "title_other": "현금 계좌 {{count}}개에 음수 잔액이 있었음",
       "message": "하나 이상의 현금 계좌 기록에서 잔액이 음수로 나타납니다. 정상적인 마이너스 통장일 수도 있고, 입금 내역이 누락된 것일 수도 있습니다."
+    },
+    "data_missing_activity_currency": {
+      "title_one": "거래에 통화가 없음",
+      "title_other": "거래 {{count}}건에 통화가 없음",
+      "message": "일부 거래가 통화 없이 저장되어 기준 통화로 환산할 수 없고 계좌 가치를 계산할 수 없습니다. 각 거래를 열어 통화를 설정하세요. 일반적으로 계좌 자체의 통화입니다."
     },
     "data_missing_lot_disposal_for_sell": {
       "title_one": "매도 건에 취득원가 매칭 누락",
