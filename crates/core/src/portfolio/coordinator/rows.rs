@@ -186,3 +186,48 @@ pub fn stored_rejections(
         .map(|rejected| wealthfolio_portfolio_engine::model::ActivityId::new(rejected.activity_id))
         .collect())
 }
+
+/// Reuse the normal measurement rows, selecting one reporting currency for
+/// every monetary field. Missing pre-upgrade facts must not read as zero.
+pub fn account_series(
+    rows: &[DailyAccountValuation],
+) -> crate::errors::Result<BTreeMap<AccountId, ValuationSeries>> {
+    let mut series = stored_series(rows);
+    for row in rows {
+        let day = row
+            .account_performance
+            .ok_or_else(super::account_history_pending)?;
+        let days = &mut series
+            .get_mut(&AccountId::new(&row.account_id))
+            .ok_or_else(super::account_history_pending)?
+            .days;
+        let i = days
+            .binary_search_by_key(&row.valuation_date, |d| d.date)
+            .map_err(|_| super::account_history_pending())?;
+        let d = &mut days[i];
+        d.fx_rate_to_base = Decimal::ONE;
+        d.cash_balance_base = d.cash_balance;
+        d.investment_market_value_base = d.investment_market_value;
+        d.total_value_base = d.total_value;
+        d.cost_basis = day.cost_basis;
+        d.book_basis = day.cost_basis + d.cash_balance;
+        d.cost_basis_base = d.cost_basis;
+        d.book_basis_base = d.book_basis;
+        d.net_contribution_base = day.net_contribution;
+        // This series is only used for measurement, which does not consume
+        // eligible value. Never pass a portfolio-currency subtotal through.
+        d.performance_eligible_value_base = if day.basis_status == BasisStatus::Complete {
+            d.total_value
+        } else {
+            d.cash_balance
+        };
+        d.basis_status = basis_status(day.basis_status);
+        d.value_status = value_status(day.value_status);
+        d.flow = DailyFlow {
+            inflow_base: day.inflow,
+            outflow_base: day.outflow,
+            source: flow_source(day.source),
+        };
+    }
+    Ok(series)
+}

@@ -223,7 +223,7 @@ fn compile_leg(leg: &Leg, account: &AccountFacts, facts: &CanonicalFacts) -> Eco
     let action = action_for(activity, &mut diagnostics);
     let contribution = contribution_for(activity, facts);
     let flow = flow_for(activity, facts, multiplier, cash.as_ref(), &mut diagnostics);
-    let attribution = attribution_for(activity, account, &action);
+    let attribution = attribution_for(activity, account, &action, cash.as_ref());
 
     EconomicEvent {
         id: leg.event_id.clone(),
@@ -482,12 +482,17 @@ fn action_for(activity: &Activity, diagnostics: &mut Vec<Diagnostic>) -> Action 
 }
 
 /// Appendix A, cross-cutting rules: income is attributed gross; fees and
-/// taxes are attributed for trades, income and standalone charge rows; fees
-/// on deposits, withdrawals and transfers are booked but knowingly not
-/// attributed. Credit-card interest is a charge on a liability (its cash is
-/// negative), so its amount is attributed as a fee, never as income. An
-/// internal credit is income; an external one is a contribution.
-fn attribution_for(activity: &Activity, account: &AccountFacts, action: &Action) -> Attributed {
+/// taxes are attributed for trades, income, withdrawals and standalone charge
+/// rows. Fees on deposits and cash transfers are booked but not attributed.
+/// Credit-card interest is a charge on a liability (its cash is negative),
+/// so its amount is attributed as a fee, never as income. An internal credit
+/// is income; an external one is a contribution.
+fn attribution_for(
+    activity: &Activity,
+    account: &AccountFacts,
+    action: &Action,
+    cash: Option<&CashEffect>,
+) -> Attributed {
     use ActivityKind::*;
     let amount = activity.amount.unwrap_or(Decimal::ZERO);
     let (fee, tax) = (activity.fee, activity.tax);
@@ -535,6 +540,13 @@ fn attribution_for(activity: &Activity, account: &AccountFacts, action: &Action)
                 tax,
             })
             .unwrap_or_default(),
+        // The withdrawal's gross outflow already excludes the fee. Count it
+        // as a cost only when the booked cash supports that split.
+        Withdrawal if cash.is_some_and(|c| c.gross.is_some()) => Attributed {
+            fee,
+            tax,
+            ..Attributed::default()
+        },
         // Cash transfers book tax to cash; asset transfers book only the fee.
         Credit | Deposit | Withdrawal => Attributed {
             tax,
@@ -760,6 +772,25 @@ mod tests {
             ledger.events[1].cash.as_ref().unwrap().gross,
             Some(dec!(112))
         );
+    }
+
+    #[test]
+    fn withdrawal_fee_requires_derivable_principal() {
+        for amount in [None, Some(dec!(1)), Some(dec!(5)), Some(dec!(105))] {
+            let mut out = raw("out", "a1", "WITHDRAWAL", "2025-01-02T10:00:00Z");
+            out.amount = amount;
+            out.fee = Some(dec!(3));
+            out.tax = Some(dec!(2));
+            let ledger = ledger(vec![out], "CASH");
+            let event = &ledger.events[0];
+            let booked = amount.is_some_and(|value| value >= dec!(5));
+            assert_eq!(
+                event.attribution.fee,
+                if booked { dec!(3) } else { Decimal::ZERO }
+            );
+            // Existing tax attribution is independent of the principal split.
+            assert_eq!(event.attribution.tax, dec!(2));
+        }
     }
 
     #[test]

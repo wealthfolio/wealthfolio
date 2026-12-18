@@ -24,6 +24,7 @@ import {
   useInSheetNavigation,
 } from "@wealthfolio/ui";
 
+import { TruncatedText } from "@/components/truncated-text";
 import { useNameComparator } from "@/hooks/use-name-comparator";
 import { useIsMobileViewport } from "@/hooks/use-platform";
 import { cn } from "@/lib/utils";
@@ -330,9 +331,7 @@ export function ActivityPayeeButton({
           {payee ? (
             <>
               <PayeeAvatar payee={payee} className={avatarClassName} />
-              <span dir="auto" className="truncate">
-                {payee.name}
-              </span>
+              <TruncatedText text={payee.name} />
             </>
           ) : (
             <Icons.Store className="text-muted-foreground h-3.5 w-3.5" aria-hidden="true" />

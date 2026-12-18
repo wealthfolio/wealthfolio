@@ -1401,6 +1401,77 @@ async fn a_running_job_is_not_reported_as_stale_history() {
     assert!(!harness.coordinator.stale_accounts().unwrap().is_empty());
 }
 
+/// #1367: a normal day advance and a forced recalculation must both convert
+/// 22,125 pence to GBP 221.25 before translating to the EUR reporting currency.
+#[tokio::test]
+async fn issue_1367_london_etf_day_advance_matches_full_recalculation() {
+    let scenario: Scenario = serde_yaml::from_str(
+        r#"
+id: GBP-DAY-ADVANCE
+title: CUKX is quoted in pence
+policy: { base_currency: EUR, timezone: UTC, as_of: 2026-07-27 }
+accounts:
+  - { id: broker, currency: GBP }
+assets:
+  - { id: cukx, quote_ccy: GBp }
+activities:
+  - { id: dep, account: broker, type: DEPOSIT, date: 2026-07-27T09:00:00Z, amount: 220 }
+  - { id: buy, account: broker, type: BUY, date: 2026-07-27T10:00:00Z, asset: cukx, quantity: 1, unit_price: 220, amount: 220 }
+quotes:
+  - { asset: cukx, day: 2026-07-27, close: 22000, currency: GBp, source: YAHOO }
+fx_rates:
+  - { from: GBP, to: EUR, day: 2026-07-27, rate: 1.2 }
+"#,
+    )
+    .unwrap();
+    scenario.validate().unwrap();
+    let facts = scenario.facts();
+    let tomorrow = facts.as_of + chrono::Duration::days(1);
+    let previous = facts.quotes[0].clone();
+    let h = harness(facts).await;
+    h.coordinator
+        .run_job(request(), &SilentObserver)
+        .await
+        .unwrap();
+    assert_eq!(h.rows("broker")[0].investment_market_value, dec!(220));
+    crate::utils::clock::set_frozen(as_of_instant(tomorrow, "UTC"));
+    h.add_quotes(vec![Quote {
+        id: "overnight".into(),
+        timestamp: previous.timestamp + chrono::Duration::days(1),
+        close: dec!(22125),
+        ..previous
+    }]);
+    let update = h
+        .coordinator
+        .try_update_all(MarketSyncMode::None, &SilentObserver)
+        .await
+        .unwrap();
+    assert_eq!(
+        plan_of(&update, "broker"),
+        Some(RebuildPlan::Revalue { from: tomorrow })
+    );
+    let incremental = h.rows("broker").pop().unwrap();
+    let full = h
+        .coordinator
+        .run_job(
+            PortfolioJobRequest {
+                force_full: true,
+                ..request()
+            },
+            &SilentObserver,
+        )
+        .await
+        .unwrap();
+    assert!(full.failures.is_empty(), "{:?}", full.failures);
+    let rebuilt = h.rows("broker").pop().unwrap();
+    for row in [incremental, rebuilt] {
+        assert_eq!(row.valuation_date, tomorrow);
+        assert_eq!(row.investment_market_value, dec!(221.25));
+        assert_eq!(row.investment_market_value_base, dec!(265.50));
+        assert_eq!(row.total_value_base, dec!(265.50));
+    }
+}
+
 #[tokio::test]
 async fn a_new_day_revalues_only_the_new_day() {
     let scenario = scenario("NOM-TRADE-01");
@@ -3140,22 +3211,40 @@ async fn read_differences(
             .iter()
             .map(|a| engine::model::AccountId::new(a.as_str()))
             .collect();
-        compare(
-            "portfolio".to_string(),
-            service
-                .calculate_performance_summary_for_accounts(
-                    "portfolio",
-                    accounts,
-                    "",
-                    &modes,
-                    &types,
-                    None,
-                    None,
-                    PerformanceSummaryProfile::Full,
-                )
-                .await,
-            engine::measure_scope(&inputs, "portfolio", &scope, window, full, false),
-        );
+        let bounded = engine::Window {
+            start: range.end.checked_sub_signed(chrono::Duration::days(7)),
+            end: Some(range.end),
+        };
+        for (profile, kernel_profile, period) in [
+            (PerformanceSummaryProfile::Full, full, window),
+            (
+                PerformanceSummaryProfile::Summary,
+                engine::MeasureProfile::Summary,
+                bounded,
+            ),
+            (
+                PerformanceSummaryProfile::Dashboard,
+                engine::MeasureProfile::Dashboard,
+                bounded,
+            ),
+        ] {
+            compare(
+                format!("portfolio {profile:?}"),
+                service
+                    .calculate_performance_summary_for_accounts(
+                        "portfolio",
+                        accounts,
+                        "",
+                        &modes,
+                        &types,
+                        period.start,
+                        period.end,
+                        profile,
+                    )
+                    .await,
+                engine::measure_scope(&inputs, "portfolio", &scope, period, kernel_profile, false),
+            );
+        }
     }
     found
 }
@@ -3250,10 +3339,8 @@ async fn the_app_matches_one_kernel_run_on_every_scenario() {
 
 #[tokio::test]
 async fn the_app_matches_one_kernel_run_on_generated_scenarios() {
-    use crate::test_support::generate::{generated_count, scenario_yaml};
     let mut found = Vec::new();
-    for seed in 0..generated_count() {
-        let yaml = scenario_yaml(seed);
+    for (seed, yaml) in crate::test_support::generate::scenario_yamls().enumerate() {
         let scenario: Scenario =
             serde_yaml::from_str(&yaml).unwrap_or_else(|e| panic!("seed {seed}: {e}"));
         scenario

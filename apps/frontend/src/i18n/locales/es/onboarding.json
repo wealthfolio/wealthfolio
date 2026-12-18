@@ -17,7 +17,7 @@
           "priceBased": "Rentabilidad basada en precios",
           "fastSetup": "Configuración rápida y ligera"
         },
-        "limit": "Límite: sin TWR/IRR basados en transacciones.",
+        "limit": "Límite: la rentabilidad se calcula a partir de tus instantáneas, así que no hay rentabilidad ponderada por dinero (MWR).",
         "note": "Nota: requiere mantener las posiciones actualizadas."
       },
       "transactions": {

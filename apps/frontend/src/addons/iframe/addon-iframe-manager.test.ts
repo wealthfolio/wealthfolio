@@ -127,6 +127,70 @@ describe("AddonIframeManager", () => {
     },
   );
 
+  it.each([
+    ["desktop", "ADDON_HOST_NOT_APPROVED"],
+    ["web", { code: 400, errorCode: "ADDON_HOST_NOT_APPROVED", message: "Not approved" }],
+  ])(
+    "forwards the unapproved host code from a %s network refusal",
+    async (_platform, rejection) => {
+      const manager = new AddonIframeManager();
+      const postMessage = vi.fn();
+      const runtime = {
+        addonId: input.addonId,
+        api: { network: { request: vi.fn().mockRejectedValue(backendError(rejection)) } },
+        iframe: { contentWindow: { postMessage } },
+        nonce: "nonce-1",
+      };
+      const internals = manager as unknown as {
+        dispatchMessage: (runtime: unknown, message: unknown) => Promise<void>;
+      };
+      await internals.dispatchMessage(runtime, {
+        type: "api",
+        method: "network.request",
+        args: [{ url: "https://api.example.com/v1" }],
+        requestId: "network-refused",
+      });
+      expect(postMessage).toHaveBeenCalledWith(
+        expect.objectContaining({
+          type: "rpcResponse",
+          ok: false,
+          errorCode: "ADDON_HOST_NOT_APPROVED",
+          requestId: "network-refused",
+        }),
+        "*",
+      );
+    },
+  );
+
+  it("lets the sandbox call network.getApprovedHosts", async () => {
+    const manager = new AddonIframeManager();
+    const postMessage = vi.fn();
+    const runtime = {
+      addonId: input.addonId,
+      api: { network: { getApprovedHosts: vi.fn().mockResolvedValue(["api.example.com"]) } },
+      iframe: { contentWindow: { postMessage } },
+      nonce: "nonce-1",
+    };
+    const internals = manager as unknown as {
+      dispatchMessage: (runtime: unknown, message: unknown) => Promise<void>;
+    };
+    await internals.dispatchMessage(runtime, {
+      type: "api",
+      method: "network.getApprovedHosts",
+      args: [],
+      requestId: "approved-hosts",
+    });
+    expect(postMessage).toHaveBeenCalledWith(
+      expect.objectContaining({
+        type: "rpcResponse",
+        ok: true,
+        requestId: "approved-hosts",
+        result: ["api.example.com"],
+      }),
+      "*",
+    );
+  });
+
   it("does not forward arbitrary errorCode properties", () => {
     const manager = new AddonIframeManager();
     const postMessage = vi.fn();

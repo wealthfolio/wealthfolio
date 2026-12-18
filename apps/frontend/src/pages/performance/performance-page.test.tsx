@@ -1754,7 +1754,7 @@ describe("PerformancePage comparisons", () => {
     });
     renderPage();
 
-    expect(await screen.findByText("Annualized")).toBeVisible();
+    expect(await screen.findByText("Annualized MWR")).toBeVisible();
     expect(screen.getAllByText("+12.00%").length).toBeGreaterThanOrEqual(2);
   });
 
@@ -1793,7 +1793,11 @@ describe("PerformancePage comparisons", () => {
       expect(trigger).toHaveTextContent("25");
       await userEvent.click(trigger);
       const dialog = await screen.findByRole("dialog");
-      expect(within(dialog).getByRole("note", { name: "Partial data" })).toHaveTextContent(warning);
+      const note = within(dialog).getByRole("note", { name: "Partial data" });
+      expect(note).toHaveTextContent(warning);
+      // The panel is already the breakdown, so it doesn't point to the metric again.
+      expect(note).toHaveTextContent("Total profit or loss over the selected period.");
+      expect(note).not.toHaveTextContent(/Open the metric/i);
       expect(within(dialog).getByText("Partial data")).toBeVisible();
     },
   );

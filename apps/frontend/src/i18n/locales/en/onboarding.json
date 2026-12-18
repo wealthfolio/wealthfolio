@@ -17,7 +17,7 @@
           "priceBased": "Price-based performance",
           "fastSetup": "Fast & lightweight setup"
         },
-        "limit": "Limit: No transaction-based TWR/IRR.",
+        "limit": "Limit: Returns come from your snapshots, so there's no money-weighted return (MWR).",
         "note": "Note: Requires maintaining holdings/positions."
       },
       "transactions": {

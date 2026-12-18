@@ -7,12 +7,13 @@ import type {
   AccountValuation,
   CurrentAccountValuation,
   PerformanceResult,
+  PerformanceSummaryMap,
   PerformanceSummaryScope,
   Settings,
   TrackingMode,
 } from "@/lib/types";
 import { AccountType } from "@/lib/types";
-import { keepPreviousData, useQuery } from "@tanstack/react-query";
+import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
 import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
@@ -21,8 +22,8 @@ import { AccountsSummary } from "./accounts-summary";
 
 vi.mock("@/adapters", () => ({
   calculatePerformanceSummaries: vi.fn(),
-  performanceSummaryScopeKey: (accountIds: string[]) =>
-    `accounts:${[...new Set(accountIds)].sort().join(",")}`,
+  performanceSummaryScopeKey: (accountIds: string[], reportingCurrency?: "account") =>
+    `accounts:${[...new Set(accountIds)].sort().join(",")}${reportingCurrency ? "|account" : ""}`,
 }));
 
 vi.mock("@/hooks/use-accounts", () => ({
@@ -40,6 +41,7 @@ vi.mock("@/lib/settings-provider", () => ({
 vi.mock("@tanstack/react-query", () => ({
   keepPreviousData: Symbol("keepPreviousData"),
   useQuery: vi.fn(),
+  useQueryClient: vi.fn(),
 }));
 
 vi.mock("@wealthfolio/ui", () => ({
@@ -318,8 +320,11 @@ function renderAccountsSummary({
       pnl: null,
       returnValue: null,
     };
-    performanceSummaries[`accounts:${account.id}`] = createPerformanceResult({
-      scope: { id: `accounts:${account.id}`, currency: "USD" },
+    // A foreign account's own scope reports in its own currency.
+    const ownCurrency = account.currency !== mockSettings.baseCurrency;
+    const key = `accounts:${account.id}${ownCurrency ? "|account" : ""}`;
+    performanceSummaries[key] = createPerformanceResult({
+      scope: { id: key, currency: ownCurrency ? account.currency : mockSettings.baseCurrency },
       pnl: performance.pnl,
       returnValue: performance.returnValue,
       dataQuality: performance.dataQuality,
@@ -692,9 +697,12 @@ describe("AccountsSummary", () => {
     expect(within(row as HTMLElement).getByText("ROI")).toBeInTheDocument();
   });
 
-  it("displays a foreign-currency account in its own currency, not the base currency", () => {
+  it("shows a foreign-currency account's own gain and return, as its page does", () => {
     renderAccountsSummary({
-      accounts: [createAccount({ id: "cad-account", name: "CAD Account", currency: "CAD" })],
+      accounts: [
+        createAccount({ id: "cad-account", name: "CAD Account", currency: "CAD" }),
+        createAccount({ id: "usd-account", name: "USD Account" }),
+      ],
       valuations: [
         createValuation({
           accountId: "cad-account",
@@ -704,27 +712,36 @@ describe("AccountsSummary", () => {
           totalValueBase: 120,
           fxRateToBase: 0.8,
         }),
+        createValuation({ accountId: "usd-account", totalValue: 200 }),
       ],
       performanceByAccountId: {
-        "cad-account": {
-          pnl: 10,
-          returnValue: 0.08,
-        },
+        "cad-account": { pnl: 10, returnValue: 0.08 },
+        "usd-account": { pnl: 5, returnValue: 0.03 },
       },
     });
 
+    // The foreign account asks for its own currency; the base one asks as before.
+    expect(getLastPerformanceScopes()).toEqual(
+      expect.arrayContaining([
+        { accountIds: ["cad-account"], reportingCurrency: "account" },
+        { accountIds: ["usd-account"] },
+      ]),
+    );
+
     const row = screen.getByText("CAD Account").closest("a");
     expect(row).not.toBeNull();
-    // Value is shown in the account's own currency (CAD), not the USD base currency.
+    // Value, gain and return are all the account's own, in CAD.
     expect(within(row as HTMLElement).getByText("value:CAD:150")).toBeInTheDocument();
     expect(within(row as HTMLElement).queryByText("value:USD:120")).not.toBeInTheDocument();
-    // Return percent is currency-agnostic and still shown.
+    expect(within(row as HTMLElement).getByText("gain-amount:CAD:true:10")).toBeInTheDocument();
     expect(within(row as HTMLElement).getByText("gain-percent:0.08")).toBeInTheDocument();
-    // P&L is returned in base currency and converted with the live CAD-to-USD rate.
-    expect(within(row as HTMLElement).getByText("gain-amount:CAD:true:12.5")).toBeInTheDocument();
+
+    const usdRow = screen.getByText("USD Account").closest("a");
+    expect(within(usdRow as HTMLElement).getByText("gain-amount:USD:true:5")).toBeInTheDocument();
+    expect(within(usdRow as HTMLElement).getByText("gain-percent:0.03")).toBeInTheDocument();
   });
 
-  it("does not label base-currency P&L as account-currency P&L when FX is unavailable", () => {
+  it("shows a foreign-currency account's own gain without today's rate", () => {
     renderAccountsSummary({
       accounts: [createAccount({ id: "cad-account", name: "CAD Account", currency: "CAD" })],
       valuations: [],
@@ -748,11 +765,34 @@ describe("AccountsSummary", () => {
 
     const row = screen.getByText("CAD Account").closest("a");
     expect(row).not.toBeNull();
-    expect(within(row as HTMLElement).queryByText(/^gain-amount:/)).not.toBeInTheDocument();
+    expect(within(row as HTMLElement).getByText("gain-amount:CAD:true:10")).toBeInTheDocument();
     expect(within(row as HTMLElement).getByText("gain-percent:0.08")).toBeInTheDocument();
   });
 
-  it("keeps bad-data warnings for foreign-currency accounts when only base P&L is available", () => {
+  it("asks a foreign account's group in the base currency and the account in its own", async () => {
+    const user = userEvent.setup();
+
+    renderAccountsSummary({
+      accounts: [
+        createAccount({ id: "cad-account", name: "CAD Account", currency: "CAD", group: "Mixed" }),
+        createAccount({ id: "usd-account", name: "USD Account", group: "Mixed" }),
+      ],
+      valuations: [
+        createValuation({ accountId: "cad-account", accountCurrency: "CAD", totalValue: 150 }),
+        createValuation({ accountId: "usd-account", totalValue: 200 }),
+      ],
+    });
+
+    await user.click(screen.getByText("Mixed"));
+
+    expect(getLastPerformanceScopes()).toEqual([
+      { accountIds: ["cad-account", "usd-account"] },
+      { accountIds: ["cad-account"], reportingCurrency: "account" },
+      { accountIds: ["usd-account"] },
+    ]);
+  });
+
+  it("keeps bad-data warnings for foreign-currency accounts without a return", () => {
     renderAccountsSummary({
       accounts: [createAccount({ id: "cad-account", name: "CAD Account", currency: "CAD" })],
       valuations: [
@@ -781,6 +821,69 @@ describe("AccountsSummary", () => {
         "Return % unavailable - activity history may be inconsistent.",
       ),
     ).toBeInTheDocument();
+  });
+
+  it("keeps a foreign account's last figure while it waits for a recalculation", async () => {
+    const pendingReturns = {
+      twr: { unavailableReasonCode: "ACCOUNT_PERFORMANCE_PENDING" },
+      moneyWeighted: { unavailableReasonCode: "ACCOUNT_PERFORMANCE_PENDING" },
+      returnOnCost: { unavailableReasonCode: "ACCOUNT_PERFORMANCE_PENDING" },
+    };
+    // What the cache held for the same request before this read.
+    const last = createPerformanceResult({ pnl: 10, returnValue: 0.08 });
+    const usdBefore = createPerformanceResult({ pnl: 4, returnValue: 0.02 });
+    vi.mocked(useQueryClient).mockReturnValue({
+      getQueryData: vi.fn(() => ({
+        "accounts:cad-account|account": last,
+        "accounts:usd-account": usdBefore,
+      })),
+    } as unknown as ReturnType<typeof useQueryClient>);
+    renderAccountsSummary({
+      accounts: [
+        createAccount({ id: "cad-account", name: "CAD Account", currency: "CAD" }),
+        createAccount({ id: "usd-account", name: "USD Account" }),
+      ],
+      valuations: [
+        createValuation({
+          accountId: "cad-account",
+          accountCurrency: "CAD",
+          baseCurrency: "USD",
+          totalValue: 150,
+          totalValueBase: 120,
+        }),
+        createValuation({ accountId: "usd-account", totalValue: 200 }),
+      ],
+      performanceByAccountId: {
+        "cad-account": { pnl: null, returnValue: null, returns: pendingReturns },
+        "usd-account": { pnl: 5, returnValue: 0.03 },
+      },
+    });
+
+    // With no earlier figure, the card waits as it does while loading.
+    const row = screen.getByText("CAD Account").closest("a") as HTMLElement;
+    expect(within(row).getByTestId("account-summary-performance-placeholder")).toBeInTheDocument();
+    expect(within(row).queryByText(/^gain-amount:/)).not.toBeInTheDocument();
+
+    // A read in flight when the recalculation ends is read again, as on the account page.
+    const options = mockUseQuery.mock.calls.at(-1)?.[0] as unknown as {
+      queryFn: (context: { queryKey: unknown[] }) => Promise<PerformanceSummaryMap>;
+      queryKey: unknown[];
+      meta?: Record<string, unknown>;
+      staleTime: unknown;
+    };
+    expect(options.meta).toEqual({ accountPerformance: true });
+
+    // A later read for the same request keeps the figure it had.
+    const next = await options.queryFn({ queryKey: options.queryKey });
+    expect(next["accounts:cad-account|account"]).toBe(last);
+    // Scopes that are not waiting take the new figures.
+    expect(next["accounts:usd-account"].summary?.amount).toBe(5);
+
+    // A read still waiting is never fresh, so a later visit reads it again.
+    const staleTime = options.staleTime as (query: { state: { data: unknown } }) => number;
+    const waiting = createPerformanceResult({ returns: pendingReturns });
+    expect(staleTime({ state: { data: { "accounts:cad-account|account": waiting } } })).toBe(0);
+    expect(staleTime({ state: { data: next } })).toBe(30 * 1000);
   });
 
   it("keeps the group header behavior unchanged when grouped totals have zero gain", async () => {

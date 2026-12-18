@@ -414,6 +414,7 @@ export const ALLOWED_API_METHODS = new Set([
   "query.invalidateQueries",
   "query.refetchQueries",
   "network.request",
+  "network.getApprovedHosts",
   "secrets.set",
   "secrets.get",
   "secrets.delete",

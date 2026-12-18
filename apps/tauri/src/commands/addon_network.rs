@@ -1,3 +1,4 @@
+use crate::commands::addon::addon_error;
 use crate::profiles::ProfileAccess;
 
 use tauri::AppHandle;
@@ -24,6 +25,7 @@ pub async fn addon_network_request(
         .addon_service
         .addon_network_request(&addon_id, request)
         .await
+        .map_err(addon_error)
 }
 
 /// Lets the addon dev loader authorize brokered network requests for an addon
