@@ -195,6 +195,7 @@
   },
   "attribution": {
     "partial_data": "数据不完整",
+    "gain_loss_info": "所选时间段内的总盈利或亏损。",
     "title": "归因",
     "close": "关闭归因",
     "period_gain_loss": "期间盈亏",

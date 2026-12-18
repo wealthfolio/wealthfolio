@@ -195,6 +195,7 @@
   },
   "attribution": {
     "partial_data": "資料不完整",
+    "gain_loss_info": "所選期間內的總獲利或虧損。",
     "title": "歸因",
     "close": "關閉歸因",
     "period_gain_loss": "期間損益",

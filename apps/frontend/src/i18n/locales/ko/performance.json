@@ -195,6 +195,7 @@
   },
   "attribution": {
     "partial_data": "일부 데이터 누락",
+    "gain_loss_info": "선택한 기간 동안의 총 손익입니다.",
     "title": "손익 기여도",
     "close": "손익 기여도 닫기",
     "period_gain_loss": "기간 손익",

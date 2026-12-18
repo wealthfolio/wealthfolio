@@ -6,6 +6,7 @@
   "annualized_return": "العائد المحسوب على أساس سنوي",
   "attribution": {
     "partial_data": "بيانات غير مكتملة",
+    "gain_loss_info": "إجمالي الربح أو الخسارة خلال الفترة المحددة.",
     "cash_flows": "التدفقات النقدية",
     "close": "إغلاق التحليل",
     "contributions": "المساهمات",

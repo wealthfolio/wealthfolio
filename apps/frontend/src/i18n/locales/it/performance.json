@@ -196,6 +196,7 @@
   },
   "attribution": {
     "partial_data": "Dati parziali",
+    "gain_loss_info": "Guadagno o perdita totale nel periodo selezionato.",
     "title": "Attribuzione",
     "close": "Chiudi attribuzione",
     "period_gain_loss": "Guadagno/Perdita del periodo",

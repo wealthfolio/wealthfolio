@@ -195,6 +195,7 @@
   },
   "attribution": {
     "partial_data": "一部のデータが不完全",
+    "gain_loss_info": "選択した期間の損益合計です。",
     "title": "要因分析",
     "close": "要因分析を閉じる",
     "period_gain_loss": "期間損益",
