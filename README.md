@@ -975,6 +975,26 @@ Addons operate under a comprehensive permission system:
 - Risk-based security warnings
 - Transparent permission declarations
 
+## Agent skills marketplace
+
+This repository ships an agent-agnostic skills marketplace at
+[`.agents/plugins/marketplace.json`](.agents/plugins/marketplace.json). The
+plugin lives under [`plugins/wealthfolio/`](plugins/wealthfolio/) (not the repo
+root) and teaches agents how to develop in this monorepo, run checks and E2E
+tests, build addons, and connect to Wealthfolio’s Streamable HTTP MCP server.
+Compatible manifests for Claude Code and Codex are included under
+`.claude-plugin/` and the plugin’s `.codex-plugin/` folder.
+
+```bash
+# Codex
+codex plugin marketplace add wealthfolio/wealthfolio
+codex plugin add wealthfolio@wealthfolio
+
+# Claude Code
+claude plugin marketplace add wealthfolio/wealthfolio
+claude plugin install wealthfolio@wealthfolio
+```
+
 ## Contributing
 
 Contributions are welcome! See [CONTRIBUTING.md](CONTRIBUTING.md) for how to
