@@ -1,7 +1,7 @@
 //! Yahoo Finance market data provider.
 //!
 //! This provider uses the Yahoo Finance API to fetch market data for:
-//! - Equities/ETFs (e.g., AAPL, SHOP.TO)
+//! - Equities, ETFs and indices (e.g., AAPL, VAS.AX, ^AXJO)
 //! - Cryptocurrencies (e.g., BTC-USD)
 //! - Foreign exchange rates (e.g., EURUSD=X)
 //! - Bonds (e.g., AO28D.BA, quoted as a percentage of par)
@@ -12,7 +12,8 @@ use std::sync::RwLock;
 use std::time::Duration;
 
 use async_trait::async_trait;
-use chrono::{DateTime, TimeZone, Utc};
+use chrono::{DateTime, NaiveDate, TimeZone, Utc};
+use chrono_tz::Tz;
 use lazy_static::lazy_static;
 use log::{debug, warn};
 use num_traits::FromPrimitive;
@@ -78,7 +79,7 @@ lazy_static! {
 
 /// Yahoo Finance market data provider.
 ///
-/// Provides access to market data for equities, ETFs, cryptocurrencies,
+/// Provides access to market data for equities, ETFs, indices, cryptocurrencies,
 /// and foreign exchange rates through the Yahoo Finance API.
 pub struct YahooProvider {
     connector: yahoo::YahooConnector,
@@ -458,6 +459,49 @@ impl YahooProvider {
             currency,
             source: "YAHOO".to_string(),
         })
+    }
+
+    /// Yahoo timestamps daily stock, ETF and index bars at the exchange open,
+    /// which can fall on the previous UTC day. Quote IDs, storage, valuations
+    /// and benchmark comparisons use the UTC date of the timestamp.
+    fn align_equity_history(
+        quotes: &mut Vec<Quote>,
+        instrument: &InstrumentId,
+        meta: &yahoo::YMetaData,
+        start: NaiveDate,
+        end: NaiveDate,
+    ) {
+        if !matches!(instrument, InstrumentId::Equity { .. })
+            || !matches!(meta.instrument_type.as_str(), "EQUITY" | "ETF" | "INDEX")
+        {
+            return;
+        }
+        let Ok(zone) = meta.exchange_timezone_name.parse::<Tz>() else {
+            return;
+        };
+
+        quotes.retain_mut(|quote| {
+            let day = quote.timestamp.with_timezone(&zone).date_naive();
+            // A UTC request can also include the next local session's open.
+            if !(start..=end).contains(&day) {
+                return false;
+            }
+            if day != quote.timestamp.date_naive() {
+                // Use the same noon UTC convention as date-only imports.
+                quote.timestamp = day.and_hms_opt(12, 0, 0).expect("noon is valid").and_utc();
+            }
+            true
+        });
+
+        // A session open and a later live update can now share a day. Keep
+        // the last bar in Yahoo's chronological response, including on reset.
+        quotes.dedup_by(|later, earlier| {
+            if later.timestamp.date_naive() != earlier.timestamp.date_naive() {
+                return false;
+            }
+            std::mem::swap(earlier, later);
+            true
+        });
     }
 
     fn map_raw_search_quote(item: YahooSearchQuoteRaw) -> Option<SearchResult> {
@@ -1066,15 +1110,15 @@ impl MarketDataProvider for YahooProvider {
             })?;
 
         // Prefer Yahoo's own currency from response metadata over resolver chain
-        let currency = response
-            .metadata()
-            .ok()
-            .and_then(|m| m.currency)
+        let metadata = response.metadata().ok();
+        let currency = metadata
+            .as_ref()
+            .and_then(|m| m.currency.clone())
             .unwrap_or_else(|| ResolverChain::new().quote_currency(&"YAHOO".into(), context));
 
         match response.quotes() {
             Ok(yahoo_quotes) => {
-                let quotes: Vec<Quote> = yahoo_quotes
+                let mut quotes: Vec<Quote> = yahoo_quotes
                     .into_iter()
                     .filter_map(|q| {
                         match self.yahoo_quote_to_quote(q, currency.clone(), price_scale) {
@@ -1086,6 +1130,16 @@ impl MarketDataProvider for YahooProvider {
                         }
                     })
                     .collect();
+
+                if let Some(meta) = &metadata {
+                    Self::align_equity_history(
+                        &mut quotes,
+                        &context.instrument,
+                        meta,
+                        start.date_naive(),
+                        end.date_naive(),
+                    );
+                }
 
                 if quotes.is_empty() {
                     return Err(MarketDataError::NoDataForRange);
@@ -1343,6 +1397,144 @@ mod tests {
     use super::*;
     use std::borrow::Cow;
     use std::sync::Arc;
+
+    fn daily_quote(utc: &str, close: Decimal) -> Quote {
+        Quote::new(utc.parse().unwrap(), close, "USD".into(), "YAHOO".into())
+    }
+
+    fn equity(symbol: &str) -> InstrumentId {
+        InstrumentId::Equity {
+            ticker: Arc::from(symbol),
+            mic: None,
+        }
+    }
+
+    fn chart_meta(kind: &str, zone: &str) -> yahoo::YMetaData {
+        yahoo::YMetaData {
+            instrument_type: kind.into(),
+            exchange_timezone_name: zone.into(),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn equity_history_uses_exchange_days_and_trims_adjacent_sessions() {
+        // A Monday-only query returns both Monday and Tuesday opens in these markets.
+        let monday = NaiveDate::from_ymd_opt(2026, 1, 12).unwrap();
+        for (symbol, kind, zone, hour) in [
+            ("BHP.AX", "EQUITY", "Australia/Sydney", 23),
+            ("VAS.AX", "ETF", "Australia/Sydney", 23),
+            ("^AXJO", "INDEX", "Australia/Sydney", 23),
+            ("^AORD", "INDEX", "Australia/Sydney", 23),
+            ("^NZ50", "INDEX", "Pacific/Auckland", 21),
+            ("AIR.NZ", "EQUITY", "Pacific/Auckland", 21),
+        ] {
+            let mut quotes = vec![
+                daily_quote(&format!("2026-01-11T{hour}:00:00Z"), Decimal::ONE),
+                daily_quote(&format!("2026-01-12T{hour}:00:00Z"), Decimal::TEN),
+            ];
+            YahooProvider::align_equity_history(
+                &mut quotes,
+                &equity(symbol),
+                &chart_meta(kind, zone),
+                monday,
+                monday,
+            );
+            assert_eq!(quotes.len(), 1, "{symbol}");
+            assert_eq!(quotes[0].timestamp.date_naive(), monday, "{symbol}");
+            assert_eq!(quotes[0].close, Decimal::ONE, "{symbol}");
+        }
+    }
+
+    #[test]
+    fn equity_history_excludes_mondays_index_open_from_a_weekend_range() {
+        // In July the NZX still opens on the previous UTC day, unlike the ASX.
+        let friday = NaiveDate::from_ymd_opt(2026, 7, 3).unwrap();
+        let sunday = NaiveDate::from_ymd_opt(2026, 7, 5).unwrap();
+        let mut quotes = vec![
+            daily_quote("2026-07-02T22:00:00Z", Decimal::ONE),
+            daily_quote("2026-07-05T22:00:00Z", Decimal::TEN),
+        ];
+        YahooProvider::align_equity_history(
+            &mut quotes,
+            &equity("^NZ50"),
+            &chart_meta("INDEX", "Pacific/Auckland"),
+            friday,
+            sunday,
+        );
+        assert_eq!(quotes.len(), 1);
+        assert_eq!(quotes[0].timestamp.date_naive(), friday);
+        assert_eq!(quotes[0].close, Decimal::ONE);
+    }
+
+    #[test]
+    fn equity_history_uses_each_sessions_dst_offset_and_keeps_the_latest_bar() {
+        let mut quotes = vec![
+            daily_quote("2026-07-01T00:00:00Z", Decimal::ONE),
+            daily_quote("2026-12-06T23:00:00Z", Decimal::ONE),
+            daily_quote("2026-12-07T02:00:00Z", Decimal::TEN),
+        ];
+        let start = quotes[0].timestamp.date_naive();
+        let end = quotes[2].timestamp.date_naive();
+        YahooProvider::align_equity_history(
+            &mut quotes,
+            &equity("BHP.AX"),
+            &chart_meta("EQUITY", "Australia/Sydney"),
+            start,
+            end,
+        );
+        assert_eq!(quotes.len(), 2);
+        assert_eq!(quotes[0].timestamp.date_naive(), start);
+        assert_eq!(quotes[1].timestamp.date_naive(), end);
+        assert_eq!(quotes[1].close, Decimal::TEN);
+    }
+
+    #[test]
+    fn equity_history_leaves_matching_utc_dates_unknown_zones_and_fx_untouched() {
+        let fx = InstrumentId::Fx {
+            base: "USD".into(),
+            quote: "CAD".into(),
+        };
+        for (instrument, kind, zone, utc) in [
+            (
+                equity("AAPL"),
+                "EQUITY",
+                "America/New_York",
+                "2026-01-12T14:30:00Z",
+            ),
+            (
+                equity("^AXJO"),
+                "INDEX",
+                "Australia/Sydney",
+                "2026-07-03T00:00:00Z",
+            ),
+            (
+                equity("BHP.AX"),
+                "EQUITY",
+                "Unknown/Zone",
+                "2026-01-11T23:00:00Z",
+            ),
+            (
+                equity("CAD=X"),
+                "CURRENCY",
+                "Europe/London",
+                "2026-07-14T23:00:00Z",
+            ),
+            (fx, "EQUITY", "Europe/London", "2026-07-14T23:00:00Z"),
+        ] {
+            let mut quotes = vec![daily_quote(utc, Decimal::ONE)];
+            let original = quotes[0].timestamp;
+            let day = original.date_naive();
+            YahooProvider::align_equity_history(
+                &mut quotes,
+                &instrument,
+                &chart_meta(kind, zone),
+                day,
+                day,
+            );
+            assert_eq!(quotes[0].timestamp, original);
+        }
+    }
 
     /// `summaryProfile.country` is a display name, and `AssetProfile::country`
     /// documents an ISO 3166-1 alpha-2 code. The mapping is what makes that true.

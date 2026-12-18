@@ -134,6 +134,7 @@ fn quote_pair(asset_id: &str, close: Decimal, currency: &str) -> LatestQuotePair
 
 fn stale_daily_valuation(account_id: &str) -> DailyAccountValuation {
     DailyAccountValuation {
+        account_performance: None,
         id: format!("{account_id}_2026-03-17"),
         account_id: account_id.to_string(),
         valuation_date: NaiveDate::from_ymd_opt(2026, 3, 17).unwrap(),

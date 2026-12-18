@@ -368,6 +368,7 @@ export interface InternalHostAPI {
 
   // Network functions
   addonNetworkRequest(request: SDKNetworkRequest): Promise<SDKNetworkResponse>;
+  getAddonApprovedHosts(): Promise<string[]>;
 
   // Toast functions
   toastSuccess(message: string): void;
@@ -994,6 +995,10 @@ export function createSDKHostAPIBridge(
 
     network: {
       request: requestNetwork,
+      // An addon reads only its own approvals, so this needs no permission.
+      getApprovedHosts: async () => {
+        return internalAPI.getAddonApprovedHosts();
+      },
     } as unknown as SDKApiWithoutSecrets["network"],
 
     toast: {

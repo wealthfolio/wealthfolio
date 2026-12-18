@@ -591,8 +591,6 @@ pub fn run() {
             // Secrets commands
             commands::secrets::set_secret,
             commands::secrets::get_secret,
-            commands::secrets::get_profile_sync_identity,
-            commands::secrets::update_profile_sync_identity,
             commands::secrets::delete_secret,
             commands::secrets::set_addon_secret,
             commands::secrets::get_addon_secret,
@@ -728,24 +726,19 @@ pub fn run() {
             commands::device_sync::device_sync_dismiss_unresolved,
             #[cfg(feature = "device-sync")]
             commands::device_sync::device_sync_get_report,
-            // Pairing (Issuer - Trusted Device)
             #[cfg(feature = "device-sync")]
-            commands::device_sync::create_pairing,
+            commands::device_sync::device_sync_identity_status,
+            // Pairing (Scoped Rust-owned sessions)
             #[cfg(feature = "device-sync")]
-            commands::device_sync::get_pairing,
+            commands::device_sync::start_pairing_session,
             #[cfg(feature = "device-sync")]
-            commands::device_sync::approve_pairing,
+            commands::device_sync::poll_pairing_session,
             #[cfg(feature = "device-sync")]
-            commands::device_sync::complete_pairing,
+            commands::device_sync::cancel_pairing_session,
             #[cfg(feature = "device-sync")]
-            commands::device_sync::cancel_pairing,
-            // Pairing (Claimer - New Device)
+            commands::device_sync::claim_pairing_session,
             #[cfg(feature = "device-sync")]
-            commands::device_sync::claim_pairing,
-            #[cfg(feature = "device-sync")]
-            commands::device_sync::get_pairing_messages,
-            #[cfg(feature = "device-sync")]
-            commands::device_sync::confirm_pairing,
+            commands::device_sync::poll_pairing_keys,
             // Composite pairing endpoints
             #[cfg(feature = "device-sync")]
             commands::device_sync::complete_pairing_with_transfer,
@@ -771,31 +764,6 @@ pub fn run() {
             commands::device_enroll_service::clear_device_sync_data,
             #[cfg(feature = "device-sync")]
             commands::device_enroll_service::reinitialize_device_sync,
-            // Sync crypto commands
-            #[cfg(feature = "device-sync")]
-            commands::sync_crypto::sync_generate_root_key,
-            #[cfg(feature = "device-sync")]
-            commands::sync_crypto::sync_derive_dek,
-            #[cfg(feature = "device-sync")]
-            commands::sync_crypto::sync_generate_keypair,
-            #[cfg(feature = "device-sync")]
-            commands::sync_crypto::sync_compute_shared_secret,
-            #[cfg(feature = "device-sync")]
-            commands::sync_crypto::sync_derive_session_key,
-            #[cfg(feature = "device-sync")]
-            commands::sync_crypto::sync_encrypt,
-            #[cfg(feature = "device-sync")]
-            commands::sync_crypto::sync_decrypt,
-            #[cfg(feature = "device-sync")]
-            commands::sync_crypto::sync_generate_pairing_code,
-            #[cfg(feature = "device-sync")]
-            commands::sync_crypto::sync_hash_pairing_code,
-            #[cfg(feature = "device-sync")]
-            commands::sync_crypto::sync_hmac_sha256,
-            #[cfg(feature = "device-sync")]
-            commands::sync_crypto::sync_compute_sas,
-            #[cfg(feature = "device-sync")]
-            commands::sync_crypto::sync_generate_device_id,
             // Custom provider commands
             commands::custom_provider::get_custom_providers,
             commands::custom_provider::create_custom_provider,

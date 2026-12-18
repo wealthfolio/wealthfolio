@@ -69,6 +69,12 @@ keeps its results and HTML report in its own folder: `test-results/onboarding`
 and `playwright-report/onboarding`, `test-results/app` and
 `playwright-report/app`.
 
+On POSIX, the main and add-on sandbox runners start each server in its own
+process group. Cleanup signals the group even if the launcher has exited and
+waits for the launcher if it is still running. A runner killed with `SIGKILL`
+leaves its detached server groups running. On Windows, cleanup signals and waits
+for the direct child.
+
 The runner replaces supported market-data providers with fixtures and disables
 other providers. Treasury fixtures supply security terms and yield curves to the
 real Treasury parser and calculator. See

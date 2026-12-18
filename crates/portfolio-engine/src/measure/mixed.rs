@@ -12,10 +12,10 @@ use super::attribution::finalize_attribution;
 use super::money_weighted::{dietz_points, DietzPoint, Opening};
 use super::twr::period_flows;
 use super::{
-    apply_dashboard_amount, build_result, data_quality, has_estimated_holdings_flows,
-    holdings_all_time_unavailable_reason, holdings_basis_is_complete, holdings_return,
-    performance_core, period_amounts, refresh_summary, unavailable_returns, Baseline,
-    MeasureInputs, MeasureProfile, PeriodFlow, Seed, MIN_RETURN_BASE,
+    build_result, data_quality, has_estimated_holdings_flows, holdings_all_time_unavailable_reason,
+    holdings_basis_is_complete, holdings_return, performance_core, period_amounts, refresh_summary,
+    unavailable_returns, Baseline, MeasureInputs, MeasureProfile, PerformanceOptions, PeriodFlow,
+    Seed, MIN_RETURN_BASE,
 };
 
 struct MixedComponent<'a> {
@@ -154,8 +154,7 @@ pub(super) fn mixed_scope_performance(
     // keeps its own opening capital, even when it started later.
     let mut groups: Vec<Vec<AccountId>> = Vec::new();
     for pair in &inputs.effects.pairs {
-        if !pair.security
-            || pair.in_account == pair.out_account
+        if pair.in_account == pair.out_account
             || !trading.contains(&pair.in_account)
             || !trading.contains(&pair.out_account)
         {
@@ -169,7 +168,12 @@ pub(super) fn mixed_scope_performance(
         if !window.contains(incoming.date) && !window.contains(outgoing.date) {
             continue;
         }
-        if incoming.flow.is_none() || outgoing.flow.is_none() {
+        let (Some(received), Some(sent)) = (incoming.flow, outgoing.flow) else {
+            continue;
+        };
+        // Cash with an FX difference needs the same netting as securities.
+        // A flat cash transfer need not join independent return windows.
+        if !pair.security && received.amount == sent.amount {
             continue;
         }
         // A new pair can join two previously independent groups.
@@ -218,8 +222,9 @@ pub(super) fn mixed_scope_performance(
         let mut warnings = Vec::new();
         let mut reasons = Vec::new();
 
-        let (amount, attribution, basis_status) = if component.tracking == TrackingMode::Holdings {
-            let flows = period_flows(history);
+        let holdings = component.tracking == TrackingMode::Holdings;
+        let flows = period_flows(history);
+        let (amount, attribution, basis_status, amounts) = if holdings {
             let flows_unavailable =
                 !is_all_time && flows.iter().any(|f| f.source.is_unavailable_for_returns());
             let (amount, _) = if flows_unavailable {
@@ -253,28 +258,31 @@ pub(super) fn mixed_scope_performance(
                 });
                 reasons.push(reason);
             }
-            (amount, attribution, end_point.basis_status)
+            let amounts = period_amounts(history, &flows, holdings, is_all_time, component.opening);
+            (amount, attribution, end_point.basis_status, amounts)
         } else {
             let baseline = inputs.attribution_baseline(false, window.start, component.scope);
             let mut component_result = performance_core(
                 history,
-                false,
-                window.start,
-                baseline,
-                component.opening,
-                false,
-                component_profile,
-                component.scope.len() > 1 || inputs.account_is_base(&component.account),
-                base,
-                inputs.risk_free,
+                &flows,
+                PerformanceOptions {
+                    holdings: false,
+                    window_start: window.start,
+                    baseline,
+                    opening: component.opening,
+                    include_series: false,
+                    profile: component_profile,
+                    account_is_base: component.scope.len() > 1
+                        || inputs.account_is_base(&component.account),
+                    currency: base,
+                    risk_free: inputs.risk_free,
+                },
             );
             component_result.scope = component.account.as_str().to_string();
             // The bounded series measures changes from the opening close; it
             // cannot represent a gain measured from inception.
             series_unavailable |= baseline == Baseline::Inception;
-            if component_profile == MeasureProfile::Dashboard {
-                apply_dashboard_amount(&mut component_result, history, false, component.opening);
-            } else {
+            if component_profile != MeasureProfile::Dashboard {
                 let seed = if component.scope.len() > 1 {
                     super::scope_seed(inputs, &component_result, component.scope, baseline)
                 } else {
@@ -296,11 +304,10 @@ pub(super) fn mixed_scope_performance(
                 component_result.summary.amount,
                 component_result.attribution,
                 BasisStatus::NotApplicable,
+                component_result.amounts,
             )
         };
 
-        let holdings = component.tracking == TrackingMode::Holdings;
-        let flows = period_flows(history);
         let (gain, capital) = if amount.is_some() {
             component_gain_and_capital(
                 history,
@@ -321,7 +328,7 @@ pub(super) fn mixed_scope_performance(
             gain,
             capital,
             holdings,
-            amounts: period_amounts(history, &flows, holdings, is_all_time, component.opening),
+            amounts,
             contributes_to_scope,
             basis_status,
             attribution,

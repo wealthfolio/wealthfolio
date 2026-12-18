@@ -2374,13 +2374,20 @@ where
         for sync_state in all_sync_states {
             let asset_id = &sync_state.asset_id;
 
-            // Skip FX assets - they don't have "positions" in the holdings sense.
-            // FX rates are always needed for currency conversion as long as there are
-            // foreign-currency activities or holdings. Their lifecycle is managed separately.
             let Some(asset) = assets_by_id.get(asset_id) else {
                 continue;
             };
+            // FX pairs have no holding-based positions. Repair stale closed dates
+            // only for active market pairs so incremental sync can fetch them.
             if asset.kind == AssetKind::Fx {
+                if asset.is_active
+                    && asset.quote_mode == QuoteMode::Market
+                    && (!sync_state.is_active || sync_state.position_closed_date.is_some())
+                {
+                    debug!("Reactivating FX asset {} (stale closed date)", asset_id);
+                    lifecycle_states_to_mark_active.push(asset_id.clone());
+                    marked_active += 1;
+                }
                 continue;
             }
 
@@ -4953,6 +4960,101 @@ mod tests {
             stored.sync_priority,
             SyncCategory::Active.default_priority()
         );
+    }
+
+    async fn run_position_status_for_fx(
+        quote_mode: QuoteMode,
+        state_is_active: bool,
+        closed_date: Option<NaiveDate>,
+    ) -> QuoteSyncState {
+        let asset_id = "USDEUR".to_string();
+        let now = Utc::now();
+        let asset = Asset {
+            id: asset_id.clone(),
+            kind: AssetKind::Fx,
+            quote_mode,
+            is_active: true,
+            ..Default::default()
+        };
+        let state = QuoteSyncState {
+            asset_id: asset_id.clone(),
+            is_active: state_is_active,
+            position_closed_date: closed_date,
+            last_synced_at: Some(now),
+            data_source: "YAHOO".to_string(),
+            sync_priority: 50,
+            error_count: 0,
+            last_error: None,
+            profile_enriched_at: None,
+            created_at: now,
+            updated_at: now,
+        };
+        let states = Arc::new(Mutex::new(HashMap::from([(asset_id.clone(), state)])));
+        let asset_repo = PositionStatusAssetRepository {
+            assets: HashMap::from([(asset_id.clone(), asset)]),
+            reactivated: Arc::new(Mutex::new(Vec::new())),
+            deactivated: Arc::new(Mutex::new(Vec::new())),
+            list_by_asset_ids_calls: Arc::new(AtomicUsize::new(0)),
+        };
+        let service = QuoteService::new(
+            Arc::new(NoopQuoteStore),
+            Arc::new(MockSyncStateStore {
+                provider_sync_stats: vec![],
+                with_errors: vec![],
+                with_errors_reads: AtomicUsize::new(0),
+                states: Arc::clone(&states),
+            }),
+            Arc::new(MockProviderSettingsStore { providers: vec![] }),
+            Arc::new(asset_repo),
+            Arc::new(NoopActivityRepository),
+            Arc::new(MockSecretStore),
+        )
+        .await
+        .unwrap();
+
+        // FX pairs never appear in holdings.
+        service
+            .update_position_status_from_holdings(&HashMap::new())
+            .await
+            .unwrap();
+
+        let stored = states.lock().unwrap().get(&asset_id).cloned().unwrap();
+        // Bound so the mutex guard is dropped before returning.
+        stored
+    }
+
+    #[tokio::test]
+    async fn test_update_position_status_reactivates_market_fx_with_stale_closed_date() {
+        let stored = run_position_status_for_fx(
+            QuoteMode::Market,
+            false,
+            Some(NaiveDate::from_ymd_opt(2026, 1, 1).unwrap()),
+        )
+        .await;
+
+        assert!(stored.is_active);
+        assert!(stored.position_closed_date.is_none());
+        assert_eq!(
+            stored.sync_priority,
+            SyncCategory::Active.default_priority()
+        );
+    }
+
+    #[tokio::test]
+    async fn test_update_position_status_never_closes_active_fx() {
+        let stored = run_position_status_for_fx(QuoteMode::Market, true, None).await;
+
+        assert!(stored.is_active);
+        assert!(stored.position_closed_date.is_none());
+    }
+
+    #[tokio::test]
+    async fn test_update_position_status_leaves_manual_fx_untouched() {
+        let closed = Some(NaiveDate::from_ymd_opt(2026, 1, 1).unwrap());
+        let stored = run_position_status_for_fx(QuoteMode::Manual, false, closed).await;
+
+        assert!(!stored.is_active);
+        assert_eq!(stored.position_closed_date, closed);
     }
 
     #[tokio::test]

@@ -71,7 +71,7 @@ fn seed_portfolio(conn: &rusqlite::Connection) {
             cost_basis, net_contribution, cash_balance_base, investment_market_value_base,
             total_value_base, cost_basis_base, net_contribution_base, external_inflow_base,
             external_outflow_base, performance_eligible_value_base, calculated_at,
-            external_flow_source, value_status, basis_status
+            external_flow_source_base, value_status_base, basis_status_base
          ) SELECT id, id, '2026-09-01', 'USD', 'CAD', '1.3', '1', '2', '3',
             '4', '5', '6', '7', '8', '9', '10', '11', '12', '13',
             '2026-09-01T12:00:00Z', 'ACTIVITY', 'PARTIAL', 'COMPLETE'

@@ -1675,6 +1675,36 @@ mod migration_tests {
     }
 
     #[test]
+    fn account_performance_marks_foreign_history_and_keeps_base_rows() {
+        let conn = RusqliteConnection::open_in_memory().unwrap();
+        conn.execute_batch("CREATE TABLE accounts(id TEXT PRIMARY KEY, is_archived INTEGER);
+          INSERT INTO accounts VALUES('foreign',0),('base',0),('archived',1),('holdings',0);
+          CREATE TABLE daily_account_valuation(account_id TEXT,account_currency TEXT,base_currency TEXT,
+              external_flow_source TEXT DEFAULT 'CASH_AMOUNT', value_status TEXT DEFAULT 'UNAVAILABLE', basis_status TEXT DEFAULT 'UNKNOWN');
+          CREATE TABLE projection_state(scope TEXT PRIMARY KEY,dirty_from TEXT,version INTEGER);
+          INSERT INTO daily_account_valuation(account_id,account_currency,base_currency) VALUES
+            ('foreign','USD','CAD'),('foreign','USD','CAD'),('base','CAD','CAD'),('archived','USD','CAD'),('holdings','GBP','CAD');
+          INSERT INTO projection_state VALUES('foreign','2025-01-01',5);").unwrap();
+        conn.execute_batch(include_str!(
+            "../../migrations/2026-12-15-000001_account_performance/up.sql"
+        ))
+        .unwrap();
+        let count = |sql| conn.query_row(sql, [], |r| r.get::<_, i64>(0)).unwrap();
+        assert_eq!(count("SELECT COUNT(*) FROM daily_account_valuation WHERE external_flow_source_base='CASH_AMOUNT' AND value_status_base='UNAVAILABLE' AND basis_status_base='UNKNOWN' AND external_flow_source IS NULL AND value_status IS NULL AND basis_status IS NULL AND external_inflow IS NULL AND external_outflow IS NULL AND performance_cost_basis IS NULL"),5);
+        assert_eq!(count("SELECT COUNT(*) FROM projection_state"), 2);
+        assert_eq!(count("SELECT version FROM projection_state WHERE scope='foreign' AND dirty_from='0001-01-01'"),6);
+        assert_eq!(
+            count("SELECT COUNT(*) FROM projection_state WHERE scope='holdings'"),
+            1
+        );
+        conn.execute_batch(include_str!(
+            "../../migrations/2026-12-15-000001_account_performance/down.sql"
+        ))
+        .unwrap();
+        assert_eq!(count("SELECT COUNT(*) FROM daily_account_valuation WHERE value_status='UNAVAILABLE' AND basis_status='UNKNOWN' AND external_flow_source='CASH_AMOUNT'"),5);
+    }
+
+    #[test]
     fn lot_disposals_migration_clears_generated_data() {
         let mut conn = SqliteConnection::establish(":memory:").unwrap();
         conn.batch_execute(
