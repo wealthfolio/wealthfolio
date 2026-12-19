@@ -1,6 +1,6 @@
 //! Canonical (typed, ordered, validated) facts produced by `normalize`.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use chrono::{DateTime, NaiveDate, Utc};
 use rust_decimal::Decimal;
@@ -292,6 +292,10 @@ impl TransferPair {
 pub struct TransferPairs {
     pub(crate) by_group: BTreeMap<String, TransferPair>,
     group_by_activity: BTreeMap<ActivityId, String>,
+    /// Legs of a valid pair that is not resolved yet because at least one of
+    /// them is pending.
+    #[serde(default)]
+    pub(crate) settling: BTreeSet<ActivityId>,
 }
 
 impl TransferPairs {
@@ -312,6 +316,11 @@ impl TransferPairs {
         self.group_by_activity
             .get(activity)
             .and_then(|group| self.by_group.get(group))
+    }
+
+    /// Whether this leg's counterpart is known but not posted yet.
+    pub(crate) fn is_settling(&self, activity: &ActivityId) -> bool {
+        self.settling.contains(activity)
     }
 }
 
