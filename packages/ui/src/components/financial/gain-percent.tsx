@@ -1,6 +1,11 @@
 import * as React from "react";
 import { cn } from "../../lib/utils";
-import { isShortenedPercent, percentNumberFormat, type PercentFormatOptions } from "../../lib/formatting";
+import {
+  canAnimateNumber,
+  isShortenedPercent,
+  percentNumberFormat,
+  type PercentFormatOptions,
+} from "../../lib/formatting";
 import { useLocalizationSettings, useNumberFormatting } from "../formatting-provider";
 
 type GainPercentVariant = "text" | "badge";
@@ -59,14 +64,7 @@ function AnimatedNumber({
     });
   }, []);
 
-  // NumberFlow can't draw scientific notation, leaves out digits that aren't 0-9 (ar-EG),
-  // and lays its parts out left to right, which reverses a figure with an Arabic unit.
-  const isDrawable =
-    format.notation !== "scientific" &&
-    format.notation !== "engineering" &&
-    new Intl.NumberFormat(locale).resolvedOptions().numberingSystem === "latn" &&
-    !/\p{Script=Arabic}/u.test(fallback);
-  if (!NumberFlow || !isDrawable) {
+  if (!NumberFlow || !canAnimateNumber(locale, format, fallback)) {
     return <span>{fallback}</span>;
   }
 
