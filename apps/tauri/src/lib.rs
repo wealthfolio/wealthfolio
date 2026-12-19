@@ -533,6 +533,8 @@ pub fn run() {
             // Institution commands
             commands::institutions::get_institutions,
             commands::institutions::create_institution,
+            commands::institutions::rename_institution,
+            commands::institutions::delete_institution,
             // Alternative asset commands
             commands::alternative_assets::create_alternative_asset,
             commands::alternative_assets::update_alternative_asset_valuation,

@@ -16,6 +16,7 @@ import { AccountType } from "@/lib/types";
 import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
 import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { useState } from "react";
 import { MemoryRouter } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { AccountsSummary } from "./accounts-summary";
@@ -34,6 +35,30 @@ vi.mock("@/hooks/use-current-account-valuations", () => ({
   useCurrentAccountValuations: vi.fn(),
 }));
 
+const mockInstitutionNames = vi.hoisted(() => new Map<string, string>());
+vi.mock("@/hooks/use-institutions", () => ({
+  useInstitutionNames: () => ({ names: mockInstitutionNames, isLoading: false }),
+}));
+
+vi.mock("@/hooks/use-name-comparator", () => ({
+  useNameComparator: () => (a: string, b: string) => a.localeCompare(b),
+}));
+
+// The dialog has its own test.
+vi.mock("./account-order-dialog", () => ({
+  AccountOrderDialog: ({
+    accounts,
+    onSave,
+  }: {
+    accounts: Account[];
+    onSave: (ids: string[]) => Promise<void>;
+  }) => (
+    <button onClick={() => void onSave(accounts.map(({ id }) => id).reverse())}>
+      {`reorder:${accounts.map(({ name }) => name).join(",")}`}
+    </button>
+  ),
+}));
+
 vi.mock("@/lib/settings-provider", () => ({
   useSettingsContext: vi.fn(),
 }));
@@ -45,6 +70,16 @@ vi.mock("@tanstack/react-query", () => ({
 }));
 
 vi.mock("@wealthfolio/ui", () => ({
+  usePersistentState: (key: string, initial: unknown) => {
+    const [value, setValue] = useState(() => JSON.parse(localStorage.getItem(key) ?? "null"));
+    return [
+      value ?? initial,
+      (next: unknown) => {
+        localStorage.setItem(key, JSON.stringify(next));
+        setValue(next);
+      },
+    ];
+  },
   PrivacyAmount: ({ value, currency }: { value: number; currency: string }) => (
     <span>{`value:${currency}:${value}`}</span>
   ),
@@ -73,10 +108,27 @@ vi.mock("@wealthfolio/ui/components/ui/icons", () => ({
   Icons: {
     ChevronDown: () => <span>chevron-down</span>,
     ChevronRight: () => <span>chevron-right</span>,
-    ListCollapse: () => <span>list-collapse</span>,
-    Group: () => <span>group</span>,
+    ListFilter: () => <span>list-filter</span>,
+    Folder: () => <span>folder</span>,
+    Briefcase: () => <span>briefcase</span>,
+    DollarSign: () => <span>dollar</span>,
+    CreditCard: () => <span>credit-card</span>,
+    Bitcoin: () => <span>bitcoin</span>,
+    Wallet: () => <span>wallet</span>,
     AlertTriangle: () => <span>alert-triangle</span>,
   },
+}));
+
+vi.mock("@wealthfolio/ui/components/ui/popover", () => ({
+  Popover: ({ children }: { children: React.ReactNode }) => <>{children}</>,
+  PopoverTrigger: () => null,
+  PopoverContent: ({ children }: { children: React.ReactNode }) => <>{children}</>,
+}));
+
+vi.mock("@/components/institution-logo", () => ({
+  InstitutionLogo: ({ institution }: { institution: { id: string } }) => (
+    <span>{`logo:${institution.id}`}</span>
+  ),
 }));
 
 vi.mock("@wealthfolio/ui/components/ui/separator", () => ({
@@ -98,6 +150,7 @@ const mockUseAccounts = vi.mocked(useAccounts);
 const mockUseCurrentAccountValuations = vi.mocked(useCurrentAccountValuations);
 const mockUseSettingsContext = vi.mocked(useSettingsContext);
 const mockUseQuery = vi.mocked(useQuery);
+const mockUpdateSettings = vi.fn().mockResolvedValue(undefined);
 
 const mockSettings: Settings = {
   theme: "light",
@@ -263,7 +316,9 @@ function renderAccountsSummary({
   performanceByAccountId = {},
   performanceByScopeKey = {},
   isPerformanceLoading = false,
+  accountOrder,
 }: {
+  accountOrder?: string[];
   accountIds?: string[];
   accounts: Account[];
   valuations: AccountValuation[];
@@ -273,14 +328,12 @@ function renderAccountsSummary({
   isPerformanceLoading?: boolean;
 }) {
   mockUseSettingsContext.mockReturnValue({
-    settings: mockSettings,
+    settings: { ...mockSettings, accountOrder },
     isLoading: false,
     isError: false,
     updateBaseCurrency: vi.fn(),
-    updateSettings: vi.fn(),
+    updateSettings: mockUpdateSettings,
     refetch: vi.fn(),
-    accountsGrouped: true,
-    setAccountsGrouped: vi.fn(),
   } as unknown as ReturnType<typeof useSettingsContext>);
 
   mockUseAccounts.mockReturnValue({
@@ -384,6 +437,86 @@ function getLastPerformanceQueryPlaceholderData(): unknown {
 describe("AccountsSummary", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    localStorage.clear();
+    mockInstitutionNames.clear();
+  });
+
+  describe("view menu", () => {
+    const rowNames = () =>
+      screen.getAllByRole("heading", { level: 3 }).map((heading) => heading.textContent);
+    const option = (name: string) => screen.getByRole("button", { name });
+    const view = (props: Partial<Parameters<typeof renderAccountsSummary>[0]> = {}) =>
+      renderAccountsSummary({
+        accounts: [
+          createAccount({ id: "ira", name: "IRA", group: "Retirement", platformId: "bank-a" }),
+          createAccount({ id: "cash", name: "Cash", platformId: "bank-a" }),
+          createAccount({ id: "roth", name: "Roth", group: "Retirement", platformId: "bank-b" }),
+          createAccount({ id: "wallet", name: "Wallet" }),
+        ],
+        valuations: [
+          createValuation({ accountId: "ira", totalValue: 100 }),
+          createValuation({ accountId: "cash", totalValue: 300 }),
+          createValuation({ accountId: "roth", totalValue: 50 }),
+          createValuation({ accountId: "wallet", totalValue: 400 }),
+        ],
+        ...props,
+      });
+
+    it("groups by institution, keeps accounts without one on their own, and remembers it", async () => {
+      const user = userEvent.setup();
+      mockInstitutionNames.set("bank-a", "Alpha Bank").set("bank-b", "Beta Bank");
+      const { unmount } = view();
+      expect(rowNames()).toEqual(["Retirement", "Wallet", "Cash"]);
+      expect(option("Account group")).toHaveAttribute("aria-pressed", "true");
+
+      await user.click(option("Institution"));
+      expect(rowNames()).toEqual(["Alpha Bank", "Beta Bank", "Wallet"]);
+      expect(screen.getByText("logo:bank-a")).toBeInTheDocument();
+      expect(getLastPerformanceScopes()).toEqual([
+        { accountIds: ["ira", "cash"] },
+        { accountIds: ["roth"] },
+        { accountIds: ["wallet"] },
+      ]);
+
+      unmount();
+      view();
+      expect(rowNames()).toEqual(["Alpha Bank", "Beta Bank", "Wallet"]);
+    });
+
+    it("lists every account when nothing groups them", async () => {
+      const user = userEvent.setup();
+      view();
+      await user.click(option("None"));
+      expect(rowNames()).toEqual(["Wallet", "Cash", "IRA", "Roth"]);
+    });
+
+    it("sorts groups, the accounts in them and the others by name", async () => {
+      const user = userEvent.setup();
+      view();
+      await user.click(option("Name"));
+      await user.click(screen.getByText("Retirement"));
+      expect(rowNames()).toEqual(["Retirement", "IRA", "Roth", "Cash", "Wallet"]);
+    });
+
+    it("follows the user's order, with a group at its first account and new accounts last", async () => {
+      const user = userEvent.setup();
+      view({ accountOrder: ["cash", "roth", "ira"] });
+      await user.click(option("Custom"));
+      await user.click(screen.getByText("Retirement"));
+      expect(rowNames()).toEqual(["Cash", "Retirement", "Roth", "IRA", "Wallet"]);
+    });
+
+    it("saves a new order for every visible account and then shows it", async () => {
+      const user = userEvent.setup();
+      view({ accountIds: ["cash"], accountOrder: ["roth"] });
+      await user.click(option("Reorder accounts…"));
+      await user.click(screen.getByText(/^reorder:/));
+      expect(screen.getByText("reorder:Roth,Wallet,Cash,IRA")).toBeInTheDocument();
+      expect(mockUpdateSettings).toHaveBeenCalledWith({
+        accountOrder: ["ira", "cash", "wallet", "roth"],
+      });
+      expect(option("Custom")).toHaveAttribute("aria-pressed", "true");
+    });
   });
 
   it("keeps a group total unavailable while retaining complete local balances", async () => {

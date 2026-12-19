@@ -1,0 +1,62 @@
+import { Avatar, AvatarFallback, AvatarImage } from "@wealthfolio/ui/components/ui/avatar";
+
+import { EntityImageDialog } from "@/components/entity-image/entity-image-dialog";
+import { useEntityImage } from "@/lib/entity-image-registry";
+import { institutionName } from "@/lib/institution";
+import type { Institution } from "@/lib/types";
+import { cn } from "@/lib/utils";
+
+/** An institution's uploaded logo, else its initial. Never a remote logo. */
+export function InstitutionLogo({
+  institution,
+  src,
+  className,
+}: {
+  institution: Pick<Institution, "id" | "name">;
+  src?: string;
+  className?: string;
+}) {
+  const uploaded = useEntityImage({
+    entityType: "platform",
+    entityId: institution.id,
+    role: "logo",
+  });
+  const image = src ?? uploaded.dataUri;
+  return (
+    <Avatar className={cn("shrink-0 rounded-lg", className)}>
+      {image ? <AvatarImage src={image} alt="" className="bg-white object-contain p-1" /> : null}
+      <AvatarFallback className="bg-muted text-muted-foreground rounded-lg">
+        {institutionName(institution).charAt(0).toUpperCase()}
+      </AvatarFallback>
+    </Avatar>
+  );
+}
+
+export function InstitutionLogoDialog({
+  institution,
+  onClose,
+}: {
+  institution: Institution;
+  onClose: () => void;
+}) {
+  return (
+    <EntityImageDialog
+      open
+      onOpenChange={(open) => !open && onClose()}
+      entityType="platform"
+      entityId={institution.id}
+      role="logo"
+      description={institutionName(institution)}
+      renderCurrent={(className) => (
+        <InstitutionLogo institution={institution} className={cn("rounded-full", className)} />
+      )}
+      renderCandidate={(src, className) => (
+        <InstitutionLogo
+          institution={institution}
+          src={src}
+          className={cn("rounded-full", className)}
+        />
+      )}
+    />
+  );
+}

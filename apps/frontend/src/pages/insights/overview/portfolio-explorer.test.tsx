@@ -23,6 +23,10 @@ vi.mock("@/hooks/use-accounts-simple-performance", () => ({
   useAccountsSimplePerformance: () => ({ data: [] }),
 }));
 
+vi.mock("@/hooks/use-institutions", () => ({
+  useInstitutionNames: () => ({ names: new Map([["bank", "My Bank"]]), isLoading: false }),
+}));
+
 function category(categoryId: string, categoryName: string, value = 100): CategoryAllocation {
   return { categoryId, categoryName, value, percentage: value, color: "#123456" };
 }
@@ -265,4 +269,29 @@ describe("PortfolioExplorer collapsed row counts", () => {
       }
     },
   );
+
+  it("groups the accounts by institution when chosen", async () => {
+    localStorage.clear();
+    const accounts = [
+      { id: "a", name: "Checking", group: "Daily", platformId: "bank" },
+      { id: "b", name: "Savings", platformId: "bank" },
+      { id: "c", name: "Wallet" },
+    ] as Account[];
+    await setup(allocations(), {
+      language: "en",
+      accounts,
+      accountValuations: accounts.map(({ id }) => ({ accountId: id, totalValueBase: 100 })),
+    });
+    expect(screen.queryByRole("button", { name: "accounts_view.group_by" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Accounts" }));
+    expect(screen.getByRole("button", { name: /^Daily/ })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "accounts_view.group_by" }));
+    fireEvent.click(await screen.findByRole("button", { name: "institution" }));
+    fireEvent.click(await screen.findByRole("button", { name: /^My Bank/ }));
+    expect(screen.getByText("Checking")).toBeInTheDocument();
+    expect(screen.getByText("Savings")).toBeInTheDocument();
+    expect(screen.queryByText("Daily")).toBeNull();
+    localStorage.clear();
+  });
 });

@@ -10,10 +10,10 @@ use crate::schema::{accounts, assets};
 use wealthfolio_core::assets::AssetKind;
 use wealthfolio_core::errors::Result;
 use wealthfolio_core::settings::{
-    Settings, SettingsRepositoryTrait, SettingsUpdate, CURRENCY_FORMATTING_REGIONS_KEY,
-    DEFAULT_FONT, DEFAULT_GAIN_COLORS, DEFAULT_RETURN_METRIC, DEFAULT_THEME_ID, GAIN_COLORS,
-    GAIN_COLORS_KEY, INSIGHTS_OVERVIEW_LAYOUT_KEY, RISK_FREE_RATE_PERCENT_KEY, TEXT_SIZE_KEY,
-    THEME_ID_KEY,
+    Settings, SettingsRepositoryTrait, SettingsUpdate, ACCOUNT_ORDER_KEY,
+    CURRENCY_FORMATTING_REGIONS_KEY, DEFAULT_FONT, DEFAULT_GAIN_COLORS, DEFAULT_RETURN_METRIC,
+    DEFAULT_THEME_ID, GAIN_COLORS, GAIN_COLORS_KEY, INSIGHTS_OVERVIEW_LAYOUT_KEY,
+    RISK_FREE_RATE_PERCENT_KEY, TEXT_SIZE_KEY, THEME_ID_KEY,
 };
 
 pub struct SettingsRepository {
@@ -79,6 +79,9 @@ impl SettingsRepositoryTrait for SettingsRepository {
                 }
                 INSIGHTS_OVERVIEW_LAYOUT_KEY => {
                     settings.insights_overview_layout = serde_json::from_str(&value).ok();
+                }
+                ACCOUNT_ORDER_KEY => {
+                    settings.account_order = serde_json::from_str(&value).unwrap_or_default();
                 }
                 _ => {} // Ignore unknown settings
             }
@@ -271,6 +274,16 @@ impl SettingsRepositoryTrait for SettingsRepository {
                     tx.update(&AppPreferenceDB(&row))?;
                 }
 
+                if let Some(ref account_order) = settings.account_order {
+                    diesel::replace_into(app_settings)
+                        .values(&AppSettingDB {
+                            setting_key: ACCOUNT_ORDER_KEY.to_string(),
+                            setting_value: serde_json::to_string(account_order)?,
+                        })
+                        .execute(tx.conn())
+                        .map_err(StorageError::from)?;
+                }
+
                 Ok(())
             })
             .await
@@ -416,6 +429,28 @@ mod tests {
                 .unwrap()["hiddenWidgets"],
             json!([])
         );
+    }
+
+    #[tokio::test]
+    async fn account_order_round_trips_without_syncing() {
+        use crate::schema::sync_outbox;
+        let (repo, _dir) = setup().await;
+        assert!(repo.get_settings().unwrap().account_order.is_empty());
+        let update: SettingsUpdate =
+            serde_json::from_value(json!({"accountOrder": ["b", "a"]})).unwrap();
+        repo.update_settings(&update).await.unwrap();
+        let theme_update = serde_json::from_value(json!({"theme": "dark"})).unwrap();
+        repo.update_settings(&theme_update).await.unwrap();
+        assert_eq!(repo.get_settings().unwrap().account_order, ["b", "a"]);
+
+        let mut conn = get_connection(&repo.pool).unwrap();
+        let outbox: i64 = sync_outbox::table.count().get_result(&mut conn).unwrap();
+        assert_eq!(outbox, 0, "Account ids can differ between paired devices");
+
+        repo.update_setting(ACCOUNT_ORDER_KEY, "not json")
+            .await
+            .unwrap();
+        assert!(repo.get_settings().unwrap().account_order.is_empty());
     }
 
     #[tokio::test]

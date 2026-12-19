@@ -4,6 +4,19 @@ import { isValuationComplete } from "@/lib/valuation";
 
 import { calculatePerformanceSummaries, performanceSummaryScopeKey } from "@/adapters";
 import { useAccounts } from "@/hooks/use-accounts";
+import { AccountTypeIconTile, IconTile } from "@/components/account-type-icon";
+import { InstitutionLogo } from "@/components/institution-logo";
+import {
+  ViewMenu,
+  ViewMenuAction,
+  ViewMenuOptions,
+  ViewMenuSeparator,
+} from "@/components/view-menu";
+import { useInstitutionNames } from "@/hooks/use-institutions";
+import { useNameComparator } from "@/hooks/use-name-comparator";
+import { usePersistentState } from "@/hooks/use-persistent-state";
+import { accountGroupOf, type AccountGroup, type AccountGrouping } from "@/lib/account-grouping";
+import { accountRanks } from "@/lib/account-order";
 import { useCurrentAccountValuations } from "@/hooks/use-current-account-valuations";
 import { AccountPurpose } from "@/lib/constants";
 import { returnViewName, returnViewShortName } from "@/components/return-percent";
@@ -16,6 +29,7 @@ import type {
   Account,
   CurrentAccountValuation,
   DateRange,
+  Institution,
   PerformanceResult,
   PerformanceSummaryMap,
   PerformanceSummaryScope,
@@ -24,7 +38,6 @@ import type {
 import { ACCOUNT_PERFORMANCE_PENDING } from "@/lib/backend-error";
 import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
 import { GainAmount, GainPercent, PrivacyAmount } from "@wealthfolio/ui";
-import { Button } from "@wealthfolio/ui/components/ui/button";
 import { Icons } from "@wealthfolio/ui/components/ui/icons";
 import { Separator } from "@wealthfolio/ui/components/ui/separator";
 import { Skeleton } from "@wealthfolio/ui/components/ui/skeleton";
@@ -37,6 +50,9 @@ import { Alert, AlertDescription, AlertTitle } from "@wealthfolio/ui/components/
 import { cardSurfaceClassName } from "@wealthfolio/ui/components/ui/card";
 import { statusSurfaceVariants } from "@wealthfolio/ui/components/ui/status-surface";
 import { cn } from "@/lib/utils";
+import { AccountOrderDialog } from "./account-order-dialog";
+
+type AccountSorting = "value" | "name" | "custom";
 
 interface AccountSummaryDisplayData {
   isBaseUnavailable?: boolean;
@@ -55,9 +71,12 @@ interface AccountSummaryDisplayData {
   isPerformancePending?: boolean;
   accountId?: string;
   accountType?: string;
-  accountGroup?: string | null;
+  platformId?: string | null;
   trackingMode?: TrackingMode;
   isGroup?: boolean;
+  groupKey?: string;
+  /** The institution a group stands for, when accounts are grouped by it. */
+  groupInstitution?: Pick<Institution, "id" | "name">;
   isActive?: boolean;
   accountCount?: number;
   accounts?: AccountSummaryDisplayData[];
@@ -118,9 +137,40 @@ function keepFiguresWhilePending(
   return kept;
 }
 
-function getDashboardAccountPerformanceScopes(
+interface GroupedAccounts {
+  groups: { group: AccountGroup; accounts: Account[] }[];
+  standalone: Account[];
+}
+
+/**
+ * Hidden accounts still count toward their group's totals, so a group holds every
+ * account in it. Only visible accounts, and groups with one, get a row, and therefore
+ * a performance scope, of their own.
+ */
+function groupAccounts(
   accounts: Account[],
-  accountsGrouped: boolean,
+  groupOf: (account: Account) => AccountGroup | null,
+): GroupedAccounts {
+  const groups = new Map<string, { group: AccountGroup; accounts: Account[] }>();
+  const standalone: Account[] = [];
+  for (const account of accounts) {
+    const group = groupOf(account);
+    if (!group) {
+      if (account.isActive) standalone.push(account);
+      continue;
+    }
+    const entry = groups.get(group.key) ?? { group, accounts: [] };
+    entry.accounts.push(account);
+    groups.set(group.key, entry);
+  }
+  return {
+    groups: [...groups.values()].filter((entry) => entry.accounts.some((a) => a.isActive)),
+    standalone,
+  };
+}
+
+function getDashboardAccountPerformanceScopes(
+  { groups, standalone }: GroupedAccounts,
   expandedGroups: Record<string, boolean>,
   baseCurrency: string,
 ): PerformanceSummaryScope[] {
@@ -134,48 +184,26 @@ function getDashboardAccountPerformanceScopes(
       accountReportingCurrency(account, baseCurrency),
     );
 
-  if (!accountsGrouped) {
-    accounts.filter((account) => account.isActive).forEach(addAccountScope);
-    return scopes;
-  }
-
-  // Hidden accounts still count toward their group's totals, so groups are bucketed over
-  // every non-archived account. Only visible accounts get a row, and therefore a scope, of
-  // their own.
-  const groupedAccounts = new Map<string, Account[]>();
-  const standaloneAccounts: Account[] = [];
-
-  for (const account of accounts) {
-    const groupName = account.group ?? "Uncategorized";
-    if (groupName === "Uncategorized") {
-      if (account.isActive) standaloneAccounts.push(account);
-      continue;
-    }
-
-    groupedAccounts.set(groupName, [...(groupedAccounts.get(groupName) ?? []), account]);
-  }
-
-  for (const [groupName, groupAccounts] of groupedAccounts) {
-    if (!groupAccounts.some((account) => account.isActive)) continue;
-
+  for (const { group, accounts } of groups) {
     addPerformanceScope(
       scopes,
       seenScopeKeys,
-      groupAccounts.map((account) => account.id),
+      accounts.map((account) => account.id),
     );
 
-    if (expandedGroups[groupName]) {
-      groupAccounts.filter((account) => account.isActive).forEach(addAccountScope);
+    if (expandedGroups[group.key]) {
+      accounts.filter((account) => account.isActive).forEach(addAccountScope);
     }
   }
 
-  standaloneAccounts.forEach(addAccountScope);
+  standalone.forEach(addAccountScope);
 
   return scopes;
 }
 
 const AccountSummarySkeleton = () => (
   <div className="flex w-full items-center justify-between gap-3">
+    <Skeleton className="size-9 shrink-0 rounded-lg" />
     <div className="flex min-w-0 flex-1 flex-col gap-1 md:gap-1.5">
       <Skeleton className="h-5 w-40 rounded md:h-6" />
       <Skeleton className="h-4 w-32 rounded md:h-4" />
@@ -191,6 +219,8 @@ const AccountSummarySkeleton = () => (
     </div>
   </div>
 );
+
+const tileClassName = "size-9 rounded-lg [&>svg]:size-5";
 
 // Keep account cards free of backdrop filters: WebKitGTK 2.54.1 can hang
 // as their count grows (https://bugs.webkit.org/show_bug.cgi?id=327701).
@@ -228,7 +258,7 @@ const AccountSummaryComponent = React.memo(
 
       if (isGroup) {
         return (
-          <div className="flex w-full items-center justify-between gap-3 rounded-lg p-3 md:p-4">
+          <div className="flex w-full items-center justify-between gap-3 rounded-lg px-4 py-3 md:px-5 md:py-4">
             {skeletonContent}
           </div>
         );
@@ -355,9 +385,21 @@ const AccountSummaryComponent = React.memo(
 
     const content = (
       <>
+        {item.groupInstitution ? (
+          <InstitutionLogo institution={item.groupInstitution} className="size-9" />
+        ) : isGroup ? (
+          <IconTile icon={Icons.Folder} className={tileClassName} />
+        ) : (
+          <AccountTypeIconTile
+            accountType={item.accountType}
+            accountId={accountId}
+            platformId={item.platformId}
+            className={tileClassName}
+          />
+        )}
         <div className="flex min-w-0 flex-1 flex-col gap-1 md:gap-1.5">
           <h3 className="flex items-center gap-1.5 text-base leading-tight font-semibold">
-            <span className="truncate">{name}</span>
+            <span className="min-w-0 break-words">{name}</span>
             {shouldShowWarning && (
               <Tooltip>
                 <TooltipTrigger
@@ -421,7 +463,7 @@ const AccountSummaryComponent = React.memo(
       return (
         <div
           onClick={onToggle}
-          className="flex w-full cursor-pointer items-center justify-between gap-3 rounded-lg p-3 transition-colors duration-150 md:p-4"
+          className="flex w-full cursor-pointer items-center justify-between gap-3 rounded-lg px-4 py-3 transition-colors duration-150 md:px-5 md:py-4"
         >
           {content}
         </div>
@@ -481,7 +523,21 @@ export const AccountsSummary = React.memo(
     isLoadingCurrentValuations?: boolean;
   }) => {
     const { t } = useTranslation();
-    const { accountsGrouped, setAccountsGrouped, settings } = useSettingsContext();
+    const { settings, updateSettings } = useSettingsContext();
+    const compareNames = useNameComparator();
+    const [grouping, setGrouping] = usePersistentState<AccountGrouping>(
+      "dashboard-accounts-group-by",
+      "group",
+    );
+    const [sorting, setSorting] = usePersistentState<AccountSorting>(
+      "dashboard-accounts-sort-by",
+      "value",
+    );
+    const [menuOpen, setMenuOpen] = useState(false);
+    const [reordering, setReordering] = useState(false);
+    const { names: institutionNames, isLoading: isLoadingInstitutions } = useInstitutionNames(
+      grouping === "institution",
+    );
     const { returnView } = useReturnMethod();
     const queryClient = useQueryClient();
     const [expandedGroups, setExpandedGroups] = useState<Record<string, boolean>>({});
@@ -501,6 +557,12 @@ export const AccountsSummary = React.memo(
           ? allAccounts
           : allAccounts.filter((account) => selectedAccountIds.includes(account.id)),
       [allAccounts, selectedAccountIds],
+    );
+
+    const groupedAccounts = useMemo(
+      () =>
+        groupAccounts(accounts, (account) => accountGroupOf(account, grouping, institutionNames)),
+      [accounts, grouping, institutionNames],
     );
 
     const accountIds = useMemo(() => accounts?.map((acc) => acc.id) ?? [], [accounts]);
@@ -525,12 +587,11 @@ export const AccountsSummary = React.memo(
     const reportingBaseCurrency = settings?.baseCurrency ?? "USD";
     const performanceScopes = useMemo((): PerformanceSummaryScope[] => {
       return getDashboardAccountPerformanceScopes(
-        accounts,
-        accountsGrouped,
+        groupedAccounts,
         expandedGroups,
         reportingBaseCurrency,
       );
-    }, [accounts, accountsGrouped, expandedGroups, reportingBaseCurrency]);
+    }, [groupedAccounts, expandedGroups, reportingBaseCurrency]);
     const shouldFetchPerformance = datesReady && performanceScopes.length > 0;
 
     const {
@@ -584,7 +645,7 @@ export const AccountsSummary = React.memo(
             totalGainLossPercent: null,
             accountId: acc.id,
             accountType: acc.accountType,
-            accountGroup: acc.group ?? null,
+            platformId: acc.platformId,
             trackingMode: acc.trackingMode,
             isGroup: false,
             isActive: acc.isActive,
@@ -616,7 +677,7 @@ export const AccountsSummary = React.memo(
           isPerformancePending: isPerformancePending(perf),
           accountId: acc.id,
           accountType: acc.accountType,
-          accountGroup: acc.group ?? null,
+          platformId: acc.platformId,
           trackingMode: acc.trackingMode,
           isGroup: false,
           isActive: acc.isActive,
@@ -630,15 +691,39 @@ export const AccountsSummary = React.memo(
       settings?.baseCurrency,
     ]);
 
-    const toggleGroup = useCallback((groupName: string) => {
+    const rankOf = useMemo(() => accountRanks(settings?.accountOrder ?? []), [settings]);
+
+    const compareRows = useMemo(() => {
+      const byValue = (a: AccountSummaryDisplayData, b: AccountSummaryDisplayData) =>
+        Number(b.totalValueBaseCurrency) - Number(a.totalValueBaseCurrency);
+      // A group takes the place of its first account.
+      const rank = (item: AccountSummaryDisplayData): number =>
+        item.accounts
+          ? Math.min(...item.accounts.map(rank))
+          : item.accountId
+            ? rankOf(item.accountId)
+            : 0;
+      switch (sorting) {
+        case "name":
+          return (a: AccountSummaryDisplayData, b: AccountSummaryDisplayData) =>
+            compareNames(a.accountName, b.accountName);
+        case "custom":
+          return (a: AccountSummaryDisplayData, b: AccountSummaryDisplayData) =>
+            rank(a) - rank(b) || byValue(a, b);
+        default:
+          return byValue;
+      }
+    }, [sorting, compareNames, rankOf]);
+
+    const toggleGroup = useCallback((groupKey: string) => {
       setExpandedGroups((prev) => ({
         ...prev,
-        [groupName]: !prev[groupName],
+        [groupKey]: !prev[groupKey],
       }));
     }, []);
 
     const renderedContent = useMemo(() => {
-      if (isLoadingAccounts) {
+      if (isLoadingAccounts || isLoadingInstitutions) {
         return Array.from({ length: 4 }).map((_, index) => (
           <div
             key={`skeleton-${index}`}
@@ -697,38 +782,21 @@ export const AccountsSummary = React.memo(
 
       const isLoadingPerformance = isLoadingCurrentValuations || isLoadingPerformanceQueries;
 
-      if (accountsGrouped) {
-        const groups: Record<string, AccountSummaryDisplayData[]> = {};
-        const standaloneAccounts: AccountSummaryDisplayData[] = [];
+      const viewById = new Map(combinedAccountViews.map((view) => [view.accountId, view]));
+      const viewsOf = (members: Account[]) =>
+        members.flatMap((account) => viewById.get(account.id) ?? []);
 
-        combinedAccountViews.forEach((account) => {
-          const groupName = account.accountGroup ?? "Uncategorized";
-          if (groupName === "Uncategorized") {
-            if (account.isActive) standaloneAccounts.push(account);
-          } else {
-            if (!groups[groupName]) {
-              groups[groupName] = [];
-            }
-            groups[groupName].push(account);
-          }
-        });
-
-        const actualGroups: AccountSummaryDisplayData[] = [];
-
-        Object.entries(groups).forEach(([groupName, groupAccounts]) => {
-          const visibleAccounts = groupAccounts.filter((account) => account.isActive);
-          if (visibleAccounts.length === 0) return;
-
-          const baseCurrency = groupAccounts[0]?.baseCurrency ?? settings?.baseCurrency ?? "USD";
+      const groupRows = groupedAccounts.groups.map(
+        ({ group, accounts: members }): AccountSummaryDisplayData => {
+          const memberViews = viewsOf(members);
+          const visibleAccounts = memberViews.filter((account) => account.isActive);
+          const baseCurrency = memberViews[0]?.baseCurrency ?? settings?.baseCurrency ?? "USD";
           // Totals span every group member, hidden included, so value and gain are computed
           // over the same set — and match the scope key emitted for this group.
-          const groupAccountIds = groupAccounts
-            .map((account) => account.accountId)
-            .filter((id): id is string => Boolean(id));
           const groupPerformance =
-            performanceSummaries?.[performanceSummaryScopeKey(groupAccountIds)];
+            performanceSummaries?.[performanceSummaryScopeKey(members.map(({ id }) => id))];
 
-          const totalValueBaseCurrency = groupAccounts.reduce(
+          const totalValueBaseCurrency = memberViews.reduce(
             (sum, acc) => sum + Number(acc.totalValueBaseCurrency),
             0,
           );
@@ -736,10 +804,15 @@ export const AccountsSummary = React.memo(
           const totalGainLossAmountBase = performancePeriodPnl(groupPerformance);
           const groupReturn = presentedReturn(groupPerformance, returnView);
 
-          actualGroups.push({
-            accountName: groupName,
-            isBaseUnavailable: groupAccounts.some((account) => account.isBaseUnavailable),
-            isAccountUnavailable: groupAccounts.some((account) => account.isBaseUnavailable),
+          return {
+            accountName: group.name,
+            groupKey: group.key,
+            groupInstitution:
+              grouping === "institution" && members[0].platformId
+                ? { id: members[0].platformId, name: group.name }
+                : undefined,
+            isBaseUnavailable: memberViews.some((account) => account.isBaseUnavailable),
+            isAccountUnavailable: memberViews.some((account) => account.isBaseUnavailable),
             totalValueBaseCurrency,
             baseCurrency,
             totalGainLossAmountBaseCurrency: totalGainLossAmountBase,
@@ -750,101 +823,84 @@ export const AccountsSummary = React.memo(
             totalGainLossAmountAccountCurrency: totalGainLossAmountBase,
             isGroup: true,
             accountCount: visibleAccounts.length,
-            accounts: visibleAccounts,
-            trackingMode: groupAccounts.every((account) => account.trackingMode === "HOLDINGS")
+            accounts: visibleAccounts.sort(compareRows),
+            trackingMode: memberViews.every((account) => account.trackingMode === "HOLDINGS")
               ? "HOLDINGS"
               : undefined,
             displayInAccountCurrency: false,
-          });
-        });
+          };
+        },
+      );
+      const standaloneRows = viewsOf(groupedAccounts.standalone);
 
-        actualGroups.sort(
-          (a, b) => Number(b.totalValueBaseCurrency) - Number(a.totalValueBaseCurrency),
-        );
-        standaloneAccounts.sort(
-          (a, b) => Number(b.totalValueBaseCurrency) - Number(a.totalValueBaseCurrency),
-        );
+      // Groups come first, except in the user's own order, which places each row.
+      const rows =
+        sorting === "custom"
+          ? [...groupRows, ...standaloneRows].sort(compareRows)
+          : [...groupRows.sort(compareRows), ...standaloneRows.sort(compareRows)];
 
+      return rows.map((row) => {
+        const { groupKey } = row;
+        if (!groupKey) {
+          return (
+            <AccountSummaryComponent
+              key={row.accountId}
+              item={row}
+              isLoadingValuation={isLoadingCurrentValuations}
+              isLoadingPerformance={isLoadingPerformance}
+              displayInAccountCurrency={row.accountCurrency !== row.baseCurrency}
+            />
+          );
+        }
+        const isExpanded = expandedGroups[groupKey];
         return (
-          <>
-            {actualGroups.map((group) => {
-              const isExpanded = expandedGroups[group.accountName];
-              const sortedAccounts = [...(group.accounts ?? [])].sort(
-                (a, b) => Number(b.totalValueBaseCurrency) - Number(a.totalValueBaseCurrency),
-              );
-
-              return (
-                <div
-                  key={group.accountName}
-                  className={cn(
-                    cardSurfaceClassName,
-                    "overflow-hidden transition-shadow duration-150 hover:shadow-md",
-                  )}
-                >
-                  <div className="cursor-pointer">
-                    <AccountSummaryComponent
-                      item={group}
-                      isExpanded={isExpanded}
-                      onToggle={() => toggleGroup(group.accountName)}
-                      isLoadingValuation={isLoadingCurrentValuations}
-                      isLoadingPerformance={isLoadingPerformanceQueries}
-                    />
-                  </div>
-                  {isExpanded && (
-                    <div className="border-border/50 border-t">
-                      <div className="divide-border/50 divide-y">
-                        {sortedAccounts.map((account) => (
-                          <div key={account.accountId} className="px-4 py-3 md:px-5 md:py-4">
-                            <AccountSummaryComponent
-                              item={account}
-                              isLoadingValuation={isLoadingCurrentValuations}
-                              isLoadingPerformance={isLoadingPerformance}
-                              displayInAccountCurrency={
-                                account.accountCurrency !== account.baseCurrency
-                              }
-                              isNested
-                            />
-                          </div>
-                        ))}
-                      </div>
-                    </div>
-                  )}
-                </div>
-              );
-            })}
-            {standaloneAccounts.map((account) => (
+          <div
+            key={groupKey}
+            className={cn(
+              cardSurfaceClassName,
+              "overflow-hidden transition-shadow duration-150 hover:shadow-md",
+            )}
+          >
+            <div className="cursor-pointer">
               <AccountSummaryComponent
-                key={account.accountId}
-                item={account}
+                item={row}
+                isExpanded={isExpanded}
+                onToggle={() => toggleGroup(groupKey)}
                 isLoadingValuation={isLoadingCurrentValuations}
-                isLoadingPerformance={isLoadingPerformance}
-                displayInAccountCurrency={account.accountCurrency !== account.baseCurrency}
+                isLoadingPerformance={isLoadingPerformanceQueries}
               />
-            ))}
-          </>
+            </div>
+            {isExpanded && (
+              <div className="border-border/50 border-t">
+                <div className="divide-border/50 divide-y">
+                  {row.accounts?.map((account) => (
+                    <div key={account.accountId} className="px-4 py-3 md:px-5 md:py-4">
+                      <AccountSummaryComponent
+                        item={account}
+                        isLoadingValuation={isLoadingCurrentValuations}
+                        isLoadingPerformance={isLoadingPerformance}
+                        displayInAccountCurrency={account.accountCurrency !== account.baseCurrency}
+                        isNested
+                      />
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+          </div>
         );
-      } else {
-        const sortedAccounts = combinedAccountViews
-          .filter((account) => account.isActive)
-          .sort((a, b) => Number(b.totalValueBaseCurrency) - Number(a.totalValueBaseCurrency));
-
-        return sortedAccounts.map((account) => (
-          <AccountSummaryComponent
-            key={account.accountId}
-            item={account}
-            isLoadingValuation={isLoadingCurrentValuations}
-            isLoadingPerformance={isLoadingPerformance}
-            displayInAccountCurrency={account.accountCurrency !== account.baseCurrency}
-          />
-        ));
-      }
+      });
     }, [
       combinedAccountViews,
       selectedAccountIds,
-      accountsGrouped,
+      groupedAccounts,
+      grouping,
+      sorting,
+      compareRows,
       expandedGroups,
       toggleGroup,
       isLoadingAccounts,
+      isLoadingInstitutions,
       isLoadingCurrentValuations,
       isLoadingPerformanceQueries,
       performanceSummaries,
@@ -855,29 +911,59 @@ export const AccountsSummary = React.memo(
       t,
     ]);
 
+    // Every visible account, also outside the selected portfolio, as they have one order.
+    const accountsToReorder = () => {
+      const values = new Map(
+        currentAccountValuations?.map((v) => [v.accountId, Number(v.totalValueBase)]),
+      );
+      return allAccounts
+        .filter((account) => account.isActive)
+        .sort(
+          (a, b) =>
+            rankOf(a.id) - rankOf(b.id) || (values.get(b.id) ?? 0) - (values.get(a.id) ?? 0),
+        );
+    };
+
     return (
       <div className="mb-4 w-full space-y-0">
-        <div className="flex flex-row items-center justify-between gap-2 pb-2">
+        <div className="flex min-h-11 flex-row items-center justify-between gap-2 pb-2">
           <h2 className="text-sm font-semibold tracking-tight">{t("dashboard:accounts")}</h2>
-          <Button
-            variant="ghost"
-            className="text-muted-foreground hover:bg-success-subtle"
-            size="sm"
-            onClick={() => setAccountsGrouped(!accountsGrouped)}
-            aria-label={accountsGrouped ? t("dashboard:list_view") : t("dashboard:group_view")}
-            title={
-              accountsGrouped
-                ? t("dashboard:switch_to_list_view")
-                : t("dashboard:switch_to_group_view")
-            }
+          <ViewMenu
+            label={t("dashboard:accounts_view.label")}
             disabled={isLoadingAccounts || combinedAccountViews.length === 0}
+            open={menuOpen}
+            onOpenChange={setMenuOpen}
           >
-            {accountsGrouped ? (
-              <Icons.ListCollapse className="h-4 w-4" />
-            ) : (
-              <Icons.Group className="h-4 w-4" />
-            )}
-          </Button>
+            <ViewMenuOptions
+              title={t("dashboard:accounts_view.group_by")}
+              value={grouping}
+              onChange={setGrouping}
+              options={[
+                { value: "group", label: t("settings:accounts_form_group_label") },
+                { value: "institution", label: t("account:institution") },
+                { value: "none", label: t("dashboard:accounts_view.no_grouping") },
+              ]}
+            />
+            <ViewMenuSeparator />
+            <ViewMenuOptions
+              title={t("dashboard:holdings.filter_sort_by")}
+              value={sorting}
+              onChange={setSorting}
+              options={[
+                { value: "value", label: t("dashboard:holdings.sort_total_value") },
+                { value: "name", label: t("common:name") },
+                { value: "custom", label: t("dashboard:accounts_view.custom_order") },
+              ]}
+            />
+            <ViewMenuSeparator />
+            <ViewMenuAction
+              label={t("dashboard:accounts_view.reorder")}
+              onClick={() => {
+                setMenuOpen(false);
+                setReordering(true);
+              }}
+            />
+          </ViewMenu>
         </div>
         {isPerformanceError && (
           <Alert variant="destructive" className="mb-2 p-3">
@@ -889,6 +975,16 @@ export const AccountsSummary = React.memo(
           </Alert>
         )}
         <div className="space-y-2 md:space-y-3">{renderedContent}</div>
+        {reordering && (
+          <AccountOrderDialog
+            accounts={accountsToReorder()}
+            onSave={async (accountOrder) => {
+              await updateSettings({ accountOrder });
+              setSorting("custom");
+            }}
+            onClose={() => setReordering(false)}
+          />
+        )}
       </div>
     );
   },

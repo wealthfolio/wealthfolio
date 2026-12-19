@@ -374,6 +374,8 @@ export const COMMANDS: CommandMap = {
   get_synced_accounts: { method: "GET", path: "/connect/synced-accounts" },
   get_institutions: { method: "GET", path: "/institutions" },
   create_institution: { method: "POST", path: "/institutions" },
+  rename_institution: { method: "PUT", path: "/institutions" },
+  delete_institution: { method: "DELETE", path: "/institutions" },
   get_broker_sync_states: { method: "GET", path: "/connect/sync-states" },
   get_broker_ingest_states: { method: "GET", path: "/connect/sync-states" },
   get_import_runs: { method: "GET", path: "/connect/import-runs" },
@@ -2097,6 +2099,17 @@ export const invoke = async <T>(command: string, payload?: Record<string, unknow
     case "create_institution":
       body = JSON.stringify(payload);
       break;
+    case "rename_institution": {
+      const { id, name } = payload as { id: string; name: string };
+      url += `/${encodeURIComponent(id)}`;
+      body = JSON.stringify({ name });
+      break;
+    }
+    case "delete_institution": {
+      const { id } = payload as { id: string };
+      url += `/${encodeURIComponent(id)}`;
+      break;
+    }
     case "recalculate_loan":
     case "calculate_loan":
     case "create_alternative_asset": {
