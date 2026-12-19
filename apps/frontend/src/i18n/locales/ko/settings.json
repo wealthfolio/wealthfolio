@@ -582,7 +582,7 @@
     "title": "금융기관",
     "description": "계좌가 있는 은행과 증권사입니다.",
     "add": "금융기관 추가",
-    "rename": "금융기관 이름 변경",
+    "edit": "금융기관 수정",
     "manage": "금융기관 관리",
     "connected": "연결됨",
     "actions": "{{name}} 작업",

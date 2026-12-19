@@ -52,6 +52,7 @@ import { Label } from "@wealthfolio/ui/components/ui/label";
 
 import { EntityImageDialog } from "@/components/entity-image/entity-image-dialog";
 import { useAccountImage } from "@/lib/entity-image-registry";
+import type { Account } from "@/lib/types";
 import { InstitutionField, useIsCreatingInstitution } from "./institution-field";
 import { useAccountMutations } from "./use-account-mutations";
 
@@ -157,7 +158,7 @@ interface AccountFormlProps {
   defaultValues?: AccountFormInput;
   /** A broker-synced account: its number comes from the broker and is only shown. */
   isSynced?: boolean;
-  onSuccess?: () => void;
+  onSuccess?: (saved?: Account) => void;
 }
 
 export function AccountForm({
@@ -448,7 +449,7 @@ export function AccountForm({
                     onChange={() => undefined}
                     readOnly
                     hasUnsavedChanges={form.formState.isDirty}
-                    onLeave={onSuccess}
+                    onLeave={() => onSuccess()}
                   />
                 ) : (
                   <FormField
@@ -461,7 +462,7 @@ export function AccountForm({
                           value={field.value}
                           onChange={field.onChange}
                           hasUnsavedChanges={form.formState.isDirty}
-                          onLeave={onSuccess}
+                          onLeave={() => onSuccess()}
                         />
                       </FormItem>
                     )}

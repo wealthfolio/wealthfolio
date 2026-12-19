@@ -97,14 +97,20 @@ describe("SettingsInstitutionsPage", () => {
     expect(await screen.findByText("logo-dialog:QUESTRADE")).toBeInTheDocument();
   });
 
-  it("renames an institution, unless another one has the name", async () => {
+  it("edits an institution's name and logo, unless another one has the name", async () => {
     adapters.renameInstitution.mockResolvedValue({ ...BANK, name: "My Bank" });
     renderPage();
     const menu = await openActions("Credit Union");
-    fireEvent.click(menu.getByText("settings:institutions.rename"));
+    expect(menu.getAllByRole("menuitem").map((item) => item.textContent)).toEqual([
+      "common:edit",
+      "common:delete",
+    ]);
+    fireEvent.click(menu.getByText("common:edit"));
     const name = await screen.findByLabelText("common:name");
     const save = screen.getByRole("button", { name: "common:save" });
-    expect(save).toBeDisabled();
+
+    fireEvent.click(screen.getByRole("button", { name: "common:image.change_logo" }));
+    expect(screen.getByText("logo-dialog:bank-1")).toBeInTheDocument();
 
     fireEvent.change(name, { target: { value: "other bank" } });
     expect(screen.getByRole("alert")).toHaveTextContent("settings:institutions.name_taken");
@@ -116,6 +122,15 @@ describe("SettingsInstitutionsPage", () => {
       expect(adapters.renameInstitution).toHaveBeenCalledWith("bank-1", "My Bank"),
     );
     await waitFor(() => expect(screen.queryByLabelText("common:name")).toBeNull());
+  });
+
+  it("closes without renaming when only the logo changed", async () => {
+    renderPage();
+    const menu = await openActions("Credit Union");
+    fireEvent.click(menu.getByText("common:edit"));
+    fireEvent.click(await screen.findByRole("button", { name: "common:save" }));
+    await waitFor(() => expect(screen.queryByLabelText("common:name")).toBeNull());
+    expect(adapters.renameInstitution).not.toHaveBeenCalled();
   });
 
   it("deletes after confirming, and reads accounts and logos again", async () => {

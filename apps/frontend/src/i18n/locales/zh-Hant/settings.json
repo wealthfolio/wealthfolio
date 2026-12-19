@@ -582,7 +582,7 @@
     "title": "機構",
     "description": "您的帳戶所在的銀行和券商。",
     "add": "新增機構",
-    "rename": "重新命名機構",
+    "edit": "編輯機構",
     "manage": "管理機構",
     "connected": "已連線",
     "actions": "{{name}} 的操作",

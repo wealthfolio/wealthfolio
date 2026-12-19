@@ -548,7 +548,7 @@
     "title": "Institute",
     "description": "Die Banken und Broker, bei denen Ihre Konten liegen.",
     "add": "Institut hinzufügen",
-    "rename": "Institut umbenennen",
+    "edit": "Institut bearbeiten",
     "manage": "Institute verwalten",
     "connected": "Verbunden",
     "actions": "Aktionen für {{name}}",

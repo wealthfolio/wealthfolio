@@ -37,11 +37,9 @@ import type { Institution } from "@/lib/types";
 
 import { SettingsBackLink } from "../../settings-back-link";
 import { SettingsHeader } from "../../settings-header";
-import { InstitutionNameDialog } from "./institution-name-dialog";
+import { InstitutionFormDialog } from "./institution-form-dialog";
 
-type OpenDialog =
-  | { kind: "add" }
-  | { kind: "rename" | "logo" | "delete"; institution: Institution };
+type OpenDialog = { kind: "add" } | { kind: "edit" | "logo" | "delete"; institution: Institution };
 
 export default function SettingsInstitutionsPage() {
   const { t } = useTranslation();
@@ -147,9 +145,9 @@ export default function SettingsInstitutionsPage() {
         )}
       </div>
 
-      {(dialog?.kind === "add" || dialog?.kind === "rename") && (
-        <InstitutionNameDialog
-          institution={dialog.kind === "rename" ? dialog.institution : undefined}
+      {(dialog?.kind === "add" || dialog?.kind === "edit") && (
+        <InstitutionFormDialog
+          institution={dialog.kind === "edit" ? dialog.institution : undefined}
           institutions={sorted}
           onClose={closeDialog}
         />
@@ -172,7 +170,7 @@ function InstitutionRow({
   institution: Institution;
   /** Undefined until the accounts are known. */
   accountCount?: number;
-  onOpen: (kind: "rename" | "logo" | "delete") => void;
+  onOpen: (kind: "edit" | "logo" | "delete") => void;
 }) {
   const { t } = useTranslation();
   const name = institutionName(institution);
@@ -195,14 +193,13 @@ function InstitutionRow({
             <Icons.MoreVertical className="h-4 w-4" />
           </DropdownMenuTrigger>
           <DropdownMenuContent align="end">
-            {canEdit && (
-              <DropdownMenuItem onClick={() => onOpen("rename")}>
-                {t("settings:institutions.rename")}
+            {canEdit ? (
+              <DropdownMenuItem onClick={() => onOpen("edit")}>{t("common:edit")}</DropdownMenuItem>
+            ) : (
+              <DropdownMenuItem onClick={() => onOpen("logo")}>
+                {t("common:image.change_logo")}
               </DropdownMenuItem>
             )}
-            <DropdownMenuItem onClick={() => onOpen("logo")}>
-              {t("common:image.change_logo")}
-            </DropdownMenuItem>
             {canEdit && (
               <DropdownMenuItem
                 className="text-destructive focus:text-destructive"

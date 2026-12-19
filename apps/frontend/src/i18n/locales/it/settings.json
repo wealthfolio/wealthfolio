@@ -585,7 +585,7 @@
     "title": "Istituzioni",
     "description": "Le banche e i broker presso cui hai i tuoi conti.",
     "add": "Aggiungi istituzione",
-    "rename": "Rinomina istituzione",
+    "edit": "Modifica istituzione",
     "manage": "Gestisci istituzioni",
     "connected": "Collegata",
     "actions": "Azioni per {{name}}",
