@@ -16,7 +16,7 @@ import { useInstitutionNames } from "@/hooks/use-institutions";
 import { useNameComparator } from "@/hooks/use-name-comparator";
 import { usePersistentState } from "@/hooks/use-persistent-state";
 import { accountGroupOf, type AccountGroup, type AccountGrouping } from "@/lib/account-grouping";
-import { accountRanks } from "@/lib/account-order";
+import { accountRanks, mergeAccountOrder } from "@/lib/account-order";
 import { useCurrentAccountValuations } from "@/hooks/use-current-account-valuations";
 import { AccountPurpose } from "@/lib/constants";
 import { returnViewName, returnViewShortName } from "@/components/return-percent";
@@ -984,8 +984,10 @@ export const AccountsSummary = React.memo(
         {reordering && (
           <AccountOrderDialog
             accounts={accountsToReorder()}
-            onSave={async (accountOrder) => {
-              await updateSettings({ accountOrder });
+            onSave={async (accountIds) => {
+              await updateSettings({
+                accountOrder: mergeAccountOrder(settings?.accountOrder ?? [], accountIds),
+              });
               setSorting("custom");
             }}
             onClose={() => setReordering(false)}

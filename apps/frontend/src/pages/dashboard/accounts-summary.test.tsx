@@ -517,14 +517,14 @@ describe("AccountsSummary", () => {
       expect(rowNames()).toEqual(["Cash", "Retirement", "Roth", "IRA", "Wallet"]);
     });
 
-    it("saves a new order for every visible account and then shows it", async () => {
+    it("saves a new order for every visible account, keeps hidden ones in place, and shows it", async () => {
       const user = userEvent.setup();
-      view({ accountIds: ["cash"], accountOrder: ["roth"] });
+      view({ accountIds: ["cash"], accountOrder: ["hidden", "roth"] });
       await user.click(option("Reorder accounts…"));
       await user.click(screen.getByText(/^reorder:/));
       expect(screen.getByText("reorder:Roth,Wallet,Cash,IRA")).toBeInTheDocument();
       expect(mockUpdateSettings).toHaveBeenCalledWith({
-        accountOrder: ["ira", "cash", "wallet", "roth"],
+        accountOrder: ["hidden", "ira", "cash", "wallet", "roth"],
       });
       expect(option("Custom")).toHaveAttribute("aria-pressed", "true");
     });
