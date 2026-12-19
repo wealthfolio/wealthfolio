@@ -410,6 +410,7 @@ fx_rates:
   - {from: USD, to: EUR, day: 2025-04-07, rate: 0.92}
   - {from: USD, to: EUR, day: 2025-04-08, rate: 0.80}
   - {from: USD, to: EUR, day: 2025-04-11, rate: 0.85}
+  - {from: USD, to: EUR, day: 2025-04-18, rate: 0.85}
   - {from: USD, to: EUR, day: 2025-04-22, rate: 0.85}
   - {from: USD, to: EUR, day: 2025-04-23, rate: 0.84}
   - {from: USD, to: EUR, day: 2025-04-30, rate: 0.90}

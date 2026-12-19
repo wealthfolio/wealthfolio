@@ -7338,7 +7338,7 @@ async fn mcp_sets_merges_payees_and_changes_a_recurring_payment() {
         &server,
         pat,
         session,
-        "commit_categorization_rule",
+        "commit_reviewed_categorization_rule",
         serde_json::json!({"rule": draft["rule"], "newPayeeName": draft["newPayeeName"]}),
     )
     .await;

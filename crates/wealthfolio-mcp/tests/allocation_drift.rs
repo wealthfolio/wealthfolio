@@ -1,6 +1,6 @@
 //! `get_allocation_drift` over the real Streamable HTTP transport and the
-//! default MCP catalog: a read-only token with `holdings:read` sees and calls
-//! the tool, a token without it neither sees it nor runs it.
+//! default MCP catalog: a read-only token with `holdings:read` can call
+//! the tool, a token without it cannot run it.
 #![allow(clippy::unwrap_used, clippy::panic, reason = "test code")]
 
 use std::sync::Arc;
@@ -412,7 +412,7 @@ async fn call_tool(client: &reqwest::Client, url: &str) -> serde_json::Value {
 }
 
 #[tokio::test]
-async fn a_read_only_token_with_holdings_read_lists_and_calls_the_tool() {
+async fn a_read_only_token_with_holdings_read_calls_the_unlisted_tool() {
     let env = Arc::new(DriftEnv::default());
     let sink = Arc::new(CapturingSink::default());
     let url = spawn_server(
@@ -424,10 +424,8 @@ async fn a_read_only_token_with_holdings_read_lists_and_calls_the_tool() {
     let client = reqwest::Client::new();
     initialize(&client, &url).await;
 
-    let tool = listed_tool(&client, &url)
-        .await
-        .expect("get_allocation_drift is listed for holdings:read");
-    assert_eq!(tool["annotations"]["readOnlyHint"], true);
+    // The fork limits discovery to common checks. Authorized clients can call by name.
+    assert!(listed_tool(&client, &url).await.is_none());
 
     let call = call_tool(&client, &url).await;
     assert_ne!(call["result"]["isError"], serde_json::json!(true), "{call}");

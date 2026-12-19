@@ -1,7 +1,7 @@
 //! `get_allocation_targets` over the real Streamable HTTP transport and the
 //! default MCP catalog, on the native target and taxonomy services backed by
-//! SQLite: a read-only token with `holdings:read` sees and calls the tool, a
-//! token without it neither sees it nor runs it. The environment offers no
+//! SQLite: a read-only token with `holdings:read` can call the tool, a
+//! token without it cannot run it. The environment offers no
 //! holdings, valuation or quote service, so a call that reached them would
 //! fail.
 #![allow(clippy::unwrap_used, clippy::panic, reason = "test code")]
@@ -311,7 +311,7 @@ async fn call_tool(client: &reqwest::Client, url: &str) -> serde_json::Value {
 }
 
 #[tokio::test]
-async fn a_read_only_token_with_holdings_read_lists_and_calls_the_tool() {
+async fn a_read_only_token_with_holdings_read_calls_the_unlisted_tool() {
     let env = Arc::new(TargetsEnv::new());
     env.save_target("Core", &[("EQUITY", 6000), ("FIXED_INCOME", 4000)])
         .await;
@@ -328,10 +328,8 @@ async fn a_read_only_token_with_holdings_read_lists_and_calls_the_tool() {
     let client = reqwest::Client::new();
     initialize(&client, &url).await;
 
-    let tool = listed_tool(&client, &url)
-        .await
-        .expect("get_allocation_targets is listed for holdings:read");
-    assert_eq!(tool["annotations"]["readOnlyHint"], true);
+    // The fork limits discovery to common checks. Authorized clients can call by name.
+    assert!(listed_tool(&client, &url).await.is_none());
 
     let call = call_tool(&client, &url).await;
     assert_ne!(call["result"]["isError"], serde_json::json!(true), "{call}");
