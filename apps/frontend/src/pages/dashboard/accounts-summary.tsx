@@ -11,6 +11,7 @@ import {
   ViewMenuAction,
   ViewMenuOptions,
   ViewMenuSeparator,
+  ViewMenuSwitch,
 } from "@/components/view-menu";
 import { useInstitutionNames } from "@/hooks/use-institutions";
 import { useNameComparator } from "@/hooks/use-name-comparator";
@@ -201,9 +202,9 @@ function getDashboardAccountPerformanceScopes(
   return scopes;
 }
 
-const AccountSummarySkeleton = () => (
+const AccountSummarySkeleton = ({ showIcon }: { showIcon: boolean }) => (
   <div className="flex w-full items-center justify-between gap-3">
-    <Skeleton className="size-9 shrink-0 rounded-lg" />
+    {showIcon && <Skeleton className="size-9 shrink-0 rounded-lg" />}
     <div className="flex min-w-0 flex-1 flex-col gap-1 md:gap-1.5">
       <Skeleton className="h-5 w-40 rounded md:h-6" />
       <Skeleton className="h-4 w-32 rounded md:h-4" />
@@ -233,6 +234,7 @@ const AccountSummaryComponent = React.memo(
     isLoadingPerformance = false,
     displayInAccountCurrency = false,
     isNested = false,
+    showIcon,
   }: {
     item: AccountSummaryDisplayData;
     isExpanded?: boolean;
@@ -241,6 +243,7 @@ const AccountSummaryComponent = React.memo(
     isLoadingPerformance?: boolean;
     displayInAccountCurrency?: boolean;
     isNested?: boolean;
+    showIcon: boolean;
   }) => {
     const { t } = useTranslation();
     const isGroup = item.isGroup ?? false;
@@ -248,7 +251,7 @@ const AccountSummaryComponent = React.memo(
       displayInAccountCurrency || (item.displayInAccountCurrency && Boolean(item.accountCurrency));
 
     if (isLoadingValuation) {
-      const skeletonContent = <AccountSummarySkeleton />;
+      const skeletonContent = <AccountSummarySkeleton showIcon={showIcon} />;
 
       if (isNested) {
         return (
@@ -385,10 +388,10 @@ const AccountSummaryComponent = React.memo(
 
     const content = (
       <>
-        {item.groupInstitution ? (
+        {!showIcon ? null : item.groupInstitution ? (
           <InstitutionLogo institution={item.groupInstitution} className="size-9" />
         ) : isGroup ? (
-          <IconTile icon={Icons.Folder} className={tileClassName} />
+          <IconTile icon={Icons.FolderDuotone} className={tileClassName} />
         ) : (
           <AccountTypeIconTile
             accountType={item.accountType}
@@ -535,6 +538,7 @@ export const AccountsSummary = React.memo(
       "dashboard-accounts-group-by",
       "group",
     );
+    const [showIcons, setShowIcons] = usePersistentState("dashboard-accounts-show-icons", true);
     const [sorting, setSorting] = usePersistentState<AccountSorting>(
       "dashboard-accounts-sort-by",
       "value",
@@ -735,7 +739,7 @@ export const AccountsSummary = React.memo(
             key={`skeleton-${index}`}
             className={cn(cardSurfaceClassName, "px-4 py-3 md:px-5 md:py-4")}
           >
-            <AccountSummarySkeleton />
+            <AccountSummarySkeleton showIcon={showIcons} />
           </div>
         ));
       }
@@ -850,6 +854,7 @@ export const AccountsSummary = React.memo(
         if (!groupKey) {
           return (
             <AccountSummaryComponent
+              showIcon={showIcons}
               key={row.accountId}
               item={row}
               isLoadingValuation={isLoadingCurrentValuations}
@@ -869,6 +874,7 @@ export const AccountsSummary = React.memo(
           >
             <div className="cursor-pointer">
               <AccountSummaryComponent
+                showIcon={showIcons}
                 item={row}
                 isExpanded={isExpanded}
                 onToggle={() => toggleGroup(groupKey)}
@@ -882,6 +888,7 @@ export const AccountsSummary = React.memo(
                   {row.accounts?.map((account) => (
                     <div key={account.accountId} className="px-4 py-3 md:px-5 md:py-4">
                       <AccountSummaryComponent
+                        showIcon={showIcons}
                         item={account}
                         isLoadingValuation={isLoadingCurrentValuations}
                         isLoadingPerformance={isLoadingPerformance}
@@ -905,6 +912,7 @@ export const AccountsSummary = React.memo(
       compareRows,
       expandedGroups,
       toggleGroup,
+      showIcons,
       isLoadingAccounts,
       isLoadingInstitutions,
       isLoadingCurrentValuations,
@@ -962,6 +970,11 @@ export const AccountsSummary = React.memo(
               ]}
             />
             <ViewMenuSeparator />
+            <ViewMenuSwitch
+              label={t("dashboard:accounts_view.show_icons")}
+              checked={showIcons}
+              onChange={setShowIcons}
+            />
             <ViewMenuAction
               label={t("dashboard:accounts_view.reorder")}
               onClick={() => {

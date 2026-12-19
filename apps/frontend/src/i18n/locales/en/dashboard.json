@@ -33,6 +33,7 @@
     "group_by": "Group by",
     "no_grouping": "None",
     "custom_order": "Custom",
+    "show_icons": "Show logos and icons",
     "reorder": "Reorder accounts…",
     "reorder_title": "Reorder accounts",
     "reorder_description": "Drag accounts into place, or use the arrows. A group takes the place of its first account."

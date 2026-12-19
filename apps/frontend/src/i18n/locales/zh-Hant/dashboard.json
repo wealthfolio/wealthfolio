@@ -33,6 +33,7 @@
     "group_by": "分組方式",
     "no_grouping": "無",
     "custom_order": "自訂",
+    "show_icons": "顯示 Logo 與圖示",
     "reorder": "調整帳戶順序…",
     "reorder_title": "調整帳戶順序",
     "reorder_description": "將帳戶拖曳到所需位置，或使用箭頭。群組會顯示在其第一個帳戶的位置。"

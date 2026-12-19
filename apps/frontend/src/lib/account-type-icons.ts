@@ -4,12 +4,12 @@ import { AccountType } from "@/lib/constants";
 
 /** The icon for each account type; anything else gets the wallet. */
 export const accountTypeIcons: Record<string, Icon> = {
-  [AccountType.SECURITIES]: Icons.Briefcase,
-  [AccountType.CASH]: Icons.DollarSign,
-  [AccountType.CREDIT_CARD]: Icons.CreditCard,
-  [AccountType.CRYPTOCURRENCY]: Icons.Bitcoin,
+  [AccountType.SECURITIES]: Icons.ChartLineUpDuotone,
+  [AccountType.CASH]: Icons.MoneyDuotone,
+  [AccountType.CREDIT_CARD]: Icons.LiabilityDuotone,
+  [AccountType.CRYPTOCURRENCY]: Icons.BitcoinDuotone,
 };
 
 export function getAccountTypeIcon(accountType: string | null | undefined): Icon {
-  return (accountType && accountTypeIcons[accountType]) || Icons.Wallet;
+  return (accountType && accountTypeIcons[accountType]) || Icons.WalletDuotone;
 }
