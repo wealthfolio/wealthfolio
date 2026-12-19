@@ -81,14 +81,14 @@ describe("useActivityMutations", () => {
           accountId: "a",
           sourceGroupId: "old-group",
           metadata: { flow: { is_external: false } },
-          date: new Date(),
+          date: new Date().toISOString(),
           amount: "100",
           currency: "USD",
           quantity: null,
           unitPrice: null,
           fee: null,
-          createdAt: new Date(),
-          updatedAt: new Date(),
+          createdAt: new Date().toISOString(),
+          updatedAt: new Date().toISOString(),
           assetId: "",
           assetSymbol: "CASH",
           accountName: "Account",
@@ -111,6 +111,80 @@ describe("useActivityMutations", () => {
       expect(adapterMocks.createActivity).not.toHaveBeenCalled();
     },
   );
+
+  it("keeps the fee and tax lines of a duplicated same-account FX pair (#2747)", async () => {
+    const charges = [
+      { category: "fee", label: "FX fee", amount: "2" },
+      { category: "tax", label: "Levy", amount: "0.5" },
+    ];
+    const transferOut = {
+      id: "out",
+      accountId: "a",
+      activityType: ActivityType.TRANSFER_OUT,
+      amount: "100",
+      fee: "2",
+      tax: "0.5",
+      currency: "USD",
+      metadata: { flow: { is_external: false }, charges, mapping_reasons: ["x"] },
+    };
+    const transferIn = {
+      id: "in",
+      accountId: "a",
+      activityType: ActivityType.TRANSFER_IN,
+      amount: "92",
+      currency: "EUR",
+      metadata: { flow: { is_external: false } },
+    };
+    adapterMocks.getTransferPairForActivity.mockResolvedValue({ transferOut, transferIn });
+    adapterMocks.saveActivities.mockResolvedValue({
+      created: [transferOut, transferIn],
+      errors: [],
+    });
+    const { result } = renderHook(() => useActivityMutations(), { wrapper: createWrapper() });
+    await act(async () => {
+      await result.current.duplicateActivityMutation.mutateAsync({
+        ...transferOut,
+        sourceGroupId: "old-group",
+        assetId: "",
+        assetSymbol: "CASH",
+      } as unknown as ActivityDetails);
+    });
+    const creates = adapterMocks.saveActivities.mock.calls[0][0].creates;
+    expect(creates[0]).toMatchObject({
+      fee: "2",
+      tax: "0.5",
+      metadata: { flow: { is_external: false }, charges },
+    });
+    expect(creates[0].metadata).not.toHaveProperty("mapping_reasons");
+    expect(creates[1].metadata).toEqual({ flow: { is_external: false } });
+  });
+
+  it("keeps the fee and tax lines of a duplicated trade (#2747)", async () => {
+    const charges = [
+      { category: "fee", label: "Brokerage", amount: "5" },
+      { category: "tax", label: "Stamp duty", amount: "1.25" },
+    ];
+    const { result } = renderHook(() => useActivityMutations(), { wrapper: createWrapper() });
+    await act(async () => {
+      await result.current.duplicateActivityMutation.mutateAsync({
+        id: "buy-1",
+        accountId: "acc-1",
+        activityType: ActivityType.BUY,
+        assetId: "AAPL",
+        assetSymbol: "AAPL",
+        quantity: "10",
+        unitPrice: "100",
+        amount: "1000",
+        fee: "5",
+        tax: "1.25",
+        currency: "USD",
+        metadata: { charges, mapping_reasons: ["x"] },
+      } as unknown as ActivityDetails);
+    });
+    expect(adapterMocks.createActivity).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ fee: "5", tax: "1.25", metadata: { charges } }),
+    );
+  });
 
   it("duplicates a single leg, without its group, when the group resolves to no pair", async () => {
     adapterMocks.getTransferPairForActivity.mockResolvedValue(null);
@@ -159,7 +233,7 @@ describe("useActivityMutations", () => {
         id: "activity-original",
         accountId: "acc-1",
         activityType: ActivityType.DEPOSIT,
-        date: new Date("2024-01-15T10:00:00Z"),
+        date: "2024-01-15T10:00:00Z",
         amount: "100",
         currency: "USD",
         comment,
@@ -178,7 +252,7 @@ describe("useActivityMutations", () => {
           amount: source.amount,
         }),
       );
-      expect(source.date).toEqual(new Date("2024-01-15T10:00:00Z"));
+      expect(source.date).toBe("2024-01-15T10:00:00Z");
       expect(source.comment).toBe(comment);
       expect(adapterMocks.updateActivity).not.toHaveBeenCalled();
     },
@@ -357,7 +431,7 @@ describe("useActivityMutations", () => {
       accountName: "Taxable",
       accountCurrency: "CAD",
       activityType,
-      date: new Date("2026-04-30T16:00:00Z"),
+      date: "2026-04-30T16:00:00Z",
       assetId: "asset-bond",
       assetSymbol: "CA135087Q988",
       assetName: "Canada Bond",
@@ -369,8 +443,8 @@ describe("useActivityMutations", () => {
       fee: "0",
       currency: "CAD",
       needsReview: false,
-      createdAt: new Date("2026-04-30T16:00:00Z"),
-      updatedAt: new Date("2026-04-30T16:00:00Z"),
+      createdAt: "2026-04-30T16:00:00Z",
+      updatedAt: "2026-04-30T16:00:00Z",
     });
 
     await act(async () => {

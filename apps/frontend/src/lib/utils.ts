@@ -3,13 +3,12 @@ import { dateFnsLocaleFor } from "@wealthfolio/ui/hooks/use-date-fns-locale";
 import { getQuoteUnitCurrency } from "@wealthfolio/ui/lib/currencies";
 import type { FormattingApi } from "@wealthfolio/ui/lib/formatting";
 import { type ClassValue, clsx } from "clsx";
-import {
-  format,
-  formatDistanceToNow as formatDistanceToNowDateFns,
-  isValid,
-  parse,
-  parseISO,
-} from "date-fns";
+// By subpath: the date-fns index loads every function, and most tests reach this file.
+import { format } from "date-fns/format";
+import { formatDistanceToNow as formatDistanceToNowDateFns } from "date-fns/formatDistanceToNow";
+import { isValid } from "date-fns/isValid";
+import { parse } from "date-fns/parse";
+import { parseISO } from "date-fns/parseISO";
 import { twMerge } from "tailwind-merge";
 import { DECIMAL_PRECISION } from "./constants";
 
@@ -493,23 +492,6 @@ export function parseLocalDate(dateStr: string): Date {
   const [datePart] = dateStr.split("T");
   const [year, month, day] = datePart.split("-").map(Number);
   return new Date(year, month - 1, day);
-}
-
-/**
- * Parses a local datetime string in format "YYYY-MM-DDTHH:mm" to a Date object.
- * @param value The datetime string to parse
- * @returns A Date object, or current date if parsing fails
- */
-export function parseLocalDateTime(value: string): Date {
-  if (!value) {
-    return new Date();
-  }
-
-  const [datePart, timePart = ""] = value.split("T");
-  const [year, month, day] = datePart.split("-").map((segment) => Number.parseInt(segment, 10));
-  const [hour = 0, minute = 0] = timePart.split(":").map((segment) => Number.parseInt(segment, 10));
-  const parsed = new Date(year, (month ?? 1) - 1, day ?? 1, hour, minute);
-  return Number.isNaN(parsed.getTime()) ? new Date() : parsed;
 }
 
 /**

@@ -1,4 +1,4 @@
-import type { Cell, RowData, TableMeta } from "@tanstack/react-table";
+import type { Cell, CellContext, RowData, TableMeta } from "@tanstack/react-table";
 
 export type Direction = "ltr" | "rtl";
 
@@ -120,7 +120,23 @@ export type CellOpts =
     }
   | {
       variant: "currency";
+    }
+  | {
+      /**
+       * The column's own `cell` draws the content, inside the grid's cell. It
+       * is given a {@link CustomCellContext}.
+       */
+      variant: "custom";
+      /** Rows whose cell cannot be edited. */
+      isDisabled?: (rowData: unknown) => boolean;
     };
+
+/** What a `custom` cell's renderer is given, beside the table's own context. */
+export interface CustomCellContext<TData> extends CellContext<TData, unknown> {
+  isEditing: boolean;
+  /** Starts or ends the cell's edit, as its editor opening or closing does. */
+  onEditingChange: (editing: boolean) => void;
+}
 
 export interface UpdateCell {
   rowIndex: number;

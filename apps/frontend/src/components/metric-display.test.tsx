@@ -1,6 +1,7 @@
 import { render, screen } from "@/test/render";
 import { MemoryRouter } from "react-router-dom";
-import { describe, expect, it } from "vitest";
+import userEvent from "@testing-library/user-event";
+import { describe, expect, it, vi } from "vitest";
 
 import { MetricDisplay } from "./metric-display";
 
@@ -47,5 +48,28 @@ describe("MetricDisplay", () => {
     expect(
       screen.getAllByRole("button", { name: "More info about Time Weighted Return" }),
     ).toHaveLength(2);
+  });
+
+  it("opens the details from the whole tile, and keeps the info button on every screen", async () => {
+    const onOpenDetails = vi.fn();
+    render(
+      <MemoryRouter>
+        <MetricDisplay
+          label="Volatility"
+          infoText="How much it moves"
+          value={0.12}
+          onOpenDetails={onOpenDetails}
+        />
+      </MemoryRouter>,
+    );
+
+    await userEvent.click(screen.getByRole("button", { name: "Volatility" }));
+    expect(onOpenDetails).toHaveBeenCalledTimes(1);
+    // The info button replaces the tile's mobile explanation trigger, not the details.
+    const info = screen.getByRole("button", { name: "More info about Volatility" });
+    expect(info).not.toHaveClass("hidden");
+    await userEvent.click(info);
+    expect(await screen.findByText("How much it moves")).toBeInTheDocument();
+    expect(onOpenDetails).toHaveBeenCalledTimes(1);
   });
 });

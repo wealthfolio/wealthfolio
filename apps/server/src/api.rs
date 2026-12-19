@@ -30,6 +30,7 @@ use wealthfolio_http::timeouts::request_timeout;
 mod accounts;
 mod activities;
 mod addon_network;
+mod addon_redirects;
 mod addons;
 pub(crate) mod agent_access;
 mod ai_chat;
@@ -48,11 +49,13 @@ mod database_backups;
 mod device_sync;
 #[cfg(feature = "device-sync")]
 pub(crate) mod device_sync_engine;
+mod entity_images;
 mod exchange_rates;
 pub mod fork_router;
 mod goals;
 pub(crate) mod health;
 mod holdings;
+mod institutions;
 mod limits;
 mod market_data;
 mod net_worth;
@@ -64,8 +67,6 @@ mod secrets;
 pub(crate) mod settings;
 pub mod shared;
 mod spending;
-#[cfg(feature = "device-sync")]
-mod sync_crypto;
 mod taxonomies;
 
 #[utoipa::path(get, path = "/api/v1/healthz", responses((status = 200, description = "Health")))]
@@ -207,8 +208,11 @@ fn app_router_with_profiles(
         .merge(exchange_rates::router())
         .merge(market_data::router())
         .merge(assets::router())
+        .merge(entity_images::router())
+        .merge(institutions::router())
         .merge(secrets::router())
         .merge(addon_network::router())
+        .merge(addon_redirects::router())
         .merge(limits::router())
         .merge(addons::router())
         .merge(taxonomies::router())
@@ -224,9 +228,7 @@ fn app_router_with_profiles(
 
     #[cfg(feature = "device-sync")]
     {
-        protected_api = protected_api
-            .merge(device_sync::router())
-            .merge(sync_crypto::router());
+        protected_api = protected_api.merge(device_sync::router());
     }
 
     #[cfg(any(feature = "connect-sync", feature = "device-sync"))]
@@ -251,6 +253,7 @@ fn app_router_with_profiles(
             crate::profiles::admit,
         ))
         .merge(crate::profiles::router(profiles.clone()))
+        .merge(addon_redirects::callback_router(profiles.clone()))
         .layer(middleware::from_fn_with_state(
             auth_state.auth.clone(),
             auth::require_backup_session,

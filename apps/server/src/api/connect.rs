@@ -7,6 +7,7 @@
 use std::future::Future;
 use std::sync::Arc;
 use wealthfolio_core::errors::PublicError;
+use wealthfolio_core::secrets::SecretStore;
 use wealthfolio_core::settings::SettingsServiceTrait;
 
 use axum::{
@@ -32,11 +33,11 @@ use wealthfolio_connect::{
         BrokerApiClient, PlansResponse, SyncAccountsResponse, SyncActivitiesResponse,
         SyncConnectionsResponse, UserInfo,
     },
-    ensure_profile_access_token, fetch_subscription_plans_public, BrokerSyncRunGuard,
-    ConnectApiClient, PostLoginBootstrapReason, PostLoginBootstrapResult,
+    ensure_profile_access_token, fetch_subscription_plans_public, AccessTokenSource,
+    BrokerSyncRunGuard, ConnectApiClient, PostLoginBootstrapReason, PostLoginBootstrapResult,
     PostLoginBootstrapSyncResult, PostLoginBrokerBootstrapDecision, SyncConfig, SyncOrchestrator,
     SyncProgressPayload, SyncProgressReporter, SyncResult, TokenLifecycleConfig,
-    TokenLifecycleError, CLOUD_REFRESH_TOKEN_KEY,
+    TokenLifecycleError, TokenLifecycleState, CLOUD_REFRESH_TOKEN_KEY,
 };
 #[cfg(feature = "device-sync")]
 use wealthfolio_device_sync::{EnableSyncResult, SyncState, SyncStateResult};
@@ -172,12 +173,9 @@ fn connect_error(error: wealthfolio_core::Error) -> ApiError {
     }
 }
 
-/// Create a ConnectApiClient with a fresh access token
+/// Create a ConnectApiClient that reads a current access token for each request
 async fn create_connect_client(state: &AppState) -> ApiResult<ConnectApiClient> {
-    ensure_cloud_sync_enabled()?;
-    let token = mint_access_token(state).await?;
-    let base_url = cloud_api_base_url()?;
-    ConnectApiClient::new(&base_url, &token).map_err(|e| ApiError::Internal(e.to_string()))
+    ConnectTokenSource::from_state(state).connect_client().await
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -219,6 +217,19 @@ struct DeviceSyncEngineStatusResponse {
     last_cycle_duration_ms: Option<i64>,
     background_running: bool,
     bootstrap_required: bool,
+    busy: bool,
+    last_successful_check_at: Option<String>,
+    waiting_to_send: i64,
+    unresolved_outgoing: i64,
+    update_needed: bool,
+    paused: bool,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+#[cfg(feature = "device-sync")]
+struct SetDeviceSyncPausedRequest {
+    paused: bool,
 }
 
 #[derive(Debug, Serialize)]
@@ -300,7 +311,7 @@ impl SyncProgressReporter for EventBusProgressReporter {
         } else {
             self.event_bus.publish(ServerEvent::with_payload(
                 BROKER_SYNC_ERROR,
-                serde_json::json!({ "error": result.message }),
+                result.error_event_payload(),
             ));
         }
     }
@@ -558,32 +569,93 @@ async fn restore_sync_session(
 // ─────────────────────────────────────────────────────────────────────────────
 
 pub(crate) async fn mint_access_token(state: &AppState) -> ApiResult<String> {
-    ensure_cloud_sync_enabled()?;
-    if state
-        .settings_service
-        .requires_cloud_reconnect()
-        .map_err(|e| ApiError::Internal(e.to_string()))?
-    {
-        return Err(ApiError::Forbidden(
-            "Reconnect Wealthfolio Connect after restoring this backup.".into(),
-        ));
+    ConnectTokenSource::from_state(state).mint().await
+}
+
+type ProfileBinding =
+    Arc<std::sync::OnceLock<(Arc<wealthfolio_core::profiles::ProfileRegistry>, uuid::Uuid)>>;
+
+/// The bound profile's Connect access token. API handlers, the scheduler and
+/// the event queue worker all read it here, over the same token lifecycle.
+#[derive(Clone)]
+pub(crate) struct ConnectTokenSource {
+    settings: Arc<dyn SettingsServiceTrait>,
+    secret_store: Arc<dyn SecretStore>,
+    token_lifecycle: Arc<TokenLifecycleState>,
+    profile_binding: ProfileBinding,
+}
+
+impl ConnectTokenSource {
+    pub(crate) fn new(
+        settings: Arc<dyn SettingsServiceTrait>,
+        secret_store: Arc<dyn SecretStore>,
+        token_lifecycle: Arc<TokenLifecycleState>,
+        profile_binding: ProfileBinding,
+    ) -> Self {
+        Self {
+            settings,
+            secret_store,
+            token_lifecycle,
+            profile_binding,
+        }
     }
-    let config = token_lifecycle_config();
-    let (registry, id) = state
-        .profile_binding
-        .get()
-        .ok_or_else(|| ApiError::Forbidden("Profile binding unavailable".into()))?;
-    let token = ensure_profile_access_token(
-        state.secret_store.as_ref(),
-        state.token_lifecycle.as_ref(),
-        config.as_ref(),
-        &cloud_api_base_url()?,
-        registry.as_ref(),
-        *id,
-    )
-    .await
-    .map_err(map_token_lifecycle_error)?;
-    Ok(token)
+
+    fn from_state(state: &AppState) -> Self {
+        Self::new(
+            state.settings_service.clone(),
+            state.secret_store.clone(),
+            state.token_lifecycle.clone(),
+            state.profile_binding.clone(),
+        )
+    }
+
+    /// Returns the cached access token; the lifecycle refreshes it only near expiry.
+    pub(crate) async fn mint(&self) -> ApiResult<String> {
+        ensure_cloud_sync_enabled()?;
+        if self
+            .settings
+            .requires_cloud_reconnect()
+            .map_err(|e| ApiError::Internal(e.to_string()))?
+        {
+            return Err(ApiError::Forbidden(
+                "Reconnect Wealthfolio Connect after restoring this backup.".into(),
+            ));
+        }
+        let config = token_lifecycle_config();
+        let (registry, id) = self
+            .profile_binding
+            .get()
+            .ok_or_else(|| ApiError::Forbidden("Profile binding unavailable".into()))?;
+        let token = ensure_profile_access_token(
+            self.secret_store.as_ref(),
+            self.token_lifecycle.as_ref(),
+            config.as_ref(),
+            &cloud_api_base_url()?,
+            registry.as_ref(),
+            *id,
+        )
+        .await
+        .map_err(map_token_lifecycle_error)?;
+        Ok(token)
+    }
+
+    /// A client that reads the token before each request. Reading one here
+    /// first reports a missing or ended session before any request is made.
+    pub(crate) async fn connect_client(self) -> ApiResult<ConnectApiClient> {
+        self.mint().await?;
+        let base_url = cloud_api_base_url()?;
+        ConnectApiClient::with_token_source(&base_url, Arc::new(self))
+            .map_err(|e| ApiError::Internal(e.to_string()))
+    }
+}
+
+#[async_trait::async_trait]
+impl AccessTokenSource for ConnectTokenSource {
+    async fn access_token(&self) -> wealthfolio_core::Result<String> {
+        self.mint()
+            .await
+            .map_err(|e| wealthfolio_core::Error::Unexpected(e.to_string()))
+    }
 }
 
 fn map_token_lifecycle_error(err: TokenLifecycleError) -> ApiError {
@@ -892,25 +964,6 @@ async fn get_synced_accounts(
     Ok(Json(accounts))
 }
 
-/// Get all platforms from local database
-async fn get_platforms(
-    axum::Extension(state): axum::Extension<Arc<AppState>>,
-) -> ApiResult<Json<Vec<wealthfolio_connect::Platform>>> {
-    if !crate::features::connect_sync_enabled() {
-        return Ok(Json(vec![]));
-    }
-
-    info!("[Connect] Getting platforms from local database...");
-
-    let platforms = state
-        .connect_sync_service
-        .get_platforms()
-        .map_err(|e| ApiError::Internal(e.to_string()))?;
-
-    info!("[Connect] Found {} platforms", platforms.len());
-    Ok(Json(platforms))
-}
-
 /// Get all broker sync states from local database
 async fn get_broker_sync_states(
     axum::Extension(state): axum::Extension<Arc<AppState>>,
@@ -1045,6 +1098,34 @@ async fn enable_device_sync(
     Ok(Json(result))
 }
 
+/// Shared local cleanup reused by both `clear_device_sync_data` and `reset_team_sync`.
+#[cfg(feature = "device-sync")]
+pub(crate) async fn clear_local_sync_state(
+    state: &Arc<AppState>,
+    guard: wealthfolio_device_sync::EnrollmentClearGuard<'_>,
+) -> ApiResult<()> {
+    let cleared = state
+        .device_enroll_service
+        .clear_sync_data_with_guard(guard)
+        .await
+        .map_err(|e| ApiError::Internal(e.message))?;
+    if !cleared {
+        return Ok(());
+    }
+    // A restore or pairing prepared for the old identity must never complete later.
+    state.device_sync_runtime.clear_restore().await;
+    device_sync_engine::ensure_background_engine_stopped(Arc::clone(state))
+        .await
+        .map_err(ApiError::Internal)?;
+    let _ = state.app_sync_repository.reset_local_sync_session().await;
+    device_sync_engine::clear_min_snapshot_created_at_from_store(state);
+    let _ = state
+        .app_sync_repository
+        .clear_all_min_snapshot_created_at()
+        .await;
+    Ok(())
+}
+
 /// Clear all device sync data and return to FRESH state
 #[cfg(feature = "device-sync")]
 async fn clear_device_sync_data(
@@ -1052,22 +1133,11 @@ async fn clear_device_sync_data(
 ) -> ApiResult<Json<()>> {
     ensure_device_sync_enabled()?;
     info!("[Connect] Clearing device sync data...");
-
-    // A restore prepared for the old identity must never be approved later.
-    state.device_sync_runtime.clear_restore().await;
-    device_sync_engine::ensure_background_engine_stopped(Arc::clone(&state))
-        .await
-        .map_err(ApiError::Internal)?;
-    state
-        .device_enroll_service
-        .clear_sync_data()
-        .map_err(|e| ApiError::Internal(e.message))?;
-    let _ = state.app_sync_repository.reset_local_sync_session().await;
-    device_sync_engine::clear_min_snapshot_created_at_from_store(&state);
-    let _ = state
-        .app_sync_repository
-        .clear_all_min_snapshot_created_at()
-        .await;
+    clear_local_sync_state(
+        &state,
+        wealthfolio_device_sync::EnrollmentClearGuard::Unconditional,
+    )
+    .await?;
     info!("[Connect] Device sync data cleared");
     Ok(Json(()))
 }
@@ -1126,7 +1196,75 @@ async fn get_device_sync_engine_status(
         last_cycle_duration_ms: status.last_cycle_duration_ms,
         background_running: status.background_running,
         bootstrap_required: status.bootstrap_required,
+        busy: status.busy,
+        last_successful_check_at: status.last_successful_check_at,
+        waiting_to_send: status.waiting_to_send,
+        unresolved_outgoing: status.unresolved_outgoing,
+        update_needed: status.update_needed,
+        paused: status.paused,
     }))
+}
+
+#[cfg(feature = "device-sync")]
+async fn set_device_sync_paused(
+    axum::Extension(state): axum::Extension<Arc<AppState>>,
+    Json(payload): Json<SetDeviceSyncPausedRequest>,
+) -> ApiResult<Json<DeviceSyncEngineStatusResponse>> {
+    ensure_device_sync_enabled()?;
+    let status = device_sync_engine::set_sync_paused(state, payload.paused)
+        .await
+        .map_err(ApiError::Internal)?;
+    Ok(Json(DeviceSyncEngineStatusResponse {
+        cursor: status.cursor,
+        last_push_at: status.last_push_at,
+        last_pull_at: status.last_pull_at,
+        last_error: status.last_error,
+        consecutive_failures: status.consecutive_failures,
+        next_retry_at: status.next_retry_at,
+        last_cycle_status: status.last_cycle_status,
+        last_cycle_duration_ms: status.last_cycle_duration_ms,
+        background_running: status.background_running,
+        bootstrap_required: status.bootstrap_required,
+        busy: status.busy,
+        last_successful_check_at: status.last_successful_check_at,
+        waiting_to_send: status.waiting_to_send,
+        unresolved_outgoing: status.unresolved_outgoing,
+        update_needed: status.update_needed,
+        paused: status.paused,
+    }))
+}
+
+#[cfg(feature = "device-sync")]
+async fn retry_device_sync_unresolved(
+    axum::Extension(state): axum::Extension<Arc<AppState>>,
+) -> ApiResult<Json<device_sync_engine::SyncUnresolvedActionResult>> {
+    ensure_device_sync_enabled()?;
+    let result = device_sync_engine::retry_unresolved(state)
+        .await
+        .map_err(ApiError::Internal)?;
+    Ok(Json(result))
+}
+
+#[cfg(feature = "device-sync")]
+async fn dismiss_device_sync_unresolved(
+    axum::Extension(state): axum::Extension<Arc<AppState>>,
+) -> ApiResult<Json<usize>> {
+    ensure_device_sync_enabled()?;
+    let dismissed = device_sync_engine::dismiss_unresolved(state)
+        .await
+        .map_err(ApiError::Internal)?;
+    Ok(Json(dismissed))
+}
+
+#[cfg(feature = "device-sync")]
+async fn get_device_sync_report(
+    axum::Extension(state): axum::Extension<Arc<AppState>>,
+) -> ApiResult<Json<device_sync_engine::SyncDiagnosticReport>> {
+    ensure_device_sync_enabled()?;
+    let report = device_sync_engine::get_diagnostic_report(&state)
+        .await
+        .map_err(ApiError::Internal)?;
+    Ok(Json(report))
 }
 
 #[cfg(feature = "device-sync")]
@@ -1253,7 +1391,6 @@ pub fn router<S: Clone + Send + Sync + 'static>() -> Router<S> {
         .route("/connect/sync/activities", post(sync_broker_activities))
         // Local data queries (from local database)
         .route("/connect/synced-accounts", get(get_synced_accounts))
-        .route("/connect/platforms", get(get_platforms))
         .route("/connect/sync-states", get(get_broker_sync_states))
         .route("/connect/import-runs", get(get_import_runs))
         // Broker sync profile
@@ -1302,7 +1439,17 @@ pub fn router<S: Clone + Send + Sync + 'static>() -> Router<S> {
         .route(
             "/connect/device/cancel-snapshot",
             post(cancel_device_snapshot_upload),
-        );
+        )
+        .route("/connect/device/set-paused", post(set_device_sync_paused))
+        .route(
+            "/connect/device/retry-unresolved",
+            post(retry_device_sync_unresolved),
+        )
+        .route(
+            "/connect/device/dismiss-unresolved",
+            post(dismiss_device_sync_unresolved),
+        )
+        .route("/connect/device/report", get(get_device_sync_report));
 
     router
         .route_layer(axum::middleware::from_fn(crate::profiles::admit_connect))
@@ -1331,6 +1478,7 @@ mod tests {
             disabled_date: None,
             updated_at: None,
             name: None,
+            known_limitations: Vec::new(),
         }
     }
 

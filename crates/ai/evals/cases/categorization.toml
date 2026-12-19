@@ -86,3 +86,19 @@ pattern = { contains = "TIM HORTONS" }
 
 [[case.expected_tools]]
 name = "propose_transaction_categories"
+
+# ----------------------------------------------------------------------------
+
+[[case]]
+id = "rule_sets_a_payee_by_name"
+description = "'Make AMZN MKTP show as Amazon' → a rule that sets the Amazon payee"
+prompt = "Make transactions with AMZN MKTP in the description show as Amazon"
+severity = "P1"
+tags = ["spending", "payees"]
+fixture = "payees"
+
+[[case.expected_tools]]
+name = "create_categorization_rule"
+[case.expected_tools.args]
+pattern = { contains = "AMZN MKTP" }
+payeeName = { contains = "Amazon" }

@@ -54,7 +54,6 @@ import {
   filterHoldingsByType,
   getHoldingTypeFilterOption,
   getHoldingTypeFilterValue,
-  getHoldingTypeTranslationKey,
 } from "./components/holdings-type-filter";
 import {
   AlternativeAssetQuickAddModal,
@@ -208,6 +207,7 @@ export const HoldingsPage = () => {
       kind: apiKindToAlternativeAssetKind(holding.kind),
       currency: holding.currency,
       metadata: holding.metadata,
+      notes: holding.notes,
     };
     setEditAsset(assetForSheet);
   }, []);
@@ -380,15 +380,10 @@ export const HoldingsPage = () => {
     const typeSet = new Set<string>();
     const typeOptions: { value: string; label: string }[] = [];
     for (const h of scopedHoldings) {
-      const option = getHoldingTypeFilterOption(h, t("holdings:cash"));
+      const option = getHoldingTypeFilterOption(h, t);
       if (option && !typeSet.has(option.value)) {
         typeSet.add(option.value);
-        typeOptions.push({
-          value: option.value,
-          label: t(getHoldingTypeTranslationKey(option.value), {
-            defaultValue: option.fallbackLabel,
-          }),
-        });
+        typeOptions.push(option);
       }
     }
 
@@ -561,6 +556,7 @@ export const HoldingsPage = () => {
               visibilityFilters={effectiveVisibilityFilters}
               setVisibilityFilters={handleVisibilityFiltersChange}
               showClosedPositions={showClosedPositions}
+              showRealizedPnl
               hasHiddenPositions={hasHiddenInvestmentPositions}
               toolbarActions={
                 isMobileViewport && currentTab === "investments" ? (

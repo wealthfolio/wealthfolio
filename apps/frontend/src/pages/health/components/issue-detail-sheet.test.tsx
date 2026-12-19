@@ -92,6 +92,9 @@ function renderIssueSheet(issue: HealthIssue) {
               onDismiss={noop}
               onFix={noop}
               onRunFixAction={noop}
+              isDismissed={false}
+              onRestore={() => undefined}
+              isRestoring={false}
               isDismissing={false}
               isFixing={false}
             />
@@ -343,6 +346,121 @@ describe("IssueDetailSheet", () => {
     ],
   };
 
+  it("fills the primary diagnostic link beside an outline fix button", () => {
+    renderIssueSheet(diagnosticIssue);
+
+    expect(screen.getByRole("link", { name: /Review Transaction/i })).toHaveClass("bg-primary");
+    expect(screen.getByRole("button", { name: /Rebuild History/i })).toHaveAttribute(
+      "variant",
+      "outline",
+    );
+  });
+
+  it("keeps a secondary diagnostic link outlined", () => {
+    renderIssueSheet({
+      ...baseIssue,
+      id: "classification:legacy_migration:hash",
+      category: "CLASSIFICATION",
+      title: "Legacy classification data",
+      message: "Some assets still use legacy classifications.",
+      diagnostics: [
+        {
+          ...diagnosticMeta,
+          domain: "classification",
+          code: "LEGACY_CLASSIFICATION_MIGRATION",
+          title: "Legacy classification data",
+          explanation: "Migrate assets to the taxonomy system.",
+          evidence: [],
+          actions: [
+            {
+              primary: true,
+              kind: "fix",
+              id: "migrate_legacy_classifications",
+              label: "Migrate Classifications",
+              payload: null,
+            },
+            {
+              primary: false,
+              kind: "navigate",
+              route: "/settings/taxonomies",
+              query: { healthContext: "classification" },
+              label: "Review Classifications",
+            },
+          ],
+        },
+      ],
+    });
+
+    expect(screen.getByRole("link", { name: /View Classifications/i })).toHaveClass(
+      "bg-(--button-outline-bg)",
+    );
+  });
+
+  it("shows the date range of a diagnostic that covers several dates", () => {
+    const [diagnostic] = diagnosticIssue.diagnostics ?? [];
+    render(
+      <MemoryRouter>
+        <IssueDetailSheet
+          issue={{
+            ...diagnosticIssue,
+            diagnostics: [
+              {
+                ...diagnostic,
+                code: "INCOMPLETE_BASIS_SNAPSHOT",
+                title: "Missing cost basis",
+                evidence: [
+                  { label: "Asset", value: "FUND — Some Fund", route: "/holdings/asset_fund" },
+                  { label: "Date", value: "2026-06-01" },
+                ],
+                date: "2026-06-01",
+                dateRange: { start: "2026-06-01", end: "2026-06-15" },
+              },
+              {
+                ...diagnostic,
+                fingerprint: "single-date",
+                code: "INCOMPLETE_BASIS_SNAPSHOT",
+                title: "Missing cost basis",
+                evidence: [
+                  { label: "Asset", value: "ONCE — Other Fund", route: "/holdings/asset_once" },
+                  { label: "Date", value: "2026-06-08" },
+                ],
+                date: "2026-06-08",
+              },
+              {
+                ...diagnostic,
+                fingerprint: "span-without-date-row",
+                code: "INCOMPLETE_BASIS_SNAPSHOT",
+                title: "Missing cost basis",
+                evidence: [
+                  { label: "Asset", value: "BARE — No Date Row", route: "/holdings/asset_bare" },
+                ],
+                date: "2026-07-01",
+                dateRange: { start: "2026-07-01", end: "2026-07-20" },
+              },
+            ],
+          }}
+          open={true}
+          onOpenChange={noop}
+          onDismiss={noop}
+          onFix={noop}
+          onRunFixAction={noop}
+          isDismissed={false}
+          onRestore={noop}
+          isRestoring={false}
+          isDismissing={false}
+          isFixing={false}
+        />
+      </MemoryRouter>,
+    );
+
+    expect(screen.getByText("FUND — Some Fund")).toBeInTheDocument();
+    expect(screen.getByText("2026-06-01 – 2026-06-15")).toBeInTheDocument();
+    // A diagnostic with one date keeps showing that date.
+    expect(screen.getByText("2026-06-08")).toBeInTheDocument();
+    // The span does not depend on the evidence carrying a date row.
+    expect(screen.getByText("2026-07-01 – 2026-07-20")).toBeInTheDocument();
+  });
+
   it("renders a compact root cause with one deep-linked row per item, no technical labels", () => {
     render(
       <MemoryRouter>
@@ -353,6 +471,9 @@ describe("IssueDetailSheet", () => {
           onDismiss={noop}
           onFix={noop}
           onRunFixAction={noop}
+          isDismissed={false}
+          onRestore={() => undefined}
+          isRestoring={false}
           isDismissing={false}
           isFixing={false}
         />
@@ -517,6 +638,50 @@ describe("IssueDetailSheet", () => {
     expect(screen.getByTestId("scroll-area")).not.toContainElement(links[0]);
   });
 
+  it("opens a one-asset row whose provider is off at the asset, with settings first", () => {
+    const assetRoute = "/holdings/119551?tab=quotes&healthContext=price";
+    renderIssueSheet({
+      ...baseIssue,
+      severity: "ERROR",
+      category: "PRICE_STALENESS",
+      code: "quote_sync_provider_off",
+      params: { count: 1, symbol: "119551", provider: "AMFI", providerId: "AMFI" },
+      title: "AMFI is turned off for 119551",
+      diagnostics: [
+        {
+          ...diagnosticMeta,
+          domain: "marketData",
+          code: "PREFERRED_PROVIDER_TURNED_OFF",
+          title: "AMFI is turned off",
+          explanation: "Price sync failed.",
+          evidence: [{ label: "119551", value: "1 failure(s)", route: assetRoute }],
+          actions: [
+            {
+              primary: true,
+              kind: "navigate",
+              route: "/settings/market-data",
+              query: { healthContext: "marketData" },
+              label: "Review Market Data",
+            },
+            {
+              primary: false,
+              kind: "fix",
+              id: "retry_sync",
+              label: "Retry Sync",
+              payload: ["119551"],
+            },
+          ],
+        },
+      ],
+    });
+
+    expect(screen.getByRole("link", { name: /119551/ })).toHaveAttribute("href", assetRoute);
+    const settings = screen.getByRole("link", { name: /View Market Data/i });
+    expect(settings).toHaveAttribute("href", "/settings/market-data?healthContext=marketData");
+    const retry = screen.getByRole("button", { name: /Retry Sync/i });
+    expect(settings.compareDocumentPosition(retry) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
   it("runs the primary fix action from the diagnostic action button", async () => {
     const user = userEvent.setup();
     const onRunFixAction = vi.fn();
@@ -552,6 +717,9 @@ describe("IssueDetailSheet", () => {
           onDismiss={noop}
           onFix={noop}
           onRunFixAction={onRunFixAction}
+          isDismissed={false}
+          onRestore={() => undefined}
+          isRestoring={false}
           isDismissing={false}
           isFixing={false}
         />
@@ -577,6 +745,9 @@ describe("IssueDetailSheet", () => {
           onDismiss={noop}
           onFix={noop}
           onRunFixAction={onRunFixAction}
+          isDismissed={false}
+          onRestore={() => undefined}
+          isRestoring={false}
           isDismissing={false}
           isFixing={false}
         />
@@ -594,8 +765,8 @@ describe("IssueDetailSheet", () => {
     renderIssueSheet({
       ...diagnosticIssue,
       title: "3 price dates need review",
-      message:
-        "Some trading days are missing exact market prices. If a date was a market holiday, dismiss this issue.",
+      code: "data_incomplete_valuation_value",
+      params: { count: 3 },
       diagnostics: [
         {
           ...diagnosticMeta,
@@ -690,7 +861,13 @@ describe("IssueDetailSheet", () => {
     expect(screen.getByText(/1 missing trading day/i)).toBeInTheDocument();
     expect(screen.getByText("Prices by investment")).toBeInTheDocument();
     expect(screen.getByText(/2 investments/i)).toBeInTheDocument();
-    expect(screen.getAllByText(/holidays or non-trading days/i).length).toBeGreaterThan(0);
+    // Nothing was carried forward to these days: the issue's own explanation.
+    expect(
+      screen.getByText(
+        /a 0 can mean the symbol is wrong or the price is too small for the provider to report/,
+      ),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/carried-forward|holidays/i)).not.toBeInTheDocument();
     expect(screen.queryByText("About this issue")).not.toBeInTheDocument();
     expect(screen.queryByText("No price found")).not.toBeInTheDocument();
 
@@ -760,6 +937,9 @@ describe("IssueDetailSheet", () => {
           onDismiss={noop}
           onFix={noop}
           onRunFixAction={noop}
+          isDismissed={false}
+          onRestore={() => undefined}
+          isRestoring={false}
           isDismissing={false}
           isFixing={false}
         />

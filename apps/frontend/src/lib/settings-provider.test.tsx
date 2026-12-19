@@ -8,6 +8,8 @@ const mocks = vi.hoisted(() => ({
   platform: vi.fn(),
   setTheme: vi.fn(),
   windowTheme: vi.fn(),
+  // The window's theme-change listener, so a test can report a desktop change.
+  themeChanged: null as null | ((event: { payload: string }) => void),
 }));
 vi.mock("@/adapters", () => ({
   isTauri: true,
@@ -18,7 +20,10 @@ vi.mock("@tauri-apps/api/window", () => ({
   getCurrentWindow: () => ({
     setTheme: (theme: string | null) => mocks.setTheme(theme),
     theme: () => mocks.windowTheme(),
-    onThemeChanged: async () => () => {},
+    onThemeChanged: async (handler: (event: { payload: string }) => void) => {
+      mocks.themeChanged = handler;
+      return () => {};
+    },
   }),
 }));
 vi.mock("@/features/profiles/profile-context", () => ({ useProfile: () => null }));
@@ -32,7 +37,7 @@ vi.mock("@/hooks/use-settings-mutation", () => ({
 }));
 vi.mock("@/hooks/use-settings", () => ({
   useSettings: () => ({
-    data: settings,
+    data: loaded,
     error: null,
     isLoading: false,
     isError: false,
@@ -52,12 +57,15 @@ const settings = {
   timezone: "UTC",
   onboardingCompleted: true,
 } as Settings;
+// What the settings query returns; a test replaces it to load a saved change.
+let loaded = settings;
 
 // Lets the async window theme sync finish before checking its outcome.
 const settle = () => act(() => new Promise((resolve) => setTimeout(resolve, 0)));
 
 beforeEach(() => {
   vi.clearAllMocks();
+  loaded = settings;
   settings.theme = "system";
   settings.themeId = undefined;
   settings.textSize = undefined;
@@ -80,6 +88,7 @@ beforeEach(() => {
       }) as unknown as MediaQueryList,
   );
   mocks.windowTheme.mockResolvedValue("light");
+  mocks.themeChanged = null;
 });
 
 it("keeps the system media query theme on mobile instead of the native window theme", async () => {
@@ -120,6 +129,51 @@ it("sets the window theme for explicit modes on desktop", async () => {
   render(<SettingsProvider>content</SettingsProvider>);
 
   await waitFor(() => expect(mocks.setTheme).toHaveBeenCalledWith("dark"));
+});
+
+it("sets an explicit window theme again on every save", async () => {
+  settings.theme = "dark";
+  mocks.platform.mockResolvedValue({ os: "linux", is_mobile: false, is_desktop: true });
+  const { rerender } = render(<SettingsProvider>content</SettingsProvider>);
+  await waitFor(() => expect(mocks.setTheme).toHaveBeenCalledTimes(1));
+
+  // On Linux a desktop theme change can override it (tao #1382); a save restores it.
+  loaded = { ...settings, timezone: "Europe/Paris" };
+  rerender(<SettingsProvider>content</SettingsProvider>);
+  await waitFor(() => expect(mocks.setTheme).toHaveBeenCalledTimes(2));
+  expect(mocks.setTheme).toHaveBeenLastCalledWith("dark");
+});
+
+it("leaves the window theme alone when a save keeps following the system", async () => {
+  mocks.platform.mockResolvedValue({ os: "linux", is_mobile: false, is_desktop: true });
+  const { rerender } = render(<SettingsProvider>content</SettingsProvider>);
+  await waitFor(() => expect(mocks.themeChanged).not.toBeNull());
+  expect(document.documentElement).toHaveClass("light");
+
+  loaded = { ...settings, timezone: "Europe/Paris" };
+  rerender(<SettingsProvider>content</SettingsProvider>);
+  await settle();
+
+  expect(mocks.setTheme).toHaveBeenCalledTimes(1);
+  expect(mocks.windowTheme).toHaveBeenCalledTimes(1);
+  // The listener still follows the desktop after the save.
+  act(() => mocks.themeChanged?.({ payload: "dark" }));
+  expect(document.documentElement).toHaveClass("dark");
+});
+
+it("sets the window theme again when the theme mode changes", async () => {
+  mocks.platform.mockResolvedValue({ os: "linux", is_mobile: false, is_desktop: true });
+  const { rerender } = render(<SettingsProvider>content</SettingsProvider>);
+  await waitFor(() => expect(mocks.windowTheme).toHaveBeenCalledTimes(1));
+
+  loaded = { ...settings, theme: "dark" };
+  rerender(<SettingsProvider>content</SettingsProvider>);
+  await waitFor(() => expect(mocks.setTheme).toHaveBeenLastCalledWith("dark"));
+
+  loaded = { ...settings, theme: "system" };
+  rerender(<SettingsProvider>content</SettingsProvider>);
+  await waitFor(() => expect(mocks.windowTheme).toHaveBeenCalledTimes(2));
+  expect(mocks.setTheme.mock.calls).toEqual([[null], ["dark"], [null]]);
 });
 
 it("applies the saved theme and caches it for the next start", async () => {

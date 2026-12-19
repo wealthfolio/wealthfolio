@@ -6,17 +6,24 @@ import { calculatePerformanceSummaries, performanceSummaryScopeKey } from "@/ada
 import { useAccounts } from "@/hooks/use-accounts";
 import { useCurrentAccountValuations } from "@/hooks/use-current-account-valuations";
 import { AccountPurpose } from "@/lib/constants";
+import { returnViewName, returnViewShortName } from "@/components/return-percent";
+import { useReturnMethod } from "@/hooks/use-return-method";
+import { performancePeriodPnl, presentedReturn } from "@/lib/performance";
 import { QueryKeys } from "@/lib/query-keys";
 import { useSettingsContext } from "@/lib/settings-provider";
 import type {
+  PerformanceReturnViewKey,
   Account,
   CurrentAccountValuation,
-  DateRange,
   Holding,
+  DateRange,
+  PerformanceResult,
+  PerformanceSummaryMap,
   PerformanceSummaryScope,
   TrackingMode,
 } from "@/lib/types";
-import { keepPreviousData, useQuery } from "@tanstack/react-query";
+import { ACCOUNT_PERFORMANCE_PENDING } from "@/lib/backend-error";
+import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
 import { GainAmount, GainPercent } from "@wealthfolio/ui";
 import { Button } from "@wealthfolio/ui/components/ui/button";
 import { Icons } from "@wealthfolio/ui/components/ui/icons";
@@ -27,7 +34,6 @@ import { format } from "date-fns";
 import React, { useCallback, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router-dom";
-import { performancePeriodPnl, performanceSummaryReturn } from "@/lib/performance";
 import { useManagedHoldingsByAccount } from "./fork-accounts-summary";
 import { AccountTotalValue } from "./fork-dashboard-parts";
 import { Alert, AlertDescription, AlertTitle } from "@wealthfolio/ui/components/ui/alert";
@@ -46,6 +52,10 @@ interface AccountSummaryDisplayData {
   totalGainLossAmountAccountCurrency?: number | null;
   accountCurrency?: string;
   totalGainLossPercent: number | null;
+  /** The view the percent comes from when the chosen method is unavailable. */
+  totalGainLossFallbackView?: PerformanceReturnViewKey | null;
+  /** Waits for its account's recalculation, with no earlier figure to show. */
+  isPerformancePending?: boolean;
   accountId?: string;
   accountType?: string;
   accountGroup?: string | null;
@@ -61,29 +71,74 @@ function addPerformanceScope(
   scopes: PerformanceSummaryScope[],
   seenScopeKeys: Set<string>,
   accountIds: string[],
+  reportingCurrency?: PerformanceSummaryScope["reportingCurrency"],
 ) {
   const uniqueAccountIds = [...new Set(accountIds)].filter(Boolean);
   if (uniqueAccountIds.length === 0) return;
 
-  const key = performanceSummaryScopeKey(uniqueAccountIds);
+  const key = performanceSummaryScopeKey(uniqueAccountIds, reportingCurrency);
   if (seenScopeKeys.has(key)) return;
 
   seenScopeKeys.add(key);
-  scopes.push({ accountIds: uniqueAccountIds });
+  scopes.push(
+    reportingCurrency
+      ? { accountIds: uniqueAccountIds, reportingCurrency }
+      : { accountIds: uniqueAccountIds },
+  );
+}
+
+/**
+ * An account in another currency than the base shows its own currency's gain and
+ * return, as its page does; the base currency's return differs by the rate's move.
+ */
+function accountReportingCurrency(
+  account: Account,
+  baseCurrency: string,
+): PerformanceSummaryScope["reportingCurrency"] {
+  return account.currency !== baseCurrency ? "account" : undefined;
+}
+
+/** Whether the scope waits for its account's recalculation. */
+function isPerformancePending(result: PerformanceResult | undefined): boolean {
+  return result?.returns.twr.unavailableReasonCode === ACCOUNT_PERFORMANCE_PENDING;
+}
+
+/**
+ * A scope waiting for its account's recalculation keeps the figures it had for the
+ * same request, as the account page keeps its last figure.
+ */
+function keepFiguresWhilePending(
+  next: PerformanceSummaryMap,
+  previous: PerformanceSummaryMap | undefined,
+): PerformanceSummaryMap {
+  const kept = { ...next };
+  for (const [key, result] of Object.entries(next)) {
+    const last = previous?.[key];
+    if (isPerformancePending(result) && last && !isPerformancePending(last)) {
+      kept[key] = last;
+    }
+  }
+  return kept;
 }
 
 function getDashboardAccountPerformanceScopes(
   accounts: Account[],
   accountsGrouped: boolean,
   expandedGroups: Record<string, boolean>,
+  baseCurrency: string,
 ): PerformanceSummaryScope[] {
   const scopes: PerformanceSummaryScope[] = [];
   const seenScopeKeys = new Set<string>();
+  const addAccountScope = (account: Account) =>
+    addPerformanceScope(
+      scopes,
+      seenScopeKeys,
+      [account.id],
+      accountReportingCurrency(account, baseCurrency),
+    );
 
   if (!accountsGrouped) {
-    accounts
-      .filter((account) => account.isActive)
-      .forEach((account) => addPerformanceScope(scopes, seenScopeKeys, [account.id]));
+    accounts.filter((account) => account.isActive).forEach(addAccountScope);
     return scopes;
   }
 
@@ -91,12 +146,12 @@ function getDashboardAccountPerformanceScopes(
   // every non-archived account. Only visible accounts get a row, and therefore a scope, of
   // their own.
   const groupedAccounts = new Map<string, Account[]>();
-  const standaloneAccountIds: string[] = [];
+  const standaloneAccounts: Account[] = [];
 
   for (const account of accounts) {
     const groupName = account.group ?? "Uncategorized";
     if (groupName === "Uncategorized") {
-      if (account.isActive) standaloneAccountIds.push(account.id);
+      if (account.isActive) standaloneAccounts.push(account);
       continue;
     }
 
@@ -113,15 +168,11 @@ function getDashboardAccountPerformanceScopes(
     );
 
     if (expandedGroups[groupName]) {
-      groupAccounts
-        .filter((account) => account.isActive)
-        .forEach((account) => addPerformanceScope(scopes, seenScopeKeys, [account.id]));
+      groupAccounts.filter((account) => account.isActive).forEach(addAccountScope);
     }
   }
 
-  standaloneAccountIds.forEach((accountId) =>
-    addPerformanceScope(scopes, seenScopeKeys, [accountId]),
-  );
+  standaloneAccounts.forEach(addAccountScope);
 
   return scopes;
 }
@@ -236,8 +287,8 @@ const AccountSummaryComponent = React.memo(
     const hasBadData =
       totalValue > 0 &&
       gainPercentToDisplay === null &&
-      item.totalGainLossAmountBaseCurrency !== null &&
-      item.totalGainLossAmountBaseCurrency !== 0;
+      gainAmountToDisplay != null &&
+      gainAmountToDisplay !== 0;
     const warningMessages = hasBadData
       ? [
           item.trackingMode === "HOLDINGS"
@@ -254,7 +305,7 @@ const AccountSummaryComponent = React.memo(
     let secondaryMetricContent: React.ReactNode = null;
     let shouldExposeSecondaryMetric = false;
 
-    if (isLoadingPerformance) {
+    if (isLoadingPerformance || item.isPerformancePending) {
       secondaryMetricContent = (
         <div
           aria-hidden="true"
@@ -287,7 +338,20 @@ const AccountSummaryComponent = React.memo(
               <Separator orientation="vertical" className="h-3 md:h-4" />
             </>
           )}
-          <GainPercent className="text-sm" value={gainPercentToDisplay} />
+          <GainPercent
+            className="text-sm"
+            value={gainPercentToDisplay}
+            title={
+              item.totalGainLossFallbackView
+                ? returnViewName(item.totalGainLossFallbackView, t)
+                : undefined
+            }
+          />
+          {item.totalGainLossFallbackView && (
+            <span className="text-muted-foreground text-xs">
+              {returnViewShortName(item.totalGainLossFallbackView, t)}
+            </span>
+          )}
         </>
       );
       shouldExposeSecondaryMetric = true;
@@ -428,6 +492,8 @@ export const AccountsSummary = React.memo(
   }) => {
     const { t } = useTranslation();
     const { accountsGrouped, setAccountsGrouped, settings } = useSettingsContext();
+    const { returnView } = useReturnMethod();
+    const queryClient = useQueryClient();
     const [expandedGroups, setExpandedGroups] = useState<Record<string, boolean>>({});
 
     // Hidden accounts are excluded from the rendered rows below, but they still carry value
@@ -471,9 +537,15 @@ export const AccountsSummary = React.memo(
     const endDate = !isAllTime && dateRange?.to ? format(dateRange.to, "yyyy-MM-dd") : undefined;
     const datesReady = isAllTime || (!!startDate && !!endDate);
 
+    const reportingBaseCurrency = settings?.baseCurrency ?? "USD";
     const performanceScopes = useMemo((): PerformanceSummaryScope[] => {
-      return getDashboardAccountPerformanceScopes(accounts, accountsGrouped, expandedGroups);
-    }, [accounts, accountsGrouped, expandedGroups]);
+      return getDashboardAccountPerformanceScopes(
+        accounts,
+        accountsGrouped,
+        expandedGroups,
+        reportingBaseCurrency,
+      );
+    }, [accounts, accountsGrouped, expandedGroups, reportingBaseCurrency]);
     const shouldFetchPerformance = datesReady && performanceScopes.length > 0;
 
     const {
@@ -489,11 +561,19 @@ export const AccountsSummary = React.memo(
         startDate,
         endDate,
       ],
-      queryFn: () =>
-        calculatePerformanceSummaries(performanceScopes, startDate, endDate, "dashboard"),
+      queryFn: async ({ queryKey }) =>
+        keepFiguresWhilePending(
+          await calculatePerformanceSummaries(performanceScopes, startDate, endDate, "dashboard"),
+          queryClient.getQueryData<PerformanceSummaryMap>(queryKey),
+        ),
+      // Like the account page, so a first read in flight when a recalculation ends is
+      // read again.
+      meta: { accountPerformance: performanceScopes.some((scope) => scope.reportingCurrency) },
       enabled: loadDetails && shouldFetchPerformance,
       placeholderData: isDayChange ? undefined : keepPreviousData,
-      staleTime: 30 * 1000,
+      // A read that still waits for a recalculation is read again on the next visit.
+      staleTime: (query) =>
+        Object.values(query.state.data ?? {}).some(isPerformancePending) ? 0 : 30 * 1000,
       retry: 1,
     });
 
@@ -528,12 +608,14 @@ export const AccountsSummary = React.memo(
           };
         }
 
-        const gain = performanceSummaries?.[performanceSummaryScopeKey([acc.id])];
+        const reportingCurrency = accountReportingCurrency(acc, baseCurrency);
+        const perf =
+          performanceSummaries?.[performanceSummaryScopeKey([acc.id], reportingCurrency)];
         const totalValueAccountCurrency = valuation.totalValue;
         const totalValueBaseCurrency = valuation.totalValueBase;
 
-        const gainLossBaseCurrency = performancePeriodPnl(gain);
-        const gainPercent = performanceSummaryReturn(gain);
+        const gainLoss = performancePeriodPnl(perf);
+        const gainPercent = presentedReturn(perf, returnView);
 
         return {
           accountName: acc.name,
@@ -541,18 +623,14 @@ export const AccountsSummary = React.memo(
           isAccountUnavailable: !isValuationComplete(valuation.accountValueStatus),
           totalValueBaseCurrency,
           baseCurrency,
-          totalGainLossAmountBaseCurrency: gainLossBaseCurrency,
+          // An account in its own currency has no base-currency gain of its own here.
+          totalGainLossAmountBaseCurrency: reportingCurrency ? null : gainLoss,
           totalValueAccountCurrency,
           accountCurrency: valuation.accountCurrency,
-          totalGainLossAmountAccountCurrency:
-            valuation.accountCurrency === valuation.baseCurrency
-              ? gainLossBaseCurrency
-              : gainLossBaseCurrency != null &&
-                  valuation.fxRateToBase != null &&
-                  valuation.fxRateToBase > 0
-                ? gainLossBaseCurrency / valuation.fxRateToBase
-                : null,
-          totalGainLossPercent: gainPercent,
+          totalGainLossAmountAccountCurrency: gainLoss,
+          totalGainLossPercent: gainPercent?.value ?? null,
+          totalGainLossFallbackView: gainPercent?.isFallback ? gainPercent.view : null,
+          isPerformancePending: isPerformancePending(perf),
           accountId: acc.id,
           accountType: acc.accountType,
           accountGroup: acc.group ?? null,
@@ -561,7 +639,13 @@ export const AccountsSummary = React.memo(
           isActive: acc.isActive,
         };
       });
-    }, [accounts, currentAccountValuations, performanceSummaries, settings?.baseCurrency]);
+    }, [
+      accounts,
+      currentAccountValuations,
+      performanceSummaries,
+      returnView,
+      settings?.baseCurrency,
+    ]);
 
     const toggleGroup = useCallback((groupName: string) => {
       setExpandedGroups((prev) => ({
@@ -658,15 +742,16 @@ export const AccountsSummary = React.memo(
           const groupAccountIds = groupAccounts
             .map((account) => account.accountId)
             .filter((id): id is string => Boolean(id));
-          const groupGain = performanceSummaries?.[performanceSummaryScopeKey(groupAccountIds)];
+          const groupPerformance =
+            performanceSummaries?.[performanceSummaryScopeKey(groupAccountIds)];
 
           const totalValueBaseCurrency = groupAccounts.reduce(
             (sum, acc) => sum + Number(acc.totalValueBaseCurrency),
             0,
           );
 
-          const totalGainLossAmountBase = performancePeriodPnl(groupGain);
-          const groupTotalReturnPercentBase = performanceSummaryReturn(groupGain);
+          const totalGainLossAmountBase = performancePeriodPnl(groupPerformance);
+          const groupReturn = presentedReturn(groupPerformance, returnView);
 
           actualGroups.push({
             accountName: groupName,
@@ -675,7 +760,8 @@ export const AccountsSummary = React.memo(
             totalValueBaseCurrency,
             baseCurrency,
             totalGainLossAmountBaseCurrency: totalGainLossAmountBase,
-            totalGainLossPercent: groupTotalReturnPercentBase,
+            totalGainLossPercent: groupReturn?.value ?? null,
+            totalGainLossFallbackView: groupReturn?.isFallback ? groupReturn.view : null,
             accountCurrency: baseCurrency,
             totalValueAccountCurrency: totalValueBaseCurrency,
             totalGainLossAmountAccountCurrency: totalGainLossAmountBase,
@@ -783,6 +869,7 @@ export const AccountsSummary = React.memo(
       isLoadingCurrentValuations,
       isLoadingPerformanceQueries,
       performanceSummaries,
+      returnView,
       isErrorAccounts,
       errorAccounts,
       settings?.baseCurrency,

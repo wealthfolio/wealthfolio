@@ -23,6 +23,7 @@
   },
   "status": {
     "syncError": "Erro de sincronização",
+    "updateNeeded": "Atualização necessária",
     "syncPaused": "Sincronização pausada",
     "synced": "Sincronizado",
     "syncing": "Sincronizando",
@@ -69,7 +70,7 @@
   "orphaned": {
     "restoreTitle": "Use este dispositivo para restaurar a sincronização",
     "restoreDescription": "Nenhum outro dispositivo conectado está disponível. Reiniciaremos a sincronização usando os dados que já estão neste dispositivo.",
-    "confirmDescription": "Reiniciaremos a sincronização usando os dados que já estão neste dispositivo.",
+    "confirmDescription": "Reiniciaremos a sincronização usando os dados já presentes neste dispositivo. Seus backups salvos são mantidos, mas dispositivos sem acesso ao backup podem precisar do seu código de recuperação.",
     "restarting": "Reiniciando..."
   },
   "untrusted": {
@@ -113,7 +114,7 @@
   },
   "reinit": {
     "title": "Configurar a sincronização novamente a partir deste dispositivo?",
-    "description": "Manteremos os dados deste dispositivo e os usaremos para reiniciar a sincronização. Outros dispositivos conectados podem precisar se conectar novamente.",
+    "description": "Reiniciaremos a sincronização usando os dados deste dispositivo. Outros dispositivos precisarão ser vinculados novamente. Seus backups salvos são mantidos, mas dispositivos sem acesso ao backup podem precisar do seu código de recuperação.",
     "notNow": "Agora não",
     "continue": "Continuar"
   },
@@ -133,7 +134,7 @@
   "unpairDialog": {
     "titleLast": "Desemparelhar seu último dispositivo?",
     "title": "Desemparelhar dispositivo?",
-    "descriptionLast": "Este é seu único dispositivo conectado. Você precisará conectar um dispositivo novamente para continuar sincronizando seus dados.",
+    "descriptionLast": "Este é o seu único dispositivo conectado. Desvincular redefine a sincronização da sua conta e limpa o acesso confiável aos backups na nuvem (seus dados locais e backups salvos são mantidos). Você precisará configurar a sincronização novamente para continuar.",
     "description": "Isso removerá \"{{name}}\" da sua conta. O dispositivo precisará se conectar novamente para sincronizar dados.",
     "unpairing": "Desemparelhando...",
     "unpair": "Desemparelhar"
@@ -220,7 +221,10 @@
       "replace": "Substituir dados",
       "backupLabel": "Fazer backup deste perfil primeiro",
       "backupAndReplace": "Fazer backup e substituir",
-      "descriptionEmpty": "O outro dispositivo tem uma carteira vazia. Se continuar, a carteira neste dispositivo será substituída por essa carteira vazia."
+      "descriptionEmpty": "O outro dispositivo tem uma carteira vazia. Se continuar, a carteira neste dispositivo será substituída por essa carteira vazia.",
+      "unsentChangesWarning_one": "Você tem {{count}} alteração local ainda não sincronizada. A substituição irá sobrescrevê-la, a menos que faça um backup primeiro.",
+      "unsentChangesWarning_many": "Você tem {{count}} alterações locais ainda não sincronizadas. A substituição irá sobrescrevê-las, a menos que faça um backup primeiro.",
+      "unsentChangesWarning_other": "Você tem {{count}} alterações locais ainda não sincronizadas. A substituição irá sobrescrevê-las, a menos que faça um backup primeiro."
     },
     "backingUp": {
       "title": "Fazendo backup deste perfil",
@@ -247,7 +251,8 @@
     "retryHint": {
       "transfer": "Nada foi substituído. Você pode tentar a transferência novamente.",
       "consent": "Nada foi substituído. Ao tentar novamente, sua aprovação será solicitada outra vez.",
-      "new_attempt": "Nada foi substituído. Recomece para usar a cópia mais recente do seu outro dispositivo."
+      "new_attempt": "Nada foi substituído. Recomece para usar a cópia mais recente do seu outro dispositivo.",
+      "schema_older": "Nada foi substituído. Atualize o Wealthfolio no seu outro dispositivo, depois desemparelhe este dispositivo e emparelhe-o novamente."
     },
     "errors": {
       "SUBSCRIPTION_REQUIRED": "A sincronização de dispositivos requer uma assinatura ativa",
@@ -255,6 +260,7 @@
       "SNAPSHOT_WAIT_TIMED_OUT": "Uma cópia atualizada não ficou disponível a tempo",
       "SNAPSHOT_UNAVAILABLE": "A cópia do seu outro dispositivo não está mais disponível",
       "SNAPSHOT_SCHEMA_NEWER": "Atualize o app para concluir a configuração",
+      "SNAPSHOT_SCHEMA_OLDER": "Este dispositivo precisa de uma cópia mais recente",
       "SNAPSHOT_INVALID": "Não foi possível verificar os dados transferidos",
       "TRANSFER_FAILED": "A transferência não foi concluída",
       "BACKUP_FAILED": "O backup não foi concluído",
@@ -303,5 +309,52 @@
       "replace": "Substituir os dados deste dispositivo",
       "backup": "Fazer backup deste perfil"
     }
+  },
+  "quietStatus": {
+    "upToDate": "Atualizado",
+    "syncing": "Sincronizando…",
+    "pausedDescription": "A sincronização está pausada neste dispositivo. Retome quando quiser para compartilhar alterações.",
+    "offline": "Offline — aguardando reconexão",
+    "offlineDescription": "Suas alterações continuam salvas neste dispositivo e serão sincronizadas automaticamente quando você voltar a ficar online.",
+    "updateNeeded": "Atualize o Wealthfolio para continuar sincronizando",
+    "updateNeededDescription": "Outro dispositivo está usando uma versão mais recente do Wealthfolio. Atualize este app para continuar sincronizando.",
+    "unresolvedChanges": "Algumas alterações não puderam ser sincronizadas",
+    "unresolvedChangesDescription_one": "{{count}} alteração ainda não pôde ser sincronizada. Tente novamente ou copie um relatório de sincronização para o suporte.",
+    "unresolvedChangesDescription_many": "{{count}} alterações ainda não puderam ser sincronizadas. Tente novamente ou copie um relatório de sincronização para o suporte.",
+    "unresolvedChangesDescription_other": "{{count}} alterações ainda não puderam ser sincronizadas. Tente novamente ou copie um relatório de sincronização para o suporte.",
+    "needsReconnect": "Este dispositivo precisa se reconectar",
+    "needsReconnectDescription": "Abra as configurações de sincronização de dispositivos para reconectar este dispositivo.",
+    "restoreNeeded": "A sincronização precisa concluir a configuração",
+    "restoreNeededDescription": "Abra as configurações de sincronização de dispositivos para concluir a configuração deste dispositivo.",
+    "errorDescription": "Não foi possível sincronizar agora. O Wealthfolio continuará tentando automaticamente."
+  },
+  "unresolved": {
+    "retrying": "Tentando novamente…",
+    "retryingToast": "Tentando sincronizar as alterações pendentes",
+    "retryFailed": "Não foi possível tentar novamente essas alterações",
+    "dismiss": "Dispensar",
+    "dismissing": "Dispensando…",
+    "dismissedToast": "Alterações não sincronizadas dispensadas",
+    "dismissFailed": "Não foi possível dispensar essas alterações",
+    "nothingToRetryToast": "Não foi possível tentar novamente essas alterações. Você pode dispensá-las ou copiar o relatório de sincronização."
+  },
+  "peerProgress": {
+    "upToDate": "Recebeu todas as suas alterações",
+    "catchUp": "Abra o Wealthfolio neste dispositivo para atualizar",
+    "catchUpDated": "Abra o Wealthfolio neste dispositivo para atualizar (mais recente {{time}})"
+  },
+  "report": {
+    "action": "Copiar relatório de sincronização",
+    "title": "Relatório de sincronização",
+    "privacyNote": "Apenas detalhes seguros do status de sincronização são incluídos. Contas, saldos, transações, senhas ou chaves nunca são compartilhados.",
+    "copy": "Copiar relatório",
+    "copied": "Relatório de sincronização copiado",
+    "copyFailed": "Não foi possível copiar o relatório de sincronização",
+    "download": "Baixar JSON"
+  },
+  "troubleshooting": {
+    "heading": "Se a sincronização não puder ser corrigida",
+    "description": "Use estas opções se o suporte pedir um relatório ou se outro dispositivo precisar de um novo snapshot.",
+    "uploadFreshCopy": "Enviar nova cópia"
   }
 }

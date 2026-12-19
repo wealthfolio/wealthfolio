@@ -51,6 +51,11 @@ export function useUpdateMarketDataProviderSettings() {
 
       return { previousProviders };
     },
+    onSuccess: () => {
+      // Health Center names turned-off preferred providers. Not awaited: a
+      // full health check should not hold the save.
+      void queryClient.invalidateQueries({ queryKey: [QueryKeys.HEALTH_STATUS] });
+    },
     onError: (error, variables, context) => {
       if (context?.previousProviders) {
         queryClient.setQueryData(

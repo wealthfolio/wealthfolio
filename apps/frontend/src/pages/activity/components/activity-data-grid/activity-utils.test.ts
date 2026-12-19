@@ -36,7 +36,7 @@ const createMockAccount = (overrides: Partial<Account> = {}): Account => ({
 const createMockTransaction = (overrides: Partial<LocalTransaction> = {}): LocalTransaction => ({
   id: "tx-1",
   activityType: ActivityType.BUY,
-  date: new Date("2024-01-15T10:00:00Z"),
+  date: "2024-01-15T10:00:00Z",
   quantity: "10",
   unitPrice: "100",
   amount: "1000",
@@ -44,9 +44,9 @@ const createMockTransaction = (overrides: Partial<LocalTransaction> = {}): Local
   currency: "USD",
   needsReview: false,
   comment: "",
-  createdAt: new Date(),
+  createdAt: new Date().toISOString(),
   assetId: "AAPL",
-  updatedAt: new Date(),
+  updatedAt: new Date().toISOString(),
   accountId: "account-1",
   accountName: "Test Account",
   accountCurrency: "USD",
@@ -105,6 +105,46 @@ describe("activity-utils", () => {
     expect(
       payload.creates.every((row) => JSON.parse(row.metadata!).flow.is_external === false),
     ).toBe(true);
+  });
+
+  it("does not count opening a blank description as a change", () => {
+    // The cell shows "" for a row without one and saves that on Tab.
+    expect(valuesAreEqual("description", null, "")).toBe(true);
+    expect(valuesAreEqual("description", undefined, "")).toBe(true);
+    expect(valuesAreEqual("description", "CARD TESCO", "")).toBe(false);
+  });
+
+  it("saves an edited or cleared description and leaves out one the row does not have", () => {
+    const save = (description: string | null | undefined, edit?: string | null) => {
+      let row = createMockTransaction({ description });
+      if (edit !== undefined) {
+        row = applyTransactionUpdate({
+          transaction: row,
+          field: "description",
+          value: edit,
+          accountLookup: new Map(),
+          assetCurrencyLookup: new Map(),
+          fallbackCurrency: "USD",
+          resolveTransactionCurrency: () => "USD",
+        });
+      }
+      return buildSavePayload(
+        [row],
+        new Set([row.id]),
+        new Set(),
+        () => "USD",
+        new Map(),
+        new Map(),
+        "USD",
+      ).updates[0].description;
+    };
+    expect(TRACKED_FIELDS).toContain("description");
+    expect(save("CARD  TESCO 3021 ")).toBe("CARD  TESCO 3021 ");
+    expect(save("CARD TESCO 3021", "Tesco")).toBe("Tesco");
+    expect(save("CARD TESCO 3021", "")).toBe("");
+    expect(save("CARD TESCO 3021", null)).toBe("");
+    expect(save(null)).toBeUndefined();
+    expect(save(undefined)).toBeUndefined();
   });
 
   it("routes paired cash account/currency edits through the pair editor, including paste/clear", () => {
@@ -605,6 +645,30 @@ describe("activity-utils", () => {
     const dirtyCurrencyLookup = new Map<string, string>();
     const assetCurrencyLookup = new Map<string, string>();
 
+    it.each(["", "   "])("sends notes: null when a saved note is cleared to %j", (comment) => {
+      const transaction = createMockTransaction({ comment: "Stored note", isNew: false });
+      const edited = applyTransactionUpdate({
+        transaction,
+        field: "comment",
+        value: comment,
+        accountLookup: new Map(),
+        assetCurrencyLookup,
+        fallbackCurrency: "USD",
+        resolveTransactionCurrency: mockResolveTransactionCurrency,
+      });
+      const payload = buildSavePayload(
+        [edited],
+        new Set([edited.id]),
+        new Set(),
+        mockResolveTransactionCurrency,
+        dirtyCurrencyLookup,
+        assetCurrencyLookup,
+        "USD",
+      );
+
+      expect(JSON.parse(JSON.stringify(payload.updates[0]))).toHaveProperty("notes", null);
+    });
+
     it("should separate new and existing transactions", () => {
       const transactions: LocalTransaction[] = [
         createMockTransaction({ id: "existing-1", isNew: false }),
@@ -947,6 +1011,43 @@ describe("activity-utils", () => {
       expect(result.creates[0].idempotencyKey).toBe("manual-duplicate-123");
     });
 
+    it("should keep a new duplicate's fee and tax lines while they add up (#2747)", () => {
+      const charges = [
+        { category: "fee", label: "Brokerage", amount: "5" },
+        { category: "tax", label: "Stamp duty", amount: "1.25" },
+      ];
+      const duplicate = createMockTransaction({
+        id: "temp-new-1",
+        isNew: true,
+        fee: "5",
+        tax: "1.25",
+        metadata: { charges, mapping_reasons: ["x"] },
+      });
+      const payload = (transaction: LocalTransaction) =>
+        buildSavePayload(
+          [transaction],
+          new Set([transaction.id]),
+          new Set(),
+          mockResolveTransactionCurrency,
+          dirtyCurrencyLookup,
+          assetCurrencyLookup,
+          "USD",
+        ).creates[0];
+
+      expect(JSON.parse(payload(duplicate).metadata ?? "{}")).toEqual({ charges });
+      // A fee edited in the draft no longer matches its lines, so they are not saved.
+      expect(payload({ ...duplicate, fee: "6" }).metadata).toBeUndefined();
+
+      const editedFxLeg = payload({
+        ...duplicate,
+        activityType: ActivityType.TRANSFER_OUT,
+        isExternal: false,
+        fee: "6",
+      });
+      expect(editedFxLeg.fee).toBe("6");
+      expect(JSON.parse(editedFxLeg.metadata ?? "{}")).toEqual({ flow: { is_external: false } });
+    });
+
     it.each([true, false])(
       "should preserve only an explicit %s credit boundary for a new duplicate",
       (isExternal) => {
@@ -1202,10 +1303,10 @@ describe("activity-utils", () => {
       expect(result.updates.map((u) => u.id)).not.toContain("tx-2");
     });
 
-    it("should convert date to ISO string", () => {
-      const testDate = new Date("2024-06-15T14:30:00Z");
+    it("should send the date as received", () => {
+      // The backend sends RFC 3339 with an offset.
       const transactions: LocalTransaction[] = [
-        createMockTransaction({ id: "tx-1", date: testDate }),
+        createMockTransaction({ id: "tx-1", date: "2024-06-15T14:30:00+00:00" }),
       ];
       const dirtyIds = new Set(["tx-1"]);
 
@@ -1219,7 +1320,61 @@ describe("activity-utils", () => {
         "USD",
       );
 
-      expect(result.updates[0].activityDate).toBe("2024-06-15T14:30:00.000Z");
+      expect(result.updates[0].activityDate).toBe("2024-06-15T14:30:00+00:00");
+    });
+
+    describe("a date in the grid keeps its instant and precision on save", () => {
+      // As the backend sends it: more precise than a JavaScript Date.
+      const received = "2026-11-30T10:15:30.123456+00:00";
+      const edit = (field: keyof LocalTransaction, value: unknown) =>
+        applyTransactionUpdate({
+          transaction: toLocalTransaction(createMockTransaction({ id: "tx-1", date: received })),
+          field,
+          value,
+          accountLookup: new Map(),
+          assetCurrencyLookup,
+          fallbackCurrency: "USD",
+          resolveTransactionCurrency: mockResolveTransactionCurrency,
+          timezone: "Asia/Shanghai",
+        });
+      const savedDate = (edited: LocalTransaction) =>
+        buildSavePayload(
+          [edited],
+          new Set([edited.id]),
+          new Set(),
+          mockResolveTransactionCurrency,
+          dirtyCurrencyLookup,
+          assetCurrencyLookup,
+          "USD",
+        ).updates[0].activityDate;
+
+      it("keeps the received timestamp when another cell is edited", () => {
+        expect(savedDate(edit("comment", "Note"))).toBe(received);
+      });
+
+      it("saves the instant the date cell picked", () => {
+        // The date cell sends a Date, read in the configured time zone.
+        const edited = edit("date", new Date("2026-12-01T23:30:00.000Z"));
+
+        expect(edited.date).toBe("2026-12-01T23:30:00.000Z");
+        expect(savedDate(edited)).toBe("2026-12-01T23:30:00.000Z");
+      });
+
+      it("reads a typed date and time in the configured time zone", () => {
+        // 09:15 in Shanghai (UTC+8), whatever the device's zone.
+        const edited = edit("date", "2026-12-01T09:15");
+
+        expect(edited.date).toBe("2026-12-01T01:15:00.000Z");
+        expect(savedDate(edited)).toBe("2026-12-01T01:15:00.000Z");
+      });
+
+      it("keeps the instant of a typed date with an offset", () => {
+        expect(edit("date", "2026-12-01T09:15:00+01:00").date).toBe("2026-12-01T08:15:00.000Z");
+      });
+
+      it("keeps the date when the typed one can't be read", () => {
+        expect(savedDate(edit("date", "not a date"))).toBe(received);
+      });
     });
 
     it("should handle cash activities without assetId (backend generates ID)", () => {

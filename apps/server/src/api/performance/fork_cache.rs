@@ -31,6 +31,7 @@ fn summary_cache_key(state: &Arc<AppState>, body: &PerfBody) -> u64 {
         "trackingMode": body.tracking_mode,
         "filter": body.filter,
         "profile": body.profile,
+        "accountCurrency": body.reporting_currency == Some(super::ReportingCurrency::Account),
     })
     .to_string();
     crate::perf_cache::key("summary", Arc::as_ptr(state) as usize, canonical.as_bytes())

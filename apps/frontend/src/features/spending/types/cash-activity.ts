@@ -1,4 +1,5 @@
 import type { Activity } from "@/lib/types";
+import type { PayeeLinkState, PayeeSummary } from "./payee";
 
 export interface CashActivityFilter {
   accountIds?: string[];
@@ -41,7 +42,18 @@ export interface NewActivitySplit {
 export type CashFlowBucket = "spending" | "income" | "saving" | "neutral";
 export type TransferLinkStatus = "linked" | "unlinked" | "invalid";
 
-export type CashActivityStatusFilter = "all" | "needs_review" | "uncategorized" | "categorized";
+export type CashActivityStatusFilter =
+  | "all"
+  | "needs_review"
+  | "uncategorized"
+  | "categorized"
+  /** Spending and income whose payee was not found yet. */
+  | "no_payee"
+  /**
+   * To review, uncategorized, or, once there are payees, spending without one
+   * while another such row has the same text.
+   */
+  | "to_review";
 
 export type CashActivitySortField = "date" | "amount";
 export type CashActivitySortDirection = "asc" | "desc";
@@ -49,11 +61,15 @@ export type CashActivitySortDirection = "asc" | "desc";
 /** Search request — mirrors `wealthfolio_spending::cash_activities::CashActivitySearchRequest`. */
 export interface CashActivitySearchRequest {
   search?: string;
+  activityIds?: string[];
   accountIds?: string[];
   activityTypes?: string[];
   categoryIds?: string[];
   subcategoryIds?: string[];
   eventIds?: string[];
+  /** `NO_PAYEE_FILTER` is the transactions without a payee. */
+  payeeIds?: string[];
+  cashFlowBuckets?: CashFlowBucket[];
   status?: CashActivityStatusFilter;
   startDate?: string;
   endDate?: string;
@@ -81,6 +97,19 @@ export interface CashActivity extends Activity {
   splits: ActivitySplit[];
   /** Spending event tag from the `activity_events` join. `undefined` when untagged. */
   eventId?: string | null;
+  /** The payee to show; absent when there is none or it was deleted. */
+  payee?: PayeeSummary | null;
+  /** What the bank or file called the other party. Not shown as the payee. */
+  importedPayee?: string | null;
+  /** The user set or cleared the payee by hand. */
+  payeeByHand?: boolean;
+  /** The payee row as stored: what puts the payee back after it is cleared. */
+  payeeLink?: PayeeLinkState | null;
+  /**
+   * The payee name proposed from the bank text while there is no payee: as a
+   * payee that already has it writes it, else as the text gives it.
+   */
+  suggestedPayeeName?: string | null;
   /** Transfer pair validity for effective TRANSFER_IN / TRANSFER_OUT rows. */
   transferLinkStatus?: TransferLinkStatus | null;
   /**

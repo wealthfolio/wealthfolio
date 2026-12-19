@@ -3,6 +3,8 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { ReactNode } from "react";
 import { describe, expect, it, vi } from "vitest";
 
+import { QueryKeys } from "@/lib/query-keys";
+
 import {
   useIsSavingProviderSettings,
   useUpdateMarketDataProviderSettings,
@@ -48,5 +50,28 @@ describe("useIsSavingProviderSettings", () => {
 
     act(() => finish[0]());
     await waitFor(() => expect(result.current.saving).toBe(false));
+  });
+});
+
+describe("useUpdateMarketDataProviderSettings", () => {
+  it.each([
+    [true, "a saved", () => Promise.resolve()],
+    [false, "a failed", () => Promise.reject(new Error("save failed"))],
+  ])("refreshes Health status: %s after %s save", async (refreshed, _label, update) => {
+    adapter.update.mockImplementation(update);
+    const client = new QueryClient();
+    const invalidate = vi.spyOn(client, "invalidateQueries");
+    const wrapper = ({ children }: { children: ReactNode }) => (
+      <QueryClientProvider client={client}>{children}</QueryClientProvider>
+    );
+    const { result } = renderHook(() => useUpdateMarketDataProviderSettings(), { wrapper });
+
+    act(() => result.current.mutate({ providerId: "AMFI", priority: 15, enabled: true }));
+    await waitFor(() => expect(result.current.isIdle || result.current.isPending).toBe(false));
+
+    const healthCalls = invalidate.mock.calls.filter(
+      ([filters]) => filters?.queryKey?.[0] === QueryKeys.HEALTH_STATUS,
+    );
+    expect(healthCalls.length > 0).toBe(refreshed);
   });
 });

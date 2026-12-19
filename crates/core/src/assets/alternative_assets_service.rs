@@ -732,12 +732,21 @@ impl AlternativeAssetServiceTrait for AlternativeAssetService {
                 let updated_metadata =
                     merged_details(asset.metadata.as_ref(), request.metadata.as_ref());
                 let display_code = Self::derive_display_code(&asset.kind, &updated_metadata);
+                let metadata_write = match &updated_metadata {
+                    Some(metadata) => Some(metadata.clone()),
+                    // Write `{}` only when this request removed the last key; a request
+                    // with no metadata changes leaves the stored metadata alone.
+                    None if request.metadata.as_ref().is_some_and(|m| !m.is_empty()) => {
+                        Some(json!({}))
+                    }
+                    None => None,
+                };
                 self.alternative_asset_repository
                     .update_asset_details(
                         &request.asset_id,
                         request.name.as_deref(),
                         Some(&display_code),
-                        updated_metadata.clone(),
+                        metadata_write,
                         request.notes.as_deref(),
                     )
                     .await?;
@@ -1965,6 +1974,7 @@ mod tests {
                 .with_ymd_and_hms(2026, 9, day, 12, 0, 0)
                 .unwrap();
             crate::activities::Activity {
+                description: None,
                 id: id.into(),
                 account_id: account.into(),
                 asset_id: None,

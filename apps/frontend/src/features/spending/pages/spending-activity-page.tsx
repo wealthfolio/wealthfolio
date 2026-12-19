@@ -40,6 +40,7 @@ export default function SpendingActivityPage() {
           label: account.name,
           currency: account.currency,
           accountType: account.accountType,
+          platformId: account.platformId,
           restrictionLevel: getActivityRestrictionLevel(account),
         })),
     [accounts],

@@ -187,3 +187,91 @@ impl PlatformRepositoryTrait for PlatformRepository {
         PlatformRepository::delete(self, platform_id).await
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use diesel::prelude::*;
+
+    use super::{Platform, PlatformRepository};
+    use crate::db::{
+        create_pool, get_connection, run_migrations, write_actor::spawn_writer, TestDir,
+    };
+    use wealthfolio_connect::platform::{create_user_platform, USER_INSTITUTION_KIND};
+
+    async fn setup() -> (PlatformRepository, TestDir) {
+        std::env::set_var("CONNECT_API_URL", "http://test.local");
+        let dir = TestDir::new();
+        let db_path = dir.path().join("test.db").to_string_lossy().to_string();
+        run_migrations(&db_path).unwrap();
+        let pool = create_pool(&db_path).unwrap();
+        let writer = spawn_writer((*pool).clone()).unwrap();
+        (PlatformRepository::new(Arc::clone(&pool), writer), dir)
+    }
+
+    fn platform_outbox(repo: &PlatformRepository) -> Vec<(String, String)> {
+        use crate::schema::sync_outbox;
+        let mut conn = get_connection(&repo.pool).unwrap();
+        sync_outbox::table
+            .filter(sync_outbox::entity.eq("platform"))
+            .select((sync_outbox::entity_id, sync_outbox::op))
+            .load(&mut conn)
+            .unwrap()
+    }
+
+    #[tokio::test]
+    async fn a_user_institution_is_created_once_and_synced() {
+        let (repo, _dir) = setup().await;
+
+        let created = create_user_platform(&repo, "  My Credit Union ")
+            .await
+            .unwrap();
+        assert!(uuid::Uuid::parse_str(&created.id).is_ok());
+        assert_eq!(created.name.as_deref(), Some("My Credit Union"));
+        assert_eq!(created.kind, USER_INSTITUTION_KIND);
+        assert_eq!(created.external_id, None);
+        assert_eq!(
+            platform_outbox(&repo),
+            [(created.id.clone(), "create".to_string())]
+        );
+
+        // The same name, in any case, is the same institution.
+        let again = create_user_platform(&repo, "my credit union")
+            .await
+            .unwrap();
+        assert_eq!(again.id, created.id);
+        assert_eq!(repo.list().unwrap().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn a_connect_platform_with_the_name_is_not_reused_or_synced() {
+        // A broker can send a slug without an external id.
+        for external_id in [Some("broker-uuid".to_string()), None] {
+            let (repo, _dir) = setup().await;
+            repo.upsert(Platform {
+                id: "QUESTRADE".to_string(),
+                name: Some("Questrade".to_string()),
+                url: "https://questrade.com".to_string(),
+                external_id,
+                kind: "BROKERAGE".to_string(),
+                website_url: None,
+                logo_url: None,
+            })
+            .await
+            .unwrap();
+
+            let own = create_user_platform(&repo, "Questrade").await.unwrap();
+            assert_ne!(own.id, "QUESTRADE");
+            assert_eq!(platform_outbox(&repo), [(own.id, "create".to_string())]);
+        }
+    }
+
+    #[tokio::test]
+    async fn an_empty_or_too_long_name_is_rejected() {
+        let (repo, _dir) = setup().await;
+        assert!(create_user_platform(&repo, "   ").await.is_err());
+        assert!(create_user_platform(&repo, &"x".repeat(101)).await.is_err());
+        assert!(repo.list().unwrap().is_empty());
+    }
+}

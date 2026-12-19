@@ -36,6 +36,7 @@ reqwest = { workspace = true, features = ["cookies"] }
 # Sibling crates
 wealthfolio-market-data = { path = "../market-data" }
 wealthfolio-portfolio-engine = { workspace = true }
+wealthfolio-statement-import = { workspace = true }
 
 # Additional dependencies not in workspace
 regex = "1.10"
@@ -47,6 +48,7 @@ csv = "1.4.0"
 chardetng = "1.0"
 encoding_rs = "0.8"
 zip = "9.2.1"
+calamine = { version = "0.39", features = ["dates"] }
 jsonpath-rust = "0.7"
 scraper = "0.27"
 sha2 = "0.11"

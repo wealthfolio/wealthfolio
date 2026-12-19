@@ -17,7 +17,7 @@ pub struct SearchActivitiesArgs {
     pub account_id: Option<String>,
     /// Activity type filter (e.g., "BUY", "SELL", "DIVIDEND").
     pub activity_type: Option<String>,
-    /// Text search across transaction notes and asset identity; legacy symbol alias.
+    /// Text search across transaction notes, descriptions and asset identity; legacy symbol alias.
     #[serde(alias = "query")]
     pub symbol: Option<String>,
     /// Start date filter in YYYY-MM-DD format (optional).
@@ -62,6 +62,9 @@ pub struct ActivityDto {
     pub account_id: String,
     pub account_name: Option<String>,
     pub notes: Option<String>,
+    /// The statement's text, such as a bank's transaction description.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
     #[serde(default)]
     pub needs_review: bool,
     /// Where the activity came from: MANUAL, CSV, or a sync provider.
@@ -124,11 +127,11 @@ impl AgentTool for SearchActivities {
                 },
                 "query": {
                     "type": "string",
-                    "description": "Search transaction notes, ticker and asset name. Use query or the legacy symbol alias, not both."
+                    "description": "Search transaction notes and descriptions, ticker and asset name. Use query or the legacy symbol alias, not both."
                 },
                 "symbol": {
                     "type": "string",
-                    "description": "Compatibility alias for query; searches notes and asset identity, not just tickers."
+                    "description": "Compatibility alias for query; searches notes, descriptions and asset identity, not just tickers."
                 },
                 "dateFrom": {
                     "type": "string",
@@ -313,6 +316,7 @@ impl AgentTool for SearchActivities {
                     account_id: a.account_id.clone(),
                     account_name: Some(a.account_name),
                     notes: a.comment,
+                    description: a.description,
                     needs_review: a.needs_review,
                     source_system: a.source_system,
                     is_user_modified: a.is_user_modified,

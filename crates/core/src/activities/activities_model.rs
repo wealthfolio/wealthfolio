@@ -190,6 +190,10 @@ pub struct Activity {
 
     // Metadata
     pub notes: Option<String>,
+    /// The source's statement text, such as a bank's line for a card payment.
+    /// A source sets it only when it creates the activity; the user can edit it.
+    #[serde(default)]
+    pub description: Option<String>,
     #[serde(default)]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub metadata: Option<Value>, // JSON blob
@@ -212,6 +216,24 @@ pub struct Activity {
     pub created_at: DateTime<Utc>,
     #[serde(with = "timestamp_format")]
     pub updated_at: DateTime<Utc>,
+}
+
+/// Longest name of a payee, as typed or as a source gives it, in characters.
+pub const MAX_PAYEE_NAME_CHARS: usize = 200;
+
+/// Rejects a payee name that is too long to store.
+pub fn validate_payee_length(name: Option<&str>) -> std::result::Result<(), ActivityError> {
+    if name.is_some_and(|name| name.trim().chars().count() > MAX_PAYEE_NAME_CHARS) {
+        return Err(ActivityError::InvalidData(format!(
+            "Payee must be {MAX_PAYEE_NAME_CHARS} characters or fewer"
+        )));
+    }
+    Ok(())
+}
+
+/// A description as stored: as given, and none when blank.
+pub fn stored_description(value: Option<String>) -> Option<String> {
+    value.filter(|value| !value.trim().is_empty())
 }
 
 /// An activity's type override, when it is not blank: a blank override is
@@ -415,6 +437,13 @@ pub struct NewActivity {
     pub status: Option<ActivityStatus>,
     #[serde(alias = "comment")]
     pub notes: Option<String>,
+    /// The source's statement text. Imports fill it, and the user can.
+    #[serde(default)]
+    pub description: Option<String>,
+    /// The other party's name as the source gives it. Input only: it is stored
+    /// for the spending payee of the new activity, never on the activity.
+    #[serde(default)]
+    pub payee: Option<String>,
     #[serde(
         default,
         deserialize_with = "decimal_input_format::deserialize_option_decimal"
@@ -585,6 +614,7 @@ impl NewActivity {
         }
 
         validate_activity_date(&self.activity_date)?;
+        validate_payee_length(self.payee.as_deref())?;
 
         let subtype =
             Self::canonicalize_subtype_for_activity(&self.activity_type, self.subtype.as_deref());
@@ -755,8 +785,22 @@ pub struct ActivityUpdate {
     /// Review is independent from lifecycle status. Omitted updates preserve the stored flag.
     #[serde(default)]
     pub needs_review: Option<bool>,
-    #[serde(alias = "comment")]
-    pub notes: Option<String>,
+    /// Omit to preserve notes, null to clear, or a string (including empty) to replace.
+    #[serde(
+        default,
+        alias = "comment",
+        deserialize_with = "string_patch_format::deserialize_patch_string",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub notes: Option<Option<String>>,
+    /// Patch, as `subtype` is: omit to keep the stored description; null or
+    /// blank clears it. Left out of JSON while omitted, since null clears.
+    #[serde(
+        default,
+        deserialize_with = "subtype_patch_format::deserialize_patch_subtype",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub description: Option<String>,
     #[serde(
         default,
         deserialize_with = "decimal_input_format::deserialize_patch_decimal"
@@ -927,6 +971,15 @@ pub struct InternalTransferPairRequest {
     pub fx_rate: Option<Decimal>,
     #[serde(default)]
     pub notes: Option<String>,
+    /// Stored on both legs of a new pair. An edit patches only
+    /// `edited_activity_id`, as `ActivityUpdate::description` does: the other
+    /// leg may hold its own account's statement text.
+    #[serde(
+        default,
+        deserialize_with = "subtype_patch_format::deserialize_patch_subtype",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub description: Option<String>,
     #[serde(default)]
     pub transfer_mode: Option<String>,
 }
@@ -946,6 +999,11 @@ pub struct TransferMatchCandidateRequest {
     pub window_days: Option<i64>,
     #[serde(default)]
     pub limit: Option<usize>,
+    /// For an unlinked cash transfer, also suggest the opposite deposit or
+    /// withdrawal, which `convert_to_internal_transfer` would make its other
+    /// side. Off by default: linking pairs two transfers only.
+    #[serde(default)]
+    pub include_cash_flows: bool,
 }
 
 /// Turns a cash deposit or withdrawal (or an unlinked cash transfer) into one
@@ -1122,7 +1180,10 @@ pub struct TransferMatchReview {
     /// The rest, each with its best candidates (possibly none). Candidates
     /// include deposits and withdrawals that would become the other side,
     /// never a leg of a certain pair. Two transfers that are each other's
-    /// best candidate share one row.
+    /// best candidate share one row. Also lists a credit card's refund or
+    /// credit whose amount left another account as a withdrawal, as a sync
+    /// saves the card's side of a payment; linking converts it into the
+    /// card's payment.
     pub needs_review: Vec<UnlinkedTransfer>,
 }
 
@@ -1235,6 +1296,9 @@ pub struct ActivityDetails {
     pub cash_balance: Option<String>,
     pub cash_balance_currency: Option<String>,
     pub cash_balance_scope: Option<CashBalanceScope>,
+    /// The source's statement text; `comment` is the user's note. After the
+    /// released fields so exports keep their column positions.
+    pub description: Option<String>,
 }
 
 impl ActivityDetails {
@@ -1337,7 +1401,17 @@ pub struct ActivityImport {
         deserialize_with = "decimal_input_format::deserialize_option_decimal"
     )]
     pub amount: Option<Decimal>,
+    /// The user's note, stored as the activity's notes.
     pub comment: Option<String>,
+    /// The source's statement text, stored as the activity's description.
+    #[serde(default)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    /// The other party's name as the source gives it, for the spending payee
+    /// of the imported activity.
+    #[serde(default)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub payee: Option<String>,
     pub account_id: Option<String>,
     pub account_name: Option<String>,
     pub symbol_name: Option<String>,
@@ -1736,7 +1810,11 @@ impl Default for ImportMappingData {
             FieldMappingValue::Single("amount".to_string()),
         );
         field_mappings.insert(
-            "comment".to_string(),
+            "description".to_string(),
+            FieldMappingValue::Single("description".to_string()),
+        );
+        field_mappings.insert(
+            "notes".to_string(),
             FieldMappingValue::Single("comment".to_string()),
         );
         field_mappings.insert(
@@ -2105,6 +2183,19 @@ mod decimal_input_format {
     }
 }
 
+mod string_patch_format {
+    use serde::{Deserialize, Deserializer};
+
+    pub fn deserialize_patch_string<'de, D>(
+        deserializer: D,
+    ) -> Result<Option<Option<String>>, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        Option::<String>::deserialize(deserializer).map(Some)
+    }
+}
+
 mod subtype_patch_format {
     use serde::{Deserialize, Deserializer};
 
@@ -2387,6 +2478,8 @@ impl From<ActivityImport> for NewActivity {
             amount: import.amount,
             status,
             notes: import.comment,
+            description: import.description,
+            payee: import.payee,
             fx_rate: import.fx_rate,
             metadata,
             needs_review: None,

@@ -5,6 +5,7 @@ use crate::env::AgentEnvironment;
 use crate::scope::AgentScope;
 use crate::tool::{AgentTool, AgentToolAccess, AgentToolError, AgentToolResult};
 use crate::tools::date_bounds::{date_bound, optional_date_bound, Bound, DATE_BOUND_DESCRIPTION};
+use crate::tools::spending_payees::{payee_filter, resolve_payee_ids};
 use chrono::DateTime;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -16,11 +17,11 @@ use wealthfolio_spending::cash_activities::{CashActivity, CashActivitySearchRequ
 pub struct GetSpendingContext;
 pub struct SearchSpendingTransactions;
 
-fn execution_error(error: impl std::fmt::Display) -> AgentToolError {
+pub(crate) fn execution_error(error: impl std::fmt::Display) -> AgentToolError {
     AgentToolError::ExecutionFailed(error.to_string())
 }
 
-fn timezone(env: &dyn AgentEnvironment) -> Result<String, AgentToolError> {
+pub(crate) fn timezone(env: &dyn AgentEnvironment) -> Result<String, AgentToolError> {
     let settings = env
         .settings_service()
         .get_settings()
@@ -28,7 +29,7 @@ fn timezone(env: &dyn AgentEnvironment) -> Result<String, AgentToolError> {
     Ok(parse_user_timezone_or_default(&settings.timezone).to_string())
 }
 
-async fn context(env: &dyn AgentEnvironment) -> Result<Value, AgentToolError> {
+pub(crate) async fn context(env: &dyn AgentEnvironment) -> Result<Value, AgentToolError> {
     let context = env
         .cash_activity_service()
         .context()
@@ -132,6 +133,7 @@ fn parse_search(
         &request.category_ids,
         &request.subcategory_ids,
         &request.event_ids,
+        &request.payee_ids,
     ] {
         if ids
             .as_ref()
@@ -192,6 +194,16 @@ struct Transaction {
     row: CashActivity,
     effective_allocations: Vec<EffectiveCategoryAllocation>,
     has_hidden_assignment: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    payee_source: Option<String>,
+}
+
+/// How a row got the payee it shows, or `manual` for one the user cleared.
+/// None while no payee was found yet.
+fn payee_source(row: &CashActivity) -> Option<String> {
+    let link = row.payee_link.as_ref()?;
+    (row.payee.is_some() || link.source == wealthfolio_spending::payees::PAYEE_SOURCE_MANUAL)
+        .then(|| link.source.clone())
 }
 
 #[async_trait::async_trait]
@@ -200,15 +212,16 @@ impl AgentTool for SearchSpendingTransactions {
         "search_spending_transactions"
     }
     fn description(&self) -> &'static str {
-        "Search posted cash transactions only within enabled, opted-in Spending accounts. Filters intersect, including explicit activityIds. Returns totalCount, offset, limit and hasMore; paginate until hasMore is false. All amounts and effectiveAllocations are in each transaction's currency; do not add different currencies. Splits win over legacy hidden assignments: use effectiveAllocations for categories, and hasHiddenAssignment for diagnostics. Full splits are returned for explicit reviewed replacement through commit_transaction_categories(expectedSplits). No FX or investment access is needed."
+        "Search posted cash transactions only within enabled, opted-in Spending accounts. Filters intersect, including explicit activityIds. Returns totalCount, offset, limit and hasMore; paginate until hasMore is false. All amounts and effectiveAllocations are in each transaction's currency; do not add different currencies. Splits win over legacy hidden assignments: use effectiveAllocations for categories, and hasHiddenAssignment for diagnostics. Full splits are returned for explicit reviewed replacement through commit_transaction_categories(expectedSplits). A row's payee is the one shown in the app; importedPayee is the name its source gave; payeeSource says how it got its payee: manual (the user chose or cleared it), rule, or import (found from the imported name). No FX or investment access is needed."
     }
     fn input_schema(&self) -> Value {
         let ids = json!({"type":"array","maxItems":100,"items":{"type":"string","minLength":1}});
         json!({"type":"object","properties": {
-            "query":{"type":"string","description":"Case-insensitive text search over transaction notes/payee."},
+            "query":{"type":"string","description":"Case-insensitive text search over the notes, the description, the payee's name and the imported payee name."},
             "activityIds":ids, "accountIds":ids, "categoryIds":ids, "subcategoryIds":ids, "eventIds":ids,
+            "payeeIds":{"type":"array","maxItems":100,"items":{"type":"string","minLength":1},"description":"Payee ids, from list_payees or a row's payee. __none__ is the transactions without a payee."},
             "activityTypes":{"type":"array","items":{"type":"string","enum":wealthfolio_spending::cash_activities::CASH_ACTIVITY_TYPES}},
-            "status":{"type":"string","enum":["all","uncategorized","categorized","needs_review"]},
+            "status":{"type":"string","enum":["all","uncategorized","categorized","needs_review","no_payee","to_review"],"description":"no_payee is spending and income whose payee was not found yet, not those the user cleared. to_review is every transaction that needs review, a category or, once there are payees, spending without a payee whose text another such transaction shares."},
             "startDate":{"type":"string","description":DATE_BOUND_DESCRIPTION}, "endDate":{"type":"string","description":DATE_BOUND_DESCRIPTION},
             "minAmount":{"type":"number","minimum":0}, "maxAmount":{"type":"number","minimum":0},
             "sortBy":{"type":"string","enum":["date","amount"]}, "sortDir":{"type":"string","enum":["asc","desc"]},
@@ -265,7 +278,14 @@ impl AgentTool for SearchSpendingTransactions {
             .map(|row| Transaction {
                 effective_allocations: row.effective_allocations(),
                 has_hidden_assignment: row.has_hidden_assignment(),
-                row,
+                payee_source: payee_source(&row),
+                // What the app shows beside a payee is not for the assistant.
+                row: CashActivity {
+                    payee_by_hand: false,
+                    payee_link: None,
+                    suggested_payee_name: None,
+                    ..row
+                },
             })
             .collect::<Vec<_>>();
         Ok(AgentToolResult {
@@ -372,6 +392,7 @@ struct ReportArgs {
     compare_start_date: Option<String>,
     compare_end_date: Option<String>,
     compare: Option<wealthfolio_spending::insight::CompareMode>,
+    payee_ids: Option<Vec<String>>,
 }
 
 fn report_schema(insight: bool) -> Value {
@@ -386,6 +407,7 @@ fn report_schema(insight: bool) -> Value {
         schema["properties"]["compareEndDate"] = date;
         schema["properties"]["compare"] =
             json!({"type":"string","enum":["prior","year_over_year"]});
+        schema["properties"]["payeeIds"] = json!({"type":"array","minItems":1,"maxItems":100,"items":{"type":"string","minLength":1},"description":"Payee ids from list_payees; __none__ is transactions without a payee. Only these payees count."});
     }
     schema
 }
@@ -453,6 +475,14 @@ async fn report_args(
             .await
             .map_err(execution_error)?;
         ids.retain(|id| enrolled.contains(id));
+    }
+    if let Some(ids) = &args.payee_ids {
+        let directory = env
+            .cash_activity_service()
+            .payee_directory()
+            .await
+            .map_err(execution_error)?;
+        args.payee_ids = Some(resolve_payee_ids(&directory, ids)?);
     }
     Ok(args)
 }
@@ -522,7 +552,7 @@ impl AgentTool for GetSpendingInsight {
         "get_spending_insight"
     }
     fn description(&self) -> &'static str {
-        "Read the native Spending insight, reconciled groups, budgets, comparisons, pace and remaining amounts for a date window. Reuses Wealthfolio's current accounting and pure missing-group resolution. Both explicit comparison bounds override compare. Inspect calculationQuality before interpreting converted totals as complete."
+        "Read the native Spending insight, reconciled groups, budgets, comparisons, pace and remaining amounts for a date window. spendingPayees and incomePayees are the top 10 payees per direction; with other and unassigned they add up to the headline. payeeIds limits every total to those payees (ids from list_payees); budgets are not filtered by payee, so never compare a payee-filtered total with a budget. Reuses Wealthfolio's current accounting and pure missing-group resolution. Both explicit comparison bounds override compare. Inspect calculationQuality before interpreting converted totals as complete."
     }
     fn input_schema(&self) -> Value {
         report_schema(true)
@@ -542,6 +572,16 @@ impl AgentTool for GetSpendingInsight {
         args: Value,
     ) -> Result<AgentToolResult, AgentToolError> {
         let args = report_args(env.as_ref(), args, true).await?;
+        let payee_filter = match &args.payee_ids {
+            Some(ids) => Some(payee_filter(
+                &env.cash_activity_service()
+                    .payee_directory()
+                    .await
+                    .map_err(execution_error)?,
+                ids,
+            )),
+            None => None,
+        };
         let insight = env
             .spending_insight_service()
             .compute(
@@ -552,6 +592,7 @@ impl AgentTool for GetSpendingInsight {
                     compare_start_date: args.compare_start_date,
                     compare_end_date: args.compare_end_date,
                     compare: args.compare,
+                    payee_ids: args.payee_ids,
                 },
                 &env.base_currency(),
                 &timezone(env.as_ref())?,
@@ -561,7 +602,7 @@ impl AgentTool for GetSpendingInsight {
                 AgentToolError::ExecutionFailed("Unable to calculate Spending insight".into())
             })?;
         Ok(AgentToolResult {
-            content: json!({"context":context(env.as_ref()).await?,"insight":insight,"calculationQuality":report_quality()}),
+            content: json!({"context":context(env.as_ref()).await?,"insight":insight,"payeeFilter":payee_filter,"calculationQuality":report_quality()}),
         })
     }
 }
@@ -571,6 +612,7 @@ impl AgentTool for GetSpendingInsight {
 struct EventSummaryArgs {
     start_date: Option<String>,
     end_date: Option<String>,
+    payee_ids: Option<Vec<String>>,
 }
 pub struct GetEventSpendingSummaries;
 #[async_trait::async_trait]
@@ -579,11 +621,11 @@ impl AgentTool for GetEventSpendingSummaries {
         "get_event_spending_summaries"
     }
     fn description(&self) -> &'static str {
-        "Read native per-event Spending totals, categories and daily breakdowns in base currency. Optional date bounds select events by overlap; all opted-in transactions tagged to visible events contribute, including purchases outside event dates. FX uses the end bound or now. Inspect calculationQuality; unavailable FX is excluded by the native service."
+        "Read native per-event Spending totals, categories and daily breakdowns in base currency. Optional date bounds select events by overlap; all opted-in transactions tagged to visible events contribute, including purchases outside event dates. payeeIds (from list_payees) limits the totals to those payees, such as Uber spending during a trip. FX uses the end bound or now. Inspect calculationQuality; unavailable FX is excluded by the native service."
     }
     fn input_schema(&self) -> Value {
         let date = json!({"type":"string","description":DATE_BOUND_DESCRIPTION});
-        json!({"type":"object","additionalProperties":false,"properties":{"startDate":date,"endDate":date}})
+        json!({"type":"object","additionalProperties":false,"properties":{"startDate":date,"endDate":date,"payeeIds":{"type":"array","minItems":1,"maxItems":100,"items":{"type":"string","minLength":1},"description":"Payee ids from list_payees; __none__ is transactions without a payee. Only these payees count."}}})
     }
     fn required_scopes(&self) -> &'static [AgentScope] {
         &[AgentScope::SpendingRead]
@@ -612,15 +654,29 @@ impl AgentTool for GetEventSpendingSummaries {
         if let (Some(start), Some(end)) = (&args.start_date, &args.end_date) {
             validate_window(start, end)?;
         }
+        let (payee_ids, payee_filter) = match &args.payee_ids {
+            Some(ids) => {
+                let directory = env
+                    .cash_activity_service()
+                    .payee_directory()
+                    .await
+                    .map_err(execution_error)?;
+                let ids = resolve_payee_ids(&directory, ids)?;
+                let filter = payee_filter(&directory, &ids);
+                (Some(ids), Some(filter))
+            }
+            None => (None, None),
+        };
         let timezone = timezone(env.as_ref())?;
         let currency = env.base_currency();
-        let period = json!({"startDate":args.start_date,"endDate":args.end_date,"timezone":timezone,"currency":currency});
+        let period = json!({"startDate":args.start_date,"endDate":args.end_date,"timezone":timezone,"currency":currency,"payeeFilter":payee_filter});
         let summaries = env
             .spending_analytics_service()
             .event_spending_summaries(
                 wealthfolio_spending::analytics::EventSummariesRequest {
                     start_date: args.start_date,
                     end_date: args.end_date,
+                    payee_ids,
                     currency: Some(currency),
                 },
                 &timezone,
@@ -667,7 +723,12 @@ mod tests {
             assert!(!error.to_string().contains("private"));
         }
         let request =
-            parse_search(json!({"query":"coffee","limit":50,"activityIds":["cash-1"]})).unwrap();
+            parse_search(json!({"query":"coffee","limit":50,"activityIds":["cash-1"],"payeeIds":["p-1","__none__"]})).unwrap();
+        assert_eq!(
+            request.payee_ids.as_deref(),
+            Some(&["p-1".to_string(), "__none__".to_string()][..])
+        );
+        assert!(parse_search(json!({"payeeIds":[" "]})).is_err());
         assert_eq!(request.search.as_deref(), Some("coffee"));
         assert_eq!(request.activity_ids, Some(vec!["cash-1".to_string()]));
     }

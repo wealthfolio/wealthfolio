@@ -142,37 +142,91 @@ import {
   XCircle,
   // Spending taxonomy icons (referenced by category seed data)
   Award,
+  Baby,
   Banknote,
+  BatteryCharging,
+  Bed,
+  Beer,
+  Bike,
+  BookOpen,
+  Bus,
+  CakeSlice,
+  Camera,
+  Candy,
+  Carrot,
+  CarTaxiFront,
+  Cat,
+  Church,
+  Cigarette,
   Code,
   Coffee,
+  Croissant,
+  CupSoda,
+  Dices,
+  Dog,
+  Drama,
+  Droplet,
   Dumbbell,
   Film,
+  Flame,
+  Footprints,
   Fuel,
   Gamepad2,
   Gift,
+  Glasses,
   GraduationCap,
+  Hamburger,
+  Hammer,
+  HandHeart,
+  Headphones,
   Heart,
+  Hospital,
+  Hotel,
+  IceCreamCone,
+  KeyRound,
+  Landmark,
   Laptop,
   Lightbulb,
+  Luggage,
+  Martini,
   MoreHorizontal,
+  Music,
   ParkingCircle,
+  PartyPopper,
+  PawPrint,
   PiggyBank,
   Pill,
+  Pizza,
   Plane,
+  Plug,
+  Popcorn,
+  Repeat,
   RotateCcw,
+  School,
+  Ship,
   Shirt,
   ShoppingBag,
   ShoppingCart,
   Smile,
   Sofa,
+  SprayCan,
+  Sprout,
   Stethoscope,
+  Syringe,
+  Tent,
+  Ticket,
+  ToyBrick,
   Train,
+  TreePalm,
   Truck,
   Tv,
+  Umbrella,
   UtensilsCrossed,
+  WashingMachine,
   Wifi,
   Wine,
   Wrench,
+  Zap,
 } from "lucide-react";
 import type { ComponentType, CSSProperties } from "react";
 
@@ -797,39 +851,93 @@ const IconsInternal = {
   // Spending taxonomy icons (referenced by category seed data; keys must match
   // the strings stored in `taxonomy_categories.icon`).
   Award: Award,
+  Baby: Baby,
   Banknote: Banknote,
+  BatteryCharging: BatteryCharging,
+  Bed: Bed,
+  Beer: Beer,
+  Bike: Bike,
+  BookOpen: BookOpen,
+  Bus: Bus,
+  CakeSlice: CakeSlice,
+  Camera: Camera,
+  Candy: Candy,
+  Carrot: Carrot,
+  CarTaxiFront: CarTaxiFront,
+  Cat: Cat,
+  Church: Church,
+  Cigarette: Cigarette,
   Code: Code,
   Coffee: Coffee,
+  Croissant: Croissant,
+  CupSoda: CupSoda,
+  Dices: Dices,
+  Dog: Dog,
+  Drama: Drama,
+  Droplet: Droplet,
   Dumbbell: Dumbbell,
   Film: Film,
+  Flame: Flame,
+  Footprints: Footprints,
   Fuel: Fuel,
   Gamepad2: Gamepad2,
   Gift: Gift,
+  Glasses: Glasses,
   GraduationCap: GraduationCap,
+  Hamburger: Hamburger,
+  Hammer: Hammer,
+  HandHeart: HandHeart,
+  Headphones: Headphones,
   Heart: Heart,
+  Hospital: Hospital,
+  Hotel: Hotel,
+  IceCreamCone: IceCreamCone,
+  KeyRound: KeyRound,
+  Landmark: Landmark,
   Laptop: Laptop,
   Lightbulb: Lightbulb,
+  Luggage: Luggage,
+  Martini: Martini,
   MoreHorizontal: MoreHorizontal,
+  Music: Music,
   ParkingCircle: ParkingCircle,
+  PartyPopper: PartyPopper,
+  PawPrint: PawPrint,
   PiggyBank: PiggyBank,
   Pill: Pill,
+  Pizza: Pizza,
   Plane: Plane,
+  Plug: Plug,
+  Popcorn: Popcorn,
+  Repeat: Repeat,
   RotateCcw: RotateCcw,
+  School: School,
+  Ship: Ship,
   Shirt: Shirt,
   ShoppingBag: ShoppingBag,
   ShoppingCart: ShoppingCart,
   Smile: Smile,
   Sofa: Sofa,
+  SprayCan: SprayCan,
+  Sprout: Sprout,
   Stethoscope: Stethoscope,
+  Syringe: Syringe,
   // Tag is registered above as a Phosphor TagIcon — don't re-register here
   // (Lucide and Phosphor Tag both want the same key).
+  Tent: Tent,
+  Ticket: Ticket,
+  ToyBrick: ToyBrick,
   Train: Train,
+  TreePalm: TreePalm,
   Truck: Truck,
   Tv: Tv,
+  Umbrella: Umbrella,
   UtensilsCrossed: UtensilsCrossed,
+  WashingMachine: WashingMachine,
   Wifi: Wifi,
   Wine: Wine,
   Wrench: Wrench,
+  Zap: Zap,
 };
 
 /**
@@ -1027,37 +1135,91 @@ export type IconName =
   | "HouseLineDuotone"
   // Spending taxonomy icons
   | "Award"
+  | "Baby"
   | "Banknote"
+  | "BatteryCharging"
+  | "Bed"
+  | "Beer"
+  | "Bike"
+  | "BookOpen"
+  | "Bus"
+  | "CakeSlice"
+  | "Camera"
+  | "Candy"
+  | "Carrot"
+  | "CarTaxiFront"
+  | "Cat"
+  | "Church"
+  | "Cigarette"
   | "Code"
   | "Coffee"
+  | "Croissant"
+  | "CupSoda"
+  | "Dices"
+  | "Dog"
+  | "Drama"
+  | "Droplet"
   | "Dumbbell"
   | "Film"
+  | "Flame"
+  | "Footprints"
   | "Fuel"
   | "Gamepad2"
   | "Gift"
+  | "Glasses"
   | "GraduationCap"
+  | "Hamburger"
+  | "Hammer"
+  | "HandHeart"
+  | "Headphones"
   | "Heart"
+  | "Hospital"
+  | "Hotel"
+  | "IceCreamCone"
+  | "KeyRound"
+  | "Landmark"
   | "Laptop"
   | "Lightbulb"
+  | "Luggage"
+  | "Martini"
   | "MoreHorizontal"
+  | "Music"
   | "ParkingCircle"
+  | "PartyPopper"
+  | "PawPrint"
   | "PiggyBank"
   | "Pill"
+  | "Pizza"
   | "Plane"
+  | "Plug"
+  | "Popcorn"
+  | "Repeat"
   | "RotateCcw"
+  | "School"
+  | "Ship"
   | "Shirt"
   | "ShoppingBag"
   | "ShoppingCart"
   | "Smile"
   | "Sofa"
+  | "SprayCan"
+  | "Sprout"
   | "Stethoscope"
+  | "Syringe"
+  | "Tent"
+  | "Ticket"
+  | "ToyBrick"
   | "Train"
+  | "TreePalm"
   | "Truck"
   | "Tv"
+  | "Umbrella"
   | "UtensilsCrossed"
+  | "WashingMachine"
   | "Wifi"
   | "Wine"
-  | "Wrench";
+  | "Wrench"
+  | "Zap";
 
 /**
  * Icons object with unified typing - all icons have the same Icon type

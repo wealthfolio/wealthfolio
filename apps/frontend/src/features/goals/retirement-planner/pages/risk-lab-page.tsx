@@ -813,9 +813,10 @@ interface ReferenceCaptionProps {
   value: string;
   fill: string;
   side: "left" | "right";
+  row?: number;
 }
 
-function ReferenceCaption({ viewBox, value, fill, side }: ReferenceCaptionProps) {
+function ReferenceCaption({ viewBox, value, fill, side, row = 0 }: ReferenceCaptionProps) {
   const x = typeof viewBox?.x === "number" ? viewBox.x : 0;
   const y = typeof viewBox?.y === "number" ? viewBox.y : 0;
   const gap = side === "left" ? -12 : 12;
@@ -823,7 +824,7 @@ function ReferenceCaption({ viewBox, value, fill, side }: ReferenceCaptionProps)
   return (
     <text
       x={x + gap}
-      y={y + 12}
+      y={y + 12 + row * 14}
       textAnchor={side === "left" ? "end" : "start"}
       fill={fill}
       fontSize="0.6875rem"
@@ -870,6 +871,11 @@ function MonteCarloFanChart({
       }),
     [result.ageAxis, result.percentiles],
   );
+
+  // When FI comes before the goal, the captions face each other, so the median
+  // caption drops a line. It stays right of its line, where it has room even at
+  // the start of the axis.
+  const medianFiBeforeGoal = result.medianFireAge != null && result.medianFireAge < desiredAge;
 
   return (
     <ResponsiveContainer width="100%" height={300}>
@@ -924,6 +930,7 @@ function MonteCarloFanChart({
                 value={t("goals:risk_lab.chart.median_fi_at_age", { age: result.medianFireAge })}
                 fill={CHART.success}
                 side="right"
+                row={medianFiBeforeGoal ? 1 : 0}
               />
             )}
           />

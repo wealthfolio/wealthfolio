@@ -13,7 +13,7 @@ use wealthfolio_core::{
         AllocationRule, AllocationTarget, AllocationTargetConstraint, AllocationTargetWeight,
         AllocationWorksheetLineInput, AllocationWorksheetResult, CalculateAllocationWorksheetInput,
         CalculatedAdjustments, DriftReport, GenerateCalculatedAdjustmentsInput,
-        NewAllocationTarget, NewAllocationTargetWeight, SaveAllocationTargetResult, ScopeType,
+        NewAllocationTarget, NewAllocationTargetWeight, SaveAllocationTargetResult,
         WorksheetCashInput, WorksheetMode,
     },
     portfolios::AccountScope,
@@ -23,31 +23,6 @@ use crate::{
     error::{ApiError, ApiResult},
     main_lib::AppState,
 };
-
-fn scope_id_for_target(target: &AllocationTarget) -> ApiResult<String> {
-    target
-        .scope_id
-        .clone()
-        .filter(|id| !id.is_empty())
-        .ok_or_else(|| {
-            ApiError::BadRequest(format!(
-                "Allocation target {} is missing scope_id for scoped drift",
-                target.id
-            ))
-        })
-}
-
-fn account_scope_for_target(target: &AllocationTarget) -> ApiResult<AccountScope> {
-    match &target.scope_type {
-        ScopeType::All => Ok(AccountScope::All),
-        ScopeType::Account => Ok(AccountScope::Account {
-            account_id: scope_id_for_target(target)?,
-        }),
-        ScopeType::Portfolio => Ok(AccountScope::Portfolio {
-            portfolio_id: scope_id_for_target(target)?,
-        }),
-    }
-}
 
 // ── Target CRUD ──────────────────────────────────────────────────────────────
 
@@ -173,7 +148,9 @@ async fn get_drift_for_target(
         .allocation_target_service
         .get_target(&target_id)?
         .ok_or(ApiError::NotFound)?;
-    let filter = account_scope_for_target(&target)?;
+    let filter = target
+        .account_scope()
+        .map_err(|e| ApiError::BadRequest(e.to_string()))?;
     let resolved = state
         .portfolio_service
         .resolve_account_scope_for_purpose(&filter, &base_currency, AccountPurpose::Holdings)
@@ -261,7 +238,9 @@ fn resolve_worksheet_scope(
     let resolved = state
         .portfolio_service
         .resolve_account_scope_for_purpose(
-            &account_scope_for_target(&target)?,
+            &target
+                .account_scope()
+                .map_err(|e| ApiError::BadRequest(e.to_string()))?,
             &base_currency,
             AccountPurpose::Holdings,
         )

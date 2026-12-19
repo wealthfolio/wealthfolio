@@ -1184,7 +1184,7 @@ impl<T: GoalRepositoryTrait + Send + Sync> GoalServiceTrait for GoalService<T> {
             self.account_service.as_ref(),
             services.snapshots.as_ref(),
             services.assets.as_ref(),
-            services.quotes.as_ref(),
+            services.quotes.clone(),
             services.fx.as_ref(),
         );
         let response = service

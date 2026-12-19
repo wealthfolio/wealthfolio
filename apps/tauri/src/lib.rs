@@ -5,6 +5,7 @@ mod commands;
 mod context;
 mod data_dir;
 mod database;
+mod deep_links;
 mod domain_events;
 mod events;
 mod listeners;
@@ -200,6 +201,8 @@ pub fn run() {
     let builder = builder
         .plugin(
             tauri_plugin_log::Builder::new()
+                .max_file_size(2 * 1024 * 1024)
+                .rotation_strategy(tauri_plugin_log::RotationStrategy::KeepSome(3))
                 .level(if cfg!(debug_assertions) {
                     log::LevelFilter::Debug
                 } else {
@@ -251,15 +254,37 @@ pub fn run() {
                 let urls = event.urls();
                 log::debug!("Deep link received (count: {})", urls.len());
                 for url in urls {
-                    if url.as_str().starts_with("wealthfolio://auth/") {
-                        if let Some(profiles) =
-                            deep_link_handle.try_state::<profiles::NativeProfiles>()
-                        {
-                            let _ = profiles
-                                .registry
-                                .auth_flows
-                                .capture_native(profiles::NATIVE_OWNER, url.as_str());
+                    match deep_links::route_deep_link(&url) {
+                        deep_links::DeepLinkRoute::Auth => {
+                            if let Some(profiles) =
+                                deep_link_handle.try_state::<profiles::NativeProfiles>()
+                            {
+                                let _ = profiles
+                                    .registry
+                                    .auth_flows
+                                    .capture_native(profiles::NATIVE_OWNER, url.as_str());
+                            }
                         }
+                        // Addon callbacks carry an authorization code: only the
+                        // main window receives them, never the broadcast below.
+                        deep_links::DeepLinkRoute::Addon => {
+                            if let Some(profiles) =
+                                deep_link_handle.try_state::<profiles::NativeProfiles>()
+                            {
+                                let _ = deep_link_handle.emit_to(
+                                    profiles::NATIVE_OWNER,
+                                    deep_links::ADDON_REDIRECT_EVENT,
+                                    deep_links::addon_redirect_payload(
+                                        &url,
+                                        &profiles.registry.sessions,
+                                        profiles::NATIVE_OWNER,
+                                    ),
+                                );
+                            }
+                            continue;
+                        }
+                        deep_links::DeepLinkRoute::DroppedAddon => continue,
+                        deep_links::DeepLinkRoute::Other => {}
                     }
                     let _ = deep_link_handle.emit("deep-link-received", url.to_string());
                 }
@@ -322,7 +347,8 @@ pub fn run() {
             commands::activity::save_import_template,
             commands::activity::delete_import_template,
             commands::activity::check_existing_duplicates,
-            commands::activity::parse_csv,
+            commands::activity::parse_statement,
+            commands::activity::interpret_statement,
             // Settings commands
             commands::settings::get_settings,
             commands::settings::is_auto_update_check_enabled,
@@ -345,6 +371,7 @@ pub fn run() {
             commands::spending::replace_activity_splits,
             commands::spending::clear_activity_splits,
             commands::spending::bulk_assign_categories,
+            commands::spending::assign_uncategorized,
             commands::spending::list_categorization_rules,
             commands::spending::create_categorization_rule,
             commands::spending::update_categorization_rule,
@@ -352,9 +379,33 @@ pub fn run() {
             commands::spending::delete_categorization_rule,
             commands::spending::rerun_categorization_rules,
             commands::spending::rerun_categorization_rules_detailed,
+            commands::spending::preview_categorization_rule,
+            commands::spending::preview_categorization_rule_counts,
             commands::spending::list_rule_presets,
             commands::spending::import_rule_preset,
             commands::spending::remove_rule_preset,
+            commands::spending::list_payees,
+            commands::spending::list_payee_brands,
+            commands::spending::create_payee,
+            commands::spending::update_payee,
+            commands::spending::merge_payee,
+            commands::spending::delete_payee,
+            commands::spending::get_payee_usage,
+            commands::spending::get_lookalike_payees,
+            commands::spending::get_payee_matching,
+            commands::spending::get_payees_matching,
+            commands::spending::get_subscriptions,
+            commands::spending::decide_subscription,
+            commands::spending::update_subscription,
+            commands::spending::merge_subscription_duplicates,
+            commands::spending::set_activity_payees,
+            commands::spending::set_unresolved_payees,
+            commands::spending::list_similar_activities,
+            commands::spending::resume_activity_payees,
+            commands::spending::restore_activity_payees,
+            commands::spending::get_payee_suggestions,
+            commands::spending::accept_payee_suggestions,
+            commands::spending::undo_payee_suggestions,
             commands::spending::list_event_types,
             commands::spending::create_event_type,
             commands::spending::update_event_type,
@@ -421,6 +472,7 @@ pub fn run() {
             commands::portfolio::recalculate_portfolio,
             commands::portfolio::calculate_performance_summary,
             commands::portfolio::calculate_performance_history,
+            commands::portfolio::get_realized_sales,
             commands::portfolio::get_performance_summaries,
             commands::portfolio::save_manual_holdings,
             commands::portfolio::import_holdings_csv,
@@ -474,11 +526,14 @@ pub fn run() {
             commands::asset::update_quote_mode,
             commands::asset::delete_asset,
             commands::asset::create_asset,
-            // Asset logo commands
-            commands::asset_logo::get_asset_logo,
-            commands::asset_logo::list_asset_logos,
-            commands::asset_logo::upsert_asset_logo,
-            commands::asset_logo::delete_asset_logo,
+            // Entity image commands
+            commands::entity_image::list_entity_images,
+            commands::entity_image::get_entity_image,
+            commands::entity_image::set_entity_image,
+            commands::entity_image::delete_entity_image,
+            // Institution commands
+            commands::institutions::get_institutions,
+            commands::institutions::create_institution,
             // Alternative asset commands
             commands::alternative_assets::create_alternative_asset,
             commands::alternative_assets::update_alternative_asset_valuation,
@@ -538,8 +593,6 @@ pub fn run() {
             // Secrets commands
             commands::secrets::set_secret,
             commands::secrets::get_secret,
-            commands::secrets::get_profile_sync_identity,
-            commands::secrets::update_profile_sync_identity,
             commands::secrets::delete_secret,
             commands::secrets::set_addon_secret,
             commands::secrets::get_addon_secret,
@@ -618,8 +671,6 @@ pub fn run() {
             #[cfg(feature = "connect-sync")]
             commands::brokers_sync::get_synced_accounts,
             #[cfg(feature = "connect-sync")]
-            commands::brokers_sync::get_platforms,
-            #[cfg(feature = "connect-sync")]
             commands::brokers_sync::list_broker_connections,
             #[cfg(feature = "connect-sync")]
             commands::brokers_sync::list_broker_accounts,
@@ -669,24 +720,27 @@ pub fn run() {
             commands::device_sync::device_sync_generate_snapshot_now,
             #[cfg(feature = "device-sync")]
             commands::device_sync::device_sync_cancel_snapshot_upload,
-            // Pairing (Issuer - Trusted Device)
             #[cfg(feature = "device-sync")]
-            commands::device_sync::create_pairing,
+            commands::device_sync::device_sync_set_paused,
             #[cfg(feature = "device-sync")]
-            commands::device_sync::get_pairing,
+            commands::device_sync::device_sync_retry_unresolved,
             #[cfg(feature = "device-sync")]
-            commands::device_sync::approve_pairing,
+            commands::device_sync::device_sync_dismiss_unresolved,
             #[cfg(feature = "device-sync")]
-            commands::device_sync::complete_pairing,
+            commands::device_sync::device_sync_get_report,
             #[cfg(feature = "device-sync")]
-            commands::device_sync::cancel_pairing,
-            // Pairing (Claimer - New Device)
+            commands::device_sync::device_sync_identity_status,
+            // Pairing (Scoped Rust-owned sessions)
             #[cfg(feature = "device-sync")]
-            commands::device_sync::claim_pairing,
+            commands::device_sync::start_pairing_session,
             #[cfg(feature = "device-sync")]
-            commands::device_sync::get_pairing_messages,
+            commands::device_sync::poll_pairing_session,
             #[cfg(feature = "device-sync")]
-            commands::device_sync::confirm_pairing,
+            commands::device_sync::cancel_pairing_session,
+            #[cfg(feature = "device-sync")]
+            commands::device_sync::claim_pairing_session,
+            #[cfg(feature = "device-sync")]
+            commands::device_sync::poll_pairing_keys,
             // Composite pairing endpoints
             #[cfg(feature = "device-sync")]
             commands::device_sync::complete_pairing_with_transfer,
@@ -712,31 +766,6 @@ pub fn run() {
             commands::device_enroll_service::clear_device_sync_data,
             #[cfg(feature = "device-sync")]
             commands::device_enroll_service::reinitialize_device_sync,
-            // Sync crypto commands
-            #[cfg(feature = "device-sync")]
-            commands::sync_crypto::sync_generate_root_key,
-            #[cfg(feature = "device-sync")]
-            commands::sync_crypto::sync_derive_dek,
-            #[cfg(feature = "device-sync")]
-            commands::sync_crypto::sync_generate_keypair,
-            #[cfg(feature = "device-sync")]
-            commands::sync_crypto::sync_compute_shared_secret,
-            #[cfg(feature = "device-sync")]
-            commands::sync_crypto::sync_derive_session_key,
-            #[cfg(feature = "device-sync")]
-            commands::sync_crypto::sync_encrypt,
-            #[cfg(feature = "device-sync")]
-            commands::sync_crypto::sync_decrypt,
-            #[cfg(feature = "device-sync")]
-            commands::sync_crypto::sync_generate_pairing_code,
-            #[cfg(feature = "device-sync")]
-            commands::sync_crypto::sync_hash_pairing_code,
-            #[cfg(feature = "device-sync")]
-            commands::sync_crypto::sync_hmac_sha256,
-            #[cfg(feature = "device-sync")]
-            commands::sync_crypto::sync_compute_sas,
-            #[cfg(feature = "device-sync")]
-            commands::sync_crypto::sync_generate_device_id,
             // Custom provider commands
             commands::custom_provider::get_custom_providers,
             commands::custom_provider::create_custom_provider,
@@ -820,6 +849,21 @@ pub fn run() {
                     tauri::async_runtime::spawn(async move {
                         if context.is_active() {
                             let _ = commands::device_sync::share_backup_access(&context).await;
+                            if !context
+                                .app_sync_repository()
+                                .is_sync_paused()
+                                .unwrap_or(false)
+                            {
+                                let was_running =
+                                    context.device_sync_runtime().is_background_running().await;
+                                let _ = commands::device_sync::ensure_background_engine_started(
+                                    context.clone(),
+                                )
+                                .await;
+                                if was_running {
+                                    context.device_sync_runtime().notify_sync_work_available();
+                                }
+                            }
                         }
                     });
                 }

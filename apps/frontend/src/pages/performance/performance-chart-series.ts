@@ -1,168 +1,123 @@
-import type { PerformanceResult, ReturnData } from "@/lib/types";
+import { performanceViewSeries, type ChosenReturnView } from "@/lib/performance";
+import type { PerformanceResult, PerformanceReturnViewKey, ReturnData } from "@/lib/types";
 
-export type PerformanceMetric = "twr" | "irr" | "valueReturn" | "volatility" | "drawdown";
+export type PerformanceMetric = ChosenReturnView | "volatility" | "drawdown";
 
 export interface ComparablePerformanceSeries extends PerformanceResult {
   id: string;
   name: string;
+  type?: "account" | "symbol";
 }
 
 export interface ComparableChartDataItem {
   id: string;
   name: string;
   returns: ReturnData[];
+  type?: "account" | "symbol";
 }
 
-type ChartSeriesGroup = "marketComparison" | "valueReturn";
-
-const ONE = 1;
-
-function chartSeriesGroupForMetric(
-  result: PerformanceResult,
-  metric: PerformanceMetric,
-): ChartSeriesGroup | null {
-  if (!result.series.length) return null;
-
-  if (metric === "twr") {
-    if (result.mode === "timeWeighted" && result.returns.twr != null) {
-      return "marketComparison";
-    }
-    if (result.mode === "symbolPriceBased" && result.returns.valueReturn != null) {
-      return "marketComparison";
-    }
-    return null;
-  }
-
-  if (metric === "valueReturn") {
-    if (result.mode === "valueReturn" && result.returns.valueReturn != null) {
-      return "valueReturn";
-    }
-    if (result.mode === "symbolPriceBased" && result.returns.valueReturn != null) {
-      return "valueReturn";
-    }
-  }
-
-  return null;
+interface CurveSeries {
+  id: string;
+  name: string;
+  series: ReturnData[];
+  type?: "account" | "symbol";
 }
 
-function comparableDateIntersection(series: ComparablePerformanceSeries[]): string[] {
-  if (!series.length) return [];
-
-  const [firstSeries, ...rest] = series.map((item) =>
-    [...item.series].sort((a, b) => a.date.localeCompare(b.date)),
-  );
-  if (!firstSeries.length) return [];
-
-  const commonDates = new Set(firstSeries.map((point) => point.date));
-  for (const returnSeries of rest) {
-    const dates = new Set(returnSeries.map((point) => point.date));
-    for (const date of commonDates) {
-      if (!dates.has(date)) commonDates.delete(date);
-    }
-  }
-
-  return [...commonDates].sort((a, b) => a.localeCompare(b));
-}
-
-function comparableDateIntersectionLength(series: ComparablePerformanceSeries[]): number {
-  return comparableDateIntersection(series).length;
-}
-
-function selectComparableSeries(
-  series: ComparablePerformanceSeries[],
+/**
+ * The view the chart draws: the chosen method when the selected item has its
+ * curve, else the item's labelled stand-in (return on investment, then the
+ * other method), as its figure shows. Only lines of that view join it.
+ */
+export function chartViewFor(
+  performanceData: (ComparablePerformanceSeries | null)[] | undefined,
+  view: ChosenReturnView,
   selectedItemId: string | null,
-): ComparablePerformanceSeries[] {
-  if (!series.length) return [];
-
-  const anchor = selectedItemId
-    ? (series.find((item) => item.id === selectedItemId) ?? series[0])
-    : series[0];
-  if (!anchor || anchor.series.length < 2) return [];
-
-  const candidates = series
-    .filter((item) => item.id !== anchor.id)
-    .sort(
-      (a, b) =>
-        comparableDateIntersectionLength([anchor, b]) -
-        comparableDateIntersectionLength([anchor, a]),
-    );
-
-  const selected = [anchor];
-  let commonDates = comparableDateIntersection(selected);
-
-  for (const candidate of candidates) {
-    const next = [...selected, candidate];
-    const nextCommonDates = comparableDateIntersection(next);
-    if (nextCommonDates.length >= 2) {
-      selected.push(candidate);
-      commonDates = nextCommonDates;
-    }
-  }
-
-  return commonDates.length >= 2 ? selected : [];
+): PerformanceReturnViewKey {
+  const items = (performanceData ?? []).filter(
+    (item): item is ComparablePerformanceSeries => item !== null,
+  );
+  const anchor = items.find((item) => item.id === selectedItemId) ?? items[0];
+  if (!anchor) return view;
+  const other: ChosenReturnView = view === "twr" ? "moneyWeighted" : "twr";
+  const candidates: PerformanceReturnViewKey[] = [view, "returnOnCost", other];
+  return (
+    candidates.find((candidate) => performanceViewSeries(anchor, candidate).length >= 2) ?? view
+  );
 }
 
-function rebaseSeriesToDates(series: ReturnData[], dates: string[]): ReturnData[] | null {
-  const valuesByDate = new Map(series.map((point) => [point.date, Number(point.value)]));
-  const baseValue = valuesByDate.get(dates[0]);
-  const base = baseValue == null ? null : ONE + baseValue;
-  if (base == null || !Number.isFinite(base) || base === 0) return null;
-
-  const rebased = dates.map((date) => {
-    const value = valuesByDate.get(date);
-    if (value == null || !Number.isFinite(value)) return null;
-    return {
-      date,
-      value: (ONE + value) / base - ONE,
-    };
-  });
-
-  return rebased.every((point): point is ReturnData => point !== null) ? rebased : null;
-}
-
+/**
+ * Lines for the chart in the chosen return method, the selected item first.
+ * Each line keeps its own start, where its history in the period begins, so it
+ * ends on the return its figure shows. A younger line starts part way across.
+ * A line whose dates don't overlap the selected one's is left out: the chart
+ * spaces its dates evenly, so the gap between them would vanish.
+ */
 export function comparablePerformanceChartData(
   performanceData: (ComparablePerformanceSeries | null)[] | undefined,
-  metric: PerformanceMetric,
+  view: PerformanceReturnViewKey,
   selectedItemId: string | null,
 ): ComparableChartDataItem[] {
-  if (metric !== "twr" && metric !== "valueReturn") return [];
   if (!performanceData) return [];
 
-  const candidates = performanceData
+  const curves: CurveSeries[] = performanceData
     .filter(
-      (item): item is ComparablePerformanceSeries =>
-        item !== null && typeof item.id === "string" && Array.isArray(item.series),
+      (item): item is ComparablePerformanceSeries => item !== null && typeof item.id === "string",
     )
-    .map((item) => ({
-      item,
-      group: chartSeriesGroupForMetric(item, metric),
-    }))
-    .filter(
-      (entry): entry is { item: ComparablePerformanceSeries; group: ChartSeriesGroup } =>
-        entry.group !== null,
-    );
+    .map((item) => {
+      // A benchmark with no line in this view (it has no ROI, or no deposits
+      // to replay) draws its price return, as a reference, as its figure
+      // shows.
+      const own = performanceViewSeries(item, view);
+      const series =
+        item.type === "symbol" && own.length < 2 ? performanceViewSeries(item, "twr") : own;
+      return {
+        id: item.id,
+        name: item.name,
+        series: [...series].sort((a, b) => a.date.localeCompare(b.date)),
+        type: item.type,
+      };
+    })
+    .filter((item) => item.series.length >= 2);
+  if (!curves.length) return [];
 
-  const selectedGroup = selectedItemId
-    ? candidates.find((entry) => entry.item.id === selectedItemId)?.group
-    : candidates[0]?.group;
-  if (!selectedGroup) return [];
-
-  const comparableSeries = candidates
-    .filter((entry) => entry.group === selectedGroup)
-    .map(({ item }) => item);
-  const selectedComparableSeries = selectComparableSeries(comparableSeries, selectedItemId);
-  const commonDates = comparableDateIntersection(selectedComparableSeries);
-  if (commonDates.length < 2) return [];
-
-  return selectedComparableSeries.flatMap((item) => {
-    const returns = rebaseSeriesToDates(item.series, commonDates);
-    if (!returns) return [];
-    return {
+  const anchor = curves.find((item) => item.id === selectedItemId) ?? curves[0];
+  const anchorFirst = anchor.series[0].date;
+  const anchorLast = anchor.series[anchor.series.length - 1].date;
+  const overlapsAnchor = (item: CurveSeries) =>
+    item.series[0].date <= anchorLast && item.series[item.series.length - 1].date >= anchorFirst;
+  return [anchor, ...curves.filter((item) => item.id !== anchor.id && overlapsAnchor(item))].map(
+    (item) => ({
       id: item.id,
       name: item.name,
-      returns,
-    };
-  });
+      returns: item.series,
+      ...(item.type ? { type: item.type } : {}),
+    }),
+  );
+}
+
+/**
+ * A line's value on a date. A benchmark has no point on days its market is
+ * closed, so while its line runs it keeps its last price's return. An account
+ * with no point that day has no known return.
+ */
+export function seriesValueOn(
+  series: { returns: ReturnData[]; type?: "account" | "symbol" },
+  date: string,
+): number | null {
+  const { returns } = series;
+  if (series.type !== "symbol") {
+    const point = returns.find((item) => item.date === date);
+    return point ? Number(point.value) : null;
+  }
+  if (!returns.length || date < returns[0].date || date > returns[returns.length - 1].date) {
+    return null;
+  }
+  let value: number | null = null;
+  for (const point of returns) {
+    if (point.date > date) break;
+    value = Number(point.value);
+  }
+  return value;
 }
 
 /**
@@ -175,7 +130,10 @@ export function earliestPerformanceStartDate(
 ): Date | undefined {
   let earliestMs: number | undefined;
   for (const result of results ?? []) {
-    const iso = result?.period?.startDate ?? result?.series?.[0]?.date;
+    const iso =
+      result?.period?.startDate ??
+      performanceViewSeries(result, "twr")[0]?.date ??
+      performanceViewSeries(result, "moneyWeighted")[0]?.date;
     if (!iso) continue;
     const ms = new Date(`${iso.slice(0, 10)}T00:00:00`).getTime();
     if (Number.isNaN(ms)) continue;

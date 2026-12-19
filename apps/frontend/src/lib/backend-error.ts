@@ -4,10 +4,17 @@ import { LOAN_ERROR_KEYS } from "./loan-error-codes";
 export const CONNECT_REBIND_REQUIRED = "CONNECT_REBIND_REQUIRED";
 export const BACKUP_REAUTHENTICATION_REQUIRED = "BACKUP_REAUTHENTICATION_REQUIRED";
 export const BACKUP_MANUAL_LIMIT = "BACKUP_MANUAL_LIMIT";
+export const SYNC_PAIRING_SESSION_INVALID = "SYNC_PAIRING_SESSION_INVALID";
+export const SYNC_PAIRING_SESSION_EXPIRED = "SYNC_PAIRING_SESSION_EXPIRED";
+export const PAIRING_INVALID_CODE = "PAIRING_INVALID_CODE";
+export const PAIRING_SESSION_EXPIRED = "PAIRING_SESSION_EXPIRED";
+export const SYNC_IDENTITY_CHANGED = "SYNC_IDENTITY_CHANGED";
+export const ACCOUNT_PERFORMANCE_PENDING = "ACCOUNT_PERFORMANCE_PENDING";
 
 // Backend identifiers are an API contract; translation keys belong to the UI.
 const ERROR_KEYS: Record<string, string> = {
   internal_error: "common:backendErrors.internal",
+  [ACCOUNT_PERFORMANCE_PENDING]: "common:globalEvents.calculatingPortfolioPerformance",
   invalid_input: "common:backendErrors.invalidInput",
   conflict: "common:backendErrors.conflict",
   not_found: "common:backendErrors.notFound",
@@ -30,12 +37,25 @@ const ERROR_KEYS: Record<string, string> = {
   ADDON_MANIFEST_MISSING: "common:backendErrors.addonManifestMissing",
   ADDON_MAIN_FILE_MISSING: "common:backendErrors.addonMainFileMissing",
   ADDON_NEEDS_NEWER_VERSION: "common:backendErrors.addonNeedsNewerVersion",
+  ADDON_HOST_NOT_APPROVED: "common:backendErrors.addonHostNotApproved",
   QUOTE_CURRENCY_REQUIRED: "common:backendErrors.quoteCurrencyRequired",
   DUPLICATE_ACTIVITY: "common:backendErrors.duplicateActivity",
   ALTERNATIVE_ASSET_NOT_IN_ACCOUNT: "common:backendErrors.alternativeAssetNotInAccount",
+  SPREADSHEET_PASSWORD_PROTECTED: "common:backendErrors.spreadsheetPasswordProtected",
+  SPREADSHEET_UNREADABLE: "common:backendErrors.spreadsheetUnreadable",
+  SPREADSHEET_EMPTY: "common:backendErrors.spreadsheetEmpty",
+  OFX_NOT_A_STATEMENT: "common:backendErrors.ofxNotAStatement",
+  OFX_INVESTMENT_STATEMENT: "common:backendErrors.ofxInvestmentStatement",
+  OFX_NO_STATEMENT: "common:backendErrors.ofxNoStatement",
+  OFX_NO_TRANSACTIONS: "common:backendErrors.ofxNoTransactions",
   SUBSCRIPTION_REQUIRED: "connect:subscription.syncPausedDescription",
   PLAN_UPGRADE_REQUIRED: "connect:upgrade.title",
   RATE_LIMITED: "common:backendErrors.rateLimited",
+  [SYNC_PAIRING_SESSION_INVALID]: "sync:result.connectionFailed",
+  [SYNC_PAIRING_SESSION_EXPIRED]: "sync:displayCode.expiredDescription",
+  [PAIRING_INVALID_CODE]: "sync:errors.invalidCode",
+  [PAIRING_SESSION_EXPIRED]: "sync:errors.expired",
+  [SYNC_IDENTITY_CHANGED]: "sync:stale.keysNeedUpdatingDescription",
 };
 
 /** Retains a code, never the server's arbitrary message, cause, or parameters. */
@@ -71,6 +91,10 @@ export class BackendError extends Error {
   }
 }
 
+export function isAccountPerformancePending(error: unknown): boolean {
+  return error instanceof BackendError && error.errorCode === ACCOUNT_PERFORMANCE_PENDING;
+}
+
 /** Normalize both HTTP error envelopes and Tauri CommandError payloads. */
 export function backendError(cause: unknown): BackendError | undefined {
   if (cause instanceof BackendError) return cause;
@@ -82,15 +106,23 @@ export function backendError(cause: unknown): BackendError | undefined {
     ) {
       return new BackendError("PROFILE_BUSY");
     }
-    // Legacy desktop backup commands stringify DeviceSyncError::ApiError.
-    const backupCode =
-      /^(?:API error \(\d{3}\): )?(BACKUP_REAUTHENTICATION_REQUIRED|BACKUP_MANUAL_LIMIT)(?::|$)/.exec(
+    // Legacy desktop commands stringify DeviceSyncError::ApiError.
+    const apiCode =
+      /^(?:API error \(\d{3}\): )?(BACKUP_REAUTHENTICATION_REQUIRED|BACKUP_MANUAL_LIMIT|PAIRING_INVALID_CODE|PAIRING_SESSION_EXPIRED)(?::|$)/.exec(
         cause,
       )?.[1];
-    if (backupCode) return new BackendError(backupCode);
+    if (apiCode) return new BackendError(apiCode);
   }
-  if (typeof cause === "string" && cause.split(":")[0] === CONNECT_REBIND_REQUIRED) {
-    return new BackendError(CONNECT_REBIND_REQUIRED);
+  if (typeof cause === "string") {
+    const prefix = cause.split(":")[0];
+    if (
+      prefix === CONNECT_REBIND_REQUIRED ||
+      prefix === SYNC_PAIRING_SESSION_INVALID ||
+      prefix === SYNC_PAIRING_SESSION_EXPIRED ||
+      prefix === SYNC_IDENTITY_CHANGED
+    ) {
+      return new BackendError(prefix);
+    }
   }
   if (
     typeof cause === "string" &&

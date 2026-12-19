@@ -347,6 +347,7 @@ mod tests {
             disabled_date: None,
             updated_at: None,
             name: None,
+            known_limitations: Vec::new(),
         }
     }
 

@@ -65,8 +65,8 @@ pub struct RawActivity {
     /// `POSTED` | `PENDING` | `DRAFT` | `VOID`; only `POSTED` computes.
     pub status: String,
     pub timestamp: DateTime<Utc>,
-    /// Row creation time: the tiebreaker for same-instant activities
-    /// (date-only imports share one timestamp), before the id.
+    /// Row creation time: tiebreaker for same-instant activities of the same
+    /// type rank (date-only imports share one timestamp), before the id.
     pub created_at: DateTime<Utc>,
     #[serde(default, with = "crate::model::decimal_serde::option")]
     pub quantity: Option<Decimal>,

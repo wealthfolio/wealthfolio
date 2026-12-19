@@ -22,7 +22,7 @@ import { cn } from "@/lib/utils";
 
 import { AnimatedToggleGroup, useIsMobile } from "@wealthfolio/ui";
 
-import { SpendingDatePicker } from "./spending-date-picker";
+import { DatePeriodPicker } from "./date-period-picker";
 import { REPORTS_PERIODS, type ReportsPeriod } from "../lib/reports-period";
 
 function useSpendingPeriodLabels(): Record<ReportsPeriod, ReactNode> {
@@ -140,7 +140,7 @@ export function SpendingPeriodSelector({
         variant={header ? "secondary" : "default"}
         className={header ? "min-w-0" : "min-w-0 bg-transparent"}
       />
-      <SpendingDatePicker
+      <DatePeriodPicker
         customMonth={customMonth}
         customRange={customRange}
         customYear={customYear}

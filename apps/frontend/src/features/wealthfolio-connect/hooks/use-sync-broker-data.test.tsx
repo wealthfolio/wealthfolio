@@ -52,3 +52,15 @@ it.each([
   await waitFor(() => expect(mocks.error).toHaveBeenCalledWith(`Could not start: ${message}`));
   expect(mocks.loading).not.toHaveBeenCalled();
 });
+
+it("does not create a loading toast on mutation success", async () => {
+  mocks.sync.mockResolvedValueOnce(undefined);
+  const client = new QueryClient({ defaultOptions: { mutations: { retry: false } } });
+  const wrapper = ({ children }: PropsWithChildren) => (
+    <QueryClientProvider client={client}>{children}</QueryClientProvider>
+  );
+  const { result } = renderHook(() => useSyncBrokerData(), { wrapper });
+  act(() => result.current.mutate());
+  await waitFor(() => expect(result.current.isSuccess).toBe(true));
+  expect(mocks.loading).not.toHaveBeenCalled();
+});

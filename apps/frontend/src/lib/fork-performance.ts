@@ -18,10 +18,10 @@ export function performanceMoneyWeightedReturn(
 ): MoneyWeightedReturnDisplay | null {
   if (!result) return null;
   if (shouldDisplayAnnualizedPerformanceReturn(result)) {
-    const annualized = numberOrNull(result.returns?.annualizedIrr);
+    const annualized = numberOrNull(result.returns?.moneyWeighted?.annualized);
     return annualized == null ? null : { value: annualized, annualized: true };
   }
-  const period = numberOrNull(result.returns?.irr);
+  const period = numberOrNull(result.returns?.moneyWeighted?.period);
   return period == null ? null : { value: period, annualized: false };
 }
 

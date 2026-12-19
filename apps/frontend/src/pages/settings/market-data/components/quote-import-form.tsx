@@ -6,7 +6,11 @@ import { Input } from "@wealthfolio/ui/components/ui/input";
 import { AnimatePresence, motion } from "motion/react";
 import React, { useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { toast } from "sonner";
 import { Spinner, useNumberFormatting } from "@wealthfolio/ui";
+import { matchesAccept, useFilePickerAccept } from "@/lib/file-accept";
+
+const QUOTE_FILE_ACCEPT = ".csv,text/csv";
 
 interface QuoteImportFormProps {
   file: File | null;
@@ -27,9 +31,20 @@ export function QuoteImportForm({
   const numbers = useNumberFormatting();
   const [isDragging, setIsDragging] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const pickerAccept = useFilePickerAccept(QUOTE_FILE_ACCEPT);
 
   const handleFileSelect = (event: React.ChangeEvent<HTMLInputElement>) => {
     const selectedFile = event.target.files?.[0] || null;
+    // A picker shown without its filter lets any file through.
+    if (
+      selectedFile &&
+      pickerAccept === undefined &&
+      !matchesAccept(selectedFile, QUOTE_FILE_ACCEPT)
+    ) {
+      event.target.value = "";
+      toast.error(t("settings:market_data_page.csv_only"));
+      return;
+    }
     onFileSelect(selectedFile);
   };
 
@@ -39,7 +54,7 @@ export function QuoteImportForm({
     setIsDragging(false);
 
     const droppedFile = event.dataTransfer.files?.[0];
-    if (!isValidating && droppedFile?.type === "text/csv") {
+    if (!isValidating && droppedFile && matchesAccept(droppedFile, QUOTE_FILE_ACCEPT)) {
       onFileSelect(droppedFile);
     }
   };
@@ -292,7 +307,7 @@ export function QuoteImportForm({
         <Input
           ref={fileInputRef}
           type="file"
-          accept=".csv"
+          accept={pickerAccept}
           onChange={handleFileSelect}
           className="hidden"
         />

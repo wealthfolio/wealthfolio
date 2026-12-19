@@ -68,6 +68,21 @@ describe("RestoreOperationView", () => {
     expect(restore.retry.mutateAsync).not.toHaveBeenCalled();
   });
 
+  it("says to update and pair again when the copy is from an older app", () => {
+    renderView(
+      op({
+        phase: "failed",
+        error: { code: "SNAPSHOT_SCHEMA_OLDER", message: "older", retry: "new_attempt" },
+      }),
+    );
+
+    expect(screen.getByText("This device needs a newer copy")).toBeInTheDocument();
+    expect(
+      screen.getByText(/Update Wealthfolio on your other device, then unpair this device/),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/Start again to use/)).not.toBeInTheDocument();
+  });
+
   it("cancels while transferring and offers no approval", () => {
     const restore = renderView(op({ phase: "waiting_for_snapshot" }));
 

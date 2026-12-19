@@ -12,6 +12,8 @@ pub mod activity_deletions;
 pub mod activity_import;
 pub mod activity_updates;
 pub mod allocation;
+pub mod allocation_drift;
+pub mod allocation_targets;
 pub mod alternative_assets;
 pub mod asset_classification;
 pub mod asset_lookup;
@@ -27,6 +29,7 @@ pub mod commit_categorization_rule;
 pub mod commit_transaction_categories;
 pub mod contribution_limits;
 pub mod create_categorization_rule;
+mod custom_providers;
 pub(crate) mod date_bounds;
 pub mod exchange_rates;
 pub mod fork;
@@ -46,7 +49,9 @@ pub mod refresh_market_data;
 pub mod spending_budgets;
 pub mod spending_events;
 pub mod spending_import_metadata;
+pub mod spending_payees;
 pub mod spending_reads;
+pub mod spending_recurring;
 pub mod spending_rule_management;
 pub mod spending_splits;
 #[cfg(test)]
@@ -61,6 +66,14 @@ pub use activities::{ActivityDto, SearchActivities, SearchActivitiesArgs, Search
 // collide with `holdings::HoldingDto`. Reach it as `allocation::HoldingDto`.
 pub use allocation::{
     AllocationDto, GetAssetAllocation, GetAssetAllocationArgs, GetAssetAllocationOutput,
+};
+pub use allocation_drift::{
+    DriftCategoryDto, DriftHoldingDto, FailedTargetDto, GetAllocationDrift, GetAllocationDriftArgs,
+    GetAllocationDriftOutput, TargetDriftDto,
+};
+pub use allocation_targets::{
+    AllocationTargetDto, GetAllocationTargets, GetAllocationTargetsArgs,
+    GetAllocationTargetsOutput, TargetCategoryDto, UntargetedCategoryDto,
 };
 pub use asset_lookup::ResolvedAssetDto;
 pub use asset_taxonomies::{
@@ -210,6 +223,8 @@ pub fn v1_read_tools() -> Vec<Arc<dyn AgentTool>> {
         Arc::new(GetPortfolios),
         Arc::new(GetNetWorth),
         Arc::new(GetContributionLimits),
+        Arc::new(GetAllocationDrift),
+        Arc::new(GetAllocationTargets),
     ]
 }
 
@@ -305,15 +320,29 @@ pub fn spending_read_tools() -> Vec<Arc<dyn AgentTool>> {
         Arc::new(spending_reads::GetSpendingReport),
         Arc::new(spending_reads::GetSpendingInsight),
         Arc::new(spending_reads::GetEventSpendingSummaries),
+        Arc::new(spending_payees::ListPayees),
+        Arc::new(spending_recurring::GetRecurringPayments),
     ]
 }
 
-/// Spending reads plus the reviewed Spending workflows. The workflows remain
-/// MCP-only until assistant review renderers support them. Every tool
-/// declares its own read/write scopes.
+/// The Spending reviews the in-app assistant shows as confirmation cards:
+/// each returns a draft and saves nothing. The card saves the draft through
+/// the app's own mutations; their commit tools stay MCP-only.
+pub fn spending_review_tools() -> Vec<Arc<dyn AgentTool>> {
+    vec![
+        Arc::new(spending_payees::PreparePayeeChange),
+        Arc::new(spending_payees::PrepareTransactionPayees),
+        Arc::new(spending_recurring::PrepareRecurringPaymentChange),
+    ]
+}
+
+/// Spending reads plus the reviewed Spending workflows. Apart from
+/// [`spending_review_tools`], the workflows remain MCP-only until assistant
+/// review cards support them. Every tool declares its own read/write scopes.
 pub fn spending_access_tools() -> Vec<Arc<dyn AgentTool>> {
     let mut tools = spending_read_tools();
-    tools.extend::<[Arc<dyn AgentTool>; 11]>([
+    tools.extend(spending_review_tools());
+    tools.extend::<[Arc<dyn AgentTool>; 16]>([
         Arc::new(spending_splits::PrepareSpendingSplits),
         Arc::new(spending_splits::CommitSpendingSplits),
         Arc::new(spending_splits::PrepareSpendingAllocationClear),
@@ -325,6 +354,11 @@ pub fn spending_access_tools() -> Vec<Arc<dyn AgentTool>> {
         Arc::new(spending_events::PrepareSpendingEventTag),
         Arc::new(spending_events::CommitSpendingEventTag),
         Arc::new(spending_import_metadata::PrepareSpendingImportMetadata),
+        Arc::new(spending_payees::GetPayeeSuggestions),
+        Arc::new(spending_payees::CommitTransactionPayees),
+        Arc::new(spending_payees::CommitPayeeSuggestions),
+        Arc::new(spending_payees::CommitPayeeChange),
+        Arc::new(spending_recurring::CommitRecurringPaymentChange),
     ]);
     tools
 }
@@ -353,6 +387,9 @@ pub fn asset_market_data_tools() -> Vec<Arc<dyn AgentTool>> {
         Arc::new(refresh_market_data::RefreshMarketData),
         Arc::new(asset_update::PrepareAssetUpdate),
         Arc::new(asset_update::CommitAssetUpdate),
+        Arc::new(custom_providers::CustomProviderTool::Create),
+        Arc::new(custom_providers::CustomProviderTool::Update),
+        Arc::new(custom_providers::CustomProviderTool::Test),
     ]
 }
 
@@ -390,6 +427,34 @@ pub(crate) fn currency_code(code: &str) -> Option<String> {
             code.to_ascii_uppercase()
         },
     )
+}
+
+/// A short fingerprint of a reviewed change, returned by a prepare tool as
+/// `reviewId`. Its commit tool takes the change and this ID back and refuses a
+/// change that hashes otherwise, so what is saved is what was reviewed.
+/// `change` is a typed struct, whose fields serialize in a fixed order; a
+/// `Value`'s keys keep their input order under `preserve_order`. Not a secret:
+/// it binds the commit to the draft, it doesn't authenticate the caller.
+pub(crate) fn review_id<T: serde::Serialize>(change: &T) -> String {
+    use sha2::{Digest, Sha256};
+    let json = serde_json::to_vec(change).expect("a reviewed change is a plain struct");
+    hex::encode(&Sha256::digest(&json)[..8])
+}
+
+/// Refuses a commit without a `reviewId`, or whose change doesn't hash to
+/// the `reviewId` it came with.
+pub(crate) fn check_review_id(
+    change_review_id: String,
+    given: Option<&str>,
+) -> Result<(), crate::tool::AgentToolError> {
+    let refuse = |message: &str| Err(crate::tool::AgentToolError::InvalidInput(message.into()));
+    match given {
+        None => refuse("reviewId is required; pass the one the prepare tool returned with this change"),
+        Some(id) if id != change_review_id => refuse(
+            "This change differs from the one reviewed; prepare it again and commit the change and reviewId it returns",
+        ),
+        Some(_) => Ok(()),
+    }
 }
 
 /// Nullable destructive choices must be explicit: missing is not an instruction
@@ -454,6 +519,8 @@ mod tests {
                 "get_portfolios",
                 "get_net_worth",
                 "get_contribution_limits",
+                "get_allocation_drift",
+                "get_allocation_targets",
             ]
         );
     }

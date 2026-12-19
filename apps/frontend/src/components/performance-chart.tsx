@@ -47,6 +47,8 @@ export interface PerformanceChartSeries {
   returns: ReturnData[];
   /** The series' colour on the page; it keeps its colour while others are hidden. */
   color?: string;
+  /** A symbol's line keeps its last value on days its market is closed. */
+  type?: "account" | "symbol";
 }
 
 interface PerformanceChartProps {
@@ -61,6 +63,56 @@ interface PerformanceChartProps {
    * values there instead of a tooltip that the finger would cover.
    */
   onScrub?: (date: string | null) => void;
+}
+
+/**
+ * One row per date any line has, each line's value on the dates it runs. Lines
+ * start where their own history does, so the axis spans every line's dates.
+ */
+export function chartRows(
+  data: PerformanceChartSeries[],
+  compact: boolean,
+): { plotted: string[]; rows: Record<string, number | string>[] } {
+  const allDates = [
+    ...new Set(data.flatMap((series) => series.returns.map((point) => point.date))),
+  ].sort((a, b) => a.localeCompare(b));
+  // A phone thins the dates but keeps each line's first and last, so every line
+  // still starts at its start and ends on its period's value.
+  const lineEnds = new Set(
+    data.flatMap((series) => [series.returns[0]?.date, series.returns.at(-1)?.date]),
+  );
+  const plotted = compact
+    ? [
+        ...new Set([
+          ...thinPoints(allDates, COMPACT_MAX_POINTS),
+          ...allDates.filter((date) => lineEnds.has(date)),
+        ]),
+      ].sort((a, b) => a.localeCompare(b))
+    : allDates;
+  const rows: Record<string, number | string>[] = plotted.map((date) => ({ date }));
+  for (const series of data) {
+    const points = series.returns;
+    const first = points[0]?.date;
+    const last = points.at(-1)?.date;
+    if (!first || !last) continue;
+    // While a benchmark's line runs, a closed market day carries its last value,
+    // so the tooltip still lists it. An account's missing day stays empty.
+    const carries = series.type === "symbol";
+    let next = 0;
+    let value: number | undefined;
+    for (const row of rows) {
+      const date = String(row.date);
+      if (date < first || date > last) continue;
+      let exact = false;
+      while (next < points.length && points[next].date <= date) {
+        value = Number(points[next].value);
+        exact = points[next].date === date;
+        next += 1;
+      }
+      if (value != null && (exact || carries)) row[series.id] = value;
+    }
+  }
+  return { plotted, rows };
 }
 
 function seriesColor(series: PerformanceChartSeries, index: number): string {
@@ -160,21 +212,9 @@ export function PerformanceChart({
 
   // Built once per data change: a finger drag re-renders the page on every move, and
   // rebuilding these scanned every series once per plotted date.
-  const { formattedData, axis, yAxis, zeroOffset } = useMemo(() => {
+  const { formattedData, axis, yAxis, zeroOffset, activeLastIndex } = useMemo(() => {
     const baseReturns = data[0]?.returns ?? [];
-    const plotted = compact ? thinPoints(baseReturns, COMPACT_MAX_POINTS) : baseReturns;
-    const valuesBySeries = data.map(
-      (series) =>
-        [series.id, new Map(series.returns.map((point) => [point.date, point.value]))] as const,
-    );
-    const rows = plotted.map((item) => {
-      const dataPoint: Record<string, number | string> = { date: item.date };
-      for (const [id, values] of valuesBySeries) {
-        const value = values.get(item.date);
-        if (value != null) dataPoint[id] = value;
-      }
-      return dataPoint;
-    });
+    const { plotted, rows } = chartRows(data, compact);
     // The active fill fades toward the 0% line from both sides; the gradient spans
     // the area's own box, which runs from its lowest value (or 0) to its highest.
     const { min: areaBottom, max: areaTop } = valueRange(
@@ -188,14 +228,10 @@ export function PerformanceChart({
       ),
       zeroOffset: areaTop === areaBottom ? 0 : areaTop / (areaTop - areaBottom),
       // Phones plot to the card's edge, so a first or last label there would be cut.
-      axis: performanceAxis(
-        plotted.map((point) => point.date),
-        compact ? 4 : 6,
-        compact ? COMPACT_AXIS_EDGE_GAP : 0,
-      ),
+      axis: performanceAxis(plotted, compact ? 4 : 6, compact ? COMPACT_AXIS_EDGE_GAP : 0),
+      activeLastIndex: plotted.lastIndexOf(baseReturns.at(-1)?.date ?? ""),
     };
   }, [compact, data]);
-  const lastIndex = formattedData.length - 1;
   const formatSigned = (value: number) =>
     numberFormatting.formatPercent(value, { signDisplay: "exceptZero" });
 
@@ -242,7 +278,7 @@ export function PerformanceChart({
     index?: number;
     value?: unknown;
   }) => {
-    if (index !== lastIndex || value == null) return <g />;
+    if (index !== activeLastIndex || value == null) return <g />;
     return (
       <text
         x={Number(x) + 8}

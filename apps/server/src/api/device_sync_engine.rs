@@ -52,40 +52,6 @@ impl SyncApprovals {
 
 const SYNC_SOURCE_RESTORE_REQUIRED_CODE: &str = "SYNC_SOURCE_RESTORE_REQUIRED";
 
-fn is_pairing_already_confirmed_error(err: &wealthfolio_device_sync::DeviceSyncError) -> bool {
-    match err {
-        wealthfolio_device_sync::DeviceSyncError::Api {
-            status,
-            code,
-            message,
-            ..
-        } if matches!(*status, 400 | 409) => {
-            let code = code.to_ascii_lowercase();
-            let message = message.to_ascii_lowercase();
-            code.contains("already_confirmed")
-                || message.contains("already confirmed")
-                || message.contains("already completed")
-        }
-        _ => false,
-    }
-}
-
-fn is_pairing_already_approved_error(err: &wealthfolio_device_sync::DeviceSyncError) -> bool {
-    match err {
-        wealthfolio_device_sync::DeviceSyncError::Api {
-            status,
-            code,
-            message,
-            ..
-        } if matches!(*status, 400 | 409) => {
-            let code = code.to_ascii_lowercase();
-            let message = message.to_ascii_lowercase();
-            code.contains("already_approved") || message.contains("already approved")
-        }
-        _ => false,
-    }
-}
-
 #[derive(Debug, Clone)]
 pub struct SyncEngineStatusResult {
     pub cursor: i64,
@@ -98,6 +64,43 @@ pub struct SyncEngineStatusResult {
     pub last_cycle_duration_ms: Option<i64>,
     pub background_running: bool,
     pub bootstrap_required: bool,
+    pub busy: bool,
+    pub last_successful_check_at: Option<String>,
+    pub waiting_to_send: i64,
+    pub unresolved_outgoing: i64,
+    pub update_needed: bool,
+    pub paused: bool,
+}
+
+#[derive(Debug, Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SyncUnresolvedActionResult {
+    pub outgoing_retried: usize,
+}
+
+#[derive(Debug, Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SyncDiagnosticReport {
+    pub generated_at: String,
+    pub app_version: String,
+    pub os: String,
+    pub sync_schema_version: i32,
+    pub device_id_prefix: Option<String>,
+    pub paused: bool,
+    pub busy: bool,
+    pub background_running: bool,
+    pub bootstrap_required: bool,
+    pub cursor: i64,
+    pub waiting_to_send: i64,
+    pub unresolved_outgoing: i64,
+    pub update_needed: bool,
+    pub consecutive_failures: i32,
+    pub last_cycle_status: Option<String>,
+    pub last_successful_check_at: Option<String>,
+    pub last_push_at: Option<String>,
+    pub last_pull_at: Option<String>,
+    pub next_retry_at: Option<String>,
+    pub recent_cycles: Vec<wealthfolio_device_sync::engine::SyncCycleReportEntry>,
 }
 
 #[derive(Debug, Clone)]
@@ -207,29 +210,13 @@ fn encrypt_sync_payload(
 ) -> Result<String, String> {
     let root_key = identity
         .root_key
-        .as_ref()
+        .as_deref()
         .ok_or_else(|| "Sync root key is not configured".to_string())?;
-    let key_version = payload_key_version.max(1) as u32;
-    let dek = wealthfolio_device_sync::crypto::derive_dek(root_key, key_version)
-        .map_err(|e| format!("Failed to derive event DEK: {}", e))?;
-    wealthfolio_device_sync::crypto::encrypt(&dek, plaintext_payload)
-        .map_err(|e| format!("Failed to encrypt sync payload: {}", e))
-}
-
-fn decrypt_sync_payload(
-    encrypted_payload: &str,
-    identity: &SyncIdentity,
-    payload_key_version: i32,
-) -> Result<String, String> {
-    let root_key = identity
-        .root_key
-        .as_ref()
-        .ok_or_else(|| "Sync root key is not configured".to_string())?;
-    let key_version = payload_key_version.max(1) as u32;
-    let dek = wealthfolio_device_sync::crypto::derive_dek(root_key, key_version)
-        .map_err(|e| format!("Failed to derive event DEK: {}", e))?;
-    wealthfolio_device_sync::crypto::decrypt(&dek, encrypted_payload)
-        .map_err(|e| format!("Failed to decrypt sync payload: {}", e))
+    wealthfolio_device_sync::event_envelope::encrypt_event_payload_v1(
+        root_key,
+        payload_key_version,
+        plaintext_payload,
+    )
 }
 
 fn sha256_checksum(bytes: &[u8]) -> String {
@@ -294,6 +281,13 @@ impl OutboxStore for ServerEnginePorts {
 
     async fn next_outbox_retry_at(&self) -> Result<Option<String>, String> {
         self.db.next_outbox_retry_at().await
+    }
+
+    async fn known_outbox_event_ids(
+        &self,
+        event_ids: Vec<String>,
+    ) -> Result<std::collections::HashSet<String>, String> {
+        self.db.known_outbox_event_ids(event_ids).await
     }
 }
 
@@ -361,6 +355,10 @@ impl ReplayStore for ServerEnginePorts {
         self.db.get_engine_status().await
     }
 
+    async fn is_sync_paused(&self) -> Result<bool, String> {
+        self.db.is_sync_paused().await
+    }
+
     async fn on_pull_complete(&self, pulled_count: usize) -> Result<(), String> {
         if pulled_count > 0 {
             self.state
@@ -396,6 +394,19 @@ impl SyncTransport for ServerEnginePorts {
             .map_err(transport_err_from_sync)
     }
 
+    async fn push_events_with_stream(
+        &self,
+        token: &str,
+        device_id: &str,
+        request: SyncPushRequest,
+        stream_ids: Option<(&str, &str)>,
+    ) -> Result<SyncPushResponse, TransportError> {
+        create_client()
+            .push_events_direct_or_legacy(token, device_id, request, stream_ids)
+            .await
+            .map_err(transport_err_from_sync)
+    }
+
     async fn pull_events(
         &self,
         token: &str,
@@ -404,7 +415,7 @@ impl SyncTransport for ServerEnginePorts {
         limit: Option<i64>,
     ) -> Result<SyncPullResponse, TransportError> {
         create_client()
-            .pull_events(
+            .pull_events_direct_or_legacy(
                 token,
                 device_id,
                 from_cursor,
@@ -422,6 +433,39 @@ impl SyncTransport for ServerEnginePorts {
         create_client()
             .get_reconcile_ready_state(token, device_id)
             .await
+            .map_err(transport_err_from_sync)
+    }
+
+    async fn get_reconcile_ready_state_since(
+        &self,
+        token: &str,
+        device_id: &str,
+        since: Option<i64>,
+    ) -> Result<ReconcileReadyStateResponse, TransportError> {
+        create_client()
+            .get_reconcile_ready_state_since(token, device_id, since)
+            .await
+            .map_err(transport_err_from_sync)
+    }
+
+    async fn ack_events(
+        &self,
+        token: &str,
+        device_id: &str,
+        applied_seq: i64,
+        generation: Option<i32>,
+    ) -> Result<(), TransportError> {
+        create_client()
+            .ack_events(
+                token,
+                device_id,
+                wealthfolio_device_sync::SyncEventsAckRequest {
+                    applied_seq,
+                    generation,
+                },
+            )
+            .await
+            .map(|_| ())
             .map_err(transport_err_from_sync)
     }
 }
@@ -465,26 +509,20 @@ impl CredentialStore for ServerEnginePorts {
             .map_err(|err| err.message)
     }
 
+    async fn get_sync_state_for_cycle(&self) -> Result<SyncState, String> {
+        if let Some(identity) = get_sync_identity_from_store(&self.state) {
+            if identity.device_id.is_some()
+                && identity.root_key.is_some()
+                && identity.key_version.unwrap_or(0) > 0
+            {
+                return Ok(SyncState::Ready);
+            }
+        }
+        self.get_sync_state().await
+    }
+
     async fn persist_device_config(&self, identity: &SyncIdentity, trust_state: &str) {
         persist_device_config_from_identity(&self.state, identity, trust_state).await;
-    }
-
-    fn encrypt_sync_payload(
-        &self,
-        plaintext_payload: &str,
-        identity: &SyncIdentity,
-        payload_key_version: i32,
-    ) -> Result<String, String> {
-        encrypt_sync_payload(plaintext_payload, identity, payload_key_version)
-    }
-
-    fn decrypt_sync_payload(
-        &self,
-        encrypted_payload: &str,
-        identity: &SyncIdentity,
-        payload_key_version: i32,
-    ) -> Result<String, String> {
-        decrypt_sync_payload(encrypted_payload, identity, payload_key_version)
     }
 }
 
@@ -502,6 +540,7 @@ pub async fn get_engine_status(state: &Arc<AppState>) -> Result<SyncEngineStatus
         None => true,
     };
     let background_running = state.device_sync_runtime.is_background_running().await;
+    let busy = state.device_sync_runtime.is_busy();
 
     Ok(SyncEngineStatusResult {
         cursor: status.cursor,
@@ -514,6 +553,83 @@ pub async fn get_engine_status(state: &Arc<AppState>) -> Result<SyncEngineStatus
         last_cycle_duration_ms: status.last_cycle_duration_ms,
         background_running,
         bootstrap_required,
+        busy,
+        last_successful_check_at: status.last_successful_check_at,
+        waiting_to_send: status.waiting_to_send,
+        unresolved_outgoing: status.unresolved_outgoing,
+        update_needed: status.update_needed,
+        paused: status.paused,
+    })
+}
+
+pub async fn set_sync_paused(
+    state: Arc<AppState>,
+    paused: bool,
+) -> Result<SyncEngineStatusResult, String> {
+    ensure_device_sync_enabled()?;
+    state
+        .app_sync_repository
+        .set_sync_paused(paused)
+        .await
+        .map_err(|e| e.to_string())?;
+    if paused {
+        ensure_background_engine_stopped(Arc::clone(&state)).await?;
+    } else {
+        let _ = ensure_background_engine_started(Arc::clone(&state)).await;
+        state.device_sync_runtime.notify_sync_work_available();
+    }
+    get_engine_status(&state).await
+}
+
+pub async fn retry_unresolved(state: Arc<AppState>) -> Result<SyncUnresolvedActionResult, String> {
+    ensure_device_sync_enabled()?;
+    let outgoing_retried = state
+        .app_sync_repository
+        .retry_unresolved_outgoing()
+        .await
+        .map_err(|e| e.to_string())?;
+    if !state.app_sync_repository.is_sync_paused().unwrap_or(false) {
+        state.device_sync_runtime.notify_sync_work_available();
+    }
+    Ok(SyncUnresolvedActionResult { outgoing_retried })
+}
+
+pub async fn dismiss_unresolved(state: Arc<AppState>) -> Result<usize, String> {
+    ensure_device_sync_enabled()?;
+    state
+        .app_sync_repository
+        .dismiss_unresolved()
+        .await
+        .map_err(|e| e.to_string())
+}
+
+pub async fn get_diagnostic_report(state: &Arc<AppState>) -> Result<SyncDiagnosticReport, String> {
+    let status = get_engine_status(state).await?;
+    let device_id_prefix = get_sync_identity_from_store(state)
+        .and_then(|i| i.device_id)
+        .map(|id| id.chars().take(8).collect::<String>());
+    let recent_cycles = state.device_sync_runtime.recent_cycle_history();
+    Ok(SyncDiagnosticReport {
+        generated_at: Utc::now().to_rfc3339(),
+        app_version: env!("CARGO_PKG_VERSION").to_string(),
+        os: std::env::consts::OS.to_string(),
+        sync_schema_version: SNAPSHOT_SCHEMA_VERSION,
+        device_id_prefix,
+        paused: status.paused,
+        busy: status.busy,
+        background_running: status.background_running,
+        bootstrap_required: status.bootstrap_required,
+        cursor: status.cursor,
+        waiting_to_send: status.waiting_to_send,
+        unresolved_outgoing: status.unresolved_outgoing,
+        update_needed: status.update_needed,
+        consecutive_failures: status.consecutive_failures,
+        last_cycle_status: status.last_cycle_status,
+        last_successful_check_at: status.last_successful_check_at,
+        last_push_at: status.last_push_at,
+        last_pull_at: status.last_pull_at,
+        next_retry_at: status.next_retry_at,
+        recent_cycles,
     })
 }
 
@@ -649,6 +765,9 @@ async fn start_background_engine_if_ready(state: Arc<AppState>) -> Result<bool, 
         registry.profile(*id).map_err(|e| e.to_string())?;
     }
     ensure_device_sync_enabled()?;
+    if state.app_sync_repository.is_sync_paused().unwrap_or(false) {
+        return Ok(false);
+    }
     if state
         .settings_service
         .requires_cloud_reconnect()
@@ -742,37 +861,35 @@ pub async fn generate_snapshot_now(
         ));
     }
 
-    let local_cursor = Some(
-        state
-            .app_sync_repository
-            .get_cursor()
-            .map_err(|e| format!("Snapshot cursor unavailable: {e}"))?,
-    );
-    let server_cursor = create_client()
-        .get_events_cursor(&token, &device_id)
-        .await
-        .map_err(|e| e.to_string())?
-        .cursor;
-    if local_cursor.is_some_and(|cursor| cursor > server_cursor) {
-        return Err(sync_source_restore_required_error());
-    }
     // Broker holdings and provider quotes can change without an outbox event.
     // A matching event cursor cannot prove that a remote snapshot is current.
     let sync_tables = APP_SYNC_TABLES
         .iter()
         .map(|value| value.to_string())
         .collect::<Vec<_>>();
-    state
-        .app_sync_repository
-        .validate_snapshot_upload_integrity(sync_tables.clone())
-        .await
-        .map_err(|e| format!("Cannot upload snapshot: {}", e))?;
+    let (sqlite_bytes, exported_cursor) = {
+        let _cycle_guard = state.device_sync_runtime.lock_cycle_for_snapshot().await;
+        state
+            .app_sync_repository
+            .validate_snapshot_upload_integrity(sync_tables.clone())
+            .await
+            .map_err(|e| format!("Cannot upload snapshot: {}", e))?;
 
-    let sqlite_bytes = state
-        .app_sync_repository
-        .export_snapshot_sqlite_image(sync_tables)
+        state
+            .app_sync_repository
+            .export_snapshot_sqlite_image_with_cursor(sync_tables)
+            .await
+            .map_err(|e| format!("Failed to export snapshot SQLite image: {}", e))?
+    };
+    let server_cursor = create_client()
+        .get_events_cursor(&token, &device_id)
         .await
-        .map_err(|e| format!("Failed to export snapshot SQLite image: {}", e))?;
+        .map_err(|e| e.to_string())?
+        .cursor;
+    let local_cursor = Some(exported_cursor);
+    if exported_cursor > server_cursor {
+        return Err(sync_source_restore_required_error());
+    }
     if state
         .device_sync_runtime
         .snapshot_upload_cancelled
@@ -861,86 +978,64 @@ pub async fn generate_snapshot_now(
 // Composite Pairing Endpoints
 // ─────────────────────────────────────────────────────────────────────────────
 
-/// Issuer: Run sync cycle → generate snapshot → approve → complete pairing in one call.
-/// Frontend handles crypto (ECDH, SAS, encrypt key bundle) then calls this.
+/// Issuer: Approve pairing → portfolio transfer (sync cycle + snapshot) → key transfer.
 pub async fn complete_pairing_with_transfer(
     state: Arc<AppState>,
-    pairing_id: String,
-    encrypted_key_bundle: String,
-    sas_proof: serde_json::Value,
-    signature: String,
+    handle_id: String,
 ) -> Result<(), String> {
     ensure_device_sync_enabled()?;
-    let identity = get_sync_identity_from_store(&state)
-        .ok_or_else(|| "No sync identity configured".to_string())?;
-    let device_id = identity
-        .device_id
-        .clone()
-        .ok_or_else(|| "No device ID configured".to_string())?;
+    let runtime = Arc::clone(&state.device_sync_runtime);
+    let _in_flight = runtime.begin_pairing_in_flight(&handle_id, true)?;
 
-    // 1. Approve pairing (idempotent if already approved)
     let token = crate::api::connect::mint_access_token(&state)
         .await
         .map_err(|e| e.to_string())?;
     let client = create_client();
+
+    // 1. Approve pairing (idempotent on retry; detects lost-response completion).
     tracing::info!("[DeviceSync] complete_pairing_with_transfer: approving pairing");
-    match client
-        .approve_pairing(&token, &device_id, &pairing_id)
-        .await
-    {
-        Ok(_) => {}
-        Err(e) => {
-            // A retry after a failed upload may already have approved this session.
-            if is_pairing_already_approved_error(&e)
-                || matches!(
-                    client.get_pairing(&token, &device_id, &pairing_id).await,
-                    Ok(session) if session.status == wealthfolio_device_sync::PairingStatus::Approved
-                )
-            {
-                tracing::info!(
-                    "[DeviceSync] approve_pairing already done, continuing: {}",
-                    e
-                );
-            } else {
-                return Err(e.to_string());
-            }
+    let approved = wealthfolio_device_sync::pairing::approve_issuer_pairing(
+        &runtime, &client, &token, &handle_id,
+    )
+    .await?;
+
+    if !approved.already_completed {
+        // 2. Portfolio transfer phase (separate from key bundle transfer).
+        tracing::info!("[DeviceSync] complete_pairing_with_transfer: running sync cycle");
+        let _cycle_result = run_sync_cycle(Arc::clone(&state), false).await?;
+
+        if !runtime.is_pairing_handle_active(&handle_id) {
+            return Err(format!(
+                "{}: Pairing session was cancelled",
+                wealthfolio_core::errors::SYNC_PAIRING_SESSION_INVALID
+            ));
         }
-    }
 
-    // 2. Run sync cycle to flush any pending outbox events
-    tracing::info!("[DeviceSync] complete_pairing_with_transfer: running sync cycle");
-    let _cycle_result = run_sync_cycle(Arc::clone(&state), false).await?;
+        tracing::info!("[DeviceSync] complete_pairing_with_transfer: generating snapshot");
+        let snapshot = generate_snapshot_now(Arc::clone(&state)).await?;
+        if snapshot.status != "uploaded" {
+            return Err(format!("Snapshot upload failed: {}", snapshot.message));
+        }
 
-    // 3. Generate snapshot (full local SQLite export — always contains all local data)
-    tracing::info!("[DeviceSync] complete_pairing_with_transfer: generating snapshot");
-    let snapshot = generate_snapshot_now(Arc::clone(&state)).await?;
-    if snapshot.status != "uploaded" {
-        return Err(format!("Snapshot upload failed: {}", snapshot.message));
-    }
+        let _ = share_backup_access(&state).await;
 
-    let _ = share_backup_access(&state).await;
-
-    // 4. Complete pairing (send encrypted key bundle with current credentials)
-    tracing::info!("[DeviceSync] complete_pairing_with_transfer: completing pairing");
-    client
-        .complete_pairing(
+        // 3. Key-only transfer phase.
+        tracing::info!("[DeviceSync] complete_pairing_with_transfer: completing pairing");
+        wealthfolio_device_sync::pairing::prepare_and_send_issuer_key_bundle(
+            &runtime,
+            state.secret_store.as_ref(),
+            &client,
             || async {
                 crate::api::connect::mint_access_token(&state)
                     .await
                     .map_err(|e| wealthfolio_device_sync::DeviceSyncError::Auth(e.to_string()))
             },
-            &device_id,
-            &pairing_id,
-            wealthfolio_device_sync::CompletePairingRequest {
-                encrypted_key_bundle,
-                sas_proof,
-                signature,
-            },
+            &handle_id,
         )
-        .await
-        .map_err(|e| e.to_string())?;
+        .await?;
+    }
 
-    // 5. Ensure background engine is running
+    // 4. Ensure background engine is running.
     let engine_state = Arc::clone(&state);
     tokio::spawn(async move {
         if let Err(err) = ensure_background_engine_started(engine_state).await {
@@ -1181,46 +1276,48 @@ pub fn cancel_restore(
         .cancel_restore(&*restore_ports(&state), operation_id)
 }
 
-/// Receiving device: confirm pairing, record the freshness gate, then hand
-/// restoration to the profile's restore operation.
+/// Receiving device: persist decrypted credentials & confirm pairing in Rust,
+/// record the freshness gate, then hand restoration to the profile's restore operation.
 pub async fn begin_pairing_restore(
     state: Arc<AppState>,
-    pairing_id: String,
-    proof: String,
-    min_snapshot_created_at: Option<String>,
+    handle_id: String,
 ) -> Result<RestoreOperation, String> {
     ensure_device_sync_enabled()?;
-    let device_id = get_sync_identity_from_store(&state)
-        .and_then(|identity| identity.device_id)
-        .ok_or_else(|| "No device ID configured".to_string())?;
+    let runtime = Arc::clone(&state.device_sync_runtime);
+    let _in_flight = runtime.begin_pairing_in_flight(&handle_id, false)?;
+
     let token = crate::api::connect::mint_access_token(&state)
         .await
         .map_err(|e| e.to_string())?;
-    match create_client()
-        .confirm_pairing(
-            &token,
-            &device_id,
-            &pairing_id,
-            wealthfolio_device_sync::ConfirmPairingRequest { proof: Some(proof) },
-        )
-        .await
-    {
-        Ok(_) => {}
-        Err(err) if is_pairing_already_confirmed_error(&err) => {
-            tracing::info!("[DeviceSync] Pairing already confirmed, continuing");
-        }
-        Err(err) => return Err(err.to_string()),
+    let client = create_client();
+
+    // 1. Key exchange completion (independent of portfolio restore).
+    let completed = wealthfolio_device_sync::pairing::complete_claimer_key_exchange(
+        &runtime,
+        state.secret_store.as_ref(),
+        &client,
+        &token,
+        &handle_id,
+    )
+    .await?;
+
+    if !runtime.is_pairing_handle_active(&handle_id) {
+        return Err(format!(
+            "{}: Pairing session was cancelled",
+            wealthfolio_core::errors::SYNC_PAIRING_SESSION_INVALID
+        ));
     }
 
-    if let Some(min_created_at) = min_snapshot_created_at.as_deref() {
+    // 2. Portfolio restoration handoff.
+    if let Some(min_created_at) = completed.min_snapshot_created_at.as_deref() {
         let within_limit = wealthfolio_device_sync::parse_sync_datetime_to_utc(min_created_at)
             .is_ok_and(|parsed| parsed <= Utc::now() + Duration::minutes(10));
         match wealthfolio_device_sync::normalize_sync_datetime(min_created_at) {
             Ok(normalized) if within_limit => {
-                set_min_snapshot_created_at_in_store(&state, &device_id, &normalized)?;
+                set_min_snapshot_created_at_in_store(&state, &completed.device_id, &normalized)?;
                 if let Err(err) = state
                     .app_sync_repository
-                    .set_min_snapshot_created_at(device_id.clone(), normalized)
+                    .set_min_snapshot_created_at(completed.device_id.clone(), normalized)
                     .await
                 {
                     tracing::warn!("[DeviceSync] Failed to persist freshness gate: {}", err);
@@ -1230,11 +1327,21 @@ pub async fn begin_pairing_restore(
         }
     }
 
-    state
-        .device_sync_runtime
+    // Re-check immediately before committing the restore transition in case
+    // teardown or cancellation happened while persisting the freshness gate.
+    if !runtime.is_pairing_handle_active(&handle_id) {
+        return Err(format!(
+            "{}: Pairing session was cancelled",
+            wealthfolio_core::errors::SYNC_PAIRING_SESSION_INVALID
+        ));
+    }
+
+    let operation = runtime
         .start_restore(restore_ports(&state), StartRestore::Pairing)
         .await?
-        .ok_or_else(|| "Setup could not start.".to_string())
+        .ok_or_else(|| "Setup could not start.".to_string())?;
+    runtime.finish_pairing_handle(&handle_id);
+    Ok(operation)
 }
 
 pub async fn cancel_snapshot_upload(state: Arc<AppState>) {
@@ -1249,7 +1356,7 @@ pub async fn cancel_snapshot_upload(state: Arc<AppState>) {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use wealthfolio_device_sync::pairing::is_pairing_already_approved_error;
 
     #[test]
     fn pairing_already_approved_error_is_detected() {

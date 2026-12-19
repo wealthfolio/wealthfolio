@@ -17,7 +17,8 @@ pub struct CanonicalFacts {
     pub(crate) policy: Policy,
     pub(crate) accounts: BTreeMap<AccountId, AccountFacts>,
     pub(crate) assets: BTreeMap<AssetId, AssetFacts>,
-    /// Posted activities in the total order (local date, timestamp, id).
+    /// Posted activities in the total order (local date, timestamp,
+    /// same-instant rank, created_at, id).
     pub(crate) activities: Vec<Activity>,
     pub(crate) transfer_pairs: TransferPairs,
     /// Conversion pairs by `source_group_id`, and the rows refused (rules R7.5).
@@ -40,7 +41,8 @@ impl CanonicalFacts {
         &self.assets
     }
 
-    /// Posted activities in the total order (local date, timestamp, id).
+    /// Posted activities in the total order (local date, timestamp,
+    /// same-instant rank, created_at, id).
     pub fn activities(&self) -> &[Activity] {
         &self.activities
     }
@@ -229,7 +231,7 @@ pub struct Activity {
     /// User-local business date (policy timezone), computed once.
     pub date: NaiveDate,
     pub timestamp: DateTime<Utc>,
-    /// Same-instant tiebreaker (insertion order), then the id.
+    /// Same-instant tiebreaker after type rank (insertion order), then the id.
     pub created_at: DateTime<Utc>,
     /// Magnitudes: direction comes solely from the kind.
     #[serde(with = "crate::model::decimal_serde")]

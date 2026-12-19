@@ -135,7 +135,7 @@ describe("AccountHoldings", () => {
 
     expect(
       screen.getByText(
-        "Add your current holdings snapshot or import from a CSV file to get started.",
+        "Add your current holdings snapshot or import from a CSV or Excel file to get started.",
       ),
     ).toBeInTheDocument();
     expect(mocks.useHoldingsWithClosedProbe).toHaveBeenLastCalledWith(

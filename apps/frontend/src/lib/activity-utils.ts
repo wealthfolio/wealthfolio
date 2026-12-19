@@ -137,13 +137,23 @@ export const needsImportAssetResolution = (
   );
 };
 
-/** Whether an imported symbol represents an asset the user must resolve. */
+/**
+ * Mapping can show a security symbol before parsing numbers. Draft and asset
+ * review pass false for transfers with no nonzero quantity or price.
+ */
 export const shouldResolveImportAsset = (
   activityType: string,
   subtype: string | null | undefined,
   symbol: string,
+  hasNonzeroQuantityOrPrice = true,
 ): boolean => {
-  if (!needsImportAssetResolution(activityType, subtype)) return false;
+  if (!needsImportAssetResolution(activityType, subtype)) {
+    return (
+      hasNonzeroQuantityOrPrice &&
+      isSecuritiesTransfer(activityType, symbol) &&
+      !isGarbageSymbol(symbol)
+    );
+  }
   // Required-asset rows still enter validation so malformed symbols surface
   // as errors. Optional-asset rows mirror backend classification and treat
   // placeholders as cash movements.
@@ -478,4 +488,42 @@ export const isNegativeValueActivity = (activityType: string): boolean => {
     activityType === ActivityType.FEE ||
     activityType === ActivityType.TAX
   );
+};
+
+export interface ActivityTexts {
+  /** The source's statement text. */
+  description?: string;
+  /** The user's note, left out when it repeats the description. */
+  note?: string;
+}
+
+/**
+ * An activity's text as lists and details show it: the source's description,
+ * and the user's note only when it differs from the description. Imports used
+ * to put the description in the note, so older rows often hold it twice.
+ */
+export const activityTexts = (description?: string | null, note?: string | null): ActivityTexts => {
+  const shownDescription = description?.trim() || undefined;
+  const shownNote = note?.trim() || undefined;
+  return {
+    description: shownDescription,
+    note: shownNote === shownDescription ? undefined : shownNote,
+  };
+};
+
+/**
+ * The note an activity's editor opens with: none when it only repeats the
+ * description, as the lists show it, so saving the row drops the copy.
+ * Otherwise an edited description would leave its old text behind as a note.
+ *
+ * A row in a group keeps its note as stored. Saving one side of a linked
+ * transfer or a conversion can write its note to the other side, and an empty
+ * one would clear the other side's own.
+ */
+export const editableNote = <T extends string | null | undefined>(
+  note: T,
+  row: { description?: string | null; sourceGroupId?: string | null } | undefined,
+): T | undefined => {
+  if (!note || row?.sourceGroupId?.trim()) return note;
+  return activityTexts(row?.description, note).note === undefined ? undefined : note;
 };

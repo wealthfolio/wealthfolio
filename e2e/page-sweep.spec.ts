@@ -53,6 +53,7 @@ const ROUTES: Array<string | ((seed: Seed) => string)> = [
   "/settings/spending",
   "/settings/spending/categories",
   "/settings/spending/events",
+  "/settings/spending/payees",
   "/settings/spending/rules",
   "/settings/spending/setup",
   "/settings/market-data",
@@ -258,7 +259,17 @@ for (const pass of PASSES) {
         await expect(content.filter({ hasText: /\S/ }).first()).toBeVisible();
         // The phone keeps the screens under the top one mounted and hidden.
         const skeletons = content.locator('[data-slot="skeleton"]');
-        await expect(pass.phone ? skeletons.locator("visible=true") : skeletons).toHaveCount(0);
+        const remaining = pass.phone ? skeletons.locator("visible=true") : skeletons;
+        // Cards low on a page load only once they are near the visible part, so
+        // scroll to what is left. A placeholder that is really stuck stays.
+        await expect
+          .poll(() =>
+            remaining.evaluateAll((elements) => {
+              elements[0]?.scrollIntoView({ block: "center" });
+              return elements.length;
+            }),
+          )
+          .toBe(0);
         // Nothing reaches past the window's sides: the page doesn't scroll sideways or cut content off.
         // Polled, so a sheet or tab still sliding into place can finish.
         await expect.poll(() => sidewaysOverflow(page)).toEqual([]);

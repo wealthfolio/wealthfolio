@@ -108,3 +108,84 @@ impl SpendingSettingsService {
         Ok(())
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use std::collections::HashMap;
+    use std::sync::Mutex as StdMutex;
+
+    use async_trait::async_trait;
+
+    use super::*;
+
+    #[derive(Default)]
+    struct MemoryRepo {
+        values: StdMutex<HashMap<String, String>>,
+    }
+
+    #[async_trait]
+    impl SpendingSettingsRepositoryTrait for MemoryRepo {
+        async fn get_setting(&self, key: &str) -> Result<Option<String>> {
+            Ok(self.values.lock().expect("settings").get(key).cloned())
+        }
+
+        async fn set_setting(&self, key: &str, value: &str) -> Result<()> {
+            self.values
+                .lock()
+                .expect("settings")
+                .insert(key.to_string(), value.to_string());
+            Ok(())
+        }
+
+        async fn set_settings(&self, values: Vec<(String, String)>) -> Result<()> {
+            self.values.lock().expect("settings").extend(values);
+            Ok(())
+        }
+    }
+
+    fn service(enabled: bool, account_ids: &[&str]) -> SpendingSettingsService {
+        let repo = MemoryRepo::default();
+        repo.values.lock().expect("settings").extend([
+            (SETTING_KEY_ENABLED.to_string(), enabled.to_string()),
+            (
+                SETTING_KEY_ACCOUNT_IDS.to_string(),
+                serde_json::to_string(account_ids).expect("ids"),
+            ),
+        ]);
+        SpendingSettingsService::new(Arc::new(repo))
+    }
+
+    #[tokio::test]
+    async fn auto_include_adds_the_account_once_while_spending_is_on() {
+        let settings = service(true, &["checking"]);
+
+        settings
+            .auto_include_account("card")
+            .await
+            .expect("include");
+        settings
+            .auto_include_account("card")
+            .await
+            .expect("include again");
+
+        assert_eq!(
+            settings.get().await.expect("settings").account_ids,
+            ["checking", "card"]
+        );
+    }
+
+    #[tokio::test]
+    async fn auto_include_leaves_spending_alone_while_it_is_off() {
+        let settings = service(false, &["checking"]);
+
+        settings
+            .auto_include_account("card")
+            .await
+            .expect("include");
+
+        assert_eq!(
+            settings.get().await.expect("settings").account_ids,
+            ["checking"]
+        );
+    }
+}

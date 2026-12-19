@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 import { ActivityType } from "@/lib/constants";
 import type { ActivityDetails } from "@/lib/types";
 import { act, renderHook } from "@testing-library/react";
@@ -8,7 +9,7 @@ import { useActivityGridState } from "./use-activity-grid-state";
 const createMockActivity = (overrides: Partial<ActivityDetails> = {}): ActivityDetails => ({
   id: `activity-${Math.random().toString(36).substring(7)}`,
   activityType: ActivityType.BUY,
-  date: new Date("2024-01-15T10:00:00Z"),
+  date: "2024-01-15T10:00:00Z",
   quantity: "10",
   unitPrice: "100",
   amount: "1000",
@@ -16,9 +17,9 @@ const createMockActivity = (overrides: Partial<ActivityDetails> = {}): ActivityD
   currency: "USD",
   needsReview: false,
   comment: "",
-  createdAt: new Date("2024-01-15T10:00:00Z"),
+  createdAt: "2024-01-15T10:00:00Z",
   assetId: "AAPL",
-  updatedAt: new Date("2024-01-15T10:00:00Z"),
+  updatedAt: "2024-01-15T10:00:00Z",
   accountId: "account-1",
   accountName: "Test Account",
   accountCurrency: "USD",
@@ -334,6 +335,26 @@ describe("useActivityGridState", () => {
 
       // Local dirty changes should be preserved
       expect(result.current.localTransactions[0].quantity).toBe("20");
+    });
+
+    it("keeps an edited row in its place when the server data updates", () => {
+      const ids = ["act-1", "act-2", "act-3"];
+      const { result, rerender } = renderHook(
+        ({ activities }) => useActivityGridState({ activities }),
+        { initialProps: { activities: ids.map((id) => createMockActivity({ id })) } },
+      );
+      act(() => {
+        result.current.setLocalTransactions((prev) =>
+          prev.map((row) => (row.id === "act-3" ? { ...row, comment: "Edited" } : row)),
+        );
+        result.current.markDirty("act-3");
+      });
+
+      // As after a change saved apart from the grid's edits, such as a payee.
+      rerender({ activities: ids.map((id) => createMockActivity({ id })) });
+
+      expect(result.current.localTransactions.map((row) => row.id)).toEqual(ids);
+      expect(result.current.localTransactions[2].comment).toBe("Edited");
     });
 
     it("should update non-dirty transactions from server", () => {

@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 import { beforeEach, describe, expect, it, vi } from "vitest";
 describe("profile request authority", () => {
   beforeEach(() => vi.resetModules());

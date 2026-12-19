@@ -1355,6 +1355,27 @@ export function MobileDetailsStep({
             {needsInternalCashTransferAmounts && !isSameAccountCashTransfer && (
               <InternalTransferCurrencyFields />
             )}
+            <FormField
+              control={control}
+              name="description"
+              render={({ field }) => (
+                <FormItem>
+                  <FormLabel className="text-base leading-none font-medium">
+                    {t("activity:mobile_description_optional")}
+                  </FormLabel>
+                  <FormControl>
+                    <Textarea
+                      dir="auto"
+                      className="resize-none text-base sm:text-sm"
+                      rows={2}
+                      {...field}
+                      value={field.value ?? ""}
+                    />
+                  </FormControl>
+                  <FormMessage />
+                </FormItem>
+              )}
+            />
             {/* Comment */}
             <FormField
               control={control}
@@ -1362,7 +1383,7 @@ export function MobileDetailsStep({
               render={({ field }) => (
                 <FormItem>
                   <FormLabel className="text-base leading-none font-medium">
-                    {t("activity:mobile_description_optional")}
+                    {t("activity:form.label_notes")}
                   </FormLabel>
                   <FormControl>
                     <Textarea
@@ -1462,7 +1483,11 @@ function MobileAccountSheet({
                   onSelect={() => onSelect(account.value)}
                   className="flex items-center gap-2"
                 >
-                  <AccountTypeIconTile accountType={account.accountType} />
+                  <AccountTypeIconTile
+                    accountType={account.accountType}
+                    accountId={account.value}
+                    platformId={account.platformId}
+                  />
                   <span className="min-w-0 flex-1 truncate">{account.label}</span>
                   <span className="text-muted-foreground shrink-0 text-sm">{account.currency}</span>
                   {account.value === value ? (

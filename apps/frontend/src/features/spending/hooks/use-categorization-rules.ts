@@ -71,6 +71,9 @@ export function useCategorizationRuleMutations() {
       // Rerun touches every cash activity's category — refresh report/budget too.
       invalidateSpendingCaches(qc);
       const details: string[] = [];
+      if (summary.payeesChanged > 0) {
+        details.push(i18n.t("spending:rules.runPayees", { count: summary.payeesChanged }));
+      }
       if (summary.incompatible > 0) {
         details.push(i18n.t("spending:rules.runIncompatible", { count: summary.incompatible }));
       }

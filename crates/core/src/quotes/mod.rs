@@ -80,7 +80,7 @@ pub use sync::{
 // Re-export unified service types
 pub use service::{
     search_result_matches_query, FetchDividendsParams, LatestQuoteSnapshot, ProviderInfo,
-    QuoteService, QuoteServiceTrait, SparseAssetMarketFacts,
+    QuoteService, QuoteServiceTrait, SparseAssetMarketFacts, TurnedOffProvider,
 };
 
 // Re-export import types

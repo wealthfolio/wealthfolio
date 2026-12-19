@@ -1,13 +1,30 @@
 import { HoldingType } from "@/lib/constants";
+import { getCategoryLabel } from "@/lib/taxonomy-labels";
 import type { Holding } from "@/lib/types";
+import type { TFunction } from "i18next";
 
 // Sentinel for the synthetic cash pseudo-type. Must not collide with a real
 // instrument_type taxonomy key ("CASH" is the key of the "Cash Balance" category).
 export const CASH_HOLDING_TYPE_KEY = "__CASH__";
 
+// Assets created before 3.14.0 keep the narrower type; new ones get the broader
+// one. Both filter by the narrower, which saved table filters already name.
+const GROUPED_TYPES = new Map<string, string>([
+  ["EQUITY_SECURITY", "STOCK_COMMON"],
+  ["DIGITAL_ASSET", "CRYPTO_NATIVE"],
+]);
+
+export function normalizeHoldingTypeFilterValue(value: string): string {
+  return GROUPED_TYPES.get(value) ?? value;
+}
+
+export function normalizeHoldingTypeFilterValues(values: string[]): string[] {
+  return Array.from(new Set(values.map(normalizeHoldingTypeFilterValue)));
+}
+
 export interface HoldingTypeFilterOption {
   value: string;
-  fallbackLabel: string;
+  label: string;
 }
 
 export function getHoldingTypeFilterValue(holding: Holding): string | undefined {
@@ -15,31 +32,45 @@ export function getHoldingTypeFilterValue(holding: Holding): string | undefined 
     return CASH_HOLDING_TYPE_KEY;
   }
 
-  return holding.instrument?.classifications?.assetType?.key;
+  const key = holding.instrument?.classifications?.assetType?.key;
+  return key ? normalizeHoldingTypeFilterValue(key) : key;
 }
 
 export function getHoldingTypeFilterOption(
   holding: Holding,
-  cashLabel: string,
+  t: TFunction,
 ): HoldingTypeFilterOption | undefined {
   if (holding.holdingType === HoldingType.CASH) {
-    return { value: CASH_HOLDING_TYPE_KEY, fallbackLabel: cashLabel };
+    return { value: CASH_HOLDING_TYPE_KEY, label: t("holdings:cash") };
   }
 
   const assetType = holding.instrument?.classifications?.assetType;
-  return assetType ? { value: assetType.key, fallbackLabel: assetType.name } : undefined;
+  if (!assetType) return undefined;
+
+  const value = normalizeHoldingTypeFilterValue(assetType.key);
+  return {
+    value,
+    label: t(`holdings:instrument_types.${value}`, {
+      defaultValue: getCategoryLabel(t, assetType.taxonomyId, assetType.id, assetType.name),
+    }),
+  };
 }
 
-export function getHoldingTypeTranslationKey(value: string): string {
-  // Cash is not a taxonomy category, so it keeps its own label rather than borrowing a
-  // slot in the instrument type namespace that a real category could also claim.
-  return value === CASH_HOLDING_TYPE_KEY ? "holdings:cash" : `holdings:instrument_types.${value}`;
+export function matchesHoldingTypeFilter(
+  holdingType: string | undefined,
+  selectedTypes: string[],
+): boolean {
+  if (holdingType == null) return false;
+  const normalizedHoldingType = normalizeHoldingTypeFilterValue(holdingType);
+  return selectedTypes.some(
+    (selected) => normalizeHoldingTypeFilterValue(selected) === normalizedHoldingType,
+  );
 }
 
 export function filterHoldingsByType(holdings: Holding[], selectedTypes: string[]): Holding[] {
   if (selectedTypes.length === 0) return holdings;
 
-  const selectedTypeSet = new Set(selectedTypes);
+  const selectedTypeSet = new Set(selectedTypes.map(normalizeHoldingTypeFilterValue));
   return holdings.filter((holding) => {
     const type = getHoldingTypeFilterValue(holding);
     return type ? selectedTypeSet.has(type) : false;

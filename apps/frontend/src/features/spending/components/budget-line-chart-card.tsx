@@ -455,7 +455,11 @@ export function BudgetLineChartCard({
           </div>
         )}
       </div>
-      <div className="text-muted-foreground/70 text-2xs mt-1 flex justify-between tabular-nums">
+      {/* The plot runs left to right in every language, so its day axis does too. */}
+      <div
+        dir="ltr"
+        className="text-muted-foreground/70 text-2xs mt-1 flex justify-between tabular-nums"
+      >
         <span>{t("spending:budgetChart.dayN", { day: 1 })}</span>
         <span>{t("spending:budgetChart.dayN", { day: daysInMonth })}</span>
       </div>
@@ -696,7 +700,7 @@ const BudgetManageLink = ({ monthKey }: { monthKey: string }) => {
   );
 };
 
-function BudgetRing({
+export function BudgetRing({
   ring,
   currency,
   activityRange,
@@ -737,7 +741,7 @@ function BudgetRing({
       to={`/activities?tab=spending&category=${encodeURIComponent(ring.categoryId)}&from=${
         activityRange.from
       }&to=${activityRange.to}`}
-      className="hover:bg-muted/40 flex w-16 shrink-0 flex-col items-center gap-1 rounded-md px-1 py-1 transition-colors"
+      className="hover:bg-muted/40 flex w-20 min-w-0 shrink-0 flex-col items-center gap-1 rounded-md px-1 py-1 transition-colors"
       title={`${ring.name}: ${
         isBalanceHidden
           ? "•••• / ••••"
@@ -773,7 +777,10 @@ function BudgetRing({
           <CategoryIcon icon={ring.icon} fallback={ring.name} className="h-5 w-5" />
         </div>
       </div>
-      <div className="text-foreground text-xs font-semibold tabular-nums">
+      <div
+        className="text-foreground max-w-full truncate text-xs font-semibold whitespace-nowrap tabular-nums"
+        title={isBalanceHidden ? undefined : formatting.formatAmount(displayAmount, currency)}
+      >
         {isBalanceHidden ? "••••" : formatting.formatCompactAmount(displayAmount, currency)}
       </div>
       <div

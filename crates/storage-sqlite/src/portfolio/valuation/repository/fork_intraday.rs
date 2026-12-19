@@ -102,7 +102,7 @@ impl ValuationRepository {
                          FROM daily_account_valuation d JOIN accounts a ON a.id = d.account_id
                          WHERE d.account_id = ? AND d.valuation_date = ?
                            AND d.base_currency = ? AND d.calculated_at = ?
-                           AND d.value_status = 'COMPLETE' AND a.is_archived = 0
+                           AND d.value_status_base = 'COMPLETE' AND a.is_archived = 0
                            AND NOT EXISTS (
                                SELECT 1 FROM projection_state ps
                                WHERE ps.dirty_from <= d.valuation_date
@@ -166,7 +166,7 @@ impl ValuationRepository {
                      INNER JOIN accounts a ON a.id = d.account_id \
                      WHERE d.valuation_date = ? \
                        AND d.base_currency = ? \
-                       AND d.value_status = 'COMPLETE' \
+                       AND d.value_status_base = 'COMPLETE' \
                        AND a.is_archived = 0 \
                        AND NOT EXISTS ( \
                            SELECT 1 FROM projection_state ps \
@@ -286,6 +286,7 @@ mod tests {
     ) -> DailyAccountValuation {
         let total = Decimal::new(12345, 2);
         DailyAccountValuation {
+            account_performance: None,
             id: format!("{account_id}_{}", date()),
             account_id: account_id.to_string(),
             valuation_date: date(),

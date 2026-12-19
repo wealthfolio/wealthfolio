@@ -2,7 +2,6 @@ use async_trait::async_trait;
 use diesel::prelude::*;
 use diesel::r2d2::{self, Pool};
 use diesel::sqlite::SqliteConnection;
-use std::collections::HashSet;
 use std::sync::Arc;
 
 use wealthfolio_core::assets::{Asset, AssetRepositoryTrait, NewAsset, UpdateAssetProfile};
@@ -33,10 +32,13 @@ impl AssetRepository {
     pub fn get_by_id_impl(&self, asset_id: &str) -> Result<Asset> {
         let mut conn = get_connection(&self.pool)?;
 
+        // `get_result`, not `first`: the id is the primary key, and `first`
+        // adds a bound `LIMIT ?` that makes SQLite re-prepare the cached
+        // statement on every call. Import checks call this once per row.
         let result = assets::table
             .select(AssetDB::as_select())
             .find(asset_id)
-            .first::<AssetDB>(&mut conn)
+            .get_result::<AssetDB>(&mut conn)
             .map_err(StorageError::from)?;
 
         Ok(result.into())
@@ -134,39 +136,24 @@ impl AssetRepositoryTrait for AssetRepository {
             asset.validate()?;
         }
         let assets_db: Vec<InsertableAssetDB> = new_assets.into_iter().map(|a| a.into()).collect();
-        let ids: Vec<String> = assets_db.iter().filter_map(|a| a.id.clone()).collect();
-
         self.writer
             .exec_tx(move |tx| -> Result<Vec<Asset>> {
-                let existing_ids: HashSet<String> = assets::table
-                    .filter(assets::id.eq_any(&ids))
-                    .select(assets::id)
-                    .load::<String>(tx.conn())
-                    .map_err(StorageError::from)?
-                    .into_iter()
-                    .collect();
-
-                // INSERT OR IGNORE: skip assets that already exist
+                let mut inserted = Vec::with_capacity(assets_db.len());
                 for asset_db in &assets_db {
-                    diesel::insert_into(assets::table)
+                    let result = diesel::insert_into(assets::table)
                         .values(asset_db)
                         .on_conflict(assets::id)
                         .do_nothing()
-                        .execute(tx.conn())
+                        .returning(AssetDB::as_returning())
+                        .get_result(tx.conn())
+                        .optional()
                         .map_err(StorageError::from)?;
-                }
-
-                // Re-read all to return the full set
-                let results = assets::table
-                    .filter(assets::id.eq_any(&ids))
-                    .load::<AssetDB>(tx.conn())
-                    .map_err(StorageError::from)?;
-                for result in &results {
-                    if !existing_ids.contains(&result.id) {
-                        tx.insert(result)?;
+                    if let Some(result) = result {
+                        tx.insert(&result)?;
+                        inserted.push(result.into());
                     }
                 }
-                Ok(results.into_iter().map(|r| r.into()).collect())
+                Ok(inserted)
             })
             .await
     }
@@ -680,6 +667,55 @@ mod tests {
             .select(assets::is_active)
             .first(conn)
             .expect("asset active flag")
+    }
+
+    /// Callers tell a missing asset from a failed read by the error kind.
+    #[tokio::test]
+    async fn get_by_id_loads_an_asset_and_reports_a_missing_one_as_not_found() {
+        let (pool, writer, _dir) = setup_db();
+        insert_asset(&mut get_connection(&pool).expect("conn"), "asset-1");
+        let repo = AssetRepository::new(pool, writer);
+
+        assert_eq!(repo.get_by_id("asset-1").expect("load asset").id, "asset-1");
+        assert!(matches!(
+            repo.get_by_id("missing"),
+            Err(Error::Database(
+                wealthfolio_core::errors::DatabaseError::NotFound(_)
+            ))
+        ));
+    }
+
+    #[tokio::test]
+    async fn create_batch_returns_only_inserted_assets() {
+        let (pool, writer, _dir) = setup_db();
+        let repo = AssetRepository::new(pool, writer);
+        let new_asset = |id: Option<&str>, symbol: &str, name: &str| NewAsset {
+            id: id.map(str::to_string),
+            name: Some(name.to_string()),
+            instrument_symbol: Some(symbol.to_string()),
+            instrument_type: Some(wealthfolio_core::assets::InstrumentType::Equity),
+            quote_ccy: "USD".to_string(),
+            is_active: true,
+            ..Default::default()
+        };
+        repo.create(new_asset(Some("existing"), "TSTOLD", "User name"))
+            .await
+            .expect("seed existing asset");
+
+        let inserted = repo
+            .create_batch(vec![
+                new_asset(Some("existing"), "TSTOLD", "Broker name"),
+                new_asset(None, "TSTNEW", "New position"),
+            ])
+            .await
+            .expect("insert batch");
+
+        assert_eq!(inserted.len(), 1);
+        assert_eq!(inserted[0].instrument_key.as_deref(), Some("EQUITY:TSTNEW"));
+        let existing = repo.get_by_id("existing").expect("reload existing asset");
+        assert_eq!(existing.name.as_deref(), Some("User name"));
+        let persisted = repo.get_by_id(&inserted[0].id).expect("reload new asset");
+        assert_eq!(persisted.instrument_key, inserted[0].instrument_key);
     }
 
     #[tokio::test]

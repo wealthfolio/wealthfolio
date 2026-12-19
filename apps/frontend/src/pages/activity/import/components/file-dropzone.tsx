@@ -1,31 +1,48 @@
 import { Button } from "@wealthfolio/ui/components/ui/button";
 import { Icons } from "@wealthfolio/ui/components/ui/icons";
 import { AnimatePresence, motion } from "motion/react";
-import { useRef, useState } from "react";
+import { useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import { Spinner, useNumberFormatting } from "@wealthfolio/ui";
+import { toast } from "sonner";
+import { Spinner, formRowClassName, useNumberFormatting } from "@wealthfolio/ui";
+import { cn } from "@/lib/utils";
+import { matchesAccept, useFilePickerAccept } from "@/lib/file-accept";
 
 interface FileDropzoneProps {
   file: File | null;
   onFileChange: (file: File | null) => void;
   isLoading?: boolean;
-  accept?: string;
+  accept: string;
+  /** The accepted formats, as shown under the drop target and when a pick is refused. */
+  formatHint?: string;
   isValid?: boolean;
   error?: string | null;
+  /**
+   * "row" draws a phone form row for a FormRowGroup: the file's name and size,
+   * with Change, or a row that opens the file picker.
+   */
+  variant?: "dropzone" | "row";
+  /** Shown before the size in the row variant, such as the file's row count. */
+  detail?: ReactNode;
 }
 
 export const FileDropzone = ({
   file,
   onFileChange,
   isLoading = false,
-  accept = "*",
+  accept,
+  formatHint: formatHintProp,
   isValid = true,
   error = null,
+  variant = "dropzone",
+  detail,
 }: FileDropzoneProps) => {
   const { t } = useTranslation();
   const numbers = useNumberFormatting();
   const [isDragging, setIsDragging] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const pickerAccept = useFilePickerAccept(accept);
+  const formatHint = formatHintProp ?? t("activity:import.upload.csvOrExcel");
 
   const handleDragOver = (e: React.DragEvent<HTMLDivElement>) => {
     e.preventDefault();
@@ -50,9 +67,17 @@ export const FileDropzone = ({
   };
 
   const handleFileInputChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    if (e.target.files && e.target.files.length > 0) {
-      onFileChange(e.target.files[0]);
+    const pickedFile = e.target.files?.[0];
+    if (!pickedFile) return;
+
+    // A picker shown without its filter lets any file through.
+    if (pickerAccept === undefined && !matchesAccept(pickedFile, accept)) {
+      e.target.value = "";
+      toast.error(formatHint);
+      return;
     }
+
+    onFileChange(pickedFile);
   };
 
   const handleClick = () => {
@@ -68,6 +93,111 @@ export const FileDropzone = ({
       fileInputRef.current.value = "";
     }
   };
+
+  const sizeLabel = file
+    ? `${numbers.formatDecimal(file.size / 1024, {
+        minimumFractionDigits: 2,
+        maximumFractionDigits: 2,
+      })} KB`
+    : "";
+
+  if (variant === "row") {
+    const hasError = !!file && (!isValid || !!error);
+    const fileInput = (
+      <input
+        type="file"
+        ref={fileInputRef}
+        onChange={handleFileInputChange}
+        className="hidden"
+        accept={pickerAccept}
+        disabled={isLoading}
+      />
+    );
+    const tile = (
+      <span
+        aria-hidden="true"
+        className={cn(
+          "flex size-8 shrink-0 items-center justify-center rounded-lg",
+          isLoading
+            ? "bg-info-subtle"
+            : hasError
+              ? "bg-destructive-subtle"
+              : file
+                ? "bg-success-subtle"
+                : "bg-muted",
+        )}
+      >
+        {isLoading ? (
+          <Spinner className="text-info h-4 w-4" />
+        ) : hasError ? (
+          <Icons.AlertCircle className="text-destructive h-4 w-4" />
+        ) : file ? (
+          <Icons.Check className="text-success h-4 w-4" />
+        ) : (
+          <Icons.Import className="text-muted-foreground h-4 w-4" />
+        )}
+      </span>
+    );
+
+    return (
+      <div onDragOver={handleDragOver} onDragLeave={handleDragLeave} onDrop={handleDrop}>
+        {fileInput}
+        {file || isLoading ? (
+          <div className="flex min-h-14 items-center gap-3 py-2 ps-4 pe-2">
+            {tile}
+            <div className="min-w-0 flex-1">
+              <p className={cn("truncate text-base", hasError && "text-destructive")} dir="auto">
+                {isLoading ? t("activity:import.upload.processingFile") : file?.name}
+              </p>
+              {file && !isLoading && (
+                <p className="text-muted-foreground truncate text-sm">
+                  {detail ? (
+                    <>
+                      {detail} · {sizeLabel}
+                    </>
+                  ) : (
+                    sizeLabel
+                  )}
+                </p>
+              )}
+            </div>
+            {file && !isLoading && (
+              <Button
+                type="button"
+                variant="ghost"
+                className="text-primary min-h-11 shrink-0 px-3"
+                onClick={() => {
+                  const input = fileInputRef.current;
+                  if (!input) return;
+                  // Without this, picking the same file again (fixed since) fires no change
+                  input.value = "";
+                  input.click();
+                }}
+              >
+                {t("activity:import.phone.upload.changeFile")}
+              </Button>
+            )}
+          </div>
+        ) : (
+          <button
+            type="button"
+            className={cn(formRowClassName, isDragging && "bg-primary/5")}
+            onClick={handleClick}
+          >
+            {tile}
+            <span className="min-w-0 flex-1">
+              <span className="block truncate">{t("activity:import.phone.upload.chooseFile")}</span>
+              <span className="text-muted-foreground block truncate text-sm">{formatHint}</span>
+            </span>
+            <Icons.ChevronRight
+              className="h-4 w-4 shrink-0 opacity-50 rtl:rotate-180"
+              aria-hidden="true"
+            />
+          </button>
+        )}
+      </div>
+    );
+  }
 
   // Determine the border and background colors based on state
   // Use same styling as AccountSelector - icons show status colors, not background
@@ -139,7 +269,7 @@ export const FileDropzone = ({
         ref={fileInputRef}
         onChange={handleFileInputChange}
         className="hidden"
-        accept={accept}
+        accept={pickerAccept}
         disabled={isLoading}
       />
 
@@ -279,9 +409,7 @@ export const FileDropzone = ({
                   <span className="text-primary">{t("activity:import.upload.clickToUpload")}</span>{" "}
                   {t("activity:import.upload.orDrop")}
                 </p>
-                <p className="text-muted-foreground text-xs">
-                  {t("activity:import.upload.csvOnly")}
-                </p>
+                <p className="text-muted-foreground text-xs">{formatHint}</p>
               </motion.div>
             )}
           </AnimatePresence>

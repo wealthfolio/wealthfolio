@@ -1,6 +1,8 @@
 use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
 
+use crate::portfolios::AccountScope;
+
 // ── Enums ────────────────────────────────────────────────────────────────────
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -152,6 +154,35 @@ pub struct AllocationTarget {
     pub created_at: String,
     pub updated_at: String,
     pub archived_at: Option<String>,
+}
+
+impl AllocationTarget {
+    /// The accounts this target covers, before the portfolio service resolves
+    /// them for a purpose. A scoped target without a `scope_id` is an error.
+    pub fn account_scope(&self) -> crate::errors::Result<AccountScope> {
+        let scope_id = || {
+            self.scope_id
+                .clone()
+                .filter(|id| !id.is_empty())
+                .ok_or_else(|| {
+                    crate::errors::Error::Validation(crate::errors::ValidationError::InvalidInput(
+                        format!(
+                            "Allocation target {} is missing scope_id for scoped drift",
+                            self.id
+                        ),
+                    ))
+                })
+        };
+        match self.scope_type {
+            ScopeType::All => Ok(AccountScope::All),
+            ScopeType::Account => Ok(AccountScope::Account {
+                account_id: scope_id()?,
+            }),
+            ScopeType::Portfolio => Ok(AccountScope::Portfolio {
+                portfolio_id: scope_id()?,
+            }),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -858,5 +889,64 @@ mod tests {
         assert!(BandType::try_from("invalid").is_err());
         assert_eq!(BandType::Absolute.as_str(), "absolute");
         assert_eq!(BandType::Hybrid.as_str(), "hybrid");
+    }
+
+    fn target(scope_type: ScopeType, scope_id: Option<&str>) -> AllocationTarget {
+        AllocationTarget {
+            id: "target-1".to_string(),
+            name: "Core".to_string(),
+            scope_type,
+            scope_id: scope_id.map(str::to_string),
+            taxonomy_id: "asset_classes".to_string(),
+            trigger_type: TriggerType::Manual,
+            drift_band_bps: 500,
+            band_type: BandType::Absolute,
+            relative_factor_bps: 2000,
+            rebalance_goal: RebalanceGoal::NearestBand,
+            min_trade_amount: "0".to_string(),
+            whole_shares_only: false,
+            allow_sells: false,
+            max_turnover_bps: None,
+            created_at: String::new(),
+            updated_at: String::new(),
+            archived_at: None,
+        }
+    }
+
+    #[test]
+    fn account_scope_follows_the_target_scope() {
+        assert!(matches!(
+            target(ScopeType::All, None).account_scope(),
+            Ok(AccountScope::All)
+        ));
+        assert!(matches!(
+            target(ScopeType::Account, Some("acc-1")).account_scope(),
+            Ok(AccountScope::Account { account_id }) if account_id == "acc-1"
+        ));
+        assert!(matches!(
+            target(ScopeType::Portfolio, Some("pf-1")).account_scope(),
+            Ok(AccountScope::Portfolio { portfolio_id }) if portfolio_id == "pf-1"
+        ));
+    }
+
+    #[test]
+    fn scoped_target_without_scope_id_is_an_error() {
+        for scope_id in [None, Some("")] {
+            for scope_type in [ScopeType::Account, ScopeType::Portfolio] {
+                let error = target(scope_type, scope_id)
+                    .account_scope()
+                    .expect_err("a scoped target needs a scope_id");
+                assert!(
+                    matches!(
+                        error,
+                        crate::errors::Error::Validation(
+                            crate::errors::ValidationError::InvalidInput(ref message)
+                        ) if message
+                            == "Allocation target target-1 is missing scope_id for scoped drift"
+                    ),
+                    "unexpected error: {error:?}"
+                );
+            }
+        }
     }
 }

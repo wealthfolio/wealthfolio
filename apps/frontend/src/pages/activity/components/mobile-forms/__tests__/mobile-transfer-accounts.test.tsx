@@ -1,4 +1,5 @@
 import { getActivityRestrictionLevel } from "@/lib/activity-restrictions";
+import { entityImageRegistry } from "@/lib/entity-image-registry";
 import type { Account } from "@/lib/types";
 import { render, screen } from "@/test/render";
 import userEvent from "@testing-library/user-event";
@@ -64,7 +65,7 @@ function accountOption(
 
 const accounts = [
   accountOption("Checking", "CASH"),
-  accountOption("Brokerage", "SECURITIES"),
+  { ...accountOption("Brokerage", "SECURITIES"), platformId: "broker-a" },
   accountOption("Card", "CREDIT_CARD"),
   // Securities must exclude a card even if a caller omits its restriction flag.
   { value: "other-card", label: "Other Card", currency: "USD", accountType: "CREDIT_CARD" },
@@ -178,6 +179,30 @@ describe("mobile transfer account pickers", () => {
       }
     },
   );
+
+  it("shows the institution's logo for an account without its own", async () => {
+    const logo = "data:image/png;base64,aW5zdGl0dXRpb24=";
+    entityImageRegistry.setIndex([
+      {
+        entityType: "platform",
+        entityId: "broker-a",
+        role: "logo",
+        displayCode: null,
+        sha256: "sha-broker-a",
+        updatedAt: "2026-11-29T00:00:00Z",
+      },
+    ]);
+    entityImageRegistry.prime("sha-broker-a", logo);
+    try {
+      const user = userEvent.setup();
+      render(<TestForm activityType="BUY" />);
+      await user.click(screen.getByRole("combobox", { name: "Account" }));
+      const option = await screen.findByRole("option", { name: /Brokerage/ });
+      expect(option.querySelector("img")).toHaveAttribute("src", logo);
+    } finally {
+      entityImageRegistry.reset();
+    }
+  });
 
   it("keeps cards blocked for non-transfer activities", async () => {
     const user = userEvent.setup();

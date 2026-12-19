@@ -1,7 +1,7 @@
 {
   "cash_reclassification": {
     "action": "{{type}}(으)로 변경",
-    "description": "저장된 거래 유형을 변경하고 하위 유형을 지우며 이체 메타데이터를 업데이트합니다. 현금 이동, 계좌, 금액, 날짜, 통화, 메모 및 카테고리는 유지되지만 현금 흐름 및 성과 보고서는 달라질 수 있습니다. 저장하지 않은 수정 사항은 포함되지 않습니다.",
+    "description": "유형만 바뀝니다. 금액, 날짜, 계좌, 메모, 카테고리는 그대로지만 보고서에서 다르게 집계될 수 있습니다. 저장하지 않은 수정 사항은 포함되지 않습니다.",
     "external": "외부 이체로 표시됩니다. 이체 연결을 사용하여 다른 계좌와 연결하세요.",
     "linked": "이 거래는 이체 그룹에 속합니다. 먼저 이체 연결을 해제한 후 편집을 다시 열어 유형을 변경하세요. 두 거래 모두 유지됩니다."
   },
@@ -309,7 +309,7 @@
     "go_to_account": "계좌로 이동"
   },
   "page": {
-    "import_from_csv": "CSV에서 가져오기",
+    "import_from_csv": "파일에서 가져오기",
     "transfer_holdings": "보유 종목 이체",
     "add_personal_asset": "개인 자산 추가",
     "connect_account": "계좌 연결",
@@ -378,6 +378,7 @@
     "withholding_tax": "원천징수세",
     "fx_rate": "환율",
     "account_currency": "계좌 통화",
+    "description": "설명",
     "notes": "메모",
     "record_info": "기록 정보",
     "created": "생성일",
@@ -543,7 +544,10 @@
     "marked_external": "외부로 표시했습니다",
     "load_error": "맞출 이체를 불러오지 못했습니다.",
     "empty_title": "모든 이체가 맞춰졌습니다",
-    "empty_desc": "상대편이 없는 이체가 없습니다."
+    "empty_desc": "상대편이 없는 이체가 없습니다.",
+    "section_card_credit": "결제일 수 있는 카드 환불",
+    "section_card_credit_hint": "같은 금액이 다른 계좌에서 나갔습니다. 카드 대금 결제라면 연결하고, 실제 환불이라면 건너뛰세요.",
+    "card_credit_hint": "카드 환불로 저장되어 있습니다. 연결하면 카드 대금 결제가 됩니다."
   },
   "form": {
     "section_conversion": "펀드 전환",
@@ -844,6 +848,7 @@
       "account": "계좌",
       "currency": "통화",
       "instrument": "상품",
+      "description": "설명",
       "comment": "메모",
       "external": "외부"
     },
@@ -874,7 +879,7 @@
     "loading": "불러오는 중...",
     "no_activities": "활동 없음",
     "no_activities_filtered": "필터와 일치하는 활동이 없습니다.",
-    "no_activities_desc": "첫 활동을 추가하여 시작하세요.",
+    "no_activities_desc": "첫 활동을 추가하거나 CSV 또는 Excel 파일에서 활동을 가져와 시작하세요.",
     "clear_filters": "필터 지우기",
     "ratio": "비율",
     "premium": "프리미엄",
@@ -907,7 +912,8 @@
       "reviewActivities": "활동 검토",
       "reviewTransactions": "거래 검토",
       "reviewHoldings": "보유 종목 검토",
-      "import": "가져오기"
+      "import": "가져오기",
+      "assignAccounts": "계좌 지정"
     },
     "page": {
       "titleActivities": "활동 가져오기",
@@ -937,11 +943,11 @@
       "selectAccount": "계좌 선택",
       "selectAccountHelp": "가져온 활동에 사용할 기본 계좌를 선택하세요. CSV에 유효한 계좌 ID가 포함된 계좌 열이 있으면 각 행에서 해당 값이 우선 적용됩니다.",
       "noAccountSelected": "선택된 계좌가 없습니다",
-      "uploadCsv": "CSV 파일 업로드",
+      "uploadCsv": "파일 업로드",
       "uploadCsvHelp": "업로드 후 아래 분석 설정을 다시 확인하세요. 구분자, 날짜 형식, 건너뛸 행이 파일과 일치하는지 확인하세요.",
       "selectFormat": "형식 선택",
       "optional": "선택 사항",
-      "csvPreview": "CSV 미리보기",
+      "csvPreview": "파일 미리보기",
       "rows_one": "{{count}}행",
       "rows_other": "{{count}}행",
       "parsed": "분석됨",
@@ -950,10 +956,16 @@
       "processingFile": "파일 처리하는 중...",
       "clickToUpload": "클릭하여 업로드",
       "orDrop": "또는 끌어다 놓기",
-      "csvOnly": "CSV만 가능",
+      "csvOrExcel": "CSV 또는 Excel(.xlsx)",
       "removeFile": "파일 제거",
-      "failedToParse": "CSV 파일 분석 실패",
-      "failedToReparse": "CSV 재분석 실패"
+      "failedToParse": "파일 읽기 실패",
+      "failedToReparse": "파일 다시 읽기 실패",
+      "uploadStatementHelp": "CSV 및 Excel 파일은 열 단위로 매핑되므로 업로드한 후 아래의 구문 분석 설정을 확인하세요. 은행 계좌와 신용카드의 OFX 및 QFX 명세서는 그대로 읽힙니다.",
+      "csvExcelOrOfx": "CSV, Excel(.xlsx), OFX 또는 QFX",
+      "statementPreview": "명세서 미리보기",
+      "ofxDetected": "OFX 명세서",
+      "ofxDetectedHelp": "명세서의 필드는 그대로 읽히므로 매핑할 열이 없습니다. 다음으로 파일에 있는 각 계좌를 가져올 계좌를 선택하세요.",
+      "statementNotForHoldings": "OFX 명세서는 거래를 기록하는 계좌로만 가져올 수 있습니다."
     },
     "parseSettings": {
       "title": "분석 설정",
@@ -1018,6 +1030,25 @@
       "failedToSave": "가져오기 템플릿을 저장하지 못했습니다.",
       "failedToDelete": "가져오기 템플릿을 삭제하지 못했습니다."
     },
+    "importer": {
+      "mismatchTitle": "이 파일은 {{name}} 내보내기 파일이 아닙니다",
+      "mismatchDescription": "선택한 형식은 해당 내보내기 파일만 읽습니다. 다른 형식을 선택하거나 내보내기 파일을 다시 업로드하세요.",
+      "offerTitle": "{{name}} 내보내기 파일로 보입니다",
+      "offerDescription": "열을 매핑할 필요가 없습니다. 기본 제공 가져오기 도구가 이 파일을 읽습니다.",
+      "offerAction": "{{name}} 가져오기 도구 사용",
+      "readByTitle": "{{name}} 가져오기 도구로 읽음",
+      "readByDescription": "가져오기 도구가 각 행을 유형, 금액, 날짜가 있는 활동으로 변환합니다. 파일의 각 계좌에 맞는 계좌를 선택하세요. 모든 행은 검토 단계에서 확인할 수 있습니다.",
+      "accountsTitle": "파일의 계좌",
+      "readByDescriptionOneAccount": "가져오기 도구가 각 행을 유형, 금액, 날짜가 있는 활동으로 변환해 선택한 계좌로 가져옵니다. 모든 행은 검토 단계에서 확인할 수 있습니다.",
+      "unsupportedDescription": "{{name}} 가져오기 도구는 증권 계좌의 거래 내역만 읽습니다. 계좌의 내역(History)을 CSV로 내보내거나 이 파일의 열을 직접 매핑하세요.",
+      "unsupported": {
+        "schwabEquityAwards": "Schwab Equity Awards 내보내기 파일입니다",
+        "schwabBank": "Schwab Bank 계좌 내보내기 파일입니다",
+        "schwabPositions": "Schwab 보유 종목 내보내기 파일입니다",
+        "schwabRealizedGainLoss": "Schwab 실현 손익 내보내기 파일입니다",
+        "other": "가져오기 도구가 읽을 수 없는 내보내기 파일입니다"
+      }
+    },
     "mapping": {
       "fields": "필드",
       "activities": "활동",
@@ -1029,6 +1060,9 @@
       "filePreview": "파일 미리보기",
       "totalRows_one": "전체 {{count}}행",
       "totalRows_other": "전체 {{count}}행",
+      "unusedColumns_one": "전체 {{total}}개 열 중 {{count}}개는 가져오지 않음",
+      "unusedColumns_other": "전체 {{total}}개 열 중 {{count}}개는 가져오지 않음",
+      "usedBy": "({{fields}}에서 사용 중)",
       "noCsvTitle": "사용할 수 있는 CSV 데이터가 없습니다",
       "noCsvDescription": "뒤로 돌아가서 유효한 파일을 업로드해 주세요.",
       "accountAssignmentRequired": "계좌 지정이 필요합니다",
@@ -1061,7 +1095,26 @@
       "allRowsSkippedDescription": "계속하려면 하나 이상의 행을 포함하세요.",
       "includeRow": "{{line}}행 포함",
       "includeAllRows": "모든 행 포함",
-      "includeMatchingRows": "일치하는 모든 행 포함"
+      "includeMatchingRows": "일치하는 모든 행 포함",
+      "fieldLabels": {
+        "date": "날짜",
+        "account": "계좌",
+        "activityType": "활동 유형",
+        "symbol": "종목 코드",
+        "isin": "ISIN",
+        "quantity": "수량",
+        "unitPrice": "단가",
+        "amount": "금액",
+        "currency": "통화",
+        "fee": "수수료",
+        "tax": "세금",
+        "description": "설명",
+        "payee": "수취인",
+        "notes": "메모",
+        "fxRate": "환율",
+        "subtype": "하위 유형",
+        "instrumentType": "상품 유형"
+      }
     },
     "csvViewer": {
       "status": "상태",
@@ -1094,6 +1147,8 @@
       "fee": "수수료",
       "tax": "세금",
       "fxRate": "환율",
+      "payee": "수취인",
+      "description": "설명",
       "comment": "메모",
       "avgCost": "평균 매입가",
       "none": "없음",
@@ -1171,7 +1226,9 @@
       "skipReason": "건너뜀",
       "willBeImportedTitle_other": "전체 {{all}}건 중 {{count}}건의 활동을 가져옵니다",
       "activitiesCount_other": "활동 {{count}}건",
-      "backend_failed": "서버 검증에 실패했습니다. 가져오기 전에 다시 검증하세요."
+      "backend_failed": "서버 검증에 실패했습니다. 가져오기 전에 다시 검증하세요.",
+      "continueBlockedTitle": "가져올 수 없는 행이 있습니다",
+      "continueBlockedDescription": "계속하려면 수정하거나 제외하세요."
     },
     "status": {
       "valid": "유효함",
@@ -1369,17 +1426,17 @@
       "affectingRows_other": " ({{count}}개 행에 영향)"
     },
     "help": {
-      "button": "CSV를 가져오는 방법은?",
-      "mobileTitle": "CSV 가져오는 방법",
+      "button": "파일을 가져오는 방법은?",
+      "mobileTitle": "파일 가져오는 방법",
       "tabActivities": "활동",
       "tabHoldings": "보유 종목",
       "activitiesTitle": "계좌 활동 가져오기",
-      "activitiesIntro": "자동 데이터 정규화와 유연한 열 매핑으로 CSV 파일에서 계좌 활동을 가져옵니다.",
+      "activitiesIntro": "자동 데이터 정규화와 유연한 열 매핑으로 CSV 또는 Excel(.xlsx) 파일에서 계좌 활동을 가져옵니다. OFX 또는 QFX 형식의 은행 및 신용카드 명세서는 열 매핑 없이 파일의 각 계좌에 대응할 계좌만 선택하면 됩니다.",
       "stepsLabel": "단계:",
       "activitiesStep1Bold": "업로드",
-      "activitiesStep1": " — 기본 제공 또는 사용자 지정 형식 템플릿을 선택하거나 CSV를 직접 업로드하세요",
+      "activitiesStep1": " — 기본 제공 또는 사용자 지정 형식 템플릿을 선택하거나 CSV 또는 Excel 파일을 직접 업로드하세요",
       "activitiesStep2Bold": "매핑",
-      "activitiesStep2": " — CSV 열을 필드에 매핑하고, 활동 유형과 종목 코드를 인식된 값에 매핑하세요",
+      "activitiesStep2": " — CSV 또는 Excel 열을 필드에 매핑하고, 활동 유형과 종목 코드를 인식된 값에 매핑하세요",
       "activitiesStep3Bold": "자산 검토",
       "activitiesStep3": " — 가져온 종목 코드에 대한 자산 매칭을 검토하고 확인하세요",
       "activitiesStep4Bold": "활동 검토",
@@ -1406,10 +1463,10 @@
       "downloadSample": "샘플 CSV 다운로드",
       "supportedActivityTypes": "지원되는 활동 유형:",
       "holdingsTitle": "보유 종목 스냅샷 가져오기",
-      "holdingsIntro": "특정 시점의 포트폴리오 보유 종목 스냅샷을 가져옵니다. 각 행은 특정 날짜에 보유했던 포지션을 나타냅니다.",
-      "holdingsStep1": "CSV에 필수 필드에 해당하는 헤더가 있는지 확인하세요",
-      "holdingsStep2": "계좌를 선택하고 CSV 파일을 업로드하세요",
-      "holdingsStep3": "CSV 열을 필드에 매핑하세요:",
+      "holdingsIntro": "특정 시점의 포트폴리오 보유 종목 스냅샷을 가져옵니다. 각 행은 특정 날짜에 보유했던 포지션을 나타냅니다. CSV 또는 Excel(.xlsx) 파일을 사용하세요.",
+      "holdingsStep1": "파일에 필수 필드에 해당하는 헤더가 있는지 확인하세요",
+      "holdingsStep2": "계좌를 선택하고 파일을 업로드하세요",
+      "holdingsStep3": "파일의 열을 필드에 매핑하세요:",
       "holdingsStep3Fields": "date, symbol, quantity, avgCost, currency",
       "holdingsStep4": "그룹화된 스냅샷을 검토하고 가져오세요",
       "holdingsDateBold": "date",
@@ -1470,11 +1527,121 @@
       "issuesTitle_other": "활동 항목 {{count}}건에 문제가 있습니다."
     },
     "creditCard": {
-      "charge": "청구",
-      "payment": "결제",
-      "transfer": "잔액 이체 / 현금서비스",
-      "refund": "환불 / 입금",
-      "interest": "이자 청구"
+      "charge": "구매",
+      "payment": "대금 납부",
+      "transfer": "현금서비스 / 잔액 이체",
+      "refund": "환불",
+      "interest": "이자"
+    },
+    "statementAccounts": {
+      "title": "이 명세서의 계좌",
+      "statementAccount": "명세서의 계좌",
+      "importInto": "가져올 계좌",
+      "transactions_one": "거래 {{count}}건",
+      "transactions_other": "거래 {{count}}건"
+    },
+    "phone": {
+      "stepOf": "{{total}}단계 중 {{current}}단계 · {{name}}",
+      "rows_other": "{{count}}행",
+      "ready_other": "{{count}}건 가져오기 준비됨",
+      "readyAndToFix_other": "{{ready}}건 준비됨 · {{count}}건 수정 필요",
+      "assetsToFix_other": "수정할 자산 {{count}}개",
+      "fixRows_other": "{{count}}행 수정",
+      "review": {
+        "filterToFix": "수정 필요",
+        "filterLabel": "표시할 행",
+        "rowsToFix_one": "수정할 행 {{count}}개",
+        "rowsToFix_other": "수정할 행 {{count}}개",
+        "cantImportTitle_one": "가져올 수 없는 행 {{count}}개",
+        "cantImportTitle_other": "가져올 수 없는 행 {{count}}개",
+        "cantImportDescription": "행을 탭하여 수정하거나 제외하세요.",
+        "leaveOut": "제외",
+        "include": "포함",
+        "leaveOutRow": "이 행 제외",
+        "includeRow": "이 행 포함",
+        "line": "{{line}}번째 줄",
+        "fileLine": "파일에 기록된 {{line}}번째 줄",
+        "editTitle": "행 편집",
+        "empty": "여기에 행이 없습니다",
+        "bulkActions": "선택한 행 작업",
+        "shares_one": "{{quantity}}주",
+        "shares_other": "{{quantity}}주"
+      },
+      "mapping": {
+        "requiredFields": "필수 필드",
+        "valuesInFile": "파일의 값",
+        "more": "더 보기",
+        "optionalFields": "선택 필드",
+        "rows": "행",
+        "rowsIncluded_one": "{{count}}행 중 {{included}}행 포함",
+        "rowsIncluded_other": "{{count}}행 중 {{included}}행 포함",
+        "columnsNotImported_one": "가져오지 않는 열 {{count}}개",
+        "columnsNotImported_other": "가져오지 않는 열 {{count}}개",
+        "columnsNotImportedDescription": "이 열을 읽는 필드가 없어 값을 가져오지 않습니다.",
+        "columnPickerDescription": "이 필드의 값이 들어 있는 파일 열을 선택하세요.",
+        "activityTypes": "활동 유형",
+        "activityTypesDescription": "파일의 각 값에 대한 활동 유형을 선택하세요.",
+        "accountsDescription": "파일의 각 값에 대한 계좌를 선택하세요.",
+        "symbolsDescription": "파일의 각 값이 어떤 종목 코드인지 확인하세요.",
+        "rowsDescription": "선택 해제한 행은 가져오지 않습니다.",
+        "quoted": "“{{value}}”",
+        "blocker": "계속하려면 다음이 필요합니다: {{items}}.",
+        "blockers": {
+          "mapFields": "{{fields}} 매핑",
+          "chooseType": "{{values}}의 유형 선택",
+          "chooseTypeCount_one": "값 {{count}}개의 유형 선택",
+          "chooseTypeCount_other": "값 {{count}}개의 유형 선택",
+          "chooseSymbol": "{{values}}의 종목 코드 선택",
+          "chooseSymbolCount_one": "값 {{count}}개의 종목 코드 선택",
+          "chooseSymbolCount_other": "값 {{count}}개의 종목 코드 선택",
+          "chooseAccount": "{{values}}의 계좌 선택",
+          "chooseAccountCount_one": "값 {{count}}개의 계좌 선택",
+          "chooseAccountCount_other": "값 {{count}}개의 계좌 선택",
+          "blankAccountRows_one": "계좌 없는 행 {{count}}개의 계좌 선택",
+          "blankAccountRows_other": "계좌 없는 행 {{count}}개의 계좌 선택",
+          "accountMissing": "업로드에서 기본 계좌 선택 또는 계좌 열 매핑",
+          "accountColumnNotInFile": "이 파일의 계좌 열 선택",
+          "includeRow": "최소 한 행 포함"
+        },
+        "matchedCount_one": "{{count}}개 일치",
+        "matchedCount_other": "{{count}}개 일치",
+        "toChooseCount_one": "{{count}}개 선택 필요",
+        "toChooseCount_other": "{{count}}개 선택 필요",
+        "emptyColumn": "값 없음",
+        "notMatched": "매핑 안 됨 · 열 선택",
+        "notInFile": "이 파일에 없음",
+        "usedBy": "{{fields}}에서 사용 중",
+        "skipValue": "이 행 건너뛰기",
+        "choose": "선택",
+        "rowsWithoutAccount": "계좌 없는 행",
+        "rowNumber": "{{line}}행",
+        "showMoreRows": "행 더 보기",
+        "templateActions": "템플릿 작업"
+      },
+      "upload": {
+        "format": "형식",
+        "file": "파일",
+        "chooseFile": "파일 선택",
+        "changeFile": "변경",
+        "firstRows": "처음 몇 행",
+        "seeAll": "모두 보기",
+        "rowNumber": "{{number}}행",
+        "moreFields_one": "+{{count}}개 필드 더",
+        "moreFields_other": "+{{count}}개 필드 더"
+      },
+      "confirm": {
+        "leftOut": "제외됨",
+        "addedTo_one": "건의 활동이 {{account}}에 추가됩니다",
+        "addedTo_other": "건의 활동이 {{account}}에 추가됩니다",
+        "willBeAdded_one": "건의 활동이 추가됩니다",
+        "willBeAdded_other": "건의 활동이 추가됩니다",
+        "fromRows_one": "파일의 {{count}}행 중",
+        "fromRows_other": "파일의 {{count}}행 중",
+        "snapshotsInto_one": "개의 스냅샷을 {{account}}(으)로 가져옵니다",
+        "snapshotsInto_other": "개의 스냅샷을 {{account}}(으)로 가져옵니다",
+        "snapshotsWillBeImported_one": "개의 스냅샷을 가져옵니다",
+        "snapshotsWillBeImported_other": "개의 스냅샷을 가져옵니다"
+      }
     }
   },
   "validation": {
@@ -1504,6 +1671,7 @@
     "amount_split_ratio_must_be_greater_than_0": "분할 비율은 0보다 커야 합니다.",
     "amount_is_required_for_credit_activities": "금액을 입력해 주세요.",
     "activity_type_is_required": "거래 유형을 선택하세요",
+    "type_in_file_not_imported": "파일에 적힌 유형은 \"{{type}}\"이며 그대로 가져오지 않습니다. 이 행의 유형을 선택하거나 이 행을 건너뛰세요.",
     "date_not_recognized": "날짜를 인식할 수 없습니다",
     "map_type": "계속하기 전에 CSV 거래 유형을 매핑하세요",
     "credit_card_types": "신용카드 가져오기는 청구, 결제, 출금 이체, 환불, 수수료 및 이자만 지원합니다",
@@ -1514,7 +1682,8 @@
     "fx_non_negative": "환율은 음수일 수 없습니다",
     "transfer_pair": "이체에는 양쪽 거래가 필요하며 같은 계좌일 경우 두 통화를 사용해야 합니다",
     "more": " (추가 {{remaining}}개)",
-    "amount_is_required_for_deposit_withdrawal_activities": "금액을 입력해 주세요."
+    "amount_is_required_for_deposit_withdrawal_activities": "금액을 입력해 주세요.",
+    "statement_correction": "이 레코드는 명세서의 이전 거래를 정정하거나 삭제하며, 정정 내용은 적용되지 않습니다. 이 행을 건너뛴 다음 이전 거래를 직접 수정하거나 삭제하세요."
   },
   "validationFields": {
     "external": "외부 이체",

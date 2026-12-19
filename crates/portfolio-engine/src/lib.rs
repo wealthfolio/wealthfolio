@@ -33,15 +33,15 @@ pub use engine::Engine;
 pub use error::EngineError;
 pub use impact::{impact, FactChange, Impact, BEGINNING};
 pub use measure::{
-    measure_account, measure_price_series, measure_scope, CashFxEffect, MeasureInputs,
-    MeasureProfile,
+    measure_account, measure_price_series, measure_price_series_replayed,
+    measure_price_series_unreplayed, measure_scope, scope_cash_flows, CashFxEffect, MeasureInputs,
+    MeasureProfile, RiskFreeRate, ScopeCashFlows,
 };
 pub use normalize::{
-    fx_conflicts, normalize, normalize_fx_rates, normalize_quotes, FxConflict, Normalized,
-    FX_CONFLICT_TOLERANCE,
+    activity_same_instant_rank, fx_conflicts, is_usable_close, normalize, normalize_fx_rates,
+    normalize_quotes, FxConflict, Normalized, FX_CONFLICT_TOLERANCE,
 };
-pub use project::lot_records;
-pub use project::{project, project_accounts};
+pub use project::{lot_records, project, project_accounts, AccountCurrency};
 pub use resolve::{
     group_splits, resolve_surfaces, split_quantity_factor, FxResolver, FxSurface, QuoteSurface,
     ResolvedSurfaces, SplitEvent, SplitRow,

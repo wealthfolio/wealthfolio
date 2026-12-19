@@ -22,6 +22,7 @@
   },
   "status": {
     "syncError": "Synchronisierungsfehler",
+    "updateNeeded": "Update erforderlich",
     "syncPaused": "Synchronisierung pausiert",
     "synced": "Synchronisiert",
     "syncing": "Synchronisierung läuft",
@@ -65,7 +66,7 @@
   "orphaned": {
     "restoreTitle": "Dieses Gerät zur Wiederherstellung der Synchronisierung verwenden",
     "restoreDescription": "Kein anderes verbundenes Gerät ist verfügbar. Wir starten die Synchronisierung mit den bereits auf diesem Gerät vorhandenen Daten neu.",
-    "confirmDescription": "Wir starten die Synchronisierung mit den bereits auf diesem Gerät vorhandenen Daten neu.",
+    "confirmDescription": "Wir starten die Synchronisierung mit den bereits auf diesem Gerät vorhandenen Daten neu. Deine gespeicherten Backups bleiben erhalten, aber Geräte ohne Backup-Zugriff benötigen möglicherweise deinen Wiederherstellungscode.",
     "restarting": "Wird neu gestartet..."
   },
   "untrusted": {
@@ -108,7 +109,7 @@
   },
   "reinit": {
     "title": "Synchronisierung von diesem Gerät aus neu einrichten?",
-    "description": "Wir behalten die Daten auf diesem Gerät und verwenden sie, um die Synchronisierung neu zu starten. Andere verbundene Geräte müssen möglicherweise erneut verbunden werden.",
+    "description": "Wir starten die Synchronisierung mit den Daten dieses Geräts neu. Andere Geräte müssen erneut verknüpft werden. Deine gespeicherten Backups bleiben erhalten, aber Geräte ohne Backup-Zugriff benötigen möglicherweise deinen Wiederherstellungscode.",
     "notNow": "Nicht jetzt",
     "continue": "Fortfahren"
   },
@@ -128,7 +129,7 @@
   "unpairDialog": {
     "titleLast": "Ihr letztes Gerät entkoppeln?",
     "title": "Gerät entkoppeln?",
-    "descriptionLast": "Dies ist Ihr einziges verbundenes Gerät. Sie müssen ein Gerät erneut verbinden, um Ihre Daten weiterhin zu synchronisieren.",
+    "descriptionLast": "Dies ist dein einziges verbundenes Gerät. Durch das Trennen wird die Synchronisierung für dein Konto zurückgesetzt und der vertrauenswürdige Zugriff auf Cloud-Backups gelöscht (deine lokalen Daten und gespeicherten Backups bleiben erhalten). Du musst die Synchronisierung erneut einrichten, um weiter zu synchronisieren.",
     "description": "Dadurch wird „{{name}}“ aus Ihrem Konto entfernt. Das Gerät muss erneut verbunden werden, um Daten zu synchronisieren.",
     "unpairing": "Wird entkoppelt...",
     "unpair": "Entkoppeln"
@@ -215,7 +216,9 @@
       "replace": "Daten ersetzen",
       "backupLabel": "Dieses Profil zuerst sichern",
       "backupAndReplace": "Sichern und ersetzen",
-      "descriptionEmpty": "Dein anderes Gerät hat ein leeres Portfolio. Wenn du fortfährst, wird das Portfolio auf diesem Gerät durch das leere Portfolio ersetzt."
+      "descriptionEmpty": "Dein anderes Gerät hat ein leeres Portfolio. Wenn du fortfährst, wird das Portfolio auf diesem Gerät durch das leere Portfolio ersetzt.",
+      "unsentChangesWarning_one": "Es gibt {{count}} lokale Änderung, die noch nicht synchronisiert wurde. Beim Ersetzen geht sie verloren, sofern Sie nicht zuerst sichern.",
+      "unsentChangesWarning_other": "Es gibt {{count}} lokale Änderungen, die noch nicht synchronisiert wurden. Beim Ersetzen gehen sie verloren, sofern Sie nicht zuerst sichern."
     },
     "backingUp": {
       "title": "Dieses Profil wird gesichert",
@@ -242,7 +245,8 @@
     "retryHint": {
       "transfer": "Es wurde nichts ersetzt. Sie können die Übertragung erneut versuchen.",
       "consent": "Es wurde nichts ersetzt. Beim erneuten Versuch werden Sie erneut um Zustimmung gebeten.",
-      "new_attempt": "Es wurde nichts ersetzt. Starten Sie neu, um die aktuelle Kopie Ihres anderen Geräts zu verwenden."
+      "new_attempt": "Es wurde nichts ersetzt. Starten Sie neu, um die aktuelle Kopie Ihres anderen Geräts zu verwenden.",
+      "schema_older": "Es wurde nichts ersetzt. Aktualisieren Sie Wealthfolio auf Ihrem anderen Gerät, entkoppeln Sie dann dieses Gerät und koppeln Sie es erneut."
     },
     "errors": {
       "SUBSCRIPTION_REQUIRED": "Die Gerätesynchronisierung erfordert ein aktives Abonnement",
@@ -250,6 +254,7 @@
       "SNAPSHOT_WAIT_TIMED_OUT": "Eine aktuelle Kopie war nicht rechtzeitig verfügbar",
       "SNAPSHOT_UNAVAILABLE": "Die Kopie Ihres anderen Geräts ist nicht mehr verfügbar",
       "SNAPSHOT_SCHEMA_NEWER": "Aktualisieren Sie die App, um die Einrichtung abzuschließen",
+      "SNAPSHOT_SCHEMA_OLDER": "Dieses Gerät braucht eine neuere Kopie",
       "SNAPSHOT_INVALID": "Die übertragenen Daten konnten nicht überprüft werden",
       "TRANSFER_FAILED": "Die Übertragung wurde nicht abgeschlossen",
       "BACKUP_FAILED": "Die Sicherung wurde nicht abgeschlossen",
@@ -298,5 +303,51 @@
       "replace": "Die Daten auf diesem Gerät ersetzen",
       "backup": "Dieses Profil sichern"
     }
+  },
+  "quietStatus": {
+    "upToDate": "Aktuell",
+    "syncing": "Wird synchronisiert…",
+    "pausedDescription": "Die Synchronisierung ist auf diesem Gerät pausiert. Sie können sie jederzeit fortsetzen.",
+    "offline": "Offline — wartet auf Verbindung",
+    "offlineDescription": "Ihre Änderungen bleiben auf diesem Gerät gespeichert und werden automatisch synchronisiert, sobald Sie wieder online sind.",
+    "updateNeeded": "Aktualisieren Sie Wealthfolio, um weiter zu synchronisieren",
+    "updateNeededDescription": "Ein anderes Gerät verwendet eine neuere Version von Wealthfolio. Aktualisieren Sie diese App, um weiter zu synchronisieren.",
+    "unresolvedChanges": "Einige Änderungen konnten nicht synchronisiert werden",
+    "unresolvedChangesDescription_one": "{{count}} Änderung konnte noch nicht synchronisiert werden. Versuchen Sie es erneut oder kopieren Sie einen Sync-Bericht für den Support.",
+    "unresolvedChangesDescription_other": "{{count}} Änderungen konnten noch nicht synchronisiert werden. Versuchen Sie es erneut oder kopieren Sie einen Sync-Bericht für den Support.",
+    "needsReconnect": "Dieses Gerät muss erneut verbunden werden",
+    "needsReconnectDescription": "Öffnen Sie die Einstellungen für die Gerätesynchronisierung, um dieses Gerät erneut zu verbinden.",
+    "restoreNeeded": "Synchronisierung muss noch eingerichtet werden",
+    "restoreNeededDescription": "Öffnen Sie die Einstellungen für die Gerätesynchronisierung, um die Einrichtung abzuschließen.",
+    "errorDescription": "Wealthfolio konnte gerade nicht synchronisieren. Es wird automatisch weiter versucht."
+  },
+  "unresolved": {
+    "retrying": "Wird erneut versucht…",
+    "retryingToast": "Änderungen werden erneut synchronisiert",
+    "retryFailed": "Diese Änderungen konnten nicht erneut versucht werden",
+    "dismiss": "Verwerfen",
+    "dismissing": "Wird verworfen…",
+    "dismissedToast": "Nicht synchronisierte Änderungen verworfen",
+    "dismissFailed": "Diese Änderungen konnten nicht verworfen werden",
+    "nothingToRetryToast": "Diese Änderungen konnten nicht erneut versucht werden. Du kannst sie verwerfen oder den Synchronisierungsbericht kopieren."
+  },
+  "peerProgress": {
+    "upToDate": "Hat alle Ihre Änderungen erhalten",
+    "catchUp": "Öffnen Sie Wealthfolio auf diesem Gerät zum Aufholen",
+    "catchUpDated": "Öffnen Sie Wealthfolio auf diesem Gerät zum Aufholen (Stand {{time}})"
+  },
+  "report": {
+    "action": "Sync-Bericht kopieren",
+    "title": "Sync-Bericht",
+    "privacyNote": "Es werden nur sichere Statusdetails enthalten. Konten, Salden, Transaktionen, Passwörter oder Schlüssel werden niemals geteilt.",
+    "copy": "Bericht kopieren",
+    "copied": "Sync-Bericht kopiert",
+    "copyFailed": "Sync-Bericht konnte nicht kopiert werden",
+    "download": "JSON herunterladen"
+  },
+  "troubleshooting": {
+    "heading": "Wenn sich die Synchronisierung nicht beheben lässt",
+    "description": "Nutze diese Optionen, wenn der Support einen Bericht anfordert oder ein anderes Gerät einen frischen Schnappschuss benötigt.",
+    "uploadFreshCopy": "Neue Kopie hochladen"
   }
 }

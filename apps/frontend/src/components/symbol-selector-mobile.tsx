@@ -170,7 +170,19 @@ export const SymbolSelectorMobile = forwardRef<HTMLButtonElement, SymbolSelector
 
     return (
       <>
-        <Sheet open={open} onOpenChange={setOpen}>
+        <Sheet
+          open={open}
+          onOpenChange={(next, details) => {
+            // Escape (Android's Back) on the custom asset form goes back to the
+            // search, as the form's back button does, instead of closing the sheet.
+            if (!next && details.reason === "escape-key" && showCustomAssetForm) {
+              details.cancel();
+              handleCustomAssetCancel();
+              return;
+            }
+            setOpen(next);
+          }}
+        >
           <SheetTrigger
             render={
               <Button

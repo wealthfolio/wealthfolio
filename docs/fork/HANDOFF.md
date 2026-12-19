@@ -121,6 +121,22 @@ To see the full divergence:
 
 ## Upstream integration
 
+The 3.14 integration merges pinned upstream `v3.14.0` (`f6b68c251`) into fork
+main at `44464a4e6`. Keep both parents when promoting the merge. The dashboard
+keeps the fork's intraday observations, stepped break-even line and batched
+presets. Account cards use upstream's account-currency returns. The portfolio
+headline uses time-weighted return when available and keeps the separate
+money-weighted figure. The server still owns background refresh and awaits the
+guarded currency rebuild. MCP discovery retains the fork's allowlist and
+reviewed categorization rule name.
+
+Seven upstream SQLite migrations add statement descriptions, entity images,
+payees, pending broker patches and account-currency valuation fields, and
+schedule affected histories for recalculation. Positions without quotes can now
+use cost, and simultaneous activities have a deterministic order. Before
+deployment, verify a full-volume backup. Check recalculation and foreign account
+figures after startup. Roll back the data and image together.
+
 The 3.13.1 integration merges upstream `v3.13.1` (`e9410048b`). The dashboard
 keeps observed intraday charts and suppresses returns for incomplete valuation
 periods. Historical FX still uses the fork's seven-day as-of window, while

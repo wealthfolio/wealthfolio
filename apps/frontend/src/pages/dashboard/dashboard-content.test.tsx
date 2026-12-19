@@ -95,6 +95,7 @@ vi.mock("@wealthfolio/ui", async () => {
   return {
     GainAmount: ({ value }: { value: number }) => <span>{`gain-amount:${value}`}</span>,
     GainPercent: ({ value }: { value: number }) => <span>{`gain-percent:${value}`}</span>,
+    useNumberFormatting: () => ({ formatPercent: (value: number) => `${value * 100}%` }),
     getInitialIntervalData: (code?: "ALL" | "3M", asOf?: Date) =>
       uiMocks.realIntervals
         ? getInitialIntervalData(code, asOf)
@@ -157,8 +158,8 @@ vi.mock("@/pages/dashboard/portfolio-update-trigger", async (importOriginal) => 
   };
 });
 
-vi.mock("@/features/spending/components/spending-date-picker", () => ({
-  SpendingDatePicker: () => null,
+vi.mock("@/features/spending/components/date-period-picker", () => ({
+  DatePeriodPicker: () => null,
 }));
 
 vi.mock("./accounts-summary", () => ({
@@ -279,7 +280,8 @@ describe("DashboardContent", () => {
     mockUseQuery.mockReturnValue({
       isLoading: false,
       data: {
-        summary: { amountStatus: "complete", percentStatus: "complete", amount: 25, percent: 0.25 },
+        summary: { amountStatus: "complete", amount: 25 },
+        returns: { twr: { period: 0.25 }, moneyWeighted: { period: 0.25 }, returnOnCost: {} },
       },
     } as unknown as ReturnType<typeof useQuery>);
     render(<DashboardContent />);
@@ -335,10 +337,9 @@ describe("DashboardContent", () => {
           period: { startDate: "2026-05-01", endDate },
           summary: {
             amountStatus: "complete",
-            percentStatus: "complete",
             amount: 25,
-            percent: 0.25,
           },
+          returns: { twr: { period: 0.25 } },
         },
       } as unknown as ReturnType<typeof useQuery>);
       render(<DashboardContent />);
@@ -378,13 +379,10 @@ describe("DashboardContent", () => {
       data: {
         scope: { id: "portfolio:all", currency: "USD" },
         period: { startDate: "2026-03-01", endDate: "2026-06-01" },
-        mode: "timeWeighted",
         returns: {
-          twr: 0.1,
-          annualizedTwr: null,
-          irr: null,
-          annualizedIrr: null,
-          valueReturn: 0.1,
+          twr: { period: 0.1 },
+          moneyWeighted: { period: 0.1 },
+          returnOnCost: {},
         },
         attribution: {
           contributions: 0,
@@ -410,7 +408,6 @@ describe("DashboardContent", () => {
           warnings: ["Backend performance warning that belongs in Health Center."],
           notApplicableReasons: [],
         },
-        series: [],
       },
     } as unknown as ReturnType<typeof useQuery>);
 
@@ -474,7 +471,8 @@ describe("DashboardContent", () => {
       isLoading: false,
       data: {
         period: { startDate: "2026-05-01", endDate: "2026-05-03" },
-        summary: { amount: 40, amountStatus: "complete", percent: 0.4, percentStatus: "complete" },
+        summary: { amount: 40, amountStatus: "complete" },
+        returns: { twr: { period: 0.4 } },
       },
     } as unknown as ReturnType<typeof useQuery>);
 
@@ -512,7 +510,8 @@ describe("DashboardContent", () => {
       isLoading: false,
       data: {
         period: { startDate: "2026-05-01", endDate: "2026-05-02" },
-        summary: { amount: 30, amountStatus: "complete", percent: 0.25, percentStatus: "complete" },
+        summary: { amount: 30, amountStatus: "complete" },
+        returns: { twr: { period: 0.25 } },
       },
     } as ReturnType<typeof useQuery>);
 
@@ -557,9 +556,8 @@ describe("DashboardContent", () => {
                   summary: {
                     amount: 50,
                     amountStatus: "complete",
-                    percent: 0.5,
-                    percentStatus: "complete",
                   },
+                  returns: { returnOnCost: { period: 0.5 } },
                 },
         }) as ReturnType<typeof useQuery>,
     );
@@ -608,12 +606,10 @@ describe("DashboardContent", () => {
                 : {
                     period: { startDate: "2026-12-11", endDate: "2026-12-14" },
                     summary: {
-                      method: "timeWeighted",
                       amount: -5,
                       amountStatus: "complete",
-                      percent: -0.00454545,
-                      percentStatus: "complete",
                     },
+                    returns: { twr: { period: -0.00454545 } },
                   },
           }) as ReturnType<typeof useQuery>,
       );
@@ -673,9 +669,8 @@ describe("DashboardContent", () => {
                     summary: {
                       amount: -3400,
                       amountStatus: "complete",
-                      percent: -0.034,
-                      percentStatus: "complete",
                     },
+                    returns: { twr: { period: -0.034 } },
                   },
           }) as ReturnType<typeof useQuery>,
       );
@@ -742,9 +737,8 @@ describe("DashboardContent", () => {
                     summary: {
                       amount: 0,
                       amountStatus: "complete",
-                      percent: 0,
-                      percentStatus: "complete",
                     },
+                    returns: { twr: { period: 0 } },
                   },
           }) as ReturnType<typeof useQuery>,
       );

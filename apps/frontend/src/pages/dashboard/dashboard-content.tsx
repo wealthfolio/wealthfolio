@@ -9,7 +9,7 @@ import { useHoldings } from "@/hooks/use-holdings";
 import { HoldingsScopeNotice } from "@/components/holdings-scope-notice";
 import { useValuationHistory } from "@/hooks/use-valuation-history";
 import { HoldingType, isAlternativeAssetKind } from "@/lib/constants";
-import { performancePeriodPnl, performanceSummaryReturn } from "@/lib/performance";
+import { performancePeriodPnl, presentedReturn } from "@/lib/performance";
 import { holdingsForSession, performanceMoneyWeightedReturn } from "@/lib/fork-performance";
 import { QueryKeys } from "@/lib/query-keys";
 import { useSettingsContext } from "@/lib/settings-provider";
@@ -17,7 +17,7 @@ import { PortfolioUpdateTrigger } from "@/pages/dashboard/portfolio-update-trigg
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import type { TimePeriod as UITimePeriod } from "@wealthfolio/ui";
 import { GainAmount, GainPercent, IntervalSelector } from "@wealthfolio/ui";
-import { SpendingDatePicker } from "@/features/spending/components/spending-date-picker";
+import { DatePeriodPicker } from "@/features/spending/components/date-period-picker";
 import { PeriodNavigation } from "@/features/spending/components/period-navigation";
 import { Skeleton } from "@wealthfolio/ui/components/ui/skeleton";
 import { format } from "date-fns";
@@ -190,8 +190,12 @@ export function DashboardContent({
       ? undefined
       : portfolioPerformance;
   const gainLossAmount = performancePeriodPnl(performance);
-  const simpleReturn = performanceSummaryReturn(performance);
-  const moneyWeightedReturn = isDayChange ? null : performanceMoneyWeightedReturn(performance);
+  const simple = presentedReturn(performance, "twr");
+  const simpleReturn = simple?.value ?? null;
+  const moneyWeightedReturn =
+    isDayChange || simple?.view === "moneyWeighted"
+      ? null
+      : performanceMoneyWeightedReturn(performance);
   const isGainLoading =
     !loadDetails ||
     isPortfolioPerformanceLoading ||
@@ -238,7 +242,7 @@ export function DashboardContent({
       hoveredGain = getDashboardChartGain(
         hoveredPoint,
         baseline,
-        shortPeriod ? performance?.summary?.method : undefined,
+        shortPeriod && simple?.view === "twr" ? "timeWeighted" : undefined,
       );
     } else if (!isGainLoading) {
       hoveredGain = { amount: null, percent: null };
@@ -378,7 +382,7 @@ export function DashboardContent({
                   isLoading={isChartLoading}
                   value={period.selectedPreset}
                 />
-                <SpendingDatePicker
+                <DatePeriodPicker
                   customMonth={period.customMonth}
                   customRange={period.customRange}
                   customYear={period.customYear}
@@ -399,7 +403,7 @@ export function DashboardContent({
         {/* Two columns once the content area, not the window (the sidebar may be open),
             fits Accounts beside the 24rem right column. */}
         <div className="@container grow px-4 pt-14 pb-[var(--mobile-nav-total-offset)] md:px-6 md:pt-12 md:pb-6 lg:px-10 lg:pt-14 lg:pb-8">
-          <div className="grid grid-cols-1 gap-8 @min-[53rem]:grid-cols-[minmax(0,2fr)_minmax(24rem,1fr)] @min-[53rem]:gap-20">
+          <div className="grid grid-cols-1 gap-8 @min-[53rem]:grid-cols-[minmax(0,2fr)_minmax(24rem,1fr)] @min-[53rem]:gap-12">
             <div>
               <AccountsSummary
                 accountIds={accountIds}

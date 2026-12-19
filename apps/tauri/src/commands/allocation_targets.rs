@@ -7,40 +7,14 @@ use wealthfolio_core::{
         AllocationRule, AllocationTarget, AllocationTargetConstraint, AllocationTargetWeight,
         AllocationWorksheetLineInput, AllocationWorksheetResult, CalculateAllocationWorksheetInput,
         CalculatedAdjustments, DriftReport, GenerateCalculatedAdjustmentsInput,
-        NewAllocationTarget, NewAllocationTargetWeight, SaveAllocationTargetResult, ScopeType,
+        NewAllocationTarget, NewAllocationTargetWeight, SaveAllocationTargetResult,
         WorksheetCashInput, WorksheetMode,
     },
-    portfolios::AccountScope,
 };
 
 use crate::context::ServiceContext;
 
 use super::portfolio::AccountScopeInput;
-
-fn scope_id_for_target(target: &AllocationTarget) -> Result<String, String> {
-    target
-        .scope_id
-        .clone()
-        .filter(|id| !id.is_empty())
-        .ok_or_else(|| {
-            format!(
-                "Allocation target {} is missing scope_id for scoped drift",
-                target.id
-            )
-        })
-}
-
-fn account_scope_for_target(target: &AllocationTarget) -> Result<AccountScope, String> {
-    match &target.scope_type {
-        ScopeType::All => Ok(AccountScope::All),
-        ScopeType::Account => Ok(AccountScope::Account {
-            account_id: scope_id_for_target(target)?,
-        }),
-        ScopeType::Portfolio => Ok(AccountScope::Portfolio {
-            portfolio_id: scope_id_for_target(target)?,
-        }),
-    }
-}
 
 // ── Target CRUD ──────────────────────────────────────────────────────────────
 
@@ -205,7 +179,7 @@ pub async fn get_allocation_target_drift(
         .get_target(&target_id)
         .map_err(|e| e.to_string())?
         .ok_or_else(|| format!("AllocationTarget {} not found", target_id))?;
-    let filter = account_scope_for_target(&target)?;
+    let filter = target.account_scope().map_err(|e| e.to_string())?;
 
     let resolved =
         wealthfolio_core::portfolios::PortfolioServiceTrait::resolve_account_scope_for_purpose(
@@ -276,7 +250,7 @@ fn resolve_worksheet_scope(
     let resolved =
         wealthfolio_core::portfolios::PortfolioServiceTrait::resolve_account_scope_for_purpose(
             state.portfolio_service.as_ref(),
-            &account_scope_for_target(&target)?,
+            &target.account_scope().map_err(|e| e.to_string())?,
             &base_currency,
             AccountPurpose::Holdings,
         )

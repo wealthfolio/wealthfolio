@@ -146,7 +146,13 @@ function AccountScopeCommand({
   t,
 }: {
   value: AccountScope;
-  accounts: { id: string; name: string; currency: string; accountType?: string }[];
+  accounts: {
+    id: string;
+    name: string;
+    currency: string;
+    accountType?: string;
+    platformId?: string | null;
+  }[];
   portfolios: { id: string; name: string }[];
   onSelect: (filter: AccountScope) => void;
   onToggleAccount: (accountId: string) => void;
@@ -216,7 +222,11 @@ function AccountScopeCommand({
                   className={itemClassName}
                   onSelect={() => onToggleAccount(a.id)}
                 >
-                  <AccountTypeIconTile accountType={a.accountType} />
+                  <AccountTypeIconTile
+                    accountType={a.accountType}
+                    accountId={a.id}
+                    platformId={a.platformId}
+                  />
                   <span className="min-w-0 flex-1 truncate">{a.name}</span>
                   <span data-slot="account-meta" className="text-muted-foreground shrink-0 text-xs">
                     {a.currency}

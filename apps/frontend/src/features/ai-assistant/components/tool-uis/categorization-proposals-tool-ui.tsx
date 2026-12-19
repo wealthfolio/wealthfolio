@@ -1,5 +1,5 @@
+import { activityTexts } from "@/lib/activity-utils";
 import { getCategoryPathLabel } from "@/lib/taxonomy-labels";
-import { updateToolResult } from "@/adapters";
 import { QuickCategorizePopover } from "@/features/spending/components/quick-categorize-popover";
 import { useBulkAssignCategories } from "@/features/spending/hooks/use-cash-activities";
 import { useBalancePrivacy } from "@/hooks/use-balance-privacy";
@@ -26,7 +26,8 @@ import {
 import { Icons } from "@wealthfolio/ui/components/ui/icons";
 import { memo, useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { useRuntimeContext } from "../../hooks/use-runtime-context";
+import { useToolResultMark } from "../../hooks/use-tool-result-mark";
+import { ChatNotUpdated } from "./chat-not-updated";
 import type {
   ProposeCategoriesArgs,
   ProposeCategoriesOutput,
@@ -47,6 +48,7 @@ interface RowDraft {
   amount: number;
   currency: string;
   notes: string | null;
+  description?: string | null;
   taxonomyId: string;
   categoryId: string;
   categoryPath: string;
@@ -55,6 +57,32 @@ interface RowDraft {
   source: string;
   explanation: string;
   selected: boolean;
+}
+
+/** The statement's text, then the user's note when it differs. */
+function ActivityTextCell({
+  description,
+  notes,
+  emptyLabel,
+}: {
+  description?: string | null;
+  notes: string | null;
+  emptyLabel: string;
+}) {
+  const texts = activityTexts(description, notes);
+  const shown = texts.description ?? texts.note;
+  return (
+    <span
+      dir="auto"
+      className="flex-1 truncate"
+      title={[texts.description, texts.note].filter(Boolean).join(" · ")}
+    >
+      {shown ?? <span className="text-muted-foreground italic">{emptyLabel}</span>}
+      {texts.description && texts.note && (
+        <span className="text-muted-foreground"> · {texts.note}</span>
+      )}
+    </span>
+  );
 }
 
 function confidenceVariant(confidence: number) {
@@ -100,8 +128,7 @@ export function CategorizationProposalsContentImpl({
   const { settings } = useSettingsContext();
   const baseCurrency = settings?.baseCurrency ?? "USD";
   const { isBalanceHidden } = useBalancePrivacy();
-  const runtime = useRuntimeContext();
-  const threadId = runtime.currentThreadId;
+  const { mark, retryMark, markFailed, isRetrying, isStreaming } = useToolResultMark(toolCallId);
   const amountFormatter = useMemo(
     () => createActivityAmountFormatter(amountFormatting),
     [amountFormatting],
@@ -139,6 +166,7 @@ export function CategorizationProposalsContentImpl({
       amount: p.amount,
       currency: p.currency,
       notes: p.notes,
+      description: p.description,
       taxonomyId: p.taxonomyId,
       categoryId: p.categoryId,
       categoryPath: p.categoryPath,
@@ -169,7 +197,7 @@ export function CategorizationProposalsContentImpl({
   const isSubmitted = localSubmitted || result?.submitted === true;
   const selectedCount = rows.filter((r) => r.selected).length;
   const isSubmitting = bulkAssign.isPending;
-  const canSubmit = !isSubmitted && !isSubmitting && selectedCount > 0;
+  const canSubmit = !isSubmitted && !isSubmitting && !isStreaming && selectedCount > 0;
   const appliedCount = localAppliedCount ?? result?.appliedCount ?? 0;
 
   if (isLoading) return <ProposalsLoadingState />;
@@ -253,22 +281,12 @@ export function CategorizationProposalsContentImpl({
       setLocalSubmitted(true);
       setLocalAppliedCount(applied.length);
 
-      if (threadId && toolCallId) {
-        try {
-          await updateToolResult({
-            threadId,
-            toolCallId,
-            resultPatch: {
-              submitted: true,
-              draftStatus: "applied",
-              appliedCount: applied.length,
-              submittedAt: new Date().toISOString(),
-            },
-          });
-        } catch (error) {
-          console.error("Failed to persist categorization tool state:", error);
-        }
-      }
+      await mark({
+        submitted: true,
+        draftStatus: "applied",
+        appliedCount: applied.length,
+        submittedAt: new Date().toISOString(),
+      });
     } catch (error) {
       setSubmitError(error instanceof Error ? error.message : t("ai:categorization.failedApply"));
     }
@@ -357,13 +375,11 @@ export function CategorizationProposalsContentImpl({
                   row.currency || baseCurrency,
                 )}
               </span>
-              <span className="flex-1 truncate" title={row.notes ?? ""}>
-                {row.notes ?? (
-                  <span className="text-muted-foreground italic">
-                    {t("ai:categorization.noNotes")}
-                  </span>
-                )}
-              </span>
+              <ActivityTextCell
+                description={row.description}
+                notes={row.notes}
+                emptyLabel={t("ai:categorization.noNotes")}
+              />
               <QuickCategorizePopover
                 trigger={
                   <button
@@ -430,13 +446,11 @@ export function CategorizationProposalsContentImpl({
                       row.currency || baseCurrency,
                     )}
                   </span>
-                  <span className="flex-1 truncate" title={row.notes ?? ""}>
-                    {row.notes ?? (
-                      <span className="text-muted-foreground italic">
-                        {t("ai:categorization.noNotes")}
-                      </span>
-                    )}
-                  </span>
+                  <ActivityTextCell
+                    description={row.description}
+                    notes={row.notes}
+                    emptyLabel={t("ai:categorization.noNotes")}
+                  />
                   <QuickCategorizePopover
                     trigger={
                       <button
@@ -465,6 +479,7 @@ export function CategorizationProposalsContentImpl({
                           amount: row.amount,
                           currency: row.currency,
                           notes: row.notes,
+                          description: row.description,
                           taxonomyId,
                           categoryId,
                           categoryPath: cat?.path ?? "",
@@ -504,6 +519,11 @@ export function CategorizationProposalsContentImpl({
                 {t("ai:categorization.categoriesSaved")}
               </AlertDescription>
             </Alert>
+            {markFailed ? (
+              <div className="mt-2">
+                <ChatNotUpdated onRetry={() => void retryMark()} isRetrying={isRetrying} />
+              </div>
+            ) : null}
           </div>
         )}
 

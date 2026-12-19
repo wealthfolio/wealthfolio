@@ -23,6 +23,10 @@ use wealthfolio_spending::cash_activities::model::CashFlowBucket;
 use wealthfolio_spending::cash_activities::{
     CashActivity, CashActivitySearchRequest, CashActivityStatusFilter,
 };
+use wealthfolio_spending::categorization_rules::matcher::{
+    compile_rules, match_compiled_for_taxonomy, RuleSubject,
+};
+use wealthfolio_spending::payees::normalize_payee;
 
 const DEFAULT_LIMIT: usize = 100;
 /// Max rows per categorization call; also caps explicit `activityIds`.
@@ -30,6 +34,8 @@ pub const MAX_LIMIT: usize = 100;
 const HISTORY_FETCH_LIMIT: usize = 400;
 const EXAMPLES_PER_CATEGORY: usize = 3;
 const MAX_TOTAL_EXAMPLES: usize = 80;
+/// Most payees listed for the model.
+const MAX_PAYEES: usize = 200;
 /// Max characters of a transaction's notes surfaced to the model.
 pub const MAX_NOTES_LEN: usize = 100;
 
@@ -46,21 +52,27 @@ pub fn truncate_notes(s: &str) -> String {
     }
 }
 
-/// Normalize a notes string to a payee key: lowercase, drop numeric/symbol
-/// tokens, keep the first three tokens.
-pub fn normalize_payee(notes: &str) -> String {
-    notes
-        .to_lowercase()
-        .split_whitespace()
-        .filter(|tok| {
-            !tok.chars()
-                .all(|c| c.is_ascii_digit() || c == '*' || c == '#')
-        })
-        .take(3)
-        .collect::<Vec<_>>()
-        .join(" ")
-        .trim()
-        .to_string()
+/// The payee shown, or without one, the name its source gave. That name is
+/// not the payee, which the user may have cleared or deleted.
+fn payee_texts(row: &CashActivity) -> (Option<String>, Option<String>) {
+    match &row.payee {
+        Some(payee) => (Some(truncate_notes(&payee.name)), None),
+        None => (None, row.imported_payee.as_deref().map(truncate_notes)),
+    }
+}
+
+/// The text a row's history is keyed by: the name its source gave the payee
+/// when there is one, else the description, else the notes.
+fn history_text(row: &CashActivity) -> Option<&str> {
+    let activity = &row.activity;
+    [
+        row.imported_payee.as_deref(),
+        activity.description.as_deref(),
+    ]
+    .into_iter()
+    .flatten()
+    .find(|text| !text.trim().is_empty())
+    .or(activity.notes.as_deref())
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -71,6 +83,13 @@ pub struct CategoryOption {
     pub name: String,
     pub path: String,
     pub color: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PayeeOption {
+    pub id: String,
+    pub name: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -87,6 +106,14 @@ pub struct CategoryExample {
     pub category_id: String,
     pub category_path: String,
     pub notes: String,
+    /// The source's statement text, when the row has one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub payee: Option<String>,
+    /// The name its source gave, when the row has no payee.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub imported_payee: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -97,6 +124,13 @@ pub struct Proposal {
     pub amount: f64,
     pub currency: String,
     pub notes: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub payee: Option<String>,
+    /// The name its source gave, when the row has no payee.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub imported_payee: Option<String>,
     pub taxonomy_id: String,
     pub category_id: String,
     pub category_path: String,
@@ -114,6 +148,13 @@ pub struct UnproposedActivity {
     pub amount: f64,
     pub currency: String,
     pub notes: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub payee: Option<String>,
+    /// The name its source gave, when the row has no payee.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub imported_payee: Option<String>,
     pub reason: String,
     /// Only this taxonomy is compatible with the current cash-flow bucket.
     #[serde(default)]
@@ -246,10 +287,10 @@ pub async fn compute_categorization_state(
 
     let mut payee_map: HashMap<(String, String), HashMap<(String, String), usize>> = HashMap::new();
     for item in &history_response.items {
-        let Some(notes) = item.activity.notes.as_deref() else {
+        let Some(text) = history_text(item) else {
             continue;
         };
-        let payee_key = normalize_payee(notes);
+        let payee_key = normalize_payee(text);
         if payee_key.is_empty() {
             continue;
         }
@@ -270,9 +311,10 @@ pub async fn compute_categorization_state(
         if examples.len() >= MAX_TOTAL_EXAMPLES {
             break;
         }
-        let Some(notes) = item.activity.notes.as_deref() else {
+        if history_text(item).is_none() {
             continue;
-        };
+        }
+        let notes = item.activity.notes.as_deref().unwrap_or("");
         for asg in &item.assignments {
             let count = per_cat_count.entry(asg.category_id.clone()).or_insert(0);
             if *count >= EXAMPLES_PER_CATEGORY {
@@ -283,10 +325,14 @@ pub async fn compute_categorization_state(
             else {
                 continue;
             };
+            let (payee, imported_payee) = payee_texts(item);
             examples.push(CategoryExample {
                 category_id: asg.category_id.clone(),
                 category_path: path.clone(),
                 notes: truncate_notes(notes),
+                description: item.activity.description.as_deref().map(truncate_notes),
+                payee,
+                imported_payee,
             });
             *count += 1;
             break;
@@ -298,8 +344,11 @@ pub async fn compute_categorization_state(
         .list()
         .await
         .map_err(|e| AgentToolError::ExecutionFailed(e.to_string()))?;
-    let compiled_rules =
-        wealthfolio_spending::categorization_rules::matcher::compile_rules(&all_rules);
+    let payees = cash
+        .payee_directory()
+        .await
+        .map_err(|e| AgentToolError::ExecutionFailed(e.to_string()))?;
+    let compiled_rules = compile_rules(&all_rules, &payees);
 
     let total = targets.len();
     let mut proposals = Vec::new();
@@ -312,19 +361,16 @@ pub async fn compute_categorization_state(
         let amount = act.amount.and_then(|d| d.to_f64()).unwrap_or(0.0);
         let date = act.activity_date.format("%Y-%m-%d").to_string();
         let notes_trimmed = act.notes.as_deref().map(truncate_notes);
+        let description_trimmed = act.description.as_deref().map(truncate_notes);
+        let (payee, imported_payee) = payee_texts(target);
 
-        let notes = act.notes.as_deref().unwrap_or("");
-        let notes_upper = notes.to_uppercase();
+        let subject = RuleSubject::new(
+            act,
+            target.imported_payee.as_deref(),
+            target.payee.as_ref().map(|payee| payee.id.as_str()),
+        );
         let rule_match =
-            wealthfolio_spending::categorization_rules::matcher::match_compiled_for_taxonomy(
-                &compiled_rules,
-                Some(expected_taxonomy),
-                &notes_upper,
-                notes,
-                act.effective_type(),
-                &act.account_id,
-                act.amount.map(|d| d.abs()),
-            );
+            match_compiled_for_taxonomy(&compiled_rules, Some(expected_taxonomy), &subject);
         if let Some(m) = rule_match {
             if let (Some(tax_id), Some(cat_id)) =
                 (m.rule.taxonomy_id.clone(), m.rule.category_id.clone())
@@ -339,6 +385,9 @@ pub async fn compute_categorization_state(
                         amount,
                         currency: act.currency.clone(),
                         notes: notes_trimmed.clone(),
+                        description: description_trimmed.clone(),
+                        payee: payee.clone(),
+                        imported_payee: imported_payee.clone(),
                         taxonomy_id: tax_id,
                         category_id: cat_id,
                         category_path: path.clone(),
@@ -351,9 +400,7 @@ pub async fn compute_categorization_state(
             }
         }
 
-        let history_match = act
-            .notes
-            .as_deref()
+        let history_match = history_text(target)
             .map(normalize_payee)
             .filter(|k| !k.is_empty())
             .and_then(|key| {
@@ -386,6 +433,9 @@ pub async fn compute_categorization_state(
                     amount,
                     currency: act.currency.clone(),
                     notes: notes_trimmed,
+                    description: description_trimmed,
+                    payee,
+                    imported_payee,
                     taxonomy_id: tax_id,
                     category_id: cat_id,
                     category_path: path.clone(),
@@ -403,6 +453,9 @@ pub async fn compute_categorization_state(
             amount,
             currency: act.currency.clone(),
             notes: notes_trimmed,
+            description: description_trimmed,
+            payee,
+            imported_payee,
             reason: "No rule or history match — needs AI or manual judgement.".to_string(),
             allowed_taxonomy_id: Some(expected_taxonomy.to_string()),
         });
@@ -542,6 +595,8 @@ pub fn retain_explicit_targets(
             CashActivityStatusFilter::NeedsReview => item.activity.needs_review,
             CashActivityStatusFilter::Uncategorized => !has_category,
             CashActivityStatusFilter::Categorized => has_category,
+            // Not offered by these tools.
+            CashActivityStatusFilter::NoPayee | CashActivityStatusFilter::ToReview => false,
         }
     });
 
@@ -659,6 +714,13 @@ pub struct ListCategorizationContextOutput {
     pub examples: Vec<CategoryExample>,
     /// Rows the agent should infer categories for.
     pub unproposed: Vec<UnproposedActivity>,
+    /// The user's payees by name, at most [`MAX_PAYEES`] of them. None while
+    /// Spending is off.
+    #[serde(default)]
+    pub payees: Vec<PayeeOption>,
+    /// How many payees there are.
+    #[serde(default)]
+    pub payee_count: usize,
     pub summary: ContextSummary,
     /// Instructional state for the chat agent. This is intentionally explicit
     /// because "0 need AI judgement" still requires a proposal widget when
@@ -680,7 +742,9 @@ impl AgentTool for ListCategorizationContext {
         "Prerequisite for `propose_transaction_categories`. Returns the activity-scope \
          taxonomies, recent few-shot examples, and the list of cash transactions that \
          need AI categorization (rows pre-matched by rules or same-payee history \
-         are excluded from `unproposed` but are NOT applied). After receiving this result, \
+         are excluded from `unproposed` but are NOT applied). Also lists the user's \
+         `payees` (at most 200 of `payeeCount`, by name), whose ids rules can set or \
+         match. After receiving this result, \
          call `propose_transaction_categories` with the SAME filters to render the review \
          widget whenever `summary.total > 0`. If `unproposed` is empty / \
          `needsAiJudgement` is 0, call it with `aiProposals: []`; otherwise infer the best \
@@ -777,10 +841,35 @@ impl AgentTool for ListCategorizationContext {
             .then_some(limit);
         let next_step = next_step_instruction(&summary, full_batch, &same_filters);
 
+        let cash = env.cash_activity_service();
+        let spending = cash
+            .context()
+            .await
+            .map_err(|e| AgentToolError::ExecutionFailed(e.to_string()))?;
+        let directory = if spending.enabled {
+            cash.payee_directory()
+                .await
+                .map_err(|e| AgentToolError::ExecutionFailed(e.to_string()))?
+        } else {
+            Default::default()
+        };
+        let mut payees: Vec<PayeeOption> = directory
+            .shown()
+            .map(|payee| PayeeOption {
+                id: payee.id.clone(),
+                name: payee.name.clone(),
+            })
+            .collect();
+        payees.sort_by(|a, b| (&a.name, &a.id).cmp(&(&b.name, &b.id)));
+        let payee_count = payees.len();
+        payees.truncate(MAX_PAYEES);
+
         let output = ListCategorizationContextOutput {
             taxonomies: state.taxonomies,
             examples: state.examples,
             unproposed: state.unproposed,
+            payees,
+            payee_count,
             summary,
             next_step,
         };
@@ -860,27 +949,6 @@ mod tests {
     use rust_decimal::Decimal;
     use wealthfolio_core::activities::{Activity, ActivityStatus};
     use wealthfolio_core::taxonomies::Category;
-
-    // ----- normalize_payee -------------------------------------------------
-
-    #[test]
-    fn normalize_payee_table_driven() {
-        let cases: &[(&str, &str)] = &[
-            ("SQ *MORNING OWL TORONTO #5523", "sq *morning owl"),
-            ("AMAZON.COM*A1B2", "amazon.com*a1b2"),
-            ("COBS BREAD", "cobs bread"),
-            ("", ""),
-            ("   \t  ", ""),
-        ];
-        for (input, expected) in cases {
-            assert_eq!(
-                normalize_payee(input),
-                *expected,
-                "normalize_payee({:?})",
-                input
-            );
-        }
-    }
 
     // ----- truncate_notes --------------------------------------------------
 
@@ -982,6 +1050,7 @@ mod tests {
         };
         CashActivity {
             activity: Activity {
+                description: None,
                 id: id.to_string(),
                 account_id: account_id.to_string(),
                 asset_id: None,
@@ -1015,6 +1084,11 @@ mod tests {
             assignments,
             splits: Vec::new(),
             event_id: None,
+            payee: None,
+            imported_payee: None,
+            payee_by_hand: false,
+            payee_link: None,
+            suggested_payee_name: None,
             transfer_link_status: None,
             net_amount: -10.0,
             net_amount_base: None,
@@ -1022,6 +1096,19 @@ mod tests {
             cash_balance: None,
             cash_balance_currency: None,
         }
+    }
+
+    #[test]
+    fn history_is_keyed_by_the_imported_payee_then_the_description_then_the_notes() {
+        let mut row = make_cash_activity("row", "acct-1", "2024-06-15T00:00:00Z", false, false);
+        row.activity.notes = Some("Lunch".to_string());
+        assert_eq!(history_text(&row), Some("Lunch"));
+        row.activity.description = Some("CARD 3021".to_string());
+        assert_eq!(history_text(&row), Some("CARD 3021"));
+        row.imported_payee = Some(" ".to_string());
+        assert_eq!(history_text(&row), Some("CARD 3021"));
+        row.imported_payee = Some("Cafe Nero".to_string());
+        assert_eq!(history_text(&row), Some("Cafe Nero"));
     }
 
     #[test]

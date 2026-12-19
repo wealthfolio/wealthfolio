@@ -83,6 +83,7 @@ function normalizeDraft(raw: UnknownObject, fallbackCurrency: string): RecordAct
     accountName: pickString(raw, "accountName", "account_name"),
     subtype: pickString(raw, "subtype", "subtype"),
     notes: pickString(raw, "notes", "notes"),
+    payee: pickString(raw, "payee", "payee"),
     priceSource: pickString(raw, "priceSource", "price_source") ?? "none",
     // Rust backend sends "pricing_mode"; the single-tool UI historically used "quoteMode".
     // Accept both for backward compatibility.
@@ -279,6 +280,7 @@ export function buildRecordActivitiesCreatePayload(rows: RecordActivitiesDraftRo
       tax: row.draft.tax,
       currency: row.draft.currency,
       comment: row.draft.notes ?? undefined,
+      payee: row.draft.payee ?? undefined,
       // Confirming the table - with its amounts visible - is the user's
       // review, so a custom trade total is attested rather than re-queued.
       needsReview: false,

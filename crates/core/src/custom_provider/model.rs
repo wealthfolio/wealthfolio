@@ -7,6 +7,8 @@ pub const VALID_SOURCE_KINDS: &[&str] = &["latest", "historical"];
 pub const VALID_SOURCE_FORMATS: &[&str] = &["json", "html", "html_table", "csv"];
 /// Valid HTTP methods.
 pub const VALID_HTTP_METHODS: &[&str] = &["GET", "POST"];
+pub(crate) const SECRET_REFERENCE_PREFIX: &str = "__SECRET__";
+pub const CUSTOM_PROVIDER_SECRET_PREFIX: &str = "custom-provider-key:";
 
 /// HTTP method for custom provider requests.
 #[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq)]
@@ -58,6 +60,20 @@ pub static DATE_TEMPLATE_RE: std::sync::LazyLock<regex::Regex> = std::sync::Lazy
 
 /// Maximum HTTP response body size (10 MB).
 pub const MAX_RESPONSE_BYTES: usize = 10 * 1024 * 1024;
+/// Read up to the configured limit plus one byte, which signals an oversized body.
+pub(crate) async fn read_response_body(
+    mut response: reqwest::Response,
+) -> Result<Vec<u8>, reqwest::Error> {
+    let mut bytes = Vec::new();
+    while let Some(chunk) = response.chunk().await? {
+        let remaining = MAX_RESPONSE_BYTES + 1 - bytes.len();
+        bytes.extend_from_slice(&chunk[..chunk.len().min(remaining)]);
+        if bytes.len() > MAX_RESPONSE_BYTES {
+            break;
+        }
+    }
+    Ok(bytes)
+}
 
 /// Browser-like user agent used by custom provider test and runtime requests.
 pub const CUSTOM_PROVIDER_USER_AGENT: &str =
@@ -304,15 +320,20 @@ pub(crate) fn prepare_custom_provider_request<E>(
     })
 }
 
+/// Extract text from the first HTML element matching a CSS selector.
+pub(crate) fn extract_html_text(body: &str, selector: &str) -> Option<String> {
+    let document = scraper::Html::parse_document(body);
+    let selector = scraper::Selector::parse(selector).ok()?;
+    let element = document.select(&selector).next()?;
+    Some(element.text().collect())
+}
+
 /// Extract a numeric value from HTML using a CSS selector.
 ///
 /// Shared between `custom_provider::service` (test_source) and
 /// `quotes::custom_scraper_provider` (runtime quote fetching).
 pub fn extract_html_value(body: &str, selector: &str, locale: Option<&str>) -> Option<f64> {
-    let document = scraper::Html::parse_document(body);
-    let sel = scraper::Selector::parse(selector).ok()?;
-    let element = document.select(&sel).next()?;
-    let text: String = element.text().collect::<String>();
+    let text = extract_html_text(body, selector)?;
     crate::custom_provider::service::parse_number_string(text.trim(), locale)
 }
 
@@ -350,6 +371,8 @@ pub struct CustomProviderSource {
     pub volume_path: Option<String>,
     pub default_price: Option<f64>,
     pub date_timezone: Option<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub public_only: bool,
 }
 
 /// A custom provider with its source definitions.
@@ -374,6 +397,7 @@ pub struct NewCustomProvider {
     /// Unique code (lowercase alphanumeric + hyphens), used as provider_id
     pub code: String,
     pub name: String,
+    pub enabled: Option<bool>,
     pub description: Option<String>,
     pub priority: Option<i32>,
     /// Defaults to `false`: new providers serve only the securities assigned to them.
@@ -393,10 +417,13 @@ pub struct UpdateCustomProvider {
     #[serde(default)]
     pub use_as_fallback: Option<bool>,
     pub sources: Option<Vec<NewCustomProviderSource>>,
+    /// Check the stored configuration within the write transaction before a tool edits it.
+    #[serde(skip)]
+    pub public_only: bool,
 }
 
 /// Source definition within a create/update payload.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct NewCustomProviderSource {
     /// "latest" or "historical"
@@ -425,12 +452,16 @@ pub struct NewCustomProviderSource {
     pub volume_path: Option<String>,
     pub default_price: Option<f64>,
     pub date_timezone: Option<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub public_only: bool,
 }
 
 /// Request to test a source configuration.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TestSourceRequest {
+    #[serde(default)]
+    pub public_only: bool,
     pub format: String,
     pub url: String,
     pub price_path: String,

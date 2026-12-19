@@ -8,6 +8,7 @@ export { AdvancedOptionsSection } from "./advanced-options-section";
 export { AmountInput } from "./amount-input";
 export { FormSection } from "./form-section";
 export { DatePicker } from "./date-picker";
+export { DescriptionInput } from "./description-input";
 export { NotesInput } from "./notes-input";
 export { QuantityInput } from "./quantity-input";
 export { SymbolSearch } from "./symbol-search";

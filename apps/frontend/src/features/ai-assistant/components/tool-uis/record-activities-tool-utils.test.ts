@@ -187,6 +187,36 @@ describe("buildRecordActivitiesCreatePayload", () => {
 
     expect(creates[0].asset?.quoteCcy).toBeUndefined();
   });
+
+  it("passes a drafted payee to the created activity", () => {
+    const normalized = normalizeRecordActivitiesResult(
+      {
+        drafts: [
+          {
+            rowIndex: 0,
+            draft: {
+              activityType: "WITHDRAWAL",
+              activityDate: "2026-02-01",
+              amount: 42,
+              currency: "USD",
+              accountId: "acc-1",
+              payee: "Corner Cafe",
+            },
+            validation: { isValid: true, missingFields: [], errors: [] },
+            errors: [],
+            availableSubtypes: [],
+          },
+        ],
+        validation: { totalRows: 1, validRows: 1, errorRows: 0 },
+        availableAccounts: [],
+      },
+      "USD",
+    );
+
+    const { creates } = buildRecordActivitiesCreatePayload(normalized?.drafts ?? []);
+
+    expect(creates[0].payee).toBe("Corner Cafe");
+  });
 });
 
 describe("mapRecordActivitiesSubmission", () => {

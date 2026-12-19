@@ -1,7 +1,7 @@
 {
   "cash_reclassification": {
     "action": "{{type}}に変更",
-    "description": "保存済みの取引種別を変更し、サブタイプを削除して振替メタデータを更新します。現金の移動、口座、金額、日付、通貨、メモ、カテゴリは維持されますが、キャッシュフローや運用成績のレポートは変わる場合があります。未保存の編集は含まれません。",
+    "description": "変わるのは種類だけです。金額、日付、口座、メモ、カテゴリはそのままですが、レポートでの扱いが変わる場合があります。未保存の編集は含まれません。",
     "external": "外部振替として記録されます。「振替をリンク」で別の口座と関連付けられます。",
     "linked": "この取引は振替グループに属しています。先に振替のリンクを解除し、編集を開き直して種別を変更してください。両方の取引は保持されます。"
   },
@@ -309,7 +309,7 @@
     "go_to_account": "口座へ移動"
   },
   "page": {
-    "import_from_csv": "CSVからインポート",
+    "import_from_csv": "ファイルからインポート",
     "transfer_holdings": "保有銘柄を振替",
     "add_personal_asset": "個人資産を追加",
     "connect_account": "口座を連携",
@@ -378,6 +378,7 @@
     "withholding_tax": "源泉徴収税",
     "fx_rate": "為替レート",
     "account_currency": "口座通貨",
+    "description": "説明",
     "notes": "メモ",
     "record_info": "記録情報",
     "created": "作成日時",
@@ -543,7 +544,10 @@
     "marked_external": "外部としてマークしました",
     "load_error": "照合する振替を読み込めませんでした。",
     "empty_title": "すべての振替が照合済みです",
-    "empty_desc": "相手側が欠けている振替はありません。"
+    "empty_desc": "相手側が欠けている振替はありません。",
+    "section_card_credit": "支払いの可能性があるカードの返金",
+    "section_card_credit_hint": "同じ金額が別の口座から出ています。カードの支払いならリンクし、本当の返金ならスキップしてください。",
+    "card_credit_hint": "カードの返金として保存されています。リンクするとカードへの支払いになります。"
   },
   "form": {
     "section_conversion": "スイッチング",
@@ -844,6 +848,7 @@
       "account": "口座",
       "currency": "通貨",
       "instrument": "商品",
+      "description": "説明",
       "comment": "コメント",
       "external": "外部"
     },
@@ -874,7 +879,7 @@
     "loading": "読み込み中...",
     "no_activities": "取引がありません",
     "no_activities_filtered": "フィルタに一致する取引がありません。",
-    "no_activities_desc": "最初の取引を追加して始めましょう。",
+    "no_activities_desc": "最初の取引を追加するか、CSVまたはExcelファイルから取引をインポートして始めましょう。",
     "clear_filters": "フィルタをクリア",
     "ratio": "比率",
     "premium": "プレミアム",
@@ -907,7 +912,8 @@
       "reviewActivities": "取引の確認",
       "reviewTransactions": "取引の確認",
       "reviewHoldings": "保有銘柄の確認",
-      "import": "インポート"
+      "import": "インポート",
+      "assignAccounts": "口座を割り当て"
     },
     "page": {
       "titleActivities": "取引をインポート",
@@ -937,11 +943,11 @@
       "selectAccount": "口座を選択",
       "selectAccountHelp": "インポートする取引のデフォルト口座を選択してください。CSVに有効な口座IDを含むAccount列がある場合は、行ごとにそちらが優先されます。",
       "noAccountSelected": "口座が選択されていません",
-      "uploadCsv": "CSVファイルをアップロード",
+      "uploadCsv": "ファイルをアップロード",
       "uploadCsvHelp": "アップロード後、下の解析設定を再確認してください。区切り文字、日付形式、スキップする行数がファイルと一致していることを確認します。",
       "selectFormat": "形式を選択",
       "optional": "任意",
-      "csvPreview": "CSVプレビュー",
+      "csvPreview": "ファイルのプレビュー",
       "rows_one": "{{count}}行",
       "rows_other": "{{count}}行",
       "parsed": "解析済み",
@@ -950,10 +956,16 @@
       "processingFile": "ファイルを処理中...",
       "clickToUpload": "クリックしてアップロード",
       "orDrop": "またはドロップ",
-      "csvOnly": "CSVのみ",
+      "csvOrExcel": "CSV または Excel (.xlsx)",
       "removeFile": "ファイルを削除",
-      "failedToParse": "CSVファイルの解析に失敗しました",
-      "failedToReparse": "CSVの再解析に失敗しました"
+      "failedToParse": "ファイルの読み込みに失敗しました",
+      "failedToReparse": "ファイルの再読み込みに失敗しました",
+      "uploadStatementHelp": "CSVファイルとExcelファイルは列ごとにマッピングされるため、アップロード後に下の解析設定を確認してください。銀行口座とクレジットカードのOFX・QFX明細書はそのまま読み込まれます。",
+      "csvExcelOrOfx": "CSV、Excel (.xlsx)、OFX、QFX",
+      "statementPreview": "明細書のプレビュー",
+      "ofxDetected": "OFX明細書",
+      "ofxDetectedHelp": "明細書の項目はそのまま読み込まれるため、マッピングする列はありません。次に、ファイル内の各口座の取り込み先口座を選択してください。",
+      "statementNotForHoldings": "OFX明細書は取引を記録する口座にのみインポートできます。"
     },
     "parseSettings": {
       "title": "解析設定",
@@ -1018,6 +1030,25 @@
       "failedToSave": "インポートテンプレートの保存に失敗しました。",
       "failedToDelete": "インポートテンプレートの削除に失敗しました。"
     },
+    "importer": {
+      "mismatchTitle": "このファイルは{{name}}のエクスポートではありません",
+      "mismatchDescription": "選択した形式はそのエクスポートだけを読み込みます。別の形式を選ぶか、エクスポートをもう一度アップロードしてください。",
+      "offerTitle": "{{name}}のエクスポートのようです",
+      "offerDescription": "列のマッピングは不要です。組み込みのインポーターがこのファイルを読み取ります。",
+      "offerAction": "{{name}}インポーターを使う",
+      "readByTitle": "{{name}}インポーターで読み込み",
+      "readByDescription": "インポーターは各行を種類・金額・日付を持つアクティビティに変換します。ファイル内の各口座に対応する口座を選んでください。各行はレビューで確認できます。",
+      "accountsTitle": "ファイル内の口座",
+      "readByDescriptionOneAccount": "インポーターは各行を種類・金額・日付を持つアクティビティに変換し、選んだ口座に取り込みます。各行はレビューで確認できます。",
+      "unsupportedDescription": "{{name}}インポーターが読み込めるのは証券口座の取引履歴だけです。口座の履歴（History）をCSVでエクスポートするか、このファイルの列を手動で割り当ててください。",
+      "unsupported": {
+        "schwabEquityAwards": "これはSchwabのEquity Awardsエクスポートです",
+        "schwabBank": "これはSchwab Bank口座のエクスポートです",
+        "schwabPositions": "これはSchwabのポジションのエクスポートです",
+        "schwabRealizedGainLoss": "これはSchwabの実現損益のエクスポートです",
+        "other": "このエクスポートはインポーターで読み込めません"
+      }
+    },
     "mapping": {
       "fields": "フィールド",
       "activities": "取引",
@@ -1029,6 +1060,9 @@
       "filePreview": "ファイルプレビュー",
       "totalRows_one": "合計{{count}}行",
       "totalRows_other": "合計{{count}}行",
+      "unusedColumns_one": "{{total}}列中{{count}}列はインポートされません",
+      "unusedColumns_other": "{{total}}列中{{count}}列はインポートされません",
+      "usedBy": "({{fields}}で使用中)",
       "noCsvTitle": "CSVデータがありません",
       "noCsvDescription": "前に戻って有効なファイルをアップロードしてください。",
       "accountAssignmentRequired": "口座の割り当てが必要です",
@@ -1061,7 +1095,26 @@
       "allRowsSkippedDescription": "続行するには、少なくとも1行を含めてください。",
       "includeRow": "{{line}}行目を含める",
       "includeAllRows": "すべての行を含める",
-      "includeMatchingRows": "一致するすべての行を含める"
+      "includeMatchingRows": "一致するすべての行を含める",
+      "fieldLabels": {
+        "date": "日付",
+        "account": "口座",
+        "activityType": "アクティビティの種類",
+        "symbol": "銘柄",
+        "isin": "ISIN",
+        "quantity": "数量",
+        "unitPrice": "単価",
+        "amount": "金額",
+        "currency": "通貨",
+        "fee": "手数料",
+        "tax": "税金",
+        "description": "説明",
+        "payee": "支払先",
+        "notes": "メモ",
+        "fxRate": "為替レート",
+        "subtype": "サブタイプ",
+        "instrumentType": "商品の種類"
+      }
     },
     "csvViewer": {
       "status": "ステータス",
@@ -1094,6 +1147,8 @@
       "fee": "手数料",
       "tax": "税金",
       "fxRate": "為替レート",
+      "payee": "支払先",
+      "description": "説明",
       "comment": "コメント",
       "avgCost": "平均取得単価",
       "none": "なし",
@@ -1171,7 +1226,9 @@
       "skipReason": "スキップ済み",
       "willBeImportedTitle_other": "{{all}}件中{{count}}件の取引がインポートされます",
       "activitiesCount_other": "{{count}}件の取引",
-      "backend_failed": "サーバー側の検証に失敗しました。インポート前に再検証してください。"
+      "backend_failed": "サーバー側の検証に失敗しました。インポート前に再検証してください。",
+      "continueBlockedTitle": "インポートできない行があります",
+      "continueBlockedDescription": "続行するには修正するか除外してください。"
     },
     "status": {
       "valid": "有効",
@@ -1369,17 +1426,17 @@
       "affectingRows_other": "({{count}}行に影響)"
     },
     "help": {
-      "button": "CSVのインポート方法",
-      "mobileTitle": "CSVのインポート方法",
+      "button": "ファイルのインポート方法",
+      "mobileTitle": "ファイルのインポート方法",
       "tabActivities": "取引",
       "tabHoldings": "保有銘柄",
       "activitiesTitle": "口座取引のインポート",
-      "activitiesIntro": "自動データ正規化と柔軟な列マッピングにより、CSVファイルから口座の取引をインポートします。",
+      "activitiesIntro": "自動データ正規化と柔軟な列マッピングにより、CSV または Excel (.xlsx) ファイルから口座の取引をインポートします。OFX・QFX形式の銀行・クレジットカード明細書は列マッピングが不要で、ファイル内の各口座に対応する口座を選ぶだけです。",
       "stepsLabel": "手順:",
       "activitiesStep1Bold": "アップロード",
-      "activitiesStep1": " — 組み込みまたはカスタムの形式テンプレートを選択するか、CSVを直接アップロードします",
+      "activitiesStep1": " — 組み込みまたはカスタムの形式テンプレートを選択するか、CSVまたはExcelファイルを直接アップロードします",
       "activitiesStep2Bold": "マッピング",
-      "activitiesStep2": " — CSVの列をフィールドにマッピングし、取引タイプと銘柄を認識可能な値にマッピングします",
+      "activitiesStep2": " — CSVまたはExcelの列をフィールドにマッピングし、取引タイプと銘柄を認識可能な値にマッピングします",
       "activitiesStep3Bold": "資産の確認",
       "activitiesStep3": " — インポートされた銘柄の資産マッチングを確認して解決します",
       "activitiesStep4Bold": "取引の確認",
@@ -1406,10 +1463,10 @@
       "downloadSample": "サンプルCSVをダウンロード",
       "supportedActivityTypes": "対応している取引タイプ:",
       "holdingsTitle": "保有銘柄スナップショットのインポート",
-      "holdingsIntro": "ポートフォリオの保有銘柄の特定時点のスナップショットをインポートします。各行は特定の日付に保有していたポジションを表します。",
-      "holdingsStep1": "CSVに必須フィールドのヘッダーがあることを確認します",
-      "holdingsStep2": "口座を選択してCSVファイルをアップロードします",
-      "holdingsStep3": "CSVの列をフィールドにマッピングします:",
+      "holdingsIntro": "ポートフォリオの保有銘柄の特定時点のスナップショットをインポートします。各行は特定の日付に保有していたポジションを表します。CSV または Excel (.xlsx) ファイルを使用します。",
+      "holdingsStep1": "ファイルに必須フィールドのヘッダーがあることを確認します",
+      "holdingsStep2": "口座を選択してファイルをアップロードします",
+      "holdingsStep3": "ファイルの列をフィールドにマッピングします:",
       "holdingsStep3Fields": "date, symbol, quantity, avgCost, currency",
       "holdingsStep4": "グループ化されたスナップショットを確認してインポートします",
       "holdingsDateBold": "date",
@@ -1470,11 +1527,121 @@
       "issuesTitle_other": "{{count}}件の取引エントリに問題があります。"
     },
     "creditCard": {
-      "charge": "利用",
-      "payment": "支払",
-      "transfer": "残高移行／キャッシング",
-      "refund": "返金／入金",
-      "interest": "利息請求"
+      "charge": "ショッピング",
+      "payment": "支払い",
+      "transfer": "キャッシング / 残高移行",
+      "refund": "返金",
+      "interest": "利息"
+    },
+    "statementAccounts": {
+      "title": "この明細書の口座",
+      "statementAccount": "明細書の口座",
+      "importInto": "インポート先",
+      "transactions_one": "{{count}}件の取引",
+      "transactions_other": "{{count}}件の取引"
+    },
+    "phone": {
+      "stepOf": "ステップ {{current}}/{{total}} · {{name}}",
+      "rows_other": "{{count}} 行",
+      "ready_other": "{{count}} 件をインポート可能",
+      "readyAndToFix_other": "{{ready}} 件準備完了 · {{count}} 件要修正",
+      "assetsToFix_other": "要修正の資産 {{count}} 件",
+      "fixRows_other": "{{count}} 行を修正",
+      "review": {
+        "filterToFix": "要修正",
+        "filterLabel": "表示する行",
+        "rowsToFix_one": "要修正 {{count}}行",
+        "rowsToFix_other": "要修正 {{count}}行",
+        "cantImportTitle_one": "{{count}}行をインポートできません",
+        "cantImportTitle_other": "{{count}}行をインポートできません",
+        "cantImportDescription": "行をタップして修正するか、除外してください。",
+        "leaveOut": "除外",
+        "include": "含める",
+        "leaveOutRow": "この行を除外",
+        "includeRow": "この行を含める",
+        "line": "{{line}}行目",
+        "fileLine": "ファイル内の{{line}}行目（原文）",
+        "editTitle": "行を編集",
+        "empty": "ここには行がありません",
+        "bulkActions": "選択した行の操作",
+        "shares_one": "{{quantity}}株",
+        "shares_other": "{{quantity}}株"
+      },
+      "mapping": {
+        "requiredFields": "必須項目",
+        "valuesInFile": "ファイル内の値",
+        "more": "その他",
+        "optionalFields": "任意の項目",
+        "rows": "行",
+        "rowsIncluded_one": "{{count}}行中{{included}}行を取り込み",
+        "rowsIncluded_other": "{{count}}行中{{included}}行を取り込み",
+        "columnsNotImported_one": "取り込まれない列：{{count}}列",
+        "columnsNotImported_other": "取り込まれない列：{{count}}列",
+        "columnsNotImportedDescription": "これらの列を読み込む項目がないため、値は取り込まれません。",
+        "columnPickerDescription": "この項目の値が入っているファイルの列を選択してください。",
+        "activityTypes": "アクティビティの種類",
+        "activityTypesDescription": "ファイル内の各値のアクティビティの種類を選択してください。",
+        "accountsDescription": "ファイル内の各値の口座を選択してください。",
+        "symbolsDescription": "ファイル内の各値がどの銘柄を表すか確認してください。",
+        "rowsDescription": "チェックを外した行は取り込まれません。",
+        "quoted": "「{{value}}」",
+        "blocker": "続行するには次の操作が必要です：{{items}}。",
+        "blockers": {
+          "mapFields": "{{fields}}のマッピング",
+          "chooseType": "{{values}}の種類の選択",
+          "chooseTypeCount_one": "{{count}}件の値の種類の選択",
+          "chooseTypeCount_other": "{{count}}件の値の種類の選択",
+          "chooseSymbol": "{{values}}の銘柄の選択",
+          "chooseSymbolCount_one": "{{count}}件の値の銘柄の選択",
+          "chooseSymbolCount_other": "{{count}}件の値の銘柄の選択",
+          "chooseAccount": "{{values}}の口座の選択",
+          "chooseAccountCount_one": "{{count}}件の値の口座の選択",
+          "chooseAccountCount_other": "{{count}}件の値の口座の選択",
+          "blankAccountRows_one": "口座のない{{count}}行の口座の選択",
+          "blankAccountRows_other": "口座のない{{count}}行の口座の選択",
+          "accountMissing": "アップロードでのデフォルト口座の選択、または口座列のマッピング",
+          "accountColumnNotInFile": "このファイルの口座列の選択",
+          "includeRow": "少なくとも1行を含めること"
+        },
+        "matchedCount_one": "{{count}}件一致",
+        "matchedCount_other": "{{count}}件一致",
+        "toChooseCount_one": "未選択{{count}}件",
+        "toChooseCount_other": "未選択{{count}}件",
+        "emptyColumn": "値なし",
+        "notMatched": "未マッピング・列を選択",
+        "notInFile": "このファイルにない",
+        "usedBy": "{{fields}}で使用中",
+        "skipValue": "これらの行をスキップ",
+        "choose": "選択",
+        "rowsWithoutAccount": "口座のない行",
+        "rowNumber": "{{line}}行目",
+        "showMoreRows": "さらに行を表示",
+        "templateActions": "テンプレートの操作"
+      },
+      "upload": {
+        "format": "形式",
+        "file": "ファイル",
+        "chooseFile": "ファイルを選択",
+        "changeFile": "変更",
+        "firstRows": "先頭の行",
+        "seeAll": "すべて表示",
+        "rowNumber": "{{number}}行目",
+        "moreFields_one": "+ほか{{count}}項目",
+        "moreFields_other": "+ほか{{count}}項目"
+      },
+      "confirm": {
+        "leftOut": "除外",
+        "addedTo_one": "件の取引が{{account}}に追加されます",
+        "addedTo_other": "件の取引が{{account}}に追加されます",
+        "willBeAdded_one": "件の取引が追加されます",
+        "willBeAdded_other": "件の取引が追加されます",
+        "fromRows_one": "ファイルの{{count}}行中",
+        "fromRows_other": "ファイルの{{count}}行中",
+        "snapshotsInto_one": "件のスナップショットを{{account}}にインポートします",
+        "snapshotsInto_other": "件のスナップショットを{{account}}にインポートします",
+        "snapshotsWillBeImported_one": "件のスナップショットをインポートします",
+        "snapshotsWillBeImported_other": "件のスナップショットをインポートします"
+      }
     }
   },
   "validation": {
@@ -1504,6 +1671,7 @@
     "amount_split_ratio_must_be_greater_than_0": "分割比率は0より大きい値である必要があります。",
     "amount_is_required_for_credit_activities": "金額を入力してください。",
     "activity_type_is_required": "取引種類を選択してください",
+    "type_in_file_not_imported": "ファイルの種類は「{{type}}」で、そのままではインポートされません。この行の種類を選ぶか、この行をスキップしてください。",
     "date_not_recognized": "日付を認識できません",
     "map_type": "続行する前にCSVの取引種類を対応付けてください",
     "credit_card_types": "クレジットカードのインポートは利用、支払、出金振替、返金、手数料、利息のみ対応しています",
@@ -1514,7 +1682,8 @@
     "fx_non_negative": "為替レートは負の値にできません",
     "transfer_pair": "振替には両側の取引が必要です。同一口座内では異なる2通貨を使用してください",
     "more": "（他 {{remaining}} 件）",
-    "amount_is_required_for_deposit_withdrawal_activities": "金額を入力してください。"
+    "amount_is_required_for_deposit_withdrawal_activities": "金額を入力してください。",
+    "statement_correction": "このレコードは明細書内の以前の取引を訂正または削除するもので、訂正は適用されません。この行をスキップしてから、以前の取引を手動で編集または削除してください。"
   },
   "validationFields": {
     "external": "外部振替",

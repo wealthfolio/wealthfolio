@@ -140,7 +140,6 @@ function projectSpendingBreakdown(
   }
   return rows;
 }
-
 function projectBudget(insight: SpendingInsight): BudgetSnapshot {
   const groupRows: BudgetGroupRow[] = insight.groups.map((g) => {
     const categories: BudgetCategoryRow[] = g.categories.map((c) => {

@@ -11,19 +11,22 @@ use uuid::Uuid;
 
 use wealthfolio_core::activities::stored_type_override;
 use wealthfolio_core::constants::DECIMAL_PRECISION;
+use wealthfolio_core::entity_images::{entity_image_id, EntityImageOwner};
 use wealthfolio_core::errors::{DatabaseError, Error, Result, ValidationError};
 use wealthfolio_core::portfolio::snapshot::Position;
 use wealthfolio_core::sync::{
     should_apply_lww, SyncEngineStatus, SyncEntity, SyncEntityMetadata, SyncOperation,
-    SyncOutboxEvent, SyncOutboxStatus, APP_SYNC_TABLES,
+    SyncOutboxEvent, SyncOutboxStatus, APP_SYNC_TABLES, DEVICE_SYNC_LAST_CHECK_SETTING_KEY,
+    DEVICE_SYNC_PAUSED_SETTING_KEY,
 };
 
 use crate::addons::addon_storage_id;
 use crate::db::{get_connection, WriteHandle};
 use crate::errors::StorageError;
 use crate::schema::{
-    activities, addon_storage, spending_preset_rule_deletions, sync_applied_events, sync_cursor,
-    sync_device_config, sync_engine_state, sync_entity_metadata, sync_outbox, sync_table_state,
+    activities, addon_storage, app_settings, spending_preset_rule_deletions, sync_applied_events,
+    sync_cursor, sync_device_config, sync_engine_state, sync_entity_metadata, sync_outbox,
+    sync_pending_broker_patches, sync_table_state,
 };
 use crate::spending::deterministic_ids::preset_rule_deletion_id;
 use crate::sync::broker_activity_patch::{
@@ -384,6 +387,27 @@ fn payload_value_matches_entity_id(value: &serde_json::Value, entity_id: &str) -
         serde_json::Value::String(v) => v == entity_id,
         serde_json::Value::Number(v) => v.to_string() == entity_id,
         serde_json::Value::Bool(v) => v.to_string() == entity_id,
+        _ => false,
+    }
+}
+
+/// Whether an image's id is the one its owner type, owner id and role give. A
+/// row under another id would hold the slot: a replacement would break the
+/// unique rule, and a reset would not find it. Only the owner id can contain a
+/// colon, so no two slots give the same id.
+fn synced_image_id_matches_slot(fields: &[(String, serde_json::Value)], image_id: &str) -> bool {
+    let text = |name: &str| {
+        fields
+            .iter()
+            .find(|(field, _)| field == name)
+            .and_then(|(_, value)| value.as_str())
+    };
+    match (text("entity_type"), text("entity_id"), text("role")) {
+        (Some(owner), Some(entity_id), Some(role)) => {
+            !owner.contains(':')
+                && !role.contains(':')
+                && entity_image_id(owner, entity_id, role) == image_id
+        }
         _ => false,
     }
 }
@@ -758,6 +782,90 @@ fn synced_quote_day_is_taken(
     Ok(taken.count > 0)
 }
 
+/// This device's id for a broker account another device synced under its own
+/// id. Each device's broker sync creates its own account, and those creates
+/// don't sync, so an edit made on another device names an id this device
+/// doesn't have. Matched on the broker account id alone, as broker sync
+/// matches accounts. None when this device holds the synced id, the account
+/// isn't a broker account, or this device holds no copy or more than one.
+fn local_id_of_synced_broker_account(
+    conn: &mut SqliteConnection,
+    payload: &serde_json::Value,
+    id: &str,
+) -> Result<Option<String>> {
+    #[derive(QueryableByName)]
+    struct LocalId {
+        #[diesel(sql_type = diesel::sql_types::Text)]
+        id: String,
+    }
+    let Some(provider_account_id) = payload
+        .get("provider_account_id")
+        .and_then(|value| value.as_str())
+        .filter(|value| !value.trim().is_empty())
+    else {
+        return Ok(None);
+    };
+    let mut copies = diesel::sql_query(
+        "SELECT id FROM accounts \
+         WHERE provider_account_id = ? \
+           AND NOT EXISTS (SELECT 1 FROM accounts WHERE id = ?) \
+         LIMIT 2",
+    )
+    .bind::<diesel::sql_types::Text, _>(provider_account_id)
+    .bind::<diesel::sql_types::Text, _>(id)
+    .load::<LocalId>(conn)
+    .map_err(StorageError::from)?;
+    if copies.len() == 1 {
+        return Ok(copies.pop().map(|copy| copy.id));
+    }
+    Ok(None)
+}
+
+/// The account a replayed account event wrote: this device's one copy of a
+/// broker account takes another device's edit under this device's id.
+fn replayed_account_id_tx(
+    conn: &mut SqliteConnection,
+    entity_id: &str,
+    payload: &serde_json::Value,
+) -> Result<String> {
+    Ok(local_id_of_synced_broker_account(conn, payload, entity_id)?
+        .unwrap_or_else(|| entity_id.to_string()))
+}
+
+/// Whether a synced account would be a second copy of a broker account this
+/// device already holds under another id. Reached only when this device holds
+/// more than one copy, so replay can't tell which one the edit is for;
+/// one copy takes the edit under this device's id instead.
+fn synced_account_copies_a_broker_account(
+    conn: &mut SqliteConnection,
+    fields: &[(String, serde_json::Value)],
+    id: &str,
+) -> Result<bool> {
+    #[derive(QueryableByName)]
+    struct Count {
+        #[diesel(sql_type = diesel::sql_types::BigInt)]
+        count: i64,
+    }
+    let Some(provider_account_id) = fields
+        .iter()
+        .find(|(column, _)| column == "provider_account_id")
+        .and_then(|(_, value)| value.as_str())
+        .filter(|value| !value.trim().is_empty())
+    else {
+        return Ok(false);
+    };
+    let copies = diesel::sql_query(
+        "SELECT count(*) AS count FROM accounts \
+         WHERE provider_account_id = ? \
+           AND NOT EXISTS (SELECT 1 FROM accounts WHERE id = ?)",
+    )
+    .bind::<diesel::sql_types::Text, _>(provider_account_id)
+    .bind::<diesel::sql_types::Text, _>(id)
+    .get_result::<Count>(conn)
+    .map_err(StorageError::from)?;
+    Ok(copies.count > 0)
+}
+
 fn synced_snapshot_payload_is_safe(fields: &[(String, serde_json::Value)]) -> bool {
     let source = fields
         .iter()
@@ -843,6 +951,10 @@ const SYNC_TABLE_SNAPSHOT_COPY_FILTERS: &[SyncTableFilterSpec] = &[
         table: "spending_activity_events",
         filter: SyncRowFilter::RowsWithExistingActivity,
     },
+    SyncTableFilterSpec {
+        table: "spending_activity_payees",
+        filter: SyncRowFilter::RowsWithExistingActivity,
+    },
     // Only explicitly allowlisted settings participate in sync.
     SyncTableFilterSpec {
         table: "app_settings",
@@ -891,6 +1003,10 @@ const SYNC_TABLE_SNAPSHOT_CLEAR_FILTERS: &[SyncTableFilterSpec] = &[
     },
     SyncTableFilterSpec {
         table: "spending_activity_events",
+        filter: SyncRowFilter::RowsWithExistingActivity,
+    },
+    SyncTableFilterSpec {
+        table: "spending_activity_payees",
         filter: SyncRowFilter::RowsWithExistingActivity,
     },
     SyncTableFilterSpec {
@@ -1149,14 +1265,58 @@ fn entity_storage_mapping(entity: &SyncEntity) -> Option<(&'static str, &'static
         SyncEntity::SpendingPresetRuleDeletion => None,
         SyncEntity::SpendingEvent => Some(("spending_events", "id")),
         SyncEntity::SpendingEventType => Some(("spending_event_types", "id")),
+        SyncEntity::SpendingPayee => Some(("spending_payees", "id")),
+        SyncEntity::SpendingActivityPayee => Some(("spending_activity_payees", "activity_id")),
+        SyncEntity::SpendingPayeeMerge => Some(("spending_payee_merges", "source_id")),
+        SyncEntity::SpendingSubscription => Some(("spending_subscriptions", "id")),
         SyncEntity::BudgetGroup => Some(("budget_groups", "id")),
         SyncEntity::BudgetGroupAssignment => Some(("budget_group_assignments", "id")),
         SyncEntity::BudgetTarget => Some(("budget_targets", "id")),
         SyncEntity::BudgetRolloverSetting => Some(("budget_rollover_settings", "id")),
         // Composite primary key; handled by custom branch in apply_remote_event_lww_tx.
         SyncEntity::AddonStorage => None,
-        SyncEntity::AssetLogo => Some(("asset_logos", "asset_id")),
+        // Translated to `EntityImage` before it is applied.
+        SyncEntity::AssetLogo | SyncEntity::EntityImage => Some(("entity_images", "id")),
     }
+}
+
+/// Asset logos synced as `asset_logo` until they moved into `entity_images`.
+/// An event written then can still be waiting in the cloud for a device that
+/// has not caught up: it becomes the matching `entity_image` event before the
+/// last-writer-wins check, so it meets the moved row and its rekeyed clock.
+fn translate_legacy_asset_logo_event(
+    asset_id: &str,
+    payload: serde_json::Value,
+) -> Result<(String, serde_json::Value)> {
+    let serde_json::Value::Object(mut fields) = payload else {
+        return Err(Error::Database(DatabaseError::Internal(
+            "Sync payload must be a JSON object".to_string(),
+        )));
+    };
+    if let Some(payload_asset_id) = fields.remove("asset_id") {
+        if !payload_value_matches_entity_id(&payload_asset_id, asset_id) {
+            return Err(Error::Database(DatabaseError::Internal(format!(
+                "Sync payload PK 'asset_id' does not match entity_id '{asset_id}'"
+            ))));
+        }
+    }
+    let owner = EntityImageOwner::Asset;
+    let role = owner.role();
+    let id = entity_image_id(owner.as_str(), asset_id, role.as_str());
+    fields.insert("id".to_string(), serde_json::Value::String(id.clone()));
+    fields.insert(
+        "entity_type".to_string(),
+        serde_json::Value::String(owner.as_str().to_string()),
+    );
+    fields.insert(
+        "entity_id".to_string(),
+        serde_json::Value::String(asset_id.to_string()),
+    );
+    fields.insert(
+        "role".to_string(),
+        serde_json::Value::String(role.as_str().to_string()),
+    );
+    Ok((id, serde_json::Value::Object(fields)))
 }
 
 fn replay_apply_error(
@@ -1284,6 +1444,40 @@ fn replay_checked_table(entity: &SyncEntity) -> Option<(&'static str, &'static s
     }
 }
 
+fn is_transient_sqlite_error(err: &Error) -> bool {
+    let msg = err.to_string().to_ascii_lowercase();
+    msg.contains("database is locked")
+        || msg.contains("database table is locked")
+        || msg.contains("sqlite_busy")
+        || msg.contains("sqlite_locked")
+        || msg.contains("disk i/o error")
+        || msg.contains("database or disk is full")
+        || msg.contains("no space left")
+}
+
+fn read_device_setting(conn: &mut SqliteConnection, key: &str) -> Result<Option<String>> {
+    app_settings::table
+        .filter(app_settings::setting_key.eq(key))
+        .select(app_settings::setting_value)
+        .first::<String>(conn)
+        .optional()
+        .map_err(|e| Error::from(StorageError::from(e)))
+}
+
+fn upsert_device_setting(conn: &mut SqliteConnection, key: &str, value: &str) -> Result<()> {
+    diesel::insert_into(app_settings::table)
+        .values((
+            app_settings::setting_key.eq(key),
+            app_settings::setting_value.eq(value),
+        ))
+        .on_conflict(app_settings::setting_key)
+        .do_update()
+        .set(app_settings::setting_value.eq(value))
+        .execute(conn)
+        .map_err(StorageError::from)?;
+    Ok(())
+}
+
 /// Applies the page's events in order, except the skipped ones, then checks
 /// foreign keys. Runs inside a savepoint, so an error rolls back this attempt.
 fn apply_replay_attempt_tx(
@@ -1314,6 +1508,9 @@ fn apply_replay_attempt_tx(
         ) {
             Ok(applied) => wrote[index] = applied,
             Err(err) => {
+                if is_transient_sqlite_error(&err) {
+                    return Err(ReplayAttemptError::Failed(err));
+                }
                 let err = replay_apply_error(*entity, entity_id, *op, event_id, *seq, err);
                 if entity.requires_atomic_replay(payload) {
                     return Err(ReplayAttemptError::Failed(err));
@@ -1322,6 +1519,20 @@ fn apply_replay_attempt_tx(
             }
         }
     }
+
+    let written_accounts = events
+        .iter()
+        .zip(&wrote)
+        .filter(|((entity, ..), wrote)| **wrote && *entity == SyncEntity::Account)
+        .map(|((_, entity_id, .., payload), _)| replayed_account_id_tx(conn, entity_id, payload))
+        .collect::<Result<Vec<_>>>()
+        .map_err(ReplayAttemptError::Failed)?;
+    let written_accounts = written_accounts
+        .iter()
+        .map(String::as_str)
+        .collect::<Vec<_>>();
+    clear_missing_account_platforms_tx(conn, &written_accounts)
+        .map_err(ReplayAttemptError::Failed)?;
 
     let violations = collect_foreign_key_violations_tx(conn, fk_check_tables.iter().copied())
         .map_err(ReplayAttemptError::Failed)?;
@@ -1346,6 +1557,75 @@ fn apply_replay_attempt_tx(
             &violations,
         ))),
     }
+}
+
+/// A synced account can name an institution this device does not have:
+/// Connect platforms are created per device and never synced. Such an account
+/// keeps its row and loses only the link, instead of being dead-lettered.
+/// Runs after the whole page, so an institution created later in the same page
+/// still links. Nothing is sent: a later edit of the account on this device
+/// sends it without an institution, which clears the link on other devices too
+/// (accepted).
+///
+/// A broker account this device already has under another id keeps its link,
+/// so the foreign key check still refuses it. Saving it would add a second copy
+/// of the account, and broker sync would fill both.
+fn clear_missing_account_platforms_tx(
+    conn: &mut SqliteConnection,
+    account_ids: &[&str],
+) -> Result<()> {
+    for chunk in account_ids.chunks(500) {
+        let ids = chunk
+            .iter()
+            .map(|id| format!("'{}'", escape_sqlite_str(id)))
+            .collect::<Vec<_>>()
+            .join(", ");
+        diesel::sql_query(format!(
+            "UPDATE accounts SET platform_id = NULL
+             WHERE id IN ({ids})
+               AND platform_id IS NOT NULL
+               AND platform_id NOT IN (SELECT id FROM platforms)
+               AND NOT EXISTS (
+                   SELECT 1 FROM accounts AS other
+                   WHERE other.id <> accounts.id
+                     AND other.provider IS accounts.provider
+                     AND other.provider_account_id = accounts.provider_account_id
+                     AND TRIM(other.provider_account_id) <> ''
+               )"
+        ))
+        .execute(conn)
+        .map_err(StorageError::from)?;
+    }
+    Ok(())
+}
+
+/// Checks the one foreign key of a replayed account. Other accounts are not
+/// checked: one that was already broken must not refuse this change.
+fn ensure_account_platform_exists_tx(conn: &mut SqliteConnection, account_id: &str) -> Result<()> {
+    use crate::schema::{accounts, platforms};
+
+    let linked = accounts::table
+        .find(account_id)
+        .select(accounts::platform_id)
+        .first::<Option<String>>(conn)
+        .optional()
+        .map_err(StorageError::from)?
+        .flatten();
+    let Some(platform_id) = linked else {
+        return Ok(());
+    };
+    let found = platforms::table
+        .find(&platform_id)
+        .select(platforms::id)
+        .first::<String>(conn)
+        .optional()
+        .map_err(StorageError::from)?;
+    if found.is_some() {
+        return Ok(());
+    }
+    Err(Error::Database(DatabaseError::ForeignKeyViolation(
+        format!("Account foreign key check failed: no platform '{platform_id}'"),
+    )))
 }
 
 /// Maps each violating row to the last event in the page that wrote it in this
@@ -1649,6 +1929,53 @@ pub(crate) fn stamp_category_merge_write(
     upsert_entity_metadata_tx(conn, entity, id, event_id, timestamp, op, seq)
 }
 
+fn causal_client_timestamp_tx(
+    conn: &mut SqliteConnection,
+    entity: SyncEntity,
+    entity_id: &str,
+    candidate: &str,
+) -> Result<String> {
+    let mut best = DateTime::parse_from_rfc3339(candidate)
+        .map(|dt| dt.with_timezone(&Utc))
+        .ok();
+    let Some(mut best_dt) = best.take() else {
+        return Ok(candidate.to_string());
+    };
+
+    let entities_to_check: Vec<SyncEntity> = if entity == SyncEntity::ContributionLimitV2 {
+        vec![entity, entity.conflict_entity()]
+    } else {
+        vec![entity]
+    };
+
+    let mut bumped = false;
+    for check_entity in entities_to_check {
+        let entity_db = enum_to_db(&check_entity)?;
+        let existing_ts = sync_entity_metadata::table
+            .filter(sync_entity_metadata::entity.eq(&entity_db))
+            .filter(sync_entity_metadata::entity_id.eq(entity_id))
+            .select(sync_entity_metadata::last_client_timestamp)
+            .first::<String>(conn)
+            .optional()
+            .map_err(StorageError::from)?;
+        if let Some(existing_str) = existing_ts {
+            if let Ok(existing_dt) = DateTime::parse_from_rfc3339(&existing_str) {
+                let existing_utc = existing_dt.with_timezone(&Utc);
+                if best_dt.timestamp_millis() <= existing_utc.timestamp_millis() {
+                    best_dt = existing_utc + Duration::milliseconds(1);
+                    bumped = true;
+                }
+            }
+        }
+    }
+
+    if bumped {
+        Ok(best_dt.to_rfc3339())
+    } else {
+        Ok(candidate.to_string())
+    }
+}
+
 pub(in crate::sync::app_sync) fn insert_outbox_event(
     conn: &mut SqliteConnection,
     request: OutboxWriteRequest,
@@ -1666,11 +1993,17 @@ pub(in crate::sync::app_sync) fn insert_outbox_event(
     let event_id = event_id.unwrap_or_else(|| Uuid::now_v7().to_string());
     let semantic_merge = entity == SyncEntity::CustomTaxonomy
         && payload.get("merge_operation").and_then(|v| v.as_bool()) == Some(true);
+    let client_timestamp = if semantic_merge {
+        client_timestamp
+    } else {
+        causal_client_timestamp_tx(conn, entity, &entity_id, &client_timestamp)?
+    };
     let payload = serde_json::to_string(&normalize_outbox_payload(payload)?)?;
     let now = Utc::now().to_rfc3339();
 
     let payload_key_version = resolve_payload_key_version(conn, payload_key_version)?;
     let device_id = resolve_local_device_id(conn);
+
     let row = SyncOutboxEventDB {
         event_id: event_id.clone(),
         entity: enum_to_db(&entity)?,
@@ -1850,12 +2183,47 @@ fn should_apply_against_metadata(
     }
 }
 
+/// Only an app older than the rules' payee columns omits them. Its write is
+/// the whole rule as that app knows it, so the omitted columns become null:
+/// keeping a stored condition under its text match type would fail the
+/// table's check, and keeping a stored payee would leave devices different.
+fn fill_omitted_rule_payee_fields(fields: &mut Vec<(String, serde_json::Value)>) {
+    for column in ["payee_id", "match_payee_id"] {
+        if !fields.iter().any(|(key, _)| key == column) {
+            fields.push((column.to_string(), serde_json::Value::Null));
+        }
+    }
+}
+
+/// An app older than the description leaves it out of a CSV create. Once
+/// updated, its migration copies the note into the description of its own row,
+/// so copy it the same way here. This relies on current apps always sending the
+/// field in a create, null when there is none: one that left it out would have
+/// its note copied here but not on its own device.
+fn fill_omitted_csv_description(fields: &mut Vec<(String, serde_json::Value)>) {
+    let text = |column: &str| {
+        fields
+            .iter()
+            .find(|(key, _)| key == column)
+            .and_then(|(_, value)| value.as_str())
+    };
+    if fields.iter().any(|(key, _)| key == "description") || text("source_system") != Some("CSV") {
+        return;
+    }
+    // SQLite's TRIM, which the migration uses, removes only spaces.
+    let note = text("notes").filter(|note| !note.trim_matches(' ').is_empty());
+    if let Some(note) = note.map(str::to_string) {
+        fields.push(("description".to_string(), serde_json::Value::String(note)));
+    }
+}
+
 fn validate_spending_decimal_field(
     entity: &SyncEntity,
     fields: &[(String, serde_json::Value)],
 ) -> Result<()> {
     let field_name = match entity {
         SyncEntity::BudgetTarget => Some("amount"),
+        SyncEntity::SpendingSubscription => Some("expected_amount"),
         SyncEntity::BudgetRolloverSetting => Some("starting_balance"),
         _ => None,
     };
@@ -2346,16 +2714,6 @@ fn apply_custom_taxonomy_event(
     Ok(())
 }
 
-fn contribution_limit_metadata_filter() -> Result<String> {
-    Ok(format!(
-        "entity IN ({})",
-        sql_string_list(&[
-            enum_to_db(&SyncEntity::ContributionLimit)?,
-            enum_to_db(&SyncEntity::ContributionLimitV2)?,
-        ])
-    ))
-}
-
 /// Validate the versioned row, then leave only ordinary fields for the row clock.
 fn take_contribution_limit_settings(
     conn: &mut SqliteConnection,
@@ -2448,8 +2806,14 @@ fn apply_remote_event_lww_tx(
     event_id_value: String,
     client_timestamp_value: String,
     seq_value: i64,
-    mut payload_json: serde_json::Value,
+    payload_json: serde_json::Value,
 ) -> Result<bool> {
+    let (entity, mut entity_id_value, mut payload_json) = if entity == SyncEntity::AssetLogo {
+        let (id, payload) = translate_legacy_asset_logo_event(&entity_id_value, payload_json)?;
+        (SyncEntity::EntityImage, id, payload)
+    } else {
+        (entity, entity_id_value, payload_json)
+    };
     let wire_entity = entity;
     let entity = entity.conflict_entity();
     let already_applied = sync_applied_events::table
@@ -2460,6 +2824,32 @@ fn apply_remote_event_lww_tx(
         .is_some();
     if already_applied {
         return Ok(false);
+    }
+
+    // Another device's edit to its copy of a broker account applies to this
+    // device's copy, and competes with this device's edits under its id.
+    // An account this device deleted stays deleted, so a late edit to it doesn't
+    // reach the copy broker sync made since. A payload naming another account is
+    // left for the id check below to refuse.
+    if entity == SyncEntity::Account && op != SyncOperation::Delete {
+        let deleted_here = load_entity_metadata_tx(conn, &enum_to_db(&entity)?, &entity_id_value)?
+            .map(|meta| enum_from_db::<SyncOperation>(&meta.last_op))
+            .transpose()?
+            == Some(SyncOperation::Delete);
+        let names_event_account = payload_json
+            .get("id")
+            .is_none_or(|id| payload_value_matches_entity_id(id, &entity_id_value));
+        let local_id = if deleted_here || !names_event_account {
+            None
+        } else {
+            local_id_of_synced_broker_account(conn, &payload_json, &entity_id_value)?
+        };
+        if let Some(local_id) = local_id {
+            if let Some(payload_id) = payload_json.get_mut("id") {
+                *payload_id = serde_json::Value::String(local_id.clone());
+            }
+            entity_id_value = local_id;
+        }
     }
 
     let entity_db = enum_to_db(&wire_entity)?;
@@ -2680,6 +3070,14 @@ fn apply_remote_event_lww_tx(
                         );
                         applied_entity_change = false;
                     }
+                    if entity == SyncEntity::Account
+                        && synced_account_copies_a_broker_account(conn, &fields, &entity_id_value)?
+                    {
+                        log::warn!(
+                            "Skipping a synced account: this device holds more than one copy of its broker account"
+                        );
+                        applied_entity_change = false;
+                    }
                     if entity == SyncEntity::Snapshot && !synced_snapshot_payload_is_safe(&fields) {
                         log::warn!(
                             "Skipping synced snapshot '{}' with an unsupported source or malformed date",
@@ -2700,7 +3098,29 @@ fn apply_remote_event_lww_tx(
                             serde_json::Value::String(entity_id_value.clone()),
                         ));
                     }
+                    if entity == SyncEntity::EntityImage
+                        && !synced_image_id_matches_slot(&fields, &entity_id_value)
+                    {
+                        return Err(Error::Database(DatabaseError::Internal(format!(
+                            "Synced image '{entity_id_value}' does not match its slot"
+                        ))));
+                    }
                     validate_spending_decimal_field(&entity, &fields)?;
+                    if entity == SyncEntity::SpendingSetting
+                        && entity_id_value
+                            == wealthfolio_spending::settings::SETTING_KEY_ACCOUNT_IDS
+                    {
+                        if let Some((_, serde_json::Value::String(value))) =
+                            fields.iter_mut().find(|(k, _)| k == "setting_value")
+                        {
+                            *value = crate::spending::settings::spending_account_ids_from_sync(
+                                conn, value,
+                            )?;
+                        }
+                    }
+                    if entity == SyncEntity::SpendingCategorizationRule {
+                        fill_omitted_rule_payee_fields(&mut fields);
+                    }
                     if !crate::spending::category_merge::normalize_synced_reference(
                         conn,
                         entity,
@@ -2709,6 +3129,20 @@ fn apply_remote_event_lww_tx(
                         applied_entity_change = false;
                     }
 
+                    let upserts = fields
+                        .iter()
+                        .map(|(k, _)| {
+                            let quoted = quote_identifier(k);
+                            format!("{quoted}=excluded.{quoted}")
+                        })
+                        .collect::<Vec<_>>()
+                        .join(", ");
+                    // Added after `upserts`, so a row already here keeps its own.
+                    // An older app's edit can arrive first, while its create waits
+                    // to be retried, so an update that inserts gets it too.
+                    if entity == SyncEntity::Activity {
+                        fill_omitted_csv_description(&mut fields);
+                    }
                     let columns = fields
                         .iter()
                         .map(|(k, _)| quote_identifier(k))
@@ -2717,14 +3151,6 @@ fn apply_remote_event_lww_tx(
                     let values = fields
                         .iter()
                         .map(|(_, v)| json_value_to_sql_literal(v))
-                        .collect::<Vec<_>>()
-                        .join(", ");
-                    let upserts = fields
-                        .iter()
-                        .map(|(k, _)| {
-                            let quoted = quote_identifier(k);
-                            format!("{quoted}=excluded.{quoted}")
-                        })
                         .collect::<Vec<_>>()
                         .join(", ");
 
@@ -2869,12 +3295,47 @@ impl AppSyncRepository {
 
     pub fn get_engine_status(&self) -> Result<SyncEngineStatus> {
         let mut conn = get_connection(&self.pool)?;
-        let cursor = self.get_cursor()?;
+        let cursor = sync_cursor::table
+            .find(1)
+            .first::<SyncCursorDB>(&mut conn)
+            .optional()
+            .map_err(StorageError::from)?
+            .map(|row| row.cursor)
+            .unwrap_or(0);
         let engine = sync_engine_state::table
             .find(1)
             .first::<SyncEngineStateDB>(&mut conn)
             .optional()
             .map_err(StorageError::from)?;
+
+        let pending_status = enum_to_db(&SyncOutboxStatus::Pending)?;
+        let dead_status = enum_to_db(&SyncOutboxStatus::Dead)?;
+        let waiting_to_send: i64 = sync_outbox::table
+            .filter(
+                sync_outbox::status
+                    .eq(&pending_status)
+                    .and(sync_outbox::sent.eq(0)),
+            )
+            .count()
+            .get_result(&mut conn)
+            .map_err(StorageError::from)?;
+        let unresolved_outgoing: i64 = sync_outbox::table
+            .filter(sync_outbox::status.eq(&dead_status))
+            .filter(
+                sync_outbox::last_error_code
+                    .is_null()
+                    .or(sync_outbox::last_error_code.ne("dismissed")),
+            )
+            .count()
+            .get_result(&mut conn)
+            .map_err(StorageError::from)?;
+
+        let paused = read_device_setting(&mut conn, DEVICE_SYNC_PAUSED_SETTING_KEY)?
+            .is_some_and(|v| v.eq_ignore_ascii_case("true"));
+        let last_successful_check_at =
+            read_device_setting(&mut conn, DEVICE_SYNC_LAST_CHECK_SETTING_KEY)?;
+        let last_cycle_status = engine.as_ref().and_then(|s| s.last_cycle_status.clone());
+        let update_needed = last_cycle_status.as_deref() == Some("update_required");
 
         Ok(SyncEngineStatus {
             cursor,
@@ -2883,9 +3344,73 @@ impl AppSyncRepository {
             last_error: engine.as_ref().and_then(|s| s.last_error.clone()),
             consecutive_failures: engine.as_ref().map(|s| s.consecutive_failures).unwrap_or(0),
             next_retry_at: engine.as_ref().and_then(|s| s.next_retry_at.clone()),
-            last_cycle_status: engine.as_ref().and_then(|s| s.last_cycle_status.clone()),
+            last_cycle_status,
             last_cycle_duration_ms: engine.and_then(|s| s.last_cycle_duration_ms),
+            last_successful_check_at,
+            waiting_to_send,
+            unresolved_outgoing,
+            update_needed,
+            paused,
         })
+    }
+
+    pub fn is_sync_paused(&self) -> Result<bool> {
+        let mut conn = get_connection(&self.pool)?;
+        Ok(
+            read_device_setting(&mut conn, DEVICE_SYNC_PAUSED_SETTING_KEY)?
+                .is_some_and(|v| v.eq_ignore_ascii_case("true")),
+        )
+    }
+
+    pub async fn set_sync_paused(&self, paused: bool) -> Result<()> {
+        let value = if paused { "true" } else { "false" }.to_string();
+        self.writer
+            .exec(move |conn| upsert_device_setting(conn, DEVICE_SYNC_PAUSED_SETTING_KEY, &value))
+            .await
+    }
+
+    pub async fn retry_unresolved_outgoing(&self) -> Result<usize> {
+        self.writer
+            .exec(move |conn| {
+                let dead_status = enum_to_db(&SyncOutboxStatus::Dead)?;
+                let pending_status = enum_to_db(&SyncOutboxStatus::Pending)?;
+                let updated = diesel::update(
+                    sync_outbox::table
+                        .filter(sync_outbox::status.eq(dead_status))
+                        .filter(
+                            sync_outbox::last_error_code
+                                .is_null()
+                                .or(sync_outbox::last_error_code
+                                    .ne("dismissed")
+                                    .and(sync_outbox::last_error_code.ne("permanent"))),
+                        ),
+                )
+                .set((
+                    sync_outbox::status.eq(pending_status),
+                    sync_outbox::retry_count.eq(0),
+                    sync_outbox::next_retry_at.eq::<Option<String>>(None),
+                    sync_outbox::last_error.eq::<Option<String>>(None),
+                    sync_outbox::last_error_code.eq::<Option<String>>(None),
+                ))
+                .execute(conn)
+                .map_err(StorageError::from)?;
+                Ok(updated)
+            })
+            .await
+    }
+
+    pub async fn dismiss_unresolved(&self) -> Result<usize> {
+        self.writer
+            .exec(move |conn| {
+                let dead_status = enum_to_db(&SyncOutboxStatus::Dead)?;
+                let marked =
+                    diesel::update(sync_outbox::table.filter(sync_outbox::status.eq(dead_status)))
+                        .set(sync_outbox::last_error_code.eq(Some("dismissed".to_string())))
+                        .execute(conn)
+                        .map_err(StorageError::from)?;
+                Ok(marked)
+            })
+            .await
     }
 
     pub fn needs_bootstrap(&self, device_id: &str) -> Result<bool> {
@@ -3026,6 +3551,7 @@ impl AppSyncRepository {
     }
 
     async fn reset_sync_session(&self, detach_connect: bool) -> Result<()> {
+        let sync_state = self.writer.sync_state();
         self.writer
             .exec(move |conn| {
                 if detach_connect {
@@ -3044,12 +3570,26 @@ impl AppSyncRepository {
                 diesel::delete(sync_applied_events::table)
                     .execute(conn)
                     .map_err(StorageError::from)?;
+                diesel::delete(sync_pending_broker_patches::table)
+                    .execute(conn)
+                    .map_err(StorageError::from)?;
                 diesel::delete(sync_table_state::table)
                     .execute(conn)
                     .map_err(StorageError::from)?;
                 diesel::delete(sync_device_config::table)
                     .execute(conn)
                     .map_err(StorageError::from)?;
+                diesel::delete(
+                    crate::schema::app_settings::table.filter(
+                        crate::schema::app_settings::setting_key.eq_any([
+                            DEVICE_SYNC_PAUSED_SETTING_KEY,
+                            DEVICE_SYNC_LAST_CHECK_SETTING_KEY,
+                        ]),
+                    ),
+                )
+                .execute(conn)
+                .map_err(StorageError::from)?;
+                sync_state.broker_activity_patches.clear();
 
                 diesel::insert_into(sync_cursor::table)
                     .values(SyncCursorDB {
@@ -3248,6 +3788,23 @@ impl AppSyncRepository {
         Ok(retry_at)
     }
 
+    pub fn known_outbox_event_ids(&self, event_ids: &[String]) -> Result<HashSet<String>> {
+        if event_ids.is_empty() {
+            return Ok(HashSet::new());
+        }
+        let mut conn = get_connection(&self.pool)?;
+        let mut found = HashSet::new();
+        for chunk in event_ids.chunks(500) {
+            let rows = sync_outbox::table
+                .filter(sync_outbox::event_id.eq_any(chunk))
+                .select(sync_outbox::event_id)
+                .load::<String>(&mut conn)
+                .map_err(StorageError::from)?;
+            found.extend(rows);
+        }
+        Ok(found)
+    }
+
     pub async fn mark_outbox_sent(&self, event_ids: Vec<String>) -> Result<()> {
         if event_ids.is_empty() {
             return Ok(());
@@ -3369,6 +3926,13 @@ impl AppSyncRepository {
         let sync_state = self.writer.sync_state();
         self.writer
             .exec(move |conn| {
+                if entity == SyncEntity::Account {
+                    // Checked below, after a missing institution is cleared.
+                    diesel::sql_query("PRAGMA defer_foreign_keys = ON")
+                        .execute(conn)
+                        .map_err(StorageError::from)?;
+                }
+                let account_payload = (entity == SyncEntity::Account).then(|| payload_json.clone());
                 apply_remote_event_lww_tx(
                     conn,
                     &sync_state.broker_activity_patches,
@@ -3380,6 +3944,16 @@ impl AppSyncRepository {
                     seq_value,
                     payload_json,
                 )
+                .and_then(|applied| {
+                    if let Some(payload) = account_payload.filter(|_| applied) {
+                        let account_id = replayed_account_id_tx(conn, &entity_id_value, &payload)?;
+                        clear_missing_account_platforms_tx(conn, &[account_id.as_str()])?;
+                        // Fail here, not at the commit, where a failed check
+                        // would leave the writer's transaction open.
+                        ensure_account_platform_exists_tx(conn, &account_id)?;
+                    }
+                    Ok(applied)
+                })
                 .map_err(|err| {
                     replay_apply_error(
                         entity,
@@ -3459,8 +4033,8 @@ impl AppSyncRepository {
                                 for (index, error) in culprits {
                                     let (entity, entity_id, op, event_id, _, seq, _) =
                                         &events[index];
-                                    log::error!(
-                                        "[DeviceSync] Dead-lettering replay event due to apply error: entity={:?} entity_id={} op={:?} event_id={} seq={} error={}",
+                                    log::warn!(
+                                        "[DeviceSync] Skipping replay event after non-transient apply failure: entity={:?} entity_id={} op={:?} event_id={} seq={} error={}",
                                         entity,
                                         entity_id,
                                         op,
@@ -3693,9 +4267,12 @@ impl AppSyncRepository {
                 .execute(conn)
                 .map_err(StorageError::from)?;
 
+                // Never silently prune unresolved outgoing Dead rows; only prune
+                // Dead rows the user explicitly dismissed once older than dead_before.
                 let dead_deleted = diesel::delete(
                     sync_outbox::table
                         .filter(sync_outbox::status.eq(dead_status))
+                        .filter(sync_outbox::last_error_code.eq(Some("dismissed")))
                         .filter(sync_outbox::created_at.lt(dead_cutoff)),
                 )
                 .execute(conn)
@@ -3793,6 +4370,8 @@ impl AppSyncRepository {
                         ))
                         .execute(conn)
                         .map_err(StorageError::from)?;
+                    let now = Utc::now().to_rfc3339();
+                    upsert_device_setting(conn, DEVICE_SYNC_LAST_CHECK_SETTING_KEY, &now)?;
                 }
                 Ok(())
             })
@@ -3828,8 +4407,21 @@ impl AppSyncRepository {
     }
 
     pub async fn export_snapshot_sqlite_image(&self, tables: Vec<String>) -> Result<Vec<u8>> {
+        let (bytes, _) = self
+            .export_snapshot_sqlite_image_with_cursor(tables)
+            .await?;
+        Ok(bytes)
+    }
+
+    /// Exports the synced tables AND full LWW metadata + pending broker patches
+    /// while reading `sync_cursor` inside the same `IMMEDIATE` transaction so
+    /// the snapshot bytes and their cursor anchor can never drift.
+    pub async fn export_snapshot_sqlite_image_with_cursor(
+        &self,
+        tables: Vec<String>,
+    ) -> Result<(Vec<u8>, i64)> {
         let pool = Arc::clone(&self.pool);
-        tokio::task::spawn_blocking(move || -> Result<Vec<u8>> {
+        tokio::task::spawn_blocking(move || -> Result<(Vec<u8>, i64)> {
             let mut conn = get_connection(&pool)?;
             let table_set = if tables.is_empty() {
                 APP_SYNC_TABLES
@@ -3857,7 +4449,15 @@ impl AppSyncRepository {
                 "ATTACH DATABASE '{}' AS {} KEY ''",
                 escaped_path, snapshot_alias
             );
-            let tx_result = conn.immediate_transaction::<_, StorageError, _>(|tx| {
+            let tx_result = conn.immediate_transaction::<i64, StorageError, _>(|tx| {
+                let cursor_anchor = sync_cursor::table
+                    .find(1)
+                    .select(sync_cursor::cursor)
+                    .first::<i64>(tx)
+                    .optional()
+                    .map_err(StorageError::from)?
+                    .unwrap_or(0);
+
                 diesel::sql_query(attach_sql.clone())
                     .execute(tx)
                     .map_err(StorageError::from)?;
@@ -3878,26 +4478,117 @@ impl AppSyncRepository {
                             .execute(tx)
                             .map_err(StorageError::from)?;
                     }
-                    if table_set.iter().any(|table| table == "contribution_limits") {
-                        // Schema 5 carries the limit clocks with the rows, so a
-                        // delayed legacy edit cannot erase recurrence after pairing.
-                        let filter = contribution_limit_metadata_filter()?;
-                        diesel::sql_query(format!(
+                    // Export LWW conflict metadata (tombstones + clocks) for all
+                    // exported tables (full table when exporting all sync tables)
+                    // so newly paired / re-bootstrapped devices converge identically.
+                    let all_tables = table_set.len() >= APP_SYNC_TABLES.len();
+                    let metadata_sql = if all_tables {
+                        format!(
                             "CREATE TABLE {snapshot_alias}.sync_entity_metadata AS \
-                             SELECT * FROM main.sync_entity_metadata WHERE {filter}"
-                        )).execute(tx).map_err(StorageError::from)?;
-                    }
+                             SELECT * FROM main.sync_entity_metadata"
+                        )
+                    } else {
+                        let table_lookup: HashSet<&str> =
+                            table_set.iter().map(String::as_str).collect();
+                        let mut matching_entities: Vec<String> = Vec::new();
+                        for entity in [
+                            SyncEntity::Account,
+                            SyncEntity::Asset,
+                            SyncEntity::Quote,
+                            SyncEntity::AssetTaxonomyAssignment,
+                            SyncEntity::Activity,
+                            SyncEntity::BrokerActivityUserPatch,
+                            SyncEntity::ActivityImportProfile,
+                            SyncEntity::ImportTemplate,
+                            SyncEntity::Goal,
+                            SyncEntity::GoalPlan,
+                            SyncEntity::GoalsAllocation,
+                            SyncEntity::AiThread,
+                            SyncEntity::AiMessage,
+                            SyncEntity::AiThreadTag,
+                            SyncEntity::ContributionLimit,
+                            SyncEntity::ContributionLimitV2,
+                            SyncEntity::Platform,
+                            SyncEntity::Snapshot,
+                            SyncEntity::CustomProvider,
+                            SyncEntity::CustomTaxonomy,
+                            SyncEntity::ImportRun,
+                            SyncEntity::Portfolio,
+                            SyncEntity::PortfolioAccount,
+                            SyncEntity::AllocationTarget,
+                            SyncEntity::AllocationTargetWeight,
+                            SyncEntity::AllocationTargetConstraint,
+                            SyncEntity::SpendingSetting,
+                            SyncEntity::AppPreference,
+                            SyncEntity::ActivityTaxonomyAssignment,
+                            SyncEntity::SpendingActivitySplit,
+                            SyncEntity::SpendingActivityEvent,
+                            SyncEntity::SpendingCategorizationRule,
+                            SyncEntity::SpendingPresetRuleDeletion,
+                            SyncEntity::SpendingEvent,
+                            SyncEntity::SpendingEventType,
+                            SyncEntity::SpendingPayee,
+                            SyncEntity::SpendingActivityPayee,
+                            SyncEntity::SpendingPayeeMerge,
+                            SyncEntity::SpendingSubscription,
+                            SyncEntity::BudgetGroup,
+                            SyncEntity::BudgetGroupAssignment,
+                            SyncEntity::BudgetTarget,
+                            SyncEntity::BudgetRolloverSetting,
+                            SyncEntity::AddonStorage,
+                            SyncEntity::AssetLogo,
+                            SyncEntity::EntityImage,
+                        ] {
+                            let table_match = match entity {
+                                SyncEntity::BrokerActivityUserPatch => {
+                                    table_lookup.contains("activities")
+                                }
+                                SyncEntity::CustomTaxonomy => table_lookup.contains("taxonomies"),
+                                _ => entity_storage_mapping(&entity)
+                                    .is_some_and(|(table, _)| table_lookup.contains(table)),
+                            };
+                            if table_match {
+                                matching_entities.push(enum_to_db(&entity)?);
+                            }
+                        }
+                        if matching_entities.is_empty() {
+                            format!(
+                                "CREATE TABLE {snapshot_alias}.sync_entity_metadata AS \
+                                 SELECT * FROM main.sync_entity_metadata WHERE 1 = 0"
+                            )
+                        } else {
+                            let list = sql_string_list(&matching_entities);
+                            format!(
+                                "CREATE TABLE {snapshot_alias}.sync_entity_metadata AS \
+                                 SELECT * FROM main.sync_entity_metadata WHERE entity IN ({list})"
+                            )
+                        }
+                    };
+                    diesel::sql_query(metadata_sql)
+                        .execute(tx)
+                        .map_err(StorageError::from)?;
+                    diesel::sql_query(format!(
+                        "CREATE TABLE {snapshot_alias}.sync_pending_broker_patches AS \
+                         SELECT * FROM main.sync_pending_broker_patches"
+                    ))
+                    .execute(tx)
+                    .map_err(StorageError::from)?;
                     Ok(())
                 })();
 
                 let detach_sql = format!("DETACH DATABASE {}", snapshot_alias);
                 let _ = diesel::sql_query(detach_sql).execute(tx);
-                run_export.map_err(StorageError::from)
+                run_export
+                    .map(|()| cursor_anchor)
+                    .map_err(StorageError::from)
             });
-            if let Err(err) = tx_result {
-                let _ = std::fs::remove_file(&snapshot_path);
-                return Err(Error::from(err));
-            }
+            let cursor_anchor = match tx_result {
+                Ok(cursor) => cursor,
+                Err(err) => {
+                    let _ = std::fs::remove_file(&snapshot_path);
+                    return Err(Error::from(err));
+                }
+            };
 
             // Remove the snapshot on every exit path, not just the success one.
             let payload = std::fs::read(&snapshot_path);
@@ -3908,7 +4599,7 @@ impl AppSyncRepository {
                     e
                 )))
             })?;
-            Ok(payload)
+            Ok((payload, cursor_anchor))
         })
         .await
         .map_err(|e| {
@@ -3927,6 +4618,7 @@ impl AppSyncRepository {
         device_id_value: String,
         key_version_value: Option<i32>,
     ) -> Result<()> {
+        let sync_state = self.writer.sync_state();
         self.writer
             .exec(move |conn| {
                 let table_set = canonical_sync_table_set(tables)?;
@@ -3959,6 +4651,9 @@ impl AppSyncRepository {
                         .execute(conn)
                         .map_err(StorageError::from)?;
                     diesel::delete(sync_applied_events::table)
+                        .execute(conn)
+                        .map_err(StorageError::from)?;
+                    diesel::delete(sync_pending_broker_patches::table)
                         .execute(conn)
                         .map_err(StorageError::from)?;
                     diesel::delete(sync_table_state::table)
@@ -4039,20 +4734,6 @@ impl AppSyncRepository {
                         });
                     }
 
-                    // A snapshot from a client predating `asset_logos` lacks the table, so
-                    // it is skipped above — but `DELETE FROM assets` still cascades through
-                    // `asset_logos.asset_id ON DELETE CASCADE`. Stash local logos and put
-                    // back the ones whose asset survived the restore.
-                    let has_plan = |name: &str| restore_plans.iter().any(|plan| plan.table == name);
-                    let keep_asset_logos = has_plan("assets") && !has_plan("asset_logos");
-                    if keep_asset_logos {
-                        diesel::sql_query(
-                            "CREATE TEMP TABLE _keep_asset_logos AS SELECT * FROM asset_logos",
-                        )
-                        .execute(conn)
-                        .map_err(|err| restore_sql_error("clear", "asset_logos", err))?;
-                    }
-
                     for plan in restore_plans.iter().rev() {
                         diesel::sql_query(&plan.clear_sql)
                             .execute(conn)
@@ -4090,27 +4771,30 @@ impl AppSyncRepository {
                             .execute(conn)
                             .map_err(StorageError::from)?;
                     }
-                    if keep_asset_logos {
-                        diesel::sql_query(
-                            "INSERT OR IGNORE INTO asset_logos SELECT * FROM _keep_asset_logos WHERE asset_id IN (SELECT id FROM assets)",
-                        )
-                        .execute(conn)
-                        .map_err(|err| restore_sql_error("copy", "asset_logos", err))?;
-                        diesel::sql_query("DROP TABLE _keep_asset_logos")
-                            .execute(conn)
-                            .map_err(|err| restore_sql_error("copy", "asset_logos", err))?;
-                    }
-
-                    if has_plan("contribution_limits") && !load_table_columns(
-                        conn, &snapshot_alias, "sync_entity_metadata"
-                    )?.is_empty() {
-                        let filter = contribution_limit_metadata_filter()?;
+                    if !load_table_columns(conn, &snapshot_alias, "sync_entity_metadata")?
+                        .is_empty()
+                    {
                         diesel::sql_query(format!(
-                            "INSERT INTO main.sync_entity_metadata \
+                            "INSERT OR REPLACE INTO main.sync_entity_metadata \
                              (entity, entity_id, last_event_id, last_client_timestamp, last_op, last_seq) \
                              SELECT entity, entity_id, last_event_id, last_client_timestamp, last_op, last_seq \
-                             FROM {snapshot_alias}.sync_entity_metadata WHERE {filter}"
-                        )).execute(conn).map_err(StorageError::from)?;
+                             FROM {snapshot_alias}.sync_entity_metadata"
+                        ))
+                        .execute(conn)
+                        .map_err(StorageError::from)?;
+                    }
+
+                    if !load_table_columns(conn, &snapshot_alias, "sync_pending_broker_patches")?
+                        .is_empty()
+                    {
+                        diesel::sql_query(format!(
+                            "INSERT OR REPLACE INTO main.sync_pending_broker_patches \
+                             (entity_id, event_id, payload, client_timestamp, seq, op, created_at) \
+                             SELECT entity_id, event_id, payload, client_timestamp, seq, op, created_at \
+                             FROM {snapshot_alias}.sync_pending_broker_patches"
+                        ))
+                        .execute(conn)
+                        .map_err(StorageError::from)?;
                     }
 
                     // Seeded categories are preserved by the snapshot filter.
@@ -4193,6 +4877,9 @@ impl AppSyncRepository {
 
                 let detach_sql = format!("DETACH DATABASE {}", snapshot_alias);
                 let _ = diesel::sql_query(detach_sql).execute(conn);
+                if restore_result.is_ok() {
+                    sync_state.broker_activity_patches.clear();
+                }
                 restore_result
             })
             .await
@@ -4214,7 +4901,7 @@ mod tests {
     };
     use crate::goals::GoalRepository;
     use crate::schema::{
-        accounts, activities, app_settings, asset_logos, assets, goals, goals_allocation,
+        accounts, activities, app_settings, assets, entity_images, goals, goals_allocation,
         import_account_templates, import_templates, platforms, spending_preset_rule_deletions,
         sync_applied_events, sync_device_config, sync_entity_metadata, sync_outbox, taxonomies,
         taxonomy_categories,
@@ -4346,7 +5033,7 @@ mod tests {
         assert_eq!(
             events.len(),
             12,
-            "create, edit, and exclusion writes emit compatible and versioned rows"
+            "create, edit, and exclusion writes emit both compatible and versioned rows"
         );
         for (index, event) in events.iter().enumerate() {
             let payload: serde_json::Value = serde_json::from_str(&event.payload).unwrap();
@@ -4969,6 +5656,52 @@ mod tests {
 
         assert!(applied);
 
+        // A patch from an app older than the field keeps the description, as
+        // does an explicit null; a newer one replaces it, and "" clears it.
+        let description = |conn: &mut SqliteConnection| {
+            activities::table
+                .find("broker-local-activity")
+                .select(activities::description)
+                .first::<Option<String>>(conn)
+                .expect("description")
+        };
+        for (patch, expected) in [
+            (
+                Some(serde_json::json!("CARD TESCO 3021")),
+                "CARD TESCO 3021",
+            ),
+            (None, "CARD TESCO 3021"),
+            (Some(serde_json::Value::Null), "CARD TESCO 3021"),
+            (Some(serde_json::json!("")), ""),
+        ] {
+            let mut payload = serde_json::json!({
+                "sourceSystem": "SNAPTRADE",
+                "providerAccountId": "provider-account-1",
+                "sourceRecordId": "broker-record-1",
+                "overlay": {
+                    "notes": "Synced user note",
+                    "activityTypeOverride": "SELL",
+                    "subtype": "DRIP",
+                    "needsReview": false
+                }
+            });
+            if let Some(patch) = patch {
+                payload["overlay"]["description"] = patch;
+            }
+            apply_broker_activity_user_patch_tx(
+                &mut conn,
+                &writer.sync_state().broker_activity_patches,
+                &broker_activity_user_patch_entity_id(&identity),
+                "broker-patch-description",
+                &payload,
+                "2026-02-01T00:00:00Z",
+                1,
+                SyncOperation::Update,
+            )
+            .expect("apply description patch");
+            assert_eq!(description(&mut conn).as_deref(), Some(expected));
+        }
+
         let row = activities::table
             .find("broker-local-activity")
             .select((
@@ -5007,6 +5740,92 @@ mod tests {
         assert_eq!(row.7.as_deref(), Some("local-group-id"));
         assert_eq!(row.8.as_deref(), Some("local-import-run"));
         assert_eq!(row.9, "2026-02-01T00:00:00Z");
+    }
+
+    /// Patches that wait for their broker row end as they would with the row
+    /// present: a newer one without a description, or with a null one, keeps
+    /// the edit or clear before it.
+    #[tokio::test]
+    async fn deferred_broker_patches_keep_a_description_a_newer_one_omits() {
+        for (description, newer) in [
+            ("Edited", None),
+            ("", None),
+            ("Edited", Some(serde_json::Value::Null)),
+            ("", Some(serde_json::Value::Null)),
+        ] {
+            let (pool, writer, _dir) = setup_db();
+            let mut conn = get_connection(&pool).expect("conn");
+            insert_account_for_test(&mut conn, "acc-deferred").expect("insert account");
+            diesel::sql_query(
+                "UPDATE accounts SET provider = 'SNAPTRADE', \
+                 provider_account_id = 'provider-account-1' WHERE id = 'acc-deferred'",
+            )
+            .execute(&mut conn)
+            .expect("set provider account");
+            let identity = broker_activity_identity(
+                Some("SNAPTRADE"),
+                Some("provider-account-1"),
+                Some("deferred-record"),
+            )
+            .expect("broker identity");
+            let patches = &writer.sync_state().broker_activity_patches;
+            for (seq, notes, description) in [
+                (1, "First", Some(serde_json::json!(description))),
+                (2, "Second", newer.clone()),
+            ] {
+                let mut payload = serde_json::json!({
+                    "sourceSystem": "SNAPTRADE",
+                    "providerAccountId": "provider-account-1",
+                    "sourceRecordId": "deferred-record",
+                    "overlay": { "notes": notes }
+                });
+                if let Some(description) = description {
+                    payload["overlay"]["description"] = description;
+                }
+                let applied = apply_remote_event_lww_tx(
+                    &mut conn,
+                    patches,
+                    SyncEntity::BrokerActivityUserPatch,
+                    broker_activity_user_patch_entity_id(&identity),
+                    SyncOperation::Update,
+                    format!("deferred-{seq}"),
+                    format!("2026-02-0{seq}T00:00:00Z"),
+                    seq,
+                    payload,
+                )
+                .expect("defer patch");
+                assert!(!applied);
+            }
+
+            insert_activity_for_snapshot_filter_test(
+                &mut conn,
+                "deferred-row",
+                "acc-deferred",
+                "SNAPTRADE",
+                None,
+                Some("deferred-record"),
+                0,
+            )
+            .expect("insert broker row");
+            diesel::update(activities::table.find("deferred-row"))
+                .set(activities::description.eq("Broker text"))
+                .execute(&mut conn)
+                .expect("describe broker row");
+            crate::sync::broker_activity_patch::apply_pending_broker_activity_user_patches_tx(
+                &mut conn, patches,
+            )
+            .expect("apply deferred patches");
+
+            let stored = activities::table
+                .find("deferred-row")
+                .select((activities::notes, activities::description))
+                .first::<(Option<String>, Option<String>)>(&mut conn)
+                .expect("broker row");
+            assert_eq!(
+                stored,
+                (Some("Second".to_string()), Some(description.to_string()))
+            );
+        }
     }
 
     #[tokio::test]
@@ -5151,6 +5970,361 @@ mod tests {
         assert_eq!(applied_event_count, 1);
     }
 
+    /// This device's own broker account and one broker activity, as its
+    /// broker sync imported them. The account id differs from the sender's.
+    fn insert_receiver_broker_activity(conn: &mut SqliteConnection) {
+        diesel::sql_query(
+            "INSERT INTO accounts \
+             (id, name, account_type, `group`, currency, is_default, is_active, created_at, updated_at, \
+              platform_id, account_number, meta, provider, provider_account_id, is_archived, tracking_mode) \
+             VALUES ('receiver-own-account', 'Broker Account', 'cash', NULL, 'USD', 0, 1, \
+                     CURRENT_TIMESTAMP, CURRENT_TIMESTAMP, NULL, NULL, NULL, 'SNAPTRADE', \
+                     'provider-account-1', 0, 'portfolio')",
+        )
+        .execute(conn)
+        .expect("insert broker account");
+        diesel::sql_query(
+            "INSERT INTO activities \
+             (id, account_id, asset_id, activity_type, activity_type_override, source_type, subtype, \
+              status, activity_date, settlement_date, quantity, unit_price, amount, fee, currency, \
+              fx_rate, notes, metadata, source_system, source_record_id, source_group_id, \
+              idempotency_key, import_run_id, is_user_modified, needs_review, created_at, updated_at) \
+             VALUES ('broker-activity', 'receiver-own-account', NULL, 'BUY', NULL, NULL, NULL, \
+                     'POSTED', '2026-01-01T00:00:00Z', NULL, '10', '5', '50', '1', 'USD', \
+                     NULL, NULL, NULL, 'SNAPTRADE', 'broker-record-1', NULL, \
+                     'broker-idempotency-1', NULL, 0, 0, \
+                     '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')",
+        )
+        .execute(conn)
+        .expect("insert broker activity");
+    }
+
+    fn broker_patch_with_economics(economics: serde_json::Value) -> serde_json::Value {
+        serde_json::json!({
+            "sourceSystem": "SNAPTRADE",
+            "providerAccountId": "provider-account-1",
+            "sourceRecordId": "broker-record-1",
+            "overlay": {
+                "notes": null,
+                "activityTypeOverride": null,
+                "subtype": null,
+                "needsReview": false,
+                "economics": economics
+            }
+        })
+    }
+
+    fn edited_economics() -> serde_json::Value {
+        serde_json::json!({
+            "activityDate": "2026-01-02T00:00:00Z",
+            "quantity": "12",
+            "unitPrice": "4.5",
+            "amount": "54",
+            "fee": null,
+            "tax": null,
+            "currency": "USD",
+            "fxRate": null
+        })
+    }
+
+    type BrokerEconomicsRow = (
+        String,
+        Option<String>,
+        Option<String>,
+        Option<String>,
+        Option<String>,
+        i32,
+    );
+
+    fn broker_economics_row(conn: &mut SqliteConnection, activity_id: &str) -> BrokerEconomicsRow {
+        activities::table
+            .find(activity_id)
+            .select((
+                activities::activity_date,
+                activities::quantity,
+                activities::unit_price,
+                activities::amount,
+                activities::fee,
+                activities::is_user_modified,
+            ))
+            .first(conn)
+            .expect("broker activity row")
+    }
+
+    fn broker_sync_upsert(activity_id: &str) -> ActivityUpsert {
+        ActivityUpsert {
+            id: activity_id.to_string(),
+            account_id: "receiver-own-account".to_string(),
+            asset_id: None,
+            activity_type: "BUY".to_string(),
+            subtype: None,
+            activity_date: "2026-01-01T00:00:00Z".to_string(),
+            quantity: Some(Decimal::new(10, 0)),
+            unit_price: Some(Decimal::new(5, 0)),
+            currency: "USD".to_string(),
+            fee: Some(Decimal::new(1, 0)),
+            tax: None,
+            amount: Some(Decimal::new(50, 0)),
+            status: None,
+            notes: None,
+            fx_rate: None,
+            metadata: None,
+            needs_review: Some(false),
+            source_system: Some("SNAPTRADE".to_string()),
+            source_record_id: Some("broker-record-1".to_string()),
+            source_group_id: None,
+            idempotency_key: Some("broker-idempotency-1".to_string()),
+            import_run_id: None,
+        }
+    }
+
+    #[tokio::test]
+    async fn broker_activity_user_patch_carries_edited_amounts_past_broker_sync() {
+        let (pool, writer, _dir) = setup_db();
+        let mut conn = get_connection(&pool).expect("conn");
+        insert_receiver_broker_activity(&mut conn);
+        let identity = broker_activity_identity(
+            Some("SNAPTRADE"),
+            Some("provider-account-1"),
+            Some("broker-record-1"),
+        )
+        .expect("broker identity");
+        let entity_id = broker_activity_user_patch_entity_id(&identity);
+
+        let applied = apply_remote_event_lww_tx(
+            &mut conn,
+            &writer.sync_state().broker_activity_patches,
+            SyncEntity::BrokerActivityUserPatch,
+            entity_id.clone(),
+            SyncOperation::Update,
+            "broker-patch-economics-1".to_string(),
+            "2026-02-01T00:00:00Z".to_string(),
+            1,
+            broker_patch_with_economics(edited_economics()),
+        )
+        .expect("apply broker activity user patch");
+        assert!(applied);
+        let edited = (
+            "2026-01-02T00:00:00Z".to_string(),
+            Some("12".to_string()),
+            Some("4.5".to_string()),
+            Some("54".to_string()),
+            None,
+            1,
+        );
+        assert_eq!(broker_economics_row(&mut conn, "broker-activity"), edited);
+
+        // A date or amount this device couldn't read back is refused, including
+        // a padded number, which is stored as sent and would read back as zero.
+        for (seq, amount) in [(2, "fifty"), (3, " 54 ")] {
+            let mut unreadable = edited_economics();
+            unreadable["amount"] = serde_json::json!(amount);
+            assert!(apply_remote_event_lww_tx(
+                &mut conn,
+                &writer.sync_state().broker_activity_patches,
+                SyncEntity::BrokerActivityUserPatch,
+                entity_id.clone(),
+                SyncOperation::Update,
+                format!("broker-patch-economics-{seq}"),
+                format!("2026-02-0{seq}T00:00:00Z"),
+                seq,
+                broker_patch_with_economics(unreadable),
+            )
+            .is_err());
+        }
+        drop(conn);
+
+        // This device's next broker sync keeps the user's numbers.
+        ActivityRepository::new(pool.clone(), writer)
+            .bulk_upsert(vec![broker_sync_upsert("broker-activity")])
+            .await
+            .expect("broker sync");
+        let mut conn = get_connection(&pool).expect("conn");
+        assert_eq!(broker_economics_row(&mut conn, "broker-activity"), edited);
+    }
+
+    #[tokio::test]
+    async fn broker_activity_user_patch_drops_spending_splits_when_the_amount_changes() {
+        let (pool, writer, _dir) = setup_db();
+        let mut conn = get_connection(&pool).expect("conn");
+        insert_receiver_broker_activity(&mut conn);
+        diesel::sql_query(
+            "INSERT INTO spending_activity_splits \
+             (id, activity_id, taxonomy_id, category_id, amount, note, sort_order, created_at, updated_at) \
+             VALUES ('receiver-split', 'broker-activity', 'spending_categories', 'cat_food', '50', NULL, 0, \
+                     '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')",
+        )
+        .execute(&mut conn)
+        .expect("insert spending split");
+        let split_count = |conn: &mut SqliteConnection| -> i64 {
+            crate::schema::spending_activity_splits::table
+                .count()
+                .get_result(conn)
+                .expect("split count")
+        };
+        let entity_id = broker_activity_user_patch_entity_id(
+            &broker_activity_identity(
+                Some("SNAPTRADE"),
+                Some("provider-account-1"),
+                Some("broker-record-1"),
+            )
+            .expect("broker identity"),
+        );
+        let unchanged = serde_json::json!({
+            "activityDate": "2026-01-01T00:00:00Z",
+            "quantity": "10",
+            "unitPrice": "5",
+            "amount": "50",
+            "fee": "1",
+            "tax": null,
+            "currency": "USD",
+            "fxRate": null
+        });
+
+        // A note edit carries the same numbers, so the splits still add up,
+        // even when the amount is written with more decimals.
+        let mut rescaled = unchanged.clone();
+        rescaled["amount"] = serde_json::json!("50.00");
+        let mut note_only = broker_patch_with_economics(rescaled);
+        note_only["overlay"]["notes"] = serde_json::json!("Lunch");
+        assert!(apply_remote_event_lww_tx(
+            &mut conn,
+            &writer.sync_state().broker_activity_patches,
+            SyncEntity::BrokerActivityUserPatch,
+            entity_id.clone(),
+            SyncOperation::Update,
+            "broker-patch-splits-1".to_string(),
+            "2026-02-01T00:00:00Z".to_string(),
+            1,
+            note_only,
+        )
+        .expect("apply note edit"));
+        assert_eq!(split_count(&mut conn), 1);
+
+        // A new amount leaves the old splits wrong, as a local edit would.
+        assert!(apply_remote_event_lww_tx(
+            &mut conn,
+            &writer.sync_state().broker_activity_patches,
+            SyncEntity::BrokerActivityUserPatch,
+            entity_id,
+            SyncOperation::Update,
+            "broker-patch-splits-2".to_string(),
+            "2026-02-02T00:00:00Z".to_string(),
+            2,
+            broker_patch_with_economics(edited_economics()),
+        )
+        .expect("apply amount edit"));
+        assert_eq!(split_count(&mut conn), 0);
+    }
+
+    #[tokio::test]
+    async fn broker_activity_user_patch_amounts_wait_for_the_broker_import() {
+        let (pool, writer, _dir) = setup_db();
+        let mut conn = get_connection(&pool).expect("conn");
+        insert_receiver_broker_activity(&mut conn);
+        diesel::delete(activities::table.find("broker-activity"))
+            .execute(&mut conn)
+            .expect("activity not imported yet");
+        let identity = broker_activity_identity(
+            Some("SNAPTRADE"),
+            Some("provider-account-1"),
+            Some("broker-record-1"),
+        )
+        .expect("broker identity");
+
+        let applied = apply_remote_event_lww_tx(
+            &mut conn,
+            &writer.sync_state().broker_activity_patches,
+            SyncEntity::BrokerActivityUserPatch,
+            broker_activity_user_patch_entity_id(&identity),
+            SyncOperation::Update,
+            "broker-patch-economics-early".to_string(),
+            "2026-02-01T00:00:00Z".to_string(),
+            1,
+            broker_patch_with_economics(edited_economics()),
+        )
+        .expect("defer broker activity user patch");
+        assert!(!applied);
+        drop(conn);
+
+        ActivityRepository::new(pool.clone(), writer)
+            .bulk_upsert(vec![broker_sync_upsert("broker-activity-imported")])
+            .await
+            .expect("broker sync");
+        let mut conn = get_connection(&pool).expect("conn");
+        assert_eq!(
+            broker_economics_row(&mut conn, "broker-activity-imported"),
+            (
+                "2026-01-02T00:00:00Z".to_string(),
+                Some("12".to_string()),
+                Some("4.5".to_string()),
+                Some("54".to_string()),
+                None,
+                1,
+            )
+        );
+    }
+
+    #[tokio::test]
+    async fn broker_activity_note_patch_keeps_a_waiting_amount_edit() {
+        let (pool, writer, _dir) = setup_db();
+        let mut conn = get_connection(&pool).expect("conn");
+        insert_receiver_broker_activity(&mut conn);
+        diesel::delete(activities::table.find("broker-activity"))
+            .execute(&mut conn)
+            .expect("activity not imported yet");
+        let entity_id = broker_activity_user_patch_entity_id(
+            &broker_activity_identity(
+                Some("SNAPTRADE"),
+                Some("provider-account-1"),
+                Some("broker-record-1"),
+            )
+            .expect("broker identity"),
+        );
+
+        // An amount edit, then a note edit, both before this device imports the activity.
+        let mut note_only = broker_patch_with_economics(serde_json::Value::Null);
+        note_only["overlay"]
+            .as_object_mut()
+            .expect("overlay")
+            .remove("economics");
+        note_only["overlay"]["notes"] = serde_json::json!("Lunch");
+        for (seq, payload) in [
+            (1, broker_patch_with_economics(edited_economics())),
+            (2, note_only),
+        ] {
+            assert!(!apply_remote_event_lww_tx(
+                &mut conn,
+                &writer.sync_state().broker_activity_patches,
+                SyncEntity::BrokerActivityUserPatch,
+                entity_id.clone(),
+                SyncOperation::Update,
+                format!("broker-patch-waiting-{seq}"),
+                format!("2026-02-0{seq}T00:00:00Z"),
+                seq,
+                payload,
+            )
+            .expect("defer broker activity user patch"));
+        }
+        drop(conn);
+
+        ActivityRepository::new(pool.clone(), writer)
+            .bulk_upsert(vec![broker_sync_upsert("broker-activity-imported")])
+            .await
+            .expect("broker sync");
+        let mut conn = get_connection(&pool).expect("conn");
+        assert_eq!(
+            broker_economics_row(&mut conn, "broker-activity-imported").3,
+            Some("54".to_string())
+        );
+        let notes: Option<String> = activities::table
+            .find("broker-activity-imported")
+            .select(activities::notes)
+            .first(&mut conn)
+            .expect("imported activity");
+        assert_eq!(notes.as_deref(), Some("Lunch"));
+    }
+
     fn insert_goal_for_test(conn: &mut SqliteConnection, goal_id: &str) -> Result<()> {
         let sql = format!(
             "INSERT INTO goals (id, title, description, target_amount, goal_type, status_lifecycle, status_health, priority, cover_image_key, currency, start_date, target_date, summary_current_value, summary_progress, projected_completion_date, projected_value_at_target_date, created_at, updated_at, summary_target_amount) VALUES ('{}', 'Sync Goal', NULL, 1000, 'custom', 'active', 'on_track', 1, NULL, 'USD', NULL, NULL, 0, 0, NULL, NULL, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP, 1000)",
@@ -5159,6 +6333,16 @@ mod tests {
         diesel::sql_query(sql)
             .execute(conn)
             .map_err(StorageError::from)?;
+        Ok(())
+    }
+
+    fn insert_payee_for_test(conn: &mut SqliteConnection, payee_id: &str) -> Result<()> {
+        diesel::sql_query(format!(
+            "INSERT INTO spending_payees (id, name, normalized_name, created_at, updated_at) VALUES ('{}', 'Sync Payee', 'sync payee', '2026-11-29', '2026-11-29')",
+            escape_sqlite_str(payee_id)
+        ))
+        .execute(conn)
+        .map_err(StorageError::from)?;
         Ok(())
     }
 
@@ -6259,76 +7443,6 @@ mod tests {
 
         assert_eq!(repo.get_cursor().expect("cursor"), 88);
         assert_eq!(count_account_rows(&pool, "acc-from-snapshot"), 1);
-    }
-
-    #[tokio::test]
-    async fn snapshot_restore_of_assets_keeps_local_asset_logos_when_snapshot_lacks_table() {
-        #[derive(diesel::QueryableByName)]
-        struct CountRow {
-            #[diesel(sql_type = diesel::sql_types::BigInt)]
-            c: i64,
-        }
-
-        let (pool, writer, _dir) = setup_db();
-        let repo = AppSyncRepository::new(pool.clone(), writer);
-        let kept_asset_id = "asset-logo-kept";
-        let dropped_asset_id = "asset-logo-dropped";
-
-        // v1 snapshot: has the kept asset but no asset_logos table at all.
-        let snapshot_dir = TestDir::new();
-        let snapshot_path = {
-            let app_data = snapshot_dir.path().to_string_lossy().to_string();
-            let db_path = init(&app_data).expect("init db");
-            run_migrations(&db_path).expect("migrate db");
-            let pool = create_pool(&db_path).expect("create pool");
-            let mut conn = get_connection(&pool).expect("conn");
-            insert_asset_kind_for_test(&mut conn, kept_asset_id, "INVESTMENT")
-                .expect("insert asset");
-            diesel::sql_query("DROP TABLE asset_logos")
-                .execute(&mut conn)
-                .expect("drop asset_logos");
-            db_path
-        };
-
-        {
-            let mut conn = get_connection(&pool).expect("conn");
-            for asset_id in [kept_asset_id, dropped_asset_id] {
-                insert_asset_kind_for_test(&mut conn, asset_id, "INVESTMENT")
-                    .expect("insert local asset");
-                diesel::sql_query(format!(
-                    "INSERT INTO asset_logos (asset_id, mime_type, data, sha256, width, height, created_at, updated_at)
-                     VALUES ('{}', 'image/png', 'AAAA', 'abc', 1, 1, '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')",
-                    escape_sqlite_str(asset_id)
-                ))
-                .execute(&mut conn)
-                .expect("insert local logo");
-            }
-        }
-
-        repo.restore_snapshot_tables_from_file(
-            snapshot_path,
-            vec!["assets".to_string()],
-            92,
-            "device-logo-keep".to_string(),
-            Some(1),
-        )
-        .await
-        .expect("restore snapshot");
-
-        assert_eq!(count_asset_rows(&pool, kept_asset_id), 1);
-        assert_eq!(count_asset_rows(&pool, dropped_asset_id), 0);
-        let mut conn = get_connection(&pool).expect("conn");
-        let count_logo = |conn: &mut SqliteConnection, asset_id: &str| -> i64 {
-            let row: CountRow = diesel::sql_query(format!(
-                "SELECT COUNT(*) AS c FROM asset_logos WHERE asset_id = '{}'",
-                escape_sqlite_str(asset_id)
-            ))
-            .get_result(conn)
-            .expect("count logos");
-            row.c
-        };
-        assert_eq!(count_logo(&mut conn, kept_asset_id), 1);
-        assert_eq!(count_logo(&mut conn, dropped_asset_id), 0);
     }
 
     #[tokio::test]
@@ -7652,6 +8766,26 @@ mod tests {
         )
         .await;
 
+        // Unresolved dead rows are preserved until explicitly dismissed; mark one dismissed.
+        insert_outbox_row_for_prune_test(
+            &repo,
+            &writer,
+            "dead-dis-0001",
+            SyncOutboxStatus::Dead,
+            now - chrono::Duration::days(31),
+        )
+        .await;
+        writer
+            .exec(|conn| {
+                diesel::update(sync_outbox::table.find("dead-dis-0001"))
+                    .set(sync_outbox::last_error_code.eq(Some("dismissed".to_string())))
+                    .execute(conn)
+                    .map_err(StorageError::from)?;
+                Ok(())
+            })
+            .await
+            .expect("mark dismissed");
+
         let deleted = repo
             .prune_sync_outbox(
                 now - chrono::Duration::days(7),
@@ -7672,10 +8806,204 @@ mod tests {
             remaining_ids,
             vec![
                 "dead-new-0001".to_string(),
+                "dead-old-0001".to_string(),
                 "pending-old1".to_string(),
                 "sent-new-0001".to_string(),
             ]
         );
+    }
+
+    #[tokio::test]
+    async fn local_outbox_bumps_causal_timestamp_monotonically() {
+        let (pool, writer, _dir) = setup_db();
+        let repo = AppSyncRepository::new(pool.clone(), writer.clone());
+        let entity_id = "019cb093-06a8-7534-8677-111111111111".to_string();
+
+        // Simulate a future remote metadata timestamp on this record.
+        let future_ts = (Utc::now() + Duration::seconds(60)).to_rfc3339();
+        repo.upsert_entity_metadata(SyncEntityMetadata {
+            entity: SyncEntity::Account,
+            entity_id: entity_id.clone(),
+            last_event_id: "evt-remote".to_string(),
+            last_client_timestamp: future_ts.clone(),
+            last_op: SyncOperation::Create,
+            last_seq: 10,
+        })
+        .await
+        .expect("seed metadata");
+
+        // Two rapid pending updates stay append-only (preserving causal/FK order)
+        // and each gets a strictly increasing millisecond-aligned causal timestamp.
+        let eid1 = entity_id.clone();
+        let eid2 = entity_id.clone();
+        writer
+            .exec(move |conn| {
+                insert_outbox_event(
+                    conn,
+                    OutboxWriteRequest::new(
+                        SyncEntity::Account,
+                        eid1,
+                        SyncOperation::Update,
+                        serde_json::json!({ "id": "acc-1", "name": "First" }),
+                    ),
+                )?;
+                insert_outbox_event(
+                    conn,
+                    OutboxWriteRequest::new(
+                        SyncEntity::Account,
+                        eid2,
+                        SyncOperation::Update,
+                        serde_json::json!({ "id": "acc-1", "name": "Second" }),
+                    ),
+                )?;
+                Ok(())
+            })
+            .await
+            .expect("insert consecutive updates");
+
+        let pending = repo.list_pending_outbox(10).expect("list pending");
+        assert_eq!(pending.len(), 2);
+        assert!(pending[0].payload.contains("First"));
+        assert!(pending[1].payload.contains("Second"));
+        assert!(
+            pending[0].client_timestamp > future_ts,
+            "first causal timestamp {} must exceed previous {}",
+            pending[0].client_timestamp,
+            future_ts
+        );
+        assert!(
+            pending[1].client_timestamp > pending[0].client_timestamp,
+            "second causal timestamp {} must exceed first {}",
+            pending[1].client_timestamp,
+            pending[0].client_timestamp
+        );
+        let metadata = repo
+            .get_entity_metadata(SyncEntity::Account, &entity_id)
+            .expect("read metadata")
+            .expect("metadata exists");
+        assert_eq!(
+            metadata.last_event_id, pending[1].event_id,
+            "metadata last_event_id must match the latest outbox event_id"
+        );
+    }
+
+    #[tokio::test]
+    async fn snapshot_exports_and_restores_full_entity_metadata_with_atomic_cursor() {
+        let (pool_a, writer_a, _dir_a) = setup_db();
+        let repo_a = AppSyncRepository::new(pool_a, writer_a);
+        repo_a.set_cursor(77).await.expect("set cursor");
+        repo_a
+            .upsert_entity_metadata(SyncEntityMetadata {
+                entity: SyncEntity::Account,
+                entity_id: "deleted-acc-tombstone".to_string(),
+                last_event_id: "evt-del-1".to_string(),
+                last_client_timestamp: "2026-06-01T00:00:00Z".to_string(),
+                last_op: SyncOperation::Delete,
+                last_seq: 77,
+            })
+            .await
+            .expect("seed account tombstone");
+
+        let (bytes, cursor) = repo_a
+            .export_snapshot_sqlite_image_with_cursor(Vec::new())
+            .await
+            .expect("export with cursor");
+        assert_eq!(cursor, 77);
+
+        let dir_b = tempdir().expect("tempdir");
+        let snap_file = dir_b.path().join("snap.sqlite");
+        std::fs::write(&snap_file, &bytes).expect("write snapshot");
+
+        let (pool_b, writer_b, _dir_b2) = setup_db();
+        let repo_b = AppSyncRepository::new(pool_b, writer_b);
+        repo_b
+            .restore_snapshot_tables_from_file(
+                snap_file.to_string_lossy().to_string(),
+                Vec::new(),
+                cursor,
+                "device-b".to_string(),
+                Some(1),
+            )
+            .await
+            .expect("restore");
+
+        let meta = repo_b
+            .get_entity_metadata(SyncEntity::Account, "deleted-acc-tombstone")
+            .expect("read restored metadata")
+            .expect("tombstone metadata preserved across snapshot restore");
+        assert_eq!(meta.last_op, SyncOperation::Delete);
+        assert_eq!(meta.last_event_id, "evt-del-1");
+        assert_eq!(repo_b.get_cursor().expect("cursor"), 77);
+    }
+
+    #[tokio::test]
+    async fn unresolved_outgoing_retry_skips_permanent_and_dismiss_clears() {
+        let (pool, writer, _dir) = setup_db();
+        let repo = AppSyncRepository::new(pool.clone(), writer.clone());
+
+        let now = Utc::now().to_rfc3339();
+        let now_clone = now.clone();
+        writer
+            .exec(move |conn| {
+                let dead = enum_to_db(&SyncOutboxStatus::Dead)?;
+                let entity = enum_to_db(&SyncEntity::Account)?;
+                let op = enum_to_db(&SyncOperation::Update)?;
+                diesel::insert_into(sync_outbox::table)
+                    .values(vec![
+                        SyncOutboxEventDB {
+                            event_id: "dead-retryable-1".to_string(),
+                            entity: entity.clone(),
+                            entity_id: "acc-retry".to_string(),
+                            op: op.clone(),
+                            client_timestamp: now_clone.clone(),
+                            payload: "{}".to_string(),
+                            payload_key_version: 1,
+                            sent: 0,
+                            status: dead.clone(),
+                            retry_count: 5,
+                            next_retry_at: None,
+                            last_error: Some("network exhausted".to_string()),
+                            last_error_code: Some("retry_exhausted".to_string()),
+                            device_id: None,
+                            created_at: now_clone.clone(),
+                        },
+                        SyncOutboxEventDB {
+                            event_id: "dead-permanent-1".to_string(),
+                            entity,
+                            entity_id: "acc-perm".to_string(),
+                            op,
+                            client_timestamp: now_clone.clone(),
+                            payload: "{}".to_string(),
+                            payload_key_version: 1,
+                            sent: 0,
+                            status: dead,
+                            retry_count: 1,
+                            next_retry_at: None,
+                            last_error: Some("400 bad payload".to_string()),
+                            last_error_code: Some("permanent".to_string()),
+                            device_id: None,
+                            created_at: now_clone,
+                        },
+                    ])
+                    .execute(conn)
+                    .map_err(StorageError::from)?;
+                Ok(())
+            })
+            .await
+            .expect("seed dead outbox rows");
+
+        let status = repo.get_engine_status().expect("status");
+        assert_eq!(status.unresolved_outgoing, 2);
+
+        let retried = repo.retry_unresolved_outgoing().await.expect("retry");
+        assert_eq!(retried, 1);
+        let status_after_retry = repo.get_engine_status().expect("status after retry");
+        assert_eq!(status_after_retry.unresolved_outgoing, 1);
+        assert_eq!(status_after_retry.waiting_to_send, 1);
+
+        repo.dismiss_unresolved().await.expect("dismiss");
+        let status_after_dismiss = repo.get_engine_status().expect("status after dismiss");
+        assert_eq!(status_after_dismiss.unresolved_outgoing, 0);
     }
 
     #[test]
@@ -7794,6 +9122,257 @@ mod tests {
             .order(activities::id)
             .load(conn)
             .expect("load overrides")
+    }
+
+    /// The description follows its row's last writer. An event without one,
+    /// from an app older than the field, keeps it; a cleared one clears it.
+    #[tokio::test]
+    async fn replay_applies_the_last_written_activity_description() {
+        let (pool, writer, _dir) = setup_db();
+        let mut conn = get_connection(&pool).expect("conn");
+        insert_account_for_test(&mut conn, "acc-replay-description").expect("insert account");
+        let repo = AppSyncRepository::new(pool.clone(), writer);
+        let payload = |id: &str, notes: &str, description: Option<&str>| {
+            let mut payload = serde_json::json!({
+                "id": id,
+                "account_id": "acc-replay-description",
+                "activity_type": "WITHDRAWAL",
+                "status": "POSTED",
+                "activity_date": "2026-01-15T00:00:00Z",
+                "amount": "10",
+                "currency": "USD",
+                "notes": notes,
+                "source_system": "CSV",
+                "is_user_modified": 0,
+                "needs_review": 0,
+                "created_at": "2026-01-15T00:00:00Z",
+                "updated_at": "2026-01-15T00:00:00Z"
+            });
+            if let Some(description) = description {
+                payload["description"] = serde_json::json!(description);
+            }
+            payload
+        };
+        let stored = |conn: &mut SqliteConnection, id: &str| {
+            activities::table
+                .find(id)
+                .select((activities::notes, activities::description))
+                .first::<(Option<String>, Option<String>)>(conn)
+                .expect("activity")
+        };
+        let apply = |id: &str, op, seq: i64, body: serde_json::Value| {
+            let repo = &repo;
+            let id = id.to_string();
+            async move {
+                repo.apply_remote_event_lww(
+                    SyncEntity::Activity,
+                    id.clone(),
+                    op,
+                    format!("evt-{id}-{seq}-{}", uuid::Uuid::new_v4()),
+                    format!("2026-02-0{seq}T00:00:00Z"),
+                    seq,
+                    body,
+                )
+                .await
+                .expect("apply")
+            }
+        };
+
+        apply(
+            "kept",
+            SyncOperation::Create,
+            1,
+            payload("kept", "CARD TESCO 3021", Some("CARD TESCO 3021")),
+        )
+        .await;
+        // Also when two devices copied different notes while upgrading.
+        apply(
+            "kept",
+            SyncOperation::Update,
+            2,
+            payload("kept", "Weekly shop", Some("Weekly shop")),
+        )
+        .await;
+        assert_eq!(stored(&mut conn, "kept").1.as_deref(), Some("Weekly shop"));
+        apply(
+            "kept",
+            SyncOperation::Update,
+            3,
+            payload("kept", "Edited", None),
+        )
+        .await;
+        assert_eq!(
+            stored(&mut conn, "kept"),
+            (Some("Edited".to_string()), Some("Weekly shop".to_string()))
+        );
+        apply(
+            "kept",
+            SyncOperation::Update,
+            4,
+            payload("kept", "Edited", Some("")),
+        )
+        .await;
+        assert_eq!(stored(&mut conn, "kept").1.as_deref(), Some(""));
+        apply(
+            "kept",
+            SyncOperation::Update,
+            1,
+            payload("kept", "Late", Some("Late")),
+        )
+        .await;
+        assert_eq!(
+            stored(&mut conn, "kept").1.as_deref(),
+            Some(""),
+            "an older event does not win"
+        );
+
+        // A row created with none takes the first it is given.
+        let mut without = payload("filled", "DD GAS", None);
+        without["description"] = serde_json::Value::Null;
+        apply("filled", SyncOperation::Create, 3, without).await;
+        assert_eq!(stored(&mut conn, "filled").1, None);
+        apply(
+            "filled",
+            SyncOperation::Update,
+            4,
+            payload("filled", "DD GAS", Some("DD GAS")),
+        )
+        .await;
+        assert_eq!(stored(&mut conn, "filled").1.as_deref(), Some("DD GAS"));
+    }
+
+    /// An app older than the description sends a CSV create without it, and the
+    /// migration fills it there when that app updates. Replay fills it the same
+    /// way, only when the row is new here, also when an edit comes first.
+    #[tokio::test]
+    async fn replay_copies_the_note_of_an_older_csv_create() {
+        use serde_json::{json, Value};
+
+        let (pool, writer, _dir) = setup_db();
+        let mut conn = get_connection(&pool).expect("conn");
+        insert_account_for_test(&mut conn, "acc-older-create").expect("insert account");
+        let repo = AppSyncRepository::new(pool.clone(), writer);
+        // `description` is left out of the payload when `None`.
+        let apply = |id: &str, op, seq: i64, source, notes, description: Option<Value>| {
+            let repo = &repo;
+            let id = id.to_string();
+            let (source, notes): (Option<&str>, Option<&str>) = (source, notes);
+            let mut body = json!({
+                "id": id,
+                "account_id": "acc-older-create",
+                "activity_type": "WITHDRAWAL",
+                "status": "POSTED",
+                "activity_date": "2026-01-15T00:00:00Z",
+                "amount": "10",
+                "currency": "USD",
+                "notes": notes,
+                "source_system": source,
+                "is_user_modified": 0,
+                "needs_review": 0,
+                "created_at": "2026-01-15T00:00:00Z",
+                "updated_at": "2026-01-15T00:00:00Z"
+            });
+            if let Some(description) = description {
+                body["description"] = description;
+            }
+            async move {
+                let applied = repo
+                    .apply_remote_event_lww(
+                        SyncEntity::Activity,
+                        id.clone(),
+                        op,
+                        format!("evt-{id}-{seq}"),
+                        format!("2026-02-0{seq}T00:00:00Z"),
+                        seq,
+                        body,
+                    )
+                    .await
+                    .expect("apply");
+                assert!(applied, "{id} {seq}");
+            }
+        };
+        let mut stored = |id: &str| {
+            activities::table
+                .find(id)
+                .select(activities::description)
+                .first::<Option<String>>(&mut conn)
+                .expect("description")
+        };
+        let (create, update) = (SyncOperation::Create, SyncOperation::Update);
+        let (csv, note) = (Some("CSV"), Some(" CARD TESCO 3021 "));
+
+        // Copied as it is, like the migration. Only spaces make a note blank.
+        for (id, source, notes, description, expected) in [
+            ("csv", csv, note, None, note),
+            ("csv-tab", csv, Some("\t"), None, Some("\t")),
+            ("csv-blank", csv, Some("  "), None, None),
+            ("csv-no-note", csv, None, None, None),
+            ("csv-null", csv, note, Some(Value::Null), None),
+            ("csv-cleared", csv, note, Some(json!("")), Some("")),
+            ("csv-own", csv, note, Some(json!("Own")), Some("Own")),
+            ("manual", Some("MANUAL"), note, None, None),
+            ("broker", Some("SNAPTRADE"), note, None, None),
+            ("no-source", None, note, None, None),
+        ] {
+            apply(id, create, 1, source, notes, description).await;
+            assert_eq!(stored(id).as_deref(), expected, "{id}");
+        }
+
+        // Without the field, an edit keeps the copy, an edit and a clear. So
+        // does a create of a row already here.
+        apply("csv", update, 2, csv, Some("Weekly shop"), None).await;
+        assert_eq!(stored("csv").as_deref(), note);
+        for (id, kept) in [
+            ("csv-own", Some("Own")),
+            ("csv-cleared", Some("")),
+            ("csv-null", None),
+        ] {
+            apply(id, update, 2, csv, note, None).await;
+            assert_eq!(stored(id).as_deref(), kept, "{id} after an edit");
+            apply(id, create, 3, csv, note, None).await;
+            assert_eq!(stored(id).as_deref(), kept, "{id} after a create");
+        }
+
+        // A later edit or clear replaces the copy.
+        apply("csv", update, 3, csv, note, Some(json!("Edited"))).await;
+        assert_eq!(stored("csv").as_deref(), Some("Edited"));
+        apply("csv", update, 4, csv, note, Some(json!(""))).await;
+        assert_eq!(stored("csv").as_deref(), Some(""));
+        apply("csv-tab", update, 2, csv, note, Some(Value::Null)).await;
+        assert_eq!(stored("csv-tab"), None);
+
+        // An edit before its create inserts the row with the copy; the create
+        // then keeps it.
+        apply("csv-edit-first", update, 2, csv, note, None).await;
+        assert_eq!(stored("csv-edit-first").as_deref(), note);
+        let older = repo
+            .apply_remote_event_lww(
+                SyncEntity::Activity,
+                "csv-edit-first".to_string(),
+                create,
+                "evt-csv-edit-first-1".to_string(),
+                "2026-02-01T00:00:00Z".to_string(),
+                3,
+                json!({
+                    "id": "csv-edit-first",
+                    "account_id": "acc-older-create",
+                    "activity_type": "WITHDRAWAL",
+                    "status": "POSTED",
+                    "activity_date": "2026-01-15T00:00:00Z",
+                    "amount": "10",
+                    "currency": "USD",
+                    "notes": note,
+                    "source_system": "CSV",
+                    "is_user_modified": 0,
+                    "needs_review": 0,
+                    "created_at": "2026-01-15T00:00:00Z",
+                    "updated_at": "2026-01-15T00:00:00Z"
+                }),
+            )
+            .await
+            .expect("apply delayed create");
+        assert!(!older, "the older create loses to the edit");
+        assert_eq!(stored("csv-edit-first").as_deref(), note);
     }
 
     #[tokio::test]
@@ -8777,6 +10356,211 @@ mod tests {
         assert_eq!(template_id, "tmpl-import-b");
     }
 
+    fn account_payload_with_platform(account_id: &str, platform_id: &str) -> serde_json::Value {
+        serde_json::json!({
+            "id": account_id,
+            "name": "Linked Account",
+            "account_type": "cash",
+            "group": serde_json::Value::Null,
+            "currency": "USD",
+            "is_default": false,
+            "is_active": true,
+            "platform_id": platform_id,
+            "account_number": serde_json::Value::Null,
+            "meta": serde_json::Value::Null,
+            "provider": serde_json::Value::Null,
+            "provider_account_id": serde_json::Value::Null,
+            "is_archived": false,
+            "tracking_mode": "portfolio"
+        })
+    }
+
+    fn stored_platform_id(
+        pool: &Arc<Pool<r2d2::ConnectionManager<SqliteConnection>>>,
+        account_id: &str,
+    ) -> Option<String> {
+        let mut conn = get_connection(pool).expect("conn");
+        accounts::table
+            .filter(accounts::id.eq(account_id))
+            .select(accounts::platform_id)
+            .first(&mut conn)
+            .expect("account row")
+    }
+
+    /// A manual account linked to a Connect platform syncs to a device that
+    /// lacks that platform: the account is kept without the link instead of
+    /// being dead-lettered, in a page and in the per-event fallback.
+    #[tokio::test]
+    async fn replay_keeps_an_account_whose_institution_is_missing_without_the_link() {
+        let (pool, writer, _dir) = setup_db();
+        let repo = AppSyncRepository::new(pool.clone(), writer);
+
+        let applied = repo
+            .apply_remote_events_lww_batch(vec![(
+                SyncEntity::Account,
+                "acc-connect-link".to_string(),
+                SyncOperation::Create,
+                "evt-account-connect-link".to_string(),
+                "2026-11-29T00:00:00Z".to_string(),
+                1,
+                account_payload_with_platform("acc-connect-link", "QUESTRADE"),
+            )])
+            .await
+            .expect("apply batch");
+        assert_eq!(applied, 1, "applied, not dead-lettered");
+        assert_eq!(count_account_rows(&pool, "acc-connect-link"), 1);
+        assert_eq!(stored_platform_id(&pool, "acc-connect-link"), None);
+
+        let applied = repo
+            .apply_remote_event_lww(
+                SyncEntity::Account,
+                "acc-connect-single".to_string(),
+                SyncOperation::Create,
+                "evt-account-connect-single".to_string(),
+                "2026-11-29T00:00:01Z".to_string(),
+                2,
+                account_payload_with_platform("acc-connect-single", "QUESTRADE"),
+            )
+            .await
+            .expect("apply single event");
+        assert!(applied);
+        assert_eq!(stored_platform_id(&pool, "acc-connect-single"), None);
+    }
+
+    /// Another device's edit to its copy of a broker account lands on this
+    /// device's copy, and a missing institution clears only the link there, in
+    /// a page and on its own; no second copy is added. Another broker account
+    /// still loses only the link.
+    #[tokio::test]
+    async fn replay_clears_a_missing_institution_on_this_devices_broker_account_copy() {
+        let (pool, writer, _dir) = setup_db();
+        {
+            let mut conn = get_connection(&pool).expect("conn");
+            insert_broker_account_for_test(&mut conn, "acc-local", "broker-1");
+        }
+        let repo = AppSyncRepository::new(pool.clone(), writer);
+        let payload = |id: &str, provider: &str, broker_id: &str| {
+            let mut payload = account_payload_with_platform(id, "QUESTRADE");
+            payload["provider"] = serde_json::json!(provider);
+            payload["provider_account_id"] = serde_json::json!(broker_id);
+            payload
+        };
+
+        let applied = repo
+            .apply_remote_events_lww_batch(vec![(
+                SyncEntity::Account,
+                "acc-remote-page".to_string(),
+                SyncOperation::Update,
+                "evt-copy-page".to_string(),
+                "2026-11-29T00:00:00Z".to_string(),
+                1,
+                payload("acc-remote-page", "SNAPTRADE", "broker-1"),
+            )])
+            .await
+            .expect("apply page");
+        assert_eq!(applied, 1);
+        assert_eq!(count_account_rows(&pool, "acc-remote-page"), 0);
+        assert_eq!(stored_platform_id(&pool, "acc-local"), None);
+
+        let applied = repo
+            .apply_remote_event_lww(
+                SyncEntity::Account,
+                "acc-remote-single".to_string(),
+                SyncOperation::Update,
+                "evt-copy-single".to_string(),
+                "2026-11-29T00:00:01Z".to_string(),
+                2,
+                payload("acc-remote-single", "SNAPTRADE", "broker-1"),
+            )
+            .await
+            .expect("apply single event");
+        assert!(applied);
+        assert_eq!(count_account_rows(&pool, "acc-remote-single"), 0);
+        assert_eq!(stored_platform_id(&pool, "acc-local"), None);
+
+        let applied = repo
+            .apply_remote_event_lww(
+                SyncEntity::Account,
+                "acc-other-broker-id".to_string(),
+                SyncOperation::Update,
+                "evt-acc-other-broker-id".to_string(),
+                "2026-11-29T00:00:02Z".to_string(),
+                3,
+                payload("acc-other-broker-id", "SNAPTRADE", "broker-2"),
+            )
+            .await
+            .expect("the writer still works");
+        assert!(applied);
+        assert_eq!(stored_platform_id(&pool, "acc-other-broker-id"), None);
+    }
+
+    /// Only the replayed account is checked: one that was already broken does
+    /// not refuse another account's valid change.
+    #[tokio::test]
+    async fn replay_of_one_account_ignores_another_accounts_missing_institution() {
+        let (pool, writer, _dir) = setup_db();
+        {
+            let mut conn = get_connection(&pool).expect("conn");
+            insert_account_for_test(&mut conn, "acc-broken").expect("account");
+            conn.batch_execute(
+                "PRAGMA foreign_keys = OFF;
+                 UPDATE accounts SET platform_id = 'GONE' WHERE id = 'acc-broken';
+                 PRAGMA foreign_keys = ON;",
+            )
+            .expect("orphan the link");
+        }
+        let repo = AppSyncRepository::new(pool.clone(), writer);
+
+        let applied = repo
+            .apply_remote_event_lww(
+                SyncEntity::Account,
+                "acc-valid".to_string(),
+                SyncOperation::Update,
+                "evt-acc-valid".to_string(),
+                "2026-11-29T00:00:00Z".to_string(),
+                1,
+                account_payload_with_platform("acc-valid", "QUESTRADE"),
+            )
+            .await
+            .expect("apply the valid account");
+        assert!(applied);
+        assert_eq!(stored_platform_id(&pool, "acc-valid"), None);
+        assert_eq!(
+            stored_platform_id(&pool, "acc-broken").as_deref(),
+            Some("GONE")
+        );
+    }
+
+    /// The link is kept when this device has the institution.
+    #[tokio::test]
+    async fn replay_keeps_the_link_to_an_institution_this_device_has() {
+        let (pool, writer, _dir) = setup_db();
+        {
+            let mut conn = get_connection(&pool).expect("conn");
+            diesel::sql_query(
+                "INSERT INTO platforms (id, name, url, kind) VALUES ('QUESTRADE', 'Questrade', '', 'BROKERAGE')",
+            )
+            .execute(&mut conn)
+            .expect("platform");
+        }
+        let repo = AppSyncRepository::new(pool.clone(), writer);
+        repo.apply_remote_event_lww(
+            SyncEntity::Account,
+            "acc-connect-present".to_string(),
+            SyncOperation::Create,
+            "evt-account-connect-present".to_string(),
+            "2026-11-29T00:00:00Z".to_string(),
+            1,
+            account_payload_with_platform("acc-connect-present", "QUESTRADE"),
+        )
+        .await
+        .expect("apply");
+        assert_eq!(
+            stored_platform_id(&pool, "acc-connect-present").as_deref(),
+            Some("QUESTRADE")
+        );
+    }
+
     #[tokio::test]
     async fn replay_batch_applies_out_of_order_account_and_platform_events() {
         let (pool, writer, _dir) = setup_db();
@@ -9099,6 +10883,65 @@ mod tests {
         .get_result(&mut exported_conn)
         .expect("count orphan membership");
         assert_eq!(orphan_count.c, 0);
+    }
+
+    /// A snapshot taken and restored at the same schema version keeps the
+    /// source's description beside the user's note.
+    #[tokio::test]
+    async fn snapshot_round_trip_keeps_activity_descriptions() {
+        let (pool, writer, _dir) = setup_db();
+        let repo = AppSyncRepository::new(pool.clone(), writer);
+        let mut conn = get_connection(&pool).expect("conn");
+        insert_account_for_test(&mut conn, "acc-description").expect("insert account");
+        insert_activity_for_snapshot_filter_test(
+            &mut conn,
+            "csv-description",
+            "acc-description",
+            "CSV",
+            None,
+            None,
+            0,
+        )
+        .expect("insert activity");
+        diesel::update(activities::table.find("csv-description"))
+            .set((
+                activities::description.eq("CARD TESCO STORES 3021"),
+                activities::notes.eq("Weekly shop"),
+            ))
+            .execute(&mut conn)
+            .expect("describe activity");
+        drop(conn);
+
+        let tables = vec!["accounts".to_string(), "activities".to_string()];
+        let payload = repo
+            .export_snapshot_sqlite_image(tables.clone())
+            .await
+            .expect("export snapshot");
+        let exported_dir = tempdir().expect("tempdir");
+        let exported_path = exported_dir.path().join("description-snapshot.db");
+        std::fs::write(&exported_path, payload).expect("write snapshot db");
+
+        let (restored_pool, restored_writer, _restored_dir) = setup_db();
+        let restored_repo = AppSyncRepository::new(restored_pool.clone(), restored_writer);
+        restored_repo
+            .restore_snapshot_tables_from_file(
+                exported_path.to_string_lossy().to_string(),
+                tables,
+                1,
+                "device-restored".to_string(),
+                Some(1),
+            )
+            .await
+            .expect("restore snapshot");
+
+        let mut restored_conn = get_connection(&restored_pool).expect("conn");
+        let (notes, description) = activities::table
+            .find("csv-description")
+            .select((activities::notes, activities::description))
+            .first::<(Option<String>, Option<String>)>(&mut restored_conn)
+            .expect("restored activity");
+        assert_eq!(notes.as_deref(), Some("Weekly shop"));
+        assert_eq!(description.as_deref(), Some("CARD TESCO STORES 3021"));
     }
 
     #[tokio::test]
@@ -10301,6 +12144,7 @@ mod tests {
         );
     }
 
+    /// An `asset_logo` row as apps before the move to `entity_images` sent it.
     fn asset_logo_payload(asset_id: &str, data: &str, updated_at: &str) -> serde_json::Value {
         serde_json::json!({
             "asset_id": asset_id,
@@ -10314,21 +12158,79 @@ mod tests {
         })
     }
 
+    /// An `entity_image` row as the outbox sends it.
+    fn entity_image_payload(
+        entity_type: &str,
+        entity_id: &str,
+        role: &str,
+        data: &str,
+    ) -> serde_json::Value {
+        serde_json::json!({
+            "id": format!("{entity_type}:{entity_id}:{role}"),
+            "entity_type": entity_type,
+            "entity_id": entity_id,
+            "role": role,
+            "mime_type": "image/png",
+            "data": data,
+            "sha256": format!("sha-{data}"),
+            "width": 1,
+            "height": 1,
+            "created_at": "2026-11-29T00:00:00+00:00",
+            "updated_at": "2026-11-29T00:00:00+00:00",
+        })
+    }
+
+    fn image_data(
+        pool: &Arc<Pool<r2d2::ConnectionManager<SqliteConnection>>>,
+        image_id: &str,
+    ) -> Option<String> {
+        let mut conn = get_connection(pool).expect("conn");
+        entity_images::table
+            .find(image_id)
+            .select(entity_images::data)
+            .first::<String>(&mut conn)
+            .optional()
+            .expect("query entity image")
+    }
+
     fn asset_logo_data(
         pool: &Arc<Pool<r2d2::ConnectionManager<SqliteConnection>>>,
         asset_id: &str,
     ) -> Option<String> {
-        let mut conn = get_connection(pool).expect("conn");
-        asset_logos::table
-            .find(asset_id)
-            .select(asset_logos::data)
-            .first::<String>(&mut conn)
-            .optional()
-            .expect("query asset logo")
+        image_data(pool, &format!("asset:{asset_id}:logo"))
     }
 
+    fn image_clock(
+        pool: &Arc<Pool<r2d2::ConnectionManager<SqliteConnection>>>,
+        image_id: &str,
+    ) -> Option<(String, String)> {
+        let mut conn = get_connection(pool).expect("conn");
+        sync_entity_metadata::table
+            .filter(sync_entity_metadata::entity.eq("entity_image"))
+            .filter(sync_entity_metadata::entity_id.eq(image_id))
+            .select((
+                sync_entity_metadata::last_client_timestamp,
+                sync_entity_metadata::last_op,
+            ))
+            .first::<(String, String)>(&mut conn)
+            .optional()
+            .expect("query image clock")
+    }
+
+    fn insert_platform_for_test(conn: &mut SqliteConnection, platform_id: &str) {
+        diesel::sql_query(format!(
+            "INSERT INTO platforms (id, name, url, kind) VALUES ('{}', 'Broker', 'https://broker.example', 'BROKERAGE')",
+            escape_sqlite_str(platform_id)
+        ))
+        .execute(conn)
+        .expect("insert platform");
+    }
+
+    /// A legacy `asset_logo` create, update and delete are translated and
+    /// applied to the `entity_images` row, with the clock kept under the new
+    /// entity and id.
     #[tokio::test]
-    async fn replay_asset_logo_upserts_and_deletes() {
+    async fn replay_translates_legacy_asset_logo_events() {
         let (pool, writer, _dir) = setup_db();
         {
             let mut conn = get_connection(&pool).expect("conn");
@@ -10352,6 +12254,29 @@ mod tests {
         assert_eq!(
             asset_logo_data(&pool, "asset-logo-a").as_deref(),
             Some("AAAA")
+        );
+        {
+            let mut conn = get_connection(&pool).expect("conn");
+            let row: (String, String, String) = entity_images::table
+                .find("asset:asset-logo-a:logo")
+                .select((
+                    entity_images::entity_type,
+                    entity_images::entity_id,
+                    entity_images::role,
+                ))
+                .first(&mut conn)
+                .expect("moved row");
+            assert_eq!(row, ("asset".into(), "asset-logo-a".into(), "logo".into()));
+            let legacy_clocks: i64 = sync_entity_metadata::table
+                .filter(sync_entity_metadata::entity.eq("asset_logo"))
+                .count()
+                .get_result(&mut conn)
+                .expect("legacy clocks");
+            assert_eq!(legacy_clocks, 0, "clocks are kept under entity_image only");
+        }
+        assert_eq!(
+            image_clock(&pool, "asset:asset-logo-a:logo"),
+            Some(("2026-09-02T00:00:00Z".into(), "create".into()))
         );
 
         let applied = repo
@@ -10388,107 +12313,181 @@ mod tests {
         assert_eq!(asset_logo_data(&pool, "asset-logo-a"), None);
     }
 
+    /// A moved logo carries the clock its `asset_logo` row had, rekeyed by the
+    /// migration. A legacy event older than that clock is rejected, a newer
+    /// one applied, and a re-upload after a delete applied.
     #[tokio::test]
-    async fn replay_asset_logo_reupload_after_delete_applies() {
-        // asset_id is a reusable key: delete = reset, a later re-upload must win.
+    async fn replay_checks_legacy_asset_logo_events_against_the_moved_clock() {
         let (pool, writer, _dir) = setup_db();
         {
             let mut conn = get_connection(&pool).expect("conn");
             insert_asset_kind_for_test(&mut conn, "asset-logo-a", "INVESTMENT").expect("asset");
+            // The state the migration leaves for a logo last written at :05.
+            conn.batch_execute(
+                "INSERT INTO entity_images VALUES ('asset:asset-logo-a:logo', 'asset', 'asset-logo-a', 'logo', 'image/png', 'MOVED', 'sha-MOVED', 1, 1, 't', 't');
+                 INSERT INTO sync_entity_metadata (entity, entity_id, last_event_id, last_client_timestamp, last_op, last_seq)
+                 VALUES ('entity_image', 'asset:asset-logo-a:logo', 'evt-before-move', '2026-09-02T00:00:05Z', 'update', 5)",
+            )
+            .expect("moved row and clock");
         }
         let repo = AppSyncRepository::new(pool.clone(), writer);
+        let legacy = |op, event: &str, at: &str, data: &str| {
+            let payload = if op == SyncOperation::Delete {
+                serde_json::json!({ "asset_id": "asset-logo-a" })
+            } else {
+                asset_logo_payload("asset-logo-a", data, at)
+            };
+            repo.apply_remote_event_lww(
+                SyncEntity::AssetLogo,
+                "asset-logo-a".to_string(),
+                op,
+                event.to_string(),
+                at.to_string(),
+                9,
+                payload,
+            )
+        };
 
-        assert!(repo
-            .apply_remote_event_lww(
-                SyncEntity::AssetLogo,
-                "asset-logo-a".to_string(),
-                SyncOperation::Create,
-                "evt-logo-create".to_string(),
-                "2026-09-02T00:00:00Z".to_string(),
-                1,
-                asset_logo_payload("asset-logo-a", "AAAA", "2026-09-02T00:00:00+00:00"),
-            )
-            .await
-            .expect("create"));
-        assert!(repo
-            .apply_remote_event_lww(
-                SyncEntity::AssetLogo,
-                "asset-logo-a".to_string(),
-                SyncOperation::Delete,
-                "evt-logo-delete".to_string(),
-                "2026-09-02T00:00:01Z".to_string(),
-                2,
-                serde_json::json!({ "asset_id": "asset-logo-a" }),
-            )
-            .await
-            .expect("delete"));
-        assert_eq!(asset_logo_data(&pool, "asset-logo-a"), None);
-
-        let applied = repo
-            .apply_remote_event_lww(
-                SyncEntity::AssetLogo,
-                "asset-logo-a".to_string(),
-                SyncOperation::Create,
-                "evt-logo-recreate".to_string(),
-                "2026-09-02T00:00:02Z".to_string(),
-                3,
-                asset_logo_payload("asset-logo-a", "CCCC", "2026-09-02T00:00:02+00:00"),
-            )
-            .await
-            .expect("re-upload after delete");
-        assert!(
-            applied,
-            "re-upload after delete must apply (pure LWW, no tombstone)"
-        );
+        let stale = legacy(
+            SyncOperation::Update,
+            "evt-stale",
+            "2026-09-02T00:00:03Z",
+            "STALE",
+        )
+        .await
+        .expect("stale event");
+        assert!(!stale, "an event older than the moved clock is rejected");
         assert_eq!(
             asset_logo_data(&pool, "asset-logo-a").as_deref(),
-            Some("CCCC")
+            Some("MOVED")
         );
-    }
 
-    #[tokio::test]
-    async fn replay_asset_logo_stale_delete_does_not_clobber_newer_upload() {
-        let (pool, writer, _dir) = setup_db();
-        {
-            let mut conn = get_connection(&pool).expect("conn");
-            insert_asset_kind_for_test(&mut conn, "asset-logo-a", "INVESTMENT").expect("asset");
-        }
-        let repo = AppSyncRepository::new(pool.clone(), writer);
+        let stale_delete = legacy(
+            SyncOperation::Delete,
+            "evt-stale-delete",
+            "2026-09-02T00:00:04Z",
+            "",
+        )
+        .await
+        .expect("stale delete");
+        assert!(!stale_delete);
+        assert_eq!(
+            asset_logo_data(&pool, "asset-logo-a").as_deref(),
+            Some("MOVED")
+        );
 
-        assert!(repo
-            .apply_remote_event_lww(
-                SyncEntity::AssetLogo,
-                "asset-logo-a".to_string(),
-                SyncOperation::Update,
-                "evt-logo-newer".to_string(),
-                "2026-09-02T00:00:05Z".to_string(),
-                1,
-                asset_logo_payload("asset-logo-a", "NEWER", "2026-09-02T00:00:05+00:00"),
-            )
-            .await
-            .expect("newer upload"));
-
-        let applied = repo
-            .apply_remote_event_lww(
-                SyncEntity::AssetLogo,
-                "asset-logo-a".to_string(),
-                SyncOperation::Delete,
-                "evt-logo-stale-delete".to_string(),
-                "2026-09-02T00:00:01Z".to_string(),
-                2,
-                serde_json::json!({ "asset_id": "asset-logo-a" }),
-            )
-            .await
-            .expect("stale delete");
-        assert!(!applied, "a stale delete must not be applied");
+        let newer = legacy(
+            SyncOperation::Update,
+            "evt-newer",
+            "2026-09-02T00:00:06Z",
+            "NEWER",
+        )
+        .await
+        .expect("newer event");
+        assert!(newer);
         assert_eq!(
             asset_logo_data(&pool, "asset-logo-a").as_deref(),
             Some("NEWER")
         );
+
+        legacy(
+            SyncOperation::Delete,
+            "evt-delete",
+            "2026-09-02T00:00:07Z",
+            "",
+        )
+        .await
+        .expect("delete");
+        assert_eq!(asset_logo_data(&pool, "asset-logo-a"), None);
+        let reupload = legacy(
+            SyncOperation::Create,
+            "evt-reupload",
+            "2026-09-02T00:00:08Z",
+            "AGAIN",
+        )
+        .await
+        .expect("re-upload");
+        assert!(
+            reupload,
+            "image ids are reusable: a re-upload after delete wins"
+        );
+        assert_eq!(
+            asset_logo_data(&pool, "asset-logo-a").as_deref(),
+            Some("AGAIN")
+        );
+        assert_eq!(
+            image_clock(&pool, "asset:asset-logo-a:logo"),
+            Some(("2026-09-02T00:00:08Z".into(), "create".into()))
+        );
     }
 
     #[tokio::test]
-    async fn replay_asset_logo_rejects_pk_mismatch() {
+    async fn replay_rejects_an_image_whose_id_does_not_match_its_slot() {
+        let (pool, writer, _dir) = setup_db();
+        let repo = AppSyncRepository::new(pool.clone(), writer);
+        let id = "asset:logo-a:logo";
+        for (index, (field, value)) in [
+            ("entity_type", serde_json::json!("account")),
+            ("entity_id", serde_json::json!("logo-b")),
+            ("role", serde_json::json!("cover")),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            for op in [SyncOperation::Create, SyncOperation::Update] {
+                let mut payload = entity_image_payload("asset", "logo-a", "logo", "AAAA");
+                payload[field] = value.clone();
+                let err = repo
+                    .apply_remote_event_lww(
+                        SyncEntity::EntityImage,
+                        id.to_string(),
+                        op,
+                        format!("evt-slot-{index}-{op:?}"),
+                        "2026-11-29T00:00:00Z".to_string(),
+                        1,
+                        payload,
+                    )
+                    .await
+                    .expect_err("slot mismatch should fail");
+                assert!(err.to_string().contains("does not match its slot"), "{err}");
+                assert_eq!(image_data(&pool, id), None, "{field}");
+            }
+        }
+    }
+
+    /// A colon is allowed in the owner id only; in the type or role, another
+    /// slot could build the same id.
+    #[tokio::test]
+    async fn replay_rejects_an_image_whose_type_or_role_has_a_colon() {
+        let (pool, writer, _dir) = setup_db();
+        let repo = AppSyncRepository::new(pool.clone(), writer);
+        let id = "asset:a:b:logo";
+        let apply = |owner: &str, entity_id: &str, role: &str| {
+            repo.apply_remote_event_lww(
+                SyncEntity::EntityImage,
+                id.to_string(),
+                SyncOperation::Create,
+                format!("evt-colon-{owner}-{role}"),
+                "2026-11-29T00:00:00Z".to_string(),
+                1,
+                entity_image_payload(owner, entity_id, role, "AAAA"),
+            )
+        };
+
+        for (owner, entity_id, role) in [("asset:a", "b", "logo"), ("asset", "a", "b:logo")] {
+            let err = apply(owner, entity_id, role)
+                .await
+                .expect_err("ambiguous slot should fail");
+            assert!(err.to_string().contains("does not match its slot"), "{err}");
+            assert_eq!(image_data(&pool, id), None);
+        }
+
+        assert!(apply("asset", "a:b", "logo").await.expect("valid slot"));
+        assert_eq!(image_data(&pool, id).as_deref(), Some("AAAA"));
+    }
+
+    #[tokio::test]
+    async fn replay_legacy_asset_logo_rejects_pk_mismatch() {
         let (pool, writer, _dir) = setup_db();
         {
             let mut conn = get_connection(&pool).expect("conn");
@@ -10517,31 +12516,206 @@ mod tests {
         assert_eq!(asset_logo_data(&pool, "asset-logo-b"), None);
     }
 
+    /// `entity_id` has no foreign key: an image that arrives after its owner
+    /// was deleted is stored, not dead-lettered, and no read returns it.
     #[tokio::test]
-    async fn replay_asset_logo_for_missing_asset_is_foreign_key_violation() {
-        let (pool, writer, _dir) = setup_db();
-        let repo = AppSyncRepository::new(pool.clone(), writer);
+    async fn late_image_after_owner_delete_is_stored_but_invisible() {
+        use crate::entity_images::EntityImageRepository;
+        use wealthfolio_core::entity_images::{
+            EntityImageKey, EntityImageOwner, EntityImageRepositoryTrait,
+        };
 
-        let err = repo
-            .apply_remote_event_lww(
-                SyncEntity::AssetLogo,
-                "ghost-asset".to_string(),
+        let (pool, writer, _dir) = setup_db();
+        let repo = AppSyncRepository::new(pool.clone(), writer.clone());
+        let images = EntityImageRepository::new(pool.clone(), writer);
+
+        for (entity, id) in [
+            (SyncEntity::AssetLogo, "ghost-asset"),
+            (SyncEntity::EntityImage, "account:ghost-account:logo"),
+            (SyncEntity::EntityImage, "payee:ghost-payee:logo"),
+        ] {
+            let payload = match id {
+                "account:ghost-account:logo" => {
+                    entity_image_payload("account", "ghost-account", "logo", "LATE")
+                }
+                "payee:ghost-payee:logo" => {
+                    entity_image_payload("payee", "ghost-payee", "logo", "LATE")
+                }
+                _ => asset_logo_payload("ghost-asset", "LATE", "2026-09-02T00:00:00+00:00"),
+            };
+            let applied = repo
+                .apply_remote_events_lww_batch(vec![(
+                    entity,
+                    id.to_string(),
+                    SyncOperation::Create,
+                    format!("evt-late-{id}"),
+                    "2026-11-29T00:00:00Z".to_string(),
+                    1,
+                    payload,
+                )])
+                .await
+                .expect("late image");
+            assert_eq!(applied, 1, "{id} is applied, not dead-lettered");
+        }
+
+        assert_eq!(
+            asset_logo_data(&pool, "ghost-asset").as_deref(),
+            Some("LATE")
+        );
+        assert_eq!(
+            image_data(&pool, "account:ghost-account:logo").as_deref(),
+            Some("LATE")
+        );
+        assert_eq!(
+            image_data(&pool, "payee:ghost-payee:logo").as_deref(),
+            Some("LATE")
+        );
+        assert!(images.list_summaries().expect("list").is_empty());
+        for (owner, id) in [
+            (EntityImageOwner::Account, "ghost-account"),
+            (EntityImageOwner::Payee, "ghost-payee"),
+        ] {
+            let key = EntityImageKey::new(owner, id, owner.role()).expect("key");
+            assert_eq!(images.get(&key).expect("get"), None);
+        }
+    }
+
+    /// Applying a synced owner delete removes that owner's image through the
+    /// owner table's trigger, for every owner table.
+    #[tokio::test]
+    async fn replayed_owner_delete_removes_its_image() {
+        let (pool, writer, _dir) = setup_db();
+        {
+            let mut conn = get_connection(&pool).expect("conn");
+            insert_asset_kind_for_test(&mut conn, "owner-asset", "INVESTMENT").expect("asset");
+            insert_platform_for_test(&mut conn, "OWNER_PLATFORM");
+            insert_account_for_test(&mut conn, "owner-account").expect("account");
+            insert_goal_for_test(&mut conn, "owner-goal").expect("goal");
+            insert_payee_for_test(&mut conn, "owner-payee").expect("payee");
+        }
+        let repo = AppSyncRepository::new(pool.clone(), writer);
+        let owners = [
+            (SyncEntity::Asset, "asset", "owner-asset", "logo"),
+            (SyncEntity::Platform, "platform", "OWNER_PLATFORM", "logo"),
+            (SyncEntity::Account, "account", "owner-account", "logo"),
+            (SyncEntity::Goal, "goal", "owner-goal", "cover"),
+            (SyncEntity::SpendingPayee, "payee", "owner-payee", "logo"),
+        ];
+        for (_, entity_type, entity_id, role) in owners {
+            let image_id = format!("{entity_type}:{entity_id}:{role}");
+            repo.apply_remote_event_lww(
+                SyncEntity::EntityImage,
+                image_id.clone(),
                 SyncOperation::Create,
-                "evt-logo-orphan".to_string(),
-                "2026-09-02T00:00:00Z".to_string(),
+                format!("evt-image-{image_id}"),
+                "2026-11-29T00:00:00Z".to_string(),
                 1,
-                asset_logo_payload("ghost-asset", "AAAA", "2026-09-02T00:00:00+00:00"),
+                entity_image_payload(entity_type, entity_id, role, "AAAA"),
             )
             .await
-            .expect_err("missing asset should fail");
-        let message = err.to_string();
-        assert!(message.contains("entity=AssetLogo"), "{message}");
-        assert!(message.contains("table=asset_logos"), "{message}");
-        assert!(
-            message.to_ascii_lowercase().contains("foreign key"),
-            "{message}"
-        );
-        assert_eq!(asset_logo_data(&pool, "ghost-asset"), None);
+            .expect("image create");
+            assert_eq!(image_data(&pool, &image_id).as_deref(), Some("AAAA"));
+        }
+
+        for (entity, entity_type, entity_id, role) in owners {
+            let applied = repo
+                .apply_remote_event_lww(
+                    entity,
+                    entity_id.to_string(),
+                    SyncOperation::Delete,
+                    format!("evt-owner-delete-{entity_id}"),
+                    "2026-11-29T00:00:01Z".to_string(),
+                    2,
+                    serde_json::json!({ "id": entity_id }),
+                )
+                .await
+                .expect("owner delete");
+            assert!(applied, "{entity_type} delete applied");
+            assert_eq!(
+                image_data(&pool, &format!("{entity_type}:{entity_id}:{role}")),
+                None,
+                "{entity_type} image removed"
+            );
+        }
+    }
+
+    /// An `asset_logo` event queued before the move stays in the outbox and is
+    /// still read, so it is pushed under its old name and peers translate it.
+    #[tokio::test]
+    async fn pending_legacy_asset_logo_outbox_event_is_still_sent() {
+        let (pool, writer, _dir) = setup_db();
+        {
+            let mut conn = get_connection(&pool).expect("conn");
+            diesel::sql_query(format!(
+                "INSERT INTO sync_outbox (event_id, entity, entity_id, op, client_timestamp, payload, payload_key_version, sent, status, retry_count, created_at)
+                 VALUES ('evt-queued-logo', 'asset_logo', 'asset-a', 'update', '2026-11-28T00:00:00Z', '{}', 1, 0, 'pending', 0, '2026-11-28T00:00:00Z')",
+                escape_sqlite_str(&asset_logo_payload("asset-a", "QUEUED", "2026-11-28T00:00:00+00:00").to_string())
+            ))
+            .execute(&mut conn)
+            .expect("queued legacy event");
+        }
+        let repo = AppSyncRepository::new(pool, writer);
+        let pending = repo.list_pending_outbox(10).expect("pending outbox");
+        assert_eq!(pending.len(), 1);
+        assert_eq!(pending[0].entity, SyncEntity::AssetLogo);
+        assert_eq!(pending[0].entity_id, "asset-a");
+    }
+
+    /// A snapshot taken and restored at the same schema version keeps every
+    /// owner's image, after the owners' delete triggers ran during the clear.
+    #[tokio::test]
+    async fn snapshot_round_trip_keeps_entity_images() {
+        let (pool, writer, _dir) = setup_db();
+        let repo = AppSyncRepository::new(pool.clone(), writer);
+        let image_rows = [
+            ("asset", "snap-asset", "logo"),
+            ("platform", "SNAP_PLATFORM", "logo"),
+            ("account", "snap-account", "logo"),
+            ("goal", "snap-goal", "cover"),
+            ("payee", "snap-payee", "logo"),
+        ];
+        {
+            let mut conn = get_connection(&pool).expect("conn");
+            insert_asset_kind_for_test(&mut conn, "snap-asset", "INVESTMENT").expect("asset");
+            insert_platform_for_test(&mut conn, "SNAP_PLATFORM");
+            insert_account_for_test(&mut conn, "snap-account").expect("account");
+            insert_goal_for_test(&mut conn, "snap-goal").expect("goal");
+            insert_payee_for_test(&mut conn, "snap-payee").expect("payee");
+            for (entity_type, entity_id, role) in image_rows {
+                diesel::sql_query(format!(
+                    "INSERT INTO entity_images VALUES ('{entity_type}:{entity_id}:{role}', '{entity_type}', '{entity_id}', '{role}', 'image/png', 'DATA-{entity_id}', 'sha', 1, 1, 't', 't')"
+                ))
+                .execute(&mut conn)
+                .expect("insert image");
+            }
+        }
+
+        let payload = repo
+            .export_snapshot_sqlite_image(Vec::new())
+            .await
+            .expect("export snapshot");
+        let exported_dir = tempdir().expect("tempdir");
+        let exported_path = exported_dir.path().join("images-snapshot.db");
+        std::fs::write(&exported_path, payload).expect("write snapshot db");
+
+        // Restore over the same device: every owner and image is cleared first.
+        repo.restore_snapshot_tables_from_file(
+            exported_path.to_string_lossy().to_string(),
+            Vec::new(),
+            1,
+            "device-restored".to_string(),
+            Some(1),
+        )
+        .await
+        .expect("restore snapshot");
+
+        for (entity_type, entity_id, role) in image_rows {
+            assert_eq!(
+                image_data(&pool, &format!("{entity_type}:{entity_id}:{role}")),
+                Some(format!("DATA-{entity_id}")),
+                "{entity_type} image kept"
+            );
+        }
     }
 
     #[tokio::test]
@@ -11660,23 +13834,48 @@ mod tests {
         .expect("broker identity");
         let patch_entity_id = broker_activity_user_patch_entity_id(&identity);
 
-        // The account update moves the account to another provider id and points
-        // at a missing platform, so it is the attempt's FK culprit. While it is
-        // applied, the patch finds no target and is queued.
+        // The activity update moves the activity to a missing account, so it is
+        // the attempt's FK culprit. While it is applied, the patch finds no
+        // target and is queued. (An account naming a missing institution is no
+        // longer a culprit: replay keeps it without the link.)
         let applied = repo
             .apply_remote_events_lww_batch(vec![
                 (
-                    SyncEntity::Account,
-                    "acc-broker-iso".to_string(),
+                    SyncEntity::Activity,
+                    "act-broker-iso".to_string(),
                     SyncOperation::Update,
-                    "evt-broker-iso-account".to_string(),
+                    "evt-broker-iso-activity".to_string(),
                     "2026-02-01T00:00:00Z".to_string(),
                     1,
-                    account_payload(
-                        "acc-broker-iso",
-                        "platform-missing-iso",
-                        Some("provider-iso-2"),
-                    ),
+                    serde_json::json!({
+                        "id": "act-broker-iso",
+                        "account_id": "acc-missing-iso",
+                        "asset_id": serde_json::Value::Null,
+                        "activity_type": "BUY",
+                        "activity_type_override": serde_json::Value::Null,
+                        "source_type": serde_json::Value::Null,
+                        "subtype": serde_json::Value::Null,
+                        "status": "POSTED",
+                        "activity_date": "2026-01-01T00:00:00Z",
+                        "settlement_date": serde_json::Value::Null,
+                        "quantity": "10",
+                        "unit_price": "5",
+                        "amount": "50",
+                        "fee": "1",
+                        "currency": "USD",
+                        "fx_rate": serde_json::Value::Null,
+                        "notes": "Broker note",
+                        "metadata": serde_json::Value::Null,
+                        "source_system": "SNAPTRADE",
+                        "source_record_id": "record-iso-1",
+                        "source_group_id": serde_json::Value::Null,
+                        "idempotency_key": serde_json::Value::Null,
+                        "import_run_id": serde_json::Value::Null,
+                        "is_user_modified": 0,
+                        "needs_review": 1,
+                        "created_at": "2026-01-01T00:00:00Z",
+                        "updated_at": "2026-02-01T00:00:00Z"
+                    }),
                 ),
                 (
                     SyncEntity::BrokerActivityUserPatch,
@@ -11699,7 +13898,7 @@ mod tests {
                 ),
             ])
             .await
-            .expect("the batch isolates the account update");
+            .expect("the batch isolates the activity update");
         assert_eq!(applied, 1, "the patch applies once the culprit is skipped");
 
         let mut conn = get_connection(&pool).expect("conn");
@@ -11800,49 +13999,59 @@ mod tests {
         {
             let mut conn = get_connection(&pool).expect("conn");
             insert_account_for_test(&mut conn, "acc-blame").expect("insert account");
+            insert_goal_for_test(&mut conn, "goal-blame").expect("insert goal");
         }
-        let account_update =
-            |event_id: &str, timestamp: &str, seq: i64, name: &str, platform: &str| {
-                let mut payload = account_payload("acc-blame", platform, None);
-                payload["name"] = serde_json::json!(name);
-                if platform.is_empty() {
-                    payload["platform_id"] = serde_json::Value::Null;
-                }
+        let allocation_update =
+            |event_id: &str, timestamp: &str, seq: i64, share: f64, account: &str| {
                 (
-                    SyncEntity::Account,
-                    "acc-blame".to_string(),
+                    SyncEntity::GoalsAllocation,
+                    "alloc-blame".to_string(),
                     SyncOperation::Update,
                     event_id.to_string(),
                     timestamp.to_string(),
                     seq,
-                    payload,
+                    serde_json::json!({
+                        "id": "alloc-blame",
+                        "goal_id": "goal-blame",
+                        "account_id": account,
+                        "share_percent": share,
+                        "tax_bucket": serde_json::Value::Null,
+                        "created_at": "2026-02-17T00:00:00Z",
+                        "updated_at": timestamp,
+                    }),
                 )
             };
 
-        // The newer update points at a missing platform; the older one, which
+        // The newer update points at a missing account; the older one, which
         // last-writer-wins skips while the newer one is applied, is valid.
         let applied = repo
             .apply_remote_events_lww_batch(vec![
-                account_update(
+                allocation_update(
                     "evt-blame-newer",
                     "2026-02-17T00:00:20Z",
                     1,
-                    "Newer",
-                    "platform-missing-blame",
+                    80.0,
+                    "acc-missing-blame",
                 ),
-                account_update("evt-blame-older", "2026-02-17T00:00:10Z", 2, "Older", ""),
+                allocation_update(
+                    "evt-blame-older",
+                    "2026-02-17T00:00:10Z",
+                    2,
+                    40.0,
+                    "acc-blame",
+                ),
             ])
             .await
             .expect("the batch isolates the invalid update");
 
         assert_eq!(applied, 1, "only the valid update applies");
         let mut conn = get_connection(&pool).expect("conn");
-        let name: String = accounts::table
-            .find("acc-blame")
-            .select(accounts::name)
+        let share: f64 = goals_allocation::table
+            .find("alloc-blame")
+            .select(goals_allocation::share_percent)
             .first(&mut conn)
-            .expect("account");
-        assert_eq!(name, "Older");
+            .expect("allocation");
+        assert_eq!(share, 40.0);
         assert!(repo.has_applied_event("evt-blame-older").expect("applied"));
         assert!(!repo.has_applied_event("evt-blame-newer").expect("applied"));
     }
@@ -11884,5 +14093,428 @@ mod tests {
             .expect("count categories");
         assert_eq!(category_count, 0);
         assert!(!repo.has_applied_event("evt-orphan-iso").expect("applied"));
+    }
+
+    /// This device's own copy of a broker account, as its broker sync made it.
+    fn insert_broker_account_for_test(
+        conn: &mut SqliteConnection,
+        account_id: &str,
+        provider_account_id: &str,
+    ) {
+        insert_account_for_test(conn, account_id).expect("insert account");
+        diesel::update(accounts::table.find(account_id))
+            .set((
+                accounts::provider.eq("SNAPTRADE"),
+                accounts::provider_account_id.eq(provider_account_id),
+            ))
+            .execute(conn)
+            .expect("link broker account");
+    }
+
+    /// An edit another device made to its own copy of a broker account.
+    fn broker_account_event(
+        account_id: &str,
+        provider_account_id: Option<&str>,
+        op: SyncOperation,
+        timestamp: &str,
+        seq: i64,
+    ) -> ReplayBatchEvent {
+        let mut payload = account_payload(account_id, "unused", provider_account_id);
+        payload["platform_id"] = serde_json::Value::Null;
+        (
+            SyncEntity::Account,
+            account_id.to_string(),
+            op,
+            format!("evt-{account_id}-{seq}"),
+            timestamp.to_string(),
+            seq,
+            payload,
+        )
+    }
+
+    async fn apply_one(repo: &AppSyncRepository, event: ReplayBatchEvent) -> bool {
+        let (entity, entity_id, op, event_id, timestamp, seq, payload) = event;
+        repo.apply_remote_event_lww(entity, entity_id, op, event_id, timestamp, seq, payload)
+            .await
+            .expect("apply event")
+    }
+
+    fn count_account_activities(
+        pool: &Arc<Pool<r2d2::ConnectionManager<SqliteConnection>>>,
+        account_id: &str,
+    ) -> i64 {
+        let mut conn = get_connection(pool).expect("conn");
+        activities::table
+            .filter(activities::account_id.eq(account_id))
+            .select(count_star())
+            .first(&mut conn)
+            .expect("count activities")
+    }
+
+    fn stored_account_name(
+        pool: &Arc<Pool<r2d2::ConnectionManager<SqliteConnection>>>,
+        account_id: &str,
+    ) -> String {
+        let mut conn = get_connection(pool).expect("conn");
+        accounts::table
+            .find(account_id)
+            .select(accounts::name)
+            .first(&mut conn)
+            .expect("stored account")
+    }
+
+    fn renamed_broker_account_event(
+        account_id: &str,
+        name: &str,
+        op: SyncOperation,
+        timestamp: &str,
+        seq: i64,
+    ) -> ReplayBatchEvent {
+        let mut event = broker_account_event(account_id, Some("broker-1"), op, timestamp, seq);
+        event.6["name"] = serde_json::json!(name);
+        event
+    }
+
+    #[tokio::test]
+    async fn replay_applies_another_devices_edit_to_this_devices_copy() {
+        let (pool, writer, _dir) = setup_db();
+        let repo = AppSyncRepository::new(pool.clone(), writer);
+        {
+            let mut conn = get_connection(&pool).expect("conn");
+            insert_broker_account_for_test(&mut conn, "acc-b", "broker-1");
+            insert_cash_activity_for_test(&mut conn, "act-b", "acc-b").expect("activity");
+        }
+
+        // The other device renames its own copy, which this device holds as acc-b.
+        let rename = renamed_broker_account_event(
+            "acc-a",
+            "Renamed on A",
+            SyncOperation::Update,
+            "2026-03-01T00:00:10Z",
+            1,
+        );
+        assert!(apply_one(&repo, rename.clone()).await);
+        assert_eq!(count_account_rows(&pool, "acc-a"), 0);
+        assert_eq!(stored_account_name(&pool, "acc-b"), "Renamed on A");
+        assert_eq!(count_account_activities(&pool, "acc-b"), 1);
+        // The conflict clock is kept under this device's id.
+        assert!(repo
+            .get_entity_metadata(SyncEntity::Account, "acc-b")
+            .expect("metadata")
+            .is_some());
+        assert!(repo
+            .get_entity_metadata(SyncEntity::Account, "acc-a")
+            .expect("metadata")
+            .is_none());
+
+        // The same event again changes nothing; an older edit loses to it.
+        assert!(!apply_one(&repo, rename).await);
+        assert!(
+            !apply_one(
+                &repo,
+                renamed_broker_account_event(
+                    "acc-a",
+                    "Older name",
+                    SyncOperation::Update,
+                    "2026-03-01T00:00:05Z",
+                    2,
+                ),
+            )
+            .await
+        );
+        assert_eq!(stored_account_name(&pool, "acc-b"), "Renamed on A");
+
+        // A create from an older version, with another provider name, also
+        // lands on this device's copy.
+        let mut create = renamed_broker_account_event(
+            "acc-a",
+            "Created on A",
+            SyncOperation::Create,
+            "2026-03-01T00:00:20Z",
+            3,
+        );
+        create.6["provider"] = serde_json::json!("PLAID");
+        assert!(apply_one(&repo, create).await);
+        assert_eq!(count_account_rows(&pool, "acc-a"), 0);
+        assert_eq!(stored_account_name(&pool, "acc-b"), "Created on A");
+
+        // A delete names only the other device's id, so this device's account
+        // and its activity stay.
+        apply_one(
+            &repo,
+            broker_account_event(
+                "acc-a",
+                Some("broker-1"),
+                SyncOperation::Delete,
+                "2026-03-01T00:00:40Z",
+                4,
+            ),
+        )
+        .await;
+        assert_eq!(count_account_rows(&pool, "acc-b"), 1);
+        assert_eq!(count_account_activities(&pool, "acc-b"), 1);
+    }
+
+    #[tokio::test]
+    async fn replay_keeps_a_deleted_or_mismatched_account_edit_off_this_devices_copy() {
+        let (pool, writer, _dir) = setup_db();
+        let repo = AppSyncRepository::new(pool.clone(), writer);
+        {
+            let mut conn = get_connection(&pool).expect("conn");
+            insert_broker_account_for_test(&mut conn, "acc-b", "broker-1");
+        }
+        let original_name = stored_account_name(&pool, "acc-b");
+
+        // An event that names one account but carries another's id is refused,
+        // even though its broker account matches this device's copy.
+        let (entity, entity_id, op, event_id, timestamp, seq, mut payload) =
+            renamed_broker_account_event(
+                "acc-a",
+                "Mismatched",
+                SyncOperation::Update,
+                "2026-03-01T00:00:05Z",
+                1,
+            );
+        payload["id"] = serde_json::json!("acc-c");
+        assert!(repo
+            .apply_remote_event_lww(entity, entity_id, op, event_id, timestamp, seq, payload)
+            .await
+            .is_err());
+        assert_eq!(stored_account_name(&pool, "acc-b"), original_name);
+
+        // Once this device has recorded acc-a as deleted, an edit made to it
+        // before the delete and delivered after it stays off this device's copy.
+        apply_one(
+            &repo,
+            broker_account_event(
+                "acc-a",
+                Some("broker-1"),
+                SyncOperation::Delete,
+                "2026-03-01T00:00:40Z",
+                2,
+            ),
+        )
+        .await;
+        assert!(
+            !apply_one(
+                &repo,
+                renamed_broker_account_event(
+                    "acc-a",
+                    "Edited before the delete",
+                    SyncOperation::Update,
+                    "2026-03-01T00:00:10Z",
+                    3,
+                ),
+            )
+            .await
+        );
+        assert_eq!(stored_account_name(&pool, "acc-b"), original_name);
+        assert_eq!(count_account_rows(&pool, "acc-a"), 0);
+    }
+
+    #[tokio::test]
+    async fn replay_skips_an_edit_when_this_device_holds_two_copies() {
+        let (pool, writer, _dir) = setup_db();
+        let repo = AppSyncRepository::new(pool.clone(), writer);
+        {
+            let mut conn = get_connection(&pool).expect("conn");
+            insert_broker_account_for_test(&mut conn, "acc-b", "broker-1");
+            insert_broker_account_for_test(&mut conn, "acc-dup", "broker-1");
+        }
+
+        // Neither copy can be told apart, so the edit adds no third one.
+        assert!(
+            !apply_one(
+                &repo,
+                renamed_broker_account_event(
+                    "acc-a",
+                    "Renamed on A",
+                    SyncOperation::Update,
+                    "2026-03-01T00:00:10Z",
+                    1,
+                ),
+            )
+            .await
+        );
+        assert_eq!(count_account_rows(&pool, "acc-a"), 0);
+        assert_ne!(stored_account_name(&pool, "acc-b"), "Renamed on A");
+        assert_ne!(stored_account_name(&pool, "acc-dup"), "Renamed on A");
+        assert!(repo.has_applied_event("evt-acc-a-1").expect("applied"));
+        assert!(repo
+            .get_entity_metadata(SyncEntity::Account, "acc-a")
+            .expect("metadata")
+            .is_none());
+    }
+
+    #[tokio::test]
+    async fn replay_applies_other_accounts_under_their_own_id() {
+        let (pool, writer, _dir) = setup_db();
+        let repo = AppSyncRepository::new(pool.clone(), writer);
+        {
+            let mut conn = get_connection(&pool).expect("conn");
+            insert_broker_account_for_test(&mut conn, "acc-b", "broker-1");
+            // Two copies already here: an edit to one of them still applies.
+            insert_broker_account_for_test(&mut conn, "acc-dup", "broker-1");
+        }
+
+        let cases = [
+            // This device has the id, though another account shares its broker id.
+            ("acc-dup", Some("broker-1"), "Renamed copy"),
+            // A broker account this device doesn't have.
+            ("acc-new", Some("broker-2"), "New broker account"),
+            // A manual account, and a blank broker id.
+            ("acc-manual", None, "Manual"),
+            ("acc-blank", Some("  "), "Blank broker id"),
+        ];
+        for (seq, (account_id, provider_account_id, name)) in cases.into_iter().enumerate() {
+            let mut event = broker_account_event(
+                account_id,
+                provider_account_id,
+                SyncOperation::Update,
+                "2026-03-01T00:00:10Z",
+                seq as i64 + 1,
+            );
+            event.6["name"] = serde_json::json!(name);
+            assert!(apply_one(&repo, event).await, "{account_id} applies");
+            assert_eq!(stored_account_name(&pool, account_id), name);
+        }
+    }
+
+    #[tokio::test]
+    async fn replay_page_applies_an_edit_to_this_devices_copy() {
+        let (pool, writer, _dir) = setup_db();
+        let repo = AppSyncRepository::new(pool.clone(), writer);
+        {
+            let mut conn = get_connection(&pool).expect("conn");
+            insert_broker_account_for_test(&mut conn, "acc-b", "broker-1");
+            insert_portfolio_for_test(&mut conn, "pf-dup", "Duplicate").expect("portfolio");
+        }
+
+        let applied = repo
+            .apply_remote_events_lww_batch(vec![
+                renamed_broker_account_event(
+                    "acc-a",
+                    "Renamed on A",
+                    SyncOperation::Update,
+                    "2026-03-01T00:00:10Z",
+                    1,
+                ),
+                // A record for the other device's id still has no account to
+                // point at here.
+                (
+                    SyncEntity::PortfolioAccount,
+                    "pfm_pf-dup_acc-a".to_string(),
+                    SyncOperation::Create,
+                    "evt-pfm-dup".to_string(),
+                    "2026-03-01T00:00:11Z".to_string(),
+                    2,
+                    serde_json::json!({
+                        "id": "pfm_pf-dup_acc-a",
+                        "portfolio_id": "pf-dup",
+                        "account_id": "acc-a",
+                        "sort_order": 0,
+                        "created_at": "2026-03-01T00:00:11Z"
+                    }),
+                ),
+                platform_create_event("platform-dup", 3),
+            ])
+            .await
+            .expect("the page applies");
+
+        assert_eq!(applied, 2);
+        assert_eq!(count_account_rows(&pool, "acc-a"), 0);
+        assert_eq!(stored_account_name(&pool, "acc-b"), "Renamed on A");
+        assert_eq!(count_platform_rows(&pool, "platform-dup"), 1);
+        assert!(repo.has_applied_event("evt-acc-a-1").expect("applied"));
+        assert!(!repo.has_applied_event("evt-pfm-dup").expect("applied"));
+    }
+
+    #[tokio::test]
+    async fn replay_page_adds_a_broker_account_after_deleting_the_copy_it_replaces() {
+        let (pool, writer, _dir) = setup_db();
+        let repo = AppSyncRepository::new(pool.clone(), writer);
+        {
+            let mut conn = get_connection(&pool).expect("conn");
+            insert_broker_account_for_test(&mut conn, "acc-b", "broker-1");
+        }
+
+        repo.apply_remote_events_lww_batch(vec![
+            broker_account_event(
+                "acc-b",
+                Some("broker-1"),
+                SyncOperation::Delete,
+                "2026-03-01T00:00:10Z",
+                1,
+            ),
+            broker_account_event(
+                "acc-a",
+                Some("broker-1"),
+                SyncOperation::Update,
+                "2026-03-01T00:00:11Z",
+                2,
+            ),
+        ])
+        .await
+        .expect("the page applies");
+
+        assert_eq!(count_account_rows(&pool, "acc-b"), 0);
+        assert_eq!(count_account_rows(&pool, "acc-a"), 1);
+    }
+
+    #[tokio::test]
+    async fn known_outbox_event_ids_clears_on_snapshot_restore() {
+        let (source_pool, source_writer, _source_dir) = setup_db();
+        let source_repo = AppSyncRepository::new(source_pool, source_writer);
+        let (snapshot_bytes, cursor) = source_repo
+            .export_snapshot_sqlite_image_with_cursor(Vec::new())
+            .await
+            .expect("export snapshot");
+
+        let snap_dir = tempdir().expect("tempdir");
+        let snap_file = snap_dir.path().join("snap.sqlite");
+        std::fs::write(&snap_file, &snapshot_bytes).expect("write snapshot");
+
+        let (pool, writer, _dir) = setup_db();
+        let repo = AppSyncRepository::new(pool, writer.clone());
+        let event_id = "evt-local-sent-1".to_string();
+        let event_id_for_insert = event_id.clone();
+        writer
+            .exec(move |conn| {
+                let mut request = OutboxWriteRequest::new(
+                    SyncEntity::Account,
+                    "acc-local-1",
+                    SyncOperation::Create,
+                    serde_json::json!({ "id": "acc-local-1", "name": "Local" }),
+                );
+                request.event_id = Some(event_id_for_insert);
+                insert_outbox_event(conn, request)?;
+                Ok(())
+            })
+            .await
+            .expect("insert outbox");
+        repo.mark_outbox_sent(vec![event_id.clone()])
+            .await
+            .expect("mark sent");
+
+        let before = repo
+            .known_outbox_event_ids(&[event_id.clone(), "evt-other".to_string()])
+            .expect("query before restore");
+        assert!(before.contains(&event_id));
+        assert!(!before.contains("evt-other"));
+
+        repo.restore_snapshot_tables_from_file(
+            snap_file.to_string_lossy().to_string(),
+            Vec::new(),
+            cursor,
+            "device-local".to_string(),
+            Some(1),
+        )
+        .await
+        .expect("restore snapshot");
+
+        let after = repo
+            .known_outbox_event_ids(&[event_id])
+            .expect("query after restore");
+        assert!(after.is_empty());
     }
 }

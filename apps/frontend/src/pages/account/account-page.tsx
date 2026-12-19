@@ -3,7 +3,7 @@ import { parseLocalDate } from "@/lib/utils";
 import { formatZonedDateKey } from "@/features/spending/lib/timezone";
 import { getContributionLimit, getSnapshots, searchActivities } from "@/adapters";
 import { HistoryChart } from "@/components/history-chart";
-import type { HistoryChartMarkerTone } from "@/components/history-chart-marker";
+import { ReturnPercent } from "@/components/return-percent";
 import { activityMarkerLabel, activityMarkerTone } from "@/pages/asset/asset-history-markers";
 import type { ActivityDetails } from "@/lib/types";
 import {
@@ -12,7 +12,6 @@ import {
   CardHeader,
   CardTitle,
   GainAmount,
-  GainPercent,
   AnimatedToggleGroup,
   IntervalSelector,
   getInitialIntervalData,
@@ -26,6 +25,7 @@ import {
   TooltipProvider,
   TooltipTrigger,
   buttonVariants,
+  type HistoryChartMarkerTone,
 } from "@wealthfolio/ui";
 import { useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -49,11 +49,8 @@ import {
   HoldingType,
   isLiabilityAccountType,
 } from "@/lib/constants";
-import {
-  performanceSummaryReturn,
-  performancePeriodPnl,
-  simpleReturnFromNetContribution,
-} from "@/lib/performance";
+import { isAccountPerformancePending } from "@/lib/backend-error";
+import { accountAllTimeGain, performancePeriodPnl } from "@/lib/performance";
 import { getPerformanceDateRangeForRequest } from "@/lib/performance-date-range";
 import { QueryKeys } from "@/lib/query-keys";
 import { useSettingsContext } from "@/lib/settings-provider";
@@ -79,6 +76,7 @@ import { isConversionActivity } from "@/pages/activity/utils/conversion-counterp
 import { useActivitySearch } from "@/pages/activity/hooks/use-activity-search";
 import { PortfolioUpdateTrigger } from "@/pages/dashboard/portfolio-update-trigger";
 import { HoldingsEditMode } from "@/pages/holdings/components/holdings-edit-mode";
+import { usePerformanceSummary } from "@/pages/performance/hooks/use-performance-summary";
 import { useCalculatePerformanceHistory } from "@/pages/performance/hooks/use-performance-data";
 import { useQuery } from "@tanstack/react-query";
 import type { SortingState } from "@tanstack/react-table";
@@ -380,6 +378,7 @@ const AccountPage = () => {
           label: acc.name,
           currency: acc.currency,
           accountType: acc.accountType,
+          platformId: acc.platformId,
           restrictionLevel: getActivityRestrictionLevel(acc),
         })),
     [accounts],
@@ -406,7 +405,7 @@ const AccountPage = () => {
   // In TRANSACTIONS mode, fetch activity dates for markers (snapshot dates include
   // carry-forward days with no activities, so we need actual activity dates instead)
   const { data: activityMarkerTypes } = useQuery<Map<string, Set<ActivityType>>, Error>({
-    queryKey: ["activities", "markerTypes", id, snapshotDateFrom, snapshotDateTo],
+    queryKey: ["activities", "markerTypes", id, snapshotDateFrom, snapshotDateTo, appTimezone],
     queryFn: async () => {
       const response = await searchActivities(
         0,
@@ -417,7 +416,9 @@ const AccountPage = () => {
       );
       const types = new Map<string, Set<ActivityType>>();
       response.data.forEach((a) => {
-        const d = (typeof a.date === "string" ? a.date : a.date.toISOString()).split("T")[0];
+        // The day the backend filtered by, in the configured time zone.
+        const d = toDateKey(a.date, appTimezone);
+        if (!d) return;
         if (!types.has(d)) types.set(d, new Set());
         types.get(d)!.add(a.activityType);
       });
@@ -495,15 +496,19 @@ const AccountPage = () => {
   const {
     data: performanceResponse,
     isLoading: isPerformanceHistoryLoading,
+    isRecalculating,
     hasErrors: hasPerformanceError,
     errorMessages: performanceErrorMessages,
   } = useCalculatePerformanceHistory({
+    reportingCurrency: "account",
     selectedItems: accountTrackedItem ? [accountTrackedItem] : [],
     dateRange: performanceDateRange,
     trackingMode: isHoldingsMode ? "HOLDINGS" : "TRANSACTIONS",
   });
 
-  const accountPerformance = performanceResponse?.[0] || null;
+  const history = performanceResponse?.[0];
+  const accountPerformance =
+    history && history.scope.currency === account?.currency ? history : null;
 
   const { valuationHistory, isLoading: isValuationHistoryLoading } = useValuationHistory(
     dateRange,
@@ -625,20 +630,31 @@ const AccountPage = () => {
     );
   }, [appTimezone, cashAuditActivities, selectedCashAuditTarget]);
 
-  const frontendGainLossAmount = performancePeriodPnl(accountPerformance);
-  const frontendSummaryReturn = performanceSummaryReturn(accountPerformance);
-  const allTimeReturnAmount =
-    metricsValuation && isValuationComplete(metricsValuation.valueStatus)
-      ? metricsValuation.totalValue - metricsValuation.netContribution
+  const isAllTime = performanceDateRange === undefined;
+  // The side panel always covers inception. ALL already has the same result.
+  const needsSummary = !isAllTime && !isHoldingsMode && supportsPerformance;
+  const { data: lifetimeSummary, error: summaryError } = usePerformanceSummary({
+    reportingCurrency: "account",
+    itemId: account?.id ?? "",
+    enabled: needsSummary,
+  });
+  const summaryPending = needsSummary && isAccountPerformancePending(summaryError);
+  const validSummary =
+    needsSummary &&
+    (!summaryError || summaryPending) &&
+    lifetimeSummary?.scope?.currency === account?.currency
+      ? lifetimeSummary
       : null;
-  const allTimeSimpleReturn = simpleReturnFromNetContribution(
-    allTimeReturnAmount,
-    metricsValuation?.netContribution,
-  );
-  const gainLossAmountToDisplay =
-    selectedIntervalCode === "ALL" && !isHoldingsMode
-      ? allTimeReturnAmount
-      : frontendGainLossAmount;
+  const lifetime = isAllTime ? accountPerformance : validSummary;
+  const allTimePerformance = supportsPerformance ? lifetime : undefined;
+  const showAllTime = isAllTime && !isHoldingsMode;
+  const gainLossAmountToDisplay = showAllTime
+    ? accountAllTimeGain(metricsValuation, allTimePerformance)
+    : performancePeriodPnl(accountPerformance);
+  const accountReturnResult =
+    showAllTime && metricsValuation && !isValuationComplete(metricsValuation.valueStatus)
+      ? null
+      : accountPerformance;
   const displayedValueCurrency =
     account?.currency ??
     currentAccountValuation?.accountCurrency ??
@@ -659,14 +675,6 @@ const AccountPage = () => {
     !isCurrentValuationLoading &&
     (!isValuationComplete(currentAccountValuation?.accountValueStatus) ||
       (!currentAccountValuation && Boolean(currentValuationError)));
-  const performanceCurrency = accountPerformance?.scope.currency ?? baseCurrency;
-  const gainLossCurrencyToDisplay =
-    selectedIntervalCode === "ALL" && !isHoldingsMode
-      ? displayedValueCurrency
-      : performanceCurrency;
-  const showGainLossCurrency =
-    gainLossCurrencyToDisplay.toUpperCase() !== displayedValueCurrency.toUpperCase();
-
   const chartData: HistoryChartData[] = useMemo(() => {
     if (!valuationHistory) return [];
     // A day the engine could not fully convert carries a partial value; it
@@ -687,26 +695,6 @@ const AccountPage = () => {
     setSelectedIntervalCode(code);
   };
 
-  const percentageToDisplay = useMemo(() => {
-    // Holdings mode has no transaction cash-flow history, so show value return.
-    if (isHoldingsMode) {
-      return frontendSummaryReturn;
-    }
-    if (selectedIntervalCode === "ALL") {
-      return allTimeSimpleReturn;
-    }
-    if (accountPerformance) {
-      return performanceSummaryReturn(accountPerformance);
-    }
-    return null;
-  }, [
-    accountPerformance,
-    selectedIntervalCode,
-    frontendSummaryReturn,
-    allTimeSimpleReturn,
-    isHoldingsMode,
-  ]);
-
   const handleAccountSwitch = (selectedAccount: Account) => {
     navigate(`/accounts/${selectedAccount.id}`);
     setDesktopSelectorOpen(false);
@@ -726,6 +714,7 @@ const AccountPage = () => {
         handleDelete={handleActivityDelete}
         onDuplicate={handleActivityDuplicate}
         onAdd={() => navigate(`/activities/manage?account=${id}`)}
+        onImport={() => navigate(`/import?account=${id}`)}
         onLoadMore={accountActivitiesSearch.fetchNextPage}
         hasNextPage={accountActivitiesSearch.hasNextPage}
         isFetching={accountActivitiesSearch.isFetching}
@@ -749,6 +738,7 @@ const AccountPage = () => {
         handleEdit={handleActivityEdit}
         handleDelete={handleActivityDelete}
         onAdd={() => navigate(`/activities/manage?account=${id}`)}
+        onImport={() => navigate(`/import?account=${id}`)}
         onLoadMore={accountActivitiesSearch.fetchNextPage}
         hasNextPage={accountActivitiesSearch.hasNextPage}
         isFetching={accountActivitiesSearch.isFetching}
@@ -1070,12 +1060,14 @@ const AccountPage = () => {
               <Card className="col-span-1 overflow-hidden lg:col-span-2">
                 <CardHeader className="flex flex-row items-center justify-between space-y-0">
                   <CardTitle className="text-md">
-                    <PortfolioUpdateTrigger
-                      lastCalculatedAt={displayedSourceDataAsOf}
-                      notices={displayedValuationNotices}
-                    >
-                      <div className="flex items-start gap-2">
-                        <div>
+                    <div className="flex items-start gap-2">
+                      <div>
+                        {/* Only the value opens the update card on hover: the
+                            return below opens its own popover, as on the Dashboard. */}
+                        <PortfolioUpdateTrigger
+                          lastCalculatedAt={displayedSourceDataAsOf}
+                          notices={displayedValuationNotices}
+                        >
                           <div className="pt-3 text-xl font-bold">
                             {isCurrentValuationLoading ? (
                               <Skeleton className="h-8 w-36" />
@@ -1096,42 +1088,37 @@ const AccountPage = () => {
                               />
                             )}
                           </div>
-                          {!hasPerformanceError && (
-                            // One line tall in every state: the animated gain is taller than
-                            // a line of text, so loading it in place of N/A, or hiding
-                            // balances, would move the page below.
-                            <div
-                              data-testid="account-gain-row"
-                              className="flex h-5 items-center gap-2 text-sm"
-                            >
-                              {gainLossAmountToDisplay == null ? (
-                                <span className="text-muted-foreground text-sm font-light">
-                                  {t("account:not_available")}
-                                </span>
-                              ) : (
-                                <GainAmount
-                                  className="text-sm font-light"
-                                  value={gainLossAmountToDisplay}
-                                  currency={gainLossCurrencyToDisplay}
-                                  displayCurrency={showGainLossCurrency}
-                                />
-                              )}
-                              {percentageToDisplay == null ? (
-                                <span className="text-muted-foreground bg-foreground/10 rounded-md px-2 py-px text-xs font-light">
-                                  {t("account:not_available")}
-                                </span>
-                              ) : (
-                                <GainPercent
-                                  value={percentageToDisplay}
-                                  variant="badge"
-                                  className="text-xs"
-                                />
-                              )}
-                            </div>
-                          )}
-                        </div>
+                        </PortfolioUpdateTrigger>
+                        {!hasPerformanceError && (
+                          // One line tall in every state: the animated gain is taller than
+                          // a line of text, so loading it in place of N/A, or hiding
+                          // balances, would move the page below.
+                          <div
+                            data-testid="account-gain-row"
+                            className="flex h-5 items-center gap-2 text-sm"
+                          >
+                            {gainLossAmountToDisplay == null ? (
+                              <span className="text-muted-foreground text-sm font-light">
+                                {t("account:not_available")}
+                              </span>
+                            ) : (
+                              <GainAmount
+                                className="text-sm font-light"
+                                value={gainLossAmountToDisplay}
+                                currency={displayedValueCurrency}
+                                displayCurrency={false}
+                              />
+                            )}
+                            <ReturnPercent
+                              result={accountReturnResult}
+                              variant="badge"
+                              className="text-xs"
+                              unavailableClassName="bg-foreground/10 rounded-md px-2 py-px text-xs font-light"
+                            />
+                          </div>
+                        )}
                       </div>
-                    </PortfolioUpdateTrigger>
+                    </div>
                   </CardTitle>
                   <div className="-mt-3 flex items-center gap-1 self-start">
                     <PrivacyToggle />
@@ -1207,15 +1194,19 @@ const AccountPage = () => {
                 <AccountMetrics
                   valuation={metricsValuation}
                   performance={accountPerformance}
+                  allTimePerformance={allTimePerformance}
                   cashCurrencySplit={liveCurrentValuation?.summary.cashCurrencySplit}
                   className="min-h-0 grow"
                   compact={showContributionLimitCard}
                   isLoading={isLoading}
                   isPerformanceLoading={isPerformanceHistoryLoading}
+                  isRecalculating={isRecalculating || summaryPending}
                   performanceError={hasPerformanceError ? performanceErrorMessages[0] : undefined}
                   hideBalanceEdit={isHoldingsMode || isLiabilityAccount}
                   balanceEditDisabled={isCurrentValuationLoading || Boolean(currentValuationError)}
                   isHoldingsMode={isHoldingsMode}
+                  isAllTime={isAllTime}
+                  accountName={account?.name}
                   balanceLabel={
                     isLiabilityAccount ? t("account:balance_label") : t("account:cash_balance")
                   }

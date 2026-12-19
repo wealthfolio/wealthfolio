@@ -39,6 +39,7 @@ mod tests {
         total: Decimal,
     ) -> DailyAccountValuation {
         DailyAccountValuation {
+            account_performance: None,
             id: format!("{account}_{}", date(day)),
             account_id: account.to_string(),
             valuation_date: date(day),

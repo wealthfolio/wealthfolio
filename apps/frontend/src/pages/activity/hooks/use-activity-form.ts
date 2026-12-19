@@ -202,6 +202,7 @@ export function useActivityForm({
           const data = formData as ConversionFormValues;
           const account = accounts.find((a) => a.value === data.accountId);
           const { leaving, arriving } = conversionRows(data, account?.currency);
+          const description = data.description;
           if (isEditing && activity?.id) {
             const editsLeaving = isLeavingConversionRow(activity);
             const leavingId = editsLeaving ? activity.id : activity.counterpartActivityId;
@@ -222,8 +223,19 @@ export function useActivityForm({
               : [activity.counterpartDate, activity.date];
             const result = await saveActivitiesMutation.mutateAsync({
               updates: [
-                { ...leaving, id: leavingId, ...ownTime(leavingTime) } as ActivityUpdate,
-                { ...arriving, id: arrivingId, ...ownTime(arrivingTime) } as ActivityUpdate,
+                {
+                  ...leaving,
+                  // Only the row the form opened on: the other keeps its own text.
+                  ...(editsLeaving && { description }),
+                  id: leavingId,
+                  ...ownTime(leavingTime),
+                } as ActivityUpdate,
+                {
+                  ...arriving,
+                  ...(!editsLeaving && { description }),
+                  id: arrivingId,
+                  ...ownTime(arrivingTime),
+                } as ActivityUpdate,
               ],
             });
             // The bulk save closes the sheet after a create; an edit closes it here.
@@ -233,8 +245,8 @@ export function useActivityForm({
           const sourceGroupId = generateId("wf-conversion");
           await saveActivitiesMutation.mutateAsync({
             creates: [
-              { ...leaving, sourceGroupId } as ActivityCreate,
-              { ...arriving, sourceGroupId } as ActivityCreate,
+              { ...leaving, description, sourceGroupId } as ActivityCreate,
+              { ...arriving, description, sourceGroupId } as ActivityCreate,
             ],
           });
           return;
@@ -286,6 +298,7 @@ export function useActivityForm({
                 sourceCurrency,
                 destinationCurrency,
                 notes: transferData.comment ?? null,
+                description: transferData.description,
                 transferMode: "cash",
               });
               return;
@@ -303,6 +316,7 @@ export function useActivityForm({
               symbolQuoteCcy,
               symbolInstrumentType,
               assetMetadata,
+              description,
               ...sharedFields
             } = formPayload as {
               assetId?: string;
@@ -312,6 +326,7 @@ export function useActivityForm({
               quoteMode?: string;
               symbolQuoteCcy?: string;
               symbolInstrumentType?: string;
+              description?: string;
               assetMetadata?: {
                 name?: string;
                 kind?: string;
@@ -346,6 +361,8 @@ export function useActivityForm({
 
               const transferOutActivity: ActivityUpdate = {
                 ...sharedFields,
+                // Only the leg the form opened on: the other keeps its own text.
+                ...(activity?.id === transferOutId && { description }),
                 id: transferOutId,
                 accountId: transferData.fromAccountId,
                 activityType: ActivityType.TRANSFER_OUT,
@@ -355,6 +372,7 @@ export function useActivityForm({
 
               const transferInActivity: ActivityUpdate = {
                 ...sharedFields,
+                ...(activity?.id === transferInId && { description }),
                 id: transferInId,
                 accountId: transferData.toAccountId,
                 activityType: ActivityType.TRANSFER_IN,
@@ -374,6 +392,7 @@ export function useActivityForm({
             // Create TRANSFER_OUT on source account (no fxRate - activity currency = account currency)
             const transferOutActivity: ActivityCreate = {
               ...sharedFields,
+              description,
               accountId: transferData.fromAccountId,
               activityType: ActivityType.TRANSFER_OUT,
               currency: fromAccount?.currency,
@@ -384,6 +403,7 @@ export function useActivityForm({
             // Create TRANSFER_IN on destination account (fxRate applies if currencies differ)
             const transferInActivity: ActivityCreate = {
               ...sharedFields,
+              description,
               accountId: transferData.toAccountId,
               activityType: ActivityType.TRANSFER_IN,
               currency: toAccount?.currency,

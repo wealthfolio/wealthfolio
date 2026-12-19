@@ -22,6 +22,7 @@ export type ScopeKey =
   | "classification:write"
   | "categorization:write"
   | "market-data:write"
+  | "market-data:configure"
   | "accounts:write"
   | "holdings:write";
 
@@ -51,6 +52,7 @@ export const SCOPES: ScopeMeta[] = [
   { key: "categorization:write", i18n: "categorization_write", group: "write" },
   { key: "accounts:write", i18n: "accounts_write", group: "write" },
   { key: "market-data:write", i18n: "market_data_write", group: "write" },
+  { key: "market-data:configure", i18n: "market_data_configure", group: "write" },
   { key: "spending:write", i18n: "spending_write", group: "write" },
   { key: "budget:write", i18n: "budget_write", group: "write" },
   { key: "holdings:write", i18n: "holdings_write", group: "write" },

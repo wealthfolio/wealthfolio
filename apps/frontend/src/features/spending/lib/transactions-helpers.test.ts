@@ -5,6 +5,7 @@ import {
   getTransactionDisplay,
   getTransferLinkStatus,
   groupRowsByDay,
+  hasPayee,
   netSummary,
   isTransferCashActivity,
   toRowVM,
@@ -40,6 +41,16 @@ describe("spending transaction helpers", () => {
 
     expect(isTransferCashActivity(activity)).toBe(true);
     expect(getTransferLinkStatus(activity)).toBe("unlinked");
+  });
+
+  it("gives no payee to a linked transfer leg, also one into savings", () => {
+    const transfer = (cashFlowBucket: CashActivity["cashFlowBucket"], sourceGroupId?: string) =>
+      cashActivity({ activityType: "TRANSFER_OUT", cashFlowBucket, sourceGroupId });
+
+    expect(hasPayee(transfer("neutral", "group-1"))).toBe(false);
+    expect(hasPayee(transfer("saving", "group-1"))).toBe(false);
+    expect(hasPayee(transfer("saving"))).toBe(true);
+    expect(hasPayee(transfer("spending"))).toBe(true);
   });
 
   it("does not expose transfer link status for non-transfer effective types", () => {

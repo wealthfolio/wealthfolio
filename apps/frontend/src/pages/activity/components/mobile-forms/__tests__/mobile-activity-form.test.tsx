@@ -41,12 +41,19 @@ vi.mock("@wealthfolio/ui/components/ui/sheet", () => ({
   }: {
     children: ReactNode;
     open?: boolean;
-    onOpenChange?: (open: boolean) => void;
+    onOpenChange?: (open: boolean, details?: { reason: string; cancel: () => void }) => void;
   }) =>
     open ? (
       <>
         <button type="button" onClick={() => onOpenChange?.(false)}>
           Close sheet
+        </button>
+        {/* The sheet's Escape, which Android's Back sends. */}
+        <button
+          type="button"
+          onClick={() => onOpenChange?.(false, { reason: "escape-key", cancel: () => undefined })}
+        >
+          Escape sheet
         </button>
         {children}
       </>
@@ -221,7 +228,7 @@ function activity(activityType: ActivityType): Partial<ActivityDetails> {
     activityType,
     accountId: "acc_1",
     currency: "USD",
-    date: new Date("2026-01-15T00:00:00Z"),
+    date: "2026-01-15T00:00:00Z",
   };
 }
 
@@ -278,6 +285,49 @@ describe("MobileActivityForm reclassification", () => {
       expect(screen.getByTestId("details-step")).toHaveTextContent(activityType);
     },
   );
+});
+
+describe("Escape on the steps of a new activity", () => {
+  it("goes back from the details step to the type step, keeping the sheet open", async () => {
+    const user = userEvent.setup();
+    const onClose = vi.fn();
+    render(<MobileActivityForm accounts={accounts} open onClose={onClose} />);
+    await user.click(screen.getByRole("radio", { name: /^Buy\b/i }));
+    await user.click(screen.getByRole("button", { name: /Next/i }));
+    await screen.findByTestId("details-step");
+
+    await user.click(screen.getByRole("button", { name: "Escape sheet" }));
+    expect(await screen.findByText("Select Transaction Type")).toBeInTheDocument();
+    expect(screen.queryByTestId("details-step")).not.toBeInTheDocument();
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
+  it("does not go back a step while a save runs, closing as before", async () => {
+    const user = userEvent.setup();
+    const onClose = vi.fn();
+    savePairMutation.isPending = true;
+    try {
+      render(<MobileActivityForm accounts={accounts} open onClose={onClose} />);
+      await user.click(screen.getByRole("radio", { name: /^Buy\b/i }));
+      await user.click(screen.getByRole("button", { name: /Next/i }));
+      await screen.findByTestId("details-step");
+
+      await user.click(screen.getByRole("button", { name: "Escape sheet" }));
+      expect(onClose).toHaveBeenCalled();
+    } finally {
+      savePairMutation.isPending = false;
+    }
+  });
+
+  it("closes the sheet from the type step", async () => {
+    const user = userEvent.setup();
+    const onClose = vi.fn();
+    render(<MobileActivityForm accounts={accounts} open onClose={onClose} />);
+    await user.click(screen.getByRole("radio", { name: /^Buy\b/i }));
+
+    await user.click(screen.getByRole("button", { name: "Escape sheet" }));
+    await waitFor(() => expect(onClose).toHaveBeenCalled());
+  });
 });
 
 describe("MobileActivityForm conversions", () => {
@@ -344,7 +394,7 @@ describe("mobile linked transfer edits", () => {
             transferInId: "pair-in",
             sourceRecordId: "provider-record",
             sourceGroupId: "wf-transfer-pair",
-            date: new Date("2026-01-18T00:00:00Z"),
+            date: "2026-01-18T00:00:00Z",
             comment: "Original reference",
           }}
         />,
@@ -701,7 +751,7 @@ describe("saved charges on a phone edit", () => {
           fee: "5",
           transferOutId: "pair-out",
           transferInId: "pair-in",
-          date: new Date("2026-01-18T00:00:00Z"),
+          date: "2026-01-18T00:00:00Z",
         }}
       />,
     );
@@ -712,6 +762,29 @@ describe("saved charges on a phone edit", () => {
     const { updates } = noopMutation.mutateAsync.mock.calls[0][0];
     expect(updates.map((leg: { id: string }) => leg.id)).toEqual(["pair-out", "pair-in"]);
     for (const leg of updates) expect(leg.fee).toBeUndefined();
+  });
+
+  it.each([
+    ["drops a note that repeats the description", undefined, null],
+    ["keeps it on a grouped row", "pair", "CARD TESCO 3021"],
+  ])("%s when saving", async (_, sourceGroupId, comment) => {
+    noopMutation.mutateAsync.mockReset().mockResolvedValue({});
+    const user = userEvent.setup();
+    const text = "CARD TESCO 3021";
+    renderForm({
+      ...activity(ActivityType.DEPOSIT),
+      amount: "100",
+      comment: text,
+      description: text,
+      sourceGroupId,
+    });
+
+    await user.click(screen.getByRole("button", { name: "Update Activity" }));
+    await waitFor(() =>
+      expect(noopMutation.mutateAsync).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({ id: "act_1", description: text, comment }),
+      ),
+    );
   });
 
   it("opens a saved charge with its value", () => {

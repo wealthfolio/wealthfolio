@@ -14,6 +14,7 @@ import {
   isSecuritiesTransfer,
   isSplitActivity,
   localizeActivitySubtypeName,
+  activityTexts,
 } from "@/lib/activity-utils";
 import { ActivityType, getExchangeDisplayName } from "@/lib/constants";
 import { formatOptionSubtitle, parseOccSymbol } from "@/lib/occ-symbol";
@@ -135,8 +136,12 @@ interface ActivityTableProps {
   handleDelete: (activity: ActivityDetails) => void;
   onLinkTransfer?: (activity: ActivityDetails) => void;
   onUnlinkTransfer?: (activity: ActivityDetails) => void;
+  /** Each account's type by id, for the row menu's card actions. */
+  accountTypeById?: ReadonlyMap<string, string>;
   filtersActive?: boolean;
   onAdd?: () => void;
+  /** Show an "Import from file" button next to the add button when there are no activities. */
+  onImport?: () => void;
   /** Show a "Connect Account" button next to the add button when there are no activities. */
   showConnectAccountLink?: boolean;
   onClearFilters?: () => void;
@@ -157,8 +162,10 @@ export const ActivityTable = ({
   handleDelete,
   onLinkTransfer,
   onUnlinkTransfer,
+  accountTypeById,
   filtersActive = false,
   onAdd,
+  onImport,
   showConnectAccountLink = false,
   onClearFilters,
   onLoadMore,
@@ -248,9 +255,10 @@ export const ActivityTable = ({
           const isOptionActivity = instrumentType === "OPTION";
           const parsedOption = isOptionActivity ? parseOccSymbol(symbol) : null;
 
-          // For cash activities, surface the payee/merchant from notes when available
-          // (e.g., "AMAZON*MARKETPLACE" instead of just "Cash").
-          const cashPayee = isCash ? (row.original.comment ?? "").trim() : "";
+          // For cash activities, surface the statement's text when available
+          // (e.g., "AMAZON*MARKETPLACE" instead of just "Cash"), else the note.
+          const texts = activityTexts(row.original.description, row.original.comment);
+          const cashPayee = isCash ? (texts.description ?? texts.note ?? "") : "";
           const displaySymbol = isCash
             ? cashPayee || t("activity:table.cash")
             : parsedOption
@@ -801,6 +809,7 @@ export const ActivityTable = ({
               onDuplicate={handleDuplicate}
               onLinkTransfer={onLinkTransfer}
               onUnlinkTransfer={onUnlinkTransfer}
+              accountType={accountTypeById?.get(row.original.accountId)}
               hoverReveal
             />
           );
@@ -818,6 +827,7 @@ export const ActivityTable = ({
       handleDuplicate,
       onLinkTransfer,
       onUnlinkTransfer,
+      accountTypeById,
       amountFormatting,
       showsCashBalance,
       symbolExchangeCountMap,
@@ -924,7 +934,7 @@ export const ActivityTable = ({
 
   if (!hasRows && !isLoading) {
     return (
-      <div className="flex h-full flex-col">
+      <div className="flex h-full flex-col py-16">
         <Empty>
           <EmptyHeader>
             <EmptyMedia variant="icon">
@@ -948,8 +958,14 @@ export const ActivityTable = ({
               <div className="flex flex-col items-center gap-3 sm:flex-row">
                 <Button onClick={onAdd}>
                   <Icons.Plus className="me-2 h-4 w-4" aria-hidden="true" />
-                  {t("activity:add_activity")}
+                  {t("activity:add_transaction")}
                 </Button>
+                {onImport && (
+                  <Button variant="outline" onClick={onImport}>
+                    <Icons.Import className="me-2 h-4 w-4" aria-hidden="true" />
+                    {t("activity:page.import_from_csv")}
+                  </Button>
+                )}
                 {showConnectAccountLink && (
                   <Link
                     to={connectPagePath("activities_empty")}

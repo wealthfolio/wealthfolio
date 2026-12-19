@@ -323,3 +323,28 @@ it("wraps the explanation and truncates only a backup name", async () => {
   expect(screen.getByText("Selected cloud backup")).toHaveClass("truncate");
   await screen.findByText(copy.backup_destination_encrypted);
 });
+
+it("goes back from the preview to choosing the file on a phone's Escape", async () => {
+  const innerWidth = window.innerWidth;
+  Object.defineProperty(window, "innerWidth", { value: 390, configurable: true });
+  try {
+    const { close } = mount("backup.wfbackup");
+    fireEvent.click(screen.getByRole("button", { name: copy.recovery_inspect }));
+    await screen.findByRole("button", { name: copy.backup_restore_title });
+
+    fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" });
+    expect(await screen.findByRole("button", { name: copy.recovery_inspect })).toBeInTheDocument();
+    expect(close).not.toHaveBeenCalled();
+  } finally {
+    Object.defineProperty(window, "innerWidth", { value: innerWidth, configurable: true });
+  }
+});
+
+it("still closes from the preview on a desktop's Escape", async () => {
+  const { close } = mount("backup.wfbackup");
+  fireEvent.click(screen.getByRole("button", { name: copy.recovery_inspect }));
+  await screen.findByRole("button", { name: copy.backup_restore_title });
+
+  fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" });
+  await waitFor(() => expect(close).toHaveBeenCalled());
+});

@@ -25,7 +25,11 @@ struct Grant {
 /// Owners are authenticated web session IDs or the native main window identity.
 /// A web scope selector is never authorization without its authenticated owner.
 #[derive(Default)]
-pub struct ProfileSessions(Mutex<HashMap<String, Grant>>, Mutex<HashMap<String, u64>>);
+pub struct ProfileSessions(
+    Mutex<HashMap<String, Grant>>,
+    Mutex<HashMap<String, u64>>,
+    Mutex<Vec<Uuid>>,
+);
 
 impl ProfileSessions {
     pub fn issue(
@@ -63,9 +67,48 @@ impl ProfileSessions {
             .get(owner)
             .is_some_and(|g| g.protected && g.activity.elapsed() >= PROFILE_IDLE_TIMEOUT)
         {
-            grants.remove(owner);
+            if let Some(removed) = grants.remove(owner) {
+                self.record_if_no_active_grant(&grants, removed.session.profile_id);
+            }
         }
         Ok(grants.get(owner).map(|g| g.session.clone()))
+    }
+
+    /// Sweep any idle-expired protected grants and drain profile IDs whose
+    /// last active grant expired so runtimes can clear transient secrets (e.g. pairing).
+    pub fn take_expired_profiles(&self) -> Vec<Uuid> {
+        if let Ok(mut grants) = self.0.lock() {
+            let expired_owners: Vec<String> = grants
+                .iter()
+                .filter(|(_, g)| g.protected && g.activity.elapsed() >= PROFILE_IDLE_TIMEOUT)
+                .map(|(owner, _)| owner.clone())
+                .collect();
+            for owner in expired_owners {
+                if let Some(removed) = grants.remove(&owner) {
+                    self.record_if_no_active_grant(&grants, removed.session.profile_id);
+                }
+            }
+        }
+        let mut drained = self
+            .2
+            .lock()
+            .map(|mut expired| std::mem::take(&mut *expired))
+            .unwrap_or_default();
+        drained.sort_unstable();
+        drained.dedup();
+        drained
+    }
+
+    fn record_if_no_active_grant(&self, grants: &HashMap<String, Grant>, profile_id: Uuid) {
+        let still_open = grants.values().any(|g| {
+            g.session.profile_id == profile_id
+                && (!g.protected || g.activity.elapsed() < PROFILE_IDLE_TIMEOUT)
+        });
+        if !still_open {
+            if let Ok(mut expired) = self.2.lock() {
+                expired.push(profile_id);
+            }
+        }
     }
 
     pub fn admit(&self, owner: &str, scope: Uuid) -> ProfileResult<ProfileSession> {
@@ -155,7 +198,9 @@ impl ProfileSessions {
             return Ok(false);
         }
         *revisions.entry(owner.into()).or_default() += 1;
-        grants.remove(owner);
+        if let Some(removed) = grants.remove(owner) {
+            self.record_if_no_active_grant(&grants, removed.session.profile_id);
+        }
         Ok(true)
     }
 
@@ -239,6 +284,23 @@ mod tests {
     }
 
     #[test]
+    fn protected_sessions_expire_after_idle_even_without_a_lock() {
+        let sessions = ProfileSessions::default();
+        sessions
+            .issue("native", Uuid::new_v4(), true, None)
+            .unwrap();
+        assert!(sessions.current("native").unwrap().is_some());
+        sessions
+            .0
+            .lock()
+            .unwrap()
+            .get_mut("native")
+            .unwrap()
+            .activity = Instant::now() - PROFILE_IDLE_TIMEOUT;
+        assert!(sessions.current("native").unwrap().is_none());
+    }
+
+    #[test]
     fn expired_activity_cannot_unlock_a_session() {
         let sessions = ProfileSessions::default();
         let session = sessions
@@ -279,5 +341,42 @@ mod tests {
         assert!(sessions
             .rotate("browser", recovered.scope_id, Some(Uuid::new_v4()))
             .is_err());
+    }
+
+    #[test]
+    fn idle_expired_protected_grants_are_reported_once_for_runtime_cleanup() {
+        let sessions = ProfileSessions::default();
+        let profile_id = Uuid::new_v4();
+        let first = sessions.issue("tab-a", profile_id, true, None).unwrap();
+        let second = sessions.issue("tab-b", profile_id, true, None).unwrap();
+
+        // Expiring tab-a while tab-b is still active must NOT clear the profile runtime yet.
+        sessions
+            .0
+            .lock()
+            .unwrap()
+            .get_mut("tab-a")
+            .unwrap()
+            .activity = Instant::now() - PROFILE_IDLE_TIMEOUT;
+        assert!(matches!(
+            sessions.admit("tab-a", first.scope_id),
+            Err(ProfileError::Locked)
+        ));
+        assert!(sessions.take_expired_profiles().is_empty());
+
+        // Once the last active grant expires, admit rejects AND take_expired_profiles reports it once.
+        sessions
+            .0
+            .lock()
+            .unwrap()
+            .get_mut("tab-b")
+            .unwrap()
+            .activity = Instant::now() - PROFILE_IDLE_TIMEOUT;
+        assert!(matches!(
+            sessions.admit("tab-b", second.scope_id),
+            Err(ProfileError::Locked)
+        ));
+        assert_eq!(sessions.take_expired_profiles(), vec![profile_id]);
+        assert!(sessions.take_expired_profiles().is_empty());
     }
 }

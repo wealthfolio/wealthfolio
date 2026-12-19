@@ -1601,6 +1601,104 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn incremental_sync_resumes_only_for_active_fx_after_reconciliation() {
+        use wealthfolio_core::quotes::{
+            AssetSkipReason, MarketDataClient, QuoteService, QuoteServiceTrait, QuoteSyncService,
+            QuoteSyncServiceTrait, QuoteSyncState, SyncCategory, SyncMode, SyncStateStore,
+        };
+        let (repo, _temp) = create_test_repository().await;
+        let mut conn = get_connection(&repo.pool).unwrap();
+        diesel::sql_query("UPDATE market_data_providers SET enabled=0")
+            .execute(&mut conn)
+            .unwrap();
+        diesel::sql_query(
+            "INSERT INTO assets (id,kind,quote_mode,quote_ccy,instrument_type,instrument_symbol,is_active)
+             VALUES ('CNYUSD','FX','MARKET','USD','FX','CNY',1),
+                    ('EURUSD','FX','MARKET','USD','FX','EUR',0)",
+        )
+        .execute(&mut conn)
+        .unwrap();
+        drop(conn);
+
+        let repo = Arc::new(repo);
+        let states = Arc::new(crate::market_data::QuoteSyncStateRepository::new(
+            repo.pool.clone(),
+            repo.writer.clone(),
+        ));
+        let assets = Arc::new(crate::assets::AssetRepository::new(
+            repo.pool.clone(),
+            repo.writer.clone(),
+        ));
+        let activities = Arc::new(crate::activities::ActivityRepository::new(
+            repo.pool.clone(),
+            repo.writer.clone(),
+        ));
+        let quotes = QuoteService::new(
+            repo.clone(),
+            states.clone(),
+            repo.clone(),
+            assets.clone(),
+            activities.clone(),
+            Arc::new(NoSecrets),
+        )
+        .await
+        .unwrap();
+        let client = MarketDataClient::new_with_extra(
+            Arc::new(NoSecrets),
+            vec![],
+            vec![Arc::new(ShortHistoryProvider::default())],
+        )
+        .await
+        .unwrap();
+        let sync = QuoteSyncService::new(
+            Arc::new(tokio::sync::RwLock::new(client)),
+            repo.clone(),
+            states.clone(),
+            assets,
+            activities,
+        );
+
+        // Both pairs closed beyond the grace period. ShortHistoryProvider has one later quote.
+        let closed = NaiveDate::from_ymd_opt(2018, 12, 1).unwrap();
+        for id in ["CNYUSD", "EURUSD"] {
+            let mut state = QuoteSyncState::new(id.into(), "YAHOO".into());
+            state.mark_synced();
+            state.mark_closed(closed);
+            states.upsert(&state).await.unwrap();
+        }
+        repo.save_quote(&quote_with_source("CNYUSD", closed, "YAHOO", Decimal::ONE))
+            .await
+            .unwrap();
+        let before = sync.sync(SyncMode::Incremental, None).await.unwrap();
+        assert!(before
+            .skipped_reasons
+            .contains(&("CNYUSD".into(), AssetSkipReason::ClosedPosition)));
+
+        // FX pairs have no positions even when foreign cash needs conversion.
+        quotes
+            .update_position_status_from_holdings(&HashMap::new())
+            .await
+            .unwrap();
+        let active = states.get_by_asset_id("CNYUSD").unwrap().unwrap();
+        assert_eq!(active.position_closed_date, None);
+        assert_eq!(
+            active.sync_priority,
+            SyncCategory::Active.default_priority()
+        );
+        let inactive = states.get_by_asset_id("EURUSD").unwrap().unwrap();
+        assert_eq!(inactive.position_closed_date, Some(closed));
+
+        let after = sync.sync(SyncMode::Incremental, None).await.unwrap();
+        assert_eq!(after.failed, 0, "{:?}", after.failures);
+        assert_eq!(after.synced, 1);
+        let rows = raw_rows(&repo, "CNYUSD");
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0].day, "2018-12-01");
+        assert_eq!(rows[1].day, "2019-01-04");
+        assert!(raw_rows(&repo, "EURUSD").is_empty());
+    }
+
+    #[tokio::test]
     async fn scheduled_fx_sync_retries_initial_history_after_failure() {
         use wealthfolio_core::quotes::{
             MarketDataClient, QuoteSyncService, QuoteSyncServiceTrait, QuoteSyncState, SyncMode,
@@ -1905,6 +2003,88 @@ mod tests {
             .select(QuoteDB::as_select())
             .load(&mut get_connection(&repo.pool).unwrap())
             .unwrap()
+    }
+
+    #[tokio::test]
+    async fn html_custom_provider_stores_distinct_quote_days_across_auckland_dst() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        use wealthfolio_core::custom_provider::{CustomProviderRepository, NewCustomProvider};
+        use wealthfolio_core::quotes::{
+            custom_scraper_provider::CustomScraperProvider, MarketDataClient,
+        };
+
+        let (repo, _temp) = create_test_repository().await;
+        insert_test_asset(&repo, "NAV");
+        let assets = crate::assets::AssetRepository::new(repo.pool.clone(), repo.writer.clone());
+        let mut asset = assets.get_by_id_impl("NAV").unwrap();
+        asset.provider_config = Some(serde_json::json!({
+            "preferred_provider": wealthfolio_core::quotes::DATA_SOURCE_CUSTOM_SCRAPER,
+            "custom_provider_code": "auckland"
+        }));
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            // Auckland switches from UTC+12 to UTC+13 on September 27.
+            for (day, price) in [("2026-09-26", "129.32"), ("2026-09-27", "130.54")] {
+                let (mut socket, _) = listener.accept().await.unwrap();
+                let mut request = Vec::new();
+                let mut buffer = [0; 512];
+                while !request.ends_with(b"\r\n\r\n") {
+                    let read = socket.read(&mut buffer).await.unwrap();
+                    assert!(read > 0, "expected complete request headers");
+                    request.extend_from_slice(&buffer[..read]);
+                }
+                let body =
+                    format!(r#"<span class="date">{day}</span><span class="nav">{price}</span>"#);
+                let response = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                socket.write_all(response.as_bytes()).await.unwrap();
+            }
+        });
+
+        let providers = Arc::new(crate::custom_provider::CustomProviderSqliteRepository::new(
+            repo.pool.clone(),
+            repo.writer.clone(),
+        ));
+        let config: NewCustomProvider = serde_json::from_value(serde_json::json!({
+            "code": "auckland",
+            "name": "Auckland NAV",
+            "sources": [{
+                "kind": "latest",
+                "format": "html",
+                "url": format!("http://{address}/quote"),
+                "pricePath": ".nav",
+                "datePath": ".date",
+                "dateFormat": "%Y-%m-%d",
+                "dateTimezone": "Pacific/Auckland"
+            }]
+        }))
+        .unwrap();
+        providers.create(&config).await.unwrap();
+        let secrets = Arc::new(NoSecrets);
+        let scraper = Arc::new(CustomScraperProvider::new(providers, secrets.clone()));
+        let client = MarketDataClient::new_with_extra(secrets, vec![], vec![scraper])
+            .await
+            .unwrap();
+
+        for _ in 0..2 {
+            let quote = client.fetch_latest_quote(&asset).await.unwrap();
+            repo.upsert_quotes(&[quote]).await.unwrap();
+        }
+        server.await.unwrap();
+
+        let rows = raw_rows(&repo, "NAV");
+        let days_and_prices: Vec<_> = rows
+            .iter()
+            .map(|row| (row.day.as_str(), row.close.as_str()))
+            .collect();
+        assert_eq!(
+            days_and_prices,
+            [("2026-09-26", "129.32"), ("2026-09-27", "130.54")]
+        );
     }
 
     #[tokio::test]
