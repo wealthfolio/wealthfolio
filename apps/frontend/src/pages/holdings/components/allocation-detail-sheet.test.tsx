@@ -61,8 +61,9 @@ describe("AllocationDetailSheet focus", () => {
 });
 
 describe("AllocationDetailSheet without an allocation", () => {
-  it("says there is no data only once loading is over", () => {
-    const view = (isLoading: boolean) => (
+  it("says there is no data only when the request found none", () => {
+    const onRetry = vi.fn();
+    const view = (state: { isLoading?: boolean; isError?: boolean }) => (
       <MemoryRouter>
         <QueryClientProvider client={new QueryClient()}>
           <AllocationDetailSheet
@@ -71,16 +72,23 @@ describe("AllocationDetailSheet without an allocation", () => {
             allocation={undefined}
             accountFilter={{ type: "account", accountId: "acc-1" }}
             title="Roth IRA"
-            isLoading={isLoading}
+            {...state}
+            onRetry={onRetry}
             baseCurrency="USD"
           />
         </QueryClientProvider>
       </MemoryRouter>
     );
-    const { rerender } = render(view(true));
+    const { rerender } = render(view({ isLoading: true }));
     expect(screen.getByRole("heading", { name: "Roth IRA" })).toBeInTheDocument();
     expect(screen.queryByText("No allocation data available.")).not.toBeInTheDocument();
-    rerender(view(false));
+
+    rerender(view({ isError: true }));
+    expect(screen.queryByText("No allocation data available.")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    expect(onRetry).toHaveBeenCalledOnce();
+
+    rerender(view({}));
     expect(screen.getByText("No allocation data available.")).toBeInTheDocument();
   });
 });

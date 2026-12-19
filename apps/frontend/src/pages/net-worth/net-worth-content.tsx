@@ -213,7 +213,12 @@ export function NetWorthContent() {
       investmentAccountId ? { type: "account", accountId: investmentAccountId } : { type: "all" },
     [investmentAccountId],
   );
-  const { allocations, isLoading: allocationsLoading } = usePortfolioAllocations(investmentScope);
+  const {
+    allocations,
+    isLoading: allocationsLoading,
+    isError: allocationsFailed,
+    refetch: refetchAllocations,
+  } = usePortfolioAllocations(investmentScope);
   const handleSelect = (next: SelectedCategory) => {
     if (next.isInvestment) {
       setInvestmentAccount(next.accountId ? { id: next.accountId, name: next.name } : undefined);
@@ -469,6 +474,8 @@ export function NetWorthContent() {
         accountFilter={investmentScope}
         title={investmentAccount?.name}
         isLoading={allocationsLoading}
+        isError={allocationsFailed}
+        onRetry={() => void refetchAllocations()}
         baseCurrency={currency}
       />
       <CategoryDetailSheet

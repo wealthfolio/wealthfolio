@@ -242,6 +242,31 @@ describe("buildNetWorthFlowGraph", () => {
   });
 
   describe("investmentAccounts", () => {
+    it.each([
+      ["accounts", (i: number) => `CASH:acc-${i}`],
+      // One account without a stored valuation has a row per currency.
+      ["holdings", (i: number) => `CASH:acc-1:C${i}`],
+    ])("counts folded cash rows as %s", (noun, assetId) => {
+      const children: BreakdownEntry[] = Array.from({ length: 20 }, (_, i) => ({
+        category: "cash",
+        name: `Cash ${i}`,
+        value: 100,
+        assetId: assetId(i),
+      }));
+      const graph = buildNetWorthFlowGraph(
+        netWorth({
+          assets: {
+            total: 2000,
+            breakdown: [{ category: "cash", name: "Cash", value: 2000, children }],
+          },
+        }),
+        labels,
+      )!;
+      expect(graph.nodes.find((n) => n.kind === "bucket")!.name).toBe(
+        `${20 - (MAX_VISIBLE_LEAVES - 1)} smaller ${noun}`,
+      );
+    });
+
     function investmentData(total: number): ParsedNetWorth {
       return netWorth({
         netWorth: total,

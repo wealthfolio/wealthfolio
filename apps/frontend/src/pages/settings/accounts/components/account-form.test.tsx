@@ -83,8 +83,8 @@ function renderForm(
   {
     isSynced = false,
     client = new QueryClient({ defaultOptions: { queries: { retry: false } } }),
-    onOpenChange,
-  }: { isSynced?: boolean; client?: QueryClient; onOpenChange?: (open: boolean) => void } = {},
+    onSuccess,
+  }: { isSynced?: boolean; client?: QueryClient; onSuccess?: () => void } = {},
 ) {
   const defaultValues = {
     id: "8f14e45f-ceea-4e7a-9b5e-3c1d2a6b7f90",
@@ -99,9 +99,9 @@ function renderForm(
   return render(
     <MemoryRouter>
       <QueryClientProvider client={client}>
-        <Dialog open onOpenChange={onOpenChange}>
+        <Dialog open>
           <DialogContent>
-            <AccountForm defaultValues={defaultValues} isSynced={isSynced} />
+            <AccountForm defaultValues={defaultValues} isSynced={isSynced} onSuccess={onSuccess} />
           </DialogContent>
         </Dialog>
       </QueryClientProvider>
@@ -441,14 +441,29 @@ describe("AccountForm institution", () => {
   });
 
   it("is optional, and leads to the Institutions page, closing the form", () => {
-    const onOpenChange = vi.fn();
-    renderForm({}, { onOpenChange });
+    const close = vi.fn();
+    renderForm({}, { onSuccess: close });
     const field = within(screen.getByTestId("institution-field"));
     expect(field.getByText("settings:accounts.form_optional")).toBeTruthy();
     const link = field.getByRole("link", { name: "settings:institutions.manage" });
     expect(link).toHaveAttribute("href", "/settings/accounts/institutions");
     fireEvent.click(link);
-    expect(onOpenChange.mock.calls[0][0]).toBe(false);
+    expect(close).toHaveBeenCalledOnce();
+  });
+
+  it("asks before leaving for the Institutions page with unsaved changes", async () => {
+    const close = vi.fn();
+    renderForm({}, { onSuccess: close });
+    fireEvent.change(screen.getByDisplayValue("Brokerage"), { target: { value: "Edited" } });
+    const link = screen.getByRole("link", { name: "settings:institutions.manage" });
+    fireEvent.click(link);
+    fireEvent.click(await screen.findByRole("button", { name: "holdings:keep_editing" }));
+    expect(close).not.toHaveBeenCalled();
+    expect(screen.getByDisplayValue("Edited")).toBeTruthy();
+
+    fireEvent.click(link);
+    fireEvent.click(await screen.findByRole("button", { name: "holdings:discard" }));
+    expect(close).toHaveBeenCalledOnce();
   });
 
   it("offers the account logo upload for a saved account only", () => {
