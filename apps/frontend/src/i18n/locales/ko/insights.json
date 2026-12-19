@@ -140,6 +140,7 @@
       "hide": "흐름 숨기기",
       "debts_label": "부채",
       "other_holdings_other": "소규모 보유 {{count}}개",
+      "other_accounts_other": "소규모 계좌 {{count}}개",
       "unattributed": "기타",
       "node_aria": "{{name}} — {{amount}}"
     }

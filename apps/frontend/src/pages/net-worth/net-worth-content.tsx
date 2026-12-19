@@ -4,6 +4,7 @@ import { usePortfolioAllocations } from "@/hooks/use-portfolio-allocations";
 import { useIsMobileViewport } from "@/hooks/use-platform";
 import { getNetWorthCategoryLabel } from "@/lib/net-worth-category-label";
 import { useSettingsContext } from "@/lib/settings-provider";
+import type { AccountScope } from "@/lib/types";
 import { formatDateISO, parseLocalDate } from "@/lib/utils";
 import Balance from "@/pages/dashboard/balance";
 import { AllocationDetailSheet } from "@/pages/holdings/components/allocation-detail-sheet";
@@ -204,7 +205,21 @@ export function NetWorthContent() {
   // Breakdown row → detail drawer. Investments open the existing asset-class
   // allocation sheet; every other row opens the category detail sheet.
   const [selected, setSelected] = useState<SelectedCategory | null>(null);
-  const { allocations } = usePortfolioAllocations({ type: "all" });
+  // The account the investments drawer is for, kept while the drawer closes.
+  const [investmentAccount, setInvestmentAccount] = useState<{ id: string; name: string }>();
+  const investmentAccountId = investmentAccount?.id;
+  const investmentScope = useMemo<AccountScope>(
+    () =>
+      investmentAccountId ? { type: "account", accountId: investmentAccountId } : { type: "all" },
+    [investmentAccountId],
+  );
+  const { allocations, isLoading: allocationsLoading } = usePortfolioAllocations(investmentScope);
+  const handleSelect = (next: SelectedCategory) => {
+    if (next.isInvestment) {
+      setInvestmentAccount(next.accountId ? { id: next.accountId, name: next.name } : undefined);
+    }
+    setSelected(next);
+  };
   const investmentsAlloc = useMemo(
     () => investmentAllocation(allocations?.assetClasses),
     [allocations],
@@ -399,7 +414,7 @@ export function NetWorthContent() {
                   currency={currency}
                   periodLabel={periodLabel}
                   isIncomplete={!isValuationComplete(netWorthData?.valueStatus)}
-                  onSelect={setSelected}
+                  onSelect={handleSelect}
                 />
               ) : (
                 <div
@@ -451,7 +466,9 @@ export function NetWorthContent() {
           if (!open) setSelected(null);
         }}
         allocation={investmentsAlloc}
-        accountFilter={{ type: "all" }}
+        accountFilter={investmentScope}
+        title={investmentAccount?.name}
+        isLoading={allocationsLoading}
         baseCurrency={currency}
       />
       <CategoryDetailSheet
