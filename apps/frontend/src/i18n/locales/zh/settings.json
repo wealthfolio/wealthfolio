@@ -582,7 +582,7 @@
     "title": "机构",
     "description": "您的账户所在的银行和券商。",
     "add": "添加机构",
-    "rename": "重命名机构",
+    "edit": "编辑机构",
     "manage": "管理机构",
     "connected": "已连接",
     "actions": "{{name}} 的操作",

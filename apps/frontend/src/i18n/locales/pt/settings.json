@@ -585,7 +585,7 @@
     "title": "Instituições",
     "description": "Os bancos e corretoras onde estão suas contas.",
     "add": "Adicionar instituição",
-    "rename": "Renomear instituição",
+    "edit": "Editar instituição",
     "manage": "Gerenciar instituições",
     "connected": "Conectada",
     "actions": "Ações para {{name}}",

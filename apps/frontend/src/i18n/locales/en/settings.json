@@ -541,7 +541,7 @@
     "title": "Institutions",
     "description": "The banks and brokers your accounts are with.",
     "add": "Add institution",
-    "rename": "Rename institution",
+    "edit": "Edit institution",
     "manage": "Manage institutions",
     "connected": "Connected",
     "actions": "Actions for {{name}}",

@@ -585,7 +585,7 @@
     "title": "Instituciones",
     "description": "Los bancos y brókeres donde tienes tus cuentas.",
     "add": "Añadir institución",
-    "rename": "Cambiar el nombre de la institución",
+    "edit": "Editar institución",
     "manage": "Gestionar instituciones",
     "connected": "Conectada",
     "actions": "Acciones para {{name}}",

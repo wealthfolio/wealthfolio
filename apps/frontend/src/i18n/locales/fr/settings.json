@@ -587,7 +587,7 @@
     "title": "Institutions",
     "description": "Les banques et courtiers où se trouvent vos comptes.",
     "add": "Ajouter une institution",
-    "rename": "Renommer l'institution",
+    "edit": "Modifier l'institution",
     "manage": "Gérer les institutions",
     "connected": "Connectée",
     "actions": "Actions pour {{name}}",

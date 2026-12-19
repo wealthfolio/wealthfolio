@@ -102,6 +102,7 @@ import {
 import { format } from "date-fns";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { useBackNavigation } from "@/pages/layouts/mobile-stack/use-mobile-stack";
+import { AccountEditModal } from "@/pages/settings/accounts/components/account-edit-modal";
 import { isContributionLimitCurrent } from "@/pages/settings/contribution-limits/contribution-limit-dates";
 import { AccountContributionLimit } from "./account-contribution-limit";
 import { AccountHeaderDetails } from "./account-header-details";
@@ -197,6 +198,7 @@ const AccountPage = () => {
   const [desktopSelectorOpen, setDesktopSelectorOpen] = useState(false);
   const [mobileSelectorOpen, setMobileSelectorOpen] = useState(false);
   const [actionPaletteOpen, setActionPaletteOpen] = useState(false);
+  const [isEditingAccount, setIsEditingAccount] = useState(false);
   const [isEditingHoldings, setIsEditingHoldings] = useState(false);
   const [showSnapshotMarkers, setShowSnapshotMarkers] = useState(false);
   const [editingSnapshotDate, setEditingSnapshotDate] = useState<string | null>(null);
@@ -807,6 +809,26 @@ const AccountPage = () => {
     </div>
   );
 
+  const manageActions: ActionPaletteGroup = {
+    title: t("account:action_group_manage"),
+    items: [
+      ...(account
+        ? [
+            {
+              icon: Icons.Pencil,
+              label: t("account:edit_account"),
+              onClick: () => setIsEditingAccount(true),
+            },
+          ]
+        : []),
+      {
+        icon: Icons.Clock,
+        label: t("account:action_recalculate_history"),
+        onClick: () => recalculatePortfolioMutation.mutate(),
+      },
+    ],
+  };
+
   return (
     <Page>
       <PageHeader
@@ -836,16 +858,7 @@ const AccountPage = () => {
                         },
                       ],
                     },
-                    {
-                      title: t("account:action_group_manage"),
-                      items: [
-                        {
-                          icon: Icons.Clock,
-                          label: t("account:action_recalculate_history"),
-                          onClick: () => recalculatePortfolioMutation.mutate(),
-                        },
-                      ],
-                    },
+                    manageActions,
                   ] satisfies ActionPaletteGroup[])
                 : ([
                     {
@@ -878,16 +891,7 @@ const AccountPage = () => {
                         },
                       ],
                     },
-                    {
-                      title: t("account:action_group_manage"),
-                      items: [
-                        {
-                          icon: Icons.Clock,
-                          label: t("account:action_recalculate_history"),
-                          onClick: () => recalculatePortfolioMutation.mutate(),
-                        },
-                      ],
-                    },
+                    manageActions,
                   ] satisfies ActionPaletteGroup[])
             }
           />
@@ -1311,6 +1315,16 @@ const AccountPage = () => {
         }
         cashAuditTarget={selectedCashAuditTarget ?? undefined}
         isCreditCardAccount={isLiabilityAccount}
+      />
+
+      <AccountEditModal
+        account={account}
+        open={isEditingAccount}
+        onClose={() => setIsEditingAccount(false)}
+        onSaved={(saved) => {
+          // This page can't show an archived account.
+          if (saved.isArchived) goBack();
+        }}
       />
 
       {/* Bulk Holdings Modal for Transfer Holdings */}

@@ -24,7 +24,9 @@ export function InstitutionLogo({
   const image = src ?? uploaded.dataUri;
   return (
     <Avatar className={cn("shrink-0 rounded-lg", className)}>
-      {image ? <AvatarImage src={image} alt="" className="bg-white object-contain p-1" /> : null}
+      {image ? (
+        <AvatarImage src={image} alt="" className="rounded-none bg-white object-contain" />
+      ) : null}
       <AvatarFallback className="bg-muted text-muted-foreground rounded-lg">
         {institutionName(institution).charAt(0).toUpperCase()}
       </AvatarFallback>
