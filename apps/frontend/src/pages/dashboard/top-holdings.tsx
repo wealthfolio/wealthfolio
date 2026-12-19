@@ -2,6 +2,7 @@ import { DashboardCard } from "@/components/dashboard-card";
 import { HoldingPerformanceHint } from "@/components/holding-performance-hint";
 import { HoldingPerformancePercent } from "@/components/holding-performance-percent";
 import { TickerAvatar } from "@/components/ticker-avatar";
+import { ViewMenu, ViewMenuOptions, ViewMenuSeparator } from "@/components/view-menu";
 import { useBalancePrivacy } from "@/hooks/use-balance-privacy";
 import { HoldingType, isAlternativeAssetKind } from "@/lib/constants";
 import { presentHoldingPerformance, type HoldingPerformanceMode } from "@/lib/holding-performance";
@@ -26,7 +27,6 @@ import {
   ItemSeparator,
   ItemTitle,
 } from "@wealthfolio/ui/components/ui/item";
-import { Popover, PopoverContent, PopoverTrigger } from "@wealthfolio/ui/components/ui/popover";
 import { Skeleton } from "@wealthfolio/ui/components/ui/skeleton";
 import { Fragment, useMemo } from "react";
 import { useTranslation } from "react-i18next";
@@ -334,105 +334,39 @@ export function TopHoldings({ holdings, isLoading, baseCurrency }: TopHoldingsPr
       title={t("dashboard:holdings.title")}
       action={
         <div className="flex items-center gap-1">
-          <Popover>
-            <PopoverTrigger
-              render={
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  className="text-muted-foreground hover:bg-success-subtle h-8 w-8 p-0"
-                  aria-label={t("common:filter")}
-                />
-              }
-            >
-              <Icons.ListFilter className="h-4 w-4" />
-            </PopoverTrigger>
-            <PopoverContent
-              align="end"
-              className="border-border/50 bg-card min-w-50 rounded-2xl border p-2 shadow-lg backdrop-blur-xl"
-            >
-              <p className="text-muted-foreground px-2 py-1.5 text-xs font-medium tracking-wider uppercase">
-                {t("dashboard:holdings.filter_show")}
-              </p>
-              {(["daily", "unrealized", "pnl", "return"] as const).map((v) => (
-                <button
-                  key={v}
-                  className="hover:bg-accent flex w-full items-center justify-between rounded-xl px-3 py-3 text-sm font-medium transition-colors"
-                  onClick={() => setPerformanceMode(v)}
-                >
-                  {v === "daily"
-                    ? t("dashboard:holdings.perf_daily_change")
-                    : v === "pnl"
-                      ? t("dashboard:holdings.perf_total_pnl")
-                      : v === "unrealized"
-                        ? t("holdings:unrealized_pnl")
-                        : t("dashboard:holdings.perf_total_return")}
-                  <span
-                    className={cn(
-                      "flex h-4 w-4 items-center justify-center rounded-full border-2",
-                      performanceMode === v
-                        ? "border-primary bg-primary"
-                        : "border-muted-foreground",
-                    )}
-                  >
-                    {performanceMode === v && (
-                      <span className="bg-primary-foreground h-1.5 w-1.5 rounded-full" />
-                    )}
-                  </span>
-                </button>
-              ))}
-              <div className="bg-border/70 mx-2 my-1.5 h-px" />
-              <p className="text-muted-foreground px-2 py-1.5 text-xs font-medium tracking-wider uppercase">
-                {t("dashboard:holdings.filter_sort_by")}
-              </p>
-              {(["value", "gain"] as const).map((v) => (
-                <button
-                  key={v}
-                  className="hover:bg-accent flex w-full items-center justify-between rounded-xl px-3 py-3 text-sm font-medium transition-colors"
-                  onClick={() => setSortBy(v)}
-                >
-                  {v === "value"
-                    ? t("dashboard:holdings.sort_total_value")
-                    : t("dashboard:holdings.sort_gain")}
-                  <span
-                    className={cn(
-                      "flex h-4 w-4 items-center justify-center rounded-full border-2",
-                      sortBy === v ? "border-primary bg-primary" : "border-muted-foreground",
-                    )}
-                  >
-                    {sortBy === v && (
-                      <span className="bg-primary-foreground h-1.5 w-1.5 rounded-full" />
-                    )}
-                  </span>
-                </button>
-              ))}
-              <div className="bg-border/70 mx-2 my-1.5 h-px" />
-              <p className="text-muted-foreground px-2 py-1.5 text-xs font-medium tracking-wider uppercase">
-                {t("dashboard:holdings.filter_display")}
-              </p>
-              {(["symbol", "name"] as const).map((v) => (
-                <button
-                  key={v}
-                  className="hover:bg-accent flex w-full items-center justify-between rounded-xl px-3 py-3 text-sm font-medium transition-colors"
-                  onClick={() => setDisplayMode(v)}
-                >
-                  {v === "symbol"
-                    ? t("dashboard:holdings.display_symbol")
-                    : t("dashboard:holdings.display_name")}
-                  <span
-                    className={cn(
-                      "flex h-4 w-4 items-center justify-center rounded-full border-2",
-                      displayMode === v ? "border-primary bg-primary" : "border-muted-foreground",
-                    )}
-                  >
-                    {displayMode === v && (
-                      <span className="bg-primary-foreground h-1.5 w-1.5 rounded-full" />
-                    )}
-                  </span>
-                </button>
-              ))}
-            </PopoverContent>
-          </Popover>
+          <ViewMenu label={t("common:filter")}>
+            <ViewMenuOptions
+              title={t("dashboard:holdings.filter_show")}
+              value={performanceMode}
+              onChange={setPerformanceMode}
+              options={[
+                { value: "daily", label: t("dashboard:holdings.perf_daily_change") },
+                { value: "unrealized", label: t("holdings:unrealized_pnl") },
+                { value: "pnl", label: t("dashboard:holdings.perf_total_pnl") },
+                { value: "return", label: t("dashboard:holdings.perf_total_return") },
+              ]}
+            />
+            <ViewMenuSeparator />
+            <ViewMenuOptions
+              title={t("dashboard:holdings.filter_sort_by")}
+              value={sortBy}
+              onChange={setSortBy}
+              options={[
+                { value: "value", label: t("dashboard:holdings.sort_total_value") },
+                { value: "gain", label: t("dashboard:holdings.sort_gain") },
+              ]}
+            />
+            <ViewMenuSeparator />
+            <ViewMenuOptions
+              title={t("dashboard:holdings.filter_display")}
+              value={displayMode}
+              onChange={setDisplayMode}
+              options={[
+                { value: "symbol", label: t("dashboard:holdings.display_symbol") },
+                { value: "name", label: t("dashboard:holdings.display_name") },
+              ]}
+            />
+          </ViewMenu>
           <Button
             variant="ghost"
             size="sm"

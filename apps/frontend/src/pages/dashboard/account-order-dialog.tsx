@@ -1,0 +1,165 @@
+import { Button } from "@wealthfolio/ui/components/ui/button";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@wealthfolio/ui/components/ui/dialog";
+import { Icons } from "@wealthfolio/ui/components/ui/icons";
+import { GripVertical } from "lucide-react";
+import { Reorder, useDragControls } from "motion/react";
+import { useState } from "react";
+import { useTranslation } from "react-i18next";
+
+import { AccountTypeIconTile } from "@/components/account-type-icon";
+import { useIsMobileViewport } from "@/hooks/use-platform";
+import { moveItem } from "@/lib/account-order";
+import type { Account } from "@/lib/types";
+
+/** Orders the accounts by dragging or with buttons, and saves once, on Done. */
+export function AccountOrderDialog({
+  accounts,
+  onSave,
+  onClose,
+}: {
+  /** In the order they start from. */
+  accounts: Account[];
+  /** Rejects when the order was not saved, after reporting it. */
+  onSave: (accountIds: string[]) => Promise<void>;
+  onClose: () => void;
+}) {
+  const { t } = useTranslation();
+  const [order, setOrder] = useState(() => accounts.map((account) => account.id));
+  const [saving, setSaving] = useState(false);
+  const byId = new Map(accounts.map((account) => [account.id, account]));
+
+  const save = async () => {
+    setSaving(true);
+    try {
+      await onSave(order);
+      onClose();
+    } catch {
+      // Already reported; the dialog stays open to try again.
+      setSaving(false);
+    }
+  };
+
+  return (
+    <Dialog
+      open
+      onOpenChange={(open) => !open && !saving && onClose()}
+      useIsMobile={useIsMobileViewport}
+    >
+      <DialogContent
+        className="flex flex-col gap-4 overflow-hidden [--overlay-max-height:85vh] sm:max-w-md"
+        mobileClassName="flex flex-col gap-4 overflow-hidden [--overlay-max-height:85vh]"
+      >
+        <DialogHeader>
+          <DialogTitle>{t("dashboard:accounts_view.reorder_title")}</DialogTitle>
+          <DialogDescription className="max-sm:px-8">
+            {t("dashboard:accounts_view.reorder_description")}
+          </DialogDescription>
+        </DialogHeader>
+        <Reorder.Group
+          axis="y"
+          layoutScroll
+          values={order}
+          onReorder={setOrder}
+          className="bg-card min-h-0 flex-1 divide-y overflow-y-auto rounded-lg border"
+        >
+          {order.map((id, index) => {
+            const account = byId.get(id);
+            return (
+              account && (
+                <AccountOrderRow
+                  key={id}
+                  account={account}
+                  disabled={saving}
+                  isFirst={index === 0}
+                  isLast={index === order.length - 1}
+                  onMove={(step) => setOrder(moveItem(order, index, index + step))}
+                />
+              )
+            );
+          })}
+        </Reorder.Group>
+        <DialogFooter>
+          <Button variant="outline" disabled={saving} onClick={onClose}>
+            {t("common:cancel")}
+          </Button>
+          <Button disabled={saving} onClick={() => void save()}>
+            {t("activity:done")}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+function AccountOrderRow({
+  account,
+  disabled,
+  isFirst,
+  isLast,
+  onMove,
+}: {
+  account: Account;
+  disabled: boolean;
+  isFirst: boolean;
+  isLast: boolean;
+  onMove: (step: -1 | 1) => void;
+}) {
+  const { t } = useTranslation();
+  const controls = useDragControls();
+  return (
+    <Reorder.Item
+      value={account.id}
+      dragListener={false}
+      dragControls={controls}
+      className="bg-card flex items-center gap-3 px-2 py-2"
+    >
+      {/* Keyboards and screen readers use the buttons. touch-none keeps the list
+          from scrolling under the finger. */}
+      <span
+        aria-hidden="true"
+        className="text-muted-foreground flex h-9 w-6 shrink-0 cursor-grab touch-none items-center justify-center select-none active:cursor-grabbing"
+        onPointerDown={(event) => {
+          if (!disabled) controls.start(event);
+        }}
+      >
+        <GripVertical className="h-4 w-4" />
+      </span>
+      <AccountTypeIconTile
+        accountType={account.accountType}
+        accountId={account.id}
+        platformId={account.platformId}
+        className="size-8"
+      />
+      <span className="min-w-0 flex-1 text-sm font-medium break-words">
+        <bdi>{account.name}</bdi>
+      </span>
+      <span className="flex shrink-0">
+        <Button
+          size="icon"
+          variant="ghost"
+          disabled={disabled || isFirst}
+          aria-label={t("settings:market_data_page.move_up", { name: account.name })}
+          onClick={() => onMove(-1)}
+        >
+          <Icons.ArrowUp className="h-4 w-4" />
+        </Button>
+        <Button
+          size="icon"
+          variant="ghost"
+          disabled={disabled || isLast}
+          aria-label={t("settings:market_data_page.move_down", { name: account.name })}
+          onClick={() => onMove(1)}
+        >
+          <Icons.ArrowDown className="h-4 w-4" />
+        </Button>
+      </span>
+    </Reorder.Item>
+  );
+}

@@ -340,6 +340,7 @@ it("shows the logo broker sync stored when the connection is not loaded", async 
         name: "Interactive Brokers",
         url: "",
         externalId: null,
+        kind: "BROKERAGE",
         logoUrl: "https://cdn/ibkr.png",
       },
       {
@@ -347,6 +348,7 @@ it("shows the logo broker sync stored when the connection is not loaded", async 
         name: "Chase",
         url: "",
         externalId: null,
+        kind: "BROKERAGE",
         logoUrl: "https://cdn/chase-stored.png",
       },
     ],

@@ -10531,6 +10531,52 @@ mod tests {
         );
     }
 
+    /// The link is cleared when a paired device deletes the institution.
+    #[tokio::test]
+    async fn replay_of_a_deleted_institution_keeps_its_accounts() {
+        let (pool, writer, _dir) = setup_db();
+        {
+            let mut conn = get_connection(&pool).expect("conn");
+            diesel::sql_query(
+                "INSERT INTO platforms (id, name, url, kind) VALUES ('bank', 'Bank', '', 'INSTITUTION')",
+            )
+            .execute(&mut conn)
+            .expect("platform");
+        }
+        let repo = AppSyncRepository::new(pool.clone(), writer);
+        repo.apply_remote_event_lww(
+            SyncEntity::Account,
+            "acc-bank".to_string(),
+            SyncOperation::Create,
+            "evt-account-bank".to_string(),
+            "2026-11-29T00:00:00Z".to_string(),
+            1,
+            account_payload_with_platform("acc-bank", "bank"),
+        )
+        .await
+        .expect("apply account");
+        assert_eq!(
+            stored_platform_id(&pool, "acc-bank").as_deref(),
+            Some("bank")
+        );
+
+        let applied = repo
+            .apply_remote_events_lww_batch(vec![(
+                SyncEntity::Platform,
+                "bank".to_string(),
+                SyncOperation::Delete,
+                "evt-platform-bank-delete".to_string(),
+                "2026-11-29T00:00:01Z".to_string(),
+                2,
+                serde_json::json!({ "id": "bank" }),
+            )])
+            .await
+            .expect("apply delete");
+        assert_eq!(applied, 1);
+        assert_eq!(count_platform_rows(&pool, "bank"), 0);
+        assert_eq!(stored_platform_id(&pool, "acc-bank"), None);
+    }
+
     /// The link is kept when this device has the institution.
     #[tokio::test]
     async fn replay_keeps_the_link_to_an_institution_this_device_has() {

@@ -30,6 +30,7 @@ import {
 import { useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 
+import { AccountTypeIconTile } from "@/components/account-type-icon";
 import { ActionPalette, type ActionPaletteGroup } from "@/components/action-palette";
 import { PrivacyToggle } from "@/components/privacy-toggle";
 import { useAccounts } from "@/hooks/use-accounts";
@@ -893,15 +894,13 @@ const AccountPage = () => {
         }
       >
         <div className="flex items-center gap-2" data-tauri-drag-region="true">
-          {/* Tracking mode avatar */}
           {account && (
-            <div className="bg-primary/10 dark:bg-primary/20 flex size-9 shrink-0 items-center justify-center rounded-full">
-              {account.trackingMode === "HOLDINGS" ? (
-                <Icons.Holdings className="text-primary h-5 w-5" />
-              ) : (
-                <Icons.Activity className="text-primary h-5 w-5" />
-              )}
-            </div>
+            <AccountTypeIconTile
+              accountType={account.accountType}
+              accountId={account.id}
+              platformId={account.platformId}
+              className="size-9 rounded-lg [&>svg]:size-5"
+            />
           )}
           <div className="flex min-w-0 flex-col justify-center">
             <div className="flex min-w-0 items-center">
