@@ -56,7 +56,7 @@ export function AccountOrderDialog({
         className="flex flex-col gap-4 overflow-hidden [--overlay-max-height:85vh] sm:max-w-md"
         mobileClassName="flex flex-col gap-4 overflow-hidden [--overlay-max-height:85vh]"
       >
-        <DialogHeader>
+        <DialogHeader className="shrink-0">
           <DialogTitle>{t("dashboard:accounts_view.reorder_title")}</DialogTitle>
           <DialogDescription className="max-sm:px-8">
             {t("dashboard:accounts_view.reorder_description")}
@@ -67,7 +67,7 @@ export function AccountOrderDialog({
           layoutScroll
           values={order}
           onReorder={setOrder}
-          className="bg-card min-h-0 flex-1 divide-y overflow-y-auto rounded-lg border"
+          className="bg-card min-h-0 flex-1 overflow-y-auto rounded-lg border p-1 sm:max-h-96"
         >
           {order.map((id, index) => {
             const account = byId.get(id);
@@ -85,7 +85,7 @@ export function AccountOrderDialog({
             );
           })}
         </Reorder.Group>
-        <DialogFooter>
+        <DialogFooter className="shrink-0">
           <Button variant="outline" disabled={saving} onClick={onClose}>
             {t("common:cancel")}
           </Button>
@@ -118,13 +118,13 @@ function AccountOrderRow({
       value={account.id}
       dragListener={false}
       dragControls={controls}
-      className="bg-card flex items-center gap-3 px-2 py-2"
+      className="bg-card hover:bg-muted/50 flex items-center gap-2.5 rounded-md px-1.5 py-1"
     >
       {/* Keyboards and screen readers use the buttons. touch-none keeps the list
           from scrolling under the finger. */}
       <span
         aria-hidden="true"
-        className="text-muted-foreground flex h-9 w-6 shrink-0 cursor-grab touch-none items-center justify-center select-none active:cursor-grabbing"
+        className="text-muted-foreground flex h-8 w-5 shrink-0 cursor-grab touch-none items-center justify-center select-none active:cursor-grabbing"
         onPointerDown={(event) => {
           if (!disabled) controls.start(event);
         }}
@@ -135,7 +135,6 @@ function AccountOrderRow({
         accountType={account.accountType}
         accountId={account.id}
         platformId={account.platformId}
-        className="size-8"
       />
       <span className="min-w-0 flex-1 text-sm font-medium break-words">
         <bdi>{account.name}</bdi>
@@ -144,20 +143,22 @@ function AccountOrderRow({
         <Button
           size="icon"
           variant="ghost"
+          className="text-muted-foreground size-9 sm:size-7"
           disabled={disabled || isFirst}
           aria-label={t("settings:market_data_page.move_up", { name: account.name })}
           onClick={() => onMove(-1)}
         >
-          <Icons.ArrowUp className="h-4 w-4" />
+          <Icons.ChevronUp className="h-4 w-4" />
         </Button>
         <Button
           size="icon"
           variant="ghost"
+          className="text-muted-foreground size-9 sm:size-7"
           disabled={disabled || isLast}
           aria-label={t("settings:market_data_page.move_down", { name: account.name })}
           onClick={() => onMove(1)}
         >
-          <Icons.ArrowDown className="h-4 w-4" />
+          <Icons.ChevronDown className="h-4 w-4" />
         </Button>
       </span>
     </Reorder.Item>
