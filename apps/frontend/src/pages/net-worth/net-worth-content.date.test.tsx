@@ -251,6 +251,15 @@ describe("NetWorthContent current-date queries", () => {
     });
   });
 
+  it("keeps the period controls when a custom month has no history", () => {
+    localStorage.setItem(
+      "dashboard-period",
+      JSON.stringify({ kind: "month", monthKey: "2019-12" }),
+    );
+    render(<NetWorthContent />);
+    expect(screen.getByRole("button", { name: "1M" })).toBeInTheDocument();
+  });
+
   it("clamps the rolling month at month end", () => {
     intervalMocks.period = "1M";
     vi.setSystemTime(new Date("2026-03-31T12:00:00+08:00"));
