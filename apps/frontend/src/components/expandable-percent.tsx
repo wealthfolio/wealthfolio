@@ -16,7 +16,12 @@ interface ExpandablePercentProps extends Omit<PercentFormatOptions, "full"> {
   info?: ReactNode;
   /** Replaces the visible text. */
   children?: ReactNode;
+  /** The sentence around the figure: gets its place, returns the translated text. */
+  around?: (figure: string) => string;
 }
+
+/** Stands for the figure while the sentence around it is translated. */
+const FIGURE = "\0";
 
 /**
  * A percentage whose shortened figure opens its full digits on a tap, for places
@@ -27,8 +32,21 @@ export function ExpandablePercent({
   label,
   info,
   children,
+  around,
   ...options
 }: ExpandablePercentProps) {
+  if (around) {
+    const [before, after] = around(FIGURE).split(FIGURE);
+    return (
+      <>
+        {before}
+        <ExpandablePercent value={value} label={label} info={info} {...options}>
+          {children}
+        </ExpandablePercent>
+        {after}
+      </>
+    );
+  }
   const shown = children ?? <PercentText value={value} {...options} />;
   if (!isShortenedPercent(value)) return <>{shown}</>;
   return (
