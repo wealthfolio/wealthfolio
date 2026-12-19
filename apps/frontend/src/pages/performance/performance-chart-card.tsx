@@ -31,6 +31,7 @@ import {
   CarouselItem,
   GainPercent,
   Icons,
+  PercentText,
   Popover,
   PopoverContent,
   PopoverTrigger,
@@ -98,12 +99,14 @@ function MetricValue({
   value,
   className,
   tone = "gain",
+  label,
 }: {
   value: number | null;
   className?: string;
   tone?: "gain" | "neutral";
+  /** Lets a tap on a shortened figure open its digits under this name. */
+  label?: string;
 }) {
-  const formatting = useNumberFormatting();
   const { t } = useTranslation();
   if (value == null) {
     return (
@@ -113,15 +116,24 @@ function MetricValue({
     );
   }
 
-  if (tone === "neutral") {
-    return (
+  const figure =
+    tone === "neutral" ? (
       <span className={cn("text-foreground font-medium", className)}>
-        {formatting.formatPercent(value)}
+        <PercentText value={value} />
       </span>
+    ) : (
+      <GainPercent value={value} animated={true} className={className} />
     );
-  }
-
-  return <GainPercent value={value} animated={true} className={className} />;
+  if (!label) return figure;
+  return (
+    <ExpandablePercent
+      value={value}
+      label={label}
+      signDisplay={tone === "gain" ? "exceptZero" : "auto"}
+    >
+      {figure}
+    </ExpandablePercent>
+  );
 }
 
 const TILE_CLASS = "bg-muted/40 flex min-w-0 flex-col items-start gap-1.5 rounded-lg px-3 py-2.5";
@@ -933,7 +945,7 @@ function ComparedSeriesTable({
                   </button>
                 </td>
                 <td className={cn(cellClass, muted && "opacity-60")}>
-                  <MetricValue value={returnValue} className="text-sm font-medium" />
+                  <MetricValue value={returnValue} label={label} className="text-sm font-medium" />
                   {!scrubValues && rowReturn?.isFallback && (
                     <span
                       className="text-muted-foreground text-2xs block"
@@ -946,6 +958,7 @@ function ComparedSeriesTable({
                 <td className={cn(cellClass, "hidden sm:table-cell", muted && "opacity-60")}>
                   <MetricValue
                     value={row.result ? riskValue(row.result, "volatility") : null}
+                    label={label}
                     tone="neutral"
                     className="text-sm"
                   />
@@ -953,6 +966,7 @@ function ComparedSeriesTable({
                 <td className={cn(cellClass, "hidden sm:table-cell", muted && "opacity-60")}>
                   <MetricValue
                     value={row.result ? riskValue(row.result, "drawdown") : null}
+                    label={label}
                     className="text-sm"
                   />
                 </td>

@@ -1,14 +1,11 @@
 import { useTranslation } from "react-i18next";
 import { useBalancePrivacy } from "@/hooks/use-balance-privacy";
 import NumberFlow, { type Format } from "@number-flow/react";
-import { canAnimateNumber, useAmountFormatting } from "@wealthfolio/ui";
+import { canAnimateNumber, IntlNumberText, useAmountFormatting } from "@wealthfolio/ui";
 import { Skeleton } from "@wealthfolio/ui/components/ui/skeleton";
 import { useMemo } from "react";
 
 const isValidCurrencyCode = (code: string) => /^[A-Za-z]{3}$/.test(code);
-
-/** Arabic letters, or the marks Intl puts in right-to-left figures without any. */
-const RTL_TEXT = /[\u200f\u061c\p{Script=Arabic}]/u;
 
 interface BalanceProps {
   targetValue: number;
@@ -92,8 +89,7 @@ const Balance: React.FC<BalanceProps> = ({
     minimumFractionDigits: compact ? 0 : fractionDigits,
     maximumFractionDigits: compact ? 1 : fractionDigits,
   };
-  const visibleParts = new Intl.NumberFormat(locale, visibleFormat).formatToParts(displayValue);
-  const visibleText = visibleParts.map((part) => part.value).join("");
+  const visibleText = new Intl.NumberFormat(locale, visibleFormat).format(displayValue);
 
   if (isLoading) {
     // The height of one display line (line height 1.1).
@@ -133,13 +129,12 @@ const Balance: React.FC<BalanceProps> = ({
               format={visibleFormat}
             />
           ) : (
-            // In its own direction, which keeps a minus sign with its digits; the currency is
-            // isolated, so "US$" doesn't read "$US" there.
-            <span dir={RTL_TEXT.test(visibleText) ? "rtl" : "ltr"} aria-hidden="true">
-              {visibleParts.map((part, index) =>
-                part.type === "currency" ? <bdi key={index}>{part.value}</bdi> : part.value,
-              )}
-            </span>
+            <IntlNumberText
+              value={displayValue}
+              locale={locale}
+              format={visibleFormat}
+              aria-hidden
+            />
           )}
           <span className="sr-only" data-testid="portfolio-balance-value">
             {formattedValue}
