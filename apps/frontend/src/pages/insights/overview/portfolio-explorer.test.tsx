@@ -23,8 +23,12 @@ vi.mock("@/hooks/use-accounts-simple-performance", () => ({
   useAccountsSimplePerformance: () => ({ data: [] }),
 }));
 
+const institutions = vi.hoisted(() => ({ isLoading: false }));
 vi.mock("@/hooks/use-institutions", () => ({
-  useInstitutionNames: () => ({ names: new Map([["bank", "My Bank"]]), isLoading: false }),
+  useInstitutionNames: () => ({
+    names: new Map(institutions.isLoading ? [] : [["bank", "My Bank"]]),
+    isLoading: institutions.isLoading,
+  }),
 }));
 
 function category(categoryId: string, categoryName: string, value = 100): CategoryAllocation {
@@ -293,5 +297,19 @@ describe("PortfolioExplorer collapsed row counts", () => {
     expect(screen.getByText("Savings")).toBeInTheDocument();
     expect(screen.queryByText("Daily")).toBeNull();
     localStorage.clear();
+  });
+
+  it("waits for institution names only in the accounts breakdown", async () => {
+    institutions.isLoading = true;
+    try {
+      await setup(allocations(), { language: "en" });
+      expect(screen.getByRole("button", { name: /^Fixed Income/ })).toBeInTheDocument();
+      fireEvent.click(screen.getByRole("button", { name: "Accounts" }));
+      expect(screen.queryByText("Equity")).toBeNull();
+      fireEvent.click(screen.getByRole("button", { name: "Allocation" }));
+      expect(screen.getByRole("button", { name: /^Fixed Income/ })).toBeInTheDocument();
+    } finally {
+      institutions.isLoading = false;
+    }
   });
 });

@@ -289,7 +289,7 @@ export function PortfolioExplorer({
     });
   }
 
-  if (isLoading || isLoadingInstitutions) {
+  if (isLoading) {
     return (
       <Card className="space-y-4 p-6">
         <Skeleton className="h-8 w-72" />
@@ -299,6 +299,8 @@ export function PortfolioExplorer({
     );
   }
 
+  // Only the accounts need the institutions' names.
+  const isLoadingRows = active.key === "accounts" && isLoadingInstitutions;
   const total = sumValue(active.nodes);
   const collapsible = active.nodes.length > COLLAPSED_TOP_N + 1;
   const otherLabel = t("insights:insights.explorer.other_units", {
@@ -410,10 +412,12 @@ export function PortfolioExplorer({
           <div className="mb-3.5 flex items-baseline justify-between gap-3.5">
             <span className="text-sm font-bold">{active.label}</span>
             <div className="flex items-baseline gap-2">
-              <span className="text-muted-foreground text-xs tabular-nums">
-                <PrivacyAmount value={total} currency={currency} /> ·{" "}
-                {active.count ?? active.nodes.length} {active.unit}
-              </span>
+              {!isLoadingRows && (
+                <span className="text-muted-foreground text-xs tabular-nums">
+                  <PrivacyAmount value={total} currency={currency} /> ·{" "}
+                  {active.count ?? active.nodes.length} {active.unit}
+                </span>
+              )}
               {active.key === "accounts" && (
                 <ViewMenu label={t("dashboard:accounts_view.group_by")}>
                   <ViewMenuOptions
@@ -432,28 +436,37 @@ export function PortfolioExplorer({
               )}
             </div>
           </div>
-          <SegmentedBar nodes={barWeights} />
-          <div className="mt-4 mb-1 flex items-baseline justify-between">
-            <span className="text-muted-foreground text-2xs font-semibold tracking-wider uppercase">
-              {collapsible && !showAll
-                ? t("insights:insights.explorer.top_units", {
-                    count: COLLAPSED_TOP_N,
-                  })
-                : active.label}
-            </span>
-            {collapsible && (
-              <button
-                type="button"
-                onClick={() => setShowAll((v) => !v)}
-                className="text-muted-foreground hover:text-foreground text-xs font-semibold"
-              >
-                {showAll
-                  ? t("insights:insights.explorer.show_less")
-                  : t("insights:insights.explorer.show_all")}
-              </button>
-            )}
-          </div>
-          <div>{listWeights.flatMap((node) => renderNode(node))}</div>
+          {isLoadingRows ? (
+            <div className="space-y-4">
+              <Skeleton className="h-8 w-full" />
+              <Skeleton className="h-40 w-full" />
+            </div>
+          ) : (
+            <>
+              <SegmentedBar nodes={barWeights} />
+              <div className="mt-4 mb-1 flex items-baseline justify-between">
+                <span className="text-muted-foreground text-2xs font-semibold tracking-wider uppercase">
+                  {collapsible && !showAll
+                    ? t("insights:insights.explorer.top_units", {
+                        count: COLLAPSED_TOP_N,
+                      })
+                    : active.label}
+                </span>
+                {collapsible && (
+                  <button
+                    type="button"
+                    onClick={() => setShowAll((v) => !v)}
+                    className="text-muted-foreground hover:text-foreground text-xs font-semibold"
+                  >
+                    {showAll
+                      ? t("insights:insights.explorer.show_less")
+                      : t("insights:insights.explorer.show_all")}
+                  </button>
+                )}
+              </div>
+              <div>{listWeights.flatMap((node) => renderNode(node))}</div>
+            </>
+          )}
         </div>
       </Card>
     </div>
