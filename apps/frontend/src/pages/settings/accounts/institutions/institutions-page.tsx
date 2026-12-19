@@ -47,7 +47,11 @@ export default function SettingsInstitutionsPage() {
   const { t } = useTranslation();
   const compareNames = useNameComparator();
   const { data: institutions, isLoading, isError, refetch } = useInstitutions();
-  const { accounts } = useAccounts({ filterActive: false, includeArchived: true });
+  const {
+    accounts,
+    isLoading: accountsLoading,
+    isError: accountsFailed,
+  } = useAccounts({ filterActive: false, includeArchived: true });
   const [dialog, setDialog] = useState<OpenDialog>();
   const closeDialog = () => setDialog(undefined);
 
@@ -59,12 +63,13 @@ export default function SettingsInstitutionsPage() {
     [institutions, compareNames],
   );
   const accountCounts = useMemo(() => {
+    if (accountsLoading || accountsFailed) return undefined;
     const counts = new Map<string, number>();
     for (const { platformId } of accounts) {
       if (platformId) counts.set(platformId, (counts.get(platformId) ?? 0) + 1);
     }
     return counts;
-  }, [accounts]);
+  }, [accounts, accountsLoading, accountsFailed]);
 
   return (
     <>
@@ -131,7 +136,7 @@ export default function SettingsInstitutionsPage() {
                   <li key={institution.id}>
                     <InstitutionRow
                       institution={institution}
-                      accountCount={accountCounts.get(institution.id) ?? 0}
+                      accountCount={accountCounts && (accountCounts.get(institution.id) ?? 0)}
                       onOpen={(kind) => setDialog({ kind, institution })}
                     />
                   </li>
@@ -165,7 +170,8 @@ function InstitutionRow({
   onOpen,
 }: {
   institution: Institution;
-  accountCount: number;
+  /** Undefined until the accounts are known. */
+  accountCount?: number;
   onOpen: (kind: "rename" | "logo" | "delete") => void;
 }) {
   const { t } = useTranslation();
@@ -177,7 +183,9 @@ function InstitutionRow({
       media={<InstitutionLogo institution={institution} className="size-9" />}
       title={name}
       badges={!canEdit && <Badge variant="secondary">{t("settings:institutions.connected")}</Badge>}
-      meta={t("dashboard:accounts_count", { count: accountCount })}
+      meta={
+        accountCount === undefined ? null : t("dashboard:accounts_count", { count: accountCount })
+      }
       actions={
         <DropdownMenu>
           <DropdownMenuTrigger

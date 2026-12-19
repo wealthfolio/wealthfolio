@@ -14,15 +14,13 @@ const adapters = vi.hoisted(() => ({
   getEntityImage: vi.fn().mockResolvedValue(null),
 }));
 vi.mock("@/adapters", () => adapters);
-vi.mock("@/hooks/use-accounts", () => ({
-  useAccounts: () => ({
-    accounts: [
-      { id: "a", platformId: "bank-1" },
-      { id: "b", platformId: "bank-1" },
-      { id: "c", platformId: null },
-    ],
-  }),
-}));
+const ACCOUNTS = [
+  { id: "a", platformId: "bank-1" },
+  { id: "b", platformId: "bank-1" },
+  { id: "c", platformId: null },
+];
+const useAccounts = vi.hoisted(() => vi.fn());
+vi.mock("@/hooks/use-accounts", () => ({ useAccounts }));
 vi.mock("@/components/institution-logo", () => ({
   InstitutionLogo: () => null,
   InstitutionLogoDialog: ({ institution }: { institution: { id: string } }) => (
@@ -66,6 +64,7 @@ describe("SettingsInstitutionsPage", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     adapters.getInstitutions.mockResolvedValue([OTHER, BROKER, BANK]);
+    useAccounts.mockReturnValue({ accounts: ACCOUNTS });
   });
 
   it("lists institutions by name with how many accounts each has", async () => {
@@ -77,6 +76,16 @@ describe("SettingsInstitutionsPage", () => {
       "Questradesettings:institutions.connecteddashboard:accounts_count 0",
     ]);
   });
+
+  it.each([{ isLoading: true }, { isError: true }])(
+    "shows no account count while the accounts are unknown (%o)",
+    async (state) => {
+      useAccounts.mockReturnValue({ accounts: [], ...state });
+      renderPage();
+      const rows = (await screen.findAllByRole("listitem")).map((row) => row.textContent);
+      expect(rows[0]).toBe("Credit Union");
+    },
+  );
 
   it("lets only the logo of a connected broker's institution change", async () => {
     renderPage();

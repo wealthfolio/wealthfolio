@@ -43,6 +43,8 @@ export interface BreakdownEntry {
 /** History key prefix the backend gives a credit card's balance (`CREDIT_CARD:<accountId>`). */
 export const CREDIT_CARD_KEY_PREFIX = "CREDIT_CARD:";
 const CASH_ACCOUNT_KEY_PREFIX = "CASH:";
+/** The asset class the backend counts account cash as. */
+const ACCOUNT_CASH_CATEGORY_ID = "CASH_BANK_DEPOSITS";
 
 /**
  * Whether a cash row is an account's whole balance (`CASH:<accountId>`). Without a
@@ -96,17 +98,23 @@ export interface ParsedNetWorth {
 
 /**
  * The Asset-Classes allocation counts account cash as a "Cash" class, but net
- * worth tracks Cash as its own breakdown row. Drop the Cash class (and rescale
+ * worth tracks Cash as its own breakdown row. Drop account cash (and rescale
  * the remaining percentages) so the Investments drawer reflects the investment
- * portfolio and matches the Investments row value.
+ * portfolio and matches the Investments row value. The other parts of the Cash
+ * class are securities, such as money market funds, and become rows of their own.
  */
 export function investmentAllocation(
   allocation?: TaxonomyAllocation,
 ): TaxonomyAllocation | undefined {
   if (!allocation) return undefined;
-  const kept = allocation.categories.filter(
-    (category) => category.categoryName.toLowerCase() !== "cash",
-  );
+  const kept = allocation.categories
+    .flatMap((category) =>
+      // Account cash is always a child, so without one it is all securities.
+      category.categoryName.toLowerCase() === "cash" && category.children?.length
+        ? category.children.filter((child) => child.categoryId !== ACCOUNT_CASH_CATEGORY_ID)
+        : category,
+    )
+    .sort((a, b) => b.value - a.value);
   const total = kept.reduce((sum, category) => sum + category.value, 0);
   const rescale = (categories: CategoryAllocation[]): CategoryAllocation[] =>
     categories.map((category) => ({

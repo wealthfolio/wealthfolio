@@ -466,6 +466,16 @@ describe("AccountForm institution", () => {
     expect(close).toHaveBeenCalledOnce();
   });
 
+  it("also asks before leaving with a new institution's name typed but not added", () => {
+    const close = vi.fn();
+    renderForm({}, { onSuccess: close });
+    fireEvent.change(institutionSelect(), { target: { value: "__new__" } });
+    fireEvent.change(screen.getByTestId("institution-new-name"), { target: { value: "My Bank" } });
+    fireEvent.click(screen.getByRole("link", { name: "settings:institutions.manage" }));
+    expect(close).not.toHaveBeenCalled();
+    expect(screen.getByRole("alertdialog")).toBeTruthy();
+  });
+
   it("offers the account logo upload for a saved account only", () => {
     renderForm();
     expect(screen.getByTestId("account-logo-button")).toBeTruthy();

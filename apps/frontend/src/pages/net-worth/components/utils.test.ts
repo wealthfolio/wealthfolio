@@ -1,7 +1,7 @@
 import { createFormatter } from "@wealthfolio/ui";
 import { describe, expect, it } from "vitest";
 
-import type { NetWorthHistoryPoint, TaxonomyAllocation } from "@/lib/types";
+import type { CategoryAllocation, NetWorthHistoryPoint, TaxonomyAllocation } from "@/lib/types";
 import {
   computeMomentum,
   computeVelocity,
@@ -294,6 +294,15 @@ describe("net worth utils", () => {
           color: "#ccc",
           value: 200,
           percentage: 33.33,
+          children: [
+            {
+              categoryId: "CASH_BANK_DEPOSITS",
+              categoryName: "Bank Deposits",
+              color: "#ccc",
+              value: 200,
+              percentage: 33.33,
+            },
+          ],
         },
         {
           categoryId: "stocks",
@@ -321,5 +330,40 @@ describe("net worth utils", () => {
     expect(result?.categories[0].percentage).toBe(75);
     expect(result?.categories[1].percentage).toBe(25);
     expect(investmentAllocation(undefined)).toBeUndefined();
+  });
+
+  it("keeps cash-like securities in the Investments allocation, without the account cash", () => {
+    const category = (categoryId: string, value: number, children?: CategoryAllocation[]) => ({
+      categoryId,
+      categoryName: categoryId === "CASH" ? "Cash" : categoryId,
+      color: "#ccc",
+      value,
+      percentage: 0,
+      children,
+    });
+    const shares = (cash: CategoryAllocation) =>
+      investmentAllocation({
+        taxonomyId: "asset_classes",
+        taxonomyName: "Asset Classes",
+        color: "#000",
+        categories: [cash, category("EQUITY", 100)],
+      })?.categories.map(({ categoryId, percentage }) => [categoryId, percentage]);
+
+    expect(
+      shares(
+        category("CASH", 800, [
+          category("CASH_BANK_DEPOSITS", 500),
+          category("CASH_MONEY_MARKET", 300),
+        ]),
+      ),
+    ).toEqual([
+      ["CASH_MONEY_MARKET", 75],
+      ["EQUITY", 25],
+    ]);
+    // A fund classified as Cash itself leaves the class without children.
+    expect(shares(category("CASH", 300, []))).toEqual([
+      ["CASH", 75],
+      ["EQUITY", 25],
+    ]);
   });
 });
