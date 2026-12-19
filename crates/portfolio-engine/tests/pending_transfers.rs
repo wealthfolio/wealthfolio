@@ -140,6 +140,32 @@ fn a_transfer_with_an_account_outside_the_scope_counts_once_its_scoped_leg_posts
     }
 }
 
+/// With both accounts measured, the posted leg counts as money in or out until
+/// the other one posts; then the two cancel. No step shows a gain or a loss.
+#[test]
+fn a_transfer_inside_the_scope_counts_its_posted_leg_until_both_have_posted() {
+    let none = Decimal::ZERO;
+    for (sent, received, amounts) in [
+        ("PENDING", "PENDING", [none, none, dec!(5000)]),
+        ("PENDING", "POSTED", [dec!(75), none, dec!(5075)]),
+        ("POSTED", "PENDING", [none, dec!(75), dec!(4925)]),
+        ("POSTED", "POSTED", [none, none, dec!(5000)]),
+    ] {
+        let result = measure(
+            &[
+                ("out", "reserve", "TRANSFER_OUT", sent, ""),
+                ("in", "wallet", "TRANSFER_IN", received, ""),
+            ],
+            &PORTFOLIO,
+        );
+        assert_no_gain(
+            &format!("sent {sent}, received {received}"),
+            &result,
+            amounts,
+        );
+    }
+}
+
 #[test]
 fn a_pending_leg_stays_out_of_its_account() {
     let legs = |card| {
