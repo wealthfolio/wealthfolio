@@ -4,6 +4,11 @@ import { MemoryRouter } from "react-router-dom";
 import { describe, expect, it, vi } from "vitest";
 import { AccountItem } from "./account-item";
 
+const useAccountImage = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/entity-image-registry", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/entity-image-registry")>()),
+  useAccountImage,
+}));
 vi.mock("react-i18next", () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
 
 function renderItem(overrides: Partial<Account> = {}) {
@@ -31,6 +36,13 @@ function renderItem(overrides: Partial<Account> = {}) {
     </MemoryRouter>,
   );
 }
+
+describe("AccountItem logo", () => {
+  it("looks up the linked institution's upload without the institution list", () => {
+    renderItem({ platformId: "bank-1" });
+    expect(useAccountImage).toHaveBeenCalledWith("acc-1", "bank-1");
+  });
+});
 
 describe("AccountItem account number", () => {
   it("shows the end of the number after the currency and group", () => {

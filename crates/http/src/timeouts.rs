@@ -130,7 +130,12 @@ mod tests {
                 vec!["/cloud-backups/action"],
                 270_000,
             ),
-            ("parse_csv", vec!["/activities/import/parse"], 270_000),
+            ("parse_statement", vec!["/activities/import/parse"], 270_000),
+            (
+                "interpret_statement",
+                vec!["/activities/import/interpret"],
+                270_000,
+            ),
             (
                 "device_sync_trigger_cycle",
                 vec!["/connect/device/trigger-cycle"],
@@ -172,6 +177,12 @@ mod tests {
             (
                 "get_holdings",
                 vec!["/holdings", "/holdings/query"],
+                270_000,
+            ),
+            ("list_entity_images", vec!["/entity-images"], 270_000),
+            (
+                "set_entity_image",
+                vec!["/entity-images/asset/logo/asset-1"],
                 270_000,
             ),
             (

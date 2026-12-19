@@ -22,6 +22,7 @@
   },
   "status": {
     "syncError": "Sync error",
+    "updateNeeded": "Update needed",
     "syncPaused": "Sync paused",
     "synced": "Synced",
     "syncing": "Syncing",
@@ -65,7 +66,7 @@
   "orphaned": {
     "restoreTitle": "Use This Device to Restore Sync",
     "restoreDescription": "No other connected device is available. We'll restart sync using the data already on this device.",
-    "confirmDescription": "We'll restart sync using the data already on this device.",
+    "confirmDescription": "We'll restart sync using the data already on this device. Your saved backups are kept, but devices without backup access may need your recovery code.",
     "restarting": "Restarting..."
   },
   "untrusted": {
@@ -108,7 +109,7 @@
   },
   "reinit": {
     "title": "Set up sync again from this device?",
-    "description": "We'll keep the data on this device and use it to restart sync. Other connected devices may need to be connected again.",
+    "description": "We'll restart sync using the data on this device. Other devices will need to be linked again. Your saved backups are kept, but devices without backup access may need your recovery code.",
     "notNow": "Not now",
     "continue": "Continue"
   },
@@ -128,7 +129,7 @@
   "unpairDialog": {
     "titleLast": "Unpair your last device?",
     "title": "Unpair device?",
-    "descriptionLast": "This is your only connected device. You'll need to connect a device again to continue syncing your data.",
+    "descriptionLast": "This is your only connected device. Unpairing resets sync for your account and clears trusted cloud backup access (your local data and saved backups are kept). You'll need to set up sync again to continue syncing.",
     "description": "This will remove \"{{name}}\" from your account. The device will need to be connected again to sync data.",
     "unpairing": "Unpairing...",
     "unpair": "Unpair"
@@ -215,7 +216,9 @@
       "replace": "Replace data",
       "backupLabel": "Back up this profile first",
       "backupAndReplace": "Back up and replace",
-      "descriptionEmpty": "Your other device has an empty portfolio. Continuing will replace the portfolio on this device with that empty portfolio."
+      "descriptionEmpty": "Your other device has an empty portfolio. Continuing will replace the portfolio on this device with that empty portfolio.",
+      "unsentChangesWarning_one": "You have {{count}} local change that hasn't been synced yet. Replacing will overwrite it unless you back up first.",
+      "unsentChangesWarning_other": "You have {{count}} local changes that haven't been synced yet. Replacing will overwrite them unless you back up first."
     },
     "backingUp": {
       "title": "Backing up this profile",
@@ -242,7 +245,8 @@
     "retryHint": {
       "transfer": "Nothing was replaced. You can try the transfer again.",
       "consent": "Nothing was replaced. Trying again asks for your approval again.",
-      "new_attempt": "Nothing was replaced. Start again to use the latest copy from your other device."
+      "new_attempt": "Nothing was replaced. Start again to use the latest copy from your other device.",
+      "schema_older": "Nothing was replaced. Update Wealthfolio on your other device, then unpair this device and pair it again."
     },
     "errors": {
       "SUBSCRIPTION_REQUIRED": "Device sync needs an active subscription",
@@ -250,6 +254,7 @@
       "SNAPSHOT_WAIT_TIMED_OUT": "An up-to-date copy did not become available in time",
       "SNAPSHOT_UNAVAILABLE": "The copy from your other device is no longer available",
       "SNAPSHOT_SCHEMA_NEWER": "Update this app to finish setup",
+      "SNAPSHOT_SCHEMA_OLDER": "This device needs a newer copy",
       "SNAPSHOT_INVALID": "The transferred data couldn't be verified",
       "TRANSFER_FAILED": "The transfer didn't finish",
       "BACKUP_FAILED": "The backup didn't finish",
@@ -298,5 +303,51 @@
       "replace": "Replace the data on this device",
       "backup": "Back up this profile"
     }
+  },
+  "quietStatus": {
+    "upToDate": "Up to date",
+    "syncing": "Syncing…",
+    "pausedDescription": "Sync is paused on this device. Resume anytime to share changes.",
+    "offline": "Offline — waiting to reconnect",
+    "offlineDescription": "Your changes stay saved on this device and will sync automatically when you're back online.",
+    "updateNeeded": "Update Wealthfolio to continue syncing",
+    "updateNeededDescription": "Another device is using a newer version of Wealthfolio. Update this app to keep syncing.",
+    "unresolvedChanges": "Some changes couldn't sync",
+    "unresolvedChangesDescription_one": "{{count}} change couldn't be synced yet. Try again or copy a sync report for support.",
+    "unresolvedChangesDescription_other": "{{count}} changes couldn't be synced yet. Try again or copy a sync report for support.",
+    "needsReconnect": "This device needs to reconnect",
+    "needsReconnectDescription": "Open Device Sync settings to reconnect this device.",
+    "restoreNeeded": "Sync needs to finish setting up",
+    "restoreNeededDescription": "Open Device Sync settings to finish setting up this device.",
+    "errorDescription": "Wealthfolio couldn't sync right now. It will keep trying automatically."
+  },
+  "unresolved": {
+    "retrying": "Retrying…",
+    "retryingToast": "Retrying changes that couldn't sync",
+    "retryFailed": "Could not retry those changes",
+    "dismiss": "Dismiss",
+    "dismissing": "Dismissing…",
+    "dismissedToast": "Dismissed unsynced changes",
+    "dismissFailed": "Couldn’t dismiss those changes",
+    "nothingToRetryToast": "These changes couldn’t be retried. You can dismiss them or copy the sync report."
+  },
+  "peerProgress": {
+    "upToDate": "Has received all your changes",
+    "catchUp": "Open Wealthfolio on this device to catch up",
+    "catchUpDated": "Open Wealthfolio on this device to catch up (latest {{time}})"
+  },
+  "report": {
+    "action": "Copy sync report",
+    "title": "Sync report",
+    "privacyNote": "Only safe sync status details are included. No accounts, balances, transactions, passwords, or encryption keys are ever shared.",
+    "copy": "Copy report",
+    "copied": "Sync report copied",
+    "copyFailed": "Could not copy sync report",
+    "download": "Download JSON"
+  },
+  "troubleshooting": {
+    "heading": "If sync can't be fixed",
+    "description": "Use these options if support asks for a report or if another device needs a fresh snapshot.",
+    "uploadFreshCopy": "Upload fresh copy"
   }
 }

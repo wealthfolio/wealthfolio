@@ -40,6 +40,7 @@ export interface ImportRowData {
   tax?: string | number | null;
   fxRate?: string | number | null;
   accountId?: string;
+  description?: string;
   comment?: string;
 
   // Validation (optional - not all grids use these)
@@ -371,7 +372,17 @@ export function useImportColumns<T extends ImportRowData>({
       meta: { cell: { variant: "number", step: 0.000001, valueType: "string" } },
     });
 
-    // 15. Comment
+    // 15. The statement's text
+    columns.push({
+      id: "description",
+      accessorKey: "description",
+      header: t("activity:import.columns.description"),
+      size: 260,
+      enableSorting: false,
+      meta: { cell: { variant: "long-text" } },
+    });
+
+    // 16. Comment (the user's notes)
     columns.push({
       id: "comment",
       accessorKey: "comment",

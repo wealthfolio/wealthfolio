@@ -1,0 +1,6 @@
+"Transactions  for account XXXX-9876 as of 12/19/2014 18:05:41 ET"
+"Date","Action","Symbol","Description","Quantity","Price","Fees & Comm","Amount",
+"12/18/2014","Buy                 ","SMPL","SAMPLE CORP","20","$30.00","$8.95","-$608.95",
+"12/16/2014 as of 12/12/2014","Bank Interest","","BANK INT 111314-121214 SCHWAB BANK","","","","$0.04",
+"12/10/2014","Qualified Dividend","EXMP","EXAMPLE INC","","","","$7.50",
+Transactions Total,"","","","","","",-$601.41

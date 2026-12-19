@@ -6,8 +6,7 @@ import { holdingsForSession, performanceMoneyWeightedReturn } from "./fork-perfo
 const baseResult = (): PerformanceResult => ({
   scope: { id: "account-1", currency: "CAD" },
   period: { startDate: "2026-01-01", endDate: "2026-01-31" },
-  mode: "valueReturn",
-  returns: { valueReturn: null },
+  returns: { twr: {}, moneyWeighted: {}, returnOnCost: {} },
   attribution: {
     contributions: 0,
     distributions: 0,
@@ -28,22 +27,18 @@ const baseResult = (): PerformanceResult => ({
   basisStatus: "complete",
   summary: {
     amount: null,
-    percent: null,
-    method: "valueReturn",
     basis: "bookBasis",
     quality: "partial",
     amountStatus: "unavailable",
-    percentStatus: "unavailable",
     basisStatus: "complete",
     reasons: [],
   },
-  series: [],
 });
 
 describe("performanceMoneyWeightedReturn", () => {
   it("returns the period IRR for ranges under a year", () => {
     const result = baseResult();
-    result.returns = { irr: 0.042, annualizedIrr: 0.09 };
+    result.returns.moneyWeighted = { period: 0.042, annualized: 0.09 };
 
     expect(performanceMoneyWeightedReturn(result)).toEqual({ value: 0.042, annualized: false });
   });
@@ -51,7 +46,7 @@ describe("performanceMoneyWeightedReturn", () => {
   it("returns the annualized IRR for ranges of a year or more", () => {
     const result = baseResult();
     result.period = { startDate: "2022-01-01", endDate: "2026-01-01" };
-    result.returns = { irr: 0.45, annualizedIrr: 0.0858 };
+    result.returns.moneyWeighted = { period: 0.45, annualized: 0.0858 };
 
     expect(performanceMoneyWeightedReturn(result)).toEqual({ value: 0.0858, annualized: true });
   });

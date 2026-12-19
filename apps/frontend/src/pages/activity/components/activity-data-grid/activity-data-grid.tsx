@@ -26,6 +26,7 @@ import {
   applyTransactionUpdate,
   createCurrencyResolver,
   createDraftTransaction,
+  hasAutomaticAmount,
   hasUserInstrumentType,
   isPairedInternalCashTransfer,
   partitionReviewRowsForApproval,
@@ -121,6 +122,7 @@ export function ActivityDataGrid({
   // Derived values - use app base currency as the ultimate fallback
   const baseCurrency = settings?.baseCurrency ?? "USD";
   const fallbackCurrency = baseCurrency;
+  const timezone = settings?.timezone;
 
   const accountLookup = useMemo(
     () => new Map(accounts.map((account) => [account.id, account])),
@@ -191,7 +193,7 @@ export function ActivityDataGrid({
         duplicateActivityMutation.mutate(activity);
         return;
       }
-      const now = new Date();
+      const now = new Date().toISOString();
       const source = toLocalTransaction(activity);
       try {
         const exchange = await buildSameAccountFxDuplicate(activity);
@@ -202,7 +204,7 @@ export function ActivityDataGrid({
             idempotencyKey: leg.idempotencyKey,
             sourceGroupId: leg.sourceGroupId,
             activityType: leg.activityType,
-            date: leg.activityDate,
+            date: leg.activityDate.toISOString(),
             createdAt: now,
             updatedAt: now,
             isNew: true,
@@ -214,10 +216,11 @@ export function ActivityDataGrid({
             tax: leg.tax,
             fxRate: leg.fxRate,
             comment: leg.comment ?? undefined,
+            description: leg.description,
             assetId: "",
             assetSymbol: "CASH",
             isExternal: false,
-            metadata: { flow: { is_external: false } },
+            metadata: leg.metadata,
             _amountEdited: true,
           }));
           setLocalTransactions((prev) => [...duplicates, ...prev]);
@@ -237,6 +240,10 @@ export function ActivityDataGrid({
         isNew: true,
         idempotencyKey: generateId("manual-duplicate"),
         sourceGroupId: undefined,
+        // The copied amount is sent, unless the row derives it (a trade's total)
+        // and nobody typed another one.
+        _amountEdited:
+          source._amountEdited === true || !hasAutomaticAmount(source.activityType, source.subtype),
       };
       setLocalTransactions((prev) => [duplicated, ...prev]);
       markDirtyBatch([duplicated.id]);
@@ -580,6 +587,7 @@ export function ActivityDataGrid({
                 assetCurrencyLookup,
                 fallbackCurrency,
                 resolveTransactionCurrency,
+                timezone,
               });
               changed = true;
             }
@@ -606,6 +614,7 @@ export function ActivityDataGrid({
       resolveTransactionCurrency,
       setLocalTransactions,
       t,
+      timezone,
     ],
   );
 

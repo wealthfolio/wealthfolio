@@ -18,6 +18,7 @@ import {
   createValidatedSubmit,
   DatePicker,
   FormSection,
+  DescriptionInput,
   NotesInput,
   type AccountSelectOption,
 } from "./fields";
@@ -44,6 +45,7 @@ export const createCreditFormSchema = (t?: TFunction) =>
         message: msg(t, "activity:form.err_amount_non_negative", "Amount must be non-negative."),
       }),
     comment: z.string().optional().nullable(),
+    description: z.string().optional(),
     currency: z
       .string({ error: msg(t, "activity:form.err_currency_required", "Currency is required.") })
       .min(1, { message: msg(t, "activity:form.err_currency_required", "Currency is required.") }),
@@ -149,6 +151,7 @@ export function CreditForm({
           accountCurrency={accountCurrency}
           baseCurrency={baseCurrency}
         >
+          <DescriptionInput />
           <NotesInput
             name="comment"
             label={t("activity:form.label_notes")}

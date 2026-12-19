@@ -19,7 +19,7 @@ export function isConversionActivity(activity: Partial<ActivityDetails> | undefi
  */
 export function conversionFirstDate(activity: Partial<ActivityDetails>): Date | undefined {
   const times = [activity.date, activity.counterpartDate]
-    .filter((date): date is Date | string => !!date)
+    .filter((date): date is string => !!date)
     .map((date) => new Date(date).getTime());
   return times.length ? new Date(Math.min(...times)) : undefined;
 }
@@ -92,6 +92,7 @@ export async function buildConversionDuplicate(
         quantity: row.quantity,
         currency: row.currency,
         comment: row.notes,
+        description: row.description,
         asset: row.assetId ? { id: row.assetId } : undefined,
       }) satisfies ActivityCreate,
   );

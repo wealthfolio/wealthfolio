@@ -23,14 +23,30 @@ import {
   Spinner,
 } from "@wealthfolio/ui";
 
-import type { CategorizationRule, RuleAmountOp, RuleMatchType } from "../types/rule";
+import { resolvePayeeId } from "../lib/payee";
+import type { PayeeSummary, PayeeValue } from "../types/payee";
+import type {
+  CategorizationRule,
+  NewCategorizationRule,
+  RuleAmountOp,
+  RuleMatchType,
+} from "../types/rule";
 import { CategoryIconTile } from "./category-chips";
+import { PayeeField } from "./payee-picker";
 import { QuickCategorizePopover } from "./quick-categorize-popover";
+import { RulePreview } from "./rule-preview";
 
 export interface RuleFormValues {
   name: string;
   pattern: string;
   matchType: RuleMatchType;
+  /** The payee a rule of type "payee" matches, in place of the pattern. */
+  matchPayee: PayeeValue | null;
+  /**
+   * The payee a text rule sets, in place of a category. Such a rule is made
+   * from the payee's sheet, which gives it here.
+   */
+  payee: PayeeValue | null;
   taxonomyId?: string;
   categoryId?: string;
   activityType?: string;
@@ -68,14 +84,46 @@ export function ruleAmountPayload(
   };
 }
 
+/**
+ * The rule a form describes, after creating the payee of a new name. Every
+ * field is sent: null clears the ones that no longer apply.
+ */
+export async function ruleFromForm(
+  values: RuleFormValues,
+  createPayee: (name: string) => Promise<PayeeSummary>,
+): Promise<NewCategorizationRule> {
+  const matchesPayee = values.matchType === "payee";
+  return {
+    name: values.name,
+    pattern: matchesPayee ? "" : values.pattern,
+    matchType: values.matchType,
+    payeeId: await resolvePayeeId(matchesPayee ? null : values.payee, createPayee),
+    matchPayeeId: await resolvePayeeId(matchesPayee ? values.matchPayee : null, createPayee),
+    taxonomyId: values.taxonomyId || null,
+    categoryId: values.categoryId || null,
+    activityType: values.activityType || null,
+    ...ruleAmountPayload(values),
+    priority: values.priority,
+    // The backend rejects a pair that disagrees.
+    isGlobal: values.accountId === null,
+    accountId: values.accountId,
+  };
+}
+
 type Translate = (key: string, options?: Record<string, unknown>) => string;
+
+const payeeValueSchema = z
+  .union([z.object({ id: z.string() }), z.object({ name: z.string() })])
+  .nullable();
 
 export const buildRuleFormSchema = (t: Translate) =>
   z
     .object({
       name: z.string().min(1, t("spending:rules.nameRequired")),
-      pattern: z.string().min(1, t("spending:rules.patternRequired")),
-      matchType: z.enum(["contains", "starts_with", "exact", "regex"]),
+      pattern: z.string(),
+      matchType: z.enum(["contains", "starts_with", "exact", "regex", "payee"]),
+      matchPayee: payeeValueSchema,
+      payee: payeeValueSchema,
       taxonomyId: z.string().optional(),
       categoryId: z.string().optional(),
       activityType: z.string().optional(),
@@ -88,9 +136,21 @@ export const buildRuleFormSchema = (t: Translate) =>
         .min(0, t("spending:rules.priorityInvalid")),
       accountId: z.string().nullable(),
     })
-    .refine((data) => data.categoryId || data.activityType, {
+    .refine((data) => data.matchType !== "payee" || data.categoryId || data.activityType, {
       message: t("spending:rules.categoryOrTypeRequired"),
       path: ["categoryId"],
+    })
+    .refine(
+      (data) => data.matchType === "payee" || data.categoryId || data.activityType || data.payee,
+      { message: t("spending:rules.targetRequired"), path: ["categoryId"] },
+    )
+    .refine((data) => data.matchType === "payee" || data.pattern, {
+      message: t("spending:rules.patternRequired"),
+      path: ["pattern"],
+    })
+    .refine((data) => data.matchType !== "payee" || data.matchPayee, {
+      message: t("spending:rules.payeeRequired"),
+      path: ["matchPayee"],
     })
     .superRefine((data, ctx) => {
       if (!data.amountOp) return;
@@ -147,8 +207,21 @@ export interface RuleFormAccountOption {
   name: string;
 }
 
+/**
+ * Whether the form makes a rule that sets a payee, from the payee's sheet,
+ * rather than one that sets a category. A rule does only one of them.
+ */
+export function setsPayee(
+  rule?: Pick<CategorizationRule, "payeeId">,
+  initialValues?: Partial<RuleFormValues>,
+): boolean {
+  return Boolean(rule ? rule.payeeId : initialValues?.payee);
+}
+
 interface RuleFormProps {
   rule?: CategorizationRule;
+  /** What a new rule starts with. With a payee, the rule sets that payee. */
+  initialValues?: Partial<RuleFormValues>;
   /** Flat list of activity-scope categories from spending, income, and savings taxonomies. */
   categoryOptions: RuleFormCategoryOption[];
   /** Tracked spending accounts the rule can be scoped to. */
@@ -161,13 +234,16 @@ interface RuleFormProps {
 const NONE = "__none__";
 const ALL_ACCOUNTS = "__all__";
 
-const composite = (rule?: CategorizationRule): string => {
+const composite = (
+  rule?: Pick<Partial<CategorizationRule>, "taxonomyId" | "categoryId">,
+): string => {
   if (rule?.taxonomyId && rule?.categoryId) return `${rule.taxonomyId}:${rule.categoryId}`;
   return "";
 };
 
 export function RuleForm({
   rule,
+  initialValues,
   categoryOptions,
   accountOptions,
   onSubmit,
@@ -205,14 +281,20 @@ export function RuleForm({
     [t],
   );
 
+  const forPayee = setsPayee(rule, initialValues);
+
+  // A rule that sets a payee never matches one.
   const MATCH_TYPE_OPTIONS = useMemo<{ value: RuleMatchType; label: string }[]>(
     () => [
       { value: "contains", label: t("spending:rules.matchContainsLabel") },
       { value: "starts_with", label: t("spending:rules.matchStartsWithLabel") },
       { value: "exact", label: t("spending:rules.matchExactLabel") },
       { value: "regex", label: t("spending:rules.matchRegexLabel") },
+      ...(forPayee
+        ? []
+        : [{ value: "payee" as const, label: t("spending:rules.matchPayeeLabel") }]),
     ],
-    [t],
+    [t, forPayee],
   );
 
   const form = useForm<RuleFormValues>({
@@ -221,6 +303,8 @@ export function RuleForm({
       name: rule?.name ?? "",
       pattern: rule?.pattern ?? "",
       matchType: rule?.matchType ?? "contains",
+      matchPayee: rule?.matchPayeeId ? { id: rule.matchPayeeId } : null,
+      payee: rule?.payeeId ? { id: rule.payeeId } : null,
       taxonomyId: rule?.taxonomyId ?? "",
       categoryId: composite(rule), // we encode taxonomyId:categoryId in this single field
       activityType: rule?.activityType ?? "",
@@ -229,10 +313,14 @@ export function RuleForm({
       amountValue2: rule?.amountValue2 != null ? String(rule.amountValue2) : "",
       priority: rule?.priority ?? 0,
       accountId: rule && !rule.isGlobal ? (rule.accountId ?? null) : null,
+      ...initialValues,
+      // As for an edited rule, one field holds both IDs.
+      ...(initialValues && { categoryId: composite(initialValues) }),
     },
   });
 
   const amountOp = form.watch("amountOp");
+  const matchesPayee = form.watch("matchType") === "payee";
 
   // A rule can reference an account that is no longer tracked (or is archived and
   // so absent from accountOptions). Keep it in the list so the trigger isn't blank
@@ -307,29 +395,49 @@ export function RuleForm({
           )}
         />
 
-        <FormField
-          control={form.control as never}
-          name="pattern"
-          render={({ field }) => (
-            <FormItem>
-              <FormLabel>{t("spending:rules.pattern")}</FormLabel>
-              <FormControl>
-                <Input
-                  placeholder={
-                    form.watch("matchType") === "regex"
-                      ? t("spending:rules.patternPlaceholderRegex")
-                      : t("spending:rules.patternPlaceholder")
-                  }
-                  {...field}
-                />
-              </FormControl>
-              {form.watch("matchType") === "regex" && (
-                <FormDescription>{t("spending:rules.patternRegexHint")}</FormDescription>
-              )}
-              <FormMessage />
-            </FormItem>
-          )}
-        />
+        {matchesPayee ? (
+          <FormField
+            control={form.control as never}
+            name="matchPayee"
+            render={({ field }) => (
+              <FormItem>
+                <FormLabel>{t("spending:payees.payee")}</FormLabel>
+                <FormControl>
+                  <PayeeField value={field.value} onChange={field.onChange} canClear={false} />
+                </FormControl>
+                <FormDescription>{t("spending:rules.matchPayeeHint")}</FormDescription>
+                <FormMessage />
+              </FormItem>
+            )}
+          />
+        ) : (
+          <FormField
+            control={form.control as never}
+            name="pattern"
+            render={({ field }) => (
+              <FormItem>
+                <FormLabel>{t("spending:rules.pattern")}</FormLabel>
+                <FormControl>
+                  <Input
+                    placeholder={
+                      form.watch("matchType") === "regex"
+                        ? t("spending:rules.patternPlaceholderRegex")
+                        : t("spending:rules.patternPlaceholder")
+                    }
+                    {...field}
+                  />
+                </FormControl>
+                {form.watch("matchType") === "regex" && (
+                  <FormDescription>{t("spending:rules.patternRegexHint")}</FormDescription>
+                )}
+                <FormMessage />
+              </FormItem>
+            )}
+          />
+        )}
+
+        {/* Next to what it matches by, so it is read as the pattern is typed. */}
+        <RulePreview control={form.control as never} />
 
         <div className="grid grid-cols-2 gap-4">
           <FormField
@@ -367,68 +475,72 @@ export function RuleForm({
             )}
           />
 
-          <FormField
-            control={form.control as never}
-            name="categoryId"
-            render={({ field }) => {
-              const fieldValue = (field.value as string | undefined) ?? "";
-              const [, currentCatId] = fieldValue.split(":");
-              const currentOption = currentCatId
-                ? categoryOptions.find((opt) => opt.categoryId === currentCatId)
-                : undefined;
-              return (
-                <FormItem>
-                  <FormLabel>{t("spending:filters.category")}</FormLabel>
-                  <QuickCategorizePopover
-                    scope="all"
-                    selectedCategoryId={currentCatId ?? null}
-                    onSelect={(tax, catId) => field.onChange(`${tax}:${catId}`)}
-                    onClear={() => field.onChange("")}
-                    trigger={
-                      <FormControl>
-                        <button
-                          type="button"
-                          className="border-input bg-input-bg dark:bg-input/30 hover:bg-accent/30 ring-offset-background focus:ring-ring h-input-height flex w-full items-center justify-between rounded-md border px-3 py-2 text-sm transition-colors focus:ring-2 focus:ring-offset-2 focus:outline-none"
-                          aria-label={
-                            currentOption
-                              ? t("spending:transactions.changeCategory", {
-                                  name: currentOption.label,
-                                })
-                              : t("spending:rules.selectCategory")
-                          }
-                        >
-                          {currentOption ? (
-                            <span className="flex min-w-0 items-center gap-2">
-                              <CategoryIconTile
-                                icon={currentOption.icon ?? null}
-                                color={currentOption.color ?? null}
-                                className="h-5 w-5"
-                                iconClassName="h-3 w-3"
-                              />
-                              <span className="truncate">
-                                {currentOption.parentName ? `${currentOption.parentName} / ` : ""}
-                                {currentOption.label}
+          {!forPayee && (
+            <FormField
+              control={form.control as never}
+              name="categoryId"
+              render={({ field }) => {
+                const fieldValue = (field.value as string | undefined) ?? "";
+                const [, currentCatId] = fieldValue.split(":");
+                const currentOption = currentCatId
+                  ? categoryOptions.find((opt) => opt.categoryId === currentCatId)
+                  : undefined;
+                return (
+                  <FormItem>
+                    <FormLabel>{t("spending:filters.category")}</FormLabel>
+                    <QuickCategorizePopover
+                      scope="all"
+                      selectedCategoryId={currentCatId ?? null}
+                      onSelect={(tax, catId) => field.onChange(`${tax}:${catId}`)}
+                      onClear={() => field.onChange("")}
+                      trigger={
+                        <FormControl>
+                          <button
+                            type="button"
+                            className="border-input bg-input-bg dark:bg-input/30 hover:bg-accent/30 ring-offset-background focus:ring-ring h-input-height flex w-full items-center justify-between rounded-md border px-3 py-2 text-sm transition-colors focus:ring-2 focus:ring-offset-2 focus:outline-none"
+                            aria-label={
+                              currentOption
+                                ? t("spending:transactions.changeCategory", {
+                                    name: currentOption.label,
+                                  })
+                                : t("spending:rules.selectCategory")
+                            }
+                          >
+                            {currentOption ? (
+                              <span className="flex min-w-0 items-center gap-2">
+                                <CategoryIconTile
+                                  icon={currentOption.icon ?? null}
+                                  color={currentOption.color ?? null}
+                                  className="h-5 w-5"
+                                  iconClassName="h-3 w-3"
+                                />
+                                <span className="truncate">
+                                  {currentOption.parentName ? `${currentOption.parentName} / ` : ""}
+                                  {currentOption.label}
+                                </span>
                               </span>
-                            </span>
-                          ) : (
-                            <span className="text-muted-foreground">
-                              {t("spending:rules.selectCategory")}
-                            </span>
-                          )}
-                          <Icons.ChevronDown
-                            className="ms-2 h-4 w-4 shrink-0 opacity-50"
-                            aria-hidden="true"
-                          />
-                        </button>
-                      </FormControl>
-                    }
-                  />
-                  <FormDescription>{t("spending:rules.categoryCompatibilityHint")}</FormDescription>
-                  <FormMessage />
-                </FormItem>
-              );
-            }}
-          />
+                            ) : (
+                              <span className="text-muted-foreground">
+                                {t("spending:rules.selectCategory")}
+                              </span>
+                            )}
+                            <Icons.ChevronDown
+                              className="ms-2 h-4 w-4 shrink-0 opacity-50"
+                              aria-hidden="true"
+                            />
+                          </button>
+                        </FormControl>
+                      }
+                    />
+                    <FormDescription>
+                      {t("spending:rules.categoryCompatibilityHint")}
+                    </FormDescription>
+                    <FormMessage />
+                  </FormItem>
+                );
+              }}
+            />
+          )}
         </div>
 
         <div className="space-y-2">
@@ -527,54 +639,58 @@ export function RuleForm({
           )}
         </div>
 
-        <FormField
-          control={form.control as never}
-          name="accountId"
-          render={({ field }) => (
-            <FormItem>
-              <FormLabel>{t("spending:rules.scopeLabel")}</FormLabel>
-              <Select
-                items={[
-                  { value: ALL_ACCOUNTS, label: t("common:component.all_accounts") },
-                  ...scopeOptions.map((account) => ({ value: account.id, label: account.name })),
-                ]}
-                onValueChange={(val) => field.onChange(val === ALL_ACCOUNTS ? null : val)}
-                value={(field.value as string | null) ?? ALL_ACCOUNTS}
-              >
-                <FormControl>
-                  <SelectTrigger>
-                    <SelectValue />
-                  </SelectTrigger>
-                </FormControl>
-                <SelectContent>
-                  <SelectItem value={ALL_ACCOUNTS}>{t("common:component.all_accounts")}</SelectItem>
-                  {scopeOptions.map((account) => (
-                    <SelectItem key={account.id} value={account.id}>
-                      {account.name}
+        <div className="grid gap-4 sm:grid-cols-2">
+          <FormField
+            control={form.control as never}
+            name="accountId"
+            render={({ field }) => (
+              <FormItem>
+                <FormLabel>{t("spending:rules.scopeLabel")}</FormLabel>
+                <Select
+                  items={[
+                    { value: ALL_ACCOUNTS, label: t("common:component.all_accounts") },
+                    ...scopeOptions.map((account) => ({ value: account.id, label: account.name })),
+                  ]}
+                  onValueChange={(val) => field.onChange(val === ALL_ACCOUNTS ? null : val)}
+                  value={(field.value as string | null) ?? ALL_ACCOUNTS}
+                >
+                  <FormControl>
+                    <SelectTrigger>
+                      <SelectValue />
+                    </SelectTrigger>
+                  </FormControl>
+                  <SelectContent>
+                    <SelectItem value={ALL_ACCOUNTS}>
+                      {t("common:component.all_accounts")}
                     </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-              <FormDescription>{t("spending:rules.scopeHint")}</FormDescription>
-              <FormMessage />
-            </FormItem>
-          )}
-        />
+                    {scopeOptions.map((account) => (
+                      <SelectItem key={account.id} value={account.id}>
+                        {account.name}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+                <FormDescription>{t("spending:rules.scopeHint")}</FormDescription>
+                <FormMessage />
+              </FormItem>
+            )}
+          />
 
-        <FormField
-          control={form.control as never}
-          name="priority"
-          render={({ field }) => (
-            <FormItem>
-              <FormLabel>{t("spending:rules.priorityLabel")}</FormLabel>
-              <FormControl>
-                <Input type="number" min={0} {...field} />
-              </FormControl>
-              <FormDescription>{t("spending:rules.priorityHint")}</FormDescription>
-              <FormMessage />
-            </FormItem>
-          )}
-        />
+          <FormField
+            control={form.control as never}
+            name="priority"
+            render={({ field }) => (
+              <FormItem>
+                <FormLabel>{t("spending:rules.priorityLabel")}</FormLabel>
+                <FormControl>
+                  <Input type="number" min={0} {...field} />
+                </FormControl>
+                <FormDescription>{t("spending:rules.priorityHint")}</FormDescription>
+                <FormMessage />
+              </FormItem>
+            )}
+          />
+        </div>
 
         <div className="flex justify-end gap-2 pt-4">
           <Button type="button" variant="outline" onClick={onCancel}>

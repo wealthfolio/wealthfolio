@@ -96,7 +96,10 @@ export interface AddonManifest {
   keywords?: string[];
   /** Addon icon value supported by the consuming host surface */
   icon?: string;
-  /** Network hosts this addon may reach through the host broker */
+  /**
+   * Network hosts this addon may reach through the host broker. Approved hosts
+   * are also the only ones `navigation.openExternal` may open.
+   */
   network?: AddonNetworkAccess;
   /** Host-provided packages this addon imports instead of bundling */
   hostDependencies?: AddonHostDependencies;

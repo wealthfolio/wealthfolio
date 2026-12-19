@@ -53,7 +53,8 @@ async fn connect_test_app() -> (
     let app = Router::new()
         .merge(crate::api::holdings::router())
         .merge(crate::api::settings::router())
-        .merge(crate::api::accounts::router());
+        .merge(crate::api::accounts::router())
+        .merge(crate::api::institutions::router());
     #[cfg(any(feature = "connect-sync", feature = "device-sync"))]
     let app = app.merge(crate::api::connect::router());
     #[cfg(feature = "device-sync")]
@@ -107,18 +108,31 @@ async fn connect_lock_blocks_connect_routes_and_mixed_writes_but_not_local_data(
             "/profiles/get_profile_sync_identity",
             "POST",
             json!({}),
-            StatusCode::SERVICE_UNAVAILABLE,
+            StatusCode::NOT_FOUND,
         ),
         (
             "/profiles/update_profile_sync_identity",
             "POST",
             json!({}),
-            StatusCode::SERVICE_UNAVAILABLE,
+            StatusCode::NOT_FOUND,
+        ),
+        (
+            "/sync/crypto/generate-root-key",
+            "POST",
+            json!({}),
+            StatusCode::NOT_FOUND,
         ),
     ];
     #[cfg(any(feature = "connect-sync", feature = "device-sync"))]
     requests.push((
         "/connect/session/status",
+        "GET",
+        json!({}),
+        StatusCode::SERVICE_UNAVAILABLE,
+    ));
+    #[cfg(feature = "device-sync")]
+    requests.push((
+        "/sync/identity/status",
         "GET",
         json!({}),
         StatusCode::SERVICE_UNAVAILABLE,
@@ -144,17 +158,27 @@ async fn connect_lock_blocks_connect_routes_and_mixed_writes_but_not_local_data(
             .is_ok());
     }
     drop(transition);
-    let response = app
-        .clone()
-        .oneshot(profile_request(
-            &grant,
-            "/profiles/get_profile_sync_identity",
-            "POST",
-            json!({}),
-        ))
-        .await
-        .unwrap();
-    assert_eq!(response.status(), StatusCode::OK);
+    #[cfg(feature = "device-sync")]
+    {
+        let response = app
+            .clone()
+            .oneshot(profile_request(
+                &grant,
+                "/sync/identity/status",
+                "GET",
+                json!({}),
+            ))
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let bytes = axum::body::to_bytes(response.into_body(), 16 * 1024)
+            .await
+            .unwrap();
+        let text = String::from_utf8(bytes.to_vec()).unwrap();
+        assert!(!text.contains("rootKey"));
+        assert!(!text.contains("deviceNonce"));
+        assert!(!text.contains("deviceSecretKey"));
+    }
     root.registry.sessions.revoke("browser").unwrap();
     let response = app
         .oneshot(profile_request(
@@ -166,6 +190,58 @@ async fn connect_lock_blocks_connect_routes_and_mixed_writes_but_not_local_data(
         .await
         .unwrap();
     assert_eq!(response.status(), StatusCode::LOCKED);
+}
+
+/// Runs in every build, so it also covers one with both sync features off.
+#[tokio::test]
+async fn institutions_are_created_and_listed_behind_the_connect_guard() {
+    use tower::ServiceExt;
+    let (_directory, _root, state, grant, app) = connect_test_app().await;
+    let send = |method: &'static str, body: Value| {
+        app.clone()
+            .oneshot(profile_request(&grant, "/institutions", method, body))
+    };
+
+    let transition = state.connect_transition.clone().write_owned().await;
+    let response = send("GET", json!({})).await.unwrap();
+    assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+    drop(transition);
+
+    // A broker can send a slug without an external id.
+    state
+        .connect_sync_service
+        .sync_connections(vec![serde_json::from_value(json!({
+            "id": "connection", "disabled": false,
+            "brokerage": {"slug": "SLUG_ONLY", "name": "Slug Only"}
+        }))
+        .unwrap()])
+        .await
+        .unwrap();
+
+    let mut bodies = Vec::new();
+    for (method, body) in [("POST", json!({"name": "My Bank"})), ("GET", json!({}))] {
+        let response = send(method, body).await.unwrap();
+        assert_eq!(response.status(), StatusCode::OK, "{method}");
+        let bytes = axum::body::to_bytes(response.into_body(), 65536)
+            .await
+            .unwrap();
+        bodies.push(serde_json::from_slice::<Value>(&bytes).unwrap());
+    }
+    assert_eq!(bodies[0]["name"], "My Bank");
+    assert!(bodies[1]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|platform| platform["id"] == bodies[0]["id"]));
+    // Connect's platforms are listed only where Connect is built in.
+    assert_eq!(
+        bodies[1]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|platform| platform["id"] == "SLUG_ONLY"),
+        crate::features::connect_sync_enabled()
+    );
 }
 
 #[tokio::test]
@@ -288,4 +364,140 @@ async fn tracking_mode_subscription_denial_emits_no_broker_progress_or_error() {
             ));
         }
     }
+}
+
+#[tokio::test]
+async fn instance_logout_clears_active_pairing_session() {
+    use tower::ServiceExt;
+
+    let directory = tempfile::tempdir().unwrap();
+    let config = Config {
+        listen_addr: "127.0.0.1:0".parse().unwrap(),
+        db_path: directory
+            .path()
+            .join("app.db")
+            .to_string_lossy()
+            .into_owned(),
+        cors_allow: vec![],
+        request_timeout: std::time::Duration::from_secs(30),
+        static_dir: "dist".into(),
+        addons_root: directory.path().to_string_lossy().into_owned(),
+        raw_secret_key: vec![7; 32],
+        secrets_encryption_key: [7; 32],
+        database_key: [9; 32],
+        db_encryption_required: false,
+        auth: Some(crate::auth::AuthConfig {
+            password_hash: None,
+            jwt_secret: vec![5; 32],
+            access_token_ttl: std::time::Duration::from_secs(3600),
+            cookie_secure: crate::auth::CookieSecurePolicy::Auto,
+        }),
+        oidc: None,
+        mcp_enabled: false,
+        mcp_audit_enabled: false,
+        mcp_allowed_hosts: None,
+    };
+    let state = crate::build_state(&config).await.unwrap();
+    let root = WebProfiles::new(state.clone(), &config).unwrap();
+    let auth = root.auth_state().auth.expect("auth manager");
+    let token = auth.issue_token().unwrap();
+    let claims = auth.validate_token(&token).unwrap();
+    let owner = claims.sid;
+
+    root.registry
+        .sessions
+        .issue(&owner, root.registry.default_id().unwrap(), false, None)
+        .unwrap();
+
+    let gen_before = state.device_sync_runtime.pairing_generation().unwrap();
+
+    let app = Router::new()
+        .route(
+            "/api/v1/auth/logout",
+            axum::routing::post(|| async { StatusCode::OK }),
+        )
+        .layer(axum::middleware::from_fn_with_state(
+            root.clone(),
+            crate::profiles::instance_logout,
+        ));
+
+    let response = app
+        .oneshot(
+            Request::builder()
+                .uri("/api/v1/auth/logout")
+                .method("POST")
+                .header("authorization", format!("Bearer {token}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    assert!(
+        state.device_sync_runtime.pairing_generation().unwrap() > gen_before,
+        "instance_logout must clear/invalidate active pairing sessions on the owner's runtime"
+    );
+    assert!(root.registry.sessions.current(&owner).unwrap().is_none());
+}
+
+#[cfg(feature = "device-sync")]
+#[tokio::test]
+async fn pairing_restore_with_invalid_handle_returns_reviewed_control_code() {
+    use tower::ServiceExt;
+    let (_directory, _root, _state, grant, app) = connect_test_app().await;
+    let response = app
+        .oneshot(profile_request(
+            &grant,
+            "/sync/pairing/begin-restore",
+            "POST",
+            json!({ "handleId": "nonexistent-handle" }),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+    let body = axum::body::to_bytes(response.into_body(), 4096)
+        .await
+        .unwrap();
+    let error: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(
+        error["errorCode"],
+        wealthfolio_core::errors::SYNC_PAIRING_SESSION_INVALID
+    );
+}
+
+#[tokio::test]
+async fn expired_protected_grant_clears_pairing_session_on_rejected_admit() {
+    use tower::ServiceExt;
+    let (_directory, root, state, _grant, app) = connect_test_app().await;
+    let profile_id = root.registry.default_id().unwrap();
+    let protected_grant = root
+        .registry
+        .sessions
+        .issue("browser", profile_id, true, None)
+        .unwrap();
+
+    let gen_before = state.device_sync_runtime.pairing_generation().unwrap();
+
+    // Simulate idle/auto-lock expiry removing the protected grant before the next request.
+    assert!(root
+        .registry
+        .sessions
+        .revoke_for_auto_lock("browser")
+        .unwrap());
+    assert!(root.registry.sessions.current("browser").unwrap().is_none());
+
+    let response = app
+        .oneshot(profile_request(
+            &protected_grant,
+            "/holdings/list/query",
+            "POST",
+            json!({"filter": {"type": "all"}}),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::LOCKED);
+    assert!(
+        state.device_sync_runtime.pairing_generation().unwrap() > gen_before,
+        "expired protected grant must still clear pairing sessions on the cached runtime"
+    );
 }

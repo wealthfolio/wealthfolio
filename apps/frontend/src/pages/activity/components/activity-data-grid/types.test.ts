@@ -12,15 +12,15 @@ function activityWithBoundary(isExternal?: boolean): ActivityDetails {
     accountCurrency: "USD",
     activityType: "CREDIT",
     subtype: "REIMBURSEMENT",
-    date: new Date("2026-08-12T12:00:00Z"),
+    date: "2026-08-12T12:00:00Z",
     quantity: null,
     unitPrice: null,
     amount: "100",
     fee: null,
     currency: "USD",
     needsReview: false,
-    createdAt: new Date("2026-08-12T12:00:00Z"),
-    updatedAt: new Date("2026-08-12T12:00:00Z"),
+    createdAt: "2026-08-12T12:00:00Z",
+    updatedAt: "2026-08-12T12:00:00Z",
     assetId: "",
     assetSymbol: "",
     metadata: typeof isExternal === "boolean" ? { flow: { is_external: isExternal } } : undefined,
@@ -30,6 +30,14 @@ function activityWithBoundary(isExternal?: boolean): ActivityDetails {
 describe("toLocalTransaction", () => {
   it.each([true, false])("preserves an explicit %s boundary", (isExternal) => {
     expect(toLocalTransaction(activityWithBoundary(isExternal)).isExternal).toBe(isExternal);
+  });
+
+  it("leaves out a note that repeats the description, except on a grouped row", () => {
+    const text = "CARD TESCO 3021";
+    const row = { ...activityWithBoundary(), description: text, comment: text };
+    expect(toLocalTransaction(row)).toMatchObject({ description: text, comment: undefined });
+    expect(toLocalTransaction({ ...row, comment: "Weekly shop" }).comment).toBe("Weekly shop");
+    expect(toLocalTransaction({ ...row, sourceGroupId: "pair" }).comment).toBe(text);
   });
 
   it("keeps a missing boundary distinct from explicit false", () => {

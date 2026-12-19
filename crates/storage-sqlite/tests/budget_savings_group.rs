@@ -90,6 +90,12 @@ impl Fixture {
             activity_repo.clone(),
             activity_events.clone(),
         ));
+        let payees = Arc::new(
+            wealthfolio_storage_sqlite::spending::payees::PayeeRepository::new(
+                pool.clone(),
+                writer.clone(),
+            ),
+        );
         let analytics = AnalyticsService::new(
             activity_repo.clone(),
             account_repo.clone(),
@@ -100,6 +106,7 @@ impl Fixture {
             events,
             fx.clone(),
             activity_events,
+            payees.clone(),
         );
         let insight = InsightService::new(
             budget_repo,
@@ -110,6 +117,7 @@ impl Fixture {
             settings.clone(),
             taxonomy,
             fx.clone(),
+            payees.clone(),
         );
         let fixture = Self {
             pool,
@@ -228,6 +236,7 @@ impl Fixture {
                     end_date: end.into(),
                     compare_start_date: None,
                     compare_end_date: None,
+                    payee_ids: None,
                     account_ids: None,
                     compare: None,
                 },

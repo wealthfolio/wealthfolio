@@ -18,6 +18,11 @@
 
 use rig::tool::Tool;
 use std::sync::Arc;
+use wealthfolio_agent_tools::tools::spending_payees::{
+    PreparePayeeChange, PrepareTransactionPayees,
+};
+use wealthfolio_agent_tools::tools::spending_recurring::PrepareRecurringPaymentChange;
+use wealthfolio_agent_tools::tools::{GetAllocationDrift, GetAllocationTargets};
 use wealthfolio_agent_tools::AgentTool;
 use wealthfolio_ai::env::test_env::MockEnvironment;
 use wealthfolio_ai::tools::{
@@ -127,6 +132,21 @@ async fn snapshot_create_categorization_rule() {
     assert_sorted_json_snapshot!(snapshot);
 }
 #[tokio::test]
+async fn snapshot_prepare_payee_change() {
+    let snapshot = schema_snapshot_dyn(&adapted(PreparePayeeChange)).await;
+    assert_sorted_json_snapshot!(snapshot);
+}
+#[tokio::test]
+async fn snapshot_prepare_transaction_payees() {
+    let snapshot = schema_snapshot_dyn(&adapted(PrepareTransactionPayees)).await;
+    assert_sorted_json_snapshot!(snapshot);
+}
+#[tokio::test]
+async fn snapshot_prepare_recurring_payment_change() {
+    let snapshot = schema_snapshot_dyn(&adapted(PrepareRecurringPaymentChange)).await;
+    assert_sorted_json_snapshot!(snapshot);
+}
+#[tokio::test]
 async fn snapshot_list_asset_taxonomies() {
     let snapshot = schema_snapshot_dyn(&adapted(ListAssetTaxonomies)).await;
     assert_sorted_json_snapshot!(snapshot);
@@ -155,6 +175,18 @@ async fn snapshot_get_holdings() {
 #[tokio::test]
 async fn snapshot_get_asset_allocation() {
     let snapshot = schema_snapshot_dyn(&adapted(GetAssetAllocation)).await;
+    assert_sorted_json_snapshot!(snapshot);
+}
+
+#[tokio::test]
+async fn snapshot_get_allocation_drift() {
+    let snapshot = schema_snapshot_dyn(&adapted(GetAllocationDrift)).await;
+    assert_sorted_json_snapshot!(snapshot);
+}
+
+#[tokio::test]
+async fn snapshot_get_allocation_targets() {
+    let snapshot = schema_snapshot_dyn(&adapted(GetAllocationTargets)).await;
     assert_sorted_json_snapshot!(snapshot);
 }
 

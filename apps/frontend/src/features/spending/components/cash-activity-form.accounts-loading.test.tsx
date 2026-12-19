@@ -48,6 +48,7 @@ vi.mock("../hooks/use-spending-events", () => {
   const empty = { data: [] };
   return { useSpendingEvents: () => empty, useEventTypes: () => empty };
 });
+vi.mock("../adapters/payees", () => ({ listPayees: () => Promise.resolve([]) }));
 vi.mock("./event-dialog-provider", () => ({
   useEventDialog: () => ({ openEventDialog: vi.fn(), openEventTypeDialog: vi.fn() }),
 }));

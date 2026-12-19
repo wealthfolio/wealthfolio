@@ -1,14 +1,13 @@
 // Broker / Connect Commands
 import type {
-  ClaimPairingResponse,
-  CompletePairingResponse,
-  ConfirmPairingResponse,
-  CreatePairingResponse,
+  ClaimedPairingSession,
   Device,
-  GetPairingResponse,
-  PairingMessagesResponse,
+  PolledPairingKeys,
+  PolledPairingSession,
   ResetTeamSyncResponse,
+  StartedPairingSession,
   SuccessResponse,
+  SyncIdentityStatus,
 } from "@/features/devices-sync/types";
 import type {
   BrokerAccount,
@@ -18,16 +17,18 @@ import type {
   PlansResponse,
   UserInfo,
 } from "@/features/wealthfolio-connect/types";
-import type { Account, Platform } from "@/lib/types";
+import type { Account } from "@/lib/types";
 import type {
   BackendEnableSyncResult,
   BackendRestoreOperation,
   BackendSyncBackgroundEngineResult,
   BackendSyncCycleResult,
+  BackendSyncDiagnosticReport,
   BackendSyncEngineStatusResult,
   BackendSyncPairingSourceStatusResult,
   BackendSyncSnapshotUploadResult,
   BackendSyncStateResult,
+  BackendSyncUnresolvedActionResult,
   ImportRunsRequest,
   PostLoginBootstrapResult,
 } from "../types";
@@ -48,10 +49,6 @@ export async function postLoginBootstrap(): Promise<PostLoginBootstrapResult> {
 
 export async function getSyncedAccounts(): Promise<Account[]> {
   return invoke<Account[]>("get_synced_accounts");
-}
-
-export async function getPlatforms(): Promise<Platform[]> {
-  return invoke<Platform[]>("get_platforms");
 }
 
 export async function listBrokerConnections(): Promise<BrokerConnection[]> {
@@ -137,6 +134,28 @@ export const deviceSyncCancelSnapshotUpload =
     return invoke<BackendSyncBackgroundEngineResult>("device_sync_cancel_snapshot_upload");
   };
 
+export const setDeviceSyncPaused = async (
+  paused: boolean,
+): Promise<BackendSyncEngineStatusResult> => {
+  return invoke<BackendSyncEngineStatusResult>("device_sync_set_paused", { paused });
+};
+
+export const retryDeviceSyncUnresolved = async (): Promise<BackendSyncUnresolvedActionResult> => {
+  return invoke<BackendSyncUnresolvedActionResult>("device_sync_retry_unresolved");
+};
+
+export const dismissDeviceSyncUnresolved = async (): Promise<number> => {
+  return invoke<number>("device_sync_dismiss_unresolved");
+};
+
+export const getDeviceSyncReport = async (): Promise<BackendSyncDiagnosticReport> => {
+  return invoke<BackendSyncDiagnosticReport>("device_sync_get_report");
+};
+
+export const getDeviceSyncIdentityStatus = async (): Promise<SyncIdentityStatus> => {
+  return invoke<SyncIdentityStatus>("device_sync_identity_status");
+};
+
 // Device Management Commands
 export const getDevice = async (deviceId?: string): Promise<Device> => {
   return invoke<Device>("get_device", { deviceId });
@@ -165,62 +184,25 @@ export const resetTeamSync = async (reason?: string): Promise<ResetTeamSyncRespo
   return invoke<ResetTeamSyncResponse>("reset_team_sync", { reason });
 };
 
-// Pairing Commands (Issuer - Trusted Device)
-export const createPairing = async (
-  codeHash: string,
-  ephemeralPublicKey: string,
-): Promise<CreatePairingResponse> => {
-  return invoke<CreatePairingResponse>("create_pairing", { codeHash, ephemeralPublicKey });
+// Scoped Rust-owned Pairing Commands
+export const startPairingSession = async (): Promise<StartedPairingSession> => {
+  return invoke<StartedPairingSession>("start_pairing_session");
 };
 
-export const getPairing = async (pairingId: string): Promise<GetPairingResponse> => {
-  return invoke<GetPairingResponse>("get_pairing", { pairingId });
+export const pollPairingSession = async (handleId: string): Promise<PolledPairingSession> => {
+  return invoke<PolledPairingSession>("poll_pairing_session", { handleId });
 };
 
-export const approvePairing = async (pairingId: string): Promise<SuccessResponse> => {
-  return invoke<SuccessResponse>("approve_pairing", { pairingId });
+export const cancelPairingSession = async (handleId: string): Promise<SuccessResponse> => {
+  return invoke<SuccessResponse>("cancel_pairing_session", { handleId });
 };
 
-export const completePairing = async (
-  pairingId: string,
-  encryptedKeyBundle: string,
-  sasProof: string | Record<string, unknown>,
-  signature: string,
-): Promise<CompletePairingResponse> => {
-  return invoke<CompletePairingResponse>("complete_pairing", {
-    pairingId,
-    encryptedKeyBundle,
-    sasProof,
-    signature,
-  });
+export const claimPairingSession = async (code: string): Promise<ClaimedPairingSession> => {
+  return invoke<ClaimedPairingSession>("claim_pairing_session", { code });
 };
 
-export const cancelPairing = async (pairingId: string): Promise<SuccessResponse> => {
-  return invoke<SuccessResponse>("cancel_pairing", { pairingId });
-};
-
-// Pairing Commands (Claimer - New Device)
-export const claimPairing = async (
-  code: string,
-  ephemeralPublicKey: string,
-): Promise<ClaimPairingResponse> => {
-  return invoke<ClaimPairingResponse>("claim_pairing", { code, ephemeralPublicKey });
-};
-
-export const getPairingMessages = async (pairingId: string): Promise<PairingMessagesResponse> => {
-  return invoke<PairingMessagesResponse>("get_pairing_messages", { pairingId });
-};
-
-export const confirmPairing = async (
-  pairingId: string,
-  proof?: string,
-  minSnapshotCreatedAt?: string,
-): Promise<ConfirmPairingResponse> => {
-  return invoke<ConfirmPairingResponse>("confirm_pairing", {
-    pairingId,
-    proof,
-    minSnapshotCreatedAt,
-  });
+export const pollPairingKeys = async (handleId: string): Promise<PolledPairingKeys> => {
+  return invoke<PolledPairingKeys>("poll_pairing_keys", { handleId });
 };
 
 // ============================================================================
@@ -261,31 +243,15 @@ export const cancelDeviceSyncRestore = async (
   return invoke<BackendRestoreOperation>("device_sync_cancel_restore", { operationId });
 };
 
-/** Confirms pairing on the receiving device and hands restoration to the runtime. */
-export const beginPairingRestore = async (
-  pairingId: string,
-  proof: string,
-  minSnapshotCreatedAt?: string,
-): Promise<BackendRestoreOperation> => {
-  return invoke<BackendRestoreOperation>("device_sync_begin_pairing_restore", {
-    pairingId,
-    proof,
-    minSnapshotCreatedAt,
-  });
+/** Persists decrypted credentials, confirms pairing, and hands restoration to the runtime. */
+export const beginPairingRestore = async (handleId: string): Promise<BackendRestoreOperation> => {
+  return invoke<BackendRestoreOperation>("device_sync_begin_pairing_restore", { handleId });
 };
 
 export const completePairingWithTransfer = async (
-  pairingId: string,
-  encryptedKeyBundle: string,
-  sasProof: string | Record<string, unknown>,
-  signature: string,
+  handleId: string,
 ): Promise<{ success: boolean }> => {
-  return invoke<{ success: boolean }>("complete_pairing_with_transfer", {
-    pairingId,
-    encryptedKeyBundle,
-    sasProof,
-    signature,
-  });
+  return invoke<{ success: boolean }>("complete_pairing_with_transfer", { handleId });
 };
 
 // ============================================================================

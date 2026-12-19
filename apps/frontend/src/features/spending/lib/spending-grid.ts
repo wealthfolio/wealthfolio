@@ -1,4 +1,5 @@
 import { ActivityType } from "@/lib/constants";
+import { chargeLinesForCopy } from "@/lib/activity-charges";
 import { generateId } from "@/lib/id";
 import type { Account, ActivityDetails } from "@/lib/types";
 import {
@@ -48,18 +49,20 @@ export function toActivityDetails(activity: CashActivity, account?: Account): Ac
     activityType: activityType as ActivityType,
     subtype: activity.subtype ?? null,
     status: activity.status,
-    date: new Date(activity.activityDate),
+    date: activity.activityDate,
     activityDate: activity.activityDate,
     quantity: activity.quantity ?? null,
     unitPrice: activity.unitPrice ?? null,
     amount: activity.amount ?? null,
     fee: activity.fee ?? null,
+    tax: activity.tax ?? null,
     currency: activity.currency,
     needsReview: activity.needsReview,
     comment: activity.notes ?? undefined,
+    description: activity.description ?? null,
     fxRate: activity.fxRate ?? null,
-    createdAt: new Date(activity.createdAt),
-    updatedAt: new Date(activity.updatedAt),
+    createdAt: activity.createdAt,
+    updatedAt: activity.updatedAt,
     accountId: activity.accountId,
     accountName: account?.name ?? activity.accountId,
     accountCurrency: account?.currency ?? activity.currency,
@@ -350,7 +353,7 @@ export function planCategoryWrites(
 
 /** A new row on the first account, as the Spending form starts one. */
 export function createSpendingDraft(account: Account | undefined, fallbackCurrency: string) {
-  const now = new Date();
+  const now = new Date().toISOString();
   const currency = account?.currency ?? fallbackCurrency;
   const draft: SpendingGridRow = {
     id: generateTempActivityId(),
@@ -382,14 +385,15 @@ export function createSpendingDraft(account: Account | undefined, fallbackCurren
 
 /**
  * A copy of a saved row as a new, unsaved one dated now, as the Investments
- * grid duplicates. Only the explicit external-flow marker is carried over, and
- * the category only when the copy's taxonomy is the same.
+ * grid duplicates. Only the explicit external-flow marker and the fee and tax
+ * lines are carried over, and the category only when the copy's taxonomy is
+ * the same.
  */
 export function duplicateSpendingRow(
   source: SpendingGridRow,
   accountType: string | undefined,
 ): SpendingGridRow {
-  const now = new Date();
+  const now = new Date().toISOString();
   const duplicate: SpendingGridRow = {
     ...source,
     id: generateTempActivityId(),
@@ -405,7 +409,7 @@ export function duplicateSpendingRow(
     importRunId: undefined,
     isUserModified: undefined,
     status: undefined,
-    metadata: undefined,
+    metadata: chargeLinesForCopy(source),
     _amountEdited: true,
     _originalCategoryId: "",
     cashFlowBucket: undefined,

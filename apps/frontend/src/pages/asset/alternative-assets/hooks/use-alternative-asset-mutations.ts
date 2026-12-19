@@ -50,7 +50,7 @@ export async function invalidateAlternativeAssetQueries(queryClient: QueryClient
       QueryKeys.NET_WORTH_HISTORY,
       // Asset lists, which also show an asset's latest value, and logos.
       QueryKeys.ASSETS,
-      QueryKeys.ASSET_LOGO_INDEX,
+      QueryKeys.ENTITY_IMAGE_INDEX,
       // An imported activity can put an alternative asset in an account,
       // where holdings, allocations and target drift value it from its
       // latest value.

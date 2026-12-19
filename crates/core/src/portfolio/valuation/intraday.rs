@@ -518,6 +518,7 @@ mod tests {
     ) -> DailyAccountValuation {
         let date = NaiveDate::from_ymd_opt(2026, 10, day).unwrap();
         DailyAccountValuation {
+            account_performance: None,
             id: format!("valuation-{day}"),
             account_id: "account-1".to_string(),
             valuation_date: date,

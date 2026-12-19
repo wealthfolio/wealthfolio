@@ -24,6 +24,7 @@ const MIGRATIONS: EmbeddedMigrations = embed_migrations!();
 const BACKUP_FILENAME_PREFIX: &str = "wealthfolio_backup_";
 const BACKUP_FILENAME_SUFFIX: &str = ".db";
 const BACKUP_FILENAME_TIMESTAMP_FORMAT: &str = "%Y%m%d_%H%M%S";
+const SYNCED_UTC_MIDNIGHT_BACKFILL_KEY: &str = "migration.synced_utc_midnight_backfill_v1";
 
 /// SQLCipher's documented key test. Reading `sqlite_master` forces the first
 /// page to be decrypted: it errors when the key is wrong and returns a count
@@ -208,11 +209,35 @@ impl DbAccess {
             .pending_migrations(MIGRATIONS)
             .map_err(|error| DatabaseError::MigrationFailed(error.to_string()))?;
         if pending.is_empty() {
+            drop(conn);
+            if existing {
+                let mut diesel_conn = self.connect()?;
+                run_pending_post_migration_backfills(&mut diesel_conn)?;
+            }
             info!("No pending migrations to apply.");
             return Ok(());
         }
 
-        let backup = if existing {
+        // A failed batch can leave its earlier migrations committed, so the
+        // newest pending version, not the first, identifies it across retries.
+        let batch = pending
+            .last()
+            .map(|migration| migration.name().version().to_string())
+            .unwrap_or_default();
+        let reused = if existing {
+            snapshots::find_before_migration(self, backup_root, &batch)
+                .map_err(|error| DatabaseError::BackupFailed(error.to_string()))?
+        } else {
+            None
+        };
+        let backup = if let Some(path) = reused {
+            drop(conn);
+            info!(
+                "Reusing pre-migration backup for this batch at {}",
+                path.display()
+            );
+            Some(path)
+        } else if existing {
             // SQLCipher may return page_size as text; SQLite coerces it here.
             let (pages, page_size): (u32, u32) = conn
                 .query_row(
@@ -227,12 +252,8 @@ impl DbAccess {
             let directory = Path::new(backup_root).join("backups");
             fs::create_dir_all(&directory).map_err(backup_failed)?;
             space::require(&directory, bytes).map_err(backup_failed)?;
-            let path = snapshots::create(
-                self,
-                backup_root,
-                snapshots::SnapshotReason::BeforeMigration,
-            )
-            .map_err(|error| DatabaseError::BackupFailed(error.to_string()))?;
+            let path = snapshots::create_before_migration(self, backup_root, &batch)
+                .map_err(|error| DatabaseError::BackupFailed(error.to_string()))?;
             info!(
                 "Pre-migration backup retained at {} (protection: {})",
                 path.display(),
@@ -320,18 +341,16 @@ impl DbAccess {
             }
         }
 
-        // Refresh query planner statistics only when migrations were actually
-        // applied. `run_pending_migrations` returns the list of applied versions;
-        // an empty list means the schema was already current, so running ANALYZE
-        // (which rewrites sqlite_stat1) on every startup would be wasted work.
-        if migration_result
-            .as_ref()
-            .map(|applied| !applied.is_empty())
-            .unwrap_or(false)
-        {
-            connection
-                .batch_execute("ANALYZE;")
-                .unwrap_or_else(|e| warn!("ANALYZE after migration failed: {}", e));
+        // Run one-time post-migration backfills (retryable until their
+        // completion marker commits) and refresh query planner statistics when
+        // schema migrations were applied.
+        if let Ok(applied) = migration_result.as_ref() {
+            run_pending_post_migration_backfills(&mut connection)?;
+            if !applied.is_empty() {
+                connection
+                    .batch_execute("ANALYZE;")
+                    .unwrap_or_else(|e| warn!("ANALYZE after migration failed: {}", e));
+            }
         }
 
         // Flush WAL to main DB file before pool creation
@@ -353,6 +372,160 @@ impl DbAccess {
 
         Ok(())
     }
+}
+
+fn run_pending_post_migration_backfills(connection: &mut SqliteConnection) -> Result<()> {
+    match backfill_synced_utc_midnight_dates(connection) {
+        Ok(0) => Ok(()),
+        Ok(updated) => {
+            info!(
+                "Normalized {} historical date-only broker activity timestamp(s) to configured timezone.",
+                updated
+            );
+            Ok(())
+        }
+        Err(e) => {
+            warn!(
+                "Historical broker activity date backfill failed (will retry on next startup): {}",
+                e
+            );
+            Ok(())
+        }
+    }
+}
+
+/// One-time post-migration backfill for `2026-12-02-000001_reproject_same_instant_activities`:
+/// normalizes historical unmodified non-crypto broker-synced activities that
+/// hold date-only UTC-midnight timestamps (`T00:00:00+00:00`, `T00:00:00Z`, or
+/// bare `YYYY-MM-DD`) onto their broker calendar day in the user's configured
+/// timezone via [`wealthfolio_core::utils::time_utils::calendar_day_instant`].
+///
+/// Completion is recorded in `app_settings` inside the same transaction so any
+/// failure rolls back cleanly and remains eligible for retry on the next
+/// startup even when no schema migrations are pending.
+///
+/// Updating `activities.activity_date` fires `projection_activity_update`,
+/// marking affected accounts (and paired transfer accounts) dirty while
+/// keeping UTC `%Y-%m-%d` idempotency keys unchanged.
+pub(crate) fn backfill_synced_utc_midnight_dates(
+    connection: &mut SqliteConnection,
+) -> Result<usize> {
+    use chrono::{DateTime, NaiveDate, NaiveTime};
+    use diesel::sql_types::{Nullable, Text};
+    use diesel::{QueryableByName, RunQueryDsl};
+    use wealthfolio_core::utils::time_utils::{
+        calendar_day_instant, parse_user_timezone_or_default, DEFAULT_VALUATION_TZ,
+    };
+
+    #[derive(QueryableByName)]
+    struct SettingValueRow {
+        #[diesel(sql_type = Nullable<Text>)]
+        setting_value: Option<String>,
+    }
+
+    #[derive(QueryableByName)]
+    struct CandidateRow {
+        #[diesel(sql_type = Text)]
+        id: String,
+        #[diesel(sql_type = Text)]
+        activity_date: String,
+    }
+
+    let already_done =
+        diesel::sql_query("SELECT setting_value FROM app_settings WHERE setting_key = ?1 LIMIT 1")
+            .bind::<Text, _>(SYNCED_UTC_MIDNIGHT_BACKFILL_KEY)
+            .load::<SettingValueRow>(connection)
+            .map_err(StorageError::from)?
+            .into_iter()
+            .next()
+            .and_then(|row| row.setting_value)
+            .is_some_and(|value| value == "done");
+    if already_done {
+        return Ok(0);
+    }
+
+    let tz_raw = diesel::sql_query(
+        "SELECT setting_value FROM app_settings WHERE setting_key = 'timezone' LIMIT 1",
+    )
+    .load::<SettingValueRow>(connection)
+    .map_err(StorageError::from)?
+    .into_iter()
+    .next()
+    .and_then(|row| row.setting_value)
+    .unwrap_or_default();
+    let timezone = parse_user_timezone_or_default(&tz_raw);
+
+    // In pure UTC, `calendar_day_instant` is always UTC midnight for every
+    // historical date; any other IANA timezone may have current or historical
+    // negative UTC offsets (e.g. Pacific/Apia pre-2011) so scan candidates once.
+    let mut updates: Vec<(String, String)> = Vec::new();
+    if timezone != DEFAULT_VALUATION_TZ {
+        let candidates = diesel::sql_query(
+            "SELECT a.id, a.activity_date
+             FROM activities a
+             INNER JOIN accounts acc ON acc.id = a.account_id
+             LEFT JOIN assets ast ON ast.id = a.asset_id
+             WHERE a.source_system IS NOT NULL
+               AND UPPER(TRIM(a.source_system)) NOT IN ('', 'MANUAL', 'CSV')
+               AND COALESCE(a.is_user_modified, 0) = 0
+               AND UPPER(TRIM(COALESCE(acc.account_type, ''))) <> 'CRYPTOCURRENCY'
+               AND UPPER(TRIM(COALESCE(ast.instrument_type, ''))) NOT IN ('CRYPTO', 'CRYPTOCURRENCY')
+               AND (
+                   a.activity_date LIKE '%T00:00:00+00:00'
+                   OR a.activity_date LIKE '%T00:00:00Z'
+                   OR a.activity_date LIKE '%T00:00:00.000+00:00'
+                   OR a.activity_date LIKE '%T00:00:00.000Z'
+                   OR LENGTH(TRIM(a.activity_date)) = 10
+               )",
+        )
+        .load::<CandidateRow>(connection)
+        .map_err(StorageError::from)?;
+
+        for row in candidates {
+            let raw = row.activity_date.trim();
+            let day = if let Ok(day) = NaiveDate::parse_from_str(raw, "%Y-%m-%d") {
+                Some(day)
+            } else {
+                DateTime::parse_from_rfc3339(raw).ok().and_then(|dt| {
+                    (dt.offset().local_minus_utc() == 0 && dt.time() == NaiveTime::MIN)
+                        .then(|| dt.date_naive())
+                })
+            };
+            let Some(day) = day else {
+                continue;
+            };
+            let instant = calendar_day_instant(day, timezone);
+            if instant.time() == NaiveTime::MIN {
+                continue;
+            }
+            // Persist in canonical UTC RFC3339 (+00:00), matching `ActivityDB::from`.
+            let normalized = instant.to_rfc3339();
+            if normalized != row.activity_date {
+                updates.push((row.id, normalized));
+            }
+        }
+    }
+
+    let updated = updates.len();
+    connection
+        .transaction::<_, diesel::result::Error, _>(|conn| {
+            for (id, activity_date) in &updates {
+                diesel::sql_query("UPDATE activities SET activity_date = ?1 WHERE id = ?2")
+                    .bind::<Text, _>(activity_date)
+                    .bind::<Text, _>(id)
+                    .execute(conn)?;
+            }
+            diesel::sql_query(
+                "INSERT INTO app_settings (setting_key, setting_value) VALUES (?1, 'done') \
+                 ON CONFLICT (setting_key) DO UPDATE SET setting_value = 'done'",
+            )
+            .bind::<Text, _>(SYNCED_UTC_MIDNIGHT_BACKFILL_KEY)
+            .execute(conn)?;
+            Ok(())
+        })
+        .map_err(StorageError::from)?;
+
+    Ok(updated)
 }
 
 /// Opens (or creates) the database at `db_path` and resolves its encryption
@@ -930,6 +1103,101 @@ mod encryption_tests {
 #[cfg(test)]
 mod test_helpers {
     use super::*;
+    use sha2::{Digest, Sha256};
+    use std::sync::OnceLock;
+
+    /// Returns a path to a pre-migrated, WAL-checkpointed plaintext SQLite
+    /// template database keyed to the current test executable's fingerprint.
+    ///
+    /// Sharing the template file in `std::env::temp_dir()` avoids re-running
+    /// all embedded Diesel migrations with `PRAGMA synchronous = FULL` in every
+    /// repository unit test — across both in-process `cargo test` threads and
+    /// separate `cargo-nextest` processes.
+    fn migrated_template_path() -> Result<&'static PathBuf> {
+        static TEMPLATE_PATH: OnceLock<PathBuf> = OnceLock::new();
+        if let Some(path) = TEMPLATE_PATH.get() {
+            if path.exists() {
+                return Ok(path);
+            }
+        }
+
+        let mut hasher = Sha256::new();
+        if let Ok(exe) = std::env::current_exe() {
+            hasher.update(exe.to_string_lossy().as_bytes());
+            if let Ok(meta) = fs::metadata(&exe) {
+                hasher.update(meta.len().to_le_bytes());
+                if let Ok(modified) = meta.modified() {
+                    if let Ok(dur) = modified.duration_since(std::time::UNIX_EPOCH) {
+                        hasher.update(dur.as_nanos().to_le_bytes());
+                    }
+                }
+            }
+        }
+        let fingerprint = hex::encode(&hasher.finalize()[..8]);
+        let template_path =
+            std::env::temp_dir().join(format!("wf-storage-test-template-{fingerprint}.db"));
+
+        if !template_path.exists() {
+            let staging_path = std::env::temp_dir().join(format!(
+                "wf-storage-test-template-{fingerprint}-{}-{}.tmp",
+                std::process::id(),
+                uuid::Uuid::new_v4()
+            ));
+            let staging_str = staging_path.to_string_lossy().to_string();
+            let init_result = (|| -> Result<()> {
+                let access = DbAccess::plaintext(&staging_str);
+                access.prepare()?;
+                access.run_migrations()?;
+                // Verify WAL checkpoint completed with zero remaining frames
+                // before deleting sidecars and publishing the single-file template.
+                let conn = rusqlite::Connection::open(&staging_path).map_err(|e| {
+                    Error::Database(DatabaseError::MigrationFailed(format!(
+                        "Failed to open staging test template for checkpoint: {e}"
+                    )))
+                })?;
+                let (busy, log, checkpointed): (i64, i64, i64) = conn
+                    .query_row("PRAGMA wal_checkpoint(TRUNCATE);", [], |row| {
+                        Ok((row.get(0)?, row.get(1)?, row.get(2)?))
+                    })
+                    .map_err(|e| {
+                        Error::Database(DatabaseError::MigrationFailed(format!(
+                            "Staging test template WAL checkpoint failed: {e}"
+                        )))
+                    })?;
+                drop(conn);
+                if busy != 0 || log != checkpointed {
+                    return Err(Error::Database(DatabaseError::MigrationFailed(format!(
+                        "Staging test template WAL checkpoint incomplete \
+                         (busy={busy}, log={log}, checkpointed={checkpointed})"
+                    ))));
+                }
+                Ok(())
+            })();
+
+            if let Err(err) = init_result {
+                let _ = fs::remove_file(&staging_path);
+                let _ = fs::remove_file(format!("{staging_str}-wal"));
+                let _ = fs::remove_file(format!("{staging_str}-shm"));
+                return Err(err);
+            }
+
+            let _ = fs::remove_file(format!("{staging_str}-wal"));
+            let _ = fs::remove_file(format!("{staging_str}-shm"));
+
+            // Atomically publish the template; if another nextest process won
+            // the race, discard our staging copy and reuse theirs.
+            if fs::rename(&staging_path, &template_path).is_err() {
+                let _ = fs::remove_file(&staging_path);
+                if !template_path.exists() {
+                    return Err(Error::Database(DatabaseError::MigrationFailed(
+                        "Failed to publish pre-migrated SQLite test template".to_string(),
+                    )));
+                }
+            }
+        }
+
+        Ok(TEMPLATE_PATH.get_or_init(|| template_path))
+    }
 
     pub(crate) fn init(app_data_dir: &str) -> Result<String> {
         let access = DbAccess::plaintext(get_db_path(app_data_dir));
@@ -938,11 +1206,38 @@ mod test_helpers {
     }
 
     pub(crate) fn run_migrations(db_path: &str) -> Result<()> {
-        DbAccess::plaintext(db_path).run_migrations()
+        let target = Path::new(db_path);
+        // Preserve exact real migration behavior whenever a test passes an
+        // already-populated database file.
+        if fs::metadata(target).map(|m| m.len() > 0).unwrap_or(false) {
+            return DbAccess::plaintext(db_path).run_migrations();
+        }
+        create_parent_dir(target)?;
+        let template = migrated_template_path()?;
+        fs::copy(template, target).map_err(|e| {
+            Error::Database(DatabaseError::MigrationFailed(format!(
+                "Failed to copy test SQLite template: {e}"
+            )))
+        })?;
+        Ok(())
     }
 
     pub(crate) fn create_pool(db_path: &str) -> Result<Arc<DbPool>> {
         DbAccess::plaintext(db_path).create_pool()
+    }
+
+    #[test]
+    fn test_helpers_run_migrations_preserves_wal_mode() {
+        let dir = TestDir::new();
+        let db_path = dir.path().join("wal_check.db");
+        let db_path_str = db_path.to_string_lossy().to_string();
+        run_migrations(&db_path_str).expect("template migration should succeed");
+
+        let conn = rusqlite::Connection::open(&db_path).expect("open copied db");
+        let journal_mode: String = conn
+            .query_row("PRAGMA journal_mode;", [], |row| row.get(0))
+            .expect("query journal_mode");
+        assert_eq!(journal_mode.to_lowercase(), "wal");
     }
 
     /// Temporary directory for a database opened through a pool.
@@ -1064,6 +1359,124 @@ mod migration_tests {
         );
     }
 
+    #[test]
+    fn activity_description_migration_copies_notes_of_imported_rows_only() {
+        const UP: &str =
+            include_str!("../../migrations/2026-11-29-000001_activity_description/up.sql");
+        let conn = RusqliteConnection::open_in_memory().unwrap();
+        conn.execute_batch(
+            "CREATE TABLE sync_outbox (event_id TEXT PRIMARY KEY, entity TEXT, entity_id TEXT,
+                op TEXT, payload TEXT, status TEXT);
+             INSERT INTO sync_outbox VALUES
+                ('e-pending', 'activity', 'csv', 'create',
+                 '{\"id\":\"csv\",\"source_system\":\"CSV\",\"notes\":\"CARD TESCO STORES 3021\"}',
+                 'pending'),
+                ('e-sent', 'activity', 'csv', 'create',
+                 '{\"id\":\"csv\",\"source_system\":\"CSV\",\"notes\":\"CARD TESCO STORES 3021\"}',
+                 'sent'),
+                ('e-manual', 'activity', 'manual', 'create',
+                 '{\"id\":\"manual\",\"source_system\":\"MANUAL\",\"notes\":\"My own note\"}',
+                 'pending'),
+                ('e-delete', 'activity', 'csv', 'delete', '{\"id\":\"csv\"}', 'pending');
+             CREATE TABLE activities (id TEXT PRIMARY KEY, source_system TEXT, notes TEXT);
+             INSERT INTO activities VALUES
+                ('csv', 'CSV', 'CARD TESCO STORES 3021'),
+                ('csv-blank', 'CSV', '   '),
+                ('csv-none', 'CSV', NULL),
+                ('manual', 'MANUAL', 'My own note'),
+                ('legacy', NULL, 'Before source tracking'),
+                ('broker', 'SNAPTRADE', 'Dividend AAPL'),
+                ('split', 'yahoo', 'Auto-imported split (4:1)');",
+        )
+        .unwrap();
+        let rows = |conn: &RusqliteConnection| -> Vec<(String, Option<String>, Option<String>)> {
+            conn.prepare("SELECT id, notes, description FROM activities ORDER BY id")
+                .unwrap()
+                .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))
+                .unwrap()
+                .collect::<std::result::Result<_, _>>()
+                .unwrap()
+        };
+        let before: Vec<(String, Option<String>)> = conn
+            .prepare("SELECT id, notes FROM activities ORDER BY id")
+            .unwrap()
+            .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
+            .unwrap()
+            .collect::<std::result::Result<_, _>>()
+            .unwrap();
+
+        conn.execute_batch(UP).unwrap();
+
+        let after = rows(&conn);
+        let described: Vec<_> = after
+            .iter()
+            .filter(|(_, _, description)| description.is_some())
+            .map(|(id, _, description)| (id.as_str(), description.as_deref()))
+            .collect();
+        assert_eq!(described, [("csv", Some("CARD TESCO STORES 3021"))]);
+        // A pending create of a copied row now carries the text; sent events,
+        // deletes and rows without a description are left alone.
+        let payloads: Vec<(String, Option<String>)> = conn
+            .prepare(
+                "SELECT event_id, json_extract(payload, '$.description') FROM sync_outbox \
+                 ORDER BY event_id",
+            )
+            .unwrap()
+            .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
+            .unwrap()
+            .collect::<std::result::Result<_, _>>()
+            .unwrap();
+        assert_eq!(
+            payloads,
+            [
+                ("e-delete".to_string(), None),
+                ("e-manual".to_string(), None),
+                (
+                    "e-pending".to_string(),
+                    Some("CARD TESCO STORES 3021".to_string())
+                ),
+                ("e-sent".to_string(), None),
+            ]
+        );
+        // Notes are left as they were on every row.
+        let notes_after: Vec<_> = after
+            .iter()
+            .map(|(id, notes, _)| (id.clone(), notes.clone()))
+            .collect();
+        assert_eq!(notes_after, before);
+
+        // Running the copy again changes nothing, and a description already
+        // set is never replaced.
+        conn.execute(
+            "UPDATE activities SET description = 'From the import' WHERE id = 'csv-none'",
+            [],
+        )
+        .unwrap();
+        let copy = &UP[UP.find("UPDATE activities").unwrap()..];
+        conn.execute_batch(copy).unwrap();
+        let again = rows(&conn);
+        assert_eq!(again.iter().filter(|row| row.2.is_some()).count(), 2);
+        assert!(again
+            .iter()
+            .any(|row| row.0 == "csv-none" && row.2.as_deref() == Some("From the import")));
+        assert!(again
+            .iter()
+            .any(|row| row.0 == "csv" && row.2.as_deref() == Some("CARD TESCO STORES 3021")));
+
+        conn.execute_batch(include_str!(
+            "../../migrations/2026-11-29-000001_activity_description/down.sql"
+        ))
+        .unwrap();
+        let columns: Vec<String> = conn
+            .prepare("SELECT name FROM pragma_table_info('activities')")
+            .unwrap()
+            .query_map([], |row| row.get(0))
+            .unwrap()
+            .collect::<std::result::Result<_, _>>()
+            .unwrap();
+        assert_eq!(columns, ["id", "source_system", "notes"]);
+    }
+
     #[derive(QueryableByName)]
     struct CountRow {
         #[diesel(sql_type = BigInt)]
@@ -1075,6 +1488,88 @@ mod migration_tests {
             .get_result::<CountRow>(conn)
             .unwrap()
             .count
+    }
+
+    /// Existing rules and their account survive, and the check ties the
+    /// "payee is" match type to its column on every write.
+    #[test]
+    fn payees_migration_keeps_rules_and_checks_the_payee_condition() {
+        let conn = RusqliteConnection::open_in_memory().unwrap();
+        conn.execute_batch(
+            "PRAGMA foreign_keys = ON;
+             CREATE TABLE activities (id TEXT PRIMARY KEY);
+             CREATE TABLE accounts (id TEXT PRIMARY KEY);
+             INSERT INTO accounts VALUES ('acc');
+             CREATE TABLE entity_images (entity_type TEXT, entity_id TEXT);
+             CREATE TABLE spending_categorization_rules (
+                id TEXT NOT NULL PRIMARY KEY,
+                pattern TEXT NOT NULL,
+                match_type TEXT NOT NULL DEFAULT 'contains',
+                category_id TEXT,
+                account_id TEXT REFERENCES accounts(id) ON DELETE CASCADE
+             );
+             INSERT INTO spending_categorization_rules VALUES
+                ('global', 'TESCO', 'contains', 'groceries', NULL),
+                ('scoped', '', 'exact', NULL, 'acc');",
+        )
+        .unwrap();
+        conn.execute_batch(include_str!(
+            "../../migrations/2026-12-04-000001_payees/up.sql"
+        ))
+        .unwrap();
+
+        let untouched: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM spending_categorization_rules
+                 WHERE payee_id IS NULL AND match_payee_id IS NULL",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(untouched, 2);
+
+        let write = |sql: &str| conn.execute(sql, []).is_ok();
+        const INSERT: &str = "INSERT INTO spending_categorization_rules
+            (id, pattern, match_type, payee_id, match_payee_id) VALUES";
+        assert!(write(&format!(
+            "{INSERT} ('sets', 'A', 'contains', 'p', NULL)"
+        )));
+        assert!(write(&format!(
+            "{INSERT} ('tests', '', 'payee', NULL, 'p')"
+        )));
+        assert!(!write(&format!("{INSERT} ('a', '', 'payee', NULL, NULL)")));
+        assert!(!write(&format!("{INSERT} ('b', '', 'payee', 'p', 'p')")));
+        assert!(!write(&format!(
+            "{INSERT} ('c', 'A', 'contains', NULL, 'p')"
+        )));
+        assert!(!write(
+            "UPDATE spending_categorization_rules SET match_payee_id = NULL WHERE id = 'tests'"
+        ));
+        // A rule sets a payee or a category, not both.
+        assert!(!write(
+            "UPDATE spending_categorization_rules SET category_id = 'c' WHERE id = 'sets'"
+        ));
+        assert!(!write(
+            "UPDATE spending_categorization_rules SET payee_id = 'p' WHERE id = 'global'"
+        ));
+        assert!(write(
+            "UPDATE spending_categorization_rules SET category_id = 'c' WHERE id = 'tests'"
+        ));
+
+        conn.execute("DELETE FROM accounts", []).unwrap();
+        let scoped: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM spending_categorization_rules WHERE id = 'scoped'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(scoped, 0, "the account reference still cascades");
+
+        conn.execute_batch(include_str!(
+            "../../migrations/2026-12-04-000001_payees/down.sql"
+        ))
+        .unwrap();
     }
 
     #[test]
@@ -1177,6 +1672,36 @@ mod migration_tests {
             ),
             2
         );
+    }
+
+    #[test]
+    fn account_performance_marks_foreign_history_and_keeps_base_rows() {
+        let conn = RusqliteConnection::open_in_memory().unwrap();
+        conn.execute_batch("CREATE TABLE accounts(id TEXT PRIMARY KEY, is_archived INTEGER);
+          INSERT INTO accounts VALUES('foreign',0),('base',0),('archived',1),('holdings',0);
+          CREATE TABLE daily_account_valuation(account_id TEXT,account_currency TEXT,base_currency TEXT,
+              external_flow_source TEXT DEFAULT 'CASH_AMOUNT', value_status TEXT DEFAULT 'UNAVAILABLE', basis_status TEXT DEFAULT 'UNKNOWN');
+          CREATE TABLE projection_state(scope TEXT PRIMARY KEY,dirty_from TEXT,version INTEGER);
+          INSERT INTO daily_account_valuation(account_id,account_currency,base_currency) VALUES
+            ('foreign','USD','CAD'),('foreign','USD','CAD'),('base','CAD','CAD'),('archived','USD','CAD'),('holdings','GBP','CAD');
+          INSERT INTO projection_state VALUES('foreign','2025-01-01',5);").unwrap();
+        conn.execute_batch(include_str!(
+            "../../migrations/2026-12-15-000001_account_performance/up.sql"
+        ))
+        .unwrap();
+        let count = |sql| conn.query_row(sql, [], |r| r.get::<_, i64>(0)).unwrap();
+        assert_eq!(count("SELECT COUNT(*) FROM daily_account_valuation WHERE external_flow_source_base='CASH_AMOUNT' AND value_status_base='UNAVAILABLE' AND basis_status_base='UNKNOWN' AND external_flow_source IS NULL AND value_status IS NULL AND basis_status IS NULL AND external_inflow IS NULL AND external_outflow IS NULL AND performance_cost_basis IS NULL"),5);
+        assert_eq!(count("SELECT COUNT(*) FROM projection_state"), 2);
+        assert_eq!(count("SELECT version FROM projection_state WHERE scope='foreign' AND dirty_from='0001-01-01'"),6);
+        assert_eq!(
+            count("SELECT COUNT(*) FROM projection_state WHERE scope='holdings'"),
+            1
+        );
+        conn.execute_batch(include_str!(
+            "../../migrations/2026-12-15-000001_account_performance/down.sql"
+        ))
+        .unwrap();
+        assert_eq!(count("SELECT COUNT(*) FROM daily_account_valuation WHERE value_status='UNAVAILABLE' AND basis_status='UNKNOWN' AND external_flow_source='CASH_AMOUNT'"),5);
     }
 
     #[test]
@@ -2054,3 +2579,6 @@ mod account_delete_cleanup_tests;
 
 #[cfg(test)]
 mod signature_default_theme_tests;
+
+#[cfg(test)]
+mod entity_images_migration_tests;

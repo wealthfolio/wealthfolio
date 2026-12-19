@@ -56,15 +56,12 @@ fn future_only_and_stale_fx_are_unavailable_through_measurement() {
         .any(|diagnostic| diagnostic.code == DiagnosticCode::FxUnavailable));
 
     let stale_result = measure_account_with_series(&stale, &account);
-    assert!(stale_result.returns.twr.is_none());
-    assert!(stale_result.returns.value_return.is_none());
-    assert_eq!(
-        stale_result.summary.percent_status,
-        SummaryStatus::Unavailable
-    );
+    assert!(stale_result.returns.twr.period.is_none());
+    assert!(stale_result.returns.return_on_cost.period.is_none());
+    assert!(stale_result.returns.money_weighted.period.is_none());
     assert_ne!(stale_result.data_quality.status, QualityStatus::Ok);
     assert!(
-        stale_result.series.is_empty(),
+        stale_result.returns.twr.series.is_empty(),
         "an unavailable return must not be represented by a zero-valued curve"
     );
 
@@ -82,12 +79,9 @@ fn future_only_and_stale_fx_are_unavailable_through_measurement() {
         .any(|diagnostic| diagnostic.code == DiagnosticCode::FxUnavailable));
 
     let future_result = measure_account_with_series(&future_only, &account);
-    assert!(future_result.returns.twr.is_none());
-    assert_eq!(
-        future_result.summary.percent_status,
-        SummaryStatus::Unavailable
-    );
-    assert!(future_result.series.is_empty());
+    assert!(future_result.returns.twr.period.is_none());
+    assert!(future_result.returns.money_weighted.period.is_none());
+    assert!(future_result.returns.twr.series.is_empty());
 }
 
 #[test]
@@ -123,12 +117,16 @@ fn appending_a_future_fx_observation_preserves_prior_values_and_curve() {
     let before_result = measure_account_with_series(&before, &account);
     let after_result = measure_account_with_series(&after, &account);
     let curve_before: Vec<_> = before_result
+        .returns
+        .twr
         .series
         .iter()
         .filter(|point| point.date <= day(10))
         .cloned()
         .collect();
     let curve_after: Vec<_> = after_result
+        .returns
+        .twr
         .series
         .iter()
         .filter(|point| point.date <= day(10))
@@ -228,7 +226,7 @@ fn mixed_currency_scope_aggregation_sums_converted_account_rows() {
     )
     .unwrap();
     assert!(measured.is_mixed_tracking_mode);
-    assert!(measured.returns.value_return.is_some());
+    assert!(measured.returns.return_on_cost.period.is_some());
 }
 
 #[test]
@@ -302,8 +300,8 @@ fn recovered_fx_endpoints_do_not_hide_an_unavailable_gap_in_the_curve() {
         .iter()
         .any(|day| day.value_status == ValueStatus::Unavailable));
     let result = measure_account_with_series(&pipeline, &account);
-    assert!(result.returns.twr.is_none());
-    assert!(result.series.is_empty());
+    assert!(result.returns.twr.period.is_none());
+    assert!(result.returns.twr.series.is_empty());
 }
 
 #[test]
@@ -332,8 +330,8 @@ fn mixed_scope_does_not_treat_an_unknown_transaction_flow_as_zero_gain() {
     )
     .unwrap();
     assert!(result.is_mixed_tracking_mode);
-    assert!(result.returns.value_return.is_none());
-    assert_eq!(result.summary.percent_status, SummaryStatus::Unavailable);
+    assert!(result.returns.return_on_cost.period.is_none());
+    assert!(result.returns.money_weighted.period.is_none());
     assert_eq!(result.summary.amount_status, SummaryStatus::Unavailable);
     assert!(result.summary.amount.is_none());
 }

@@ -1,8 +1,10 @@
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { ReactElement } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { RestoreOperation } from "../hooks/use-restore-operation";
+import { findTooltip } from "@/test/tooltip";
 import { DeviceSyncSection } from "./device-sync-section";
 
 const hookMocks = vi.hoisted(() => ({
@@ -18,6 +20,7 @@ type RestoreHandler = (event: { payload: RestoreOperation }) => void;
 
 const adapterMocks = vi.hoisted(() => ({
   openUrlInBrowser: vi.fn().mockResolvedValue(undefined),
+  openFileSaveDialog: vi.fn().mockResolvedValue(true),
   logger: { info: vi.fn(), error: vi.fn(), warn: vi.fn(), debug: vi.fn(), trace: vi.fn() },
   getDeviceSyncRestore: vi.fn(),
   startDeviceSyncRestore: vi.fn(),
@@ -37,6 +40,9 @@ interface MutationMock {
 interface SyncActionsMock {
   stopBgSync: MutationMock;
   startBgSync: MutationMock;
+  setPaused: MutationMock;
+  retryUnresolved: MutationMock;
+  dismissUnresolved: MutationMock;
   generateSnapshot: MutationMock;
   reinitializeSync: MutationMock;
   resetSync: MutationMock;
@@ -47,6 +53,9 @@ vi.mock("../hooks", async () => {
   const restore = await vi.importActual<typeof import("../hooks/use-restore-operation")>(
     "../hooks/use-restore-operation",
   );
+  const statusDerivation = await vi.importActual<typeof import("../utils/device-sync-status")>(
+    "../utils/device-sync-status",
+  );
   return {
     useSyncStatus: hookMocks.useSyncStatus,
     useDevices: hookMocks.useDevices,
@@ -54,12 +63,35 @@ vi.mock("../hooks", async () => {
     useRenameDevice: hookMocks.useRenameDevice,
     useRevokeDevice: hookMocks.useRevokeDevice,
     useRestoreOperation: restore.useRestoreOperation,
+    deriveDeviceSyncStatus: statusDerivation.deriveDeviceSyncStatus,
   };
 });
 
 vi.mock("../services/sync-service", () => ({
   syncService: {
     getPairingSourceStatus: hookMocks.getPairingSourceStatus,
+    getDiagnosticReport: vi.fn().mockResolvedValue({
+      generatedAt: "2026-12-09T12:00:00Z",
+      appVersion: "3.13.1",
+      os: "macos",
+      syncSchemaVersion: 7,
+      deviceIdPrefix: "dev-1234",
+      paused: false,
+      busy: false,
+      backgroundRunning: true,
+      bootstrapRequired: false,
+      cursor: 10,
+      waitingToSend: 0,
+      unresolvedOutgoing: 0,
+      updateNeeded: false,
+      consecutiveFailures: 0,
+      lastCycleStatus: "ok",
+      lastSuccessfulCheckAt: null,
+      lastPushAt: null,
+      lastPullAt: null,
+      nextRetryAt: null,
+      recentCycles: [],
+    }),
   },
 }));
 
@@ -69,11 +101,20 @@ const pairingMounts = vi.hoisted(() => ({ count: 0 }));
 
 vi.mock("./pairing-flow", async () => {
   const { useEffect } = await vi.importActual<typeof import("react")>("react");
-  function WizardStub({ title }: { title?: string }) {
+  function WizardStub({ title, onComplete }: { title?: string; onComplete?: () => void }) {
     useEffect(() => {
       pairingMounts.count += 1;
     }, []);
-    return <div>{title ?? "Setup wizard"}</div>;
+    return (
+      <div>
+        <span>{title ?? "Setup wizard"}</span>
+        {onComplete && (
+          <button type="button" onClick={onComplete}>
+            Complete pairing stub
+          </button>
+        )}
+      </div>
+    );
   }
   return {
     AddDeviceWizard: WizardStub,
@@ -272,6 +313,27 @@ describe("DeviceSyncSection", () => {
       await vi.advanceTimersByTimeAsync(10_000);
     });
     expect(adapterMocks.startDeviceSyncRestore).toHaveBeenCalledTimes(1);
+  });
+
+  // The engine records the 409 as an error too; the dot says what to do about it.
+  it("says an update is needed rather than a sync error", async () => {
+    hookMocks.useSyncStatus.mockReturnValue(
+      readyStatus({
+        engineStatus: {
+          lastCycleStatus: "update_required",
+          lastError: "Update this app to receive changes from your other devices",
+          consecutiveFailures: 3,
+          bootstrapRequired: false,
+          backgroundRunning: true,
+        },
+      }),
+    );
+
+    renderWithQueryClient(<DeviceSyncSection />);
+    const heading = await screen.findByRole("heading", { name: "Connected Devices" });
+    await userEvent.setup().hover(heading.nextElementSibling as HTMLElement);
+
+    expect(await findTooltip()).toHaveTextContent("Update Wealthfolio to continue syncing");
   });
 
   it("delegates the backup to the runtime", async () => {
@@ -519,6 +581,229 @@ describe("DeviceSyncSection", () => {
     expect(screen.queryByText("Ready")).not.toBeInTheDocument();
     expect(screen.queryByTestId("restore-banner")).not.toBeInTheDocument();
   });
+
+  it("pauses and resumes sync through setPaused and displays honest peer catch-up progress", async () => {
+    const setPaused = { mutateAsync: vi.fn().mockResolvedValue(undefined), isPending: false };
+    hookMocks.useSyncActions.mockReturnValue(createActions({ setPaused }));
+    hookMocks.useSyncStatus.mockReturnValue(
+      readyStatus({
+        engineStatus: {
+          cursor: 25,
+          lastCycleStatus: "ok",
+          bootstrapRequired: false,
+          backgroundRunning: true,
+          paused: false,
+        },
+      }),
+    );
+    hookMocks.useDevices.mockReturnValue({
+      data: [
+        {
+          id: "current",
+          displayName: "MacBook Pro",
+          platform: "macos",
+          trustState: "trusted",
+          isCurrent: true,
+          appVersion: "3.13.1",
+          lastSeenAt: "2026-12-09T12:00:00Z",
+        },
+        {
+          id: "peer-caught-up",
+          displayName: "iPhone",
+          platform: "ios",
+          trustState: "trusted",
+          isCurrent: false,
+          position: 25,
+          appVersion: "3.13.1",
+          lastSeenAt: "2026-12-09T11:50:00Z",
+        },
+        {
+          id: "peer-behind",
+          displayName: "iPad",
+          platform: "ios",
+          trustState: "trusted",
+          isCurrent: false,
+          position: 10,
+          appVersion: "3.13.0",
+          lastSeenAt: "2026-12-08T11:50:00Z",
+        },
+      ],
+      isLoading: false,
+      error: null,
+    });
+
+    renderWithQueryClient(<DeviceSyncSection />);
+
+    expect(screen.getByText("Has received all your changes")).toBeInTheDocument();
+    expect(screen.getByText("Open Wealthfolio on this device to catch up")).toBeInTheDocument();
+
+    fireEvent.click(screen.getAllByRole("button", { name: "Pause Sync" })[0]);
+    await waitFor(() => {
+      expect(setPaused.mutateAsync).toHaveBeenCalledWith(true);
+    });
+  });
+
+  it("shows unresolved changes banner with Try again and Dismiss actions", async () => {
+    const retryUnresolved = {
+      mutateAsync: vi.fn().mockResolvedValue({
+        outgoingRetried: 1,
+      }),
+      isPending: false,
+    };
+    const dismissUnresolved = {
+      mutateAsync: vi.fn().mockResolvedValue(2),
+      isPending: false,
+    };
+    hookMocks.useSyncActions.mockReturnValue(createActions({ retryUnresolved, dismissUnresolved }));
+    hookMocks.useSyncStatus.mockReturnValue(
+      readyStatus({
+        engineStatus: {
+          cursor: 10,
+          lastCycleStatus: "ok",
+          bootstrapRequired: false,
+          backgroundRunning: true,
+          paused: false,
+          unresolvedOutgoing: 2,
+        },
+      }),
+    );
+
+    renderWithQueryClient(<DeviceSyncSection />);
+
+    expect(screen.getByTestId("sync-unresolved-banner")).toBeInTheDocument();
+    expect(screen.getByText("Some changes couldn't sync")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    await waitFor(() => {
+      expect(retryUnresolved.mutateAsync).toHaveBeenCalledTimes(1);
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "Dismiss" }));
+    await waitFor(() => {
+      expect(dismissUnresolved.mutateAsync).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  it("omits destructive account reset from the healthy troubleshooting panel", () => {
+    hookMocks.useSyncStatus.mockReturnValue(
+      readyStatus({
+        engineStatus: {
+          lastCycleStatus: "ok",
+          bootstrapRequired: false,
+          backgroundRunning: true,
+          paused: false,
+        },
+      }),
+    );
+
+    renderWithQueryClient(<DeviceSyncSection />);
+
+    fireEvent.click(screen.getByRole("button", { name: "If sync can't be fixed" }));
+
+    expect(screen.getByRole("button", { name: "Copy sync report" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Upload fresh copy" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Reset sync/i })).not.toBeInTheDocument();
+  });
+
+  it("confirms before reinitializing sync when restore_required is hit on the only connected device", async () => {
+    const reinitializeSync = {
+      mutateAsync: vi.fn().mockResolvedValue(undefined),
+      isPending: false,
+      error: null,
+    };
+    hookMocks.useSyncActions.mockReturnValue(createActions({ reinitializeSync }));
+    hookMocks.useSyncStatus.mockReturnValue(
+      readyStatus({
+        engineStatus: {
+          lastCycleStatus: "ok",
+          bootstrapRequired: false,
+          backgroundRunning: true,
+          paused: false,
+        },
+      }),
+    );
+    // Only the current device is connected (zero other connected devices).
+    hookMocks.useDevices.mockReturnValue({
+      data: [
+        {
+          id: "device-current",
+          displayName: "This Mac",
+          platform: "mac",
+          trustState: "trusted",
+          isCurrent: true,
+          lastSeenAt: "2026-12-16T12:00:00Z",
+        },
+      ],
+      isLoading: false,
+      error: null,
+    });
+    hookMocks.getPairingSourceStatus.mockResolvedValue({ status: "restore_required" });
+
+    renderWithQueryClient(<DeviceSyncSection />);
+
+    fireEvent.click(screen.getByRole("button", { name: "Connect another device" }));
+
+    // Must show the confirmation dialog (with backup warning) instead of immediately resetting.
+    expect(await screen.findByText("Set up sync again from this device?")).toBeInTheDocument();
+    expect(reinitializeSync.mutateAsync).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole("button", { name: "Continue" }));
+    await waitFor(() => {
+      expect(reinitializeSync.mutateAsync).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  it("refreshes the devices list when issuer pairing completes", async () => {
+    vi.useFakeTimers();
+    try {
+      hookMocks.useSyncStatus.mockReturnValue(
+        readyStatus({
+          engineStatus: {
+            lastCycleStatus: "ok",
+            bootstrapRequired: false,
+            backgroundRunning: true,
+            paused: false,
+          },
+        }),
+      );
+      hookMocks.getPairingSourceStatus.mockResolvedValue({ status: "ready" });
+
+      const queryClient = new QueryClient({
+        defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+      });
+      const invalidateSpy = vi.spyOn(queryClient, "invalidateQueries");
+
+      render(
+        <QueryClientProvider client={queryClient}>
+          <DeviceSyncSection />
+        </QueryClientProvider>,
+      );
+
+      await act(async () => {
+        fireEvent.click(screen.getByRole("button", { name: "Connect another device" }));
+        await Promise.resolve();
+      });
+
+      const completeBtn = screen.getByRole("button", { name: "Complete pairing stub" });
+      fireEvent.click(completeBtn);
+
+      expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ["sync", "devices"] });
+
+      // Follow-up invalidation catches a claimer whose /confirm landed right after Done.
+      const callsBefore = invalidateSpy.mock.calls.filter(
+        ([arg]) => JSON.stringify(arg) === JSON.stringify({ queryKey: ["sync", "devices"] }),
+      ).length;
+      act(() => {
+        vi.advanceTimersByTime(4000);
+      });
+      const callsAfter = invalidateSpy.mock.calls.filter(
+        ([arg]) => JSON.stringify(arg) === JSON.stringify({ queryKey: ["sync", "devices"] }),
+      ).length;
+      expect(callsAfter).toBe(callsBefore + 1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });
 
 function createActions(overrides?: Partial<SyncActionsMock>): SyncActionsMock {
@@ -528,6 +813,18 @@ function createActions(overrides?: Partial<SyncActionsMock>): SyncActionsMock {
       isPending: false,
     },
     startBgSync: {
+      mutateAsync: vi.fn(),
+      isPending: false,
+    },
+    setPaused: {
+      mutateAsync: vi.fn(),
+      isPending: false,
+    },
+    retryUnresolved: {
+      mutateAsync: vi.fn(),
+      isPending: false,
+    },
+    dismissUnresolved: {
       mutateAsync: vi.fn(),
       isPending: false,
     },

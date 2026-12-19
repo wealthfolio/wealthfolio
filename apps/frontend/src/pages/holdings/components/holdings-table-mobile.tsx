@@ -1,3 +1,5 @@
+import { HoldingPerformanceHint } from "@/components/holding-performance-hint";
+import { presentHoldingPerformance } from "@/lib/holding-performance";
 import { HoldingPerformancePercent } from "@/components/holding-performance-percent";
 import { TickerAvatar } from "@/components/ticker-avatar";
 import { useBalancePrivacy } from "@/hooks/use-balance-privacy";
@@ -54,6 +56,7 @@ interface HoldingsTableMobileProps {
   visibilityFilters?: HoldingsVisibilityFilter[];
   setVisibilityFilters?: (value: HoldingsVisibilityFilter[]) => void;
   showClosedPositions?: boolean;
+  showRealizedPnl?: boolean;
   hasHiddenPositions?: boolean;
   toolbarActions?: ReactNode;
 }
@@ -78,6 +81,7 @@ export const HoldingsTableMobile = ({
   visibilityFilters = DEFAULT_HOLDINGS_VISIBILITY,
   setVisibilityFilters,
   showClosedPositions = true,
+  showRealizedPnl = false,
   hasHiddenPositions = false,
   toolbarActions,
 }: HoldingsTableMobileProps) => {
@@ -197,6 +201,7 @@ export const HoldingsTableMobile = ({
             const symbol = holding.instrument?.symbol ?? holding.id;
             const isCash = holding.holdingType === HoldingType.CASH || symbol.startsWith("$CASH");
             const isClosed = isClosedPosition(holding);
+            const performance = presentHoldingPerformance(holding, performanceMode, "local");
             const parsedOption = isCash ? null : parseOccSymbol(symbol);
             const avatarSymbol = isCash
               ? `CASH:${holding.localCurrency}`
@@ -266,33 +271,37 @@ export const HoldingsTableMobile = ({
                     (isClosed && performanceMode === "daily" ? (
                       <p className="text-muted-foreground text-xs">—</p>
                     ) : (
-                      <div className="flex items-center justify-end gap-1">
-                        <AmountDisplay
-                          value={
-                            performanceMode === "return"
-                              ? holding.totalReturn?.local
-                              : performanceMode === "pnl"
-                                ? holding.totalGain?.local
-                                : holding.dayChange?.local
-                          }
-                          currency={holding.localCurrency}
-                          isHidden={isBalanceHidden}
-                          colorFormat
-                          className="text-xs"
-                        />
-                        <Separator orientation="vertical" className="mx-1 h-4" />
-                        <HoldingPerformancePercent
-                          value={
-                            performanceMode === "return"
-                              ? holding.totalReturnPct
-                              : performanceMode === "pnl"
-                                ? holding.totalGainPct
-                                : holding.dayChangePct
-                          }
-                          className="text-xs"
-                        />
-                      </div>
+                      <HoldingPerformanceHint
+                        isFallback={performance.isFallback}
+                        insideLink={Boolean(isNavigable)}
+                      >
+                        <div className="flex items-center justify-end gap-1">
+                          <AmountDisplay
+                            value={performance.amount}
+                            currency={holding.localCurrency}
+                            isHidden={isBalanceHidden}
+                            colorFormat
+                            className="text-xs"
+                          />
+                          <Separator orientation="vertical" className="mx-1 h-4" />
+                          <HoldingPerformancePercent
+                            value={performance.percent}
+                            className="text-xs"
+                          />
+                        </div>
+                      </HoldingPerformanceHint>
                     ))}
+                  {showRealizedPnl && !isCash && !isClosed && performanceMode === "pnl" && (
+                    <p className="text-muted-foreground text-xs">
+                      {t("holdings:realized_pnl")}{" "}
+                      <AmountDisplay
+                        value={holding.realizedGain?.local}
+                        currency={holding.localCurrency}
+                        isHidden={isBalanceHidden}
+                        colorFormat
+                      />
+                    </p>
+                  )}
                 </div>
               </div>
             );
@@ -316,6 +325,9 @@ export const HoldingsTableMobile = ({
                 key={holding.id}
                 to={`/holdings/${encodeURIComponent(assetId)}`}
                 state={{ holding }}
+                aria-description={
+                  performance.isFallback ? t("holdings:unrealized_only_hint") : undefined
+                }
                 className={cn(
                   cardSurfaceClassName,
                   "hover:bg-muted/50 block p-3 transition-colors",

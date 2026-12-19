@@ -1,0 +1,34 @@
+---
+source: crates/ai/tests/tool_schemas.rs
+expression: snapshot
+---
+{
+  "name": "prepare_transaction_payees",
+  "parameters": {
+    "additionalProperties": false,
+    "properties": {
+      "activityIds": {
+        "items": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "maxItems": 100,
+        "minItems": 1,
+        "type": "array"
+      },
+      "clear": {
+        "type": "boolean"
+      },
+      "newPayeeName": {
+        "type": "string"
+      },
+      "payeeId": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "activityIds"
+    ],
+    "type": "object"
+  }
+}

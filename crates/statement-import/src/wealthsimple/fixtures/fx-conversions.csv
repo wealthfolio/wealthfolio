@@ -1,0 +1,7 @@
+effective_date,effective_time,settlement_date,account_id,account_name,account_type,activity_type,activity_sub_type,description,direction,symbol,underlying symbol,name,currency,quantity,unit_price,commission,net_cash_amount
+2026-03-09,10:00:05,,WK0000001CAD,My TFSA,TFSA,FxExchange,-,Converted 137.50 CAD to 100.00 USD,,,,,CAD,-137.50,,,-137.50
+2026-03-09,10:00:05,,WK0000001CAD,My TFSA,TFSA,FxExchange,-,Converted 137.50 CAD to 100.00 USD,,,,,USD,100.00,,,100.00
+2026-03-09,10:00:05,,WK0000001CAD,My TFSA,TFSA,FxExchange,-,Converted 68.75 CAD to 50.00 USD,,,,,CAD,-68.75,,,-68.75
+2026-03-09,10:00:05,,WK0000001CAD,My TFSA,TFSA,FxExchange,-,Converted 68.75 CAD to 50.00 USD,,,,,USD,50.00,,,50.00
+2026-03-09,15:30:00,,WK0000001CAD,My TFSA,TFSA,FxExchange,-,Converted 20.00 USD to 27.10 CAD,,,,,USD,-20.00,,,-20.00
+2026-03-09,15:30:00,,WK0000001CAD,My TFSA,TFSA,FxExchange,-,Converted 20.00 USD to 27.10 CAD,,,,,CAD,27.10,,,27.10

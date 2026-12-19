@@ -71,6 +71,9 @@ pub struct RecordActivityArgs {
 
     /// Optional notes.
     pub notes: Option<String>,
+
+    /// Who was paid or paid the user, for a cash activity.
+    pub payee: Option<String>,
 }
 
 // ============================================================================
@@ -142,6 +145,10 @@ pub struct ActivityDraft {
     /// Activity subtype.
     pub subtype: Option<String>,
     pub notes: Option<String>,
+    /// Who was paid or paid the user. Saved as the transaction's imported
+    /// payee name, which Spending resolves to a payee.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub payee: Option<String>,
 
     /// Price source: "user", "historical", "none".
     pub price_source: String,
@@ -419,6 +426,10 @@ pub(crate) fn record_activity_schema() -> serde_json::Value {
             "notes": {
                 "type": "string",
                 "description": "Optional notes for the transaction"
+            },
+            "payee": {
+                "type": "string",
+                "description": "Who was paid, or who paid the user, for a cash activity such as a withdrawal or deposit (optional). Spending shows it as the transaction's payee"
             }
         },
         "required": ["activityType", "activityDate"]
@@ -643,6 +654,10 @@ impl RecordActivity {
             account_name,
             subtype: args.subtype,
             notes: args.notes,
+            payee: args
+                .payee
+                .map(|payee| payee.trim().to_string())
+                .filter(|payee| !payee.is_empty()),
             price_source: price_source.to_string(),
             pricing_mode: "MARKET".to_string(),
             is_custom_asset,
@@ -1072,6 +1087,7 @@ mod tests {
             account_name: None,
             subtype: None,
             notes: None,
+            payee: None,
             price_source: "user".to_string(),
             pricing_mode: "MARKET".to_string(),
             is_custom_asset: false,

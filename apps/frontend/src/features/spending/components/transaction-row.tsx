@@ -16,8 +16,15 @@ import {
   useDateFormatting,
 } from "@wealthfolio/ui";
 
-import { getTransactionDisplay, type TransactionRowVM } from "../lib/transactions-helpers";
+import {
+  getTransactionDisplay,
+  hasPayee,
+  textsBesidePayee,
+  type TransactionRowVM,
+} from "../lib/transactions-helpers";
+import type { PayeeValue } from "../types/payee";
 import { CategoryIconTile } from "./category-chips";
+import { ActivityPayeeButton } from "./payee-picker";
 import { QuickCategorizePopover } from "./quick-categorize-popover";
 import { QuickEventPopover } from "./quick-event-popover";
 import { TransactionRowActions } from "./transaction-row-actions";
@@ -42,6 +49,8 @@ interface TransactionRowProps {
   onAssignCategory: (activityId: string, taxonomyId: string, categoryId: string) => void;
   onClearCategory: (activityId: string, taxonomyId: string) => void;
   onSetEvent: (activityId: string, eventId: string | null) => void;
+  onSetPayee: (activityIds: string[], payee: PayeeValue | null) => void;
+  onResumePayee: (activityIds: string[]) => void;
   onMarkReimbursement: (row: TransactionRowVM) => void;
   onEditSplits: (row: TransactionRowVM) => void;
   onEdit: (row: TransactionRowVM) => void;
@@ -76,6 +85,8 @@ function TransactionRowImpl({
   onAssignCategory,
   onClearCategory,
   onSetEvent,
+  onSetPayee,
+  onResumePayee,
   onMarkReimbursement,
   onEditSplits,
   onEdit,
@@ -89,6 +100,8 @@ function TransactionRowImpl({
 
   const { t } = useTranslation();
   const a = row.activity;
+  const payee = hasPayee(a) ? a.payee : null;
+  const texts = textsBesidePayee(a, payee);
   const { isOutflow, isIncome, isSaving, isNeutral, sign, safeAmount } = getTransactionDisplay(
     a,
     account?.accountType,
@@ -131,10 +144,27 @@ function TransactionRowImpl({
       <TableCell className="max-w-0! px-3 py-2">
         <div className="flex items-center gap-2">
           {row.needsReview && <NeedsReviewIcon label={t("spending:transactions.review")} />}
-          {a.notes?.trim() ? (
-            <TruncatedText text={a.notes} className="text-sm" />
+          {hasPayee(a) && (
+            <ActivityPayeeButton
+              payee={payee}
+              suggestedName={a.suggestedPayeeName}
+              onSet={(next) => onSetPayee([a.id], next)}
+              onResume={a.payeeByHand ? () => onResumePayee([a.id]) : undefined}
+              className="-mx-1 max-w-[50%] shrink-0 px-1 text-sm font-medium"
+              avatarClassName="size-5"
+              emptyClassName={cn("mx-0", HOVER_SLOT)}
+            />
+          )}
+          {texts.description || texts.note ? (
+            <TruncatedText
+              text={texts.description ?? texts.note ?? ""}
+              className={cn("text-sm", payee && "text-muted-foreground")}
+            />
           ) : (
-            <span className="text-muted-foreground text-sm italic">—</span>
+            !payee && <span className="text-muted-foreground text-sm italic">—</span>
+          )}
+          {texts.description && texts.note && (
+            <TruncatedText text={texts.note} className="text-muted-foreground text-xs" />
           )}
           {showAccount && (
             <span className="text-muted-foreground max-w-[8rem] shrink-0 truncate text-xs">

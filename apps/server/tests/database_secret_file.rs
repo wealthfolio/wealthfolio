@@ -100,12 +100,14 @@ fn encrypt_with_pending_migrations_retains_and_reports_plaintext_backup_at_relat
     let access = DbAccess::plaintext(path.to_str().unwrap());
     access.prepare().unwrap();
     access.run_migrations().unwrap();
-    access.connect_rusqlite().unwrap().execute_batch(
-        "DROP TABLE asset_logos;
+    // Roll the entity image migration back so two migrations are pending.
+    access.connect_rusqlite().unwrap().execute_batch(&format!(
+        "{}
          DELETE FROM __diesel_schema_migrations
-         WHERE version IN ('20260814000001', '20260902000001');
+         WHERE version IN ('20260814000001', '20261129000002');
          INSERT INTO app_settings(setting_key, setting_value) VALUES ('cli_test', 'before upgrade');",
-    ).unwrap();
+        include_str!("../../../crates/storage-sqlite/migrations/2026-11-29-000002_entity_images/down.sql")
+    )).unwrap();
     let output = cli(dir.path(), "encrypt")
         .env("WF_DB_PATH", "app.db")
         .env("WF_SECRET_KEY", KEY)
@@ -128,7 +130,7 @@ fn encrypt_with_pending_migrations_retains_and_reports_plaintext_backup_at_relat
             .unwrap(),
     );
     let conn = snapshot.connect_rusqlite().unwrap();
-    assert!(conn.prepare("SELECT * FROM asset_logos").is_err());
+    assert!(conn.prepare("SELECT * FROM entity_images").is_err());
     let value: String = conn
         .query_row(
             "SELECT setting_value FROM app_settings WHERE setting_key='cli_test'",

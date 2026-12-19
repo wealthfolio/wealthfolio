@@ -17,7 +17,6 @@ const mocks = vi.hoisted(() => ({
   onAuth: (_event: string) => {},
   onDeepLink: (_event: { payload: string }) => {},
   bootstrap: vi.fn(),
-  toast: vi.fn(),
   restore: vi.fn(),
   setSession: vi.fn(),
   verifyOtp: vi.fn(),
@@ -77,8 +76,6 @@ vi.mock("../services/auth-service", () => ({
   storeSyncSession: mocks.store,
 }));
 vi.mock("../services/broker-service", () => ({ getUserInfo: mocks.getUserInfo }));
-
-vi.mock("@wealthfolio/ui/components/ui/use-toast", () => ({ toast: { loading: mocks.toast } }));
 
 const session = (account: string) => ({
   user: { id: account },
@@ -699,7 +696,7 @@ describe("Login and subscription bootstrap coordination", () => {
   };
 
   it.each(["email", "otp", "oauth"])(
-    "preserves the in-flight %s bootstrap and its started toast",
+    "preserves the in-flight %s bootstrap until it settles",
     async (method) => {
       const userInfo = deferred<ReturnType<typeof info>>();
       const bootstrap = deferred<typeof started>();
@@ -727,7 +724,6 @@ describe("Login and subscription bootstrap coordination", () => {
       expect(result.current.postLoginSyncRequest).toBe(loginRequest);
       expect(mocks.bootstrap).toHaveBeenCalledTimes(1);
       await act(async () => bootstrap.resolve(started));
-      expect(mocks.toast).toHaveBeenCalledTimes(1);
       expect(result.current.postLoginSyncRequest).toBeNull();
     },
   );
@@ -744,9 +740,8 @@ describe("Login and subscription bootstrap coordination", () => {
       },
       { wrapper },
     );
-    await waitFor(() => expect(mocks.toast).toHaveBeenCalledTimes(1));
-    expect(mocks.bootstrap).toHaveBeenCalledTimes(1);
-    expect(result.current.postLoginSyncRequest).toBeNull();
+    await waitFor(() => expect(mocks.bootstrap).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(result.current.postLoginSyncRequest).toBeNull());
     expect(mocks.signIn).not.toHaveBeenCalled();
   });
 });

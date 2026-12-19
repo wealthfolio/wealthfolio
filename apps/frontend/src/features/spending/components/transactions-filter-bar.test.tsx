@@ -1,6 +1,8 @@
 import { render, screen } from "@/test/render";
 import { describe, expect, it, vi } from "vitest";
 
+import enCommon from "@/i18n/locales/en/common.json";
+
 import type { NetSummary } from "../types/cash-activity";
 import { TransactionsFilterBar } from "./transactions-filter-bar";
 
@@ -15,7 +17,7 @@ function net(
 
 function renderBar(
   nets: { selectedNet?: NetSummary; filteredNet?: NetSummary | null },
-  overrides: { isMobile?: boolean } = {},
+  overrides: { isMobile?: boolean; selectedFlows?: Set<string> } = {},
 ) {
   return render(
     <TransactionsFilterBar
@@ -35,6 +37,11 @@ function renderBar(
       onSubcategoriesChange={vi.fn()}
       selectedEvents={new Set()}
       onEventsChange={vi.fn()}
+      selectedPayees={new Set()}
+      onPayeesChange={vi.fn()}
+      selectedFlows={overrides.selectedFlows ?? new Set()}
+      onFlowsChange={vi.fn()}
+      payeeOptions={[]}
       amountRange={{ min: null, max: null }}
       onAmountRangeChange={vi.fn()}
       accountOptions={[]}
@@ -137,5 +144,24 @@ describe("TransactionsFilterBar net readouts", () => {
 
     expect(screen.getByText("Filtered net")).toBeInTheDocument();
     expect(screen.getByText("500.00")).toBeInTheDocument();
+  });
+});
+
+describe("TransactionsFilterBar cash flow", () => {
+  it("shows the cash flow filter only while a link set it", () => {
+    renderBar({});
+    expect(screen.queryByRole("button", { name: /Cash flow/ })).not.toBeInTheDocument();
+    renderBar({}, { selectedFlows: new Set(["income"]) });
+    expect(screen.getByRole("button", { name: /Cash flow/ })).toHaveTextContent("Income");
+  });
+});
+
+describe("TransactionsFilterBar search box", () => {
+  it("uses the translated placeholder, as Activities does", () => {
+    for (const isMobile of [false, true]) {
+      const { unmount } = renderBar({}, { isMobile });
+      expect(screen.getByPlaceholderText(enCommon.search_placeholder)).toBeInTheDocument();
+      unmount();
+    }
   });
 });

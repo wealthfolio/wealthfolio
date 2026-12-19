@@ -120,6 +120,19 @@ fn base_percentage(amount: Option<Decimal>, basis: Option<Decimal>) -> Option<f6
     }
 }
 
+/// Drops cash and caps the rest at `MAX_HOLDINGS`. Returns the uncapped count
+/// only when the cap removed holdings.
+fn limit_holdings(holdings: Vec<Holding>) -> (Vec<Holding>, Option<usize>) {
+    let mut kept: Vec<Holding> = holdings
+        .into_iter()
+        .filter(|h| h.holding_type != wealthfolio_core::holdings::HoldingType::Cash)
+        .collect();
+    let original_count = kept.len();
+    kept.truncate(MAX_HOLDINGS);
+    let truncated = (original_count > kept.len()).then_some(original_count);
+    (kept, truncated)
+}
+
 fn holding_to_dto(h: Holding, account: String) -> HoldingDto {
     let (symbol, name) = h
         .instrument
@@ -197,7 +210,7 @@ impl AgentTool for GetHoldings {
     }
 
     fn description(&self) -> &'static str {
-        "Get portfolio holdings for an account or all accounts. Returns symbol, quantity, market value, cost basis, and gain/loss for each holding. Gain/loss amounts and percentages are expressed in the portfolio base currency and include FX effects. Excludes cash, so totalValue covers securities and alternative assets; use get_cash_balances for cash. Omit accountId for aggregate holdings across all accounts. Use viewMode to control display: 'treemap' for visual composition chart with daily performance, 'table' for detailed list, or 'both' to show both views."
+        "Get portfolio holdings for an account or all accounts. Returns symbol, quantity, market value, cost basis, and gain/loss for each holding. Gain/loss amounts and percentages are expressed in the portfolio base currency and include FX effects. Gains, returns and incomeBase are cumulative, not for a period: incomeBase is all income recorded for that asset in that account: dividends and interest plus notional distributions, net of returns of capital. For income over a period, use get_income. Returns at most 100 holdings; when more exist, truncated is true and originalCount gives the full count. Excludes cash, so totalValue covers securities and alternative assets; use get_cash_balances for cash. Omit accountId for aggregate holdings across all accounts. Use viewMode to control display: 'treemap' for visual composition chart with daily performance, 'table' for detailed list, or 'both' to show both views."
     }
 
     fn input_schema(&self) -> serde_json::Value {
@@ -267,13 +280,10 @@ impl AgentTool for GetHoldings {
         let account_names: HashMap<String, String> =
             accounts.into_iter().map(|a| (a.id, a.name)).collect();
 
-        let original_count = holdings.len();
+        let (holdings, original_count) = limit_holdings(holdings);
 
-        // Convert to DTOs, filtering out cash positions, and apply limit
         let holdings_dto: Vec<HoldingDto> = holdings
             .into_iter()
-            .filter(|h| h.holding_type != wealthfolio_core::holdings::HoldingType::Cash)
-            .take(MAX_HOLDINGS)
             .map(|h| {
                 let account = account_names
                     .get(&h.account_id)
@@ -283,9 +293,7 @@ impl AgentTool for GetHoldings {
             })
             .collect();
 
-        let returned_count = holdings_dto.len();
         let total_value: Option<f64> = holdings_dto.iter().map(|h| h.market_value_base).sum();
-        let truncated = original_count > returned_count;
 
         let output = GetHoldingsOutput {
             holdings: holdings_dto,
@@ -293,12 +301,8 @@ impl AgentTool for GetHoldings {
             currency: base_currency,
             account_scope: account_id.unwrap_or("all").to_string(),
             view_mode: args.view_mode.clone(),
-            truncated: if truncated { Some(true) } else { None },
-            original_count: if truncated {
-                Some(original_count)
-            } else {
-                None
-            },
+            truncated: original_count.map(|_| true),
+            original_count,
         };
         Ok(AgentToolResult {
             content: serde_json::to_value(output)?,
@@ -308,7 +312,8 @@ impl AgentTool for GetHoldings {
 
 #[cfg(test)]
 mod tests {
-    use super::{base_percentage, holding_to_dto};
+    use super::{base_percentage, holding_to_dto, limit_holdings};
+    use crate::constants::MAX_HOLDINGS;
     use chrono::NaiveDate;
     use rust_decimal::Decimal;
     use wealthfolio_core::assets::InstrumentType;
@@ -377,6 +382,54 @@ mod tests {
             metadata: None,
             source_account_ids: Vec::new(),
         }
+    }
+
+    fn securities(count: usize) -> Vec<Holding> {
+        (0..count)
+            .map(|i| Holding {
+                id: format!("holding-{i}"),
+                ..holding()
+            })
+            .collect()
+    }
+
+    fn cash() -> Holding {
+        Holding {
+            id: "cash".to_string(),
+            holding_type: HoldingType::Cash,
+            ..holding()
+        }
+    }
+
+    #[test]
+    fn limit_holdings_does_not_report_dropped_cash_as_truncation() {
+        let mut holdings = securities(3);
+        holdings.push(cash());
+
+        let (kept, original_count) = limit_holdings(holdings);
+
+        assert_eq!(kept.len(), 3);
+        assert!(kept.iter().all(|h| h.holding_type != HoldingType::Cash));
+        assert_eq!(original_count, None);
+    }
+
+    #[test]
+    fn limit_holdings_reports_count_when_cap_cuts() {
+        let (kept, original_count) = limit_holdings(securities(MAX_HOLDINGS + 1));
+
+        assert_eq!(kept.len(), MAX_HOLDINGS);
+        assert_eq!(original_count, Some(MAX_HOLDINGS + 1));
+    }
+
+    #[test]
+    fn limit_holdings_leaves_cash_out_of_original_count() {
+        let mut holdings = securities(MAX_HOLDINGS + 1);
+        holdings.insert(0, cash());
+
+        let (kept, original_count) = limit_holdings(holdings);
+
+        assert_eq!(kept.len(), MAX_HOLDINGS);
+        assert_eq!(original_count, Some(MAX_HOLDINGS + 1));
     }
 
     #[test]

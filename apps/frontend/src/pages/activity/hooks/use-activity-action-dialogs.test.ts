@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 import { act, renderHook } from "@/test/render";
 import { ActivityStatus, ActivityType } from "@/lib/constants";
 import type { ActivityDetails } from "@/lib/types";

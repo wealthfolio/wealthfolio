@@ -2,7 +2,12 @@ import { ConnectSessionUnavailable } from "../components/connect-session-unavail
 import { CloudBackupCompactSummary } from "@/pages/settings/exports/cloud-backup-card";
 import { openUrlInBrowser, syncTriggerCycle } from "@/adapters";
 import { Page, PageContent, PageHeader } from "@/components/page";
-import { useDevices, useSyncStatus } from "@/features/devices-sync/hooks";
+import {
+  deriveDeviceSyncStatus,
+  useBrowserOnlineStatus,
+  useDevices,
+  useSyncStatus,
+} from "@/features/devices-sync/hooks";
 import { SyncStates } from "@/features/devices-sync/types";
 import { BrokerageLogo } from "../components/brokerage-logo";
 import { PortalLink } from "../components/portal-link";
@@ -43,7 +48,7 @@ import {
   TooltipTrigger,
 } from "@wealthfolio/ui/components/ui/tooltip";
 import type { TFunction } from "i18next";
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
+import { useCallback, useMemo, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router-dom";
 import { listBrokerConnections } from "../services/broker-service";
@@ -51,7 +56,7 @@ import type { ImportRun } from "../types";
 
 import type { Device } from "@/features/devices-sync/types";
 import type { Account } from "@/lib/types";
-import { NewAccountsFoundModal } from "../components/new-accounts-found-modal";
+import { REVIEW_ACCOUNTS_URL } from "../lib/account-review";
 import { getBrokerSyncRunNeedsReviewMessage } from "../lib/broker-sync-messages";
 import {
   buildAttentionItems,
@@ -127,22 +132,6 @@ export default function ConnectPage() {
     enabled: isConnected && showBrokerSync,
     staleTime: 30000,
   });
-
-  const [showNewAccountsModal, setShowNewAccountsModal] = useState(false);
-  const [pendingNewAccounts, setPendingNewAccounts] = useState<Account[]>([]);
-
-  useEffect(() => {
-    const handler = (e: CustomEvent<{ localAccountId: string }[]>) => {
-      const accountIds = new Set(e.detail.map((info) => info.localAccountId));
-      const matchingAccounts = localAccounts.filter((acc) => accountIds.has(acc.id));
-      if (matchingAccounts.length > 0) {
-        setPendingNewAccounts(matchingAccounts);
-        setShowNewAccountsModal(true);
-      }
-    };
-    window.addEventListener("open-new-accounts-modal", handler as EventListener);
-    return () => window.removeEventListener("open-new-accounts-modal", handler as EventListener);
-  }, [localAccounts]);
 
   const recentActivity = useMemo(() => {
     if (!importRunsData?.pages) return [];
@@ -244,7 +233,7 @@ export default function ConnectPage() {
     <DevicesCard
       devices={devices ?? []}
       isLoading={isLoadingDevices}
-      engineStatus={deviceSyncStatus.engineStatus}
+      deviceSyncStatus={deviceSyncStatus}
       showConnectDeviceAction={showConnectDeviceAction}
     />
   );
@@ -308,10 +297,6 @@ export default function ConnectPage() {
                       items={attentionItems}
                       isSyncing={isSyncRunning}
                       onRetry={() => syncBrokerData()}
-                      onSetup={(accounts) => {
-                        setPendingNewAccounts(accounts);
-                        setShowNewAccountsModal(true);
-                      }}
                     />
                   )}
                   <BrokeragesCard
@@ -394,15 +379,6 @@ export default function ConnectPage() {
           </div>
         </div>
       </PageContent>
-
-      <NewAccountsFoundModal
-        open={showNewAccountsModal}
-        onOpenChange={setShowNewAccountsModal}
-        accounts={pendingNewAccounts}
-        onComplete={() => {
-          setPendingNewAccounts([]);
-        }}
-      />
     </Page>
   );
 }
@@ -485,12 +461,10 @@ function AttentionCard({
   items,
   isSyncing,
   onRetry,
-  onSetup,
 }: {
   items: AttentionItem[];
   isSyncing: boolean;
   onRetry: () => void;
-  onSetup: (accounts: Account[]) => void;
 }) {
   const { t } = useTranslation();
   return (
@@ -504,13 +478,7 @@ function AttentionCard({
       </h2>
       <ul className="divide-y">
         {items.map((item) => (
-          <AttentionRow
-            key={item.key}
-            item={item}
-            isSyncing={isSyncing}
-            onRetry={onRetry}
-            onSetup={onSetup}
-          />
+          <AttentionRow key={item.key} item={item} isSyncing={isSyncing} onRetry={onRetry} />
         ))}
       </ul>
     </Card>
@@ -521,12 +489,10 @@ function AttentionRow({
   item,
   isSyncing,
   onRetry,
-  onSetup,
 }: {
   item: AttentionItem;
   isSyncing: boolean;
   onRetry: () => void;
-  onSetup: (accounts: Account[]) => void;
 }) {
   const { t } = useTranslation();
   const buttonClass = "pointer-coarse:h-11 shrink-0";
@@ -597,18 +563,20 @@ function AttentionRow({
       break;
     case "setup":
       icon = <InfoIcon weight="duotone" className="text-muted-foreground size-5 shrink-0" />;
-      title = t("connect:setup.newAccountsTitle");
-      details = [item.accounts.map((account) => account.name).join(", ")];
-      action = (
-        <Button
-          size="sm"
-          variant="outline"
-          className={buttonClass}
-          onClick={() => onSetup(item.accounts)}
-        >
-          {t("connect:setup.setUp")}
-        </Button>
-      );
+      {
+        // Accounts with no tracking mode are not syncing yet; the others only need a look.
+        const needsSetup = item.accounts.some((account) => account.trackingMode === "NOT_SET");
+        title = needsSetup ? t("connect:setup.newAccountsTitle") : t("connect:setup.reviewTitle");
+        details = [item.accounts.map((account) => account.name).join(", ")];
+        action = (
+          <Link
+            to={REVIEW_ACCOUNTS_URL}
+            className={cn(buttonVariants({ size: "sm", variant: "outline" }), buttonClass)}
+          >
+            {needsSetup ? t("connect:setup.setUp") : t("common:globalEvents.review")}
+          </Link>
+        );
+      }
       break;
   }
 
@@ -835,21 +803,23 @@ function BrokerageItem({
   );
 }
 
-type EngineStatus = ReturnType<typeof useSyncStatus>["engineStatus"];
-
 function DevicesCard({
   devices,
   isLoading,
-  engineStatus,
+  deviceSyncStatus,
   showConnectDeviceAction,
 }: {
   devices: Device[];
   isLoading: boolean;
-  engineStatus: EngineStatus;
+  deviceSyncStatus: ReturnType<typeof useSyncStatus>;
   showConnectDeviceAction: boolean;
 }) {
   const { t } = useTranslation();
+  const isOnline = useBrowserOnlineStatus();
   const [showInactive, setShowInactive] = useState(false);
+  const engineStatus = deviceSyncStatus.engineStatus;
+  const hasUnsentLocalChanges =
+    (engineStatus?.waitingToSend ?? 0) > 0 || (engineStatus?.unresolvedOutgoing ?? 0) > 0;
   const sorted = sortDevicesByCurrent(devices);
   const active = sorted.filter((device) => !isDeviceInactive(device));
   const inactive = sorted.filter(isDeviceInactive);
@@ -882,7 +852,10 @@ function DevicesCard({
             <DeviceItem
               key={device.id}
               device={device}
-              engineStatus={device.isCurrent ? engineStatus : null}
+              deviceSyncStatus={device.isCurrent ? deviceSyncStatus : null}
+              isOnline={isOnline}
+              localCursor={engineStatus?.cursor ?? 0}
+              hasUnsentLocalChanges={hasUnsentLocalChanges}
             />
           ))}
         </ul>
@@ -925,16 +898,19 @@ function isDeviceInactive(device: Device): boolean {
 }
 
 /** This device's sync engine health, as a dot color and a label. */
-function getEngineStatus(engineStatus: EngineStatus, t: TFunction) {
-  if (!engineStatus) return null;
-  const { backgroundRunning, lastCycleStatus, lastError, consecutiveFailures } = engineStatus;
-  if (lastError || consecutiveFailures > 2)
-    return { dot: "bg-destructive", label: t("connect:deviceStatus.syncError") };
-  if (!backgroundRunning)
-    return { dot: "bg-muted-foreground", label: t("connect:deviceStatus.syncPaused") };
-  if (lastCycleStatus === "ok")
-    return { dot: "bg-success", label: t("connect:deviceStatus.upToDate") };
-  return { dot: "bg-warning", label: t("connect:deviceStatus.syncing") };
+function getEngineStatus(
+  deviceSyncStatus: ReturnType<typeof useSyncStatus> | null,
+  isOnline: boolean,
+  t: TFunction,
+) {
+  if (!deviceSyncStatus?.engineStatus) return null;
+  const derived = deriveDeviceSyncStatus({
+    syncState: deviceSyncStatus.syncState,
+    device: deviceSyncStatus.device,
+    engineStatus: deviceSyncStatus.engineStatus,
+    isOnline,
+  });
+  return { dot: derived.dotClass, label: t(derived.labelKey) };
 }
 
 // Product names stay untranslated; only generic kinds go through i18n.
@@ -964,7 +940,19 @@ function DevicePlatformIcon({ platform }: { platform: string }) {
   );
 }
 
-function DeviceItem({ device, engineStatus }: { device: Device; engineStatus: EngineStatus }) {
+function DeviceItem({
+  device,
+  deviceSyncStatus,
+  isOnline,
+  localCursor,
+  hasUnsentLocalChanges,
+}: {
+  device: Device;
+  deviceSyncStatus: ReturnType<typeof useSyncStatus> | null;
+  isOnline: boolean;
+  localCursor: number;
+  hasUnsentLocalChanges: boolean;
+}) {
   const { t } = useTranslation();
   const localizationSettings = useLocalizationSettings();
   const platform = device.platform?.toLowerCase() ?? "";
@@ -976,14 +964,25 @@ function DeviceItem({ device, engineStatus }: { device: Device; engineStatus: En
   const online =
     device.isCurrent ||
     (!!device.lastSeenAt && Date.now() - new Date(device.lastSeenAt).getTime() < 5 * 60_000);
-  const engine = device.isCurrent ? getEngineStatus(engineStatus, t) : null;
+  const engine = device.isCurrent ? getEngineStatus(deviceSyncStatus, isOnline, t) : null;
   const lastSeen = device.lastSeenAt
     ? formatDistanceToNow(new Date(device.lastSeenAt), localizationSettings, { addSuffix: true })
     : t("connect:devices.never");
+  const peerProgress =
+    !device.isCurrent &&
+    device.trustState === "trusted" &&
+    device.position != null &&
+    localCursor > 0
+      ? device.position >= localCursor && !hasUnsentLocalChanges
+        ? t("sync:peerProgress.upToDate")
+        : device.position < localCursor
+          ? t("sync:peerProgress.catchUp")
+          : null
+      : null;
   // Status sits under the name so long device names keep the full row width.
   const details = device.isCurrent
     ? [t("connect:devices.thisDevice"), engine?.label]
-    : [platformName, online ? t("connect:devices.online") : lastSeen];
+    : [platformName, peerProgress ?? (online ? t("connect:devices.online") : lastSeen)];
   const dot = engine?.dot ?? (online ? "bg-success" : null);
 
   return (

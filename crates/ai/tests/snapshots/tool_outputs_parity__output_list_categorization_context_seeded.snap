@@ -12,6 +12,8 @@ expression: result
       }
     ],
     "nextStep": "Call propose_transaction_categories with aiProposals: [] and no filters to render the review widget. Rule/history matches are draft proposals, not applied categories.",
+    "payeeCount": 0,
+    "payees": [],
     "summary": {
       "deterministicallyProposed": 2,
       "needsAiJudgement": 0,

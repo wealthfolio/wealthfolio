@@ -39,6 +39,10 @@ interface IssueDetailSheetProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   onDismiss: () => void;
+  /** The issue is dismissed: the sheet offers Restore instead of Dismiss. */
+  isDismissed: boolean;
+  onRestore: () => void;
+  isRestoring: boolean;
   onFix: () => void;
   /** Runs a specific fix action from a diagnostic's "How to fix" list. */
   onRunFixAction: (action: FixAction) => void;
@@ -286,6 +290,11 @@ function buildDiagnosticRows(diagnostic: HealthDiagnostic): DiagnosticEvidenceRo
   const dateRow = diagnostic.evidence.find((row) => isDateEvidence(row.label));
   const objectRows = diagnostic.evidence.filter((row) => !isDateEvidence(row.label));
   const sourceRows = objectRows.length > 0 ? objectRows : diagnostic.evidence;
+  // A diagnostic covering several dates (a holding with no cost basis in
+  // several holdings entries) shows the span, not only its first date.
+  // It does not depend on the evidence carrying a date row.
+  const range = diagnostic.dateRange;
+  const span = range && range.start !== range.end ? `${range.start} – ${range.end}` : undefined;
 
   if (sourceRows.length === 0) {
     const entity = diagnostic.entities[0];
@@ -294,7 +303,7 @@ function buildDiagnosticRows(diagnostic: HealthDiagnostic): DiagnosticEvidenceRo
         key: `${diagnostic.fingerprint}:diagnostic`,
         label: entity?.label ?? diagnostic.title,
         value: entity?.kind ?? "",
-        detail: diagnostic.date,
+        detail: span ?? diagnostic.date,
         route: entity?.route,
       },
     ];
@@ -306,7 +315,7 @@ function buildDiagnosticRows(diagnostic: HealthDiagnostic): DiagnosticEvidenceRo
       key: `${diagnostic.fingerprint}:${index}:${row.label}:${row.value}`,
       label: display.label,
       value: display.value,
-      detail: dateRow && dateRow !== row ? dateRow.value : undefined,
+      detail: span ?? (dateRow && dateRow !== row ? dateRow.value : undefined),
       route: row.route,
       activityIssue: row.activityIssue,
     };
@@ -421,6 +430,9 @@ export function IssueDetailSheet({
   open,
   onOpenChange,
   onDismiss,
+  isDismissed,
+  onRestore,
+  isRestoring,
   onFix,
   onRunFixAction,
   isDismissing,
@@ -462,7 +474,10 @@ export function IssueDetailSheet({
         to={buildDiagnosticRoute(action)}
         key={key}
         className={cn(
-          buttonVariants({ variant: "outline", size: inFooter ? "default" : "sm" }),
+          buttonVariants({
+            variant: action.primary ? "default" : "outline",
+            size: inFooter ? "default" : "sm",
+          }),
           inFooter && "w-full",
         )}
       >
@@ -520,9 +535,7 @@ export function IssueDetailSheet({
             {translateIssueText(t, issue, "title")}
           </SheetTitle>
           <p className="text-muted-foreground text-sm leading-relaxed">
-            {isGroupedPrice
-              ? t("health:sheet.groupedPriceMessage")
-              : translateIssueText(t, issue, "message")}
+            {translateIssueText(t, issue, "message")}
           </p>
         </SheetHeader>
 
@@ -683,8 +696,12 @@ export function IssueDetailSheet({
                               const action = getPrimaryDiagnosticAction(diagnostic);
                               const rows = buildDiagnosticRows(diagnostic);
                               return rows.map((evidenceRow) => {
+                                // An asset row whose provider is off still opens the
+                                // asset; Market data settings stay in the footer.
                                 const rowRoute =
-                                  action?.kind === "navigate" && rows.length === 1
+                                  action?.kind === "navigate" &&
+                                  rows.length === 1 &&
+                                  diagnostic.code !== "PREFERRED_PROVIDER_TURNED_OFF"
                                     ? buildDiagnosticRoute(action)
                                     : evidenceRow.route;
                                 const row = (
@@ -853,21 +870,42 @@ export function IssueDetailSheet({
             </Link>
           )}
 
-          <ActionConfirm
-            confirmTitle={t("health:detail.dismissConfirm.title")}
-            confirmMessage={t("health:detail.dismissConfirm.message")}
-            confirmButtonText={t("health:detail.dismiss")}
-            confirmButtonVariant="default"
-            handleConfirm={onDismiss}
-            isPending={isDismissing}
-            pendingText={t("health:detail.dismissConfirm.pendingText")}
-            button={
-              <Button variant="ghost" className="text-muted-foreground w-full">
-                <Icons.EyeOff className="me-2 h-4 w-4" />
-                {t("health:detail.dismiss")}
+          {isDismissed ? (
+            <>
+              <p className="text-muted-foreground text-center text-xs">
+                {t("health:dismissed.note")}
+              </p>
+              <Button
+                variant="ghost"
+                className="text-muted-foreground w-full"
+                onClick={onRestore}
+                disabled={isRestoring}
+              >
+                {isRestoring ? (
+                  <Spinner className="me-2 h-4 w-4" />
+                ) : (
+                  <Icons.Undo className="me-2 h-4 w-4" />
+                )}
+                {t("health:actions.restore")}
               </Button>
-            }
-          />
+            </>
+          ) : (
+            <ActionConfirm
+              confirmTitle={t("health:detail.dismissConfirm.title")}
+              confirmMessage={t("health:detail.dismissConfirm.message")}
+              confirmButtonText={t("health:detail.dismiss")}
+              confirmButtonVariant="default"
+              handleConfirm={onDismiss}
+              isPending={isDismissing}
+              pendingText={t("health:detail.dismissConfirm.pendingText")}
+              button={
+                <Button variant="ghost" className="text-muted-foreground w-full">
+                  <Icons.EyeOff className="me-2 h-4 w-4" />
+                  {t("health:detail.dismiss")}
+                </Button>
+              }
+            />
+          )}
         </div>
       </SheetContent>
     </Sheet>

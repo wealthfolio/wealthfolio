@@ -27,6 +27,7 @@ import {
   createValidatedSubmit,
   DatePicker,
   FormSection,
+  DescriptionInput,
   NotesInput,
   OptionContractFields,
   PositionIntentSelector,
@@ -111,6 +112,7 @@ export const createSellFormSchema = (t?: TFunction) =>
         })
         .default(0),
       comment: z.string().optional().nullable(),
+      description: z.string().optional(),
       subtype: z.string().optional().nullable(),
       // Advanced options
       currency: z
@@ -762,6 +764,7 @@ export function SellForm({
           baseCurrency={baseCurrency}
           showSubtype={false}
         >
+          <DescriptionInput />
           <NotesInput
             name="comment"
             label={t("activity:form.label_notes")}

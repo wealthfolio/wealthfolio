@@ -119,6 +119,10 @@ impl PublicError {
                 ADDON_NEEDS_NEWER_VERSION,
                 "This add-on needs a newer version of Wealthfolio.",
             )),
+            ADDON_HOST_NOT_APPROVED => Some(Self::new(
+                ADDON_HOST_NOT_APPROVED,
+                "The add-on's network host is not approved.",
+            )),
             AGENT_SCOPE_UNKNOWN => Some(Self::new(
                 AGENT_SCOPE_UNKNOWN,
                 "A requested scope is not recognized.",
@@ -126,6 +130,26 @@ impl PublicError {
             AGENT_SCOPE_DEPENDENCY => Some(Self::new(
                 AGENT_SCOPE_DEPENDENCY,
                 "A write scope needs its matching read, draft or suggest scope.",
+            )),
+            SYNC_PAIRING_SESSION_EXPIRED => Some(Self::new(
+                SYNC_PAIRING_SESSION_EXPIRED,
+                "This pairing session has expired.",
+            )),
+            PAIRING_SESSION_EXPIRED => Some(Self::new(
+                PAIRING_SESSION_EXPIRED,
+                "This pairing session has expired.",
+            )),
+            PAIRING_INVALID_CODE => Some(Self::new(
+                PAIRING_INVALID_CODE,
+                "This pairing code is invalid or no longer active.",
+            )),
+            SYNC_PAIRING_SESSION_INVALID => Some(Self::new(
+                SYNC_PAIRING_SESSION_INVALID,
+                "This pairing session is no longer active.",
+            )),
+            SYNC_IDENTITY_CHANGED => Some(Self::new(
+                SYNC_IDENTITY_CHANGED,
+                "Device enrollment changed. Start sync setup again.",
             )),
             "PLAN_UPGRADE_REQUIRED" => Some(Self::new(
                 "PLAN_UPGRADE_REQUIRED",
@@ -169,6 +193,11 @@ impl Error {
                 error_code: error.to_string(),
                 message: error.to_string(),
             },
+            // A closed set of fixed messages with nothing from the file.
+            Self::Validation(ValidationError::Ofx(refusal)) => PublicError {
+                error_code: refusal.code().into(),
+                message: refusal.to_string(),
+            },
             Self::Validation(ValidationError::InvalidSnapshotDate { .. }) => PublicError::new(
                 "INVALID_SNAPSHOT_DATE",
                 "This date is outside the supported snapshot range.",
@@ -184,6 +213,17 @@ impl Error {
                 "ALTERNATIVE_ASSET_NOT_IN_ACCOUNT",
                 crate::assets::ALTERNATIVE_ASSET_NOT_IN_ACCOUNT,
             ),
+            // Closed refusals with fixed text: the upload step shows them.
+            Self::Validation(ValidationError::SpreadsheetPasswordProtected) => PublicError::new(
+                SPREADSHEET_PASSWORD_PROTECTED,
+                SPREADSHEET_PASSWORD_PROTECTED_MESSAGE,
+            ),
+            Self::Validation(ValidationError::SpreadsheetUnreadable) => {
+                PublicError::new(SPREADSHEET_UNREADABLE, SPREADSHEET_UNREADABLE_MESSAGE)
+            }
+            Self::Validation(ValidationError::SpreadsheetEmpty) => {
+                PublicError::new(SPREADSHEET_EMPTY, SPREADSHEET_EMPTY_MESSAGE)
+            }
             Self::Validation(_) => PublicError::invalid_input(),
             // The activity form names this refusal; only the static text is compared.
             Self::Activity(ActivityError::InvalidData(message))
@@ -219,6 +259,10 @@ impl Error {
             }
             // Expected states, not faults: holdings are rebuilt for a moment
             // after each import, and some accounts lack the inputs to value them.
+            Self::AccountPerformancePending => PublicError::new(
+                ACCOUNT_PERFORMANCE_PENDING,
+                "Account performance is being recalculated.",
+            ),
             Self::HoldingsPending(_) => PublicError::new(
                 "HOLDINGS_PENDING",
                 "Holdings are updating. Try again in a moment.",
@@ -232,22 +276,43 @@ impl Error {
     }
 }
 
+/// Code of `Error::AccountPerformancePending`, also set on each return of a
+/// batch scope that waits for the same recalculation.
+pub const ACCOUNT_PERFORMANCE_PENDING: &str = "ACCOUNT_PERFORMANCE_PENDING";
+
 /// Prefix of the core refusal raised when an asset profile edit would collide
 /// with another asset's identity (symbol, exchange, instrument type).
 pub const ASSET_IDENTITY_CONFLICT_PREFIX: &str = "ASSET_IDENTITY_CONFLICT:";
+
+/// Import refusals for spreadsheet files the reader can't open.
+pub const SPREADSHEET_PASSWORD_PROTECTED: &str = "SPREADSHEET_PASSWORD_PROTECTED";
+pub const SPREADSHEET_PASSWORD_PROTECTED_MESSAGE: &str =
+    "This spreadsheet is password-protected. Import a copy saved without a password.";
+pub const SPREADSHEET_UNREADABLE: &str = "SPREADSHEET_UNREADABLE";
+pub const SPREADSHEET_UNREADABLE_MESSAGE: &str =
+    "This spreadsheet can't be read. Save it as an .xlsx workbook or a CSV file and try again.";
+pub const SPREADSHEET_EMPTY: &str = "SPREADSHEET_EMPTY";
+pub const SPREADSHEET_EMPTY_MESSAGE: &str =
+    "The first visible sheet of this spreadsheet is empty. Move your data there and try again.";
 
 /// The activity refusal for a security saved without a quote currency.
 pub const QUOTE_CURRENCY_REQUIRED_MESSAGE: &str =
     "Quote currency is required. Please re-select the symbol.";
 
-// Refusals that add-on packages and agent token scopes raise as text start
-// with one of these codes and a colon. `PublicError::from_control_message`
-// gives each a fixed public message.
+// Refusals that add-on packages, add-on network requests and agent token
+// scopes raise as text start with one of these codes and a colon.
+// `PublicError::from_control_message` gives each a fixed public message.
 pub const ADDON_MANIFEST_MISSING: &str = "ADDON_MANIFEST_MISSING";
 pub const ADDON_MAIN_FILE_MISSING: &str = "ADDON_MAIN_FILE_MISSING";
 pub const ADDON_NEEDS_NEWER_VERSION: &str = "ADDON_NEEDS_NEWER_VERSION";
+pub const ADDON_HOST_NOT_APPROVED: &str = "ADDON_HOST_NOT_APPROVED";
 pub const AGENT_SCOPE_UNKNOWN: &str = "AGENT_SCOPE_UNKNOWN";
 pub const AGENT_SCOPE_DEPENDENCY: &str = "AGENT_SCOPE_DEPENDENCY";
+pub const SYNC_PAIRING_SESSION_INVALID: &str = "SYNC_PAIRING_SESSION_INVALID";
+pub const SYNC_PAIRING_SESSION_EXPIRED: &str = "SYNC_PAIRING_SESSION_EXPIRED";
+pub const PAIRING_INVALID_CODE: &str = "PAIRING_INVALID_CODE";
+pub const PAIRING_SESSION_EXPIRED: &str = "PAIRING_SESSION_EXPIRED";
+pub const SYNC_IDENTITY_CHANGED: &str = "SYNC_IDENTITY_CHANGED";
 
 /// Type alias for Result using our Error type.
 pub type Result<T> = std::result::Result<T, Error>;
@@ -300,6 +365,9 @@ pub enum Error {
 
     #[error("Holdings values are unavailable: {0}")]
     HoldingsUnavailable(String),
+
+    #[error("Account currency history is pending recalculation")]
+    AccountPerformancePending,
 
     #[error("Holdings are updating for accounts {0:?}")]
     HoldingsPending(Vec<String>),
@@ -445,9 +513,25 @@ pub enum ValidationError {
     #[error("{}", crate::assets::ALTERNATIVE_ASSET_NOT_IN_ACCOUNT)]
     AlternativeAssetNotInAccount,
 
+    /// An import file is an encrypted Excel workbook.
+    #[error("{SPREADSHEET_PASSWORD_PROTECTED_MESSAGE}")]
+    SpreadsheetPasswordProtected,
+
+    /// An import file looks like a spreadsheet but isn't a readable .xlsx workbook.
+    #[error("{SPREADSHEET_UNREADABLE_MESSAGE}")]
+    SpreadsheetUnreadable,
+
+    /// An Excel workbook has nothing on its first visible sheet, or no such sheet.
+    #[error("{SPREADSHEET_EMPTY_MESSAGE}")]
+    SpreadsheetEmpty,
+
     /// A loan action refused by the loan rules; the message is a stable code.
     #[error("{0}")]
     Loan(#[from] crate::assets::loan::LoanError),
+
+    /// An OFX file the importer can't take; the message is fixed text.
+    #[error("{0}")]
+    Ofx(crate::activities::OfxRefusal),
 
     #[error("Required field '{0}' is missing")]
     MissingField(String),
@@ -550,8 +634,14 @@ mod public_error_tests {
             ADDON_MANIFEST_MISSING,
             ADDON_MAIN_FILE_MISSING,
             ADDON_NEEDS_NEWER_VERSION,
+            ADDON_HOST_NOT_APPROVED,
             AGENT_SCOPE_UNKNOWN,
             AGENT_SCOPE_DEPENDENCY,
+            SYNC_PAIRING_SESSION_INVALID,
+            SYNC_PAIRING_SESSION_EXPIRED,
+            PAIRING_SESSION_EXPIRED,
+            PAIRING_INVALID_CODE,
+            SYNC_IDENTITY_CHANGED,
         ] {
             for message in [
                 format!("{code}: {private}"),
@@ -717,6 +807,20 @@ mod public_error_tests {
                 ValidationError::AlternativeAssetNotInAccount
             )),
             "ALTERNATIVE_ASSET_NOT_IN_ACCOUNT"
+        );
+    }
+
+    #[test]
+    fn public_errors_explain_an_ofx_refusal() {
+        let error = Error::from(crate::activities::OfxRefusal::InvestmentStatement).public_error();
+        assert_eq!(error.error_code, "OFX_INVESTMENT_STATEMENT");
+        assert!(error.message.contains("investment statement"));
+        // Desktop commands that return String errors pass the code.
+        assert_eq!(
+            String::from(Error::from(
+                crate::activities::OfxRefusal::InvestmentStatement
+            )),
+            "OFX_INVESTMENT_STATEMENT"
         );
     }
 

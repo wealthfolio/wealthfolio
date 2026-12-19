@@ -31,6 +31,7 @@ function wrapper({ children }: { children: ReactNode }) {
 
 const summary = {
   matched: 5,
+  payeesChanged: 0,
   eligible: 0,
   changed: 0,
   protectedSplits: 0,
@@ -76,6 +77,21 @@ describe("categorization rule feedback", () => {
 
     expect(mocks.success).toHaveBeenCalledWith("Re-categorized 1 activity.", {
       description: "Existing categories or splits kept: 3.",
+    });
+  });
+
+  it("says how many payees changed when no category did", async () => {
+    mocks.rerunCategorizationRulesDetailed.mockResolvedValue({
+      ...summary,
+      matched: 0,
+      payeesChanged: 4,
+      incompatible: 0,
+    });
+    const { result } = renderHook(() => useCategorizationRuleMutations(), { wrapper });
+    await act(() => result.current.rerun.mutateAsync(false));
+
+    expect(mocks.success).toHaveBeenCalledWith("Re-categorized 0 activities.", {
+      description: "Transactions with an updated payee: 4.",
     });
   });
 

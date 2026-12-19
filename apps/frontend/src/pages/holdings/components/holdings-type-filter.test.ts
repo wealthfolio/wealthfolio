@@ -2,20 +2,35 @@ import { HoldingType, QuoteMode } from "@/lib/constants";
 import type { Holding } from "@/lib/types";
 import deHoldings from "@/i18n/locales/de/holdings.json";
 import enHoldings from "@/i18n/locales/en/holdings.json";
+import enTaxonomies from "@/i18n/locales/en/taxonomies.json";
 import esHoldings from "@/i18n/locales/es/holdings.json";
 import frHoldings from "@/i18n/locales/fr/holdings.json";
 import jaHoldings from "@/i18n/locales/ja/holdings.json";
 import koHoldings from "@/i18n/locales/ko/holdings.json";
 import zhHoldings from "@/i18n/locales/zh/holdings.json";
+import zhTaxonomies from "@/i18n/locales/zh/taxonomies.json";
 import zhHantHoldings from "@/i18n/locales/zh-Hant/holdings.json";
-import { describe, expect, it } from "vitest";
+import { createInstance } from "i18next";
+import { beforeAll, describe, expect, it } from "vitest";
 import {
   CASH_HOLDING_TYPE_KEY,
   filterHoldingsByType,
   getHoldingTypeFilterOption,
   getHoldingTypeFilterValue,
-  getHoldingTypeTranslationKey,
+  matchesHoldingTypeFilter,
 } from "./holdings-type-filter";
+
+const i18n = createInstance();
+beforeAll(async () => {
+  await i18n.init({
+    lng: "zh",
+    fallbackLng: "en",
+    resources: {
+      en: { holdings: enHoldings, taxonomies: enTaxonomies },
+      zh: { holdings: zhHoldings, taxonomies: zhTaxonomies },
+    },
+  });
+});
 
 function holding(
   id: string,
@@ -35,7 +50,7 @@ function holding(
           classifications: {
             assetType: {
               id: assetType.key,
-              taxonomyId: "asset-type",
+              taxonomyId: "instrument_type",
               name: assetType.name,
               key: assetType.key,
               color: "#000000",
@@ -66,17 +81,82 @@ const cash = holding("cash", HoldingType.CASH);
 describe("holdings type filters", () => {
   it("maps holdings to stable system taxonomy keys", () => {
     expect(getHoldingTypeFilterValue(cash)).toBe(CASH_HOLDING_TYPE_KEY);
-    expect(getHoldingTypeFilterValue(stock)).toBe("STOCK_COMMON");
+    expect(getHoldingTypeFilterValue(etf)).toBe("ETF");
   });
 
-  it("keeps the stored name as the localization fallback", () => {
-    expect(getHoldingTypeFilterOption(stock, "Cash")).toEqual({
-      value: "STOCK_COMMON",
-      fallbackLabel: "Stock",
+  it("lists stocks added before and after 3.14.0 as one type", () => {
+    const newStock = holding("new", HoldingType.SECURITY, {
+      key: "EQUITY_SECURITY",
+      name: "Stocks",
     });
-    expect(getHoldingTypeTranslationKey("STOCK_COMMON")).toBe(
-      "holdings:instrument_types.STOCK_COMMON",
+    const digital = holding("btc", HoldingType.SECURITY, {
+      key: "DIGITAL_ASSET",
+      name: "Digital Assets",
+    });
+    const t = i18n.getFixedT("en");
+    expect(getHoldingTypeFilterOption(stock, t)).toEqual(getHoldingTypeFilterOption(newStock, t));
+    // A table filter saved by 3.13.1 still names the old type.
+    expect(filterHoldingsByType([stock, newStock, etf], ["STOCK_COMMON"])).toEqual([
+      stock,
+      newStock,
+    ]);
+    // Saved selections naming the broader taxonomy key still match grouped holdings.
+    expect(filterHoldingsByType([stock, newStock, etf], ["EQUITY_SECURITY"])).toEqual([
+      stock,
+      newStock,
+    ]);
+    expect(filterHoldingsByType([digital, etf], ["DIGITAL_ASSET"])).toEqual([digital]);
+    expect(matchesHoldingTypeFilter(getHoldingTypeFilterValue(digital), ["DIGITAL_ASSET"])).toBe(
+      true,
     );
+    expect(matchesHoldingTypeFilter(getHoldingTypeFilterValue(newStock), ["EQUITY_SECURITY"])).toBe(
+      true,
+    );
+    expect(matchesHoldingTypeFilter(getHoldingTypeFilterValue(stock), ["STOCK_COMMON"])).toBe(true);
+  });
+
+  it("ignores inherited Object properties for custom taxonomy keys", () => {
+    const custom = holding("custom", HoldingType.SECURITY, {
+      key: "constructor",
+      name: "Constructor",
+    });
+    const t = i18n.getFixedT("en");
+    expect(getHoldingTypeFilterValue(custom)).toBe("constructor");
+    expect(getHoldingTypeFilterOption(custom, t)).toEqual({
+      value: "constructor",
+      label: "Constructor",
+    });
+    expect(filterHoldingsByType([custom, stock], ["constructor"])).toEqual([custom]);
+  });
+
+  it("uses existing holdings labels", () => {
+    expect(getHoldingTypeFilterOption(stock, i18n.getFixedT("zh"))).toEqual({
+      value: "STOCK_COMMON",
+      label: zhHoldings.instrument_types.STOCK_COMMON,
+    });
+  });
+
+  it.each([
+    ["DEPOSITARY_RECEIPT", "ADR / GDR", "美国存托凭证 / 全球存托凭证"],
+    ["FUND_CLOSED_END", "Closed-End Fund (CEF)", "封闭式基金（CEF）"],
+    ["STOCK_PREFERRED", "Preferred Stock", "优先股"],
+  ])("localizes %s through the taxonomy catalog", (key, name, label) => {
+    const security = holding("security", HoldingType.SECURITY, { key, name });
+    expect(getHoldingTypeFilterOption(security, i18n.getFixedT("zh"))).toEqual({
+      value: key,
+      label,
+    });
+  });
+
+  it("keeps the stored name when a fallback category has been renamed", () => {
+    const preferred = holding("preferred", HoldingType.SECURITY, {
+      key: "STOCK_PREFERRED",
+      name: "My preferred shares",
+    });
+    expect(getHoldingTypeFilterOption(preferred, i18n.getFixedT("zh"))).toEqual({
+      value: "STOCK_PREFERRED",
+      label: "My preferred shares",
+    });
   });
 
   it("includes every holding when no asset type is selected", () => {
@@ -99,15 +179,15 @@ describe("holdings type filters", () => {
     expect(getHoldingTypeFilterValue(cashBalanceFund)).not.toBe(CASH_HOLDING_TYPE_KEY);
     expect(filterHoldingsByType([cash, cashBalanceFund], [CASH_HOLDING_TYPE_KEY])).toEqual([cash]);
     expect(filterHoldingsByType([cash, cashBalanceFund], ["CASH"])).toEqual([cashBalanceFund]);
-    expect(getHoldingTypeFilterOption(cashBalanceFund, "Cash")).toEqual({
+    const t = i18n.getFixedT("zh");
+    expect(getHoldingTypeFilterOption(cashBalanceFund, t)).toEqual({
       value: "CASH",
-      fallbackLabel: "Cash Balance",
+      label: zhHoldings.instrument_types.CASH,
     });
-  });
-
-  it("resolves the cash label outside the instrument type namespace", () => {
-    expect(getHoldingTypeTranslationKey(CASH_HOLDING_TYPE_KEY)).toBe("holdings:cash");
-    expect(getHoldingTypeTranslationKey("CASH")).toBe("holdings:instrument_types.CASH");
+    expect(getHoldingTypeFilterOption(cash, t)).toEqual({
+      value: CASH_HOLDING_TYPE_KEY,
+      label: zhHoldings.cash,
+    });
   });
 
   it("defines the same system instrument types in every locale", () => {

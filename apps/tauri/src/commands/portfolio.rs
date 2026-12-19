@@ -11,7 +11,7 @@ use crate::{
 };
 
 use chrono::NaiveDate;
-use log::{debug, info};
+use log::{debug, info, warn};
 use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
 use tauri::AppHandle;
@@ -22,7 +22,7 @@ use wealthfolio_core::{
     },
     allocation::{AllocationHoldings, PortfolioAllocations},
     health::HealthServiceTrait,
-    holdings::{Holding, HoldingsListResponse, HoldingsScope},
+    holdings::{Holding, HoldingsListResponse, HoldingsScope, RealizedSales},
     income::IncomeSummary,
     lots::AssetLotView,
     performance::{
@@ -30,8 +30,8 @@ use wealthfolio_core::{
         performance_account_ids_from_map, performance_account_tracking_modes_from_map,
         performance_account_types_from_map, performance_tracking_composition,
         sync_performance_summary_quality, unique_account_ids, DataQualityStatus, PerformanceResult,
-        PerformanceSummaryBatchScope, PerformanceSummaryProfile, SimplePerformanceMetrics,
-        PERFORMANCE_SUMMARY_BATCH_PARALLELISM,
+        PerformanceSummaryBatchScope, PerformanceSummaryProfile, ReportingCurrency,
+        SimplePerformanceMetrics, PERFORMANCE_SUMMARY_BATCH_PARALLELISM,
     },
     portfolio::snapshot::{
         check_holdings_import as validate_holdings_import, holdings_import_data_source,
@@ -69,6 +69,7 @@ pub struct AccountScopeInput {
 #[serde(rename_all = "camelCase")]
 pub struct PerformanceSummaryScopeInput {
     pub account_ids: Vec<String>,
+    pub reporting_currency: Option<ReportingCurrency>,
 }
 
 impl AccountScopeInput {
@@ -125,6 +126,31 @@ fn performance_accounts_by_id(
         .into_iter()
         .map(|account| (account.id.clone(), account))
         .collect())
+}
+
+struct ResolvedPerformanceScope {
+    resolved: wealthfolio_core::portfolios::ResolvedAccountScope,
+    accounts_by_id: HashMap<String, Account>,
+    account_ids: Vec<String>,
+}
+
+fn resolve_performance_scope_accounts(
+    state: &ServiceContext,
+    filter: AccountScopeInput,
+) -> Result<ResolvedPerformanceScope, String> {
+    let base_currency = state.get_base_currency();
+    let account_filter = filter.into_account_filter()?;
+    let resolved = state
+        .portfolio_service()
+        .resolve_performance_account_scope(&account_filter, &base_currency)
+        .map_err(|e| e.to_string())?;
+    let accounts_by_id = performance_accounts_by_id(state, &resolved.account_ids)?;
+    let account_ids = performance_account_ids_from_map(&accounts_by_id, &resolved.account_ids);
+    Ok(ResolvedPerformanceScope {
+        resolved,
+        accounts_by_id,
+        account_ids,
+    })
 }
 
 fn income_account_ids(
@@ -636,7 +662,7 @@ pub async fn get_current_valuation(
         account_service.as_ref(),
         snapshot_service.as_ref(),
         asset_service.as_ref(),
-        quote_service.as_ref(),
+        quote_service,
         fx_service.as_ref(),
     );
 
@@ -725,6 +751,7 @@ pub async fn calculate_accounts_simple_performance(
 /// return performance metrics for the item and also the cumulative performance metrics for all days.
 /// tracking_mode: Optional tracking mode for the account ("HOLDINGS" or "TRANSACTIONS")
 #[tauri::command]
+#[allow(clippy::too_many_arguments)]
 pub async fn calculate_performance_history(
     state: ProfileAccess,
     item_type: String,
@@ -732,6 +759,7 @@ pub async fn calculate_performance_history(
     start_date: Option<String>,
     end_date: Option<String>,
     tracking_mode: Option<String>,
+    reporting_currency: Option<ReportingCurrency>,
     filter: Option<AccountScopeInput>,
 ) -> Result<PerformanceResult, String> {
     let context = state.context()?;
@@ -761,15 +789,38 @@ pub async fn calculate_performance_history(
         "TRANSACTIONS" => Some(TrackingMode::Transactions),
         _ => None,
     });
+    // A benchmark with a scope replays that scope's deposits and withdrawals.
+    if item_type == "symbol" {
+        if let Some(filter) = filter {
+            // A scope that cannot be resolved has nothing to replay: the
+            // benchmark keeps its price return and withholds its
+            // money-weighted view.
+            let account_ids = match resolve_performance_scope_accounts(context.as_ref(), filter) {
+                Ok(scope) => scope.account_ids,
+                // The error text can carry account data: it stays out of the log.
+                Err(_) => {
+                    warn!("Benchmark scope not resolved; deposits not replayed");
+                    Vec::new()
+                }
+            };
+            return context
+                .performance_service()
+                .calculate_symbol_performance_replayed(
+                    &item_id,
+                    start_date_opt,
+                    end_date_opt,
+                    &account_ids,
+                )
+                .await
+                .map_err(|e| format!("Failed to calculate performance: {}", e));
+        }
+    }
     if let (true, Some(filter)) = (item_type == "account", filter) {
-        let base_currency = context.get_base_currency();
-        let account_filter = filter.into_account_filter()?;
-        let resolved = context
-            .portfolio_service()
-            .resolve_account_scope(&account_filter, &base_currency)
-            .map_err(|e| e.to_string())?;
-        let accounts_by_id = performance_accounts_by_id(context.as_ref(), &resolved.account_ids)?;
-        let account_ids = performance_account_ids_from_map(&accounts_by_id, &resolved.account_ids);
+        let ResolvedPerformanceScope {
+            resolved,
+            accounts_by_id,
+            account_ids,
+        } = resolve_performance_scope_accounts(context.as_ref(), filter)?;
         if account_ids.is_empty() {
             let mut result = empty_performance_metrics(
                 &resolved.scope_id,
@@ -825,6 +876,13 @@ pub async fn calculate_performance_history(
                     end_date_opt,
                 ));
             }
+            if reporting_currency == Some(ReportingCurrency::Account) {
+                return context
+                    .performance_service()
+                    .account_performance(&account, start_date_opt, end_date_opt, None)
+                    .await
+                    .map_err(|e| e.public_error().error_code);
+            }
             (Some(account.tracking_mode), Some(account.account_type))
         } else {
             (tracking_mode_opt, None)
@@ -845,6 +903,38 @@ pub async fn calculate_performance_history(
     }
 }
 
+/// The sales in an account scope after `start_date` up to and including
+/// `end_date`, the convention performance periods use.
+#[tauri::command]
+pub async fn get_realized_sales(
+    state: ProfileAccess,
+    filter: AccountScopeInput,
+    start_date: Option<String>,
+    end_date: Option<String>,
+) -> Result<RealizedSales, String> {
+    let context = state.context()?;
+    let parse = |date: Option<String>| {
+        date.map(|text| {
+            NaiveDate::parse_from_str(&text, "%Y-%m-%d")
+                .map_err(|e| format!("Invalid date format '{}': {}", text, e))
+        })
+        .transpose()
+    };
+    let start = parse(start_date)?;
+    let end = parse(end_date)?;
+    let scope = resolve_performance_scope_accounts(context.as_ref(), filter)?;
+    context
+        .holdings_service()
+        .get_realized_sales(
+            &scope.account_ids,
+            &scope.resolved.base_currency,
+            start,
+            end,
+        )
+        .await
+        .map_err(|e| e.to_string())
+}
+
 /// Calculates performance summary for a given item (account or symbol) over a given date range.
 /// return performance metrics for the item.
 /// tracking_mode: Optional tracking mode for the account ("HOLDINGS" or "TRANSACTIONS")
@@ -857,6 +947,7 @@ pub async fn calculate_performance_summary(
     start_date: Option<String>,
     end_date: Option<String>,
     tracking_mode: Option<String>,
+    reporting_currency: Option<ReportingCurrency>,
     filter: Option<AccountScopeInput>,
     profile: Option<PerformanceSummaryProfile>,
 ) -> Result<PerformanceResult, String> {
@@ -895,7 +986,7 @@ pub async fn calculate_performance_summary(
         let account_filter = filter.into_account_filter()?;
         let resolved = context
             .portfolio_service()
-            .resolve_account_scope(&account_filter, &base_currency)
+            .resolve_performance_account_scope(&account_filter, &base_currency)
             .map_err(|e| e.to_string())?;
         let accounts_by_id = performance_accounts_by_id(context.as_ref(), &resolved.account_ids)?;
         let account_ids = performance_account_ids_from_map(&accounts_by_id, &resolved.account_ids);
@@ -967,6 +1058,13 @@ pub async fn calculate_performance_summary(
                     end_date_opt,
                 ));
             }
+            if reporting_currency == Some(ReportingCurrency::Account) {
+                return context
+                    .performance_service()
+                    .account_performance(&account, start_date_opt, end_date_opt, Some(profile))
+                    .await
+                    .map_err(|e| e.public_error().error_code);
+            }
             (Some(account.tracking_mode), Some(account.account_type))
         } else {
             (tracking_mode_opt, None)
@@ -1034,6 +1132,7 @@ pub async fn get_performance_summaries(
         .into_iter()
         .map(|scope| PerformanceSummaryBatchScope {
             account_ids: scope.account_ids,
+            reporting_currency: scope.reporting_currency,
         })
         .collect();
     let batch = calculate_performance_summary_batch_for_accounts(

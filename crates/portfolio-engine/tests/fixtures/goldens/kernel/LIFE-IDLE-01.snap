@@ -31,12 +31,21 @@ baseline:
           period_start: 2025-01-10
           quality: noData
           returns:
-            annualized_irr: ~
-            annualized_twr: ~
-            annualized_value_return: ~
-            irr: ~
-            twr: ~
-            value_return: ~
+            money_weighted:
+              annualized: ~
+              period: ~
+              series: []
+              unavailable_reason: TWO_VALUATION_POINTS_REQUIRED
+            return_on_cost:
+              annualized: ~
+              period: ~
+              series: []
+              unavailable_reason: TWO_VALUATION_POINTS_REQUIRED
+            twr:
+              annualized: ~
+              period: ~
+              series: []
+              unavailable_reason: TWO_VALUATION_POINTS_REQUIRED
           risk:
             drawdown_duration_days: ~
             max_drawdown: ~
@@ -44,15 +53,11 @@ baseline:
             recovery_date: ~
             trough_date: ~
             volatility: ~
-          series: []
           summary:
             amount: ~
             amount_status: unavailable
             basis: notApplicable
             basis_status: notApplicable
-            method: notApplicable
-            percent: ~
-            percent_status: unavailable
             quality: noData
       tracking_mode: TRANSACTIONS
       valuations:
@@ -102,12 +107,21 @@ baseline:
           period_start: 2025-01-10
           quality: noData
           returns:
-            annualized_irr: ~
-            annualized_twr: ~
-            annualized_value_return: ~
-            irr: ~
-            twr: ~
-            value_return: ~
+            money_weighted:
+              annualized: ~
+              period: ~
+              series: []
+              unavailable_reason: TWO_VALUATION_POINTS_REQUIRED
+            return_on_cost:
+              annualized: ~
+              period: ~
+              series: []
+              unavailable_reason: TWO_VALUATION_POINTS_REQUIRED
+            twr:
+              annualized: ~
+              period: ~
+              series: []
+              unavailable_reason: TWO_VALUATION_POINTS_REQUIRED
           risk:
             drawdown_duration_days: ~
             max_drawdown: ~
@@ -115,15 +129,11 @@ baseline:
             recovery_date: ~
             trough_date: ~
             volatility: ~
-          series: []
           summary:
             amount: ~
             amount_status: unavailable
             basis: notApplicable
             basis_status: notApplicable
-            method: notApplicable
-            percent: ~
-            percent_status: unavailable
             quality: noData
       tracking_mode: TRANSACTIONS
       valuations:
@@ -225,12 +235,21 @@ baseline:
           period_start: 2025-01-02
           quality: partial
           returns:
-            annualized_irr: ~
-            annualized_twr: ~
-            annualized_value_return: ~
-            irr: ~
-            twr: ~
-            value_return: ~
+            money_weighted:
+              annualized: ~
+              period: ~
+              series: []
+              unavailable_reason: COVERAGE_UNAVAILABLE
+            return_on_cost:
+              annualized: ~
+              period: ~
+              series: []
+              unavailable_reason: RETURN_ON_COST_NOT_APPLICABLE
+            twr:
+              annualized: ~
+              period: ~
+              series: []
+              unavailable_reason: TWR_COVERAGE_UNAVAILABLE
           risk:
             drawdown_duration_days: 1
             max_drawdown: "0"
@@ -238,15 +257,11 @@ baseline:
             recovery_date: ~
             trough_date: 2025-01-03
             volatility: "0.35243446"
-          series: []
           summary:
             amount: ~
             amount_status: unavailable
             basis: marketValue
             basis_status: notApplicable
-            method: timeWeighted
-            percent: ~
-            percent_status: unavailable
             quality: partial
       tracking_mode: TRANSACTIONS
       valuations:
@@ -454,12 +469,21 @@ baseline:
       period_start: 2025-01-02
       quality: partial
       returns:
-        annualized_irr: ~
-        annualized_twr: ~
-        annualized_value_return: ~
-        irr: ~
-        twr: ~
-        value_return: ~
+        money_weighted:
+          annualized: ~
+          period: ~
+          series: []
+          unavailable_reason: COVERAGE_UNAVAILABLE
+        return_on_cost:
+          annualized: ~
+          period: ~
+          series: []
+          unavailable_reason: RETURN_ON_COST_NOT_APPLICABLE
+        twr:
+          annualized: ~
+          period: ~
+          series: []
+          unavailable_reason: TWR_COVERAGE_UNAVAILABLE
       risk:
         drawdown_duration_days: 1
         max_drawdown: "0"
@@ -467,15 +491,11 @@ baseline:
         recovery_date: ~
         trough_date: 2025-01-03
         volatility: "0.35243446"
-      series: []
       summary:
         amount: ~
         amount_status: unavailable
         basis: marketValue
         basis_status: notApplicable
-        method: timeWeighted
-        percent: ~
-        percent_status: unavailable
         quality: partial
   portfolio_flows: []
 scenario: LIFE-IDLE-01

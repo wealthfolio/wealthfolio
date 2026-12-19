@@ -18,6 +18,7 @@ import {
 } from "@/features/spending/components/activity-split-review-provider";
 import { useAccounts } from "@/hooks/use-accounts";
 import { useIsMobileViewport } from "@/hooks/use-platform";
+import { activityTexts } from "@/lib/activity-utils";
 import { ActivityType } from "@/lib/constants";
 import { QueryKeys } from "@/lib/query-keys";
 import {
@@ -66,6 +67,7 @@ import {
   chunk,
   isMarkedExternal,
   isOutflow,
+  isCardCredit,
   needsConversion,
   pairInFlowOrder,
   reviewPairs,
@@ -257,12 +259,14 @@ function PairRow({
         {t("activity:transfer_review.no_other_side")}
       </span>
     );
-  // One side: its account, then its time and note. Narrow, where the sides
+  // One side: its account, then its time and text. Narrow, where the sides
   // stack, the arrow leads the second, and the first side's line starts with
   // the date, as there is no date column.
   const sideColumn = (leg: Activity | undefined, isTo: boolean) => {
-    const note = leg?.notes?.trim();
-    const detail = leg ? `${when(leg)}${note ? ` · ${note}` : ""}` : "";
+    const texts = activityTexts(leg?.description, leg?.notes);
+    const detail = leg
+      ? [when(leg), texts.description, texts.note].filter(Boolean).join(" · ")
+      : "";
     return (
       <div className="min-w-0">
         <div
@@ -280,7 +284,7 @@ function PairRow({
         {leg ? (
           <div
             className={cn("text-muted-foreground truncate text-xs", isTo && "max-sm:ps-5")}
-            // A long note is cut short; hovering shows it whole.
+            // Long text is cut short; hovering shows it whole.
             title={detail}
           >
             {leg === first ? <span className="sm:hidden">{date} · </span> : null}
@@ -841,6 +845,9 @@ function LinkResultCard({
 /** What to know about a pair in Needs a look, one line each. */
 function pairStatus(t: TFunction, pair: ReviewPair, accountMap: Map<string, Account>): RowStatus[] {
   const status: RowStatus[] = [];
+  if (isCardCredit(pair.row.activity)) {
+    status.push({ tone: "info", text: t("activity:transfer_review.card_credit_hint") });
+  }
   if (pair.row.linkState === "broken_link") {
     status.push({
       tone: "warning",
@@ -945,12 +952,17 @@ function ReviewPairRow({
                   label: t("activity:operations.more_details"),
                   onClick: () => handlers.onOpen(pair),
                 },
-                {
-                  label: t("activity:transfer_review.mark_external_account", {
-                    account,
-                  }),
-                  onClick: () => handlers.onMarkExternal(pair),
-                },
+                // A card's credit is not a transfer to mark external.
+                ...(isCardCredit(row.activity)
+                  ? []
+                  : [
+                      {
+                        label: t("activity:transfer_review.mark_external_account", {
+                          account,
+                        }),
+                        onClick: () => handlers.onMarkExternal(pair),
+                      },
+                    ]),
                 skip,
               ]}
             />
@@ -995,6 +1007,10 @@ const SECTION_KEYS: Record<ReviewReason, { title: string; hint: string }> = {
   cash_flow: {
     title: "activity:transfer_review.section_cash_flow",
     hint: "activity:transfer_review.section_cash_flow_hint",
+  },
+  card_credit: {
+    title: "activity:transfer_review.section_card_credit",
+    hint: "activity:transfer_review.section_card_credit_hint",
   },
   other: {
     title: "activity:transfer_review.section_other",
@@ -1174,7 +1190,8 @@ export function TransferReviewPage() {
   ) => {
     setBusy(busyKey);
     try {
-      if (needsConversion(candidate)) {
+      // A card's credit always converts: linking makes it the card's payment.
+      if (needsConversion(candidate) || isCardCredit(row.activity)) {
         const request = await reviewConversion({
           activityId: row.activity.id,
           counterpartActivityId: candidate.activity.id,
@@ -1222,9 +1239,12 @@ export function TransferReviewPage() {
       setSheet({ source: row.activity });
       return;
     }
-    const [from, to] = needsConversion(candidate)
-      ? [candidate.activity, row.activity]
-      : pairInFlowOrder(row.activity, candidate.activity);
+    // A card's credit is the side the sheet converts into the card's payment.
+    const [from, to] = isCardCredit(row.activity)
+      ? [row.activity, candidate.activity]
+      : needsConversion(candidate)
+        ? [candidate.activity, row.activity]
+        : pairInFlowOrder(row.activity, candidate.activity);
     setSheet({ source: from, counterpartId: to.id });
   };
 

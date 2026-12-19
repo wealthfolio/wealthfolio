@@ -198,6 +198,10 @@ export function useActivityColumns({
     [t],
   );
 
+  const accountTypeById = useMemo(
+    () => new Map(accounts.map((account) => [account.id, account.accountType])),
+    [accounts],
+  );
   const accountOptions = useMemo(
     () =>
       accounts.map((account) => ({
@@ -456,7 +460,15 @@ export function useActivityColumns({
       },
 
       // === Notes + actions ===
-      // 14. Comment
+      // 14. The statement's text
+      {
+        accessorKey: "description",
+        header: t("activity:datagrid.column.description"),
+        size: 220,
+        enableSorting: false,
+        meta: { cell: { variant: "long-text" } },
+      },
+      // 15. Comment
       {
         accessorKey: "comment",
         header: t("activity:datagrid.column.comment"),
@@ -502,6 +514,7 @@ export function useActivityColumns({
               onDelete={onDelete}
               onLinkTransfer={onLinkTransfer}
               onUnlinkTransfer={onUnlinkTransfer}
+              accountType={accountTypeById.get(row.original.accountId)}
             />
           </div>
         ),
@@ -509,6 +522,7 @@ export function useActivityColumns({
     ],
     [
       accountOptions,
+      accountTypeById,
       activityTypeOptions,
       formatting,
       handleSymbolSearch,

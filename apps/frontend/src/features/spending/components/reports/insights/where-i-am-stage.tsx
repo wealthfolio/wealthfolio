@@ -968,10 +968,14 @@ function BreakdownCanvas({
 
   const filterChips = useMemo<{ id: BreakdownFilter; label: string; count: number }[]>(
     () => [
-      { id: "all", label: t("spending:whereIAm.filterAll"), count: counts.all },
-      { id: "over", label: t("spending:whereIAm.filterOver"), count: counts.over },
-      { id: "movers", label: t("spending:whereIAm.filterMovers"), count: counts.movers },
-      { id: "no_budget", label: t("spending:whereIAm.filterNoBudget"), count: counts.noBudget },
+      { id: "all" as const, label: t("spending:whereIAm.filterAll"), count: counts.all },
+      { id: "over" as const, label: t("spending:whereIAm.filterOver"), count: counts.over },
+      { id: "movers" as const, label: t("spending:whereIAm.filterMovers"), count: counts.movers },
+      {
+        id: "no_budget" as const,
+        label: t("spending:whereIAm.filterNoBudget"),
+        count: counts.noBudget,
+      },
     ],
     [counts, t],
   );
@@ -1172,7 +1176,8 @@ function computeFilterCounts({
   const allocMap = new Map(budgetRows.map((a) => [a.categoryId, a.target || 0]));
   const totals = rollUpToTopLevel(breakdown, meta);
   const priorTotals = rollUpToTopLevel(priorBreakdown, meta);
-  const all = totals.size;
+  // Every listed category, also one whose refunds exceed its purchases.
+  const all = countTopLevel(breakdown, taxonomyCategories);
   let over = 0;
   let movers = 0;
   let noBudget = 0;

@@ -14,7 +14,8 @@ use wealthfolio_core::taxonomies::TaxonomyServiceTrait;
 use super::model::{
     AmountBlock, AmountSource, CategoryBreakdownRow, CategoryInsight, CompareMode, DayBucket,
     DayCategoryBucket, GroupInsight, Headline, HealthStatus, MonthBucket, MonthlyAmount, PaceState,
-    PeriodMeta, SpendingInsight, SpendingInsightRequest, UncategorizedBucket,
+    PayeeInsight, PayeeTotal, PeriodMeta, SpendingInsight, SpendingInsightRequest, TopPayees,
+    UncategorizedBucket,
 };
 use crate::activity_allocations::{
     allocations_for_taxonomy, group_assignments as group_activity_assignments, group_splits,
@@ -35,6 +36,7 @@ use crate::category_exclusions::{
     excluded_spending_native, split_spending_allocations, ExclusionIndex,
 };
 use crate::error::SpendingError;
+use crate::payees::{ActivityPayees, PayeeRepositoryTrait};
 use crate::settings::SpendingSettingsService;
 
 const SPENDING_TAXONOMY: &str = "spending_categories";
@@ -43,6 +45,8 @@ const SAVINGS_TAXONOMY: &str = "savings_categories";
 const UNCATEGORIZED_CATEGORY_ID: &str = "__uncategorized__";
 const OTHER_GROUP_KEY: &str = "other";
 const TRAILING_WINDOW_DAYS: i64 = 7;
+/// Payees listed per direction; the others are added up.
+const TOP_PAYEES: usize = 10;
 /// Pace status flips to `Approaching` when projected spend reaches 90% of budget.
 const APPROACHING_THRESHOLD: f64 = 0.9;
 
@@ -56,6 +60,7 @@ pub struct InsightService {
     settings: Arc<SpendingSettingsService>,
     taxonomy_service: Arc<dyn TaxonomyServiceTrait>,
     fx_service: Arc<dyn FxServiceTrait>,
+    payees: Arc<dyn PayeeRepositoryTrait>,
 }
 
 impl InsightService {
@@ -69,6 +74,7 @@ impl InsightService {
         settings: Arc<SpendingSettingsService>,
         taxonomy_service: Arc<dyn TaxonomyServiceTrait>,
         fx_service: Arc<dyn FxServiceTrait>,
+        payees: Arc<dyn PayeeRepositoryTrait>,
     ) -> Self {
         Self {
             budget_repo,
@@ -79,6 +85,7 @@ impl InsightService {
             settings,
             taxonomy_service,
             fx_service,
+            payees,
         }
     }
 
@@ -214,11 +221,11 @@ impl InsightService {
         let in_window = |a: &Activity, lo: DateTime<Utc>, hi: DateTime<Utc>| {
             a.activity_date >= lo && a.activity_date <= hi
         };
-        let current_acts: Vec<&Activity> = activities
+        let mut current_acts: Vec<&Activity> = activities
             .iter()
             .filter(|a| target_account_ids.contains(&a.account_id) && in_window(a, start, end))
             .collect();
-        let prior_acts: Vec<&Activity> = activities
+        let mut prior_acts: Vec<&Activity> = activities
             .iter()
             .filter(|a| {
                 target_account_ids.contains(&a.account_id)
@@ -231,6 +238,11 @@ impl InsightService {
             .chain(prior_acts.iter())
             .map(|a| a.id.clone())
             .collect();
+        let payees = ActivityPayees::load(self.payees.as_ref(), &activity_ids).await?;
+        if let Some(filter) = req.payee_ids.as_deref().filter(|ids| !ids.is_empty()) {
+            current_acts.retain(|a| payees.matches(&a.id, filter));
+            prior_acts.retain(|a| payees.matches(&a.id, filter));
+        }
         let assignments = self
             .assignment_repo
             .list_for_activities(&activity_ids)
@@ -534,6 +546,8 @@ impl InsightService {
             uncategorized,
             income_breakdown,
             savings_breakdown,
+            spending_payees: top_payees(&current_agg.spending_by_activity, &payees),
+            income_payees: top_payees(&current_agg.income_by_activity, &payees),
             by_day,
             by_day_by_category,
             by_month,
@@ -578,6 +592,9 @@ struct SpendAggregate {
     /// Spend on activities that have no `spending_categories` assignment.
     uncategorized_spend: Decimal,
     uncategorized_count: u32,
+    /// What each activity adds to `total_outflow` and to `total_income`.
+    spending_by_activity: Vec<(String, Decimal)>,
+    income_by_activity: Vec<(String, Decimal)>,
     /// Native-currency outflow totals before FX, indexed by source currency.
     /// Empty (or single-entry equal to target) when no conversion happened.
     /// Lets the UI surface "source: €1,200" hints for single-foreign-currency
@@ -669,6 +686,7 @@ fn aggregate_spend_with_splits(
         agg.total_from_savings += from_savings_converted.unwrap_or(Decimal::ZERO);
 
         if income != Decimal::ZERO {
+            agg.income_by_activity.push((a.id.clone(), income));
             add_taxonomy_breakdown(
                 &mut agg.income_by_category,
                 assignments_by_activity,
@@ -725,6 +743,7 @@ fn aggregate_spend_with_splits(
         }
 
         agg.total_outflow += spending;
+        agg.spending_by_activity.push((a.id.clone(), spending));
         if included_native != Decimal::ZERO && spending_converted.is_some() {
             *agg.native_outflow_by_currency
                 .entry(a.currency.clone())
@@ -820,6 +839,47 @@ fn add_taxonomy_breakdown(
             .or_insert((Decimal::ZERO, 0));
         entry.0 += amount;
         entry.1 += 1;
+    }
+}
+
+fn top_payees(amounts: &[(String, Decimal)], payees: &ActivityPayees) -> TopPayees {
+    let mut by_payee: HashMap<Option<&str>, (Decimal, u32)> = HashMap::new();
+    for (activity_id, amount) in amounts {
+        let payee = payees.payee(activity_id).map(|payee| payee.id.as_str());
+        let total = by_payee.entry(payee).or_default();
+        total.0 += amount;
+        total.1 += 1;
+    }
+    let total = |(amount, count): (Decimal, u32)| PayeeTotal {
+        amount: decimal_to_f64(amount),
+        count,
+    };
+    let unassigned = total(by_payee.remove(&None).unwrap_or_default());
+    let mut named: Vec<(&str, (Decimal, u32))> = by_payee
+        .into_iter()
+        .filter_map(|(payee, total)| Some((payee?, total)))
+        .collect();
+    named.sort_by(|a, b| (b.1 .0, a.0).cmp(&(a.1 .0, b.0)));
+    let other = named.split_off(named.len().min(TOP_PAYEES));
+    TopPayees {
+        other_payees: other.len(),
+        other: total(
+            other
+                .iter()
+                .fold(Default::default(), |sum: (Decimal, u32), (_, total)| {
+                    (sum.0 + total.0, sum.1 + total.1)
+                }),
+        ),
+        top: named
+            .into_iter()
+            .filter_map(|(id, amounts)| {
+                Some(PayeeInsight {
+                    payee: payees.directory.get(id)?.into(),
+                    total: total(amounts),
+                })
+            })
+            .collect(),
+        unassigned,
     }
 }
 
@@ -1591,6 +1651,17 @@ fn debug_assert_reconciliation(insight: &SpendingInsight) {
         assert_within(g.spent, sum);
     }
 
+    for (headline, payees) in [
+        (insight.headline.spent, &insight.spending_payees),
+        (insight.headline.income, &insight.income_payees),
+    ] {
+        let top: f64 = payees.top.iter().map(|payee| payee.total.amount).sum();
+        assert_within(
+            headline,
+            top + payees.other.amount + payees.unassigned.amount,
+        );
+    }
+
     let by_day_category_spent: f64 = insight
         .by_day_by_category
         .iter()
@@ -1677,6 +1748,8 @@ fn empty_insight(period: PeriodMeta, prior: PeriodMeta, currency: &str) -> Spend
         uncategorized: UncategorizedBucket::default(),
         income_breakdown: vec![],
         savings_breakdown: vec![],
+        spending_payees: TopPayees::default(),
+        income_payees: TopPayees::default(),
         by_day: vec![],
         by_day_by_category: vec![],
         by_month: vec![],
@@ -1966,6 +2039,7 @@ mod tests {
     #[test]
     fn explicit_compare_window_uses_request_dates() {
         let req = SpendingInsightRequest {
+            payee_ids: None,
             start_date: dt(2026, 6, 1).to_rfc3339(),
             end_date: dt(2026, 6, 4).to_rfc3339(),
             compare_start_date: Some(dt(2026, 5, 1).to_rfc3339()),
@@ -1983,6 +2057,7 @@ mod tests {
     #[test]
     fn explicit_compare_window_requires_both_dates() {
         let req = SpendingInsightRequest {
+            payee_ids: None,
             start_date: dt(2026, 6, 1).to_rfc3339(),
             end_date: dt(2026, 6, 4).to_rfc3339(),
             compare_start_date: Some(dt(2026, 5, 1).to_rfc3339()),
@@ -2149,6 +2224,7 @@ mod tests {
             amount: rust_decimal::Decimal,
         ) -> wealthfolio_core::activities::Activity {
             Activity {
+                description: None,
                 id: format!("act-{}", date.timestamp()),
                 account_id: "account-1".to_string(),
                 asset_id: None,
@@ -2192,6 +2268,7 @@ mod tests {
         use wealthfolio_core::taxonomies::Category;
 
         let categorized = Activity {
+            description: None,
             id: "a1".to_string(),
             account_id: "acct".to_string(),
             asset_id: None,
@@ -2324,6 +2401,7 @@ mod tests {
 
         fn activity(id: &str, activity_type: &str, amount: i64, currency: &str) -> Activity {
             Activity {
+                description: None,
                 id: id.to_string(),
                 account_id: "acct".to_string(),
                 asset_id: None,
@@ -2560,6 +2638,7 @@ mod tests {
         use wealthfolio_core::taxonomies::Category;
 
         let excluded_spend = Activity {
+            description: None,
             id: "a-travel".to_string(),
             account_id: "acct".to_string(),
             asset_id: None,
@@ -2753,6 +2832,7 @@ mod tests {
         use wealthfolio_core::activities::{Activity, ActivityStatus};
 
         let income = Activity {
+            description: None,
             id: "income".to_string(),
             account_id: "acct".to_string(),
             asset_id: None,
@@ -2871,6 +2951,7 @@ mod tests {
         date: DateTime<Utc>,
     ) -> wealthfolio_core::activities::Activity {
         wealthfolio_core::activities::Activity {
+            description: None,
             id: id.to_string(),
             account_id: "acct".to_string(),
             asset_id: None,
@@ -3002,6 +3083,7 @@ mod tests {
         use wealthfolio_core::activities::{Activity, ActivityStatus};
 
         let activity = Activity {
+            description: None,
             id: "foreign-spend".to_string(),
             account_id: "acct".to_string(),
             asset_id: None,

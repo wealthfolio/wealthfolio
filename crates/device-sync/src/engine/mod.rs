@@ -2,7 +2,7 @@ use chrono::Utc;
 use log::{debug, info, warn};
 use std::sync::Arc;
 use std::time::Duration;
-use wealthfolio_core::sync::{SyncEntity, SyncOperation};
+use wealthfolio_core::sync::{SyncEntity, SyncOperation, SNAPSHOT_SCHEMA_VERSION};
 
 use crate::{
     sync_entity_from_remote, ApiRetryClass, SyncPushEventRequest, SyncPushRequest, SyncState,
@@ -22,7 +22,7 @@ pub use restore::{
     RestoreError, RestoreErrorCode, RestoreFile, RestoreOperation, RestorePhase, RestorePorts,
     RestoreRetry, RestoreSnapshotRef, StartRestore,
 };
-pub use runtime::{DeviceSyncRuntimeState, DeviceSyncWakeHandle};
+pub use runtime::{DeviceSyncRuntimeState, DeviceSyncWakeHandle, SyncCycleReportEntry};
 
 /// Default periodic sync cadence for the background engine.
 pub const DEVICE_SYNC_PERIODIC_INTERVAL_SECS: u64 = 5 * 60;
@@ -40,11 +40,13 @@ pub const DEVICE_SYNC_NOT_READY_BACKOFF_CAP_SECS: u64 = 60 * 60;
 pub const DEVICE_SYNC_OUTBOX_PRUNE_INTERVAL_SECS: u64 = 24 * 60 * 60;
 pub const DEVICE_SYNC_SENT_OUTBOX_RETENTION_DAYS: i64 = 7;
 pub const DEVICE_SYNC_DEAD_OUTBOX_RETENTION_DAYS: i64 = 30;
-const MAX_REMOTE_ENTITY_ID_LEN: usize = 256;
 /// Upper bound on the summed encrypted payload chars in one push request.
 /// The relay rejects batches over 8,000,000 chars with a 400 that dead-letters
 /// the whole batch; large rows (asset logos) can reach that within 500 events.
 const MAX_PUSH_BATCH_CHARS: usize = 7_000_000;
+/// Idle wait after the cloud answers that this app must update: as long as
+/// `replay_blocked`'s. A local edit still starts a cycle, which uploads it.
+const UPDATE_REQUIRED_RETRY_SECS: i64 = 6 * 60 * 60;
 
 /// Exponential backoff in seconds with cap.
 pub fn backoff_seconds(consecutive_failures: i32) -> i64 {
@@ -56,11 +58,7 @@ pub fn backoff_seconds(consecutive_failures: i32) -> i64 {
 }
 
 fn remote_entity_id_is_valid(_entity: &SyncEntity, entity_id: &str) -> bool {
-    !entity_id.is_empty()
-        && entity_id.len() <= MAX_REMOTE_ENTITY_ID_LEN
-        && entity_id
-            .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'.' | b':' | b'-'))
+    wealthfolio_core::sync::is_sync_entity_id(entity_id)
 }
 
 fn sync_entity_name(entity: &SyncEntity) -> &'static str {
@@ -100,12 +98,17 @@ fn sync_entity_name(entity: &SyncEntity) -> &'static str {
         SyncEntity::SpendingPresetRuleDeletion => "spending_preset_rule_deletion",
         SyncEntity::SpendingEvent => "spending_event",
         SyncEntity::SpendingEventType => "spending_event_type",
+        SyncEntity::SpendingPayee => "spending_payee",
+        SyncEntity::SpendingActivityPayee => "spending_activity_payee",
+        SyncEntity::SpendingPayeeMerge => "spending_payee_merge",
+        SyncEntity::SpendingSubscription => "spending_subscription",
         SyncEntity::BudgetGroup => "budget_group",
         SyncEntity::BudgetGroupAssignment => "budget_group_assignment",
         SyncEntity::BudgetTarget => "budget_target",
         SyncEntity::BudgetRolloverSetting => "budget_rollover_setting",
         SyncEntity::AddonStorage => "addon_storage",
         SyncEntity::AssetLogo => "asset_logo",
+        SyncEntity::EntityImage => "entity_image",
     }
 }
 
@@ -230,6 +233,40 @@ impl<'a, R: ReplayStore + ?Sized> CycleContext<'a, R> {
             dead_letter_count: 0,
         })
     }
+
+    async fn fail_terminal(&self, status: &str, message: String) -> SyncCycleResult {
+        if let Err(err) = self.replay_store.mark_engine_error(message).await {
+            warn!(
+                "[DeviceSync] Failed to record engine error for terminal status {}: {}",
+                status, err
+            );
+        }
+        if let Err(err) = self
+            .replay_store
+            .mark_cycle_outcome(
+                status.to_string(),
+                self.started_at.elapsed().as_millis() as i64,
+                None,
+            )
+            .await
+        {
+            warn!(
+                "[DeviceSync] Failed to record cycle outcome for terminal status {}: {}",
+                status, err
+            );
+        }
+        SyncCycleResult {
+            status: status.to_string(),
+            lock_version: self.lock_version,
+            pushed_count: self.pushed_count,
+            pulled_count: self.pulled_count,
+            cursor: self.local_cursor,
+            needs_bootstrap: false,
+            bootstrap_snapshot_id: None,
+            bootstrap_snapshot_seq: None,
+            dead_letter_count: 0,
+        }
+    }
 }
 
 pub async fn run_sync_cycle<P>(ports: &P, post_bootstrap: bool) -> Result<SyncCycleResult, String>
@@ -246,6 +283,32 @@ where
         pushed_count: 0,
         pulled_count: 0,
     };
+
+    match ports.is_sync_paused().await {
+        Ok(true) => {
+            return Ok(SyncCycleResult {
+                status: "paused".to_string(),
+                lock_version: 0,
+                pushed_count: 0,
+                pulled_count: 0,
+                cursor: ctx.local_cursor,
+                needs_bootstrap: false,
+                bootstrap_snapshot_id: None,
+                bootstrap_snapshot_seq: None,
+                dead_letter_count: 0,
+            });
+        }
+        Ok(false) => {}
+        Err(err) => {
+            return ctx
+                .fail(
+                    "state_error",
+                    format!("Failed to read sync pause state: {}", err),
+                    Some(15),
+                )
+                .await;
+        }
+    }
 
     let identity = match ports.get_sync_identity() {
         Some(value) => value,
@@ -284,7 +347,7 @@ where
         }
     };
 
-    let runtime_state = match ports.get_sync_state().await {
+    let runtime_state = match ports.get_sync_state_for_cycle().await {
         Ok(value) => value,
         Err(err) => {
             return ctx
@@ -319,7 +382,6 @@ where
         });
     }
 
-    ports.persist_device_config(&identity, "trusted").await;
     let token = match ports.get_access_token().await {
         Ok(value) => value,
         Err(err) => {
@@ -329,24 +391,68 @@ where
         }
     };
 
-    // Reconcile-first: ask server what action this device should take.
-    let reconcile = match ports.get_reconcile_ready_state(&token, &device_id).await {
+    // Reconcile-first: ask server what action this device should take (1-RTT read-only on idle).
+    let reconcile = match ports
+        .get_reconcile_ready_state_since(&token, &device_id, Some(ctx.local_cursor))
+        .await
+    {
         Ok(response) => response,
         Err(err) => {
             if err.is_subscription_blocked() {
+                let wait = err.retry_after_seconds().unwrap_or(300).max(300);
                 return ctx
-                    .fail("subscription_required", err.to_string(), Some(300))
+                    .fail("subscription_required", err.to_string(), Some(wait))
                     .await;
             }
+            if err.is_update_required() {
+                return ctx
+                    .fail(
+                        "update_required",
+                        "Update Wealthfolio to continue syncing".to_string(),
+                        Some(6 * 60 * 60),
+                    )
+                    .await;
+            }
+            if err.is_device_revoked() {
+                ports.persist_device_config(&identity, "untrusted").await;
+                return Ok(ctx.fail_terminal("device_revoked", err.to_string()).await);
+            }
+            if err.is_device_not_ready() {
+                ports.persist_device_config(&identity, "untrusted").await;
+                return ctx.fail("not_ready", err.to_string(), None).await;
+            }
+            if err.is_key_version_mismatch() {
+                return ctx
+                    .fail(
+                        "key_version_mismatch",
+                        "Key version mismatch — re-pairing required".to_string(),
+                        Some(900),
+                    )
+                    .await;
+            }
+            let wait = err.retry_after_seconds().unwrap_or(10).max(10);
             return ctx
                 .fail(
                     "reconcile_error",
                     format!("Reconcile ready state failed: {}", err),
-                    Some(10),
+                    Some(wait),
                 )
                 .await;
         }
     };
+    let should_persist_trusted = ports
+        .get_engine_status()
+        .await
+        .ok()
+        .is_none_or(|status| status.last_cycle_status.as_deref() != Some("ok"));
+    if should_persist_trusted {
+        ports.persist_device_config(&identity, "trusted").await;
+    }
+    let stream_ids = match (reconcile.team_id.as_deref(), reconcile.user_id.as_deref()) {
+        (Some(team_id), Some(user_id)) => Some((team_id, user_id)),
+        _ => None,
+    };
+    let stream_generation = reconcile.generation;
 
     debug!(
         "[DeviceSync] Reconcile action={}, cursor={:?}",
@@ -512,8 +618,25 @@ where
                     .await
             }
         };
+        // The version tells the cloud which apps can read this change.
+        let entity_name = sync_entity_name(&event.entity);
+        let event_type = format!(
+            "{}.{}.v{}",
+            entity_name,
+            sync_operation_name(&event.op),
+            SNAPSHOT_SCHEMA_VERSION
+        );
+        let aad = crate::event_envelope::EventEnvelopeAad {
+            event_id: &event.event_id,
+            device_id: &device_id,
+            event_type: &event_type,
+            entity: entity_name,
+            entity_id: &event.entity_id,
+            client_timestamp: &event.client_timestamp,
+            payload_key_version,
+        };
         let encrypted_payload =
-            match ports.encrypt_sync_payload(&plaintext_payload, &identity, payload_key_version) {
+            match ports.encrypt_sync_payload(&plaintext_payload, &identity, &aad) {
                 Ok(payload) => payload,
                 Err(err) => {
                     return ctx
@@ -540,11 +663,6 @@ where
         }
         push_batch_chars += encrypted_payload.len();
         max_retry_count = max_retry_count.max(event.retry_count);
-        let event_type = format!(
-            "{}.{}.v1",
-            sync_entity_name(&event.entity),
-            sync_operation_name(&event.op)
-        );
         push_event_ids.push(event.event_id.clone());
         if payload_key_version < current_key_version {
             stale_key_version_event_ids.push(event.event_id.clone());
@@ -578,12 +696,13 @@ where
     let mut retryable_push_failure = None;
     if !push_events.is_empty() {
         match ports
-            .push_events(
+            .push_events_with_stream(
                 &token,
                 &device_id,
                 SyncPushRequest {
                     events: push_events,
                 },
+                stream_ids,
             )
             .await
         {
@@ -608,17 +727,35 @@ where
                     .mark_push_completed()
                     .await
                     .map_err(|e| e.to_string())?;
-                server_cursor = push_response.server_cursor;
+                server_cursor = server_cursor.max(push_response.server_cursor);
             }
             Err(err) => {
                 if err.is_subscription_blocked() {
+                    let wait = err.retry_after_seconds().unwrap_or(300).max(300);
                     return ctx
-                        .fail("subscription_required", err.to_string(), Some(300))
+                        .fail("subscription_required", err.to_string(), Some(wait))
                         .await;
+                }
+                if err.is_update_required() {
+                    return ctx
+                        .fail(
+                            "update_required",
+                            "Update Wealthfolio to continue syncing".to_string(),
+                            Some(6 * 60 * 60),
+                        )
+                        .await;
+                }
+                if err.is_device_revoked() {
+                    ports.persist_device_config(&identity, "untrusted").await;
+                    return Ok(ctx.fail_terminal("device_revoked", err.to_string()).await);
+                }
+                if err.is_device_not_ready() {
+                    ports.persist_device_config(&identity, "untrusted").await;
+                    return ctx.fail("not_ready", err.to_string(), None).await;
                 }
                 let err_str = err.to_string();
 
-                if err_str.contains("KEY_VERSION_MISMATCH") {
+                if err.is_key_version_mismatch() {
                     if !stale_key_version_event_ids.is_empty()
                         && future_key_version_event_ids.is_empty()
                     {
@@ -658,30 +795,20 @@ where
                         });
                     }
 
-                    let mixed_dead_count = push_event_ids.len();
-                    ports
-                        .mark_outbox_dead(
-                            push_event_ids,
-                            Some(err_str.clone()),
-                            Some("key_version_mismatch".to_string()),
-                        )
-                        .await
-                        .map_err(|e| e.to_string())?;
-
+                    // Server key epoch rotated ahead of this device: preserve local
+                    // pending outbox edits instead of dead-lettering them so they are
+                    // not lost before re-pairing.
                     return ctx
                         .fail(
                             "key_version_mismatch",
                             "Key version mismatch — re-pairing required".to_string(),
-                            None,
+                            Some(900),
                         )
-                        .await
-                        .map(|mut r| {
-                            r.dead_letter_count = mixed_dead_count;
-                            r
-                        });
+                        .await;
                 }
 
-                let backoff = backoff_seconds(max_retry_count);
+                let backoff =
+                    backoff_seconds(max_retry_count).max(err.retry_after_seconds().unwrap_or(0));
                 let retry_class = err.retry_class;
                 match retry_class {
                     ApiRetryClass::ReauthRequired => {
@@ -775,9 +902,18 @@ where
                 Ok(value) => value,
                 Err(err) => {
                     if err.is_subscription_blocked() {
+                        let wait = err.retry_after_seconds().unwrap_or(300).max(300);
                         return ctx
-                            .fail("subscription_required", err.to_string(), Some(300))
+                            .fail("subscription_required", err.to_string(), Some(wait))
                             .await;
+                    }
+                    if err.is_device_revoked() {
+                        ports.persist_device_config(&identity, "untrusted").await;
+                        return Ok(ctx.fail_terminal("device_revoked", err.to_string()).await);
+                    }
+                    if err.is_device_not_ready() {
+                        ports.persist_device_config(&identity, "untrusted").await;
+                        return ctx.fail("not_ready", err.to_string(), None).await;
                     }
                     if err.retry_class == ApiRetryClass::ReauthRequired {
                         warn!("[DeviceSync] Auth error during pull — token may need refresh");
@@ -786,6 +922,25 @@ where
                                 "auth_error",
                                 "Authentication required".to_string(),
                                 Some(30),
+                            )
+                            .await;
+                    }
+                    // The next change is from a newer app. Wait at it, keeping the
+                    // cursor, rather than skip it; uploads above still went out.
+                    // Pages applied before it still get their follow-up work.
+                    if err.is_update_required() {
+                        if pulled_count > 0 {
+                            ports
+                                .on_pull_complete(pulled_count)
+                                .await
+                                .map_err(|e| e.to_string())?;
+                        }
+                        return ctx
+                            .fail(
+                                "update_required",
+                                "Update this app to receive changes from your other devices"
+                                    .to_string(),
+                                Some(UPDATE_REQUIRED_RETRY_SECS),
                             )
                             .await;
                     }
@@ -822,8 +977,9 @@ where
                             });
                         }
                     }
+                    let wait = err.retry_after_seconds().unwrap_or(10).max(10);
                     return ctx
-                        .fail("pull_error", format!("Pull failed: {}", err), Some(10))
+                        .fail("pull_error", format!("Pull failed: {}", err), Some(wait))
                         .await;
                 }
             };
@@ -843,10 +999,67 @@ where
                 }
             }
 
+            let self_event_ids: Vec<String> = pull_response
+                .events
+                .iter()
+                .filter(|event| event.device_id == device_id)
+                .map(|event| event.event_id.clone())
+                .collect();
+            let known_self_event_ids = if self_event_ids.is_empty() {
+                std::collections::HashSet::new()
+            } else {
+                match ports.known_outbox_event_ids(self_event_ids).await {
+                    Ok(ids) => ids,
+                    Err(err) => {
+                        return ctx
+                            .fail(
+                                "replay_error",
+                                format!("Failed to check local outbox for self events: {err}"),
+                                Some(10),
+                            )
+                            .await;
+                    }
+                }
+            };
+
             let mut decoded_events: Vec<ReplayEvent> =
                 Vec::with_capacity(pull_response.events.len());
             for remote_event in pull_response.events {
-                if remote_event.device_id == device_id {
+                // Authenticate and decrypt BEFORE interpreting event metadata
+                // (`device_id`, `entity`, `event_type`). For `wf-ev2:` envelopes, this
+                // cryptographically binds every metadata field to the ciphertext so a
+                // tampered event cannot spoof a self-originated, unknown-entity, or
+                // snapshot control skip; stripping `wf-ev2:` also fails Poly1305 verification.
+                let decrypted = match ports.decrypt_sync_payload(&remote_event, &identity) {
+                    Ok(payload) => payload,
+                    Err(err) => {
+                        if pulled_count > 0 {
+                            let _ = ports.on_pull_complete(pulled_count).await;
+                        }
+                        if err == crate::event_envelope::UNSUPPORTED_EVENT_ENVELOPE_VERSION {
+                            return ctx
+                                .fail(
+                                    "update_required",
+                                    "Update this app to receive changes from your other devices"
+                                        .to_string(),
+                                    Some(UPDATE_REQUIRED_RETRY_SECS),
+                                )
+                                .await;
+                        }
+                        let message = if uuid::Uuid::parse_str(&remote_event.event_id).is_ok() {
+                            format!(
+                                "Replay decrypt failed for event {}: {}",
+                                remote_event.event_id, err
+                            )
+                        } else {
+                            format!("Replay decrypt failed: {}", err)
+                        };
+                        return ctx.fail("replay_error", message, Some(10)).await;
+                    }
+                };
+                if remote_event.device_id == device_id
+                    && known_self_event_ids.contains(&remote_event.event_id)
+                {
                     continue;
                 }
                 let local_entity = match sync_entity_from_remote(&remote_event.entity) {
@@ -885,28 +1098,10 @@ where
                             .await;
                     }
                 };
-                let decrypted_payload = match ports.decrypt_sync_payload(
-                    &remote_event.payload,
-                    &identity,
-                    remote_event.payload_key_version,
-                ) {
-                    Ok(payload) => payload,
-                    Err(err) => {
-                        return ctx
-                            .fail(
-                                "replay_error",
-                                format!(
-                                    "Replay decrypt failed for event {}: {}",
-                                    remote_event.event_id, err
-                                ),
-                                Some(10),
-                            )
-                            .await;
-                    }
-                };
-                let decoded_payload = decrypted_payload
+                let decoded_payload = decrypted
+                    .plaintext
                     .strip_prefix(CATEGORY_MERGE_PAYLOAD_HEADER)
-                    .unwrap_or(&decrypted_payload);
+                    .unwrap_or(&decrypted.plaintext);
                 let payload_json: serde_json::Value = match serde_json::from_str(decoded_payload) {
                     Ok(payload) => payload,
                     Err(err) => {
@@ -923,12 +1118,20 @@ where
                     }
                 };
 
+                // For `wf-ev2:` events, forward the exact canonical UTC millisecond timestamp
+                // authenticated in the AAD so LWW never observes non-RFC3339 offsets (e.g.
+                // `+02`/`+0200`) that would trigger lexical fallback. Legacy `v1` events keep
+                // their wire timestamp unchanged.
+                let client_timestamp = decrypted
+                    .authenticated_client_timestamp
+                    .unwrap_or(remote_event.client_timestamp);
+
                 decoded_events.push(ReplayEvent {
                     entity: local_entity,
                     entity_id: remote_event.entity_id,
                     op: local_op,
                     event_id: remote_event.event_id,
-                    client_timestamp: remote_event.client_timestamp,
+                    client_timestamp,
                     seq: remote_event.seq,
                     payload: payload_json,
                 });
@@ -944,6 +1147,9 @@ where
                         .iter()
                         .any(|event| event.entity.requires_atomic_replay(&event.payload))
                     {
+                        if pulled_count > 0 {
+                            let _ = ports.on_pull_complete(pulled_count).await;
+                        }
                         return ctx
                             .fail(
                                 "replay_blocked",
@@ -952,44 +1158,62 @@ where
                             )
                             .await;
                     }
+                    // Transient SQLite / OS failures (SQLITE_BUSY, disk full, I/O error)
+                    // must NOT advance the cursor or park healthy events.
+                    if is_transient_storage_error(&err) {
+                        if pulled_count > 0 {
+                            let _ = ports.on_pull_complete(pulled_count).await;
+                        }
+                        return ctx
+                            .fail(
+                                "replay_error",
+                                format!("Batch replay apply failed: {err}"),
+                                Some(10),
+                            )
+                            .await;
+                    }
+                    // Non-transient batch failure (for example a pre-existing orphan FK
+                    // violation in the local DB that no event in this page wrote): fall back
+                    // one event at a time so healthy events still apply and any individual
+                    // failing event is parked instead of permanently wedging sync.
                     warn!(
-                        "[DeviceSync] Batch replay apply failed ({}). Falling back to per-event apply with dead-letter skip.",
-                        err
+                        "[DeviceSync] Non-transient batch replay failed ({err}); falling back to per-event replay"
                     );
-
-                    let mut applied = 0usize;
-                    let mut dead_lettered = 0usize;
-
+                    let mut fallback_applied = 0usize;
                     for event in decoded_events {
                         match ports.apply_remote_event_lww(event.clone()).await {
-                            Ok(applied_one) => {
-                                if applied_one {
-                                    applied += 1;
+                            Ok(applied) => {
+                                if applied {
+                                    fallback_applied += 1;
                                 }
                             }
-                            Err(event_err) => {
-                                dead_lettered += 1;
-                                log::error!(
-                                    "[DeviceSync] Dead-lettering replay event due to apply error: entity={:?} entity_id={} op={:?} event_id={} seq={} error={}",
+                            Err(single_err) if is_transient_storage_error(&single_err) => {
+                                if pulled_count + fallback_applied > 0 {
+                                    let _ = ports
+                                        .on_pull_complete(pulled_count + fallback_applied)
+                                        .await;
+                                }
+                                return ctx
+                                    .fail(
+                                        "replay_error",
+                                        format!("Per-event replay apply failed: {single_err}"),
+                                        Some(10),
+                                    )
+                                    .await;
+                            }
+                            Err(single_err) => {
+                                warn!(
+                                    "[DeviceSync] Skipping per-event replay failure: entity={:?} entity_id={} event_id={} seq={} error={}",
                                     event.entity,
                                     event.entity_id,
-                                    event.op,
                                     event.event_id,
                                     event.seq,
-                                    event_err
+                                    single_err
                                 );
                             }
                         }
                     }
-
-                    if dead_lettered > 0 {
-                        warn!(
-                            "[DeviceSync] Dead-lettered {} replay events in this pull batch (cursor will advance).",
-                            dead_lettered
-                        );
-                    }
-
-                    applied
+                    fallback_applied
                 }
             };
             pulled_count += applied_count;
@@ -1005,6 +1229,10 @@ where
                 .set_cursor(local_cursor)
                 .await
                 .map_err(|e| e.to_string())?;
+            // Confirm explicitly applied progress to the server after local SQLite commit.
+            let _ = ports
+                .ack_events(&token, &device_id, local_cursor, stream_generation)
+                .await;
 
             if !pull_response.has_more {
                 break;
@@ -1030,12 +1258,9 @@ where
     } else {
         ("ok", None)
     };
+    let duration_ms = cycle_started_at.elapsed().as_millis() as i64;
     ports
-        .mark_cycle_outcome(
-            status.to_string(),
-            cycle_started_at.elapsed().as_millis() as i64,
-            next_retry_at,
-        )
+        .mark_cycle_outcome(status.to_string(), duration_ms, next_retry_at)
         .await
         .map_err(|e| e.to_string())?;
 
@@ -1045,6 +1270,11 @@ where
             .await
             .map_err(|e| e.to_string())?;
     }
+
+    info!(
+        "[DeviceSync] Cycle status={} pushed={} pulled={} cursor={} duration_ms={}",
+        status, pushed_count, pulled_count, local_cursor, duration_ms
+    );
 
     Ok(SyncCycleResult {
         status: status.to_string(),
@@ -1057,6 +1287,19 @@ where
         bootstrap_snapshot_seq: None,
         dead_letter_count: 0,
     })
+}
+
+fn is_transient_storage_error(err: &str) -> bool {
+    let lower = err.to_ascii_lowercase();
+    lower.contains("database is locked")
+        || lower.contains("database is busy")
+        || lower.contains("sqlite_busy")
+        || lower.contains("sqlite_locked")
+        || lower.contains("database table is locked")
+        || lower.contains("disk i/o")
+        || lower.contains("i/o error")
+        || lower.contains("disk full")
+        || lower.contains("no space left")
 }
 
 fn compute_jitter_ms() -> u64 {
@@ -1073,12 +1316,19 @@ where
     P: OutboxStore + ReplayStore + Send + Sync,
 {
     let mut delay_ms = DEVICE_SYNC_PERIODIC_INTERVAL_SECS.saturating_mul(1000) + jitter_ms;
-    let mut subscription_paused = false;
+    let mut pause_outbox_short_circuit = false;
 
     if let Ok(engine_status) = ports.get_engine_status().await {
-        subscription_paused = matches!(
+        pause_outbox_short_circuit = matches!(
             engine_status.last_cycle_status.as_deref(),
-            Some("subscription_required" | "subscription_check_error")
+            Some(
+                "subscription_required"
+                    | "subscription_check_error"
+                    | "update_required"
+                    | "key_version_mismatch"
+                    | "not_ready"
+                    | "reconcile_error"
+            )
         );
         if let Some(next_retry_at) = engine_status.next_retry_at.as_deref() {
             if let Some(wait_ms) = millis_until_rfc3339(next_retry_at) {
@@ -1087,7 +1337,7 @@ where
         }
     }
 
-    if !subscription_paused {
+    if !pause_outbox_short_circuit {
         if ports.has_pending_outbox().await.unwrap_or(false) {
             delay_ms = delay_ms.min(2_000 + (jitter_ms % 500));
         } else if let Ok(Some(retry_at)) = ports.next_outbox_retry_at().await {
@@ -1201,6 +1451,14 @@ where
             break;
         }
 
+        if ports.is_sync_paused().await.unwrap_or(false) {
+            let _ = tokio::select! {
+                _ = tokio::time::sleep(Duration::from_secs(DEVICE_SYNC_PERIODIC_INTERVAL_SECS)) => false,
+                _ = runtime.wait_for_sync_work() => true,
+            };
+            continue;
+        }
+
         let cycle_result = runtime.run_cycle_serialized(ports.as_ref(), false).await;
         if let Err(err) = &cycle_result {
             warn!("[DeviceSync] Background cycle failed: {}", err);
@@ -1215,6 +1473,10 @@ where
                 result.pushed_count,
                 result.pulled_count
             );
+            if result.status == "device_revoked" {
+                info!("[DeviceSync] Device revoked on server. Stopping background engine.");
+                break;
+            }
             if result.status == "not_ready" || result.status == "config_error" {
                 consecutive_not_ready += 1;
                 if sync_identity_is_revoked(ports.get_sync_identity()) {
@@ -1281,6 +1543,10 @@ mod tests {
         pull_complete_counts: Arc<Mutex<Vec<usize>>>,
         push_error: Option<TransportError>,
         push_batches: Arc<Mutex<Vec<Vec<String>>>>,
+        pushed_events: Arc<Mutex<Vec<SyncPushEventRequest>>>,
+        pushed_event_types: Arc<Mutex<Vec<String>>>,
+        push_server_cursor: Option<i64>,
+        pull_error: Option<TransportError>,
         reconcile_response: crate::ReconcileReadyStateResponse,
         persisted_trust_states: Arc<Mutex<Vec<String>>>,
         cycle_outcomes: Arc<Mutex<Vec<String>>>,
@@ -1314,10 +1580,17 @@ mod tests {
                 pull_complete_counts: Arc::new(Mutex::new(Vec::new())),
                 push_error: None,
                 push_batches: Arc::new(Mutex::new(Vec::new())),
+                pushed_events: Arc::new(Mutex::new(Vec::new())),
+                pushed_event_types: Arc::new(Mutex::new(Vec::new())),
+                push_server_cursor: None,
+                pull_error: None,
                 reconcile_response: crate::ReconcileReadyStateResponse {
                     action: "NOOP".to_string(),
                     cursor: Some(0),
                     latest_snapshot: None,
+                    generation: Some(1),
+                    user_id: None,
+                    team_id: None,
                 },
                 persisted_trust_states: Arc::new(Mutex::new(Vec::new())),
                 cycle_outcomes: Arc::new(Mutex::new(Vec::new())),
@@ -1425,6 +1698,19 @@ mod tests {
                 .filter_map(|event| event.next_retry_at.clone())
                 .min())
         }
+
+        async fn known_outbox_event_ids(
+            &self,
+            event_ids: Vec<String>,
+        ) -> Result<std::collections::HashSet<String>, String> {
+            let outbox = self.pending_outbox.lock().await;
+            let known: std::collections::HashSet<&str> =
+                outbox.iter().map(|event| event.event_id.as_str()).collect();
+            Ok(event_ids
+                .into_iter()
+                .filter(|id| known.contains(id.as_str()))
+                .collect())
+        }
     }
 
     #[async_trait]
@@ -1512,6 +1798,11 @@ mod tests {
                 next_retry_at: self.last_cycle_retry_at.lock().await.clone(),
                 last_cycle_status: self.cycle_outcomes.lock().await.last().cloned(),
                 last_cycle_duration_ms: None,
+                last_successful_check_at: None,
+                waiting_to_send: 0,
+                unresolved_outgoing: 0,
+                update_needed: false,
+                paused: false,
             })
         }
 
@@ -1544,13 +1835,21 @@ mod tests {
                     .map(|event| event.event_id.clone())
                     .collect(),
             );
+            self.pushed_events
+                .lock()
+                .await
+                .extend(request.events.iter().cloned());
+            self.pushed_event_types
+                .lock()
+                .await
+                .extend(request.events.iter().map(|event| event.event_type.clone()));
             if let Some(err) = &self.push_error {
                 return Err(err.clone());
             }
             Ok(crate::SyncPushResponse {
                 accepted: Vec::new(),
                 duplicate: Vec::new(),
-                server_cursor: self.cursor,
+                server_cursor: self.push_server_cursor.unwrap_or(self.cursor),
             })
         }
 
@@ -1562,16 +1861,16 @@ mod tests {
             _limit: Option<i64>,
         ) -> Result<crate::SyncPullResponse, TransportError> {
             self.pull_cursors.lock().await.push(from_cursor);
-            self.pull_responses
-                .lock()
-                .await
-                .pop_front()
-                .ok_or_else(|| TransportError {
-                    message: "missing pull response".to_string(),
-                    retry_class: ApiRetryClass::Permanent,
-                    error_code: None,
-                    details: None,
-                })
+            let next = self.pull_responses.lock().await.pop_front();
+            if let (None, Some(err)) = (&next, &self.pull_error) {
+                return Err(err.clone());
+            }
+            next.ok_or_else(|| TransportError {
+                message: "missing pull response".to_string(),
+                retry_class: ApiRetryClass::Permanent,
+                error_code: None,
+                details: None,
+            })
         }
 
         async fn get_reconcile_ready_state(
@@ -1641,18 +1940,20 @@ mod tests {
             &self,
             plaintext_payload: &str,
             _identity: &SyncIdentity,
-            _payload_key_version: i32,
+            _aad: &crate::event_envelope::EventEnvelopeAad<'_>,
         ) -> Result<String, String> {
             Ok(plaintext_payload.to_string())
         }
 
         fn decrypt_sync_payload(
             &self,
-            encrypted_payload: &str,
+            event: &crate::SyncEvent,
             _identity: &SyncIdentity,
-            _payload_key_version: i32,
-        ) -> Result<String, String> {
-            Ok(encrypted_payload.to_string())
+        ) -> Result<crate::event_envelope::DecryptedEventPayload, String> {
+            Ok(crate::event_envelope::DecryptedEventPayload {
+                plaintext: event.payload.clone(),
+                authenticated_client_timestamp: None,
+            })
         }
     }
 
@@ -2120,7 +2421,7 @@ mod tests {
             "tab\tchar".to_string(),
             "emoji😀".to_string(),
         ];
-        rejected_ids.push("a".repeat(MAX_REMOTE_ENTITY_ID_LEN + 1));
+        rejected_ids.push("a".repeat(wealthfolio_core::sync::MAX_SYNC_ENTITY_ID_LEN + 1));
 
         for entity_id in rejected_ids {
             assert!(
@@ -2235,7 +2536,7 @@ mod tests {
         payload_len: usize,
     ) -> wealthfolio_core::sync::SyncOutboxEvent {
         let mut event = outbox_event(event_id, "019cb093-06a8-7534-8677-546317b17957", 1);
-        event.entity = SyncEntity::AssetLogo;
+        event.entity = SyncEntity::EntityImage;
         event.payload = "x".repeat(payload_len);
         event
     }
@@ -2247,37 +2548,61 @@ mod tests {
         pending.retain(|event| !pushed.contains(&event.event_id));
     }
 
-    /// A max-size logo row (~205 KB base64) encrypts to exactly this many
-    /// base64 chars; pinned by `max_size_logo_event_fits_relay_per_event_cap`.
-    const MAX_LOGO_EVENT_CHARS: usize = 273_504;
+    /// A max-size image row (~205 KB base64) encrypts to exactly this many
+    /// base64 chars; pinned by `max_size_image_event_fits_relay_per_event_cap`.
+    const MAX_LOGO_EVENT_CHARS: usize = 274_188;
 
-    /// Worst-case `asset_logos` outbox row, serialized as the outbox does
-    /// (`AssetLogoDB`: snake_case column names, no renames), encrypted with
-    /// the real DEK path, must fit the relay per-event payload cap of 350,000
-    /// base64 chars (wealthfolio-cloud apps/api/src/schemas/sync.ts,
-    /// `payload: z.string().max(350000)`).
+    /// Worst-case `entity_images` outbox row (column names, no renames: a
+    /// goal cover with the longest id), encrypted with the real DEK path, must
+    /// fit the relay per-event payload cap of 350,000 base64 chars
+    /// (wealthfolio-cloud apps/api/src/schemas/sync.ts,
+    /// `payload: z.string().max(350000)`). The storage crate checks the same
+    /// cap with the real row type.
     #[test]
-    fn max_size_logo_event_fits_relay_per_event_cap() {
+    fn max_size_image_event_fits_relay_per_event_cap() {
         const RELAY_MAX_EVENT_PAYLOAD_CHARS: usize = 350_000;
-        // MAX_ASSET_LOGO_BYTES (150 KiB) canonical-base64 encodes to exactly 204,800 chars.
-        let data = "A".repeat(wealthfolio_core::assets::MAX_ASSET_LOGO_BYTES / 3 * 4);
+        // MAX_ENTITY_IMAGE_BYTES (150 KiB) canonical-base64 encodes to exactly 204,800 chars.
+        let data =
+            "A".repeat(wealthfolio_core::entity_images::MAX_ENTITY_IMAGE_BYTES.div_ceil(3) * 4);
         assert_eq!(data.len(), 204_800);
+        let entity_id = "g".repeat(wealthfolio_core::sync::MAX_SYNC_ENTITY_ID_LEN - 11);
         let row = serde_json::json!({
-            "asset_id": "019cb093-06a8-7534-8677-546317b17957",
-            "mime_type": "image/png",
+            "id": format!("goal:{entity_id}:cover"),
+            "entity_type": "goal",
+            "entity_id": entity_id,
+            "role": "cover",
+            "mime_type": "image/jpeg",
             "data": data,
             "sha256": "0".repeat(64),
-            "width": 256,
-            "height": 256,
-            "created_at": "2026-09-02T21:56:26.440073123+00:00",
-            "updated_at": "2026-09-02T21:56:26.440073123+00:00",
+            "width": 1400,
+            "height": 580,
+            "created_at": "2026-11-29T21:56:26.440073123+00:00",
+            "updated_at": "2026-11-29T21:56:26.440073123+00:00",
         });
         let plaintext = serde_json::to_string(&row).expect("serialize row");
-        let dek = crate::crypto::derive_dek(&crate::crypto::generate_root_key(), 1).expect("dek");
-        let encrypted = crate::crypto::encrypt(&dek, &plaintext).expect("encrypt");
+        let root_key = crate::crypto::generate_root_key();
+        let dek = crate::crypto::derive_dek(&root_key, 1).expect("dek");
+        let encrypted_v1 = crate::crypto::encrypt(&dek, &plaintext).expect("encrypt v1");
+        assert_eq!(encrypted_v1.len(), MAX_LOGO_EVENT_CHARS);
+        assert!(encrypted_v1.len() <= RELAY_MAX_EVENT_PAYLOAD_CHARS);
 
-        assert_eq!(encrypted.len(), MAX_LOGO_EVENT_CHARS);
-        assert!(encrypted.len() <= RELAY_MAX_EVENT_PAYLOAD_CHARS);
+        let aad = crate::event_envelope::EventEnvelopeAad {
+            event_id: "019b606a-e90b-76a3-94ef-f719b67faa90",
+            device_id: "019b606a-e90b-76a3-94ef-f719b67faa91",
+            event_type: "entity_image.update.v8",
+            entity: "entity_image",
+            entity_id: &entity_id,
+            client_timestamp: "2026-11-29T21:56:26.440073123+00:00",
+            payload_key_version: 1,
+        };
+        let encrypted_v2 =
+            crate::event_envelope::encrypt_event_payload_v2(&root_key, &aad, &plaintext)
+                .expect("encrypt wf-ev2");
+        assert_eq!(
+            encrypted_v2.len(),
+            MAX_LOGO_EVENT_CHARS + crate::event_envelope::EVENT_ENVELOPE_V2_PREFIX.len()
+        );
+        assert!(encrypted_v2.len() <= RELAY_MAX_EVENT_PAYLOAD_CHARS);
     }
 
     #[tokio::test]
@@ -2667,6 +2992,112 @@ mod tests {
             retry_at <= latest_original_deadline,
             "download extended the upload retry deadline"
         );
+    }
+
+    #[tokio::test]
+    async fn uploads_carry_the_apps_sync_version() {
+        let ports = TestPorts::new(Some(ready_identity()), Ok(SyncState::Ready));
+        ports
+            .pending_outbox
+            .lock()
+            .await
+            .push(outbox_event("evt-local", "account-local", 1));
+
+        run_sync_cycle(&ports, false).await.expect("cycle");
+
+        assert_eq!(
+            ports.pushed_event_types.lock().await.as_slice(),
+            [format!("account.update.v{SNAPSHOT_SCHEMA_VERSION}")]
+        );
+    }
+
+    /// The cloud stops this device before a change from a newer app. The device
+    /// waits there: it keeps its cursor and its uploads, and asks again later.
+    #[tokio::test]
+    async fn update_required_keeps_the_cursor_and_still_uploads() {
+        let mut ports = TestPorts::new(Some(ready_identity()), Ok(SyncState::Ready));
+        ports.cursor = 5;
+        ports.reconcile_response.cursor = Some(8);
+        ports.push_server_cursor = Some(9);
+        ports.pull_error = Some(TransportError {
+            message: "409 Conflict".to_string(),
+            retry_class: ApiRetryClass::Retryable,
+            error_code: Some(crate::error::SYNC_UPDATE_REQUIRED.to_string()),
+            details: None,
+        });
+        ports
+            .pending_outbox
+            .lock()
+            .await
+            .push(outbox_event("evt-local", "account-local", 1));
+
+        let result = run_sync_cycle(&ports, false).await.expect("cycle");
+
+        assert_eq!(result.status, "update_required");
+        assert!(!result.needs_bootstrap);
+        assert_eq!(result.cursor, 5);
+        assert_eq!(
+            ports.push_batches.lock().await.as_slice(),
+            [vec!["evt-local".to_string()]]
+        );
+        assert_eq!(ports.pull_cursors.lock().await.as_slice(), [Some(5)]);
+        assert!(ports.dead_outbox_batches.lock().await.is_empty());
+        assert!(ports.set_cursor_calls.lock().await.is_empty());
+        assert!(ports.applied_events.lock().await.is_empty());
+        assert_eq!(
+            ports.cycle_outcomes.lock().await.as_slice(),
+            ["update_required"]
+        );
+        let retry_at = ports
+            .last_cycle_retry_at
+            .lock()
+            .await
+            .clone()
+            .expect("retry time");
+        let retry_at = chrono::DateTime::parse_from_rfc3339(&retry_at).expect("valid retry time");
+        let wait = retry_at.with_timezone(&Utc) - Utc::now();
+        assert!(wait > chrono::Duration::hours(5) && wait <= chrono::Duration::hours(6));
+    }
+
+    /// The cloud ends a page before a newer app's change, then answers update
+    /// required: the page is applied and its follow-up work still runs.
+    #[tokio::test]
+    async fn update_required_after_a_page_still_finishes_that_page() {
+        let mut ports = TestPorts::new(Some(ready_identity()), Ok(SyncState::Ready));
+        ports.cursor = 5;
+        ports.reconcile_response.cursor = Some(9);
+        ports.pull_error = Some(TransportError {
+            message: "409 Conflict".to_string(),
+            retry_class: ApiRetryClass::Retryable,
+            error_code: Some(crate::error::SYNC_UPDATE_REQUIRED.to_string()),
+            details: None,
+        });
+        let mut page = single_event_pull_response(
+            8,
+            pull_event(
+                "evt-remote",
+                "account",
+                "account.update.v1",
+                "account-remote",
+                8,
+                r#"{"id":"account-remote","name":"Checking"}"#,
+            ),
+        );
+        page.has_more = true;
+        ports.pull_responses.lock().await.push_back(page);
+
+        let result = run_sync_cycle(&ports, false).await.expect("cycle");
+
+        assert_eq!(result.status, "update_required");
+        assert_eq!(result.cursor, 8);
+        assert_eq!(result.pulled_count, 1);
+        assert_eq!(
+            ports.pull_cursors.lock().await.as_slice(),
+            [Some(5), Some(8)]
+        );
+        assert_eq!(ports.set_cursor_calls.lock().await.as_slice(), [8]);
+        assert_eq!(ports.applied_events.lock().await.len(), 1);
+        assert_eq!(ports.pull_complete_counts.lock().await.as_slice(), [1]);
     }
 
     #[tokio::test]
@@ -3123,12 +3554,1602 @@ mod tests {
 
         assert_eq!(result.status, "key_version_mismatch");
         let dead_batches = ports.dead_outbox_batches.lock().await.clone();
-        assert_eq!(dead_batches.len(), 1);
-        assert_eq!(dead_batches[0], vec!["evt-current".to_string()]);
+        assert!(
+            dead_batches.is_empty(),
+            "current-epoch outbox rows must stay pending across key rotation until re-pairing"
+        );
         assert_eq!(ports.engine_errors.lock().await.len(), 1);
         assert_eq!(
             ports.cycle_outcomes.lock().await.last().map(String::as_str),
             Some("key_version_mismatch")
         );
+    }
+
+    #[tokio::test]
+    async fn run_sync_cycle_handles_409_update_required_without_moving_cursor() {
+        let identity = SyncIdentity {
+            device_id: Some("019cb093-06a8-7534-8677-546317b17957".to_string()),
+            root_key: Some("root-key".to_string()),
+            key_version: Some(1),
+        };
+        let mut ports = TestPorts::new(Some(identity), Ok(SyncState::Ready));
+        ports.cursor = 42;
+        ports.reconcile_response = crate::ReconcileReadyStateResponse {
+            action: "PULL_TAIL".to_string(),
+            cursor: Some(50),
+            latest_snapshot: None,
+            generation: Some(1),
+            user_id: None,
+            team_id: None,
+        };
+        // Inject a 409 SYNC_UPDATE_REQUIRED error on pull via pull_error
+        let err_ports = UpdateRequiredPorts(ports);
+        let result = run_sync_cycle(&err_ports, false)
+            .await
+            .expect("cycle returns update_required");
+        assert_eq!(result.status, "update_required");
+        assert_eq!(result.cursor, 42);
+        assert!(err_ports.0.set_cursor_calls.lock().await.is_empty());
+        let retry_at = err_ports.0.last_cycle_retry_at.lock().await.clone();
+        assert!(retry_at.is_some());
+    }
+
+    #[derive(Clone)]
+    struct UpdateRequiredPorts(TestPorts);
+
+    #[async_trait]
+    impl OutboxStore for UpdateRequiredPorts {
+        async fn list_pending_outbox(
+            &self,
+            limit: i64,
+        ) -> Result<Vec<wealthfolio_core::sync::SyncOutboxEvent>, String> {
+            self.0.list_pending_outbox(limit).await
+        }
+        async fn mark_outbox_dead(
+            &self,
+            event_ids: Vec<String>,
+            error_message: Option<String>,
+            error_code: Option<String>,
+        ) -> Result<(), String> {
+            self.0
+                .mark_outbox_dead(event_ids, error_message, error_code)
+                .await
+        }
+        async fn mark_outbox_sent(&self, event_ids: Vec<String>) -> Result<(), String> {
+            self.0.mark_outbox_sent(event_ids).await
+        }
+        async fn schedule_outbox_retry(
+            &self,
+            event_ids: Vec<String>,
+            delay_seconds: i64,
+            error_message: Option<String>,
+            error_code: Option<String>,
+        ) -> Result<(), String> {
+            self.0
+                .schedule_outbox_retry(event_ids, delay_seconds, error_message, error_code)
+                .await
+        }
+        async fn mark_push_completed(&self) -> Result<(), String> {
+            self.0.mark_push_completed().await
+        }
+        async fn has_pending_outbox(&self) -> Result<bool, String> {
+            self.0.has_pending_outbox().await
+        }
+        async fn next_outbox_retry_at(&self) -> Result<Option<String>, String> {
+            self.0.next_outbox_retry_at().await
+        }
+        async fn known_outbox_event_ids(
+            &self,
+            event_ids: Vec<String>,
+        ) -> Result<std::collections::HashSet<String>, String> {
+            self.0.known_outbox_event_ids(event_ids).await
+        }
+    }
+
+    #[async_trait]
+    impl ReplayStore for UpdateRequiredPorts {
+        async fn acquire_cycle_lock(&self) -> Result<i64, String> {
+            self.0.acquire_cycle_lock().await
+        }
+        async fn verify_cycle_lock(&self, lock_version: i64) -> Result<bool, String> {
+            self.0.verify_cycle_lock(lock_version).await
+        }
+        async fn get_cursor(&self) -> Result<i64, String> {
+            self.0.get_cursor().await
+        }
+        async fn set_cursor(&self, cursor: i64) -> Result<(), String> {
+            self.0.set_cursor(cursor).await
+        }
+        async fn apply_remote_events_lww_batch(
+            &self,
+            events: Vec<ReplayEvent>,
+        ) -> Result<usize, String> {
+            self.0.apply_remote_events_lww_batch(events).await
+        }
+        async fn apply_remote_event_lww(&self, event: ReplayEvent) -> Result<bool, String> {
+            self.0.apply_remote_event_lww(event).await
+        }
+        async fn mark_pull_completed(&self) -> Result<(), String> {
+            self.0.mark_pull_completed().await
+        }
+        async fn mark_cycle_outcome(
+            &self,
+            status: String,
+            duration_ms: i64,
+            next_retry_at: Option<String>,
+        ) -> Result<(), String> {
+            self.0
+                .mark_cycle_outcome(status, duration_ms, next_retry_at)
+                .await
+        }
+        async fn mark_engine_error(&self, message: String) -> Result<(), String> {
+            self.0.mark_engine_error(message).await
+        }
+        async fn prune_sync_outbox(
+            &self,
+            sent_before: chrono::DateTime<chrono::Utc>,
+            dead_before: chrono::DateTime<chrono::Utc>,
+        ) -> Result<usize, String> {
+            self.0.prune_sync_outbox(sent_before, dead_before).await
+        }
+        async fn prune_applied_events_up_to_seq(&self, seq: i64) -> Result<(), String> {
+            self.0.prune_applied_events_up_to_seq(seq).await
+        }
+        async fn get_engine_status(
+            &self,
+        ) -> Result<wealthfolio_core::sync::SyncEngineStatus, String> {
+            self.0.get_engine_status().await
+        }
+    }
+
+    #[async_trait]
+    impl SyncTransport for UpdateRequiredPorts {
+        async fn get_events_cursor(
+            &self,
+            token: &str,
+            device_id: &str,
+        ) -> Result<crate::SyncCursorResponse, TransportError> {
+            self.0.get_events_cursor(token, device_id).await
+        }
+        async fn push_events(
+            &self,
+            token: &str,
+            device_id: &str,
+            request: SyncPushRequest,
+        ) -> Result<crate::SyncPushResponse, TransportError> {
+            self.0.push_events(token, device_id, request).await
+        }
+        async fn pull_events(
+            &self,
+            _token: &str,
+            _device_id: &str,
+            _from_cursor: Option<i64>,
+            _limit: Option<i64>,
+        ) -> Result<crate::SyncPullResponse, TransportError> {
+            Err(TransportError {
+                message: "SYNC_UPDATE_REQUIRED".to_string(),
+                retry_class: ApiRetryClass::Permanent,
+                error_code: Some(crate::error::SYNC_UPDATE_REQUIRED.to_string()),
+                details: None,
+            })
+        }
+        async fn get_reconcile_ready_state(
+            &self,
+            token: &str,
+            device_id: &str,
+        ) -> Result<crate::ReconcileReadyStateResponse, TransportError> {
+            self.0.get_reconcile_ready_state(token, device_id).await
+        }
+    }
+
+    #[async_trait]
+    impl CredentialStore for UpdateRequiredPorts {
+        fn has_cloud_session(&self) -> Result<bool, String> {
+            self.0.has_cloud_session()
+        }
+        fn get_sync_identity(&self) -> Option<SyncIdentity> {
+            self.0.get_sync_identity()
+        }
+        async fn get_access_token(&self) -> Result<String, String> {
+            self.0.get_access_token().await
+        }
+        async fn get_sync_state(&self) -> Result<SyncState, String> {
+            self.0.get_sync_state().await
+        }
+        async fn get_sync_state_for_cycle(&self) -> Result<SyncState, String> {
+            self.0.get_sync_state_for_cycle().await
+        }
+        async fn persist_device_config(&self, identity: &SyncIdentity, trust_state: &str) {
+            self.0.persist_device_config(identity, trust_state).await
+        }
+        fn encrypt_sync_payload(
+            &self,
+            plaintext_payload: &str,
+            identity: &SyncIdentity,
+            aad: &crate::event_envelope::EventEnvelopeAad<'_>,
+        ) -> Result<String, String> {
+            self.0
+                .encrypt_sync_payload(plaintext_payload, identity, aad)
+        }
+        fn decrypt_sync_payload(
+            &self,
+            event: &crate::SyncEvent,
+            identity: &SyncIdentity,
+        ) -> Result<crate::event_envelope::DecryptedEventPayload, String> {
+            self.0.decrypt_sync_payload(event, identity)
+        }
+    }
+
+    struct BatchFallbackPorts {
+        inner: TestPorts,
+        batch_error: String,
+        fail_event_id: Option<String>,
+    }
+
+    #[async_trait]
+    impl OutboxStore for BatchFallbackPorts {
+        async fn list_pending_outbox(
+            &self,
+            limit: i64,
+        ) -> Result<Vec<wealthfolio_core::sync::SyncOutboxEvent>, String> {
+            self.inner.list_pending_outbox(limit).await
+        }
+        async fn mark_outbox_dead(
+            &self,
+            event_ids: Vec<String>,
+            error_message: Option<String>,
+            error_code: Option<String>,
+        ) -> Result<(), String> {
+            self.inner
+                .mark_outbox_dead(event_ids, error_message, error_code)
+                .await
+        }
+        async fn mark_outbox_sent(&self, event_ids: Vec<String>) -> Result<(), String> {
+            self.inner.mark_outbox_sent(event_ids).await
+        }
+        async fn schedule_outbox_retry(
+            &self,
+            event_ids: Vec<String>,
+            delay_seconds: i64,
+            error_message: Option<String>,
+            error_code: Option<String>,
+        ) -> Result<(), String> {
+            self.inner
+                .schedule_outbox_retry(event_ids, delay_seconds, error_message, error_code)
+                .await
+        }
+        async fn mark_push_completed(&self) -> Result<(), String> {
+            self.inner.mark_push_completed().await
+        }
+        async fn has_pending_outbox(&self) -> Result<bool, String> {
+            self.inner.has_pending_outbox().await
+        }
+        async fn next_outbox_retry_at(&self) -> Result<Option<String>, String> {
+            self.inner.next_outbox_retry_at().await
+        }
+        async fn known_outbox_event_ids(
+            &self,
+            event_ids: Vec<String>,
+        ) -> Result<std::collections::HashSet<String>, String> {
+            self.inner.known_outbox_event_ids(event_ids).await
+        }
+    }
+
+    #[async_trait]
+    impl ReplayStore for BatchFallbackPorts {
+        async fn acquire_cycle_lock(&self) -> Result<i64, String> {
+            self.inner.acquire_cycle_lock().await
+        }
+        async fn verify_cycle_lock(&self, lock_version: i64) -> Result<bool, String> {
+            self.inner.verify_cycle_lock(lock_version).await
+        }
+        async fn get_cursor(&self) -> Result<i64, String> {
+            self.inner.get_cursor().await
+        }
+        async fn set_cursor(&self, cursor: i64) -> Result<(), String> {
+            self.inner.set_cursor(cursor).await
+        }
+        async fn apply_remote_events_lww_batch(
+            &self,
+            _events: Vec<ReplayEvent>,
+        ) -> Result<usize, String> {
+            Err(self.batch_error.clone())
+        }
+        async fn apply_remote_event_lww(&self, event: ReplayEvent) -> Result<bool, String> {
+            self.inner
+                .per_event_apply_calls
+                .fetch_add(1, Ordering::SeqCst);
+            if self.fail_event_id.as_deref() == Some(event.event_id.as_str()) {
+                return Err("FOREIGN KEY constraint failed".to_string());
+            }
+            self.inner.applied_events.lock().await.push(event);
+            Ok(true)
+        }
+        async fn mark_pull_completed(&self) -> Result<(), String> {
+            self.inner.mark_pull_completed().await
+        }
+        async fn mark_cycle_outcome(
+            &self,
+            status: String,
+            duration_ms: i64,
+            next_retry_at: Option<String>,
+        ) -> Result<(), String> {
+            self.inner
+                .mark_cycle_outcome(status, duration_ms, next_retry_at)
+                .await
+        }
+        async fn mark_engine_error(&self, message: String) -> Result<(), String> {
+            self.inner.mark_engine_error(message).await
+        }
+        async fn prune_sync_outbox(
+            &self,
+            sent_before: chrono::DateTime<chrono::Utc>,
+            dead_before: chrono::DateTime<chrono::Utc>,
+        ) -> Result<usize, String> {
+            self.inner.prune_sync_outbox(sent_before, dead_before).await
+        }
+        async fn prune_applied_events_up_to_seq(&self, seq: i64) -> Result<(), String> {
+            self.inner.prune_applied_events_up_to_seq(seq).await
+        }
+        async fn get_engine_status(
+            &self,
+        ) -> Result<wealthfolio_core::sync::SyncEngineStatus, String> {
+            self.inner.get_engine_status().await
+        }
+    }
+
+    #[async_trait]
+    impl SyncTransport for BatchFallbackPorts {
+        async fn get_events_cursor(
+            &self,
+            token: &str,
+            device_id: &str,
+        ) -> Result<crate::SyncCursorResponse, TransportError> {
+            self.inner.get_events_cursor(token, device_id).await
+        }
+        async fn push_events(
+            &self,
+            token: &str,
+            device_id: &str,
+            request: SyncPushRequest,
+        ) -> Result<crate::SyncPushResponse, TransportError> {
+            self.inner.push_events(token, device_id, request).await
+        }
+        async fn pull_events(
+            &self,
+            token: &str,
+            device_id: &str,
+            from_cursor: Option<i64>,
+            limit: Option<i64>,
+        ) -> Result<crate::SyncPullResponse, TransportError> {
+            self.inner
+                .pull_events(token, device_id, from_cursor, limit)
+                .await
+        }
+        async fn get_reconcile_ready_state(
+            &self,
+            token: &str,
+            device_id: &str,
+        ) -> Result<crate::ReconcileReadyStateResponse, TransportError> {
+            self.inner.get_reconcile_ready_state(token, device_id).await
+        }
+    }
+
+    #[async_trait]
+    impl CredentialStore for BatchFallbackPorts {
+        fn has_cloud_session(&self) -> Result<bool, String> {
+            self.inner.has_cloud_session()
+        }
+        fn get_sync_identity(&self) -> Option<SyncIdentity> {
+            self.inner.get_sync_identity()
+        }
+        async fn get_access_token(&self) -> Result<String, String> {
+            self.inner.get_access_token().await
+        }
+        async fn get_sync_state(&self) -> Result<SyncState, String> {
+            self.inner.get_sync_state().await
+        }
+        async fn persist_device_config(&self, identity: &SyncIdentity, trust_state: &str) {
+            self.inner
+                .persist_device_config(identity, trust_state)
+                .await
+        }
+        fn encrypt_sync_payload(
+            &self,
+            plaintext_payload: &str,
+            identity: &SyncIdentity,
+            aad: &crate::event_envelope::EventEnvelopeAad<'_>,
+        ) -> Result<String, String> {
+            self.inner
+                .encrypt_sync_payload(plaintext_payload, identity, aad)
+        }
+        fn decrypt_sync_payload(
+            &self,
+            event: &crate::SyncEvent,
+            identity: &SyncIdentity,
+        ) -> Result<crate::event_envelope::DecryptedEventPayload, String> {
+            self.inner.decrypt_sync_payload(event, identity)
+        }
+    }
+
+    #[tokio::test]
+    async fn non_transient_batch_replay_error_falls_back_per_event_and_parks_culprit() {
+        let mut inner = TestPorts::new(Some(ready_identity()), Ok(SyncState::Ready));
+        inner.reconcile_response.action = "PULL_TAIL".to_string();
+        inner.reconcile_response.cursor = Some(12);
+        inner
+            .pull_responses
+            .lock()
+            .await
+            .push_back(crate::SyncPullResponse {
+                from: 0,
+                to: 12,
+                next_cursor: 12,
+                has_more: false,
+                gc_watermark: None,
+                latest_snapshot_seq: None,
+                events: vec![
+                    pull_event(
+                        "evt-healthy-11",
+                        "account",
+                        "account.create.v1",
+                        "acc-11",
+                        11,
+                        "{\"id\":\"acc-11\"}",
+                    ),
+                    pull_event(
+                        "evt-bad-12",
+                        "account",
+                        "account.create.v1",
+                        "acc-12",
+                        12,
+                        "{\"id\":\"acc-12\"}",
+                    ),
+                ],
+            });
+
+        let ports = BatchFallbackPorts {
+            inner,
+            batch_error: "Local data has foreign key violations (pre-existing orphan)".to_string(),
+            fail_event_id: Some("evt-bad-12".to_string()),
+        };
+
+        let result = run_sync_cycle(&ports, false).await.expect("cycle succeeds");
+        assert_eq!(result.status, "ok");
+        assert_eq!(result.cursor, 12);
+        assert_eq!(result.pulled_count, 1);
+        assert_eq!(ports.inner.applied_events.lock().await.len(), 1);
+        assert_eq!(
+            ports.inner.applied_events.lock().await[0].event_id,
+            "evt-healthy-11"
+        );
+    }
+
+    #[tokio::test]
+    async fn transient_batch_replay_error_aborts_without_advancing_cursor() {
+        let mut inner = TestPorts::new(Some(ready_identity()), Ok(SyncState::Ready));
+        inner.reconcile_response.action = "PULL_TAIL".to_string();
+        inner.reconcile_response.cursor = Some(12);
+        inner
+            .pull_responses
+            .lock()
+            .await
+            .push_back(single_event_pull_response(
+                12,
+                pull_event(
+                    "evt-busy-11",
+                    "account",
+                    "account.create.v1",
+                    "acc-11",
+                    11,
+                    "{\"id\":\"acc-11\"}",
+                ),
+            ));
+
+        let ports = BatchFallbackPorts {
+            inner,
+            batch_error: "database is locked (SQLITE_BUSY)".to_string(),
+            fail_event_id: None,
+        };
+
+        let result = run_sync_cycle(&ports, false)
+            .await
+            .expect("cycle returns replay_error");
+        assert_eq!(result.status, "replay_error");
+        assert_eq!(result.cursor, 0);
+        assert!(ports.inner.set_cursor_calls.lock().await.is_empty());
+    }
+
+    #[tokio::test]
+    async fn background_loop_stops_when_server_reports_device_revoked() {
+        let mut ports = TestPorts::new(Some(ready_identity()), Ok(SyncState::Ready));
+        ports.reconcile_error = Some(TransportError {
+            message: "Device has been revoked".to_string(),
+            retry_class: ApiRetryClass::Permanent,
+            error_code: Some(crate::error::DEVICE_REVOKED.to_string()),
+            details: None,
+        });
+        let ports = Arc::new(ports);
+        let runtime = Arc::new(DeviceSyncRuntimeState::new());
+
+        runtime.ensure_background_started(Arc::clone(&ports)).await;
+        wait_for_background_stopped(runtime.as_ref(), 2_000).await;
+
+        assert_eq!(
+            ports.cycle_outcomes.lock().await.as_slice(),
+            ["device_revoked"]
+        );
+        assert_eq!(
+            ports.persisted_trust_states.lock().await.as_slice(),
+            ["untrusted"]
+        );
+    }
+
+    #[tokio::test]
+    async fn background_loop_stops_on_device_revoked_even_when_outcome_persist_fails() {
+        let mut ports = TestPorts::new(Some(ready_identity()), Ok(SyncState::Ready));
+        ports.fail_mark_cycle_outcome = true;
+        ports.reconcile_error = Some(TransportError {
+            message: "Device has been revoked".to_string(),
+            retry_class: ApiRetryClass::Permanent,
+            error_code: Some(crate::error::DEVICE_REVOKED.to_string()),
+            details: None,
+        });
+        let ports = Arc::new(ports);
+        let runtime = Arc::new(DeviceSyncRuntimeState::new());
+
+        runtime.ensure_background_started(Arc::clone(&ports)).await;
+        wait_for_background_stopped(runtime.as_ref(), 2_000).await;
+
+        assert_eq!(
+            ports.persisted_trust_states.lock().await.as_slice(),
+            ["untrusted"]
+        );
+    }
+
+    #[tokio::test]
+    async fn replays_self_originated_events_missing_from_local_outbox_and_skips_known_ones() {
+        let mut ports = TestPorts::new(Some(ready_identity()), Ok(SyncState::Ready));
+        ports.cursor = 100;
+        ports.reconcile_response.action = "PULL_TAIL".to_string();
+        ports.reconcile_response.cursor = Some(102);
+
+        // Simulate one event still in local outbox (normal cycle) and one absent
+        // (lost when restoring an older snapshot at seq 100).
+        let mut known_sent = outbox_event("evt-self-known", "acc-known", 1);
+        known_sent.sent = true;
+        known_sent.status = wealthfolio_core::sync::SyncOutboxStatus::Sent;
+        ports.pending_outbox.lock().await.push(known_sent);
+
+        let mut self_known_remote = pull_event(
+            "evt-self-known",
+            "account",
+            "account.update.v8",
+            "acc-known",
+            101,
+            r#"{"id":"acc-known","name":"Already local"}"#,
+        );
+        self_known_remote.device_id = "device-local".to_string();
+
+        let mut self_after_restore = pull_event(
+            "evt-self-lost",
+            "account",
+            "account.update.v8",
+            "acc-lost",
+            102,
+            r#"{"id":"acc-lost","name":"Recovered after restore"}"#,
+        );
+        self_after_restore.device_id = "device-local".to_string();
+
+        ports
+            .pull_responses
+            .lock()
+            .await
+            .push_back(crate::SyncPullResponse {
+                from: 100,
+                to: 102,
+                next_cursor: 102,
+                has_more: false,
+                events: vec![self_known_remote, self_after_restore],
+                gc_watermark: Some(0),
+                latest_snapshot_seq: Some(100),
+            });
+
+        let result = run_sync_cycle(&ports, false).await.expect("cycle");
+        assert_eq!(result.status, "ok");
+        assert_eq!(result.cursor, 102);
+        assert_eq!(result.pulled_count, 1);
+
+        let applied = ports.applied_events.lock().await;
+        assert_eq!(applied.len(), 1);
+        assert_eq!(applied[0].event_id, "evt-self-lost");
+    }
+
+    fn real_crypto_identity() -> (SyncIdentity, String) {
+        let root_key = crate::crypto::generate_root_key();
+        (
+            SyncIdentity {
+                device_id: Some("device-local".to_string()),
+                root_key: Some(root_key.clone()),
+                key_version: Some(1),
+            },
+            root_key,
+        )
+    }
+
+    /// Test wrapper that delegates storage and transport to `TestPorts` while
+    /// intentionally inheriting the production `CredentialStore::encrypt_sync_payload`
+    /// and `CredentialStore::decrypt_sync_payload` default implementations directly.
+    struct RealCryptoPorts(TestPorts);
+
+    #[async_trait]
+    impl OutboxStore for RealCryptoPorts {
+        async fn list_pending_outbox(
+            &self,
+            limit: i64,
+        ) -> Result<Vec<wealthfolio_core::sync::SyncOutboxEvent>, String> {
+            self.0.list_pending_outbox(limit).await
+        }
+        async fn mark_outbox_dead(
+            &self,
+            event_ids: Vec<String>,
+            error_message: Option<String>,
+            error_code: Option<String>,
+        ) -> Result<(), String> {
+            self.0
+                .mark_outbox_dead(event_ids, error_message, error_code)
+                .await
+        }
+        async fn mark_outbox_sent(&self, event_ids: Vec<String>) -> Result<(), String> {
+            self.0.mark_outbox_sent(event_ids).await
+        }
+        async fn schedule_outbox_retry(
+            &self,
+            event_ids: Vec<String>,
+            delay_seconds: i64,
+            error_message: Option<String>,
+            error_code: Option<String>,
+        ) -> Result<(), String> {
+            self.0
+                .schedule_outbox_retry(event_ids, delay_seconds, error_message, error_code)
+                .await
+        }
+        async fn mark_push_completed(&self) -> Result<(), String> {
+            self.0.mark_push_completed().await
+        }
+        async fn has_pending_outbox(&self) -> Result<bool, String> {
+            self.0.has_pending_outbox().await
+        }
+        async fn next_outbox_retry_at(&self) -> Result<Option<String>, String> {
+            self.0.next_outbox_retry_at().await
+        }
+        async fn known_outbox_event_ids(
+            &self,
+            event_ids: Vec<String>,
+        ) -> Result<std::collections::HashSet<String>, String> {
+            self.0.known_outbox_event_ids(event_ids).await
+        }
+    }
+
+    #[async_trait]
+    impl ReplayStore for RealCryptoPorts {
+        async fn acquire_cycle_lock(&self) -> Result<i64, String> {
+            self.0.acquire_cycle_lock().await
+        }
+        async fn verify_cycle_lock(&self, lock_version: i64) -> Result<bool, String> {
+            self.0.verify_cycle_lock(lock_version).await
+        }
+        async fn get_cursor(&self) -> Result<i64, String> {
+            self.0.get_cursor().await
+        }
+        async fn set_cursor(&self, cursor: i64) -> Result<(), String> {
+            self.0.set_cursor(cursor).await
+        }
+        async fn apply_remote_events_lww_batch(
+            &self,
+            events: Vec<ReplayEvent>,
+        ) -> Result<usize, String> {
+            self.0.apply_remote_events_lww_batch(events).await
+        }
+        async fn apply_remote_event_lww(&self, event: ReplayEvent) -> Result<bool, String> {
+            self.0.apply_remote_event_lww(event).await
+        }
+        async fn mark_pull_completed(&self) -> Result<(), String> {
+            self.0.mark_pull_completed().await
+        }
+        async fn mark_cycle_outcome(
+            &self,
+            status: String,
+            duration_ms: i64,
+            next_retry_at: Option<String>,
+        ) -> Result<(), String> {
+            self.0
+                .mark_cycle_outcome(status, duration_ms, next_retry_at)
+                .await
+        }
+        async fn mark_engine_error(&self, message: String) -> Result<(), String> {
+            self.0.mark_engine_error(message).await
+        }
+        async fn prune_sync_outbox(
+            &self,
+            sent_before: chrono::DateTime<chrono::Utc>,
+            dead_before: chrono::DateTime<chrono::Utc>,
+        ) -> Result<usize, String> {
+            self.0.prune_sync_outbox(sent_before, dead_before).await
+        }
+        async fn prune_applied_events_up_to_seq(&self, seq: i64) -> Result<(), String> {
+            self.0.prune_applied_events_up_to_seq(seq).await
+        }
+        async fn get_engine_status(&self) -> Result<SyncEngineStatus, String> {
+            self.0.get_engine_status().await
+        }
+        async fn on_pull_complete(&self, pulled_count: usize) -> Result<(), String> {
+            self.0.on_pull_complete(pulled_count).await
+        }
+    }
+
+    #[async_trait]
+    impl SyncTransport for RealCryptoPorts {
+        async fn get_events_cursor(
+            &self,
+            token: &str,
+            device_id: &str,
+        ) -> Result<crate::SyncCursorResponse, TransportError> {
+            self.0.get_events_cursor(token, device_id).await
+        }
+        async fn push_events(
+            &self,
+            token: &str,
+            device_id: &str,
+            request: SyncPushRequest,
+        ) -> Result<crate::SyncPushResponse, TransportError> {
+            self.0.push_events(token, device_id, request).await
+        }
+        async fn pull_events(
+            &self,
+            token: &str,
+            device_id: &str,
+            from_cursor: Option<i64>,
+            limit: Option<i64>,
+        ) -> Result<crate::SyncPullResponse, TransportError> {
+            self.0
+                .pull_events(token, device_id, from_cursor, limit)
+                .await
+        }
+        async fn get_reconcile_ready_state(
+            &self,
+            token: &str,
+            device_id: &str,
+        ) -> Result<crate::ReconcileReadyStateResponse, TransportError> {
+            self.0.get_reconcile_ready_state(token, device_id).await
+        }
+    }
+
+    #[async_trait]
+    impl CredentialStore for RealCryptoPorts {
+        fn has_cloud_session(&self) -> Result<bool, String> {
+            self.0.has_cloud_session()
+        }
+        fn get_sync_identity(&self) -> Option<SyncIdentity> {
+            self.0.get_sync_identity()
+        }
+        async fn get_access_token(&self) -> Result<String, String> {
+            self.0.get_access_token().await
+        }
+        async fn get_sync_state(&self) -> Result<SyncState, String> {
+            self.0.get_sync_state().await
+        }
+        async fn persist_device_config(&self, identity: &SyncIdentity, trust_state: &str) {
+            self.0.persist_device_config(identity, trust_state).await
+        }
+    }
+
+    fn seal_pull_event_v1(root_key: &str, mut event: crate::SyncEvent) -> crate::SyncEvent {
+        event.payload = crate::event_envelope::encrypt_event_payload_v1(
+            root_key,
+            event.payload_key_version,
+            &event.payload,
+        )
+        .expect("v1 seal");
+        event
+    }
+
+    fn seal_pull_event_v2(root_key: &str, mut event: crate::SyncEvent) -> crate::SyncEvent {
+        let aad = crate::event_envelope::EventEnvelopeAad::from_sync_event(&event);
+        event.payload =
+            crate::event_envelope::encrypt_event_payload_v2(root_key, &aad, &event.payload)
+                .expect("v2 seal");
+        event
+    }
+
+    #[tokio::test]
+    async fn real_crypto_dual_read_applies_mixed_v1_and_wf_ev2_with_cloud_timestamp_normalization()
+    {
+        let (identity, root_key) = real_crypto_identity();
+        let mut inner = TestPorts::new(Some(identity), Ok(SyncState::Ready));
+        inner.reconcile_response.action = "PULL_TAIL".to_string();
+        inner.reconcile_response.cursor = Some(2);
+
+        let v1_event = seal_pull_event_v1(
+            &root_key,
+            pull_event(
+                "evt-v1",
+                "account",
+                "account.update.v8",
+                "acc-v1",
+                1,
+                r#"{"id":"acc-v1","name":"Legacy V1"}"#,
+            ),
+        );
+
+        // Encrypt wf-ev2 using Rust's nanosecond `+00:00` timestamp, then deliver
+        // Cloud's normalized UTC millisecond `...sssZ` timestamp on pull.
+        let mut v2_producer = pull_event(
+            "evt-v2",
+            "account",
+            "account.update.v8",
+            "acc-v2",
+            2,
+            r#"{"id":"acc-v2","name":"Authenticated V2"}"#,
+        );
+        v2_producer.client_timestamp = "2026-04-29T12:00:00.123999999+00:00".to_string();
+        let mut v2_delivered = seal_pull_event_v2(&root_key, v2_producer);
+        v2_delivered.client_timestamp = "2026-04-29T12:00:00.123Z".to_string();
+
+        inner
+            .pull_responses
+            .lock()
+            .await
+            .push_back(crate::SyncPullResponse {
+                from: 0,
+                to: 2,
+                next_cursor: 2,
+                has_more: false,
+                events: vec![v1_event, v2_delivered],
+                gc_watermark: Some(0),
+                latest_snapshot_seq: None,
+            });
+
+        let ports = RealCryptoPorts(inner);
+        let result = run_sync_cycle(&ports, false).await.expect("cycle");
+        assert_eq!(result.status, "ok");
+        assert_eq!(result.cursor, 2);
+        assert_eq!(result.pulled_count, 2);
+        assert_eq!(ports.0.set_cursor_calls.lock().await.as_slice(), [2]);
+
+        let applied = ports.0.applied_events.lock().await;
+        assert_eq!(applied.len(), 2);
+        assert_eq!(applied[0].event_id, "evt-v1");
+        assert_eq!(applied[1].event_id, "evt-v2");
+        assert_eq!(applied[1].client_timestamp, "2026-04-29T12:00:00.123Z");
+        assert_eq!(applied[1].payload["name"], "Authenticated V2");
+    }
+
+    #[tokio::test]
+    async fn real_crypto_wf_ev2_lww_uses_authenticated_canonical_timestamp() {
+        let (identity, root_key) = real_crypto_identity();
+        let local_timestamp = "2026-04-29T13:00:00Z";
+        let local_event_id = "evt-local";
+
+        let mut producer = pull_event(
+            "evt-remote-v2",
+            "account",
+            "account.update.v8",
+            "acc-lww",
+            1,
+            r#"{"id":"acc-lww","name":"Older Remote Edit"}"#,
+        );
+        producer.client_timestamp = "2026-04-29T12:00:00.123Z".to_string();
+        let sealed = seal_pull_event_v2(&root_key, producer);
+
+        // All four representations denote 12:00:00.123Z (1 hour older than local 13:00:00Z).
+        // Without forwarding the canonical authenticated timestamp into ReplayEvent, `+02` and
+        // `+0200` fail strict RFC3339 parsing in `should_apply_lww` and win via lexical fallback.
+        for delivered_ts in [
+            "2026-04-29T12:00:00.123Z",
+            "2026-04-29T14:00:00.123+02:00",
+            "2026-04-29T14:00:00.123+02",
+            "2026-04-29T14:00:00.123+0200",
+        ] {
+            let mut inner = TestPorts::new(Some(identity.clone()), Ok(SyncState::Ready));
+            inner.reconcile_response.action = "PULL_TAIL".to_string();
+            inner.reconcile_response.cursor = Some(1);
+
+            let mut delivered = sealed.clone();
+            delivered.client_timestamp = delivered_ts.to_string();
+            inner
+                .pull_responses
+                .lock()
+                .await
+                .push_back(single_event_pull_response(1, delivered));
+
+            let ports = RealCryptoPorts(inner);
+            let result = run_sync_cycle(&ports, false).await.expect("cycle");
+            assert_eq!(result.status, "ok", "timestamp {delivered_ts}");
+
+            let applied = ports.0.applied_events.lock().await;
+            assert_eq!(applied.len(), 1);
+            assert_eq!(
+                applied[0].client_timestamp, "2026-04-29T12:00:00.123Z",
+                "wf-ev2 replay must forward canonical UTC millis for {delivered_ts}"
+            );
+            assert!(
+                !wealthfolio_core::sync::should_apply_lww(
+                    local_timestamp,
+                    local_event_id,
+                    &applied[0].client_timestamp,
+                    &applied[0].event_id,
+                ),
+                "older authenticated remote edit must not beat newer local edit for {delivered_ts}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn real_crypto_wf_ev2_invalid_timestamp_error_does_not_echo_untrusted_input() {
+        let (identity, root_key) = real_crypto_identity();
+        let mut inner = TestPorts::new(Some(identity.clone()), Ok(SyncState::Ready));
+        inner.reconcile_response.action = "PULL_TAIL".to_string();
+        inner.reconcile_response.cursor = Some(1);
+
+        let mut event = seal_pull_event_v2(
+            &root_key,
+            pull_event(
+                "evt-bad-ts",
+                "account",
+                "account.update.v8",
+                "acc-1",
+                1,
+                r#"{"id":"acc-1","name":"Checking"}"#,
+            ),
+        );
+        event.client_timestamp = "UNTRUSTED_REMOTE_MARKER_98765".to_string();
+        inner
+            .pull_responses
+            .lock()
+            .await
+            .push_back(single_event_pull_response(1, event));
+
+        let ports = RealCryptoPorts(inner);
+        let result = run_sync_cycle(&ports, false).await.expect("cycle");
+        assert_eq!(result.status, "replay_error");
+        assert_eq!(result.cursor, 0);
+
+        let errors = ports.0.engine_errors.lock().await;
+        assert_eq!(errors.len(), 1);
+        assert!(
+            !errors[0].contains("UNTRUSTED_REMOTE_MARKER_98765"),
+            "engine error must not persist arbitrary remote timestamp input: {}",
+            errors[0]
+        );
+        assert!(
+            !errors[0].contains("evt-bad-ts"),
+            "engine error must not persist non-UUID remote event_id: {}",
+            errors[0]
+        );
+
+        // Valid UUID event IDs are still included for diagnostics.
+        let valid_uuid = "019b606a-e90b-76a3-94ef-f719b67faa90";
+        let mut inner_uuid = TestPorts::new(Some(identity), Ok(SyncState::Ready));
+        inner_uuid.reconcile_response.action = "PULL_TAIL".to_string();
+        inner_uuid.reconcile_response.cursor = Some(1);
+        let mut uuid_event = seal_pull_event_v2(
+            &root_key,
+            pull_event(
+                valid_uuid,
+                "account",
+                "account.update.v8",
+                "acc-1",
+                1,
+                r#"{"id":"acc-1","name":"Checking"}"#,
+            ),
+        );
+        uuid_event.entity_id = "acc-tampered".to_string();
+        inner_uuid
+            .pull_responses
+            .lock()
+            .await
+            .push_back(single_event_pull_response(1, uuid_event));
+
+        let ports_uuid = RealCryptoPorts(inner_uuid);
+        let res = run_sync_cycle(&ports_uuid, false).await.expect("cycle");
+        assert_eq!(res.status, "replay_error");
+        let uuid_errors = ports_uuid.0.engine_errors.lock().await;
+        assert!(uuid_errors[0].contains(valid_uuid), "{}", uuid_errors[0]);
+    }
+
+    #[tokio::test]
+    async fn real_crypto_unsupported_wf_ev_version_triggers_update_required_without_moving_cursor()
+    {
+        let (identity, root_key) = real_crypto_identity();
+        let mut inner = TestPorts::new(Some(identity), Ok(SyncState::Ready));
+        inner.reconcile_response.action = "PULL_TAIL".to_string();
+        inner.reconcile_response.cursor = Some(2);
+
+        let page1_valid = seal_pull_event_v2(
+            &root_key,
+            pull_event(
+                "019b606a-e90b-76a3-94ef-f719b67faa91",
+                "account",
+                "account.update.v8",
+                "acc-p1",
+                1,
+                r#"{"id":"acc-p1","name":"Page 1"}"#,
+            ),
+        );
+        let page2_future_envelope = pull_event(
+            "019b606a-e90b-76a3-94ef-f719b67faa92",
+            "account",
+            "account.update.v8",
+            "acc-p2",
+            2,
+            "wf-ev3:AAAA",
+        );
+
+        {
+            let mut responses = inner.pull_responses.lock().await;
+            responses.push_back(crate::SyncPullResponse {
+                from: 0,
+                to: 1,
+                next_cursor: 1,
+                has_more: true,
+                events: vec![page1_valid],
+                gc_watermark: Some(0),
+                latest_snapshot_seq: None,
+            });
+            responses.push_back(crate::SyncPullResponse {
+                from: 1,
+                to: 2,
+                next_cursor: 2,
+                has_more: false,
+                events: vec![page2_future_envelope],
+                gc_watermark: Some(0),
+                latest_snapshot_seq: None,
+            });
+        }
+
+        let ports = RealCryptoPorts(inner);
+        let result = run_sync_cycle(&ports, false).await.expect("cycle");
+        assert_eq!(result.status, "update_required");
+        assert_eq!(result.cursor, 1);
+        assert_eq!(result.pulled_count, 1);
+        assert_eq!(ports.0.set_cursor_calls.lock().await.as_slice(), [1]);
+        assert_eq!(ports.0.pull_complete_counts.lock().await.as_slice(), [1]);
+
+        let retry_at = ports
+            .0
+            .last_cycle_retry_at
+            .lock()
+            .await
+            .clone()
+            .expect("update_required retry_at");
+        let wait_ms = millis_until_rfc3339(&retry_at).expect("valid retry_at");
+        assert!(
+            wait_ms > (UPDATE_REQUIRED_RETRY_SECS as u64 - 60) * 1000,
+            "expected ~6h update_required retry, got {}ms",
+            wait_ms
+        );
+    }
+
+    #[tokio::test]
+    async fn real_crypto_wf_ev2_authenticates_before_self_event_skip() {
+        let (identity, root_key) = real_crypto_identity();
+        let mut inner = TestPorts::new(Some(identity), Ok(SyncState::Ready));
+        inner.cursor = 10;
+        inner.reconcile_response.action = "PULL_TAIL".to_string();
+        inner.reconcile_response.cursor = Some(11);
+
+        // Local device knows `evt-known` in its outbox.
+        let mut known_sent = outbox_event("evt-known", "acc-known", 1);
+        known_sent.sent = true;
+        known_sent.status = wealthfolio_core::sync::SyncOutboxStatus::Sent;
+        inner.pending_outbox.lock().await.push(known_sent);
+
+        // Peer authored a genuine wf-ev2 event under `device-remote` / `evt-peer`.
+        let mut peer_event = seal_pull_event_v2(
+            &root_key,
+            pull_event(
+                "evt-peer",
+                "account",
+                "account.update.v8",
+                "acc-peer",
+                11,
+                r#"{"id":"acc-peer","name":"Peer Edit"}"#,
+            ),
+        );
+        // Compromised server rewrites device_id + event_id to trick local device into
+        // skipping it as a known self-originated event.
+        peer_event.device_id = "device-local".to_string();
+        peer_event.event_id = "evt-known".to_string();
+
+        inner
+            .pull_responses
+            .lock()
+            .await
+            .push_back(single_event_pull_response(11, peer_event));
+
+        let ports = RealCryptoPorts(inner);
+        let result = run_sync_cycle(&ports, false).await.expect("cycle");
+        assert_eq!(result.status, "replay_error");
+        assert_eq!(result.cursor, 10);
+        assert!(ports.0.applied_events.lock().await.is_empty());
+        assert!(ports.0.set_cursor_calls.lock().await.is_empty());
+    }
+
+    #[tokio::test]
+    async fn real_crypto_stripped_wf_ev2_prefix_cannot_bypass_via_self_event_skip() {
+        let (identity, root_key) = real_crypto_identity();
+        let mut inner = TestPorts::new(Some(identity), Ok(SyncState::Ready));
+        inner.cursor = 10;
+        inner.reconcile_response.action = "PULL_TAIL".to_string();
+        inner.reconcile_response.cursor = Some(11);
+
+        let mut known_sent = outbox_event("evt-known", "acc-known", 1);
+        known_sent.sent = true;
+        known_sent.status = wealthfolio_core::sync::SyncOutboxStatus::Sent;
+        inner.pending_outbox.lock().await.push(known_sent);
+
+        let mut peer_event = seal_pull_event_v2(
+            &root_key,
+            pull_event(
+                "evt-peer",
+                "account",
+                "account.update.v8",
+                "acc-peer",
+                11,
+                r#"{"id":"acc-peer","name":"Peer Edit"}"#,
+            ),
+        );
+        // Attacker strips `wf-ev2:` AND spoofs `(device_id, event_id)` to a known self event.
+        peer_event.payload = peer_event
+            .payload
+            .strip_prefix(crate::event_envelope::EVENT_ENVELOPE_V2_PREFIX)
+            .expect("v2 prefix")
+            .to_string();
+        peer_event.device_id = "device-local".to_string();
+        peer_event.event_id = "evt-known".to_string();
+
+        inner
+            .pull_responses
+            .lock()
+            .await
+            .push_back(single_event_pull_response(11, peer_event));
+
+        let ports = RealCryptoPorts(inner);
+        let result = run_sync_cycle(&ports, false).await.expect("cycle");
+        assert_eq!(result.status, "replay_error");
+        assert_eq!(result.cursor, 10);
+        assert!(ports.0.set_cursor_calls.lock().await.is_empty());
+    }
+
+    #[tokio::test]
+    async fn real_crypto_wf_ev2_authenticates_before_unknown_entity_and_snapshot_skips() {
+        let (identity, root_key) = real_crypto_identity();
+
+        // 1. Valid wf-ev2 unknown-entity event authenticates and skips cleanly.
+        let mut inner_valid = TestPorts::new(Some(identity.clone()), Ok(SyncState::Ready));
+        inner_valid.reconcile_response.action = "PULL_TAIL".to_string();
+        inner_valid.reconcile_response.cursor = Some(1);
+        let valid_unknown = seal_pull_event_v2(
+            &root_key,
+            pull_event(
+                "evt-future",
+                "future_entity",
+                "future_entity.create.v8",
+                "future-1",
+                1,
+                "not-json-future-format",
+            ),
+        );
+        inner_valid
+            .pull_responses
+            .lock()
+            .await
+            .push_back(single_event_pull_response(1, valid_unknown));
+
+        let ports_valid = RealCryptoPorts(inner_valid);
+        let res = run_sync_cycle(&ports_valid, false).await.expect("cycle");
+        assert_eq!(res.status, "ok");
+        assert_eq!(res.cursor, 1);
+        assert_eq!(res.pulled_count, 0);
+
+        // 2. Tampered wf-ev2 event relabeled as unknown entity MUST fail (no silent skip).
+        let mut inner_spoof_unknown = TestPorts::new(Some(identity.clone()), Ok(SyncState::Ready));
+        inner_spoof_unknown.reconcile_response.action = "PULL_TAIL".to_string();
+        inner_spoof_unknown.reconcile_response.cursor = Some(2);
+        let mut spoofed_unknown = seal_pull_event_v2(
+            &root_key,
+            pull_event(
+                "evt-real",
+                "account",
+                "account.update.v8",
+                "acc-1",
+                2,
+                r#"{"id":"acc-1","name":"Checking"}"#,
+            ),
+        );
+        spoofed_unknown.entity = "future_entity".to_string();
+        inner_spoof_unknown
+            .pull_responses
+            .lock()
+            .await
+            .push_back(single_event_pull_response(2, spoofed_unknown));
+
+        let ports_spoof_unknown = RealCryptoPorts(inner_spoof_unknown);
+        let res = run_sync_cycle(&ports_spoof_unknown, false)
+            .await
+            .expect("cycle");
+        assert_eq!(res.status, "replay_error");
+        assert_eq!(res.cursor, 0);
+        assert!(ports_spoof_unknown
+            .0
+            .set_cursor_calls
+            .lock()
+            .await
+            .is_empty());
+
+        // 3. Tampered wf-ev2 event relabeled as snapshot control event MUST fail.
+        let mut inner_spoof_snap = TestPorts::new(Some(identity), Ok(SyncState::Ready));
+        inner_spoof_snap.reconcile_response.action = "PULL_TAIL".to_string();
+        inner_spoof_snap.reconcile_response.cursor = Some(3);
+        let mut spoofed_snap = seal_pull_event_v2(
+            &root_key,
+            pull_event(
+                "evt-real-2",
+                "account",
+                "account.update.v8",
+                "acc-2",
+                3,
+                r#"{"id":"acc-2","name":"Savings"}"#,
+            ),
+        );
+        spoofed_snap.entity = "snapshot".to_string();
+        spoofed_snap.event_type = "snapshot.created.v1".to_string();
+        inner_spoof_snap
+            .pull_responses
+            .lock()
+            .await
+            .push_back(single_event_pull_response(3, spoofed_snap));
+
+        let ports_spoof_snap = RealCryptoPorts(inner_spoof_snap);
+        let res = run_sync_cycle(&ports_spoof_snap, false)
+            .await
+            .expect("cycle");
+        assert_eq!(res.status, "replay_error");
+        assert_eq!(res.cursor, 0);
+        assert!(ports_spoof_snap.0.set_cursor_calls.lock().await.is_empty());
+    }
+
+    #[tokio::test]
+    async fn real_crypto_valid_self_wf_ev2_skips_known_and_replays_missing_outbox() {
+        let (identity, root_key) = real_crypto_identity();
+        let mut inner = TestPorts::new(Some(identity), Ok(SyncState::Ready));
+        inner.cursor = 50;
+        inner.reconcile_response.action = "PULL_TAIL".to_string();
+        inner.reconcile_response.cursor = Some(52);
+
+        let mut known_sent = outbox_event("evt-self-v2-known", "acc-known", 1);
+        known_sent.sent = true;
+        known_sent.status = wealthfolio_core::sync::SyncOutboxStatus::Sent;
+        inner.pending_outbox.lock().await.push(known_sent);
+
+        let mut self_known = pull_event(
+            "evt-self-v2-known",
+            "account",
+            "account.update.v8",
+            "acc-known",
+            51,
+            r#"{"id":"acc-known","name":"Already local"}"#,
+        );
+        self_known.device_id = "device-local".to_string();
+        let self_known = seal_pull_event_v2(&root_key, self_known);
+
+        let mut self_lost = pull_event(
+            "evt-self-v2-lost",
+            "account",
+            "account.update.v8",
+            "acc-lost",
+            52,
+            r#"{"id":"acc-lost","name":"Recovered after restore"}"#,
+        );
+        self_lost.device_id = "device-local".to_string();
+        let self_lost = seal_pull_event_v2(&root_key, self_lost);
+
+        inner
+            .pull_responses
+            .lock()
+            .await
+            .push_back(crate::SyncPullResponse {
+                from: 50,
+                to: 52,
+                next_cursor: 52,
+                has_more: false,
+                events: vec![self_known, self_lost],
+                gc_watermark: Some(0),
+                latest_snapshot_seq: Some(50),
+            });
+
+        let ports = RealCryptoPorts(inner);
+        let result = run_sync_cycle(&ports, false).await.expect("cycle");
+        assert_eq!(result.status, "ok");
+        assert_eq!(result.cursor, 52);
+        assert_eq!(result.pulled_count, 1);
+
+        let applied = ports.0.applied_events.lock().await;
+        assert_eq!(applied.len(), 1);
+        assert_eq!(applied[0].event_id, "evt-self-v2-lost");
+    }
+
+    #[tokio::test]
+    async fn real_crypto_tampered_wf_ev2_aborts_entire_page_without_advancing_cursor() {
+        let (identity, root_key) = real_crypto_identity();
+        let mut inner = TestPorts::new(Some(identity), Ok(SyncState::Ready));
+        inner.cursor = 20;
+        inner.reconcile_response.action = "PULL_TAIL".to_string();
+        inner.reconcile_response.cursor = Some(22);
+
+        let valid = seal_pull_event_v2(
+            &root_key,
+            pull_event(
+                "evt-ok",
+                "account",
+                "account.update.v8",
+                "acc-ok",
+                21,
+                r#"{"id":"acc-ok","name":"Valid"}"#,
+            ),
+        );
+        let mut tampered = seal_pull_event_v2(
+            &root_key,
+            pull_event(
+                "evt-bad",
+                "account",
+                "account.update.v8",
+                "acc-bad",
+                22,
+                r#"{"id":"acc-bad","name":"Tampered"}"#,
+            ),
+        );
+        // Server tampers with client_timestamp to manipulate LWW ordering.
+        tampered.client_timestamp = "2099-01-01T00:00:00.000Z".to_string();
+
+        inner
+            .pull_responses
+            .lock()
+            .await
+            .push_back(crate::SyncPullResponse {
+                from: 20,
+                to: 22,
+                next_cursor: 22,
+                has_more: false,
+                events: vec![valid, tampered],
+                gc_watermark: Some(0),
+                latest_snapshot_seq: None,
+            });
+
+        let ports = RealCryptoPorts(inner);
+        let result = run_sync_cycle(&ports, false).await.expect("cycle");
+        assert_eq!(result.status, "replay_error");
+        assert_eq!(result.cursor, 20);
+        assert!(ports.0.applied_events.lock().await.is_empty());
+        assert!(ports.0.set_cursor_calls.lock().await.is_empty());
+    }
+
+    #[tokio::test]
+    async fn real_crypto_push_writes_wf_ev2_and_roundtrips_through_cloud_normalization() {
+        let (sender_identity, root_key) = real_crypto_identity();
+        let sender_inner = TestPorts::new(Some(sender_identity), Ok(SyncState::Ready));
+        let mut event = outbox_event("019b606a-e90b-76a3-94ef-f719b67faa90", "acc-push-1", 1);
+        // Match real SQLite outbox format (`Utc::now().to_rfc3339()` nanoseconds + `+00:00`).
+        event.client_timestamp = "2026-04-29T12:00:00.123999999+00:00".to_string();
+        event.payload = r#"{"id":"acc-push-1","name":"Checking"}"#.to_string();
+        sender_inner.pending_outbox.lock().await.push(event);
+
+        let sender = RealCryptoPorts(sender_inner);
+        let push_result = run_sync_cycle(&sender, false).await.expect("push cycle");
+        assert_eq!(push_result.status, "ok");
+
+        let pushed = sender.0.pushed_events.lock().await.clone();
+        assert_eq!(pushed.len(), 1);
+        let wire_pushed = &pushed[0];
+        assert!(
+            wire_pushed
+                .payload
+                .starts_with(crate::event_envelope::EVENT_ENVELOPE_V2_PREFIX),
+            "push must emit wf-ev2 authenticated payloads"
+        );
+        // Empty-AAD legacy decryption must fail even if the prefix is stripped.
+        let dek = crate::crypto::derive_dek(&root_key, 1).expect("dek");
+        let stripped = wire_pushed
+            .payload
+            .strip_prefix(crate::event_envelope::EVENT_ENVELOPE_V2_PREFIX)
+            .expect("wf-ev2 prefix");
+        assert!(crate::crypto::decrypt(&dek, stripped).is_err());
+
+        // Simulate Cloud normalizing `client_timestamp` via JS `Date.toISOString()`
+        // and delivering the pushed event to a peer device on the same root key.
+        let cloud_delivered = crate::SyncEvent {
+            event_id: wire_pushed.event_id.clone(),
+            device_id: wire_pushed.device_id.clone(),
+            event_type: wire_pushed.event_type.clone(),
+            entity: serde_json::to_string(&wire_pushed.entity)
+                .expect("serialize entity")
+                .trim_matches('"')
+                .to_string(),
+            entity_id: wire_pushed.entity_id.clone(),
+            client_timestamp: "2026-04-29T12:00:00.123Z".to_string(),
+            payload: wire_pushed.payload.clone(),
+            payload_key_version: wire_pushed.payload_key_version,
+            seq: 1,
+            user_id: "user-1".to_string(),
+            team_id: "team-1".to_string(),
+            server_timestamp: "2026-04-29T12:00:01.000Z".to_string(),
+        };
+
+        let peer_identity = SyncIdentity {
+            device_id: Some("019b606a-e90b-76a3-94ef-f719b67faa99".to_string()),
+            root_key: Some(root_key.clone()),
+            key_version: Some(1),
+        };
+        let mut peer_inner = TestPorts::new(Some(peer_identity.clone()), Ok(SyncState::Ready));
+        peer_inner.reconcile_response.action = "PULL_TAIL".to_string();
+        peer_inner.reconcile_response.cursor = Some(1);
+        peer_inner
+            .pull_responses
+            .lock()
+            .await
+            .push_back(single_event_pull_response(1, cloud_delivered.clone()));
+
+        let peer = RealCryptoPorts(peer_inner);
+        let pull_result = run_sync_cycle(&peer, false).await.expect("pull cycle");
+        assert_eq!(pull_result.status, "ok");
+        assert_eq!(pull_result.cursor, 1);
+        assert_eq!(pull_result.pulled_count, 1);
+        let applied = peer.0.applied_events.lock().await;
+        assert_eq!(applied.len(), 1);
+        assert_eq!(applied[0].event_id, wire_pushed.event_id);
+        assert_eq!(applied[0].client_timestamp, "2026-04-29T12:00:00.123Z");
+        assert_eq!(applied[0].payload["name"], "Checking");
+
+        // Tampering with metadata on the pushed event must fail authentication on the peer.
+        let mut tampered = cloud_delivered;
+        tampered.entity_id = "acc-hijacked".to_string();
+        let mut tampered_inner = TestPorts::new(Some(peer_identity), Ok(SyncState::Ready));
+        tampered_inner.reconcile_response.action = "PULL_TAIL".to_string();
+        tampered_inner.reconcile_response.cursor = Some(1);
+        tampered_inner
+            .pull_responses
+            .lock()
+            .await
+            .push_back(single_event_pull_response(1, tampered));
+
+        let tampered_peer = RealCryptoPorts(tampered_inner);
+        let tampered_result = run_sync_cycle(&tampered_peer, false)
+            .await
+            .expect("tampered cycle");
+        assert_eq!(tampered_result.status, "replay_error");
+        assert_eq!(tampered_result.cursor, 0);
+    }
+
+    #[test]
+    fn sync_entity_name_matches_serde_wire_name_for_aad_parity() {
+        // Direct-R2 push serializes `SyncEntity` via serde while AAD uses `sync_entity_name`.
+        // Verify they match identically so pushed segments and pulled manifests always verify.
+        let entities = [
+            SyncEntity::Account,
+            SyncEntity::Asset,
+            SyncEntity::Quote,
+            SyncEntity::AssetTaxonomyAssignment,
+            SyncEntity::Activity,
+            SyncEntity::BrokerActivityUserPatch,
+            SyncEntity::ActivityImportProfile,
+            SyncEntity::ImportTemplate,
+            SyncEntity::Goal,
+            SyncEntity::GoalPlan,
+            SyncEntity::GoalsAllocation,
+            SyncEntity::AiThread,
+            SyncEntity::AiMessage,
+            SyncEntity::AiThreadTag,
+            SyncEntity::ContributionLimit,
+            SyncEntity::ContributionLimitV2,
+            SyncEntity::Platform,
+            SyncEntity::Snapshot,
+            SyncEntity::CustomProvider,
+            SyncEntity::CustomTaxonomy,
+            SyncEntity::ImportRun,
+            SyncEntity::Portfolio,
+            SyncEntity::PortfolioAccount,
+            SyncEntity::AllocationTarget,
+            SyncEntity::AllocationTargetWeight,
+            SyncEntity::AllocationTargetConstraint,
+            SyncEntity::SpendingSetting,
+            SyncEntity::AppPreference,
+            SyncEntity::ActivityTaxonomyAssignment,
+            SyncEntity::SpendingActivitySplit,
+            SyncEntity::SpendingActivityEvent,
+            SyncEntity::SpendingCategorizationRule,
+            SyncEntity::SpendingPresetRuleDeletion,
+            SyncEntity::SpendingEvent,
+            SyncEntity::SpendingEventType,
+            SyncEntity::SpendingPayee,
+            SyncEntity::SpendingActivityPayee,
+            SyncEntity::SpendingPayeeMerge,
+            SyncEntity::SpendingSubscription,
+            SyncEntity::BudgetGroup,
+            SyncEntity::BudgetGroupAssignment,
+            SyncEntity::BudgetTarget,
+            SyncEntity::BudgetRolloverSetting,
+            SyncEntity::AddonStorage,
+            SyncEntity::AssetLogo,
+            SyncEntity::EntityImage,
+        ];
+        for entity in entities {
+            let wire_name = sync_entity_name(&entity);
+            let serde_name = serde_json::to_string(&entity).expect("serialize entity");
+            assert_eq!(serde_name.trim_matches('"'), wire_name);
+            assert_eq!(sync_entity_from_remote(wire_name), Some(entity));
+        }
+    }
+
+    #[tokio::test]
+    async fn real_crypto_page_two_tamper_preserves_page_one_cursor_and_notifies_pull_complete() {
+        let (identity, root_key) = real_crypto_identity();
+        let mut inner = TestPorts::new(Some(identity), Ok(SyncState::Ready));
+        inner.reconcile_response.action = "PULL_TAIL".to_string();
+        inner.reconcile_response.cursor = Some(2);
+
+        let page1_valid = seal_pull_event_v2(
+            &root_key,
+            pull_event(
+                "evt-p1",
+                "account",
+                "account.update.v8",
+                "acc-p1",
+                1,
+                r#"{"id":"acc-p1","name":"Page 1"}"#,
+            ),
+        );
+        let mut page2_tampered = seal_pull_event_v2(
+            &root_key,
+            pull_event(
+                "evt-p2",
+                "account",
+                "account.update.v8",
+                "acc-p2",
+                2,
+                r#"{"id":"acc-p2","name":"Page 2"}"#,
+            ),
+        );
+        page2_tampered.entity_id = "acc-hijacked".to_string();
+
+        {
+            let mut responses = inner.pull_responses.lock().await;
+            responses.push_back(crate::SyncPullResponse {
+                from: 0,
+                to: 1,
+                next_cursor: 1,
+                has_more: true,
+                events: vec![page1_valid],
+                gc_watermark: Some(0),
+                latest_snapshot_seq: None,
+            });
+            responses.push_back(crate::SyncPullResponse {
+                from: 1,
+                to: 2,
+                next_cursor: 2,
+                has_more: false,
+                events: vec![page2_tampered],
+                gc_watermark: Some(0),
+                latest_snapshot_seq: None,
+            });
+        }
+
+        let ports = RealCryptoPorts(inner);
+        let result = run_sync_cycle(&ports, false).await.expect("cycle");
+        assert_eq!(result.status, "replay_error");
+        assert_eq!(result.cursor, 1);
+        assert_eq!(result.pulled_count, 1);
+        assert_eq!(ports.0.set_cursor_calls.lock().await.as_slice(), [1]);
+        assert_eq!(ports.0.pull_complete_counts.lock().await.as_slice(), [1]);
     }
 }

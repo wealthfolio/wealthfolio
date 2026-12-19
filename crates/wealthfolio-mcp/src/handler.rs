@@ -279,6 +279,7 @@ mod tests {
         "commit_alternative_asset",
         "commit_categorization_rule",
         "commit_reviewed_categorization_rule",
+        "create_custom_provider",
     ];
 
     #[test]

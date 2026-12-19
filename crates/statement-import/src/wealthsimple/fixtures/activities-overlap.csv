@@ -1,0 +1,12 @@
+effective_date,effective_time,settlement_date,account_id,account_name,account_type,activity_type,activity_sub_type,description,direction,symbol,underlying symbol,name,currency,quantity,unit_price,commission,net_cash_amount
+2026-01-20,06:30:00,,WK0000001CAD,My TFSA,TFSA,Interest,-,Interest earned,,,,,CAD,0.85,,,0.85
+2026-01-22,16:10:00,,WK0000001CAD,My TFSA,TFSA,MoneyMovement,EFT,Withdrawal to linked bank,,,,,CAD,-200.00,,,-200.00
+2026-01-28,10:41:09,2026-01-29,WK0000001CAD,My TFSA,TFSA,Trade,SELL,Sold 2 shares of VFV,LONG,VFV,VFV,Vanguard S&P 500 Index ETF,CAD,-2,125.00,0,250.00
+2026-01-30,00:00:00,,WK0000002CAD,My RRSP,RRSP,ReturnOfCapital,-,Return of capital ACB entry only,LONG,ZWC,ZWC,BMO Canadian High Dividend Covered Call ETF,CAD,-1.50,,,-1.50
+2026-01-30,00:00:00,,WK0000002CAD,My RRSP,RRSP,NonCashDistribution,-,Non-cash distribution ACB entry only,LONG,ZWC,ZWC,BMO Canadian High Dividend Covered Call ETF,CAD,2.25,,,2.25
+2026-01-31,07:00:00,,WK0000001CAD,My TFSA,TFSA,Dividend,-,Dividend from VFV,,VFV,VFV,Vanguard S&P 500 Index ETF,CAD,1.10,,,1.10
+2026-02-02,09:00:00,,WK0000001CAD,My TFSA,TFSA,MoneyMovement,EFT,Deposit from linked bank,,,,,CAD,500.00,,,500.00
+2026-02-03,14:02:51,2026-02-04,WK0000001CAD,My TFSA,TFSA,Trade,BUY,Bought 3 shares of VFV,LONG,VFV,VFV,Vanguard S&P 500 Index ETF,CAD,3,126.00,0,-378.00
+2026-02-05,11:30:00,,WK0000001CAD,My TFSA,TFSA,FxExchange,-,Converted 50.00 USD to 68.40 CAD,,,,,USD,-50.00,,,-50.00
+2026-02-05,11:30:00,,WK0000001CAD,My TFSA,TFSA,FxExchange,-,Converted 50.00 USD to 68.40 CAD,,,,,CAD,68.40,,,68.40
+2026-02-10,08:00:00,,WK0000002CAD,My RRSP,RRSP,Dividend,-,Dividend from ZWC,,ZWC,ZWC,BMO Canadian High Dividend Covered Call ETF,CAD,2.40,,,2.40

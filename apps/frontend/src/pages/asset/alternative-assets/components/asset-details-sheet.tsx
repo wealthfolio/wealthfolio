@@ -185,14 +185,15 @@ export function AssetDetailsSheet({
 
   const handleSubmit = async (values: AssetDetailsFormValues) => {
     try {
-      const metadata = formValuesToMetadata(values);
+      const metadata = formValuesToMetadata(values, asset.metadata);
       // Only pass name if it changed
       const nameChanged = values.name !== asset.name ? values.name : undefined;
-      // Pass notes separately (it goes to asset.notes, not metadata). A liability's
+      // Pass notes separately (it goes to asset.notes, not metadata), emptied as "":
+      // the backend reads null as no change. A liability's
       // loan section goes with them: the backend saves the edit in one transaction.
       const loan =
         values.kind === AlternativeAssetKind.LIABILITY ? liabilityLoanSetup(values) : undefined;
-      await onSave(asset.id, metadata, nameChanged, values.notes, loan);
+      await onSave(asset.id, metadata, nameChanged, values.notes ?? "", loan);
       toast({
         title: t("asset:detailsSheet.details_saved"),
         variant: "success",

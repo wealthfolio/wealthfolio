@@ -10,7 +10,7 @@ it.each([
   ["get_historical_valuations", 300_000],
   ["calculate_performance_history", 300_000],
   ["run_retirement_monte_carlo", 300_000],
-  ["parse_csv", 300_000],
+  ["parse_statement", 300_000],
   ["preview_import_assets", 600_000],
   ["check_activities_import", 600_000],
   ["check_holdings_import", 600_000],
@@ -27,6 +27,10 @@ it.each([
   ["device_sync_trigger_cycle", 300_000],
   ["migrate_legacy_classifications", 300_000],
   ["reset_team_sync", 300_000],
+  ["list_entity_images", 300_000],
+  ["get_entity_image", 300_000],
+  ["set_entity_image", 300_000],
+  ["delete_entity_image", 300_000],
 ])("gives %s its production client deadline", (command, expected) => {
   expect(invokeTimeoutMs(command)).toBe(expected);
 });

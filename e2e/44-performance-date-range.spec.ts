@@ -59,6 +59,7 @@ for (const mobile of [false, true]) {
       const state = await (
         await page.request.post(`${BASE_URL}/api/v1/profiles/get_profile_state`, { data: {} })
       ).json();
+      const profileId = state.session?.profileId ?? state.profiles[0].id;
       await page.addInitScript(
         ({ profileId, item }) => {
           const key = (name: string) => `profile:${profileId}:${name}`;
@@ -66,7 +67,7 @@ for (const mobile of [false, true]) {
           localStorage.setItem(key("performance:selectedItemId"), JSON.stringify(item.id));
         },
         {
-          profileId: state.session?.profileId ?? state.profiles[0].id,
+          profileId,
           item: {
             id,
             type: "account",
@@ -83,17 +84,30 @@ for (const mobile of [false, true]) {
       const { period } = await response.json();
       expect(period.startDate).toMatch(/^2024-01-/);
       const calendar = page
-        .getByRole("button", { name: "Choose custom date range" })
+        .getByRole("button", { name: "Select dates", exact: true })
         .filter({ visible: true });
       await calendar.click();
       const dialog = page.getByRole("dialog");
-      await expect(dialog.getByText("January 2024", { exact: true })).toBeVisible();
-      await expect(dialog.locator(`button[data-day="${period.startDate}"]`)).toHaveAttribute(
-        "data-range-start",
+      await expect(dialog.getByRole("tab", { name: "Month" })).toHaveAttribute(
+        "aria-selected",
+        "true",
+      );
+      await dialog.getByRole("tab", { name: "Custom" }).click();
+      const jumpToMonth = dialog.getByRole("button", { name: "January 2024 Choose month" });
+      const jumpToYear = dialog.getByRole("button", { name: "January 2024 Choose year" });
+      await expect(jumpToMonth).toBeVisible();
+      await jumpToYear.click();
+      await dialog.getByRole("button", { name: "2024", exact: true }).click();
+      await dialog.getByRole("button", { name: "January 2024", exact: true }).click();
+      await jumpToMonth.click();
+      await dialog.getByRole("button", { name: "January 2024", exact: true }).click();
+      await expect(jumpToYear).toBeVisible();
+      await expect(dialog.getByRole("tab", { name: "Custom" })).toHaveAttribute(
+        "aria-selected",
         "true",
       );
       if (mobile) {
-        await dialog.getByRole("button", { name: "Done", exact: true }).click();
+        await dialog.getByRole("button", { name: "Apply", exact: true }).click();
         await expect(dialog).toHaveCount(0);
         // Reload crosses the persistence boundary and starts a fresh query.
         const persisted = allTimeResponse(page, id);
@@ -106,7 +120,6 @@ for (const mobile of [false, true]) {
           .click();
         await calendar.click();
         await dialog.getByRole("button", { name: "Clear", exact: true }).click();
-        await dialog.getByRole("button", { name: "Done", exact: true }).click();
         await expect(dialog).toHaveCount(0);
         const cleared = allTimeResponse(page, id);
         await page.reload();
@@ -115,6 +128,29 @@ for (const mobile of [false, true]) {
         await page.keyboard.press("Escape");
       }
       await expect(all).toHaveAttribute("aria-pressed", "true");
+
+      const sharedPeriod = () =>
+        page.evaluate((profileId) => {
+          const pick = localStorage.getItem(`profile:${profileId}:dashboard-period`);
+          return pick ? JSON.parse(pick) : null;
+        }, profileId);
+      await calendar.click();
+      await dialog.getByRole("tab", { name: "Year" }).click();
+      await dialog.getByRole("button", { name: "2024", exact: true }).click();
+      await expect.poll(sharedPeriod).toEqual({ kind: "year", year: 2024 });
+
+      await calendar.click();
+      await expect(dialog.getByRole("tab", { name: "Year" })).toHaveAttribute(
+        "aria-selected",
+        "true",
+      );
+      await dialog.getByRole("tab", { name: "Custom" }).click();
+      await dialog.getByRole("textbox", { name: "Start date" }).fill("2024-01-04");
+      await dialog.getByRole("textbox", { name: "End date" }).fill("2024-02-01");
+      await dialog.getByRole("button", { name: "Apply", exact: true }).click();
+      await expect
+        .poll(sharedPeriod)
+        .toEqual({ kind: "range", from: "2024-01-04", to: "2024-02-01" });
     });
   }
 }

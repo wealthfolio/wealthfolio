@@ -49,6 +49,8 @@ import { usePortfolioData } from "@/features/goals/retirement-planner/hooks/use-
 import DashboardPage from "@/features/goals/retirement-planner/pages/dashboard-page";
 import RiskLabPage from "@/features/goals/retirement-planner/pages/risk-lab-page";
 import SaveUpDetailPage from "../save-up/components/save-up-detail";
+import { EntityImageDialog } from "@/components/entity-image/entity-image-dialog";
+import { GoalCoverImage } from "../components/goal-card";
 import { GoalEditDialog } from "../components/goal-edit-dialog";
 import { GoalFundingEditor } from "../components/goal-funding-editor";
 
@@ -143,6 +145,7 @@ export default function GoalDetailPage() {
   const [editOpen, setEditOpen] = useState(false);
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [actionPaletteOpen, setActionPaletteOpen] = useState(false);
+  const [coverOpen, setCoverOpen] = useState(false);
 
   // The deterministic projection the screen shows: the year-by-year retirement
   // trajectory, or the save-up plan as saved.
@@ -199,6 +202,11 @@ export default function GoalDetailPage() {
           icon: Icons.Settings2,
           label: t("goals:detail.edit_goal"),
           onClick: () => setEditOpen(true),
+        },
+        {
+          icon: Icons.ImageUp,
+          label: t("common:image.change_cover"),
+          onClick: () => setCoverOpen(true),
         },
         ...(exportProjection
           ? [
@@ -309,6 +317,22 @@ export default function GoalDetailPage() {
         actions={headerActions}
       />
       {goal && <GoalEditDialog goal={goal} open={editOpen} onClose={() => setEditOpen(false)} />}
+      {goal && coverOpen && (
+        <EntityImageDialog
+          open
+          onOpenChange={setCoverOpen}
+          entityType="goal"
+          entityId={goal.id}
+          role="cover"
+          description={goal.title}
+          renderCurrent={(className) => (
+            <GoalCoverImage goal={goal} className={`${className} object-cover`} />
+          )}
+          renderCandidate={(src, className) => (
+            <GoalCoverImage goal={goal} src={src} className={`${className} object-cover`} />
+          )}
+        />
+      )}
       <AlertDialog open={deleteOpen} onOpenChange={setDeleteOpen}>
         <AlertDialogContent>
           <AlertDialogHeader>

@@ -54,7 +54,6 @@ async fn update_settings(
         .timezone
         .write()
         .unwrap_or_else(|poisoned| poisoned.into_inner()) = updated_settings.timezone.clone();
-    state.health_service.clear_cache().await;
 
     let base_currency_changed = updated_settings.base_currency != previous_base_currency;
     let timezone_changed = updated_settings.timezone != previous_timezone;
@@ -65,7 +64,10 @@ async fn update_settings(
             .write()
             .unwrap_or_else(|poisoned| poisoned.into_inner()) =
             updated_settings.base_currency.clone();
+    }
+    state.health_service.clear_cache().await;
 
+    if base_currency_changed {
         fork_currency::rebuild(&state).await?;
     } else if timezone_changed {
         let state_for_job = state.clone();

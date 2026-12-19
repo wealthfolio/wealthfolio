@@ -7,7 +7,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::sync::Arc;
 use wealthfolio_core::taxonomies::TRANSACTION_CATEGORY_TAXONOMY_IDS;
-use wealthfolio_spending::categorization_rules::{CategorizationRule, NewCategorizationRule};
+use wealthfolio_spending::categorization_rules::{
+    compile_regex_pattern, CategorizationRule, NewCategorizationRule, RuleMatchType,
+};
 
 fn invalid() -> AgentToolError {
     AgentToolError::InvalidInput("Invalid rule change; see the input schema".into())
@@ -35,12 +37,12 @@ fn proposal_schema() -> Value {
         .clone()
 }
 async fn validate(env: &dyn AgentEnvironment, change: &Change) -> Result<(), AgentToolError> {
-    if !change
-        .expected
-        .taxonomy_id
-        .as_deref()
-        .is_some_and(|id| TRANSACTION_CATEGORY_TAXONOMY_IDS.contains(&id))
-    {
+    let taxonomy = change.expected.taxonomy_id.as_deref();
+    let is_transaction_rule = match taxonomy {
+        Some(id) => TRANSACTION_CATEGORY_TAXONOMY_IDS.contains(&id),
+        None => change.expected.payee_id.is_some(),
+    };
+    if !is_transaction_rule {
         return Err(invalid());
     }
     if let Some(rule) = &change.proposed {
@@ -52,11 +54,43 @@ async fn validate(env: &dyn AgentEnvironment, change: &Change) -> Result<(), Age
         {
             return Err(invalid());
         }
-        validate_target(env, rule).await?;
-        wealthfolio_spending::categorization_rules::service::validate_rule_input(rule)
-            .map_err(|_| invalid())?;
+        // A rule that matched a payee has no text to go back to.
+        if change.expected.match_type == RuleMatchType::Payee
+            && rule.match_type != RuleMatchType::Payee
+            && rule.pattern.trim().is_empty()
+        {
+            return Err(invalid());
+        }
+        validate_target(env, rule, Some(&change.expected)).await?;
+        validate_rule_values(rule)?;
     }
     Ok(())
+}
+
+/// The checks the app runs on a rule it saves.
+fn validate_rule_values(rule: &NewCategorizationRule) -> Result<(), AgentToolError> {
+    // The regex error quotes the pattern, which the audit log must not keep.
+    if rule.match_type == RuleMatchType::Regex && compile_regex_pattern(&rule.pattern).is_err() {
+        return Err(AgentToolError::InvalidInput(
+            "rule.pattern is not a valid regex".to_string(),
+        ));
+    }
+    wealthfolio_spending::categorization_rules::service::validate_rule_input(rule)
+        .map_err(|err| AgentToolError::InvalidInput(err.to_string()))
+}
+
+/// A proposed rule that leaves out a payee field keeps the saved one; null
+/// clears it.
+fn keep_omitted_payees(args: &mut Value) {
+    let expected = args.get("expected").cloned().unwrap_or_default();
+    let Some(proposed) = args.get_mut("proposed").and_then(Value::as_object_mut) else {
+        return;
+    };
+    for key in ["payeeId", "matchPayeeId"] {
+        proposed
+            .entry(key)
+            .or_insert_with(|| expected.get(key).cloned().unwrap_or_default());
+    }
 }
 
 pub struct PrepareCategorizationRuleChange;
@@ -66,7 +100,7 @@ impl AgentTool for PrepareCategorizationRuleChange {
         "prepare_categorization_rule_change"
     }
     fn description(&self) -> &'static str {
-        "Preview an existing transaction categorization rule edit or deletion by ruleId. changes is an editable-field patch, or null to delete. Identity and provenance are preserved. Returns a fresh full expected snapshot for commit. Saving a rule never reruns history; use rerun_categorization_rules separately after review. No writes."
+        "Preview an existing transaction categorization rule edit or deletion by ruleId. changes is an editable-field patch, or null to delete. An omitted field keeps its value; null clears payeeId or matchPayeeId. To go from matching a payee to matching text, clear matchPayeeId and give matchType and a new pattern. Identity and provenance are preserved. Returns a fresh full expected snapshot for commit. Saving a rule never reruns history; use rerun_categorization_rules separately after review. No writes."
     }
     fn input_schema(&self) -> Value {
         let mut patch = proposal_schema();
@@ -148,8 +182,9 @@ impl AgentTool for CommitCategorizationRuleChange {
     async fn call(
         &self,
         env: Arc<dyn AgentEnvironment>,
-        args: Value,
+        mut args: Value,
     ) -> Result<AgentToolResult, AgentToolError> {
+        keep_omitted_payees(&mut args);
         let change: Change = serde_json::from_value(args).map_err(|_| invalid())?;
         validate(env.as_ref(), &change).await?;
         let service = env.categorization_rules_service();
@@ -329,5 +364,50 @@ impl AgentTool for CommitCategorizationPreset {
         Ok(AgentToolResult {
             content: json!({"result":result,"historicalApplication":"none"}),
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_invalid_regex_is_refused_without_quoting_it() {
+        let mut rule: NewCategorizationRule = serde_json::from_value(json!({
+            "id": "rule-1", "name": "Coffee", "pattern": "COBS(BREAD", "matchType": "regex",
+            "taxonomyId": "spending_categories", "categoryId": "food", "activityType": null,
+            "amountOp": null, "amountValue": null, "amountValue2": null,
+            "priority": 0, "isGlobal": true, "accountId": null,
+            "presetId": null, "presetRuleKey": null, "presetVersion": null
+        }))
+        .unwrap();
+        let error = validate_rule_values(&rule).unwrap_err().to_string();
+        assert!(!error.contains("COBS"), "{error}");
+        rule.pattern = "COBS (BREAD|BAKERY)".to_string();
+        validate_rule_values(&rule).unwrap();
+        rule.activity_type = Some("PURCHASE".to_string());
+        assert!(validate_rule_values(&rule).is_err());
+    }
+
+    #[test]
+    fn a_proposed_rule_keeps_omitted_payees_and_null_clears_them() {
+        let proposed = |proposed: Value| {
+            let mut args = json!({
+                "expected": {"payeeId": "p", "matchPayeeId": null},
+                "proposed": proposed
+            });
+            keep_omitted_payees(&mut args);
+            args["proposed"].clone()
+        };
+        assert_eq!(
+            proposed(json!({"name": "Rule"})),
+            json!({"name": "Rule", "payeeId": "p", "matchPayeeId": null})
+        );
+        assert_eq!(
+            proposed(json!({"payeeId": null, "matchPayeeId": "q"})),
+            json!({"payeeId": null, "matchPayeeId": "q"})
+        );
+        assert_eq!(proposed(Value::Null), Value::Null, "a deletion");
+        keep_omitted_payees(&mut json!([]));
     }
 }

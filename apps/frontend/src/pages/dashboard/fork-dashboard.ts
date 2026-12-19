@@ -4,7 +4,7 @@ import type { HistoryChartData } from "@/components/history-chart";
 import { formatZonedDateKey } from "@/features/spending/lib/timezone";
 import { parseLocalDate } from "@/lib/utils";
 import { QueryKeys } from "@/lib/query-keys";
-import type { AccountScope, ReturnMethod } from "@/lib/types";
+import type { AccountScope } from "@/lib/types";
 import { fromAbsolute } from "@internationalized/date";
 import { useQuery } from "@tanstack/react-query";
 import type { TimePeriod as UITimePeriod } from "@wealthfolio/ui";
@@ -74,7 +74,7 @@ export function matchesValuation(point: HistoryChartData, end?: HistoryChartData
 export function getDashboardChartGain(
   point: HistoryChartData,
   first: HistoryChartData,
-  method?: ReturnMethod,
+  method?: "timeWeighted",
 ): { amount: number | null; percent: number | null } {
   if (point.breakEven == null || first.isUnavailable || point.currency !== first.currency) {
     return { amount: null, percent: null };

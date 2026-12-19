@@ -41,6 +41,18 @@ impl CustomProviderSqliteRepository {
     }
 }
 
+// Older peers ignore new JSON properties and accept only HTTP(S) source URLs.
+// Encode the policy in the saved URL as well so those peers cannot fetch it.
+const PUBLIC_SOURCE_PREFIX: &str = "wf-public:";
+
+fn decode_source(mut source: NewCustomProviderSource) -> NewCustomProviderSource {
+    if let Some(url) = source.url.strip_prefix(PUBLIC_SOURCE_PREFIX) {
+        source.url = url.to_string();
+        source.public_only = true;
+    }
+    source
+}
+
 /// Parse the config JSON column, falling back to an empty config.
 fn parse_config(config_json: Option<&str>, provider_code: &str) -> ProviderConfig {
     match config_json {
@@ -65,6 +77,7 @@ fn to_domain_sources(
 ) -> Vec<CustomProviderSource> {
     sources
         .into_iter()
+        .map(decode_source)
         .map(|s| CustomProviderSource {
             id: format!("{}:{}", provider_code, s.kind),
             provider_id: provider_code.to_string(),
@@ -87,12 +100,18 @@ fn to_domain_sources(
             volume_path: s.volume_path,
             default_price: s.default_price,
             date_timezone: s.date_timezone,
+            public_only: s.public_only,
         })
         .collect()
 }
 
-fn config_to_json(config: &ProviderConfig) -> String {
-    serde_json::to_string(config).unwrap_or_else(|e| {
+fn config_to_json(mut config: ProviderConfig) -> String {
+    for source in &mut config.sources {
+        if source.public_only && !source.url.starts_with(PUBLIC_SOURCE_PREFIX) {
+            source.url.insert_str(0, PUBLIC_SOURCE_PREFIX);
+        }
+    }
+    serde_json::to_string(&config).unwrap_or_else(|e| {
         warn!("Failed to serialize provider config: {}", e);
         r#"{"sources":[]}"#.to_string()
     })
@@ -154,7 +173,7 @@ impl CustomProviderRepository for CustomProviderSqliteRepository {
         let code = payload.code.clone();
         let name = payload.name.clone();
         let description = payload.description.clone().unwrap_or_default();
-        let config_json = config_to_json(&ProviderConfig {
+        let config_json = config_to_json(ProviderConfig {
             sources: payload.sources.clone(),
             use_as_fallback: Some(payload.use_as_fallback.unwrap_or(false)),
         });
@@ -165,7 +184,7 @@ impl CustomProviderRepository for CustomProviderSqliteRepository {
             code: code.clone(),
             name,
             description,
-            enabled: true,
+            enabled: payload.enabled.unwrap_or(true),
             priority: payload.priority.unwrap_or(50),
             config: Some(config_json),
             created_at: now.clone(),
@@ -204,6 +223,30 @@ impl CustomProviderRepository for CustomProviderSqliteRepository {
                     .first(tx.conn())
                     .map_err(StorageError::QueryFailed)?;
 
+                if payload.public_only {
+                    let stored = existing.config.as_deref().unwrap_or_default();
+                    let config = serde_json::from_str::<ProviderConfig>(stored).map_err(|_| {
+                        ValidationError::InvalidInput(
+                            "Open this provider in Market Data settings to edit its sources".into(),
+                        )
+                    })?;
+                    for source in config.sources.into_iter().map(decode_source) {
+                        if source.headers.is_some()
+                            || source.body.is_some()
+                            || source.method != wealthfolio_core::custom_provider::HttpMethod::Get
+                            || wealthfolio_core::custom_provider::validate_public_source_url(
+                                &source.url,
+                            )
+                            .is_err()
+                        {
+                            return Err(ValidationError::InvalidInput(
+                                "Only unauthenticated public feeds can be edited through MCP"
+                                    .into(),
+                            )
+                            .into());
+                        }
+                    }
+                }
                 let now = Utc::now().to_rfc3339();
 
                 let new_name = payload.name.unwrap_or(existing.name);
@@ -234,7 +277,7 @@ impl CustomProviderRepository for CustomProviderSqliteRepository {
                     if let Some(use_as_fallback) = payload.use_as_fallback {
                         config.use_as_fallback = Some(use_as_fallback);
                     }
-                    Some(config_to_json(&config))
+                    Some(config_to_json(config))
                 };
 
                 diesel::update(custom_providers::table.filter(custom_providers::code.eq(&code)))
@@ -345,6 +388,7 @@ mod tests {
         NewCustomProvider {
             code: code.to_string(),
             name: code.to_string(),
+            enabled: None,
             description: None,
             priority: None,
             use_as_fallback,
@@ -363,6 +407,7 @@ mod tests {
             priority: None,
             use_as_fallback,
             sources,
+            public_only: false,
         }
     }
 
@@ -441,6 +486,56 @@ mod tests {
         assert!(edited.use_as_fallback);
         assert_eq!(edited.sources[0].url, "https://fund.test/v2/{ISIN}");
         assert!(repo.get_all().unwrap()[0].use_as_fallback);
+    }
+
+    #[tokio::test]
+    async fn public_source_policy_survives_edits_and_old_readers_refuse_the_saved_url() {
+        let (repo, _dir) = create_test_repository();
+        let mut provider = new_provider("public", None);
+        provider.sources[0].public_only = true;
+        repo.create(&provider).await.unwrap();
+
+        let raw = stored_config(&repo, "public").unwrap();
+        let stored = serde_json::from_str::<ProviderConfig>(&raw).unwrap();
+        assert!(wealthfolio_core::custom_provider::validate_url(&stored.sources[0].url).is_err());
+
+        let mut patch = update(None, None);
+        patch.public_only = true;
+        patch.name = Some("Renamed".into());
+        let edited = repo.update("public", &patch).await.unwrap();
+        assert_eq!(edited.name, "Renamed");
+        let source = repo
+            .get_source_by_kind("public", "latest")
+            .unwrap()
+            .unwrap();
+        assert_eq!(source.url, provider.sources[0].url);
+        assert!(source.public_only);
+    }
+
+    #[tokio::test]
+    async fn credential_drafts_are_disabled_and_mcp_edits_cannot_replace_their_sources() {
+        let (repo, _dir) = create_test_repository();
+        let mut provider = new_provider("with-key", None);
+        provider.enabled = Some(false);
+        provider.sources[0].public_only = true;
+        provider.sources[0].headers = Some(
+            wealthfolio_core::custom_provider::public_source_credential("Authorization").unwrap(),
+        );
+
+        let created = repo.create(&provider).await.unwrap();
+        assert!(!created.enabled);
+        assert!(repo
+            .get_source_by_kind("with-key", "latest")
+            .unwrap()
+            .is_none());
+
+        let mut patch = update(None, Some(vec![latest_source("https://new.test/{ISIN}")]));
+        patch.public_only = true;
+        assert!(repo.update("with-key", &patch).await.is_err());
+        let existing = repo.get_all().unwrap().remove(0);
+        assert_eq!(existing.sources[0].headers, provider.sources[0].headers);
+        assert_eq!(existing.sources[0].url, provider.sources[0].url);
+        assert!(!existing.enabled);
     }
 
     #[tokio::test]

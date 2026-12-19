@@ -45,6 +45,7 @@ import {
   createValidatedSubmit,
   DatePicker,
   FormSection,
+  DescriptionInput,
   NotesInput,
   QuantityInput,
   SymbolSearch,
@@ -167,6 +168,7 @@ export const createTransferFormSchema = (t?: TFunction) =>
         .optional()
         .nullable(),
       comment: z.string().optional().nullable(),
+      description: z.string().optional(),
       // Advanced options
       currency: z
         .string({ error: msg(t, "activity:form.err_currency_required", "Currency is required.") })
@@ -989,6 +991,7 @@ export function TransferForm({
           {isInternalCashTransfer && !isSameAccountCashTransfer && (
             <InternalTransferCurrencyFields />
           )}
+          <DescriptionInput />
           <NotesInput
             name="comment"
             label={t("activity:form.label_notes")}

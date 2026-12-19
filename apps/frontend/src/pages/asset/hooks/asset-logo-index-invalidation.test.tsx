@@ -68,7 +68,7 @@ describe("asset logo index invalidation", () => {
     });
 
     expect(invalidateQueries).toHaveBeenCalledWith({
-      queryKey: [QueryKeys.ASSET_LOGO_INDEX],
+      queryKey: [QueryKeys.ENTITY_IMAGE_INDEX],
     });
   });
 
@@ -83,7 +83,7 @@ describe("asset logo index invalidation", () => {
       });
     });
     expect(invalidateQueries).toHaveBeenCalledWith({
-      queryKey: [QueryKeys.ASSET_LOGO_INDEX],
+      queryKey: [QueryKeys.ENTITY_IMAGE_INDEX],
     });
 
     invalidateQueries.mockClear();
@@ -91,7 +91,7 @@ describe("asset logo index invalidation", () => {
       await result.current.deleteAssetMutation.mutateAsync(assetId);
     });
     expect(invalidateQueries).toHaveBeenCalledWith({
-      queryKey: [QueryKeys.ASSET_LOGO_INDEX],
+      queryKey: [QueryKeys.ENTITY_IMAGE_INDEX],
     });
   });
 
@@ -107,7 +107,7 @@ describe("asset logo index invalidation", () => {
     });
 
     expect(invalidateQueries).toHaveBeenCalledWith({
-      queryKey: [QueryKeys.ASSET_LOGO_INDEX],
+      queryKey: [QueryKeys.ENTITY_IMAGE_INDEX],
     });
   });
 });

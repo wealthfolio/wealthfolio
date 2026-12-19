@@ -5,6 +5,7 @@ use crate::assets::AssetService;
 use crate::health::checks::ConsistencyIssueInfo;
 use crate::health::service::{
     gather_incomplete_basis_trade_activities, gather_missing_lot_disposal_sells,
+    gather_valuation_quality_issues,
 };
 
 const SHORTS: &str = r#"
@@ -352,4 +353,101 @@ async fn health_keeps_explicit_option_closes_with_missing_disposals_visible() {
         .map(|issue| issue.record_id.as_str())
         .collect();
     assert_eq!(ids, ["long-close"]);
+}
+
+/// Reports the days a holding had only zero closes, as it does the days it had
+/// no quote: the engine uses neither.
+#[tokio::test]
+async fn health_reports_a_holding_whose_closes_are_zero_until_a_usable_one() {
+    use crate::accounts::TrackingMode;
+    use crate::health::checks::{DataConsistencyCheck, ValuationIssueReason};
+    use crate::health::{HealthConfig, HealthContext};
+    use crate::portfolio::valuation::ValuationService;
+    use std::collections::HashMap;
+
+    // Bought on 3 January, quoted on the 3rd, 6th, 9th, 13th and 16th: which
+    // closes are zero, and the days reported.
+    let cases = [
+        ("valid closes", vec![], None),
+        ("latest zero", vec![4], None),
+        (
+            "first zeros",
+            vec![0, 1],
+            Some(("2025-01-03", "2025-01-08")),
+        ),
+        (
+            "every close zero",
+            vec![0, 1, 2, 3, 4],
+            Some(("2025-01-03", "2025-01-16")),
+        ),
+    ];
+    for (case, zeros, expected) in cases {
+        let mut facts = scenario("NOM-TRADE-01").facts();
+        facts.activities.retain(|a| !a.id.starts_with("sell"));
+        facts.quotes.sort_by_key(|quote| quote.timestamp);
+        for index in zeros {
+            facts.quotes[index].close = Decimal::ZERO;
+        }
+        let account = facts.accounts[0].id.clone();
+        let h = harness(facts).await;
+        h.coordinator
+            .run_job(request(), &SilentObserver)
+            .await
+            .unwrap();
+
+        let valuations = ValuationService::new(
+            h.valuation_repo.clone(),
+            h.sources.clone(),
+            h.lot_repo.clone(),
+            h.timezone.clone(),
+        );
+        let snapshots = SnapshotService::new(
+            h.timezone.clone(),
+            h.account_repo.clone(),
+            h.snapshot_repo.clone(),
+            h.activity_repo.clone(),
+        );
+        let issues = gather_valuation_quality_issues(
+            &valuations,
+            &snapshots,
+            &assets(&h),
+            h.quote_service.as_ref(),
+            std::slice::from_ref(&account),
+            &HashMap::from([(account.clone(), "Brokerage".to_string())]),
+            &HashMap::from([(account.clone(), TrackingMode::Transactions)]),
+        )
+        .await;
+        let reported: Vec<_> = issues
+            .iter()
+            .filter(|issue| issue.reason == Some(ValuationIssueReason::MissingMarketQuote))
+            .map(|issue| {
+                (
+                    issue.asset_id.as_deref().unwrap(),
+                    issue.activity_date.unwrap().to_string(),
+                    issue.end_date.unwrap().to_string(),
+                )
+            })
+            .collect();
+        let expected: Vec<_> = expected
+            .iter()
+            .map(|(start, end)| ("msft", start.to_string(), end.to_string()))
+            .collect();
+        assert_eq!(reported, expected, "{case}");
+
+        let context = HealthContext::new(HealthConfig::default(), "CAD", 1000.0);
+        let shown = DataConsistencyCheck::new()
+            .analyze(&issues, &context)
+            .into_iter()
+            .find(|issue| issue.code.as_deref() == Some("data_incomplete_valuation_value"));
+        assert_eq!(shown.is_some(), !expected.is_empty(), "{case}");
+        if let Some(shown) = shown {
+            assert!(shown.message.contains("Prices of 0 don't count"), "{case}");
+            assert!(
+                shown
+                    .message
+                    .contains("too small for the provider to report"),
+                "{case}"
+            );
+        }
+    }
 }

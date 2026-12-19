@@ -1,14 +1,18 @@
 import { cloneElement } from "react";
-import { getHoldingsList } from "@/adapters";
+import { getHoldingsList, searchActivities } from "@/adapters";
 import { useAccounts } from "@/hooks/use-accounts";
 import { useRecalculatePortfolioMutation } from "@/hooks/use-calculate-portfolio";
 import { useCurrentValuation } from "@/hooks/use-current-account-valuations";
 import { useIsMobileViewport } from "@/hooks/use-platform";
 import { useValuationHistory } from "@/hooks/use-valuation-history";
+import { BackendError } from "@/lib/backend-error";
+import { QueryKeys } from "@/lib/query-keys";
 import { useSettingsContext } from "@/lib/settings-provider";
+import { ActivityType } from "@/lib/constants";
 import type {
   Account,
   AccountValuation,
+  ActivityDetails,
   CurrentAccountValuation,
   Holding,
   PerformanceResult,
@@ -22,6 +26,7 @@ import { useCalculatePerformanceHistory } from "@/pages/performance/hooks/use-pe
 import { useQuery } from "@tanstack/react-query";
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import AccountMetrics from "./account-metrics";
 import AccountPage from "./account-page";
 
 vi.mock("@/adapters", () => ({
@@ -138,7 +143,7 @@ vi.mock("@/pages/dashboard/portfolio-update-trigger", () => ({
     lastCalculatedAt?: string;
     notices?: string[];
   }) => (
-    <div>
+    <div data-testid="account-update-trigger">
       <div data-testid="account-as-of">{lastCalculatedAt ?? ""}</div>
       <div data-testid="account-notices">{JSON.stringify(notices ?? [])}</div>
       {children}
@@ -148,6 +153,13 @@ vi.mock("@/pages/dashboard/portfolio-update-trigger", () => ({
 
 vi.mock("@/pages/holdings/components/holdings-edit-mode", () => ({
   HoldingsEditMode: () => <div>holdings-edit-mode</div>,
+}));
+
+// The popover has its own tests; here only the result the page hands it.
+vi.mock("@/components/return-percent", () => ({
+  ReturnPercent: ({ result }: { result: PerformanceResult | null }) => (
+    <span>{result ? `return-percent:${result.returns.twr.period}` : "return-percent:none"}</span>
+  ),
 }));
 
 vi.mock("@/pages/performance/hooks/use-performance-data", () => ({
@@ -185,7 +197,9 @@ vi.mock("@wealthfolio/ui", async () => {
     CardContent: Passthrough,
     CardHeader: Passthrough,
     CardTitle: Passthrough,
-    GainAmount: ({ value }: { value: number }) => <span>{`gain-amount:${value}`}</span>,
+    GainAmount: ({ value, currency }: { value: number; currency: string }) => (
+      <span data-currency={currency}>{`gain-amount:${value}`}</span>
+    ),
     GainPercent: ({ value }: { value: number }) => <span>{`gain-percent:${value}`}</span>,
     Icons: {
       Activity: Icon,
@@ -307,7 +321,7 @@ vi.mock("./account-holdings", () => ({
 }));
 
 vi.mock("./account-metrics", () => ({
-  default: () => <div>account-metrics</div>,
+  default: vi.fn(() => <div>account-metrics</div>),
 }));
 
 vi.mock("./account-snapshot-history", () => ({
@@ -397,6 +411,127 @@ describe("AccountPage", () => {
     expect(screen.queryByText("value:USD:100")).not.toBeInTheDocument();
   });
 
+  it("never displays a cached gain in another currency during recalculation", () => {
+    mockAccountPage([createAccount()]);
+    mockUseCalculatePerformanceHistory.mockReturnValue({
+      data: [
+        {
+          ...createPerformanceResult(),
+          scope: { id: "account-1", currency: "EUR" },
+          summary: { amount: 42, amountStatus: "complete" },
+        },
+      ],
+      isRecalculating: true,
+    } as unknown as ReturnType<typeof useCalculatePerformanceHistory>);
+    render(<AccountPage />);
+    expect(screen.queryByText("gain-amount:42")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "All time" }));
+    expect(screen.queryByText("gain-amount:42")).not.toBeInTheDocument();
+  });
+
+  it.each([
+    ["ACCOUNT_PERFORMANCE_PENDING", "USD", true],
+    ["ACCOUNT_PERFORMANCE_PENDING", "EUR", false],
+    ["internal_error", "USD", false],
+  ] as const)("filters cached lifetime summaries on %s in %s", (code, currency, keep) => {
+    mockAccountPage([createAccount()]);
+    const data = { ...createPerformanceResult(), scope: { id: "account-1", currency } };
+    const original = mockUseQuery.getMockImplementation()!;
+    mockUseQuery.mockImplementation((options) =>
+      options.queryKey[0] === QueryKeys.PERFORMANCE_SUMMARY
+        ? ({ data, error: new BackendError(code) } as unknown as ReturnType<typeof useQuery>)
+        : original(options),
+    );
+    render(<AccountPage />);
+    const metrics = vi.mocked(AccountMetrics).mock.calls.at(-1)![0];
+    expect(metrics.allTimePerformance).toBe(keep ? data : null);
+    expect(metrics.isRecalculating).toBe(code === "ACCOUNT_PERFORMANCE_PENDING");
+  });
+
+  it("loads a separate lifetime summary only for a bounded transaction account", () => {
+    mockAccountPage([createAccount()]);
+    const summaryEnabled = () =>
+      mockUseQuery.mock.calls
+        .map(([query]) => query)
+        .filter((query) => query.queryKey[0] === QueryKeys.PERFORMANCE_SUMMARY)
+        .at(-1)?.enabled;
+    const { unmount } = render(<AccountPage />);
+    expect(summaryEnabled()).toBe(true);
+    fireEvent.click(screen.getByRole("button", { name: "All time" }));
+    expect(summaryEnabled()).toBe(false);
+    unmount();
+
+    mockAccountPage([{ ...createAccount(), trackingMode: "HOLDINGS" }]);
+    render(<AccountPage />);
+    expect(summaryEnabled()).toBe(false);
+  });
+
+  it.each(["USD", "CAD"])(
+    "keeps USD gain in a %s portfolio when switching to ALL after a share transfer",
+    (currency) => {
+      mockUseSettingsContext.mockReturnValue({
+        settings: { ...createSettings(), baseCurrency: currency },
+      } as ReturnType<typeof useSettingsContext>);
+      const fxRateToBase = currency === "USD" ? 1 : 1.25;
+      const totalValueBase = 1320 * fxRateToBase;
+      const gain = 60;
+      mockUseValuationHistory.mockReturnValue({
+        valuationHistory: [
+          createHistoricalValuation({
+            totalValue: 1320,
+            netContribution: 1000,
+            baseCurrency: currency,
+            fxRateToBase,
+            totalValueBase,
+          }),
+        ],
+        isLoading: false,
+      } as ReturnType<typeof useValuationHistory>);
+      mockUseCurrentValuation.mockReturnValue({
+        isLoading: false,
+        isFetching: false,
+        error: null,
+        currentValuation: {
+          summary: { ...createCurrentSummary({ totalValueBase }), baseCurrency: currency },
+          accounts: [
+            createCurrentAccountValuation({
+              totalValue: 1320,
+              baseCurrency: currency,
+              fxRateToBase,
+              totalValueBase,
+            }),
+          ],
+        },
+      } as ReturnType<typeof useCurrentValuation>);
+      mockUseCalculatePerformanceHistory.mockReturnValue({
+        data: [
+          {
+            ...createPerformanceResult(),
+            scope: { id: "account-1", currency: "USD" },
+            summary: {
+              amount: gain,
+              amountStatus: "complete",
+              basis: "marketValue",
+              quality: "ok",
+              basisStatus: "complete",
+              reasons: [],
+            },
+            returns: { twr: { period: 60 / 1260 }, moneyWeighted: {}, returnOnCost: {} },
+          },
+        ],
+      } as unknown as ReturnType<typeof useCalculatePerformanceHistory>);
+
+      render(<AccountPage />);
+      expect(screen.getByText(`gain-amount:${gain}`)).toBeInTheDocument();
+      fireEvent.click(screen.getByRole("button", { name: "All time" }));
+      expect(screen.getByText(`return-percent:${60 / 1260}`)).toBeInTheDocument();
+      expect(screen.getByText(`gain-amount:${gain}`)).toHaveAttribute("data-currency", "USD");
+      expect(mockUseCalculatePerformanceHistory).toHaveBeenLastCalledWith(
+        expect.objectContaining({ reportingCurrency: "account" }),
+      );
+    },
+  );
+
   it.each(["complete", "unavailable", "partialUnpriced"] as const)(
     "uses account-currency completeness for ALL returns (%s)",
     (accountValueStatus) => {
@@ -421,12 +556,34 @@ describe("AccountPage", () => {
         isFetching: false,
         error: null,
       } as unknown as ReturnType<typeof useCurrentValuation>);
+      mockUseCalculatePerformanceHistory.mockReturnValue({
+        data: [
+          {
+            ...createPerformanceResult(),
+            summary: {
+              amount: 60,
+              amountStatus: "complete",
+              basis: "marketValue",
+              basisStatus: "complete",
+              quality: "ok",
+              reasons: [],
+            },
+            returns: { twr: { period: 0.25 }, moneyWeighted: { period: 0.25 }, returnOnCost: {} },
+          },
+        ],
+        isLoading: false,
+        hasErrors: false,
+        errorMessages: [],
+      } as unknown as ReturnType<typeof useCalculatePerformanceHistory>);
       render(<AccountPage />);
       fireEvent.click(screen.getByRole("button", { name: "All time" }));
-      expect(Boolean(screen.queryByText("gain-amount:25"))).toBe(accountValueStatus === "complete");
-      expect(Boolean(screen.queryByText("gain-percent:0.25"))).toBe(
-        accountValueStatus === "complete",
+      expect(Boolean(screen.queryByText("gain-amount:60"))).toBe(accountValueStatus === "complete");
+      const accountReturn = screen.getByText(
+        accountValueStatus === "complete" ? "return-percent:0.25" : "return-percent:none",
       );
+      // The return opens its own popover: it is not part of the value's update
+      // card, which opens on hover.
+      expect(screen.getByTestId("account-update-trigger").contains(accountReturn)).toBe(false);
     },
   );
 
@@ -622,6 +779,27 @@ describe("AccountPage", () => {
     expect(markerQuery?.enabled).toBe(true);
   });
 
+  it("marks an activity on its day in the configured time zone", async () => {
+    mockAccountPage([createAccount()]);
+    // 03:00 UTC on Dec 1 is still Nov 30 in Chicago, the settings' zone.
+    vi.mocked(searchActivities).mockResolvedValue({
+      data: [createActivity("2026-12-01T03:00:00+00:00")],
+      meta: { totalRowCount: 1 },
+    });
+
+    render(<AccountPage />);
+
+    const markerQuery = mockUseQuery.mock.calls
+      .map(
+        ([options]) =>
+          options as { queryKey: unknown[]; queryFn: () => Promise<Map<string, Set<string>>> },
+      )
+      .filter((options) => options.queryKey[1] === "markerTypes")
+      .at(-1);
+    const markers = await markerQuery?.queryFn();
+    expect([...(markers?.keys() ?? [])]).toEqual(["2026-11-30"]);
+  });
+
   it("defaults to the snapshots tab for holdings-mode accounts without a holdings tab", () => {
     mockUseAccounts.mockReturnValue({
       accounts: [{ ...createAccount(), trackingMode: "HOLDINGS" }],
@@ -723,6 +901,27 @@ function createAccount(): Account {
   };
 }
 
+function createActivity(date: string): ActivityDetails {
+  return {
+    id: "activity-1",
+    activityType: ActivityType.DEPOSIT,
+    date,
+    quantity: "0",
+    unitPrice: "0",
+    amount: "100",
+    fee: "0",
+    currency: "USD",
+    needsReview: false,
+    createdAt: date,
+    assetId: "",
+    updatedAt: date,
+    accountId: "account-1",
+    accountName: "Brokerage",
+    accountCurrency: "USD",
+    assetSymbol: "",
+  };
+}
+
 function createCashHolding(): Holding {
   return {
     id: "USD",
@@ -810,8 +1009,7 @@ function createCurrentSummary(overrides: {
 function createPerformanceResult(): PerformanceResult {
   return {
     scope: { id: "account-1", currency: "USD" },
-    mode: "valueReturn",
-    returns: { valueReturn: null },
+    returns: { twr: {}, moneyWeighted: {}, returnOnCost: {} },
     attribution: {
       contributions: 0,
       distributions: 0,
@@ -825,7 +1023,6 @@ function createPerformanceResult(): PerformanceResult {
     },
     risk: {},
     dataQuality: { status: "ok", warnings: [] },
-    series: [],
     period: { startDate: null, endDate: null },
   };
 }

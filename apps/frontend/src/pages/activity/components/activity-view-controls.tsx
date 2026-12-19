@@ -3,6 +3,7 @@ import { useTranslation } from "react-i18next";
 import type { DateRange } from "react-day-picker";
 
 import { DateRangeFilter } from "@/features/spending/components/date-range-filter";
+import { useIsCompactTableViewport } from "@/hooks/use-platform";
 import { localizeActivityTypeName } from "@/lib/activity-utils";
 import { ActivityType, ActivityTypeNames, INSTRUMENT_TYPE_OPTIONS } from "@/lib/constants";
 import { debounce } from "@/lib/debounce";
@@ -132,6 +133,7 @@ export function ActivityViewControls({
   isFetching,
 }: ActivityViewControlsProps) {
   const { t } = useTranslation();
+  const isCompactTableViewport = useIsCompactTableViewport();
   const [localSearch, setLocalSearch] = useState(searchQuery);
 
   // Create a stable debounced search function
@@ -296,7 +298,10 @@ export function ActivityViewControls({
             )}
           </span>
         )}
-        <ActivityViewModeToggle value={viewMode} onChange={onViewModeChange} />
+        {/* Edit mode needs the grid, which shows only from the compact table width up. */}
+        {!isCompactTableViewport && (
+          <ActivityViewModeToggle value={viewMode} onChange={onViewModeChange} />
+        )}
       </div>
     </div>
   );

@@ -9,11 +9,12 @@ import enSpending from "@/i18n/locales/en/spending.json";
 import zhSpending from "@/i18n/locales/zh/spending.json";
 import { act, render, screen, waitFor } from "@/test/render";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { toast } from "sonner";
 import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { createActivity, updateActivity } from "@/adapters";
+import { createActivity, findTransferMatchCandidates, updateActivity } from "@/adapters";
 import type { Activity } from "@/lib/types";
 import { CashActivityForm } from "./cash-activity-form";
 
@@ -36,6 +37,7 @@ async function chooseAccount(user: ReturnType<typeof userEvent.setup>, name: Reg
 
 vi.mock("@/adapters", () => ({
   createActivity: vi.fn(),
+  findTransferMatchCandidates: vi.fn(() => Promise.resolve([])),
   updateActivity: vi.fn((payload: unknown) => Promise.resolve(payload)),
   logger: { error: vi.fn(), warn: vi.fn(), info: vi.fn(), debug: vi.fn() },
 }));
@@ -78,6 +80,35 @@ vi.mock("../hooks/use-spending-events", () => {
   const empty = { data: [] };
   return { useSpendingEvents: () => empty, useEventTypes: () => empty };
 });
+const payeeAdapters = vi.hoisted(() => ({
+  createPayee: vi.fn(),
+  setActivityPayees: vi.fn(),
+  resumeActivityPayees: vi.fn(),
+}));
+vi.mock("../adapters/payees", () => ({
+  ...payeeAdapters,
+  listPayees: () => Promise.resolve([{ id: "p-cafe", name: "Corner Cafe", mergedIds: [] }]),
+}));
+const categoryAdapters = vi.hoisted(() => ({
+  assignActivityCategory: vi.fn(),
+  unassignActivityCategory: vi.fn(),
+}));
+vi.mock("../adapters/cash-activities", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../adapters/cash-activities")>()),
+  ...categoryAdapters,
+}));
+// The picker loads its own data; its trigger and clear action are what the
+// form wires up.
+vi.mock("./quick-categorize-popover", () => ({
+  QuickCategorizePopover: ({ trigger, onClear }: { trigger: ReactNode; onClear?: () => void }) => (
+    <>
+      {trigger}
+      <button type="button" onClick={onClear}>
+        Unpick
+      </button>
+    </>
+  ),
+}));
 vi.mock("./event-dialog-provider", () => ({
   useEventDialog: () => ({ openEventDialog: vi.fn(), openEventTypeDialog: vi.fn() }),
 }));
@@ -195,6 +226,30 @@ describe("CashActivityForm currency", () => {
     });
   });
 
+  it.each([
+    ["drops a note that repeats the description", undefined, ""],
+    ["keeps it on a linked row", "pair", "CARD TESCO 3021"],
+  ])("%s when saving", async (_, sourceGroupId, comment) => {
+    const user = userEvent.setup();
+    const text = "CARD TESCO 3021";
+    render(
+      <CashActivityForm
+        open
+        onOpenChange={vi.fn()}
+        activity={{ ...foreignCharge, notes: text, description: text, sourceGroupId }}
+      />,
+      { wrapper },
+    );
+
+    await user.click(await screen.findByRole("button", { name: /update/i }));
+
+    await waitFor(() => expect(updateActivity).toHaveBeenCalled());
+    expect(vi.mocked(updateActivity).mock.calls[0][0]).toMatchObject({
+      description: text,
+      comment,
+    });
+  });
+
   it("carries the activity's FX rate through an untouched save", async () => {
     const user = userEvent.setup();
     render(<CashActivityForm open onOpenChange={vi.fn()} activity={foreignCharge} />, { wrapper });
@@ -287,6 +342,301 @@ describe("CashActivityForm currency", () => {
       currency: "CAD",
       fxRate: null,
     });
+  });
+});
+
+describe("CashActivityForm type change", () => {
+  const typeChange = enSpending.cashForm.typeChange;
+  const untracked = enSpending.cashForm.linkRow.untracked;
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.mocked(findTransferMatchCandidates).mockResolvedValue([]);
+  });
+
+  async function chooseType(user: ReturnType<typeof userEvent.setup>, name: string) {
+    await user.click(screen.getByRole("combobox", { name: "Type" }));
+    await user.click(await screen.findByRole("option", { name }));
+  }
+
+  const cardCredit = {
+    ...foreignCharge,
+    activityType: "CREDIT",
+    subtype: "REFUND",
+    currency: "CAD",
+    fxRate: null,
+  } as unknown as Activity;
+
+  it("lets a card's refund/credit become its payment, saying how it will count (#2740)", async () => {
+    const user = userEvent.setup();
+    render(
+      <CashActivityForm
+        open
+        onOpenChange={vi.fn()}
+        onLinkTransfer={vi.fn()}
+        activity={cardCredit}
+      />,
+      { wrapper },
+    );
+    expect(screen.queryByRole("button", { name: /^Change to/ })).not.toBeInTheDocument();
+    await user.click(screen.getByRole("combobox", { name: "Type" }));
+    expect(screen.queryByRole("option", { name: "Deposit" })).not.toBeInTheDocument();
+    await user.click(await screen.findByRole("option", { name: "Payment" }));
+
+    expect(screen.getByText(typeChange.cardPayment)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: new RegExp(untracked) })).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Update" }));
+    await waitFor(() => expect(updateActivity).toHaveBeenCalled());
+    const update = vi.mocked(updateActivity).mock.lastCall?.[0];
+    expect(update).toMatchObject({ id: "act-1", activityType: "TRANSFER_IN", subtype: null });
+    // Its other side is not tracked until it is linked.
+    expect(update?.metadata).toEqual({ flow: { is_external: true } });
+  });
+
+  it("edits a synced row as the type it shows, not its source type", async () => {
+    const user = userEvent.setup();
+    render(
+      <CashActivityForm
+        open
+        onOpenChange={vi.fn()}
+        activity={
+          { ...cardCredit, subtype: undefined, activityTypeOverride: "TRANSFER_IN" } as Activity
+        }
+      />,
+      { wrapper },
+    );
+    expect(screen.getByRole("combobox", { name: "Type" })).toHaveTextContent("Payment");
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+
+    await user.type(screen.getByRole("textbox", { name: /notes/i }), " paid");
+    await user.click(screen.getByRole("button", { name: "Update" }));
+    await waitFor(() => expect(updateActivity).toHaveBeenCalled());
+    expect(vi.mocked(updateActivity).mock.lastCall?.[0].activityType).toBe("TRANSFER_IN");
+  });
+
+  it("says a bank's one-sided transfer still counts as spending until linked", async () => {
+    const user = userEvent.setup();
+    render(
+      <CashActivityForm
+        open
+        onOpenChange={vi.fn()}
+        activity={
+          {
+            ...foreignCharge,
+            accountId: "chequing",
+            currency: "CAD",
+            fxRate: null,
+          } as unknown as Activity
+        }
+      />,
+      { wrapper },
+    );
+    await chooseType(user, "Transfer Out");
+    expect(screen.getByText(typeChange.transferOut)).toBeInTheDocument();
+    // Its category still counts, so it stays visible and editable.
+    expect(screen.getByRole("button", { name: /category/i })).toBeInTheDocument();
+  });
+
+  it("links a card payment with the suggested side from the Paid from row", async () => {
+    vi.mocked(findTransferMatchCandidates).mockResolvedValue([
+      {
+        activity: {
+          id: "bank-withdrawal",
+          accountId: "chequing",
+          activityType: "WITHDRAWAL",
+          activityDate: "2026-07-13T12:00:00.000Z",
+          amount: "450",
+          currency: "CAD",
+        } as Activity,
+        matchKind: "cash",
+        confidence: "high",
+        score: 100,
+        reasons: [],
+        warnings: [],
+      },
+    ]);
+    const user = userEvent.setup();
+    const onOpenChange = vi.fn();
+    const onLinkTransfer = vi.fn();
+    render(
+      <CashActivityForm
+        open
+        onOpenChange={onOpenChange}
+        onLinkTransfer={onLinkTransfer}
+        activity={{ ...cardCredit, activityType: "TRANSFER_IN", subtype: undefined } as Activity}
+      />,
+      { wrapper },
+    );
+    expect(await screen.findByText(/Suggested: WS Chequing/)).toBeInTheDocument();
+    expect(findTransferMatchCandidates).toHaveBeenCalledWith(
+      expect.objectContaining({ activityId: "act-1", includeCashFlows: true }),
+    );
+
+    await user.click(screen.getByRole("button", { name: "Link" }));
+    expect(onOpenChange).toHaveBeenCalledWith(false);
+    expect(onLinkTransfer).toHaveBeenCalledWith("bank-withdrawal");
+  });
+
+  it("drops the suggestion once the chosen transfer needs saving first", async () => {
+    vi.mocked(findTransferMatchCandidates).mockResolvedValue([
+      {
+        activity: {
+          id: "bank-withdrawal",
+          accountId: "chequing",
+          activityType: "WITHDRAWAL",
+          activityDate: "2026-07-13T12:00:00.000Z",
+          amount: "450",
+          currency: "CAD",
+        } as Activity,
+        matchKind: "cash",
+        confidence: "high",
+        score: 100,
+        reasons: [],
+        warnings: [],
+      },
+    ]);
+    const user = userEvent.setup();
+    render(
+      <CashActivityForm
+        open
+        onOpenChange={vi.fn()}
+        onLinkTransfer={vi.fn()}
+        activity={cardCredit}
+      />,
+      { wrapper },
+    );
+    await chooseType(user, "Payment");
+    expect(await screen.findByText(/Suggested: WS Chequing/)).toBeInTheDocument();
+
+    await chooseType(user, "Cash Advance / Balance Transfer");
+    expect(screen.getByText(enSpending.cashForm.linkRow.savesFirst)).toBeInTheDocument();
+    expect(screen.queryByText(/Suggested:/)).not.toBeInTheDocument();
+  });
+
+  it("asks before leaving typed edits for the link sheet", async () => {
+    const user = userEvent.setup();
+    const onLinkTransfer = vi.fn();
+    render(
+      <CashActivityForm
+        open
+        onOpenChange={vi.fn()}
+        onLinkTransfer={onLinkTransfer}
+        activity={{ ...cardCredit, activityType: "TRANSFER_IN", subtype: undefined } as Activity}
+      />,
+      { wrapper },
+    );
+    await user.type(screen.getByRole("textbox", { name: /notes/i }), " paid");
+    await user.click(screen.getByRole("button", { name: new RegExp(untracked) }));
+
+    expect(await screen.findByRole("alertdialog")).toBeInTheDocument();
+    expect(onLinkTransfer).not.toHaveBeenCalled();
+  });
+
+  it("saves a charge made a payment before linking where it was paid from", async () => {
+    const user = userEvent.setup();
+    const onOpenChange = vi.fn();
+    const onLinkTransfer = vi.fn();
+    render(
+      <CashActivityForm
+        open
+        onOpenChange={onOpenChange}
+        onLinkTransfer={onLinkTransfer}
+        activity={{ ...foreignCharge, currency: "CAD", fxRate: null } as unknown as Activity}
+      />,
+      { wrapper },
+    );
+    await chooseType(user, "Payment");
+
+    // The payment note already says the balance now goes down.
+    expect(screen.getByText(typeChange.cardPayment)).toBeInTheDocument();
+    expect(screen.getByText(enSpending.cashForm.linkRow.savesFirst)).toBeInTheDocument();
+    // The saved charge would link as an outflow, so no suggestion is fetched for it.
+    expect(findTransferMatchCandidates).not.toHaveBeenCalled();
+
+    await user.click(screen.getByRole("button", { name: new RegExp(untracked) }));
+    await waitFor(() => expect(onLinkTransfer).toHaveBeenCalled());
+    expect(vi.mocked(updateActivity).mock.lastCall?.[0]).toMatchObject({
+      id: "act-1",
+      activityType: "TRANSFER_IN",
+    });
+    expect(onLinkTransfer).toHaveBeenCalledWith(
+      undefined,
+      expect.objectContaining({ id: "act-1", activityType: "TRANSFER_IN" }),
+    );
+    expect(onOpenChange).toHaveBeenCalledWith(false);
+  });
+
+  it("says a card's payment made a purchase adds to what is owed", async () => {
+    const user = userEvent.setup();
+    render(
+      <CashActivityForm
+        open
+        onOpenChange={vi.fn()}
+        activity={{ ...cardCredit, activityType: "TRANSFER_IN", subtype: undefined } as Activity}
+      />,
+      { wrapper },
+    );
+    await chooseType(user, "Purchase");
+
+    expect(screen.getByText(`${typeChange.spending} ${typeChange.owesMore}`)).toBeInTheDocument();
+  });
+
+  it("lets a one-sided bank transfer become a withdrawal again", async () => {
+    const user = userEvent.setup();
+    render(
+      <CashActivityForm
+        open
+        onOpenChange={vi.fn()}
+        activity={
+          {
+            ...foreignCharge,
+            accountId: "chequing",
+            activityType: "TRANSFER_OUT",
+            currency: "CAD",
+            fxRate: null,
+          } as unknown as Activity
+        }
+      />,
+      { wrapper },
+    );
+    await chooseType(user, "Withdrawal");
+    expect(screen.getByText(typeChange.spending)).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Update" }));
+    await waitFor(() =>
+      expect(updateActivity).toHaveBeenCalledWith(
+        expect.objectContaining({ activityType: "WITHDRAWAL" }),
+      ),
+    );
+  });
+
+  it("keeps a saved transfer's external flag on an ordinary edit", async () => {
+    const user = userEvent.setup();
+    const metadata = { flow: { is_external: true }, transfer: { source: "wealthfolio" } };
+    render(
+      <CashActivityForm
+        open
+        onOpenChange={vi.fn()}
+        activity={
+          {
+            ...foreignCharge,
+            accountId: "chequing",
+            activityType: "TRANSFER_OUT",
+            currency: "CAD",
+            fxRate: null,
+            metadata,
+          } as unknown as Activity
+        }
+      />,
+      { wrapper },
+    );
+    await user.type(screen.getByRole("textbox", { name: /notes/i }), " rent");
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Update" }));
+    await waitFor(() => expect(updateActivity).toHaveBeenCalled());
+    expect(vi.mocked(updateActivity).mock.lastCall?.[0].metadata).toEqual(metadata);
   });
 });
 
@@ -509,6 +859,44 @@ describe("CashActivityForm direct entry", () => {
     });
   });
 
+  describe("Escape on a phone's steps", () => {
+    const innerWidth = window.innerWidth;
+    beforeEach(() => {
+      platform.isMobile = true;
+      Object.defineProperty(window, "innerWidth", { value: 390, configurable: true });
+    });
+    afterEach(() => {
+      platform.isMobile = false;
+      Object.defineProperty(window, "innerWidth", { value: innerWidth, configurable: true });
+    });
+
+    it("goes back from the details step to the type step, keeping the sheet open", async () => {
+      const user = userEvent.setup();
+      const onOpenChange = vi.fn();
+      render(<CashActivityForm open onOpenChange={onOpenChange} />, { wrapper });
+      await chooseAccount(user, /WS Visa Infinite/);
+      await user.click(screen.getAllByRole("radio")[0]);
+      await user.click(screen.getByRole("button", { name: "Next" }));
+      const amount = await screen.findByRole("textbox", { name: "Amount" });
+      await waitFor(() => expect(amount).toHaveFocus());
+
+      await user.keyboard("{Escape}");
+      expect(await screen.findByRole("button", { name: "Next" })).toBeInTheDocument();
+      expect(screen.queryByRole("textbox", { name: "Amount" })).not.toBeInTheDocument();
+      expect(onOpenChange).not.toHaveBeenCalled();
+    });
+
+    it("closes the sheet from the type step", async () => {
+      const user = userEvent.setup();
+      const onOpenChange = vi.fn();
+      render(<CashActivityForm open onOpenChange={onOpenChange} />, { wrapper });
+      await user.click(screen.getAllByRole("radio")[0]);
+
+      await user.keyboard("{Escape}");
+      await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false));
+    });
+  });
+
   it("still asks before discarding after a save fails", async () => {
     const user = userEvent.setup();
     vi.mocked(createActivity).mockRejectedValue(new Error("offline"));
@@ -549,7 +937,209 @@ describe("CashActivityForm direct entry", () => {
       <CashActivityForm open onOpenChange={vi.fn()} intent="income" activity={foreignCharge} />,
       { wrapper },
     );
-    expect(screen.getByRole("combobox", { name: "Type" })).toHaveTextContent("Charge");
+    expect(screen.getByRole("combobox", { name: "Type" })).toHaveTextContent("Purchase");
     expect(screen.getByRole("combobox", { name: "Account" })).toHaveTextContent("WS Visa Infinite");
+  });
+});
+
+describe("CashActivityForm payee", () => {
+  const charge = {
+    ...foreignCharge,
+    currency: "CAD",
+    description: "SQ *CORNER 3021",
+    cashFlowBucket: "spending",
+    payee: { id: "p-cafe", name: "Corner Cafe" },
+  } as unknown as Activity;
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.spyOn(toast, "error");
+    vi.mocked(updateActivity).mockResolvedValue({ id: "act-1" } as Activity);
+    vi.mocked(createActivity).mockResolvedValue({ id: "new-1" } as Activity);
+    payeeAdapters.createPayee.mockResolvedValue({ id: "p-new", name: "New Cafe" });
+  });
+
+  function renderPayeeForm(activity?: Activity) {
+    const onOpenChange = vi.fn();
+    const onSaved = vi.fn();
+    render(
+      <CashActivityForm
+        open
+        onOpenChange={onOpenChange}
+        onSaved={onSaved}
+        activity={activity}
+        intent={activity ? undefined : "expense"}
+      />,
+      { wrapper },
+    );
+    return { onOpenChange, onSaved, user: userEvent.setup() };
+  }
+  const openPayees = async (user: ReturnType<typeof userEvent.setup>) => {
+    await user.click(screen.getByText("Payee").parentElement!.querySelector("button")!);
+    return screen.findByPlaceholderText("Search or add a payee");
+  };
+  const save = (user: ReturnType<typeof userEvent.setup>) =>
+    user.click(screen.getByRole("button", { name: /^(Update|Create)$/ }));
+
+  it("leaves the payee alone when something else is edited", async () => {
+    const { onOpenChange, onSaved, user } = renderPayeeForm(charge);
+    expect(await screen.findByText("Corner Cafe")).toBeInTheDocument();
+    await user.type(screen.getByRole("textbox", { name: /description/i }), " edited");
+    await save(user);
+    await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false));
+    expect(onSaved).toHaveBeenCalledWith("act-1", { category: undefined, payee: false });
+    expect(payeeAdapters.setActivityPayees).not.toHaveBeenCalled();
+    expect(payeeAdapters.resumeActivityPayees).not.toHaveBeenCalled();
+  });
+
+  it("saves the description, then a payee it adds", async () => {
+    const { onOpenChange, onSaved, user } = renderPayeeForm(charge);
+    await user.type(screen.getByRole("textbox", { name: /description/i }), " edited");
+    await user.type(await openPayees(user), "New Cafe");
+    await user.click(await screen.findByText('Add "New Cafe"'));
+    expect(payeeAdapters.createPayee).not.toHaveBeenCalled();
+    await save(user);
+    await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false));
+
+    expect(updateActivity).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ description: "SQ *CORNER 3021 edited" }),
+    );
+    expect(onSaved).toHaveBeenCalledWith("act-1", { category: undefined, payee: true });
+    expect(payeeAdapters.createPayee).toHaveBeenCalledExactlyOnceWith({ name: "New Cafe" });
+    expect(payeeAdapters.setActivityPayees).toHaveBeenCalledExactlyOnceWith(
+      ["act-1"],
+      "p-new",
+      true,
+    );
+    expect(vi.mocked(updateActivity).mock.invocationCallOrder[0]).toBeLessThan(
+      payeeAdapters.createPayee.mock.invocationCallOrder[0],
+    );
+  });
+
+  it("leaves a category the user cleared in the same edit to them", async () => {
+    const { user, onOpenChange } = renderPayeeForm({
+      ...charge,
+      categoryTaxonomyId: "spending_categories",
+      categoryId: "cat_groceries",
+    } as unknown as Activity);
+    await user.click(screen.getByRole("button", { name: "Unpick" }));
+    await user.type(await openPayees(user), "New Cafe");
+    await user.click(await screen.findByText('Add "New Cafe"'));
+    await save(user);
+    await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false));
+
+    expect(categoryAdapters.unassignActivityCategory).toHaveBeenCalledExactlyOnceWith(
+      "act-1",
+      "spending_categories",
+    );
+    // The payee's rules don't fill the category back in.
+    expect(payeeAdapters.setActivityPayees).toHaveBeenCalledExactlyOnceWith(
+      ["act-1"],
+      "p-new",
+      false,
+    );
+  });
+
+  it("clears the payee, or resets one set by hand to automatic", async () => {
+    const { user, onOpenChange } = renderPayeeForm({ ...charge, payeeByHand: true } as Activity);
+    await openPayees(user);
+    await user.click(await screen.findByText("No payee"));
+    await openPayees(user);
+    await user.click(await screen.findByText("Reset to automatic"));
+    expect(screen.getByText("Select a payee")).toBeInTheDocument();
+    await save(user);
+    await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false));
+    expect(payeeAdapters.resumeActivityPayees).toHaveBeenCalledExactlyOnceWith(["act-1"]);
+    expect(payeeAdapters.setActivityPayees).not.toHaveBeenCalled();
+  });
+
+  it("offers no reset while untouched, and the name its bank text gives", async () => {
+    const { user } = renderPayeeForm({
+      ...charge,
+      payee: null,
+      suggestedPayeeName: "Corner",
+    } as unknown as Activity);
+    await openPayees(user);
+    expect(screen.queryByText("Reset to automatic")).not.toBeInTheDocument();
+    await user.click(await screen.findByText('Add "Corner"'));
+    expect(screen.getByText("Corner")).toBeInTheDocument();
+  });
+
+  it("drops an unsaved choice on an automatic payee, and saves the rest", async () => {
+    const { onOpenChange, user } = renderPayeeForm(charge);
+    await openPayees(user);
+    await user.click(await screen.findByText("No payee"));
+    await openPayees(user);
+    await user.click(await screen.findByText("Reset to automatic"));
+    expect(await screen.findByText("Corner Cafe")).toBeInTheDocument();
+    await user.type(screen.getByRole("textbox", { name: /description/i }), " edited");
+    await save(user);
+    await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false));
+    expect(payeeAdapters.setActivityPayees).not.toHaveBeenCalled();
+    expect(payeeAdapters.resumeActivityPayees).not.toHaveBeenCalled();
+  });
+
+  it("asks before dropping a changed payee", async () => {
+    const { onOpenChange, user } = renderPayeeForm(charge);
+    await openPayees(user);
+    await user.click(await screen.findByText("No payee"));
+    await user.keyboard("{Escape}");
+    expect(onOpenChange).not.toHaveBeenCalledWith(false);
+    expect(await screen.findByRole("alertdialog")).toBeInTheDocument();
+  });
+
+  it("has no payee on a transfer between the user's accounts", () => {
+    renderPayeeForm({
+      ...charge,
+      accountId: "chequing",
+      activityType: "TRANSFER_IN",
+      sourceGroupId: "pair",
+      cashFlowBucket: "neutral",
+    } as Activity);
+    expect(screen.queryByText("Payee")).not.toBeInTheDocument();
+  });
+
+  it("sets a new transaction's payee after creating it", async () => {
+    const { onOpenChange, user } = renderPayeeForm();
+    await openPayees(user);
+    expect(screen.queryByText("No payee")).not.toBeInTheDocument();
+    expect(screen.queryByText("Reset to automatic")).not.toBeInTheDocument();
+    await user.click(await screen.findByText("Corner Cafe"));
+    await chooseAccount(user, /WS Chequing/);
+    await user.type(screen.getByLabelText("Amount"), "12");
+    await save(user);
+    await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false));
+    expect(payeeAdapters.setActivityPayees).toHaveBeenCalledExactlyOnceWith(
+      ["new-1"],
+      "p-cafe",
+      true,
+    );
+  });
+
+  it("does not offer to create a transaction again when only its payee failed", async () => {
+    payeeAdapters.setActivityPayees.mockRejectedValueOnce(new Error("Payee no longer exists"));
+    const { onOpenChange, onSaved, user } = renderPayeeForm();
+    await openPayees(user);
+    await user.click(await screen.findByText("Corner Cafe"));
+    await chooseAccount(user, /WS Chequing/);
+    await user.type(screen.getByLabelText("Amount"), "12");
+    await save(user);
+    await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false));
+    expect(createActivity).toHaveBeenCalledOnce();
+    expect(onSaved).toHaveBeenCalledWith("new-1", { category: undefined, payee: false });
+    expect(toast.error).toHaveBeenCalledExactlyOnceWith(
+      "Couldn't update the payee. Please try again.",
+    );
+  });
+
+  it("stays open when an edited transaction's payee failed", async () => {
+    payeeAdapters.setActivityPayees.mockRejectedValueOnce(new Error("Payee no longer exists"));
+    const { onOpenChange, onSaved, user } = renderPayeeForm(charge);
+    await openPayees(user);
+    await user.click(await screen.findByText("No payee"));
+    await save(user);
+    await waitFor(() => expect(toast.error).toHaveBeenCalledOnce());
+    expect(onOpenChange).not.toHaveBeenCalledWith(false);
+    expect(onSaved).not.toHaveBeenCalled();
   });
 });

@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { profileCommand, PROFILE_STATE_TIMEOUT_MS, profileFailureKind } from "./api";
 

@@ -29,6 +29,7 @@ use crate::portfolio::valuation::{
     DailyAccountValuation, NegativeBalanceInfo, ValuationRepositoryTrait,
 };
 use crate::quotes::*;
+use crate::settings::{Settings, SettingsServiceTrait, SettingsUpdate};
 
 macro_rules! not_needed {
     ($method:literal) => {
@@ -1312,6 +1313,23 @@ impl QuoteServiceTrait for InMemoryQuoteService {
             .collect())
     }
 
+    fn get_quote_bounds_for_assets(
+        &self,
+        asset_ids: &[String],
+    ) -> Result<HashMap<String, (NaiveDate, NaiveDate)>> {
+        Ok(asset_ids
+            .iter()
+            .filter_map(|asset_id| {
+                let series = self.series(asset_id);
+                let day = |quote: &Quote| quote.timestamp.date_naive();
+                Some((
+                    asset_id.clone(),
+                    (series.first().map(day)?, series.last().map(day)?),
+                ))
+            })
+            .collect())
+    }
+
     fn get_sparse_asset_market_facts(
         &self,
         requests: &[(String, NaiveDate)],
@@ -1495,14 +1513,15 @@ impl QuoteServiceTrait for InMemoryQuoteService {
         not_needed!("QuoteServiceTrait::fetch_quotes_from_provider")
     }
 
+    /// The stored quotes of an asset over the range: no provider here.
     async fn fetch_quotes_for_symbol(
         &self,
-        _asset_id: &str,
+        asset_id: &str,
         _currency: &str,
-        _start: NaiveDate,
-        _end: NaiveDate,
+        start: NaiveDate,
+        end: NaiveDate,
     ) -> Result<Vec<Quote>> {
-        not_needed!("QuoteServiceTrait::fetch_quotes_for_symbol")
+        self.get_quotes_in_range(&HashSet::from([asset_id.to_string()]), start, end)
     }
 
     async fn sync(&self, _mode: SyncMode, _asset_ids: Option<Vec<String>>) -> Result<SyncResult> {
@@ -2153,6 +2172,57 @@ impl ProjectionStoreTrait for InMemoryProjectionStore {
 
     async fn invalidate(&self, scope: MarkerScope, from: NaiveDate) -> Result<()> {
         self.mark(scope, from);
+        Ok(())
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Settings
+// ---------------------------------------------------------------------------
+
+/// Settings read one key at a time, as the performance read takes the
+/// risk-free rate: none are set until a test sets them.
+#[derive(Default)]
+pub struct InMemorySettings {
+    values: Mutex<HashMap<String, String>>,
+}
+
+#[async_trait]
+impl SettingsServiceTrait for InMemorySettings {
+    fn get_settings(&self) -> Result<Settings> {
+        not_needed!("SettingsServiceTrait::get_settings")
+    }
+
+    async fn update_settings(&self, _new_settings: &SettingsUpdate) -> Result<()> {
+        not_needed!("SettingsServiceTrait::update_settings")
+    }
+
+    fn get_base_currency(&self) -> Result<Option<String>> {
+        not_needed!("SettingsServiceTrait::get_base_currency")
+    }
+
+    fn is_auto_update_check_enabled(&self) -> Result<bool> {
+        not_needed!("SettingsServiceTrait::is_auto_update_check_enabled")
+    }
+
+    fn is_sync_enabled(&self) -> Result<bool> {
+        not_needed!("SettingsServiceTrait::is_sync_enabled")
+    }
+
+    fn get_setting_value(&self, key: &str) -> Result<Option<String>> {
+        Ok(self
+            .values
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .get(key)
+            .cloned())
+    }
+
+    async fn set_setting_value(&self, key: &str, value: &str) -> Result<()> {
+        self.values
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .insert(key.to_string(), value.to_string());
         Ok(())
     }
 }

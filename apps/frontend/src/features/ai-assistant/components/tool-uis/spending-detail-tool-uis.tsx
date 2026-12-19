@@ -1,5 +1,7 @@
 import { CategoryBadge, ReviewPill } from "@/features/spending/components/category-chips";
 import { getBudgetGroupLabel, getEventTypeLabel } from "@/features/spending/lib/labels";
+import { secondaryTexts } from "@/features/spending/lib/transactions-helpers";
+import { activityTexts } from "@/lib/activity-utils";
 import { getCategoryLabel } from "@/lib/taxonomy-labels";
 import { cn } from "@/lib/utils";
 import type { ToolCallMessagePartProps } from "@assistant-ui/react";
@@ -80,7 +82,13 @@ export function SpendingTransactionsContentImpl({ result, status }: Transactions
             </thead>
             <tbody>
               {items.map((item) => {
-                const payee = (item.notes ?? "").trim();
+                const texts = activityTexts(item.description, item.notes);
+                const text = texts.description ?? texts.note ?? "";
+                const payee = item.payee?.name || text;
+                const secondary = secondaryTexts(
+                  { description: item.description, notes: item.notes ?? undefined },
+                  item.payee,
+                );
                 const allocations = item.effectiveAllocations ?? [];
                 const first = allocations[0];
                 const category = first
@@ -124,13 +132,18 @@ export function SpendingTransactionsContentImpl({ result, status }: Transactions
                       </span>
                     </td>
                     <td className="py-2 pe-2">
-                      <div className="truncate">
+                      <div dir="auto" className="truncate">
                         {payee || (
                           <span className="text-muted-foreground italic">
                             {t("ai:spendingCards.noPayee")}
                           </span>
                         )}
                       </div>
+                      {secondary && (
+                        <div dir="auto" className="text-muted-foreground truncate">
+                          {secondary}
+                        </div>
+                      )}
                       {/* Phones have no category column: show the chip under the payee. */}
                       <div className="mt-1 sm:hidden">{categoryChips}</div>
                     </td>

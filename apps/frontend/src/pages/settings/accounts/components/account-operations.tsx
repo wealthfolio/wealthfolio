@@ -100,7 +100,9 @@ export function AccountOperations({
           <AlertDialogHeader>
             <AlertDialogTitle>{t("settings:accounts_delete_title")}</AlertDialogTitle>
             <AlertDialogDescription>
-              {t("settings:accounts_delete_description")}
+              {account.providerAccountId
+                ? t("settings:accounts_broker_delete_description")
+                : t("settings:accounts_delete_description")}
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>

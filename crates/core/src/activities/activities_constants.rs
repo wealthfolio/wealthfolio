@@ -3,6 +3,10 @@
 //! Each constant represents one of the supported activity categories.
 //! The descriptions mirror `docs/activity-types.md` for quick reference.
 
+/// Existing broker metadata containing the incoming symbol and its raw type code.
+pub const BROKER_SYMBOL_METADATA_KEY: &str = "symbol";
+pub const BROKER_SYMBOL_TYPE_CODE_KEY: &str = "symbol_type_code";
+
 /// Purchase of a security or other asset. Decreases cash and increases quantity.
 pub const ACTIVITY_TYPE_BUY: &str = "BUY";
 

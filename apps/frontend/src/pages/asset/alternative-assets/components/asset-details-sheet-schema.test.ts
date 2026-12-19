@@ -259,3 +259,41 @@ it("lists an unavailable linked balance without an amount, but keeps a recorded 
   ).toEqual({ id: "loan", name: "Manual loan", balance: "0" });
   expect(toLinkedLiability({ ...holding, loan: undefined }).balance).toBe("0");
 });
+
+it("sends a cleared description or address so the saved one is removed", () => {
+  for (const kind of [
+    AlternativeAssetKind.VEHICLE,
+    AlternativeAssetKind.COLLECTIBLE,
+    AlternativeAssetKind.PRECIOUS_METAL,
+    AlternativeAssetKind.OTHER,
+  ]) {
+    const saved = { description: "Old" };
+    const values = getDefaultDetailsFormValues(kind, "Asset", saved);
+    expect(
+      formValuesToMetadata({ ...values, description: "" } as typeof values, saved),
+    ).toHaveProperty("description", "");
+  }
+  const savedProperty = { address: "1 Main St" };
+  const property = getDefaultDetailsFormValues(
+    AlternativeAssetKind.PROPERTY,
+    "Home",
+    savedProperty,
+  );
+  expect(
+    formValuesToMetadata({ ...property, address: "" } as typeof property, savedProperty),
+  ).toHaveProperty("address", "");
+});
+
+it("leaves out a description or address that was already blank", () => {
+  for (const kind of [
+    AlternativeAssetKind.VEHICLE,
+    AlternativeAssetKind.COLLECTIBLE,
+    AlternativeAssetKind.PRECIOUS_METAL,
+    AlternativeAssetKind.OTHER,
+  ]) {
+    const values = getDefaultDetailsFormValues(kind, "Asset", {});
+    expect(formValuesToMetadata(values, {})).not.toHaveProperty("description");
+  }
+  const property = getDefaultDetailsFormValues(AlternativeAssetKind.PROPERTY, "Home", {});
+  expect(formValuesToMetadata(property, {})).not.toHaveProperty("address");
+});

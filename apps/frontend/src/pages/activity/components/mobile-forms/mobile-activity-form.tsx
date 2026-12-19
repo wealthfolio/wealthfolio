@@ -22,6 +22,7 @@ import {
   QuoteMode,
 } from "@/lib/constants";
 import {
+  editableNote,
   isAssetBackedIncomeSubtype,
   isSecuritiesTransfer,
   isSymbolRequired,
@@ -444,7 +445,8 @@ export function MobileActivityForm({
       fee: Number(activity?.fee) || undefined,
       tax: Number(activity?.tax) || undefined,
       ...chargeLineDefaults(activity, mobileChargeLineCategories(activity?.activityType)),
-      comment: activity?.comment ?? null,
+      comment: editableNote(activity?.comment, activity) ?? null,
+      description: activity?.description ?? undefined,
       subtype: activity?.subtype ?? null,
       fxRate,
       assetId:
@@ -553,9 +555,18 @@ export function MobileActivityForm({
     form.reset(defaultValues);
     onClose?.();
   };
-  const handleOpenChange = (isOpen: boolean) => {
+  const handleOpenChange = (isOpen: boolean, details?: { reason: string; cancel: () => void }) => {
     if (isOpen) {
       onClose?.();
+      return;
+    }
+    // Escape (Android's Back) on the details step goes back to the type step, as
+    // the footer's Back does, instead of closing the sheet. Not while a save runs:
+    // its success resets the form, which would drop a type picked meanwhile.
+    const canStepBack = currentStep > 1 && !shouldStartOnDetails && !isLoading;
+    if (details?.reason === "escape-key" && canStepBack) {
+      details.cancel();
+      handleBack();
       return;
     }
     // Picking the type of a new activity alone is not worth asking about; anything
@@ -752,6 +763,7 @@ export function MobileActivityForm({
             sourceCurrency,
             destinationCurrency,
             notes: submitData.comment ?? null,
+            description: submitData.description,
             transferMode: "cash",
           });
 
@@ -770,6 +782,7 @@ export function MobileActivityForm({
           symbolQuoteCcy,
           symbolInstrumentType,
           assetMetadata,
+          description,
           ...sharedFields
         } = submitData as Record<string, unknown>;
 
@@ -816,6 +829,8 @@ export function MobileActivityForm({
 
           const transferOutActivity: ActivityUpdate = {
             ...sharedFields,
+            // Only the leg the form opened on: the other keeps its own text.
+            ...(id === transferOutId && { description }),
             id: transferOutId,
             accountId: submitData.accountId,
             activityType: ActivityType.TRANSFER_OUT,
@@ -825,6 +840,7 @@ export function MobileActivityForm({
 
           const transferInActivity: ActivityUpdate = {
             ...sharedFields,
+            ...(id === transferInId && { description }),
             id: transferInId,
             accountId: _toAccountId,
             activityType: ActivityType.TRANSFER_IN,
@@ -846,6 +862,7 @@ export function MobileActivityForm({
 
         const transferOutActivity: ActivityCreate = {
           ...sharedFields,
+          description,
           accountId: submitData.accountId,
           activityType: ActivityType.TRANSFER_OUT,
           currency: fromAccount?.currency,
@@ -855,6 +872,7 @@ export function MobileActivityForm({
 
         const transferInActivity: ActivityCreate = {
           ...sharedFields,
+          description,
           accountId: _toAccountId,
           activityType: ActivityType.TRANSFER_IN,
           currency: toAccount?.currency,
@@ -1128,6 +1146,9 @@ export function MobileActivityForm({
             <div className="p-4">
               <CashActivityReclassification
                 activity={activity}
+                accountType={
+                  accounts.find((account) => account.value === activity?.accountId)?.accountType
+                }
                 onSuccess={onClose}
                 disabled={isLoading}
               />

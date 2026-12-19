@@ -48,9 +48,10 @@ const draft: DraftActivity = {
   warnings: {},
 };
 let context: ReturnType<typeof useImportContext>;
+const fieldMappings = { date: "Date" };
 function Review() {
   context = useImportContext();
-  return <ReviewStep />;
+  return <ReviewStep fieldMappings={fieldMappings} />;
 }
 async function renderReview(errors: Record<string, string[]> = {}) {
   render(
@@ -71,7 +72,7 @@ async function renderReview(errors: Record<string, string[]> = {}) {
         accountId: "account-1",
         importType: "CSV_ACTIVITY",
         name: "Test import",
-        fieldMappings: { date: "Date" },
+        fieldMappings,
         activityMappings: {},
         symbolMappings: {},
         accountMappings: {},
@@ -145,4 +146,19 @@ it("keeps backend diagnostics and key-looking raw banner text verbatim", async (
   expect(screen.getByText("activity:import.review.backend_failed")).toBeInTheDocument();
   expect(context.state.draftActivities[0].localErrorMessages?.general).toBeUndefined();
   expect(mocks.check).toHaveBeenCalledTimes(1);
+});
+
+it("sends a statement's own record id, so review matches duplicates as the import does", async () => {
+  mocks.check.mockResolvedValue([{ lineNumber: 1, isValid: true }]);
+  await renderReview();
+  act(() => {
+    context.dispatch({
+      type: "SET_DRAFT_ACTIVITIES",
+      payload: [{ ...draft, sourceRecordId: "ofx:bank:021000021:000123456789:202601050001" }],
+    });
+  });
+  await act(() => context.validateDrafts(context.state.draftActivities));
+  expect(mocks.check.mock.calls[0][0].activities[0].sourceRecordId).toBe(
+    "ofx:bank:021000021:000123456789:202601050001",
+  );
 });

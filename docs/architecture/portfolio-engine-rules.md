@@ -134,9 +134,11 @@ EDGE-TXF-08, EDGE-TXF-23.
 UTC), and its day is that instant's UTC date. Normal writes store both
 consistently; synced rows are normalized where applied (R6.1).
 
-**R3.3** A sale's or cover's proceeds convert to the base currency at the
-disposal day's rate; costs at their acquisition rate, so realized P&L in base
-includes the currency move. Exception: transfer legs (R2.4).
+**R3.3** Performance uses the cash the broker settled on a sale or cover. When
+the activity supplies an execution rate, net proceeds and charges convert at
+that rate into the account currency, then at the day's rate into base. Otherwise
+the disposal day's rate applies. Costs keep their acquisition rate. The stored
+disposal retains its daily-rate book amounts. Transfer legs follow R2.4.
 
 **R3.4** A rate is the direct pair's (or its inverse's) observation on the day,
 else its nearest observation before or after (on a tie, the one before), however
@@ -156,6 +158,24 @@ of the lots that carry them, including a lot a transfer moved within the scope
 charges the transfer out took less those its lots arrived with). Fixtures:
 NOM-OPT-01, NOM-TXF-02, NOM-TXF-04, EDGE-TXF-10, EDGE-POS-06.
 
+For performance, a quoted security enters or leaves the measured accounts at its
+value on the transfer date. The sender keeps the price movement up to delivery.
+The receiver measures subsequent gains, including a sale or cover, from delivery
+value. When both accounts are included the transfer is internal and the original
+purchase still determines the gain. A receiving charge stays a fee even if the
+recipient sells only part of the delivery. Only the sold units' share of that
+charge is added back to realized gain. A further internal transfer preserves
+each lot's entry value for the measured scope. Units the sender lacked (R2.1)
+enter at the delivery quote even on the first day. If delivery closes an
+opposite position, only the unmatched units used in that cover realize the
+difference between book and delivery value. The lots and disposal records keep
+their book costs throughout. When the lot cost is in the account currency,
+compare it with delivery value in that currency and translate the price change
+at the period-end rate. The remaining base-currency change is FX. A sale
+releases both parts for the shares sold, so realized P&L includes the currency
+move since delivery (R3.3). Fixtures: EDGE-TXF-25, EDGE-CB-08, EDGE-CB-09,
+REG-1229.
+
 ## 4. Dated reads
 
 **R4.1** A dated read equals the full read on every day after its first; its
@@ -163,10 +183,14 @@ first day carries no flow.
 
 **R4.2** Units in transit between the legs of a transfer spread over several
 days belong to neither account. A window starting between the legs reads their
-return as gain; a window spanning both legs is unaffected (§8). A cash pair's
-execution FX difference is attributed only when both legs are inside the period.
-A cut pair's principal stays unreconciled, subject to the existing diagnostic
-tolerance, rather than being labelled as FX.
+return as gain; a window spanning both legs is unaffected (§8). A cash pair's FX
+difference includes changes in the base value of cash in transit, even if both
+legs use the same currency. For those pairs, revalue the amount sent at the
+receipt date. Any difference in principal stays unexplained and is subject to
+the usual diagnostic tolerance. Both legs must be inside the period. Securities
+already carry their price and currency movement through the lots. A cut pair's
+principal stays unreconciled, subject to the existing diagnostic tolerance,
+rather than being labelled as FX.
 
 ## 5. What invalidates what
 

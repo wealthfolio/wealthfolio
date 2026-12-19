@@ -74,6 +74,41 @@ async fn search_activities_returns_stored_notes() {
 }
 
 #[tokio::test]
+async fn search_activities_returns_the_statement_text_beside_the_note() {
+    let mut described = activity_with_notes(None);
+    described.description = Some("CARD TESCO STORES 3021".to_string());
+    let undescribed = activity_with_notes(Some("Weekly shop"));
+    let mut env = MockEnvironment::new();
+    env.activity_service = Arc::new(MockActivityService {
+        activities: vec![described, undescribed],
+        ..Default::default()
+    });
+
+    let env = Arc::new(env);
+    let result = SearchActivities
+        .call(env.clone(), serde_json::json!({}))
+        .await
+        .unwrap();
+    let mcp_result = AgentToolCatalog::mcp_catalog()
+        .execute(
+            env,
+            &AgentScopeSet::from_strs(["activities:read"]),
+            "search_activities",
+            serde_json::json!({}),
+        )
+        .await
+        .unwrap();
+    assert_eq!(mcp_result.content, result.content);
+
+    let activities = result.content["activities"].as_array().unwrap();
+    assert_eq!(activities[0]["description"], "CARD TESCO STORES 3021");
+    assert_eq!(activities[0]["notes"], serde_json::Value::Null);
+    // Left out when the row has none.
+    assert!(activities[1].get("description").is_none());
+    assert_eq!(activities[1]["notes"], "Weekly shop");
+}
+
+#[tokio::test]
 async fn search_activities_returns_each_row_cash_balance() {
     // The service fills balances only when the tool asks it to.
     let balanced = activity_with_notes(None);
@@ -91,6 +126,7 @@ async fn search_activities_returns_each_row_cash_balance() {
             ),
         )]
         .into(),
+        ..Default::default()
     });
 
     let env = Arc::new(env);

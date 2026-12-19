@@ -1,3 +1,12 @@
+import {
+  backendError,
+  PAIRING_INVALID_CODE,
+  PAIRING_SESSION_EXPIRED,
+  SYNC_IDENTITY_CHANGED,
+  SYNC_PAIRING_SESSION_EXPIRED,
+  SYNC_PAIRING_SESSION_INVALID,
+} from "@/lib/backend-error";
+
 // Device Sync Types
 // =================
 // Types matching the new REST API for device sync
@@ -42,25 +51,23 @@ export const SyncStates = {
 export type DeviceSyncState = (typeof SyncStates)[keyof typeof SyncStates];
 
 /**
- * Sync identity stored in keychain.
- * This is the source of truth for device identity and E2EE credentials.
+ * Sanitized sync identity status safe to expose to the frontend.
+ * Secret material (deviceNonce, rootKey, deviceSecretKey) stays strictly in Rust.
  */
 export interface SyncIdentity {
-  /** Storage format version for migrations */
-  version?: number;
-  /** Device nonce - UUID generated locally, stored ONLY in keychain (not in DB).
-   *  May be undefined when fetched from backend (not exposed for security). */
-  deviceNonce?: string;
   /** Server-assigned device ID */
   deviceId?: string;
-  /** E2EE root key (base64 encoded) */
-  rootKey?: string;
+  /** Whether an E2EE root key is present in the backend secret store */
+  hasRootKey?: boolean;
   /** E2EE key version (epoch) */
   keyVersion?: number;
-  /** Device X25519 secret key (base64 encoded) */
-  deviceSecretKey?: string;
-  /** Device X25519 public key (base64 encoded) */
-  devicePublicKey?: string;
+}
+
+/** Sanitized response from `device_sync_identity_status`. */
+export interface SyncIdentityStatus {
+  deviceId: string | null;
+  hasRootKey: boolean;
+  keyVersion: number | null;
 }
 
 /**
@@ -94,6 +101,8 @@ export interface Device {
   trustedKeyVersion: number | null;
   osVersion: string | null;
   appVersion: string | null;
+  position?: number | null;
+  changesUpTo?: string | null;
   lastSeenAt: string | null;
   createdAt: string;
   // Client-side flag
@@ -116,106 +125,60 @@ export interface ResetTeamSyncResponse {
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// Pairing Types
+// Pairing Types (Sanitized — All Secrets Stay in Rust)
 // ─────────────────────────────────────────────────────────────────────────────
-
-// Request to create a new pairing session
-export interface CreatePairingRequest {
-  codeHash: string;
-  ephemeralPublicKey: string;
-}
-
-// Response from creating a pairing session
-export interface CreatePairingResponse {
-  pairingId: string;
-  expiresAt: string;
-  keyVersion: number;
-  requireSas: boolean;
-}
-
-// Response from getting a pairing session
-export interface GetPairingResponse {
-  pairingId: string;
-  status: PairingStatus;
-  claimerDeviceId: string | null;
-  claimerEphemeralPub: string | null;
-  expiresAt: string;
-}
-
-// Request to complete a pairing session
-export interface CompletePairingRequest {
-  encryptedKeyBundle: string;
-  sasProof: string | Record<string, unknown>;
-  signature: string;
-}
 
 // Generic success response
 export interface SuccessResponse {
   success: boolean;
 }
 
-export interface CompletePairingResponse extends SuccessResponse {
-  remoteSeedPresent?: boolean;
-}
-
-// ─────────────────────────────────────────────────────────────────────────────
-// Claimer-Side Pairing Types
-// ─────────────────────────────────────────────────────────────────────────────
-
-// Request to claim a pairing session (claimer side)
-export interface ClaimPairingRequest {
+// Response from starting an issuer pairing session in Rust
+export interface StartedPairingSession {
+  handleId: string;
+  pairingId: string;
   code: string;
-  ephemeralPublicKey: string;
+  keyVersion: number;
+  expiresAt: string;
+  requireSas: boolean;
 }
 
-// Response from claiming a pairing session
-export interface ClaimPairingResponse {
-  sessionId: string;
-  issuerEphemeralPub: string;
+// Response from polling an issuer pairing session in Rust
+export interface PolledPairingSession {
+  status: PairingStatus;
+  claimed: boolean;
+  claimerDeviceId: string | null;
+  sas: string | null;
+}
+
+// Response from claiming a pairing session in Rust
+export interface ClaimedPairingSession {
+  handleId: string;
+  pairingId: string;
+  sas: string;
   e2eeKeyVersion: number;
   requireSas: boolean;
   expiresAt: string;
 }
 
-// Message from the pairing mailbox
-export interface PairingMessage {
-  id: string;
-  payloadType: string;
-  payload: string;
-  createdAt: string;
-}
-
-// Response from getting pairing messages
-export interface PairingMessagesResponse {
-  sessionStatus: PairingStatus;
-  messages: PairingMessage[];
-}
-
-// Request to confirm pairing (claimer side)
-export interface ConfirmPairingRequest {
-  proof?: string;
-}
-
-// Response from confirming pairing
-export interface ConfirmPairingResponse {
-  success: boolean;
-  keyVersion: number;
-  remoteSeedPresent?: boolean;
+// Response from polling claimer keys in Rust
+export interface PolledPairingKeys {
+  received: boolean;
+  status: PairingStatus;
+  keyVersion: number | null;
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// Pairing Session State (Client-side)
+// Pairing Session State (Client-side — Opaque Handles Only)
 // ─────────────────────────────────────────────────────────────────────────────
 
 // Pairing session (issuer side)
 export interface PairingSession {
+  handleId: string;
   pairingId: string;
   code: string;
-  ephemeralSecretKey: string; // base64
-  ephemeralPublicKey: string; // base64
-  claimerPublicKey?: string; // base64
   claimerDeviceId?: string;
-  sessionKey?: string; // base64
+  sas?: string;
   keyVersion: number;
   expiresAt: Date;
   status: PairingStatus;
@@ -224,20 +187,13 @@ export interface PairingSession {
 
 // Claimer session state (for new device being paired)
 export interface ClaimerSession {
-  /** Enrollment that claimed the pairing; prevents writes after an account change. */
-  deviceId: string;
+  handleId: string;
   pairingId: string;
-  code: string;
-  ephemeralSecretKey: string; // base64
-  ephemeralPublicKey: string; // base64
-  issuerPublicKey: string; // base64
-  sessionKey: string; // base64
+  sas: string;
   e2eeKeyVersion: number;
   requireSas: boolean;
   expiresAt: Date;
   status: PairingStatus;
-  /** Server timestamp when RK bundle was generated; used as snapshot freshness gate. */
-  keyBundleCreatedAt?: string;
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -292,6 +248,21 @@ export class SyncError extends Error {
    */
   static from(error: unknown, defaultCode: string = SyncErrorCodes.UNKNOWN_ERROR): SyncError {
     if (error instanceof SyncError) return error;
+
+    const normalizedBackend = backendError(error);
+    if (normalizedBackend) {
+      if (normalizedBackend.errorCode === PAIRING_INVALID_CODE) {
+        return new SyncError(normalizedBackend.errorCode, normalizedBackend.message, true);
+      }
+      if (
+        normalizedBackend.errorCode === PAIRING_SESSION_EXPIRED ||
+        normalizedBackend.errorCode === SYNC_PAIRING_SESSION_INVALID ||
+        normalizedBackend.errorCode === SYNC_PAIRING_SESSION_EXPIRED ||
+        normalizedBackend.errorCode === SYNC_IDENTITY_CHANGED
+      ) {
+        return new SyncError(normalizedBackend.errorCode, normalizedBackend.message, false);
+      }
+    }
 
     const message = error instanceof Error ? error.message : String(error);
 
@@ -425,15 +396,4 @@ export class SyncError extends Error {
   static needsSourceRestore(error: unknown): boolean {
     return SyncError.isSourceRestoreRequired(error);
   }
-}
-
-// ─────────────────────────────────────────────────────────────────────────────
-// Key Bundle Types (for E2EE key transfer during pairing)
-// ─────────────────────────────────────────────────────────────────────────────
-
-// Key bundle payload sent during pairing completion
-export interface KeyBundlePayload {
-  version: number;
-  rootKey: string; // base64 encrypted root key
-  keyVersion: number;
 }

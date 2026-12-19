@@ -8,37 +8,44 @@
 // ===========================================================================
 
 import {
-  cancelPairing as cancelPairingApi,
-  claimPairing as claimPairingApi,
+  cancelPairingSession as cancelPairingSessionApi,
+  claimPairingSession as claimPairingSessionApi,
   clearDeviceSyncData as clearDeviceSyncDataApi,
   completePairingWithTransfer as completePairingWithTransferApi,
-  createPairing as createPairingApi,
   deleteDevice as deleteDeviceApi,
   deviceSyncGenerateSnapshotNow as deviceSyncGenerateSnapshotNowApi,
   deviceSyncStartBackgroundEngine as deviceSyncStartBackgroundEngineApi,
   deviceSyncStopBackgroundEngine as deviceSyncStopBackgroundEngineApi,
   enableDeviceSync as enableDeviceSyncApi,
   getDevice as getDeviceApi,
+  getDeviceSyncIdentityStatus as getDeviceSyncIdentityStatusApi,
+  getDeviceSyncReport as getDeviceSyncReportApi,
   getDeviceSyncState as getDeviceSyncStateApi,
   getPairingSourceStatus as getPairingSourceStatusApi,
-  getPairing as getPairingApi,
-  getPairingMessages as getPairingMessagesApi,
   getSyncEngineStatus as getSyncEngineStatusApi,
   listDevices as listDevicesApi,
   logger,
+  pollPairingKeys as pollPairingKeysApi,
+  pollPairingSession as pollPairingSessionApi,
   reinitializeDeviceSync as reinitializeDeviceSyncApi,
   resetTeamSync as resetTeamSyncApi,
+  dismissDeviceSyncUnresolved as dismissDeviceSyncUnresolvedApi,
+  retryDeviceSyncUnresolved as retryDeviceSyncUnresolvedApi,
   revokeDevice as revokeDeviceApi,
+  setDeviceSyncPaused as setDeviceSyncPausedApi,
+  startPairingSession as startPairingSessionApi,
   syncTriggerCycle as syncTriggerCycleApi,
   updateDevice as updateDeviceApi,
 } from "@/adapters";
-import * as crypto from "../crypto";
-import { syncStorage } from "../storage/keyring";
+import type {
+  BackendSyncDiagnosticReport,
+  BackendSyncEngineStatusResult,
+  BackendSyncUnresolvedActionResult,
+} from "@/adapters/types";
 import type {
   ClaimerSession,
   Device,
   DeviceSyncState,
-  KeyBundlePayload,
   PairingStatus,
   PairingSession,
   StateDetectionResult,
@@ -115,12 +122,11 @@ class SyncService {
             }
           : null;
 
-      // Build identity from backend result
+      // Build sanitized identity status from backend result (no secret fields)
       const identity: SyncIdentity | null = result.deviceId
         ? {
-            deviceNonce: undefined, // Not exposed by backend
             deviceId: result.deviceId,
-            rootKey: result.state === SyncStates.READY ? "present" : undefined,
+            hasRootKey: result.state === SyncStates.READY,
             keyVersion: result.keyVersion ?? undefined,
           }
         : null;
@@ -168,19 +174,24 @@ class SyncService {
     }
   }
 
-  async getEngineStatus(): Promise<{
-    cursor: number;
-    lastPushAt: string | null;
-    lastPullAt: string | null;
-    lastError: string | null;
-    consecutiveFailures: number;
-    nextRetryAt: string | null;
-    lastCycleStatus: string | null;
-    lastCycleDurationMs: number | null;
-    backgroundRunning: boolean;
-    bootstrapRequired: boolean;
-  }> {
+  async getEngineStatus(): Promise<BackendSyncEngineStatusResult> {
     return getSyncEngineStatusApi();
+  }
+
+  async setPaused(paused: boolean): Promise<BackendSyncEngineStatusResult> {
+    return setDeviceSyncPausedApi(paused);
+  }
+
+  async retryUnresolved(): Promise<BackendSyncUnresolvedActionResult> {
+    return retryDeviceSyncUnresolvedApi();
+  }
+
+  async dismissUnresolved(): Promise<number> {
+    return dismissDeviceSyncUnresolvedApi();
+  }
+
+  async getDiagnosticReport(): Promise<BackendSyncDiagnosticReport> {
+    return getDeviceSyncReportApi();
   }
 
   async getPairingSourceStatus(): Promise<{
@@ -228,7 +239,7 @@ class SyncService {
   }
 
   // ═══════════════════════════════════════════════════════════════════════════
-  // PAIRING: ISSUER (Trusted Device)
+  // PAIRING: ISSUER (Trusted Device — All Secrets & Crypto Stay in Rust)
   // ═══════════════════════════════════════════════════════════════════════════
 
   /**
@@ -236,23 +247,11 @@ class SyncService {
    */
   async createPairingSession(): Promise<PairingSession> {
     try {
-      // Generate pairing code
-      const code = await crypto.generatePairingCode();
-      // hashPairingCode is intentionally used here (not hmacSha256) — this is a
-      // lookup hash for the server to match the pairing code, not an auth proof.
-      const codeHash = await crypto.hashPairingCode(code);
-
-      // Generate ephemeral keypair for key exchange
-      const keypair = await crypto.generateEphemeralKeypair();
-
-      // Create session on server
-      const result = await createPairingApi(codeHash, keypair.publicKey);
-
+      const result = await startPairingSessionApi();
       return {
+        handleId: result.handleId,
         pairingId: result.pairingId,
-        code,
-        ephemeralSecretKey: keypair.secretKey,
-        ephemeralPublicKey: keypair.publicKey,
+        code: result.code,
         keyVersion: result.keyVersion,
         expiresAt: new Date(result.expiresAt),
         status: "open",
@@ -267,73 +266,40 @@ class SyncService {
   /**
    * Poll for claimer connection (issuer side).
    */
-  async pollForClaimerConnection(session: PairingSession): Promise<{
+  async pollForClaimerConnection(handleId: string): Promise<{
     claimed: boolean;
-    claimerPublicKey?: string;
     claimerDeviceId?: string;
-    sessionKey?: string;
+    sas?: string;
+    status: PairingStatus;
   }> {
-    const result = await getPairingApi(session.pairingId);
+    const result = await pollPairingSessionApi(handleId);
 
-    if (result.status === "cancelled" || result.status === "expired") {
-      throw new SyncError(SyncErrorCodes.PAIRING_ENDED, "Pairing session ended");
+    if (result.status === "cancelled") {
+      throw new SyncError(SyncErrorCodes.PAIRING_ENDED, "Pairing session ended", false);
     }
 
-    if (result.claimerEphemeralPub && result.claimerDeviceId) {
-      // Compute session key using ECDH
-      const sharedSecretB64 = await crypto.computeSharedSecret(
-        session.ephemeralSecretKey,
-        result.claimerEphemeralPub,
-      );
-      const sessionKeyB64 = await crypto.deriveSessionKey(sharedSecretB64, "pairing");
-
-      return {
-        claimed: true,
-        claimerPublicKey: result.claimerEphemeralPub,
-        claimerDeviceId: result.claimerDeviceId,
-        sessionKey: sessionKeyB64,
-      };
-    }
-
-    return { claimed: false };
+    return {
+      claimed: result.claimed,
+      claimerDeviceId: result.claimerDeviceId ?? undefined,
+      sas: result.sas ?? undefined,
+      status: result.status,
+    };
   }
 
-  async getPairingStatus(pairingId: string): Promise<PairingStatus> {
-    const result = await getPairingApi(pairingId);
+  async getPairingStatus(handleId: string): Promise<PairingStatus> {
+    const result = await pollPairingSessionApi(handleId);
     return result.status;
   }
 
   /**
    * Complete pairing with transfer — issuer side, single backend call.
-   * Frontend computes crypto (SAS, encrypt key bundle) then calls this.
+   * Rust handles ECDH, SAS proof, key-bundle encryption, HMAC, and snapshot transfer.
    */
   async completePairingWithTransfer(
-    session: PairingSession,
+    handleId: string,
   ): Promise<{ remoteSeedPresent: boolean | null }> {
-    if (new Date() > session.expiresAt) {
-      throw new SyncError(SyncErrorCodes.PAIRING_EXPIRED, "Pairing session expired");
-    }
-    if (!session.claimerPublicKey || !session.sessionKey) {
-      throw new SyncError(SyncErrorCodes.INVALID_SESSION, "Session not ready for key transfer");
-    }
-
-    const rootKeyB64 = await syncStorage.getRootKey();
-    if (!rootKeyB64) {
-      throw new SyncError(SyncErrorCodes.ROOT_KEY_NOT_FOUND, "Root key not found");
-    }
-    const keyVersion = await syncStorage.getKeyVersion();
-    const keyBundle: KeyBundlePayload = {
-      version: 1,
-      rootKey: rootKeyB64,
-      keyVersion: keyVersion ?? 1,
-    };
-    const encryptedKeyBundle = await crypto.encrypt(session.sessionKey, JSON.stringify(keyBundle));
-    const sas = await crypto.computeSAS(session.sessionKey);
-    const signatureData = `complete:${session.pairingId}:${encryptedKeyBundle}`;
-    const signature = await crypto.hmacSha256(session.sessionKey, signatureData);
-
     try {
-      await completePairingWithTransferApi(session.pairingId, encryptedKeyBundle, sas, signature);
+      await completePairingWithTransferApi(handleId);
       return { remoteSeedPresent: null };
     } catch (err) {
       throw SyncError.from(err, SyncErrorCodes.SNAPSHOT_FAILED);
@@ -341,14 +307,14 @@ class SyncService {
   }
 
   /**
-   * Cancel a pairing session.
+   * Cancel a pairing session by opaque handle.
    */
-  async cancelPairing(pairingId: string): Promise<void> {
-    await cancelPairingApi(pairingId);
+  async cancelPairing(handleId: string): Promise<void> {
+    await cancelPairingSessionApi(handleId);
   }
 
   // ═══════════════════════════════════════════════════════════════════════════
-  // PAIRING: CLAIMER (New Device)
+  // PAIRING: CLAIMER (New Device — All Secrets & Crypto Stay in Rust)
   // ═══════════════════════════════════════════════════════════════════════════
 
   /**
@@ -356,30 +322,11 @@ class SyncService {
    */
   async claimPairingSession(code: string): Promise<ClaimerSession> {
     try {
-      const deviceId = await syncStorage.getDeviceId();
-      if (!deviceId)
-        throw new SyncError(SyncErrorCodes.NO_DEVICE, "Enroll this device before pairing");
-      // Generate ephemeral keypair for key exchange
-      const keypair = await crypto.generateEphemeralKeypair();
-
-      // Claim the session
-      const result = await claimPairingApi(code, keypair.publicKey);
-
-      // Compute session key using ECDH
-      const sharedSecretB64 = await crypto.computeSharedSecret(
-        keypair.secretKey,
-        result.issuerEphemeralPub,
-      );
-      const sessionKeyB64 = await crypto.deriveSessionKey(sharedSecretB64, "pairing");
-
+      const result = await claimPairingSessionApi(code);
       return {
-        deviceId,
-        pairingId: result.sessionId,
-        code,
-        ephemeralSecretKey: keypair.secretKey,
-        ephemeralPublicKey: keypair.publicKey,
-        issuerPublicKey: result.issuerEphemeralPub,
-        sessionKey: sessionKeyB64,
+        handleId: result.handleId,
+        pairingId: result.pairingId,
+        sas: result.sas,
         e2eeKeyVersion: result.e2eeKeyVersion,
         requireSas: result.requireSas,
         expiresAt: new Date(result.expiresAt),
@@ -393,58 +340,24 @@ class SyncService {
 
   /**
    * Poll for key bundle from issuer (claimer side).
+   * Key decryption and validation happen strictly inside Rust.
    */
-  async pollForKeyBundle(session: ClaimerSession): Promise<{
+  async pollForKeyBundle(handleId: string): Promise<{
     received: boolean;
-    keyBundle?: KeyBundlePayload;
-    keyBundleCreatedAt?: string;
-    status: string;
+    keyVersion?: number;
+    status: PairingStatus;
   }> {
-    const result = await getPairingMessagesApi(session.pairingId);
+    const result = await pollPairingKeysApi(handleId);
 
-    if (result.sessionStatus === "cancelled" || result.sessionStatus === "expired") {
-      throw new SyncError(SyncErrorCodes.PAIRING_ENDED, "Pairing session ended");
+    if (result.status === "cancelled" || result.status === "expired") {
+      throw new SyncError(SyncErrorCodes.PAIRING_ENDED, "Pairing session ended", false);
     }
 
-    // Look for key bundle message (payload type is "rk_transfer_v1")
-    const keyBundleMsg = result.messages.find((m) => m.payloadType === "rk_transfer_v1");
-
-    if (keyBundleMsg) {
-      try {
-        // Decrypt the key bundle
-        const decrypted = await crypto.decrypt(session.sessionKey, keyBundleMsg.payload);
-        const parsed = JSON.parse(decrypted);
-
-        // Validate key bundle structure
-        if (
-          typeof parsed !== "object" ||
-          parsed === null ||
-          typeof parsed.rootKey !== "string" ||
-          typeof parsed.keyVersion !== "number" ||
-          !parsed.rootKey
-        ) {
-          throw new Error("Invalid key bundle structure");
-        }
-
-        const keyBundle: KeyBundlePayload = {
-          version: typeof parsed.version === "number" ? parsed.version : 1,
-          rootKey: parsed.rootKey,
-          keyVersion: parsed.keyVersion,
-        };
-
-        return {
-          received: true,
-          keyBundle,
-          keyBundleCreatedAt: keyBundleMsg.createdAt,
-          status: result.sessionStatus,
-        };
-      } catch (err) {
-        logger.error(`[SyncService] Failed to decrypt key bundle: ${err}`);
-        throw new SyncError(SyncErrorCodes.INVALID_SESSION, "Failed to decrypt key bundle");
-      }
-    }
-
-    return { received: false, status: result.sessionStatus };
+    return {
+      received: result.received,
+      keyVersion: result.keyVersion ?? undefined,
+      status: result.status,
+    };
   }
 
   // ═══════════════════════════════════════════════════════════════════════════
@@ -455,7 +368,13 @@ class SyncService {
    * Get the current device info from the server.
    */
   async getCurrentDevice(): Promise<Device | null> {
-    const deviceId = await syncStorage.getDeviceId();
+    let deviceId: string | null = null;
+    try {
+      const status = await getDeviceSyncIdentityStatusApi();
+      deviceId = status.deviceId;
+    } catch {
+      return null;
+    }
     if (!deviceId) return null;
 
     try {
@@ -473,7 +392,13 @@ class SyncService {
    * Get all devices for the user.
    */
   async listDevices(scope?: "my" | "team"): Promise<Device[]> {
-    const currentDeviceId = await syncStorage.getDeviceId();
+    let currentDeviceId: string | null = null;
+    try {
+      const status = await getDeviceSyncIdentityStatusApi();
+      currentDeviceId = status.deviceId;
+    } catch {
+      // Preserve read-only device listing when local credential storage is temporarily unavailable.
+    }
     const devices = await listDevicesApi(scope);
     return devices.map((d) => ({
       ...d,
@@ -520,15 +445,10 @@ class SyncService {
   // ═══════════════════════════════════════════════════════════════════════════
 
   /**
-   * Reset team sync - revokes all devices and requires new key initialization.
+   * Reset team sync - revokes all devices and clears local sync state in Rust.
    */
   async resetSync(reason?: string): Promise<{ keyVersion: number }> {
-    const deviceId = await syncStorage.getDeviceId();
     const result = await resetTeamSyncApi(reason);
-
-    // Clear local keys but keep device nonce and ID
-    await syncStorage.clearRootKey(deviceId);
-
     return { keyVersion: result.keyVersion };
   }
 

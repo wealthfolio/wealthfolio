@@ -171,7 +171,7 @@ fn run_pipeline(raw: RawFacts) -> usize {
         true,
     )
     .unwrap();
-    series.values().map(|s| s.days.len()).sum::<usize>() + result.series.len()
+    series.values().map(|s| s.days.len()).sum::<usize>() + result.returns.twr.series.len()
 }
 
 fn scale_01(c: &mut Criterion) {
@@ -185,5 +185,111 @@ fn scale_01(c: &mut Criterion) {
     group.finish();
 }
 
-criterion_group!(benches, scale_01);
+// A sends to B across the scope boundary, B transfers to C inside the
+// scope, and C sells half. Keep this asset separate from the random trades.
+fn with_transfers(mut raw: RawFacts, chains: usize) -> RawFacts {
+    let template = raw.activities[1].clone();
+    let asset = RawAsset {
+        id: "transferred".into(),
+        ..raw.assets[1].clone()
+    };
+    for day in 0..=4 {
+        raw.quotes.push(RawQuote {
+            asset_id: asset.id.clone(),
+            day: template.timestamp.date_naive() + chrono::Duration::days(day),
+            close: Decimal::from(100 + day),
+            currency: asset.quote_currency.clone(),
+            source: "GENERATED".into(),
+        });
+    }
+    for i in 0..chains {
+        for (day, account, kind, qty, pair) in [
+            (1, 0, "BUY", 10, None),
+            (2, 0, "TRANSFER_OUT", 10, Some(1)),
+            (2, 1, "TRANSFER_IN", 10, Some(1)),
+            (3, 1, "TRANSFER_OUT", 10, Some(2)),
+            (3, 2, "TRANSFER_IN", 10, Some(2)),
+            (4, 2, "SELL", 5, None),
+        ] {
+            let timestamp = template.timestamp
+                + chrono::Duration::days(day)
+                + chrono::Duration::seconds(i as i64);
+            raw.activities.push(RawActivity {
+                id: format!("chain-{i}-{account}-{kind}"),
+                account_id: raw.accounts[account].id.clone(),
+                activity_type: kind.into(),
+                asset_id: Some(asset.id.clone()),
+                quantity: Some(Decimal::from(qty)),
+                unit_price: pair.is_none().then(|| Decimal::from(100 + day)),
+                amount: pair.is_none().then(|| Decimal::from(qty * (100 + day))),
+                fee: pair.is_none().then_some(Decimal::ONE),
+                source_group_id: pair.map(|leg| format!("pair-{i}-{leg}")),
+                timestamp,
+                created_at: timestamp,
+                updated_at: timestamp,
+                ..template.clone()
+            });
+        }
+    }
+    raw.assets.push(asset);
+    raw
+}
+
+fn measurement(c: &mut Criterion) {
+    let mut group = c.benchmark_group("measurement");
+    group.sample_size(10);
+    for (name, chains) in [
+        ("20k_trades", 0),
+        ("20k_trades_2_pairs", 1),
+        ("1000_pairs", 500),
+    ] {
+        let mut raw = generated_facts();
+        if chains == 500 {
+            raw.accounts.truncate(3);
+            raw.activities.truncate(3);
+            raw.quotes.clear();
+            raw.policy.as_of = raw.activities[0].timestamp.date_naive() + chrono::Duration::days(4);
+        }
+        if chains > 0 {
+            raw = with_transfers(raw, chains);
+        }
+        let scope: Vec<_> = raw
+            .accounts
+            .iter()
+            .skip(usize::from(chains > 0))
+            .map(|a| AccountId::new(&a.id))
+            .collect();
+        let engine = Engine::new(raw).unwrap();
+        let bundle = engine.project().unwrap();
+        let series = engine.value(&bundle);
+        let lots = engine.lots(&bundle);
+        let rejected = bundle.rejected_activities();
+        assert!(rejected.is_empty());
+        for profile in [
+            MeasureProfile::Dashboard,
+            MeasureProfile::Summary,
+            MeasureProfile::Full,
+        ] {
+            let prepare =
+                || engine.measure_inputs(&series, &lots, &bundle.disposals, &rejected, profile);
+            assert_eq!(prepare().effects.pairs.len(), 2 * chains);
+            group.bench_function(format!("{name}/{profile:?}"), |b| {
+                b.iter(|| {
+                    measure_scope(
+                        &prepare(),
+                        "portfolio",
+                        &scope,
+                        Window::default(),
+                        profile,
+                        false,
+                    )
+                    .unwrap()
+                })
+            });
+        }
+    }
+    group.finish();
+}
+
+criterion_group!(benches, scale_01, measurement);
 criterion_main!(benches);

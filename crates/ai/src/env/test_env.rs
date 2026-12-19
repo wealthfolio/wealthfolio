@@ -50,8 +50,9 @@ use wealthfolio_core::{
     portfolio::income::{IncomeServiceTrait, IncomeSummary},
     portfolio::performance::{
         DataQualityStatus, PerformanceAttribution, PerformanceDataQuality, PerformancePeriod,
-        PerformanceResult, PerformanceReturns, PerformanceRisk, PerformanceScopeDescriptor,
-        PerformanceServiceTrait, PerformanceSummary, PerformanceSummaryProfile, ReturnMethod,
+        PerformanceResult, PerformanceReturnView, PerformanceReturns, PerformanceRisk,
+        PerformanceScopeDescriptor, PerformanceServiceTrait, PerformanceSummary,
+        PerformanceSummaryProfile,
     },
     quotes::{
         LatestQuotePair, LatestQuoteSnapshot, ProviderInfo, Quote, QuoteImport, QuoteServiceTrait,
@@ -475,6 +476,8 @@ pub struct MockActivityService {
             wealthfolio_core::activities::CashBalanceScope,
         ),
     >,
+    /// The account's saved import mapping; none when unset.
+    pub saved_import_mapping: Option<ImportMappingData>,
 }
 
 #[async_trait]
@@ -577,11 +580,17 @@ impl ActivityServiceTrait for MockActivityService {
         _account_id: String,
         _import_type: String,
     ) -> CoreResult<ImportMappingData> {
-        // Return error to simulate no saved mapping (tests will use auto-detection)
-        Err(wealthfolio_core::errors::DatabaseError::NotFound(
-            "No saved import mapping".to_string(),
-        )
-        .into())
+        // As the service does, an account with nothing saved gets the default
+        // mapping, without a template.
+        Ok(self.saved_import_mapping.clone().unwrap_or_default())
+    }
+
+    fn get_saved_import_mapping(
+        &self,
+        _account_id: String,
+        _import_type: String,
+    ) -> CoreResult<Option<ImportMappingData>> {
+        Ok(self.saved_import_mapping.clone())
     }
 
     async fn create_activity(&self, _activity: NewActivity) -> CoreResult<Activity> {
@@ -682,13 +691,13 @@ impl ActivityServiceTrait for MockActivityService {
         Ok(std::collections::HashMap::new())
     }
 
-    fn parse_csv(
+    fn parse_statement(
         &self,
         content: &[u8],
         config: &wealthfolio_core::activities::ParseConfig,
-    ) -> CoreResult<wealthfolio_core::activities::ParsedCsvResult> {
+    ) -> CoreResult<wealthfolio_core::activities::ParsedStatement> {
         // Delegate to the actual core parser for testing
-        wealthfolio_core::activities::parse_csv(content, config)
+        wealthfolio_core::activities::parse_statement(content, config)
     }
 
     async fn prepare_activities_for_save(
@@ -1199,17 +1208,19 @@ impl crate::types::ChatRepositoryTrait for MockChatRepository {
             .unwrap_or_default())
     }
 
-    async fn update_message(
+    async fn patch_tool_result(
         &self,
-        message: crate::types::ChatMessage,
-    ) -> crate::types::ChatRepositoryResult<crate::types::ChatMessage> {
+        thread_id: &str,
+        tool_call_id: &str,
+        patch: serde_json::Value,
+    ) -> crate::types::ChatRepositoryResult<Option<crate::types::ChatMessage>> {
         let mut messages = self.messages.write().unwrap();
-        if let Some(msgs) = messages.get_mut(&message.thread_id) {
-            if let Some(pos) = msgs.iter().position(|m| m.id == message.id) {
-                msgs[pos] = message.clone();
-            }
-        }
-        Ok(message)
+        Ok(messages.get_mut(thread_id).and_then(|msgs| {
+            msgs.iter_mut().find_map(|msg| {
+                msg.patch_tool_result(tool_call_id, &patch)
+                    .then(|| msg.clone())
+            })
+        }))
     }
 
     async fn add_tag(
@@ -1630,23 +1641,23 @@ fn mock_performance_result(id: &str) -> PerformanceResult {
             start_date: None,
             end_date: None,
         },
-        mode: ReturnMethod::NotApplicable,
-        returns: PerformanceReturns {
-            twr: Some(rust_decimal::Decimal::ZERO),
-            annualized_twr: Some(rust_decimal::Decimal::ZERO),
-            irr: Some(rust_decimal::Decimal::ZERO),
-            annualized_irr: Some(rust_decimal::Decimal::ZERO),
-            value_return: Some(rust_decimal::Decimal::ZERO),
-            annualized_value_return: Some(rust_decimal::Decimal::ZERO),
+        returns: {
+            let zero = PerformanceReturnView {
+                period: Some(rust_decimal::Decimal::ZERO),
+                annualized: Some(rust_decimal::Decimal::ZERO),
+                ..PerformanceReturnView::default()
+            };
+            PerformanceReturns {
+                twr: zero.clone(),
+                money_weighted: zero.clone(),
+                return_on_cost: zero,
+            }
         },
         attribution: PerformanceAttribution::default(),
         risk: PerformanceRisk {
             volatility: Some(rust_decimal::Decimal::ZERO),
             max_drawdown: Some(rust_decimal::Decimal::ZERO),
-            peak_date: None,
-            trough_date: None,
-            recovery_date: None,
-            drawdown_duration_days: None,
+            ..PerformanceRisk::default()
         },
         data_quality: PerformanceDataQuality {
             status: DataQualityStatus::Ok,
@@ -1655,9 +1666,10 @@ fn mock_performance_result(id: &str) -> PerformanceResult {
         },
         basis_status: BasisStatus::NotApplicable,
         summary: PerformanceSummary::default(),
-        series: Vec::new(),
         is_holdings_mode: false,
         is_mixed_tracking_mode: false,
+        amounts: Default::default(),
+        unclassified_transfers: Vec::new(),
     }
 }
 
@@ -1753,6 +1765,32 @@ pub struct MockEnvironment {
     pub taxonomy_service: Arc<dyn TaxonomyServiceTrait>,
     pub cash_activity_service: Arc<dyn CashActivityServiceTrait>,
     pub categorization_rules_service: Arc<dyn CategorizationRulesServiceTrait>,
+    /// None leaves the insight unmocked.
+    pub spending_insight_service:
+        Option<Arc<dyn wealthfolio_spending::insight::InsightServiceTrait>>,
+}
+
+/// Mock insight: `filtered` answers a call filtered by payee, `all` one that
+/// is not.
+pub struct MockInsightService {
+    pub all: wealthfolio_spending::insight::SpendingInsight,
+    pub filtered: wealthfolio_spending::insight::SpendingInsight,
+}
+
+#[async_trait]
+impl wealthfolio_spending::insight::InsightServiceTrait for MockInsightService {
+    async fn compute(
+        &self,
+        req: wealthfolio_spending::insight::SpendingInsightRequest,
+        _: &str,
+        _: &str,
+    ) -> anyhow::Result<wealthfolio_spending::insight::SpendingInsight> {
+        Ok(if req.payee_ids.is_some() {
+            self.filtered.clone()
+        } else {
+            self.all.clone()
+        })
+    }
 }
 
 /// Mock cash-activity service for testing. Seed `items` to control both
@@ -1760,10 +1798,27 @@ pub struct MockEnvironment {
 #[derive(Default)]
 pub struct MockCashActivityService {
     pub items: Vec<wealthfolio_spending::cash_activities::CashActivity>,
+    pub payees: wealthfolio_spending::payees::PayeeDirectory,
+    pub context: wealthfolio_spending::cash_activities::SpendingContext,
+    pub usage: Vec<wealthfolio_spending::cash_activities::PayeeUsage>,
 }
 
 #[async_trait]
 impl CashActivityServiceTrait for MockCashActivityService {
+    async fn payee_directory(
+        &self,
+    ) -> anyhow::Result<wealthfolio_spending::payees::PayeeDirectory> {
+        Ok(self.payees.clone())
+    }
+
+    async fn payee_usage(
+        &self,
+        _: &str,
+        _: &str,
+    ) -> anyhow::Result<Vec<wealthfolio_spending::cash_activities::PayeeUsage>> {
+        Ok(self.usage.clone())
+    }
+
     async fn set_event_reviewed(
         &self,
         _: &str,
@@ -1791,7 +1846,7 @@ impl CashActivityServiceTrait for MockCashActivityService {
     async fn context(
         &self,
     ) -> anyhow::Result<wealthfolio_spending::cash_activities::SpendingContext> {
-        Ok(wealthfolio_spending::cash_activities::SpendingContext::default())
+        Ok(self.context.clone())
     }
     async fn bulk_assign_categories(
         &self,
@@ -1922,6 +1977,7 @@ impl MockEnvironment {
             taxonomy_service: Arc::new(MockTaxonomyService::default()),
             cash_activity_service: Arc::new(MockCashActivityService::default()),
             categorization_rules_service: Arc::new(MockCategorizationRulesService::default()),
+            spending_insight_service: None,
         }
     }
 
@@ -1947,7 +2003,9 @@ impl AgentEnvironment for MockEnvironment {
     fn spending_insight_service(
         &self,
     ) -> Arc<dyn wealthfolio_spending::insight::InsightServiceTrait> {
-        unimplemented!("Spending service not mocked for assistant tests and evals")
+        self.spending_insight_service
+            .clone()
+            .expect("Spending insight not mocked for this test or eval")
     }
     fn base_currency(&self) -> String {
         self.base_currency.clone()
@@ -2092,7 +2150,7 @@ impl HealthServiceTrait for MockHealthService {
 
     async fn run_full_checks(
         &self,
-        _base_currency: &str,
+        _read_settings: &(dyn Fn() -> (String, Option<String>) + Sync),
         _account_service: Arc<dyn wealthfolio_core::accounts::AccountServiceTrait>,
         _holdings_service: Arc<dyn HoldingsServiceTrait>,
         _quote_service: Arc<dyn QuoteServiceTrait>,
@@ -2102,7 +2160,6 @@ impl HealthServiceTrait for MockHealthService {
         _snapshot_service: Arc<dyn wealthfolio_core::portfolio::snapshot::SnapshotServiceTrait>,
         _activity_service: Arc<dyn ActivityServiceTrait>,
         _lot_repository: Arc<dyn wealthfolio_core::lots::LotRepositoryTrait>,
-        _configured_timezone: Option<&str>,
         _client_timezone: Option<&str>,
     ) -> CoreResult<HealthStatus> {
         Ok(HealthStatus::healthy())

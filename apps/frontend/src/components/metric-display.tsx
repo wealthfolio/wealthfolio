@@ -16,9 +16,8 @@ import { Link } from "react-router-dom";
 // Stable translation keys for metric explanations; resolve in the rendering locale.
 export const TIME_WEIGHTED_RETURN_INFO_KEY = "performance:metric_info.time_weighted_return";
 export const MONEY_WEIGHTED_RETURN_INFO_KEY = "performance:metric_info.money_weighted_return";
-export const IRR_RETURN_INFO_KEY = "performance:metric_info.irr";
 export const SIMPLE_RETURN_INFO_KEY = "performance:metric_info.simple_return";
-export const VALUE_RETURN_INFO_KEY = "performance:metric_info.value_return";
+export const RETURN_ON_COST_INFO_KEY = "performance:metric_info.return_on_cost";
 export const PRICE_RETURN_INFO_KEY = "performance:metric_info.price_return";
 export const VOLATILITY_INFO_KEY = "performance:metric_info.volatility";
 export const MAX_DRAWDOWN_INFO_KEY = "performance:metric_info.max_drawdown";
@@ -42,6 +41,8 @@ export interface MetricDisplayProps {
   labelComponent?: React.ReactNode; // Allow passing a full component for label + info
   emptyReason?: string;
   tone?: "gain" | "neutral";
+  /** Makes the whole tile open a details panel; the info button stays on every screen size. */
+  onOpenDetails?: () => void;
 }
 
 export const MetricDisplay: React.FC<MetricDisplayProps> = ({
@@ -58,6 +59,7 @@ export const MetricDisplay: React.FC<MetricDisplayProps> = ({
   labelComponent,
   emptyReason,
   tone = "gain",
+  onOpenDetails,
 }) => {
   const formatting = useNumberFormatting();
   const { t } = useTranslation();
@@ -93,14 +95,27 @@ export const MetricDisplay: React.FC<MetricDisplayProps> = ({
       <div className="text-muted-foreground flex w-full items-center justify-center text-xs">
         {/* A word wider than a narrow tile breaks rather than being cut off. */}
         <span className="min-w-0 text-center wrap-break-word">{label}</span>
+        {onOpenDetails && (
+          <Icons.ChevronRight
+            aria-hidden
+            className="text-muted-foreground/60 group-hover:text-muted-foreground ms-0.5 h-3 w-3 shrink-0 rtl:rotate-180"
+          />
+        )}
       </div>
       <Popover>
         <PopoverTrigger
           render={
             <Button
               variant="ghost"
-              size="icon"
-              className="text-muted-foreground hover:text-foreground absolute end-2 top-2 hidden h-4 w-4 rounded-full p-0 md:inline-flex"
+              size={onOpenDetails ? "icon-xs" : "icon"}
+              className={cn(
+                "text-muted-foreground hover:text-foreground absolute end-2 top-2 h-4 w-4 rounded-full p-0",
+                // Above the tile's details button. It stays 16px on touch; the
+                // variant's ::after, grown to 46px here, is the tap area.
+                onOpenDetails
+                  ? "z-20 inline-flex max-lg:size-4 max-lg:after:-inset-[0.9375rem] pointer-coarse:size-4 pointer-coarse:after:-inset-[0.9375rem]"
+                  : "hidden md:inline-flex",
+              )}
             />
           }
         >
@@ -167,7 +182,8 @@ export const MetricDisplay: React.FC<MetricDisplayProps> = ({
     </>
   );
 
-  // On mobile the whole tile opens the explanation. The trigger is a sibling
+  // On mobile the whole tile opens the explanation, and on every screen the
+  // details panel when there is one. The trigger is a sibling
   // overlay rather than a wrapper, so the info button and Health link inside
   // the tile are not nested in another control. It sits above the animated
   // value, which isolates its own stacking context, and below the Health link.
@@ -176,22 +192,33 @@ export const MetricDisplay: React.FC<MetricDisplayProps> = ({
       className={cn(
         "relative flex min-h-16 flex-col items-center justify-center space-y-1 p-4 md:p-4",
         className,
+        onOpenDetails && "group hover:bg-muted/60",
       )}
     >
-      <Popover open={mobilePopoverOpen} onOpenChange={setMobilePopoverOpen}>
-        <PopoverTrigger
-          render={
-            <button
-              type="button"
-              aria-label={t("common:component.more_info_about", { label })}
-              className="focus-visible:outline-ring absolute inset-0 z-10 cursor-pointer rounded-[inherit] focus-visible:outline-2 md:hidden"
-            />
-          }
+      {onOpenDetails ? (
+        <button
+          type="button"
+          aria-label={label}
+          aria-haspopup="dialog"
+          onClick={onOpenDetails}
+          className="focus-visible:outline-ring absolute inset-0 z-10 cursor-pointer rounded-[inherit] focus-visible:outline-2"
         />
-        <PopoverContent className="w-60 text-xs md:hidden" side="top" align="center">
-          {infoText}
-        </PopoverContent>
-      </Popover>
+      ) : (
+        <Popover open={mobilePopoverOpen} onOpenChange={setMobilePopoverOpen}>
+          <PopoverTrigger
+            render={
+              <button
+                type="button"
+                aria-label={t("common:component.more_info_about", { label })}
+                className="focus-visible:outline-ring absolute inset-0 z-10 cursor-pointer rounded-[inherit] focus-visible:outline-2 md:hidden"
+              />
+            }
+          />
+          <PopoverContent className="w-60 text-xs md:hidden" side="top" align="center">
+            {infoText}
+          </PopoverContent>
+        </Popover>
+      )}
       {content}
     </div>
   );

@@ -253,7 +253,11 @@ export const HoldingsMobileFilterSheet = ({
                       }}
                     >
                       <span className="flex items-center gap-2">
-                        <AccountTypeIconTile accountType={account.accountType} />
+                        <AccountTypeIconTile
+                          accountType={account.accountType}
+                          accountId={account.id}
+                          platformId={account.platformId}
+                        />
                         {account.name}
                       </span>
                       {accountFilter.type === "account" &&

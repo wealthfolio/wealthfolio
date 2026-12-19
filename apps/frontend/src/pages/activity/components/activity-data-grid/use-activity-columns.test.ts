@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 import { renderHook } from "@testing-library/react";
 import { createFormatter } from "@wealthfolio/ui";
 import { describe, expect, it, vi } from "vitest";

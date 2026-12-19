@@ -1,5 +1,5 @@
 import type { TFunction } from "i18next";
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 
 import {
@@ -14,13 +14,15 @@ import {
   getTransferPairForActivity,
   searchActivities,
 } from "@/adapters";
-import { localizeActivityTypeName } from "@/lib/activity-utils";
+import { getCashActivityLabel, isCreditCardAccountType } from "@/features/spending/lib/constants";
+import { activityTexts, localizeActivityTypeName } from "@/lib/activity-utils";
 import { ActivityStatus, ActivityType } from "@/lib/constants";
 import {
   getEffectiveType,
   type Account,
   type Activity,
   type ActivityDetails,
+  type ConvertToTransferRequest,
   type TransferMatchCandidate,
 } from "@/lib/types";
 import { cn, formatDateISO, formatDateTime } from "@/lib/utils";
@@ -32,7 +34,6 @@ import {
   CollapsibleTrigger,
   Icons,
   Input,
-  ScrollArea,
   Select,
   SelectContent,
   SelectItem,
@@ -118,6 +119,8 @@ interface NormalizedTransferActivity {
   assetId?: string;
   assetSymbol?: string;
   notes?: string;
+  /** The statement's text, searched beside the note. */
+  description?: string | null;
   sourceGroupId?: string;
   status?: string;
 }
@@ -127,6 +130,17 @@ const STRICT = "strict";
 const ANY = "any";
 const SAME_ASSET = "same";
 const CASH_ASSET = "cash";
+
+/** A credit card's own name for a type ("Purchase", "Payment"), or none elsewhere. */
+function cardTypeLabel(
+  t: TFunction,
+  activityType: string,
+  accountType: string | undefined,
+): string | undefined {
+  return isCreditCardAccountType(accountType)
+    ? getCashActivityLabel(t, activityType, accountType)
+    : undefined;
+}
 
 function isTransferType(activityType: string | undefined): boolean {
   return activityType === ActivityType.TRANSFER_IN || activityType === ActivityType.TRANSFER_OUT;
@@ -213,6 +227,7 @@ function normalizeActivity(
     assetId: activity.assetId,
     assetSymbol: getActivityAssetSymbol(activity),
     notes: getActivityNotes(activity),
+    description: activity.description,
     sourceGroupId: activity.sourceGroupId,
     status: activity.status,
   };
@@ -284,10 +299,22 @@ function dateWindow(date: Date | string, windowDays: number): { from: string; to
   return { from: formatDateISO(from), to: formatDateISO(to) };
 }
 
+/** The statement's text, then the user's note when it differs. */
+function activityTextLine(activity: NormalizedTransferActivity): string {
+  const texts = activityTexts(activity.description, activity.notes);
+  return [texts.description, texts.note].filter(Boolean).join(" · ");
+}
+
 function activityMatchesText(activity: NormalizedTransferActivity, searchText: string): boolean {
   const needle = searchText.trim().toLowerCase();
   if (!needle) return true;
-  const haystack = [activity.notes, activity.assetSymbol, activity.assetId, activity.accountName]
+  const haystack = [
+    activity.notes,
+    activity.description,
+    activity.assetSymbol,
+    activity.assetId,
+    activity.accountName,
+  ]
     .filter(Boolean)
     .join(" ")
     .toLowerCase();
@@ -392,7 +419,10 @@ function ActivitySummaryRow({
   return (
     <div className={cn("flex flex-col gap-1.5 rounded-md px-3 py-2.5 text-sm", className)}>
       <div className="flex items-center justify-between gap-3">
-        <ActivityTypeBadge type={normalized.activityType as ActivityType} />
+        <ActivityTypeBadge
+          type={normalized.activityType as ActivityType}
+          label={cardTypeLabel(t, normalized.activityType, normalized.accountType)}
+        />
         <span className="text-muted-foreground shrink-0 text-xs">{date}</span>
       </div>
       <div className="flex items-center justify-between gap-3">
@@ -404,7 +434,9 @@ function ActivitySummaryRow({
         </span>
       </div>
       <div className="text-muted-foreground flex items-center justify-between gap-3 text-xs">
-        <span className="min-w-0 truncate">{normalized.notes || symbol}</span>
+        <span dir="auto" className="min-w-0 truncate">
+          {activityTextLine(normalized) || symbol}
+        </span>
         <span className="shrink-0">
           {quantity != null ? `${Math.abs(quantity)} ${symbol}` : normalized.currency}
         </span>
@@ -526,7 +558,16 @@ function PairDetails({
     },
     {
       label: t("activity:table_type"),
-      value: (leg) => <ActivityTypeBadge type={getEffectiveType(leg) as ActivityType} />,
+      value: (leg) => (
+        <ActivityTypeBadge
+          type={getEffectiveType(leg) as ActivityType}
+          label={cardTypeLabel(
+            t,
+            getEffectiveType(leg),
+            accountMap.get(leg.accountId)?.accountType,
+          )}
+        />
+      ),
     },
     {
       label: t("activity:field_date"),
@@ -554,8 +595,12 @@ function PairDetails({
     },
     { label: t("common:status"), value: status },
     {
+      label: t("activity:detail.description"),
+      value: (leg) => activityTexts(leg.description, getActivityNotes(leg)).description ?? null,
+    },
+    {
       label: t("activity:detail.notes"),
-      value: (leg) => getActivityNotes(leg)?.trim() || null,
+      value: (leg) => activityTexts(leg.description, getActivityNotes(leg)).note ?? null,
     },
   ];
   const rows = fields
@@ -670,12 +715,13 @@ function CandidateButton({
   selected: boolean;
   onSelect: () => void;
 }) {
+  const { t } = useTranslation();
   const dateFormatting = useDateFormatting();
   const formatting = useAmountFormatting();
   const normalized = normalizeActivity(candidate.activity, accountMap);
   const amount = amountValue(normalized);
   const quantity = parseNumber(normalized.quantity);
-  const note = normalized.notes?.trim();
+  const note = activityTextLine(normalized);
   return (
     <button
       type="button"
@@ -699,11 +745,12 @@ function CandidateButton({
           {isTransferType(normalized.activityType) ? null : (
             <ActivityTypeBadge
               type={normalized.activityType as ActivityType}
+              label={cardTypeLabel(t, normalized.activityType, normalized.accountType)}
               className="text-2xs px-1.5 py-0 font-normal"
             />
           )}
         </span>
-        <span className="text-muted-foreground block truncate text-xs">
+        <span className="text-muted-foreground block truncate text-xs" title={note}>
           {dateFormatting.formatDateTime(normalized.date)}
           {note ? ` · ${note}` : ""}
         </span>
@@ -736,8 +783,11 @@ function CandidateButton({
  * serves "Make it a transfer…".
  */
 export function TransferMatchDialog(props: TransferMatchDialogProps) {
-  const { sourceActivity, mode } = props;
-  if (sourceActivity && mode === "link" && canConvertToTransfer(sourceActivity)) {
+  const { sourceActivity, mode, accounts } = props;
+  const accountType = accounts.find(
+    (account) => account.id === sourceActivity?.accountId,
+  )?.accountType;
+  if (sourceActivity && mode === "link" && canConvertToTransfer(sourceActivity, accountType)) {
     return <ConvertToTransferDialog {...props} sourceActivity={sourceActivity} />;
   }
   return <TransferLinkDialog {...props} />;
@@ -1509,7 +1559,8 @@ function ManualTransferSearch({
               count: filteredManualResults.length,
             })}
           </div>
-          <ScrollArea className="max-h-72 overflow-y-auto">
+          {/* Not ScrollArea: its content grows to the widest note, so rows would scroll sideways instead of truncating. */}
+          <div className="max-h-72 overflow-y-auto">
             <div className="pe-3">
               {filteredManualResults.length > 0 ? (
                 <CandidateList>
@@ -1529,7 +1580,7 @@ function ManualTransferSearch({
                 </div>
               )}
             </div>
-          </ScrollArea>
+          </div>
         </div>
       ) : null}
     </div>
@@ -1559,17 +1610,41 @@ function TransferLinkDialog({
     [accountMap, sourceActivity],
   );
   const oppositeType = oppositeTransferType(source?.activityType);
-  const counterpartTypes = useMemo(() => (oppositeType ? [oppositeType] : []), [oppositeType]);
+  // A cash transfer's other side may still be a plain deposit or withdrawal,
+  // as a bank sync brings in a card payment's bank side; linking converts it.
+  const oppositeCashFlow =
+    source && !isSecurityTransfer(source)
+      ? oppositeType === ActivityType.TRANSFER_IN
+        ? ActivityType.DEPOSIT
+        : oppositeType === ActivityType.TRANSFER_OUT
+          ? ActivityType.WITHDRAWAL
+          : undefined
+      : undefined;
+  const counterpartTypes = useMemo(
+    () => [oppositeType, oppositeCashFlow].filter((type): type is ActivityType => !!type),
+    [oppositeType, oppositeCashFlow],
+  );
   const search = useManualTransferSearch({ open, source, counterpartTypes, accountMap });
 
+  const reviewConversion = useConvertToTransferSplitReview();
   const {
     linkTransferActivitiesMutation,
+    convertToTransferMutation,
     unlinkTransferActivitiesMutation,
     updateActivityMutation,
   } = useActivityMutations();
+  // A conversion's preview runs before its mutation starts; the sheet stays
+  // busy through both, and a sheet closed meanwhile converts nothing.
+  const [previewing, setPreviewing] = useState(false);
+  const openRef = useRef(open);
+  useEffect(() => {
+    openRef.current = open;
+  }, [open]);
   const isProcessing =
     mode === "link"
-      ? linkTransferActivitiesMutation.isPending
+      ? previewing ||
+        linkTransferActivitiesMutation.isPending ||
+        convertToTransferMutation.isPending
       : unlinkTransferActivitiesMutation.isPending || updateActivityMutation.isPending;
 
   const [suggestions, setSuggestions] = useState<TransferMatchCandidate[]>([]);
@@ -1581,9 +1656,14 @@ function TransferLinkDialog({
   const [counterpart, setCounterpart] = useState<TransferDialogActivity | null>(null);
   const [counterpartError, setCounterpartError] = useState<string | null>(null);
   const [counterpartLoading, setCounterpartLoading] = useState(false);
+  // Each load supersedes the last: a late answer for an earlier activity is
+  // dropped, so its deposit or withdrawal can't be converted for this one.
+  const loadRef = useRef(0);
 
   useEffectOnChange(() => {
     if (!open) return;
+    const load = ++loadRef.current;
+    const isCurrent = () => load === loadRef.current;
     setSelectedCandidate(null);
     setSuggestions([]);
     setSuggestionsFailed(false);
@@ -1598,14 +1678,16 @@ function TransferLinkDialog({
         activityId: sourceActivity.id,
         windowDays: 7,
         limit: 25,
+        includeCashFlows: true,
       })
-        .then(setSuggestions)
-        .catch(() => setSuggestionsFailed(true))
-        .finally(() => setSuggestionsLoading(false));
+        .then((found) => isCurrent() && setSuggestions(found))
+        .catch(() => isCurrent() && setSuggestionsFailed(true))
+        .finally(() => isCurrent() && setSuggestionsLoading(false));
     } else {
       setCounterpartLoading(true);
       getTransferPairForActivity(sourceActivity.id)
         .then((pair) => {
+          if (!isCurrent()) return;
           if (!pair) {
             setCounterpartError(t("activity:transfer_match.error_load_pair"));
             return;
@@ -1614,12 +1696,14 @@ function TransferLinkDialog({
             sourceActivity.id === pair.transferIn.id ? pair.transferOut : pair.transferIn,
           );
         })
-        .catch((error) =>
-          setCounterpartError(
-            error instanceof Error ? error.message : t("activity:transfer_match.error_load_pair"),
-          ),
+        .catch(
+          (error) =>
+            isCurrent() &&
+            setCounterpartError(
+              error instanceof Error ? error.message : t("activity:transfer_match.error_load_pair"),
+            ),
         )
-        .finally(() => setCounterpartLoading(false));
+        .finally(() => isCurrent() && setCounterpartLoading(false));
     }
   }, [mode, open, sourceActivity, counterpartId, attempt, t]);
 
@@ -1641,18 +1725,50 @@ function TransferLinkDialog({
 
   const confirmLink = useCallback(async () => {
     if (!sourceActivity?.id || !selected?.activity.id) return;
-    await linkTransferActivitiesMutation.mutateAsync({
-      activityAId: sourceActivity.id,
-      activityBId: selected.activity.id,
-    });
+    if (canConvertToTransfer(selected.activity)) {
+      // The other side is a deposit or withdrawal: converting retypes it and links both.
+      let request: ConvertToTransferRequest;
+      setPreviewing(true);
+      try {
+        request = await reviewConversion({
+          activityId: sourceActivity.id,
+          counterpartActivityId: selected.activity.id,
+        });
+      } catch (error) {
+        // A declined split review says nothing; a failed preview is reported.
+        if (!isActivityEditCancelled(error)) {
+          toast.error(t("activity:transfer_match.convert_error"), {
+            description: error instanceof Error ? error.message : String(error),
+          });
+        }
+        return;
+      } finally {
+        setPreviewing(false);
+      }
+      if (!openRef.current) return;
+      try {
+        await convertToTransferMutation.mutateAsync(request);
+      } catch {
+        // The mutation has reported it.
+        return;
+      }
+    } else {
+      await linkTransferActivitiesMutation.mutateAsync({
+        activityAId: sourceActivity.id,
+        activityBId: selected.activity.id,
+      });
+    }
     await onComplete?.();
     onOpenChange(false);
   }, [
+    convertToTransferMutation,
     linkTransferActivitiesMutation,
     onComplete,
     onOpenChange,
-    selected?.activity.id,
+    reviewConversion,
+    selected?.activity,
     sourceActivity?.id,
+    t,
   ]);
 
   const canClearInvalidLink =

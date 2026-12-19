@@ -54,6 +54,30 @@ require `spending:write` as well, except budget commits, which require
 - Rules: `list_categorization_rules`, existing reviewed rule creation,
   `prepare_categorization_rule_change`, `commit_categorization_rule_change`,
   `preview_categorization_rules`, `rerun_categorization_rules`.
+- Payees: `list_payees` (usage per payee: spent, income, count, last date and
+  imported names), `get_payee_suggestions`, `commit_payee_suggestions`,
+  `prepare_transaction_payees`, `commit_transaction_payees` (set, create by name
+  or clear the payee of up to 100 transactions; refused when a payee changed
+  since the review), `prepare_payee_change`, `commit_payee_change` (rename,
+  merge or delete one payee). The insight and event summaries take `payeeIds` to
+  count only those payees. A rule draft can name a payee that doesn't exist yet;
+  the commit creates it.
+- Recurring payments: `get_recurring_payments`,
+  `prepare_recurring_payment_change`, `commit_recurring_payment_change` (confirm
+  or dismiss a proposal; set a subscription active, paused or cancelled; accept
+  a new price).
+- Review binding for payees and recurring payments: `prepare_payee_change`,
+  `prepare_transaction_payees` and `prepare_recurring_payment_change` return a
+  `reviewId`, the first 16 hex characters of a SHA-256 of the typed change (a
+  transaction change's new name trimmed and rows in ID order). The matching
+  commits require it and refuse a change that hashes otherwise, so a swapped
+  merge target, another name, action or status, or other transactions need a new
+  review. Nothing is stored. A caller that prepares again with new arguments
+  gets a new `reviewId`. The `reviewId` is a public digest, not a secret: it
+  refuses edits sent under the original ID, and the client's approval of the
+  write is what records the user's consent. `commit_payee_suggestions` is not
+  bound: it only fills transactions that have no payee, and the caller may
+  choose the names.
 - Presets: `list_categorization_presets`, `prepare_categorization_preset`,
   `commit_categorization_preset`. Import upgrades native unmodified rules and
   preserves edits/deletion tracking; removal retains edited rules. Saving or

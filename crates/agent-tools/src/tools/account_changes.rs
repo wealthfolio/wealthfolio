@@ -517,7 +517,8 @@ fn plan_update(args: &AccountChangeArgs, accounts: &[Account], id: &str) -> Acco
             group: args.group.as_ref().map(|_| group),
             is_default: stored.is_default,
             is_active: !hidden,
-            platform_id: stored.platform_id.clone(),
+            // Left out, storage keeps the stored institution.
+            platform_id: None,
             // Left out, storage keeps the stored number; blank clears it.
             account_number: args
                 .account_number
@@ -528,6 +529,7 @@ fn plan_update(args: &AccountChangeArgs, accounts: &[Account], id: &str) -> Acco
             provider_account_id: stored.provider_account_id.clone(),
             is_archived: args.archived,
             tracking_mode: args.tracking_mode,
+            clear_pending_review: false,
         })
     });
     AccountChangePlan {

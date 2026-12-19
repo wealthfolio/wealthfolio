@@ -1,6 +1,10 @@
 import { useIsMobileViewport } from "@/hooks/use-platform";
 import { cn } from "@/lib/utils";
-import { localizeActivitySubtypeName, localizeActivityTypeName } from "@/lib/activity-utils";
+import {
+  activityTexts,
+  localizeActivitySubtypeName,
+  localizeActivityTypeName,
+} from "@/lib/activity-utils";
 import { ActivityStatus, ActivityType } from "@/lib/constants";
 import { formatOptionExpiration, formatOptionSubtitle, parseOccSymbol } from "@/lib/occ-symbol";
 import { getActivityChargeLines } from "@/lib/activity-charges";
@@ -165,6 +169,7 @@ export function ActivityDetailSheet({ activity, open, onOpenChange }: ActivityDe
 
   const subtypeDisplay = activity.subtype ? localizeActivitySubtypeName(t, activity.subtype) : null;
   const chargeLines = getActivityChargeLines(activity);
+  const texts = activityTexts(activity.description, activity.comment);
 
   const formatDate = (date: Date | string | undefined) => {
     if (!date) return "—";
@@ -405,13 +410,21 @@ export function ActivityDetailSheet({ activity, open, onOpenChange }: ActivityDe
             )}
           </DetailSection>
 
-          {/* Comment */}
-          {activity.comment && (
+          {/* The source's text, then the user's note when it differs */}
+          {texts.description && (
+            <DetailSection
+              title={t("activity:detail.description")}
+              icon={<Icons.FileText className="h-4 w-4" />}
+            >
+              <p className="text-sm whitespace-pre-wrap">{texts.description}</p>
+            </DetailSection>
+          )}
+          {texts.note && (
             <DetailSection
               title={t("activity:detail.notes")}
               icon={<Icons.FileText className="h-4 w-4" />}
             >
-              <p className="text-sm whitespace-pre-wrap">{activity.comment}</p>
+              <p className="text-sm whitespace-pre-wrap">{texts.note}</p>
             </DetailSection>
           )}
 

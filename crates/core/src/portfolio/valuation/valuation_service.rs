@@ -164,6 +164,7 @@ fn aggregate_rows(
         let entry = by_date
             .entry(date)
             .or_insert_with(|| DailyAccountValuation {
+                account_performance: None,
                 id: format!("{scope_id}_{date}"),
                 account_id: scope_id.to_string(),
                 valuation_date: date,

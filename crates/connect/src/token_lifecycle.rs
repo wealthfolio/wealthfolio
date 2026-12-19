@@ -449,6 +449,10 @@ struct RefreshTokenResponse {
 struct RefreshErrorResponse {
     error: Option<String>,
     error_description: Option<String>,
+    /// Supabase Auth error text.
+    msg: Option<String>,
+    /// Supabase gateway error text.
+    message: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -694,11 +698,20 @@ async fn refresh_access_token(
             .as_ref()
             .and_then(|value| value.error.clone())
             .unwrap_or_default();
-        let error_message = parsed
+        let oauth_message = parsed
             .as_ref()
-            .and_then(|value| value.error_description.clone().or(value.error.clone()))
-            .unwrap_or_else(|| fallback_refresh_error_message(status.as_u16(), &body));
-        let invalid = is_session_invalid(status.as_u16(), &error_code, &error_message);
+            .and_then(|value| value.error_description.clone().or(value.error.clone()));
+        // Classify with the whole body, but report only parsed error fields:
+        // this message reaches logs and synced import records, and a raw body
+        // can be an HTML error page.
+        let invalid = is_session_invalid(
+            status.as_u16(),
+            &error_code,
+            oauth_message.as_deref().unwrap_or(&body),
+        );
+        let error_message = oauth_message
+            .or_else(|| parsed.and_then(|value| value.msg.or(value.message)))
+            .unwrap_or_else(|| format!("HTTP {}", status.as_u16()));
         return Err(RefreshRequestError::new(
             invalid,
             format!(
@@ -720,15 +733,6 @@ async fn refresh_access_token(
             ),
         )
     })
-}
-
-fn fallback_refresh_error_message(status: u16, body: &str) -> String {
-    let body = body.trim();
-    if body.is_empty() {
-        format!("HTTP {}", status)
-    } else {
-        body.to_string()
-    }
 }
 
 fn is_session_invalid(status: u16, error_code: &str, message: &str) -> bool {
@@ -769,6 +773,9 @@ impl RefreshRequestError {
 
 /// Verify the server-reported user/team with the configured issuer. No JWT
 /// payload or caller-supplied email is accepted as an identity assertion.
+///
+/// Callers hold `refresh_lock` and pass a candidate token, so this sends that
+/// fixed token: a token source would wait on the same lock and send the cached one.
 pub async fn verified_profile_binding(
     access_token: &str,
     config: &TokenLifecycleConfig,
@@ -1750,12 +1757,54 @@ mod tests {
         assert!(is_session_invalid(401, "", "unauthorized"));
     }
 
-    #[test]
-    fn fallback_refresh_error_preserves_invalid_session_body() {
-        let message =
-            fallback_refresh_error_message(400, "non-json response: invalid refresh token");
+    #[tokio::test]
+    async fn refresh_errors_report_parsed_fields_but_classify_with_the_body() {
+        let (url, server) = serve_cloud(|request| {
+            let body = request.split_once("\r\n\r\n").map_or("", |(_, body)| body);
+            match serde_json::from_str::<serde_json::Value>(body).unwrap()["refresh_token"]
+                .as_str()
+                .unwrap()
+            {
+                "html-invalid" => (
+                    400,
+                    "<html>non-json response: invalid refresh token body-marker</html>".into(),
+                ),
+                "html-outage" => (503, "<html>Bad gateway body-marker</html>".into()),
+                "supabase-auth" => (
+                    400,
+                    r#"{"code":400,"error_code":"refresh_token_not_found","msg":"Invalid Refresh Token: Refresh Token Not Found"}"#.into(),
+                ),
+                "supabase-gateway" => (401, r#"{"message":"Invalid API key"}"#.into()),
+                _ => (
+                    400,
+                    r#"{"error":"invalid_grant","error_description":"Invalid Refresh Token: Already Used"}"#.into(),
+                ),
+            }
+        })
+        .await;
+        let config = TokenLifecycleConfig::new(url, "test-key".into());
 
-        assert!(is_session_invalid(400, "", &message));
+        for (refresh_token, invalid, message) in [
+            ("html-invalid", true, "HTTP 400 ("),
+            ("html-outage", false, "HTTP 503 ("),
+            (
+                "supabase-auth",
+                true,
+                "Invalid Refresh Token: Refresh Token Not Found (",
+            ),
+            ("supabase-gateway", true, "Invalid API key ("),
+            ("oauth", true, "Invalid Refresh Token: Already Used ("),
+        ] {
+            let error = refresh_access_token(refresh_token, &config)
+                .await
+                .unwrap_err();
+            assert_eq!(error.is_session_invalid(), invalid, "{refresh_token}");
+            assert!(error.message.starts_with(message), "{}", error.message);
+            assert!(error.message.contains("clientRequestId="));
+            assert!(!error.message.contains("body-marker"));
+            assert!(!error.message.contains("error_code"));
+        }
+        server.abort();
     }
     #[derive(Default)]
     struct MemorySecrets(std::sync::Mutex<std::collections::HashMap<String, String>>);
@@ -1885,5 +1934,234 @@ mod tests {
             Some("account-b")
         );
         assert!(state.is_session_configured(store.as_ref()).unwrap());
+    }
+
+    /// Fake auth and Connect API on one address. `respond` maps each full
+    /// request (headers and body) to a status and JSON body.
+    async fn serve_cloud<F>(respond: F) -> (String, tokio::task::JoinHandle<()>)
+    where
+        F: Fn(&str) -> (u16, String) + Send + 'static,
+    {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let server = tokio::spawn(async move {
+            loop {
+                let (mut stream, _) = listener.accept().await.unwrap();
+                let mut request = Vec::new();
+                let request = loop {
+                    assert!(stream.read_buf(&mut request).await.unwrap() > 0);
+                    let text = String::from_utf8_lossy(&request);
+                    if let Some((headers, body)) = text.split_once("\r\n\r\n") {
+                        let length = headers
+                            .lines()
+                            .filter_map(|line| line.split_once(':'))
+                            .find(|(name, _)| name.eq_ignore_ascii_case("content-length"))
+                            .and_then(|(_, value)| value.trim().parse::<usize>().ok())
+                            .unwrap_or(0);
+                        if body.len() >= length {
+                            break text.into_owned();
+                        }
+                    }
+                };
+                let (status, body) = respond(&request);
+                stream.write_all(format!(
+                    "HTTP/1.1 {status} Response\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()
+                ).as_bytes()).await.unwrap();
+            }
+        });
+        (url, server)
+    }
+
+    fn bearer_token(request: &str) -> String {
+        request
+            .lines()
+            .filter_map(|line| line.split_once(':'))
+            .find(|(name, _)| name.eq_ignore_ascii_case("authorization"))
+            .map(|(_, value)| value.trim().trim_start_matches("Bearer ").to_string())
+            .unwrap_or_default()
+    }
+
+    /// The bound profile's token, read for each request as the runtimes do.
+    struct ProfileTokenSource {
+        store: Arc<MemorySecrets>,
+        state: Arc<TokenLifecycleState>,
+        config: TokenLifecycleConfig,
+        api_url: String,
+        registry: Arc<wealthfolio_core::profiles::ProfileRegistry>,
+        profile_id: uuid::Uuid,
+    }
+
+    #[async_trait::async_trait]
+    impl crate::AccessTokenSource for ProfileTokenSource {
+        async fn access_token(&self) -> wealthfolio_core::errors::Result<String> {
+            ensure_profile_access_token(
+                self.store.as_ref(),
+                &self.state,
+                Some(&self.config),
+                &self.api_url,
+                &self.registry,
+                self.profile_id,
+            )
+            .await
+            .map_err(|e| wealthfolio_core::errors::Error::Unexpected(e.to_string()))
+        }
+    }
+
+    #[tokio::test]
+    async fn token_source_sends_no_refresh_request_while_the_cached_token_is_fresh() {
+        let (root, store, registry) = migration_registry(false);
+        let profile_id = registry.default_id().unwrap();
+        registry
+            .bind_connect(
+                profile_id,
+                wealthfolio_core::profiles::ConnectBinding {
+                    issuer: "issuer".into(),
+                    user_id: "user".into(),
+                    team_id: None,
+                },
+            )
+            .unwrap();
+        let state = Arc::new(TokenLifecycleState::new());
+        state
+            .store_session(store.as_ref(), "stored-refresh")
+            .await
+            .unwrap();
+        let cached = cache_migration_token(&state).await;
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_secs() as i64;
+        let refreshed = fake_jwt_with_exp(now + 7200);
+        let refreshes = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let api_tokens = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let (url, server) = serve_cloud({
+            let refreshes = refreshes.clone();
+            let api_tokens = api_tokens.clone();
+            let refreshed = refreshed.clone();
+            move |request| {
+                if request.starts_with("POST /auth/v1/token") {
+                    refreshes.fetch_add(1, Ordering::SeqCst);
+                    let body = format!(
+                        r#"{{"access_token":"{refreshed}","refresh_token":"rotated-refresh","expires_in":3600}}"#
+                    );
+                    return (200, body);
+                }
+                assert!(request.starts_with("GET /api/v1/subscription/plans "));
+                api_tokens.lock().unwrap().push(bearer_token(request));
+                (200, r#"{"plans":[]}"#.into())
+            }
+        })
+        .await;
+        let client = crate::ConnectApiClient::with_token_source(
+            &url,
+            Arc::new(ProfileTokenSource {
+                store: store.clone(),
+                state: state.clone(),
+                config: TokenLifecycleConfig::new(url.clone(), "test-key".into()),
+                api_url: url.clone(),
+                registry: Arc::new(registry),
+                profile_id,
+            }),
+        )
+        .unwrap();
+
+        for _ in 0..3 {
+            client.get_subscription_plans().await.unwrap();
+        }
+        assert_eq!(refreshes.load(Ordering::SeqCst), 0);
+        assert_eq!(*api_tokens.lock().unwrap(), vec![cached; 3]);
+
+        // Within the 60 s expiry buffer the next request refreshes once, and
+        // later requests reuse the refreshed token.
+        write_cache(
+            &state,
+            fake_jwt_with_exp(now + 30),
+            Instant::now() + Duration::from_secs(300),
+        )
+        .await;
+        client.get_subscription_plans().await.unwrap();
+        client.get_subscription_plans().await.unwrap();
+        server.abort();
+        assert_eq!(refreshes.load(Ordering::SeqCst), 1);
+        assert_eq!(
+            api_tokens.lock().unwrap()[3..],
+            [refreshed.clone(), refreshed]
+        );
+        drop(client);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[tokio::test]
+    async fn login_checks_the_candidate_token_while_holding_the_refresh_lock() {
+        let (root, store, registry) = migration_registry(false);
+        let profile_id = registry.default_id().unwrap();
+        let state = Arc::new(TokenLifecycleState::new());
+        let cached = cache_migration_token(&state).await;
+        let identity_checks = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let (url, server) = serve_cloud({
+            let state = state.clone();
+            let identity_checks = identity_checks.clone();
+            move |request| {
+                if request.starts_with("POST /auth/v1/token") {
+                    assert!(request.contains("supplied-refresh"));
+                    return (
+                        200,
+                        r#"{"access_token":"candidate-access","refresh_token":"rotated-refresh","expires_in":3600}"#.into(),
+                    );
+                }
+                assert!(request.starts_with("GET /api/v1/user/me "));
+                let lock_held = state.refresh_lock.try_lock().is_err();
+                identity_checks
+                    .lock()
+                    .unwrap()
+                    .push((bearer_token(request), lock_held));
+                (200, r#"{"id":"user-1"}"#.into())
+            }
+        })
+        .await;
+        let config = TokenLifecycleConfig::new(url.clone(), "test-key".into());
+        let settings = BindingSettings {
+            required: AtomicBool::new(false),
+        };
+
+        // A token source here would wait on the lock this login holds.
+        tokio::time::timeout(
+            Duration::from_secs(10),
+            state.store_profile_session(
+                ProfileLoginContext {
+                    store: store.as_ref(),
+                    settings: &settings,
+                    registry: &registry,
+                    profile_id,
+                },
+                "supplied-refresh",
+                false,
+                &config,
+                &url,
+                || async { Ok(()) },
+            ),
+        )
+        .await
+        .expect("login waited on its own refresh lock")
+        .unwrap();
+        server.abort();
+
+        assert_ne!(cached, "candidate-access");
+        assert_eq!(
+            *identity_checks.lock().unwrap(),
+            vec![("candidate-access".to_string(), true)]
+        );
+        assert_eq!(
+            registry
+                .profile(profile_id)
+                .unwrap()
+                .connect
+                .unwrap()
+                .user_id,
+            "user-1"
+        );
+        drop(registry);
+        std::fs::remove_dir_all(root).unwrap();
     }
 }

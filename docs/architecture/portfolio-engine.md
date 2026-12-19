@@ -610,9 +610,26 @@ product shows when the inputs are imperfect.
   never dropped: a missing row is a silently wrong total, whereas a marked row
   is a fact the reader and the health check can act on. Chart consumers skip
   unavailable days rather than plotting a partial value.
-- **A day is `PartialUnpriced`** when some held position has no quote anywhere.
-  It contributes zero to market value, the day's returns are computed on the
-  priced subset, and a warning says so.
+- **A position no quote prices yet is worth its book cost.** Until the first
+  quote on or before the day, a held position is valued at the book cost the day
+  reports for it (below: at its acquisition rates, else its total at the day's
+  rate), so its market value equals its cost basis and the day stays `Complete`.
+  Buying it, or receiving it in a transfer that flows at cost (rules R2.4), is
+  then no loss, and its first quote is one gain or loss instead of a fall to
+  zero and a rebound. The valuer reports a `MissingQuote` diagnostic for the
+  position; the health check finds the same gap on its own, from the holdings
+  and the usable quotes' dates, and keeps reporting it. The stand-in is a cost,
+  not a price, so it has limits: capitalised fees read as a loss only once a
+  quote arrives, an event that changes cost without cash (a notional
+  distribution) moves the value, and a position whose cost is only partly known
+  is valued at the part that is. An option contract is not valued this way: its
+  cost would outlive its expiry, which the engine does not know. Fixtures:
+  EDGE-QT-03, PERF-TWR-03, PERF-HOLD-03.
+- **A day is `PartialUnpriced`** when some held position has no quote and
+  nothing to stand in for it: no cost, no rate for that cost, or an option
+  contract. It contributes zero to market value, the day's returns are computed
+  on the priced subset, and a warning says so. Fixtures: EDGE-QT-03,
+  PERF-HOLD-02, EDGE-OPT-03.
 - **Returns follow coverage.** TWR excludes any day pair touching an unavailable
   day or an unknown flow. When a period **endpoint** is unavailable, IRR, value
   return, the headline amount and the P&L breakdown are all unavailable: a gain
@@ -648,9 +665,10 @@ product shows when the inputs are imperfect.
   rejects the event or makes the day or metric unavailable, with a
   `ValueOutOfRange` diagnostic.
 - **An unpriceable holding is not a total loss.** A position whose asset has no
-  quote makes the day unavailable rather than valuing it at zero, which would
-  otherwise report a complete −100 % return for an asset the system simply could
-  not price.
+  quote is valued at its cost (above). When it has no cost either and nothing
+  else in the account can be valued, the day is unavailable rather than valued
+  at zero, which would otherwise report a complete −100 % return for an asset
+  the system simply could not price.
 - **A carried quote or rate is visible when it matters.** Prices carry forward
   from the last observation and FX rates resolve to the nearest observation in
   either direction. A carry of a week or more is reported once per account and
@@ -674,7 +692,10 @@ product shows when the inputs are imperfect.
 - **A non-positive price or rate is a broken row.** Quote closes and FX rates at
   or below zero are dropped at normalise with a diagnostic instead of being
   used, so a glitch cannot value a position at nothing or a bucket at zero while
-  the day reads complete.
+  the day reads complete. The current total and the holdings list apply the
+  close rule (`is_usable_close`) to securities too: they fall back to the last
+  usable close, else value the position as one never quoted. Alternative assets
+  keep a zero, which can be their value.
 - **Ambiguous data is decided one way, and shown.** Where the facts admit more
   than one reading, the kernel applies one rule and reports it, and the health
   center lists what it affected:
@@ -854,16 +875,19 @@ activity. A window attributes the events after its start row; an all-time
 Income attribution is gross. A dividend of capital is no income; a return of
 capital adjustment is negative income and a notional distribution positive
 income, each by its amount (rules R7.4). Fees and taxes are attributed for
-trades, income and standalone charge rows; fees on deposits, withdrawals and
-transfers are booked to cash but knowingly not attributed. Credit-card interest
-is a charge on a liability, so its amount is attributed as a fee, never as
-income (EDGE-CC-01). A credit inside the boundary (cash back, a rebate, a
-refund) is attributed as income, gross; an external credit is a contribution and
-attributes like a deposit (NOM-CASH-03). Shortability: options may go negative
-implicitly, equities require explicit intent, everything else rejects a negative
-lot. Cash books into the account currency at the supplied rate when the activity
-carries one and the currencies differ, otherwise into the activity-currency
-bucket; an empty currency is a diagnostic, never a bucket key.
+trades, income and standalone charge rows. Deposits, withdrawals and cash
+transfers always attribute recorded tax. A withdrawal also attributes its fee
+when the final cash amount covers the fee and tax. The remaining principal is
+the external outflow, so the fee reduces P&L once. Fees on deposits and cash
+transfers remain booked to cash without fee attribution. Credit-card interest is
+a charge on a liability, so its amount is attributed as a fee, never as income
+(EDGE-CC-01). A credit inside the boundary (cash back, a rebate, a refund) is
+attributed as income, gross; an external credit is a contribution and attributes
+like a deposit (NOM-CASH-03). Shortability: options may go negative implicitly,
+equities require explicit intent, everything else rejects a negative lot. Cash
+books into the account currency at the supplied rate when the activity carries
+one and the currencies differ, otherwise into the activity-currency bucket; an
+empty currency is a diagnostic, never a bucket key.
 
 ## Glossary
 

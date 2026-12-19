@@ -1,7 +1,7 @@
 import { profilePreferenceKey } from "@/hooks/use-persistent-state";
 import { usesLegacyPreferences } from "@/features/profiles/session";
 import { formatOptionSubtitle, parseOccSymbol } from "@/lib/occ-symbol";
-import type { ColumnDef } from "@tanstack/react-table";
+import type { ColumnDef, ColumnFiltersState } from "@tanstack/react-table";
 import {
   Badge,
   GainPercent,
@@ -22,6 +22,7 @@ import {
 import { Icons } from "@wealthfolio/ui/components/ui/icons";
 
 import { TickerAvatar } from "@/components/ticker-avatar";
+import { HoldingPerformanceHint } from "@/components/holding-performance-hint";
 import { HoldingPerformancePercent } from "@/components/holding-performance-percent";
 import {
   HOLDINGS_TABLE_DENSITY,
@@ -30,7 +31,10 @@ import {
 } from "./holdings-table-styles";
 import { useBalancePrivacy } from "@/hooks/use-balance-privacy";
 import { HoldingType } from "@/lib/constants";
-import { getBaseHoldingPerformancePercent } from "@/lib/holding-performance";
+import {
+  getBaseHoldingPerformancePercent,
+  presentHoldingPerformance,
+} from "@/lib/holding-performance";
 import { subtractAmounts, sumAmounts } from "@/lib/monetary-value";
 import { useSettingsContext } from "@/lib/settings-provider";
 import { Account, AccountScope, Holding, MonetaryValue } from "@/lib/types";
@@ -48,8 +52,29 @@ import { CashHoldingsSheet } from "./cash-holdings-sheet";
 import {
   getHoldingTypeFilterOption,
   getHoldingTypeFilterValue,
-  getHoldingTypeTranslationKey,
+  matchesHoldingTypeFilter,
+  normalizeHoldingTypeFilterValues,
 } from "./holdings-type-filter";
+
+function normalizeHoldingsColumnFilters(filters: ColumnFiltersState): ColumnFiltersState {
+  let changed = false;
+  const next = filters.map((filter) => {
+    if (filter.id !== "holdingType" || !Array.isArray(filter.value)) {
+      return filter;
+    }
+    const raw = filter.value.filter((item): item is string => typeof item === "string");
+    const normalized = normalizeHoldingTypeFilterValues(raw);
+    if (
+      normalized.length === raw.length &&
+      normalized.every((value, index) => value === raw[index])
+    ) {
+      return filter;
+    }
+    changed = true;
+    return { ...filter, value: normalized };
+  });
+  return changed ? next : filters;
+}
 
 // Helper function to get display value and currency based on toggle state
 const getDisplayValueAndCurrency = (
@@ -224,13 +249,11 @@ export const HoldingsTable = ({
   const uniqueTypesSet = new Set();
   const assetsTypes: { label: string; value: string }[] = holdings.reduce(
     (result: { label: string; value: string }[], holding) => {
-      const option = getHoldingTypeFilterOption(holding, t("holdings:cash"));
+      const option = getHoldingTypeFilterOption(holding, t);
       if (option && !uniqueTypesSet.has(option.value)) {
         uniqueTypesSet.add(option.value);
         result.push({
-          label: t(getHoldingTypeTranslationKey(option.value), {
-            defaultValue: option.fallbackLabel,
-          }).toLocaleUpperCase(i18n.resolvedLanguage),
+          label: option.label.toLocaleUpperCase(i18n.resolvedLanguage),
           value: option.value,
         });
       }
@@ -258,6 +281,7 @@ export const HoldingsTable = ({
         enableColumnReordering={true}
         storageKey={profilePreferenceKey("holdings-table-v4")}
         fallbackStorageKey={usesLegacyPreferences() ? "holdings-table-v4" : undefined}
+        normalizeColumnFilters={normalizeHoldingsColumnFilters}
         defaultColumnVisibility={
           isClosedView
             ? {
@@ -343,6 +367,50 @@ export const HoldingsTable = ({
 };
 
 export default HoldingsTable;
+
+function totalColumn(
+  mode: "pnl" | "return",
+  label: string,
+  showConvertedValues: boolean,
+  isHidden: boolean,
+): ColumnDef<Holding> {
+  return {
+    id: mode === "pnl" ? "totalPnl" : "totalReturn",
+    accessorFn: (holding) => presentHoldingPerformance(holding, mode, "base").amount ?? undefined,
+    sortingFn: "basic",
+    sortUndefined: "last",
+    enableHiding: true,
+    header: ({ column }) => (
+      <DataTableColumnHeader className="justify-end" column={column} title={label} />
+    ),
+    meta: { label },
+    cell: ({ row }) => {
+      const holding = row.original;
+      if (isCashHolding(holding)) {
+        return <div className="text-muted-foreground px-4 text-end">—</div>;
+      }
+      const currency = showConvertedValues ? holding.baseCurrency : holding.localCurrency;
+      const { amount, percent, isFallback } = presentHoldingPerformance(
+        holding,
+        mode,
+        showConvertedValues ? "base" : "local",
+      );
+      return (
+        <HoldingPerformanceHint isFallback={isFallback}>
+          <div className="flex min-h-10 flex-col items-end justify-center px-4">
+            <AmountDisplay
+              value={amount}
+              currency={currency}
+              colorFormat={true}
+              isHidden={isHidden}
+            />
+            <HoldingPerformancePercent variant="badge" className={PERCENT_BADGE} value={percent} />
+          </div>
+        </HoldingPerformanceHint>
+      );
+    },
+  };
+}
 
 const getColumns = (
   t: TFunction,
@@ -861,89 +929,8 @@ const getColumns = (
       ),
     sortingFn: (rowA, rowB) => (rowA.original.weight ?? 0) - (rowB.original.weight ?? 0),
   },
-  {
-    id: "totalPnl",
-    accessorFn: (row) => row.totalGain?.base ?? undefined,
-    sortUndefined: "last",
-    enableHiding: true,
-    header: ({ column }) => (
-      <DataTableColumnHeader
-        className="justify-end"
-        column={column}
-        title={t("holdings:total_pnl")}
-      />
-    ),
-    meta: {
-      label: t("holdings:total_pnl"),
-    },
-    cell: ({ row }) => {
-      const holding = row.original;
-      if (isCashHolding(holding)) {
-        return <div className="text-muted-foreground px-4 text-end">—</div>;
-      }
-      const value = showConvertedValues ? holding.totalGain?.base : holding.totalGain?.local;
-      const currency = showConvertedValues ? holding.baseCurrency : holding.localCurrency;
-      const percentage = showConvertedValues
-        ? getBaseHoldingPerformancePercent(holding, "totalGain")
-        : holding.totalGainPct;
-
-      return (
-        <div className="flex min-h-10 flex-col items-end justify-center px-4">
-          <AmountDisplay value={value} currency={currency} colorFormat={true} isHidden={isHidden} />
-          <HoldingPerformancePercent variant="badge" className={PERCENT_BADGE} value={percentage} />
-        </div>
-      );
-    },
-    sortingFn: (rowA, rowB) => {
-      const holdingA = rowA.original;
-      const holdingB = rowB.original;
-
-      // Always sort by base currency value for consistency
-      const valueA = holdingA.totalGain?.base ?? 0;
-      const valueB = holdingB.totalGain?.base ?? 0;
-
-      return valueA - valueB;
-    },
-  },
-  {
-    id: "totalReturn",
-    accessorFn: (row) => row.totalReturn?.base ?? row.totalGain?.base ?? undefined,
-    sortUndefined: "last",
-    enableHiding: true,
-    header: ({ column }) => (
-      <DataTableColumnHeader
-        className="justify-end"
-        column={column}
-        title={t("holdings:total_return")}
-      />
-    ),
-    meta: {
-      label: t("holdings:total_return"),
-    },
-    cell: ({ row }) => {
-      const holding = row.original;
-      if (isCashHolding(holding)) {
-        return <div className="text-muted-foreground px-4 text-end">—</div>;
-      }
-      const value = showConvertedValues ? holding.totalReturn?.base : holding.totalReturn?.local;
-      const currency = showConvertedValues ? holding.baseCurrency : holding.localCurrency;
-      const percentage = showConvertedValues
-        ? getBaseHoldingPerformancePercent(holding, "totalReturn")
-        : holding.totalReturnPct;
-
-      return (
-        <div className="flex min-h-10 flex-col items-end justify-center px-4">
-          <AmountDisplay value={value} currency={currency} colorFormat={true} isHidden={isHidden} />
-          <HoldingPerformancePercent variant="badge" className={PERCENT_BADGE} value={percentage} />
-        </div>
-      );
-    },
-    sortingFn: (rowA, rowB) => {
-      const valueA = rowA.original.totalReturn?.base ?? rowA.original.totalGain?.base ?? 0;
-      const valueB = rowB.original.totalReturn?.base ?? rowB.original.totalGain?.base ?? 0;
-      return valueA - valueB;
-    },
-  },
+  totalColumn("pnl", t("holdings:total_pnl"), showConvertedValues, isHidden),
+  totalColumn("return", t("holdings:total_return"), showConvertedValues, isHidden),
   {
     id: "dayPnl",
     accessorFn: (row) => row.dayChange?.base ?? undefined,
@@ -1045,9 +1032,7 @@ const getColumns = (
       if (isCashHolding(holding)) {
         return <div className="text-muted-foreground px-4 text-end">—</div>;
       }
-      const value = showConvertedValues
-        ? (holding.realizedGain?.base ?? 0)
-        : (holding.realizedGain?.local ?? 0);
+      const value = showConvertedValues ? holding.realizedGain?.base : holding.realizedGain?.local;
       const currency = showConvertedValues ? holding.baseCurrency : holding.localCurrency;
       const percentage = showConvertedValues
         ? getBaseHoldingPerformancePercent(holding, "realizedGain")
@@ -1082,9 +1067,7 @@ const getColumns = (
       if (isCashHolding(holding)) {
         return <div className="text-muted-foreground px-4 text-end">—</div>;
       }
-      const value = showConvertedValues
-        ? (holding.income?.base ?? 0)
-        : (holding.income?.local ?? 0);
+      const value = showConvertedValues ? holding.income?.base : holding.income?.local;
       const currency = showConvertedValues ? holding.baseCurrency : holding.localCurrency;
 
       return (
@@ -1109,17 +1092,10 @@ const getColumns = (
     header: ({ column }) => (
       <DataTableColumnHeader column={column} title={t("holdings:asset_type")} />
     ),
-    cell: ({ row }) => {
-      const option = getHoldingTypeFilterOption(row.original, t("holdings:cash"));
-      if (!option) return null;
-
-      return t(getHoldingTypeTranslationKey(option.value), {
-        defaultValue: option.fallbackLabel,
-      });
-    },
+    cell: ({ row }) => getHoldingTypeFilterOption(row.original, t)?.label ?? null,
     filterFn: (row, id, value: string[]) => {
       const holdingType = row.getValue<string | undefined>(id);
-      return holdingType != null && value.includes(holdingType);
+      return matchesHoldingTypeFilter(holdingType, value);
     },
   },
   {

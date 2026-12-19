@@ -12,12 +12,16 @@ fn older_database(encrypted: bool) -> (TestDir, DbAccess, DatabaseOwner) {
     let owner = DatabaseOwner::acquire(access.path()).unwrap();
     access.prepare().unwrap();
     access.run_migrations().unwrap();
-    access.connect_rusqlite().unwrap().execute_batch(
-        "DROP TABLE asset_logos;
+    // Back to the schema before the asset logo move, with the move and one
+    // earlier migration pending.
+    access.connect_rusqlite().unwrap().execute_batch(&format!(
+        "{}
          DELETE FROM __diesel_schema_migrations
-         WHERE version IN ('20260814000001', '20260902000001');
+         WHERE version IN ('20260814000001', '20261129000002');
          INSERT INTO app_settings(setting_key, setting_value) VALUES ('migration_test', 'original');",
-    ).unwrap();
+        include_str!("../../migrations/2026-11-29-000002_entity_images/down.sql")
+    ))
+    .unwrap();
     assert_eq!(pending(&access), 2);
     (root, access, owner)
 }
@@ -116,14 +120,14 @@ fn one_verified_snapshot_preserves_original_schema_and_committed_wal_data() {
             )
             .unwrap();
         assert_eq!(value, "committed in WAL");
-        let logos: bool = conn
+        let images: bool = conn
             .query_row(
-                "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE name='asset_logos')",
+                "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE name='entity_images')",
                 [],
                 |row| row.get(0),
             )
             .unwrap();
-        assert!(!logos);
+        assert!(!images);
         drop(conn);
         drop(writer);
         upgrade(&root, &access, &owner).unwrap();
@@ -132,12 +136,12 @@ fn one_verified_snapshot_preserves_original_schema_and_committed_wal_data() {
 }
 
 #[test]
-fn failure_and_retry_retain_each_attempt_without_overwriting_the_original() {
+fn failed_batch_retries_reuse_the_original_backup() {
     let (root, access, owner) = older_database(false);
     access
         .connect_rusqlite()
         .unwrap()
-        .execute_batch("CREATE TABLE asset_logos(conflict TEXT);")
+        .execute_batch("CREATE TABLE entity_images(conflict TEXT);")
         .unwrap();
     let error = upgrade(&root, &access, &owner).unwrap_err().to_string();
     assert_eq!(pending(&access), 1, "the first migration committed");
@@ -146,18 +150,138 @@ fn failure_and_retry_retain_each_attempt_without_overwriting_the_original() {
     assert!(error.contains(original.path()), "{error}");
     let original_bytes = fs::read(original.path()).unwrap();
     assert_eq!(pending(&original), 2);
-    assert!(upgrade(&root, &access, &owner).is_err());
+    for _ in 0..2 {
+        let error = upgrade(&root, &access, &owner).unwrap_err().to_string();
+        assert!(error.contains(original.path()), "{error}");
+    }
+    let all = listed(&root, &access);
+    assert_eq!(all.len(), 1, "retries must not write another backup");
+    assert_eq!(all[0].filename, first.filename);
+    assert_eq!(fs::read(original.path()).unwrap(), original_bytes);
+}
+
+#[test]
+fn a_later_batch_gets_its_own_backup() {
+    let (root, access, owner) = older_database(false);
+    // An earlier release knew only the first pending migration.
+    access
+        .connect_rusqlite()
+        .unwrap()
+        .execute_batch("INSERT INTO __diesel_schema_migrations(version) VALUES ('20261129000002');")
+        .unwrap();
+    upgrade(&root, &access, &owner).unwrap();
+    let earlier = listed(&root, &access).remove(0).filename;
+    access
+        .connect_rusqlite()
+        .unwrap()
+        .execute_batch("DELETE FROM __diesel_schema_migrations WHERE version = '20261129000002';")
+        .unwrap();
+    upgrade(&root, &access, &owner).unwrap();
+    assert_eq!(pending(&access), 0);
     let all = listed(&root, &access);
     assert_eq!(all.len(), 2);
-    let retry = all
-        .iter()
-        .find(|entry| entry.filename != first.filename)
-        .unwrap();
+    let later = all.iter().find(|entry| entry.filename != earlier).unwrap();
+    assert!(matches!(
+        later.reason,
+        snapshots::SnapshotReason::BeforeMigration
+    ));
     assert_eq!(
-        pending(&snapshot_access(&root, &access, &retry.filename)),
+        pending(&snapshot_access(&root, &access, &later.filename)),
         1
     );
-    assert_eq!(fs::read(original.path()).unwrap(), original_bytes);
+}
+
+#[test]
+fn another_database_sharing_the_backup_root_gets_its_own_backup() {
+    // Desktop keeps backups in app data even when DATABASE_URL points elsewhere.
+    let (root, first, first_owner) = older_database(false);
+    let (_other_root, second, second_owner) = older_database(false);
+    upgrade(&root, &first, &first_owner).unwrap();
+    upgrade(&root, &second, &second_owner).unwrap();
+    assert_eq!(listed(&root, &first).len(), 2);
+}
+
+// Zero the page type of one user table's root page. The schema and migration
+// history still read; only an integrity check finds the damage.
+fn damage_a_table_page(path: &Path) {
+    let (root_page, page_size): (u32, u32) = rusqlite::Connection::open(path)
+        .unwrap()
+        .query_row(
+            "SELECT rootpage, (SELECT page_size FROM pragma_page_size())
+             FROM sqlite_schema WHERE name = 'app_settings'",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .unwrap();
+    let mut bytes = fs::read(path).unwrap();
+    bytes[(root_page as usize - 1) * page_size as usize] = 0;
+    fs::write(path, bytes).unwrap();
+}
+
+#[test]
+fn an_unreadable_batch_backup_is_replaced_before_retrying() {
+    let damages: [fn(&Path); 3] = [
+        |path| fs::write(path, b"damaged snapshot").unwrap(),
+        // SQLite opens an empty file as an empty database.
+        |path| fs::write(path, b"").unwrap(),
+        damage_a_table_page,
+    ];
+    for damage in damages {
+        let (root, access, owner) = older_database(false);
+        access
+            .connect_rusqlite()
+            .unwrap()
+            .execute_batch("CREATE TABLE entity_images(conflict TEXT);")
+            .unwrap();
+        assert!(upgrade(&root, &access, &owner).is_err());
+        let damaged = listed(&root, &access).remove(0).filename;
+        damage(&root.path().join("backups").join(&damaged));
+        let error = upgrade(&root, &access, &owner).unwrap_err().to_string();
+        assert!(!error.contains(&damaged), "{error}");
+        let fresh = listed(&root, &access)
+            .into_iter()
+            .find(|entry| entry.filename != damaged)
+            .unwrap();
+        assert!(error.contains(&fresh.filename), "{error}");
+        assert_eq!(
+            pending(&snapshot_access(&root, &access, &fresh.filename)),
+            1
+        );
+    }
+}
+
+#[test]
+fn reuse_follows_the_resolved_database_and_its_key() {
+    let (root, access, owner) = older_database(true);
+    access
+        .connect_rusqlite()
+        .unwrap()
+        .execute_batch("CREATE TABLE entity_images(conflict TEXT);")
+        .unwrap();
+    assert!(upgrade(&root, &access, &owner).is_err());
+    let original = listed(&root, &access).remove(0).filename;
+    // Another spelling of the same file reuses its backup.
+    let alias = DbAccess::new(
+        root.path().join(".").join("app.db").to_str().unwrap(),
+        access.key().cloned(),
+    );
+    let error = upgrade(&root, &alias, &owner).unwrap_err().to_string();
+    assert!(error.contains(&original), "{error}");
+    assert_eq!(listed(&root, &access).len(), 1);
+    // A plaintext file under the encrypted database's backup name is skipped.
+    let (_plain_root, plain, _plain_owner) = older_database(false);
+    plain
+        .connect_rusqlite()
+        .unwrap()
+        .execute_batch("PRAGMA wal_checkpoint(TRUNCATE);")
+        .unwrap();
+    fs::copy(plain.path(), root.path().join("backups").join(&original)).unwrap();
+    let error = upgrade(&root, &access, &owner).unwrap_err().to_string();
+    assert!(!error.contains(&original), "{error}");
+    assert_eq!(
+        fs::read_dir(root.path().join("backups")).unwrap().count(),
+        2
+    );
 }
 
 #[test]

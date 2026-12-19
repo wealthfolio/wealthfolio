@@ -1,0 +1,6 @@
+"Transactions  for account Joint ...789 as of 04/04/2022 03:15:22 PM ET"
+"Date","Action","Symbol","Description","Quantity","Price","Fees & Comm","Amount"
+"04/01/2022","Buy","SMPL","SAMPLE CORP","50","$30.00","","-$1500.00"
+"03/31/2022","Qualified Dividend","SMPL","SAMPLE CORP","","","","$9.00"
+"03/17/2022 as of 03/15/2022","Bank Interest","","BANK INT 021622-031522 SCHWAB BANK","","","","$0.06"
+"Transactions Total","","","","","","","-$1,490.94",
