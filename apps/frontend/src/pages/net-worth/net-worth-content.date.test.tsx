@@ -53,7 +53,7 @@ vi.mock("./components/velocity-card", () => ({
 }));
 vi.mock("./net-worth-chart", () => ({ NetWorthChart: () => null }));
 vi.mock("@/features/spending/components/date-period-picker", () => ({
-  DatePeriodPicker: () => null,
+  DatePeriodPicker: () => <div>date-period-picker</div>,
 }));
 vi.mock("@wealthfolio/ui", async () => {
   const { getInitialIntervalData } =
@@ -251,13 +251,16 @@ describe("NetWorthContent current-date queries", () => {
     });
   });
 
-  it("keeps the period controls when a custom month has no history", () => {
+  it("offers the period controls without history only for a custom period", () => {
     localStorage.setItem(
       "dashboard-period",
       JSON.stringify({ kind: "month", monthKey: "2019-12" }),
     );
     render(<NetWorthContent />);
-    expect(screen.getByRole("button", { name: "1M" })).toBeInTheDocument();
+    expect(screen.getByText("date-period-picker")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "1M" }));
+    expect(screen.queryByRole("button", { name: "1M" })).not.toBeInTheDocument();
+    expect(screen.queryByText("date-period-picker")).not.toBeInTheDocument();
   });
 
   it("clamps the rolling month at month end", () => {

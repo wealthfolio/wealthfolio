@@ -131,7 +131,7 @@ vi.mock("@/pages/dashboard/portfolio-update-trigger", async (importOriginal) => 
 });
 
 vi.mock("@/features/spending/components/date-period-picker", () => ({
-  DatePeriodPicker: () => null,
+  DatePeriodPicker: () => <div>date-period-picker</div>,
 }));
 
 vi.mock("./accounts-summary", () => ({
@@ -341,6 +341,7 @@ describe("DashboardContent", () => {
         >);
         render(<DashboardContent />);
         expect(Boolean(screen.queryByText("interval-selector"))).toBe(shown);
+        expect(Boolean(screen.queryByText("date-period-picker"))).toBe(shown);
       } finally {
         window.localStorage.removeItem("dashboard-period");
       }
