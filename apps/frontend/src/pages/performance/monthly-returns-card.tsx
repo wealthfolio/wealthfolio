@@ -13,6 +13,7 @@ import {
   CardHeader,
   CardTitle,
   Icons,
+  PercentText,
   Popover,
   PopoverContent,
   PopoverTrigger,
@@ -80,12 +81,11 @@ function useMonthNames(): string[] {
 }
 
 function ReturnValue({ value }: { value: CalendarReturn | null }) {
-  const { formatPercent } = useNumberFormatting();
   const { t } = useTranslation();
   if (!value) return <span className="text-muted-foreground">–</span>;
   return (
     <>
-      {formatPercent(value.value, { digits: 1, signDisplay: "exceptZero" })}
+      <PercentText value={value.value} digits={1} signDisplay="exceptZero" />
       {value.partial && (
         <>
           <span aria-hidden="true">*</span>
