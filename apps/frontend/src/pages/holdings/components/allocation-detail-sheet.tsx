@@ -38,6 +38,10 @@ interface AllocationDetailSheetProps {
   accountFilter: AccountScope;
   baseCurrency: string;
   initialCategoryId?: string | null;
+  /** Replaces the classification's name, e.g. with the account in `accountFilter`. */
+  title?: string;
+  /** The allocation is still being fetched. */
+  isLoading?: boolean;
 }
 
 type HoldingsByAllocationQueryKey = readonly [string, AccountScope, string, string];
@@ -49,6 +53,8 @@ export function AllocationDetailSheet({
   accountFilter,
   baseCurrency,
   initialCategoryId,
+  title,
+  isLoading = false,
 }: AllocationDetailSheetProps) {
   const { t } = useTranslation();
   const navigate = useNavigate();
@@ -223,9 +229,10 @@ export function AllocationDetailSheet({
       >
         <SheetHeader className="mt-4">
           <SheetTitle ref={titleRef} tabIndex={-1} className="outline-none">
-            {allocation
-              ? getTaxonomyLabel(t, allocation.taxonomyId, allocation.taxonomyName)
-              : t("holdings:allocation")}
+            {title ??
+              (allocation
+                ? getTaxonomyLabel(t, allocation.taxonomyId, allocation.taxonomyName)
+                : t("holdings:allocation"))}
           </SheetTitle>
         </SheetHeader>
 
@@ -492,11 +499,17 @@ export function AllocationDetailSheet({
             </div>
           )}
 
-          {!hasData && (
-            <p className="text-muted-foreground py-8 text-center">
-              {t("holdings:no_allocation_data")}
-            </p>
-          )}
+          {!hasData &&
+            (isLoading ? (
+              <div className="space-y-4" data-testid="allocation-sheet-loading">
+                <Skeleton className="h-20 w-full rounded-lg" />
+                <Skeleton className="h-12 w-full rounded-lg" />
+              </div>
+            ) : (
+              <p className="text-muted-foreground py-8 text-center">
+                {t("holdings:no_allocation_data")}
+              </p>
+            ))}
         </div>
 
         <SheetFooter className="border-t pt-4">

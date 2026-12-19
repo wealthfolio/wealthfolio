@@ -60,6 +60,31 @@ describe("AllocationDetailSheet focus", () => {
   });
 });
 
+describe("AllocationDetailSheet without an allocation", () => {
+  it("says there is no data only once loading is over", () => {
+    const view = (isLoading: boolean) => (
+      <MemoryRouter>
+        <QueryClientProvider client={new QueryClient()}>
+          <AllocationDetailSheet
+            isOpen
+            onOpenChange={vi.fn()}
+            allocation={undefined}
+            accountFilter={{ type: "account", accountId: "acc-1" }}
+            title="Roth IRA"
+            isLoading={isLoading}
+            baseCurrency="USD"
+          />
+        </QueryClientProvider>
+      </MemoryRouter>
+    );
+    const { rerender } = render(view(true));
+    expect(screen.getByRole("heading", { name: "Roth IRA" })).toBeInTheDocument();
+    expect(screen.queryByText("No allocation data available.")).not.toBeInTheDocument();
+    rerender(view(false));
+    expect(screen.getByText("No allocation data available.")).toBeInTheDocument();
+  });
+});
+
 describe("AllocationDetailSheet on a kept screen", () => {
   it("keeps the chosen category when its phone screen is shown again", async () => {
     // A phone screen kept under another one is a hidden <Activity>, whose

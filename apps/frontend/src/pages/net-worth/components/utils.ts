@@ -71,6 +71,8 @@ export interface SelectedCategory {
   value: number;
   isLiability: boolean;
   isInvestment: boolean;
+  /** One account's share of the investments; `name` is then the account's. */
+  accountId?: string;
   firstValueDate?: string;
   children: BreakdownEntry[];
 }
