@@ -1,5 +1,6 @@
 import {
   ANNUALIZED_RETURN_INFO_KEY as annualizedReturnInfo,
+  FullPercentLine,
   MAX_DRAWDOWN_INFO_KEY as maxDrawdownInfo,
   MetricInfoPopoverBody,
   metricWarningItems,
@@ -41,6 +42,7 @@ import {
   SheetHeader,
   SheetTitle,
   useDateFormatting,
+  isShortenedPercent,
   useNumberFormatting,
 } from "@wealthfolio/ui";
 import {
@@ -244,7 +246,25 @@ function MetricTile({
           />
         )}
       </div>
-      <MetricValue value={value} tone={tone} className={classes.value} />
+      {/* A shortened figure opens its full digits; a tile with a details panel keeps that tap. */}
+      {isShortenedPercent(value) && !onOpenDetails ? (
+        <Popover>
+          <PopoverTrigger className="focus-visible:ring-ring max-w-full rounded-md text-start focus-visible:ring-2 focus-visible:outline-none">
+            <MetricValue value={value} tone={tone} className={classes.value} />
+          </PopoverTrigger>
+          <PopoverContent
+            className="w-80 max-w-[calc(100vw-2rem)] text-sm"
+            side="bottom"
+            align="start"
+          >
+            <p className="mb-1 font-medium">{label}</p>
+            <FullPercentLine value={value} />
+            <p className="text-muted-foreground">{infoText}</p>
+          </PopoverContent>
+        </Popover>
+      ) : (
+        <MetricValue value={value} tone={tone} className={classes.value} />
+      )}
     </div>
   );
 }
@@ -1621,7 +1641,13 @@ export function PerformanceChartCard({
             {/* Period figures; they fade while the finger reads a single date. */}
             <div
               className={cn(
-                "grid grid-cols-[repeat(auto-fit,minmax(5rem,1fr))] gap-2 transition-opacity",
+                "grid gap-2 transition-opacity",
+                // "+482,68 Mio. %" needs more than a quarter of a phone.
+                isShortenedPercent(selectedItemData?.annualizedReturn) ||
+                  (selectedItemData?.showSecondaryReturn &&
+                    isShortenedPercent(selectedItemData.secondaryReturn))
+                  ? "grid-cols-[repeat(auto-fit,minmax(6.5rem,1fr))]"
+                  : "grid-cols-[repeat(auto-fit,minmax(5rem,1fr))]",
                 METRIC_TAP_AREA_CLASS,
                 scrubValues && "opacity-40",
               )}

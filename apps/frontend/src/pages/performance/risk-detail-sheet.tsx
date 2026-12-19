@@ -437,7 +437,7 @@ function RiskReturnMap({
         ? { volatility: (yMin - rate) / slope, yearlyReturn: yMin }
         : { volatility: xMax, yearlyReturn: atEdge };
   const describe = (point: (typeof points)[number]) =>
-    `${point.line.name}: ${t("performance:metric.annualized_twr")} ${formatPercent(point.yearlyReturn)}, ${t("performance:metric.volatility")} ${formatPercent(point.volatility)}`;
+    `${point.line.name}: ${t("performance:metric.annualized_twr")} ${formatPercent(point.yearlyReturn, { full: true })}, ${t("performance:metric.volatility")} ${formatPercent(point.volatility)}`;
 
   return (
     <div>
@@ -527,7 +527,11 @@ function RiskReturnMap({
                       {t("performance:metric.annualized_twr")}
                     </dt>
                     <dd>
-                      <GainPercent value={point.yearlyReturn} className="text-xs font-medium" />
+                      <GainPercent
+                        value={point.yearlyReturn}
+                        full
+                        className="text-xs font-medium"
+                      />
                     </dd>
                   </div>
                   <div className="flex items-center justify-between gap-6">

@@ -319,6 +319,28 @@ describe("PerformancePage comparisons", () => {
     mocks.getAccounts.mockResolvedValue(accounts);
   });
 
+  it.each([false, true])(
+    "opens a shortened return's full figure and leaves the risk tiles alone (phone: %s)",
+    async (mobile) => {
+      mocks.mobile = mobile;
+      saveFirstChart([brokerageItem]);
+      const huge = { period: 2196, annualized: null, series: [] };
+      mocks.performance.mockReturnValue({
+        data: [{ ...resultWithWarning, id: "a", returns: { twr: huge, moneyWeighted: huge } }],
+        isLoading: false,
+        hasErrors: false,
+        errorMessages: [],
+      });
+      renderPage();
+
+      const [figure] = await screen.findAllByRole("button", { name: /^\+219,600\.00%$/ });
+      await userEvent.click(figure);
+      expect(await screen.findByRole("dialog")).toHaveTextContent("+219,600.00%");
+      // Volatility still opens the risk panel rather than a popover of its own.
+      expect(screen.getByText("Volatility").closest("[aria-haspopup=dialog]")).not.toBeNull();
+    },
+  );
+
   it("shows the highlighted line's range on a phone only once that line has started", async () => {
     mocks.mobile = true;
     const line = (id: string, name: string, dates: string[]) => ({
