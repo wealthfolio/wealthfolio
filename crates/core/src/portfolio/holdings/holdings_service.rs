@@ -3507,6 +3507,88 @@ mod tests {
             assert_eq!(row.return_basis, Some(money(dec!(100), dec!(200))));
         }
 
+        /// Issue #3049: only the latest calculated snapshot keeps a closed
+        /// position. The holdings read lists it from there, with its realized
+        /// gain, and the open holdings around it are unchanged.
+        #[tokio::test]
+        async fn a_closed_position_is_listed_from_the_latest_snapshot_only() {
+            let account = account("cad-account", "CAD", TrackingMode::Transactions);
+            let mut purchase = buy(&account.id, "CAD", dec!(100));
+            purchase.quantity = Some(dec!(2));
+            purchase.amount = Some(dec!(200));
+            let mut sale = test_income_activity(
+                "sale",
+                &account.id,
+                Some(ASSET_ID),
+                ACTIVITY_TYPE_SELL,
+                dec!(220),
+                "CAD",
+                NaiveDate::from_ymd_opt(2025, 1, 3).unwrap(),
+            );
+            sale.quantity = Some(dec!(2));
+            sale.unit_price = Some(dec!(110));
+            let deposit = test_income_activity(
+                "deposit",
+                &account.id,
+                None,
+                crate::activities::ACTIVITY_TYPE_DEPOSIT,
+                dec!(50),
+                "CAD",
+                NaiveDate::from_ymd_opt(2025, 1, 6).unwrap(),
+            );
+            let fixture = Fixture::new(vec![purchase, sale, deposit], Vec::new());
+            let _clock = crate::utils::clock::freeze(fixture.now);
+            let (coordinator, holdings, _) = fixture.services(vec![account.clone()]);
+            run(&coordinator).await;
+
+            let closed_by_day: Vec<(NaiveDate, bool)> =
+                crate::portfolio::snapshot::SnapshotRepositoryTrait::get_snapshots_by_account(
+                    fixture.snapshots.as_ref(),
+                    &account.id,
+                    None,
+                    None,
+                )
+                .unwrap()
+                .into_iter()
+                .map(|s| (s.snapshot_date, s.positions.contains_key(ASSET_ID)))
+                .collect();
+            let day = |d| NaiveDate::from_ymd_opt(2025, 1, d).unwrap();
+            assert_eq!(
+                closed_by_day,
+                vec![(day(2), true), (day(3), false), (day(6), true)],
+                "the closing day's snapshot is not the latest; the deposit's is"
+            );
+
+            let scope = holdings
+                .get_holdings_scope(std::slice::from_ref(&account.id), "CAD", &account.id, true)
+                .await
+                .unwrap();
+            let closed = scope
+                .holdings
+                .iter()
+                .find(|h| h.instrument.as_ref().is_some_and(|i| i.id == ASSET_ID))
+                .expect("the closed position is listed");
+            assert!(closed.is_closed);
+            assert_eq!(closed.quantity, Decimal::ZERO);
+            assert_eq!(closed.realized_gain, Some(money(dec!(20), dec!(20))));
+            let cash: Decimal = scope
+                .holdings
+                .iter()
+                .filter(|h| h.holding_type == HoldingType::Cash)
+                .map(|h| h.quantity)
+                .sum();
+            assert_eq!(cash, dec!(70), "-200 + 220 + 50");
+
+            let open = holdings
+                .get_holdings_scope(std::slice::from_ref(&account.id), "CAD", &account.id, false)
+                .await
+                .unwrap();
+            assert!(open
+                .holdings
+                .iter()
+                .all(|h| h.holding_type == HoldingType::Cash));
+        }
+
         #[tokio::test]
         async fn issue_2487_base_currency_change_keeps_realized_gain_currency() {
             let account = account("cad-account", "CAD", TrackingMode::Transactions);
