@@ -267,7 +267,7 @@ const CompositionTooltip = ({ active, payload, settings }: TooltipProps) => {
                 )}
               >
                 {isPositive ? "+" : ""}
-                {gain == null ? "—" : numberFormatting.formatPercent(gain)}
+                {gain == null ? "—" : numberFormatting.formatPercent(gain, { full: true })}
                 {gain != null && <span className="text-xs">{isPositive ? "↗" : "↘"}</span>}
               </span>
             </div>

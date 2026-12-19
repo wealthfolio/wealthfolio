@@ -1,6 +1,6 @@
+import { ExpandablePercent } from "@/components/expandable-percent";
 import {
   ANNUALIZED_RETURN_INFO_KEY as annualizedReturnInfo,
-  FullPercentLine,
   MAX_DRAWDOWN_INFO_KEY as maxDrawdownInfo,
   MetricInfoPopoverBody,
   metricWarningItems,
@@ -247,21 +247,15 @@ function MetricTile({
         )}
       </div>
       {/* A shortened figure opens its full digits; a tile with a details panel keeps that tap. */}
-      {isShortenedPercent(value) && !onOpenDetails ? (
-        <Popover>
-          <PopoverTrigger className="focus-visible:ring-ring max-w-full rounded-md text-start focus-visible:ring-2 focus-visible:outline-none">
-            <MetricValue value={value} tone={tone} className={classes.value} />
-          </PopoverTrigger>
-          <PopoverContent
-            className="w-80 max-w-[calc(100vw-2rem)] text-sm"
-            side="bottom"
-            align="start"
-          >
-            <p className="mb-1 font-medium">{label}</p>
-            <FullPercentLine value={value} />
-            <p className="text-muted-foreground">{infoText}</p>
-          </PopoverContent>
-        </Popover>
+      {value != null && !onOpenDetails ? (
+        <ExpandablePercent
+          value={value}
+          label={label}
+          info={infoText}
+          signDisplay={tone === "gain" ? "exceptZero" : "auto"}
+        >
+          <MetricValue value={value} tone={tone} className={classes.value} />
+        </ExpandablePercent>
       ) : (
         <MetricValue value={value} tone={tone} className={classes.value} />
       )}

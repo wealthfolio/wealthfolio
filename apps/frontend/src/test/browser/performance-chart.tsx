@@ -1,4 +1,5 @@
 import { PerformanceChart } from "@/components/performance-chart";
+import { FormattingProvider } from "@wealthfolio/ui";
 
 // Two years of synthetic daily returns: the active account (a filled area) and a
 // benchmark line, wavy enough that the line is a long path, as in #2436. Recharts
@@ -16,10 +17,20 @@ const series = [
   { id: "benchmark", name: "Synthetic benchmark", returns: returns(2) },
 ];
 
+/** `?chart&scale=1e6&locale=de-DE`: returns as large as a nearly empty account's. */
+const params = new URLSearchParams(location.search);
+const scale = Number(params.get("scale") ?? 1);
+const shown = series.map((line) => ({
+  ...line,
+  returns: line.returns.map(({ date, value }) => ({ date, value: value * scale })),
+}));
+
 export function PerformanceChartFixture() {
   return (
-    <main className="h-screen p-6">
-      <PerformanceChart data={series} />
-    </main>
+    <FormattingProvider locale={params.get("locale") ?? "en-US"} timezone="UTC">
+      <main className="h-screen p-6">
+        <PerformanceChart data={shown} compact={params.has("compact")} />
+      </main>
+    </FormattingProvider>
   );
 }
