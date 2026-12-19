@@ -51,6 +51,7 @@ import { Input } from "@wealthfolio/ui/components/ui/input";
 import { Label } from "@wealthfolio/ui/components/ui/label";
 
 import { EntityImageDialog } from "@/components/entity-image/entity-image-dialog";
+import { getAccountTypeIcon } from "@/lib/account-type-icons";
 import { useAccountImage } from "@/lib/entity-image-registry";
 import type { Account } from "@/lib/types";
 import { InstitutionField, useIsCreatingInstitution } from "./institution-field";
@@ -135,13 +136,6 @@ function setCostBasisMethodInMeta(meta: string | null | undefined, method: strin
   parsed.accounting = { ...accounting, costBasisMethod: method };
   return JSON.stringify(parsed);
 }
-
-const accountTypeIcons = {
-  [AccountType.SECURITIES]: Icons.Briefcase,
-  [AccountType.CASH]: Icons.DollarSign,
-  [AccountType.CREDIT_CARD]: Icons.CreditCard,
-  [AccountType.CRYPTOCURRENCY]: Icons.Bitcoin,
-} as const;
 
 const formCardClassName =
   "rounded-xl border border-border bg-background p-4 sm:p-5 dark:border-border/70 dark:bg-muted/20";
@@ -343,7 +337,7 @@ export function AccountForm({
   const formDescription = defaultValues?.id
     ? t("settings:accounts_form_update_description")
     : t("settings:accounts_form_add_description");
-  const AccountTypeIcon = accountTypeIcons[currentAccountType] ?? Icons.Wallet;
+  const AccountTypeIcon = getAccountTypeIcon(currentAccountType);
   const accountId = defaultValues?.id;
   const currentPlatformId = isSynced ? defaultValues?.platformId : form.watch("platformId");
   const accountImage = useAccountImage(accountId, currentPlatformId);

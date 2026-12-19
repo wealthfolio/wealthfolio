@@ -33,6 +33,7 @@
     "group_by": "Agrupar por",
     "no_grouping": "Nenhum",
     "custom_order": "Personalizado",
+    "show_icons": "Mostrar logotipos e ícones",
     "reorder": "Reordenar contas…",
     "reorder_title": "Reordenar contas",
     "reorder_description": "Arraste as contas para o lugar ou use as setas. Um grupo ocupa o lugar da sua primeira conta."

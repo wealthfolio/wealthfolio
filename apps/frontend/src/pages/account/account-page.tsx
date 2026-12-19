@@ -61,6 +61,7 @@ import {
   TimePeriod,
   TrackedItem,
 } from "@/lib/types";
+import { getAccountTypeIcon } from "@/lib/account-type-icons";
 import { cn } from "@/lib/utils";
 import { ActivityDateSheet } from "@/pages/activity/components/activity-date-sheet";
 import { ActivityDeleteModal } from "@/pages/activity/components/activity-delete-modal";
@@ -79,7 +80,7 @@ import { usePerformanceSummary } from "@/pages/performance/hooks/use-performance
 import { useCalculatePerformanceHistory } from "@/pages/performance/hooks/use-performance-data";
 import { useQuery } from "@tanstack/react-query";
 import type { SortingState } from "@tanstack/react-table";
-import { Icons, type Icon } from "@wealthfolio/ui";
+import { Icons } from "@wealthfolio/ui";
 import { Button } from "@wealthfolio/ui/components/ui/button";
 import {
   Command,
@@ -128,14 +129,6 @@ type AccountDetailTab = "holdings" | "activities" | "snapshots";
 function parseAccountDetailTab(value: string | null): AccountDetailTab {
   return value === "activities" || value === "snapshots" ? value : "holdings";
 }
-
-// Map account types to icons for visual distinction
-const accountTypeIcons: Record<AccountType, Icon> = {
-  SECURITIES: Icons.Briefcase,
-  CASH: Icons.DollarSign,
-  CREDIT_CARD: Icons.CreditCard,
-  CRYPTOCURRENCY: Icons.Bitcoin,
-};
 
 // Define the initial interval code (consistent with other pages)
 const INITIAL_INTERVAL_CODE: TimePeriod = "3M";
@@ -945,8 +938,7 @@ const AccountPage = () => {
                         {accountsByType.map(([type, typeAccounts]) => (
                           <CommandGroup key={type} heading={type}>
                             {typeAccounts.map((acc) => {
-                              const IconComponent =
-                                accountTypeIcons[acc.accountType] ?? Icons.CreditCard;
+                              const IconComponent = getAccountTypeIcon(acc.accountType);
                               return (
                                 <CommandItem
                                   key={acc.id}
@@ -1008,8 +1000,7 @@ const AccountPage = () => {
                             </h3>
                             <div className="space-y-2">
                               {typeAccounts.map((acc) => {
-                                const IconComponent =
-                                  accountTypeIcons[acc.accountType] ?? Icons.CreditCard;
+                                const IconComponent = getAccountTypeIcon(acc.accountType);
                                 return (
                                   <button
                                     key={acc.id}

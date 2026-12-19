@@ -1,6 +1,7 @@
 import { Button } from "@wealthfolio/ui/components/ui/button";
 import { Icons } from "@wealthfolio/ui/components/ui/icons";
 import { Popover, PopoverContent, PopoverTrigger } from "@wealthfolio/ui/components/ui/popover";
+import { Switch } from "@wealthfolio/ui/components/ui/switch";
 import { useId, type ReactNode } from "react";
 
 import { cn } from "@/lib/utils";
@@ -91,6 +92,24 @@ export function ViewMenuOptions<T extends string>({
         );
       })}
     </div>
+  );
+}
+
+/** A row that turns something on or off. */
+export function ViewMenuSwitch({
+  label,
+  checked,
+  onChange,
+}: {
+  label: string;
+  checked: boolean;
+  onChange: (checked: boolean) => void;
+}) {
+  return (
+    <label className={cn(rowClassName, "cursor-pointer")}>
+      {label}
+      <Switch size="sm" checked={checked} onCheckedChange={(next) => onChange(next)} />
+    </label>
   );
 }
 

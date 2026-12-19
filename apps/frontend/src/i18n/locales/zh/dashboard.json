@@ -33,6 +33,7 @@
     "group_by": "分组方式",
     "no_grouping": "无",
     "custom_order": "自定义",
+    "show_icons": "显示 Logo 和图标",
     "reorder": "调整账户顺序…",
     "reorder_title": "调整账户顺序",
     "reorder_description": "拖动账户到所需位置，或使用箭头。分组显示在其第一个账户的位置。"

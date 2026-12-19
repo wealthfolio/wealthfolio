@@ -109,12 +109,12 @@ vi.mock("@wealthfolio/ui/components/ui/icons", () => ({
     ChevronDown: () => <span>chevron-down</span>,
     ChevronRight: () => <span>chevron-right</span>,
     ListFilter: () => <span>list-filter</span>,
-    Folder: () => <span>folder</span>,
-    Briefcase: () => <span>briefcase</span>,
-    DollarSign: () => <span>dollar</span>,
-    CreditCard: () => <span>credit-card</span>,
-    Bitcoin: () => <span>bitcoin</span>,
-    Wallet: () => <span>wallet</span>,
+    FolderDuotone: () => <span>folder</span>,
+    ChartLineUpDuotone: () => <span>briefcase</span>,
+    MoneyDuotone: () => <span>dollar</span>,
+    LiabilityDuotone: () => <span>credit-card</span>,
+    BitcoinDuotone: () => <span>bitcoin</span>,
+    WalletDuotone: () => <span>wallet</span>,
     AlertTriangle: () => <span>alert-triangle</span>,
   },
 }));
@@ -515,6 +515,18 @@ describe("AccountsSummary", () => {
       await user.click(option("Custom"));
       await user.click(screen.getByText("Retirement"));
       expect(rowNames()).toEqual(["Cash", "Retirement", "Roth", "IRA", "Wallet"]);
+    });
+
+    it("hides the logos and icons when switched off, and remembers it", async () => {
+      const user = userEvent.setup();
+      const { unmount } = view();
+      expect(screen.getAllByText("folder")).not.toHaveLength(0);
+      await user.click(screen.getByRole("switch", { name: "Show logos and icons" }));
+      expect(screen.queryByText("folder")).toBeNull();
+      expect(screen.getByText("Retirement")).toBeInTheDocument();
+      unmount();
+      view();
+      expect(screen.queryByText("folder")).toBeNull();
     });
 
     it("saves a new order for every visible account, keeps hidden ones in place, and shows it", async () => {

@@ -33,6 +33,7 @@
     "group_by": "그룹화 기준",
     "no_grouping": "없음",
     "custom_order": "사용자 지정",
+    "show_icons": "로고 및 아이콘 표시",
     "reorder": "계좌 순서 변경…",
     "reorder_title": "계좌 순서 변경",
     "reorder_description": "계좌를 끌어서 옮기거나 화살표를 사용하세요. 그룹은 첫 번째 계좌의 위치에 표시됩니다."

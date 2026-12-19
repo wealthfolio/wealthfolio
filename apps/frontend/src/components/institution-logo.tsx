@@ -1,4 +1,5 @@
 import { Avatar, AvatarFallback, AvatarImage } from "@wealthfolio/ui/components/ui/avatar";
+import { Icons } from "@wealthfolio/ui/components/ui/icons";
 
 import { EntityImageDialog } from "@/components/entity-image/entity-image-dialog";
 import { useEntityImage } from "@/lib/entity-image-registry";
@@ -6,7 +7,7 @@ import { institutionName } from "@/lib/institution";
 import type { Institution } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
-/** An institution's uploaded logo, else its initial. Never a remote logo. */
+/** An institution's uploaded logo, else a bank icon. Never a remote logo. */
 export function InstitutionLogo({
   institution,
   src,
@@ -28,7 +29,7 @@ export function InstitutionLogo({
         <AvatarImage src={image} alt="" className="rounded-none bg-white object-contain" />
       ) : null}
       <AvatarFallback className="bg-muted text-muted-foreground rounded-lg">
-        {institutionName(institution).charAt(0).toUpperCase()}
+        <Icons.BankDuotone className="size-[55%]" />
       </AvatarFallback>
     </Avatar>
   );

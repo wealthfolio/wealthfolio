@@ -33,6 +33,7 @@
     "group_by": "グループ化",
     "no_grouping": "なし",
     "custom_order": "カスタム",
+    "show_icons": "ロゴとアイコンを表示",
     "reorder": "口座を並べ替え…",
     "reorder_title": "口座を並べ替え",
     "reorder_description": "口座をドラッグするか、矢印で移動します。グループは最初の口座の位置に表示されます。"

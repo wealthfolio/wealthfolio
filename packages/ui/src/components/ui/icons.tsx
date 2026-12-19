@@ -231,23 +231,28 @@ import {
 import type { ComponentType, CSSProperties } from "react";
 
 // Phosphor icons - deep imports for optimal tree shaking with Vite
+import { BankIcon } from "@phosphor-icons/react/dist/csr/Bank";
 import { CalendarDotsIcon } from "@phosphor-icons/react/dist/csr/CalendarDots";
 import { CarProfileIcon } from "@phosphor-icons/react/dist/csr/CarProfile";
+import { ChartLineUpIcon } from "@phosphor-icons/react/dist/csr/ChartLineUp";
 import { ClockCounterClockwiseIcon } from "@phosphor-icons/react/dist/csr/ClockCounterClockwise";
 import { CoinsIcon } from "@phosphor-icons/react/dist/csr/Coins";
 import { CreditCardIcon } from "@phosphor-icons/react/dist/csr/CreditCard";
 import { CubeIcon } from "@phosphor-icons/react/dist/csr/Cube";
+import { CurrencyBtcIcon } from "@phosphor-icons/react/dist/csr/CurrencyBtc";
 import { DevicesIcon } from "@phosphor-icons/react/dist/csr/Devices";
 import { DotsThreeOutlineIcon } from "@phosphor-icons/react/dist/csr/DotsThreeOutline";
 import { DotsThreeOutlineVerticalIcon } from "@phosphor-icons/react/dist/csr/DotsThreeOutlineVertical";
 import { EyeIcon } from "@phosphor-icons/react/dist/csr/Eye";
 import { EyeSlashIcon } from "@phosphor-icons/react/dist/csr/EyeSlash";
+import { FolderSimpleIcon } from "@phosphor-icons/react/dist/csr/FolderSimple";
 import { GarageIcon } from "@phosphor-icons/react/dist/csr/Garage";
 import { GraduationCapIcon } from "@phosphor-icons/react/dist/csr/GraduationCap";
 import { HandCoinsIcon } from "@phosphor-icons/react/dist/csr/HandCoins";
 import { HouseIcon } from "@phosphor-icons/react/dist/csr/House";
 import { HouseLineIcon } from "@phosphor-icons/react/dist/csr/HouseLine";
 import { LightningIcon } from "@phosphor-icons/react/dist/csr/Lightning";
+import { MoneyIcon } from "@phosphor-icons/react/dist/csr/Money";
 import { PuzzlePieceIcon } from "@phosphor-icons/react/dist/csr/PuzzlePiece";
 import { ReceiptIcon } from "@phosphor-icons/react/dist/csr/Receipt";
 import { SketchLogoIcon } from "@phosphor-icons/react/dist/csr/SketchLogo";
@@ -255,6 +260,7 @@ import { SparkleIcon } from "@phosphor-icons/react/dist/csr/Sparkle";
 import { TagIcon } from "@phosphor-icons/react/dist/csr/Tag";
 import { UploadSimpleIcon } from "@phosphor-icons/react/dist/csr/UploadSimple";
 import { UserSwitchIcon } from "@phosphor-icons/react/dist/csr/UserSwitch";
+import { WalletIcon } from "@phosphor-icons/react/dist/csr/Wallet";
 
 // Unified icon props that work with both Lucide and Phosphor
 export interface IconProps {
@@ -838,6 +844,25 @@ const IconsInternal = {
   LightningDuotone: ({ size, className, style, color }: IconProps) => (
     <LightningIcon size={size} weight="duotone" className={className} style={style} color={color} />
   ),
+  // Account type, account group and institution icons (duotone)
+  ChartLineUpDuotone: ({ size, className, style, color }: IconProps) => (
+    <ChartLineUpIcon size={size} weight="duotone" className={className} style={style} color={color} />
+  ),
+  MoneyDuotone: ({ size, className, style, color }: IconProps) => (
+    <MoneyIcon size={size} weight="duotone" className={className} style={style} color={color} />
+  ),
+  BitcoinDuotone: ({ size, className, style, color }: IconProps) => (
+    <CurrencyBtcIcon size={size} weight="duotone" className={className} style={style} color={color} />
+  ),
+  WalletDuotone: ({ size, className, style, color }: IconProps) => (
+    <WalletIcon size={size} weight="duotone" className={className} style={style} color={color} />
+  ),
+  BankDuotone: ({ size, className, style, color }: IconProps) => (
+    <BankIcon size={size} weight="duotone" className={className} style={style} color={color} />
+  ),
+  FolderDuotone: ({ size, className, style, color }: IconProps) => (
+    <FolderSimpleIcon size={size} weight="duotone" className={className} style={style} color={color} />
+  ),
   // Liability type icons (duotone)
   GraduationCapDuotone: ({ size, className, style, color }: IconProps) => (
     <GraduationCapIcon size={size} weight="duotone" className={className} style={style} color={color} />
@@ -1133,6 +1158,12 @@ export type IconName =
   | "GraduationCapDuotone"
   | "HandCoinsDuotone"
   | "HouseLineDuotone"
+  | "ChartLineUpDuotone"
+  | "MoneyDuotone"
+  | "BitcoinDuotone"
+  | "WalletDuotone"
+  | "BankDuotone"
+  | "FolderDuotone"
   // Spending taxonomy icons
   | "Award"
   | "Baby"
