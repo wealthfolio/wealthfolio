@@ -26,6 +26,12 @@ activities:
     type: DEPOSIT
     date: 2025-06-01T08:00:00Z
     amount: 5000
+  # So the transfer is not the wallet's first day, whose row carries no flow.
+  - id: dep-wallet
+    account: wallet
+    type: DEPOSIT
+    date: 2025-06-02T08:00:00Z
+    amount: 100
   - id: out
     account: card
     type: TRANSFER_OUT
@@ -76,7 +82,7 @@ lifecycle:
         metadata: { flow: { is_external: false } }
     recalc: { snapshots: SINCE_DATE, valuations: SINCE_DATE, since: 2025-06-09 }
 expected_notes: >
-  The wallet holds 75 from 06-09 throughout. Its flow that day is 75 in
+  The wallet holds 100, then 175 from 06-09 throughout. Its flow that day is 75 in
   (CASH_AMOUNT) while the card leg is pending and once it posts, and
   UNKNOWN_BOUNDARY_TRANSFER while it is voided. The card owes 75 only while
   its leg is posted.

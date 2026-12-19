@@ -18,7 +18,8 @@ const PORTFOLIO: [&str; 2] = ["reserve", "wallet"];
 /// linked 75 USD cash leg.
 type Leg<'a> = (&'a str, &'a str, &'a str, &'a str, &'a str);
 
-/// 5000 USD in Reserve since June 1, and `legs` on June 9, all in one group.
+/// 5000 USD in Reserve since June 1, a share bought at 50 in Broker, and `legs`
+/// on June 9, all in one group. The share is quoted at 80 from that day.
 fn pipeline(legs: &[Leg<'_>]) -> Pipeline {
     let mut yaml = String::from(
         r#"
@@ -28,11 +29,14 @@ accounts:
   - { id: reserve, currency: USD, account_type: CASH }
   - { id: wallet, currency: USD, account_type: CASH }
   - { id: card, currency: USD, account_type: CREDIT_CARD }
+  - { id: broker, currency: USD }
 assets:
   - { id: aapl, quote_ccy: USD }
   - { id: msft, quote_ccy: USD }
 activities:
   - { id: dep, account: reserve, type: DEPOSIT, date: 2025-06-01T08:00:00Z, amount: 5000 }
+  - { id: dep-broker, account: broker, type: DEPOSIT, date: 2025-06-01T09:00:00Z, amount: 50 }
+  - { id: buy, account: broker, type: BUY, date: 2025-06-02T08:00:00Z, asset: aapl, quantity: 1, unit_price: 50, amount: 50 }
 "#,
     );
     for (id, account, kind, status, rest) in legs {
@@ -43,6 +47,10 @@ activities:
              metadata: {{ flow: {{ is_external: false }} }}, {rest} }}\n"
         ));
     }
+    yaml.push_str(
+        "quotes:\n  - { asset: aapl, day: 2025-06-02, close: 50 }\n  \
+         - { asset: aapl, day: 2025-06-09, close: 80 }\n",
+    );
     Pipeline::from_scenario(&serde_yaml::from_str::<Scenario>(&yaml).unwrap())
 }
 
@@ -149,6 +157,41 @@ fn a_pending_leg_stays_out_of_its_account() {
     };
     assert_eq!(cash(&legs("PENDING")), Decimal::ZERO);
     assert_eq!(cash(&legs("POSTED")), dec!(-75));
+}
+
+/// The share arrives at its market price either way. Until the sender posts,
+/// the wallet books it at the transfer's own price; then it takes the sender's
+/// lot at its cost.
+#[test]
+fn a_share_whose_sending_leg_is_pending_moves_no_lot() {
+    let shares = "asset: aapl, quantity: 1, unit_price: 75";
+    for (sender, cost, sender_holds) in [("PENDING", dec!(75), true), ("POSTED", dec!(50), false)] {
+        let legs = [
+            ("out", "broker", "TRANSFER_OUT", sender, shares),
+            ("in", "wallet", "TRANSFER_IN", "POSTED", shares),
+        ];
+        assert_no_gain(
+            sender,
+            &measure(&legs, &PORTFOLIO),
+            [dec!(80), Decimal::ZERO, dec!(5080)],
+        );
+
+        let p = pipeline(&legs);
+        let open_costs = |account: &str| -> Vec<Decimal> {
+            p.lots()
+                .iter()
+                .filter(|lot| lot.account.as_str() == account && !lot.remaining_quantity.is_zero())
+                .map(|lot| lot.remaining_cost_basis)
+                .collect()
+        };
+        assert_eq!(open_costs("wallet"), [cost], "{sender}");
+        assert_eq!(!open_costs("broker").is_empty(), sender_holds, "{sender}");
+        let contributed = p.series[&AccountId::new("wallet")]
+            .days
+            .last()
+            .map(|day| day.net_contribution);
+        assert_eq!(contributed, Some(cost), "{sender}");
+    }
 }
 
 #[test]
