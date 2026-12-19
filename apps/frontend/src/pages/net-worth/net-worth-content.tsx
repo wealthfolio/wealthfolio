@@ -4,6 +4,7 @@ import { usePortfolioAllocations } from "@/hooks/use-portfolio-allocations";
 import { useIsMobileViewport } from "@/hooks/use-platform";
 import { getNetWorthCategoryLabel } from "@/lib/net-worth-category-label";
 import { useSettingsContext } from "@/lib/settings-provider";
+import { localizeAllocation } from "@/lib/taxonomy-labels";
 import type { AccountScope } from "@/lib/types";
 import { formatDateISO, parseLocalDate } from "@/lib/utils";
 import Balance from "@/pages/dashboard/balance";
@@ -226,8 +227,11 @@ export function NetWorthContent() {
     setSelected(next);
   };
   const investmentsAlloc = useMemo(
-    () => investmentAllocation(allocations?.assetClasses),
-    [allocations],
+    () =>
+      investmentAllocation(
+        allocations?.assetClasses && localizeAllocation(t, allocations.assetClasses),
+      ),
+    [allocations, t],
   );
   const investmentSheetOpen = !!selected && selected.isInvestment;
   const categorySheetOpen = !!selected && !selected.isInvestment;
