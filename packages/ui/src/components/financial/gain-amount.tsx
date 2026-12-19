@@ -5,6 +5,7 @@ import { getQuoteUnitCurrency } from "../../lib/currencies";
 import { canAnimateNumber } from "../../lib/formatting";
 import { cn } from "../../lib/utils";
 import { useAmountFormatting } from "../formatting-provider";
+import { IntlNumberText } from "./intl-number-text";
 
 const isValidCurrencyCode = (code: string) => /^[A-Za-z]{3}$/.test(code);
 
@@ -100,10 +101,7 @@ export function GainAmount({
           </>
         ) : (
           // Until NumberFlow has loaded, and for figures it can't draw
-          <span>
-            {text}
-            {suffix}
-          </span>
+          <IntlNumberText value={displayValue} locale={locale} format={formatOptions} suffix={suffix} />
         )}
       </div>
     </div>

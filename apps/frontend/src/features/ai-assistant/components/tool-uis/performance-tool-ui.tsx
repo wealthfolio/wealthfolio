@@ -14,7 +14,6 @@ import {
   Skeleton,
   useAmountFormatting,
   useDateFormatting,
-  useNumberFormatting,
 } from "@wealthfolio/ui";
 import { Icons } from "@wealthfolio/ui/components/ui/icons";
 import { memo, useMemo, type ReactNode } from "react";
@@ -107,7 +106,7 @@ function ErrorState({ message }: { message?: string }) {
 interface MetricCardProps {
   label: string;
   value: ReactNode;
-  subValue?: string;
+  subValue?: ReactNode;
   isPositive?: boolean | null;
   isPrivate?: boolean;
 }
@@ -136,9 +135,13 @@ type PerformanceToolUIContentProps = ToolCallMessagePartProps<
   PerformanceResult
 >;
 
-function PerformanceToolUIContentImpl({ args, result, status }: PerformanceToolUIContentProps) {
+/** Unmemoized content exported for focused component tests. */
+export function PerformanceToolUIContentImpl({
+  args,
+  result,
+  status,
+}: PerformanceToolUIContentProps) {
   const amountFormatting = useAmountFormatting();
-  const numberFormatting = useNumberFormatting();
   const dateFormatting = useDateFormatting();
 
   const { t } = useTranslation();
@@ -156,17 +159,15 @@ function PerformanceToolUIContentImpl({ args, result, status }: PerformanceToolU
   const isIncomplete = status?.type === "incomplete";
 
   // Format values
-  const { formatCurrency, formatPercentSigned } = useMemo(() => {
+  const { formatCurrency } = useMemo(() => {
     const currency = parsed?.currency ?? baseCurrency;
     return {
       formatCurrency: (value: number) =>
         isBalanceHidden
           ? "\u2022\u2022\u2022\u2022\u2022"
           : amountFormatting.formatRoundedAmount(value, currency),
-      formatPercentSigned: (value: number) =>
-        numberFormatting.formatPercent(value, { signDisplay: "exceptZero" }),
     };
-  }, [parsed?.currency, isBalanceHidden, baseCurrency, amountFormatting, numberFormatting]);
+  }, [parsed?.currency, isBalanceHidden, baseCurrency, amountFormatting]);
 
   // Format date range
   const periodLabel = useMemo(() => {
@@ -228,6 +229,10 @@ function PerformanceToolUIContentImpl({ args, result, status }: PerformanceToolU
   const otherView: ChosenReturnView = returnView === "twr" ? "moneyWeighted" : "twr";
   const otherReturn = parsed.returns[otherView].period;
   const otherAnnualized = parsed.returns[otherView].annualized;
+  // The figure opens its full digits, so the text around it is split off.
+  const [annualizedBefore, annualizedAfter] = t("ai:performance.irrAnn", { value: "\0" }).split(
+    "\0",
+  );
   const isPositiveReturn = summaryReturnValue == null ? null : summaryReturnValue >= 0;
   const TrendIcon = isPositiveReturn ? Icons.TrendingUp : Icons.TrendingDown;
 
@@ -319,9 +324,13 @@ function PerformanceToolUIContentImpl({ args, result, status }: PerformanceToolU
               )
             }
             subValue={
-              otherAnnualized == null
-                ? undefined
-                : t("ai:performance.irrAnn", { value: formatPercentSigned(otherAnnualized) })
+              otherAnnualized == null ? undefined : (
+                <>
+                  {annualizedBefore}
+                  <ExpandablePercent value={otherAnnualized} signDisplay="exceptZero" />
+                  {annualizedAfter}
+                </>
+              )
             }
             isPositive={otherReturn == null ? null : otherReturn >= 0}
           />
