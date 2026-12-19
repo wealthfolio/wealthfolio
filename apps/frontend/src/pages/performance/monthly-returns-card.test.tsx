@@ -294,6 +294,24 @@ describe("MonthlyReturns", () => {
     expect(screen.queryByRole("button", { name: /Show/ })).not.toBeInTheDocument();
   });
 
+  it("opens a shortened month and year total on a phone, where nothing else is tapped", async () => {
+    const user = userEvent.setup();
+    mocks.calculatePerformanceHistory.mockResolvedValue(
+      resultWith([
+        { date: "2025-12-31", value: 0 },
+        { date: "2026-01-31", value: 2196 },
+      ]),
+    );
+    await setup(brokerage, { width: 375 });
+    comeNear();
+
+    const figures = await screen.findAllByRole("button", { name: "+219,600.0%" });
+    expect(figures).toHaveLength(2);
+    expect(figures[0]).toHaveTextContent("+219.6K%");
+    await user.click(figures[1]);
+    expect(await screen.findByRole("dialog")).toHaveTextContent("+219,600.0%");
+  });
+
   it("gives each year its own bar scale", async () => {
     const user = userEvent.setup();
     mocks.calculatePerformanceHistory.mockResolvedValue(

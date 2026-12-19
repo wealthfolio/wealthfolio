@@ -1,3 +1,4 @@
+import { ExpandablePercent } from "@/components/expandable-percent";
 import { useBalancePrivacy } from "@/hooks/use-balance-privacy";
 import { usePersistentState } from "@/hooks/use-persistent-state";
 import { useSettingsContext } from "@/lib/settings-provider";
@@ -342,7 +343,7 @@ const TreemapTooltip: FC<TreemapTooltipProps> = ({ active, payload, currency = "
             <span className="text-muted-foreground">{t("ai:holdings.today")}</span>
             <span className={cn("font-medium", isPositive ? "text-gain" : "text-loss")}>
               {isPositive ? "+" : ""}
-              {numberFormatting.formatPercent(gain)}
+              {numberFormatting.formatPercent(gain, { full: true })}
             </span>
           </div>
         </div>
@@ -620,7 +621,7 @@ function HoldingsContentImpl({ args, result, status }: HoldingsContentProps) {
                 ) : (
                   <>
                     {portfolioChange > 0 ? "+" : ""}
-                    {numberFormatting.formatPercent(portfolioChange)}{" "}
+                    <ExpandablePercent value={portfolioChange} />{" "}
                     {returnType === "daily"
                       ? t("ai:holdings.todaySuffix")
                       : returnType === "return"
@@ -691,7 +692,7 @@ function HoldingsContentImpl({ args, result, status }: HoldingsContentProps) {
                   ) : (
                     <>
                       {gainPct > 0 ? "+" : ""}
-                      {numberFormatting.formatPercent(gainPct)}
+                      <ExpandablePercent value={gainPct} />
                     </>
                   )}
                   )
@@ -756,7 +757,7 @@ function HoldingsContentImpl({ args, result, status }: HoldingsContentProps) {
                           )}
                         >
                           {tableGainPct > 0 ? "+" : ""}
-                          {numberFormatting.formatPercent(tableGainPct)}
+                          <ExpandablePercent value={tableGainPct} />
                         </span>
                       ) : (
                         <span className="text-muted-foreground">-</span>

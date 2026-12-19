@@ -61,6 +61,20 @@ describe("Balance", () => {
     },
   );
 
+  it("keeps a negative Arabic balance's sign with its digits, and the currency readable", () => {
+    render(
+      <FormattingProvider locale="ar-AE" timezone="UTC">
+        <Balance targetValue={-12370.67} currency="USD" displayCurrency compact />
+      </FormattingProvider>,
+    );
+
+    const shown = screen.getByTestId("portfolio-balance").querySelector("[aria-hidden]");
+    expect(shown).toHaveTextContent(/-.?12\.4 ألف US\$/);
+    // jsdom has no text layout: left to right, the unit lands between the sign and the digits.
+    expect(shown).toHaveAttribute("dir", "rtl");
+    expect(shown?.querySelector("bdi")).toHaveTextContent(/^US\$$/);
+  });
+
   it("formats each currency in its own region", () => {
     const { unmount } = render(
       <FormattingProvider locale="US" currencyFormattingRegions={{ INR: "IN" }}>

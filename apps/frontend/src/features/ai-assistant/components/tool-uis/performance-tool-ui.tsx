@@ -1,3 +1,4 @@
+import { ExpandablePercent } from "@/components/expandable-percent";
 import { useBalancePrivacy } from "@/hooks/use-balance-privacy";
 import { Alert, AlertDescription, AlertTitle } from "@wealthfolio/ui/components/ui/alert";
 import { useSettingsContext } from "@/lib/settings-provider";
@@ -16,7 +17,7 @@ import {
   useNumberFormatting,
 } from "@wealthfolio/ui";
 import { Icons } from "@wealthfolio/ui/components/ui/icons";
-import { memo, useMemo } from "react";
+import { memo, useMemo, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import {
   normalizePerformanceToolResult,
@@ -105,7 +106,7 @@ function ErrorState({ message }: { message?: string }) {
 
 interface MetricCardProps {
   label: string;
-  value: string;
+  value: ReactNode;
   subValue?: string;
   isPositive?: boolean | null;
   isPrivate?: boolean;
@@ -155,14 +156,13 @@ function PerformanceToolUIContentImpl({ args, result, status }: PerformanceToolU
   const isIncomplete = status?.type === "incomplete";
 
   // Format values
-  const { formatCurrency, formatPercent, formatPercentSigned } = useMemo(() => {
+  const { formatCurrency, formatPercentSigned } = useMemo(() => {
     const currency = parsed?.currency ?? baseCurrency;
     return {
       formatCurrency: (value: number) =>
         isBalanceHidden
           ? "\u2022\u2022\u2022\u2022\u2022"
           : amountFormatting.formatRoundedAmount(value, currency),
-      formatPercent: (value: number) => numberFormatting.formatPercent(value),
       formatPercentSigned: (value: number) =>
         numberFormatting.formatPercent(value, { signDisplay: "exceptZero" }),
     };
@@ -268,9 +268,11 @@ function PerformanceToolUIContentImpl({ args, result, status }: PerformanceToolU
                     : "text-loss",
               )}
             >
-              {summaryReturnValue == null
-                ? t("ai:performance.notAvailableUpper")
-                : formatPercentSigned(summaryReturnValue)}
+              {summaryReturnValue == null ? (
+                t("ai:performance.notAvailableUpper")
+              ) : (
+                <ExpandablePercent value={summaryReturnValue} signDisplay="exceptZero" />
+              )}
             </span>
             {presented && (
               <span className="text-muted-foreground text-xs">
@@ -299,18 +301,22 @@ function PerformanceToolUIContentImpl({ args, result, status }: PerformanceToolU
           <MetricCard
             label={annualizedLabel}
             value={
-              annualizedReturn == null
-                ? t("ai:performance.notAvailable")
-                : formatPercentSigned(annualizedReturn)
+              annualizedReturn == null ? (
+                t("ai:performance.notAvailable")
+              ) : (
+                <ExpandablePercent value={annualizedReturn} signDisplay="exceptZero" />
+              )
             }
             isPositive={annualizedReturn == null ? null : annualizedReturn >= 0}
           />
           <MetricCard
             label={returnViewShortName(otherView, t)}
             value={
-              otherReturn == null
-                ? t("ai:performance.notAvailable")
-                : formatPercentSigned(otherReturn)
+              otherReturn == null ? (
+                t("ai:performance.notAvailable")
+              ) : (
+                <ExpandablePercent value={otherReturn} signDisplay="exceptZero" />
+              )
             }
             subValue={
               otherAnnualized == null
@@ -322,18 +328,22 @@ function PerformanceToolUIContentImpl({ args, result, status }: PerformanceToolU
           <MetricCard
             label={t("ai:performance.volatility")}
             value={
-              parsed.volatility == null
-                ? t("ai:performance.notAvailable")
-                : formatPercent(parsed.volatility)
+              parsed.volatility == null ? (
+                t("ai:performance.notAvailable")
+              ) : (
+                <ExpandablePercent value={parsed.volatility} />
+              )
             }
             isPositive={null}
           />
           <MetricCard
             label={t("ai:performance.maxDrawdown")}
             value={
-              parsed.maxDrawdown == null
-                ? t("ai:performance.notAvailable")
-                : formatPercent(parsed.maxDrawdown)
+              parsed.maxDrawdown == null ? (
+                t("ai:performance.notAvailable")
+              ) : (
+                <ExpandablePercent value={parsed.maxDrawdown} />
+              )
             }
             isPositive={parsed.maxDrawdown == null ? null : false}
           />
