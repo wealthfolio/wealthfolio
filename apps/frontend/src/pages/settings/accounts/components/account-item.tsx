@@ -8,7 +8,7 @@ import type { Account, Institution } from "@/lib/types";
 import { Link } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import { SettingsListMedia, SettingsListRow } from "@/components/settings-list";
-import { getAccountTypeIcon } from "@/lib/account-type-icons";
+import { getAccountTypeIcon, iconTileTone } from "@/lib/account-type-icons";
 import { useAccountImage } from "@/lib/entity-image-registry";
 import { cn } from "@/lib/utils";
 import { AccountOperations } from "./account-operations";
@@ -45,12 +45,12 @@ export function AccountItem({
       // The avatar falls back to the type icon when the logo fails to load.
       <Avatar className={cn("shrink-0 rounded-lg", className)}>
         <AvatarImage src={src} alt={alt} className="bg-white object-contain p-1" />
-        <AvatarFallback className="bg-muted text-muted-foreground rounded-lg">
+        <AvatarFallback className={cn("rounded-lg", iconTileTone)}>
           <IconComponent className="size-5" />
         </AvatarFallback>
       </Avatar>
     ) : (
-      <SettingsListMedia className={className}>
+      <SettingsListMedia className={cn(iconTileTone, className)}>
         <IconComponent />
       </SettingsListMedia>
     );

@@ -275,13 +275,15 @@ impl SettingsRepositoryTrait for SettingsRepository {
                 }
 
                 if let Some(ref account_order) = settings.account_order {
+                    let row = AppSettingDB {
+                        setting_key: ACCOUNT_ORDER_KEY.to_string(),
+                        setting_value: serde_json::to_string(account_order)?,
+                    };
                     diesel::replace_into(app_settings)
-                        .values(&AppSettingDB {
-                            setting_key: ACCOUNT_ORDER_KEY.to_string(),
-                            setting_value: serde_json::to_string(account_order)?,
-                        })
+                        .values(&row)
                         .execute(tx.conn())
                         .map_err(StorageError::from)?;
+                    tx.update(&AppPreferenceDB(&row))?;
                 }
 
                 Ok(())
@@ -432,7 +434,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn account_order_round_trips_without_syncing() {
+    async fn account_order_syncs_to_other_devices_without_echo() {
         use crate::schema::sync_outbox;
         let (repo, _dir) = setup().await;
         assert!(repo.get_settings().unwrap().account_order.is_empty());
@@ -444,8 +446,42 @@ mod tests {
         assert_eq!(repo.get_settings().unwrap().account_order, ["b", "a"]);
 
         let mut conn = get_connection(&repo.pool).unwrap();
-        let outbox: i64 = sync_outbox::table.count().get_result(&mut conn).unwrap();
-        assert_eq!(outbox, 0, "Account ids can differ between paired devices");
+        let events: Vec<(String, String, String)> = sync_outbox::table
+            .select((
+                sync_outbox::entity,
+                sync_outbox::entity_id,
+                sync_outbox::payload,
+            ))
+            .load(&mut conn)
+            .unwrap();
+        assert_eq!(events.len(), 1, "Only the account order syncs");
+        assert_eq!(events[0].0, "app_preference");
+        assert_eq!(events[0].1, ACCOUNT_ORDER_KEY);
+
+        let (receiver, _receiver_dir) = setup().await;
+        let sync_receiver = crate::sync::app_sync::AppSyncRepository::new(
+            receiver.pool.clone(),
+            receiver.writer.clone(),
+        );
+        assert!(sync_receiver
+            .apply_remote_event_lww(
+                wealthfolio_core::sync::SyncEntity::AppPreference,
+                events[0].1.clone(),
+                wealthfolio_core::sync::SyncOperation::Update,
+                "received-account-order".to_string(),
+                "2026-12-19T12:00:00Z".to_string(),
+                1,
+                serde_json::from_str(&events[0].2).unwrap(),
+            )
+            .await
+            .unwrap());
+        assert_eq!(receiver.get_settings().unwrap().account_order, ["b", "a"]);
+        let mut receiver_conn = get_connection(&receiver.pool).unwrap();
+        let receiver_outbox: i64 = sync_outbox::table
+            .count()
+            .get_result(&mut receiver_conn)
+            .unwrap();
+        assert_eq!(receiver_outbox, 0, "Receiving must not echo");
 
         repo.update_setting(ACCOUNT_ORDER_KEY, "not json")
             .await

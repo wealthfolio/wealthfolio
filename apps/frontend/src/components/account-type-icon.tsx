@@ -1,11 +1,11 @@
 import type { Icon } from "@wealthfolio/ui/components/ui/icons";
 
-import { getAccountTypeIcon } from "@/lib/account-type-icons";
+import { getAccountTypeIcon, iconTileTone } from "@/lib/account-type-icons";
 import { useAccountImage } from "@/lib/entity-image-registry";
 import { cn } from "@/lib/utils";
 
 /**
- * An icon on a muted tile, sized like a category's icon tile. Phone picker screens
+ * An icon on a tinted tile, sized like a category's icon tile. Phone picker screens
  * enlarge it through its `icon-tile` slot.
  */
 export function IconTile({ icon: TileIcon, className }: { icon: Icon; className?: string }) {
@@ -13,7 +13,8 @@ export function IconTile({ icon: TileIcon, className }: { icon: Icon; className?
     <span
       data-slot="icon-tile"
       className={cn(
-        "bg-muted text-muted-foreground flex h-6 w-6 shrink-0 items-center justify-center rounded-md",
+        "flex h-6 w-6 shrink-0 items-center justify-center rounded-md",
+        iconTileTone,
         className,
       )}
       aria-hidden="true"
@@ -25,7 +26,7 @@ export function IconTile({ icon: TileIcon, className }: { icon: Icon; className?
 
 /**
  * An account's uploaded logo, else its platform's uploaded logo, else its type
- * icon, on a muted tile.
+ * icon.
  */
 export function AccountTypeIconTile({
   accountType,

@@ -2,6 +2,7 @@ import { Avatar, AvatarFallback, AvatarImage } from "@wealthfolio/ui/components/
 import { Icons } from "@wealthfolio/ui/components/ui/icons";
 
 import { EntityImageDialog } from "@/components/entity-image/entity-image-dialog";
+import { iconTileTone } from "@/lib/account-type-icons";
 import { useEntityImage } from "@/lib/entity-image-registry";
 import { institutionName } from "@/lib/institution";
 import type { Institution } from "@/lib/types";
@@ -28,8 +29,8 @@ export function InstitutionLogo({
       {image ? (
         <AvatarImage src={image} alt="" className="rounded-none bg-white object-contain" />
       ) : null}
-      <AvatarFallback className="bg-muted text-muted-foreground rounded-lg">
-        <Icons.BankDuotone className="size-[55%]" />
+      <AvatarFallback className={cn("rounded-lg", iconTileTone)}>
+        <Icons.Landmark className="size-[55%]" />
       </AvatarFallback>
     </Avatar>
   );

@@ -6,9 +6,9 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
 pub const INSIGHTS_OVERVIEW_LAYOUT_KEY: &str = "insights_overview_layout";
-/// The user's own order of accounts, as a JSON list of account ids. Device-local:
-/// a broker account can have another id on a paired device. Accounts it does not
-/// list come last.
+/// The user's own order of accounts, as a JSON list of account ids. Synced between
+/// paired devices; an id one of them does not know stays in the list. Accounts it
+/// does not list come last.
 pub const ACCOUNT_ORDER_KEY: &str = "account_order";
 pub const CURRENCY_FORMATTING_REGIONS_KEY: &str = "currency_formatting_regions";
 /// Selected theme (palette and shape). Device-local: sync shares only the keys it
