@@ -348,7 +348,8 @@ export function NetWorthContent() {
               </p>
             </div>
           )}
-          {historyData && historyData.length > 0 && (
+          {/* A custom period without data still needs the way back to a preset. */}
+          {(!!historyData?.length || periodCode === null) && (
             <div className="flex w-full justify-center">
               <div className="pointer-events-auto relative z-20 flex w-full max-w-screen-sm min-w-0 items-center justify-center gap-1.5 pe-4 sm:max-w-screen-md md:max-w-2xl md:pe-0 lg:max-w-3xl">
                 <IntervalSelector
