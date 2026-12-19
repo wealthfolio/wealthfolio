@@ -42,6 +42,9 @@ interface AllocationDetailSheetProps {
   title?: string;
   /** The allocation is still being fetched. */
   isLoading?: boolean;
+  /** The allocation could not be fetched. */
+  isError?: boolean;
+  onRetry?: () => void;
 }
 
 type HoldingsByAllocationQueryKey = readonly [string, AccountScope, string, string];
@@ -55,6 +58,8 @@ export function AllocationDetailSheet({
   initialCategoryId,
   title,
   isLoading = false,
+  isError = false,
+  onRetry,
 }: AllocationDetailSheetProps) {
   const { t } = useTranslation();
   const navigate = useNavigate();
@@ -504,6 +509,15 @@ export function AllocationDetailSheet({
               <div className="space-y-4" data-testid="allocation-sheet-loading">
                 <Skeleton className="h-20 w-full rounded-lg" />
                 <Skeleton className="h-12 w-full rounded-lg" />
+              </div>
+            ) : isError ? (
+              <div className="space-y-3 py-8 text-center">
+                <p className="text-muted-foreground text-sm">
+                  {t("holdings:could_not_load_holdings")}
+                </p>
+                <Button variant="outline" size="sm" onClick={onRetry}>
+                  {t("common:retry")}
+                </Button>
               </div>
             ) : (
               <p className="text-muted-foreground py-8 text-center">

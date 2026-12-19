@@ -440,13 +440,19 @@ const AccountSummaryComponent = React.memo(
             )}
           </div>
           {isGroup ? (
-            <div className="flex items-center justify-center">
+            // For keyboards and screen readers. The whole row handles the click.
+            <button
+              type="button"
+              aria-expanded={!!isExpanded}
+              aria-label={name}
+              className="focus-visible:ring-ring flex items-center justify-center rounded-md outline-none focus-visible:ring-2"
+            >
               <Icons.ChevronDown
                 className={`text-muted-foreground h-5 w-5 shrink-0 transition-transform duration-200 ${
                   isExpanded ? "rotate-180" : ""
                 }`}
               />
-            </div>
+            </button>
           ) : (
             !isLoadingValuation &&
             accountId && (

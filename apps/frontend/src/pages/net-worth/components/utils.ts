@@ -44,6 +44,17 @@ export interface BreakdownEntry {
 export const CREDIT_CARD_KEY_PREFIX = "CREDIT_CARD:";
 const CASH_ACCOUNT_KEY_PREFIX = "CASH:";
 
+/**
+ * Whether a cash row is an account's whole balance (`CASH:<accountId>`). Without a
+ * stored valuation the backend sends a row per currency (`CASH:<accountId>:<currency>`).
+ */
+export function isWholeAccountCash(assetId?: string): boolean {
+  return (
+    !!assetId?.startsWith(CASH_ACCOUNT_KEY_PREFIX) &&
+    !assetId.slice(CASH_ACCOUNT_KEY_PREFIX.length).includes(":")
+  );
+}
+
 /** Only Net Worth cash breakdown keys identify accounts instead of assets. */
 export function categoryItemDetailPath(category: string, assetId?: string): string | null {
   if (!assetId) return null;

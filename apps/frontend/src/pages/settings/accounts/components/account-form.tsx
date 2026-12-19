@@ -447,6 +447,8 @@ export function AccountForm({
                     value={defaultValues?.platformId}
                     onChange={() => undefined}
                     readOnly
+                    hasUnsavedChanges={form.formState.isDirty}
+                    onLeave={onSuccess}
                   />
                 ) : (
                   <FormField
@@ -458,6 +460,8 @@ export function AccountForm({
                           formId={formId}
                           value={field.value}
                           onChange={field.onChange}
+                          hasUnsavedChanges={form.formState.isDirty}
+                          onLeave={onSuccess}
                         />
                       </FormItem>
                     )}

@@ -483,6 +483,17 @@ describe("AccountsSummary", () => {
       expect(rowNames()).toEqual(["Alpha Bank", "Beta Bank", "Wallet"]);
     });
 
+    it("opens a group from the keyboard", async () => {
+      const user = userEvent.setup();
+      view();
+      const group = screen.getByRole("button", { name: "Retirement" });
+      expect(group).toHaveAttribute("aria-expanded", "false");
+      group.focus();
+      await user.keyboard("{Enter}");
+      expect(group).toHaveAttribute("aria-expanded", "true");
+      expect(rowNames()).toEqual(["Retirement", "IRA", "Roth", "Wallet", "Cash"]);
+    });
+
     it("lists every account when nothing groups them", async () => {
       const user = userEvent.setup();
       view();

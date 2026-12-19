@@ -1,5 +1,6 @@
 import { CATEGORY_CSS_COLORS } from "@/components/financial/styles";
 import {
+  isWholeAccountCash,
   THEME_COLOR,
   type BreakdownEntry,
   type ParsedNetWorth,
@@ -210,7 +211,9 @@ export function buildNetWorthFlowGraph(
             kind: "bucket",
             id: `${category.category}:bucket`,
             name:
-              isInvestmentByAccount || category.category === "cash"
+              isInvestmentByAccount ||
+              (category.category === "cash" &&
+                bucketed.every((child) => isWholeAccountCash(child.assetId)))
                 ? labels.otherAccounts(bucketed.length)
                 : labels.otherHoldings(bucketed.length),
             value: bucketValue,

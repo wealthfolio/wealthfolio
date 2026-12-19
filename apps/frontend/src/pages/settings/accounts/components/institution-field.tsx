@@ -5,21 +5,22 @@ import {
   type ResponsiveSelectOption,
 } from "@wealthfolio/ui";
 import { Button } from "@wealthfolio/ui/components/ui/button";
-import { DialogClose } from "@wealthfolio/ui/components/ui/dialog";
 import { Input } from "@wealthfolio/ui/components/ui/input";
 import { Label } from "@wealthfolio/ui/components/ui/label";
 import { toast } from "@wealthfolio/ui/components/ui/use-toast";
 import { useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Link } from "react-router-dom";
+import { Link, useNavigate } from "react-router-dom";
 
 import { createInstitution } from "@/adapters";
+import { DiscardChangesDialog } from "@/components/discard-changes-dialog";
 import { InstitutionLogo } from "@/components/institution-logo";
 import { useInstitutions } from "@/hooks/use-institutions";
 import { institutionName, MAX_INSTITUTION_NAME_LENGTH } from "@/lib/institution";
 import { QueryKeys } from "@/lib/query-keys";
 import type { Institution } from "@/lib/types";
 
+const INSTITUTIONS_PATH = "/settings/accounts/institutions";
 const NO_INSTITUTION = "__none__";
 const NEW_INSTITUTION = "__new__";
 const createPlatformKey = (formId: string) => [QueryKeys.PLATFORMS, "create", formId];
@@ -37,19 +38,27 @@ export interface InstitutionFieldProps {
   onChange: (platformId: string | null) => void;
   /** A broker-synced account: its broker sets the institution, shown only. */
   readOnly?: boolean;
+  /** The form has edits: ask before leaving it for the Institutions page. */
+  hasUnsavedChanges?: boolean;
+  /** Closes the form on leaving it. */
+  onLeave?: () => void;
 }
 
 /**
  * Picks the account's institution or creates a new one inline. The Institutions
- * page has the rest; its link closes the dialog this field is in.
+ * page has the rest; its link leaves the form this field is in.
  */
 export function InstitutionField({
   formId,
   value,
   onChange,
   readOnly = false,
+  hasUnsavedChanges = false,
+  onLeave,
 }: InstitutionFieldProps) {
   const { t } = useTranslation();
+  const navigate = useNavigate();
+  const [confirmingLeave, setConfirmingLeave] = useState(false);
   const queryClient = useQueryClient();
   const { data: platforms = [] } = useInstitutions();
   const [creating, setCreating] = useState(false);
@@ -104,18 +113,28 @@ export function InstitutionField({
             </span>
           )}
         </Label>
-        <DialogClose
-          nativeButton={false}
-          render={
-            <Link
-              to="/settings/accounts/institutions"
-              role="link"
-              className="text-muted-foreground hover:text-foreground text-xs underline-offset-4 hover:underline"
-            />
-          }
+        <Link
+          to={INSTITUTIONS_PATH}
+          className="text-muted-foreground hover:text-foreground text-xs underline-offset-4 hover:underline"
+          onClick={(event) => {
+            if (hasUnsavedChanges) {
+              event.preventDefault();
+              setConfirmingLeave(true);
+            } else {
+              onLeave?.();
+            }
+          }}
         >
           {t("settings:institutions.manage")}
-        </DialogClose>
+        </Link>
+        <DiscardChangesDialog
+          open={confirmingLeave}
+          onOpenChange={setConfirmingLeave}
+          onDiscard={() => {
+            onLeave?.();
+            void navigate(INSTITUTIONS_PATH);
+          }}
+        />
       </div>
       <div className="flex items-center gap-2">
         {selected ? <InstitutionLogo institution={selected} className="size-9" /> : null}
