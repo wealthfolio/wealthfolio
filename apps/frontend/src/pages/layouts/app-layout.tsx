@@ -106,7 +106,12 @@ const AppLayoutContent = () => {
     // Catches errors outside a page. Going home reloads at the root, away from a route that keeps failing.
     <ErrorBoundary onGoHome={() => window.location.assign("/")}>
       <ApplicationShell
-        className="app-shell h-screen overflow-x-hidden supports-[height:100dvh]:h-dvh"
+        className={cn(
+          "app-shell h-screen overflow-x-hidden",
+          // Keep h-dvh only in browsers (Android Chrome/Edge toolbars); in Tauri
+          // iOS 18 WKWebView it reintroduces the bottom viewport gap from #1170.
+          !isTauri && "supports-[height:100dvh]:h-dvh",
+        )}
         data-mobile-navigation={shouldUseMobileNavigation ? "true" : undefined}
         data-nav-style={shouldUseMobileNavigation && isAndroid ? "material" : undefined}
         style={{
