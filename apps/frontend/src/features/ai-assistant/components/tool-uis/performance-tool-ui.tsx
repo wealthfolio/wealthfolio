@@ -229,10 +229,6 @@ export function PerformanceToolUIContentImpl({
   const otherView: ChosenReturnView = returnView === "twr" ? "moneyWeighted" : "twr";
   const otherReturn = parsed.returns[otherView].period;
   const otherAnnualized = parsed.returns[otherView].annualized;
-  // The figure opens its full digits, so the text around it is split off.
-  const [annualizedBefore, annualizedAfter] = t("ai:performance.irrAnn", { value: "\0" }).split(
-    "\0",
-  );
   const isPositiveReturn = summaryReturnValue == null ? null : summaryReturnValue >= 0;
   const TrendIcon = isPositiveReturn ? Icons.TrendingUp : Icons.TrendingDown;
 
@@ -325,11 +321,11 @@ export function PerformanceToolUIContentImpl({
             }
             subValue={
               otherAnnualized == null ? undefined : (
-                <>
-                  {annualizedBefore}
-                  <ExpandablePercent value={otherAnnualized} signDisplay="exceptZero" />
-                  {annualizedAfter}
-                </>
+                <ExpandablePercent
+                  value={otherAnnualized}
+                  signDisplay="exceptZero"
+                  around={(value) => t("ai:performance.irrAnn", { value })}
+                />
               )
             }
             isPositive={otherReturn == null ? null : otherReturn >= 0}

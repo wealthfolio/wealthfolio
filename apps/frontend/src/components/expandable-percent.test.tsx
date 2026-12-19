@@ -14,6 +14,17 @@ describe("ExpandablePercent", () => {
     expect(await screen.findByRole("dialog")).toHaveTextContent("Total+219,600.00%");
   });
 
+  it("keeps the sentence around the figure", () => {
+    const { container } = render(
+      <>
+        <ExpandablePercent value={2196} digits={0} around={(pct) => `Up ${pct} vs before`} />
+        <ExpandablePercent value={0.5} digits={0} around={(pct) => `, then ${pct} more`} />
+      </>,
+    );
+    expect(container).toHaveTextContent("Up 219.6K%219,600% vs before, then 50% more");
+    expect(screen.getAllByRole("button")).toHaveLength(1);
+  });
+
   it("leaves an ordinary figure as plain text", () => {
     const { container } = render(<ExpandablePercent value={0.125} />);
     expect(container).toHaveTextContent(/^12\.50%$/);
