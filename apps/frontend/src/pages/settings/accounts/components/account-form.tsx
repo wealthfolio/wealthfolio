@@ -51,7 +51,7 @@ import { Input } from "@wealthfolio/ui/components/ui/input";
 import { Label } from "@wealthfolio/ui/components/ui/label";
 
 import { EntityImageDialog } from "@/components/entity-image/entity-image-dialog";
-import { getAccountTypeIcon } from "@/lib/account-type-icons";
+import { getAccountTypeIcon, iconTileTone } from "@/lib/account-type-icons";
 import { useAccountImage } from "@/lib/entity-image-registry";
 import type { Account } from "@/lib/types";
 import { InstitutionField, useIsCreatingInstitution } from "./institution-field";
@@ -351,8 +351,8 @@ export function AccountForm({
         <img src={image} alt="" className="size-full object-contain p-1" />
       </span>
     ) : (
-      <span className={cn("bg-muted flex items-center justify-center", className)}>
-        <AccountTypeIcon className="text-muted-foreground h-5 w-5" />
+      <span className={cn("flex items-center justify-center", iconTileTone, className)}>
+        <AccountTypeIcon className="h-5 w-5" />
       </span>
     );
   };

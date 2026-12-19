@@ -391,7 +391,7 @@ const AccountSummaryComponent = React.memo(
         {!showIcon ? null : item.groupInstitution ? (
           <InstitutionLogo institution={item.groupInstitution} className="size-9" />
         ) : isGroup ? (
-          <IconTile icon={Icons.FolderDuotone} className={tileClassName} />
+          <IconTile icon={Icons.Layers} className={tileClassName} />
         ) : (
           <AccountTypeIconTile
             accountType={item.accountType}
