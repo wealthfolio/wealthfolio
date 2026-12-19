@@ -117,7 +117,7 @@ export function InstitutionField({
           to={INSTITUTIONS_PATH}
           className="text-muted-foreground hover:text-foreground text-xs underline-offset-4 hover:underline"
           onClick={(event) => {
-            if (hasUnsavedChanges) {
+            if (hasUnsavedChanges || (creating && newName.trim())) {
               event.preventDefault();
               setConfirmingLeave(true);
             } else {
