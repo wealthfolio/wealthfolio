@@ -117,6 +117,24 @@ export function percentNumberFormat(
   };
 }
 
+/**
+ * Whether NumberFlow can draw a figure, given the text Intl writes for it. It can't
+ * draw scientific notation, leaves out digits that aren't 0-9 (ar-EG), and lays its
+ * parts out left to right, which reverses a figure with an Arabic unit.
+ */
+export function canAnimateNumber(
+  locale: string,
+  format: Pick<Intl.NumberFormatOptions, "notation">,
+  text: string,
+): boolean {
+  return (
+    format.notation !== "scientific" &&
+    format.notation !== "engineering" &&
+    new Intl.NumberFormat(locale).resolvedOptions().numberingSystem === "latn" &&
+    !/\p{Script=Arabic}/u.test(text)
+  );
+}
+
 export type NumberDisplayOptions = Pick<
   Intl.NumberFormatOptions,
   | "style"
