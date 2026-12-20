@@ -971,6 +971,7 @@
     "deselectAllVisible": "Deselect all visible transactions",
     "selectAllVisible": "Select all visible transactions",
     "nameNotes": "Name / Notes",
+    "bankDescription": "Bank description",
     "time": "Time",
     "net": "Net",
     "dayCount_one": "{{count}} transaction",

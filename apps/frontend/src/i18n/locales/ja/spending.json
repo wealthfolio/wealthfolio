@@ -964,6 +964,7 @@
     "deselectAllVisible": "表示中の取引の選択をすべて解除",
     "selectAllVisible": "表示中の取引をすべて選択",
     "nameNotes": "名前 / メモ",
+    "bankDescription": "銀行テキスト",
     "time": "時刻",
     "net": "収支",
     "dayCount_one": "取引{{count}}件",
