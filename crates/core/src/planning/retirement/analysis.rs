@@ -1181,19 +1181,17 @@ fn set_total_monthly_expense(expenses: &mut ExpenseBudget, base_total: f64, targ
         return;
     }
 
-    if let Some(first) = expenses.items.first_mut() {
-        first.monthly_amount = target_total;
-    } else {
-        expenses.items.push(ExpenseBucket {
-            id: None,
-            label: None,
-            monthly_amount: target_total,
-            inflation_rate: None,
-            start_age: None,
-            end_age: None,
-            essential: Some(true),
-        });
-    }
+    // Nothing is planned at this age, so there is nothing to scale. Expenses that start
+    // later keep their amounts beside the one being tried.
+    expenses.items.push(ExpenseBucket {
+        id: None,
+        label: None,
+        monthly_amount: target_total,
+        inflation_rate: None,
+        start_age: None,
+        end_age: None,
+        essential: Some(true),
+    });
 }
 
 fn round_money_axis(value: f64) -> f64 {
@@ -1227,6 +1225,28 @@ fn approx_eq(left: f64, right: f64, epsilon: f64) -> bool {
 mod tests {
     const AS_OF: chrono::NaiveDate = chrono::NaiveDate::from_ymd_opt(2026, 1, 1).unwrap();
     use super::*;
+
+    #[test]
+    fn trying_a_spending_level_keeps_expenses_that_start_later() {
+        let mut expenses = ExpenseBudget {
+            items: vec![ExpenseBucket {
+                id: Some("care".into()),
+                label: None,
+                monthly_amount: 4_000.0,
+                inflation_rate: None,
+                start_age: Some(75),
+                end_age: None,
+                essential: None,
+            }],
+        };
+
+        set_total_monthly_expense(&mut expenses, 0.0, 1_000.0);
+
+        assert_eq!(expenses.items.len(), 2);
+        assert_eq!(expenses.items[0].monthly_amount, 4_000.0);
+        assert_eq!(expenses.items[1].monthly_amount, 1_000.0);
+        assert_eq!(expenses.items[1].start_age, None);
+    }
     fn base_plan() -> RetirementPlan {
         RetirementPlan {
             version: None,
