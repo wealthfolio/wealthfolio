@@ -386,6 +386,17 @@ const AccountSummaryComponent = React.memo(
       shouldExposeSecondaryMetric = true;
     }
 
+    const hasSecondaryMetric = !isValueUnavailable && Boolean(secondaryMetricContent);
+    const valueContent = (
+      <p className="shrink-0 text-base leading-tight font-semibold">
+        {isValueUnavailable ? (
+          t("performance:not_available")
+        ) : (
+          <PrivacyAmount value={totalValue} currency={currency} />
+        )}
+      </p>
+    );
+
     const content = (
       <>
         {!showIcon ? null : item.groupInstitution ? (
@@ -401,48 +412,48 @@ const AccountSummaryComponent = React.memo(
             className={tileClassName}
           />
         )}
-        <div className="flex min-w-0 flex-1 flex-col gap-1">
-          <h3 className="flex items-center gap-1.5 text-base leading-tight font-medium tracking-tight">
-            <span className="min-w-0 break-words">{name}</span>
-            {shouldShowWarning && (
-              <Tooltip>
-                <TooltipTrigger
-                  render={
-                    <span className="bg-warning inline-block h-2 w-2 shrink-0 cursor-help rounded-full" />
+        {/* The gain sits on the second line, so the name only shares its line with the value. */}
+        <div className="flex min-h-12 min-w-0 flex-1 items-center gap-3">
+          <div className="flex min-w-0 flex-1 flex-col gap-1">
+            <div className="flex items-baseline gap-3">
+              <h3 className="flex min-w-0 flex-1 items-center gap-1.5 text-base leading-tight font-medium tracking-tight">
+                <span className="min-w-0 break-words">{name}</span>
+                {shouldShowWarning && (
+                  <Tooltip>
+                    <TooltipTrigger
+                      render={
+                        <span className="bg-warning inline-block h-2 w-2 shrink-0 cursor-help rounded-full" />
+                      }
+                    />
+                    <TooltipContent className="max-w-80">
+                      <div className="space-y-1">
+                        {warningMessages.slice(0, 3).map((message) => (
+                          <p key={message}>{message}</p>
+                        ))}
+                      </div>
+                    </TooltipContent>
+                  </Tooltip>
+                )}
+              </h3>
+              {hasSecondaryMetric && valueContent}
+            </div>
+            <div className="flex items-center gap-3">
+              <p className="text-muted-foreground min-w-0 flex-1 truncate text-sm">{subText}</p>
+              {hasSecondaryMetric && (
+                <div
+                  className="flex shrink-0 items-center gap-1.5 md:gap-2"
+                  data-testid={
+                    shouldExposeSecondaryMetric ? "account-summary-secondary-metric" : undefined
                   }
-                />
-                <TooltipContent className="max-w-80">
-                  <div className="space-y-1">
-                    {warningMessages.slice(0, 3).map((message) => (
-                      <p key={message}>{message}</p>
-                    ))}
-                  </div>
-                </TooltipContent>
-              </Tooltip>
-            )}
-          </h3>
-          <p className="text-muted-foreground truncate text-sm">{subText}</p>
-        </div>
-        <div className="flex shrink-0 items-center gap-2 md:gap-3">
-          <div className="flex min-h-[3rem] flex-col items-end justify-center gap-1">
-            <p className="text-base leading-tight font-semibold">
-              {isValueUnavailable ? (
-                t("performance:not_available")
-              ) : (
-                <PrivacyAmount value={totalValue} currency={currency} />
+                >
+                  {secondaryMetricContent}
+                </div>
               )}
-            </p>
-            {!isValueUnavailable && secondaryMetricContent && (
-              <div
-                className="flex items-center gap-1.5 md:gap-2"
-                data-testid={
-                  shouldExposeSecondaryMetric ? "account-summary-secondary-metric" : undefined
-                }
-              >
-                {secondaryMetricContent}
-              </div>
-            )}
+            </div>
           </div>
+          {!hasSecondaryMetric && valueContent}
+        </div>
+        <div className="flex shrink-0 items-center">
           {isGroup ? (
             // For keyboards and screen readers. The whole row handles the click.
             <button
