@@ -783,8 +783,9 @@ fn retirement_feasible_from_capital(
         buckets = outcome.remaining_buckets;
     }
 
+    // Starting from nothing and covering every year means income pays for it all.
     let ending_portfolio = buckets.total();
-    ending_portfolio > 0.0
+    ending_portfolio > 0.0 || starting_capital <= 0.0
 }
 
 /// Schedule-feasibility FI trigger computed by reusing the retirement ledger

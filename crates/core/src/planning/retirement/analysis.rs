@@ -206,13 +206,11 @@ pub fn run_monte_carlo_with_mode_and_seed(
                 cumulative_inflation *= 1.0 + annual_inflation;
             }
 
-            // Success: essential spending funded, portfolio survives, and FIRE plans reach FI.
+            // Success: spending funded, portfolio survives, and the path got to retire.
             // Keep the definition aligned across market-path runs and the deterministic planner.
             let ending_portfolio = buckets.total();
             let portfolio_survived = ending_portfolio > 0.0;
-            let survived = essential_funded_every_year
-                && portfolio_survived
-                && (matches!(mode, RetirementTimingMode::Traditional) || sim_fi_age.is_some());
+            let survived = essential_funded_every_year && portfolio_survived && in_fire;
             (path, survived, sim_fi_age)
         })
         .collect();
@@ -403,16 +401,7 @@ fn risk_lab_plan_outcome(
                 .map(|snap| snap.portfolio_value)
         })
         .unwrap_or(0.0);
-    let failure_age = projection
-        .year_by_year
-        .iter()
-        .find(|snap| snap.phase == "fire" && snap.portfolio_value <= 0.0)
-        .map(|snap| snap.age);
-    let spending_shortfall_age = projection
-        .year_by_year
-        .iter()
-        .find(|snap| has_material_spending_shortfall(snap))
-        .map(|snap| snap.age);
+    let (failure_age, spending_shortfall_age) = unfunded_ages(&projection.year_by_year);
 
     RiskLabPlanOutcome {
         fi_age: projection.fire_age,
@@ -602,15 +591,8 @@ fn build_early_crash_stress(
             }),
             spending_shortfall_age: scenario.spending_shortfall_age,
         },
-        None => StressOutcome {
-            fi_age: baseline.fi_age,
-            retirement_start_age: Some(retirement_age),
-            funded_at_goal_age: false,
-            shortfall_at_goal_age: baseline.shortfall_at_goal_age,
-            portfolio_at_horizon: 0.0,
-            failure_age: Some(retirement_age),
-            spending_shortfall_age: Some(retirement_age),
-        },
+        // Nothing is invested when retirement starts, so there is nothing to crash.
+        None => baseline.clone(),
     };
 
     build_stress_result(
