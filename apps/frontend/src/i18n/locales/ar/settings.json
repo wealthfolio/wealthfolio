@@ -1547,6 +1547,7 @@
   "recovery_unavailable": "حاول فتح محفظتك مرة أخرى. إذا استمرت المشكلة، فتحقق من تفاصيل الخطأ.",
   "restore": "استعادة",
   "settings_update_error_description": "حدثت مشكلة أثناء تحديث إعداداتك.",
+  "risk_free_security_unconfirmed": "تعذّر تأكيد الورقة المالية الخالية من المخاطر التي اخترتها.",
   "settings_update_error_title": "عذرًا! حدث خطأ ما.",
   "settings_updated_description": "تم تحديث إعداداتك بنجاح.",
   "settings_updated_title": "تم تحديث الإعدادات",

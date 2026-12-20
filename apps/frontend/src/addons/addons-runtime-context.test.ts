@@ -9,6 +9,8 @@ const web = vi.hoisted(() => ({
 
 vi.mock("@/adapters", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/adapters")>()),
+  calculatePerformanceHistory: vi.fn(),
+  calculatePerformanceSummary: vi.fn(),
   getHoldings: vi.fn(),
   get isWeb() {
     return web.isWeb;
@@ -27,9 +29,14 @@ vi.mock("@/features/profiles/session", async (importOriginal) => ({
   profileScope: vi.fn(() => "scope-1"),
 }));
 
-import { getHoldings, openUrlInBrowser } from "@/adapters";
+import {
+  calculatePerformanceHistory,
+  calculatePerformanceSummary,
+  getHoldings,
+  openUrlInBrowser,
+} from "@/adapters";
 import { HoldingType } from "@/lib/constants";
-import type { Holding } from "@/lib/types";
+import type { Holding, PerformanceResult } from "@/lib/types";
 import { profileScope } from "@/features/profiles/session";
 import {
   deliverAddonRedirectCallback,
@@ -240,6 +247,57 @@ describe("addon portfolio holdings", () => {
     await expect(api.portfolio.getHoldings("TOTAL")).resolves.toEqual(holdings);
     await expect(api.portfolio.getHoldings("account-a")).resolves.toEqual([holdings[0]]);
   });
+});
+
+describe("addon performance", () => {
+  it.each(["getProfile", "updateProfile"])(
+    "filters the selected risk-free security with asset grant %s",
+    async (assetGrant) => {
+      const ratios = {
+        riskFreeRate: 0.03,
+        sharpeVolatility: 0.1,
+        sharpeRatio: 1.2,
+        sortinoRatio: 1.5,
+      };
+      const riskFreeAsset = { id: "proxy", name: "Synthetic cash fund" };
+      const response = {
+        scope: { id: "account-a", currency: "USD" },
+        risk: { ...ratios, riskFreeAsset },
+      } as PerformanceResult;
+      vi.mocked(calculatePerformanceHistory).mockResolvedValue(response);
+      vi.mocked(calculatePerformanceSummary).mockResolvedValue(response);
+      const api = createAddonHostAPI("performance-addon", [
+        {
+          category: "performance",
+          purpose: "Read performance",
+          functions: ["calculateHistory", "calculateSummary"].map((name) => ({
+            name,
+            isDeclared: true,
+            isDetected: true,
+          })),
+        },
+        {
+          category: "assets",
+          purpose: "Access asset profiles",
+          functions: [{ name: assetGrant, isDeclared: true, isDetected: true }],
+        },
+      ]);
+      const expectedRisk = assetGrant === "getProfile" ? response.risk : ratios;
+      const [history, scopedHistory, summary] = await Promise.all([
+        api.performance.calculateHistory("account", "account-a"),
+        api.performance.calculateHistory("account", {
+          type: "accounts",
+          accountIds: ["account-a"],
+        }),
+        api.performance.calculateSummary({ itemType: "account", itemId: "account-a" }),
+      ]);
+
+      for (const result of [history, scopedHistory, summary]) {
+        expect(result).toStrictEqual({ ...response, risk: expectedRisk });
+      }
+      expect(response.risk.riskFreeAsset).toEqual(riskFreeAsset);
+    },
+  );
 });
 
 describe("addon approved network hosts", () => {

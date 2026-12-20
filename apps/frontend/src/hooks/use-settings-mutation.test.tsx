@@ -212,28 +212,44 @@ describe("useSettingsMutation", () => {
     },
   );
 
-  it("reports failure when the server does not confirm the selected risk-free security", async () => {
-    vi.mocked(updateSettings).mockResolvedValue({
-      onboardingCompleted: true,
-    } as Settings);
-    const queryClient = new QueryClient();
-    const wrapper = ({ children }: { children: ReactNode }) => (
-      <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
-    );
-    const setSettings = vi.fn();
-    const { result } = renderHook(() => useSettingsMutation(setSettings, vi.fn()), { wrapper });
-
-    await act(async () => {
-      await expect(result.current.mutateAsync({ riskFreeAssetId: "proxy" })).rejects.toThrow(
-        "Settings response did not confirm the risk-free security",
+  it.each(["other-proxy", undefined])(
+    "reconciles an unconfirmed risk-free save with returned ID %s",
+    async (riskFreeAssetId) => {
+      const updatedSettings = { onboardingCompleted: true, riskFreeAssetId } as Settings;
+      vi.mocked(updateSettings).mockResolvedValue(updatedSettings);
+      const queryClient = new QueryClient();
+      const invalidate = vi.spyOn(queryClient, "invalidateQueries");
+      const wrapper = ({ children }: { children: ReactNode }) => (
+        <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
       );
-    });
+      const setSettings = vi.fn();
+      const applySettings = vi.fn();
+      const { result } = renderHook(() => useSettingsMutation(setSettings, applySettings), {
+        wrapper,
+      });
 
-    expect(setSettings).not.toHaveBeenCalled();
-    expect(toast).toHaveBeenCalledExactlyOnceWith(
-      expect.objectContaining({ variant: "destructive" }),
-    );
-  });
+      await act(async () => {
+        await expect(result.current.mutateAsync({ riskFreeAssetId: "proxy" })).rejects.toThrow(
+          "Settings response did not confirm the risk-free security",
+        );
+      });
+
+      expect(setSettings).toHaveBeenCalledWith(updatedSettings);
+      expect(applySettings).toHaveBeenCalledWith(updatedSettings);
+      const invalidated = invalidate.mock.calls.flatMap((call) => call[0]?.queryKey ?? []);
+      expect(invalidated).toEqual([
+        QueryKeys.SETTINGS,
+        QueryKeys.PERFORMANCE_HISTORY,
+        QueryKeys.PERFORMANCE_SUMMARY,
+      ]);
+      expect(toast).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({
+          description: "The selected risk-free security could not be confirmed.",
+          variant: "destructive",
+        }),
+      );
+    },
+  );
 
   it("says a save is on its way to whoever asks, until it settles", async () => {
     let finish!: () => void;

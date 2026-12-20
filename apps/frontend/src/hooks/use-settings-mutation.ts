@@ -21,6 +21,8 @@ const appearanceKeys = new Set([
 
 const UPDATE_SETTINGS_KEY = [QueryKeys.SETTINGS, "update"];
 
+class RiskFreeSecurityUnconfirmedError extends Error {}
+
 /** True while any settings save is pending, from wherever it was started. */
 export function useIsSavingSettings() {
   return useIsMutating({ mutationKey: UPDATE_SETTINGS_KEY }) > 0;
@@ -34,14 +36,7 @@ export function useSettingsMutation(
   const { t, i18n } = useTranslation();
   return useMutation({
     mutationKey: UPDATE_SETTINGS_KEY,
-    mutationFn: async (variables: Partial<Settings>) => {
-      const updatedSettings = await updateSettings(variables);
-      const { riskFreeAssetId } = variables;
-      if (riskFreeAssetId && updatedSettings.riskFreeAssetId !== riskFreeAssetId) {
-        throw new Error("Settings response did not confirm the risk-free security");
-      }
-      return updatedSettings;
-    },
+    mutationFn: updateSettings,
     onSuccess: async (updatedSettings, variables) => {
       queryClient.invalidateQueries({ queryKey: [QueryKeys.SETTINGS] });
       if ("baseCurrency" in variables || "timezone" in variables) {
@@ -80,6 +75,13 @@ export function useSettingsMutation(
       }
       setSettings(updatedSettings);
       await applySettingsToDocument(updatedSettings);
+      // The response can reflect another save that committed after this one.
+      const { riskFreeAssetId } = variables;
+      if (riskFreeAssetId && updatedSettings.riskFreeAssetId !== riskFreeAssetId) {
+        throw new RiskFreeSecurityUnconfirmedError(
+          "Settings response did not confirm the risk-free security",
+        );
+      }
       // Don't show toast during onboarding
       const isOnboarding =
         "onboardingCompleted" in variables || !updatedSettings.onboardingCompleted;
@@ -103,7 +105,10 @@ export function useSettingsMutation(
       logger.error(`Error updating settings: ${error}`);
       toast({
         title: t("settings:settings_update_error_title"),
-        description: t("settings:settings_update_error_description"),
+        description:
+          error instanceof RiskFreeSecurityUnconfirmedError
+            ? t("settings:risk_free_security_unconfirmed")
+            : t("settings:settings_update_error_description"),
         variant: "destructive",
       });
     },

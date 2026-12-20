@@ -18,6 +18,7 @@
   "settings_updated_description": "Le tue impostazioni sono state aggiornate correttamente.",
   "settings_update_error_title": "Qualcosa è andato storto.",
   "settings_update_error_description": "Si è verificato un problema durante l'aggiornamento delle impostazioni.",
+  "risk_free_security_unconfirmed": "Non è stato possibile confermare il titolo privo di rischio selezionato.",
   "general_page_description": "Gestisci le impostazioni e le preferenze generali dell'applicazione.",
   "currency_select_error": "Seleziona una valuta base.",
   "currency_code_error": "Inserisci un codice valuta valido di 3 lettere, ad esempio USD.",

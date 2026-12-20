@@ -3,6 +3,7 @@ import type {
   AddonContext,
   Permission,
   PerformanceQuery,
+  PerformanceResult,
   RedirectFlowOptions,
   SidebarItemConfig,
 } from "@wealthfolio/addon-sdk";
@@ -536,6 +537,11 @@ export function createAddonHostAPI(
   { addonName, approvedNetworkHosts = [] }: AddonHostAPIOptions = {},
 ): AddonContext["api"] {
   const permissionGuard = createPermissionGuard(addonId, permissions);
+  const performanceForAddon = (result: PerformanceResult): PerformanceResult => {
+    if (permissionGuard.canUse("assets", "getProfile")) return result;
+    const { riskFreeAsset: _riskFreeAsset, ...risk } = result.risk;
+    return { ...result, risk };
+  };
   const baseAPI = createSDKHostAPIBridge(
     {
       getHoldings: async (scope) => {
@@ -628,7 +634,7 @@ export function createAddonHostAPI(
             endDate,
             trackingMode,
             checkedAccountScope(filter),
-          );
+          ).then(performanceForAddon);
         }
         return calculatePerformanceHistory(
           itemType,
@@ -637,7 +643,7 @@ export function createAddonHostAPI(
           endDate,
           trackingMode,
           checkedAccountScope(itemIdOrScope),
-        );
+        ).then(performanceForAddon);
       },
       calculatePerformanceSummary: async ({
         scope,
@@ -649,7 +655,7 @@ export function createAddonHostAPI(
           ...query,
           itemId: performanceItemId(query.itemType, query.itemId, scope),
           filter: checkedAccountScope(accountScope),
-        });
+        }).then(performanceForAddon);
       },
       calculateAccountsSimplePerformance,
       getHolding,

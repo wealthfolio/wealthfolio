@@ -18,6 +18,7 @@
   "settings_updated_description": "Your settings have been updated successfully.",
   "settings_update_error_title": "Uh oh! Something went wrong.",
   "settings_update_error_description": "There was a problem updating your settings.",
+  "risk_free_security_unconfirmed": "The selected risk-free security could not be confirmed.",
   "general_page_description": "Manage the general application settings and preferences.",
   "currency_select_error": "Please select a base currency.",
   "currency_code_error": "Enter a valid 3-letter currency code, such as USD.",

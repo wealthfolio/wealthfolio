@@ -1514,7 +1514,7 @@ export interface PerformanceRisk {
   sortinoRatio?: number | null;
   /** Fixed yearly rate or the security's annualized return over the measured window (0.065 for 6.5%). */
   riskFreeRate?: number | null;
-  /** Selected security, including when its return is unavailable. */
+  /** Selected security, including when its return is unavailable. Requires the `assets.getProfile` permission. */
   riskFreeAsset?: { id: string; name: string } | null;
   /** Annualized volatility of excess returns when using a security proxy. */
   sharpeVolatility?: number | null;
