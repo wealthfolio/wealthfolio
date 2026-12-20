@@ -131,6 +131,13 @@ interface YearsProps {
   onSelect: (year: number) => void;
 }
 
+// One band behind the whole row, drawn by each cell: a row's own background is
+// painted cell by cell, with gaps between them, and WebKit doesn't place a row's
+// absolute ::after against the row, so it covered the page instead (#3061).
+// Each piece reaches 1px into the gaps; the ends are rounded.
+const ROW_BAND_CELL =
+  "relative before:absolute before:inset-y-0 before:-inset-x-px before:-z-10 first:before:start-0 first:before:rounded-s-md last:before:end-0 last:before:rounded-e-md group-hover:before:bg-muted/50 group-data-[state=selected]:before:bg-muted";
+
 function MonthlyReturnsTable({ years, scale, selected, onSelect }: YearsProps) {
   const { t } = useTranslation();
   const formatting = useDateFormatting();
@@ -172,12 +179,10 @@ function MonthlyReturnsTable({ years, scale, selected, onSelect }: YearsProps) {
             <tr
               key={year}
               data-state={year === selected.year ? "selected" : undefined}
-              // One band behind the whole row: a row's own background is painted
-              // cell by cell, with gaps between them.
-              className="group hover:after:bg-muted/50 data-[state=selected]:after:bg-muted relative h-7 cursor-pointer after:absolute after:inset-0 after:-z-10 after:rounded-md"
+              className="group h-7 cursor-pointer"
               onClick={() => onSelect(year)}
             >
-              <th scope="row" className="h-7 p-0 font-medium">
+              <th scope="row" className={cn(ROW_BAND_CELL, "h-7 p-0 font-medium")}>
                 <button
                   type="button"
                   aria-pressed={year === selected.year}
@@ -194,13 +199,15 @@ function MonthlyReturnsTable({ years, scale, selected, onSelect }: YearsProps) {
               {months.map((month, index) => (
                 <td
                   key={index}
-                  className="rounded-sm px-1 py-0 text-center"
+                  className={cn(ROW_BAND_CELL, "rounded-sm px-1 py-0 text-center")}
                   style={{ backgroundColor: month ? shade(month.value, scale) : undefined }}
                 >
                   <ReturnValue value={month} />
                 </td>
               ))}
-              <td className={cn("px-1 py-0 text-center font-medium", toneClass(total))}>
+              <td
+                className={cn(ROW_BAND_CELL, "px-1 py-0 text-center font-medium", toneClass(total))}
+              >
                 <ReturnValue value={total} />
               </td>
             </tr>
