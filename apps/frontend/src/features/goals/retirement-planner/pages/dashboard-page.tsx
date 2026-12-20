@@ -321,10 +321,10 @@ export default function DashboardPage({
     Math.max(0, coverageAnnualSpending - coverageIncomeAppliedAnnual),
     coverageAnnualPortfolioGap,
   );
-  const coverageShortfallAnnual = Math.max(
-    0,
-    coverageAnnualSpending - coverageIncomeAppliedAnnual - coveragePortfolioAppliedAnnual,
-  );
+  const coverageUnfundedAnnual =
+    coverageAnnualSpending - coverageIncomeAppliedAnnual - coveragePortfolioAppliedAnnual;
+  // The engine also ignores gaps this small, which are only rounding noise.
+  const coverageShortfallAnnual = coverageUnfundedAnnual > 1 ? coverageUnfundedAnnual : 0;
   const coveragePortfolioAppliedMonthly = coveragePortfolioAppliedAnnual / 12;
   const coverageShortfallMonthly = coverageShortfallAnnual / 12;
   const coverageIncomePct =
@@ -1353,6 +1353,15 @@ export default function DashboardPage({
                       <div className="divide-border divide-y">
                         {coverageExpenseItems.map((r) => {
                           const isActive = isExpenseActiveAtAge(r, fireAgeForBudget);
+                          const monthlyAmount = isActive
+                            ? scaleForModeAtAge(
+                                projectedAnnualExpenseNominalAtAge(
+                                  { ...plan, expenses: { items: [r] } },
+                                  fireAgeForBudget,
+                                ) / 12,
+                                fireAgeForBudget,
+                              )
+                            : r.monthlyAmount;
                           const status = coverageTimingLabel(
                             isActive,
                             r.startAge,
@@ -1375,7 +1384,7 @@ export default function DashboardPage({
                               </span>
                               <span className="text-foreground shrink-0 tabular-nums">
                                 {t("goals:dashboard.coverage.amount_per_mo", {
-                                  amount: formatting.formatCompactAmount(r.monthlyAmount, currency),
+                                  amount: formatting.formatCompactAmount(monthlyAmount, currency),
                                 })}
                               </span>
                             </div>
@@ -1402,7 +1411,10 @@ export default function DashboardPage({
                           );
                           const monthlyAmount =
                             isActive && matchedBudgetStream
-                              ? matchedBudgetStream.monthlyAmount
+                              ? scaleForModeAtAge(
+                                  matchedBudgetStream.monthlyAmount,
+                                  fireAgeForBudget,
+                                )
                               : incomeStreamMonthlyAmount(plan, s);
                           const status = coverageTimingLabel(
                             isActive,
