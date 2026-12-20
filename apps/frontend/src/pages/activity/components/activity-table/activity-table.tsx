@@ -779,7 +779,7 @@ export const ActivityTable = ({
                     />
                   }
                 >
-                  <Icons.ChevronDown className="h-4 w-4" />
+                  <Icons.Settings2 className="h-4 w-4" />
                 </DropdownMenuTrigger>
                 <DropdownMenuContent align="end">
                   {hideableColumns.map((column) => {
