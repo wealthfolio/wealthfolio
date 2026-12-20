@@ -575,7 +575,7 @@ export function SidebarConfigurator({
     if (!nextBirthYearMonth) return;
     const nextAge = ageFromBirthYearMonth(nextBirthYearMonth, today) ?? draft.personal.currentAge;
     update((d) => {
-      const targetRetirementAge = Math.max(nextAge + 1, d.personal.targetRetirementAge);
+      const targetRetirementAge = Math.max(nextAge, d.personal.targetRetirementAge);
       const planningHorizonAge = Math.max(targetRetirementAge + 1, d.personal.planningHorizonAge);
       return {
         ...d,
@@ -726,7 +726,7 @@ export function SidebarConfigurator({
                   },
                 }));
               }}
-              min={draft.personal.currentAge + 1}
+              min={draft.personal.currentAge}
               max={110}
               step={1}
               format={(v) => String(Math.round(v))}
@@ -745,7 +745,7 @@ export function SidebarConfigurator({
                   Math.max(Math.round(v), draft.personal.targetRetirementAge + 1),
                 )
               }
-              min={draft.personal.currentAge + 2}
+              min={draft.personal.currentAge + 1}
               max={110}
               step={1}
               format={(v) => String(Math.round(v))}

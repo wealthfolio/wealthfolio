@@ -701,7 +701,7 @@ fn apply_retire_earlier_stress(plan: &mut RetirementPlan) {
         .personal
         .target_retirement_age
         .saturating_sub(2)
-        .max(plan.personal.current_age + 1);
+        .max(plan.personal.current_age);
 }
 
 fn apply_save_less_stress(plan: &mut RetirementPlan) {
@@ -1121,7 +1121,7 @@ fn spending_axis(base: f64) -> Vec<f64> {
 
 fn retirement_age_axis(plan: &RetirementPlan) -> Vec<f64> {
     let target = plan.personal.target_retirement_age as i32;
-    let min_age = plan.personal.current_age as i32 + 1;
+    let min_age = plan.personal.current_age as i32;
     let max_age = plan.personal.planning_horizon_age as i32;
     let mut values = Vec::with_capacity(5);
     for offset in [-3_i32, -1, 0, 2, 4] {
@@ -1537,7 +1537,7 @@ mod tests {
         let mut expected = p.clone();
         expected.personal.target_retirement_age =
             (expected.personal.target_retirement_age.saturating_sub(2))
-                .max(expected.personal.current_age + 1);
+                .max(expected.personal.current_age);
         assert_eq!(actual, expected);
 
         let mut actual = p.clone();

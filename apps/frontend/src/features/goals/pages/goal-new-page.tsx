@@ -170,7 +170,7 @@ export default function GoalNewPage() {
     const defaultAge =
       mode === "fire" ? DEFAULT_FIRE_INDEPENDENCE_AGE : DEFAULT_TRADITIONAL_RETIREMENT_AGE;
     setPlannerMode(mode);
-    setRetirementTargetAge(Math.max(retirementCurrentAge + 1, defaultAge));
+    setRetirementTargetAge(Math.max(retirementCurrentAge, defaultAge));
   };
 
   const handleSelectType = (type: GoalType) => {
@@ -215,7 +215,7 @@ export default function GoalNewPage() {
                   ...DEFAULT_RETIREMENT_PLAN.personal,
                   birthYearMonth: retirementBirthYearMonthForCreate,
                   currentAge: retirementCurrentAge,
-                  targetRetirementAge: Math.max(retirementCurrentAge + 1, retirementTargetAge),
+                  targetRetirementAge: Math.max(retirementCurrentAge, retirementTargetAge),
                   planningHorizonAge: Math.max(
                     DEFAULT_RETIREMENT_PLAN.personal.planningHorizonAge,
                     retirementTargetAge + 1,
@@ -398,7 +398,7 @@ export default function GoalNewPage() {
                               const nextAge = ageFromBirthYearMonth(next, today);
                               setRetirementBirthYearMonth(next);
                               if (nextAge != null) {
-                                setRetirementTargetAge((prev) => Math.max(nextAge + 1, prev));
+                                setRetirementTargetAge((prev) => Math.max(nextAge, prev));
                               }
                             }}
                             className="w-full"
@@ -411,10 +411,10 @@ export default function GoalNewPage() {
                           label={retirementTargetAgeLabel}
                           description={retirementTargetAgeDescription}
                           value={retirementTargetAge}
-                          min={retirementCurrentAge + 1}
+                          min={retirementCurrentAge}
                           max={100}
                           onChange={(next) =>
-                            setRetirementTargetAge(Math.max(retirementCurrentAge + 1, next))
+                            setRetirementTargetAge(Math.max(retirementCurrentAge, next))
                           }
                         />
                       </div>

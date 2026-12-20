@@ -2450,4 +2450,24 @@ mod tests {
             "traditional mode should enter retirement at target age"
         );
     }
+
+    #[test]
+    fn a_target_age_reached_today_retires_from_today() {
+        let mut plan = base_plan();
+        plan.personal.current_age = plan.personal.target_retirement_age;
+
+        for mode in [
+            RetirementTimingMode::Traditional,
+            RetirementTimingMode::Fire,
+        ] {
+            let projection = project_retirement_with_mode(&plan, 2_000_000.0, mode, AS_OF);
+            assert_eq!(
+                projection.retirement_start_age,
+                Some(plan.personal.current_age)
+            );
+            let first = &projection.year_by_year[0];
+            assert_eq!(first.phase, "fire");
+            assert_eq!(first.annual_contribution, 0.0);
+        }
+    }
 }
