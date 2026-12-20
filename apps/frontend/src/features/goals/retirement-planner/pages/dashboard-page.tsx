@@ -1251,7 +1251,7 @@ export default function DashboardPage({
                       if (pct <= 0) return null;
                       return (
                         <div
-                          key={s.label}
+                          key={s.streamId}
                           className="h-full transition-[width] duration-500"
                           style={{
                             width: `${pct}%`,
@@ -1385,7 +1385,7 @@ export default function DashboardPage({
                         {coverageIncomeStreams.map((s, i) => {
                           const isActive = isIncomeActiveAtAge(s, fireAgeForBudget);
                           const matchedBudgetStream = budgetStreams.find(
-                            (stream) => stream.label === s.label,
+                            (stream) => stream.streamId === s.id,
                           );
                           const monthlyAmount =
                             isActive && matchedBudgetStream

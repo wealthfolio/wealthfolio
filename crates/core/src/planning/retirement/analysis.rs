@@ -181,10 +181,9 @@ pub fn run_monte_carlo_with_mode_and_seed(
 
                     buckets = outcome.remaining_buckets;
                 } else {
-                    // The withdrawal has to leave the fund even in a year the plan
-                    // models no spending for it to fund, or a fund paying since 65
-                    // would be whole again when retirement begins at 70.
-                    drawdown_income_at_age(
+                    // Nothing spends this income yet, but a fund paying since 65 still has
+                    // to be smaller, and its payout indexed, when retirement begins at 70.
+                    plan_income_at_age_with_drawdown(
                         &streams_clone,
                         payouts,
                         &mut sim_drawdown,

@@ -207,9 +207,9 @@ describe("retirement dashboard math", () => {
     ).toBeCloseTo(7_200, 6);
   });
 
-  it("starts drawdown growth after the first payout", () => {
+  it.each(["annuity", "drawdown"] as const)("grows a %s payout from its start age", (payoutMode) => {
     const indexed = planWithFund({
-      payoutMode: "drawdown",
+      payoutMode,
       payoutRate: 0.1,
       adjustForInflation: true,
     });
@@ -220,7 +220,7 @@ describe("retirement dashboard math", () => {
     );
 
     const customGrowth = planWithFund({
-      payoutMode: "drawdown",
+      payoutMode,
       payoutRate: 0.1,
       annualGrowthRate: 0.1,
     });
@@ -229,7 +229,7 @@ describe("retirement dashboard math", () => {
 
     const alreadyStarted = planWithFund({
       startAge: 60,
-      payoutMode: "drawdown",
+      payoutMode,
       payoutRate: 0.1,
       adjustForInflation: true,
     });

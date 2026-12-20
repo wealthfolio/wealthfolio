@@ -105,8 +105,9 @@ export function projectedAnnualIncomeNominalAtAge(
   return plan.incomeStreams.reduce((sum, stream) => {
     if (age < stream.startAge) return sum;
 
+    // A fund's payout is a share of its balance at the start age, so it grows from there.
     const growthYears =
-      stream.streamType === "dc" && stream.payoutMode === "drawdown"
+      stream.streamType === "dc"
         ? Math.max(0, age - Math.max(stream.startAge, plan.personal.currentAge))
         : yearsFromNow;
 
