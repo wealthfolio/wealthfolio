@@ -684,20 +684,17 @@ pub(crate) fn has_material_spending_shortfall(snap: &YearlySnapshot) -> bool {
     shortfall > tolerance
 }
 
-/// The age the portfolio runs out, and the first age spending is not covered. An empty
-/// portfolio only counts when spending falls short from then on: income can cover it.
+/// The first age an empty portfolio leaves spending uncovered, and the first age spending
+/// is not covered for any reason. Income can cover spending with the portfolio empty.
 pub(crate) fn unfunded_ages(year_by_year: &[YearlySnapshot]) -> (Option<u32>, Option<u32>) {
-    let mut shortfalls = year_by_year
+    let first_shortfall_age = year_by_year
         .iter()
-        .filter(|snap| has_material_spending_shortfall(snap))
+        .find(|snap| has_material_spending_shortfall(snap))
         .map(|snap| snap.age);
-    let first_shortfall_age = shortfalls.next();
-    let last_shortfall_age = shortfalls.next_back().or(first_shortfall_age);
     let failure_age = year_by_year
         .iter()
-        .find(|snap| snap.phase == "fire" && snap.portfolio_value <= 0.0)
-        .map(|snap| snap.age)
-        .filter(|empty_age| last_shortfall_age.is_some_and(|age| age >= *empty_age));
+        .find(|snap| snap.portfolio_value <= 0.0 && has_material_spending_shortfall(snap))
+        .map(|snap| snap.age);
     (failure_age, first_shortfall_age)
 }
 
@@ -1145,6 +1142,7 @@ mod tests {
             Some(1),
         );
         assert_eq!(simulated.success_rate, 0.0);
+        assert_eq!(simulated.median_fire_age, None);
     }
 
     #[test]
@@ -1193,14 +1191,15 @@ mod tests {
         assert_eq!(covered.required_capital_at_goal_age, 0.0);
         assert_eq!(covered.progress, 1.0);
 
-        // An expense the income cannot cover still makes the empty portfolio a problem.
+        // An empty portfolio is only a problem from the year income stops covering spending.
         plan.expenses.items.push(ExpenseBucket {
             start_age: Some(80),
             ..plan.expenses.items[0].clone()
         });
         let short = compute_retirement_overview(&plan, 0.0, "traditional", AS_OF);
-        assert_eq!(short.failure_age, Some(55));
+        assert_eq!(short.failure_age, Some(80));
         assert_eq!(short.spending_shortfall_age, Some(80));
+        assert_eq!(short.funded_through_age, Some(79));
         assert_eq!(short.success_status, "depleted");
     }
 
