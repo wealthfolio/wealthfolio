@@ -109,6 +109,22 @@ it("keeps the editor and its changes open until the save succeeds", async () => 
   expect(onSavePlan.mock.calls[1][0].incomeStreams).toHaveLength(1);
 });
 
+it("takes no further edits or saves while one is being saved", async () => {
+  let finish = () => {};
+  const onSavePlan = vi.fn(() => new Promise<void>((resolve) => (finish = resolve)));
+  renderConfigurator(structuredClone(DEFAULT_RETIREMENT_PLAN), onSavePlan);
+  fireEvent.click(screen.getByRole("button", { name: "Edit Retirement Income" }));
+  fireEvent.click(screen.getByRole("button", { name: "Add pension fund" }));
+  saveIncomeSection();
+
+  await waitFor(() => expect(screen.getAllByRole("button", { name: "Save" })[0]).toBeDisabled());
+  expect(screen.getByDisplayValue("Pension fund")).toBeDisabled();
+  expect(onSavePlan).toHaveBeenCalledTimes(1);
+
+  finish();
+  expect(await screen.findByRole("button", { name: "Edit Retirement Income" })).toBeEnabled();
+});
+
 describe("SidebarConfigurator pension fund returns", () => {
   it("leaves a newly added fund return unset so it inherits the plan net return", () => {
     const onSavePlan = vi.fn<(plan: RetirementPlan) => void>();

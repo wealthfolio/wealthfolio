@@ -207,6 +207,13 @@ describe("retirement dashboard math", () => {
     ).toBeCloseTo(7_200, 6);
   });
 
+  it("stops counting a drawdown fund once it has run out", () => {
+    const plan = planWithFund({ payoutMode: "drawdown", payoutRate: 0.1 });
+    const exhaustion = [{ streamId: plan.incomeStreams[0].id, exhaustedAge: 74 }];
+    expect(projectedAnnualIncomeNominalAtAge(plan, 74, 65, exhaustion)).toBeGreaterThan(0);
+    expect(projectedAnnualIncomeNominalAtAge(plan, 75, 65, exhaustion)).toBe(0);
+  });
+
   it.each(["annuity", "drawdown"] as const)(
     "grows a %s payout from its start age",
     (payoutMode) => {

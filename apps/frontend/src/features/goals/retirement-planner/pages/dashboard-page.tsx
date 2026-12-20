@@ -399,7 +399,12 @@ export default function DashboardPage({
           0,
           pt.phase === "fire"
             ? pt.annualIncome
-            : projectedAnnualIncomeNominalAtAge(plan, pt.age, coverageStartAge),
+            : projectedAnnualIncomeNominalAtAge(
+                plan,
+                pt.age,
+                coverageStartAge,
+                retirementOverview.incomeStreamExhaustion,
+              ),
         );
         const portfolioWithdrawalAvailable =
           pt.phase === "fire" ? Math.max(0, pt.netWithdrawalFromPortfolio) : 0;
@@ -420,7 +425,13 @@ export default function DashboardPage({
           taxes: scaleForModeAtAge(Math.max(0, pt.annualTaxes ?? 0), pt.age),
         };
       });
-  }, [plan, retirementOverview?.trajectory, scaleForModeAtAge, t]);
+  }, [
+    plan,
+    retirementOverview?.trajectory,
+    retirementOverview?.incomeStreamExhaustion,
+    scaleForModeAtAge,
+    t,
+  ]);
 
   const coverageProjectionTicks = useMemo(() => {
     if (coverageProjectionData.length === 0) return [];

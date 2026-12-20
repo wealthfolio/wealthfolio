@@ -4,6 +4,7 @@ use chrono::Datelike;
 use rand::Rng;
 use rand_distr::{Distribution, StandardNormal};
 
+use super::dto::MIN_MATERIAL_SHORTFALL;
 use super::model::*;
 use super::withdrawal::{
     add_contribution, apply_growth, apply_planned_spending_withdrawal, initial_withdrawal_buckets,
@@ -777,7 +778,9 @@ fn retirement_feasible_from_capital(
         let outcome =
             apply_planned_spending_withdrawal(&grown_buckets, expenses, income, &plan.tax, age);
         let spending_gap = (expenses - income).max(0.0);
-        if outcome.spending_funded < spending_gap * FUNDING_TOLERANCE {
+        if spending_gap > MIN_MATERIAL_SHORTFALL
+            && outcome.spending_funded < spending_gap * FUNDING_TOLERANCE
+        {
             return false;
         }
         buckets = outcome.remaining_buckets;

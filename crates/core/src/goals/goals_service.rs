@@ -749,16 +749,15 @@ impl<T: GoalRepositoryTrait> GoalService<T> {
                         }
                     });
                     let age = match prepared.planner_mode {
-                        RetirementTimingMode::Fire => overview
-                            .fi_age
-                            .or(overview.suggested_goal_age_if_unchanged)
-                            .unwrap_or(prepared.plan.personal.target_retirement_age),
+                        RetirementTimingMode::Fire => {
+                            overview.fi_age.or(overview.suggested_goal_age_if_unchanged)
+                        }
                         RetirementTimingMode::Traditional => {
-                            prepared.plan.personal.target_retirement_age
+                            Some(prepared.plan.personal.target_retirement_age)
                         }
                     };
                     update.projected_completion_date =
-                        date_for_plan_age(&prepared.plan, age, as_of);
+                        age.and_then(|age| date_for_plan_age(&prepared.plan, age, as_of));
                     update.projected_value_at_target_date =
                         Some(target.portfolio_at_target_today_value);
                     update.status_health =
@@ -2972,7 +2971,28 @@ mod tests {
                 overview.progress,
                 (value / target.required_capital_today_value).min(1.0)
             );
+            assert!(saved.projected_completion_date.is_some());
         }
+
+        // No date to count down to when the plan never reaches independence.
+        let mut never = valid_retirement_plan();
+        never.investment.monthly_contribution = 0.0;
+        service
+            .save_goal_plan(SaveGoalPlan {
+                goal_id: "goal-1".into(),
+                plan_kind: "retirement".into(),
+                planner_mode: Some("fire".into()),
+                settings_json: serde_json::to_string(&never).unwrap(),
+                summary_json: None,
+            })
+            .await
+            .unwrap();
+        let saved = service
+            .refresh_summary_with_valuations("goal-1", &HashMap::from([("acct-1".into(), 0.0)]))
+            .await
+            .unwrap();
+        assert_eq!(saved.status_health, "off_track");
+        assert_eq!(saved.projected_completion_date, None);
     }
 
     #[tokio::test]
