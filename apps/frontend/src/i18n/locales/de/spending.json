@@ -971,6 +971,7 @@
     "deselectAllVisible": "Alle sichtbaren Transaktionen abwählen",
     "selectAllVisible": "Alle sichtbaren Transaktionen auswählen",
     "nameNotes": "Name / Notizen",
+    "bankDescription": "Banktext",
     "time": "Uhrzeit",
     "net": "Netto",
     "dayCount_one": "{{count}} Transaktion",

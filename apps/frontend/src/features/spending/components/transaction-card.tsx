@@ -43,6 +43,10 @@ interface TransactionCardProps {
   appTimezone?: string;
   /** True when the loaded result set spans more than one account. */
   showAccount: boolean;
+  /** False leaves the bank's text out of rows that have a payee or a note. */
+  showBankDescription?: boolean;
+  /** False leaves out the account balance a row carries. */
+  showBalance?: boolean;
   /** Checkboxes only appear once the list is in selection mode. */
   selectionMode: boolean;
   isSelected: boolean;
@@ -78,6 +82,8 @@ function TransactionCardImpl({
   eventTypeColor,
   appTimezone,
   showAccount,
+  showBankDescription = true,
+  showBalance = true,
   selectionMode,
   isSelected,
   onToggleSelect,
@@ -101,7 +107,7 @@ function TransactionCardImpl({
   const { t } = useTranslation();
   const a = row.activity;
   const payee = hasPayee(a) ? a.payee : null;
-  const texts = textsBesidePayee(a, payee);
+  const texts = textsBesidePayee(a, payee, showBankDescription);
   const secondary = secondaryTexts(a, payee, texts);
   const payeeButton = (className: string) => (
     <ActivityPayeeButton
@@ -319,7 +325,7 @@ function TransactionCardImpl({
                 </button>
               }
             />
-            {a.cashBalance != null && a.cashBalanceCurrency && (
+            {showBalance && a.cashBalance != null && a.cashBalanceCurrency && (
               <span className="shrink-0 tabular-nums">
                 {t("activity:table_balance")}{" "}
                 <PrivacyAmount value={Number(a.cashBalance)} currency={a.cashBalanceCurrency} />

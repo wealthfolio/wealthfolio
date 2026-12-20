@@ -132,16 +132,19 @@ export function secondaryTexts(
 
 /**
  * An activity's texts beside its shown payee: the statement's description
- * only when it says more than the payee's name.
+ * only when it says more than the payee's name. With the bank description
+ * hidden, it stays only on a row that has neither a payee nor a note.
  */
 export function textsBesidePayee(
   activity: Pick<CashActivity, "description" | "notes">,
   payee: PayeeSummary | null | undefined,
+  showBankDescription = true,
 ): ActivityTexts {
   const texts = activityTexts(activity.description, activity.notes);
-  return payee && texts.description === payee.name.trim()
-    ? { ...texts, description: undefined }
-    : texts;
+  const hidden = showBankDescription
+    ? payee && texts.description === payee.name.trim()
+    : payee || texts.note;
+  return hidden ? { ...texts, description: undefined } : texts;
 }
 
 /**
