@@ -19,7 +19,7 @@ import {
   FormMessage,
 } from "@wealthfolio/ui/components/ui/form";
 import { Input } from "@wealthfolio/ui/components/ui/input";
-import { worldCurrencies } from "@wealthfolio/ui/lib/currencies";
+import { getCountryCurrency, worldCurrencies } from "@wealthfolio/ui/lib/currencies";
 import type { TFunction } from "i18next";
 import { forwardRef, useEffect, useImperativeHandle, useMemo, useState } from "react";
 import { useForm } from "react-hook-form";
@@ -39,10 +39,25 @@ function createOnboardingSettingsSchema(t: TFunction) {
 
 type OnboardingSettingsSchema = ReturnType<typeof createOnboardingSettingsSchema>;
 
+const availableCurrencyCodes = new Set(worldCurrencies.map((currency) => currency.value));
+
 function detectDefaultCurrency(locale?: string): string | undefined {
   if (!locale && typeof navigator === "undefined") return undefined;
-  const lang = locale || navigator.language || navigator.languages[0];
+  const lang = locale || navigator.language || navigator.languages?.[0];
+  if (!lang) return undefined;
   const localeTag = lang.replaceAll("_", "-").toLowerCase();
+  let country: string | undefined;
+  try {
+    country = new Intl.Locale(localeTag).region;
+  } catch (error) {
+    if (!(error instanceof RangeError)) throw error;
+  }
+  if (country) {
+    const currency = getCountryCurrency(country);
+    if (currency) return availableCurrencyCodes.has(currency) ? currency : undefined;
+  }
+  // Locales without a mapped country use the existing locale fallback.
+  // Timezone support would require mapping IANA zones and aliases to countries.
   if (lang.startsWith("en-GB")) return "GBP";
   if (lang.startsWith("en-US")) return "USD";
   if (lang.startsWith("en-CA")) return "CAD";
@@ -186,6 +201,7 @@ export const OnboardingStep2 = forwardRef<OnboardingStep2Handle, OnboardingStep2
     const [currencySearch, setCurrencySearch] = useState("");
     const [showTimezoneSearch, setShowTimezoneSearch] = useState(false);
     const [timezoneSearch, setTimezoneSearch] = useState("");
+    const [guessedCurrency, setGuessedCurrency] = useState(detectDefaultCurrency);
 
     useEffect(() => {
       if (settings?.formattingRegion) setFormattingRegion(settings.formattingRegion);
@@ -215,10 +231,18 @@ export const OnboardingStep2 = forwardRef<OnboardingStep2Handle, OnboardingStep2
 
     const currentCurrency = form.watch("baseCurrency");
 
+    const baseCurrencies = guessedCurrency
+      ? [
+          guessedCurrency,
+          ...popularCurrencies.filter((currency) => currency !== guessedCurrency),
+        ].slice(0, popularCurrencies.length)
+      : popularCurrencies;
     const currencyOptions =
-      popularCurrencies.includes(currentCurrency) || !currentCurrency
-        ? popularCurrencies
-        : [...popularCurrencies.slice(0, -1), currentCurrency];
+      currentCurrency &&
+      availableCurrencyCodes.has(currentCurrency) &&
+      !baseCurrencies.includes(currentCurrency)
+        ? [...baseCurrencies.slice(0, -1), currentCurrency]
+        : baseCurrencies;
 
     function handleCurrencySelect(currencyCode: string) {
       form.setValue("baseCurrency", currencyCode, { shouldValidate: true, shouldDirty: true });
@@ -259,6 +283,7 @@ export const OnboardingStep2 = forwardRef<OnboardingStep2Handle, OnboardingStep2
       if (!form.formState.dirtyFields.baseCurrency) {
         const suggestedCurrency = detectDefaultCurrency(resolveFormattingLocale(region));
         if (suggestedCurrency) {
+          setGuessedCurrency(suggestedCurrency);
           form.setValue("baseCurrency", suggestedCurrency, { shouldValidate: true });
         }
       }
@@ -330,7 +355,7 @@ export const OnboardingStep2 = forwardRef<OnboardingStep2Handle, OnboardingStep2
 
     useEffect(() => {
       if (!initialValuesSet) {
-        const defaultCurrency = settings?.baseCurrency || detectDefaultCurrency() || "";
+        const defaultCurrency = settings?.baseCurrency || guessedCurrency || "";
         const defaultTimezone = settings?.timezone || detectBrowserTimezone();
         form.reset(
           { baseCurrency: defaultCurrency, timezone: defaultTimezone },
@@ -340,7 +365,7 @@ export const OnboardingStep2 = forwardRef<OnboardingStep2Handle, OnboardingStep2
         void form.trigger();
         setInitialValuesSet(true);
       }
-    }, [form, settings, initialValuesSet]);
+    }, [form, guessedCurrency, settings, initialValuesSet]);
 
     async function onSubmit(data: OnboardingSettingsValues) {
       try {
@@ -465,6 +490,7 @@ export const OnboardingStep2 = forwardRef<OnboardingStep2Handle, OnboardingStep2
                                 key={curr}
                                 type="button"
                                 data-testid={`currency-${curr.toLowerCase()}-button`}
+                                aria-pressed={field.value === curr}
                                 onClick={() => field.onChange(curr)}
                                 className={`inline-flex min-h-10 items-center rounded-md border px-3 py-2 text-sm font-medium transition-colors ${
                                   field.value === curr
