@@ -27,6 +27,7 @@ it.each([
   ["device_sync_trigger_cycle", 300_000],
   ["migrate_legacy_classifications", 300_000],
   ["reset_team_sync", 300_000],
+  ["reset_portfolio_sync_data", 300_000],
   ["list_entity_images", 300_000],
   ["get_entity_image", 300_000],
   ["set_entity_image", 300_000],

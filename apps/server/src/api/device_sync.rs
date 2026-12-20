@@ -19,9 +19,10 @@ use crate::main_lib::AppState;
 use wealthfolio_device_sync::engine::{RestoreOperation, StartRestore};
 use wealthfolio_device_sync::pairing;
 use wealthfolio_device_sync::{
-    read_sync_identity_status, ClaimedPairingSession, Device, DeviceSyncClient, PolledPairingKeys,
-    PolledPairingSession, ResetTeamSyncResponse, StartedPairingSession, SuccessResponse,
-    SyncIdentityStatus, UpdateDeviceRequest,
+    read_sync_identity_status, BindSigningKeyResponse, ClaimedPairingSession, Device,
+    DeviceSyncClient, PolledPairingKeys, PolledPairingSession, ResetPortfolioSyncResponse,
+    ResetTeamSyncResponse, StartedPairingSession, SuccessResponse, SyncIdentityStatus,
+    UpdateDeviceRequest,
 };
 
 fn cloud_api_base_url() -> String {
@@ -38,9 +39,9 @@ fn get_device_id(state: &AppState) -> Option<String> {
     device_sync_engine::get_sync_identity_from_store(state).and_then(|identity| identity.device_id)
 }
 
-/// Create a device sync client.
-fn create_client() -> DeviceSyncClient {
-    DeviceSyncClient::new(&cloud_api_base_url())
+/// Create a device sync client bound to the profile's secret store for Ed25519 request signing.
+fn create_client(state: &AppState) -> DeviceSyncClient {
+    DeviceSyncClient::new(&cloud_api_base_url()).with_secret_store(Arc::clone(&state.secret_store))
 }
 
 /// Preserve reviewed pairing control codes (`SYNC_PAIRING_SESSION_*`, `SYNC_IDENTITY_CHANGED`)
@@ -117,7 +118,7 @@ async fn get_device_endpoint(
 ) -> ApiResult<Json<Device>> {
     let token = get_access_token(&state).await?;
 
-    let device = create_client()
+    let device = create_client(&state)
         .get_device(&token, &device_id)
         .await
         .map_err(|e| ApiError::Internal(e.to_string()))?;
@@ -132,7 +133,7 @@ async fn get_current_device(
     let device_id = get_device_id(&state)
         .ok_or_else(|| ApiError::BadRequest("No device ID configured".to_string()))?;
 
-    let device = create_client()
+    let device = create_client(&state)
         .get_device(&token, &device_id)
         .await
         .map_err(|e| ApiError::Internal(e.to_string()))?;
@@ -148,7 +149,7 @@ async fn list_devices(
 
     let token = get_access_token(&state).await?;
 
-    let devices = create_client()
+    let devices = create_client(&state)
         .list_devices(&token, query.scope.as_deref())
         .await
         .map_err(|e| ApiError::Internal(e.to_string()))?;
@@ -169,7 +170,7 @@ async fn update_device_endpoint(
 
     let token = get_access_token(&state).await?;
 
-    let result = create_client()
+    let result = create_client(&state)
         .update_device(
             &token,
             &device_id,
@@ -192,7 +193,7 @@ async fn delete_device_endpoint(
 
     let token = get_access_token(&state).await?;
 
-    let result = create_client()
+    let result = create_client(&state)
         .delete_device(&token, &device_id)
         .await
         .map_err(|e| ApiError::Internal(e.to_string()))?;
@@ -208,7 +209,7 @@ async fn revoke_device_endpoint(
 
     let token = get_access_token(&state).await?;
 
-    let result = create_client()
+    let result = create_client(&state)
         .revoke_device(&token, &device_id)
         .await
         .map_err(|e| ApiError::Internal(e.to_string()))?;
@@ -240,7 +241,7 @@ async fn reset_team_sync(
             .map_err(ApiError::Internal)?;
     let token = get_access_token(&state).await?;
 
-    let result = create_client()
+    let result = create_client(&state)
         .reset_team_sync(&token, body.reason.as_deref())
         .await
         .map_err(|e| ApiError::Internal(e.to_string()))?;
@@ -254,6 +255,67 @@ async fn reset_team_sync(
     Ok(Json(result))
 }
 
+async fn reset_portfolio_sync_data(
+    axum::Extension(state): axum::Extension<Arc<AppState>>,
+) -> ApiResult<Json<ResetPortfolioSyncResponse>> {
+    info!("[DeviceSync] Resetting synced portfolio stream data (preserving device trust)...");
+
+    let expected_enrollment =
+        wealthfolio_device_sync::read_enrollment_binding(state.secret_store.as_ref())
+            .await
+            .map_err(ApiError::Internal)?;
+    let status =
+        read_sync_identity_status(state.secret_store.as_ref()).map_err(ApiError::Internal)?;
+    let device_id = status
+        .device_id
+        .clone()
+        .filter(|_| status.has_root_key)
+        .ok_or_else(|| {
+            ApiError::BadRequest(
+                "Device must complete sync setup before resetting portfolio data".to_string(),
+            )
+        })?;
+    let token = get_access_token(&state).await?;
+
+    let result = create_client(&state)
+        .reset_portfolio_sync_data(&token, &device_id)
+        .await
+        .map_err(|e| ApiError::Internal(e.to_string()))?;
+
+    let _cycle_guard = state.device_sync_runtime.lock_cycle_for_snapshot().await;
+    let current_enrollment =
+        wealthfolio_device_sync::read_enrollment_binding(state.secret_store.as_ref())
+            .await
+            .map_err(ApiError::Internal)?;
+    if current_enrollment == expected_enrollment {
+        state.device_sync_runtime.clear_restore().await;
+        device_sync_engine::clear_min_snapshot_created_at_from_store(&state);
+        let _ = state
+            .app_sync_repository
+            .clear_all_min_snapshot_created_at()
+            .await;
+        let _ = state
+            .app_sync_repository
+            .reset_and_mark_bootstrap_complete(device_id, status.key_version)
+            .await;
+        state.device_sync_runtime.notify_sync_work_available();
+    }
+
+    Ok(Json(result))
+}
+
+async fn bind_device_signing_key(
+    axum::Extension(state): axum::Extension<Arc<AppState>>,
+) -> ApiResult<Json<BindSigningKeyResponse>> {
+    let token = get_access_token(&state).await?;
+    let result = state
+        .device_enroll_service
+        .bind_legacy_device_signing_key(&token)
+        .await
+        .map_err(|e| pairing_error(format!("{}: {}", e.code, e.message)))?;
+    Ok(Json(result))
+}
+
 // ─────────────────────────────────────────────────────────────────────────────
 // Pairing — Scoped Rust-Owned Sessions (Issuer & Claimer)
 // ─────────────────────────────────────────────────────────────────────────────
@@ -261,7 +323,7 @@ async fn reset_team_sync(
 async fn start_pairing_session(
     axum::Extension(state): axum::Extension<Arc<AppState>>,
 ) -> ApiResult<Json<StartedPairingSession>> {
-    let client = create_client();
+    let client = create_client(&state);
     let result = pairing::start_issuer_session(
         &state.device_sync_runtime,
         state.secret_store.as_ref(),
@@ -278,7 +340,7 @@ async fn poll_pairing_session(
     Json(body): Json<PairingHandleBody>,
 ) -> ApiResult<Json<PolledPairingSession>> {
     let token = get_access_token(&state).await?;
-    let client = create_client();
+    let client = create_client(&state);
     let result =
         pairing::poll_issuer_session(&state.device_sync_runtime, &client, &token, &body.handle_id)
             .await
@@ -290,7 +352,7 @@ async fn cancel_pairing_session(
     axum::Extension(state): axum::Extension<Arc<AppState>>,
     Json(body): Json<PairingHandleBody>,
 ) -> ApiResult<Json<SuccessResponse>> {
-    let client = create_client();
+    let client = create_client(&state);
     let result = pairing::cancel_pairing_session(
         &state.device_sync_runtime,
         &client,
@@ -306,7 +368,7 @@ async fn claim_pairing_session(
     axum::Extension(state): axum::Extension<Arc<AppState>>,
     Json(body): Json<ClaimPairingSessionBody>,
 ) -> ApiResult<Json<ClaimedPairingSession>> {
-    let client = create_client();
+    let client = create_client(&state);
     let result = pairing::claim_pairing_session(
         &state.device_sync_runtime,
         state.secret_store.as_ref(),
@@ -324,7 +386,7 @@ async fn poll_pairing_keys(
     Json(body): Json<PairingHandleBody>,
 ) -> ApiResult<Json<PolledPairingKeys>> {
     let token = get_access_token(&state).await?;
-    let client = create_client();
+    let client = create_client(&state);
     let result =
         pairing::poll_claimer_keys(&state.device_sync_runtime, &client, &token, &body.handle_id)
             .await
@@ -433,8 +495,13 @@ pub fn router<S: Clone + Send + Sync + 'static>() -> Router<S> {
             "/sync/device/{device_id}/revoke",
             post(revoke_device_endpoint),
         )
-        // Sync reset
+        // Sync reset & device signing key
         .route("/sync/team/reset", post(reset_team_sync))
+        .route(
+            "/sync/team/reset-portfolio",
+            post(reset_portfolio_sync_data),
+        )
+        .route("/sync/device/signing-key", post(bind_device_signing_key))
         // Scoped Rust-owned pairing sessions
         .route("/sync/pairing/start", post(start_pairing_session))
         .route("/sync/pairing/poll", post(poll_pairing_session))

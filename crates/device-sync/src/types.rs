@@ -145,7 +145,11 @@ pub enum EnrollDeviceResponse {
     Ready {
         device_id: String,
         e2ee_key_version: i32,
+        #[serde(default)]
+        portfolio_generation: Option<i32>,
         trust_state: TrustState,
+        #[serde(default)]
+        signing_public_key: Option<String>,
     },
 }
 
@@ -167,6 +171,9 @@ pub struct Device {
     /// Device public key (base64 encoded)
     #[serde(alias = "device_public_key")]
     pub device_public_key: Option<String>,
+    /// Bound Ed25519 device signing public key (base64 encoded, None for legacy unbound devices)
+    #[serde(default, alias = "signing_public_key")]
+    pub signing_public_key: Option<String>,
     /// Trust state
     #[serde(alias = "trust_state")]
     pub trust_state: TrustState,
@@ -223,6 +230,10 @@ pub enum InitializeKeysResult {
         challenge: String,
         nonce: String,
         key_version: i32,
+        #[serde(default)]
+        team_id: Option<String>,
+        #[serde(default)]
+        user_id: Option<String>,
     },
     /// E2EE already initialized - device must pair with a trusted device
     PairingRequired {
@@ -253,6 +264,12 @@ pub struct CommitInitializeKeysRequest {
     /// Base64 encoded recovery envelope (optional)
     #[serde(skip_serializing_if = "Option::is_none")]
     pub recovery_envelope: Option<String>,
+    /// Base64 encoded 32-byte Ed25519 device signing public key (optional)
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub signing_public_key: Option<String>,
+    /// Base64 encoded Ed25519 signature over canonical bootstrap bind payload (optional)
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub signing_key_proof: Option<String>,
 }
 
 /// Key state after initialization.
@@ -272,7 +289,7 @@ pub struct CommitInitializeKeysResponse {
     pub key_state: KeyState,
 }
 
-/// Response from resetting team sync.
+/// Response from resetting team sync (destructive full trust + data reset).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ResetTeamSyncResponse {
@@ -281,6 +298,45 @@ pub struct ResetTeamSyncResponse {
     pub key_version: i32,
     #[serde(alias = "reset_at")]
     pub reset_at: Option<String>,
+}
+
+/// Response from resetting synced portfolio stream data while preserving device trust.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ResetPortfolioSyncResponse {
+    pub success: bool,
+    #[serde(alias = "portfolio_generation")]
+    pub portfolio_generation: i32,
+    #[serde(alias = "e2ee_key_version")]
+    pub e2ee_key_version: i32,
+}
+
+/// Response from requesting a single-use legacy device signing-key binding challenge.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SigningKeyChallengeResponse {
+    pub challenge: String,
+    pub nonce: String,
+    pub key_version: i32,
+    pub team_id: String,
+    pub user_id: String,
+}
+
+/// Request to bind an Ed25519 signing key to an already-trusted legacy device.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct BindSigningKeyRequest {
+    pub signing_public_key: String,
+    pub signature: String,
+}
+
+/// Response from binding an Ed25519 signing key to a trusted device.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BindSigningKeyResponse {
+    pub success: bool,
+    #[serde(alias = "already_bound")]
+    pub already_bound: bool,
+    #[serde(alias = "key_version")]
+    pub key_version: i32,
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -313,6 +369,9 @@ pub struct CreatePairingResponse {
     /// Whether SAS verification is required
     #[serde(alias = "require_sas")]
     pub require_sas: bool,
+    /// Issuer's bound Ed25519 signing public key, if bound on Cloud
+    #[serde(default, alias = "issuer_signing_pub")]
+    pub issuer_signing_pub: Option<String>,
 }
 
 /// Pairing session status.
@@ -343,6 +402,12 @@ pub struct GetPairingResponse {
     /// Claimer's ephemeral public key (if claimed, base64 encoded)
     #[serde(alias = "claimer_ephemeral_pub")]
     pub claimer_ephemeral_pub: Option<String>,
+    /// Claimer's Ed25519 signing public key (Some iff Pairing v2 negotiated)
+    #[serde(default, alias = "claimer_signing_pub")]
+    pub claimer_signing_pub: Option<String>,
+    /// Negotiated pairing protocol version (1 or 2)
+    #[serde(default, alias = "protocol_version")]
+    pub protocol_version: Option<i32>,
     /// When the session expires
     #[serde(alias = "expires_at")]
     pub expires_at: String,
@@ -359,6 +424,9 @@ pub struct CompletePairingRequest {
     pub sas_proof: serde_json::Value,
     /// Base64 encoded signature
     pub signature: String,
+    /// Payload type ("rk_transfer_v1" or "rk_transfer_v2"); defaults to v1 on server when omitted
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub payload_type: Option<String>,
 }
 
 /// Response from completing pairing (issuer side).
@@ -384,6 +452,9 @@ pub struct ClaimPairingRequest {
     pub code: String,
     /// Claimer's ephemeral public key for key exchange (base64 encoded)
     pub ephemeral_public_key: String,
+    /// Claimer's Ed25519 signing public key for Pairing v2 (base64 encoded, optional)
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub signing_public_key: Option<String>,
 }
 
 /// Response from claiming a pairing session.
@@ -393,9 +464,18 @@ pub struct ClaimPairingResponse {
     /// Pairing session ID (same as pairing_id)
     #[serde(alias = "session_id")]
     pub session_id: String,
+    /// Issuer's device ID (present in Pairing v2 responses)
+    #[serde(default, alias = "issuer_device_id")]
+    pub issuer_device_id: Option<String>,
     /// Issuer's X25519 ephemeral public key for deriving shared secret (base64)
     #[serde(alias = "issuer_ephemeral_pub")]
     pub issuer_ephemeral_pub: String,
+    /// Issuer's Ed25519 signing public key (present when issuer is signing-key bound)
+    #[serde(default, alias = "issuer_signing_pub")]
+    pub issuer_signing_pub: Option<String>,
+    /// Negotiated pairing protocol version (1 or 2)
+    #[serde(default, alias = "protocol_version")]
+    pub protocol_version: Option<i32>,
     /// Current E2EE key version (epoch)
     #[serde(alias = "e2ee_key_version")]
     pub e2ee_key_version: i32,
@@ -441,6 +521,9 @@ pub struct ConfirmPairingRequest {
     /// Optional HMAC proof that device successfully decrypted the RK bundle
     #[serde(skip_serializing_if = "Option::is_none")]
     pub proof: Option<String>,
+    /// Ed25519 signature over canonical Pairing v2 confirm transcript (required for Pairing v2)
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub confirm_signature: Option<String>,
 }
 
 /// Response from confirming pairing (claimer becomes trusted).
@@ -452,9 +535,15 @@ pub struct ConfirmPairingResponse {
     /// E2EE key version the device is now trusted at
     #[serde(alias = "key_version")]
     pub key_version: i32,
+    /// Current portfolio sync stream generation
+    #[serde(default, alias = "portfolio_generation")]
+    pub portfolio_generation: Option<i32>,
     /// Whether a remote seed/snapshot already exists for the team
     #[serde(default, alias = "remote_seed_present")]
     pub remote_seed_present: Option<bool>,
+    /// Whether an Ed25519 signing key was bound to this device during Pairing v2
+    #[serde(default, alias = "signing_key_bound")]
+    pub signing_key_bound: Option<bool>,
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -660,6 +749,9 @@ pub struct SnapshotUploadHeaders {
     /// Oplog seq at which the snapshot was generated.
     #[serde(default, alias = "baseSeq")]
     pub base_seq: Option<i64>,
+    /// Expected portfolio stream generation for fencing stale snapshot uploads.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub generation: Option<i32>,
 }
 
 /// Response from the reconcile-ready-state endpoint.
@@ -765,6 +857,9 @@ pub struct SyncPreparePushRequest {
     pub size_bytes: usize,
     pub checksum: String,
     pub events: Vec<SyncEventMetadataRequest>,
+    /// Expected portfolio stream generation for fencing stale pushes.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub generation: Option<i32>,
 }
 
 /// Response from `POST /api/v1/sync/events/prepare-push`.

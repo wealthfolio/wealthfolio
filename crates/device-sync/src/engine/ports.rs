@@ -88,6 +88,10 @@ impl TransportError {
         ) || self.message.contains("KEY_VERSION_MISMATCH")
     }
 
+    pub fn is_generation_mismatch(&self) -> bool {
+        self.error_code.as_deref() == Some(crate::error::SYNC_GENERATION_MISMATCH)
+    }
+
     pub fn retry_after_seconds(&self) -> Option<i64> {
         self.details
             .as_ref()
@@ -184,13 +188,14 @@ pub trait SyncTransport: Send + Sync {
         device_id: &str,
         request: SyncPushRequest,
     ) -> Result<SyncPushResponse, TransportError>;
-    /// Direct-R2 push with stream binding; defaults to `push_events` for test doubles.
+    /// Direct-R2 push with stream binding and generation fencing; defaults to `push_events` for test doubles.
     async fn push_events_with_stream(
         &self,
         token: &str,
         device_id: &str,
         request: SyncPushRequest,
         _stream_ids: Option<(&str, &str)>,
+        _generation: Option<i32>,
     ) -> Result<SyncPushResponse, TransportError> {
         self.push_events(token, device_id, request).await
     }

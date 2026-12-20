@@ -151,6 +151,14 @@ impl PublicError {
                 SYNC_IDENTITY_CHANGED,
                 "Device enrollment changed. Start sync setup again.",
             )),
+            "RECENT_AUTH_REQUIRED" => Some(Self::new(
+                "RECENT_AUTH_REQUIRED",
+                "Sign in again to complete this security update.",
+            )),
+            "SIGNING_KEY_ALREADY_BOUND" => Some(Self::new(
+                "SIGNING_KEY_ALREADY_BOUND",
+                "This device already has a signing key bound.",
+            )),
             "PLAN_UPGRADE_REQUIRED" => Some(Self::new(
                 "PLAN_UPGRADE_REQUIRED",
                 "Upgrade your plan to use this feature.",

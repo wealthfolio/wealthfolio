@@ -4,7 +4,9 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use base64::{engine::general_purpose, Engine as _};
 use serde::Deserialize;
 use tokio::sync::{Mutex, RwLock};
-use wealthfolio_core::secrets::{SecretStore, LEGACY_SYNC_DEVICE_ID_KEY, SYNC_IDENTITY_KEY};
+use wealthfolio_core::secrets::{
+    SecretStore, DEVICE_SIGNING_KEY, LEGACY_SYNC_DEVICE_ID_KEY, SYNC_IDENTITY_KEY,
+};
 
 use crate::request_metadata::{
     log_failed_cloud_request, request_metadata_suffix, server_request_id, CloudRequestContext,
@@ -56,14 +58,24 @@ pub fn clear_restored_sync_identity(store: &dyn SecretStore) -> Result<(), Strin
             uuid::Uuid::parse_str(device).ok()?;
             Some(serde_json::json!({"version": 2, "deviceNonce": nonce, "deviceId": device}))
         });
-    clear_credentials(
-        store,
+    // Keep installation identifiers (and any bound Ed25519 signing key for that
+    // physical installation), never E2EE root key material from the old baseline.
+    // Account rebind uses clear_connect_binding_credentials and retains nothing.
+    let keys_to_clear: &[&str] = if retained.is_some() {
         &[
             SYNC_IDENTITY_KEY,
             LEGACY_SYNC_DEVICE_ID_KEY,
             wealthfolio_core::secrets::CLOUD_BACKUP_CONSENT_KEY,
-        ],
-    )?;
+        ]
+    } else {
+        &[
+            SYNC_IDENTITY_KEY,
+            DEVICE_SIGNING_KEY,
+            LEGACY_SYNC_DEVICE_ID_KEY,
+            wealthfolio_core::secrets::CLOUD_BACKUP_CONSENT_KEY,
+        ]
+    };
+    clear_credentials(store, keys_to_clear)?;
     if let Some(identity) = retained {
         let value = identity.to_string();
         store
@@ -89,6 +101,7 @@ fn clear_connect_binding_credentials(store: &dyn SecretStore) -> Result<(), Stri
             CLOUD_ACCESS_TOKEN_KEY,
             CLOUD_REFRESH_TOKEN_KEY,
             SYNC_IDENTITY_KEY,
+            DEVICE_SIGNING_KEY,
             LEGACY_SYNC_DEVICE_ID_KEY,
             wealthfolio_core::secrets::CLOUD_BACKUP_CONSENT_KEY,
         ],
@@ -284,6 +297,7 @@ impl TokenLifecycleState {
                     .map_err(|e| e.to_string())?)
             && [
                 SYNC_IDENTITY_KEY,
+                DEVICE_SIGNING_KEY,
                 CLOUD_REFRESH_TOKEN_KEY,
                 CLOUD_ACCESS_TOKEN_KEY,
                 LEGACY_SYNC_DEVICE_ID_KEY,

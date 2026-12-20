@@ -703,6 +703,7 @@ where
                     events: push_events,
                 },
                 stream_ids,
+                stream_generation,
             )
             .await
         {
@@ -752,6 +753,14 @@ where
                 if err.is_device_not_ready() {
                     ports.persist_device_config(&identity, "untrusted").await;
                     return ctx.fail("not_ready", err.to_string(), None).await;
+                }
+                if err.is_generation_mismatch() {
+                    warn!(
+                        "[DeviceSync] Portfolio stream generation mismatch during push; re-reconciling next cycle without revoking device trust"
+                    );
+                    return ctx
+                        .fail("generation_mismatch", err.to_string(), Some(5))
+                        .await;
                 }
                 let err_str = err.to_string();
 
@@ -5151,5 +5160,38 @@ mod tests {
         assert_eq!(result.pulled_count, 1);
         assert_eq!(ports.0.set_cursor_calls.lock().await.as_slice(), [1]);
         assert_eq!(ports.0.pull_complete_counts.lock().await.as_slice(), [1]);
+    }
+
+    #[tokio::test]
+    async fn generation_mismatch_on_push_preserves_trust_and_outbox_for_reconcile() {
+        let identity = SyncIdentity {
+            device_id: Some("019cb093-06a8-7534-8677-546317b17957".to_string()),
+            root_key: Some("root-key".to_string()),
+            key_version: Some(1),
+        };
+        let mut ports = TestPorts::new(Some(identity), Ok(SyncState::Ready));
+        ports.pending_outbox.lock().await.push(outbox_event(
+            "evt-gen-1",
+            "019cb093-06a8-7534-8677-546317b17957",
+            1,
+        ));
+        ports.push_error = Some(TransportError {
+            message: "Portfolio generation mismatch".to_string(),
+            retry_class: ApiRetryClass::Retryable,
+            error_code: Some(crate::error::SYNC_GENERATION_MISMATCH.to_string()),
+            details: None,
+        });
+
+        let result = run_sync_cycle(&ports, false).await.expect("cycle");
+        assert_eq!(result.status, "generation_mismatch");
+        assert_eq!(result.dead_letter_count, 0);
+        assert!(ports.dead_outbox_batches.lock().await.is_empty());
+        assert_eq!(ports.pending_outbox.lock().await.len(), 1);
+        assert!(ports
+            .persisted_trust_states
+            .lock()
+            .await
+            .iter()
+            .all(|state| state != "untrusted"));
     }
 }

@@ -231,7 +231,7 @@ impl SyncTransport for TauriEnginePorts {
         token: &str,
         device_id: &str,
     ) -> Result<wealthfolio_device_sync::SyncCursorResponse, TransportError> {
-        create_client()
+        create_client(&self.context)
             .map_err(transport_err_permanent)?
             .get_events_cursor(token, device_id)
             .await
@@ -244,7 +244,7 @@ impl SyncTransport for TauriEnginePorts {
         device_id: &str,
         request: SyncPushRequest,
     ) -> Result<SyncPushResponse, TransportError> {
-        create_client()
+        create_client(&self.context)
             .map_err(transport_err_permanent)?
             .push_events(token, device_id, request)
             .await
@@ -257,10 +257,11 @@ impl SyncTransport for TauriEnginePorts {
         device_id: &str,
         request: SyncPushRequest,
         stream_ids: Option<(&str, &str)>,
+        generation: Option<i32>,
     ) -> Result<SyncPushResponse, TransportError> {
-        create_client()
+        create_client(&self.context)
             .map_err(transport_err_permanent)?
-            .push_events_direct_or_legacy(token, device_id, request, stream_ids)
+            .push_events_direct_or_legacy(token, device_id, request, stream_ids, generation)
             .await
             .map_err(transport_err_from_sync)
     }
@@ -272,7 +273,7 @@ impl SyncTransport for TauriEnginePorts {
         from_cursor: Option<i64>,
         limit: Option<i64>,
     ) -> Result<SyncPullResponse, TransportError> {
-        create_client()
+        create_client(&self.context)
             .map_err(transport_err_permanent)?
             .pull_events_direct_or_legacy(
                 token,
@@ -289,7 +290,7 @@ impl SyncTransport for TauriEnginePorts {
         token: &str,
         device_id: &str,
     ) -> Result<ReconcileReadyStateResponse, TransportError> {
-        create_client()
+        create_client(&self.context)
             .map_err(transport_err_permanent)?
             .get_reconcile_ready_state(token, device_id)
             .await
@@ -302,7 +303,7 @@ impl SyncTransport for TauriEnginePorts {
         device_id: &str,
         since: Option<i64>,
     ) -> Result<ReconcileReadyStateResponse, TransportError> {
-        create_client()
+        create_client(&self.context)
             .map_err(transport_err_permanent)?
             .get_reconcile_ready_state_since(token, device_id, since)
             .await
@@ -316,7 +317,7 @@ impl SyncTransport for TauriEnginePorts {
         applied_seq: i64,
         generation: Option<i32>,
     ) -> Result<(), TransportError> {
-        create_client()
+        create_client(&self.context)
             .map_err(transport_err_permanent)?
             .ack_events(
                 token,

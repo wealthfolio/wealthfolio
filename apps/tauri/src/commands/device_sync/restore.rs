@@ -43,7 +43,7 @@ impl RestorePorts for TauriEnginePorts {
         token: &str,
         device_id: &str,
     ) -> Result<Option<SnapshotLatestResponse>, TransportError> {
-        match create_client()
+        match create_client(&self.context)
             .map_err(transport_err_permanent)?
             .get_latest_snapshot_with_cursor_fallback(token, device_id)
             .await
@@ -60,7 +60,7 @@ impl RestorePorts for TauriEnginePorts {
         device_id: &str,
         snapshot_id: &str,
     ) -> Result<Option<(SnapshotDownloadHeaders, Vec<u8>)>, TransportError> {
-        match create_client()
+        match create_client(&self.context)
             .map_err(transport_err_permanent)?
             .download_snapshot(token, device_id, snapshot_id)
             .await
@@ -236,7 +236,7 @@ pub(super) async fn begin_pairing_restore(
     let _in_flight = runtime.begin_pairing_in_flight(&handle_id, false)?;
 
     let token = get_access_token(&context).await?;
-    let client = create_client()?;
+    let client = create_client(&context)?;
 
     // 1. Key exchange completion (independent of portfolio restore).
     let completed = wealthfolio_device_sync::pairing::complete_claimer_key_exchange(

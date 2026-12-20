@@ -148,6 +148,11 @@ mod tests {
             ),
             ("reset_team_sync", vec!["/sync/team/reset"], 270_000),
             (
+                "reset_portfolio_sync_data",
+                vec!["/sync/team/reset-portfolio"],
+                270_000,
+            ),
+            (
                 "preview_import_assets",
                 vec!["/activities/import/assets/preview"],
                 540_000,

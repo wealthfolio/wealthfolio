@@ -117,11 +117,25 @@ export interface TrustedDeviceSummary {
   lastSeenAt: string | null;
 }
 
-// Response from resetting team sync
+// Response from resetting team sync (destructive full trust + data reset)
 export interface ResetTeamSyncResponse {
   success: boolean;
   keyVersion: number;
   resetAt: string | null;
+}
+
+// Response from resetting synced portfolio stream data while preserving device trust
+export interface ResetPortfolioSyncResponse {
+  success: boolean;
+  portfolioGeneration: number;
+  e2eeKeyVersion: number;
+}
+
+// Response from binding an Ed25519 signing key to a trusted legacy device
+export interface BindSigningKeyResponse {
+  success: boolean;
+  alreadyBound: boolean;
+  keyVersion: number;
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
