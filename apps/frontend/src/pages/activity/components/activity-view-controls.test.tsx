@@ -9,7 +9,7 @@ vi.mock("@/features/spending/components/date-range-filter", () => ({
   DateRangeFilter: () => <div data-testid="date-range-filter" />,
 }));
 
-vi.mock("@wealthfolio/ui", () => ({
+vi.mock("@wealthfolio/ui", async (importOriginal) => ({
   AnimatedToggleGroup: () => <div data-testid="view-toggle" />,
   Button: ({
     children,
@@ -21,7 +21,7 @@ vi.mock("@wealthfolio/ui", () => ({
     size?: string;
     variant?: string;
   }) => <button onClick={onClick}>{children}</button>,
-  FacetedFilter: ({ title }: { title?: string }) => <button>{title}</button>,
+  FacetedFilter: (await importOriginal<typeof import("@wealthfolio/ui")>()).FacetedFilter,
   FacetedSearchInput: ({
     value,
     onChange,
@@ -42,6 +42,14 @@ vi.mock("@wealthfolio/ui", () => ({
     Close: () => <span data-testid="close-icon" />,
   },
 }));
+
+// The filter menu's command list measures and scrolls itself; jsdom does neither.
+globalThis.ResizeObserver ??= class {
+  observe() {}
+  unobserve() {}
+  disconnect() {}
+} as typeof ResizeObserver;
+HTMLElement.prototype.scrollIntoView ??= () => undefined;
 
 const accounts = [
   {
@@ -101,5 +109,42 @@ describe("ActivityViewControls", () => {
     expect(onInstrumentTypesChange).not.toHaveBeenCalled();
     expect(onStatusFilterChange).not.toHaveBeenCalled();
     expect(onDateRangeChange).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["Reviewed", "validated"],
+    ["All Activities", "all"],
+    ["Needs Review", "all"],
+  ])("with Needs Review selected, choosing %s sets the status to %s", async (option, status) => {
+    const user = userEvent.setup();
+    const onStatusFilterChange = vi.fn();
+
+    render(
+      <ActivityViewControls
+        accounts={accounts}
+        portfolios={portfolios}
+        searchQuery=""
+        onSearchQueryChange={vi.fn()}
+        accountScope={accountScope}
+        onAccountScopeChange={vi.fn()}
+        selectedActivityTypes={[]}
+        onActivityTypesChange={vi.fn()}
+        selectedInstrumentTypes={[]}
+        onInstrumentTypesChange={vi.fn()}
+        statusFilter="pending"
+        onStatusFilterChange={onStatusFilterChange}
+        dateRange={undefined}
+        onDateRangeChange={vi.fn()}
+        onResetFilters={vi.fn()}
+        viewMode="table"
+        onViewModeChange={vi.fn()}
+        isFetching={false}
+      />,
+    );
+
+    await user.click(screen.getByRole("button", { name: /status/i }));
+    await user.click(await screen.findByRole("option", { name: option }));
+
+    expect(onStatusFilterChange).toHaveBeenCalledExactlyOnceWith(status);
   });
 });
