@@ -684,6 +684,23 @@ pub(crate) fn has_material_spending_shortfall(snap: &YearlySnapshot) -> bool {
     shortfall > tolerance
 }
 
+/// The age the portfolio runs out, and the first age spending is not covered. An empty
+/// portfolio only counts when spending falls short from then on: income can cover it.
+pub(crate) fn unfunded_ages(year_by_year: &[YearlySnapshot]) -> (Option<u32>, Option<u32>) {
+    let mut shortfalls = year_by_year
+        .iter()
+        .filter(|snap| has_material_spending_shortfall(snap))
+        .map(|snap| snap.age);
+    let first_shortfall_age = shortfalls.next();
+    let last_shortfall_age = shortfalls.last().or(first_shortfall_age);
+    let failure_age = year_by_year
+        .iter()
+        .find(|snap| snap.phase == "fire" && snap.portfolio_value <= 0.0)
+        .map(|snap| snap.age)
+        .filter(|empty_age| last_shortfall_age.is_some_and(|age| age >= *empty_age));
+    (failure_age, first_shortfall_age)
+}
+
 pub fn compute_retirement_overview(
     plan: &RetirementPlan,
     current_portfolio: f64,
@@ -763,16 +780,7 @@ pub fn compute_retirement_overview_with_mode(
     let surplus = required_capital
         .map(|target| (portfolio_at_goal - target).max(0.0))
         .unwrap_or(0.0);
-    let failure_age = projection
-        .year_by_year
-        .iter()
-        .find(|snap| snap.phase == "fire" && snap.portfolio_value <= 0.0)
-        .map(|snap| snap.age);
-    let spending_shortfall_age = projection
-        .year_by_year
-        .iter()
-        .find(|snap| has_material_spending_shortfall(snap))
-        .map(|snap| snap.age);
+    let (failure_age, spending_shortfall_age) = unfunded_ages(&projection.year_by_year);
     let first_unfunded_age = match (failure_age, spending_shortfall_age) {
         (Some(depletion), Some(shortfall)) => Some(depletion.min(shortfall)),
         (Some(depletion), None) => Some(depletion),
@@ -796,7 +804,14 @@ pub fn compute_retirement_overview_with_mode(
     } else {
         None
     };
-    let effective_fi_age = fi_age.or(suggested_age);
+    // Being funded for a moment is not enough: a FIRE plan that never gets to retire
+    // has not reached it.
+    let effective_fi_age =
+        if matches!(mode, RetirementTimingMode::Fire) && retirement_start_age.is_none() {
+            None
+        } else {
+            fi_age.or(suggested_age)
+        };
     let eventually_reaches_fi = effective_fi_age.is_some();
     let success_status = if !required_capital_reachable {
         "shortfall"
@@ -825,7 +840,10 @@ pub fn compute_retirement_overview_with_mode(
         } else {
             "on_track"
         }
-    } else if net_target_today_value > 0.0 && current_portfolio >= net_target_today_value {
+    } else if effective_fi_age.is_some()
+        && net_target_today_value > 0.0
+        && current_portfolio >= net_target_today_value
+    {
         "achieved"
     } else if effective_fi_age.is_some_and(|age| age <= plan.personal.target_retirement_age) {
         "on_track"
@@ -1097,6 +1115,78 @@ mod tests {
             ..snap
         };
         assert!(has_material_spending_shortfall(&material));
+    }
+
+    #[test]
+    fn fire_plan_that_never_gets_to_retire_is_not_achieved() {
+        // One expense at 90: affordable today at 5%, but cash earning nothing until 65
+        // leaves too little by then, so retirement never starts.
+        let mut plan = base_plan();
+        plan.personal.current_age = 30;
+        plan.personal.target_retirement_age = 65;
+        plan.personal.planning_horizon_age = 90;
+        plan.investment.pre_retirement_annual_return = 0.0;
+        plan.investment.retirement_annual_return = 0.05;
+        plan.investment.inflation_rate = 0.0;
+        plan.investment.annual_volatility = 0.0;
+        plan.investment.monthly_contribution = 0.0;
+        plan.expenses.items[0].start_age = Some(90);
+        let needed_today = try_compute_required_capital(&plan, 30).unwrap();
+        let portfolio = needed_today * 1.01;
+
+        let overview = compute_retirement_overview(&plan, portfolio, "fire", AS_OF);
+
+        assert_eq!(overview.fi_age, Some(30));
+        assert_eq!(overview.retirement_start_age, None);
+        assert_eq!(overview.status, "off_track");
+        assert!(!overview.eventually_reaches_fi);
+        let simulated = run_monte_carlo_with_mode_and_seed(
+            &plan,
+            portfolio,
+            1,
+            RetirementTimingMode::Fire,
+            Some(1),
+        );
+        assert_eq!(simulated.success_rate, 0.0);
+    }
+
+    #[test]
+    fn income_that_covers_everything_needs_no_portfolio() {
+        let mut plan = base_plan();
+        plan.investment.monthly_contribution = 0.0;
+        plan.income_streams.push(RetirementIncomeStream {
+            id: "db".into(),
+            label: "Pension".into(),
+            stream_type: StreamKind::DefinedBenefit,
+            start_age: 55,
+            adjust_for_inflation: true,
+            annual_growth_rate: None,
+            monthly_amount: Some(3_500.0),
+            linked_account_id: None,
+            current_value: None,
+            monthly_contribution: None,
+            accumulation_return: None,
+            payout_rate: None,
+            payout_mode: None,
+            post_payout_return: None,
+        });
+
+        let covered = compute_retirement_overview(&plan, 0.0, "traditional", AS_OF);
+        assert_eq!(covered.required_capital_at_goal_age, 0.0);
+        assert_eq!(covered.failure_age, None);
+        assert_eq!(covered.funded_through_age, Some(90));
+        assert_eq!(covered.success_status, "on_track");
+        assert_eq!(covered.status, "on_track");
+
+        // An expense the income cannot cover still makes the empty portfolio a problem.
+        plan.expenses.items.push(ExpenseBucket {
+            start_age: Some(80),
+            ..plan.expenses.items[0].clone()
+        });
+        let short = compute_retirement_overview(&plan, 0.0, "traditional", AS_OF);
+        assert_eq!(short.failure_age, Some(55));
+        assert_eq!(short.spending_shortfall_age, Some(80));
+        assert_eq!(short.success_status, "depleted");
     }
 
     #[test]
