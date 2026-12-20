@@ -167,6 +167,48 @@ describe("SidebarConfigurator pension fund returns", () => {
     expect(onSavePlan.mock.calls[0][0].incomeStreams[0].monthlyAmount).toBeUndefined();
   });
 
+  it.each([
+    {
+      name: "a fund still growing",
+      stream: {},
+      shown: ["balance", "contribution", "return before", "rate"],
+    },
+    {
+      name: "a fund already paying",
+      stream: { startAge: 30 },
+      shown: ["balance", "rate", "payout"],
+    },
+    {
+      name: "an annuity with an entered payout",
+      stream: { startAge: 30, monthlyAmount: 900 },
+      shown: ["payout"],
+    },
+    {
+      name: "a drawdown with an entered payout",
+      stream: { startAge: 30, monthlyAmount: 900, payoutMode: "drawdown" as const },
+      shown: ["balance", "payout"],
+    },
+    {
+      name: "a future fund with an unused payout",
+      stream: { monthlyAmount: 900 },
+      shown: ["balance", "contribution", "return before", "rate"],
+    },
+  ])("shows only the fields that count for $name", ({ stream, shown }) => {
+    renderFund(stream);
+
+    const labels = {
+      balance: "Current fund balance",
+      contribution: "Monthly fund contribution",
+      "return before": "Fund return before payout",
+      rate: "Payout rate",
+      payout: "Monthly payout after tax",
+    };
+    const visible = Object.entries(labels)
+      .filter(([, label]) => screen.queryByText(label))
+      .map(([key]) => key);
+    expect(visible).toEqual(shown);
+  });
+
   it("returns a fund's return to the plan default", () => {
     const onSavePlan = vi.fn<(plan: RetirementPlan) => void>();
     renderFund({ accumulationReturn: 0.07 }, onSavePlan);
