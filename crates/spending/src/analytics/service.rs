@@ -22,7 +22,7 @@ use crate::activity_allocations::{
 use crate::activity_assignments::ActivityTaxonomyAssignmentRepositoryTrait;
 use crate::activity_classification::{
     activity_abs_amount, classify_activity, classify_activity_for_aggregation, decimal_to_f64,
-    neutral_transfer_groups, SpendingClassification,
+    neutral_transfer_groups, posted_only, SpendingClassification,
 };
 use crate::activity_splits::ActivitySplitRepositoryTrait;
 use crate::budget::service::category_meta;
@@ -504,13 +504,6 @@ impl AnalyticsService {
             by_day_by_category,
         })
     }
-}
-
-// Repository reads include restorable and staged rows. Filter before resolving
-// transfer groups and selecting periods so these rows cannot affect either.
-fn posted_only(mut activities: Vec<Activity>) -> Vec<Activity> {
-    activities.retain(Activity::is_posted);
-    activities
 }
 
 #[allow(clippy::too_many_arguments)]
