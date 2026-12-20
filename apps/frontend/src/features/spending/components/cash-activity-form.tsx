@@ -1362,6 +1362,7 @@ export function CashActivityForm({
     The payee and the texts stay outside: they are what
     identifies a spending row, not an advanced detail. */}
           <AdvancedOptionsSection
+            isEditing={isEditing}
             currencyName="currency"
             fxRateName="fxRate"
             accountCurrency={selectedAccount?.currency}
@@ -1430,7 +1431,6 @@ export function CashActivityForm({
           >
             <div className="min-h-0 flex-1 overflow-y-auto p-4">
               <AdvancedOptionsSection
-                isEditing={isEditing}
                 currencyName="currency"
                 fxRateName="fxRate"
                 accountCurrency={selectedAccount?.currency}

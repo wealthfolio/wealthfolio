@@ -247,6 +247,27 @@ describe("CashActivityForm currency", () => {
     expect(screen.getByTestId("advanced-options-button")).toHaveAttribute("aria-expanded", "false");
   });
 
+  it("does not open a new quick entry for a seeded foreign currency", () => {
+    localStorage.clear();
+    render(
+      <CashActivityForm
+        open
+        onOpenChange={vi.fn()}
+        intent="expense"
+        activity={{
+          ...foreignCharge,
+          id: "",
+          currency: "USD",
+          fxRate: undefined,
+          notes: undefined,
+          description: undefined,
+        }}
+      />,
+      { wrapper },
+    );
+    expect(screen.getByTestId("advanced-options-button")).toHaveAttribute("aria-expanded", "false");
+  });
+
   it.each([
     ["drops a note that repeats the description", undefined, ""],
     ["keeps it on a linked row", "pair", "CARD TESCO 3021"],
