@@ -1974,7 +1974,14 @@ function useRiskLabQueries({
   const autoMapsKeyRef = useRef<string | null>(null);
 
   const stressQuery = useQuery({
-    queryKey: ["retirement-risk-lab-stress", goalId, plannerMode, planKey, portfolioNow, taxBuckets],
+    queryKey: [
+      "retirement-risk-lab-stress",
+      goalId,
+      plannerMode,
+      planKey,
+      portfolioNow,
+      taxBuckets,
+    ],
     queryFn: () => runRetirementStressTests(plan, portfolioNow, plannerMode, goalId),
     enabled: canRunRiskLab,
     staleTime: 5 * 60 * 1000,

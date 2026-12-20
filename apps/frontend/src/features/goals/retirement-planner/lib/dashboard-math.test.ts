@@ -207,35 +207,38 @@ describe("retirement dashboard math", () => {
     ).toBeCloseTo(7_200, 6);
   });
 
-  it.each(["annuity", "drawdown"] as const)("grows a %s payout from its start age", (payoutMode) => {
-    const indexed = planWithFund({
-      payoutMode,
-      payoutRate: 0.1,
-      adjustForInflation: true,
-    });
-    expect(projectedAnnualIncomeNominalAtAge(indexed, 65, 65)).toBeCloseTo(12_000, 6);
-    expect(projectedAnnualIncomeNominalAtAge(indexed, 66, 65)).toBeCloseTo(
-      12_000 * (1 + indexed.investment.inflationRate),
-      6,
-    );
+  it.each(["annuity", "drawdown"] as const)(
+    "grows a %s payout from its start age",
+    (payoutMode) => {
+      const indexed = planWithFund({
+        payoutMode,
+        payoutRate: 0.1,
+        adjustForInflation: true,
+      });
+      expect(projectedAnnualIncomeNominalAtAge(indexed, 65, 65)).toBeCloseTo(12_000, 6);
+      expect(projectedAnnualIncomeNominalAtAge(indexed, 66, 65)).toBeCloseTo(
+        12_000 * (1 + indexed.investment.inflationRate),
+        6,
+      );
 
-    const customGrowth = planWithFund({
-      payoutMode,
-      payoutRate: 0.1,
-      annualGrowthRate: 0.1,
-    });
-    expect(projectedAnnualIncomeNominalAtAge(customGrowth, 65, 65)).toBeCloseTo(12_000, 6);
-    expect(projectedAnnualIncomeNominalAtAge(customGrowth, 66, 65)).toBeCloseTo(13_200, 6);
+      const customGrowth = planWithFund({
+        payoutMode,
+        payoutRate: 0.1,
+        annualGrowthRate: 0.1,
+      });
+      expect(projectedAnnualIncomeNominalAtAge(customGrowth, 65, 65)).toBeCloseTo(12_000, 6);
+      expect(projectedAnnualIncomeNominalAtAge(customGrowth, 66, 65)).toBeCloseTo(13_200, 6);
 
-    const alreadyStarted = planWithFund({
-      startAge: 60,
-      payoutMode,
-      payoutRate: 0.1,
-      adjustForInflation: true,
-    });
-    alreadyStarted.personal.currentAge = 65;
-    expect(projectedAnnualIncomeNominalAtAge(alreadyStarted, 65, 65)).toBeCloseTo(12_000, 6);
-  });
+      const alreadyStarted = planWithFund({
+        startAge: 60,
+        payoutMode,
+        payoutRate: 0.1,
+        adjustForInflation: true,
+      });
+      alreadyStarted.personal.currentAge = 65;
+      expect(projectedAnnualIncomeNominalAtAge(alreadyStarted, 65, 65)).toBeCloseTo(12_000, 6);
+    },
+  );
 
   it("compounds contributions when a fund has a negative return", () => {
     const plan = planWithFund({

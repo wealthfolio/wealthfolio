@@ -1248,16 +1248,21 @@ export function SidebarConfigurator({
                             { value: "dc", label: t("goals:sidebar.income.fund") },
                           ]}
                           value={s.streamType}
-                          onValueChange={(value) =>
-                            updateStream(s.id, {
-                              streamType: value,
-                              currentValue: value === "dc" ? (s.currentValue ?? 0) : s.currentValue,
-                              monthlyContribution:
-                                value === "dc"
-                                  ? (s.monthlyContribution ?? 0)
-                                  : s.monthlyContribution,
-                            })
-                          }
+                          onValueChange={(value) => {
+                            if (value === s.streamType) return;
+                            updateStream(
+                              s.id,
+                              value === "dc"
+                                ? {
+                                    streamType: value,
+                                    currentValue: s.currentValue ?? 0,
+                                    monthlyContribution: s.monthlyContribution ?? 0,
+                                    // An income amount would override the fund's payout.
+                                    monthlyAmount: undefined,
+                                  }
+                                : { streamType: value },
+                            );
+                          }}
                         />
                       </div>
                       <div className="divide-border divide-y">
@@ -1305,6 +1310,8 @@ export function SidebarConfigurator({
                               hint={t("goals:sidebar.income.fund_return_hint")}
                               value={s.accumulationReturn ?? planAccumulationReturn(draft)}
                               onChange={(v) => updateStream(s.id, { accumulationReturn: v })}
+                              onReset={() => updateStream(s.id, { accumulationReturn: undefined })}
+                              canReset={s.accumulationReturn !== undefined}
                               min={MIN_RETIREMENT_RETURN}
                               max={rateSliderMaxFor(
                                 s.accumulationReturn ?? planAccumulationReturn(draft),
@@ -1363,6 +1370,8 @@ export function SidebarConfigurator({
                                 hint={t("goals:sidebar.income.fund_return_hint")}
                                 value={payoutPhaseReturn(s, draft)}
                                 onChange={(v) => updateStream(s.id, { postPayoutReturn: v })}
+                                onReset={() => updateStream(s.id, { postPayoutReturn: undefined })}
+                                canReset={s.postPayoutReturn !== undefined}
                                 min={MIN_RETIREMENT_RETURN}
                                 max={rateSliderMaxFor(
                                   payoutPhaseReturn(s, draft),
@@ -1383,6 +1392,8 @@ export function SidebarConfigurator({
                                 kind="money"
                                 value={s.monthlyAmount ?? amount}
                                 onChange={(v) => updateStream(s.id, { monthlyAmount: v })}
+                                onReset={() => updateStream(s.id, { monthlyAmount: undefined })}
+                                canReset={s.monthlyAmount !== undefined}
                                 min={0}
                                 max={sliderMaxFor(s.monthlyAmount ?? amount, 10000, 2500)}
                                 step={50}

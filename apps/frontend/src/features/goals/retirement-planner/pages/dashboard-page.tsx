@@ -250,7 +250,8 @@ export default function DashboardPage({
   const requiredCapitalReachable = retirementOverview?.requiredCapitalReachable ?? true;
   // Effective FI age: genuine FI age, or the accumulation-only suggested age for display.
   // A FIRE plan that never gets to retire has neither, even if it is funded for a while.
-  const neverRetires = !isTraditionalMode && retirementOverview != null && retirementStartAge == null;
+  const neverRetires =
+    !isTraditionalMode && retirementOverview != null && retirementStartAge == null;
   const effectiveFiAge = neverRetires ? null : (fiAge ?? suggestedAge);
   const progress = resolveFundedProgress(
     retirementOverview?.progress,
@@ -363,8 +364,7 @@ export default function DashboardPage({
       ) ?? null;
 
   const hasPensionFunds = plan.incomeStreams.some(
-    (s) =>
-      s.streamType === "dc" && ((s.currentValue ?? 0) > 0 || (s.monthlyContribution ?? 0) > 0),
+    (s) => s.streamType === "dc" && ((s.currentValue ?? 0) > 0 || (s.monthlyContribution ?? 0) > 0),
   );
 
   // Chart data from backend trajectory
