@@ -769,17 +769,21 @@ impl MarketDataClient {
         };
 
         let instrument_type = Self::search_result_instrument_type(&result, exchange_mic.as_deref());
-        let quote_type =
-            Self::search_result_quote_type(&result.asset_type, instrument_type.as_ref());
         let provider_id = result
             .data_source
             .clone()
             .or_else(|| Some("YAHOO".to_string()));
+        let is_yahoo_index = provider_id.as_deref() == Some("YAHOO")
+            && result.asset_type.trim().eq_ignore_ascii_case("INDEX");
+        let quote_type = if is_yahoo_index {
+            "INDEX".to_string()
+        } else {
+            Self::search_result_quote_type(&result.asset_type, instrument_type.as_ref())
+        };
         let provider_symbol = Some(result.symbol.clone());
-        // ponytail: Yahoo indexes use provider-native symbols, not equity suffix/share-class rules.
         let use_yahoo_equity_symbol_rules = provider_id.as_deref() == Some("YAHOO")
             && instrument_type.as_ref() == Some(&InstrumentType::Equity)
-            && !result.asset_type.eq_ignore_ascii_case("INDEX");
+            && !is_yahoo_index;
         let symbol_for_identity = if use_yahoo_equity_symbol_rules {
             yahoo_equity_provider_symbol_to_canonical(&result.symbol)
         } else {
@@ -1116,13 +1120,13 @@ mod tests {
 
     #[test]
     fn test_convert_search_result_keeps_yahoo_index_symbols() {
-        for (symbol, exchange, mic, canonical_symbol, currency) in [
-            ("^CRSLDX", "NSI", "XNSE", "^CRSLDX", "INR"),
-            ("^BSESN", "BSE", "XBOM", "^BSESN", "INR"),
-            ("000001.SS", "SHH", "XSHG", "000001", "CNY"),
-            ("^INDEX-A", "NSI", "XNSE", "^INDEX-A", "INR"),
+        for (symbol, exchange, mic, canonical_symbol, currency, quote_type) in [
+            ("^CRSLDX", "NSI", "XNSE", "^CRSLDX", "INR", "INDEX"),
+            ("^BSESN", "BSE", "XBOM", "^BSESN", "INR", "INDEX"),
+            ("000001.SS", "SHH", "XSHG", "000001", "CNY", "INDEX"),
+            ("^INDEX-A", "NSI", "XNSE", "^INDEX-A", "INR", " index "),
         ] {
-            let provider_result = MarketSearchResult::new(symbol, "Index", exchange, "INDEX")
+            let provider_result = MarketSearchResult::new(symbol, "Index", exchange, quote_type)
                 .with_exchange_mic(mic)
                 .with_currency(currency)
                 .with_data_source("YAHOO");
