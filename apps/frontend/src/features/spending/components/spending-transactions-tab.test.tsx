@@ -837,7 +837,34 @@ describe("SpendingTransactionsTab approve", () => {
     vi.clearAllMocks();
     mocks.useMutation.mockReset().mockReturnValue(mocks.mutation);
     mocks.updateActivity.mockResolvedValue({});
+    // Nothing to remove: the preview echoes a harmless effect per row.
+    mocks.reviewActivitiesSplitEffects
+      .mockReset()
+      .mockImplementation(async (updates: ActivityUpdate[]) =>
+        updates.map((u) => [
+          {
+            activityId: u.id,
+            removedSplits: 0,
+            hasRetainedCategoryAssignment: false,
+            fingerprint: `fp-${u.id}`,
+          },
+        ]),
+      );
   });
+
+  const mount = () => {
+    const view = render(
+      <ActivitySplitReviewProvider>
+        <SpendingTransactionsTab />
+      </ActivitySplitReviewProvider>,
+    );
+    const options = mocks.useMutation.mock.calls[2][0] as {
+      mutationFn: (rows: TransactionRowVM[]) => Promise<unknown>;
+      onError: (error: unknown, rows: TransactionRowVM[]) => void;
+      onSuccess: (results: PromiseSettledResult<unknown>[], rows: TransactionRowVM[]) => void;
+    };
+    return { ...view, options };
+  };
 
   const reviewRow = (id: string, status: string) =>
     ({
@@ -856,10 +883,7 @@ describe("SpendingTransactionsTab approve", () => {
   // Approving sends only the review fields, so nothing else on the row can
   // change; a draft is posted, as the grid's Approve does.
   it("clears the review flag and posts a draft", async () => {
-    render(<SpendingTransactionsTab />);
-    const options = mocks.useMutation.mock.calls[2][0] as {
-      mutationFn: (rows: TransactionRowVM[]) => Promise<unknown>;
-    };
+    const { options } = mount();
 
     await options.mutationFn([
       reviewRow("posted-1", ActivityStatus.POSTED),
@@ -873,17 +897,15 @@ describe("SpendingTransactionsTab approve", () => {
       currency: "USD",
       needsReview: false,
     };
+    const review = (id: string) => [expect.objectContaining({ fingerprint: `fp-${id}` })];
     expect(mocks.updateActivity.mock.calls.map(([update]) => update)).toEqual([
-      { id: "posted-1", ...base },
-      { id: "draft-1", ...base, status: ActivityStatus.POSTED },
+      { id: "posted-1", ...base, splitReview: review("posted-1") },
+      { id: "draft-1", ...base, status: ActivityStatus.POSTED, splitReview: review("draft-1") },
     ]);
   });
 
   it("keeps the type a synced row was given", async () => {
-    render(<SpendingTransactionsTab />);
-    const options = mocks.useMutation.mock.calls[2][0] as {
-      mutationFn: (rows: TransactionRowVM[]) => Promise<unknown>;
-    };
+    const { options } = mount();
     const row = reviewRow("synced-1", ActivityStatus.POSTED);
     row.activity = {
       ...row.activity,
@@ -902,10 +924,7 @@ describe("SpendingTransactionsTab approve", () => {
   // fail must not come back selected, or a bulk Delete would include rows
   // no longer shown.
   it("keeps a failed row selected only if it still is", async () => {
-    const { container } = render(<SpendingTransactionsTab />);
-    const options = mocks.useMutation.mock.calls[2][0] as {
-      onSuccess: (results: PromiseSettledResult<unknown>[], rows: TransactionRowVM[]) => void;
-    };
+    const { container, options } = mount();
     const list = container.querySelector(".group\\/list");
     const failed = { status: "rejected", reason: new Error("x") } as const;
 
@@ -923,6 +942,39 @@ describe("SpendingTransactionsTab approve", () => {
     await waitFor(() => expect(list).not.toHaveAttribute("data-selecting"));
     act(() => options.onSuccess([failed], [reviewRow("out-1", ActivityStatus.POSTED)]));
     expect(list).not.toHaveAttribute("data-selecting");
+  });
+
+  // A row that changed since the list loaded (another device moved it, say)
+  // could lose its splits; the approval asks first, as a save does.
+  it("asks before an approval would remove splits, and sends nothing on cancel", async () => {
+    mocks.reviewActivitiesSplitEffects.mockResolvedValue([
+      [
+        {
+          activityId: "posted-1",
+          removedSplits: 2,
+          hasRetainedCategoryAssignment: true,
+          fingerprint: "fp",
+        },
+      ],
+    ]);
+    const { options } = mount();
+    const row = reviewRow("posted-1", ActivityStatus.POSTED);
+    let result = Promise.resolve<unknown>(undefined);
+    act(() => {
+      result = options.mutationFn([row]).catch((error) => {
+        options.onError(error, [row]);
+        return error;
+      });
+    });
+
+    await screen.findByRole("alertdialog");
+    fireEvent.click(screen.getByText("common:cancel"));
+    await act(async () => {
+      await result;
+    });
+
+    expect(mocks.updateActivity).not.toHaveBeenCalled();
+    expect(mocks.toastError).not.toHaveBeenCalled();
   });
 });
 
