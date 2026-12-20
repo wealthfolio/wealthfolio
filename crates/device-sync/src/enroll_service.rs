@@ -233,10 +233,13 @@ impl std::error::Error for EnrollServiceError {}
 
 impl From<String> for EnrollServiceError {
     fn from(message: String) -> Self {
-        Self {
-            code: "SYNC_ERROR".to_string(),
-            message,
-        }
+        let prefix = message.split(':').next().unwrap_or_default();
+        let code = if matches!(prefix, "SECRET_STORE_UNAVAILABLE" | "SECRET_TOO_LARGE") {
+            prefix.to_string()
+        } else {
+            "SYNC_ERROR".to_string()
+        };
+        Self { code, message }
     }
 }
 

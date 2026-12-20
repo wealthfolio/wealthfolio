@@ -745,7 +745,9 @@
     "ofxNoStatement": "Este archivo OFX no tiene ningún extracto de cuenta bancaria o tarjeta de crédito para importar.",
     "ofxNoTransactions": "Este extracto OFX no tiene transacciones.",
     "recentAuthRequired": "Inicia sesión de nuevo para completar esta actualización de seguridad.",
-    "signingKeyAlreadyBound": "Este dispositivo ya tiene una clave de firma vinculada."
+    "signingKeyAlreadyBound": "Este dispositivo ya tiene una clave de firma vinculada.",
+    "signingKeyInvalid": "No se pudo verificar la clave de firma del dispositivo.",
+    "pairingSignatureInvalid": "No se pudo verificar la firma de emparejamiento. Inicia el emparejamiento de nuevo."
   },
   "image": {
     "title_asset": "Logo del activo",

@@ -151,6 +151,14 @@ impl PublicError {
                 SYNC_IDENTITY_CHANGED,
                 "Device enrollment changed. Start sync setup again.",
             )),
+            "SECRET_STORE_UNAVAILABLE" => Some(Self::new(
+                "SECRET_STORE_UNAVAILABLE",
+                "Secure credential storage is unavailable or full.",
+            )),
+            "SECRET_TOO_LARGE" => Some(Self::new(
+                "SECRET_TOO_LARGE",
+                "This secret is too large to store.",
+            )),
             "RECENT_AUTH_REQUIRED" => Some(Self::new(
                 "RECENT_AUTH_REQUIRED",
                 "Sign in again to complete this security update.",

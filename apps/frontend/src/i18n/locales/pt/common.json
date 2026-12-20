@@ -745,7 +745,9 @@
     "ofxNoStatement": "Este arquivo OFX não tem nenhum extrato de conta bancária ou cartão de crédito para importar.",
     "ofxNoTransactions": "Este extrato OFX não tem transações.",
     "recentAuthRequired": "Inicie sessão novamente para concluir esta atualização de segurança.",
-    "signingKeyAlreadyBound": "Este dispositivo já tem uma chave de assinatura associada."
+    "signingKeyAlreadyBound": "Este dispositivo já tem uma chave de assinatura associada.",
+    "signingKeyInvalid": "A verificação da chave de assinatura do dispositivo falhou.",
+    "pairingSignatureInvalid": "A verificação da assinatura de emparelhamento falhou. Inicie o emparelhamento novamente."
   },
   "image": {
     "title_asset": "Logotipo do ativo",

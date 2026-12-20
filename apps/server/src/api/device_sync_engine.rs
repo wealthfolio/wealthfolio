@@ -1126,6 +1126,20 @@ impl RestorePorts for ServerEnginePorts {
             .map_err(|e| e.to_string())
     }
 
+    fn local_cursor(&self) -> Result<i64, String> {
+        self.state
+            .app_sync_repository
+            .get_cursor()
+            .map_err(|e| e.to_string())
+    }
+
+    fn local_portfolio_generation(&self) -> Result<Option<i32>, String> {
+        self.state
+            .app_sync_repository
+            .get_portfolio_generation()
+            .map_err(|e| e.to_string())
+    }
+
     fn freshness_gate(&self, device_id: &str) -> Option<String> {
         // In memory first, then SQLite, which survives restarts.
         get_min_snapshot_created_at_from_store(&self.state, device_id).or_else(|| {

@@ -151,6 +151,12 @@ pub trait RestorePorts: CredentialStore + SyncTransport + Send + Sync + 'static 
     ) -> Result<Option<(SnapshotDownloadHeaders, Vec<u8>)>, TransportError>;
     fn needs_bootstrap(&self, device_id: &str) -> Result<bool, String>;
     fn last_cycle_status(&self) -> Result<Option<String>, String>;
+    fn local_cursor(&self) -> Result<i64, String> {
+        Ok(0)
+    }
+    fn local_portfolio_generation(&self) -> Result<Option<i32>, String> {
+        Ok(None)
+    }
     fn freshness_gate(&self, device_id: &str) -> Option<String>;
     async fn clear_freshness_gate(&self, device_id: &str);
     /// Rows in the synced tables that a replacement would overwrite.
@@ -1012,11 +1018,30 @@ async fn find_snapshot<P: RestorePorts>(
         },
         None => None,
     };
-    let action = match ports
-        .get_reconcile_ready_state(&session.token, device_id)
+    let local_cursor = ports.local_cursor().map_err(|message| {
+        failure(
+            RestoreErrorCode::TransferFailed,
+            RestoreRetry::Transfer,
+            message,
+        )
+    })?;
+    let local_generation = ports.local_portfolio_generation().map_err(|message| {
+        failure(
+            RestoreErrorCode::TransferFailed,
+            RestoreRetry::Transfer,
+            message,
+        )
+    })?;
+    let reconcile = match ports
+        .get_reconcile_ready_state_with_generation(
+            &session.token,
+            device_id,
+            Some(local_cursor),
+            local_generation,
+        )
         .await
     {
-        Ok(reconcile) => Some(reconcile.action),
+        Ok(reconcile) => Some(reconcile),
         Err(error)
             if error.is_subscription_blocked()
                 || error.is_device_not_ready()
@@ -1026,10 +1051,20 @@ async fn find_snapshot<P: RestorePorts>(
         }
         Err(_) => None,
     };
-    let reconcile_requires_snapshot = matches!(
-        action.as_deref(),
-        Some("WAIT_SNAPSHOT") | Some("BOOTSTRAP_SNAPSHOT")
-    );
+    let action = reconcile.as_ref().map(|r| r.action.as_str());
+    let generation_mismatch = match (
+        local_generation,
+        reconcile.as_ref().and_then(|r| r.generation),
+    ) {
+        (Some(local_gen), Some(remote_gen)) => local_gen != remote_gen,
+        (None, Some(_)) => reconcile
+            .as_ref()
+            .and_then(|r| r.cursor)
+            .is_some_and(|c| c < local_cursor),
+        _ => false,
+    };
+    let reconcile_requires_snapshot =
+        generation_mismatch || matches!(action, Some("WAIT_SNAPSHOT") | Some("BOOTSTRAP_SNAPSHOT"));
     let needs_bootstrap = ports.needs_bootstrap(device_id).map_err(|message| {
         failure(
             RestoreErrorCode::TransferFailed,
@@ -1046,7 +1081,10 @@ async fn find_snapshot<P: RestorePorts>(
         .await
         .map_err(transfer_failed)?
     else {
-        if gate.is_none() && matches!(action.as_deref(), Some("NOOP") | Some("PULL_TAIL")) {
+        if !generation_mismatch
+            && gate.is_none()
+            && matches!(action, Some("NOOP") | Some("PULL_TAIL"))
+        {
             return Ok(Selection::NotRequired { reset: true });
         }
         return Ok(Selection::Wait);

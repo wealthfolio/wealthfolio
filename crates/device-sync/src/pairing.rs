@@ -261,6 +261,7 @@ struct ClaimerV2Context {
     issuer_signing_pub: String,
     claimer_signing_pub: String,
     transcript: String,
+    key_version: i32,
 }
 
 struct ClaimerSessionState {
@@ -1155,6 +1156,7 @@ where
                     issuer_signing_pub,
                     claimer_signing_pub,
                     transcript,
+                    key_version: response.e2ee_key_version,
                 }),
             )
         } else {
@@ -1275,6 +1277,7 @@ pub async fn poll_claimer_keys(
         });
     }
 
+    let expected_v2_key_version = v2_ctx.as_ref().map(|ctx| ctx.key_version);
     let (decrypted_bundle, msg_created_at) = if let Some(v2_ctx) = v2_ctx {
         if response
             .messages
@@ -1374,6 +1377,13 @@ pub async fn poll_claimer_keys(
         })?;
         if parsed.root_key.is_empty() || parsed.key_version <= 0 {
             return Err(err_invalid_session("Invalid key bundle structure"));
+        }
+        if let Some(expected_kv) = expected_v2_key_version {
+            if parsed.key_version != expected_kv {
+                return Err(err_invalid_session(
+                    "Pairing v2 key bundle version does not match signed transcript",
+                ));
+            }
         }
 
         let key_version = parsed.key_version;

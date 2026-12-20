@@ -3588,91 +3588,105 @@ impl AppSyncRepository {
         self.reset_sync_session(false).await
     }
 
+    fn reset_sync_session_in_tx(
+        conn: &mut diesel::SqliteConnection,
+        detach_connect: bool,
+        now: &str,
+        portfolio_generation: Option<i32>,
+    ) -> Result<()> {
+        if detach_connect {
+            diesel::sql_query("DELETE FROM brokers_sync_state")
+                .execute(conn)
+                .map_err(StorageError::from)?;
+            diesel::sql_query("UPDATE accounts SET provider=NULL, provider_account_id=NULL WHERE provider IS NOT NULL OR provider_account_id IS NOT NULL")
+                .execute(conn)
+                .map_err(StorageError::from)?;
+            diesel::sql_query("INSERT INTO app_settings(setting_key, setting_value) VALUES ('sync_enabled','false') ON CONFLICT(setting_key) DO UPDATE SET setting_value='false'")
+                .execute(conn)
+                .map_err(StorageError::from)?;
+        }
+
+        diesel::delete(sync_outbox::table)
+            .execute(conn)
+            .map_err(StorageError::from)?;
+        diesel::delete(sync_entity_metadata::table)
+            .execute(conn)
+            .map_err(StorageError::from)?;
+        diesel::delete(sync_applied_events::table)
+            .execute(conn)
+            .map_err(StorageError::from)?;
+        diesel::delete(sync_pending_broker_patches::table)
+            .execute(conn)
+            .map_err(StorageError::from)?;
+        diesel::delete(sync_table_state::table)
+            .execute(conn)
+            .map_err(StorageError::from)?;
+        diesel::delete(sync_device_config::table)
+            .execute(conn)
+            .map_err(StorageError::from)?;
+        diesel::delete(crate::schema::app_settings::table.filter(
+            crate::schema::app_settings::setting_key.eq_any([
+                DEVICE_SYNC_PAUSED_SETTING_KEY,
+                DEVICE_SYNC_LAST_CHECK_SETTING_KEY,
+            ]),
+        ))
+        .execute(conn)
+        .map_err(StorageError::from)?;
+
+        diesel::insert_into(sync_cursor::table)
+            .values(SyncCursorDB {
+                id: 1,
+                cursor: 0,
+                updated_at: now.to_string(),
+                portfolio_generation,
+            })
+            .on_conflict(sync_cursor::id)
+            .do_update()
+            .set((
+                sync_cursor::cursor.eq(0),
+                sync_cursor::updated_at.eq(now),
+                sync_cursor::portfolio_generation.eq(portfolio_generation),
+            ))
+            .execute(conn)
+            .map_err(StorageError::from)?;
+
+        diesel::insert_into(sync_engine_state::table)
+            .values(SyncEngineStateDB {
+                id: 1,
+                lock_version: 0,
+                last_push_at: None,
+                last_pull_at: None,
+                last_error: None,
+                consecutive_failures: 0,
+                next_retry_at: None,
+                last_cycle_status: None,
+                last_cycle_duration_ms: None,
+            })
+            .on_conflict(sync_engine_state::id)
+            .do_update()
+            .set((
+                sync_engine_state::lock_version.eq(0),
+                sync_engine_state::last_push_at.eq::<Option<String>>(None),
+                sync_engine_state::last_pull_at.eq::<Option<String>>(None),
+                sync_engine_state::last_error.eq::<Option<String>>(None),
+                sync_engine_state::consecutive_failures.eq(0),
+                sync_engine_state::next_retry_at.eq::<Option<String>>(None),
+                sync_engine_state::last_cycle_status.eq::<Option<String>>(None),
+                sync_engine_state::last_cycle_duration_ms.eq::<Option<i64>>(None),
+            ))
+            .execute(conn)
+            .map_err(StorageError::from)?;
+
+        Ok(())
+    }
+
     async fn reset_sync_session(&self, detach_connect: bool) -> Result<()> {
         let sync_state = self.writer.sync_state();
         self.writer
             .exec(move |conn| {
-                if detach_connect {
-                    diesel::sql_query("DELETE FROM brokers_sync_state").execute(conn).map_err(StorageError::from)?;
-                    diesel::sql_query("UPDATE accounts SET provider=NULL, provider_account_id=NULL WHERE provider IS NOT NULL OR provider_account_id IS NOT NULL").execute(conn).map_err(StorageError::from)?;
-                    diesel::sql_query("INSERT INTO app_settings(setting_key, setting_value) VALUES ('sync_enabled','false') ON CONFLICT(setting_key) DO UPDATE SET setting_value='false'").execute(conn).map_err(StorageError::from)?;
-                }
                 let now = Utc::now().to_rfc3339();
-
-                diesel::delete(sync_outbox::table)
-                    .execute(conn)
-                    .map_err(StorageError::from)?;
-                diesel::delete(sync_entity_metadata::table)
-                    .execute(conn)
-                    .map_err(StorageError::from)?;
-                diesel::delete(sync_applied_events::table)
-                    .execute(conn)
-                    .map_err(StorageError::from)?;
-                diesel::delete(sync_pending_broker_patches::table)
-                    .execute(conn)
-                    .map_err(StorageError::from)?;
-                diesel::delete(sync_table_state::table)
-                    .execute(conn)
-                    .map_err(StorageError::from)?;
-                diesel::delete(sync_device_config::table)
-                    .execute(conn)
-                    .map_err(StorageError::from)?;
-                diesel::delete(
-                    crate::schema::app_settings::table.filter(
-                        crate::schema::app_settings::setting_key.eq_any([
-                            DEVICE_SYNC_PAUSED_SETTING_KEY,
-                            DEVICE_SYNC_LAST_CHECK_SETTING_KEY,
-                        ]),
-                    ),
-                )
-                .execute(conn)
-                .map_err(StorageError::from)?;
+                Self::reset_sync_session_in_tx(conn, detach_connect, &now, None)?;
                 sync_state.broker_activity_patches.clear();
-
-                diesel::insert_into(sync_cursor::table)
-                    .values(SyncCursorDB {
-                        id: 1,
-                        cursor: 0,
-                        updated_at: now.clone(),
-                        portfolio_generation: None,
-                    })
-                    .on_conflict(sync_cursor::id)
-                    .do_update()
-                    .set((
-                        sync_cursor::cursor.eq(0),
-                        sync_cursor::updated_at.eq(now.clone()),
-                        sync_cursor::portfolio_generation.eq(None::<i32>),
-                    ))
-                    .execute(conn)
-                    .map_err(StorageError::from)?;
-
-                diesel::insert_into(sync_engine_state::table)
-                    .values(SyncEngineStateDB {
-                        id: 1,
-                        lock_version: 0,
-                        last_push_at: None,
-                        last_pull_at: None,
-                        last_error: None,
-                        consecutive_failures: 0,
-                        next_retry_at: None,
-                        last_cycle_status: None,
-                        last_cycle_duration_ms: None,
-                    })
-                    .on_conflict(sync_engine_state::id)
-                    .do_update()
-                    .set((
-                        sync_engine_state::lock_version.eq(0),
-                        sync_engine_state::last_push_at.eq::<Option<String>>(None),
-                        sync_engine_state::last_pull_at.eq::<Option<String>>(None),
-                        sync_engine_state::last_error.eq::<Option<String>>(None),
-                        sync_engine_state::consecutive_failures.eq(0),
-                        sync_engine_state::next_retry_at.eq::<Option<String>>(None),
-                        sync_engine_state::last_cycle_status.eq::<Option<String>>(None),
-                        sync_engine_state::last_cycle_duration_ms.eq::<Option<i64>>(None),
-                    ))
-                    .execute(conn)
-                    .map_err(StorageError::from)?;
-
                 Ok(())
             })
             .await
@@ -3697,28 +3711,12 @@ impl AppSyncRepository {
         key_version_value: Option<i32>,
         portfolio_generation_value: Option<i32>,
     ) -> Result<()> {
-        self.reset_local_sync_session().await?;
-
+        let sync_state = self.writer.sync_state();
         self.writer
             .exec(move |conn| {
                 let now = Utc::now().to_rfc3339();
-
-                diesel::insert_into(sync_cursor::table)
-                    .values(SyncCursorDB {
-                        id: 1,
-                        cursor: 0,
-                        updated_at: now.clone(),
-                        portfolio_generation: portfolio_generation_value,
-                    })
-                    .on_conflict(sync_cursor::id)
-                    .do_update()
-                    .set((
-                        sync_cursor::cursor.eq(0),
-                        sync_cursor::updated_at.eq(now.clone()),
-                        sync_cursor::portfolio_generation.eq(portfolio_generation_value),
-                    ))
-                    .execute(conn)
-                    .map_err(StorageError::from)?;
+                Self::reset_sync_session_in_tx(conn, false, &now, portfolio_generation_value)?;
+                sync_state.broker_activity_patches.clear();
 
                 diesel::insert_into(sync_device_config::table)
                     .values(SyncDeviceConfigDB {

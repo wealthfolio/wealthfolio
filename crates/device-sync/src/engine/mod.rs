@@ -478,55 +478,64 @@ where
     let stream_generation = reconcile.generation;
 
     // Cross-generation peer reset fence (defense-in-depth alongside Cloud reconcileReadyState):
-    // if another trusted device reset the portfolio stream (bumping portfolio_generation),
+    // if another trusted device reset the portfolio stream (bumping portfolio_generation or
+    // resetting the stream cursor behind our local cursor while local_generation is unset),
     // never silently adopt the new generation or push stale outbox rows from the old stream.
-    if let (Some(local_gen), Some(remote_gen)) = (local_generation, stream_generation) {
-        if local_gen != remote_gen {
-            warn!(
-                "[DeviceSync] Local portfolio generation {} differs from Cloud generation {}; bootstrap required without revoking device trust",
-                local_gen, remote_gen
-            );
-            if let Some(snapshot) = reconcile.latest_snapshot.as_ref() {
-                ports
-                    .mark_cycle_outcome(
-                        "stale_cursor".to_string(),
-                        ctx.started_at.elapsed().as_millis() as i64,
-                        None,
-                    )
-                    .await
-                    .map_err(|e| e.to_string())?;
-                return Ok(SyncCycleResult {
-                    status: "stale_cursor".to_string(),
-                    lock_version: 0,
-                    pushed_count: 0,
-                    pulled_count: 0,
-                    cursor: ctx.local_cursor,
-                    needs_bootstrap: true,
-                    bootstrap_snapshot_id: Some(snapshot.snapshot_id.clone()),
-                    bootstrap_snapshot_seq: Some(snapshot.oplog_seq),
-                    dead_letter_count: 0,
-                });
-            }
+    let reset_fence_triggered = match (local_generation, stream_generation) {
+        (Some(local_gen), Some(remote_gen)) => local_gen != remote_gen,
+        (None, Some(_)) => {
+            reconcile.cursor.is_some_and(|c| c < ctx.local_cursor)
+                && (post_bootstrap
+                    || reconcile.action != "NOOP"
+                    || ports.has_pending_outbox().await.unwrap_or(false))
+        }
+        _ => false,
+    };
+    if reset_fence_triggered {
+        warn!(
+            "[DeviceSync] Local stream state (gen={:?}, cursor={}) is fenced against Cloud stream (gen={:?}, cursor={:?}); bootstrap required without revoking device trust",
+            local_generation, ctx.local_cursor, stream_generation, reconcile.cursor
+        );
+        if let Some(snapshot) = reconcile.latest_snapshot.as_ref() {
             ports
                 .mark_cycle_outcome(
-                    "wait_snapshot".to_string(),
+                    "stale_cursor".to_string(),
                     ctx.started_at.elapsed().as_millis() as i64,
-                    Some((Utc::now() + chrono::Duration::seconds(30)).to_rfc3339()),
+                    None,
                 )
                 .await
                 .map_err(|e| e.to_string())?;
             return Ok(SyncCycleResult {
-                status: "wait_snapshot".to_string(),
+                status: "stale_cursor".to_string(),
                 lock_version: 0,
                 pushed_count: 0,
                 pulled_count: 0,
                 cursor: ctx.local_cursor,
-                needs_bootstrap: false,
-                bootstrap_snapshot_id: None,
-                bootstrap_snapshot_seq: None,
+                needs_bootstrap: true,
+                bootstrap_snapshot_id: Some(snapshot.snapshot_id.clone()),
+                bootstrap_snapshot_seq: Some(snapshot.oplog_seq),
                 dead_letter_count: 0,
             });
         }
+        ports
+            .mark_cycle_outcome(
+                "wait_snapshot".to_string(),
+                ctx.started_at.elapsed().as_millis() as i64,
+                Some((Utc::now() + chrono::Duration::seconds(30)).to_rfc3339()),
+            )
+            .await
+            .map_err(|e| e.to_string())?;
+        return Ok(SyncCycleResult {
+            status: "wait_snapshot".to_string(),
+            lock_version: 0,
+            pushed_count: 0,
+            pulled_count: 0,
+            cursor: ctx.local_cursor,
+            needs_bootstrap: false,
+            bootstrap_snapshot_id: None,
+            bootstrap_snapshot_seq: None,
+            dead_letter_count: 0,
+        });
     }
 
     let can_adopt_generation = local_generation.is_none()
@@ -1382,6 +1391,8 @@ where
                     warn!(
                         "[DeviceSync] Portfolio stream generation changed during ack; stopping pull loop to re-reconcile"
                     );
+                    ctx.local_cursor = local_cursor;
+                    ctx.pulled_count = pulled_count;
                     if pulled_count > 0 {
                         ports
                             .on_pull_complete(pulled_count)
@@ -1489,6 +1500,10 @@ where
                     | "key_version_mismatch"
                     | "not_ready"
                     | "reconcile_error"
+                    | "device_signature_error"
+                    | "wait_snapshot"
+                    | "stale_cursor"
+                    | "generation_mismatch"
             )
         );
         if let Some(next_retry_at) = engine_status.next_retry_at.as_deref() {
@@ -5543,5 +5558,75 @@ mod tests {
             .await
             .iter()
             .all(|state| state != "untrusted"));
+    }
+
+    #[tokio::test]
+    async fn post_bootstrap_cycle_fences_peer_reset_when_local_generation_unset() {
+        let identity = SyncIdentity {
+            device_id: Some("019cb093-06a8-7534-8677-546317b17957".to_string()),
+            root_key: Some("root-key".to_string()),
+            key_version: Some(1),
+        };
+        let mut ports = TestPorts::new(Some(identity), Ok(SyncState::Ready));
+        // Snapshot replace just completed at cursor 50 and cleared local portfolio_generation = None,
+        // then a peer reset the portfolio stream to generation 2 (cursor 10) before post_bootstrap ran.
+        ports.cursor = 50;
+        ports.pending_outbox.lock().await.push(outbox_event(
+            "evt-post-boot-stale",
+            "019cb093-06a8-7534-8677-546317b17957",
+            1,
+        ));
+        ports.reconcile_response = crate::ReconcileReadyStateResponse {
+            action: "BOOTSTRAP_SNAPSHOT".to_string(),
+            cursor: Some(10),
+            latest_snapshot: Some(crate::SyncLatestSnapshotRef {
+                snapshot_id: "snap-gen-2".to_string(),
+                schema_version: 8,
+                oplog_seq: 10,
+            }),
+            generation: Some(2),
+            user_id: None,
+            team_id: None,
+        };
+
+        let result = run_sync_cycle(&ports, true)
+            .await
+            .expect("post_bootstrap cycle");
+        assert_eq!(result.status, "stale_cursor");
+        assert!(result.needs_bootstrap);
+        assert_eq!(result.bootstrap_snapshot_id.as_deref(), Some("snap-gen-2"));
+        assert!(ports.push_batches.lock().await.is_empty());
+        assert_eq!(*ports.portfolio_generation.lock().await, None);
+    }
+
+    #[tokio::test]
+    async fn compute_cycle_delay_honors_backoff_for_signature_and_wait_snapshot_with_pending_outbox(
+    ) {
+        let identity = SyncIdentity {
+            device_id: Some("019cb093-06a8-7534-8677-546317b17957".to_string()),
+            root_key: Some("root-key".to_string()),
+            key_version: Some(1),
+        };
+        for (status, retry_secs, min_expected_ms) in [
+            ("device_signature_error", 300_i64, 250_000_u64),
+            ("wait_snapshot", 30_i64, 20_000_u64),
+            ("stale_cursor", 60_i64, 45_000_u64),
+        ] {
+            let ports = TestPorts::new(Some(identity.clone()), Ok(SyncState::Ready));
+            ports.pending_outbox.lock().await.push(outbox_event(
+                "evt-pending-backoff",
+                "019cb093-06a8-7534-8677-546317b17957",
+                1,
+            ));
+            ports.cycle_outcomes.lock().await.push(status.to_string());
+            *ports.last_cycle_retry_at.lock().await =
+                Some((Utc::now() + chrono::Duration::seconds(retry_secs)).to_rfc3339());
+
+            let delay_ms = compute_cycle_delay_ms(&ports, 0).await;
+            assert!(
+                delay_ms >= min_expected_ms,
+                "status={status} expected delay >= {min_expected_ms}ms, got {delay_ms}ms"
+            );
+        }
     }
 }

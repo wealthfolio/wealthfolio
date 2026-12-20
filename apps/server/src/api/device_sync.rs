@@ -47,10 +47,12 @@ fn create_client(state: &AppState) -> DeviceSyncClient {
 /// Preserve reviewed pairing control codes (`SYNC_PAIRING_SESSION_*`, `SYNC_IDENTITY_CHANGED`)
 /// as 400 BadRequest `PublicError` responses while keeping all other diagnostics internal.
 fn pairing_error(message: String) -> ApiError {
-    if wealthfolio_core::errors::PublicError::from_control_message(&message).is_some() {
-        ApiError::BadRequest(message)
-    } else {
-        ApiError::Internal(message)
+    match wealthfolio_core::errors::PublicError::from_control_message(&message) {
+        Some(public) if public.error_code == "SECRET_STORE_UNAVAILABLE" => {
+            ApiError::Core(wealthfolio_core::errors::Error::SecretStoreUnavailable)
+        }
+        Some(_) => ApiError::BadRequest(message),
+        None => ApiError::Internal(message),
     }
 }
 

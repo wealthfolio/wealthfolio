@@ -40,6 +40,11 @@ struct FakePorts {
     root_key: String,
     device_id: StdMutex<String>,
     reconcile_action: StdMutex<String>,
+    reconcile_cursor: StdMutex<Option<i64>>,
+    reconcile_generation: StdMutex<Option<i32>>,
+    reconcile_args: StdMutex<Vec<(Option<i64>, Option<i32>)>>,
+    local_cursor_val: AtomicI64,
+    local_generation_val: StdMutex<Option<i32>>,
     reconcile_error: StdMutex<Option<TransportError>>,
     last_cycle_status: StdMutex<Option<String>>,
     sync_state: StdMutex<SyncState>,
@@ -80,6 +85,11 @@ impl FakePorts {
             root_key,
             device_id: StdMutex::new(DEVICE_ID.to_string()),
             reconcile_action: StdMutex::new("BOOTSTRAP_SNAPSHOT".to_string()),
+            reconcile_cursor: StdMutex::new(Some(42)),
+            reconcile_generation: StdMutex::new(Some(1)),
+            reconcile_args: StdMutex::new(Vec::new()),
+            local_cursor_val: AtomicI64::new(0),
+            local_generation_val: StdMutex::new(None),
             reconcile_error: StdMutex::new(None),
             last_cycle_status: StdMutex::new(None),
             sync_state: StdMutex::new(SyncState::Ready),
@@ -206,12 +216,26 @@ impl SyncTransport for FakePorts {
         }
         Ok(ReconcileReadyStateResponse {
             action: self.reconcile_action.lock().unwrap().clone(),
-            cursor: Some(42),
+            cursor: *self.reconcile_cursor.lock().unwrap(),
             latest_snapshot: None,
-            generation: Some(1),
+            generation: *self.reconcile_generation.lock().unwrap(),
             user_id: None,
             team_id: None,
         })
+    }
+
+    async fn get_reconcile_ready_state_with_generation(
+        &self,
+        token: &str,
+        device_id: &str,
+        since: Option<i64>,
+        generation: Option<i32>,
+    ) -> Result<ReconcileReadyStateResponse, TransportError> {
+        self.reconcile_args
+            .lock()
+            .unwrap()
+            .push((since, generation));
+        self.get_reconcile_ready_state(token, device_id).await
     }
 }
 
@@ -320,6 +344,14 @@ impl RestorePorts for FakePorts {
             },
             snapshot.blob.clone(),
         )))
+    }
+
+    fn local_cursor(&self) -> Result<i64, String> {
+        Ok(self.local_cursor_val.load(Ordering::SeqCst))
+    }
+
+    fn local_portfolio_generation(&self) -> Result<Option<i32>, String> {
+        Ok(*self.local_generation_val.lock().unwrap())
     }
 
     fn needs_bootstrap(&self, _device_id: &str) -> Result<bool, String> {
@@ -1185,4 +1217,26 @@ async fn restore_domain_denials_stop_before_download_or_replacement() {
         assert_eq!(ports.backups.load(Ordering::SeqCst), 0);
         assert!(ports.replacements.lock().unwrap().is_empty());
     }
+}
+
+#[tokio::test]
+async fn peer_portfolio_reset_waits_for_gen2_snapshot_instead_of_marking_restore_not_required() {
+    let runtime = runtime();
+    let ports = Arc::new(FakePorts::new(50));
+    ports.needs_bootstrap.store(false, Ordering::SeqCst);
+    ports.local_cursor_val.store(50, Ordering::SeqCst);
+    *ports.local_generation_val.lock().unwrap() = Some(1);
+    *ports.reconcile_action.lock().unwrap() = "NOOP".to_string();
+    *ports.reconcile_cursor.lock().unwrap() = Some(0);
+    *ports.reconcile_generation.lock().unwrap() = Some(2);
+    *ports.latest.lock().unwrap() = None;
+
+    start(&runtime, &ports, StartRestore::NewAttempt).await;
+    let operation = wait_for_phase(&runtime, RestorePhase::WaitingForSnapshot).await;
+    assert_eq!(operation.phase, RestorePhase::WaitingForSnapshot);
+    assert_eq!(
+        ports.reconcile_args.lock().unwrap().as_slice(),
+        &[(Some(50), Some(1))]
+    );
+    assert_eq!(ports.resumed.load(Ordering::SeqCst), 0);
 }

@@ -796,7 +796,9 @@
     "ofxNoStatement": "لا يحتوي ملف OFX هذا على كشف حساب مصرفي أو بطاقة ائتمان لاستيراده.",
     "ofxNoTransactions": "لا يحتوي كشف OFX هذا على معاملات.",
     "recentAuthRequired": "سجّل الدخول مرة أخرى لإكمال هذا التحديث الأمني.",
-    "signingKeyAlreadyBound": "هذا الجهاز مرتبط بالفعل بمفتاح توقيع."
+    "signingKeyAlreadyBound": "هذا الجهاز مرتبط بالفعل بمفتاح توقيع.",
+    "signingKeyInvalid": "فشل التحقق من مفتاح توقيع الجهاز.",
+    "pairingSignatureInvalid": "فشل التحقق من توقيع الاقتران. ابدأ الاقتران مرة أخرى."
   },
   "image": {
     "title_asset": "شعار الأصل",

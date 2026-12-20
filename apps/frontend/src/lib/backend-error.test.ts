@@ -56,6 +56,8 @@ describe("public backend errors", () => {
     "BACKUP_MANUAL_LIMIT",
     "RECENT_AUTH_REQUIRED",
     "SIGNING_KEY_ALREADY_BOUND",
+    "SIGNING_KEY_INVALID",
+    "PAIRING_SIGNATURE_INVALID",
   ])("preserves reviewed backup and security codes without private suffixes (%s)", (code) => {
     for (const payload of [
       code,

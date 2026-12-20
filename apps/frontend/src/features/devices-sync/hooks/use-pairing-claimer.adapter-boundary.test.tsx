@@ -335,6 +335,37 @@ describe("usePairingClaimer real Tauri and Web adapter error boundaries", () => 
         message: "This device already has a signing key bound.",
       }),
     ],
+    ["tauri" as const, "bind_device_signing_key", "SIGNING_KEY_INVALID", "SIGNING_KEY_INVALID"],
+    [
+      "web" as const,
+      "bind_device_signing_key",
+      "SIGNING_KEY_INVALID",
+      JSON.stringify({
+        errorCode: "SIGNING_KEY_INVALID",
+        message: "Device signing key verification failed.",
+      }),
+    ],
+    [
+      "tauri" as const,
+      "bind_device_signing_key",
+      "SECRET_STORE_UNAVAILABLE",
+      "SECRET_STORE_UNAVAILABLE",
+    ],
+    [
+      "web" as const,
+      "bind_device_signing_key",
+      "SECRET_STORE_UNAVAILABLE",
+      JSON.stringify({
+        errorCode: "SECRET_STORE_UNAVAILABLE",
+        message: "Secure credential storage is unavailable or full.",
+      }),
+    ],
+    [
+      "tauri" as const,
+      "claim_pairing_session",
+      "PAIRING_SIGNATURE_INVALID",
+      "PAIRING_SIGNATURE_INVALID",
+    ],
   ])(
     "%s adapter preserves %s (%s) as a typed BackendError without collapsing to internal_error",
     async (mode, command, expectedCode, payload) => {

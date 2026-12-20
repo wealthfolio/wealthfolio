@@ -717,7 +717,9 @@
     "ofxNoStatement": "이 OFX 파일에는 가져올 은행 계좌나 신용카드 명세서가 없습니다.",
     "ofxNoTransactions": "이 OFX 명세서에는 거래가 없습니다.",
     "recentAuthRequired": "이 보안 업데이트를 완료하려면 다시 로그인하세요.",
-    "signingKeyAlreadyBound": "이 기기에는 이미 서명 키가 연결되어 있습니다."
+    "signingKeyAlreadyBound": "이 기기에는 이미 서명 키가 연결되어 있습니다.",
+    "signingKeyInvalid": "기기 서명 키 확인에 실패했습니다.",
+    "pairingSignatureInvalid": "페어링 서명 확인에 실패했습니다. 페어링을 다시 시작하세요."
   },
   "image": {
     "title_asset": "자산 로고",

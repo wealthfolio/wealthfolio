@@ -728,7 +728,9 @@
     "ofxNoStatement": "此 OFX 檔案中沒有可匯入的銀行帳戶或信用卡對帳單。",
     "ofxNoTransactions": "此 OFX 對帳單中沒有交易。",
     "recentAuthRequired": "請重新登入以完成此安全性更新。",
-    "signingKeyAlreadyBound": "此裝置已綁定簽章金鑰。"
+    "signingKeyAlreadyBound": "此裝置已綁定簽章金鑰。",
+    "signingKeyInvalid": "裝置簽章金鑰驗證失敗。",
+    "pairingSignatureInvalid": "配對簽章驗證失敗，請重新開始配對。"
   },
   "image": {
     "title_asset": "資產 Logo",

@@ -316,7 +316,7 @@ impl TokenLifecycleState {
             .try_fold(false, |found, key| {
                 store
                     .get_secret(key)
-                    .map(|value| found || value.is_some())
+                    .map(|value| found || value.map(zeroize::Zeroizing::new).is_some())
                     .map_err(|e| e.to_string())
             })?;
         let changed = changed || unverified_existing_state;
