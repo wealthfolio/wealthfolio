@@ -2,8 +2,8 @@ use serde::{Deserialize, Serialize};
 
 use super::engine::{
     annual_expenses_at_year, bounded_inflation_factor, end_of_year_value_of_monthly_contributions,
-    plan_accumulation_return, plan_income_at_age, plan_retirement_return, project_retirement,
-    project_retirement_with_mode_cached, required_capital_for, resolve_plan_dc_payouts,
+    plan_accumulation_return, plan_income_by_stream_at_retirement, plan_retirement_return,
+    project_retirement, project_retirement_with_mode_cached, required_capital_for,
     RequiredCapitalCache,
 };
 use super::model::{
@@ -364,6 +364,7 @@ pub struct BudgetBreakdown {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct BudgetStreamItem {
+    pub stream_id: String,
     pub label: String,
     pub monthly_amount: f64,
     pub percentage_of_budget: f64,
@@ -409,48 +410,27 @@ fn compute_budget_breakdown(plan: &RetirementPlan, retirement_age: u32) -> Budge
     );
     let total_monthly_budget = annual_budget / 12.0;
 
-    let resolved = resolve_plan_dc_payouts(
-        &plan.income_streams,
-        plan.personal.current_age,
-        retirement_age,
-        plan_accumulation_return(plan),
-    );
-
-    let mut income_streams = Vec::new();
-    let total_income_monthly = plan_income_at_age(
-        &plan.income_streams,
-        &resolved,
-        retirement_age,
-        years_from_now,
-        plan.investment.inflation_rate,
-    ) / 12.0;
-    for s in &plan.income_streams {
-        if s.start_age <= retirement_age {
-            let base_monthly = resolved
-                .get(&s.id)
-                .copied()
-                .unwrap_or(s.monthly_amount.unwrap_or(0.0));
-            let annual = if let Some(r) = s.annual_growth_rate {
-                base_monthly * 12.0 * (1.0 + r).powi(years_from_now as i32)
-            } else if s.adjust_for_inflation {
-                base_monthly
-                    * 12.0
-                    * (1.0 + plan.investment.inflation_rate).powi(years_from_now as i32)
-            } else {
-                base_monthly * 12.0
-            };
-            let monthly = annual / 12.0;
-            income_streams.push(BudgetStreamItem {
-                label: s.label.clone(),
-                monthly_amount: monthly,
-                percentage_of_budget: if total_monthly_budget > 0.0 {
-                    monthly / total_monthly_budget
-                } else {
-                    0.0
-                },
-            });
-        }
-    }
+    let income_streams: Vec<BudgetStreamItem> =
+        plan_income_by_stream_at_retirement(plan, retirement_age)
+            .into_iter()
+            .map(|(stream, annual_income)| {
+                let monthly_amount = annual_income / 12.0;
+                BudgetStreamItem {
+                    stream_id: stream.id.clone(),
+                    label: stream.label.clone(),
+                    monthly_amount,
+                    percentage_of_budget: if total_monthly_budget > 0.0 {
+                        monthly_amount / total_monthly_budget
+                    } else {
+                        0.0
+                    },
+                }
+            })
+            .collect();
+    let total_income_monthly: f64 = income_streams
+        .iter()
+        .map(|stream| stream.monthly_amount)
+        .sum();
 
     // Portfolio withdrawal is gross (includes tax drag)
     let net_gap_annual = (total_monthly_budget - total_income_monthly).max(0.0) * 12.0;
@@ -490,19 +470,10 @@ fn compute_target_reconciliation(
         years_to_target,
         plan.investment.inflation_rate,
     );
-    let resolved = resolve_plan_dc_payouts(
-        &plan.income_streams,
-        plan.personal.current_age,
-        retirement_age,
-        plan_accumulation_return(plan),
-    );
-    let annual_income_nominal = plan_income_at_age(
-        &plan.income_streams,
-        &resolved,
-        retirement_age,
-        years_to_target,
-        plan.investment.inflation_rate,
-    );
+    let annual_income_nominal: f64 = plan_income_by_stream_at_retirement(plan, retirement_age)
+        .iter()
+        .map(|(_, income)| income)
+        .sum();
     let net_gap_nominal = (planned_expenses_nominal - annual_income_nominal).max(0.0);
     let (gross_withdrawal_nominal, taxes_nominal) =
         compute_gross_withdrawal(net_gap_nominal, &plan.tax, retirement_age);
@@ -1126,6 +1097,47 @@ mod tests {
             ..snap
         };
         assert!(has_material_spending_shortfall(&material));
+    }
+
+    #[test]
+    fn budget_breakdown_shows_what_each_fund_still_pays_at_retirement() {
+        let fund = |id: &str, start_age, payout_mode| RetirementIncomeStream {
+            id: id.into(),
+            label: "Pension".into(),
+            stream_type: StreamKind::DefinedContribution,
+            start_age,
+            adjust_for_inflation: true,
+            annual_growth_rate: None,
+            monthly_amount: None,
+            linked_account_id: None,
+            current_value: Some(120_000.0),
+            monthly_contribution: None,
+            accumulation_return: Some(0.0),
+            payout_rate: Some(0.25),
+            payout_mode,
+            post_payout_return: Some(0.0),
+        };
+        let mut plan = base_plan();
+        // Paid out from 45, so empty well before the target age of 55.
+        plan.income_streams = vec![
+            fund("emptied", 45, Some(PayoutMode::Drawdown)),
+            fund("annuity", 55, None),
+        ];
+
+        let overview = compute_retirement_overview(&plan, 5_000_000.0, "traditional", AS_OF);
+        let streams = &overview.budget_breakdown.income_streams;
+        assert_eq!(streams.len(), 2);
+        assert_eq!(streams[0].stream_id, "emptied");
+        assert_eq!(streams[0].monthly_amount, 0.0);
+        assert_eq!(streams[1].stream_id, "annuity");
+        assert!((streams[1].monthly_amount - 2_500.0).abs() < 1e-6);
+
+        let at_retirement = overview.trajectory.iter().find(|p| p.age == 55).unwrap();
+        assert!((at_retirement.annual_income - 30_000.0).abs() < 1e-6);
+        assert!(
+            (overview.target_reconciliation.annual_income_nominal - 30_000.0).abs() < 1e-6,
+            "the target uses the income the projection pays"
+        );
     }
 
     #[test]

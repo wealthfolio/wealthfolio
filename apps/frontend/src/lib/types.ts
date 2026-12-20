@@ -3114,6 +3114,7 @@ export interface BudgetBreakdown {
 }
 
 export interface BudgetStreamItem {
+  streamId: string;
   label: string;
   monthlyAmount: number;
   percentageOfBudget: number;
