@@ -211,7 +211,10 @@ pub fn run_monte_carlo_with_mode_and_seed(
             let ending_portfolio = buckets.total();
             let portfolio_survived = ending_portfolio > 0.0;
             let survived = essential_funded_every_year && portfolio_survived && in_fire;
-            (path, survived, sim_fi_age)
+            // A FIRE path that never got to retire did not reach it.
+            let fi_age =
+                sim_fi_age.filter(|_| in_fire || matches!(mode, RetirementTimingMode::Traditional));
+            (path, survived, fi_age)
         })
         .collect();
 

@@ -149,12 +149,11 @@ it("does not claim FIRE is reached when the plan never gets to retire", () => {
   renderOverview(null, null, {
     status: "off_track",
     successStatus: "shortfall",
-    fiAge: 30,
+    fiAge: null,
     retirementStartAge: null,
     netFireTarget: 90_000,
   });
   expect(screen.queryByText("FI reached")).not.toBeInTheDocument();
-  expect(screen.getByRole("heading", { level: 1 })).not.toHaveTextContent("age 30");
   expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("age 90");
 });
 

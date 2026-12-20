@@ -799,19 +799,15 @@ pub fn compute_retirement_overview_with_mode(
 
     // If not funded at goal age, find the earliest age at which FI would be reached
     // by scanning accumulation-only (no forced retirement).
-    let suggested_age = if !funded_at_goal_age {
+    // A FIRE projection already waits for that age, so one that never retires has none.
+    let never_retires =
+        matches!(mode, RetirementTimingMode::Fire) && retirement_start_age.is_none();
+    let suggested_age = if !funded_at_goal_age && !never_retires {
         find_fi_age_accumulation_only(plan, current_portfolio, &mut required_capital_cache)
     } else {
         None
     };
-    // Being funded for a moment is not enough: a FIRE plan that never gets to retire
-    // has not reached it.
-    let effective_fi_age =
-        if matches!(mode, RetirementTimingMode::Fire) && retirement_start_age.is_none() {
-            None
-        } else {
-            fi_age.or(suggested_age)
-        };
+    let effective_fi_age = fi_age.or(suggested_age);
     let eventually_reaches_fi = effective_fi_age.is_some();
     let success_status = if !required_capital_reachable {
         "shortfall"
@@ -1136,7 +1132,8 @@ mod tests {
 
         let overview = compute_retirement_overview(&plan, portfolio, "fire", AS_OF);
 
-        assert_eq!(overview.fi_age, Some(30));
+        assert_eq!(overview.fi_age, None);
+        assert_eq!(overview.suggested_goal_age_if_unchanged, None);
         assert_eq!(overview.retirement_start_age, None);
         assert_eq!(overview.status, "off_track");
         assert!(!overview.eventually_reaches_fi);
