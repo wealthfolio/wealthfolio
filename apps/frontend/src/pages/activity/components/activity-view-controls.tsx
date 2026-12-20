@@ -232,10 +232,8 @@ export function ActivityViewControls({
           options={statusOptions}
           selectedValues={new Set(statusFilter === "all" ? [] : [statusFilter])}
           onFilterChange={(values: Set<string>) => {
-            const selected = Array.from(values);
-            onStatusFilterChange(
-              selected.length === 0 ? "all" : (selected[0] as ActivityStatusFilter),
-            );
+            // One status at a time: the newest choice, last in the set, replaces the old one.
+            onStatusFilterChange((Array.from(values).at(-1) ?? "all") as ActivityStatusFilter);
           }}
         />
 
