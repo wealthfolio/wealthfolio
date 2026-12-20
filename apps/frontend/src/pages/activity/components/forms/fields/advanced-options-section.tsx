@@ -1,7 +1,8 @@
 import { useState, useMemo, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import { useFormContext, useWatch, type FieldPath, type FieldValues } from "react-hook-form";
+import { get, useFormContext, useWatch, type FieldPath, type FieldValues } from "react-hook-form";
 import { cn } from "@/lib/utils";
+import { usePersistentState } from "@/hooks/use-persistent-state";
 import {
   Collapsible,
   CollapsibleContent,
@@ -25,6 +26,10 @@ import { Icons } from "@wealthfolio/ui/components/ui/icons";
 import { Button } from "@wealthfolio/ui/components/ui/button";
 import { localizeActivitySubtypeName } from "@/lib/activity-utils";
 import { SUBTYPES_BY_ACTIVITY_TYPE, type ActivityType } from "@/lib/constants";
+
+function hasText(value: unknown): value is string {
+  return typeof value === "string" && value.trim().length > 0;
+}
 
 interface AdvancedOptionsSectionProps<TFieldValues extends FieldValues = FieldValues> {
   /** Field name for the currency value */
@@ -88,9 +93,26 @@ export function AdvancedOptionsSection<TFieldValues extends FieldValues = FieldV
 }: AdvancedOptionsSectionProps<TFieldValues>) {
   const { t } = useTranslation(["activity"]);
   const isMobile = variant === "mobile";
-  const [isOpen, setIsOpen] = useState(defaultOpen);
-  const { control } = useFormContext<TFieldValues>();
+  const [rememberedOpen, setRememberedOpen] = usePersistentState(
+    "activity-advanced-options-open",
+    defaultOpen,
+  );
+  const {
+    control,
+    formState: { defaultValues },
+  } = useFormContext<TFieldValues>();
+  // A manual close applies to this form's starting values; content opens it again on the next edit.
+  const [dismissedDefaults, setDismissedDefaults] = useState<typeof defaultValues>();
   const triggerTitle = title ?? t("activity:form.advanced_options");
+
+  const hasContent =
+    Boolean(children) &&
+    [
+      get(defaultValues, "description"),
+      get(defaultValues, "comment"),
+      get(defaultValues, "notes"),
+    ].some(hasText);
+  const isOpen = rememberedOpen || (hasContent && dismissedDefaults !== defaultValues);
 
   const watchedCurrency = useWatch({
     control,
@@ -298,7 +320,10 @@ export function AdvancedOptionsSection<TFieldValues extends FieldValues = FieldV
   return (
     <Collapsible
       open={isOpen}
-      onOpenChange={setIsOpen}
+      onOpenChange={(open) => {
+        setDismissedDefaults(open ? undefined : defaultValues);
+        setRememberedOpen(open);
+      }}
       className={cn(
         "w-full",
         dashed && "border-border rounded-lg border border-dashed px-4 py-1",
