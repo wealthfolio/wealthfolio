@@ -920,16 +920,21 @@ describe("SpendingTransactionsTab approve", () => {
     );
   });
 
-  // A filter change while approving clears the selection; rows that then
-  // fail must not come back selected, or a bulk Delete would include rows
-  // no longer shown.
-  it("keeps a failed row selected only if it still is", async () => {
+  // Approving takes only the approved rows out of the selection. Failed rows
+  // stay selected only if they still were: a filter change meanwhile cleared
+  // the selection, and a bulk Delete must not reach rows no longer shown.
+  it("deselects only the rows it approved", async () => {
     const { container, options } = mount();
     const list = container.querySelector(".group\\/list");
     const failed = { status: "rejected", reason: new Error("x") } as const;
+    const ok = { status: "fulfilled", value: {} } as const;
 
     (await screen.findByTestId("select-out-1")).click();
     await waitFor(() => expect(list).toHaveAttribute("data-selecting"));
+    // Another row approved from its menu leaves the selection alone.
+    act(() => options.onSuccess([ok], [reviewRow("other-1", ActivityStatus.POSTED)]));
+    expect(list).toHaveAttribute("data-selecting");
+    // A failed row stays; a hidden one does not come back.
     act(() =>
       options.onSuccess(
         [failed, failed],
@@ -937,10 +942,8 @@ describe("SpendingTransactionsTab approve", () => {
       ),
     );
     expect(mocks.bulkProps?.selectedCount).toBe(1);
-
-    screen.getByTestId("select-out-1").click();
-    await waitFor(() => expect(list).not.toHaveAttribute("data-selecting"));
-    act(() => options.onSuccess([failed], [reviewRow("out-1", ActivityStatus.POSTED)]));
+    // An approved row leaves it.
+    act(() => options.onSuccess([ok], [reviewRow("out-1", ActivityStatus.POSTED)]));
     expect(list).not.toHaveAttribute("data-selecting");
   });
 
