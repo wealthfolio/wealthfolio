@@ -1,4 +1,4 @@
-import { render, waitFor } from "@testing-library/react";
+import { act, render, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { entityImageRegistry } from "@/lib/entity-image-registry";
@@ -96,6 +96,15 @@ describe("AccountTypeIconTile", () => {
       entityImageRegistry.setIndex([logo("platform", "IBKR")]);
       prime("platform", "IBKR");
       expect(imageSrc(view())).toBe("data:image/png;base64,IBKR");
+      expect(requested).toEqual([]);
+    });
+
+    it("shows the account type icon, and does not request it, while an uploaded logo loads", async () => {
+      entityImageRegistry.setIndex([logo("platform", "IBKR")]);
+      const container = view();
+      expect(container.querySelector("svg")).not.toBeNull();
+      act(() => prime("platform", "IBKR"));
+      await waitFor(() => expect(imageSrc(container)).toBe("data:image/png;base64,IBKR"));
       expect(requested).toEqual([]);
     });
 

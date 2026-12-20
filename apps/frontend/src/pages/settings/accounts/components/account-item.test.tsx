@@ -4,7 +4,7 @@ import { MemoryRouter } from "react-router-dom";
 import { describe, expect, it, vi } from "vitest";
 import { AccountItem } from "./account-item";
 
-const useAccountImage = vi.hoisted(() => vi.fn());
+const useAccountImage = vi.hoisted(() => vi.fn(() => ({})));
 vi.mock("@/lib/entity-image-registry", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/entity-image-registry")>()),
   useAccountImage,

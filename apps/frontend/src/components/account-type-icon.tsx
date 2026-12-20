@@ -43,8 +43,8 @@ export function AccountTypeIconTile({
   brokerLogo?: string;
   className?: string;
 }) {
-  const image = useAccountImage(accountId, platformId);
-  if (image) {
+  const uploaded = useAccountImage(accountId, platformId);
+  if (uploaded.dataUri) {
     return (
       <span
         data-slot="icon-tile"
@@ -54,12 +54,12 @@ export function AccountTypeIconTile({
         )}
         aria-hidden="true"
       >
-        <img src={image} alt="" className="size-full object-contain" />
+        <img src={uploaded.dataUri} alt="" className="size-full object-contain" />
       </span>
     );
   }
   const TileIcon = getAccountTypeIcon(accountType);
-  if (brokerLogo) {
+  if (brokerLogo && !uploaded.ref) {
     return (
       <LogoAvatar
         brokerLogo={brokerLogo}
