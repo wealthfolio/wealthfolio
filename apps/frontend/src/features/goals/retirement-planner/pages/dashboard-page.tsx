@@ -37,11 +37,11 @@ import {
   coverageTimingLabel,
   deriveRetirementReadiness,
   incomeAgeRangeLabel,
+  coverageIncomeNominalAtPoint,
   incomeStreamMonthlyAmount,
   isIncomeActiveAtAge,
   modeLabel,
   projectedAnnualExpenseNominalAtAge,
-  projectedAnnualIncomeNominalAtAge,
   resolveCoverageAnnualNominalValues,
   resolveFundedProgress,
   resolvePortfolioDrawRate,
@@ -395,17 +395,7 @@ export default function DashboardPage({
           0,
           pt.plannedExpenses ?? projectedAnnualExpenseNominalAtAge(plan, pt.age),
         );
-        const retirementIncomeAvailable = Math.max(
-          0,
-          pt.phase === "fire"
-            ? pt.annualIncome
-            : projectedAnnualIncomeNominalAtAge(
-                plan,
-                pt.age,
-                coverageStartAge,
-                retirementOverview.incomeStreamExhaustion,
-              ),
-        );
+        const retirementIncomeAvailable = Math.max(0, coverageIncomeNominalAtPoint(plan, pt));
         const portfolioWithdrawalAvailable =
           pt.phase === "fire" ? Math.max(0, pt.netWithdrawalFromPortfolio) : 0;
         const retirementIncome = Math.min(plannedSpending, retirementIncomeAvailable);
@@ -425,13 +415,7 @@ export default function DashboardPage({
           taxes: scaleForModeAtAge(Math.max(0, pt.annualTaxes ?? 0), pt.age),
         };
       });
-  }, [
-    plan,
-    retirementOverview?.trajectory,
-    retirementOverview?.incomeStreamExhaustion,
-    scaleForModeAtAge,
-    t,
-  ]);
+  }, [plan, retirementOverview?.trajectory, scaleForModeAtAge, t]);
 
   const coverageProjectionTicks = useMemo(() => {
     if (coverageProjectionData.length === 0) return [];

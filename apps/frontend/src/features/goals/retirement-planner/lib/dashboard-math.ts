@@ -99,13 +99,11 @@ export function projectedAnnualIncomeNominalAtAge(
   plan: RetirementPlan,
   age: number,
   retirementAge: number,
-  exhaustion: { streamId: string; exhaustedAge: number }[] = [],
 ) {
   const yearsFromNow = Math.max(0, age - plan.personal.currentAge);
 
   return plan.incomeStreams.reduce((sum, stream) => {
     if (age < stream.startAge) return sum;
-    if (exhaustion.some((e) => e.streamId === stream.id && age > e.exhaustedAge)) return sum;
 
     // A fund's payout is a share of its balance at the start age, so it grows from there.
     const growthYears =
@@ -132,6 +130,26 @@ export function projectedAnnualIncomeNominalAtAge(
     }
     return sum + annual;
   }, 0);
+}
+
+/** Income in one projected year, estimating what would be paid if retirement is delayed. */
+export function coverageIncomeNominalAtPoint(
+  plan: RetirementPlan,
+  point: { age: number; phase: string; annualIncome: number },
+) {
+  if (point.phase === "fire") return point.annualIncome;
+  // Until retirement the projection only records what drawdown funds really paid.
+  const incomeStreams = plan.incomeStreams.filter(
+    (s) => !(s.streamType === "dc" && s.payoutMode === "drawdown"),
+  );
+  return (
+    point.annualIncome +
+    projectedAnnualIncomeNominalAtAge(
+      { ...plan, incomeStreams },
+      point.age,
+      plan.personal.targetRetirementAge,
+    )
+  );
 }
 
 export function incomeStreamMonthlyAmount(plan: RetirementPlan, stream: RetirementIncomeStream) {
@@ -207,8 +225,8 @@ export function resolveCoverageAnnualNominalValues({
   const snapshotSpending =
     snapshot?.plannedExpenses ?? (snapshot?.phase === "fire" ? snapshot.annualExpenses : undefined);
   const snapshotIncome = snapshot?.phase === "fire" ? snapshot.annualIncome : undefined;
-  const snapshotPortfolioGap =
-    snapshot?.phase === "fire" ? snapshot.netWithdrawalFromPortfolio : undefined;
+  // Zero while still accumulating: a plan that never retires draws nothing.
+  const snapshotPortfolioGap = snapshot?.netWithdrawalFromPortfolio;
   const snapshotGrossWithdrawal = snapshot?.phase === "fire" ? snapshot.grossWithdrawal : undefined;
   const snapshotTaxes = snapshot?.phase === "fire" ? snapshot.annualTaxes : undefined;
 

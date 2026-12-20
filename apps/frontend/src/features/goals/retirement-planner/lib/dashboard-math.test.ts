@@ -5,6 +5,7 @@ import {
   netAnnualReturn,
   payoutPhaseReturn,
   planAccumulationReturn,
+  coverageIncomeNominalAtPoint,
   projectedAnnualIncomeNominalAtAge,
   resolveCoverageAnnualNominalValues,
   resolveFundedProgress,
@@ -207,11 +208,37 @@ describe("retirement dashboard math", () => {
     ).toBeCloseTo(7_200, 6);
   });
 
-  it("stops counting a drawdown fund once it has run out", () => {
+  it("does not count on a portfolio that never starts paying", () => {
+    expect(
+      resolveCoverageAnnualNominalValues({
+        snapshot: { phase: "accumulation", annualExpenses: 0, netWithdrawalFromPortfolio: 0 },
+        totalMonthlyBudget: 3_000,
+        fallbackMonthlyIncome: 1_000,
+        effectiveTaxRate: 0.15,
+      }),
+    ).toEqual({
+      annualSpendingNominal: 36_000,
+      annualIncomeNominal: 12_000,
+      annualPortfolioGapNominal: 0,
+      annualGrossWithdrawalNominal: 0,
+      annualEstimatedTaxesNominal: 0,
+    });
+  });
+
+  it("counts what a drawdown fund really paid before a delayed retirement", () => {
     const plan = planWithFund({ payoutMode: "drawdown", payoutRate: 0.1 });
-    const exhaustion = [{ streamId: plan.incomeStreams[0].id, exhaustedAge: 74 }];
-    expect(projectedAnnualIncomeNominalAtAge(plan, 74, 65, exhaustion)).toBeGreaterThan(0);
-    expect(projectedAnnualIncomeNominalAtAge(plan, 75, 65, exhaustion)).toBe(0);
+    plan.incomeStreams.push({
+      id: "db",
+      label: "Pension",
+      streamType: "db",
+      startAge: 65,
+      adjustForInflation: false,
+      monthlyAmount: 1_000,
+    });
+    const lastPayout = { age: 74, phase: "accumulation", annualIncome: 4_000 };
+    expect(coverageIncomeNominalAtPoint(plan, lastPayout)).toBe(16_000);
+    expect(coverageIncomeNominalAtPoint(plan, { ...lastPayout, annualIncome: 0 })).toBe(12_000);
+    expect(coverageIncomeNominalAtPoint(plan, { ...lastPayout, phase: "fire" })).toBe(4_000);
   });
 
   it.each(["annuity", "drawdown"] as const)(
