@@ -858,13 +858,15 @@ export const SpendingTransactionsTab = forwardRef<SpendingTransactionsTabHandle>
         if (ok > 0) toast.success(t("spending:txTab.approvedCount", { count: ok }));
         if (failed > 0) toast.error(t("spending:txTab.approveFailedCount", { count: failed }));
         // As after Delete, the selection clears, except the rows that failed,
-        // which stay selected to try again.
+        // which stay selected to try again if they still are: a filter change
+        // meanwhile cleared the selection, and must not bring hidden rows back.
         setSelectedRowIds(
-          new Set(
-            approved
-              .filter((_, i) => results[i]?.status === "rejected")
-              .map((row) => row.activity.id),
-          ),
+          (prev) =>
+            new Set(
+              approved
+                .filter((row, i) => results[i]?.status === "rejected" && prev.has(row.activity.id))
+                .map((row) => row.activity.id),
+            ),
         );
       },
     });
