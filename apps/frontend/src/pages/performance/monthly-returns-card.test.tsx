@@ -357,6 +357,25 @@ describe("MonthlyReturns", () => {
     expect(row(2026)).not.toHaveAttribute("data-state");
   });
 
+  // WebKit places a row's absolute ::after against an outer box, so the band
+  // covered the page around the table (#3061). Each cell draws its piece instead.
+  it("draws the row band in the cells, not as an absolute layer on the row", async () => {
+    await setup(brokerage);
+    comeNear();
+    await screen.findByRole("table");
+
+    expect(row(2026).className).not.toMatch(/after:/);
+    const cells = Array.from(row(2026).children);
+    expect(cells).toHaveLength(14);
+    for (const cell of cells) {
+      expect(cell).toHaveClass(
+        "relative",
+        "before:absolute",
+        "group-data-[state=selected]:before:bg-muted",
+      );
+    }
+  });
+
   it("marks a bar that is cut short, and says what the mark means", async () => {
     const factors = [1.02, 0.98, 1.03, 1.02, 0.97, 1.04, 1.01, 1.02, 0.98, 1.03, 1.02, 6.5];
     let factor = 1;
