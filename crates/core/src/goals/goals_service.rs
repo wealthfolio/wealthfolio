@@ -363,8 +363,8 @@ pub fn validate_retirement_plan(plan: &RetirementPlan) -> Result<()> {
     if p.current_age >= p.planning_horizon_age {
         return invalid_input("Current age must be less than planning horizon");
     }
-    if p.target_retirement_age <= p.current_age {
-        return invalid_input("Target retirement age must be after current age");
+    if p.target_retirement_age < p.current_age {
+        return invalid_input("Target retirement age must not be before current age");
     }
     if p.target_retirement_age > p.planning_horizon_age {
         return invalid_input("Target retirement age must be before planning horizon");
@@ -2006,6 +2006,13 @@ mod tests {
         tax.early_withdrawal_penalty_rate = Some(0.0);
         plan.personal.planning_horizon_age = 62;
         validate_retirement_plan(&plan).expect("a plan may end before the penalty age");
+
+        // Retiring now is a plan; a target already behind you is not.
+        let mut plan = valid_retirement_plan();
+        plan.personal.target_retirement_age = plan.personal.current_age;
+        validate_retirement_plan(&plan).expect("a plan may retire now");
+        plan.personal.target_retirement_age -= 1;
+        assert!(validate_retirement_plan(&plan).is_err());
     }
 
     #[test]
