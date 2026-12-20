@@ -112,8 +112,9 @@ function comeNear() {
   act(() => intersect.forEach((enter) => enter()));
 }
 
+/** Found by its year's button: looking a row up by name reads every cell in the table. */
 function row(year: number) {
-  return screen.getByRole("row", { name: new RegExp(`^${year}`) });
+  return screen.getByRole("button", { name: new RegExp(`^${year}`) }).closest("tr")!;
 }
 
 describe("MonthlyReturns", () => {
