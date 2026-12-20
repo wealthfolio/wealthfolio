@@ -114,6 +114,14 @@ describe("HeatmapCellSheet spending subtotals", () => {
     expect(amountOf("Card tax")).toHaveTextContent("−");
   });
 
+  it("names an untitled row by the type the user gave it", () => {
+    renderSheet([
+      activity("x", { notes: "", activityType: "DEPOSIT", activityTypeOverride: "WITHDRAWAL" }),
+    ]);
+
+    expect(screen.getByText("withdrawal")).toBeInTheDocument();
+  });
+
   it("titles a row with its description, its note, or its type when both are blank", () => {
     renderSheet([
       activity("a", { description: "CARD TESCO 3021", notes: "Weekly shop" }),

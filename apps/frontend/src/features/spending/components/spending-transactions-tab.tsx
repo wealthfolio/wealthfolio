@@ -831,24 +831,30 @@ export const SpendingTransactionsTab = forwardRef<SpendingTransactionsTabHandle>
 
     // Approving clears the review flag and posts a draft, as the grid's
     // Approve does. Only the review fields are sent: an update that leaves a
-    // field out keeps what is stored.
+    // field out keeps what is stored. Like any save, it goes through the
+    // split review, so a row that changed since the list loaded cannot lose
+    // its splits without asking.
     const approveMutation = useMutation({
-      mutationFn: (approved: TransactionRowVM[]) =>
-        Promise.allSettled(
-          approved.map(({ activity: a }) =>
-            updateActivity({
-              id: a.id,
-              accountId: a.accountId,
-              // The type the row shows: a synced row keeps its source type and
-              // holds the user's as an override, which the source type undoes.
-              activityType: getEffectiveCashActivityType(a),
-              activityDate: a.activityDate,
-              currency: a.currency,
-              needsReview: false,
-              ...(a.status === ActivityStatus.DRAFT ? { status: ActivityStatus.POSTED } : {}),
-            }),
-          ),
-        ),
+      mutationFn: async (approved: TransactionRowVM[]) => {
+        const reviewed = await reviewEdits(
+          approved.map(({ activity: a }) => ({
+            id: a.id,
+            accountId: a.accountId,
+            // The type the row shows: a synced row keeps its source type and
+            // holds the user's as an override, which the source type undoes.
+            activityType: getEffectiveCashActivityType(a),
+            activityDate: a.activityDate,
+            currency: a.currency,
+            needsReview: false,
+            ...(a.status === ActivityStatus.DRAFT ? { status: ActivityStatus.POSTED } : {}),
+          })),
+        );
+        return Promise.allSettled(reviewed.map((update) => updateActivity(update)));
+      },
+      onError: (error, approved) => {
+        if (!isActivityEditCancelled(error))
+          toast.error(t("spending:txTab.approveFailedCount", { count: approved.length }));
+      },
       onSuccess: (results, approved) => {
         invalidateSpendingCaches(qc);
         qc.invalidateQueries({ queryKey: [QueryKeys.ACTIVITIES] });

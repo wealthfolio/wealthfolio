@@ -236,10 +236,8 @@ export function HeatmapCellSheet({
                       const account = accountById.get(it.accountId);
                       const amt = parseFloat(it.amount ?? "0");
                       const safeAmt = Number.isFinite(amt) ? amt : 0;
-                      const isOutflow = isCashActivityOutflow(
-                        getEffectiveCashActivityType(it),
-                        account?.accountType,
-                      );
+                      const activityType = getEffectiveCashActivityType(it);
+                      const isOutflow = isCashActivityOutflow(activityType, account?.accountType);
                       const isOutlier =
                         isOutflow && stats.median > 0 && safeAmt >= stats.median * 3;
                       const texts = activityTexts(it.description, it.notes);
@@ -254,7 +252,7 @@ export function HeatmapCellSheet({
                               <span className="text-foreground truncate text-sm leading-tight font-medium">
                                 {it.payee?.name || texts.description || texts.note || (
                                   <span className="text-muted-foreground italic">
-                                    {it.activityType.toLowerCase()}
+                                    {activityType.toLowerCase()}
                                   </span>
                                 )}
                               </span>
