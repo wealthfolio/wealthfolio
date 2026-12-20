@@ -1,12 +1,14 @@
 import { randomBytes } from "node:crypto";
 import { constants } from "node:fs";
-import { copyFile, mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
-import { basename, dirname, join } from "node:path";
+import { copyFile, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const ENV_PATH = join(dirname(fileURLToPath(import.meta.url)), "..", ".env.web");
 const SECRET_KEY_NAMES = ["WF_SECRET_KEY", "WF_SECRET_KEY_FILE"];
 const SECRET_KEY_FILENAME = "secret.key";
+const KEEP_RUNS_MS = 3 * 24 * 60 * 60 * 1000;
+const RUN_DIRECTORY = /^app-testing-(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})Z-\w{6}$/;
 
 const pad = (value) => String(value).padStart(2, "0");
 
@@ -60,6 +62,21 @@ export const prepareE2eEnvContent = (content, dataDirectory) => {
   return updated;
 };
 
+// Every run leaves its data directory behind, so it can be inspected after a failure.
+const removeOldRuns = async (dbRoot, inUse) => {
+  for (const entry of await readdir(dbRoot, { withFileTypes: true })) {
+    const created = entry.isDirectory() && entry.name.match(RUN_DIRECTORY);
+    if (!created) continue;
+    const [year, month, ...rest] = created.slice(1).map(Number);
+    const age = Date.now() - Date.UTC(year, month - 1, ...rest);
+    const directory = join(dbRoot, entry.name);
+    if (age < KEEP_RUNS_MS || directory === inUse) continue;
+    await rm(directory, { recursive: true, force: true }).catch((error) =>
+      console.warn(`Could not remove ${directory}: ${error.message}`),
+    );
+  }
+};
+
 export const prepE2eEnv = async ({ envPath = ENV_PATH, env = process.env } = {}) => {
   let content;
   try {
@@ -72,6 +89,8 @@ export const prepE2eEnv = async ({ envPath = ENV_PATH, env = process.env } = {})
   }
   const dbRoot = join(dirname(envPath), "db");
   await mkdir(dbRoot, { recursive: true });
+  // A server started before this run may still use the directory .env.web names.
+  await removeOldRuns(dbRoot, resolve(dirname(envPath), getEnvValue(content, "WF_DATA_DIR")));
   const dataDirectory = await mkdtemp(join(dbRoot, `app-testing-${getTimestamp()}-`));
   let updated = prepareE2eEnvContent(content, dataDirectory);
   // A key file from an earlier run belongs to that run's data directory, which may be gone.

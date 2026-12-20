@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { copyFile, mkdtemp, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -80,6 +80,30 @@ test("a fresh checkout gets .env.web from the example and a throwaway secret key
     const next = await readValues(envPath);
     assert.notEqual(next.WF_SECRET_KEY_FILE, keyFile);
     assert.equal(next.WF_SECRET_KEY_FILE, join(next.WF_DATA_DIR, "secret.key"));
+  });
+});
+
+test("removes old runs, and keeps recent ones, the one in use and everything else", async () => {
+  await withRepoCopy(async (root, envPath) => {
+    const db = join(root, "db");
+    const stamp = (days) =>
+      new Date(Date.now() - days * 86_400_000).toISOString().replace(/[-:]|\.\d+/g, "");
+    const old = `app-testing-${stamp(4)}-abc123`;
+    const inUse = `app-testing-${stamp(5)}-def456`;
+    const recent = `app-testing-${stamp(2)}-ghi789`;
+    const others = ["profiles", "app-testing-mine", `${old}-copy`];
+    for (const name of [old, inUse, recent, ...others]) {
+      await mkdir(join(db, name, "worker-0"), { recursive: true });
+      await writeFile(join(db, name, "worker-0", "app.db"), "data");
+    }
+    await writeFile(join(db, "app.db"), "data");
+    await writeFile(envPath, `WF_SECRET_KEY=my-key\nWF_DATA_DIR=${join(db, inUse)}\n`);
+
+    const created = await prepE2eEnv({ envPath, env: {} });
+
+    const left = (await readdir(db)).map((name) => join(db, name));
+    const kept = [inUse, recent, ...others, "app.db"].map((name) => join(db, name));
+    assert.deepEqual(left.sort(), [...kept, created].sort());
   });
 });
 
