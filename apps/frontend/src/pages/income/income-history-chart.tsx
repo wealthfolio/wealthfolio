@@ -264,7 +264,6 @@ export const IncomeHistoryChart: React.FC<IncomeHistoryChartProps> = ({
           <ChartContainer
             config={accountChartConfig}
             className={cn("min-h-70 md:min-h-95 h-full w-full flex-1")}
-            data-no-swipe-drag
           >
             <BarChart
               key={selectedPeriod}
@@ -345,7 +344,6 @@ export const IncomeHistoryChart: React.FC<IncomeHistoryChartProps> = ({
               },
             }}
             className={cn("min-h-70 md:min-h-95 h-full w-full flex-1")}
-            data-no-swipe-drag
           >
             <ComposedChart
               data={chartData}
