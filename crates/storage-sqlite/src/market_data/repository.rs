@@ -2033,22 +2033,41 @@ mod tests {
             repo.pool.clone(),
             repo.writer.clone(),
         ));
-        let quotes = QuoteService::new(
-            repo.clone(),
-            states.clone(),
-            repo.clone(),
-            Arc::new(crate::assets::AssetRepository::new(
-                repo.pool.clone(),
-                repo.writer.clone(),
-            )),
-            Arc::new(crate::activities::ActivityRepository::new(
-                repo.pool.clone(),
-                repo.writer.clone(),
-            )),
-            Arc::new(NoSecrets),
-        )
-        .await
-        .unwrap();
+        let assets = Arc::new(crate::assets::AssetRepository::new(
+            repo.pool.clone(),
+            repo.writer.clone(),
+        ));
+        let quotes = Arc::new(
+            QuoteService::new(
+                repo.clone(),
+                states.clone(),
+                repo.clone(),
+                assets.clone(),
+                Arc::new(crate::activities::ActivityRepository::new(
+                    repo.pool.clone(),
+                    repo.writer.clone(),
+                )),
+                Arc::new(NoSecrets),
+            )
+            .await
+            .unwrap(),
+        );
+        let asset_service =
+            wealthfolio_core::assets::AssetService::new(assets, quotes.clone()).unwrap();
+        let reported = || -> Vec<String> {
+            wealthfolio_core::health::gather_quote_sync_errors(
+                quotes.as_ref(),
+                &asset_service,
+                &HashMap::new(),
+                &HashMap::new(),
+                None,
+            )
+            .into_iter()
+            .map(|error| error.asset_id)
+            .collect::<std::collections::BTreeSet<_>>()
+            .into_iter()
+            .collect()
+        };
 
         let closed = NaiveDate::from_ymd_opt(2024, 3, 1).unwrap();
         for id in ["XTSUSD", "EURUSD", "MANUAL", "CLOSED"] {
@@ -2067,6 +2086,8 @@ mod tests {
             .await
             .unwrap();
         assert!(states.get_by_asset_id("XTSUSD").unwrap().is_some());
+        // Health leaves it out before the cleanup has run.
+        assert_eq!(reported(), ["CLOSED", "EURUSD"]);
 
         quotes
             .update_position_status_from_holdings(&HashMap::new())

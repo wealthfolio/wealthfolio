@@ -110,14 +110,13 @@ pub fn gather_quote_sync_errors(
         })
         .collect();
 
-    // Convert to QuoteSyncErrorInfo, filtering out manual pricing assets
+    // Convert to QuoteSyncErrorInfo, filtering out manual pricing assets and
+    // states whose asset is gone: nothing syncs them, and the position status
+    // update deletes them.
     sync_states_with_errors
         .into_iter()
         .filter_map(|(s, turned_off_provider)| {
-            let (symbol, quote_mode) = asset_map
-                .get(&s.asset_id)
-                .cloned()
-                .unwrap_or_else(|| (s.asset_id.clone(), QuoteMode::Market));
+            let (symbol, quote_mode) = asset_map.get(&s.asset_id).cloned()?;
 
             // Skip assets with manual pricing - they don't need quote syncing
             if quote_mode == QuoteMode::Manual || converted_fx_ids.contains(&s.asset_id) {
