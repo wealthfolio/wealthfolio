@@ -11,8 +11,10 @@ resolver = "2"
 # Where most local builds run. Features that only other platforms turn on are not unified.
 platforms = ["aarch64-apple-darwin"]
 
-# Keep desktop-only (Tauri/GUI) crates out, so the web server never builds them.
 [final-excludes]
+# Its runtime dependencies are a closed list (docs/architecture/portfolio-engine.md).
+workspace-members = ["wealthfolio-portfolio-engine"]
+# Keep desktop-only (Tauri/GUI) crates out, so the web server never builds them.
 third-party = [
     { name = "tauri" }, { name = "tauri-runtime" }, { name = "tauri-runtime-wry" },
     { name = "tauri-utils" }, { name = "tauri-macros" }, { name = "tauri-codegen" },
