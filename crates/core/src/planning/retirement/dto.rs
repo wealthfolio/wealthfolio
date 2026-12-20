@@ -853,12 +853,6 @@ pub fn compute_retirement_overview_with_mode(
         "off_track"
     };
 
-    let progress = if net_target_today_value > 0.0 {
-        (current_portfolio / net_target_today_value).min(1.0)
-    } else {
-        0.0
-    };
-
     let fire_age_for_budget = retirement_start_age.unwrap_or(plan.personal.target_retirement_age);
     let budget = compute_budget_breakdown(plan, fire_age_for_budget);
     let target_reconciliation = compute_target_reconciliation(
@@ -867,6 +861,12 @@ pub fn compute_retirement_overview_with_mode(
         required_capital,
         portfolio_at_goal,
     );
+    // Measured against the target shown beside it, in the same money as today's portfolio.
+    let progress = match target_reconciliation.required_capital_today_value {
+        _ if !required_capital_reachable => 0.0,
+        target if target > 0.0 => (current_portfolio / target).clamp(0.0, 1.0),
+        _ => 1.0,
+    };
     let tax_bucket_balances = plan
         .tax
         .as_ref()
@@ -1177,6 +1177,7 @@ mod tests {
         assert_eq!(covered.funded_through_age, Some(90));
         assert_eq!(covered.success_status, "on_track");
         assert_eq!(covered.status, "on_track");
+        assert_eq!(covered.progress, 1.0);
 
         // An expense the income cannot cover still makes the empty portfolio a problem.
         plan.expenses.items.push(ExpenseBucket {
