@@ -51,8 +51,9 @@ cargo install cargo-hakari --locked --version 0.9.39
 cargo hakari generate
 ```
 
-A new workspace crate also needs the `workspace-hack` dependency. Copy the
-target-specific table from an existing crate, not the plain dependency
+`wealthfolio-portfolio-engine` stays out, since its dependencies are a closed
+list. Any other new workspace crate needs the `workspace-hack` dependency. Copy
+the target-specific table from an existing crate, not the plain dependency
 `cargo hakari manage-deps` adds, which would reach the mobile apps.
 
 ## Full mobile builds
