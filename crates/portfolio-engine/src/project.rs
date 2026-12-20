@@ -1884,7 +1884,7 @@ impl Projector<'_> {
                 asset,
                 event,
                 &reduction,
-                Proceeds::sale(proceeds),
+                Proceeds::Sale(proceeds),
                 &position_currency,
                 effects,
                 run,
@@ -1978,7 +1978,7 @@ impl Projector<'_> {
                 asset,
                 event,
                 &reduction,
-                Proceeds::sale(amount),
+                Proceeds::Sale(amount),
                 &position_currency,
                 effects,
                 run,
@@ -2258,7 +2258,7 @@ impl Projector<'_> {
                 asset,
                 event,
                 &reduction,
-                Proceeds::Shared {
+                Proceeds::TransferCover {
                     local: cover_proceeds,
                     base: cover_proceeds_base,
                 },
@@ -2694,7 +2694,7 @@ impl Projector<'_> {
             asset,
             event,
             &reduction,
-            Proceeds::sale(Decimal::ZERO),
+            Proceeds::Sale(Decimal::ZERO),
             &position_currency,
             effects,
             run,
@@ -3503,7 +3503,7 @@ impl Projector<'_> {
             .unwrap_or(Decimal::ZERO);
         // Only proceeds without a base value of their own need the day's
         // rate; a transfer leg's do not (rules R2.4).
-        if matches!(proceeds, Proceeds::Shared { base: None, .. }) && disposal_rate.is_zero() {
+        if matches!(proceeds, Proceeds::Sale(_)) && disposal_rate.is_zero() {
             run.diagnostics.push(Diagnostic::warning(
                 DiagnosticCode::FxUnavailable,
                 event.source.as_str(),
@@ -3531,18 +3531,23 @@ impl Projector<'_> {
             // Each side in base is recorded when its rate is known, whatever
             // the other's; realized P&L in base needs both (rules R3.4).
             let (proceeds, proceeds_base) = match proceeds {
-                Proceeds::Shared { local, base } => {
+                Proceeds::Sale(local) => {
                     let proceeds = share(local, "disposal proceeds")?;
-                    let proceeds_base = match base {
-                        Some(total) => Some(share(total, "disposal base proceeds")?),
-                        None if !disposal_rate.is_zero() => Some(checked(
-                            arith::mul(proceeds, disposal_rate),
-                            "disposal base proceeds",
-                        )?),
-                        None => None,
-                    };
-                    (proceeds, proceeds_base)
+                    let base = (!disposal_rate.is_zero())
+                        .then(|| {
+                            checked(
+                                arith::mul(proceeds, disposal_rate),
+                                "disposal base proceeds",
+                            )
+                        })
+                        .transpose()?;
+                    (proceeds, base)
                 }
+                Proceeds::TransferCover { local, base } => (
+                    share(local, "disposal proceeds")?,
+                    base.map(|total| share(total, "disposal base proceeds"))
+                        .transpose()?,
+                ),
                 Proceeds::AtCost => (cost_basis, cost_basis_base),
             };
             let stored_proceeds = proceeds.round_dp(STORED_PRECISION);
@@ -3653,23 +3658,17 @@ pub(crate) fn in_position_currency(
 /// What the units a reduction removes receive.
 #[derive(Clone, Copy)]
 enum Proceeds {
-    /// A total in the position's currency, shared by the units removed: a
-    /// sale's proceeds, or the cost of the units a transfer delivered to
-    /// cover the position, with its base value when known (rules R2.4).
-    /// Without one, it converts at the disposal day's rate.
-    Shared {
+    /// Sale proceeds convert at the disposal day's rate.
+    Sale(Decimal),
+    /// Delivered units cover an opposite position at acquisition cost (R2.4).
+    /// Missing historical FX leaves the base amount unknown.
+    TransferCover {
         local: Decimal,
         base: Option<Decimal>,
     },
     /// Each lot its own cost, in base at its acquisition rate: a transfer
     /// leg gives what it removed and realizes nothing (rules R2.4).
     AtCost,
-}
-
-impl Proceeds {
-    fn sale(local: Decimal) -> Self {
-        Self::Shared { local, base: None }
-    }
 }
 
 struct BookBasis {
