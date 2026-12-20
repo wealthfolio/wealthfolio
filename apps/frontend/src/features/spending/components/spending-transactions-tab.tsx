@@ -76,7 +76,7 @@ import {
 import { clearActivityUrlDateFilters } from "@/pages/activity/utils/url-filters";
 import { ActivityLoanPaymentSheet } from "@/pages/asset/alternative-assets/components/activity-loan-payment-sheet";
 import { getActivityRestrictionLevel } from "@/lib/activity-restrictions";
-import { ActivityType } from "@/lib/constants";
+import { ActivityStatus, ActivityType } from "@/lib/constants";
 import type { AmountRange } from "./amount-range-filter";
 import { DeleteTransactionsDialog, type DeletePreview } from "./delete-transactions-dialog";
 import { TransactionCard } from "./transaction-card";
@@ -829,6 +829,49 @@ export const SpendingTransactionsTab = forwardRef<SpendingTransactionsTabHandle>
       },
     });
 
+    // Approving clears the review flag and posts a draft, as the grid's
+    // Approve does. Only the review fields are sent: an update that leaves a
+    // field out keeps what is stored.
+    const approveMutation = useMutation({
+      mutationFn: (approved: TransactionRowVM[]) =>
+        Promise.allSettled(
+          approved.map(({ activity: a }) =>
+            updateActivity({
+              id: a.id,
+              accountId: a.accountId,
+              // The type the row shows: a synced row keeps its source type and
+              // holds the user's as an override, which the source type undoes.
+              activityType: getEffectiveCashActivityType(a),
+              activityDate: a.activityDate,
+              currency: a.currency,
+              needsReview: false,
+              ...(a.status === ActivityStatus.DRAFT ? { status: ActivityStatus.POSTED } : {}),
+            }),
+          ),
+        ),
+      onSuccess: (results, approved) => {
+        invalidateSpendingCaches(qc);
+        qc.invalidateQueries({ queryKey: [QueryKeys.ACTIVITIES] });
+        qc.invalidateQueries({ queryKey: [QueryKeys.ACTIVITY_DATA] });
+        const ok = results.filter((r) => r.status === "fulfilled").length;
+        const failed = results.length - ok;
+        if (ok > 0) toast.success(t("spending:txTab.approvedCount", { count: ok }));
+        if (failed > 0) toast.error(t("spending:txTab.approveFailedCount", { count: failed }));
+        // As after Delete, the selection clears, except the rows that failed,
+        // which stay selected to try again.
+        setSelectedRowIds(
+          new Set(
+            approved
+              .filter((_, i) => results[i]?.status === "rejected")
+              .map((row) => row.activity.id),
+          ),
+        );
+      },
+    });
+    const selectedReviewRows = rows.filter(
+      (row) => row.needsReview && selectedRowIds.has(row.activity.id),
+    );
+
     const deleteMutation = useMutation({
       mutationFn: async (ids: string[]) => {
         const results = await Promise.allSettled(ids.map((id) => deleteActivity(id)));
@@ -1285,6 +1328,7 @@ export const SpendingTransactionsTab = forwardRef<SpendingTransactionsTabHandle>
         onLinkTransfer: handleLinkTransfer,
         onUnlinkTransfer: handleUnlinkTransfer,
         onLoanPayment: setLoanPaymentRow,
+        onApprove: (row: TransactionRowVM) => approveMutation.mutate([row]),
       };
     };
 
@@ -1478,6 +1522,8 @@ export const SpendingTransactionsTab = forwardRef<SpendingTransactionsTabHandle>
             }
             onDelete={handleBulkDelete}
             onClearSelection={clearSelection}
+            reviewCount={selectedReviewRows.length}
+            onApprove={() => approveMutation.mutate(selectedReviewRows)}
           />
         )}
 
