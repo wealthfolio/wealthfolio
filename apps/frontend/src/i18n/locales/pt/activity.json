@@ -356,8 +356,8 @@
   "view_controls": {
     "status": "Status",
     "status_all": "Todas as atividades",
-    "status_pending": "Pendentes de revisão",
-    "status_validated": "Validadas",
+    "status_pending": "Requerem revisão",
+    "status_validated": "Revisadas",
     "instrument": "Instrumento",
     "instrument_all": "Todos os instrumentos"
   },
@@ -855,8 +855,7 @@
     "warn_dates_differ": "As datas diferem em {{count}} dias.",
     "warn_currencies_differ": "As moedas diferem ({{from}} → {{to}}). O par será vinculado mesmo assim.",
     "warn_amounts_differ": "Os valores diferem em mais de 1%.",
-    "status_tooltip_line1": "Recém-importada e",
-    "status_tooltip_line2": "Pendente de verificação",
+    "status_tooltip": "Confirme se os detalhes estão corretos.",
     "column": {
       "type": "Tipo",
       "subtype": "Subtipo",

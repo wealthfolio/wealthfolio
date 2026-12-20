@@ -1,3 +1,4 @@
+import { ExpandablePercent } from "@/components/expandable-percent";
 import { getCategoryLabel } from "@/lib/taxonomy-labels";
 import { getBudgetGroupLabel } from "@/features/spending/lib/labels";
 import { useCallback, useEffect, useMemo, useRef, useState, type FC } from "react";
@@ -1024,11 +1025,11 @@ export default function SpendingTabContent({ compareEnabled = false }: SpendingT
           <>
             {t("spending:tabContent.spendingAbovePrefix")}{" "}
             <span className="font-semibold">
-              {t("spending:tabContent.pctAbove", {
-                pct: numberFormatting.formatPercent(deltaPct, {
-                  digits: 0,
-                }),
-              })}
+              <ExpandablePercent
+                value={deltaPct}
+                digits={0}
+                around={(pct) => t("spending:tabContent.pctAbove", { pct })}
+              />
             </span>{" "}
             {t("spending:tabContent.thePriorPeriod")}
           </>

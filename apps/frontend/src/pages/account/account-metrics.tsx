@@ -1,3 +1,4 @@
+import { ExpandablePercent } from "@/components/expandable-percent";
 import { useReturnMethod } from "@/hooks/use-return-method";
 import { accountAllTimeGain, performancePeriodPnl, presentedReturn } from "@/lib/performance";
 import { AccountValuation, CurrentValuationSplit, PerformanceResult } from "@/lib/types";
@@ -276,7 +277,9 @@ const AccountMetrics: React.FC<AccountMetricsProps> = ({
                     {t("account:not_available")}
                   </span>
                 ) : (
-                  <GainPercent value={performanceReturn} variant="badge" className="text-xs" />
+                  <ExpandablePercent value={performanceReturn} signDisplay="exceptZero">
+                    <GainPercent value={performanceReturn} variant="badge" className="text-xs" />
+                  </ExpandablePercent>
                 )}
               </span>
             ),

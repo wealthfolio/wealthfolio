@@ -1,3 +1,4 @@
+import { ExpandablePercent } from "@/components/expandable-percent";
 import { returnReasonText, returnViewExplainer, returnViewName } from "@/components/return-percent";
 import { yearLabel } from "@/features/spending/lib/year-period";
 import { useIntersectionObserver } from "@/hooks/use-intersection-observer";
@@ -13,6 +14,7 @@ import {
   CardHeader,
   CardTitle,
   Icons,
+  PercentText,
   Popover,
   PopoverContent,
   PopoverTrigger,
@@ -79,13 +81,20 @@ function useMonthNames(): string[] {
   );
 }
 
-function ReturnValue({ value }: { value: CalendarReturn | null }) {
-  const { formatPercent } = useNumberFormatting();
+function ReturnValue({
+  value,
+  expandable = false,
+}: {
+  value: CalendarReturn | null;
+  /** A tap on a shortened figure opens its digits; off where a tap picks the year. */
+  expandable?: boolean;
+}) {
   const { t } = useTranslation();
   if (!value) return <span className="text-muted-foreground">–</span>;
+  const Percent = expandable ? ExpandablePercent : PercentText;
   return (
     <>
-      {formatPercent(value.value, { digits: 1, signDisplay: "exceptZero" })}
+      <Percent value={value.value} digits={1} signDisplay="exceptZero" />
       {value.partial && (
         <>
           <span aria-hidden="true">*</span>
@@ -241,7 +250,7 @@ function MonthlyReturnsGrid({ years, scale, selected, onSelect }: YearsProps) {
       <div className="flex items-baseline justify-between gap-2 px-1 text-sm">
         <span>{t("performance:monthly.total")}</span>
         <span className={cn("font-medium tabular-nums", toneClass(selected.total))}>
-          <ReturnValue value={selected.total} />
+          <ReturnValue value={selected.total} expandable />
         </span>
       </div>
       <dl className="grid grid-cols-3 gap-1 md:grid-cols-6">
@@ -253,7 +262,7 @@ function MonthlyReturnsGrid({ years, scale, selected, onSelect }: YearsProps) {
           >
             <dt className="text-muted-foreground text-xs">{monthNames[index]}</dt>
             <dd className="text-sm tabular-nums">
-              <ReturnValue value={month} />
+              <ReturnValue value={month} expandable />
             </dd>
           </div>
         ))}

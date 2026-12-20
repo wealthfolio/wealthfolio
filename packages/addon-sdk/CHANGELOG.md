@@ -19,6 +19,13 @@ and this project adheres to
   measured window and may be absent. Recomputing Sharpe in this mode requires an
   available `riskFreeRate` and a nonzero `sharpeVolatility`.
 
+### Changed
+
+- `formatPercent` from `useNumberFormatting()`, and `GainPercent`, shorten
+  percentages from 100,000% (`+219.6K%`, `+2.33E15%` from 1,000T%). Pass
+  `{ full: true }`, or the `full` prop, for every digit. Values in API results
+  are unchanged.
+
 ## [3.14.0] - 2026-12-17
 
 ### Breaking
