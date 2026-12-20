@@ -356,8 +356,8 @@
   "view_controls": {
     "status": "Stato",
     "status_all": "Tutti i movimenti",
-    "status_pending": "In attesa di revisione",
-    "status_validated": "Convalidati",
+    "status_pending": "Da rivedere",
+    "status_validated": "Controllati",
     "instrument": "Strumento",
     "instrument_all": "Tutti gli strumenti"
   },
@@ -855,8 +855,7 @@
     "warn_dates_differ": "Le date differiscono di {{count}} giorni.",
     "warn_currencies_differ": "Le valute differiscono ({{from}} → {{to}}). La coppia verrà comunque collegata.",
     "warn_amounts_differ": "Gli importi differiscono di oltre l'1%.",
-    "status_tooltip_line1": "Appena importato e",
-    "status_tooltip_line2": "In attesa di verifica",
+    "status_tooltip": "Verifica che i dettagli siano corretti.",
     "column": {
       "type": "Tipo",
       "subtype": "Sottotipo",

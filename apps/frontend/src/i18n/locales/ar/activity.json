@@ -119,8 +119,7 @@
     "save_edits_first": "احفظ التعديلات أولًا",
     "select_all_rows": "تحديد جميع الصفوف",
     "select_row": "تحديد الصف",
-    "status_tooltip_line1": "تم استيرادها حديثًا و",
-    "status_tooltip_line2": "قيد التحقق",
+    "status_tooltip": "تأكد من صحة التفاصيل.",
     "unlink": "إلغاء الربط",
     "unlink_internal_transfer": "إلغاء ربط التحويل الداخلي",
     "unlink_reason_different_transfers": "الأنشطة المحددة تنتمي إلى تحويلات مرتبطة مختلفة",
@@ -1988,8 +1987,8 @@
     "instrument_all": "جميع الأدوات المالية",
     "status": "الحالة",
     "status_all": "جميع الأنشطة",
-    "status_pending": "قيد المراجعة",
-    "status_validated": "تم التحقق"
+    "status_pending": "بحاجة إلى مراجعة",
+    "status_validated": "تمت مراجعتها"
   },
   "view_mode": "وضع العرض",
   "activities_to_import": "الأنشطة المراد استيرادها",
