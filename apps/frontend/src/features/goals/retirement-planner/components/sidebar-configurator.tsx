@@ -416,6 +416,7 @@ export function SidebarConfigurator({
   const [draft, setDraft] = useState<RetirementPlan>(() => structuredClone(plan));
   const [draftMode, setDraftMode] = useState<PlannerMode>(plannerMode);
   const [dirty, setDirty] = useState(false);
+  const [saving, setSaving] = useState(false);
   const [editingSection, setEditingSection] = useState<string | null>(null);
   const [expandedExpenseId, setExpandedExpenseId] = useState<string | null>(null);
   const [expandedIncomeId, setExpandedIncomeId] = useState<string | null>(null);
@@ -432,11 +433,14 @@ export function SidebarConfigurator({
   }, []);
 
   const saveDraft = useCallback(async () => {
+    setSaving(true);
     try {
       await onSavePlan?.(normalizeDashboardRetirementPlan(draft, today), draftMode);
     } catch {
       // The save reports its own error. Stay in the editor so the changes aren't lost.
       return;
+    } finally {
+      setSaving(false);
     }
     setDirty(false);
     setEditingSection(null);
@@ -587,7 +591,7 @@ export function SidebarConfigurator({
   };
 
   return (
-    <div className="space-y-4">
+    <fieldset disabled={saving} className="min-w-0 space-y-4">
       {/* ── Plan ── */}
       <SidebarCard
         kicker={t("goals:sidebar.plan.kicker")}
@@ -1875,6 +1879,6 @@ export function SidebarConfigurator({
           onEditingChange={(next) => setEditingSection(next ? "funding" : null)}
         />
       )}
-    </div>
+    </fieldset>
   );
 }

@@ -12,7 +12,7 @@ use super::model::{
 use super::withdrawal::compute_gross_withdrawal;
 
 const MATERIAL_SHORTFALL_RATE: f64 = 0.001;
-const MIN_MATERIAL_SHORTFALL: f64 = 1.0;
+pub(crate) const MIN_MATERIAL_SHORTFALL: f64 = 1.0;
 
 // ─── Output types ────────────────────────────────────────────────────────────
 
@@ -1174,6 +1174,23 @@ mod tests {
         assert_eq!(covered.funded_through_age, Some(90));
         assert_eq!(covered.success_status, "on_track");
         assert_eq!(covered.status, "on_track");
+        assert_eq!(covered.progress, 1.0);
+
+        // Income that matches spending to the cent leaves only rounding noise to fund.
+        let mut matched = plan.clone();
+        matched.expenses.items.push(ExpenseBucket {
+            monthly_amount: 300.0,
+            ..plan.expenses.items[0].clone()
+        });
+        let spending: f64 = matched
+            .expenses
+            .items
+            .iter()
+            .map(|e| e.monthly_amount)
+            .sum();
+        matched.income_streams[0].monthly_amount = Some(spending);
+        let covered = compute_retirement_overview(&matched, 0.0, "traditional", AS_OF);
+        assert_eq!(covered.required_capital_at_goal_age, 0.0);
         assert_eq!(covered.progress, 1.0);
 
         // An expense the income cannot cover still makes the empty portfolio a problem.

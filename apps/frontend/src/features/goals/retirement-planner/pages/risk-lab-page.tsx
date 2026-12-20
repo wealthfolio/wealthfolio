@@ -1251,6 +1251,11 @@ function isFlatColumn(matrix: DecisionSensitivityMatrix, column: number) {
   });
 }
 
+/** Ending with nothing is fine when income pays for everything. */
+function runsShort(cell: DecisionSensitivityCell) {
+  return !cell.fundedAtGoalAge && cell.portfolioAtHorizon <= 0;
+}
+
 function sensitivityCellStyle({
   cell,
   baseline,
@@ -1269,7 +1274,7 @@ function sensitivityCellStyle({
     };
   }
 
-  if (cell.shortfallAtGoalAge > 1 || cell.portfolioAtHorizon <= 0) {
+  if (cell.shortfallAtGoalAge > 1 || runsShort(cell)) {
     return {
       backgroundColor: tint("destructive", 0.55),
       color: "var(--foreground)",
@@ -1312,7 +1317,7 @@ function decisionCellLabel(
   if (cell.shortfallAtGoalAge > 1) {
     return `-${formatting.formatCompactAmount(cell.shortfallAtGoalAge, currency)}`;
   }
-  if (cell.portfolioAtHorizon <= 0) {
+  if (runsShort(cell)) {
     return t("goals:risk_lab.results.runs_short");
   }
   return formatting.formatCompactAmount(cell.portfolioAtHorizon, currency);
