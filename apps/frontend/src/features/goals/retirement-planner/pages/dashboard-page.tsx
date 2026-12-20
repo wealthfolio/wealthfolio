@@ -63,7 +63,7 @@ interface Props {
   };
   isLoading: boolean;
   plannerMode?: PlannerMode;
-  onSavePlan?: (plan: RetirementPlan, plannerMode?: PlannerMode) => void;
+  onSavePlan?: (plan: RetirementPlan, plannerMode?: PlannerMode) => Promise<unknown> | void;
   onNavigateToTab?: (tab: string) => void;
   retirementOverview?: RetirementOverview;
   retirementOverviewError?: Error | null;

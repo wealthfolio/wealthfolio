@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { DirectionProvider } from "@wealthfolio/ui/components/ui/direction";
 import { FormattingProvider } from "@wealthfolio/ui";
@@ -16,7 +16,7 @@ vi.mock("@/hooks/use-balance-privacy", () => ({
 
 function renderConfigurator(
   plan: RetirementPlan,
-  onSavePlan: (plan: RetirementPlan) => void,
+  onSavePlan: (plan: RetirementPlan) => Promise<unknown> | void,
   locale = "en-US",
   direction: "ltr" | "rtl" = "ltr",
 ) {
@@ -61,6 +61,25 @@ it.each([undefined, {}])("adds distinct income streams without crypto APIs (%j)"
   expect(streams[0].id).toBeTruthy();
   expect(streams[1].id).toBeTruthy();
   expect(streams[1].id).not.toBe(streams[0].id);
+});
+
+it("keeps the editor and its changes open until the save succeeds", async () => {
+  const onSavePlan = vi
+    .fn<(plan: RetirementPlan) => Promise<unknown>>()
+    .mockRejectedValueOnce(new Error("rejected"))
+    .mockResolvedValueOnce(undefined);
+  renderConfigurator(structuredClone(DEFAULT_RETIREMENT_PLAN), onSavePlan);
+  fireEvent.click(screen.getByRole("button", { name: "Edit Retirement Income" }));
+  fireEvent.click(screen.getByRole("button", { name: "Add pension fund" }));
+
+  saveIncomeSection();
+  await waitFor(() => expect(onSavePlan).toHaveBeenCalledTimes(1));
+  expect(screen.getByDisplayValue("Pension fund")).toBeInTheDocument();
+  expect(screen.getAllByRole("button", { name: "Save" })[0]).toBeEnabled();
+
+  saveIncomeSection();
+  expect(await screen.findByRole("button", { name: "Edit Retirement Income" })).toBeVisible();
+  expect(onSavePlan.mock.calls[1][0].incomeStreams).toHaveLength(1);
 });
 
 describe("SidebarConfigurator pension fund returns", () => {

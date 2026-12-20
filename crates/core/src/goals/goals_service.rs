@@ -495,13 +495,6 @@ pub fn validate_retirement_plan(plan: &RetirementPlan) -> Result<()> {
         if let Some(rate) = tax.early_withdrawal_penalty_rate {
             validate_finite_range("Early withdrawal penalty", rate, 0.0, 1.0)?;
         }
-        if let Some(age) = tax.early_withdrawal_penalty_age {
-            if age > p.planning_horizon_age {
-                return invalid_input(
-                    "Early withdrawal penalty age must be within the planning horizon",
-                );
-            }
-        }
     }
     // Reject duplicate linkedAccountId values across DC streams
     let dc_linked_ids: Vec<&str> = plan
@@ -2008,6 +2001,12 @@ mod tests {
             .expect_err("invalid tax penalty should be rejected")
             .to_string()
             .contains("Early withdrawal penalty"));
+
+        // The planner's default penalty age is 65; a plan may end before it.
+        let tax = plan.tax.as_mut().unwrap();
+        tax.early_withdrawal_penalty_rate = Some(0.0);
+        plan.personal.planning_horizon_age = 62;
+        validate_retirement_plan(&plan).expect("a plan may end before the penalty age");
     }
 
     #[test]
