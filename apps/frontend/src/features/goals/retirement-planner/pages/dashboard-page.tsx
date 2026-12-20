@@ -361,7 +361,8 @@ export default function DashboardPage({
       ) ?? null;
 
   const hasPensionFunds = plan.incomeStreams.some(
-    (s) => (s.currentValue ?? 0) > 0 || (s.monthlyContribution ?? 0) > 0,
+    (s) =>
+      s.streamType === "dc" && ((s.currentValue ?? 0) > 0 || (s.monthlyContribution ?? 0) > 0),
   );
 
   // Chart data from backend trajectory
