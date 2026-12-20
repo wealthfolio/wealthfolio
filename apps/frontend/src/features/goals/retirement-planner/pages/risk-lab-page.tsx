@@ -1967,12 +1967,14 @@ function useRiskLabQueries({
   const retirementStartAge =
     retirementOverview?.retirementStartAge ?? plan.personal.targetRetirementAge;
   const planKey = useMemo(() => JSON.stringify(plan), [plan]);
+  // The backend taxes withdrawals by these, so a reclassified account changes every result.
+  const taxBuckets = retirementOverview?.taxBucketBalances;
   const canRunRiskLab = !isLoading && (!goalId || Boolean(retirementOverview));
   const [monteCarloSims, setMonteCarloSims] = useState(5_000);
   const autoMapsKeyRef = useRef<string | null>(null);
 
   const stressQuery = useQuery({
-    queryKey: ["retirement-risk-lab-stress", goalId, plannerMode, planKey, portfolioNow],
+    queryKey: ["retirement-risk-lab-stress", goalId, plannerMode, planKey, portfolioNow, taxBuckets],
     queryFn: () => runRetirementStressTests(plan, portfolioNow, plannerMode, goalId),
     enabled: canRunRiskLab,
     staleTime: 5 * 60 * 1000,
@@ -1986,6 +1988,7 @@ function useRiskLabQueries({
       plannerMode,
       planKey,
       portfolioNow,
+      taxBuckets,
     ],
     queryFn: () =>
       runRetirementDecisionSensitivityMap(
@@ -2007,6 +2010,7 @@ function useRiskLabQueries({
       plannerMode,
       planKey,
       portfolioNow,
+      taxBuckets,
     ],
     queryFn: () =>
       runRetirementDecisionSensitivityMap(
@@ -2027,6 +2031,7 @@ function useRiskLabQueries({
       plannerMode,
       planKey,
       portfolioNow,
+      taxBuckets,
       monteCarloSims,
     ],
     queryFn: () =>
@@ -2049,6 +2054,7 @@ function useRiskLabQueries({
       planKey,
       portfolioAtRetirementStart,
       retirementStartAge,
+      taxBuckets,
     ],
     queryFn: () => runRetirementSorr(plan, portfolioAtRetirementStart, retirementStartAge, goalId),
     enabled: false,
@@ -2083,8 +2089,8 @@ function useRiskLabQueries({
   }, [canRunRiskLab, portfolioAtRetirementStart, refetchSorr]);
 
   const autoMapsKey = useMemo(
-    () => JSON.stringify([goalId, plannerMode, planKey, portfolioNow]),
-    [goalId, plannerMode, planKey, portfolioNow],
+    () => JSON.stringify([goalId, plannerMode, planKey, portfolioNow, taxBuckets]),
+    [goalId, plannerMode, planKey, portfolioNow, taxBuckets],
   );
   const mapsAlreadyStarted =
     Boolean(contributionSensitivityQuery.data) ||
