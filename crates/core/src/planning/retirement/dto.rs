@@ -692,7 +692,7 @@ pub(crate) fn unfunded_ages(year_by_year: &[YearlySnapshot]) -> (Option<u32>, Op
         .filter(|snap| has_material_spending_shortfall(snap))
         .map(|snap| snap.age);
     let first_shortfall_age = shortfalls.next();
-    let last_shortfall_age = shortfalls.last().or(first_shortfall_age);
+    let last_shortfall_age = shortfalls.next_back().or(first_shortfall_age);
     let failure_age = year_by_year
         .iter()
         .find(|snap| snap.phase == "fire" && snap.portfolio_value <= 0.0)
