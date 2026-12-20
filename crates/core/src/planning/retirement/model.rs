@@ -73,6 +73,12 @@ pub fn normalize_retirement_plan_ages(plan: &mut RetirementPlan, as_of: chrono::
         .and_then(|birth_year_month| age_from_birth_year_month(birth_year_month, as_of))
     {
         plan.personal.current_age = age;
+        // A birthday can reach the stored target age. Move the ages on, as the planner
+        // form does, so the saved plan keeps projecting.
+        if plan.personal.target_retirement_age <= age {
+            plan.personal.target_retirement_age = age + 1;
+            plan.personal.planning_horizon_age = plan.personal.planning_horizon_age.max(age + 2);
+        }
     }
 }
 
@@ -253,6 +259,18 @@ mod tests {
 
         let actual = serde_json::to_value(&plan).expect("plan should serialize");
         assert_eq!(actual, expected);
+
+        // The birthday that reaches the target age moves the target on, not the horizon.
+        plan.personal.target_retirement_age = 40;
+        normalize_retirement_plan_ages(&mut plan, AS_OF);
+        assert_eq!(plan.personal.target_retirement_age, 41);
+        assert_eq!(plan.personal.planning_horizon_age, 90);
+
+        plan.personal.target_retirement_age = 40;
+        plan.personal.planning_horizon_age = 40;
+        normalize_retirement_plan_ages(&mut plan, AS_OF);
+        assert_eq!(plan.personal.target_retirement_age, 41);
+        assert_eq!(plan.personal.planning_horizon_age, 42);
     }
 }
 
