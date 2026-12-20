@@ -371,7 +371,6 @@ export default function DashboardPage({
   const chartData: ChartPoint[] = useMemo(() => {
     if (!retirementOverview?.trajectory?.length) return [];
     return retirementOverview.trajectory.map((pt) => ({
-      label: t("goals:dashboard.age_label", { age: pt.age }),
       age: pt.age,
       portfolio: scaleForModeAtAge(Math.max(0, pt.portfolioStart), pt.age),
       portfolioStart: scaleForModeAtAge(Math.max(0, pt.portfolioStart), pt.age),
@@ -387,7 +386,7 @@ export default function DashboardPage({
         scaleForModeAtAge(Math.max(0, pt.portfolioEnd), pt.age) -
         scaleForModeAtAge(Math.max(0, pt.portfolioStart), pt.age),
     }));
-  }, [retirementOverview?.trajectory, scaleForModeAtAge, t]);
+  }, [retirementOverview?.trajectory, scaleForModeAtAge]);
 
   const coverageProjectionData: CoverageProjectionPoint[] = useMemo(() => {
     if (!retirementOverview?.trajectory?.length) return [];
