@@ -1139,6 +1139,14 @@ pub(crate) fn project_retirement_with_mode_cached(
         );
     }
 
+    // Being funded for a while before the target age is not enough: a FIRE plan that
+    // never gets to retire has not reached it.
+    if matches!(mode, RetirementTimingMode::Fire) && retirement_start_age.is_none() {
+        fire_age = None;
+        fire_year = None;
+        portfolio_at_fire = 0.0;
+    }
+
     let mut income_stream_exhaustion: Vec<IncomeStreamExhaustion> = plan
         .income_streams
         .iter()

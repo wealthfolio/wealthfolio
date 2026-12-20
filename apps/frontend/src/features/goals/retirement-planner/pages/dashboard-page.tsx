@@ -248,11 +248,8 @@ export default function DashboardPage({
   const retirementStartAge = retirementOverview?.retirementStartAge ?? null;
   const suggestedAge = retirementOverview?.suggestedGoalAgeIfUnchanged ?? null;
   const requiredCapitalReachable = retirementOverview?.requiredCapitalReachable ?? true;
-  // Effective FI age: genuine FI age, or the accumulation-only suggested age for display.
-  // A FIRE plan that never gets to retire has neither, even if it is funded for a while.
-  const neverRetires =
-    !isTraditionalMode && retirementOverview != null && retirementStartAge == null;
-  const effectiveFiAge = neverRetires ? null : (fiAge ?? suggestedAge);
+  // Effective FI age: genuine FI age, or the accumulation-only suggested age for display
+  const effectiveFiAge = fiAge ?? suggestedAge;
   const progress = resolveFundedProgress(
     retirementOverview?.progress,
     portfolioNow,
@@ -453,7 +450,7 @@ export default function DashboardPage({
 
   const isFinanciallyIndependent =
     !isTraditionalMode &&
-    !neverRetires &&
+    effectiveFiAge != null &&
     portfolioNow >= retireTodayTarget &&
     retireTodayTarget > 0;
   const yearsFromDesired =
