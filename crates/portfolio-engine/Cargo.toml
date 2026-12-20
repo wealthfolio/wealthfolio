@@ -27,3 +27,6 @@ serde_yaml = "0.9"
 [[bench]]
 name = "scale"
 harness = false
+
+[target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
+workspace-hack = { workspace = true }
