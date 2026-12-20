@@ -1158,6 +1158,11 @@ export function SidebarConfigurator({
             {draft.incomeStreams.map((s) => {
               const expanded = expandedIncomeId === s.id;
               const amount = incomeStreamMonthlyAmount(draft, s);
+              // Once a fund pays out, nothing more goes into it, and an entered payout
+              // replaces the estimate. Only a drawdown fund still needs its balance then.
+              const alreadyPaying = s.startAge <= draft.personal.currentAge;
+              const payoutEntered = alreadyPaying && s.monthlyAmount !== undefined;
+              const usesBalance = !payoutEntered || s.payoutMode === "drawdown";
               const growthMeta =
                 s.annualGrowthRate !== undefined
                   ? t("goals:sidebar.income.growth_meta", {
@@ -1172,7 +1177,7 @@ export function SidebarConfigurator({
                   end: draft.personal.planningHorizonAge,
                 }),
                 growthMeta,
-                ...(s.streamType === "dc"
+                ...(s.streamType === "dc" && !payoutEntered
                   ? [t("goals:sidebar.income.balance_derived_payout")]
                   : []),
               ].join(" · ");
@@ -1282,68 +1287,78 @@ export function SidebarConfigurator({
                         )}
                         {s.streamType === "dc" && (
                           <>
-                            <LeverRow
-                              label={t("goals:sidebar.income.current_fund_balance")}
-                              kind="money"
-                              value={s.currentValue ?? 0}
-                              onChange={(v) => updateStream(s.id, { currentValue: v })}
-                              min={0}
-                              max={sliderMaxFor(s.currentValue ?? 0, 2_000_000, 250_000)}
-                              step={1000}
-                              prefix={moneyPrefix}
-                              format={(v) => String(Math.round(v))}
-                            />
-                            <LeverRow
-                              label={t("goals:sidebar.income.monthly_fund_contribution")}
-                              kind="money"
-                              value={s.monthlyContribution ?? 0}
-                              onChange={(v) => updateStream(s.id, { monthlyContribution: v })}
-                              min={0}
-                              max={sliderMaxFor(s.monthlyContribution ?? 0, 10000, 2500)}
-                              step={50}
-                              prefix={moneyPrefix}
-                              suffix={t("goals:save_up.per_month_suffix")}
-                              format={(v) => String(Math.round(v))}
-                            />
-                            <LeverRow
-                              label={t("goals:sidebar.income.fund_return_before_payout")}
-                              hint={t("goals:sidebar.income.fund_return_hint")}
-                              value={s.accumulationReturn ?? planAccumulationReturn(draft)}
-                              onChange={(v) => updateStream(s.id, { accumulationReturn: v })}
-                              onReset={() => updateStream(s.id, { accumulationReturn: undefined })}
-                              canReset={s.accumulationReturn !== undefined}
-                              min={MIN_RETIREMENT_RETURN}
-                              max={rateSliderMaxFor(
-                                s.accumulationReturn ?? planAccumulationReturn(draft),
-                                DEFAULT_RETURN_SLIDER_MAX,
-                                RATE_SLIDER_INCREMENT,
-                                MAX_RETIREMENT_RETURN,
-                              )}
-                              inputMax={MAX_RETIREMENT_RETURN}
-                              step={0.001}
-                              suffix="%"
-                              format={formatRate}
-                              warning={highReturnWarning(
-                                s.accumulationReturn ?? planAccumulationReturn(draft),
-                                t,
-                              )}
-                            />
-                            <LeverRow
-                              label={t("goals:sidebar.income.fund_payout_rate")}
-                              value={s.payoutRate ?? DEFAULT_DC_PAYOUT_ESTIMATE_RATE}
-                              onChange={(v) => updateStream(s.id, { payoutRate: v })}
-                              min={0}
-                              max={rateSliderMaxFor(
-                                s.payoutRate ?? DEFAULT_DC_PAYOUT_ESTIMATE_RATE,
-                                DEFAULT_DC_PAYOUT_SLIDER_MAX,
-                                RATE_SLIDER_INCREMENT,
-                                MAX_RETIREMENT_DC_PAYOUT_RATE,
-                              )}
-                              inputMax={MAX_RETIREMENT_DC_PAYOUT_RATE}
-                              step={0.001}
-                              suffix="%"
-                              format={formatRate}
-                            />
+                            {usesBalance && (
+                              <LeverRow
+                                label={t("goals:sidebar.income.current_fund_balance")}
+                                kind="money"
+                                value={s.currentValue ?? 0}
+                                onChange={(v) => updateStream(s.id, { currentValue: v })}
+                                min={0}
+                                max={sliderMaxFor(s.currentValue ?? 0, 2_000_000, 250_000)}
+                                step={1000}
+                                prefix={moneyPrefix}
+                                format={(v) => String(Math.round(v))}
+                              />
+                            )}
+                            {!alreadyPaying && (
+                              <LeverRow
+                                label={t("goals:sidebar.income.monthly_fund_contribution")}
+                                kind="money"
+                                value={s.monthlyContribution ?? 0}
+                                onChange={(v) => updateStream(s.id, { monthlyContribution: v })}
+                                min={0}
+                                max={sliderMaxFor(s.monthlyContribution ?? 0, 10000, 2500)}
+                                step={50}
+                                prefix={moneyPrefix}
+                                suffix={t("goals:save_up.per_month_suffix")}
+                                format={(v) => String(Math.round(v))}
+                              />
+                            )}
+                            {!alreadyPaying && (
+                              <LeverRow
+                                label={t("goals:sidebar.income.fund_return_before_payout")}
+                                hint={t("goals:sidebar.income.fund_return_hint")}
+                                value={s.accumulationReturn ?? planAccumulationReturn(draft)}
+                                onChange={(v) => updateStream(s.id, { accumulationReturn: v })}
+                                onReset={() =>
+                                  updateStream(s.id, { accumulationReturn: undefined })
+                                }
+                                canReset={s.accumulationReturn !== undefined}
+                                min={MIN_RETIREMENT_RETURN}
+                                max={rateSliderMaxFor(
+                                  s.accumulationReturn ?? planAccumulationReturn(draft),
+                                  DEFAULT_RETURN_SLIDER_MAX,
+                                  RATE_SLIDER_INCREMENT,
+                                  MAX_RETIREMENT_RETURN,
+                                )}
+                                inputMax={MAX_RETIREMENT_RETURN}
+                                step={0.001}
+                                suffix="%"
+                                format={formatRate}
+                                warning={highReturnWarning(
+                                  s.accumulationReturn ?? planAccumulationReturn(draft),
+                                  t,
+                                )}
+                              />
+                            )}
+                            {!payoutEntered && (
+                              <LeverRow
+                                label={t("goals:sidebar.income.fund_payout_rate")}
+                                value={s.payoutRate ?? DEFAULT_DC_PAYOUT_ESTIMATE_RATE}
+                                onChange={(v) => updateStream(s.id, { payoutRate: v })}
+                                min={0}
+                                max={rateSliderMaxFor(
+                                  s.payoutRate ?? DEFAULT_DC_PAYOUT_ESTIMATE_RATE,
+                                  DEFAULT_DC_PAYOUT_SLIDER_MAX,
+                                  RATE_SLIDER_INCREMENT,
+                                  MAX_RETIREMENT_DC_PAYOUT_RATE,
+                                )}
+                                inputMax={MAX_RETIREMENT_DC_PAYOUT_RATE}
+                                step={0.001}
+                                suffix="%"
+                                format={formatRate}
+                              />
+                            )}
                             <div className="grid gap-2 px-1 py-3 sm:grid-cols-[1fr_auto] sm:items-center sm:gap-3">
                               <div className="min-w-0">
                                 <div className="text-foreground text-xs font-semibold">
@@ -1386,7 +1401,7 @@ export function SidebarConfigurator({
                                 warning={highReturnWarning(payoutPhaseReturn(s, draft), t)}
                               />
                             )}
-                            {s.startAge <= draft.personal.currentAge && (
+                            {alreadyPaying && (
                               <LeverRow
                                 label={t("goals:sidebar.income.monthly_payout_after_tax")}
                                 kind="money"
@@ -1402,19 +1417,21 @@ export function SidebarConfigurator({
                                 format={(v) => String(Math.round(v))}
                               />
                             )}
-                            <p className="text-muted-foreground text-2xs px-1 leading-relaxed">
-                              {t(
-                                s.payoutMode === "drawdown"
-                                  ? "goals:sidebar.income.drawdown_note"
-                                  : "goals:sidebar.income.payout_estimate_note",
-                                {
-                                  pct: numberFormatting.formatPercent(
-                                    s.payoutRate ?? DEFAULT_DC_PAYOUT_ESTIMATE_RATE,
-                                    { digits: 1 },
-                                  ),
-                                },
-                              )}
-                            </p>
+                            {usesBalance && (
+                              <p className="text-muted-foreground text-2xs px-1 leading-relaxed">
+                                {t(
+                                  s.payoutMode === "drawdown"
+                                    ? "goals:sidebar.income.drawdown_note"
+                                    : "goals:sidebar.income.payout_estimate_note",
+                                  {
+                                    pct: numberFormatting.formatPercent(
+                                      s.payoutRate ?? DEFAULT_DC_PAYOUT_ESTIMATE_RATE,
+                                      { digits: 1 },
+                                    ),
+                                  },
+                                )}
+                              </p>
+                            )}
                           </>
                         )}
                         <LeverRow
