@@ -186,11 +186,75 @@ it("shows each income stream's own amount, including funds with the same name", 
       ],
     },
   );
+  fireEvent.click(screen.getByText("Nominal"));
   const rows = screen
     .getAllByText("Pension")
     .map((name) => name.closest(".justify-between")!.textContent);
   expect(rows[0]).toContain("$0/mo");
   expect(rows[1]).toContain("$2.2K/mo");
+});
+
+it("shows the coverage rows in the same money as their total", () => {
+  const age = DEFAULT_RETIREMENT_PLAN.personal.targetRetirementAge;
+  const inflation = Math.pow(1.02, age - DEFAULT_RETIREMENT_PLAN.personal.currentAge);
+  renderOverview(
+    null,
+    null,
+    {
+      retirementStartAge: age,
+      trajectory: [
+        {
+          age,
+          year: 2046,
+          phase: "fire",
+          portfolioStart: 1_000_000,
+          portfolioEnd: 900_000,
+          annualContribution: 0,
+          annualIncome: 12_000 * inflation,
+          annualExpenses: 48_000 * inflation,
+          plannedExpenses: 48_000 * inflation,
+          // Funded, short only by rounding.
+          netWithdrawalFromPortfolio: 36_000 * inflation - 1e-9,
+        },
+      ],
+      budgetBreakdown: {
+        totalMonthlyBudget: 4_000 * inflation,
+        monthlyPortfolioWithdrawal: 3_000 * inflation,
+        incomeStreams: [
+          {
+            streamId: "a",
+            label: "Pension",
+            monthlyAmount: 1_000 * inflation,
+            percentageOfBudget: 0.25,
+          },
+        ],
+      },
+    },
+    {
+      ...DEFAULT_RETIREMENT_PLAN,
+      investment: { ...DEFAULT_RETIREMENT_PLAN.investment, inflationRate: 0.02 },
+      expenses: { items: [{ id: "living", label: "Living", monthlyAmount: 4_000 }] },
+      incomeStreams: [
+        {
+          id: "a",
+          label: "Pension",
+          streamType: "db",
+          startAge: age,
+          adjustForInflation: true,
+          monthlyAmount: 1_000,
+        },
+      ],
+    },
+  );
+  const row = (name: string) => screen.getByText(name).closest(".justify-between")!.textContent;
+  expect(row("Living")).toContain("$4K/mo");
+  expect(row("Pension")).toContain("$1K/mo");
+  expect(screen.queryByText(/Unfunded/)).not.toBeInTheDocument();
+
+  fireEvent.click(screen.getByText("Nominal"));
+  const nominal = (amount: number) => `$${((amount * inflation) / 1_000).toFixed(1)}K/mo`;
+  expect(row("Living")).toContain(nominal(4_000));
+  expect(row("Pension")).toContain(nominal(1_000));
 });
 
 describe("savings goal milestones on the trajectory chart", () => {

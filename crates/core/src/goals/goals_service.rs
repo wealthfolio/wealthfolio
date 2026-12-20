@@ -2968,6 +2968,10 @@ mod tests {
             );
             assert_eq!(saved.summary_progress, Some(overview.progress));
             assert_eq!(
+                saved.projected_value_at_target_date,
+                Some(target.portfolio_at_target_today_value)
+            );
+            assert_eq!(
                 overview.progress,
                 (value / target.required_capital_today_value).min(1.0)
             );
