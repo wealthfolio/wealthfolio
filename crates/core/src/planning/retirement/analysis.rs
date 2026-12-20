@@ -585,13 +585,7 @@ fn build_early_crash_stress(
             funded_at_goal_age: baseline.funded_at_goal_age,
             shortfall_at_goal_age: baseline.shortfall_at_goal_age,
             portfolio_at_horizon: scenario.final_value,
-            failure_age: scenario.failure_age.or({
-                if scenario.survived {
-                    None
-                } else {
-                    Some(retirement_age)
-                }
-            }),
+            failure_age: scenario.failure_age,
             spending_shortfall_age: scenario.spending_shortfall_age,
         },
         // Nothing is invested when retirement starts, so there is nothing to crash.
@@ -732,8 +726,9 @@ pub fn run_sorr(
         plan_accumulation_return(plan),
     );
     let r = plan_retirement_return(plan);
+    // The plan's last age is a year of spending too, as in every other projection.
     let years =
-        (plan.personal.planning_horizon_age as i32 - retirement_start_age as i32).max(0) as usize;
+        (plan.personal.planning_horizon_age + 1).saturating_sub(retirement_start_age) as usize;
     if years == 0 {
         return vec![];
     }
@@ -772,8 +767,8 @@ pub fn run_sorr(
         .into_iter()
         .map(|(label, returns)| {
             let mut buckets = initial_withdrawal_buckets(&plan.tax, portfolio_at_fire);
-            let mut path = Vec::with_capacity(years + 1);
-            let mut essential_funded_every_year = true;
+            let mut path = Vec::with_capacity(years);
+            let mut spending_shortfall_age = None;
             let mut failure_age = None;
             // Each scenario depletes its own funds; a shock year does not change
             // the draw, but the fund still has to have the money. A fund that started
@@ -790,7 +785,8 @@ pub fn run_sorr(
 
             #[allow(clippy::needless_range_loop)]
             for i in 0..years {
-                path.push(buckets.total().max(0.0));
+                let portfolio = buckets.total().max(0.0);
+                path.push(portfolio);
                 let age = retirement_start_age + i as u32;
                 let years_from_now = years_to_fire + i as u32;
                 open_due_drawdown_funds(
@@ -801,7 +797,7 @@ pub fn run_sorr(
                     retirement_start_age,
                     plan_accumulation_return(plan),
                 );
-                let (total_expenses, essential_expenses) =
+                let (total_expenses, _) =
                     annual_expenses_at_year(&plan.expenses, age, years_from_now, inflation);
                 let income = plan_income_at_age_with_drawdown(
                     &plan.income_streams,
@@ -832,36 +828,22 @@ pub fn run_sorr(
                     &plan.tax,
                     age,
                 );
-                let essential_gap = (essential_expenses - income).max(0.0);
-                if failure_age.is_none()
-                    && outcome.spending_funded < essential_gap * FUNDING_TOLERANCE
-                {
-                    essential_funded_every_year = false;
-                    failure_age = Some(age);
+                // The same test as the main projection, so both call the same plan short.
+                let spending_gap = (total_expenses - income).max(0.0);
+                if is_material_shortfall(spending_gap - outcome.spending_funded, spending_gap) {
+                    spending_shortfall_age.get_or_insert(age);
+                    if portfolio <= 0.0 {
+                        failure_age.get_or_insert(age);
+                    }
                 }
                 buckets = outcome.remaining_buckets;
             }
-            let portfolio = buckets.total();
-            path.push(portfolio.max(0.0));
-
-            let portfolio_survived = portfolio > 0.0;
-            let survived = essential_funded_every_year && portfolio_survived;
-            let spending_shortfall_age = failure_age;
-            let failure_age = if !portfolio_survived {
-                // Find the first year where portfolio was depleted.
-                path.iter()
-                    .enumerate()
-                    .find(|(_, &v)| v <= 0.0)
-                    .map(|(idx, _)| retirement_start_age + idx as u32)
-            } else {
-                None
-            };
             SorrScenario {
                 label: label.to_string(),
                 returns,
                 portfolio_path: path,
-                final_value: portfolio,
-                survived,
+                final_value: buckets.total(),
+                survived: spending_shortfall_age.is_none(),
                 failure_age,
                 spending_shortfall_age,
             }
@@ -1603,21 +1585,54 @@ mod tests {
         let scenarios = run_sorr(&p, 900_000.0, 89);
 
         assert_eq!(scenarios.len(), 5);
-        assert!(scenarios.iter().all(|scenario| scenario.returns.len() == 1));
+        assert!(scenarios.iter().all(|scenario| scenario.returns.len() == 2));
         assert!(scenarios
             .iter()
             .all(|scenario| scenario.portfolio_path.len() == 2));
     }
 
     #[test]
-    fn sorr_returns_empty_when_retirement_starts_at_horizon() {
+    fn sorr_without_a_crash_matches_the_plan() {
+        let mut p = base_plan();
+        p.personal.current_age = p.personal.target_retirement_age;
+        let mode = RetirementTimingMode::Traditional;
+
+        let mut unfunded = false;
+        for portfolio in [300_000.0, 900_000.0, 2_000_000.0] {
+            let projection = project_retirement_with_mode(&p, portfolio, mode, AS_OF);
+            let base = &run_sorr(&p, portfolio, p.personal.target_retirement_age)[0];
+            let last = projection.year_by_year.last().unwrap();
+            assert_eq!(last.age, p.personal.planning_horizon_age);
+            assert!(approx_eq(base.final_value, last.portfolio_end_value, 0.01));
+            let (failure_age, shortfall_age) = unfunded_ages(&projection.year_by_year);
+            assert_eq!(base.failure_age, failure_age);
+            assert_eq!(base.spending_shortfall_age, shortfall_age);
+            assert_eq!(base.survived, shortfall_age.is_none());
+            unfunded |= !base.survived;
+        }
+        assert!(unfunded, "one portfolio should run short");
+
+        // A bill due only in the last year counts too.
+        p.expenses.items[0].start_age = Some(p.personal.planning_horizon_age);
+        p.expenses.items[0].monthly_amount = 1_000_000.0;
+        let base = &run_sorr(&p, 900_000.0, p.personal.target_retirement_age)[0];
+        assert!(!base.survived);
+        assert_eq!(
+            base.spending_shortfall_age,
+            Some(p.personal.planning_horizon_age)
+        );
+    }
+
+    #[test]
+    fn sorr_covers_a_retirement_that_starts_at_the_horizon() {
         let mut p = base_plan();
         p.personal.target_retirement_age = 90;
         p.personal.planning_horizon_age = 90;
 
         let scenarios = run_sorr(&p, 900_000.0, 90);
 
-        assert!(scenarios.is_empty());
+        assert_eq!(scenarios.len(), 5);
+        assert!(scenarios.iter().all(|scenario| scenario.returns.len() == 1));
     }
 
     #[test]

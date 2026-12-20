@@ -675,13 +675,12 @@ pub(crate) fn has_material_spending_shortfall(snap: &YearlySnapshot) -> bool {
     if snap.phase != "fire" {
         return false;
     }
-    let shortfall = snap.annual_shortfall.unwrap_or(0.0);
-    if shortfall <= 0.0 {
-        return false;
-    }
     let spending_gap = (snap.planned_expenses.unwrap_or(0.0) - snap.annual_income).max(0.0);
-    let tolerance = (spending_gap * MATERIAL_SHORTFALL_RATE).max(MIN_MATERIAL_SHORTFALL);
-    shortfall > tolerance
+    is_material_shortfall(snap.annual_shortfall.unwrap_or(0.0), spending_gap)
+}
+
+pub(crate) fn is_material_shortfall(shortfall: f64, spending_gap: f64) -> bool {
+    shortfall > (spending_gap * MATERIAL_SHORTFALL_RATE).max(MIN_MATERIAL_SHORTFALL)
 }
 
 /// The first age an empty portfolio leaves spending uncovered, and the first age spending
