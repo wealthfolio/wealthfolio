@@ -395,7 +395,7 @@ export function SidebarConfigurator({
   plan: RetirementPlan;
   currency: string;
   plannerMode: PlannerMode;
-  onSavePlan?: (plan: RetirementPlan, plannerMode?: PlannerMode) => void;
+  onSavePlan?: (plan: RetirementPlan, plannerMode?: PlannerMode) => Promise<unknown> | void;
   retirementOverview?: RetirementOverview;
   goalId?: string;
   dcLinkedAccountIds?: string[];
@@ -431,8 +431,13 @@ export function SidebarConfigurator({
     setDirty(true);
   }, []);
 
-  const saveDraft = useCallback(() => {
-    onSavePlan?.(normalizeDashboardRetirementPlan(draft, today), draftMode);
+  const saveDraft = useCallback(async () => {
+    try {
+      await onSavePlan?.(normalizeDashboardRetirementPlan(draft, today), draftMode);
+    } catch {
+      // The save reports its own error. Stay in the editor so the changes aren't lost.
+      return;
+    }
     setDirty(false);
     setEditingSection(null);
     setExpandedExpenseId(null);
