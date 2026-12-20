@@ -95,6 +95,7 @@ const mocks = vi.hoisted(() => {
     bulkProps: undefined as
       | undefined
       | {
+          selectedCount: number;
           onSetPayee: (payee: { id: string } | null) => Promise<void>;
           onResumePayee?: () => Promise<void>;
         },
@@ -895,6 +896,33 @@ describe("SpendingTransactionsTab approve", () => {
     expect(mocks.updateActivity).toHaveBeenCalledExactlyOnceWith(
       expect.objectContaining({ id: "synced-1", activityType: "CREDIT" }),
     );
+  });
+
+  // A filter change while approving clears the selection; rows that then
+  // fail must not come back selected, or a bulk Delete would include rows
+  // no longer shown.
+  it("keeps a failed row selected only if it still is", async () => {
+    const { container } = render(<SpendingTransactionsTab />);
+    const options = mocks.useMutation.mock.calls[2][0] as {
+      onSuccess: (results: PromiseSettledResult<unknown>[], rows: TransactionRowVM[]) => void;
+    };
+    const list = container.querySelector(".group\\/list");
+    const failed = { status: "rejected", reason: new Error("x") } as const;
+
+    (await screen.findByTestId("select-out-1")).click();
+    await waitFor(() => expect(list).toHaveAttribute("data-selecting"));
+    act(() =>
+      options.onSuccess(
+        [failed, failed],
+        [reviewRow("out-1", ActivityStatus.POSTED), reviewRow("hidden-1", ActivityStatus.POSTED)],
+      ),
+    );
+    expect(mocks.bulkProps?.selectedCount).toBe(1);
+
+    screen.getByTestId("select-out-1").click();
+    await waitFor(() => expect(list).not.toHaveAttribute("data-selecting"));
+    act(() => options.onSuccess([failed], [reviewRow("out-1", ActivityStatus.POSTED)]));
+    expect(list).not.toHaveAttribute("data-selecting");
   });
 });
 

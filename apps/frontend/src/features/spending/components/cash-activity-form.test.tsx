@@ -1229,6 +1229,15 @@ describe("CashActivityForm review and amount direction", () => {
       "text-destructive",
       "Adds to what you owe on WS Visa Infinite",
     ],
+    // A synced card can carry a tax charge, which the form keeps as its type.
+    [
+      "a card tax charge",
+      "card",
+      "TAX",
+      "−",
+      "text-destructive",
+      "Adds to what you owe on WS Visa Infinite",
+    ],
     [
       "a card payment",
       "card",
