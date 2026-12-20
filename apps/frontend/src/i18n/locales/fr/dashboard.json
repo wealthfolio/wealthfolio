@@ -71,6 +71,7 @@
     "more_goals_other": "+{{count}} objectifs de plus",
     "more_goals_many": "+{{count}} objectifs de plus",
     "time_no_deadline": "Sans échéance",
+    "of_target": "sur {{amount}}",
     "time_due": "Échu"
   },
   "tabs": {

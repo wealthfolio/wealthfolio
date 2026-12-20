@@ -21,11 +21,14 @@ import type { Account } from "@/lib/types";
 /** Orders the accounts by dragging or with buttons, and saves once, on Done. */
 export function AccountOrderDialog({
   accounts,
+  brokerLogos,
   onSave,
   onClose,
 }: {
   /** In the order they start from. */
   accounts: Account[];
+  /** By institution id. */
+  brokerLogos: ReadonlyMap<string, string | undefined>;
   /** Rejects when the order was not saved, after reporting it. */
   onSave: (accountIds: string[]) => Promise<void>;
   onClose: () => void;
@@ -76,6 +79,7 @@ export function AccountOrderDialog({
                 <AccountOrderRow
                   key={id}
                   account={account}
+                  brokerLogo={brokerLogos.get(account.platformId ?? "")}
                   disabled={saving}
                   isFirst={index === 0}
                   isLast={index === order.length - 1}
@@ -100,12 +104,14 @@ export function AccountOrderDialog({
 
 function AccountOrderRow({
   account,
+  brokerLogo,
   disabled,
   isFirst,
   isLast,
   onMove,
 }: {
   account: Account;
+  brokerLogo?: string;
   disabled: boolean;
   isFirst: boolean;
   isLast: boolean;
@@ -135,6 +141,7 @@ function AccountOrderRow({
         accountType={account.accountType}
         accountId={account.id}
         platformId={account.platformId}
+        brokerLogo={brokerLogo}
       />
       <span className="min-w-0 flex-1 text-sm font-medium break-words">
         <bdi>{account.name}</bdi>

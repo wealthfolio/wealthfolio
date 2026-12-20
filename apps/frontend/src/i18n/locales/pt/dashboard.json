@@ -71,6 +71,7 @@
     "more_goals_other": "+{{count}} metas",
     "more_goals_many": "+{{count}} metas",
     "time_no_deadline": "Sem prazo",
+    "of_target": "de {{amount}}",
     "time_due": "Vence"
   },
   "tabs": {

@@ -402,7 +402,8 @@ export function NetWorthContent() {
 
         {/* Content section */}
         <div className="grow px-4 pt-14 pb-[var(--mobile-nav-total-offset)] md:px-6 md:pt-12 md:pb-6 lg:px-10 lg:pt-14 lg:pb-8">
-          <div className="grid grid-cols-1 gap-8 lg:grid-cols-3 lg:gap-12">
+          {/* Phones clip every grid sideways (globals.css), which cuts the cards' shadow. */}
+          <div className="grid grid-cols-1 gap-8 overflow-visible! lg:grid-cols-3 lg:gap-12">
             {/* Left column: Breakdown */}
             <div className="lg:col-span-2">
               {isLoading || isHistoryLoading ? (

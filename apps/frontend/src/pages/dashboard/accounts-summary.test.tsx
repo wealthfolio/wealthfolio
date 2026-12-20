@@ -14,7 +14,7 @@ import type {
 } from "@/lib/types";
 import { AccountType } from "@/lib/types";
 import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
-import { render, screen, within } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useState } from "react";
 import { MemoryRouter } from "react-router-dom";
@@ -36,8 +36,10 @@ vi.mock("@/hooks/use-current-account-valuations", () => ({
 }));
 
 const mockInstitutionNames = vi.hoisted(() => new Map<string, string>());
+const mockBrokerLogos = vi.hoisted(() => new Map<string, string>());
 vi.mock("@/hooks/use-institutions", () => ({
   useInstitutionNames: () => ({ names: mockInstitutionNames, isLoading: false }),
+  useBrokerLogos: ({ enabled }: { enabled: boolean }) => (enabled ? mockBrokerLogos : new Map()),
 }));
 
 vi.mock("@/hooks/use-name-comparator", () => ({
@@ -109,7 +111,7 @@ vi.mock("@wealthfolio/ui/components/ui/icons", () => ({
     ChevronDown: () => <span>chevron-down</span>,
     ChevronRight: () => <span>chevron-right</span>,
     ListFilter: () => <span>list-filter</span>,
-    Layers: () => <span>group-icon</span>,
+    WalletCards: () => <span>group-icon</span>,
     Banknote: () => <span>dollar</span>,
     CreditCard: () => <span>credit-card</span>,
     Bitcoin: () => <span>bitcoin</span>,
@@ -125,8 +127,8 @@ vi.mock("@wealthfolio/ui/components/ui/popover", () => ({
 }));
 
 vi.mock("@/components/institution-logo", () => ({
-  InstitutionLogo: ({ institution }: { institution: { id: string } }) => (
-    <span>{`logo:${institution.id}`}</span>
+  InstitutionLogo: ({ institution }: { institution: { id: string; logoUrl?: string } }) => (
+    <span>{`logo:${institution.id}${institution.logoUrl ? `:${institution.logoUrl}` : ""}`}</span>
   ),
 }));
 
@@ -438,6 +440,7 @@ describe("AccountsSummary", () => {
     vi.clearAllMocks();
     localStorage.clear();
     mockInstitutionNames.clear();
+    mockBrokerLogos.clear();
   });
 
   describe("view menu", () => {
@@ -480,6 +483,33 @@ describe("AccountsSummary", () => {
       unmount();
       view();
       expect(rowNames()).toEqual(["Alpha Bank", "Beta Bank", "Wallet"]);
+    });
+
+    it("gives accounts and institution groups their broker's logo", async () => {
+      vi.stubGlobal(
+        "Image",
+        class {
+          onload?: () => void;
+          set src(_value: string) {
+            queueMicrotask(() => this.onload?.());
+          }
+        },
+      );
+      try {
+        const user = userEvent.setup();
+        mockBrokerLogos.set("bank-a", "https://logos.test/a.png");
+        const { container } = view();
+        const logos = () =>
+          [...container.querySelectorAll("img")].map((image) => image.getAttribute("src"));
+        // Cash; the group has its own icon, and Wallet has no institution.
+        await waitFor(() => expect(logos()).toEqual(["https://logos.test/a.png"]));
+
+        await user.click(option("Institution"));
+        expect(screen.getByText("logo:bank-a:https://logos.test/a.png")).toBeInTheDocument();
+        expect(screen.getByText("logo:bank-b")).toBeInTheDocument();
+      } finally {
+        vi.unstubAllGlobals();
+      }
     });
 
     it("opens a group from the keyboard", async () => {

@@ -70,6 +70,7 @@
     "more_goals_one": "+{{count}} 個目標",
     "more_goals_other": "+{{count}} 個目標",
     "time_no_deadline": "未設截止日",
+    "of_target": "目標 {{amount}}",
     "time_due": "已到期"
   },
   "tabs": {

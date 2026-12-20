@@ -5,6 +5,7 @@ import { useTranslation } from "react-i18next";
 import { Link } from "react-router-dom";
 
 import { DashboardCard } from "@/components/dashboard-card";
+import { DashboardSectionLink } from "@/components/dashboard-section";
 import { QueryKeys } from "@/lib/query-keys";
 import { cn, formatDateISO } from "@/lib/utils";
 import { PrivacyAmount, useDateFormatting } from "@wealthfolio/ui";
@@ -121,14 +122,13 @@ export function RecentActivityCard({
       padded={false}
       className="overflow-hidden"
       action={
-        <Link
+        <DashboardSectionLink
           to={toReviewCount > 0 && toReviewHref ? toReviewHref : "/activities?tab=spending"}
-          className="text-muted-foreground hover:text-foreground text-xs underline-offset-4 hover:underline"
         >
           {toReviewCount > 0
             ? t("spending:dashboard.reviewCount", { count: toReviewCount })
             : t("spending:dashboard.viewAll")}
-        </Link>
+        </DashboardSectionLink>
       }
     >
       {recent.length === 0 ? (

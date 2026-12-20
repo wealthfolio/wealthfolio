@@ -1,5 +1,6 @@
 import type { Icon } from "@wealthfolio/ui/components/ui/icons";
 
+import { LogoAvatar } from "@/components/logo-avatar";
 import { getAccountTypeIcon, iconTileTone } from "@/lib/account-type-icons";
 import { useAccountImage } from "@/lib/entity-image-registry";
 import { cn } from "@/lib/utils";
@@ -25,18 +26,21 @@ export function IconTile({ icon: TileIcon, className }: { icon: Icon; className?
 }
 
 /**
- * An account's uploaded logo, else its platform's uploaded logo, else its type
- * icon.
+ * An account's uploaded logo, else its platform's uploaded logo, else the broker
+ * logo it is given, else its type icon.
  */
 export function AccountTypeIconTile({
   accountType,
   accountId,
   platformId,
+  brokerLogo,
   className,
 }: {
   accountType: string | null | undefined;
   accountId?: string | null;
   platformId?: string | null;
+  /** A remote image. Without it, no logo is requested from the network. */
+  brokerLogo?: string;
   className?: string;
 }) {
   const image = useAccountImage(accountId, platformId);
@@ -54,5 +58,15 @@ export function AccountTypeIconTile({
       </span>
     );
   }
-  return <IconTile icon={getAccountTypeIcon(accountType)} className={className} />;
+  const TileIcon = getAccountTypeIcon(accountType);
+  if (brokerLogo) {
+    return (
+      <LogoAvatar
+        brokerLogo={brokerLogo}
+        icon={TileIcon}
+        className={cn("size-6 rounded-md [&_svg]:size-3.5", className)}
+      />
+    );
+  }
+  return <IconTile icon={TileIcon} className={className} />;
 }

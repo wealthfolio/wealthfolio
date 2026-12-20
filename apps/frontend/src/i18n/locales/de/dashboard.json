@@ -70,6 +70,7 @@
     "more_goals_one": "+{{count}} weiteres Ziel",
     "more_goals_other": "+{{count}} weitere Ziele",
     "time_no_deadline": "Keine Frist",
+    "of_target": "von {{amount}}",
     "time_due": "Fällig"
   },
   "tabs": {

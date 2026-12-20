@@ -46,6 +46,7 @@
     "more_goals_two": "هدفان إضافيان",
     "more_goals_zero": "+{{count}} أهداف إضافية",
     "no_goals_set": "لم يتم تحديد أي أهداف.",
+    "of_target": "من {{amount}}",
     "time_due": "مستحق",
     "time_no_deadline": "بلا موعد نهائي"
   },
