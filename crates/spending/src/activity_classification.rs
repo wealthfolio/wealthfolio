@@ -59,6 +59,13 @@ impl SpendingClassification {
     }
 }
 
+/// Repository reads include restorable and staged rows. Filter before resolving
+/// transfer groups and selecting periods so these rows cannot affect either.
+pub(crate) fn posted_only(mut activities: Vec<Activity>) -> Vec<Activity> {
+    activities.retain(Activity::is_posted);
+    activities
+}
+
 /// Source-group ids whose transfer has BOTH legs inside the spending-account
 /// context (count >= 2 among `acts`). These are internal moves between two
 /// spending accounts — neutral, neither spending nor saving — so aggregation
