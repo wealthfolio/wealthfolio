@@ -743,13 +743,18 @@ impl<T: GoalRepositoryTrait> GoalService<T> {
                         prepared.planner_mode,
                         as_of,
                     );
+                    // Today's money, like the current value beside it and the planner's hero.
+                    let target = &overview.target_reconciliation;
                     update.summary_target_amount = overview
                         .required_capital_reachable
-                        .then_some(overview.required_capital_at_goal_age);
-                    update.summary_progress = update
-                        .summary_target_amount
-                        .filter(|t| *t > 0.0)
-                        .map(|t| (current / t).clamp(0.0, 1.0));
+                        .then_some(target.required_capital_today_value);
+                    update.summary_progress = update.summary_target_amount.map(|t| {
+                        if t > 0.0 {
+                            (current / t).clamp(0.0, 1.0)
+                        } else {
+                            1.0
+                        }
+                    });
                     let age = match prepared.planner_mode {
                         RetirementTimingMode::Fire => overview
                             .fi_age
@@ -761,7 +766,8 @@ impl<T: GoalRepositoryTrait> GoalService<T> {
                     };
                     update.projected_completion_date =
                         date_for_plan_age(&prepared.plan, age, as_of);
-                    update.projected_value_at_target_date = Some(overview.portfolio_at_goal_age);
+                    update.projected_value_at_target_date =
+                        Some(target.portfolio_at_target_today_value);
                     update.status_health =
                         retirement_goal_health_from_overview_status(&overview.status);
                 }
@@ -2955,6 +2961,17 @@ mod tests {
             assert_eq!(
                 saved.status_health,
                 retirement_goal_health_from_overview_status(&overview.status)
+            );
+            let target = &overview.target_reconciliation;
+            assert!(target.required_capital_today_value < target.required_capital_nominal);
+            assert_eq!(
+                saved.summary_target_amount,
+                Some(target.required_capital_today_value)
+            );
+            assert_eq!(saved.summary_progress, Some(overview.progress));
+            assert_eq!(
+                overview.progress,
+                (value / target.required_capital_today_value).min(1.0)
             );
         }
     }
