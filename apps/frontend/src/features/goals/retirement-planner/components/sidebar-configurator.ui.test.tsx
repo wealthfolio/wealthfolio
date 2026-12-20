@@ -36,6 +36,33 @@ function renderConfigurator(
   );
 }
 
+/** Opens the editor on one stream, a fund paying from 65 unless told otherwise. */
+function renderFund(
+  stream: Partial<RetirementPlan["incomeStreams"][number]>,
+  onSavePlan: (plan: RetirementPlan) => void = vi.fn(),
+) {
+  renderConfigurator(
+    {
+      ...structuredClone(DEFAULT_RETIREMENT_PLAN),
+      incomeStreams: [
+        {
+          id: "fund",
+          label: "RRSP",
+          streamType: "dc",
+          startAge: 65,
+          adjustForInflation: false,
+          currentValue: 120_000,
+          payoutRate: 0.05,
+          ...stream,
+        },
+      ],
+    },
+    onSavePlan,
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Edit Retirement Income" }));
+  fireEvent.click(screen.getByText("RRSP").closest("button")!);
+}
+
 function saveIncomeSection() {
   fireEvent.click(screen.getAllByRole("button", { name: "Save" })[0]);
 }
@@ -120,6 +147,35 @@ describe("SidebarConfigurator pension fund returns", () => {
     const savedPlan = onSavePlan.mock.calls[0][0];
     expect(savedPlan.incomeStreams[0].streamType).toBe("dc");
     expect(savedPlan.incomeStreams[0].accumulationReturn).toBeUndefined();
+  });
+
+  it("drops the income amount only when income really becomes a fund", () => {
+    const onSavePlan = vi.fn<(plan: RetirementPlan) => void>();
+    renderFund(
+      { streamType: "db", monthlyAmount: 1_000, currentValue: undefined, startAge: 30 },
+      onSavePlan,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Income" }));
+    expect(
+      screen.getByLabelText("Monthly income after tax", { selector: "input[type=text]" }),
+    ).toHaveValue("1,000");
+    fireEvent.click(screen.getByRole("button", { name: "Fund" }));
+    saveIncomeSection();
+
+    expect(onSavePlan.mock.calls[0][0].incomeStreams[0]).toMatchObject({ streamType: "dc" });
+    expect(onSavePlan.mock.calls[0][0].incomeStreams[0].monthlyAmount).toBeUndefined();
+  });
+
+  it("returns a fund's return to the plan default", () => {
+    const onSavePlan = vi.fn<(plan: RetirementPlan) => void>();
+    renderFund({ accumulationReturn: 0.07 }, onSavePlan);
+
+    fireEvent.click(screen.getByRole("button", { name: "Reset Fund return before payout" }));
+    expect(screen.queryByRole("button", { name: /^Reset/ })).not.toBeInTheDocument();
+    saveIncomeSection();
+
+    expect(onSavePlan.mock.calls[0][0].incomeStreams[0].accumulationReturn).toBeUndefined();
   });
 
   it("keeps a negative inherited payout return available in the control", () => {
