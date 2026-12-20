@@ -636,7 +636,10 @@ pub(crate) fn step_plan_pension_funds(
     in_fire: bool,
     default_accumulation_return: f64,
 ) {
-    for s in streams {
+    for s in streams
+        .iter()
+        .filter(|s| s.stream_type == StreamKind::DefinedContribution)
+    {
         let has_accumulation =
             s.current_value.unwrap_or(0.0) > 0.0 || s.monthly_contribution.unwrap_or(0.0) > 0.0;
         if !has_accumulation {
@@ -1008,9 +1011,11 @@ pub(crate) fn project_retirement_with_mode_cached(
 
         // Counted after the hand-over above, because a fund that starts paying in
         // this same year is the ledger's from now on.
+        // A stream switched from a fund to income can still carry its old balance.
         let pension_assets: f64 = plan
             .income_streams
             .iter()
+            .filter(|stream| stream.stream_type == StreamKind::DefinedContribution)
             .map(|stream| {
                 if age >= stream.start_age {
                     // An annuitised pot is gone at start age; one in drawdown is
@@ -1572,6 +1577,20 @@ mod tests {
 
         assert!(age_64.pension_assets > 0.0);
         assert_eq!(age_65.pension_assets, 0.0);
+    }
+
+    #[test]
+    fn a_balance_left_over_from_a_fund_is_not_a_pension_asset_once_it_is_income() {
+        let mut plan = plan_with_fund(0.05, None, 0.0, false);
+        plan.income_streams[0].stream_type = StreamKind::DefinedBenefit;
+        plan.income_streams[0].monthly_contribution = Some(500.0);
+
+        let projection = project_retirement(&plan, 500_000.0, AS_OF);
+
+        assert!(projection
+            .year_by_year
+            .iter()
+            .all(|snapshot| snapshot.pension_assets == 0.0));
     }
 
     /// A plan whose only income is one fund, arranged so the arithmetic is exact:
