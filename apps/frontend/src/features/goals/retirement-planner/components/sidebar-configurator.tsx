@@ -491,8 +491,8 @@ export function SidebarConfigurator({
       },
     }));
 
-  const addExpenseItem = (label: string, patch: Partial<ExpenseItem> = {}) => {
-    const item = createExpenseItem(label, 0, patch);
+  const addExpenseItem = (label: string) => {
+    const item = createExpenseItem(label, 0);
     update((d) => ({
       ...d,
       expenses: {
@@ -877,9 +877,6 @@ export function SidebarConfigurator({
                   label={it.label}
                   meta={[
                     expenseAgeRangeLabel(it, horizonAge),
-                    (it.essential ?? true)
-                      ? t("goals:sidebar.spending.must_have")
-                      : t("goals:sidebar.spending.flexible"),
                     it.inflationRate !== undefined
                       ? t("goals:sidebar.spending.inflation_meta", {
                           pct: numberFormatting.formatPercent(it.inflationRate, { digits: 1 }),
@@ -902,15 +899,14 @@ export function SidebarConfigurator({
               const expanded = expandedExpenseId === item.id;
               const meta = [
                 expenseAgeRangeLabel(item, draft.personal.planningHorizonAge),
-                (item.essential ?? true)
-                  ? t("goals:sidebar.spending.must_have")
-                  : t("goals:sidebar.spending.flexible"),
                 item.inflationRate !== undefined
                   ? t("goals:sidebar.spending.inflation_meta", {
                       pct: numberFormatting.formatPercent(item.inflationRate, { digits: 1 }),
                     })
                   : undefined,
-              ].join(" · ");
+              ]
+                .filter(Boolean)
+                .join(" · ");
 
               return (
                 <div
@@ -997,29 +993,7 @@ export function SidebarConfigurator({
                         />
                       </div>
                       <div className="bg-muted/20 grid gap-3 rounded-lg border p-3">
-                        <div className="grid gap-2 sm:grid-cols-[1fr_auto] sm:items-center sm:gap-3">
-                          <div className="min-w-0">
-                            <div className="text-foreground text-xs font-semibold">
-                              {t("goals:sidebar.spending.spending_type")}
-                            </div>
-                            <div className="text-muted-foreground text-2xs mt-0.5 leading-tight">
-                              {t("goals:sidebar.spending.spending_type_help")}
-                            </div>
-                          </div>
-                          <AnimatedToggleGroup<"essential" | "flexible">
-                            variant="secondary"
-                            size="xs"
-                            items={[
-                              { value: "essential", label: t("goals:sidebar.spending.must_have") },
-                              { value: "flexible", label: t("goals:sidebar.spending.flexible") },
-                            ]}
-                            value={(item.essential ?? true) ? "essential" : "flexible"}
-                            onValueChange={(value) =>
-                              updateExpenseItem(item.id, { essential: value === "essential" })
-                            }
-                          />
-                        </div>
-                        <div className="border-border grid gap-2 border-t pt-3 sm:grid-cols-[1fr_8rem] sm:items-center sm:gap-3">
+                        <div className="grid gap-2 sm:grid-cols-[1fr_8rem] sm:items-center sm:gap-3">
                           <div className="min-w-0">
                             <div className="text-foreground text-xs font-semibold">
                               {t("goals:sidebar.spending.inflation_override")}
@@ -1056,43 +1030,31 @@ export function SidebarConfigurator({
             <div className="grid grid-cols-2 gap-2 pt-3">
               <button
                 className="text-muted-foreground hover:text-foreground rounded-md border border-dashed py-1.5 text-xs transition-colors"
-                onClick={() =>
-                  addExpenseItem(t("goals:sidebar.spending.preset_living"), { essential: true })
-                }
+                onClick={() => addExpenseItem(t("goals:sidebar.spending.preset_living"))}
               >
                 {t("goals:sidebar.spending.add_living")}
               </button>
               <button
                 className="text-muted-foreground hover:text-foreground rounded-md border border-dashed py-1.5 text-xs transition-colors"
-                onClick={() =>
-                  addExpenseItem(t("goals:sidebar.spending.preset_healthcare"), {
-                    essential: true,
-                  })
-                }
+                onClick={() => addExpenseItem(t("goals:sidebar.spending.preset_healthcare"))}
               >
                 {t("goals:sidebar.spending.add_healthcare")}
               </button>
               <button
                 className="text-muted-foreground hover:text-foreground rounded-md border border-dashed py-1.5 text-xs transition-colors"
-                onClick={() =>
-                  addExpenseItem(t("goals:sidebar.spending.preset_housing"), { essential: false })
-                }
+                onClick={() => addExpenseItem(t("goals:sidebar.spending.preset_housing"))}
               >
                 {t("goals:sidebar.spending.add_housing")}
               </button>
               <button
                 className="text-muted-foreground hover:text-foreground rounded-md border border-dashed py-1.5 text-xs transition-colors"
-                onClick={() =>
-                  addExpenseItem(t("goals:sidebar.spending.preset_travel"), { essential: false })
-                }
+                onClick={() => addExpenseItem(t("goals:sidebar.spending.preset_travel"))}
               >
                 {t("goals:sidebar.spending.add_travel")}
               </button>
               <button
                 className="text-muted-foreground hover:text-foreground col-span-2 rounded-md border border-dashed py-1.5 text-xs transition-colors"
-                onClick={() =>
-                  addExpenseItem(t("goals:sidebar.spending.preset_other"), { essential: false })
-                }
+                onClick={() => addExpenseItem(t("goals:sidebar.spending.preset_other"))}
               >
                 {t("goals:sidebar.spending.add_other")}
               </button>
@@ -1161,7 +1123,7 @@ export function SidebarConfigurator({
               // Once a fund pays out, nothing more goes into it, and an entered payout
               // replaces the estimate. Only a drawdown fund still needs its balance then.
               const alreadyPaying = s.startAge <= draft.personal.currentAge;
-              const payoutEntered = alreadyPaying && s.monthlyAmount !== undefined;
+              const payoutEntered = alreadyPaying && s.monthlyAmount != null;
               const usesBalance = !payoutEntered || s.payoutMode === "drawdown";
               const growthMeta =
                 s.annualGrowthRate !== undefined
@@ -1323,7 +1285,7 @@ export function SidebarConfigurator({
                                 onReset={() =>
                                   updateStream(s.id, { accumulationReturn: undefined })
                                 }
-                                canReset={s.accumulationReturn !== undefined}
+                                canReset={s.accumulationReturn != null}
                                 min={MIN_RETIREMENT_RETURN}
                                 max={rateSliderMaxFor(
                                   s.accumulationReturn ?? planAccumulationReturn(draft),
@@ -1386,7 +1348,7 @@ export function SidebarConfigurator({
                                 value={payoutPhaseReturn(s, draft)}
                                 onChange={(v) => updateStream(s.id, { postPayoutReturn: v })}
                                 onReset={() => updateStream(s.id, { postPayoutReturn: undefined })}
-                                canReset={s.postPayoutReturn !== undefined}
+                                canReset={s.postPayoutReturn != null}
                                 min={MIN_RETIREMENT_RETURN}
                                 max={rateSliderMaxFor(
                                   payoutPhaseReturn(s, draft),
@@ -1408,7 +1370,7 @@ export function SidebarConfigurator({
                                 value={s.monthlyAmount ?? amount}
                                 onChange={(v) => updateStream(s.id, { monthlyAmount: v })}
                                 onReset={() => updateStream(s.id, { monthlyAmount: undefined })}
-                                canReset={s.monthlyAmount !== undefined}
+                                canReset={s.monthlyAmount != null}
                                 min={0}
                                 max={sliderMaxFor(s.monthlyAmount ?? amount, 10000, 2500)}
                                 step={50}
