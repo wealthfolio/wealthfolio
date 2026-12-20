@@ -24,7 +24,11 @@ import {
 } from "@wealthfolio/ui";
 
 import { createFormatter } from "@wealthfolio/ui/lib/formatting";
-import { getVisibleSpendingAmount, isCashActivityOutflow } from "../../lib/constants";
+import {
+  getEffectiveCashActivityType,
+  getVisibleSpendingAmount,
+  isCashActivityOutflow,
+} from "../../lib/constants";
 import { createZonedDayHourFormatter } from "../../lib/timezone";
 import { secondaryTexts } from "../../lib/transactions-helpers";
 import type { CashActivity } from "../../types/cash-activity";
@@ -233,7 +237,7 @@ export function HeatmapCellSheet({
                       const amt = parseFloat(it.amount ?? "0");
                       const safeAmt = Number.isFinite(amt) ? amt : 0;
                       const isOutflow = isCashActivityOutflow(
-                        it.activityType,
+                        getEffectiveCashActivityType(it),
                         account?.accountType,
                       );
                       const isOutlier =
