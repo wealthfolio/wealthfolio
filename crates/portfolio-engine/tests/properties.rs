@@ -577,7 +577,8 @@ fn p_lots_reconcile_to_positions() {
 /// external flows are unchanged.
 #[test]
 fn p_split_is_basis_and_cash_neutral() {
-    for scenario in corpus() {
+    // A gap in FX can change the account total even if every lot is unchanged.
+    for scenario in corpus().into_iter().map(with_reconciliation_rates) {
         let pipeline = Pipeline::from_scenario(&scenario);
         let mut by_account_day: BTreeMap<(&AccountId, NaiveDate), Vec<&EconomicEvent>> =
             BTreeMap::new();
@@ -637,6 +638,53 @@ fn p_split_is_basis_and_cash_neutral() {
             }
         }
     }
+}
+
+/// GEN-0234 regains USD/GBP coverage on a split day. The account total
+/// can change, but both the split and unrelated position retain their basis.
+#[test]
+fn a_split_during_an_fx_gap_preserves_position_costs() {
+    let scenario: Scenario = serde_yaml::from_str(&generate::scenario_yaml(234).0).unwrap();
+    let pipeline = Pipeline::from_scenario(&scenario.with_cost_basis_method(CostBasisMethod::Wac));
+    let frames = &pipeline.bundle.keyframes[&AccountId::new("acc-1")];
+    let day = NaiveDate::from_ymd_opt(2025, 1, 21).unwrap();
+    let pair = frames.windows(2).find(|pair| pair[1].date == day).unwrap();
+    let (before, after) = (&pair[0].state, &pair[1].state);
+    let split = AssetId::new("a1");
+    assert_eq!(
+        after.positions[&split].quantity,
+        before.positions[&split].quantity * Decimal::from(2)
+    );
+    assert_eq!(before.cash, after.cash);
+    for (asset, old) in &before.positions {
+        let new = &after.positions[asset];
+        assert_eq!(old.total_cost_basis, new.total_cost_basis);
+        assert_eq!(old.cost_basis_base, new.cost_basis_base);
+        assert_eq!(old.cost_basis_account, new.cost_basis_account);
+    }
+}
+
+#[test]
+fn a_transfer_cover_with_missing_acquisition_fx_keeps_base_proceeds_unknown() {
+    let mut scenario = load_all_scenarios()
+        .into_iter()
+        .find(|s| s.id == "EDGE-TXF-16")
+        .unwrap();
+    // Keep the transfer-day quote, but remove the earlier acquisition rate.
+    scenario
+        .fx_rates
+        .retain(|rate| rate.day == NaiveDate::from_ymd_opt(2025, 1, 8).unwrap());
+    let pipeline = Pipeline::from_scenario(&scenario);
+    let cover = pipeline
+        .bundle
+        .disposals
+        .iter()
+        .find(|d| d.account == AccountId::new("acc-b"))
+        .unwrap();
+    assert_eq!(cover.proceeds.abs(), Decimal::from(402));
+    assert_eq!(cover.fx_rate_to_base, Decimal::from(2));
+    assert!(!cover.proceeds_base_known);
+    assert!(cover.realized_pnl_base.is_zero());
 }
 
 /// P-TXF (I7): a day whose only scoped events are the two legs of matched
@@ -2425,7 +2473,10 @@ fn p_txf_legs_transfers_carry_their_lots() {
             // without one. Units that cover keep their cost at the rates they
             // were acquired at, as opened lots do (rules R2.4, EDGE-TXF-16).
             let fees = !out.charges.fee.is_zero() || !incoming.charges.fee.is_zero();
-            let sent_base: Decimal = removed.iter().map(|d| d.cost_basis_base).sum();
+            let sent_base: Option<Decimal> = removed
+                .iter()
+                .map(|d| d.cost_basis_base_known.then_some(d.cost_basis_base))
+                .sum();
             let topped_up_base = if topped_up {
                 pipeline
                     .facts()
@@ -2452,7 +2503,8 @@ fn p_txf_legs_transfers_carry_their_lots() {
             };
             let moved_base = topped_up_base
                 .filter(|_| !fees)
-                .map(|topped_up_base| sent_base + topped_up_base);
+                .zip(sent_base)
+                .map(|(top_up, sent)| sent + top_up);
             if let Some(moved_base) = moved_base {
                 let covered_base: Decimal = covering
                     .iter()
