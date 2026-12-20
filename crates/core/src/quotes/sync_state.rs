@@ -525,6 +525,9 @@ pub trait SyncStateStore: Send + Sync {
     /// Delete all sync states (used for reset).
     async fn delete_all(&self) -> Result<usize>;
 
+    /// Delete the sync states whose asset no longer exists, returning how many.
+    async fn delete_orphaned(&self) -> Result<usize>;
+
     /// Mark asset profile as enriched (sets profile_enriched_at timestamp).
     async fn mark_profile_enriched(&self, asset_id: &str) -> Result<()>;
 

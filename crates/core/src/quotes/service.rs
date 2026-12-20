@@ -2282,6 +2282,16 @@ where
     ) -> Result<()> {
         use rust_decimal::Decimal;
 
+        // A sync state outlives its asset when the asset row is deleted without
+        // it: a deleted exchange rate, a delete synced from another device, a
+        // restore. Health would report its failures under the bare asset id,
+        // with nothing to open. First, so that a failure below cannot skip it.
+        match self.sync_state_store.delete_orphaned().await {
+            Ok(0) => {}
+            Ok(count) => info!("Removed {count} quote sync states whose asset no longer exists"),
+            Err(e) => warn!("Could not remove quote sync states without an asset: {e}"),
+        }
+
         let today = Utc::now().date_naive();
         let open_asset_ids: Vec<String> = current_holdings
             .iter()
@@ -4019,6 +4029,10 @@ mod tests {
 
         async fn delete_all(&self) -> Result<usize> {
             unimplemented!("unused in this test")
+        }
+
+        async fn delete_orphaned(&self) -> Result<usize> {
+            Ok(0)
         }
 
         async fn mark_profile_enriched(&self, _asset_id: &str) -> Result<()> {
