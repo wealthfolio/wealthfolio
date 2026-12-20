@@ -115,6 +115,19 @@ impl ReplayStore for SqliteSyncEngineDbPorts {
             .map_err(|e| e.to_string())
     }
 
+    async fn get_portfolio_generation(&self) -> Result<Option<i32>, String> {
+        self.repository
+            .get_portfolio_generation()
+            .map_err(|e| e.to_string())
+    }
+
+    async fn set_portfolio_generation(&self, generation: Option<i32>) -> Result<(), String> {
+        self.repository
+            .set_portfolio_generation(generation)
+            .await
+            .map_err(|e| e.to_string())
+    }
+
     async fn apply_remote_events_lww_batch(
         &self,
         events: Vec<ReplayEvent>,

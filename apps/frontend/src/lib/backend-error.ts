@@ -9,6 +9,8 @@ export const SYNC_PAIRING_SESSION_EXPIRED = "SYNC_PAIRING_SESSION_EXPIRED";
 export const PAIRING_INVALID_CODE = "PAIRING_INVALID_CODE";
 export const PAIRING_SESSION_EXPIRED = "PAIRING_SESSION_EXPIRED";
 export const SYNC_IDENTITY_CHANGED = "SYNC_IDENTITY_CHANGED";
+export const RECENT_AUTH_REQUIRED = "RECENT_AUTH_REQUIRED";
+export const SIGNING_KEY_ALREADY_BOUND = "SIGNING_KEY_ALREADY_BOUND";
 export const ACCOUNT_PERFORMANCE_PENDING = "ACCOUNT_PERFORMANCE_PENDING";
 
 // Backend identifiers are an API contract; translation keys belong to the UI.
@@ -56,6 +58,8 @@ const ERROR_KEYS: Record<string, string> = {
   [PAIRING_INVALID_CODE]: "sync:errors.invalidCode",
   [PAIRING_SESSION_EXPIRED]: "sync:errors.expired",
   [SYNC_IDENTITY_CHANGED]: "sync:stale.keysNeedUpdatingDescription",
+  [RECENT_AUTH_REQUIRED]: "common:backendErrors.recentAuthRequired",
+  [SIGNING_KEY_ALREADY_BOUND]: "common:backendErrors.signingKeyAlreadyBound",
 };
 
 /** Retains a code, never the server's arbitrary message, cause, or parameters. */
@@ -108,7 +112,7 @@ export function backendError(cause: unknown): BackendError | undefined {
     }
     // Legacy desktop commands stringify DeviceSyncError::ApiError.
     const apiCode =
-      /^(?:API error \(\d{3}\): )?(BACKUP_REAUTHENTICATION_REQUIRED|BACKUP_MANUAL_LIMIT|PAIRING_INVALID_CODE|PAIRING_SESSION_EXPIRED)(?::|$)/.exec(
+      /^(?:API error \(\d{3}\): )?(BACKUP_REAUTHENTICATION_REQUIRED|BACKUP_MANUAL_LIMIT|PAIRING_INVALID_CODE|PAIRING_SESSION_EXPIRED|RECENT_AUTH_REQUIRED|SIGNING_KEY_ALREADY_BOUND)(?::|$)/.exec(
         cause,
       )?.[1];
     if (apiCode) return new BackendError(apiCode);
@@ -119,7 +123,9 @@ export function backendError(cause: unknown): BackendError | undefined {
       prefix === CONNECT_REBIND_REQUIRED ||
       prefix === SYNC_PAIRING_SESSION_INVALID ||
       prefix === SYNC_PAIRING_SESSION_EXPIRED ||
-      prefix === SYNC_IDENTITY_CHANGED
+      prefix === SYNC_IDENTITY_CHANGED ||
+      prefix === RECENT_AUTH_REQUIRED ||
+      prefix === SIGNING_KEY_ALREADY_BOUND
     ) {
       return new BackendError(prefix);
     }

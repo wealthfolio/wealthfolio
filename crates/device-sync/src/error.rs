@@ -23,6 +23,7 @@ pub const SYNC_GENERATION_MISMATCH: &str = "SYNC_GENERATION_MISMATCH";
 pub const RECENT_AUTH_REQUIRED: &str = "RECENT_AUTH_REQUIRED";
 pub const DEVICE_SIGNATURE_REQUIRED: &str = "DEVICE_SIGNATURE_REQUIRED";
 pub const DEVICE_SIGNATURE_INVALID: &str = "DEVICE_SIGNATURE_INVALID";
+pub const DEVICE_SIGNATURE_EXPIRED: &str = "DEVICE_SIGNATURE_EXPIRED";
 pub const SIGNING_KEY_ALREADY_BOUND: &str = "SIGNING_KEY_ALREADY_BOUND";
 pub const SIGNING_KEY_INVALID: &str = "SIGNING_KEY_INVALID";
 pub const DEVICE_REVOKED: &str = "DEVICE_REVOKED";
@@ -84,6 +85,10 @@ pub enum DeviceSyncError {
     /// Authentication error (missing or invalid token)
     #[error("Authentication error: {0}")]
     Auth(String),
+
+    /// Transient local credential-store unavailability (e.g. locked OS keychain).
+    #[error("Credential store error: {0}")]
+    SecretStore(String),
 }
 
 impl DeviceSyncError {
@@ -120,6 +125,11 @@ impl DeviceSyncError {
     /// Create an auth error
     pub fn auth(message: impl Into<String>) -> Self {
         Self::Auth(message.into())
+    }
+
+    /// Create a transient credential-store error
+    pub fn secret_store(message: impl Into<String>) -> Self {
+        Self::SecretStore(message.into())
     }
 
     /// HTTP status if this is an API error.
@@ -171,11 +181,11 @@ impl DeviceSyncError {
     }
 
     /// Returns true when Cloud rejected the request because a bound Ed25519 device signature
-    /// was missing or invalid.
+    /// was missing, invalid, or outside the clock-skew window.
     pub fn is_device_signature_error(&self) -> bool {
         matches!(
             self.error_code(),
-            Some(DEVICE_SIGNATURE_REQUIRED | DEVICE_SIGNATURE_INVALID)
+            Some(DEVICE_SIGNATURE_REQUIRED | DEVICE_SIGNATURE_INVALID | DEVICE_SIGNATURE_EXPIRED)
         )
     }
 
@@ -227,6 +237,7 @@ impl DeviceSyncError {
             Self::Backup(crate::backups::BackupError::Io(_)) => ApiRetryClass::Retryable,
             Self::Backup(_) => ApiRetryClass::Permanent,
             Self::Auth(_) => ApiRetryClass::ReauthRequired,
+            Self::SecretStore(_) => ApiRetryClass::Retryable,
         }
     }
 
@@ -310,6 +321,13 @@ mod tests {
         let sig_inv =
             DeviceSyncError::api_structured(401, DEVICE_SIGNATURE_INVALID, "Sig invalid", None);
         assert!(sig_inv.is_device_signature_error());
+
+        let sig_exp =
+            DeviceSyncError::api_structured(401, DEVICE_SIGNATURE_EXPIRED, "Sig expired", None);
+        assert!(sig_exp.is_device_signature_error());
+
+        let store_err = DeviceSyncError::secret_store("SECRET_STORE_UNAVAILABLE");
+        assert_eq!(store_err.retry_class(), ApiRetryClass::Retryable);
 
         let gen_err =
             DeviceSyncError::api_structured(409, SYNC_GENERATION_MISMATCH, "Gen mismatch", None);

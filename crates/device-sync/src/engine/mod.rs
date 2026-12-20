@@ -391,9 +391,27 @@ where
         }
     };
 
+    let local_generation = match ports.get_portfolio_generation().await {
+        Ok(value) => value,
+        Err(err) => {
+            return ctx
+                .fail(
+                    "state_error",
+                    format!("Failed to read local portfolio generation: {}", err),
+                    Some(15),
+                )
+                .await;
+        }
+    };
+
     // Reconcile-first: ask server what action this device should take (1-RTT read-only on idle).
     let reconcile = match ports
-        .get_reconcile_ready_state_since(&token, &device_id, Some(ctx.local_cursor))
+        .get_reconcile_ready_state_with_generation(
+            &token,
+            &device_id,
+            Some(ctx.local_cursor),
+            local_generation,
+        )
         .await
     {
         Ok(response) => response,
@@ -420,6 +438,11 @@ where
             if err.is_device_not_ready() {
                 ports.persist_device_config(&identity, "untrusted").await;
                 return ctx.fail("not_ready", err.to_string(), None).await;
+            }
+            if err.is_device_signature_error() {
+                return ctx
+                    .fail("device_signature_error", err.to_string(), Some(300))
+                    .await;
             }
             if err.is_key_version_mismatch() {
                 return ctx
@@ -453,6 +476,70 @@ where
         _ => None,
     };
     let stream_generation = reconcile.generation;
+
+    // Cross-generation peer reset fence (defense-in-depth alongside Cloud reconcileReadyState):
+    // if another trusted device reset the portfolio stream (bumping portfolio_generation),
+    // never silently adopt the new generation or push stale outbox rows from the old stream.
+    if let (Some(local_gen), Some(remote_gen)) = (local_generation, stream_generation) {
+        if local_gen != remote_gen {
+            warn!(
+                "[DeviceSync] Local portfolio generation {} differs from Cloud generation {}; bootstrap required without revoking device trust",
+                local_gen, remote_gen
+            );
+            if let Some(snapshot) = reconcile.latest_snapshot.as_ref() {
+                ports
+                    .mark_cycle_outcome(
+                        "stale_cursor".to_string(),
+                        ctx.started_at.elapsed().as_millis() as i64,
+                        None,
+                    )
+                    .await
+                    .map_err(|e| e.to_string())?;
+                return Ok(SyncCycleResult {
+                    status: "stale_cursor".to_string(),
+                    lock_version: 0,
+                    pushed_count: 0,
+                    pulled_count: 0,
+                    cursor: ctx.local_cursor,
+                    needs_bootstrap: true,
+                    bootstrap_snapshot_id: Some(snapshot.snapshot_id.clone()),
+                    bootstrap_snapshot_seq: Some(snapshot.oplog_seq),
+                    dead_letter_count: 0,
+                });
+            }
+            ports
+                .mark_cycle_outcome(
+                    "wait_snapshot".to_string(),
+                    ctx.started_at.elapsed().as_millis() as i64,
+                    Some((Utc::now() + chrono::Duration::seconds(30)).to_rfc3339()),
+                )
+                .await
+                .map_err(|e| e.to_string())?;
+            return Ok(SyncCycleResult {
+                status: "wait_snapshot".to_string(),
+                lock_version: 0,
+                pushed_count: 0,
+                pulled_count: 0,
+                cursor: ctx.local_cursor,
+                needs_bootstrap: false,
+                bootstrap_snapshot_id: None,
+                bootstrap_snapshot_seq: None,
+                dead_letter_count: 0,
+            });
+        }
+    }
+
+    let can_adopt_generation = local_generation.is_none()
+        && stream_generation.is_some()
+        && reconcile.cursor.is_none_or(|c| c >= ctx.local_cursor)
+        && (matches!(reconcile.action.as_str(), "NOOP" | "PULL_TAIL")
+            || (post_bootstrap && reconcile.action == "BOOTSTRAP_SNAPSHOT"));
+    if can_adopt_generation {
+        ports
+            .set_portfolio_generation(stream_generation)
+            .await
+            .map_err(|e| e.to_string())?;
+    }
 
     debug!(
         "[DeviceSync] Reconcile action={}, cursor={:?}",
@@ -754,6 +841,11 @@ where
                     ports.persist_device_config(&identity, "untrusted").await;
                     return ctx.fail("not_ready", err.to_string(), None).await;
                 }
+                if err.is_device_signature_error() {
+                    return ctx
+                        .fail("device_signature_error", err.to_string(), Some(300))
+                        .await;
+                }
                 if err.is_generation_mismatch() {
                     warn!(
                         "[DeviceSync] Portfolio stream generation mismatch during push; re-reconciling next cycle without revoking device trust"
@@ -924,6 +1016,22 @@ where
                         ports.persist_device_config(&identity, "untrusted").await;
                         return ctx.fail("not_ready", err.to_string(), None).await;
                     }
+                    if err.is_device_signature_error() {
+                        if pulled_count > 0 {
+                            let _ = ports.on_pull_complete(pulled_count).await;
+                        }
+                        return ctx
+                            .fail("device_signature_error", err.to_string(), Some(300))
+                            .await;
+                    }
+                    if err.is_generation_mismatch() {
+                        if pulled_count > 0 {
+                            let _ = ports.on_pull_complete(pulled_count).await;
+                        }
+                        return ctx
+                            .fail("generation_mismatch", err.to_string(), Some(5))
+                            .await;
+                    }
                     if err.retry_class == ApiRetryClass::ReauthRequired {
                         warn!("[DeviceSync] Auth error during pull — token may need refresh");
                         return ctx
@@ -992,6 +1100,33 @@ where
                         .await;
                 }
             };
+
+            if let (Some(expected_gen), Some(page_gen)) =
+                (stream_generation, pull_response.generation)
+            {
+                if page_gen != expected_gen {
+                    warn!(
+                        "[DeviceSync] Portfolio stream generation changed mid-pull ({} -> {}); aborting pull to re-reconcile",
+                        expected_gen, page_gen
+                    );
+                    if pulled_count > 0 {
+                        ports
+                            .on_pull_complete(pulled_count)
+                            .await
+                            .map_err(|e| e.to_string())?;
+                    }
+                    return ctx
+                        .fail(
+                            "generation_mismatch",
+                            format!(
+                                "Portfolio generation changed mid-pull ({} -> {})",
+                                expected_gen, page_gen
+                            ),
+                            Some(5),
+                        )
+                        .await;
+                }
+            }
 
             if let Some(gc_watermark) = pull_response.gc_watermark {
                 if local_cursor < gc_watermark {
@@ -1239,9 +1374,26 @@ where
                 .await
                 .map_err(|e| e.to_string())?;
             // Confirm explicitly applied progress to the server after local SQLite commit.
-            let _ = ports
+            if let Err(ack_err) = ports
                 .ack_events(&token, &device_id, local_cursor, stream_generation)
-                .await;
+                .await
+            {
+                if ack_err.is_generation_mismatch() {
+                    warn!(
+                        "[DeviceSync] Portfolio stream generation changed during ack; stopping pull loop to re-reconcile"
+                    );
+                    if pulled_count > 0 {
+                        ports
+                            .on_pull_complete(pulled_count)
+                            .await
+                            .map_err(|e| e.to_string())?;
+                    }
+                    return ctx
+                        .fail("generation_mismatch", ack_err.to_string(), Some(5))
+                        .await;
+                }
+                debug!("[DeviceSync] Non-fatal ack_events error: {}", ack_err);
+            }
 
             if !pull_response.has_more {
                 break;
@@ -1538,6 +1690,8 @@ mod tests {
         reconcile_error: Option<TransportError>,
         token_lookup_gate: Option<(Arc<Mutex<()>>, Arc<tokio::sync::Notify>)>,
         cursor: i64,
+        portfolio_generation: Arc<Mutex<Option<i32>>>,
+        reconcile_generations: Arc<Mutex<Vec<Option<i32>>>>,
         identity: Option<SyncIdentity>,
         sync_state: Result<SyncState, String>,
         fail_mark_cycle_outcome: bool,
@@ -1575,6 +1729,8 @@ mod tests {
                 reconcile_error: None,
                 token_lookup_gate: None,
                 cursor: 0,
+                portfolio_generation: Arc::new(Mutex::new(None)),
+                reconcile_generations: Arc::new(Mutex::new(Vec::new())),
                 identity,
                 sync_state,
                 fail_mark_cycle_outcome: false,
@@ -1738,6 +1894,15 @@ mod tests {
 
         async fn set_cursor(&self, _cursor: i64) -> Result<(), String> {
             self.set_cursor_calls.lock().await.push(_cursor);
+            Ok(())
+        }
+
+        async fn get_portfolio_generation(&self) -> Result<Option<i32>, String> {
+            Ok(*self.portfolio_generation.lock().await)
+        }
+
+        async fn set_portfolio_generation(&self, generation: Option<i32>) -> Result<(), String> {
+            *self.portfolio_generation.lock().await = generation;
             Ok(())
         }
 
@@ -1909,6 +2074,18 @@ mod tests {
             }
             self.active_reconcile_count.fetch_sub(1, Ordering::SeqCst);
             Ok(self.reconcile_response.clone())
+        }
+
+        async fn get_reconcile_ready_state_with_generation(
+            &self,
+            token: &str,
+            device_id: &str,
+            since: Option<i64>,
+            generation: Option<i32>,
+        ) -> Result<crate::ReconcileReadyStateResponse, TransportError> {
+            self.reconcile_generations.lock().await.push(generation);
+            self.get_reconcile_ready_state_since(token, device_id, since)
+                .await
         }
     }
 
@@ -2743,6 +2920,7 @@ mod tests {
             events: vec![event],
             gc_watermark: None,
             latest_snapshot_seq: None,
+            generation: None,
         }
     }
 
@@ -3997,6 +4175,7 @@ mod tests {
                 has_more: false,
                 gc_watermark: None,
                 latest_snapshot_seq: None,
+                generation: None,
                 events: vec![
                     pull_event(
                         "evt-healthy-11",
@@ -4162,6 +4341,7 @@ mod tests {
                 events: vec![self_known_remote, self_after_restore],
                 gc_watermark: Some(0),
                 latest_snapshot_seq: Some(100),
+                generation: None,
             });
 
         let result = run_sync_cycle(&ports, false).await.expect("cycle");
@@ -4417,6 +4597,7 @@ mod tests {
                 events: vec![v1_event, v2_delivered],
                 gc_watermark: Some(0),
                 latest_snapshot_seq: None,
+                generation: None,
             });
 
         let ports = RealCryptoPorts(inner);
@@ -4605,6 +4786,7 @@ mod tests {
                 events: vec![page1_valid],
                 gc_watermark: Some(0),
                 latest_snapshot_seq: None,
+                generation: None,
             });
             responses.push_back(crate::SyncPullResponse {
                 from: 1,
@@ -4614,6 +4796,7 @@ mod tests {
                 events: vec![page2_future_envelope],
                 gc_watermark: Some(0),
                 latest_snapshot_seq: None,
+                generation: None,
             });
         }
 
@@ -4876,6 +5059,7 @@ mod tests {
                 events: vec![self_known, self_lost],
                 gc_watermark: Some(0),
                 latest_snapshot_seq: Some(50),
+                generation: None,
             });
 
         let ports = RealCryptoPorts(inner);
@@ -4934,6 +5118,7 @@ mod tests {
                 events: vec![valid, tampered],
                 gc_watermark: Some(0),
                 latest_snapshot_seq: None,
+                generation: None,
             });
 
         let ports = RealCryptoPorts(inner);
@@ -5141,6 +5326,7 @@ mod tests {
                 events: vec![page1_valid],
                 gc_watermark: Some(0),
                 latest_snapshot_seq: None,
+                generation: None,
             });
             responses.push_back(crate::SyncPullResponse {
                 from: 1,
@@ -5150,6 +5336,7 @@ mod tests {
                 events: vec![page2_tampered],
                 gc_watermark: Some(0),
                 latest_snapshot_seq: None,
+                generation: None,
             });
         }
 
@@ -5184,6 +5371,169 @@ mod tests {
 
         let result = run_sync_cycle(&ports, false).await.expect("cycle");
         assert_eq!(result.status, "generation_mismatch");
+        assert_eq!(result.dead_letter_count, 0);
+        assert!(ports.dead_outbox_batches.lock().await.is_empty());
+        assert_eq!(ports.pending_outbox.lock().await.len(), 1);
+        assert!(ports
+            .persisted_trust_states
+            .lock()
+            .await
+            .iter()
+            .all(|state| state != "untrusted"));
+    }
+
+    #[tokio::test]
+    async fn peer_portfolio_reset_generation_mismatch_blocks_stale_outbox_push() {
+        let identity = SyncIdentity {
+            device_id: Some("019cb093-06a8-7534-8677-546317b17957".to_string()),
+            root_key: Some("root-key".to_string()),
+            key_version: Some(1),
+        };
+        let mut ports = TestPorts::new(Some(identity), Ok(SyncState::Ready));
+        ports.cursor = 500;
+        ports.reconcile_response = crate::ReconcileReadyStateResponse {
+            action: "NOOP".to_string(),
+            cursor: Some(500),
+            latest_snapshot: None,
+            generation: Some(1),
+            user_id: None,
+            team_id: None,
+        };
+
+        // Cycle 1: healthy stream at generation 1 persists local portfolio_generation = Some(1).
+        let cycle1 = run_sync_cycle(&ports, false).await.expect("cycle 1");
+        assert_eq!(cycle1.status, "ok");
+        assert_eq!(*ports.portfolio_generation.lock().await, Some(1));
+
+        // Peer device resets portfolio stream -> generation 2 with cursor 0 and no snapshot yet.
+        // Local device still has a pending outbox row from generation 1.
+        ports.pending_outbox.lock().await.push(outbox_event(
+            "evt-stale-gen1",
+            "019cb093-06a8-7534-8677-546317b17957",
+            1,
+        ));
+        ports.reconcile_response = crate::ReconcileReadyStateResponse {
+            action: "NOOP".to_string(),
+            cursor: Some(0),
+            latest_snapshot: None,
+            generation: Some(2),
+            user_id: None,
+            team_id: None,
+        };
+        let cycle2 = run_sync_cycle(&ports, false).await.expect("cycle 2");
+        assert_eq!(cycle2.status, "wait_snapshot");
+        assert!(!cycle2.needs_bootstrap);
+        assert!(ports.push_batches.lock().await.is_empty());
+        assert_eq!(*ports.portfolio_generation.lock().await, Some(1));
+        assert_eq!(
+            ports.reconcile_generations.lock().await.as_slice(),
+            [None, Some(1)]
+        );
+
+        // Once the resetting peer publishes a fresh generation-2 snapshot, this peer enters
+        // stale_cursor (needs_bootstrap = true) without revoking trust or pushing gen-1 edits.
+        ports.reconcile_response.latest_snapshot = Some(crate::SyncLatestSnapshotRef {
+            snapshot_id: "snap-gen-2".to_string(),
+            schema_version: 8,
+            oplog_seq: 0,
+        });
+        let cycle3 = run_sync_cycle(&ports, false).await.expect("cycle 3");
+        assert_eq!(cycle3.status, "stale_cursor");
+        assert!(cycle3.needs_bootstrap);
+        assert_eq!(cycle3.bootstrap_snapshot_id.as_deref(), Some("snap-gen-2"));
+        assert!(ports.push_batches.lock().await.is_empty());
+        assert!(ports
+            .persisted_trust_states
+            .lock()
+            .await
+            .iter()
+            .all(|state| state != "untrusted"));
+    }
+
+    #[tokio::test]
+    async fn mid_pull_generation_change_aborts_after_applying_previous_page() {
+        let identity = SyncIdentity {
+            device_id: Some("019cb093-06a8-7534-8677-546317b17957".to_string()),
+            root_key: Some("root-key".to_string()),
+            key_version: Some(1),
+        };
+        let mut ports = TestPorts::new(Some(identity), Ok(SyncState::Ready));
+        ports.reconcile_response = crate::ReconcileReadyStateResponse {
+            action: "PULL_TAIL".to_string(),
+            cursor: Some(2),
+            latest_snapshot: None,
+            generation: Some(1),
+            user_id: None,
+            team_id: None,
+        };
+        {
+            let mut responses = ports.pull_responses.lock().await;
+            responses.push_back(crate::SyncPullResponse {
+                from: 0,
+                to: 1,
+                next_cursor: 1,
+                has_more: true,
+                events: vec![pull_event(
+                    "evt-page1",
+                    "account",
+                    "account.update.v8",
+                    "acc-1",
+                    1,
+                    r#"{"id":"acc-1"}"#,
+                )],
+                gc_watermark: Some(0),
+                latest_snapshot_seq: None,
+                generation: Some(1),
+            });
+            responses.push_back(crate::SyncPullResponse {
+                from: 1,
+                to: 2,
+                next_cursor: 2,
+                has_more: false,
+                events: vec![pull_event(
+                    "evt-page2-gen2",
+                    "account",
+                    "account.update.v8",
+                    "acc-2",
+                    2,
+                    r#"{"id":"acc-2"}"#,
+                )],
+                gc_watermark: Some(0),
+                latest_snapshot_seq: None,
+                generation: Some(2),
+            });
+        }
+
+        let result = run_sync_cycle(&ports, false).await.expect("cycle");
+        assert_eq!(result.status, "generation_mismatch");
+        assert_eq!(result.pulled_count, 1);
+        assert_eq!(result.cursor, 1);
+        assert_eq!(ports.set_cursor_calls.lock().await.as_slice(), [1]);
+        assert_eq!(ports.pull_complete_counts.lock().await.as_slice(), [1]);
+    }
+
+    #[tokio::test]
+    async fn device_signature_error_backs_off_without_revoking_or_dead_lettering() {
+        let identity = SyncIdentity {
+            device_id: Some("019cb093-06a8-7534-8677-546317b17957".to_string()),
+            root_key: Some("root-key".to_string()),
+            key_version: Some(1),
+        };
+        let mut ports = TestPorts::new(Some(identity), Ok(SyncState::Ready));
+        ports.pending_outbox.lock().await.push(outbox_event(
+            "evt-sig-1",
+            "019cb093-06a8-7534-8677-546317b17957",
+            1,
+        ));
+        ports.push_error = Some(TransportError {
+            message: "API error (401): DEVICE_SIGNATURE_EXPIRED: Signature expired".to_string(),
+            retry_class: ApiRetryClass::ReauthRequired,
+            error_code: Some(crate::error::DEVICE_SIGNATURE_EXPIRED.to_string()),
+            details: None,
+        });
+
+        let result = run_sync_cycle(&ports, false).await.expect("cycle");
+        assert_eq!(result.status, "device_signature_error");
         assert_eq!(result.dead_letter_count, 0);
         assert!(ports.dead_outbox_batches.lock().await.is_empty());
         assert_eq!(ports.pending_outbox.lock().await.len(), 1);

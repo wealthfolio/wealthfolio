@@ -246,6 +246,20 @@ impl BackupClient {
             transport: ConnectTransferTransport::configured_for_backups()?,
         })
     }
+
+    /// Bind a profile `SecretStore` so device-scoped backup requests
+    /// (such as `trusted-envelope`) attach Ed25519 HTTP signatures when a
+    /// device signing key is present.
+    pub fn with_secret_store(mut self, store: std::sync::Arc<dyn SecretStore>) -> Self {
+        self.api = self.api.with_secret_store(store);
+        self
+    }
+
+    #[cfg(test)]
+    pub fn with_signing_key(mut self, keypair: crate::signing::DeviceSigningKeyPair) -> Self {
+        self.api = self.api.with_signing_key(keypair);
+        self
+    }
     async fn get<T: serde::de::DeserializeOwned>(&self, token: &str, path: &str) -> ApiResult<T> {
         self.api
             .send_json_no_body(Method::GET, format!("/api/v1/backups{path}"), token, None)
@@ -1791,5 +1805,125 @@ mod access_tests {
                 .as_deref(),
             Some(raw.as_str())
         );
+    }
+
+    #[tokio::test]
+    async fn trusted_envelope_requests_attach_verifiable_ed25519_device_signatures() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        let store = std::sync::Arc::new(Store::default());
+        let user = uuid::Uuid::new_v4().to_string();
+        let key_id = uuid::Uuid::new_v4().to_string();
+        let master = MasterKey::generate();
+        master.save_for_key(store.as_ref(), &user, &key_id).unwrap();
+        let root_key = crate::crypto::generate_root_key();
+        linked(store.as_ref(), &root_key);
+        let signing_kp = crate::signing::load_or_create_device_signing_key(store.as_ref()).unwrap();
+        let expected_pub = signing_kp.public_key_b64();
+        let key_id_for_server = key_id.clone();
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+
+        let server = tokio::spawn(async move {
+            let expected_routes = [
+                "GET /api/v1/backups/key/trusted-envelope",
+                "PUT /api/v1/backups/key/trusted-envelope",
+            ];
+            for (step, expected_route) in expected_routes.iter().enumerate() {
+                let (mut socket, _) = listener.accept().await.unwrap();
+                let mut buffer = [0u8; 16384];
+                let n = socket.read(&mut buffer).await.unwrap();
+                let raw = String::from_utf8_lossy(&buffer[..n]).to_string();
+                let (head, body) = raw.split_once("\r\n\r\n").unwrap_or((&raw, ""));
+                let mut lines = head.lines();
+                let req_line = lines.next().unwrap_or("");
+                let parts: Vec<&str> = req_line.split_whitespace().collect();
+                let method = parts.first().copied().unwrap_or("");
+                let path = parts.get(1).copied().unwrap_or("");
+                assert_eq!(format!("{method} {path}"), *expected_route);
+
+                let mut header_map = std::collections::HashMap::<String, String>::new();
+                for line in lines {
+                    if let Some((k, v)) = line.split_once(':') {
+                        header_map.insert(k.trim().to_ascii_lowercase(), v.trim().to_string());
+                    }
+                }
+                let device_id = header_map
+                    .get("x-wf-device-id")
+                    .expect("x-wf-device-id header");
+                let digest = header_map
+                    .get(crate::signing::DEVICE_CONTENT_DIGEST_HEADER)
+                    .expect("x-wf-content-digest header");
+                let sig_input = header_map
+                    .get(crate::signing::DEVICE_SIG_INPUT_HEADER)
+                    .expect("x-wf-sig-input header");
+                let sig = header_map
+                    .get(crate::signing::DEVICE_SIG_HEADER)
+                    .expect("x-wf-sig header");
+
+                assert_eq!(
+                    digest,
+                    &crate::signing::compute_content_digest_header(body.as_bytes())
+                );
+                let sig_params = sig_input
+                    .strip_prefix("sig1=")
+                    .expect("sig1= prefix on x-wf-sig-input");
+                let sig_b64 = sig
+                    .strip_prefix("sig1=:")
+                    .and_then(|s| s.strip_suffix(':'))
+                    .expect("sig1=:...: framing on x-wf-sig");
+                let base = crate::signing::build_request_signature_base(
+                    method, path, "?", device_id, digest, sig_params,
+                );
+                crate::signing::verify_ed25519_signature(&expected_pub, &base, sig_b64)
+                    .expect("valid Ed25519 signature on trusted-envelope request");
+
+                let resp_body = if step == 0 {
+                    json!({
+                        "keyId": key_id_for_server,
+                        "revision": 1,
+                        "envelope": null
+                    })
+                    .to_string()
+                } else {
+                    let req_body: serde_json::Value = serde_json::from_str(body).unwrap();
+                    json!({
+                        "keyId": key_id_for_server,
+                        "revision": 2,
+                        "envelope": req_body["envelope"]
+                    })
+                    .to_string()
+                };
+                let resp = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{resp_body}",
+                    resp_body.len()
+                );
+                socket.write_all(resp.as_bytes()).await.unwrap();
+            }
+        });
+
+        let policy: BackupPolicy = serde_json::from_value(json!({
+            "userId": user,
+            "teamId": "team-1",
+            "enabled": true,
+            "sourceId": null,
+            "revision": 1,
+            "nextDueAt": null,
+            "lastBackupAt": null
+        }))
+        .unwrap();
+        let client = BackupClient::new(&url)
+            .unwrap()
+            .with_secret_store(store.clone());
+        let resolved = client
+            .resolve_access(
+                "tok",
+                BackupClient::access_material(store.as_ref(), &policy).unwrap(),
+            )
+            .await
+            .expect("signed trusted-envelope access resolution");
+        assert!(matches!(resolved.access, BackupAccess::Ready));
+        server.await.unwrap();
     }
 }

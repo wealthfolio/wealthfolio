@@ -63,9 +63,9 @@ impl DeviceSigningKeyPair {
 
     /// Reconstruct from canonical standard base64 of the 32-byte seed.
     pub fn from_seed_b64(seed_b64: &str) -> Result<Self, String> {
-        let decoded = Zeroizing::new(decode_strict_base64(seed_b64, ED25519_KEY_BYTES)?);
+        let decoded = decode_strict_base64(seed_b64, ED25519_KEY_BYTES)?;
         let mut seed = Zeroizing::new([0u8; ED25519_KEY_BYTES]);
-        seed.copy_from_slice(&decoded);
+        seed.copy_from_slice(decoded.as_slice());
         Ok(Self::from_seed_bytes(&seed))
     }
 
@@ -94,13 +94,15 @@ impl DeviceSigningKeyPair {
 }
 
 /// Strictly decode canonical standard base64 of exact byte length.
-fn decode_strict_base64(value: &str, expected_bytes: usize) -> Result<Vec<u8>, String> {
+fn decode_strict_base64(value: &str, expected_bytes: usize) -> Result<Zeroizing<Vec<u8>>, String> {
     if value.is_empty() {
         return Err("Base64 value cannot be empty".to_string());
     }
-    let decoded = BASE64
-        .decode(value)
-        .map_err(|_| "Invalid base64 encoding".to_string())?;
+    let decoded = Zeroizing::new(
+        BASE64
+            .decode(value)
+            .map_err(|_| "Invalid base64 encoding".to_string())?,
+    );
     if decoded.len() != expected_bytes {
         return Err(format!(
             "Expected {} bytes, got {}",
@@ -109,7 +111,8 @@ fn decode_strict_base64(value: &str, expected_bytes: usize) -> Result<Vec<u8>, S
         ));
     }
     // Reject non-canonical base64 (e.g. non-zero trailing padding bits or whitespace).
-    if BASE64.encode(&decoded) != value {
+    let canonical = Zeroizing::new(BASE64.encode(decoded.as_slice()));
+    if canonical.as_str() != value {
         return Err("Non-canonical base64 encoding".to_string());
     }
     Ok(decoded)
@@ -119,6 +122,7 @@ fn decode_strict_base64(value: &str, expected_bytes: usize) -> Result<Vec<u8>, S
 pub fn validate_ed25519_public_key(public_key_b64: &str) -> Result<VerifyingKey, String> {
     let bytes = decode_strict_base64(public_key_b64, ED25519_KEY_BYTES)?;
     let arr: [u8; ED25519_KEY_BYTES] = bytes
+        .as_slice()
         .try_into()
         .map_err(|_| "Ed25519 public key must be 32 bytes".to_string())?;
     VerifyingKey::from_bytes(&arr)
@@ -145,6 +149,7 @@ pub fn verify_ed25519_signature(
     let verifying_key = validate_ed25519_public_key(public_key_b64)?;
     let sig_vec = decode_strict_base64(signature_b64, ED25519_SIG_BYTES)?;
     let sig_bytes: [u8; ED25519_SIG_BYTES] = sig_vec
+        .as_slice()
         .try_into()
         .map_err(|_| "Ed25519 signature must be 64 bytes".to_string())?;
     let signature = Signature::from_bytes(&sig_bytes);
@@ -192,11 +197,11 @@ pub fn load_or_create_device_signing_key(
 
 /// Remove the stored Ed25519 signing key from `SecretStore` (if present).
 pub fn clear_device_signing_key(store: &dyn SecretStore) -> Result<(), String> {
-    if store
+    let existing = store
         .get_secret(DEVICE_SIGNING_KEY)
         .map_err(|e| e.public_error().error_code)?
-        .is_some()
-    {
+        .map(Zeroizing::new);
+    if existing.is_some() {
         store
             .delete_secret(DEVICE_SIGNING_KEY)
             .map_err(|e| e.public_error().error_code)?;

@@ -743,7 +743,9 @@
     "ofxNotAStatement": "Este archivo no es un extracto OFX. Descárgalo de nuevo desde tu banco o exporta un archivo CSV en su lugar.",
     "ofxInvestmentStatement": "Este archivo OFX contiene un extracto de inversiones. Por ahora, solo se pueden importar desde OFX extractos de cuentas bancarias y tarjetas de crédito; exporta la actividad de la cuenta como CSV en su lugar.",
     "ofxNoStatement": "Este archivo OFX no tiene ningún extracto de cuenta bancaria o tarjeta de crédito para importar.",
-    "ofxNoTransactions": "Este extracto OFX no tiene transacciones."
+    "ofxNoTransactions": "Este extracto OFX no tiene transacciones.",
+    "recentAuthRequired": "Inicia sesión de nuevo para completar esta actualización de seguridad.",
+    "signingKeyAlreadyBound": "Este dispositivo ya tiene una clave de firma vinculada."
   },
   "image": {
     "title_asset": "Logo del activo",

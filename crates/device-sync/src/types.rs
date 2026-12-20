@@ -681,6 +681,8 @@ pub struct SyncPullResponse {
     #[serde(default)]
     #[serde(alias = "latestSnapshotSeq")]
     pub latest_snapshot_seq: Option<i64>,
+    #[serde(default)]
+    pub generation: Option<i32>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

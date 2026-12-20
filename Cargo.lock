@@ -8869,6 +8869,7 @@ dependencies = [
  "wealthfolio-core",
  "wealthfolio-http",
  "wealthfolio-spending",
+ "zeroize",
 ]
 
 [[package]]

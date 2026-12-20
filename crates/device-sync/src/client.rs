@@ -435,9 +435,14 @@ impl DeviceSyncClient {
         match &self.signing_source {
             SigningKeySource::None => Ok(None),
             SigningKeySource::Static(kp) => Ok(Some((**kp).clone())),
-            SigningKeySource::SecretStore(store) => {
-                load_device_signing_key(store.as_ref()).map_err(DeviceSyncError::auth)
-            }
+            SigningKeySource::SecretStore(store) => load_device_signing_key(store.as_ref())
+                .map_err(|err| {
+                    if err.starts_with("SECRET_STORE_") {
+                        DeviceSyncError::secret_store(err)
+                    } else {
+                        DeviceSyncError::auth(err)
+                    }
+                }),
         }
     }
 
@@ -540,10 +545,29 @@ impl DeviceSyncClient {
         device_id: Option<&str>,
         body: &B,
     ) -> Result<T> {
+        self.send_json_body_with_headers(method, path, token, device_id, body, &[])
+            .await
+    }
+
+    pub(crate) async fn send_json_body_with_headers<T: DeserializeOwned, B: Serialize + ?Sized>(
+        &self,
+        method: Method,
+        path: String,
+        token: &str,
+        device_id: Option<&str>,
+        body: &B,
+        extra_headers: &[(&'static str, String)],
+    ) -> Result<T> {
         let context = CloudRequestContext::new(method.as_str(), path.clone(), device_id);
         let url = format!("{}{}", self.base_url, path);
         let body_bytes = serde_json::to_vec(body)?;
         let mut headers = self.headers_with_device(token, device_id, &context)?;
+        for (name, value) in extra_headers {
+            let header_value = HeaderValue::from_str(value).map_err(|_| {
+                DeviceSyncError::invalid_request(format!("Invalid {name} header value"))
+            })?;
+            headers.insert(*name, header_value);
+        }
         self.attach_device_signature(&mut headers, &method, &url, device_id, &body_bytes)?;
         let response = self
             .send_request(
@@ -773,7 +797,7 @@ impl DeviceSyncClient {
 
     /// Bind an Ed25519 signing public key to an already-trusted legacy device.
     ///
-    /// POST /api/v1/sync/team/devices/{deviceId}/signing-key
+    /// POST /api/v1/sync/team/devices/{deviceId}/signing-key/bind
     pub async fn bind_signing_key(
         &self,
         token: &str,
@@ -782,7 +806,7 @@ impl DeviceSyncClient {
     ) -> Result<BindSigningKeyResponse> {
         self.send_json_body(
             Method::POST,
-            format!("/api/v1/sync/team/devices/{}/signing-key", device_id),
+            format!("/api/v1/sync/team/devices/{}/signing-key/bind", device_id),
             token,
             Some(device_id),
             &req,
@@ -894,12 +918,30 @@ impl DeviceSyncClient {
         device_id: &str,
         req: SyncPushRequest,
     ) -> Result<SyncPushResponse> {
-        self.send_json_body(
+        self.push_events_with_generation(token, device_id, req, None)
+            .await
+    }
+
+    /// Push local outbox events with optional `x-wf-portfolio-generation` fencing header.
+    ///
+    /// POST /api/v1/sync/events/push
+    pub async fn push_events_with_generation(
+        &self,
+        token: &str,
+        device_id: &str,
+        req: SyncPushRequest,
+        generation: Option<i32>,
+    ) -> Result<SyncPushResponse> {
+        let extra = generation
+            .map(|g| vec![("x-wf-portfolio-generation", g.to_string())])
+            .unwrap_or_default();
+        self.send_json_body_with_headers(
             Method::POST,
             "/api/v1/sync/events/push".to_string(),
             token,
             Some(device_id),
             &req,
+            &extra,
         )
         .await
     }
@@ -948,9 +990,35 @@ impl DeviceSyncClient {
         device_id: &str,
         since: Option<i64>,
     ) -> Result<ReconcileReadyStateResponse> {
-        let path = match since {
-            Some(cursor) => format!("/api/v1/sync/events/reconcile-ready-state?since={cursor}"),
-            None => "/api/v1/sync/events/reconcile-ready-state".to_string(),
+        self.get_reconcile_ready_state_with_generation(token, device_id, since, None)
+            .await
+    }
+
+    /// Get the reconcile-ready-state for this device, declaring optional local cursor and
+    /// local portfolio generation so Cloud can detect cross-generation peer resets.
+    ///
+    /// GET /api/v1/sync/events/reconcile-ready-state[?since={cursor}&generation={gen}]
+    pub async fn get_reconcile_ready_state_with_generation(
+        &self,
+        token: &str,
+        device_id: &str,
+        since: Option<i64>,
+        generation: Option<i32>,
+    ) -> Result<ReconcileReadyStateResponse> {
+        let mut query = Vec::new();
+        if let Some(cursor) = since {
+            query.push(format!("since={cursor}"));
+        }
+        if let Some(gen_val) = generation {
+            query.push(format!("generation={gen_val}"));
+        }
+        let path = if query.is_empty() {
+            "/api/v1/sync/events/reconcile-ready-state".to_string()
+        } else {
+            format!(
+                "/api/v1/sync/events/reconcile-ready-state?{}",
+                query.join("&")
+            )
         };
         self.send_json_no_body(Method::GET, path, token, Some(device_id))
             .await
@@ -1050,10 +1118,14 @@ impl DeviceSyncClient {
         generation: Option<i32>,
     ) -> Result<SyncPushResponse> {
         let Some((team_id, user_id)) = stream_ids else {
-            return self.push_events(token, device_id, req).await;
+            return self
+                .push_events_with_generation(token, device_id, req, generation)
+                .await;
         };
         let Ok(transport) = ConnectTransferTransport::configured_for_event_segments() else {
-            return self.push_events(token, device_id, req).await;
+            return self
+                .push_events_with_generation(token, device_id, req, generation)
+                .await;
         };
 
         let envelope = SegmentEnvelopeV1 {
@@ -1154,7 +1226,8 @@ impl DeviceSyncClient {
                     "[DeviceSync] Direct-R2 prepare-push unavailable (status {:?}); falling back to legacy push",
                     err.status_code()
                 );
-                self.push_events(token, device_id, req).await
+                self.push_events_with_generation(token, device_id, req, generation)
+                    .await
             }
             Err(err) => Err(err),
         }
@@ -1197,6 +1270,7 @@ impl DeviceSyncClient {
                 events: Vec::new(),
                 gc_watermark: Some(manifest.gc_watermark),
                 latest_snapshot_seq: manifest.latest_snapshot.as_ref().map(|s| s.oplog_seq),
+                generation: Some(manifest.generation),
             });
         }
 
@@ -1315,6 +1389,7 @@ impl DeviceSyncClient {
             events,
             gc_watermark: Some(manifest.gc_watermark),
             latest_snapshot_seq: manifest.latest_snapshot.as_ref().map(|s| s.oplog_seq),
+            generation: Some(manifest.generation),
         })
     }
 
@@ -1458,6 +1533,7 @@ impl DeviceSyncClient {
                             ..
                         } => is_retryable_snapshot_error(*status, Some(code), Some(message)),
                         DeviceSyncError::Http(error) => is_retryable_transport_error(error),
+                        DeviceSyncError::SecretStore(_) => true,
                         _ => false,
                     };
                     if !retryable || attempt >= SNAPSHOT_UPLOAD_MAX_ATTEMPTS {
@@ -2884,7 +2960,7 @@ mod tests {
         let seen_clone = Arc::clone(&seen);
 
         let server = tokio::spawn(async move {
-            for idx in 0..3 {
+            for idx in 0..5 {
                 let Ok((mut stream, _)) = listener.accept().await else {
                     break;
                 };
@@ -2936,6 +3012,8 @@ mod tests {
                 let resp_body = match idx {
                     0 => r#"{"cursor":10}"#,
                     1 => r#"{"success":true,"portfolio_generation":2,"e2ee_key_version":1}"#,
+                    2 => r#"{"action":"NOOP","cursor":10,"generation":2}"#,
+                    3 => r#"{"accepted":[],"duplicate":[],"server_cursor":10}"#,
                     _ => r#"[]"#,
                 };
                 let resp = format!(
@@ -2962,6 +3040,23 @@ mod tests {
         assert_eq!(reset.portfolio_generation, 2);
         assert_eq!(reset.e2ee_key_version, 1);
 
+        let reconcile = client
+            .get_reconcile_ready_state_with_generation("tok", device_id, Some(10), Some(2))
+            .await
+            .expect("reconcile with generation");
+        assert_eq!(reconcile.generation, Some(2));
+
+        let push = client
+            .push_events_with_generation(
+                "tok",
+                device_id,
+                SyncPushRequest { events: vec![] },
+                Some(2),
+            )
+            .await
+            .expect("legacy push with generation header");
+        assert_eq!(push.server_cursor, 10);
+
         // User-scoped list_devices has no x-wf-device-id and must NOT attach device signature headers.
         let devices = client
             .list_devices("tok", Some("my"))
@@ -2970,9 +3065,29 @@ mod tests {
         assert!(devices.is_empty());
 
         let captured = seen.lock().await;
-        assert_eq!(captured.len(), 3);
+        assert_eq!(captured.len(), 5);
+        assert_eq!(captured[0].0, "GET");
+        assert_eq!(captured[0].1, "/api/v1/sync/events/cursor");
+        assert_eq!(captured[1].0, "POST");
+        assert_eq!(captured[1].1, "/api/v1/sync/team/keys/reset-portfolio");
+        assert_eq!(captured[2].0, "GET");
+        assert_eq!(
+            captured[2].1,
+            "/api/v1/sync/events/reconcile-ready-state?since=10&generation=2"
+        );
+        assert_eq!(captured[3].0, "POST");
+        assert_eq!(captured[3].1, "/api/v1/sync/events/push");
+        assert_eq!(
+            captured[3]
+                .2
+                .get("x-wf-portfolio-generation")
+                .map(String::as_str),
+            Some("2")
+        );
+        assert_eq!(captured[4].0, "GET");
+        assert_eq!(captured[4].1, "/api/v1/sync/team/devices?scope=my");
 
-        for (method, target, headers, body) in &captured[..2] {
+        for (method, target, headers, body) in &captured[..4] {
             let digest = headers
                 .get(DEVICE_CONTENT_DIGEST_HEADER)
                 .expect("content digest header");
@@ -2998,9 +3113,9 @@ mod tests {
                 .expect("valid Ed25519 request signature");
         }
 
-        assert!(!captured[2].2.contains_key(DEVICE_SIG_HEADER));
-        assert!(!captured[2].2.contains_key(DEVICE_SIG_INPUT_HEADER));
+        assert!(!captured[4].2.contains_key(DEVICE_SIG_HEADER));
+        assert!(!captured[4].2.contains_key(DEVICE_SIG_INPUT_HEADER));
 
-        server.abort();
+        server.await.expect("mock server");
     }
 }

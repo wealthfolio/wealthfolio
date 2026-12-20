@@ -743,7 +743,9 @@
     "ofxNotAStatement": "Ce fichier n'est pas un relevé OFX. Téléchargez-le à nouveau auprès de votre banque ou exportez plutôt un fichier CSV.",
     "ofxInvestmentStatement": "Ce fichier OFX contient un relevé de placements. Pour l'instant, seuls les relevés de comptes bancaires et de cartes de crédit peuvent être importés au format OFX ; exportez plutôt l'activité du compte au format CSV.",
     "ofxNoStatement": "Ce fichier OFX ne contient aucun relevé de compte bancaire ou de carte de crédit à importer.",
-    "ofxNoTransactions": "Ce relevé OFX ne contient aucune transaction."
+    "ofxNoTransactions": "Ce relevé OFX ne contient aucune transaction.",
+    "recentAuthRequired": "Reconnectez-vous pour terminer cette mise à jour de sécurité.",
+    "signingKeyAlreadyBound": "Cet appareil dispose déjà d'une clé de signature associée."
   },
   "image": {
     "title_asset": "Logo de l'actif",

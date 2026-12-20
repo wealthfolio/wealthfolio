@@ -159,6 +159,14 @@ impl PublicError {
                 "SIGNING_KEY_ALREADY_BOUND",
                 "This device already has a signing key bound.",
             )),
+            "SIGNING_KEY_INVALID" => Some(Self::new(
+                "SIGNING_KEY_INVALID",
+                "Device signing key verification failed.",
+            )),
+            "PAIRING_SIGNATURE_INVALID" => Some(Self::new(
+                "PAIRING_SIGNATURE_INVALID",
+                "Pairing signature verification failed. Start pairing again.",
+            )),
             "PLAN_UPGRADE_REQUIRED" => Some(Self::new(
                 "PLAN_UPGRADE_REQUIRED",
                 "Upgrade your plan to use this feature.",

@@ -596,13 +596,46 @@ impl DeviceEnrollService {
             });
         }
 
-        let challenge = self
+        let existing_kp = signing::load_device_signing_key(self.secret_store.as_ref())?;
+
+        let challenge = match self
             .client
             .request_signing_key_challenge(token, &device_id)
             .await
-            .map_err(enroll_err_from_client)?;
+        {
+            Ok(challenge) => challenge,
+            Err(err) if err.error_code() == Some(crate::error::SIGNING_KEY_ALREADY_BOUND) => {
+                // Lost-response recovery: if our local signing key already matches the
+                // key bound on Cloud for this device, treat the retry as idempotent success.
+                if let Some(local_kp) = &existing_kp {
+                    if let Ok(device) = self.client.get_device(token, &device_id).await {
+                        if device.signing_public_key.as_deref()
+                            == Some(local_kp.public_key_b64().as_str())
+                        {
+                            return Ok(BindSigningKeyResponse {
+                                success: true,
+                                already_bound: true,
+                                key_version: device
+                                    .trusted_key_version
+                                    .map(|v| v as i32)
+                                    .or(identity.key_version)
+                                    .unwrap_or(1),
+                            });
+                        }
+                    }
+                }
+                return Err(enroll_err_from_client(err));
+            }
+            Err(err) => return Err(enroll_err_from_client(err)),
+        };
 
-        let signing_kp = signing::load_or_create_device_signing_key(self.secret_store.as_ref())?;
+        let (signing_kp, created_fresh) = match existing_kp {
+            Some(kp) => (kp, false),
+            None => (
+                signing::load_or_create_device_signing_key(self.secret_store.as_ref())?,
+                true,
+            ),
+        };
         let signing_public_key = signing_kp.public_key_b64();
         let msg = signing::build_device_bind_message(&signing::DeviceBindParams {
             purpose: signing::DeviceBindPurpose::BindSigningKey,
@@ -616,7 +649,8 @@ impl DeviceEnrollService {
         });
         let signature = signing_kp.sign_b64(&msg);
 
-        self.client
+        match self
+            .client
             .bind_signing_key(
                 token,
                 &device_id,
@@ -626,7 +660,24 @@ impl DeviceEnrollService {
                 },
             )
             .await
-            .map_err(enroll_err_from_client)
+        {
+            Ok(resp) => Ok(resp),
+            Err(err) => {
+                if created_fresh
+                    && matches!(
+                        err.error_code(),
+                        Some(
+                            crate::error::RECENT_AUTH_REQUIRED
+                                | crate::error::SIGNING_KEY_ALREADY_BOUND
+                                | crate::error::SIGNING_KEY_INVALID
+                        )
+                    )
+                {
+                    let _ = signing::clear_device_signing_key(self.secret_store.as_ref());
+                }
+                Err(enroll_err_from_client(err))
+            }
+        }
     }
 
     /// Reinitialize sync - reset server data and enable sync in one operation.
@@ -1253,11 +1304,28 @@ mod tests {
         let bind_ref = Arc::clone(&captured_bind);
 
         let server = tokio::spawn(async move {
-            for step in 0..5 {
+            let expected_routes = [
+                "POST /api/v1/sync/team/devices".to_string(),
+                "POST /api/v1/sync/team/keys/initialize".to_string(),
+                "POST /api/v1/sync/team/keys/initialize/commit".to_string(),
+                format!("POST /api/v1/sync/team/devices/{device_id}/signing-key/challenge"),
+                format!("POST /api/v1/sync/team/devices/{device_id}/signing-key/bind"),
+            ];
+            for (step, expected_route) in expected_routes.iter().enumerate() {
                 let (mut socket, _) = listener.accept().await.unwrap();
                 let mut buffer = [0u8; 8192];
                 let n = socket.read(&mut buffer).await.unwrap();
                 let raw = String::from_utf8_lossy(&buffer[..n]).to_string();
+                let request_line = raw.lines().next().unwrap_or("");
+                let method_and_path: String = request_line
+                    .split_whitespace()
+                    .take(2)
+                    .collect::<Vec<_>>()
+                    .join(" ");
+                assert_eq!(
+                    &method_and_path, expected_route,
+                    "unexpected HTTP route at step {step}"
+                );
                 let body_str = raw.split("\r\n\r\n").nth(1).unwrap_or("");
                 let body_json: serde_json::Value =
                     serde_json::from_str(body_str).unwrap_or(serde_json::Value::Null);
@@ -1355,7 +1423,7 @@ mod tests {
         signing::verify_ed25519_signature(pub_key, &expected_msg, proof)
             .expect("valid bootstrap signing proof");
 
-        // Now verify bind_legacy_device_signing_key reuses the same keypair and signs cleanly.
+        // Now verify bind_legacy_device_signing_key hits /signing-key/bind and signs cleanly.
         let bound = service.bind_legacy_device_signing_key("tok").await.unwrap();
         assert!(bound.success);
         assert!(!bound.already_bound);
@@ -1375,6 +1443,192 @@ mod tests {
         signing::verify_ed25519_signature(pub_key, &bind_msg, bind_sig)
             .expect("valid legacy bind proof");
 
-        server.abort();
+        server.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn bind_legacy_device_signing_key_recovers_from_lost_response_409() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        let store = Arc::new(MemorySecrets::default());
+        let device_id = "dddddddd-dddd-4ddd-8ddd-dddddddddddd";
+        let local_kp = signing::load_or_create_device_signing_key(store.as_ref()).unwrap();
+        let local_pub = local_kp.public_key_b64();
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let pub_for_server = local_pub.clone();
+
+        let server = tokio::spawn(async move {
+            let expected = [
+                format!("POST /api/v1/sync/team/devices/{device_id}/signing-key/challenge"),
+                format!("GET /api/v1/sync/team/devices/{device_id}"),
+            ];
+            for (step, expected_route) in expected.iter().enumerate() {
+                let (mut socket, _) = listener.accept().await.unwrap();
+                let mut buffer = [0u8; 8192];
+                let n = socket.read(&mut buffer).await.unwrap();
+                let raw = String::from_utf8_lossy(&buffer[..n]);
+                let method_and_path: String = raw
+                    .lines()
+                    .next()
+                    .unwrap_or("")
+                    .split_whitespace()
+                    .take(2)
+                    .collect::<Vec<_>>()
+                    .join(" ");
+                assert_eq!(&method_and_path, expected_route);
+
+                let (status, resp_body) = if step == 0 {
+                    (
+                        "409 Conflict",
+                        serde_json::json!({
+                            "error": "SIGNING_KEY_ALREADY_BOUND",
+                            "message": "Signing key is already bound"
+                        })
+                        .to_string(),
+                    )
+                } else {
+                    (
+                        "200 OK",
+                        serde_json::json!({
+                            "id": device_id,
+                            "user_id": "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+                            "display_name": "MacBook",
+                            "platform": "mac",
+                            "device_public_key": null,
+                            "signing_public_key": pub_for_server,
+                            "trust_state": "trusted",
+                            "trusted_key_version": 2,
+                            "os_version": "macOS",
+                            "app_version": "3.15.0",
+                            "last_seen_at": null,
+                            "created_at": "2026-01-01T00:00:00Z"
+                        })
+                        .to_string(),
+                    )
+                };
+                let resp = format!(
+                    "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{resp_body}",
+                    resp_body.len()
+                );
+                socket.write_all(resp.as_bytes()).await.unwrap();
+            }
+        });
+
+        let service = DeviceEnrollService::new(store.clone(), &url, "MacBook".into(), None);
+        service
+            .save_identity(&SyncIdentity {
+                version: 2,
+                device_id: Some(device_id.to_string()),
+                device_nonce: Some("nonce-lost-resp".to_string()),
+                root_key: Some("root-key-1".to_string()),
+                key_version: Some(2),
+                ..Default::default()
+            })
+            .unwrap();
+
+        let bound = service
+            .bind_legacy_device_signing_key("tok")
+            .await
+            .expect("idempotent lost-response recovery");
+        assert!(bound.success);
+        assert!(bound.already_bound);
+        assert_eq!(bound.key_version, 2);
+        assert_eq!(
+            signing::load_device_signing_key(store.as_ref())
+                .unwrap()
+                .map(|k| k.public_key_b64()),
+            Some(local_pub)
+        );
+        server.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn bind_legacy_device_signing_key_rolls_back_fresh_key_on_recent_auth_failure() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        let store = Arc::new(MemorySecrets::default());
+        let device_id = "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee";
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+
+        let server = tokio::spawn(async move {
+            let expected = [
+                format!("POST /api/v1/sync/team/devices/{device_id}/signing-key/challenge"),
+                format!("POST /api/v1/sync/team/devices/{device_id}/signing-key/bind"),
+            ];
+            for (step, expected_route) in expected.iter().enumerate() {
+                let (mut socket, _) = listener.accept().await.unwrap();
+                let mut buffer = [0u8; 8192];
+                let n = socket.read(&mut buffer).await.unwrap();
+                let raw = String::from_utf8_lossy(&buffer[..n]);
+                let method_and_path: String = raw
+                    .lines()
+                    .next()
+                    .unwrap_or("")
+                    .split_whitespace()
+                    .take(2)
+                    .collect::<Vec<_>>()
+                    .join(" ");
+                assert_eq!(&method_and_path, expected_route);
+
+                let (status, resp_body) = if step == 0 {
+                    (
+                        "200 OK",
+                        serde_json::json!({
+                            "challenge": "chal-rollback-1",
+                            "nonce": "nonce-rollback-1",
+                            "key_version": 1,
+                            "team_id": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+                            "user_id": "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"
+                        })
+                        .to_string(),
+                    )
+                } else {
+                    (
+                        "403 Forbidden",
+                        serde_json::json!({
+                            "error": "RECENT_AUTH_REQUIRED",
+                            "message": "Recent sign-in required"
+                        })
+                        .to_string(),
+                    )
+                };
+                let resp = format!(
+                    "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{resp_body}",
+                    resp_body.len()
+                );
+                socket.write_all(resp.as_bytes()).await.unwrap();
+            }
+        });
+
+        let service = DeviceEnrollService::new(store.clone(), &url, "MacBook".into(), None);
+        service
+            .save_identity(&SyncIdentity {
+                version: 2,
+                device_id: Some(device_id.to_string()),
+                device_nonce: Some("nonce-rollback".to_string()),
+                root_key: Some("root-key-1".to_string()),
+                key_version: Some(1),
+                ..Default::default()
+            })
+            .unwrap();
+        assert!(signing::load_device_signing_key(store.as_ref())
+            .unwrap()
+            .is_none());
+
+        let err = service
+            .bind_legacy_device_signing_key("tok")
+            .await
+            .expect_err("must fail with RECENT_AUTH_REQUIRED");
+        assert_eq!(err.code, "RECENT_AUTH_REQUIRED");
+        // Freshly created local signing key must be rolled back so the device does not
+        // send signatures for an unbound key on subsequent requests.
+        assert!(signing::load_device_signing_key(store.as_ref())
+            .unwrap()
+            .is_none());
+        server.await.unwrap();
     }
 }

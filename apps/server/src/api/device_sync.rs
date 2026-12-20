@@ -280,7 +280,7 @@ async fn reset_portfolio_sync_data(
     let result = create_client(&state)
         .reset_portfolio_sync_data(&token, &device_id)
         .await
-        .map_err(|e| ApiError::Internal(e.to_string()))?;
+        .map_err(|e| pairing_error(e.to_string()))?;
 
     let _cycle_guard = state.device_sync_runtime.lock_cycle_for_snapshot().await;
     let current_enrollment =
@@ -290,14 +290,30 @@ async fn reset_portfolio_sync_data(
     if current_enrollment == expected_enrollment {
         state.device_sync_runtime.clear_restore().await;
         device_sync_engine::clear_min_snapshot_created_at_from_store(&state);
-        let _ = state
+        state
             .app_sync_repository
             .clear_all_min_snapshot_created_at()
-            .await;
-        let _ = state
+            .await
+            .map_err(|e| {
+                ApiError::Internal(format!(
+                    "Failed clearing local snapshot freshness gates: {}",
+                    e
+                ))
+            })?;
+        state
             .app_sync_repository
-            .reset_and_mark_bootstrap_complete(device_id, status.key_version)
-            .await;
+            .reset_and_mark_bootstrap_complete_with_generation(
+                device_id,
+                status.key_version,
+                Some(result.portfolio_generation),
+            )
+            .await
+            .map_err(|e| {
+                ApiError::Internal(format!(
+                    "Failed resetting local portfolio sync state: {}",
+                    e
+                ))
+            })?;
         state.device_sync_runtime.notify_sync_work_available();
     }
 

@@ -3267,6 +3267,43 @@ impl AppSyncRepository {
         Ok(row.map(|r| r.cursor).unwrap_or(0))
     }
 
+    pub fn get_portfolio_generation(&self) -> Result<Option<i32>> {
+        let mut conn = get_connection(&self.pool)?;
+        let row = sync_cursor::table
+            .find(1)
+            .first::<SyncCursorDB>(&mut conn)
+            .optional()
+            .map_err(StorageError::from)?;
+        Ok(row.and_then(|r| r.portfolio_generation))
+    }
+
+    pub async fn set_portfolio_generation(&self, generation: Option<i32>) -> Result<()> {
+        self.writer
+            .exec(move |conn| {
+                let now = Utc::now().to_rfc3339();
+                let row = SyncCursorDB {
+                    id: 1,
+                    cursor: 0,
+                    updated_at: now.clone(),
+                    portfolio_generation: generation,
+                };
+
+                diesel::insert_into(sync_cursor::table)
+                    .values(&row)
+                    .on_conflict(sync_cursor::id)
+                    .do_update()
+                    .set((
+                        sync_cursor::portfolio_generation.eq(generation),
+                        sync_cursor::updated_at.eq(now),
+                    ))
+                    .execute(conn)
+                    .map_err(StorageError::from)?;
+
+                Ok(())
+            })
+            .await
+    }
+
     pub async fn set_cursor(&self, cursor_value: i64) -> Result<()> {
         self.writer
             .exec(move |conn| {
@@ -3275,6 +3312,7 @@ impl AppSyncRepository {
                     id: 1,
                     cursor: cursor_value,
                     updated_at: now.clone(),
+                    portfolio_generation: None,
                 };
 
                 diesel::insert_into(sync_cursor::table)
@@ -3596,12 +3634,14 @@ impl AppSyncRepository {
                         id: 1,
                         cursor: 0,
                         updated_at: now.clone(),
+                        portfolio_generation: None,
                     })
                     .on_conflict(sync_cursor::id)
                     .do_update()
                     .set((
                         sync_cursor::cursor.eq(0),
                         sync_cursor::updated_at.eq(now.clone()),
+                        sync_cursor::portfolio_generation.eq(None::<i32>),
                     ))
                     .execute(conn)
                     .map_err(StorageError::from)?;
@@ -3643,11 +3683,42 @@ impl AppSyncRepository {
         device_id_value: String,
         key_version_value: Option<i32>,
     ) -> Result<()> {
+        self.reset_and_mark_bootstrap_complete_with_generation(
+            device_id_value,
+            key_version_value,
+            None,
+        )
+        .await
+    }
+
+    pub async fn reset_and_mark_bootstrap_complete_with_generation(
+        &self,
+        device_id_value: String,
+        key_version_value: Option<i32>,
+        portfolio_generation_value: Option<i32>,
+    ) -> Result<()> {
         self.reset_local_sync_session().await?;
 
         self.writer
             .exec(move |conn| {
                 let now = Utc::now().to_rfc3339();
+
+                diesel::insert_into(sync_cursor::table)
+                    .values(SyncCursorDB {
+                        id: 1,
+                        cursor: 0,
+                        updated_at: now.clone(),
+                        portfolio_generation: portfolio_generation_value,
+                    })
+                    .on_conflict(sync_cursor::id)
+                    .do_update()
+                    .set((
+                        sync_cursor::cursor.eq(0),
+                        sync_cursor::updated_at.eq(now.clone()),
+                        sync_cursor::portfolio_generation.eq(portfolio_generation_value),
+                    ))
+                    .execute(conn)
+                    .map_err(StorageError::from)?;
 
                 diesel::insert_into(sync_device_config::table)
                     .values(SyncDeviceConfigDB {
@@ -4420,8 +4491,22 @@ impl AppSyncRepository {
         &self,
         tables: Vec<String>,
     ) -> Result<(Vec<u8>, i64)> {
+        let (bytes, cursor, _) = self
+            .export_snapshot_sqlite_image_with_cursor_and_generation(tables)
+            .await?;
+        Ok((bytes, cursor))
+    }
+
+    /// Exports the synced tables AND full LWW metadata + pending broker patches
+    /// while reading both `sync_cursor.cursor` and `sync_cursor.portfolio_generation`
+    /// inside the same `IMMEDIATE` transaction so the snapshot bytes, cursor anchor,
+    /// and portfolio generation can never drift.
+    pub async fn export_snapshot_sqlite_image_with_cursor_and_generation(
+        &self,
+        tables: Vec<String>,
+    ) -> Result<(Vec<u8>, i64, Option<i32>)> {
         let pool = Arc::clone(&self.pool);
-        tokio::task::spawn_blocking(move || -> Result<(Vec<u8>, i64)> {
+        tokio::task::spawn_blocking(move || -> Result<(Vec<u8>, i64, Option<i32>)> {
             let mut conn = get_connection(&pool)?;
             let table_set = if tables.is_empty() {
                 APP_SYNC_TABLES
@@ -4449,14 +4534,14 @@ impl AppSyncRepository {
                 "ATTACH DATABASE '{}' AS {} KEY ''",
                 escaped_path, snapshot_alias
             );
-            let tx_result = conn.immediate_transaction::<i64, StorageError, _>(|tx| {
-                let cursor_anchor = sync_cursor::table
+            let tx_result = conn.immediate_transaction::<(i64, Option<i32>), StorageError, _>(|tx| {
+                let (cursor_anchor, generation_anchor) = sync_cursor::table
                     .find(1)
-                    .select(sync_cursor::cursor)
-                    .first::<i64>(tx)
+                    .select((sync_cursor::cursor, sync_cursor::portfolio_generation))
+                    .first::<(i64, Option<i32>)>(tx)
                     .optional()
                     .map_err(StorageError::from)?
-                    .unwrap_or(0);
+                    .unwrap_or((0, None));
 
                 diesel::sql_query(attach_sql.clone())
                     .execute(tx)
@@ -4579,11 +4664,11 @@ impl AppSyncRepository {
                 let detach_sql = format!("DETACH DATABASE {}", snapshot_alias);
                 let _ = diesel::sql_query(detach_sql).execute(tx);
                 run_export
-                    .map(|()| cursor_anchor)
+                    .map(|()| (cursor_anchor, generation_anchor))
                     .map_err(StorageError::from)
             });
-            let cursor_anchor = match tx_result {
-                Ok(cursor) => cursor,
+            let (cursor_anchor, generation_anchor) = match tx_result {
+                Ok(anchors) => anchors,
                 Err(err) => {
                     let _ = std::fs::remove_file(&snapshot_path);
                     return Err(Error::from(err));
@@ -4599,7 +4684,7 @@ impl AppSyncRepository {
                     e
                 )))
             })?;
-            Ok((payload, cursor_anchor))
+            Ok((payload, cursor_anchor, generation_anchor))
         })
         .await
         .map_err(|e| {
@@ -4820,12 +4905,14 @@ impl AppSyncRepository {
                             id: 1,
                             cursor: cursor_value,
                             updated_at: now.clone(),
+                            portfolio_generation: None,
                         })
                         .on_conflict(sync_cursor::id)
                         .do_update()
                         .set((
                             sync_cursor::cursor.eq(cursor_value),
                             sync_cursor::updated_at.eq(now.clone()),
+                            sync_cursor::portfolio_generation.eq(None::<i32>),
                         ))
                         .execute(conn)
                         .map_err(StorageError::from)?;
@@ -8532,6 +8619,76 @@ mod tests {
         assert!(
             !repo.needs_bootstrap("device-9").expect("needs bootstrap"),
             "bootstrap should be marked complete for the current device"
+        );
+    }
+
+    #[tokio::test]
+    async fn portfolio_generation_persists_across_cursor_updates_and_exports_atomically() {
+        let (pool, writer, _dir) = setup_db();
+        let repo = AppSyncRepository::new(pool.clone(), writer);
+
+        assert_eq!(repo.get_portfolio_generation().expect("initial gen"), None);
+
+        repo.set_cursor(42).await.expect("set cursor");
+        repo.set_portfolio_generation(Some(3))
+            .await
+            .expect("set generation");
+        assert_eq!(repo.get_cursor().expect("cursor preserved"), 42);
+        assert_eq!(
+            repo.get_portfolio_generation().expect("gen persisted"),
+            Some(3)
+        );
+
+        // Subsequent cursor advancement must preserve portfolio_generation.
+        repo.set_cursor(88).await.expect("advance cursor");
+        assert_eq!(repo.get_cursor().expect("cursor advanced"), 88);
+        assert_eq!(
+            repo.get_portfolio_generation()
+                .expect("gen preserved across set_cursor"),
+            Some(3)
+        );
+
+        // Snapshot export must read cursor and generation atomically.
+        let (bytes, exported_cursor, exported_gen) = repo
+            .export_snapshot_sqlite_image_with_cursor_and_generation(Vec::new())
+            .await
+            .expect("export snapshot");
+        assert!(!bytes.is_empty());
+        assert_eq!(exported_cursor, 88);
+        assert_eq!(exported_gen, Some(3));
+
+        // Portfolio reset records the new authoritative generation and zeroes cursor.
+        repo.reset_and_mark_bootstrap_complete_with_generation(
+            "device-9".to_string(),
+            Some(2),
+            Some(4),
+        )
+        .await
+        .expect("reset with generation");
+        assert_eq!(repo.get_cursor().expect("cursor zeroed"), 0);
+        assert_eq!(
+            repo.get_portfolio_generation()
+                .expect("new generation recorded"),
+            Some(4)
+        );
+
+        // Snapshot replace clears local generation so the post-bootstrap cycle adopts Cloud's generation.
+        let snap_path = _dir.path().join("gen_test_snapshot.db");
+        std::fs::write(&snap_path, &bytes).expect("write snapshot file");
+        repo.restore_snapshot_tables_from_file(
+            snap_path.to_string_lossy().to_string(),
+            Vec::new(),
+            12,
+            "device-9".to_string(),
+            Some(2),
+        )
+        .await
+        .expect("apply snapshot replace");
+        assert_eq!(repo.get_cursor().expect("cursor restored"), 12);
+        assert_eq!(
+            repo.get_portfolio_generation()
+                .expect("generation cleared after replace"),
+            None
         );
     }
 

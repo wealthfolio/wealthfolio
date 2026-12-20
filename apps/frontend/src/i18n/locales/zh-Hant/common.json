@@ -726,7 +726,9 @@
     "ofxNotAStatement": "此檔案不是 OFX 對帳單。請從銀行重新下載，或改為匯出 CSV 檔案。",
     "ofxInvestmentStatement": "此 OFX 檔案包含投資帳戶對帳單。目前只能從 OFX 匯入銀行帳戶與信用卡對帳單；請改為將帳戶活動匯出為 CSV。",
     "ofxNoStatement": "此 OFX 檔案中沒有可匯入的銀行帳戶或信用卡對帳單。",
-    "ofxNoTransactions": "此 OFX 對帳單中沒有交易。"
+    "ofxNoTransactions": "此 OFX 對帳單中沒有交易。",
+    "recentAuthRequired": "請重新登入以完成此安全性更新。",
+    "signingKeyAlreadyBound": "此裝置已綁定簽章金鑰。"
   },
   "image": {
     "title_asset": "資產 Logo",

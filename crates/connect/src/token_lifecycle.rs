@@ -110,10 +110,19 @@ fn clear_connect_binding_credentials(store: &dyn SecretStore) -> Result<(), Stri
 
 fn clear_credentials(store: &dyn SecretStore, keys: &[&str]) -> Result<(), String> {
     for key in keys {
-        if store.get_secret(key).map_err(|e| e.to_string())?.is_some() {
+        let present = store
+            .get_secret(key)
+            .map_err(|e| e.to_string())?
+            .map(zeroize::Zeroizing::new);
+        if present.is_some() {
+            drop(present);
             store.delete_secret(key).map_err(|e| e.to_string())?;
         }
-        if store.get_secret(key).map_err(|e| e.to_string())?.is_some() {
+        let remaining = store
+            .get_secret(key)
+            .map_err(|e| e.to_string())?
+            .map(zeroize::Zeroizing::new);
+        if remaining.is_some() {
             return Err(
                 "Previous cloud credentials could not be cleared. Reconnect remains required."
                     .into(),
@@ -828,6 +837,7 @@ mod tests {
         ];
         for key in preserved.into_iter().chain([
             SYNC_IDENTITY_KEY,
+            DEVICE_SIGNING_KEY,
             LEGACY_SYNC_DEVICE_ID_KEY,
             wealthfolio_core::secrets::CLOUD_BACKUP_CONSENT_KEY,
         ]) {
@@ -836,6 +846,7 @@ mod tests {
         clear_restored_sync_identity(&store).unwrap();
         for key in [
             SYNC_IDENTITY_KEY,
+            DEVICE_SIGNING_KEY,
             LEGACY_SYNC_DEVICE_ID_KEY,
             wealthfolio_core::secrets::CLOUD_BACKUP_CONSENT_KEY,
         ] {
@@ -870,6 +881,9 @@ mod tests {
                 .to_string(),
             )
             .unwrap();
+        store
+            .set_secret(DEVICE_SIGNING_KEY, "synthetic-signing-seed")
+            .unwrap();
         for _ in 0..2 {
             clear_restored_sync_identity(&store).unwrap();
             let identity: serde_json::Value =
@@ -879,9 +893,15 @@ mod tests {
                 identity,
                 serde_json::json!({"version": 2, "deviceNonce": nonce, "deviceId": device})
             );
+            // Same-device restore keeps the bound physical device signing key.
+            assert_eq!(
+                store.get_secret(DEVICE_SIGNING_KEY).unwrap().as_deref(),
+                Some("synthetic-signing-seed")
+            );
         }
         clear_connect_binding_credentials(&store).unwrap();
         assert!(store.get_secret(SYNC_IDENTITY_KEY).unwrap().is_none());
+        assert!(store.get_secret(DEVICE_SIGNING_KEY).unwrap().is_none());
     }
 
     #[test]

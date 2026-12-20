@@ -170,7 +170,7 @@ pub async fn generate_snapshot_now_internal(
         .collect::<Vec<_>>();
     // Serialize against sync cycles and read sync_cursor inside the same
     // IMMEDIATE transaction as the snapshot export so cursor and image match.
-    let (sqlite_bytes, exported_cursor) = {
+    let (sqlite_bytes, exported_cursor, exported_generation) = {
         let sync_runtime = context.device_sync_runtime();
         let _cycle_guard = sync_runtime.lock_cycle_for_snapshot().await;
         context
@@ -181,7 +181,7 @@ pub async fn generate_snapshot_now_internal(
 
         context
             .app_sync_repository()
-            .export_snapshot_sqlite_image_with_cursor(sync_tables)
+            .export_snapshot_sqlite_image_with_cursor_and_generation(sync_tables)
             .await
             .map_err(|e| format!("Failed to export snapshot SQLite image: {}", e))?
     };
@@ -246,7 +246,7 @@ pub async fn generate_snapshot_now_internal(
         metadata_payload,
         payload_key_version: key_version,
         base_seq,
-        generation: None,
+        generation: exported_generation,
     };
     let checksum_prefix = upload_headers
         .checksum

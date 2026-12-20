@@ -309,6 +309,14 @@ impl ReplayStore for ServerEnginePorts {
         self.db.set_cursor(cursor).await
     }
 
+    async fn get_portfolio_generation(&self) -> Result<Option<i32>, String> {
+        self.db.get_portfolio_generation().await
+    }
+
+    async fn set_portfolio_generation(&self, generation: Option<i32>) -> Result<(), String> {
+        self.db.set_portfolio_generation(generation).await
+    }
+
     async fn apply_remote_events_lww_batch(
         &self,
         events: Vec<ReplayEvent>,
@@ -445,6 +453,19 @@ impl SyncTransport for ServerEnginePorts {
     ) -> Result<ReconcileReadyStateResponse, TransportError> {
         create_client(&self.state)
             .get_reconcile_ready_state_since(token, device_id, since)
+            .await
+            .map_err(transport_err_from_sync)
+    }
+
+    async fn get_reconcile_ready_state_with_generation(
+        &self,
+        token: &str,
+        device_id: &str,
+        since: Option<i64>,
+        generation: Option<i32>,
+    ) -> Result<ReconcileReadyStateResponse, TransportError> {
+        create_client(&self.state)
+            .get_reconcile_ready_state_with_generation(token, device_id, since, generation)
             .await
             .map_err(transport_err_from_sync)
     }
@@ -708,7 +729,9 @@ pub(crate) async fn share_backup_access(state: &Arc<AppState>) -> Result<(), Str
         crate::features::cloud_api_base_url(),
         crate::api::connect::mint_access_token(state).await,
     ) {
-        if let Ok(client) = wealthfolio_device_sync::backups::client::BackupClient::new(&url) {
+        if let Ok(client) = wealthfolio_device_sync::backups::client::BackupClient::new(&url)
+            .map(|client| client.with_secret_store(Arc::clone(&state.secret_store)))
+        {
             let result = async {
                 let policy = client.policy(&token).await?;
                 let material = {
@@ -868,7 +891,7 @@ pub async fn generate_snapshot_now(
         .iter()
         .map(|value| value.to_string())
         .collect::<Vec<_>>();
-    let (sqlite_bytes, exported_cursor) = {
+    let (sqlite_bytes, exported_cursor, exported_generation) = {
         let _cycle_guard = state.device_sync_runtime.lock_cycle_for_snapshot().await;
         state
             .app_sync_repository
@@ -878,7 +901,7 @@ pub async fn generate_snapshot_now(
 
         state
             .app_sync_repository
-            .export_snapshot_sqlite_image_with_cursor(sync_tables)
+            .export_snapshot_sqlite_image_with_cursor_and_generation(sync_tables)
             .await
             .map_err(|e| format!("Failed to export snapshot SQLite image: {}", e))?
     };
@@ -937,7 +960,7 @@ pub async fn generate_snapshot_now(
         metadata_payload,
         payload_key_version: key_version,
         base_seq,
-        generation: None,
+        generation: exported_generation,
     };
 
     let upload_result = create_client(&state)

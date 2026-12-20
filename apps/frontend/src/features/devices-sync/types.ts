@@ -97,6 +97,7 @@ export interface Device {
   displayName: string;
   platform: DevicePlatform;
   devicePublicKey: string | null;
+  signingPublicKey?: string | null;
   trustState: TrustState;
   trustedKeyVersion: number | null;
   osVersion: string | null;

@@ -35,7 +35,9 @@ pub(crate) async fn share_backup_access(context: &Arc<ServiceContext>) -> Result
         return Ok(());
     }
     if let (Ok(url), Ok(token)) = (cloud_api_base_url(), get_access_token(context).await) {
-        if let Ok(client) = wealthfolio_device_sync::backups::client::BackupClient::new(&url) {
+        if let Ok(client) = wealthfolio_device_sync::backups::client::BackupClient::new(&url)
+            .map(|client| client.with_secret_store(Arc::clone(&context.secret_store)))
+        {
             let result = async {
                 let policy = client.policy(&token).await?;
                 let material = {
@@ -472,6 +474,13 @@ pub async fn reset_team_sync(
     Ok(result)
 }
 
+/// Normalize reviewed control error codes so the Tauri adapter preserves typed
+/// `BackendError` classifications without leaking diagnostic suffixes.
+fn control_error(message: String) -> String {
+    wealthfolio_core::errors::PublicError::from_control_message(&message)
+        .map_or(message, |public| public.error_code)
+}
+
 /// Reset synced portfolio stream data while preserving device trust, Ed25519 signing keys,
 /// personal E2EE root key, and cloud backup envelopes.
 #[tauri::command]
@@ -496,7 +505,7 @@ pub async fn reset_portfolio_sync_data(
     let result = create_client(&context)?
         .reset_portfolio_sync_data(&token, &device_id)
         .await
-        .map_err(|e| e.to_string())?;
+        .map_err(|e| control_error(e.to_string()))?;
 
     let runtime = context.device_sync_runtime();
     let _cycle_guard = runtime.lock_cycle_for_snapshot().await;
@@ -505,14 +514,20 @@ pub async fn reset_portfolio_sync_data(
     if current_enrollment == expected_enrollment {
         runtime.clear_restore().await;
         clear_min_snapshot_created_at_from_store(&context);
-        let _ = context
+        context
             .app_sync_repository()
             .clear_all_min_snapshot_created_at()
-            .await;
-        let _ = context
+            .await
+            .map_err(|e| format!("Failed clearing local snapshot freshness gates: {}", e))?;
+        context
             .app_sync_repository()
-            .reset_and_mark_bootstrap_complete(device_id, status.key_version)
-            .await;
+            .reset_and_mark_bootstrap_complete_with_generation(
+                device_id,
+                status.key_version,
+                Some(result.portfolio_generation),
+            )
+            .await
+            .map_err(|e| format!("Failed resetting local portfolio sync state: {}", e))?;
         runtime.notify_sync_work_available();
     }
 
@@ -530,7 +545,7 @@ pub async fn bind_device_signing_key(
         .device_enroll_service()
         .bind_legacy_device_signing_key(&token)
         .await
-        .map_err(|e| format!("{}: {}", e.code, e.message))
+        .map_err(|e| control_error(format!("{}: {}", e.code, e.message)))
 }
 
 // ─────────────────────────────────────────────────────────────────────────────

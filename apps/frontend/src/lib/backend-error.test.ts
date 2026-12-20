@@ -51,24 +51,27 @@ describe("public backend errors", () => {
     expect(error?.message).toBe(en.profiles.errors.busy);
     expect(String(error)).not.toContain("FAKE-KEY");
   });
-  it.each(["BACKUP_REAUTHENTICATION_REQUIRED", "BACKUP_MANUAL_LIMIT"])(
-    "preserves reviewed backup codes without private suffixes (%s)",
-    (code) => {
-      for (const payload of [
-        `${code}: ${privateMessage}`,
-        `API error (409): ${code}: ${privateMessage}`,
-        new Error(`API error (403): ${code}: ${privateMessage}`),
-        { errorCode: code, message: privateMessage },
-      ]) {
-        const error = backendError(payload);
-        expect(error?.errorCode).toBe(code);
-        expect(String(error)).not.toContain("FAKE-KEY");
-        expect(JSON.stringify(error)).not.toContain("/private");
-      }
-      expect(backendError(`API error (409): ${code}_OTHER: ${privateMessage}`)).toBeUndefined();
-      expect(backendError(`${privateMessage}: ${code}`)).toBeUndefined();
-    },
-  );
+  it.each([
+    "BACKUP_REAUTHENTICATION_REQUIRED",
+    "BACKUP_MANUAL_LIMIT",
+    "RECENT_AUTH_REQUIRED",
+    "SIGNING_KEY_ALREADY_BOUND",
+  ])("preserves reviewed backup and security codes without private suffixes (%s)", (code) => {
+    for (const payload of [
+      code,
+      `${code}: ${privateMessage}`,
+      `API error (409): ${code}: ${privateMessage}`,
+      new Error(`API error (403): ${code}: ${privateMessage}`),
+      { errorCode: code, message: privateMessage },
+    ]) {
+      const error = backendError(payload);
+      expect(error?.errorCode).toBe(code);
+      expect(String(error)).not.toContain("FAKE-KEY");
+      expect(JSON.stringify(error)).not.toContain("/private");
+    }
+    expect(backendError(`API error (409): ${code}_OTHER: ${privateMessage}`)).toBeUndefined();
+    expect(backendError(`${privateMessage}: ${code}`)).toBeUndefined();
+  });
 
   it.each([
     "SYNC_PAIRING_SESSION_INVALID",
@@ -76,6 +79,7 @@ describe("public backend errors", () => {
     "SYNC_IDENTITY_CHANGED",
   ])("preserves reviewed pairing control codes without private suffixes (%s)", (code) => {
     for (const payload of [
+      code,
       `${code}: ${privateMessage}`,
       new Error(`${code}: ${privateMessage}`),
       { errorCode: code, message: privateMessage },

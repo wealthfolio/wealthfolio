@@ -621,10 +621,16 @@ where
     // If Cloud reports this issuer has a bound Ed25519 signing key, verify our local
     // SecretStore holds the matching key before exposing the pairing code.
     let issuer_signing_pub = if let Some(cloud_pub) = response.issuer_signing_pub.clone() {
-        let local_matches = signing::load_device_signing_key(store)
-            .ok()
-            .flatten()
-            .is_some_and(|kp| kp.public_key_b64() == cloud_pub);
+        let local_kp = match signing::load_device_signing_key(store) {
+            Ok(kp) => kp,
+            Err(err) => {
+                let _ = client
+                    .cancel_pairing(&token, &device_id_for_cancel, &pairing_id)
+                    .await;
+                return Err(err);
+            }
+        };
+        let local_matches = local_kp.is_some_and(|kp| kp.public_key_b64() == cloud_pub);
         if !local_matches {
             let _ = client
                 .cancel_pairing(&token, &device_id_for_cancel, &pairing_id)
@@ -934,7 +940,15 @@ where
     F: Fn() -> Fut,
     Fut: Future<Output = crate::Result<String>>,
 {
-    let (pairing_id, enrollment, session_key, sas, issuer_signing_pub, v2_transcript) = {
+    let (
+        pairing_id,
+        enrollment,
+        session_key,
+        sas,
+        issuer_key_version,
+        issuer_signing_pub,
+        v2_transcript,
+    ) = {
         let mut slot = runtime
             .pairing
             .lock()
@@ -955,6 +969,7 @@ where
                     session.enrollment.clone(),
                     session_key,
                     sas,
+                    issuer.key_version,
                     issuer.issuer_signing_pub.clone(),
                     issuer.v2_transcript.clone(),
                 )
@@ -978,6 +993,11 @@ where
             .ok_or_else(|| "ROOT_KEY_NOT_FOUND: Root key not found".to_string())?,
     );
     let key_version = identity.key_version.unwrap_or(1);
+    if v2_transcript.is_some() && identity.key_version != Some(issuer_key_version) {
+        return Err(err_identity_changed(
+            "Local key version changed during pairing. Start sync setup again.",
+        ));
+    }
 
     let key_bundle_json = Zeroizing::new(
         serde_json::to_string(&KeyBundleSerializeRef {
@@ -1072,17 +1092,20 @@ where
     Fut: Future<Output = Result<String, String>>,
 {
     let expected_generation = runtime.pairing_generation()?;
-    let identity = read_identity_synchronized(store).await?;
-    let enrollment = enrollment_from_identity(&identity)?;
-
     let token = token_provider().await?;
-    if runtime.pairing_generation()? != expected_generation {
-        return Err(err_invalid_session("Pairing session was invalidated"));
-    }
+    let (enrollment, claimer_signing_pub) = {
+        let _enroll_guard = enroll_operation_lock().lock().await;
+        if runtime.pairing_generation()? != expected_generation {
+            return Err(err_invalid_session("Pairing session was invalidated"));
+        }
+        let identity = read_identity_opt(store)?
+            .ok_or_else(|| "NO_DEVICE: Enroll this device before pairing".to_string())?;
+        let enrollment = enrollment_from_identity(&identity)?;
+        let claimer_signing_kp = signing::load_or_create_device_signing_key(store)?;
+        (enrollment, claimer_signing_kp.public_key_b64())
+    };
 
     let keypair = crypto::generate_ephemeral_keypair();
-    let claimer_signing_kp = signing::load_or_create_device_signing_key(store)?;
-    let claimer_signing_pub = claimer_signing_kp.public_key_b64();
     let response = client
         .claim_pairing(
             &token,
@@ -1096,55 +1119,67 @@ where
         .await
         .map_err(map_client_error)?;
 
-    let shared_secret = Zeroizing::new(crypto::compute_shared_secret(
-        &keypair.secret_key,
-        &response.issuer_ephemeral_pub,
-    )?);
-    let session_key = Zeroizing::new(crypto::derive_session_key(&shared_secret, "pairing")?);
-    let (sas, v2_ctx) = if response.protocol_version == Some(2) {
-        let issuer_device_id = response
-            .issuer_device_id
-            .as_deref()
-            .ok_or_else(|| err_invalid_session("Pairing v2 response missing issuer device ID"))?;
-        let issuer_signing_pub = response.issuer_signing_pub.clone().ok_or_else(|| {
-            err_invalid_session("Pairing v2 response missing issuer signing public key")
-        })?;
-        signing::validate_ed25519_public_key(&issuer_signing_pub)
-            .map_err(|_| err_invalid_session("Invalid issuer Ed25519 signing public key"))?;
-        let transcript =
-            signing::build_pairing_v2_transcript(&signing::PairingV2TranscriptParams {
-                session_id: &response.session_id,
-                key_version: response.e2ee_key_version,
-                issuer_device_id,
-                claimer_device_id: &enrollment.device_id,
-                issuer_eph_pub: &response.issuer_ephemeral_pub,
-                claimer_eph_pub: &keypair.public_key,
-                issuer_signing_pub: &issuer_signing_pub,
-                claimer_signing_pub: &claimer_signing_pub,
-            });
-        let sas = crypto::compute_sas_v2(&shared_secret, &transcript)?;
-        (
-            sas,
-            Some(ClaimerV2Context {
-                issuer_signing_pub,
-                claimer_signing_pub,
-                transcript,
-            }),
-        )
-    } else {
-        if response.issuer_signing_pub.is_some() {
-            return Err(err_invalid_session(
-                "Unexpected downgrade from signed Pairing v2 to v1",
-            ));
-        }
-        (crypto::compute_sas(&session_key)?, None)
-    };
-    let expires_at = parse_sync_datetime_to_utc(&response.expires_at)
-        .map_err(|e| format!("Invalid pairing expiry timestamp: {}", e))?;
-    let handle_id = Uuid::new_v4().to_string();
-
     let device_id_for_cancel = enrollment.device_id.clone();
     let pairing_id = response.session_id.clone();
+
+    let validation_result: Result<_, String> = (|| {
+        let shared_secret = Zeroizing::new(crypto::compute_shared_secret(
+            &keypair.secret_key,
+            &response.issuer_ephemeral_pub,
+        )?);
+        let session_key = Zeroizing::new(crypto::derive_session_key(&shared_secret, "pairing")?);
+        let (sas, v2_ctx) = if response.protocol_version == Some(2) {
+            let issuer_device_id = response.issuer_device_id.as_deref().ok_or_else(|| {
+                err_invalid_session("Pairing v2 response missing issuer device ID")
+            })?;
+            let issuer_signing_pub = response.issuer_signing_pub.clone().ok_or_else(|| {
+                err_invalid_session("Pairing v2 response missing issuer signing public key")
+            })?;
+            signing::validate_ed25519_public_key(&issuer_signing_pub)
+                .map_err(|_| err_invalid_session("Invalid issuer Ed25519 signing public key"))?;
+            let transcript =
+                signing::build_pairing_v2_transcript(&signing::PairingV2TranscriptParams {
+                    session_id: &response.session_id,
+                    key_version: response.e2ee_key_version,
+                    issuer_device_id,
+                    claimer_device_id: &enrollment.device_id,
+                    issuer_eph_pub: &response.issuer_ephemeral_pub,
+                    claimer_eph_pub: &keypair.public_key,
+                    issuer_signing_pub: &issuer_signing_pub,
+                    claimer_signing_pub: &claimer_signing_pub,
+                });
+            let sas = crypto::compute_sas_v2(&shared_secret, &transcript)?;
+            (
+                sas,
+                Some(ClaimerV2Context {
+                    issuer_signing_pub,
+                    claimer_signing_pub,
+                    transcript,
+                }),
+            )
+        } else {
+            if response.issuer_signing_pub.is_some() {
+                return Err(err_invalid_session(
+                    "Unexpected downgrade from signed Pairing v2 to v1",
+                ));
+            }
+            (crypto::compute_sas(&session_key)?, None)
+        };
+        let expires_at = parse_sync_datetime_to_utc(&response.expires_at)
+            .map_err(|e| format!("Invalid pairing expiry timestamp: {}", e))?;
+        Ok((session_key, sas, v2_ctx, expires_at))
+    })();
+
+    let (session_key, sas, v2_ctx, expires_at) = match validation_result {
+        Ok(values) => values,
+        Err(err) => {
+            let _ = client
+                .cancel_pairing(&token, &device_id_for_cancel, &pairing_id)
+                .await;
+            return Err(err);
+        }
+    };
+    let handle_id = Uuid::new_v4().to_string();
     if let Err(err) = runtime.install_pairing_if_generation(
         expected_generation,
         ActivePairingSession {
@@ -1283,7 +1318,7 @@ pub async fn poll_claimer_keys(
                 warn!("[DeviceSync] Pairing v2 issuer bundle signature verification failed");
                 err_invalid_session("Invalid issuer pairing signature")
             })?;
-            let plaintext_bytes = Zeroizing::new(
+            let mut plaintext_bytes = Zeroizing::new(
                 crypto::decrypt_bytes_with_aad(
                     &session_key,
                     &raw_bundle_bytes,
@@ -1298,26 +1333,38 @@ pub async fn poll_claimer_keys(
                 })?,
             );
             let decrypted = Zeroizing::new(
-                String::from_utf8(plaintext_bytes.to_vec())
+                String::from_utf8(std::mem::take(&mut *plaintext_bytes))
                     .map_err(|_| err_invalid_session("Invalid key bundle UTF-8"))?,
             );
             (Some(decrypted), Some(msg.created_at.clone()))
         } else {
             (None, None)
         }
-    } else if let Some(msg) = response
-        .messages
-        .iter()
-        .find(|m| m.payload_type == RK_TRANSFER_V1_PAYLOAD_TYPE)
-    {
-        let decrypted =
-            Zeroizing::new(crypto::decrypt(&session_key, &msg.payload).map_err(|err| {
-                warn!("[DeviceSync] Failed to decrypt pairing key bundle: {}", err);
-                err_invalid_session("Failed to decrypt key bundle")
-            })?);
-        (Some(decrypted), Some(msg.created_at.clone()))
     } else {
-        (None, None)
+        if response
+            .messages
+            .iter()
+            .any(|m| m.payload_type == RK_TRANSFER_V2_PAYLOAD_TYPE)
+        {
+            warn!("[DeviceSync] Rejected unexpected rk_transfer_v2 message on Pairing v1 session");
+            return Err(err_invalid_session(
+                "Unexpected Pairing v2 key bundle on v1 session",
+            ));
+        }
+        if let Some(msg) = response
+            .messages
+            .iter()
+            .find(|m| m.payload_type == RK_TRANSFER_V1_PAYLOAD_TYPE)
+        {
+            let decrypted =
+                Zeroizing::new(crypto::decrypt(&session_key, &msg.payload).map_err(|err| {
+                    warn!("[DeviceSync] Failed to decrypt pairing key bundle: {}", err);
+                    err_invalid_session("Failed to decrypt key bundle")
+                })?);
+            (Some(decrypted), Some(msg.created_at.clone()))
+        } else {
+            (None, None)
+        }
     };
 
     if let (Some(decrypted), Some(created_at)) = (decrypted_bundle, msg_created_at) {

@@ -302,4 +302,60 @@ describe("usePairingClaimer real Tauri and Web adapter error boundaries", () => 
       expect(userFacingSyncErrorMessage(result.current.error)).toBe(i18n.t(expectedTranslationKey));
     },
   );
+
+  it.each([
+    ["tauri" as const, "reset_portfolio_sync_data", "RECENT_AUTH_REQUIRED", "RECENT_AUTH_REQUIRED"],
+    [
+      "tauri" as const,
+      "reset_portfolio_sync_data",
+      "RECENT_AUTH_REQUIRED",
+      "API error (403): RECENT_AUTH_REQUIRED: Recent interactive sign-in required",
+    ],
+    [
+      "web" as const,
+      "reset_portfolio_sync_data",
+      "RECENT_AUTH_REQUIRED",
+      JSON.stringify({
+        errorCode: "RECENT_AUTH_REQUIRED",
+        message: "Sign in again to complete this security update.",
+      }),
+    ],
+    [
+      "tauri" as const,
+      "bind_device_signing_key",
+      "SIGNING_KEY_ALREADY_BOUND",
+      "SIGNING_KEY_ALREADY_BOUND",
+    ],
+    [
+      "web" as const,
+      "bind_device_signing_key",
+      "SIGNING_KEY_ALREADY_BOUND",
+      JSON.stringify({
+        errorCode: "SIGNING_KEY_ALREADY_BOUND",
+        message: "This device already has a signing key bound.",
+      }),
+    ],
+  ])(
+    "%s adapter preserves %s (%s) as a typed BackendError without collapsing to internal_error",
+    async (mode, command, expectedCode, payload) => {
+      if (mode === "tauri") {
+        tauriMocks.rawInvoke.mockRejectedValueOnce(payload);
+        await expect(tauriInvoke(command)).rejects.toMatchObject({
+          name: "BackendError",
+          errorCode: expectedCode,
+        });
+      } else {
+        tauriMocks.profileFetch.mockResolvedValueOnce(
+          new Response(payload, {
+            status: 400,
+            headers: { "content-type": "application/json" },
+          }),
+        );
+        await expect(webInvoke(command)).rejects.toMatchObject({
+          name: "BackendError",
+          errorCode: expectedCode,
+        });
+      }
+    },
+  );
 });
