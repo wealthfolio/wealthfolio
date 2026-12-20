@@ -13,7 +13,7 @@ import {
   ViewMenuSeparator,
   ViewMenuSwitch,
 } from "@/components/view-menu";
-import { useInstitutionNames } from "@/hooks/use-institutions";
+import { useBrokerLogos, useInstitutionNames } from "@/hooks/use-institutions";
 import { useNameComparator } from "@/hooks/use-name-comparator";
 import { usePersistentState } from "@/hooks/use-persistent-state";
 import { accountGroupOf, type AccountGroup, type AccountGrouping } from "@/lib/account-grouping";
@@ -50,6 +50,7 @@ import { Link } from "react-router-dom";
 import { Alert, AlertDescription, AlertTitle } from "@wealthfolio/ui/components/ui/alert";
 import { cardSurfaceClassName } from "@wealthfolio/ui/components/ui/card";
 import { statusSurfaceVariants } from "@wealthfolio/ui/components/ui/status-surface";
+import { DashboardSectionHeader } from "@/components/dashboard-section";
 import { cn } from "@/lib/utils";
 import { AccountOrderDialog } from "./account-order-dialog";
 
@@ -73,11 +74,12 @@ interface AccountSummaryDisplayData {
   accountId?: string;
   accountType?: string;
   platformId?: string | null;
+  brokerLogo?: string;
   trackingMode?: TrackingMode;
   isGroup?: boolean;
   groupKey?: string;
   /** The institution a group stands for, when accounts are grouped by it. */
-  groupInstitution?: Pick<Institution, "id" | "name">;
+  groupInstitution?: Pick<Institution, "id" | "name" | "logoUrl">;
   isActive?: boolean;
   accountCount?: number;
   accounts?: AccountSummaryDisplayData[];
@@ -204,7 +206,7 @@ function getDashboardAccountPerformanceScopes(
 
 const AccountSummarySkeleton = ({ showIcon }: { showIcon: boolean }) => (
   <div className="flex w-full items-center justify-between gap-3">
-    {showIcon && <Skeleton className="size-9 shrink-0 rounded-lg" />}
+    {showIcon && <Skeleton className={cn(tileClassName, "shrink-0")} />}
     <div className="flex min-w-0 flex-1 flex-col gap-1 md:gap-1.5">
       <Skeleton className="h-5 w-40 rounded md:h-6" />
       <Skeleton className="h-4 w-32 rounded md:h-4" />
@@ -221,7 +223,7 @@ const AccountSummarySkeleton = ({ showIcon }: { showIcon: boolean }) => (
   </div>
 );
 
-const tileClassName = "size-9 rounded-lg [&>svg]:size-5";
+const tileClassName = "size-9 rounded-[min(0.75rem,var(--card-radius))] [&_svg]:size-4.5";
 
 // Keep account cards free of backdrop filters: WebKitGTK 2.54.1 can hang
 // as their count grows (https://bugs.webkit.org/show_bug.cgi?id=327701).
@@ -382,26 +384,25 @@ const AccountSummaryComponent = React.memo(
         </>
       );
       shouldExposeSecondaryMetric = true;
-    } else {
-      secondaryMetricContent = <span aria-hidden="true" className="block h-4 w-28 opacity-0" />;
     }
 
     const content = (
       <>
         {!showIcon ? null : item.groupInstitution ? (
-          <InstitutionLogo institution={item.groupInstitution} className="size-9" />
+          <InstitutionLogo institution={item.groupInstitution} className={tileClassName} />
         ) : isGroup ? (
-          <IconTile icon={Icons.Layers} className={tileClassName} />
+          <IconTile icon={Icons.WalletCards} className={tileClassName} />
         ) : (
           <AccountTypeIconTile
             accountType={item.accountType}
             accountId={accountId}
             platformId={item.platformId}
+            brokerLogo={item.brokerLogo}
             className={tileClassName}
           />
         )}
-        <div className="flex min-w-0 flex-1 flex-col gap-1 md:gap-1.5">
-          <h3 className="flex items-center gap-1.5 text-base leading-tight font-semibold">
+        <div className="flex min-w-0 flex-1 flex-col gap-1">
+          <h3 className="flex items-center gap-1.5 text-base leading-tight font-medium tracking-tight">
             <span className="min-w-0 break-words">{name}</span>
             {shouldShowWarning && (
               <Tooltip>
@@ -423,7 +424,7 @@ const AccountSummaryComponent = React.memo(
           <p className="text-muted-foreground truncate text-sm">{subText}</p>
         </div>
         <div className="flex shrink-0 items-center gap-2 md:gap-3">
-          <div className="flex min-h-[3rem] flex-col items-end justify-center gap-1 md:gap-1.5">
+          <div className="flex min-h-[3rem] flex-col items-end justify-center gap-1">
             <p className="text-base leading-tight font-semibold">
               {isValueUnavailable ? (
                 t("performance:not_available")
@@ -451,7 +452,7 @@ const AccountSummaryComponent = React.memo(
               className="focus-visible:ring-ring flex items-center justify-center rounded-md outline-none focus-visible:ring-2"
             >
               <Icons.ChevronDown
-                className={`text-muted-foreground h-5 w-5 shrink-0 transition-transform duration-200 ${
+                className={`text-muted-foreground size-4 shrink-0 transition-transform duration-200 ${
                   isExpanded ? "rotate-180" : ""
                 }`}
               />
@@ -460,7 +461,7 @@ const AccountSummaryComponent = React.memo(
             !isLoadingValuation &&
             accountId && (
               <div className="flex items-center justify-center">
-                <Icons.ChevronRight className="text-muted-foreground h-5 w-5 shrink-0 rtl:rotate-180" />
+                <Icons.ChevronRight className="text-muted-foreground size-4 shrink-0 rtl:rotate-180" />
               </div>
             )
           )}
@@ -548,6 +549,7 @@ export const AccountsSummary = React.memo(
     const { names: institutionNames, isLoading: isLoadingInstitutions } = useInstitutionNames(
       grouping === "institution",
     );
+    const brokerLogos = useBrokerLogos({ enabled: showIcons });
     const { returnView } = useReturnMethod();
     const queryClient = useQueryClient();
     const [expandedGroups, setExpandedGroups] = useState<Record<string, boolean>>({});
@@ -656,6 +658,7 @@ export const AccountsSummary = React.memo(
             accountId: acc.id,
             accountType: acc.accountType,
             platformId: acc.platformId,
+            brokerLogo: brokerLogos.get(acc.platformId ?? ""),
             trackingMode: acc.trackingMode,
             isGroup: false,
             isActive: acc.isActive,
@@ -688,6 +691,7 @@ export const AccountsSummary = React.memo(
           accountId: acc.id,
           accountType: acc.accountType,
           platformId: acc.platformId,
+          brokerLogo: brokerLogos.get(acc.platformId ?? ""),
           trackingMode: acc.trackingMode,
           isGroup: false,
           isActive: acc.isActive,
@@ -695,6 +699,7 @@ export const AccountsSummary = React.memo(
       });
     }, [
       accounts,
+      brokerLogos,
       currentAccountValuations,
       performanceSummaries,
       returnView,
@@ -819,7 +824,11 @@ export const AccountsSummary = React.memo(
             groupKey: group.key,
             groupInstitution:
               grouping === "institution" && members[0].platformId
-                ? { id: members[0].platformId, name: group.name }
+                ? {
+                    id: members[0].platformId,
+                    name: group.name,
+                    logoUrl: brokerLogos.get(members[0].platformId),
+                  }
                 : undefined,
             isBaseUnavailable: memberViews.some((account) => account.isBaseUnavailable),
             isAccountUnavailable: memberViews.some((account) => account.isBaseUnavailable),
@@ -908,6 +917,7 @@ export const AccountsSummary = React.memo(
       selectedAccountIds,
       groupedAccounts,
       grouping,
+      brokerLogos,
       sorting,
       compareRows,
       expandedGroups,
@@ -940,50 +950,52 @@ export const AccountsSummary = React.memo(
 
     return (
       <div className="mb-4 w-full space-y-0">
-        <div className="flex min-h-11 flex-row items-center justify-between gap-2 pb-2">
-          <h2 className="text-sm font-semibold tracking-tight">{t("dashboard:accounts")}</h2>
-          <ViewMenu
-            label={t("dashboard:accounts_view.label")}
-            disabled={isLoadingAccounts || combinedAccountViews.length === 0}
-            open={menuOpen}
-            onOpenChange={setMenuOpen}
-          >
-            <ViewMenuOptions
-              title={t("dashboard:accounts_view.group_by")}
-              value={grouping}
-              onChange={setGrouping}
-              options={[
-                { value: "group", label: t("settings:accounts_form_group_label") },
-                { value: "institution", label: t("account:institution") },
-                { value: "none", label: t("dashboard:accounts_view.no_grouping") },
-              ]}
-            />
-            <ViewMenuSeparator />
-            <ViewMenuOptions
-              title={t("dashboard:holdings.filter_sort_by")}
-              value={sorting}
-              onChange={setSorting}
-              options={[
-                { value: "value", label: t("dashboard:holdings.sort_total_value") },
-                { value: "name", label: t("common:name") },
-                { value: "custom", label: t("dashboard:accounts_view.custom_order") },
-              ]}
-            />
-            <ViewMenuSeparator />
-            <ViewMenuSwitch
-              label={t("dashboard:accounts_view.show_icons")}
-              checked={showIcons}
-              onChange={setShowIcons}
-            />
-            <ViewMenuAction
-              label={t("dashboard:accounts_view.reorder")}
-              onClick={() => {
-                setMenuOpen(false);
-                setReordering(true);
-              }}
-            />
-          </ViewMenu>
-        </div>
+        <DashboardSectionHeader
+          title={t("dashboard:accounts")}
+          action={
+            <ViewMenu
+              label={t("dashboard:accounts_view.label")}
+              disabled={isLoadingAccounts || combinedAccountViews.length === 0}
+              open={menuOpen}
+              onOpenChange={setMenuOpen}
+            >
+              <ViewMenuOptions
+                title={t("dashboard:accounts_view.group_by")}
+                value={grouping}
+                onChange={setGrouping}
+                options={[
+                  { value: "group", label: t("settings:accounts_form_group_label") },
+                  { value: "institution", label: t("account:institution") },
+                  { value: "none", label: t("dashboard:accounts_view.no_grouping") },
+                ]}
+              />
+              <ViewMenuSeparator />
+              <ViewMenuOptions
+                title={t("dashboard:holdings.filter_sort_by")}
+                value={sorting}
+                onChange={setSorting}
+                options={[
+                  { value: "value", label: t("dashboard:holdings.sort_total_value") },
+                  { value: "name", label: t("common:name") },
+                  { value: "custom", label: t("dashboard:accounts_view.custom_order") },
+                ]}
+              />
+              <ViewMenuSeparator />
+              <ViewMenuSwitch
+                label={t("dashboard:accounts_view.show_icons")}
+                checked={showIcons}
+                onChange={setShowIcons}
+              />
+              <ViewMenuAction
+                label={t("dashboard:accounts_view.reorder")}
+                onClick={() => {
+                  setMenuOpen(false);
+                  setReordering(true);
+                }}
+              />
+            </ViewMenu>
+          }
+        />
         {isPerformanceError && (
           <Alert variant="destructive" className="mb-2 p-3">
             <Icons.AlertTriangle />
@@ -997,6 +1009,7 @@ export const AccountsSummary = React.memo(
         {reordering && (
           <AccountOrderDialog
             accounts={accountsToReorder()}
+            brokerLogos={brokerLogos}
             onSave={async (accountIds) => {
               await updateSettings({
                 accountOrder: mergeAccountOrder(settings?.accountOrder ?? [], accountIds),

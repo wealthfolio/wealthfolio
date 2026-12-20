@@ -37,6 +37,7 @@ import { useAccounts } from "@/hooks/use-accounts";
 import { useRecalculatePortfolioMutation } from "@/hooks/use-calculate-portfolio";
 import { useCurrentValuation } from "@/hooks/use-current-account-valuations";
 import { useHoldings } from "@/hooks/use-holdings";
+import { useBrokerLogos } from "@/hooks/use-institutions";
 import { useIsMobileViewport } from "@/hooks/use-platform";
 import { useValuationHistory } from "@/hooks/use-valuation-history";
 import { canAddHoldings, getActivityRestrictionLevel } from "@/lib/activity-restrictions";
@@ -219,6 +220,7 @@ const AccountPage = () => {
   // so the page works from every non-archived account; only the switcher hides them.
   const { accounts, isLoading: isAccountsLoading } = useAccounts({ filterActive: false });
   const account = useMemo(() => accounts.find((acc) => acc.id === id), [accounts, id]);
+  const brokerLogos = useBrokerLogos();
   const isLiabilityAccount = isLiabilityAccountType(account?.accountType);
   const isCashOnlyAccount = account?.accountType === AccountType.CASH || isLiabilityAccount;
   const supportsPerformance = accountSupportsPurpose(account, AccountPurpose.PERFORMANCE);
@@ -896,7 +898,8 @@ const AccountPage = () => {
               accountType={account.accountType}
               accountId={account.id}
               platformId={account.platformId}
-              className="size-9 rounded-lg [&>svg]:size-5"
+              brokerLogo={brokerLogos.get(account.platformId ?? "")}
+              className="size-9 rounded-lg [&_svg]:size-5"
             />
           )}
           <div className="flex min-w-0 flex-col justify-center">

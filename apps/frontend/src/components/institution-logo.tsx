@@ -1,20 +1,19 @@
-import { Avatar, AvatarFallback, AvatarImage } from "@wealthfolio/ui/components/ui/avatar";
 import { Icons } from "@wealthfolio/ui/components/ui/icons";
 
 import { EntityImageDialog } from "@/components/entity-image/entity-image-dialog";
-import { iconTileTone } from "@/lib/account-type-icons";
+import { LogoAvatar } from "@/components/logo-avatar";
 import { useEntityImage } from "@/lib/entity-image-registry";
 import { institutionName } from "@/lib/institution";
 import type { Institution } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
-/** An institution's uploaded logo, else a bank icon. Never a remote logo. */
+/** An institution's uploaded logo, else the one Connect gives its broker, else a bank icon. */
 export function InstitutionLogo({
   institution,
   src,
   className,
 }: {
-  institution: Pick<Institution, "id" | "name">;
+  institution: Pick<Institution, "id" | "name" | "logoUrl">;
   src?: string;
   className?: string;
 }) {
@@ -23,16 +22,13 @@ export function InstitutionLogo({
     entityId: institution.id,
     role: "logo",
   });
-  const image = src ?? uploaded.dataUri;
   return (
-    <Avatar className={cn("shrink-0 rounded-lg", className)}>
-      {image ? (
-        <AvatarImage src={image} alt="" className="rounded-none bg-white object-contain" />
-      ) : null}
-      <AvatarFallback className={cn("rounded-lg", iconTileTone)}>
-        <Icons.Landmark className="size-[55%]" />
-      </AvatarFallback>
-    </Avatar>
+    <LogoAvatar
+      src={src ?? uploaded.dataUri}
+      brokerLogo={institution.logoUrl}
+      icon={Icons.Landmark}
+      className={cn("[&_svg]:size-[55%]", className)}
+    />
   );
 }
 

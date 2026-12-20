@@ -25,7 +25,14 @@ describe("AccountOrderDialog", () => {
   it("moves accounts with the buttons and saves once, on Done", async () => {
     const onSave = vi.fn().mockResolvedValue(undefined);
     const onClose = vi.fn();
-    render(<AccountOrderDialog accounts={accounts} onSave={onSave} onClose={onClose} />);
+    render(
+      <AccountOrderDialog
+        accounts={accounts}
+        brokerLogos={new Map()}
+        onSave={onSave}
+        onClose={onClose}
+      />,
+    );
     expect(move("up", "First")).toBeDisabled();
     expect(move("down", "Third")).toBeDisabled();
 
@@ -42,7 +49,14 @@ describe("AccountOrderDialog", () => {
   it("stays open with the new order when saving fails", async () => {
     const onSave = vi.fn().mockRejectedValue(new Error("failed"));
     const onClose = vi.fn();
-    render(<AccountOrderDialog accounts={accounts} onSave={onSave} onClose={onClose} />);
+    render(
+      <AccountOrderDialog
+        accounts={accounts}
+        brokerLogos={new Map()}
+        onSave={onSave}
+        onClose={onClose}
+      />,
+    );
     fireEvent.click(move("down", "First"));
     const done = screen.getByRole("button", { name: "activity:done" });
     fireEvent.click(done);

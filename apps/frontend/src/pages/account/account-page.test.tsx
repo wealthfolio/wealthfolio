@@ -91,6 +91,8 @@ vi.mock("@/hooks/use-current-account-valuations", () => ({
   useCurrentValuation: vi.fn(),
 }));
 
+vi.mock("@/hooks/use-institutions", () => ({ useBrokerLogos: () => new Map() }));
+
 vi.mock("@/hooks/use-platform", () => ({
   useIsMobileViewport: vi.fn(),
 }));

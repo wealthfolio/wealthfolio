@@ -137,6 +137,7 @@ import {
   User,
   Users,
   Wallet,
+  WalletCards,
   Wand2,
   X,
   XCircle,
@@ -185,7 +186,6 @@ import {
   IceCreamCone,
   KeyRound,
   Landmark,
-  Layers,
   Laptop,
   Lightbulb,
   Luggage,
@@ -355,6 +355,7 @@ const IconsInternal = {
   Hash: Hash,
   Type: Type,
   Wallet: Wallet,
+  WalletCards: WalletCards,
   Import: Upload,
   FileText: FileText,
   FileX: FileX,
@@ -895,7 +896,6 @@ const IconsInternal = {
   IceCreamCone: IceCreamCone,
   KeyRound: KeyRound,
   Landmark: Landmark,
-  Layers: Layers,
   Laptop: Laptop,
   Lightbulb: Lightbulb,
   Luggage: Luggage,
@@ -1027,6 +1027,7 @@ export type IconName =
   | "Hash"
   | "Type"
   | "Wallet"
+  | "WalletCards"
   | "Import"
   | "FileText"
   | "FileX"
@@ -1180,7 +1181,6 @@ export type IconName =
   | "IceCreamCone"
   | "KeyRound"
   | "Landmark"
-  | "Layers"
   | "Laptop"
   | "Lightbulb"
   | "Luggage"

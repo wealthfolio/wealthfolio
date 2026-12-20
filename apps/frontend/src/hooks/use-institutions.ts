@@ -21,7 +21,17 @@ export function useInstitutionNames(enabled: boolean) {
     () => new Map(data?.map((institution) => [institution.id, institutionName(institution)])),
     [data],
   );
-  return { names, isLoading };
+  // A disabled query still reports loading while something else reads the list.
+  return { names, isLoading: enabled && isLoading };
+}
+
+/** The logos Connect gives its brokers, by institution id. They are remote images. */
+export function useBrokerLogos({ enabled = true }: { enabled?: boolean } = {}) {
+  const { data } = useInstitutions({ enabled });
+  return useMemo(
+    () => new Map(data?.map((institution) => [institution.id, institution.logoUrl ?? undefined])),
+    [data],
+  );
 }
 
 /** Adds, renames and deletes the user's own institutions. The caller reports errors. */

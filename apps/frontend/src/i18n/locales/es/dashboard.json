@@ -71,6 +71,7 @@
     "more_goals_other": "+{{count}} objetivos más",
     "more_goals_many": "+{{count}} objetivos más",
     "time_no_deadline": "Sin fecha límite",
+    "of_target": "de {{amount}}",
     "time_due": "Vence"
   },
   "tabs": {

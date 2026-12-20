@@ -70,6 +70,7 @@
     "more_goals_one": "他{{count}}件の目標",
     "more_goals_other": "他{{count}}件の目標",
     "time_no_deadline": "期限なし",
+    "of_target": "目標 {{amount}}",
     "time_due": "期限"
   },
   "tabs": {

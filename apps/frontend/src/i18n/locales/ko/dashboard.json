@@ -70,6 +70,7 @@
     "more_goals_one": "+{{count}}개 목표 더보기",
     "more_goals_other": "+{{count}}개 목표 더보기",
     "time_no_deadline": "기한 없음",
+    "of_target": "목표 {{amount}}",
     "time_due": "기한"
   },
   "tabs": {
