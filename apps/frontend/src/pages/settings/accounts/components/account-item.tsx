@@ -40,8 +40,8 @@ export function AccountItem({
       inactive={!account.isActive}
       media={
         <LogoAvatar
-          src={uploaded}
-          brokerLogo={platform?.logoUrl}
+          src={uploaded.dataUri}
+          brokerLogo={uploaded.ref ? undefined : platform?.logoUrl}
           icon={getAccountTypeIcon(account.accountType)}
           alt={platform?.name || t("settings:accounts.platform_alt")}
         />

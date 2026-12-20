@@ -25,7 +25,7 @@ export function InstitutionLogo({
   return (
     <LogoAvatar
       src={src ?? uploaded.dataUri}
-      brokerLogo={institution.logoUrl}
+      brokerLogo={uploaded.ref ? undefined : institution.logoUrl}
       icon={Icons.Landmark}
       className={cn("[&_svg]:size-[55%]", className)}
     />

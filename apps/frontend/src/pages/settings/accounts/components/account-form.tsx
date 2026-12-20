@@ -340,7 +340,7 @@ export function AccountForm({
   const AccountTypeIcon = getAccountTypeIcon(currentAccountType);
   const accountId = defaultValues?.id;
   const currentPlatformId = isSynced ? defaultValues?.platformId : form.watch("platformId");
-  const accountImage = useAccountImage(accountId, currentPlatformId);
+  const accountImage = useAccountImage(accountId, currentPlatformId).dataUri;
   const [accountLogoOpen, setAccountLogoOpen] = useState(false);
   const formId = useId();
   const isCreatingInstitution = useIsCreatingInstitution(formId);
