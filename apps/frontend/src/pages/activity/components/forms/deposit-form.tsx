@@ -152,6 +152,7 @@ export function DepositForm({
         <AdvancedOptionsSection
           title={t("activity:form.section_advanced_notes")}
           dashed
+          isEditing={isEditing}
           currencyName="currency"
           fxRateName="fxRate"
           accountCurrency={accountCurrency}

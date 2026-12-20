@@ -393,6 +393,7 @@ interface TransferFormProps {
   isEditing?: boolean;
   /** Asset currency (from selected symbol) for advanced options */
   assetCurrency?: string;
+  disclosureAssetCurrency?: string | null;
 }
 
 export function TransferForm({
@@ -403,6 +404,7 @@ export function TransferForm({
   isLoading = false,
   isEditing = false,
   assetCurrency,
+  disclosureAssetCurrency,
 }: TransferFormProps) {
   const formatting = useAmountFormatting();
   const { t } = useTranslation(["activity"]);
@@ -978,13 +980,23 @@ export function TransferForm({
         <AdvancedOptionsSection
           title={t("activity:form.section_advanced_notes")}
           dashed
+          isEditing={isEditing}
           currencyName="currency"
           fxRateName="fxRate"
           subtypeName="subtype"
           activityType={ActivityType.TRANSFER_IN}
           assetCurrency={assetCurrency}
+          disclosureAssetCurrency={disclosureAssetCurrency}
           accountCurrency={accountCurrency}
           baseCurrency={baseCurrency}
+          currencyDefaults={
+            isInternalCashTransfer && !isSameAccountCashTransfer
+              ? {
+                  sourceCurrency: accountCurrency,
+                  destinationCurrency: destinationAccount?.currency,
+                }
+              : undefined
+          }
           showCurrency={isExternal}
           showFxRate={isExternal}
         >

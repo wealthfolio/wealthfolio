@@ -31,6 +31,7 @@ if (!HTMLElement.prototype.scrollIntoView) {
 interface Values {
   subtype?: string | null;
   currency?: string;
+  fxRate?: number | null;
   comment?: string | null;
   notes?: string;
   description?: string;
@@ -60,7 +61,13 @@ function PhoneForm() {
 
 interface SectionFormProps {
   defaults?: Values;
+  isEditing?: boolean;
   activityType?: ActivityType;
+  assetCurrency?: string;
+  disclosureAssetCurrency?: string | null;
+  accountCurrency?: string;
+  disclosureAccountCurrency?: string | null;
+  baseCurrency?: string;
   notesName?: "comment" | "notes";
   withText?: boolean;
   showSection?: boolean;
@@ -68,7 +75,13 @@ interface SectionFormProps {
 
 function SectionForm({
   defaults = {},
+  isEditing,
   activityType = ActivityType.CREDIT,
+  assetCurrency,
+  disclosureAssetCurrency,
+  accountCurrency,
+  disclosureAccountCurrency,
+  baseCurrency,
   notesName = "comment",
   withText = true,
   showSection = true,
@@ -79,8 +92,16 @@ function SectionForm({
     <FormProvider {...form}>
       {showSection && (
         <AdvancedOptionsSection<Values>
-          currencyName={withText ? undefined : "currency"}
+          isEditing={isEditing}
+          currencyName="currency"
+          fxRateName="fxRate"
+          subtypeName="subtype"
           activityType={activityType}
+          assetCurrency={assetCurrency}
+          disclosureAssetCurrency={disclosureAssetCurrency}
+          accountCurrency={accountCurrency}
+          disclosureAccountCurrency={disclosureAccountCurrency}
+          baseCurrency={baseCurrency}
         >
           {withText && (
             <>
@@ -160,6 +181,89 @@ it("does not open for text fields rendered outside the disclosure", () => {
     />,
   );
   expect(trigger()).toHaveAttribute("aria-expanded", "false");
+});
+
+it("does not open for a subtype whose field is not shown", () => {
+  render(<SectionForm activityType={ActivityType.FEE} defaults={{ subtype: "STORED_SUBTYPE" }} />);
+  expect(trigger()).toHaveAttribute("aria-expanded", "false");
+});
+
+it("does not treat a seeded currency as an override on a new form", () => {
+  render(<SectionForm isEditing={false} defaults={{ currency: "USD" }} accountCurrency="CAD" />);
+  expect(trigger()).toHaveAttribute("aria-expanded", "false");
+});
+
+it("waits for a known default before calling a currency non-default", () => {
+  render(<SectionForm defaults={{ currency: "EUR" }} />);
+  expect(trigger()).toHaveAttribute("aria-expanded", "false");
+});
+
+it.each([
+  ["a subtype", { subtype: ACTIVITY_SUBTYPES.REFUND }, true],
+  ["an explicit FX rate, including 1", { fxRate: 1 }, true],
+  ["a currency distinct from the account", { currency: "EUR" }, true],
+  ["the account currency", { currency: "USD" }, false],
+  ["empty subtype and FX", { subtype: " ", fxRate: null }, false],
+  ["an unset FX rate", { fxRate: undefined }, false],
+  ["a zero FX rate", { fxRate: 0 }, false],
+] as const)("detects %s", (_label, defaults, open) => {
+  render(<SectionForm defaults={defaults} accountCurrency="USD" />);
+  expect(trigger()).toHaveAttribute("aria-expanded", String(open));
+});
+
+it("uses asset, then account, then base currency as the default", () => {
+  const first = render(
+    <SectionForm defaults={{ currency: "EUR" }} assetCurrency="EUR" accountCurrency="USD" />,
+  );
+  expect(trigger()).toHaveAttribute("aria-expanded", "false");
+  first.unmount();
+
+  const second = render(<SectionForm defaults={{ currency: "USD" }} baseCurrency="USD" />);
+  expect(trigger()).toHaveAttribute("aria-expanded", "false");
+  second.unmount();
+
+  render(<SectionForm defaults={{ currency: "GBP" }} baseCurrency="USD" />);
+  expect(trigger()).toHaveAttribute("aria-expanded", "true");
+});
+
+it("uses the stored asset quote for disclosure instead of the live asset currency", () => {
+  const first = render(
+    <SectionForm
+      defaults={{ currency: "EUR" }}
+      assetCurrency="GBP"
+      disclosureAssetCurrency="EUR"
+      accountCurrency="CAD"
+    />,
+  );
+  expect(trigger()).toHaveAttribute("aria-expanded", "false");
+  first.unmount();
+
+  render(
+    <SectionForm
+      defaults={{ currency: "EUR" }}
+      assetCurrency="EUR"
+      disclosureAssetCurrency={null}
+      accountCurrency="CAD"
+    />,
+  );
+  expect(trigger()).toHaveAttribute("aria-expanded", "true");
+});
+
+it("uses the disclosure account currency without changing the displayed account currency", async () => {
+  const user = userEvent.setup();
+  render(
+    <SectionForm
+      defaults={{ currency: "CAD" }}
+      accountCurrency="USD"
+      disclosureAccountCurrency="CAD"
+      baseCurrency="GBP"
+    />,
+  );
+  expect(trigger()).toHaveAttribute("aria-expanded", "false");
+  await user.click(trigger());
+  expect(screen.getByRole("button", { name: "USD" })).toBeVisible();
+  expect(screen.getByRole("button", { name: "GBP" })).toBeVisible();
+  expect(screen.queryByRole("button", { name: "CAD" })).not.toBeInTheDocument();
 });
 
 it("allows dismissing content for this form without suppressing it on the next edit", async () => {

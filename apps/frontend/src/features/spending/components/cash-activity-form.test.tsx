@@ -292,7 +292,7 @@ describe("CashActivityForm currency", () => {
       { wrapper },
     );
 
-    await user.click(screen.getByTestId("advanced-options-button"));
+    expect(screen.getByTestId("advanced-options-button")).toHaveAttribute("aria-expanded", "true");
     await user.click(screen.getByRole("button", { name: "CAD" }));
     await user.click(screen.getByRole("button", { name: /update/i }));
 

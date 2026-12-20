@@ -192,6 +192,7 @@ interface AdjustmentFormProps {
   onCancel?: () => void;
   isLoading?: boolean;
   isEditing?: boolean;
+  disclosureAssetCurrency?: string | null;
 }
 
 export function AdjustmentForm({
@@ -201,6 +202,7 @@ export function AdjustmentForm({
   onCancel,
   isLoading = false,
   isEditing = false,
+  disclosureAssetCurrency,
 }: AdjustmentFormProps) {
   const { t } = useTranslation(["activity"]);
   const { data: settings } = useSettings();
@@ -363,11 +365,13 @@ export function AdjustmentForm({
         <AdvancedOptionsSection
           title={t("activity:form.section_advanced_notes")}
           dashed
+          isEditing={isEditing}
           currencyName="currency"
           fxRateName="fxRate"
           subtypeName="subtype"
           activityType={ActivityType.ADJUSTMENT}
           subtypeOptions={subtypeOptions}
+          disclosureAssetCurrency={disclosureAssetCurrency}
           accountCurrency={accountCurrency}
           baseCurrency={baseCurrency}
           showSubtype={!isCashMode}

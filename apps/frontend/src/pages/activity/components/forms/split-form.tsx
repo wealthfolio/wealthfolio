@@ -87,6 +87,7 @@ interface SplitFormProps {
   isManualSymbol?: boolean;
   /** Asset currency (from selected symbol) for advanced options */
   assetCurrency?: string;
+  disclosureAssetCurrency?: string | null;
 }
 
 export function SplitForm({
@@ -98,6 +99,7 @@ export function SplitForm({
   isEditing = false,
   isManualSymbol = false,
   assetCurrency,
+  disclosureAssetCurrency,
 }: SplitFormProps) {
   const { t } = useTranslation(["activity"]);
   const { data: settings } = useSettings();
@@ -180,10 +182,12 @@ export function SplitForm({
         <AdvancedOptionsSection
           title={t("activity:form.section_advanced_notes")}
           dashed
+          isEditing={isEditing}
           currencyName="currency"
           subtypeName="subtype"
           activityType={ActivityType.SPLIT}
           assetCurrency={assetCurrency}
+          disclosureAssetCurrency={disclosureAssetCurrency}
           accountCurrency={accountCurrency}
           baseCurrency={baseCurrency}
         >
