@@ -27,6 +27,8 @@ import { Button } from "@wealthfolio/ui/components/ui/button";
 import { localizeActivitySubtypeName } from "@/lib/activity-utils";
 import { SUBTYPES_BY_ACTIVITY_TYPE, type ActivityType } from "@/lib/constants";
 
+const dismissedByControl = new WeakMap<object, { defaults: unknown }>();
+
 function hasText(value: unknown): value is string {
   return typeof value === "string" && value.trim().length > 0;
 }
@@ -101,8 +103,10 @@ export function AdvancedOptionsSection<TFieldValues extends FieldValues = FieldV
     control,
     formState: { defaultValues },
   } = useFormContext<TFieldValues>();
-  // A manual close applies to this form's starting values; content opens it again on the next edit.
-  const [dismissedDefaults, setDismissedDefaults] = useState<typeof defaultValues>();
+  // A manual close belongs to this form baseline, including child remounts.
+  const [, refreshDismissal] = useState(0);
+  const dismissal = dismissedByControl.get(control);
+  const isDismissed = dismissal !== undefined && dismissal.defaults === defaultValues;
   const triggerTitle = title ?? t("activity:form.advanced_options");
 
   const hasContent =
@@ -112,7 +116,7 @@ export function AdvancedOptionsSection<TFieldValues extends FieldValues = FieldV
       get(defaultValues, "comment"),
       get(defaultValues, "notes"),
     ].some(hasText);
-  const isOpen = rememberedOpen || (hasContent && dismissedDefaults !== defaultValues);
+  const isOpen = !isDismissed && (rememberedOpen || hasContent);
 
   const watchedCurrency = useWatch({
     control,
@@ -321,7 +325,9 @@ export function AdvancedOptionsSection<TFieldValues extends FieldValues = FieldV
     <Collapsible
       open={isOpen}
       onOpenChange={(open) => {
-        setDismissedDefaults(open ? undefined : defaultValues);
+        if (open) dismissedByControl.delete(control);
+        else dismissedByControl.set(control, { defaults: defaultValues });
+        refreshDismissal((value) => value + 1);
         setRememberedOpen(open);
       }}
       className={cn(

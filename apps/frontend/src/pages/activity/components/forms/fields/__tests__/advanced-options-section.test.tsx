@@ -63,6 +63,7 @@ interface SectionFormProps {
   activityType?: ActivityType;
   notesName?: "comment" | "notes";
   withText?: boolean;
+  showSection?: boolean;
 }
 
 function SectionForm({
@@ -70,22 +71,25 @@ function SectionForm({
   activityType = ActivityType.CREDIT,
   notesName = "comment",
   withText = true,
+  showSection = true,
 }: SectionFormProps) {
   const form = useForm<Values>({ defaultValues: defaults });
   resetForm = form.reset;
   return (
     <FormProvider {...form}>
-      <AdvancedOptionsSection<Values>
-        currencyName={withText ? undefined : "currency"}
-        activityType={activityType}
-      >
-        {withText && (
-          <>
-            <DescriptionInput />
-            <NotesInput name={notesName} />
-          </>
-        )}
-      </AdvancedOptionsSection>
+      {showSection && (
+        <AdvancedOptionsSection<Values>
+          currencyName={withText ? undefined : "currency"}
+          activityType={activityType}
+        >
+          {withText && (
+            <>
+              <DescriptionInput />
+              <NotesInput name={notesName} />
+            </>
+          )}
+        </AdvancedOptionsSection>
+      )}
     </FormProvider>
   );
 }
@@ -182,6 +186,32 @@ it("reopens content when the same mounted form resets to another activity", asyn
 
   act(() => resetForm({ comment: "Another note" }));
   expect(trigger()).toHaveAttribute("aria-expanded", "true");
+});
+
+it("keeps a manual close when the disclosure remounts under the same form baseline", async () => {
+  const user = userEvent.setup();
+  const defaults = { comment: "Stored note" };
+  const { rerender } = render(<SectionForm defaults={defaults} />);
+  await user.click(trigger());
+  expect(trigger()).toHaveAttribute("aria-expanded", "false");
+
+  rerender(<SectionForm defaults={defaults} showSection={false} />);
+  rerender(<SectionForm defaults={defaults} />);
+  expect(trigger()).toHaveAttribute("aria-expanded", "false");
+});
+
+it("does not let another tab reopen a manually dismissed baseline", async () => {
+  const user = userEvent.setup();
+  render(<SectionForm defaults={{ comment: "Stored note" }} />);
+  await user.click(trigger());
+  expect(trigger()).toHaveAttribute("aria-expanded", "false");
+
+  act(() => {
+    const key = `profile:profile-a:${preferenceKey}`;
+    localStorage.setItem(key, "true");
+    window.dispatchEvent(new StorageEvent("storage", { key, newValue: "true" }));
+  });
+  expect(trigger()).toHaveAttribute("aria-expanded", "false");
 });
 
 it("keeps the choice scoped to the selected profile", async () => {
