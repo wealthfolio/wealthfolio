@@ -831,6 +831,73 @@ describe("SpendingTransactionsTab reimbursement split review", () => {
   });
 });
 
+describe("SpendingTransactionsTab approve", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mocks.useMutation.mockReset().mockReturnValue(mocks.mutation);
+    mocks.updateActivity.mockResolvedValue({});
+  });
+
+  const reviewRow = (id: string, status: string) =>
+    ({
+      activity: {
+        ...mocks.transferOut,
+        id,
+        activityType: ActivityType.WITHDRAWAL,
+        status,
+        needsReview: true,
+      },
+      category: null,
+      splitCount: 0,
+      needsReview: true,
+    }) as TransactionRowVM;
+
+  // Approving sends only the review fields, so nothing else on the row can
+  // change; a draft is posted, as the grid's Approve does.
+  it("clears the review flag and posts a draft", async () => {
+    render(<SpendingTransactionsTab />);
+    const options = mocks.useMutation.mock.calls[2][0] as {
+      mutationFn: (rows: TransactionRowVM[]) => Promise<unknown>;
+    };
+
+    await options.mutationFn([
+      reviewRow("posted-1", ActivityStatus.POSTED),
+      reviewRow("draft-1", ActivityStatus.DRAFT),
+    ]);
+
+    const base = {
+      accountId: "acct-usd",
+      activityType: ActivityType.WITHDRAWAL,
+      activityDate: mocks.transferOut.activityDate,
+      currency: "USD",
+      needsReview: false,
+    };
+    expect(mocks.updateActivity.mock.calls.map(([update]) => update)).toEqual([
+      { id: "posted-1", ...base },
+      { id: "draft-1", ...base, status: ActivityStatus.POSTED },
+    ]);
+  });
+
+  it("keeps the type a synced row was given", async () => {
+    render(<SpendingTransactionsTab />);
+    const options = mocks.useMutation.mock.calls[2][0] as {
+      mutationFn: (rows: TransactionRowVM[]) => Promise<unknown>;
+    };
+    const row = reviewRow("synced-1", ActivityStatus.POSTED);
+    row.activity = {
+      ...row.activity,
+      activityType: ActivityType.DEPOSIT,
+      activityTypeOverride: "CREDIT",
+    };
+
+    await options.mutationFn([row]);
+
+    expect(mocks.updateActivity).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ id: "synced-1", activityType: "CREDIT" }),
+    );
+  });
+});
+
 describe("SpendingTransactionsTab view switch", () => {
   beforeEach(() => {
     mocks.useMutation.mockReset().mockReturnValue(mocks.mutation);

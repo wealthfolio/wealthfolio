@@ -19,6 +19,7 @@ import { DiscardChangesDialog } from "@/components/discard-changes-dialog";
 import { TypeChoice } from "@/components/type-choice";
 import { useTaxonomy } from "@/hooks/use-taxonomies";
 import { editableNote } from "@/lib/activity-utils";
+import { ActivityStatus } from "@/lib/constants";
 import { QueryKeys } from "@/lib/query-keys";
 import { cn } from "@/lib/utils";
 import { invalidateSpendingCaches } from "../lib/invalidation";
@@ -35,10 +36,12 @@ import { invalidTypeError, requiredError } from "@/lib/zod-errors";
 import {
   Alert,
   AlertDescription,
+  AlertTitle,
   Button,
   DatePickerInput,
   Form,
   FormControl,
+  FormDescription,
   FormField,
   FormItem,
   FormLabel,
@@ -382,6 +385,31 @@ export function CashActivityForm({
   const watchAccountId = form.watch("accountId");
   const selectedAccount = spendingAccounts.find((a) => a.id === watchAccountId);
   const isCreditCardAccount = isCreditCardAccountType(selectedAccount?.accountType);
+  const needsReview = isEditing && !!activity?.needsReview;
+  const clearsReview = needsReview && activity?.status !== ActivityStatus.DRAFT;
+  // Amounts are stored without a sign; the type says which way the money goes,
+  // so the field shows that sign and colour, as the list does, and says it in
+  // words for anyone who cannot tell the colours apart.
+  const amountIsOutflow = isCashActivityOutflow(watchType, selectedAccount?.accountType);
+  const amountSign = watchType ? (amountIsOutflow ? "\u2212" : "+") : undefined;
+  const amountColor = watchType
+    ? amountIsOutflow
+      ? "text-destructive"
+      : "text-success"
+    : undefined;
+  const amountDirection =
+    watchType && selectedAccount
+      ? t(
+          isCreditCardAccount
+            ? amountIsOutflow
+              ? "spending:cashForm.direction.cardOwesMore"
+              : "spending:cashForm.direction.cardOwesLess"
+            : amountIsOutflow
+              ? "spending:cashForm.direction.paidFrom"
+              : "spending:cashForm.direction.receivedIn",
+          { account: selectedAccount.name },
+        )
+      : null;
   const transferActionLabel = isCreditCardAccount
     ? t("spending:cashForm.recordPayment")
     : t("spending:cashForm.transferBetween");
@@ -491,6 +519,9 @@ export function CashActivityForm({
             activity?.metadata,
             savedType,
           ),
+          // Saving the form is a review, as on the Investments form: every
+          // field was on screen. A draft stays in review until it is approved.
+          ...(clearsReview ? { needsReview: false } : {}),
         };
         const [reviewed] = await reviewEdits([update]);
         saved = await updateActivity(reviewed);
@@ -658,9 +689,12 @@ export function CashActivityForm({
           <FormControl>
             <MoneyInput
               value={field.value}
+              prefix={amountSign}
+              className={amountColor}
               onValueChange={(v: number | undefined) => field.onChange(v ?? 0)}
             />
           </FormControl>
+          {amountDirection && <FormDescription>{amountDirection}</FormDescription>}
           <FormMessage />
         </FormItem>
       )}
@@ -817,6 +851,17 @@ export function CashActivityForm({
       : isCashActivityOutflow(watchType, selectedAccount?.accountType)
         ? t("spending:cashForm.typeChange.owesMore")
         : t("spending:cashForm.typeChange.owesLess");
+  const reviewNotice = needsReview ? (
+    <Alert variant="warning" role="status">
+      <Icons.AlertTriangle aria-hidden="true" />
+      <AlertTitle>{t("spending:cashForm.review.title")}</AlertTitle>
+      <AlertDescription>
+        {clearsReview
+          ? t("spending:cashForm.review.saveClears")
+          : t("spending:cashForm.review.draft")}
+      </AlertDescription>
+    </Alert>
+  ) : null;
   const typeChangeNotice = typeChange ? (
     <Alert>
       <Icons.Info className="h-4 w-4" aria-hidden="true" />
@@ -1279,12 +1324,16 @@ export function CashActivityForm({
                   field.onChange(v ?? 0);
                 }}
                 placeholder=""
+                prefix={amountSign}
                 onBlur={() => {
                   setAmountFocused(false);
                   setAmountTapped(false);
                   field.onBlur();
                 }}
-                className="font-heading h-auto border-0 bg-transparent px-0 text-center text-[length:var(--text-display)] leading-[1.1] tracking-[-0.03em] tabular-nums shadow-none focus-visible:outline-none dark:bg-transparent"
+                className={cn(
+                  "font-heading h-auto border-0 bg-transparent px-0 text-center text-[length:var(--text-display)] leading-[1.1] tracking-[-0.03em] tabular-nums shadow-none focus-visible:outline-none dark:bg-transparent",
+                  amountColor,
+                )}
               />
             </FormControl>
             {/* The "0" hint sits beside the field rather than in it: an empty centred
@@ -1314,7 +1363,9 @@ export function CashActivityForm({
             )}
           </div>
           {selectedAccount?.currency && (
-            <p className="text-muted-foreground text-sm">{selectedAccount.currency}</p>
+            <FormDescription>
+              {[selectedAccount.currency, amountDirection].filter(Boolean).join(" · ")}
+            </FormDescription>
           )}
           <FormMessage />
         </FormItem>
@@ -1324,6 +1375,7 @@ export function CashActivityForm({
 
   const desktopFields = (
     <div className="space-y-4">
+      {reviewNotice}
       {isQuickEntry && amountField}
       {showChoiceFields && (
         <>
@@ -1379,6 +1431,7 @@ export function CashActivityForm({
   // sheet; currency and FX sit behind one row instead of a collapsible box.
   const mobileFields = (
     <div className="space-y-4 p-4">
+      {reviewNotice}
       {(isQuickEntry || showDetailsFields) && amountHero}
       {showChoiceFields && isMobileCreate && !isQuickEntry ? (
         <>

@@ -1143,3 +1143,159 @@ describe("CashActivityForm payee", () => {
     expect(onSaved).not.toHaveBeenCalled();
   });
 });
+
+describe("CashActivityForm review and amount direction", () => {
+  beforeEach(() => vi.clearAllMocks());
+
+  const chequingCharge = {
+    ...foreignCharge,
+    accountId: "chequing",
+    currency: "CAD",
+    fxRate: null,
+    amount: "12.5",
+  } as unknown as Activity;
+
+  it("says a transaction needs review, and saving it clears the flag", async () => {
+    const user = userEvent.setup();
+    render(
+      <CashActivityForm
+        open
+        onOpenChange={vi.fn()}
+        activity={{ ...chequingCharge, needsReview: true, status: "POSTED" } as Activity}
+      />,
+      { wrapper },
+    );
+
+    expect(await screen.findByText("Needs review")).toBeInTheDocument();
+    expect(
+      screen.getByText("Check that the details are correct. Saving marks it as reviewed."),
+    ).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: /update/i }));
+
+    await waitFor(() => expect(updateActivity).toHaveBeenCalled());
+    expect(vi.mocked(updateActivity).mock.lastCall?.[0]).toMatchObject({ needsReview: false });
+  });
+
+  it("leaves a draft in review when it is saved", async () => {
+    const user = userEvent.setup();
+    render(
+      <CashActivityForm
+        open
+        onOpenChange={vi.fn()}
+        activity={{ ...chequingCharge, needsReview: true, status: "DRAFT" } as Activity}
+      />,
+      { wrapper },
+    );
+
+    expect(
+      await screen.findByText(
+        "Check that the details are correct. Approve it from the list to post it.",
+      ),
+    ).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: /update/i }));
+
+    await waitFor(() => expect(updateActivity).toHaveBeenCalled());
+    expect(vi.mocked(updateActivity).mock.lastCall?.[0]).not.toHaveProperty("needsReview");
+  });
+
+  it("shows no notice and leaves the flag alone for a reviewed transaction", async () => {
+    const user = userEvent.setup();
+    render(<CashActivityForm open onOpenChange={vi.fn()} activity={chequingCharge} />, {
+      wrapper,
+    });
+
+    await user.click(await screen.findByRole("button", { name: /update/i }));
+
+    await waitFor(() => expect(updateActivity).toHaveBeenCalled());
+    expect(screen.queryByText("Needs review")).not.toBeInTheDocument();
+    expect(vi.mocked(updateActivity).mock.lastCall?.[0]).not.toHaveProperty("needsReview");
+  });
+
+  it.each([
+    [
+      "a withdrawal",
+      "chequing",
+      "WITHDRAWAL",
+      "−",
+      "text-destructive",
+      "Money paid from WS Chequing",
+    ],
+    ["a deposit", "chequing", "DEPOSIT", "+", "text-success", "Money received in WS Chequing"],
+    [
+      "a card charge",
+      "card",
+      "WITHDRAWAL",
+      "−",
+      "text-destructive",
+      "Adds to what you owe on WS Visa Infinite",
+    ],
+    [
+      "a card payment",
+      "card",
+      "DEPOSIT",
+      "+",
+      "text-success",
+      "Lowers what you owe on WS Visa Infinite",
+    ],
+  ])(
+    "signs %s's amount and says which way it goes",
+    async (_, accountId, activityType, sign, color, direction) => {
+      render(
+        <CashActivityForm
+          open
+          onOpenChange={vi.fn()}
+          activity={{ ...chequingCharge, accountId, activityType } as Activity}
+        />,
+        { wrapper },
+      );
+
+      const amount = await screen.findByRole("textbox", { name: "Amount" });
+      expect(amount).toHaveValue(`${sign}12.5`);
+      expect(amount).toHaveClass(color);
+      expect(amount).toHaveAccessibleDescription(direction);
+    },
+  );
+
+  it("changes the sign when the type changes", async () => {
+    const user = userEvent.setup();
+    render(<CashActivityForm open onOpenChange={vi.fn()} activity={chequingCharge} />, {
+      wrapper,
+    });
+    const amount = await screen.findByRole("textbox", { name: "Amount" });
+    expect(amount).toHaveValue("−12.5");
+
+    await user.click(screen.getByRole("combobox", { name: "Type" }));
+    await user.click(await screen.findByRole("option", { name: /^Deposit/ }));
+
+    expect(amount).toHaveValue("+12.5");
+    expect(amount).toHaveAccessibleDescription("Money received in WS Chequing");
+  });
+
+  describe("on a phone", () => {
+    const innerWidth = window.innerWidth;
+    beforeEach(() => {
+      platform.isMobile = true;
+      Object.defineProperty(window, "innerWidth", { value: 390, configurable: true });
+    });
+    afterEach(() => {
+      platform.isMobile = false;
+      Object.defineProperty(window, "innerWidth", { value: innerWidth, configurable: true });
+    });
+
+    it("shows the review notice and the direction under the amount", async () => {
+      render(
+        <CashActivityForm
+          open
+          onOpenChange={vi.fn()}
+          activity={{ ...chequingCharge, needsReview: true, status: "POSTED" } as Activity}
+        />,
+        { wrapper },
+      );
+
+      expect(await screen.findByText("Needs review")).toBeInTheDocument();
+      const amount = screen.getByRole("textbox", { name: "Amount" });
+      expect(amount).toHaveValue("−12.5");
+      expect(screen.getByText("CAD · Money paid from WS Chequing")).toBeInTheDocument();
+    });
+  });
+});

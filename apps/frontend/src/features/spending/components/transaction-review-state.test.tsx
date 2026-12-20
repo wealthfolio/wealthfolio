@@ -116,7 +116,7 @@ function renderCard(needsReview: boolean) {
 }
 
 /**
- * The amber stripe and tint are the visual cue, but they cannot be the only
+ * The amber tint is the visual cue, but it cannot be the only
  * one: colour reaches neither a screen reader nor a reader who cannot separate
  * amber from the row behind it. Both layouts have to say it in text as well.
  */

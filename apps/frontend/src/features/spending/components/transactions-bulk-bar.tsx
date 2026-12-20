@@ -17,6 +17,9 @@ interface TransactionsBulkBarProps {
   onResumePayee?: () => void;
   onDelete: () => void;
   onClearSelection: () => void;
+  /** How many selected transactions need review; Approve shows when any do. */
+  reviewCount?: number;
+  onApprove?: () => void;
 }
 
 export function TransactionsBulkBar({
@@ -28,6 +31,8 @@ export function TransactionsBulkBar({
   onResumePayee,
   onDelete,
   onClearSelection,
+  reviewCount = 0,
+  onApprove,
 }: TransactionsBulkBarProps) {
   const { t } = useTranslation();
   return (
@@ -45,6 +50,12 @@ export function TransactionsBulkBar({
       {/* Wraps: on a phone these five buttons do not fit beside the count, and
           without it the last one is cut off at the edge of the screen. */}
       <div className="flex flex-wrap items-center gap-2">
+        {onApprove && reviewCount > 0 && (
+          <Button size="sm" variant="outline" onClick={onApprove}>
+            <Icons.Check className="me-1.5 h-3.5 w-3.5" aria-hidden="true" />
+            {t("activity:datagrid.approve_count", { count: reviewCount })}
+          </Button>
+        )}
         {categoryScope ? (
           <QuickCategorizePopover
             align="end"
