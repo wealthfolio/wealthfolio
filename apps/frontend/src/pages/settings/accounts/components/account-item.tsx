@@ -1,4 +1,3 @@
-import { Avatar, AvatarFallback, AvatarImage } from "@wealthfolio/ui/components/ui/avatar";
 import { Badge } from "@wealthfolio/ui/components/ui/badge";
 import { Icons } from "@wealthfolio/ui/components/ui/icons";
 import { Skeleton } from "@wealthfolio/ui/components/ui/skeleton";
@@ -7,10 +6,10 @@ import { maskAccountNumber } from "@/lib/account-number";
 import type { Account, Institution } from "@/lib/types";
 import { Link } from "react-router-dom";
 import { useTranslation } from "react-i18next";
-import { SettingsListMedia, SettingsListRow } from "@/components/settings-list";
+import { LogoAvatar } from "@/components/logo-avatar";
+import { SettingsListRow } from "@/components/settings-list";
 import { getAccountTypeIcon } from "@/lib/account-type-icons";
 import { useAccountImage } from "@/lib/entity-image-registry";
-import { cn } from "@/lib/utils";
 import { AccountOperations } from "./account-operations";
 
 export interface AccountItemProps {
@@ -33,32 +32,20 @@ export function AccountItem({
   const { t } = useTranslation();
   // Check if account is synced from broker (has provider_account_id set)
   const isSynced = !!account.providerAccountId;
-  const IconComponent = getAccountTypeIcon(account.accountType);
   const maskedNumber = maskAccountNumber(account.accountNumber);
   const uploaded = useAccountImage(account.id, account.platformId);
-  // The Connect logo shows only here, where it showed before uploads existed.
-  const remoteLogo = isSynced ? (platform?.logoUrl ?? undefined) : undefined;
-  const platformName = platform?.name || t("settings:accounts.platform_alt");
-
-  const renderLogo = (src: string | undefined, className: string, alt: string) =>
-    src ? (
-      // The avatar falls back to the type icon when the logo fails to load.
-      <Avatar className={cn("shrink-0 rounded-lg", className)}>
-        <AvatarImage src={src} alt={alt} className="bg-white object-contain p-1" />
-        <AvatarFallback className="bg-muted text-muted-foreground rounded-lg">
-          <IconComponent className="size-5" />
-        </AvatarFallback>
-      </Avatar>
-    ) : (
-      <SettingsListMedia className={className}>
-        <IconComponent />
-      </SettingsListMedia>
-    );
 
   return (
     <SettingsListRow
       inactive={!account.isActive}
-      media={renderLogo(uploaded ?? remoteLogo, "size-9", platformName)}
+      media={
+        <LogoAvatar
+          src={uploaded.dataUri}
+          brokerLogo={uploaded.ref ? undefined : platform?.logoUrl}
+          icon={getAccountTypeIcon(account.accountType)}
+          alt={platform?.name || t("settings:accounts.platform_alt")}
+        />
+      }
       title={
         <span className="inline-flex items-center gap-1.5">
           <Link to={`/accounts/${account.id}`} className="hover:underline">

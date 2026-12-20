@@ -1,5 +1,6 @@
 import { cloneElement } from "react";
 import { getHoldingsList, searchActivities } from "@/adapters";
+import type { ActionPaletteGroup } from "@/components/action-palette";
 import { useAccounts } from "@/hooks/use-accounts";
 import { useRecalculatePortfolioMutation } from "@/hooks/use-calculate-portfolio";
 import { useCurrentValuation } from "@/hooks/use-current-account-valuations";
@@ -29,6 +30,8 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import AccountMetrics from "./account-metrics";
 import AccountPage from "./account-page";
 
+const navigate = vi.hoisted(() => vi.fn());
+
 vi.mock("@/adapters", () => ({
   getContributionLimit: vi.fn(),
   getHoldingsList: vi.fn(),
@@ -37,7 +40,35 @@ vi.mock("@/adapters", () => ({
 }));
 
 vi.mock("@/components/action-palette", () => ({
-  ActionPalette: () => <div>action-palette</div>,
+  ActionPalette: ({ groups }: { groups: ActionPaletteGroup[] }) =>
+    groups
+      .flatMap(({ items }) => items)
+      .map(({ label, onClick }) => (
+        <button key={label} onClick={onClick}>
+          {label}
+        </button>
+      )),
+}));
+
+vi.mock("@/pages/settings/accounts/components/account-edit-modal", () => ({
+  AccountEditModal: ({
+    account,
+    open,
+    onClose,
+    onSaved,
+  }: {
+    account?: Account;
+    open?: boolean;
+    onClose?: () => void;
+    onSaved?: (account: Account) => void;
+  }) =>
+    open && (
+      <>
+        <button onClick={onClose}>{`editing:${account?.id}`}</button>
+        <button onClick={() => onSaved?.({ ...account!, isArchived: true })}>archive</button>
+        <button onClick={() => onSaved?.(account!)}>save</button>
+      </>
+    ),
 }));
 
 vi.mock("@/components/history-chart", () => ({
@@ -59,6 +90,8 @@ vi.mock("@/hooks/use-calculate-portfolio", () => ({
 vi.mock("@/hooks/use-current-account-valuations", () => ({
   useCurrentValuation: vi.fn(),
 }));
+
+vi.mock("@/hooks/use-institutions", () => ({ useBrokerLogos: () => new Map() }));
 
 vi.mock("@/hooks/use-platform", () => ({
   useIsMobileViewport: vi.fn(),
@@ -223,7 +256,18 @@ vi.mock("@wealthfolio/ui", async () => {
     ),
     Page: Passthrough,
     PageContent: Passthrough,
-    PageHeader: ({ children }: { children?: React.ReactNode }) => <header>{children}</header>,
+    PageHeader: ({
+      children,
+      actions,
+    }: {
+      children?: React.ReactNode;
+      actions?: React.ReactNode;
+    }) => (
+      <header>
+        {children}
+        {actions}
+      </header>
+    ),
     PrivacyAmount: ({ value, currency }: { value: number; currency: string }) => (
       <span>{`value:${currency}:${value}`}</span>
     ),
@@ -298,7 +342,7 @@ vi.mock("react-router-dom", async () => {
         {children}
       </a>
     ),
-    useNavigate: () => vi.fn(),
+    useNavigate: () => navigate,
     useParams: () => ({ id: "account-1" }),
     useSearchParams: () => {
       const [params, setParams] = react.useState(() => new URLSearchParams());
@@ -762,6 +806,29 @@ describe("AccountPage", () => {
     expect(screen.getByText("Brokerage (USD)")).toBeInTheDocument();
     expect(screen.getByText("Savings (USD)")).toBeInTheDocument();
     expect(screen.queryByText("Old Broker (USD)")).not.toBeInTheDocument();
+  });
+
+  it.each(["TRANSACTIONS", "HOLDINGS"] as const)(
+    "edits the account from the menu in %s mode",
+    (trackingMode) => {
+      mockAccountPage([{ ...createAccount(), trackingMode }]);
+      render(<AccountPage />);
+
+      fireEvent.click(screen.getByRole("button", { name: /Edit Account|edit_account/ }));
+      fireEvent.click(screen.getByText("editing:account-1"));
+      expect(screen.queryByText("editing:account-1")).not.toBeInTheDocument();
+    },
+  );
+
+  it("goes back once the account is archived, and stays after any other edit", () => {
+    mockAccountPage([createAccount()]);
+    render(<AccountPage />);
+
+    fireEvent.click(screen.getByRole("button", { name: /Edit Account|edit_account/ }));
+    fireEvent.click(screen.getByText("save"));
+    expect(navigate).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByText("archive"));
+    expect(navigate).toHaveBeenCalledWith(-1);
   });
 
   it("loads activity markers for a hidden account", () => {

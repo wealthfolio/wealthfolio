@@ -60,6 +60,39 @@ describe("AllocationDetailSheet focus", () => {
   });
 });
 
+describe("AllocationDetailSheet without an allocation", () => {
+  it("says there is no data only when the request found none", () => {
+    const onRetry = vi.fn();
+    const view = (state: { isLoading?: boolean; isError?: boolean }) => (
+      <MemoryRouter>
+        <QueryClientProvider client={new QueryClient()}>
+          <AllocationDetailSheet
+            isOpen
+            onOpenChange={vi.fn()}
+            allocation={undefined}
+            accountFilter={{ type: "account", accountId: "acc-1" }}
+            title="Roth IRA"
+            {...state}
+            onRetry={onRetry}
+            baseCurrency="USD"
+          />
+        </QueryClientProvider>
+      </MemoryRouter>
+    );
+    const { rerender } = render(view({ isLoading: true }));
+    expect(screen.getByRole("heading", { name: "Roth IRA" })).toBeInTheDocument();
+    expect(screen.queryByText("No allocation data available.")).not.toBeInTheDocument();
+
+    rerender(view({ isError: true }));
+    expect(screen.queryByText("No allocation data available.")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    expect(onRetry).toHaveBeenCalledOnce();
+
+    rerender(view({}));
+    expect(screen.getByText("No allocation data available.")).toBeInTheDocument();
+  });
+});
+
 describe("AllocationDetailSheet on a kept screen", () => {
   it("keeps the chosen category when its phone screen is shown again", async () => {
     // A phone screen kept under another one is a hidden <Activity>, whose

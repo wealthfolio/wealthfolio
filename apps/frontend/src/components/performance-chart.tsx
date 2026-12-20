@@ -323,6 +323,12 @@ export function PerformanceChart({
         compact
           ? () => {
               usesTouchRef.current = true;
+            }
+          : undefined
+      }
+      onTouchMove={
+        compact
+          ? () => {
               fingerDownRef.current = true;
             }
           : undefined
@@ -330,11 +336,7 @@ export function PerformanceChart({
       onTouchEnd={compact ? endScrub : undefined}
       onTouchCancel={compact ? endScrub : undefined}
     >
-      <ChartContainer
-        config={chartConfig}
-        className="h-full w-full"
-        data-no-swipe-drag={compact || undefined}
-      >
+      <ChartContainer config={chartConfig} className="h-full w-full">
         <ResponsiveContainer width="100%" height="100%" aspect={undefined}>
           <ComposedChart
             data={formattedData}

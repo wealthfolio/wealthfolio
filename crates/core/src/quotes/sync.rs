@@ -36,8 +36,8 @@ use super::errors::MarketDataError;
 use super::model::Quote;
 use super::store::QuoteStore;
 use super::sync_state::{
-    calculate_sync_window, determine_sync_category, QuoteSyncState, SymbolSyncPlan, SyncCategory,
-    SyncMode, SyncPlanningInputs, SyncStateStore,
+    calculate_sync_window, determine_sync_category, needs_backfill, QuoteSyncState, SymbolSyncPlan,
+    SyncCategory, SyncMode, SyncPlanningInputs, SyncStateStore,
 };
 use super::types::{AssetId, Day, ProviderId};
 use crate::activities::{ActivityRepositoryTrait, ActivityUpsert};
@@ -995,11 +995,15 @@ where
     /// Uses per-asset locking (US-012) to prevent duplicate sync work when multiple
     /// sync triggers occur for the same asset. If a sync is already in progress for
     /// this asset, the call is skipped (not blocked) to keep the system responsive.
+    ///
+    /// `follows_latest` marks a fetch of older prices right after the asset's latest ones. It
+    /// must not touch what that fetch stored: the latest price and the provider it came from.
     async fn sync_asset(
         &self,
         asset: &Asset,
         plan: &SymbolSyncPlan,
         mode: SyncMode,
+        follows_latest: bool,
     ) -> AssetSyncResult {
         let asset_id_str = &asset.id;
         let asset_id = AssetId::new(asset_id_str);
@@ -1046,6 +1050,11 @@ where
             .await
         {
             Ok(mut quotes) => {
+                if follows_latest {
+                    // A custom provider without history answers any range with today's price.
+                    quotes.retain(|q| q.timestamp <= end_dt);
+                }
+
                 // Sort quotes by timestamp to ensure correct ordering
                 // This is important because we use first()/last() to determine date ranges
                 quotes.sort_by_key(|q| q.timestamp);
@@ -1079,7 +1088,8 @@ where
                             }
 
                             // Persist the actual provider used so future planning reads correct quote bounds.
-                            if let Some(actual_source) = actual_source {
+                            // The next latest fetch continues from that provider's last quote.
+                            if let Some(actual_source) = actual_source.filter(|_| !follows_latest) {
                                 match self.sync_state_store.get_by_asset_id(&asset.id) {
                                     Ok(Some(mut state)) if state.data_source != actual_source => {
                                         state.data_source = actual_source;
@@ -1243,22 +1253,40 @@ where
             let asset_map: HashMap<String, Asset> =
                 assets.into_iter().map(|a| (a.id.clone(), a)).collect();
 
-            let asset_results: Vec<AssetSyncResult> = stream::iter(plans)
-                .map(|plan| {
-                    let asset = asset_map.get(&plan.asset_id).cloned();
+            // An asset's plans are adjacent and share its lock, so they run one after the
+            // other. Different assets run concurrently.
+            let plans_by_asset: Vec<Vec<SymbolSyncPlan>> = plans
+                .chunk_by(|a, b| a.asset_id == b.asset_id)
+                .map(<[_]>::to_vec)
+                .collect();
+
+            let asset_results: Vec<Vec<AssetSyncResult>> = stream::iter(plans_by_asset)
+                .map(|asset_plans| {
+                    let asset = asset_map.get(&asset_plans[0].asset_id).cloned();
                     async move {
-                        if let Some(asset) = asset {
-                            self.sync_asset(&asset, &plan, mode).await
-                        } else {
-                            warn!("Asset not found for asset_id: {}", plan.asset_id);
-                            AssetSyncResult {
-                                asset_id: AssetId::new(&plan.asset_id),
+                        let Some(asset) = asset else {
+                            let asset_id = &asset_plans[0].asset_id;
+                            warn!("Asset not found for asset_id: {}", asset_id);
+                            return vec![AssetSyncResult {
+                                asset_id: AssetId::new(asset_id),
                                 quotes_added: 0,
                                 status: SyncStatus::Failed,
                                 error: Some("Asset not found".to_string()),
                                 skip_reason: None,
+                            }];
+                        };
+
+                        let mut results = Vec::with_capacity(asset_plans.len());
+                        for (i, plan) in asset_plans.iter().enumerate() {
+                            let result = self.sync_asset(&asset, plan, mode, i > 0).await;
+                            let failed = matches!(result.status, SyncStatus::Failed);
+                            results.push(result);
+                            // A later success would clear the failure recorded for the asset.
+                            if failed {
+                                break;
                             }
                         }
+                        results
                     }
                 })
                 .buffer_unordered(SYNC_CONCURRENCY)
@@ -1266,7 +1294,7 @@ where
                 .await;
 
             let mut result = SyncResult::default();
-            for asset_result in asset_results {
+            for asset_result in asset_results.into_iter().flatten() {
                 result.add_result(asset_result);
             }
 
@@ -1867,27 +1895,20 @@ where
         let existing = self.sync_state_store.get_by_asset_id(symbol)?;
 
         if let Some(mut state) = existing {
-            // Check if we need backfill by computing quote bounds on-the-fly
-            // Use QUOTE_HISTORY_BUFFER_DAYS + BACKFILL_SAFETY_MARGIN_DAYS for conservative detection
-            let required_start = activity_date.0
-                - Duration::days(QUOTE_HISTORY_BUFFER_DAYS + BACKFILL_SAFETY_MARGIN_DAYS);
-
-            // Compute quote bounds for this asset filtered by provider
+            // Check if we need backfill by computing quote bounds on-the-fly,
+            // filtered by provider
             let quote_bounds = self
                 .quote_store
                 .get_quote_bounds_for_assets(&[symbol.to_string()], &state.data_source)
                 .unwrap_or_default();
             let earliest_quote = quote_bounds.get(symbol).map(|(min, _)| *min);
 
-            let needs_backfill = earliest_quote
-                .map(|earliest| required_start < earliest)
-                .unwrap_or(true); // If no quotes exist, assume backfill needed
-
-            if needs_backfill {
+            // If no quotes exist, assume backfill needed
+            if earliest_quote.is_none_or(|earliest| needs_backfill(activity_date.0, earliest)) {
                 state.sync_priority = SyncCategory::NeedsBackfill.default_priority();
                 debug!(
-                    "Activity {} needs backfill: required_start={}, earliest_quote={:?}",
-                    symbol, required_start, earliest_quote
+                    "Activity {} needs backfill: activity_date={}, earliest_quote={:?}",
+                    symbol, activity_date.0, earliest_quote
                 );
             }
 
