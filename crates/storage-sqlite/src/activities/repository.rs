@@ -55,7 +55,7 @@ use wealthfolio_spending::cash_activities::model::CashFlowBucket;
 // SQLite's date functions round subseconds; keep a fixed-width UTC key for
 // legacy dates without rewriting stored rows.
 // SQLite rejects :60; convert :59 to UTC, then restore the leap second.
-// ponytail: query-time normalization scans account rows; index a stored key if unfiltered date searches become slow.
+// ponytail: coarse raw-date seeks; index a stored UTC key if normalized sorting becomes slow.
 const ACTIVITY_INSTANT_SQL: &str = r#"
     CASE WHEN length(activities.activity_date) = 10
         THEN activities.activity_date || 'T00:00:00.000000000Z'
@@ -63,19 +63,49 @@ const ACTIVITY_INSTANT_SQL: &str = r#"
             substr(activities.activity_date, 1, 10) || 'T' ||
             substr(activities.activity_date, 12, 6) ||
             CASE WHEN substr(activities.activity_date, 18, 2) = '60'
-                THEN '59' ELSE substr(activities.activity_date, 18, 2) END ||
-            CASE WHEN substr(activities.activity_date, -6, 1) IN ('+', '-')
-                THEN substr(activities.activity_date, -6) ELSE '' END) ||
+                THEN '59' ELSE substr(activities.activity_date, 18, 2) END,
+            CASE
+                WHEN substr(activities.activity_date, -6, 1) IN ('+', '-', '−') THEN
+                    CASE WHEN substr(activities.activity_date, -5) GLOB '[0-9][0-9]:[0-9][0-9]'
+                        AND CAST(substr(activities.activity_date, -5, 2) AS INTEGER) <= 23
+                        AND CAST(substr(activities.activity_date, -2, 2) AS INTEGER) <= 59
+                        THEN printf('%+d minutes',
+                            (CASE WHEN substr(activities.activity_date, -6, 1) = '+' THEN -1 ELSE 1 END) *
+                            (CAST(substr(activities.activity_date, -5, 2) AS INTEGER) * 60 +
+                             CAST(substr(activities.activity_date, -2, 2) AS INTEGER)))
+                        ELSE NULL END
+                WHEN upper(substr(activities.activity_date, -1)) = 'Z' THEN '+0 minutes'
+                WHEN substr(activities.activity_date, 11, 1) = ' ' AND
+                    (length(activities.activity_date) = 19 OR
+                     (substr(activities.activity_date, 20, 1) = '.' AND
+                      substr(activities.activity_date, 21) <> '' AND
+                      substr(activities.activity_date, 21) NOT GLOB '*[^0-9]*'))
+                    THEN '+0 minutes'
+                ELSE NULL END) ||
             ':' || substr(activities.activity_date, 18, 2) || '.' || substr(
                 CASE WHEN substr(activities.activity_date, 20, 1) = '.'
                     THEN substr(activities.activity_date, 21,
-                        CASE WHEN substr(activities.activity_date, -6, 1) IN ('+', '-')
+                        CASE WHEN substr(activities.activity_date, -6, 1) IN ('+', '-', '−')
                             THEN length(activities.activity_date) - 26
                             WHEN upper(substr(activities.activity_date, -1)) = 'Z'
                             THEN length(activities.activity_date) - 21
                             ELSE length(activities.activity_date) - 20 END)
                     ELSE '' END || '000000000', 1, 9) || 'Z'
     END"#;
+
+fn activity_date_index_bounds(
+    from: Option<DateTime<Utc>>,
+    to: Option<DateTime<Utc>>,
+) -> (Option<String>, Option<String>) {
+    // Chrono's accepted offsets are at most 23:59; raw calendar dates can
+    // differ from UTC by one day. The exact key still decides membership.
+    (
+        from.and_then(|date| date.date_naive().pred_opt())
+            .map(|date| date.to_string()),
+        to.and_then(|date| date.date_naive().succ_opt()?.succ_opt())
+            .map(|date| date.to_string()),
+    )
+}
 
 /// Repository for managing activity data in the database
 pub struct ActivityRepository {
@@ -918,6 +948,8 @@ impl ActivityRepository {
 
         let offset = page * page_size;
         let has_date_filter = date_from_utc.is_some() || date_to_utc_exclusive.is_some();
+        let (index_from, index_to) =
+            activity_date_index_bounds(date_from_utc, date_to_utc_exclusive);
         let date_sort = if has_date_filter {
             ACTIVITY_INSTANT_SQL
         } else {
@@ -958,6 +990,12 @@ impl ActivityRepository {
             }
             if let Some(needs_review) = needs_review_filter {
                 query = query.filter(activities::needs_review.eq(i32::from(needs_review)));
+            }
+            if let Some(from) = &index_from {
+                query = query.filter(activities::activity_date.ge(from.clone()));
+            }
+            if let Some(to) = &index_to {
+                query = query.filter(activities::activity_date.lt(to.clone()));
             }
             if let Some(from_utc) = date_from_utc {
                 query = query.filter(
@@ -4957,6 +4995,14 @@ mod tests {
             ("leap", "flagged", "2016-12-31T23:59:60+00:00"),
             ("leap-offset", "flagged", "2017-01-01T05:29:60+05:30"),
             ("after-leap", "flagged", "2017-01-01T00:00:00Z"),
+            ("offset-over-14", "flagged", "2026-08-29T20:00:00+15:00"),
+            ("unicode-minus", "flagged", "2026-08-29T02:00:00.1−04:00"),
+            ("offset-max", "flagged", "2026-08-29T20:00:00+23:59"),
+            ("unicode-minus-max", "flagged", "2026-08-29T02:00:00−23:59"),
+            ("invalid-offset", "flagged", "2026-08-30T04:00:00+24:00"),
+            ("invalid-minute", "flagged", "2026-08-29T09:00:00+04:60"),
+            ("raw-before", "flagged", "2026-08-28T23:59:00-23:59"),
+            ("raw-after", "flagged", "2026-08-31T03:58:00+23:59"),
         ] {
             insert_activity_with_subtype(&mut conn, id, account, "WITHDRAWAL", None, None);
             diesel::update(activities::table.find(id))
@@ -4970,6 +5016,16 @@ mod tests {
                 .unwrap()
                 .with_timezone(&Utc)
         };
+        assert_eq!(
+            crate::activities::model::parse_db_datetime("2026-08-29T20:00:00+15:00"),
+            Some(instant("2026-08-29T05:00:00Z"))
+        );
+        assert_eq!(
+            crate::activities::model::parse_db_datetime("2026-08-29T02:00:00.1−04:00"),
+            Some(instant("2026-08-29T06:00:00.1Z"))
+        );
+        assert!(crate::activities::model::parse_db_datetime("2026-08-30T04:00:00+24:00").is_none());
+        assert!(crate::activities::model::parse_db_datetime("2026-08-29T09:00:00+04:60").is_none());
         let sort = || {
             Some(Sort {
                 id: "date".to_string(),
@@ -4992,11 +5048,11 @@ mod tests {
                 None,
             )
             .expect("search flagged account's Toronto day");
-        assert_eq!(response.meta.total_row_count, 10);
+        assert_eq!(response.meta.total_row_count, 15);
         let ids: Vec<_> = response.data.iter().map(|row| row.id.as_str()).collect();
         assert_eq!(
             &ids[..4],
-            ["end-before", "end-bare", "cross-offset", "naive-midday"]
+            ["end-before", "raw-after", "unicode-minus-max", "end-bare"]
         );
         assert_eq!(
             ids[4..]
@@ -5010,6 +5066,11 @@ mod tests {
                 "start-z",
                 "start-nano",
                 "naive-nano",
+                "cross-offset",
+                "naive-midday",
+                "unicode-minus",
+                "offset-over-14",
+                "raw-before",
             ]
             .into_iter()
             .collect()
@@ -5018,6 +5079,9 @@ mod tests {
             ("start-naive", "2026-08-29T04:00:00+00:00"),
             ("end-bare", "2026-08-30T00:00:00+00:00"),
             ("start-offset", "2026-08-29T00:00:00-04:00"),
+            ("offset-over-14", "2026-08-29T20:00:00+15:00"),
+            ("unicode-minus", "2026-08-29T06:00:00.100+00:00"),
+            ("unicode-minus-max", "2026-08-30T01:59:00+00:00"),
         ] {
             let row = response.data.iter().find(|row| row.id == id).unwrap();
             assert_eq!(row.date, date);
@@ -5081,6 +5145,131 @@ mod tests {
         let mut ids: Vec<_> = leap.data.iter().map(|row| row.id.as_str()).collect();
         ids.sort_unstable();
         assert_eq!(ids, ["leap", "leap-offset"]);
+    }
+
+    #[tokio::test]
+    async fn search_activities_date_range_uses_index_seeks() {
+        let (pool, writer, _dir) = setup_db();
+        let repo = ActivityRepository::new(pool.clone(), writer);
+        let mut conn = get_connection(&pool).expect("conn");
+        for index in 0..5 {
+            insert_account(&mut conn, &format!("plan-{index}"));
+        }
+        diesel::sql_query(
+            "WITH RECURSIVE n(i) AS (VALUES(0) UNION ALL SELECT i+1 FROM n WHERE i<99999) \
+             INSERT INTO activities \
+             (id, account_id, activity_type, status, activity_date, currency, created_at, updated_at) \
+             SELECT printf('plan-%06d', i), printf('plan-%d', i%5), 'WITHDRAWAL', 'POSTED', \
+             date('2020-01-01', printf('+%d days', i/20)) || 'T12:00:00+00:00', 'USD', \
+             '2020-01-01T00:00:00+00:00', '2020-01-01T00:00:00+00:00' FROM n",
+        )
+        .execute(&mut conn)
+        .expect("100k synthetic activities");
+        diesel::sql_query("ANALYZE")
+            .execute(&mut conn)
+            .expect("planner statistics");
+
+        let from = DateTime::parse_from_rfc3339("2026-08-29T04:00:00Z")
+            .unwrap()
+            .with_timezone(&Utc);
+        let to = DateTime::parse_from_rfc3339("2026-08-30T04:00:00Z")
+            .unwrap()
+            .with_timezone(&Utc);
+        let (raw_from, raw_to) = activity_date_index_bounds(Some(from), Some(to));
+        assert_eq!(raw_from.as_deref(), Some("2026-08-28"));
+        assert_eq!(raw_to.as_deref(), Some("2026-09-01"));
+
+        #[derive(QueryableByName)]
+        struct PlanRow {
+            #[diesel(sql_type = Text)]
+            detail: String,
+        }
+
+        let explain = |conn: &mut SqliteConnection, account: Option<&str>, count: bool| {
+            let mut query = format!(
+                "EXPLAIN QUERY PLAN SELECT {} FROM activities \
+                 INNER JOIN accounts ON activities.account_id = accounts.id \
+                 LEFT JOIN assets ON activities.asset_id = assets.id \
+                 WHERE accounts.is_archived = 0 \
+                 AND activities.activity_date >= ?1 AND activities.activity_date < ?2 \
+                 AND {ACTIVITY_INSTANT_SQL} >= ?3 AND {ACTIVITY_INSTANT_SQL} < ?4",
+                if count {
+                    "COUNT(*)"
+                } else {
+                    "activities.id, assets.display_code"
+                },
+            );
+            if account.is_some() {
+                query.push_str(" AND activities.account_id = ?5");
+            }
+            if !count {
+                query.push_str(&format!(
+                    " ORDER BY {ACTIVITY_INSTANT_SQL} DESC, activities.created_at DESC, \
+                     activities.id DESC LIMIT 50"
+                ));
+            }
+            let query = sql_query(query)
+                .bind::<Text, _>(raw_from.as_deref().unwrap())
+                .bind::<Text, _>(raw_to.as_deref().unwrap())
+                .bind::<Text, _>(from.to_rfc3339_opts(SecondsFormat::Nanos, true))
+                .bind::<Text, _>(to.to_rfc3339_opts(SecondsFormat::Nanos, true));
+            let rows = if let Some(account) = account {
+                query.bind::<Text, _>(account).load::<PlanRow>(conn)
+            } else {
+                query.load::<PlanRow>(conn)
+            };
+            rows.expect("query plan")
+                .into_iter()
+                .map(|row| row.detail)
+                .collect::<Vec<_>>()
+        };
+
+        for (label, account) in [("account", Some("plan-0")), ("all", None)] {
+            for count in [true, false] {
+                let plan = explain(&mut conn, account, count);
+                println!(
+                    "{label} {}:\n{}",
+                    if count { "count" } else { "page" },
+                    plan.join("\n")
+                );
+                let seek = plan
+                    .iter()
+                    .find(|line| line.contains("SEARCH activities USING"))
+                    .expect("activity index seek");
+                assert!(seek.contains("activity_date>?"), "{plan:?}");
+                assert!(seek.contains("activity_date<?"), "{plan:?}");
+                assert!(
+                    seek.contains("idx_activities_account_date")
+                        || seek.contains("ix_activities_activity_date"),
+                    "{plan:?}"
+                );
+                if account.is_some() {
+                    assert!(seek.contains("account_id=?"), "{plan:?}");
+                }
+            }
+        }
+
+        for (account, expected) in [(Some("plan-0"), 4), (None, 20)] {
+            let response = repo
+                .search_activities_in_utc_range(
+                    0,
+                    50,
+                    account.map(|id| vec![id.to_string()]),
+                    None,
+                    None,
+                    Some(Sort {
+                        id: "date".to_string(),
+                        desc: true,
+                    }),
+                    None,
+                    Some(from),
+                    Some(to),
+                    None,
+                    None,
+                )
+                .expect("search indexed date range");
+            assert_eq!(response.meta.total_row_count, expected);
+        }
     }
 
     #[tokio::test]
