@@ -9,6 +9,7 @@ import HistoryChart, {
 import { useBalancePrivacy } from "@/hooks/use-balance-privacy";
 import { useSyncMarketDataMutation } from "@/hooks/use-sync-market-data";
 import { QueryKeys } from "@/lib/query-keys";
+import { useSettingsContext } from "@/lib/settings-provider";
 import { ActivityDetails, DateRange, Quote, TimePeriod } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { ActivityDateSheet } from "@/pages/activity/components/activity-date-sheet";
@@ -39,6 +40,7 @@ import React, { useCallback, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
   ASSET_MARKER_ACTIVITY_TYPES,
+  activityDateKey,
   activityMarkerLabel,
   activityMarkerTone,
   activityMarkerVariant,
@@ -72,6 +74,8 @@ const AssetHistoryCard: React.FC<AssetHistoryProps> = ({
   const dateFormatting = useDateFormatting();
 
   const { t } = useTranslation();
+  const { settings } = useSettingsContext();
+  const appTimezone = settings?.timezone?.trim() || undefined;
   const syncMarketDataMutation = useSyncMarketDataMutation(true);
   const { isBalanceHidden } = useBalancePrivacy();
   const [refreshConfirmOpen, setRefreshConfirmOpen] = useState(false);
@@ -133,13 +137,20 @@ const AssetHistoryCard: React.FC<AssetHistoryProps> = ({
       enabled: showActivityMarkers,
     });
   const { chartData, activityMarkers } = useMemo(
-    () => buildChartActivityData(filteredData, showActivityMarkers ? markerActivities : []),
-    [filteredData, showActivityMarkers, markerActivities],
+    () =>
+      buildChartActivityData(
+        filteredData,
+        showActivityMarkers ? markerActivities : [],
+        appTimezone,
+      ),
+    [filteredData, showActivityMarkers, markerActivities, appTimezone],
   );
   const selectedDateActivities = useMemo(() => {
     if (!selectedActivityDate) return [];
-    return markerActivities.filter((activity) => dateKey(activity) === selectedActivityDate);
-  }, [selectedActivityDate, markerActivities]);
+    return markerActivities.filter(
+      (activity) => activityDateKey(activity, appTimezone) === selectedActivityDate,
+    );
+  }, [selectedActivityDate, markerActivities, appTimezone]);
 
   const { ganAmount, percentage, calculatedAt } = useMemo(() => {
     const lastFilteredDate = filteredData.at(-1)?.timestamp;
@@ -375,6 +386,7 @@ async function fetchAssetMarkerActivities({
 function buildChartActivityData(
   data: FilteredData[],
   activities: ActivityDetails[],
+  timezone?: string,
 ): {
   chartData: HistoryChartData[];
   activityMarkers: HistoryChartActivityMarker[];
@@ -385,7 +397,7 @@ function buildChartActivityData(
 
   const activitiesByDate = new Map<string, HistoryChartActivity[]>();
   for (const activity of activities) {
-    const key = dateKey(activity);
+    const key = activityDateKey(activity, timezone);
     const chartActivity = {
       id: activity.id,
       variant: activityMarkerVariant(activity.activityType),
@@ -431,11 +443,9 @@ function buildChartActivityData(
   return { chartData, activityMarkers };
 }
 
-function dateKey(value: { timestamp: string } | { date?: string | Date }) {
-  const date = "timestamp" in value ? value.timestamp : value.date;
-  if (!date) return "";
-  if (typeof date === "string") return date.slice(0, 10);
-  return format(date, "yyyy-MM-dd");
+/** A quote's day. Quotes are calendar days, so their timestamp's date part is that day. */
+function dateKey(point: { timestamp: string }) {
+  return point.timestamp.slice(0, 10);
 }
 
 export default AssetHistoryCard;
