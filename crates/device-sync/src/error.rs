@@ -19,6 +19,13 @@ pub const SYNC_CURSOR_TOO_OLD: &str = "SYNC_CURSOR_TOO_OLD";
 pub const SYNC_UPDATE_REQUIRED: &str = "SYNC_UPDATE_REQUIRED";
 pub const SYNC_KEY_VERSION_MISMATCH: &str = "SYNC_KEY_VERSION_MISMATCH";
 pub const KEY_VERSION_MISMATCH: &str = "KEY_VERSION_MISMATCH";
+pub const SYNC_GENERATION_MISMATCH: &str = "SYNC_GENERATION_MISMATCH";
+pub const RECENT_AUTH_REQUIRED: &str = "RECENT_AUTH_REQUIRED";
+pub const DEVICE_SIGNATURE_REQUIRED: &str = "DEVICE_SIGNATURE_REQUIRED";
+pub const DEVICE_SIGNATURE_INVALID: &str = "DEVICE_SIGNATURE_INVALID";
+pub const DEVICE_SIGNATURE_EXPIRED: &str = "DEVICE_SIGNATURE_EXPIRED";
+pub const SIGNING_KEY_ALREADY_BOUND: &str = "SIGNING_KEY_ALREADY_BOUND";
+pub const SIGNING_KEY_INVALID: &str = "SIGNING_KEY_INVALID";
 pub const DEVICE_REVOKED: &str = "DEVICE_REVOKED";
 pub const DEVICE_NOT_FOUND: &str = "DEVICE_NOT_FOUND";
 pub const DEVICE_NOT_TRUSTED: &str = "DEVICE_NOT_TRUSTED";
@@ -78,6 +85,10 @@ pub enum DeviceSyncError {
     /// Authentication error (missing or invalid token)
     #[error("Authentication error: {0}")]
     Auth(String),
+
+    /// Transient local credential-store unavailability (e.g. locked OS keychain).
+    #[error("Credential store error: {0}")]
+    SecretStore(String),
 }
 
 impl DeviceSyncError {
@@ -114,6 +125,11 @@ impl DeviceSyncError {
     /// Create an auth error
     pub fn auth(message: impl Into<String>) -> Self {
         Self::Auth(message.into())
+    }
+
+    /// Create a transient credential-store error
+    pub fn secret_store(message: impl Into<String>) -> Self {
+        Self::SecretStore(message.into())
     }
 
     /// HTTP status if this is an API error.
@@ -159,6 +175,20 @@ impl DeviceSyncError {
         self.error_code() == Some(SYNC_UPDATE_REQUIRED)
     }
 
+    /// Returns true when the portfolio sync stream generation advanced (e.g. after a portfolio reset).
+    pub fn is_generation_mismatch(&self) -> bool {
+        self.error_code() == Some(SYNC_GENERATION_MISMATCH)
+    }
+
+    /// Returns true when Cloud rejected the request because a bound Ed25519 device signature
+    /// was missing, invalid, or outside the clock-skew window.
+    pub fn is_device_signature_error(&self) -> bool {
+        matches!(
+            self.error_code(),
+            Some(DEVICE_SIGNATURE_REQUIRED | DEVICE_SIGNATURE_INVALID | DEVICE_SIGNATURE_EXPIRED)
+        )
+    }
+
     /// Optional server-supplied Retry-After wait in seconds (carried in `details.retryAfterSeconds`).
     pub fn retry_after_seconds(&self) -> Option<u64> {
         match self {
@@ -178,8 +208,13 @@ impl DeviceSyncError {
                 || code == "BACKUP_SUBSCRIPTION_REQUIRED"
                 || code == "BACKUP_READ_GRACE_EXPIRED"
                 || code == SYNC_UPDATE_REQUIRED
+                || code == SIGNING_KEY_ALREADY_BOUND
+                || code == SIGNING_KEY_INVALID
         }) {
             return ApiRetryClass::Permanent;
+        }
+        if self.error_code() == Some(RECENT_AUTH_REQUIRED) {
+            return ApiRetryClass::ReauthRequired;
         }
         if self.error_code().is_some_and(|code| {
             matches!(
@@ -202,6 +237,7 @@ impl DeviceSyncError {
             Self::Backup(crate::backups::BackupError::Io(_)) => ApiRetryClass::Retryable,
             Self::Backup(_) => ApiRetryClass::Permanent,
             Self::Auth(_) => ApiRetryClass::ReauthRequired,
+            Self::SecretStore(_) => ApiRetryClass::Retryable,
         }
     }
 
@@ -273,5 +309,29 @@ mod tests {
         );
         assert!(err.is_integrity_error());
         assert!(!err.is_stale_cursor());
+    }
+
+    #[test]
+    fn device_signature_and_generation_mismatch_codes_classified() {
+        let sig_req =
+            DeviceSyncError::api_structured(401, DEVICE_SIGNATURE_REQUIRED, "Sig required", None);
+        assert!(sig_req.is_device_signature_error());
+        assert_eq!(sig_req.retry_class(), ApiRetryClass::ReauthRequired);
+
+        let sig_inv =
+            DeviceSyncError::api_structured(401, DEVICE_SIGNATURE_INVALID, "Sig invalid", None);
+        assert!(sig_inv.is_device_signature_error());
+
+        let sig_exp =
+            DeviceSyncError::api_structured(401, DEVICE_SIGNATURE_EXPIRED, "Sig expired", None);
+        assert!(sig_exp.is_device_signature_error());
+
+        let store_err = DeviceSyncError::secret_store("SECRET_STORE_UNAVAILABLE");
+        assert_eq!(store_err.retry_class(), ApiRetryClass::Retryable);
+
+        let gen_err =
+            DeviceSyncError::api_structured(409, SYNC_GENERATION_MISMATCH, "Gen mismatch", None);
+        assert!(gen_err.is_generation_mismatch());
+        assert_eq!(gen_err.retry_class(), ApiRetryClass::Retryable);
     }
 }

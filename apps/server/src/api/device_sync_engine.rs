@@ -131,8 +131,8 @@ fn ensure_device_sync_enabled() -> Result<(), String> {
     }
 }
 
-fn create_client() -> DeviceSyncClient {
-    DeviceSyncClient::new(&cloud_api_base_url())
+fn create_client(state: &AppState) -> DeviceSyncClient {
+    DeviceSyncClient::new(&cloud_api_base_url()).with_secret_store(Arc::clone(&state.secret_store))
 }
 
 pub(crate) fn get_sync_identity_from_store(state: &AppState) -> Option<SyncIdentity> {
@@ -309,6 +309,14 @@ impl ReplayStore for ServerEnginePorts {
         self.db.set_cursor(cursor).await
     }
 
+    async fn get_portfolio_generation(&self) -> Result<Option<i32>, String> {
+        self.db.get_portfolio_generation().await
+    }
+
+    async fn set_portfolio_generation(&self, generation: Option<i32>) -> Result<(), String> {
+        self.db.set_portfolio_generation(generation).await
+    }
+
     async fn apply_remote_events_lww_batch(
         &self,
         events: Vec<ReplayEvent>,
@@ -376,7 +384,7 @@ impl SyncTransport for ServerEnginePorts {
         token: &str,
         device_id: &str,
     ) -> Result<wealthfolio_device_sync::SyncCursorResponse, TransportError> {
-        create_client()
+        create_client(&self.state)
             .get_events_cursor(token, device_id)
             .await
             .map_err(transport_err_from_sync)
@@ -388,7 +396,7 @@ impl SyncTransport for ServerEnginePorts {
         device_id: &str,
         request: SyncPushRequest,
     ) -> Result<SyncPushResponse, TransportError> {
-        create_client()
+        create_client(&self.state)
             .push_events(token, device_id, request)
             .await
             .map_err(transport_err_from_sync)
@@ -400,9 +408,10 @@ impl SyncTransport for ServerEnginePorts {
         device_id: &str,
         request: SyncPushRequest,
         stream_ids: Option<(&str, &str)>,
+        generation: Option<i32>,
     ) -> Result<SyncPushResponse, TransportError> {
-        create_client()
-            .push_events_direct_or_legacy(token, device_id, request, stream_ids)
+        create_client(&self.state)
+            .push_events_direct_or_legacy(token, device_id, request, stream_ids, generation)
             .await
             .map_err(transport_err_from_sync)
     }
@@ -414,7 +423,7 @@ impl SyncTransport for ServerEnginePorts {
         from_cursor: Option<i64>,
         limit: Option<i64>,
     ) -> Result<SyncPullResponse, TransportError> {
-        create_client()
+        create_client(&self.state)
             .pull_events_direct_or_legacy(
                 token,
                 device_id,
@@ -430,7 +439,7 @@ impl SyncTransport for ServerEnginePorts {
         token: &str,
         device_id: &str,
     ) -> Result<ReconcileReadyStateResponse, TransportError> {
-        create_client()
+        create_client(&self.state)
             .get_reconcile_ready_state(token, device_id)
             .await
             .map_err(transport_err_from_sync)
@@ -442,8 +451,21 @@ impl SyncTransport for ServerEnginePorts {
         device_id: &str,
         since: Option<i64>,
     ) -> Result<ReconcileReadyStateResponse, TransportError> {
-        create_client()
+        create_client(&self.state)
             .get_reconcile_ready_state_since(token, device_id, since)
+            .await
+            .map_err(transport_err_from_sync)
+    }
+
+    async fn get_reconcile_ready_state_with_generation(
+        &self,
+        token: &str,
+        device_id: &str,
+        since: Option<i64>,
+        generation: Option<i32>,
+    ) -> Result<ReconcileReadyStateResponse, TransportError> {
+        create_client(&self.state)
+            .get_reconcile_ready_state_with_generation(token, device_id, since, generation)
             .await
             .map_err(transport_err_from_sync)
     }
@@ -455,7 +477,7 @@ impl SyncTransport for ServerEnginePorts {
         applied_seq: i64,
         generation: Option<i32>,
     ) -> Result<(), TransportError> {
-        create_client()
+        create_client(&self.state)
             .ack_events(
                 token,
                 device_id,
@@ -646,7 +668,7 @@ pub async fn get_pairing_source_status(
     let token = crate::api::connect::mint_access_token(state)
         .await
         .map_err(|e| e.to_string())?;
-    let client = create_client();
+    let client = create_client(state);
     let sync_state = client
         .get_device(&token, &device_id)
         .await
@@ -707,7 +729,9 @@ pub(crate) async fn share_backup_access(state: &Arc<AppState>) -> Result<(), Str
         crate::features::cloud_api_base_url(),
         crate::api::connect::mint_access_token(state).await,
     ) {
-        if let Ok(client) = wealthfolio_device_sync::backups::client::BackupClient::new(&url) {
+        if let Ok(client) = wealthfolio_device_sync::backups::client::BackupClient::new(&url)
+            .map(|client| client.with_secret_store(Arc::clone(&state.secret_store)))
+        {
             let result = async {
                 let policy = client.policy(&token).await?;
                 let material = {
@@ -839,7 +863,7 @@ pub async fn generate_snapshot_now(
         .await
         .map_err(|e| e.to_string())?;
 
-    let sync_state = create_client()
+    let sync_state = create_client(&state)
         .get_device(&token, &device_id)
         .await
         .map_err(|e| e.to_string())?;
@@ -867,7 +891,7 @@ pub async fn generate_snapshot_now(
         .iter()
         .map(|value| value.to_string())
         .collect::<Vec<_>>();
-    let (sqlite_bytes, exported_cursor) = {
+    let (sqlite_bytes, exported_cursor, exported_generation) = {
         let _cycle_guard = state.device_sync_runtime.lock_cycle_for_snapshot().await;
         state
             .app_sync_repository
@@ -877,11 +901,11 @@ pub async fn generate_snapshot_now(
 
         state
             .app_sync_repository
-            .export_snapshot_sqlite_image_with_cursor(sync_tables)
+            .export_snapshot_sqlite_image_with_cursor_and_generation(sync_tables)
             .await
             .map_err(|e| format!("Failed to export snapshot SQLite image: {}", e))?
     };
-    let server_cursor = create_client()
+    let server_cursor = create_client(&state)
         .get_events_cursor(&token, &device_id)
         .await
         .map_err(|e| e.to_string())?
@@ -936,9 +960,10 @@ pub async fn generate_snapshot_now(
         metadata_payload,
         payload_key_version: key_version,
         base_seq,
+        generation: exported_generation,
     };
 
-    let upload_result = create_client()
+    let upload_result = create_client(&state)
         .upload_snapshot_with_cancel_flag(
             || async {
                 crate::api::connect::mint_access_token(&state)
@@ -990,7 +1015,7 @@ pub async fn complete_pairing_with_transfer(
     let token = crate::api::connect::mint_access_token(&state)
         .await
         .map_err(|e| e.to_string())?;
-    let client = create_client();
+    let client = create_client(&state);
 
     // 1. Approve pairing (idempotent on retry; detects lost-response completion).
     tracing::info!("[DeviceSync] complete_pairing_with_transfer: approving pairing");
@@ -1059,7 +1084,7 @@ impl RestorePorts for ServerEnginePorts {
         token: &str,
         device_id: &str,
     ) -> Result<Option<wealthfolio_device_sync::SnapshotLatestResponse>, TransportError> {
-        match create_client()
+        match create_client(&self.state)
             .get_latest_snapshot_with_cursor_fallback(token, device_id)
             .await
         {
@@ -1076,7 +1101,7 @@ impl RestorePorts for ServerEnginePorts {
         snapshot_id: &str,
     ) -> Result<Option<(wealthfolio_device_sync::SnapshotDownloadHeaders, Vec<u8>)>, TransportError>
     {
-        match create_client()
+        match create_client(&self.state)
             .download_snapshot(token, device_id, snapshot_id)
             .await
         {
@@ -1098,6 +1123,20 @@ impl RestorePorts for ServerEnginePorts {
             .app_sync_repository
             .get_engine_status()
             .map(|status| status.last_cycle_status)
+            .map_err(|e| e.to_string())
+    }
+
+    fn local_cursor(&self) -> Result<i64, String> {
+        self.state
+            .app_sync_repository
+            .get_cursor()
+            .map_err(|e| e.to_string())
+    }
+
+    fn local_portfolio_generation(&self) -> Result<Option<i32>, String> {
+        self.state
+            .app_sync_repository
+            .get_portfolio_generation()
             .map_err(|e| e.to_string())
     }
 
@@ -1177,12 +1216,13 @@ impl RestorePorts for ServerEnginePorts {
     async fn replace_local_data(&self, snapshot: RestoreFile<'_>) -> Result<(), String> {
         self.state
             .app_sync_repository
-            .restore_snapshot_tables_from_file(
+            .restore_snapshot_tables_from_file_with_generation(
                 snapshot.path.to_string_lossy().to_string(),
                 snapshot.tables,
                 snapshot.oplog_seq,
                 snapshot.device_id,
                 snapshot.key_version,
+                snapshot.portfolio_generation,
             )
             .await
             .map_err(|e| e.to_string())
@@ -1289,7 +1329,7 @@ pub async fn begin_pairing_restore(
     let token = crate::api::connect::mint_access_token(&state)
         .await
         .map_err(|e| e.to_string())?;
-    let client = create_client();
+    let client = create_client(&state);
 
     // 1. Key exchange completion (independent of portfolio restore).
     let completed = wealthfolio_device_sync::pairing::complete_claimer_key_exchange(

@@ -8869,6 +8869,7 @@ dependencies = [
  "wealthfolio-core",
  "wealthfolio-http",
  "wealthfolio-spending",
+ "zeroize",
 ]
 
 [[package]]
@@ -8928,6 +8929,7 @@ dependencies = [
  "base64 0.22.1",
  "chacha20poly1305",
  "chrono",
+ "ed25519-dalek",
  "flate2",
  "hkdf 0.13.0",
  "hmac 0.13.0",

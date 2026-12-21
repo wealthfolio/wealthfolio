@@ -715,7 +715,11 @@
     "ofxNotAStatement": "此文件不是 OFX 对账单。请从银行重新下载，或改为导出 CSV 文件。",
     "ofxInvestmentStatement": "此 OFX 文件包含投资账户对账单。目前只能从 OFX 导入银行账户和信用卡对账单；请改为将账户活动导出为 CSV。",
     "ofxNoStatement": "此 OFX 文件中没有可导入的银行账户或信用卡对账单。",
-    "ofxNoTransactions": "此 OFX 对账单中没有交易。"
+    "ofxNoTransactions": "此 OFX 对账单中没有交易。",
+    "recentAuthRequired": "请重新登录以完成此安全更新。",
+    "signingKeyAlreadyBound": "此设备已绑定签名密钥。",
+    "signingKeyInvalid": "设备签名密钥验证失败。",
+    "pairingSignatureInvalid": "配对签名验证失败，请重新开始配对。"
   },
   "image": {
     "title_asset": "资产 Logo",

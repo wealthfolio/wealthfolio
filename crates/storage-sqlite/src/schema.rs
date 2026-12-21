@@ -511,6 +511,7 @@ diesel::table! {
         id -> Integer,
         cursor -> BigInt,
         updated_at -> Text,
+        portfolio_generation -> Nullable<Integer>,
     }
 }
 

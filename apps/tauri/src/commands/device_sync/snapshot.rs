@@ -42,7 +42,7 @@ pub async fn get_pairing_source_status_internal(
         .clone()
         .ok_or_else(|| "No device ID configured".to_string())?;
     let token = get_access_token(&context).await?;
-    let client = create_client()?;
+    let client = create_client(&context)?;
     let sync_state = client
         .get_device(&token, &device_id)
         .await
@@ -129,7 +129,7 @@ pub async fn generate_snapshot_now_internal(
     let key_version = identity.key_version.unwrap_or(1).max(1);
     let token = get_access_token(&context).await?;
 
-    let sync_state = create_client()?
+    let sync_state = create_client(&context)?
         .get_device(&token, &device_id)
         .await
         .map_err(|e| e.to_string())?;
@@ -170,7 +170,7 @@ pub async fn generate_snapshot_now_internal(
         .collect::<Vec<_>>();
     // Serialize against sync cycles and read sync_cursor inside the same
     // IMMEDIATE transaction as the snapshot export so cursor and image match.
-    let (sqlite_bytes, exported_cursor) = {
+    let (sqlite_bytes, exported_cursor, exported_generation) = {
         let sync_runtime = context.device_sync_runtime();
         let _cycle_guard = sync_runtime.lock_cycle_for_snapshot().await;
         context
@@ -181,11 +181,11 @@ pub async fn generate_snapshot_now_internal(
 
         context
             .app_sync_repository()
-            .export_snapshot_sqlite_image_with_cursor(sync_tables)
+            .export_snapshot_sqlite_image_with_cursor_and_generation(sync_tables)
             .await
             .map_err(|e| format!("Failed to export snapshot SQLite image: {}", e))?
     };
-    let server_cursor = create_client()?
+    let server_cursor = create_client(&context)?
         .get_events_cursor(&token, &device_id)
         .await
         .map_err(|e| e.to_string())?
@@ -246,6 +246,7 @@ pub async fn generate_snapshot_now_internal(
         metadata_payload,
         payload_key_version: key_version,
         base_seq,
+        generation: exported_generation,
     };
     let checksum_prefix = upload_headers
         .checksum
@@ -262,7 +263,7 @@ pub async fn generate_snapshot_now_internal(
     );
 
     let runtime = context.device_sync_runtime();
-    let upload_result = create_client()?
+    let upload_result = create_client(&context)?
         .upload_snapshot_with_cancel_flag(
             || async {
                 get_access_token(&context)

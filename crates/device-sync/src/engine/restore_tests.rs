@@ -40,6 +40,12 @@ struct FakePorts {
     root_key: String,
     device_id: StdMutex<String>,
     reconcile_action: StdMutex<String>,
+    reconcile_cursor: StdMutex<Option<i64>>,
+    reconcile_generation: StdMutex<Option<i32>>,
+    reconcile_latest_snapshot_id: StdMutex<Option<String>>,
+    reconcile_args: StdMutex<Vec<(Option<i64>, Option<i32>)>>,
+    local_cursor_val: AtomicI64,
+    local_generation_val: StdMutex<Option<i32>>,
     reconcile_error: StdMutex<Option<TransportError>>,
     last_cycle_status: StdMutex<Option<String>>,
     sync_state: StdMutex<SyncState>,
@@ -59,6 +65,7 @@ struct FakePorts {
     downloads: StdMutex<Vec<String>>,
     backups: AtomicUsize,
     replacements: StdMutex<Vec<(String, i64)>>,
+    restored_generations: StdMutex<Vec<Option<i32>>>,
     restored_tables: StdMutex<Vec<String>>,
     portfolio_refreshes: AtomicUsize,
     resumed: AtomicUsize,
@@ -80,6 +87,12 @@ impl FakePorts {
             root_key,
             device_id: StdMutex::new(DEVICE_ID.to_string()),
             reconcile_action: StdMutex::new("BOOTSTRAP_SNAPSHOT".to_string()),
+            reconcile_cursor: StdMutex::new(Some(42)),
+            reconcile_generation: StdMutex::new(Some(1)),
+            reconcile_latest_snapshot_id: StdMutex::new(None),
+            reconcile_args: StdMutex::new(Vec::new()),
+            local_cursor_val: AtomicI64::new(0),
+            local_generation_val: StdMutex::new(None),
             reconcile_error: StdMutex::new(None),
             last_cycle_status: StdMutex::new(None),
             sync_state: StdMutex::new(SyncState::Ready),
@@ -99,6 +112,7 @@ impl FakePorts {
             downloads: StdMutex::new(Vec::new()),
             backups: AtomicUsize::new(0),
             replacements: StdMutex::new(Vec::new()),
+            restored_generations: StdMutex::new(Vec::new()),
             restored_tables: StdMutex::new(Vec::new()),
             portfolio_refreshes: AtomicUsize::new(0),
             resumed: AtomicUsize::new(0),
@@ -204,14 +218,46 @@ impl SyncTransport for FakePorts {
         if let Some(error) = self.reconcile_error.lock().unwrap().clone() {
             return Err(error);
         }
+        let latest_id = self
+            .reconcile_latest_snapshot_id
+            .lock()
+            .unwrap()
+            .clone()
+            .or_else(|| self.latest.lock().unwrap().clone());
+        let latest_snapshot = latest_id.and_then(|id| {
+            self.snapshots
+                .lock()
+                .unwrap()
+                .iter()
+                .find(|s| s.meta.snapshot_id == id)
+                .map(|s| crate::SyncLatestSnapshotRef {
+                    snapshot_id: s.meta.snapshot_id.clone(),
+                    schema_version: s.meta.schema_version,
+                    oplog_seq: s.meta.oplog_seq,
+                })
+        });
         Ok(ReconcileReadyStateResponse {
             action: self.reconcile_action.lock().unwrap().clone(),
-            cursor: Some(42),
-            latest_snapshot: None,
-            generation: Some(1),
+            cursor: *self.reconcile_cursor.lock().unwrap(),
+            latest_snapshot,
+            generation: *self.reconcile_generation.lock().unwrap(),
             user_id: None,
             team_id: None,
         })
+    }
+
+    async fn get_reconcile_ready_state_with_generation(
+        &self,
+        token: &str,
+        device_id: &str,
+        since: Option<i64>,
+        generation: Option<i32>,
+    ) -> Result<ReconcileReadyStateResponse, TransportError> {
+        self.reconcile_args
+            .lock()
+            .unwrap()
+            .push((since, generation));
+        self.get_reconcile_ready_state(token, device_id).await
     }
 }
 
@@ -322,6 +368,14 @@ impl RestorePorts for FakePorts {
         )))
     }
 
+    fn local_cursor(&self) -> Result<i64, String> {
+        Ok(self.local_cursor_val.load(Ordering::SeqCst))
+    }
+
+    fn local_portfolio_generation(&self) -> Result<Option<i32>, String> {
+        Ok(*self.local_generation_val.lock().unwrap())
+    }
+
     fn needs_bootstrap(&self, _device_id: &str) -> Result<bool, String> {
         Ok(self.needs_bootstrap.load(Ordering::SeqCst))
     }
@@ -383,6 +437,11 @@ impl RestorePorts for FakePorts {
             .lock()
             .unwrap()
             .push((id, snapshot.oplog_seq));
+        self.restored_generations
+            .lock()
+            .unwrap()
+            .push(snapshot.portfolio_generation);
+        *self.local_generation_val.lock().unwrap() = snapshot.portfolio_generation;
         self.needs_bootstrap.store(false, Ordering::SeqCst);
         Ok(())
     }
@@ -1185,4 +1244,74 @@ async fn restore_domain_denials_stop_before_download_or_replacement() {
         assert_eq!(ports.backups.load(Ordering::SeqCst), 0);
         assert!(ports.replacements.lock().unwrap().is_empty());
     }
+}
+
+#[tokio::test]
+async fn peer_portfolio_reset_waits_for_gen2_snapshot_instead_of_marking_restore_not_required() {
+    let runtime = runtime();
+    let ports = Arc::new(FakePorts::new(50));
+    ports.needs_bootstrap.store(false, Ordering::SeqCst);
+    ports.local_cursor_val.store(50, Ordering::SeqCst);
+    *ports.local_generation_val.lock().unwrap() = Some(1);
+    *ports.reconcile_action.lock().unwrap() = "NOOP".to_string();
+    *ports.reconcile_cursor.lock().unwrap() = Some(0);
+    *ports.reconcile_generation.lock().unwrap() = Some(2);
+    *ports.latest.lock().unwrap() = None;
+
+    start(&runtime, &ports, StartRestore::NewAttempt).await;
+    let operation = wait_for_phase(&runtime, RestorePhase::WaitingForSnapshot).await;
+    assert_eq!(operation.phase, RestorePhase::WaitingForSnapshot);
+    assert_eq!(
+        ports.reconcile_args.lock().unwrap().as_slice(),
+        &[(Some(50), Some(1))]
+    );
+    assert_eq!(ports.resumed.load(Ordering::SeqCst), 0);
+}
+
+#[tokio::test]
+async fn restore_persists_selected_generation_even_when_cloud_resets_during_consent() {
+    let runtime = runtime();
+    let ports = Arc::new(FakePorts::new(50));
+    *ports.reconcile_generation.lock().unwrap() = Some(1);
+
+    start(&runtime, &ports, StartRestore::Pairing).await;
+    let awaiting = wait_for_phase(&runtime, RestorePhase::AwaitingConsent).await;
+
+    // Simulate another device resetting the portfolio stream to generation 2
+    // while this device is waiting on the restore consent dialog.
+    *ports.reconcile_generation.lock().unwrap() = Some(2);
+
+    runtime
+        .approve_restore(Arc::clone(&ports), &awaiting.operation_id, false)
+        .expect("approve restore");
+    wait_for_phase(&runtime, RestorePhase::Ready).await;
+
+    // The replacement must record the generation of the snapshot that was
+    // actually selected (Some(1)), so the immediate post-restore sync cycle
+    // detects Some(1) != Some(2) and fences instead of adopting generation 2.
+    assert_eq!(
+        ports.restored_generations.lock().unwrap().as_slice(),
+        &[Some(1)]
+    );
+    assert_eq!(*ports.local_generation_val.lock().unwrap(), Some(1));
+}
+
+#[tokio::test]
+async fn restore_does_not_bind_reconcile_generation_when_latest_snapshot_changes_mid_selection() {
+    let runtime = runtime();
+    let ports = Arc::new(FakePorts::new(0));
+    ports.add_snapshot("snap-2", 0);
+    *ports.reconcile_generation.lock().unwrap() = Some(1);
+    // Reconcile reports snap-1 (gen 1), while get_latest_snapshot returns snap-2.
+    *ports.reconcile_latest_snapshot_id.lock().unwrap() = Some("snap-1".to_string());
+    *ports.latest.lock().unwrap() = Some("snap-2".to_string());
+
+    start(&runtime, &ports, StartRestore::Pairing).await;
+    wait_for_phase(&runtime, RestorePhase::Ready).await;
+
+    assert_eq!(
+        ports.restored_generations.lock().unwrap().as_slice(),
+        &[None]
+    );
+    assert_eq!(*ports.local_generation_val.lock().unwrap(), None);
 }

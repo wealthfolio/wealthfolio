@@ -10,8 +10,11 @@ use wealthfolio_device_sync::backups::client::{
 };
 use wealthfolio_storage_sqlite::db;
 
-fn client() -> Result<BackupClient, String> {
+fn client(
+    secret_store: Arc<dyn wealthfolio_core::secrets::SecretStore>,
+) -> Result<BackupClient, String> {
     BackupClient::new(&cloud_api_base_url().ok_or("Connect unavailable")?)
+        .map(|client| client.with_secret_store(secret_store))
         .map_err(|e| e.to_string())
 }
 #[tauri::command]
@@ -34,7 +37,7 @@ pub async fn cloud_backup_action(
     let context = runtime.context()?;
     let _lifecycle = context.sync_lifecycle.lock().await;
     let token = context.connect_service().get_valid_access_token().await?;
-    let result = client()?
+    let result = client(Arc::clone(&runtime.secret_store))?
         .management(&token, runtime.secret_store.as_ref(), &operation)
         .await
         .map_err(|e| e.to_string())?;
@@ -125,7 +128,7 @@ async fn capture_in_phases(
     let context = runtime.context()?;
     let _lifecycle = context.sync_lifecycle.lock().await;
     let token = context.connect_service().get_valid_access_token().await?;
-    let client = client()?;
+    let client = client(Arc::clone(&runtime.secret_store))?;
     let source = client
         .source_policy(&token, runtime.secret_store.as_ref())
         .await
@@ -284,7 +287,7 @@ pub async fn cloud_backup_download(
     super::utilities::check_pending_backup_capacity(Path::new(runtime.app_data_dir()))?;
     let context = runtime.context()?;
     let token = context.connect_service().get_valid_access_token().await?;
-    let package = client()?
+    let package = client(Arc::clone(&runtime.secret_store))?
         .package(&token, &backup_id)
         .await
         .map_err(|e| e.to_string())?;
@@ -313,7 +316,7 @@ pub async fn cloud_backup_restore_preview(
     #[cfg(feature = "device-sync")]
     crate::commands::device_sync::share_backup_access(&context).await?;
     let token = context.connect_service().get_valid_access_token().await?;
-    let package = client()?
+    let package = client(Arc::clone(&runtime.secret_store))?
         .package(&token, &backup_id)
         .await
         .map_err(|e| e.to_string())?;

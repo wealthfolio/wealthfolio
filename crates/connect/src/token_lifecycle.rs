@@ -4,7 +4,9 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use base64::{engine::general_purpose, Engine as _};
 use serde::Deserialize;
 use tokio::sync::{Mutex, RwLock};
-use wealthfolio_core::secrets::{SecretStore, LEGACY_SYNC_DEVICE_ID_KEY, SYNC_IDENTITY_KEY};
+use wealthfolio_core::secrets::{
+    SecretStore, DEVICE_SIGNING_KEY, LEGACY_SYNC_DEVICE_ID_KEY, SYNC_IDENTITY_KEY,
+};
 
 use crate::request_metadata::{
     log_failed_cloud_request, request_metadata_suffix, server_request_id, CloudRequestContext,
@@ -56,14 +58,24 @@ pub fn clear_restored_sync_identity(store: &dyn SecretStore) -> Result<(), Strin
             uuid::Uuid::parse_str(device).ok()?;
             Some(serde_json::json!({"version": 2, "deviceNonce": nonce, "deviceId": device}))
         });
-    clear_credentials(
-        store,
+    // Keep installation identifiers (and any bound Ed25519 signing key for that
+    // physical installation), never E2EE root key material from the old baseline.
+    // Account rebind uses clear_connect_binding_credentials and retains nothing.
+    let keys_to_clear: &[&str] = if retained.is_some() {
         &[
             SYNC_IDENTITY_KEY,
             LEGACY_SYNC_DEVICE_ID_KEY,
             wealthfolio_core::secrets::CLOUD_BACKUP_CONSENT_KEY,
-        ],
-    )?;
+        ]
+    } else {
+        &[
+            SYNC_IDENTITY_KEY,
+            DEVICE_SIGNING_KEY,
+            LEGACY_SYNC_DEVICE_ID_KEY,
+            wealthfolio_core::secrets::CLOUD_BACKUP_CONSENT_KEY,
+        ]
+    };
+    clear_credentials(store, keys_to_clear)?;
     if let Some(identity) = retained {
         let value = identity.to_string();
         store
@@ -89,6 +101,7 @@ fn clear_connect_binding_credentials(store: &dyn SecretStore) -> Result<(), Stri
             CLOUD_ACCESS_TOKEN_KEY,
             CLOUD_REFRESH_TOKEN_KEY,
             SYNC_IDENTITY_KEY,
+            DEVICE_SIGNING_KEY,
             LEGACY_SYNC_DEVICE_ID_KEY,
             wealthfolio_core::secrets::CLOUD_BACKUP_CONSENT_KEY,
         ],
@@ -97,10 +110,19 @@ fn clear_connect_binding_credentials(store: &dyn SecretStore) -> Result<(), Stri
 
 fn clear_credentials(store: &dyn SecretStore, keys: &[&str]) -> Result<(), String> {
     for key in keys {
-        if store.get_secret(key).map_err(|e| e.to_string())?.is_some() {
+        let present = store
+            .get_secret(key)
+            .map_err(|e| e.to_string())?
+            .map(zeroize::Zeroizing::new);
+        if present.is_some() {
+            drop(present);
             store.delete_secret(key).map_err(|e| e.to_string())?;
         }
-        if store.get_secret(key).map_err(|e| e.to_string())?.is_some() {
+        let remaining = store
+            .get_secret(key)
+            .map_err(|e| e.to_string())?
+            .map(zeroize::Zeroizing::new);
+        if remaining.is_some() {
             return Err(
                 "Previous cloud credentials could not be cleared. Reconnect remains required."
                     .into(),
@@ -284,6 +306,7 @@ impl TokenLifecycleState {
                     .map_err(|e| e.to_string())?)
             && [
                 SYNC_IDENTITY_KEY,
+                DEVICE_SIGNING_KEY,
                 CLOUD_REFRESH_TOKEN_KEY,
                 CLOUD_ACCESS_TOKEN_KEY,
                 LEGACY_SYNC_DEVICE_ID_KEY,
@@ -293,7 +316,7 @@ impl TokenLifecycleState {
             .try_fold(false, |found, key| {
                 store
                     .get_secret(key)
-                    .map(|value| found || value.is_some())
+                    .map(|value| found || value.map(zeroize::Zeroizing::new).is_some())
                     .map_err(|e| e.to_string())
             })?;
         let changed = changed || unverified_existing_state;
@@ -814,6 +837,7 @@ mod tests {
         ];
         for key in preserved.into_iter().chain([
             SYNC_IDENTITY_KEY,
+            DEVICE_SIGNING_KEY,
             LEGACY_SYNC_DEVICE_ID_KEY,
             wealthfolio_core::secrets::CLOUD_BACKUP_CONSENT_KEY,
         ]) {
@@ -822,6 +846,7 @@ mod tests {
         clear_restored_sync_identity(&store).unwrap();
         for key in [
             SYNC_IDENTITY_KEY,
+            DEVICE_SIGNING_KEY,
             LEGACY_SYNC_DEVICE_ID_KEY,
             wealthfolio_core::secrets::CLOUD_BACKUP_CONSENT_KEY,
         ] {
@@ -856,6 +881,9 @@ mod tests {
                 .to_string(),
             )
             .unwrap();
+        store
+            .set_secret(DEVICE_SIGNING_KEY, "synthetic-signing-seed")
+            .unwrap();
         for _ in 0..2 {
             clear_restored_sync_identity(&store).unwrap();
             let identity: serde_json::Value =
@@ -865,9 +893,15 @@ mod tests {
                 identity,
                 serde_json::json!({"version": 2, "deviceNonce": nonce, "deviceId": device})
             );
+            // Same-device restore keeps the bound physical device signing key.
+            assert_eq!(
+                store.get_secret(DEVICE_SIGNING_KEY).unwrap().as_deref(),
+                Some("synthetic-signing-seed")
+            );
         }
         clear_connect_binding_credentials(&store).unwrap();
         assert!(store.get_secret(SYNC_IDENTITY_KEY).unwrap().is_none());
+        assert!(store.get_secret(DEVICE_SIGNING_KEY).unwrap().is_none());
     }
 
     #[test]

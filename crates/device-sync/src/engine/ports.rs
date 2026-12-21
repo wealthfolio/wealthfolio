@@ -88,6 +88,21 @@ impl TransportError {
         ) || self.message.contains("KEY_VERSION_MISMATCH")
     }
 
+    pub fn is_generation_mismatch(&self) -> bool {
+        self.error_code.as_deref() == Some(crate::error::SYNC_GENERATION_MISMATCH)
+    }
+
+    pub fn is_device_signature_error(&self) -> bool {
+        matches!(
+            self.error_code.as_deref(),
+            Some(
+                crate::error::DEVICE_SIGNATURE_REQUIRED
+                    | crate::error::DEVICE_SIGNATURE_INVALID
+                    | crate::error::DEVICE_SIGNATURE_EXPIRED
+            )
+        )
+    }
+
     pub fn retry_after_seconds(&self) -> Option<i64> {
         self.details
             .as_ref()
@@ -141,6 +156,12 @@ pub trait ReplayStore: Send + Sync {
     async fn verify_cycle_lock(&self, lock_version: i64) -> Result<bool, String>;
     async fn get_cursor(&self) -> Result<i64, String>;
     async fn set_cursor(&self, cursor: i64) -> Result<(), String>;
+    async fn get_portfolio_generation(&self) -> Result<Option<i32>, String> {
+        Ok(None)
+    }
+    async fn set_portfolio_generation(&self, _generation: Option<i32>) -> Result<(), String> {
+        Ok(())
+    }
     async fn apply_remote_events_lww_batch(
         &self,
         events: Vec<ReplayEvent>,
@@ -184,13 +205,14 @@ pub trait SyncTransport: Send + Sync {
         device_id: &str,
         request: SyncPushRequest,
     ) -> Result<SyncPushResponse, TransportError>;
-    /// Direct-R2 push with stream binding; defaults to `push_events` for test doubles.
+    /// Direct-R2 push with stream binding and generation fencing; defaults to `push_events` for test doubles.
     async fn push_events_with_stream(
         &self,
         token: &str,
         device_id: &str,
         request: SyncPushRequest,
         _stream_ids: Option<(&str, &str)>,
+        _generation: Option<i32>,
     ) -> Result<SyncPushResponse, TransportError> {
         self.push_events(token, device_id, request).await
     }
@@ -206,7 +228,18 @@ pub trait SyncTransport: Send + Sync {
         token: &str,
         device_id: &str,
     ) -> Result<ReconcileReadyStateResponse, TransportError>;
-    /// Read-only reconcile declaring local cursor; defaults to `get_reconcile_ready_state`.
+    /// Read-only reconcile declaring local cursor and optional local portfolio generation;
+    /// defaults to `get_reconcile_ready_state_since` for older test doubles.
+    async fn get_reconcile_ready_state_with_generation(
+        &self,
+        token: &str,
+        device_id: &str,
+        since: Option<i64>,
+        _generation: Option<i32>,
+    ) -> Result<ReconcileReadyStateResponse, TransportError> {
+        self.get_reconcile_ready_state_since(token, device_id, since)
+            .await
+    }
     async fn get_reconcile_ready_state_since(
         &self,
         token: &str,
