@@ -110,7 +110,9 @@ const mocks = vi.hoisted(() => {
           selectedFlows: Set<string>;
           filtersActive: boolean;
           onClearAll: () => void;
-          viewToggle?: React.ReactNode;
+          endControl?: React.ReactNode;
+          singleAccount?: boolean;
+          onStatusFilterChange: (next: "all" | "needs_review") => void;
           displayOptions: TransactionsDisplayOption[];
           selectedNet: { byCurrency: unknown[] };
           dateRange: DateRange | undefined;
@@ -159,6 +161,9 @@ vi.mock("react-i18next", () => ({
 }));
 
 vi.mock("react-router-dom", () => ({
+  Link: ({ to, children }: { to: string; children?: React.ReactNode }) => (
+    <a href={to}>{children}</a>
+  ),
   useSearchParams: () => [mocks.searchParams, mocks.setSearchParams],
 }));
 
@@ -1065,7 +1070,7 @@ describe("SpendingTransactionsTab view switch", () => {
     render(<SpendingTransactionsTab />);
     expect(screen.queryByTestId("spending-grid")).not.toBeInTheDocument();
 
-    render(<>{mocks.filterProps?.viewToggle}</>);
+    render(<>{mocks.filterProps?.endControl}</>);
     fireEvent.click(screen.getByTestId("spending-edit-mode-toggle"));
 
     expect(await screen.findByTestId("spending-grid")).toBeInTheDocument();
@@ -1073,7 +1078,7 @@ describe("SpendingTransactionsTab view switch", () => {
 
   it("keeps the list, without the switch, on a compact screen", async () => {
     render(<SpendingTransactionsTab />);
-    render(<>{mocks.filterProps?.viewToggle}</>);
+    render(<>{mocks.filterProps?.endControl}</>);
     fireEvent.click(screen.getByTestId("spending-edit-mode-toggle"));
     await screen.findByTestId("spending-grid");
 
@@ -1086,7 +1091,7 @@ describe("SpendingTransactionsTab view switch", () => {
     cleanup();
     mocks.compactViewport = true;
     render(<SpendingTransactionsTab />);
-    expect(mocks.filterProps?.viewToggle).toBeUndefined();
+    expect(mocks.filterProps?.endControl).toBeUndefined();
     expect(screen.queryByTestId("spending-grid")).not.toBeInTheDocument();
     expect(await screen.findByTestId("select-out-1")).toBeInTheDocument();
   });
@@ -1096,7 +1101,7 @@ describe("SpendingTransactionsTab view switch", () => {
     fireEvent.click(await screen.findByTestId("select-out-1"));
     await waitFor(() => expect(mocks.filterProps?.selectedNet.byCurrency).toHaveLength(1));
 
-    render(<>{mocks.filterProps?.viewToggle}</>);
+    render(<>{mocks.filterProps?.endControl}</>);
     fireEvent.click(screen.getByTestId("spending-edit-mode-toggle"));
 
     await screen.findByTestId("spending-grid");
@@ -1105,7 +1110,7 @@ describe("SpendingTransactionsTab view switch", () => {
 
   it("steps back to the last page when the grid has fewer pages", async () => {
     render(<SpendingTransactionsTab />);
-    render(<>{mocks.filterProps?.viewToggle}</>);
+    render(<>{mocks.filterProps?.endControl}</>);
     fireEvent.click(screen.getByTestId("spending-edit-mode-toggle"));
     await screen.findByTestId("spending-grid");
 
@@ -1267,6 +1272,86 @@ describe("SpendingTransactionsTab date filter", () => {
     );
     expect(JSON.parse(localStorage.getItem(storageKey) ?? "null")).toEqual({ to: "2026-08-15" });
     expect(mocks.setSearchParams).not.toHaveBeenCalled();
+  });
+});
+
+describe("SpendingTransactionsTab for one account", () => {
+  const storageKey = profilePreferenceKey(ACTIVITY_DATE_RANGE_KEY);
+  const lastRequest = () => mocks.seeRequest.mock.lastCall?.[0] as Record<string, unknown>;
+
+  beforeEach(() => {
+    mocks.useMutation.mockReset().mockReturnValue(mocks.mutation);
+    mocks.compactViewport = false;
+    mocks.searchParams = new URLSearchParams();
+    mocks.setSearchParams.mockReset();
+    mocks.seeRequest.mockClear();
+    localStorage.clear();
+  });
+  afterEach(() => {
+    mocks.searchParams = new URLSearchParams();
+  });
+
+  it("lists that account, whatever the page's URL and the stored date say", () => {
+    localStorage.setItem(storageKey, JSON.stringify({ from: "2026-03-01", to: "2026-03-31" }));
+    mocks.searchParams = new URLSearchParams(
+      `account=${EUR_ACCOUNT}&q=rent&flows=income&from=2026-05-01&to=2026-05-31`,
+    );
+    render(<SpendingTransactionsTab accountId={USD_ACCOUNT} />);
+
+    expect(lastRequest()).toMatchObject({ accountIds: [USD_ACCOUNT] });
+    expect(lastRequest().search).toBeUndefined();
+    expect(lastRequest().cashFlowBuckets).toBeUndefined();
+    expect(lastRequest().startDate).toBeUndefined();
+    expect(lastRequest().endDate).toBeUndefined();
+  });
+
+  it("keeps its filters out of the URL and the stored date", async () => {
+    render(<SpendingTransactionsTab accountId={USD_ACCOUNT} />);
+
+    act(() => {
+      mocks.filterProps?.onStatusFilterChange("needs_review");
+      mocks.filterProps?.onDateRangeChange({ from: new Date(2026, 6, 1), to: undefined });
+    });
+
+    await waitFor(() => expect(lastRequest().startDate).toBeDefined());
+    expect(lastRequest()).toMatchObject({ accountIds: [USD_ACCOUNT] });
+    expect(mocks.setSearchParams).not.toHaveBeenCalled();
+    expect(localStorage.getItem(storageKey)).toBeNull();
+  });
+
+  it("doesn't count its account as a filter, and keeps it on Clear all", async () => {
+    render(<SpendingTransactionsTab accountId={USD_ACCOUNT} />);
+    expect(mocks.filterProps?.singleAccount).toBe(true);
+    expect(mocks.filterProps?.filtersActive).toBe(false);
+
+    act(() => mocks.filterProps?.onStatusFilterChange("needs_review"));
+    await waitFor(() => expect(mocks.filterProps?.filtersActive).toBe(true));
+    act(() => mocks.filterProps?.onClearAll());
+
+    await waitFor(() => expect(mocks.filterProps?.filtersActive).toBe(false));
+    expect(lastRequest()).toMatchObject({ accountIds: [USD_ACCOUNT] });
+  });
+
+  it("shows the list, with its action in place of the switch, when the grid is the stored view", async () => {
+    render(<SpendingTransactionsTab />);
+    render(<>{mocks.filterProps?.endControl}</>);
+    fireEvent.click(screen.getByTestId("spending-edit-mode-toggle"));
+    await screen.findByTestId("spending-grid");
+    cleanup();
+
+    render(<SpendingTransactionsTab accountId={USD_ACCOUNT} action="Explore" />);
+
+    expect(await screen.findByTestId("select-out-1")).toBeInTheDocument();
+    expect(screen.queryByTestId("spending-grid")).not.toBeInTheDocument();
+    expect(mocks.filterProps?.endControl).toBe("Explore");
+  });
+
+  it("starts a new transaction on that account", () => {
+    render(<SpendingTransactionsTab accountId={USD_ACCOUNT} />);
+
+    expect(mocks.formProps).toHaveBeenLastCalledWith(
+      expect.objectContaining({ defaultAccountId: USD_ACCOUNT }),
+    );
   });
 });
 

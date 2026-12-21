@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 
 import { Button } from "@wealthfolio/ui";
@@ -13,6 +14,8 @@ interface SelectionToolbarProps {
   allVisibleSelected: boolean;
   someVisibleSelected: boolean;
   onToggleSelectAllVisible: () => void;
+  /** Shown across from `Select`, until selection is on. */
+  startControl?: ReactNode;
 }
 
 /**
@@ -28,6 +31,7 @@ export function SelectionToolbar({
   allVisibleSelected,
   someVisibleSelected,
   onToggleSelectAllVisible,
+  startControl,
 }: SelectionToolbarProps) {
   const { t } = useTranslation();
 
@@ -63,14 +67,17 @@ export function SelectionToolbar({
           </Button>
         </>
       ) : (
-        <Button
-          variant="ghost"
-          size="sm"
-          className="ms-auto h-7 px-2 text-xs"
-          onClick={onEnterSelectionMode}
-        >
-          {t("common:select")}
-        </Button>
+        <>
+          {startControl}
+          <Button
+            variant="ghost"
+            size="sm"
+            className="ms-auto h-7 px-2 text-xs"
+            onClick={onEnterSelectionMode}
+          >
+            {t("common:select")}
+          </Button>
+        </>
       )}
     </div>
   );
