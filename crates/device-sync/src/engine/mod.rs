@@ -441,7 +441,11 @@ where
             }
             if err.is_device_signature_error() {
                 return ctx
-                    .fail("device_signature_error", err.to_string(), Some(300))
+                    .fail(
+                        signature_error_cycle_status(&err),
+                        err.to_string(),
+                        Some(300),
+                    )
                     .await;
             }
             if err.is_key_version_mismatch() {
@@ -852,7 +856,11 @@ where
                 }
                 if err.is_device_signature_error() {
                     return ctx
-                        .fail("device_signature_error", err.to_string(), Some(300))
+                        .fail(
+                            signature_error_cycle_status(&err),
+                            err.to_string(),
+                            Some(300),
+                        )
                         .await;
                 }
                 if err.is_generation_mismatch() {
@@ -1030,7 +1038,11 @@ where
                             let _ = ports.on_pull_complete(pulled_count).await;
                         }
                         return ctx
-                            .fail("device_signature_error", err.to_string(), Some(300))
+                            .fail(
+                                signature_error_cycle_status(&err),
+                                err.to_string(),
+                                Some(300),
+                            )
                             .await;
                     }
                     if err.is_generation_mismatch() {
@@ -1474,6 +1486,14 @@ fn is_transient_storage_error(err: &str) -> bool {
         || lower.contains("no space left")
 }
 
+fn signature_error_cycle_status(err: &TransportError) -> &'static str {
+    if err.is_device_signature_expired() {
+        "clock_skew"
+    } else {
+        "device_signature_error"
+    }
+}
+
 fn compute_jitter_ms() -> u64 {
     let jitter_bound = DEVICE_SYNC_INTERVAL_JITTER_SECS.saturating_mul(1000);
     if jitter_bound > 0 {
@@ -1500,6 +1520,7 @@ where
                     | "key_version_mismatch"
                     | "not_ready"
                     | "reconcile_error"
+                    | "clock_skew"
                     | "device_signature_error"
                     | "wait_snapshot"
                     | "stale_cursor"
@@ -5533,30 +5554,42 @@ mod tests {
             root_key: Some("root-key".to_string()),
             key_version: Some(1),
         };
-        let mut ports = TestPorts::new(Some(identity), Ok(SyncState::Ready));
-        ports.pending_outbox.lock().await.push(outbox_event(
-            "evt-sig-1",
-            "019cb093-06a8-7534-8677-546317b17957",
-            1,
-        ));
-        ports.push_error = Some(TransportError {
-            message: "API error (401): DEVICE_SIGNATURE_EXPIRED: Signature expired".to_string(),
-            retry_class: ApiRetryClass::ReauthRequired,
-            error_code: Some(crate::error::DEVICE_SIGNATURE_EXPIRED.to_string()),
-            details: None,
-        });
+        for (error_code, expected_status) in [
+            (crate::error::DEVICE_SIGNATURE_EXPIRED, "clock_skew"),
+            (
+                crate::error::DEVICE_SIGNATURE_INVALID,
+                "device_signature_error",
+            ),
+            (
+                crate::error::DEVICE_SIGNATURE_REQUIRED,
+                "device_signature_error",
+            ),
+        ] {
+            let mut ports = TestPorts::new(Some(identity.clone()), Ok(SyncState::Ready));
+            ports.pending_outbox.lock().await.push(outbox_event(
+                "evt-sig-1",
+                "019cb093-06a8-7534-8677-546317b17957",
+                1,
+            ));
+            ports.push_error = Some(TransportError {
+                message: format!("API error (401): {error_code}: Signature rejected"),
+                retry_class: ApiRetryClass::ReauthRequired,
+                error_code: Some(error_code.to_string()),
+                details: None,
+            });
 
-        let result = run_sync_cycle(&ports, false).await.expect("cycle");
-        assert_eq!(result.status, "device_signature_error");
-        assert_eq!(result.dead_letter_count, 0);
-        assert!(ports.dead_outbox_batches.lock().await.is_empty());
-        assert_eq!(ports.pending_outbox.lock().await.len(), 1);
-        assert!(ports
-            .persisted_trust_states
-            .lock()
-            .await
-            .iter()
-            .all(|state| state != "untrusted"));
+            let result = run_sync_cycle(&ports, false).await.expect("cycle");
+            assert_eq!(result.status, expected_status);
+            assert_eq!(result.dead_letter_count, 0);
+            assert!(ports.dead_outbox_batches.lock().await.is_empty());
+            assert_eq!(ports.pending_outbox.lock().await.len(), 1);
+            assert!(ports
+                .persisted_trust_states
+                .lock()
+                .await
+                .iter()
+                .all(|state| state != "untrusted"));
+        }
     }
 
     #[tokio::test]
@@ -5648,6 +5681,7 @@ mod tests {
             key_version: Some(1),
         };
         for (status, retry_secs, min_expected_ms) in [
+            ("clock_skew", 300_i64, 250_000_u64),
             ("device_signature_error", 300_i64, 250_000_u64),
             ("wait_snapshot", 30_i64, 20_000_u64),
             ("stale_cursor", 60_i64, 45_000_u64),

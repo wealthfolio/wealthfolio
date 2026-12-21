@@ -103,6 +103,10 @@ impl TransportError {
         )
     }
 
+    pub fn is_device_signature_expired(&self) -> bool {
+        self.error_code.as_deref() == Some(crate::error::DEVICE_SIGNATURE_EXPIRED)
+    }
+
     pub fn retry_after_seconds(&self) -> Option<i64> {
         self.details
             .as_ref()

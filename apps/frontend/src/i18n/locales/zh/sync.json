@@ -313,7 +313,9 @@
     "needsReconnectDescription": "打开设备同步设置以重新连接此设备。",
     "restoreNeeded": "同步需要完成设置",
     "restoreNeededDescription": "打开设备同步设置以完成此设备的设置。",
-    "errorDescription": "Wealthfolio 暂时无法同步，系统会自动继续重试。"
+    "errorDescription": "Wealthfolio 暂时无法同步，系统会自动继续重试。",
+    "clockSkew": "设备时钟不同步",
+    "clockSkewDescription": "您的设备日期和时间偏差超过 5 分钟。请在系统设置中开启自动设置日期和时间，然后重试。"
   },
   "unresolved": {
     "retrying": "正在重试…",
@@ -342,6 +344,21 @@
   "troubleshooting": {
     "heading": "如果同步问题无法修复",
     "description": "如果技术支持要求提供报告，或另一台设备需要全新快照，请使用这些选项。",
-    "uploadFreshCopy": "上传新副本"
+    "uploadFreshCopy": "上传新副本",
+    "resetSyncStream": "重置同步流"
+  },
+  "resetPortfolio": {
+    "title": "重置已同步的投资组合？",
+    "description": "这将清除云端同步历史记录，并使用此设备的当前数据重新开始同步。",
+    "keepsTrust": "已配对设备、券商连接和云端备份将保持连接（无需重新配对）。",
+    "peersRefresh": "其他设备将在下次同步时替换其本地副本。请先将它们更新到最新版本。",
+    "confirm": "重置并上传副本",
+    "resetting": "正在重置同步流…",
+    "uploading": "正在上传新副本…",
+    "successTitle": "同步流已重置",
+    "successDescription": "您的其他设备将在下次同步时从此设备的副本刷新。",
+    "uploadRetryTitle": "同步流已重置 — 需要上传新副本",
+    "uploadRetryDescription": "同步流已重置，但上传新副本失败。请点击上传新副本，以便其他设备同步更新。",
+    "resetFailed": "重置同步流失败"
   }
 }

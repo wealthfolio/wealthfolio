@@ -658,7 +658,7 @@ impl DeviceEnrollService {
                 token,
                 &device_id,
                 BindSigningKeyRequest {
-                    signing_public_key,
+                    signing_public_key: signing_public_key.clone(),
                     signature,
                 },
             )
@@ -666,19 +666,107 @@ impl DeviceEnrollService {
         {
             Ok(resp) => Ok(resp),
             Err(err) => {
-                if created_fresh
-                    && matches!(
-                        err.error_code(),
-                        Some(
-                            crate::error::RECENT_AUTH_REQUIRED
-                                | crate::error::SIGNING_KEY_ALREADY_BOUND
-                                | crate::error::SIGNING_KEY_INVALID
-                        )
-                    )
-                {
-                    let _ = signing::clear_device_signing_key(self.secret_store.as_ref());
+                if created_fresh {
+                    if err
+                        .status_code()
+                        .is_some_and(|status| (400..500).contains(&status))
+                    {
+                        // Any 4xx refusal proves Cloud did not persist this key; roll back
+                        // immediately so the device is never stranded with an unbound key.
+                        let _ = signing::clear_device_signing_key(self.secret_store.as_ref());
+                    } else if let Ok(device) = self.client.get_device(token, &device_id).await {
+                        if device.signing_public_key.as_deref() == Some(signing_public_key.as_str())
+                        {
+                            // Lost-response recovery: Cloud committed the bind before the error.
+                            return Ok(BindSigningKeyResponse {
+                                success: true,
+                                already_bound: true,
+                                key_version: device
+                                    .trusted_key_version
+                                    .map(|v| v as i32)
+                                    .or(identity.key_version)
+                                    .unwrap_or(challenge.key_version),
+                            });
+                        }
+                        if device.signing_public_key.is_none() {
+                            // Confirmed uncommitted on Cloud after a 5xx/transport error.
+                            let _ = signing::clear_device_signing_key(self.secret_store.as_ref());
+                        }
+                    }
                 }
                 Err(enroll_err_from_client(err))
+            }
+        }
+    }
+
+    /// Pure local check: true when this device has a root key, has no local Ed25519
+    /// signing key yet, and has not already attempted auto-binding in this runtime session.
+    pub fn needs_legacy_signing_key_auto_bind(
+        &self,
+        runtime: &crate::engine::DeviceSyncRuntimeState,
+    ) -> bool {
+        if runtime.legacy_signing_bind_attempted() {
+            return false;
+        }
+        let has_ready_identity = match read_sync_identity_status(self.secret_store.as_ref()) {
+            Ok(status) => status.device_id.is_some() && status.has_root_key,
+            Err(_) => false,
+        };
+        if !has_ready_identity {
+            return false;
+        }
+        matches!(
+            signing::load_device_signing_key(self.secret_store.as_ref()),
+            Ok(None)
+        )
+    }
+
+    /// Best-effort automatic Ed25519 signing-key binding for upgraded v3.14 devices.
+    /// Runs at most once per runtime session (re-armed on fresh interactive login) so
+    /// `RECENT_AUTH_REQUIRED` or transient errors never loop or disturb background sync.
+    pub async fn try_auto_bind_legacy_signing_key<F, Fut>(
+        &self,
+        runtime: &crate::engine::DeviceSyncRuntimeState,
+        get_token: F,
+    ) -> bool
+    where
+        F: FnOnce() -> Fut,
+        Fut: std::future::Future<Output = std::result::Result<String, String>>,
+    {
+        if !self.needs_legacy_signing_key_auto_bind(runtime) {
+            return false;
+        }
+        if !runtime.claim_legacy_signing_bind_attempt() {
+            return false;
+        }
+        let token = match get_token().await {
+            Ok(token) => token,
+            Err(err) => {
+                debug!(
+                    "[DeviceEnrollService] Skipping legacy signing-key auto-bind (no token): {}",
+                    err
+                );
+                return false;
+            }
+        };
+        // Serialize against background sync cycles (locking cycle_mutex before
+        // enroll_operation_lock, matching reset_portfolio_sync_data) so a concurrent
+        // cycle never signs requests with a freshly generated key before Cloud commits it.
+        let _cycle_guard = runtime.lock_cycle_for_snapshot().await;
+        match self.bind_legacy_device_signing_key(&token).await {
+            Ok(resp) => {
+                info!(
+                    "[DeviceEnrollService] Legacy device signing key bound (already_bound={})",
+                    resp.already_bound
+                );
+                true
+            }
+            Err(err) => {
+                debug!(
+                    "[DeviceEnrollService] Legacy signing-key auto-bind deferred ({}): {}",
+                    err.code, err.message
+                );
+                false
             }
         }
     }
@@ -1629,6 +1717,247 @@ mod tests {
         assert_eq!(err.code, "RECENT_AUTH_REQUIRED");
         // Freshly created local signing key must be rolled back so the device does not
         // send signatures for an unbound key on subsequent requests.
+        assert!(signing::load_device_signing_key(store.as_ref())
+            .unwrap()
+            .is_none());
+        server.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn try_auto_bind_legacy_signing_key_gates_on_session_and_retries_after_fresh_login() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        use tokio::net::TcpListener;
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let request_count = Arc::new(AtomicUsize::new(0));
+        let server_requests = Arc::clone(&request_count);
+        let server = tokio::spawn(async move {
+            // Attempt 1: challenge OK, bind returns RECENT_AUTH_REQUIRED (2 HTTP calls).
+            // Attempt 2 (after reset_legacy_signing_bind_attempt): challenge OK, bind OK (2 HTTP calls).
+            for step in 0..4 {
+                let (mut stream, _) = listener.accept().await.unwrap();
+                server_requests.fetch_add(1, Ordering::SeqCst);
+                let mut buf = vec![0u8; 8192];
+                let n = stream.read(&mut buf).await.unwrap();
+                let req = String::from_utf8_lossy(&buf[..n]);
+                let (status, body) = match step {
+                    0 | 2 => {
+                        assert!(req.contains("/signing-key/challenge"));
+                        (
+                            "200 OK",
+                            r#"{"challenge":"chal-auto","nonce":"nonce-auto","expires_at":"2099-01-01T00:00:00Z","team_id":"11111111-1111-7111-8111-111111111111","user_id":"22222222-2222-7222-8222-222222222222","key_version":1}"#,
+                        )
+                    }
+                    1 => {
+                        assert!(req.contains("/signing-key/bind"));
+                        (
+                            "403 Forbidden",
+                            r#"{"code":"RECENT_AUTH_REQUIRED","message":"Recent interactive sign-in required"}"#,
+                        )
+                    }
+                    _ => {
+                        assert!(req.contains("/signing-key/bind"));
+                        (
+                            "200 OK",
+                            r#"{"success":true,"already_bound":false,"key_version":1}"#,
+                        )
+                    }
+                };
+                let resp = format!(
+                    "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                stream.write_all(resp.as_bytes()).await.unwrap();
+            }
+        });
+
+        let store = Arc::new(MemorySecrets::default());
+        let service = DeviceEnrollService::new(
+            store.clone(),
+            &format!("http://{addr}"),
+            "Legacy Mac".to_string(),
+            Some("3.15.0".to_string()),
+        );
+        let runtime = crate::engine::DeviceSyncRuntimeState::new();
+        let token_calls = Arc::new(AtomicUsize::new(0));
+
+        // 1. Fresh (unenrolled) device: zero token lookups, zero network calls.
+        let tc = Arc::clone(&token_calls);
+        assert!(
+            !service
+                .try_auto_bind_legacy_signing_key(&runtime, || async move {
+                    tc.fetch_add(1, Ordering::SeqCst);
+                    Ok("tok".to_string())
+                })
+                .await
+        );
+        assert_eq!(token_calls.load(Ordering::SeqCst), 0);
+        assert!(!runtime.legacy_signing_bind_attempted());
+
+        // Seed legacy v3.14 identity (has root key, no signing key).
+        service
+            .save_identity(&SyncIdentity {
+                version: 2,
+                device_id: Some("33333333-3333-7333-8333-333333333333".to_string()),
+                device_nonce: Some("nonce-auto-dev".to_string()),
+                root_key: Some("root-key-1".to_string()),
+                key_version: Some(1),
+                ..Default::default()
+            })
+            .unwrap();
+
+        // 2. Startup with stale auth hits RECENT_AUTH_REQUIRED -> rolls back key & marks attempted.
+        let tc = Arc::clone(&token_calls);
+        assert!(
+            !service
+                .try_auto_bind_legacy_signing_key(&runtime, || async move {
+                    tc.fetch_add(1, Ordering::SeqCst);
+                    Ok("stale-tok".to_string())
+                })
+                .await
+        );
+        assert_eq!(token_calls.load(Ordering::SeqCst), 1);
+        assert!(runtime.legacy_signing_bind_attempted());
+        assert!(signing::load_device_signing_key(store.as_ref())
+            .unwrap()
+            .is_none());
+
+        // 3. Subsequent startup/resume in the same session does NOT loop or mint tokens.
+        let tc = Arc::clone(&token_calls);
+        assert!(
+            !service
+                .try_auto_bind_legacy_signing_key(&runtime, || async move {
+                    tc.fetch_add(1, Ordering::SeqCst);
+                    Ok("stale-tok-2".to_string())
+                })
+                .await
+        );
+        assert_eq!(token_calls.load(Ordering::SeqCst), 1);
+
+        // 4. Fresh interactive sign-in re-arms auto-bind and succeeds cleanly.
+        runtime.reset_legacy_signing_bind_attempt();
+        let tc = Arc::clone(&token_calls);
+        assert!(
+            service
+                .try_auto_bind_legacy_signing_key(&runtime, || async move {
+                    tc.fetch_add(1, Ordering::SeqCst);
+                    Ok("fresh-tok".to_string())
+                })
+                .await
+        );
+        assert_eq!(token_calls.load(Ordering::SeqCst), 2);
+        assert!(signing::load_device_signing_key(store.as_ref())
+            .unwrap()
+            .is_some());
+
+        // 5. Once bound, even after a reset/re-login, zero token lookups or network calls occur.
+        runtime.reset_legacy_signing_bind_attempt();
+        let tc = Arc::clone(&token_calls);
+        assert!(
+            !service
+                .try_auto_bind_legacy_signing_key(&runtime, || async move {
+                    tc.fetch_add(1, Ordering::SeqCst);
+                    Ok("unused-tok".to_string())
+                })
+                .await
+        );
+        assert_eq!(token_calls.load(Ordering::SeqCst), 2);
+        assert_eq!(request_count.load(Ordering::SeqCst), 4);
+        server.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn bind_legacy_signing_key_rolls_back_on_any_4xx_and_uncommitted_5xx() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        use tokio::net::TcpListener;
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            // Case 1: challenge OK, bind returns 429 Too Many Requests -> rolled back.
+            // Case 2: challenge OK, bind returns 503 Service Unavailable, GET /devices/{id}
+            //         shows signing_public_key: null -> rolled back.
+            for step in 0..5 {
+                let (mut stream, _) = listener.accept().await.unwrap();
+                let mut buf = vec![0u8; 8192];
+                let n = stream.read(&mut buf).await.unwrap();
+                let req = String::from_utf8_lossy(&buf[..n]);
+                let (status, body) = match step {
+                    0 | 2 => {
+                        assert!(req.contains("/signing-key/challenge"));
+                        (
+                            "200 OK",
+                            r#"{"challenge":"chal-rb","nonce":"nonce-rb","expires_at":"2099-01-01T00:00:00Z","team_id":"11111111-1111-7111-8111-111111111111","user_id":"22222222-2222-7222-8222-222222222222","key_version":1}"#,
+                        )
+                    }
+                    1 => {
+                        assert!(req.contains("/signing-key/bind"));
+                        (
+                            "429 Too Many Requests",
+                            r#"{"code":"RATE_LIMITED","message":"Slow down"}"#,
+                        )
+                    }
+                    3 => {
+                        assert!(req.contains("/signing-key/bind"));
+                        (
+                            "503 Service Unavailable",
+                            r#"{"code":"INTERNAL","message":"Temporary outage"}"#,
+                        )
+                    }
+                    _ => {
+                        assert!(req.contains(
+                            "GET /api/v1/sync/team/devices/33333333-3333-7333-8333-333333333333"
+                        ));
+                        (
+                            "200 OK",
+                            r#"{"id":"33333333-3333-7333-8333-333333333333","user_id":"22222222-2222-7222-8222-222222222222","display_name":"Legacy Mac","platform":"macos","device_public_key":null,"signing_public_key":null,"trust_state":"trusted","trusted_key_version":1,"os_version":null,"app_version":"3.15.0","last_seen_at":null,"created_at":"2026-01-01T00:00:00Z"}"#,
+                        )
+                    }
+                };
+                let resp = format!(
+                    "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                stream.write_all(resp.as_bytes()).await.unwrap();
+            }
+        });
+
+        let store = Arc::new(MemorySecrets::default());
+        let service = DeviceEnrollService::new(
+            store.clone(),
+            &format!("http://{addr}"),
+            "Legacy Mac".to_string(),
+            Some("3.15.0".to_string()),
+        );
+        service
+            .save_identity(&SyncIdentity {
+                version: 2,
+                device_id: Some("33333333-3333-7333-8333-333333333333".to_string()),
+                device_nonce: Some("nonce-rb-dev".to_string()),
+                root_key: Some("root-key-1".to_string()),
+                key_version: Some(1),
+                ..Default::default()
+            })
+            .unwrap();
+
+        // 429 must roll back fresh key.
+        let err = service
+            .bind_legacy_device_signing_key("tok")
+            .await
+            .expect_err("429 should fail");
+        assert_eq!(err.code, "RATE_LIMITED");
+        assert!(signing::load_device_signing_key(store.as_ref())
+            .unwrap()
+            .is_none());
+
+        // 503 confirmed uncommitted via GET /devices/{id} must also roll back fresh key.
+        let err = service
+            .bind_legacy_device_signing_key("tok")
+            .await
+            .expect_err("503 should fail");
+        assert_eq!(err.code, "INTERNAL");
         assert!(signing::load_device_signing_key(store.as_ref())
             .unwrap()
             .is_none());

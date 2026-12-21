@@ -127,11 +127,18 @@ export function DeviceSyncSection() {
   const [isPreparing, setIsPreparing] = useState(false);
   const [prepareError, setPrepareError] = useState<string | null>(null);
   const [showReinitConfirmDialog, setShowReinitConfirmDialog] = useState(false);
+  const [showResetPortfolioDialog, setShowResetPortfolioDialog] = useState(false);
+  const [portfolioResetPhase, setPortfolioResetPhase] = useState<
+    "idle" | "resetting" | "uploading"
+  >("idle");
   const [showRecoveryDialog, setShowRecoveryDialog] = useState(false);
   const [showReportDialog, setShowReportDialog] = useState(false);
   const [showTroubleshooting, setShowTroubleshooting] = useState(false);
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [isUploadingSnapshot, setIsUploadingSnapshot] = useState(false);
+  const [isCheckingClockSync, setIsCheckingClockSync] = useState(false);
+  const isCheckingClockSyncRef = useRef(false);
+  const isResettingPortfolioRef = useRef(false);
 
   // The runtime owns restoration; this section only displays it outside pairing.
   const restore = useRestoreOperation({ enabled: status.syncState === SyncStates.READY });
@@ -312,6 +319,66 @@ export function DeviceSyncSection() {
       setIsUploadingSnapshot(false);
     }
   }, [actions, t]);
+
+  const handleCheckClockSync = useCallback(async () => {
+    if (isCheckingClockSyncRef.current) return;
+    isCheckingClockSyncRef.current = true;
+    setIsCheckingClockSync(true);
+    try {
+      await actions.triggerSyncCycle.mutateAsync();
+    } catch (err) {
+      logSyncError("Manual clock-skew sync retry failed", err);
+      toast.error(t("sync:bootstrap.couldNotRetryTitle"), {
+        description: userFacingSyncErrorMessage(err),
+      });
+    } finally {
+      isCheckingClockSyncRef.current = false;
+      setIsCheckingClockSync(false);
+    }
+  }, [actions.triggerSyncCycle, t]);
+
+  const handleResetPortfolioConfirm = useCallback(async () => {
+    if (isResettingPortfolioRef.current) return;
+    isResettingPortfolioRef.current = true;
+    setPortfolioResetPhase("resetting");
+    try {
+      await actions.resetPortfolioSync.mutateAsync();
+    } catch (err) {
+      logSyncError("Portfolio sync stream reset failed", err);
+      toast.error(t("sync:resetPortfolio.resetFailed"), {
+        description: userFacingSyncErrorMessage(err),
+      });
+      isResettingPortfolioRef.current = false;
+      setPortfolioResetPhase("idle");
+      return;
+    }
+
+    setPortfolioResetPhase("uploading");
+    try {
+      const uploadResult = await actions.generateSnapshot.mutateAsync();
+      setShowResetPortfolioDialog(false);
+      if (uploadResult.status === "uploaded") {
+        toast.success(t("sync:resetPortfolio.successTitle"), {
+          description: t("sync:resetPortfolio.successDescription"),
+        });
+      } else {
+        setShowTroubleshooting(true);
+        toast.warning(t("sync:resetPortfolio.uploadRetryTitle"), {
+          description: t("sync:resetPortfolio.uploadRetryDescription"),
+        });
+      }
+    } catch (err) {
+      logSyncError("Post-reset snapshot upload failed", err);
+      setShowResetPortfolioDialog(false);
+      setShowTroubleshooting(true);
+      toast.warning(t("sync:resetPortfolio.uploadRetryTitle"), {
+        description: t("sync:resetPortfolio.uploadRetryDescription"),
+      });
+    } finally {
+      isResettingPortfolioRef.current = false;
+      setPortfolioResetPhase("idle");
+    }
+  }, [actions.generateSnapshot, actions.resetPortfolioSync, t]);
 
   const runReinitAndOpenPairing = useCallback(async () => {
     setIsPreparing(true);
@@ -725,6 +792,47 @@ export function DeviceSyncSection() {
                   </div>
                 </div>
               )}
+              {derivedStatus.reason === "clock_skew" && (
+                <div
+                  data-testid="sync-clock-skew-banner"
+                  className="bg-warning-subtle/50 border-warning/30 text-muted-foreground mb-3 rounded-md border px-3 py-3 text-xs"
+                >
+                  <div className="flex items-start gap-2">
+                    <Icons.AlertTriangle className="text-warning mt-0.5 h-3.5 w-3.5 shrink-0" />
+                    <div className="min-w-0 flex-1">
+                      <p className="text-foreground font-medium">
+                        {t("sync:quietStatus.clockSkew")}
+                      </p>
+                      <p className="mt-1 leading-relaxed">
+                        {t("sync:quietStatus.clockSkewDescription")}
+                      </p>
+                      <div className="mt-2 flex flex-wrap gap-2">
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          onClick={() => void handleCheckClockSync()}
+                          disabled={isCheckingClockSync}
+                        >
+                          {isCheckingClockSync ? (
+                            <>
+                              <Spinner className="me-2 h-3.5 w-3.5" />
+                              {t("sync:waitingSnapshot.checking")}
+                            </>
+                          ) : (
+                            <>
+                              <Icons.RefreshCw className="me-2 h-3.5 w-3.5" />
+                              {t("sync:waitingSnapshot.checkAgain")}
+                            </>
+                          )}
+                        </Button>
+                        <Button variant="ghost" size="sm" onClick={() => setShowReportDialog(true)}>
+                          {t("sync:report.action")}
+                        </Button>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              )}
               {derivedStatus.unresolvedCount > 0 && (
                 <div
                   data-testid="sync-unresolved-banner"
@@ -923,7 +1031,7 @@ export function DeviceSyncSection() {
                             variant="outline"
                             size="sm"
                             onClick={() => void handleUploadSnapshotNow()}
-                            disabled={isUploadingSnapshot}
+                            disabled={isUploadingSnapshot || portfolioResetPhase !== "idle"}
                           >
                             {isUploadingSnapshot ? (
                               <>
@@ -937,6 +1045,18 @@ export function DeviceSyncSection() {
                               </>
                             )}
                           </Button>
+                          {!needsBootstrap && !hasUnfinishedRestore && (
+                            <Button
+                              variant="outline"
+                              size="sm"
+                              className="text-destructive hover:text-destructive"
+                              onClick={() => setShowResetPortfolioDialog(true)}
+                              disabled={isUploadingSnapshot || portfolioResetPhase !== "idle"}
+                            >
+                              <Icons.RefreshCw className="me-2 h-3.5 w-3.5" />
+                              {t("sync:troubleshooting.resetSyncStream")}
+                            </Button>
+                          )}
                         </div>
                       </div>
                     )}
@@ -965,6 +1085,66 @@ export function DeviceSyncSection() {
                 </Button>
                 <Button onClick={() => void handleReinitConfirm()}>
                   {t("sync:reinit.continue")}
+                </Button>
+              </div>
+            </AlertDialogContent>
+          </AlertDialog>
+
+          <AlertDialog
+            open={showResetPortfolioDialog}
+            onOpenChange={(open) => {
+              if (!open && portfolioResetPhase !== "idle") return;
+              setShowResetPortfolioDialog(open);
+            }}
+          >
+            <AlertDialogContent className="max-sm:bg-background/90 gap-8 text-center max-sm:start-4 max-sm:end-4 max-sm:top-auto max-sm:bottom-6 max-sm:w-auto max-sm:translate-x-0 max-sm:translate-y-0 max-sm:rounded-3xl max-sm:shadow-2xl max-sm:backdrop-blur-2xl sm:max-w-lg">
+              <AlertDialogHeader className="items-center gap-4 px-8 text-center">
+                <div className="text-warning-subtle-foreground flex h-14 w-14 items-center justify-center rounded-full bg-current/15">
+                  <Icons.AlertTriangle className="h-6 w-6" />
+                </div>
+                <AlertDialogTitle className="text-center text-xl">
+                  {t("sync:resetPortfolio.title")}
+                </AlertDialogTitle>
+                <AlertDialogDescription className="text-center text-sm">
+                  {t("sync:resetPortfolio.description")}
+                </AlertDialogDescription>
+              </AlertDialogHeader>
+              <ul className="text-muted-foreground space-y-2 px-4 text-start text-xs leading-relaxed">
+                <li className="flex items-start gap-2">
+                  <Icons.Check className="text-success mt-0.5 h-3.5 w-3.5 shrink-0" />
+                  <span>{t("sync:resetPortfolio.keepsTrust")}</span>
+                </li>
+                <li className="flex items-start gap-2">
+                  <Icons.AlertTriangle className="text-warning mt-0.5 h-3.5 w-3.5 shrink-0" />
+                  <span>{t("sync:resetPortfolio.peersRefresh")}</span>
+                </li>
+              </ul>
+              <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:justify-center max-sm:[&>button]:h-auto max-sm:[&>button]:min-h-11 max-sm:[&>button]:max-w-full max-sm:[&>button]:whitespace-normal">
+                <Button
+                  variant="ghost"
+                  onClick={() => setShowResetPortfolioDialog(false)}
+                  disabled={portfolioResetPhase !== "idle"}
+                >
+                  {t("common:cancel")}
+                </Button>
+                <Button
+                  variant="destructive"
+                  onClick={() => void handleResetPortfolioConfirm()}
+                  disabled={portfolioResetPhase !== "idle"}
+                >
+                  {portfolioResetPhase === "resetting" ? (
+                    <>
+                      <Spinner className="me-2 h-4 w-4" />
+                      {t("sync:resetPortfolio.resetting")}
+                    </>
+                  ) : portfolioResetPhase === "uploading" ? (
+                    <>
+                      <Spinner className="me-2 h-4 w-4" />
+                      {t("sync:resetPortfolio.uploading")}
+                    </>
+                  ) : (
+                    t("sync:resetPortfolio.confirm")
+                  )}
                 </Button>
               </div>
             </AlertDialogContent>

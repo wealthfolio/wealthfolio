@@ -778,6 +778,14 @@ pub(crate) async fn share_backup_access(state: &Arc<AppState>) -> Result<(), Str
 
 pub async fn ensure_background_engine_started(state: Arc<AppState>) -> Result<(), String> {
     if start_background_engine_if_ready(Arc::clone(&state)).await? {
+        let _ = state
+            .device_enroll_service
+            .try_auto_bind_legacy_signing_key(&state.device_sync_runtime, || async {
+                crate::api::connect::mint_access_token(&state)
+                    .await
+                    .map_err(|err| format!("{err:?}"))
+            })
+            .await;
         let _ = share_backup_access(&state).await;
     }
     Ok(())

@@ -115,6 +115,10 @@ pub async fn store_sync_session(
         })
         .await?;
 
+    #[cfg(feature = "device-sync")]
+    context
+        .device_sync_runtime()
+        .reset_legacy_signing_bind_attempt();
     state.backup_scheduler.wake();
     Ok(())
 }
@@ -223,10 +227,35 @@ async fn run_post_login_device_bootstrap(
     .await;
 
     match decision {
-        PostLoginDeviceBootstrapDecision::StartBackground => {}
+        PostLoginDeviceBootstrapDecision::StartBackground => {
+            let runtime = context.device_sync_runtime();
+            runtime.reset_legacy_signing_bind_attempt();
+            let _ = context
+                .device_enroll_service()
+                .try_auto_bind_legacy_signing_key(&runtime, || async {
+                    context
+                        .connect_service()
+                        .get_valid_access_token()
+                        .await
+                        .map_err(|err| err.to_string())
+                })
+                .await;
+        }
         PostLoginDeviceBootstrapDecision::Skip(reason) => {
             if matches!(reason, PostLoginBootstrapReason::AlreadyRunning) {
-                context.device_sync_runtime().notify_sync_work_available();
+                let runtime = context.device_sync_runtime();
+                runtime.reset_legacy_signing_bind_attempt();
+                let _ = context
+                    .device_enroll_service()
+                    .try_auto_bind_legacy_signing_key(&runtime, || async {
+                        context
+                            .connect_service()
+                            .get_valid_access_token()
+                            .await
+                            .map_err(|err| err.to_string())
+                    })
+                    .await;
+                runtime.notify_sync_work_available();
             }
             return PostLoginBootstrapSyncResult::skipped(reason);
         }
@@ -281,6 +310,10 @@ async fn disconnect_cloud_session(context: &ServiceContext) -> Result<(), String
         .clear_session_with(|| async {
             #[cfg(feature = "device-sync")]
             context.device_sync_runtime().clear_restore().await;
+            #[cfg(feature = "device-sync")]
+            context
+                .device_sync_runtime()
+                .reset_legacy_signing_bind_attempt();
             #[cfg(feature = "device-sync")]
             clear_min_snapshot_created_at_from_store(context);
             let _ = context

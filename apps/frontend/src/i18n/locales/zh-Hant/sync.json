@@ -319,7 +319,9 @@
     "needsReconnectDescription": "開啟裝置同步設定以重新連線此裝置。",
     "restoreNeeded": "同步需要完成設定",
     "restoreNeededDescription": "開啟裝置同步設定以完成此裝置的設定。",
-    "errorDescription": "Wealthfolio 目前無法同步，系統將自動持續重試。"
+    "errorDescription": "Wealthfolio 目前無法同步，系統將自動持續重試。",
+    "clockSkew": "裝置時鐘不同步",
+    "clockSkewDescription": "您的裝置日期與時間偏差超過 5 分鐘。請在系統設定中開啟自動設定日期與時間，然後再試一次。"
   },
   "unresolved": {
     "retrying": "正在重試…",
@@ -348,6 +350,21 @@
   "troubleshooting": {
     "heading": "如果無法修復同步問題",
     "description": "如果技術支援要求提供報告，或另一台裝置需要全新快照，請使用這些選項。",
-    "uploadFreshCopy": "上傳新副本"
+    "uploadFreshCopy": "上傳新副本",
+    "resetSyncStream": "重設同步串流"
+  },
+  "resetPortfolio": {
+    "title": "重設已同步的投資組合？",
+    "description": "這將清除雲端同步歷史紀錄，並使用此裝置目前的資料重新開始同步。",
+    "keepsTrust": "已配對裝置、券商連結和雲端備份將維持連線（無需重新配對）。",
+    "peersRefresh": "其他裝置將在下次同步時取代其本機副本。請先將它們更新到最新版本。",
+    "confirm": "重設並上傳副本",
+    "resetting": "正在重設同步串流…",
+    "uploading": "正在上傳新副本…",
+    "successTitle": "同步串流已重設",
+    "successDescription": "您的其他裝置將在下次同步時從此裝置的副本重新整理。",
+    "uploadRetryTitle": "同步串流已重設 — 需要上傳新副本",
+    "uploadRetryDescription": "同步串流已重設，但上傳新副本失敗。請按一下上傳新副本，讓其他裝置能夠同步更新。",
+    "resetFailed": "重設同步串流失敗"
   }
 }

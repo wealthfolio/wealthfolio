@@ -28,6 +28,7 @@ import {
   pollPairingKeys as pollPairingKeysApi,
   pollPairingSession as pollPairingSessionApi,
   reinitializeDeviceSync as reinitializeDeviceSyncApi,
+  resetPortfolioSyncData as resetPortfolioSyncDataApi,
   resetTeamSync as resetTeamSyncApi,
   dismissDeviceSyncUnresolved as dismissDeviceSyncUnresolvedApi,
   retryDeviceSyncUnresolved as retryDeviceSyncUnresolvedApi,
@@ -48,6 +49,7 @@ import type {
   DeviceSyncState,
   PairingStatus,
   PairingSession,
+  ResetPortfolioSyncResponse,
   StateDetectionResult,
   SyncIdentity,
   TrustedDeviceSummary,
@@ -450,6 +452,14 @@ class SyncService {
   async resetSync(reason?: string): Promise<{ keyVersion: number }> {
     const result = await resetTeamSyncApi(reason);
     return { keyVersion: result.keyVersion };
+  }
+
+  /**
+   * Reset synced portfolio stream data while preserving device trust, signing keys,
+   * personal root key, and cloud backup envelopes.
+   */
+  async resetPortfolioSync(): Promise<ResetPortfolioSyncResponse> {
+    return resetPortfolioSyncDataApi();
   }
 
   /**
