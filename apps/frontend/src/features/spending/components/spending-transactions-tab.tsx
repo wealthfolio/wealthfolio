@@ -16,7 +16,7 @@ import { useSearchParams } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import type { DateRange } from "react-day-picker";
 
-import { deleteActivity, updateActivity } from "@/adapters";
+import { deleteActivity, saveActivities, updateActivity } from "@/adapters";
 import { chargeLinesForCopy } from "@/lib/activity-charges";
 import { localizeActivityTypeName } from "@/lib/activity-utils";
 import { generateId } from "@/lib/id";
@@ -60,6 +60,7 @@ import { isActivityEditCancelled, useActivitySplitReview } from "./activity-spli
 import { ActivityForm } from "@/pages/activity/components/activity-form";
 import { MobileActivityForm } from "@/pages/activity/components/mobile-forms/mobile-activity-form";
 import { TransferMatchDialog } from "@/pages/activity/components/transfer-match-dialog";
+import { hasFinalCashAmountForApproval } from "@/pages/activity/components/activity-data-grid/activity-utils";
 import { nonCashTransferAssetKey } from "@/pages/activity/components/transfer-link-utils";
 import {
   ActivityViewModeToggle,
@@ -829,24 +830,14 @@ export const SpendingTransactionsTab = forwardRef<SpendingTransactionsTabHandle>
       },
     });
 
-    // Approving clears the review flag and posts a draft, as the grid's
-    // Approve does. Only the review fields are sent: an update that leaves a
-    // field out keeps what is stored. Like any save, it goes through the
-    // split review, so a row that changed since the list loaded cannot lose
-    // its splits without asking.
+    // Approving clears the review flag and posts a draft, through the same bulk
+    // save as the grid's Approve: the server saves every row or none, and takes
+    // both legs of a transfer in one request. Only the review fields are sent;
+    // an update that leaves a field out keeps what is stored.
     const approveMutation = useMutation({
       mutationFn: async (approved: TransactionRowVM[]) => {
-        // Approving one leg of a linked transfer approves the other with it, so
-        // a pair with both legs selected goes as one update, whose result both
-        // rows share; a second update would find its leg already changed.
-        const pairOf = (row: TransactionRowVM) =>
-          getTransferLinkStatus(row.activity) === "linked" ? row.activity.sourceGroupId : undefined;
-        const sent = approved.filter((row, i) => {
-          const pair = pairOf(row);
-          return !pair || approved.findIndex((other) => pairOf(other) === pair) === i;
-        });
-        const reviewed = await reviewEdits(
-          sent.map(({ activity: a }) => ({
+        const updates = await reviewEdits(
+          approved.map(({ activity: a }) => ({
             id: a.id,
             accountId: a.accountId,
             // The type the row shows: a synced row keeps its source type and
@@ -858,35 +849,48 @@ export const SpendingTransactionsTab = forwardRef<SpendingTransactionsTabHandle>
             ...(a.status === ActivityStatus.DRAFT ? { status: ActivityStatus.POSTED } : {}),
           })),
         );
-        const results = await Promise.allSettled(reviewed.map((update) => updateActivity(update)));
-        return approved.map((row) => {
-          const pair = pairOf(row);
-          return results[sent.findIndex((s) => s === row || (!!pair && pairOf(s) === pair))];
-        });
+        const { errors } = await saveActivities({ updates });
+        if (errors.length > 0) throw new Error(errors.map((e) => e.message).join("; "));
       },
-      onError: (error, approved) => {
+      onError: (error: unknown, approved) => {
         if (!isActivityEditCancelled(error))
-          toast.error(t("spending:txTab.approveFailedCount", { count: approved.length }));
+          toast.error(t("spending:txTab.approveFailedCount", { count: approved.length }), {
+            description: error instanceof Error ? error.message : String(error),
+          });
       },
-      onSuccess: (results, approved) => {
-        invalidateSpendingCaches(qc);
-        qc.invalidateQueries({ queryKey: [QueryKeys.ACTIVITIES] });
-        qc.invalidateQueries({ queryKey: [QueryKeys.ACTIVITY_DATA] });
-        const ok = results.filter((r) => r.status === "fulfilled").length;
-        const failed = results.length - ok;
-        if (ok > 0) toast.success(t("spending:txTab.approvedCount", { count: ok }));
-        if (failed > 0) toast.error(t("spending:txTab.approveFailedCount", { count: failed }));
-        // Approved rows leave the selection; the rest, failed rows included,
-        // keep it, so approving one row from its menu leaves a selection alone.
+      onSuccess: (_, approved) => {
+        toast.success(t("spending:txTab.approvedCount", { count: approved.length }));
+        // Only the approved rows leave the selection, so approving one row from
+        // its menu leaves a selection alone.
         setSelectedRowIds((prev) => {
           const next = new Set(prev);
-          approved.forEach((row, i) => {
-            if (results[i]?.status === "fulfilled") next.delete(row.activity.id);
-          });
+          approved.forEach((row) => next.delete(row.activity.id));
           return next;
         });
       },
+      // Also after a failure, which usually means the list was out of date.
+      onSettled: () => {
+        invalidateSpendingCaches(qc);
+        qc.invalidateQueries({ queryKey: [QueryKeys.ACTIVITIES] });
+        qc.invalidateQueries({ queryKey: [QueryKeys.ACTIVITY_DATA] });
+      },
     });
+    // A row without its amount cannot be posted, so it is left out and named,
+    // as in the grid, rather than failing the rows approved with it.
+    const approveRows = (reviewRows: TransactionRowVM[]) => {
+      const approvable = reviewRows.filter(({ activity: a }) =>
+        hasFinalCashAmountForApproval({
+          ...a,
+          activityType: getEffectiveCashActivityType(a) as ActivityType,
+        }),
+      );
+      const incomplete = reviewRows.length - approvable.length;
+      if (incomplete > 0)
+        toast.error(t("activity:datagrid.approve_missing_amount", { count: incomplete }), {
+          description: t("activity:datagrid.approve_missing_amount_description"),
+        });
+      if (approvable.length > 0) approveMutation.mutate(approvable);
+    };
     const selectedReviewRows = rows.filter(
       (row) => row.needsReview && selectedRowIds.has(row.activity.id),
     );
@@ -1347,7 +1351,7 @@ export const SpendingTransactionsTab = forwardRef<SpendingTransactionsTabHandle>
         onLinkTransfer: handleLinkTransfer,
         onUnlinkTransfer: handleUnlinkTransfer,
         onLoanPayment: setLoanPaymentRow,
-        onApprove: (row: TransactionRowVM) => approveMutation.mutate([row]),
+        onApprove: (row: TransactionRowVM) => approveRows([row]),
       };
     };
 
@@ -1542,7 +1546,7 @@ export const SpendingTransactionsTab = forwardRef<SpendingTransactionsTabHandle>
             onDelete={handleBulkDelete}
             onClearSelection={clearSelection}
             reviewCount={selectedReviewRows.length}
-            onApprove={() => approveMutation.mutate(selectedReviewRows)}
+            onApprove={() => approveRows(selectedReviewRows)}
           />
         )}
 
