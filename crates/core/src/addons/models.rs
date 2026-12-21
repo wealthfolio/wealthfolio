@@ -94,6 +94,10 @@ pub struct AddonNetworkAccess {
     pub allowed_hosts: Vec<String>,
     #[serde(default)]
     pub approved_hosts: Vec<String>,
+    /// PEM CA certificates this addon's brokered requests trust in addition to
+    /// the bundled roots. They never apply to other addons or to the app.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub root_certificates: Vec<String>,
 }
 
 /// Unified addon manifest structure that handles both development and runtime scenarios

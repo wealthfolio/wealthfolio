@@ -6,6 +6,13 @@ and this project adheres to
 
 ## [Unreleased]
 
+### Added
+
+- `network.rootCertificates` in the manifest: PEM CA certificates that the
+  addon's `ctx.api.network.request()` calls trust in addition to the bundled
+  Mozilla roots, for services whose certificates chain to a root outside that
+  set. They apply only to the addon that declares them.
+
 ### Changed
 
 - `formatPercent` from `useNumberFormatting()`, and `GainPercent`, shorten

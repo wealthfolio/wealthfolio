@@ -8,6 +8,12 @@ import type { Permission } from './permissions';
 export interface AddonNetworkAccess {
   allowedHosts: string[];
   approvedHosts?: string[];
+  /**
+   * PEM-encoded CA certificates, one per entry, that this addon's brokered
+   * requests trust in addition to the bundled Mozilla roots. At most 8, each
+   * up to 16 KiB. They apply to no other addon and not to the app.
+   */
+  rootCertificates?: string[];
 }
 
 export type AddonHostDependencies = Record<string, string>;

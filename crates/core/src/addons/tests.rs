@@ -1,5 +1,5 @@
 use crate::addons::models::*;
-use crate::addons::network::{AddonNetworkAuth, AddonNetworkRequest};
+use crate::addons::network::{AddonNetworkAuth, AddonNetworkRequest, TEST_ROOT_CA_PEM};
 use crate::addons::service::*;
 use std::io::Write;
 use zip::write::SimpleFileOptions;
@@ -2250,6 +2250,88 @@ mod service_tests {
             .expect("network policy should be preserved");
         assert_eq!(network.allowed_hosts.len(), 2);
         assert_eq!(network.approved_hosts, vec!["api.example.com".to_string()]);
+
+        std::fs::remove_dir_all(&temp_dir).ok();
+    }
+
+    fn root_certificate_addon_zip(root_certificates: serde_json::Value) -> Vec<u8> {
+        let manifest = serde_json::json!({
+            "id": "root-certificate-addon",
+            "name": "Root Certificate Addon",
+            "version": "1.0.0",
+            "main": "addon.js",
+            "network": {
+                "allowedHosts": ["api.example.com"],
+                "rootCertificates": root_certificates,
+            }
+        })
+        .to_string();
+        build_test_addon_zip(&[
+            ("manifest.json", manifest.as_str()),
+            ("addon.js", "console.log('ok');"),
+        ])
+    }
+
+    #[tokio::test]
+    async fn test_install_addon_zip_persists_network_root_certificates() {
+        let temp_dir = env::temp_dir().join("wealthfolio_test_addon_network_root_certificates");
+        if temp_dir.exists() {
+            std::fs::remove_dir_all(&temp_dir).ok();
+        }
+
+        let service = test_addon_service(&temp_dir);
+        service
+            .install_addon_zip(
+                root_certificate_addon_zip(serde_json::json!([TEST_ROOT_CA_PEM])),
+                true,
+                vec![],
+            )
+            .await
+            .expect("addon with a root certificate should install");
+
+        let installed = service
+            .list_installed_addons()
+            .expect("installed addons should list");
+        let network = installed[0]
+            .metadata
+            .network
+            .as_ref()
+            .expect("persisted network policy should exist");
+        assert_eq!(
+            network.root_certificates,
+            vec![TEST_ROOT_CA_PEM.trim().to_string()]
+        );
+
+        std::fs::remove_dir_all(&temp_dir).ok();
+    }
+
+    #[tokio::test]
+    async fn test_install_addon_zip_rejects_invalid_network_root_certificates() {
+        let temp_dir =
+            env::temp_dir().join("wealthfolio_test_addon_invalid_network_root_certificates");
+        if temp_dir.exists() {
+            std::fs::remove_dir_all(&temp_dir).ok();
+        }
+
+        let service = test_addon_service(&temp_dir);
+        for invalid in [
+            serde_json::json!(TEST_ROOT_CA_PEM),
+            serde_json::json!([42]),
+            serde_json::json!(["not a certificate"]),
+        ] {
+            let error = service
+                .install_addon_zip(root_certificate_addon_zip(invalid.clone()), true, vec![])
+                .await
+                .expect_err("invalid root certificates must be refused");
+            assert!(
+                error.contains("network.rootCertificates"),
+                "{invalid}: {error}"
+            );
+        }
+        assert!(service
+            .list_installed_addons()
+            .expect("installed addons should list")
+            .is_empty());
 
         std::fs::remove_dir_all(&temp_dir).ok();
     }

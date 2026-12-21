@@ -1819,6 +1819,25 @@ Sends HTTPS requests through the host to the hosts declared in the manifest's
 `network.allowedHosts`. The user approves each host when installing the addon
 and can change these approvals later in the addon settings.
 
+Requests trust the bundled Mozilla root certificates. When a service's
+certificate chains to a root outside that set, declare the root in
+`network.rootCertificates`: one PEM certificate per entry, at most 8, each up to
+16 KiB. The host refuses a manifest whose entries are not single PEM
+certificates. Declared roots are added to the bundled ones for this addon's
+requests only; hostname and chain checks still apply, and other addons and the
+app do not trust them.
+
+```json
+{
+  "network": {
+    "allowedHosts": ["api.example.com"],
+    "rootCertificates": [
+      "-----BEGIN CERTIFICATE-----\nMIIF...\n-----END CERTIFICATE-----"
+    ]
+  }
+}
+```
+
 ### Methods
 
 #### `request(request: NetworkRequest): Promise<NetworkResponse>`

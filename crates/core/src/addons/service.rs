@@ -9,7 +9,10 @@ use serde_json::json;
 
 use super::addon_traits::AddonServiceTrait;
 use super::models::*;
-use super::network::{perform_addon_network_request, AddonNetworkRequest, AddonNetworkResponse};
+use super::network::{
+    parse_root_certificates, perform_addon_network_request, AddonNetworkRequest,
+    AddonNetworkResponse,
+};
 use super::storage_repository::AddonStorageRepositoryTrait;
 use crate::errors::{ADDON_MAIN_FILE_MISSING, ADDON_MANIFEST_MISSING, ADDON_NEEDS_NEWER_VERSION};
 
@@ -1259,9 +1262,24 @@ fn parse_manifest_json_metadata_with_options(
                 .unwrap_or_default();
             approved_hosts.sort();
             approved_hosts.dedup();
+            let root_certificates = match network_value.get("rootCertificates") {
+                None | Some(serde_json::Value::Null) => Vec::new(),
+                Some(value) => value
+                    .as_array()
+                    .and_then(|pems| {
+                        pems.iter()
+                            .map(|pem| pem.as_str().map(|pem| pem.trim().to_string()))
+                            .collect::<Option<Vec<_>>>()
+                    })
+                    .ok_or("Invalid 'network.rootCertificates' field in manifest")?,
+            };
+            parse_root_certificates(&root_certificates).map_err(|e| {
+                format!("Invalid 'network.rootCertificates' field in manifest: {e}")
+            })?;
             Some(AddonNetworkAccess {
                 allowed_hosts,
                 approved_hosts,
+                root_certificates,
             })
         }
     } else {
@@ -3287,11 +3305,14 @@ impl AddonServiceTrait for AddonService {
                 {
                     Err("Addon is not allowed to use network auth secrets".to_string())
                 } else {
-                    let approved_hosts = manifest
-                        .network
-                        .map(|network| network.approved_hosts)
-                        .unwrap_or_default();
-                    perform_addon_network_request(addon_id, &approved_hosts, request.clone()).await
+                    let network = manifest.network.unwrap_or_default();
+                    perform_addon_network_request(
+                        addon_id,
+                        &network.approved_hosts,
+                        &network.root_certificates,
+                        request.clone(),
+                    )
+                    .await
                 }
             }
             Err(error) => Err(error),

@@ -20,6 +20,8 @@ const MAX_REQUEST_BODY_BYTES: usize = 1024 * 1024;
 const MAX_RESPONSE_BODY_BYTES: usize = 2 * 1024 * 1024;
 const REQUEST_TIMEOUT_SECS: u64 = 10;
 const MAX_REQUEST_TIMEOUT_SECS: u64 = 120;
+const MAX_ROOT_CERTIFICATES: usize = 8;
+const MAX_ROOT_CERTIFICATE_PEM_BYTES: usize = 16 * 1024;
 
 fn validate_addon_runtime_id(addon_id: &str) -> Result<(), String> {
     validate_addon_id(&addon_id.to_ascii_lowercase())
@@ -56,14 +58,45 @@ pub struct AddonNetworkResponse {
     pub body: String,
 }
 
+/// Parses the PEM CA certificates of a manifest's `network.rootCertificates`,
+/// one certificate per entry.
+pub fn parse_root_certificates(pems: &[String]) -> Result<Vec<reqwest::Certificate>, String> {
+    if pems.len() > MAX_ROOT_CERTIFICATES {
+        return Err(format!(
+            "Addon network may declare at most {MAX_ROOT_CERTIFICATES} root certificates"
+        ));
+    }
+    pems.iter()
+        .map(|pem| {
+            if pem.len() > MAX_ROOT_CERTIFICATE_PEM_BYTES {
+                return Err(format!(
+                    "Addon network root certificate exceeds {} KiB",
+                    MAX_ROOT_CERTIFICATE_PEM_BYTES / 1024
+                ));
+            }
+            let mut certificates = reqwest::Certificate::from_pem_bundle(pem.as_bytes())
+                .map_err(|_| "Addon network root certificate is not valid PEM".to_string())?;
+            match (certificates.pop(), certificates.is_empty()) {
+                (Some(certificate), true) => Ok(certificate),
+                _ => Err(
+                    "Addon network root certificate must contain exactly one certificate"
+                        .to_string(),
+                ),
+            }
+        })
+        .collect()
+}
+
 pub async fn perform_addon_network_request(
     addon_id: &str,
     allowed_hosts: &[String],
+    root_certificates: &[String],
     request: AddonNetworkRequest,
 ) -> Result<AddonNetworkResponse, String> {
     validate_addon_runtime_id(addon_id)?;
     let timeout_secs = resolve_request_timeout_secs(request.timeout_secs)?;
     let url = validate_url(&request.url, allowed_hosts)?;
+    let root_certificates = parse_root_certificates(root_certificates)?;
     let host = url
         .host_str()
         .ok_or_else(|| "Addon network URL must include a host".to_string())?
@@ -75,9 +108,10 @@ pub async fn perform_addon_network_request(
         return Err("Addon network request body is too large".to_string());
     }
 
-    let client = addon_network_client_builder(&host, &resolved_addresses, timeout_secs)
-        .build()
-        .map_err(|e| e.to_string())?;
+    let client =
+        addon_network_client_builder(&host, &resolved_addresses, timeout_secs, root_certificates)
+            .build()
+            .map_err(|e| e.to_string())?;
 
     let mut builder = client.request(method, url);
     for (name, value) in request.headers.unwrap_or_default() {
@@ -169,8 +203,12 @@ fn addon_network_client_builder(
     host: &str,
     resolved_addresses: &[SocketAddr],
     timeout_secs: u64,
+    root_certificates: Vec<reqwest::Certificate>,
 ) -> reqwest::ClientBuilder {
+    // Merging keeps hostname and chain verification; the addon's roots only
+    // add trust anchors on top of the bundled ones.
     wealthfolio_http::client_builder()
+        .tls_certs_merge(root_certificates)
         .redirect(reqwest::redirect::Policy::none())
         .timeout(Duration::from_secs(timeout_secs))
         .resolve_to_addrs(host, resolved_addresses)
@@ -339,6 +377,21 @@ fn is_blocked_response_header(name: &str) -> bool {
     )
 }
 
+/// A self-signed P-256 CA, valid until 2126, whose key was discarded.
+#[cfg(test)]
+pub(crate) const TEST_ROOT_CA_PEM: &str = "-----BEGIN CERTIFICATE-----
+MIIBqTCCAU+gAwIBAgIUVRLROslK+vSJNYW5kVu6NEcQTQAwCgYIKoZIzj0EAwIw
+KTEnMCUGA1UEAwweV2VhbHRoZm9saW8gQWRkb24gVGVzdCBSb290IENBMCAXDTI2
+MTIyMTA2MjYyNFoYDzIxMjYxMTI3MDYyNjI0WjApMScwJQYDVQQDDB5XZWFsdGhm
+b2xpbyBBZGRvbiBUZXN0IFJvb3QgQ0EwWTATBgcqhkjOPQIBBggqhkjOPQMBBwNC
+AATi/FhTzebPRnHbws0VMIkYNitDyUFWFAXSZmh1/UDTbcurqbKabA7ptgX6RosB
+CmLP+QE92A9GvLvYMZYwCXdwo1MwUTAdBgNVHQ4EFgQUxbysGFVj9C1SjkncBzCy
+e53bOu4wHwYDVR0jBBgwFoAUxbysGFVj9C1SjkncBzCye53bOu4wDwYDVR0TAQH/
+BAUwAwEB/zAKBggqhkjOPQQDAgNIADBFAiEA5+fnG8U1HBiAq0dWcqrtcb5vGYrN
+dCFU/aP2QwCZmoECIEg4JNe6ZIHI4S8NzADXB90/rOVcwytZRB4fWXdCLHlL
+-----END CERTIFICATE-----
+";
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -417,6 +470,7 @@ mod tests {
             perform_addon_network_request(
                 "example-addon",
                 &["api.example.invalid".into()],
+                &[],
                 request
             )
             .await
@@ -468,6 +522,7 @@ mod tests {
                 "127.0.0.1",
                 &[address],
                 resolve_request_timeout_secs(timeout).unwrap(),
+                Vec::new(),
             )
             .no_proxy()
             .build()
@@ -483,6 +538,49 @@ mod tests {
         assert!(default_result.unwrap_err().is_timeout());
         assert_eq!(override_result.unwrap(), "ok");
         server.await.unwrap();
+    }
+
+    #[test]
+    fn parses_one_root_certificate_per_entry() {
+        assert_eq!(
+            parse_root_certificates(&[TEST_ROOT_CA_PEM.into()])
+                .unwrap()
+                .len(),
+            1
+        );
+        assert!(parse_root_certificates(&[]).unwrap().is_empty());
+
+        for invalid in [
+            String::new(),
+            "not a certificate".to_string(),
+            TEST_ROOT_CA_PEM.repeat(2),
+            "-----BEGIN CERTIFICATE-----\n!!\n-----END CERTIFICATE-----\n".to_string(),
+            format!("{TEST_ROOT_CA_PEM}{}", "\n".repeat(16 * 1024)),
+        ] {
+            assert!(
+                parse_root_certificates(std::slice::from_ref(&invalid)).is_err(),
+                "{invalid:?} must be refused"
+            );
+        }
+        assert!(parse_root_certificates(&vec![TEST_ROOT_CA_PEM.into(); 9]).is_err());
+    }
+
+    #[test]
+    fn declared_root_certificates_reach_the_client() {
+        let build = |pem: &str| {
+            addon_network_client_builder(
+                "api.example.com",
+                &[],
+                REQUEST_TIMEOUT_SECS,
+                parse_root_certificates(&[pem.into()]).unwrap(),
+            )
+            .no_proxy()
+            .build()
+        };
+        build(TEST_ROOT_CA_PEM).unwrap();
+        // Valid PEM armor around a malformed certificate passes parsing; the
+        // client's trust store rejects it, so declared roots are installed.
+        assert!(build("-----BEGIN CERTIFICATE-----\nAAAA\n-----END CERTIFICATE-----\n").is_err());
     }
 
     #[test]
