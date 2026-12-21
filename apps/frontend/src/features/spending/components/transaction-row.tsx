@@ -42,6 +42,8 @@ interface TransactionRowProps {
   appTimezone?: string;
   /** True when the loaded result set spans more than one account. */
   showAccount: boolean;
+  /** False leaves the bank's text out of rows that have a payee or a note. */
+  showBankDescription?: boolean;
   /** Adds the Balance cell: the list shows one account's running balance. */
   showBalance?: boolean;
   isSelected: boolean;
@@ -79,6 +81,7 @@ function TransactionRowImpl({
   eventTypeColor,
   appTimezone,
   showAccount,
+  showBankDescription = true,
   showBalance = false,
   isSelected,
   onToggleSelect,
@@ -101,7 +104,7 @@ function TransactionRowImpl({
   const { t } = useTranslation();
   const a = row.activity;
   const payee = hasPayee(a) ? a.payee : null;
-  const texts = textsBesidePayee(a, payee);
+  const texts = textsBesidePayee(a, payee, showBankDescription);
   const { isOutflow, isIncome, isSaving, isNeutral, sign, safeAmount } = getTransactionDisplay(
     a,
     account?.accountType,

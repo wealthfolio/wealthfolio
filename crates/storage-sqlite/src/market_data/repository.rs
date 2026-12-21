@@ -1600,6 +1600,316 @@ mod tests {
         }
     }
 
+    /// Returns one quote per day and records every request. `fail` gets the request's end date.
+    #[derive(Default)]
+    struct DailyProvider {
+        is_fallback: bool,
+        /// Like a custom provider without history: any range returns the current price.
+        latest_only: bool,
+        fail: Option<fn(NaiveDate) -> Option<wealthfolio_market_data::errors::MarketDataError>>,
+        requests: std::sync::Mutex<Vec<(NaiveDate, NaiveDate)>>,
+        in_flight: std::sync::atomic::AtomicUsize,
+        max_in_flight: std::sync::atomic::AtomicUsize,
+    }
+    #[async_trait]
+    impl wealthfolio_market_data::MarketDataProvider for DailyProvider {
+        fn id(&self) -> &'static str {
+            if self.is_fallback {
+                "FINNHUB"
+            } else {
+                "YAHOO"
+            }
+        }
+        fn priority(&self) -> u8 {
+            u8::from(self.is_fallback)
+        }
+        fn capabilities(&self) -> wealthfolio_market_data::ProviderCapabilities {
+            wealthfolio_market_data::FixtureProvider::new("unused").capabilities()
+        }
+        fn rate_limit(&self) -> wealthfolio_market_data::RateLimit {
+            wealthfolio_market_data::FixtureProvider::new("unused").rate_limit()
+        }
+        async fn get_latest_quote(
+            &self,
+            _: &wealthfolio_market_data::QuoteContext,
+            _: wealthfolio_market_data::ProviderInstrument,
+        ) -> std::result::Result<
+            wealthfolio_market_data::Quote,
+            wealthfolio_market_data::errors::MarketDataError,
+        > {
+            unreachable!("history test must not fall back to latest")
+        }
+        async fn get_historical_quotes(
+            &self,
+            _: &wealthfolio_market_data::QuoteContext,
+            _: wealthfolio_market_data::ProviderInstrument,
+            start: chrono::DateTime<Utc>,
+            end: chrono::DateTime<Utc>,
+        ) -> std::result::Result<
+            Vec<wealthfolio_market_data::Quote>,
+            wealthfolio_market_data::errors::MarketDataError,
+        > {
+            use std::sync::atomic::Ordering::SeqCst;
+            self.requests
+                .lock()
+                .unwrap()
+                .push((start.date_naive(), end.date_naive()));
+            let in_flight = self.in_flight.fetch_add(1, SeqCst) + 1;
+            self.max_in_flight.fetch_max(in_flight, SeqCst);
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+            self.in_flight.fetch_sub(1, SeqCst);
+            if let Some(error) = self.fail.and_then(|fail| fail(end.date_naive())) {
+                return Err(error);
+            }
+            if self.latest_only {
+                return Ok(vec![wealthfolio_market_data::Quote::new(
+                    Utc::now(),
+                    Decimal::ONE_HUNDRED,
+                    "USD".into(),
+                    self.id().into(),
+                )]);
+            }
+            Ok(start
+                .date_naive()
+                .iter_days()
+                .take_while(|day| *day <= end.date_naive())
+                .map(|day| {
+                    wealthfolio_market_data::Quote::new(
+                        day.and_hms_opt(12, 0, 0).unwrap().and_utc(),
+                        Decimal::TEN,
+                        "USD".into(),
+                        self.id().into(),
+                    )
+                })
+                .collect())
+        }
+    }
+
+    /// A sync service over held assets, each bought on `activity` and already priced from
+    /// `first_quote` to 2023-06-01.
+    async fn sync_for_held_assets(
+        providers: &[Arc<DailyProvider>],
+        asset_ids: &[String],
+        activity: NaiveDate,
+        first_quote: NaiveDate,
+    ) -> (
+        Arc<MarketDataRepository>,
+        Arc<crate::market_data::QuoteSyncStateRepository>,
+        impl wealthfolio_core::quotes::QuoteSyncServiceTrait,
+        TestDir,
+    ) {
+        let (repo, temp) = create_test_repository().await;
+        let mut conn = get_connection(&repo.pool).unwrap();
+        diesel::sql_query("UPDATE market_data_providers SET enabled=0")
+            .execute(&mut conn)
+            .unwrap();
+        diesel::sql_query("INSERT INTO accounts (id,name,account_type,currency,is_default,is_active,created_at,updated_at) VALUES ('acc','A','SECURITIES','USD',0,1,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)")
+            .execute(&mut conn).unwrap();
+        for id in asset_ids {
+            insert_test_asset(&repo, id);
+            diesel::sql_query(format!("INSERT INTO activities (id,account_id,asset_id,activity_type,activity_date,quantity,unit_price,currency,created_at,updated_at) VALUES ('buy-{id}','acc','{id}','BUY','{activity}T12:00:00Z','1','1','USD',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)"))
+                .execute(&mut conn).unwrap();
+            let last_quote = NaiveDate::from_ymd_opt(2023, 6, 1).unwrap();
+            repo.upsert_quotes(
+                &[first_quote, last_quote]
+                    .map(|day| quote_with_source(id, day, "YAHOO", Decimal::TEN)),
+            )
+            .await
+            .unwrap();
+        }
+        drop(conn);
+        let repo = Arc::new(repo);
+        let states = Arc::new(crate::market_data::QuoteSyncStateRepository::new(
+            repo.pool.clone(),
+            repo.writer.clone(),
+        ));
+        let client = wealthfolio_core::quotes::MarketDataClient::new_with_extra(
+            Arc::new(NoSecrets),
+            vec![],
+            providers
+                .iter()
+                .map(|provider| {
+                    provider.clone() as Arc<dyn wealthfolio_market_data::MarketDataProvider>
+                })
+                .collect(),
+        )
+        .await
+        .unwrap();
+        let sync = wealthfolio_core::quotes::QuoteSyncService::new(
+            Arc::new(tokio::sync::RwLock::new(client)),
+            repo.clone(),
+            states.clone(),
+            Arc::new(crate::assets::AssetRepository::new(
+                repo.pool.clone(),
+                repo.writer.clone(),
+            )),
+            Arc::new(crate::activities::ActivityRepository::new(
+                repo.pool.clone(),
+                repo.writer.clone(),
+            )),
+        );
+        (repo, states, sync, temp)
+    }
+
+    /// A held asset whose first activity precedes its first quote gets the latest prices and
+    /// then the older ones. A failed older fetch keeps the latest prices, and a failed latest
+    /// fetch stays recorded.
+    #[tokio::test]
+    async fn incremental_sync_loads_prices_older_than_the_first_quote() {
+        use wealthfolio_core::quotes::{QuoteSyncServiceTrait, SyncMode, SyncStateStore};
+        use wealthfolio_market_data::errors::MarketDataError;
+
+        const LAST_QUOTE: NaiveDate = NaiveDate::from_ymd_opt(2023, 6, 1).unwrap();
+        fn timeout() -> MarketDataError {
+            MarketDataError::Timeout {
+                provider: "YAHOO".into(),
+            }
+        }
+        type Fail = fn(NaiveDate) -> Option<MarketDataError>;
+        // (case, provider error, requests, failed, first saved day, latest prices saved)
+        let cases: [(&str, Fail, usize, usize, &str, bool); 4] = [
+            ("both succeed", |_| None, 2, 0, "2021-11-26", true),
+            (
+                "older fetch times out",
+                |end| (end < LAST_QUOTE).then(timeout),
+                2,
+                1,
+                "2023-03-17",
+                true,
+            ),
+            (
+                "provider has no older history",
+                |end| (end < LAST_QUOTE).then_some(MarketDataError::NoDataForRange),
+                2,
+                0,
+                "2023-03-17",
+                true,
+            ),
+            (
+                "latest fetch times out",
+                |end| (end > LAST_QUOTE).then(timeout),
+                1,
+                1,
+                "2023-03-17",
+                false,
+            ),
+        ];
+        let older_activity = NaiveDate::from_ymd_opt(2022, 1, 10).unwrap();
+        let first_quote = NaiveDate::from_ymd_opt(2023, 3, 17).unwrap();
+        for (i, (name, fail, requests, failed, first_day, latest_saved)) in
+            cases.into_iter().enumerate()
+        {
+            let provider = Arc::new(DailyProvider {
+                fail: Some(fail),
+                ..Default::default()
+            });
+            // Locks are global to the process, so each case needs its own asset.
+            let id = format!("OLDER-{i}");
+            let (repo, states, sync, _temp) = sync_for_held_assets(
+                std::slice::from_ref(&provider),
+                std::slice::from_ref(&id),
+                older_activity,
+                first_quote,
+            )
+            .await;
+
+            let result = sync
+                .sync(SyncMode::Incremental, Some(vec![id.clone()]))
+                .await
+                .unwrap();
+
+            let sent = provider.requests.lock().unwrap().clone();
+            assert_eq!(sent.len(), requests, "{name}: {sent:?}");
+            assert!(sent[0].1 > LAST_QUOTE, "{name}: latest prices come first");
+            assert_eq!(result.failed, failed, "{name}");
+            let state = states.get_by_asset_id(&id).unwrap().unwrap();
+            assert_eq!(state.error_count, failed as i32, "{name}");
+            let rows = raw_rows(&repo, &id);
+            assert_eq!(rows.first().unwrap().day, first_day, "{name}");
+            assert_eq!(
+                rows.last().unwrap().day != LAST_QUOTE.to_string(),
+                latest_saved,
+                "{name}"
+            );
+        }
+    }
+
+    /// A fallback provider that answers the older fetch must not replace the latest price, nor
+    /// become the asset's provider: the next latest fetch would start from its old last quote.
+    #[tokio::test]
+    async fn a_fallback_for_older_prices_leaves_the_latest_ones_alone() {
+        use wealthfolio_core::quotes::{QuoteSyncServiceTrait, SyncMode, SyncStateStore};
+        const LAST_QUOTE: NaiveDate = NaiveDate::from_ymd_opt(2023, 6, 1).unwrap();
+        for (latest_only, first_day) in [(false, "2021-11-26"), (true, "2023-03-17")] {
+            let primary = Arc::new(DailyProvider {
+                fail: Some(|end| {
+                    (end < LAST_QUOTE)
+                        .then_some(wealthfolio_market_data::errors::MarketDataError::NoDataForRange)
+                }),
+                ..Default::default()
+            });
+            let fallback = Arc::new(DailyProvider {
+                is_fallback: true,
+                latest_only,
+                ..Default::default()
+            });
+            let id = format!("FALLBACK-{latest_only}");
+            let (repo, states, sync, _temp) = sync_for_held_assets(
+                &[primary.clone(), fallback.clone()],
+                std::slice::from_ref(&id),
+                NaiveDate::from_ymd_opt(2022, 1, 10).unwrap(),
+                NaiveDate::from_ymd_opt(2023, 3, 17).unwrap(),
+            )
+            .await;
+
+            for n in 1..=3 {
+                primary.requests.lock().unwrap().clear();
+                sync.sync(SyncMode::Incremental, None).await.unwrap();
+
+                let case = format!("latest_only={latest_only}, sync {n}");
+                assert_eq!(fallback.requests.lock().unwrap().len(), n, "{case}");
+                let rows = raw_rows(&repo, &id);
+                assert_eq!(rows[0].day, first_day, "{case}");
+                let saved_fallback = rows.iter().any(|row| row.source == "FINNHUB");
+                assert_eq!(saved_fallback, !latest_only, "{case}");
+                let state = states.get_by_asset_id(&id).unwrap().unwrap();
+                assert_eq!(state.data_source, "YAHOO", "{case}");
+                let window = primary.requests.lock().unwrap()[0];
+                assert!(
+                    window.0 > LAST_QUOTE - chrono::Duration::days(10),
+                    "{case}: {window:?}"
+                );
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn incremental_sync_runs_assets_in_parallel_and_skips_none() {
+        use wealthfolio_core::quotes::{QuoteSyncServiceTrait, SyncMode};
+        let ids: Vec<String> = (0..20).map(|i| format!("HELD-{i}")).collect();
+        // An ordinary first load asks for prices from 45 days before the activity, and its
+        // first quote can land days later. That is one request; a real gap needs two.
+        for (activity, requests) in [((2023, 5, 1), 20), ((2022, 1, 10), 40)] {
+            let provider = Arc::new(DailyProvider::default());
+            let (_repo, _states, sync, _temp) = sync_for_held_assets(
+                std::slice::from_ref(&provider),
+                &ids,
+                NaiveDate::from_ymd_opt(activity.0, activity.1, activity.2).unwrap(),
+                NaiveDate::from_ymd_opt(2023, 3, 20).unwrap(),
+            )
+            .await;
+
+            let result = sync.sync(SyncMode::Incremental, None).await.unwrap();
+
+            assert_eq!(result.skipped_reasons, vec![], "{activity:?}");
+            assert_eq!(provider.requests.lock().unwrap().len(), requests);
+            let max_in_flight = provider
+                .max_in_flight
+                .load(std::sync::atomic::Ordering::SeqCst);
+            assert!((2..=10).contains(&max_in_flight), "{max_in_flight}");
+        }
+    }
+
     #[tokio::test]
     async fn incremental_sync_resumes_only_for_active_fx_after_reconciliation() {
         use wealthfolio_core::quotes::{
@@ -1696,6 +2006,112 @@ mod tests {
         assert_eq!(rows[0].day, "2018-12-01");
         assert_eq!(rows[1].day, "2019-01-04");
         assert!(raw_rows(&repo, "EURUSD").is_empty());
+    }
+
+    /// #3072: a deleted exchange rate left its failing sync state behind, and
+    /// Health reported it under the bare asset id.
+    #[tokio::test]
+    async fn position_status_update_removes_sync_states_whose_asset_is_gone() {
+        use wealthfolio_core::quotes::{
+            QuoteService, QuoteServiceTrait, QuoteSyncState, SyncStateStore,
+        };
+        let (repo, _temp) = create_test_repository().await;
+        let mut conn = get_connection(&repo.pool).unwrap();
+        diesel::sql_query(
+            "INSERT INTO assets (id,kind,quote_mode,quote_ccy,instrument_type,instrument_symbol,is_active)
+             VALUES ('XTSUSD','FX','MARKET','USD','FX','XTS',1),
+                    ('EURUSD','FX','MARKET','USD','FX','EUR',0),
+                    ('MANUAL','INVESTMENT','MANUAL','USD','EQUITY','MAN',1),
+                    ('CLOSED','INVESTMENT','MARKET','USD','EQUITY','CLS',0)",
+        )
+        .execute(&mut conn)
+        .unwrap();
+        drop(conn);
+
+        let repo = Arc::new(repo);
+        let states = Arc::new(crate::market_data::QuoteSyncStateRepository::new(
+            repo.pool.clone(),
+            repo.writer.clone(),
+        ));
+        let assets = Arc::new(crate::assets::AssetRepository::new(
+            repo.pool.clone(),
+            repo.writer.clone(),
+        ));
+        let quotes = Arc::new(
+            QuoteService::new(
+                repo.clone(),
+                states.clone(),
+                repo.clone(),
+                assets.clone(),
+                Arc::new(crate::activities::ActivityRepository::new(
+                    repo.pool.clone(),
+                    repo.writer.clone(),
+                )),
+                Arc::new(NoSecrets),
+            )
+            .await
+            .unwrap(),
+        );
+        let asset_service =
+            wealthfolio_core::assets::AssetService::new(assets, quotes.clone()).unwrap();
+        let reported = || -> Vec<String> {
+            wealthfolio_core::health::gather_quote_sync_errors(
+                quotes.as_ref(),
+                &asset_service,
+                &HashMap::new(),
+                &HashMap::new(),
+                None,
+            )
+            .into_iter()
+            .map(|error| error.asset_id)
+            .collect::<std::collections::BTreeSet<_>>()
+            .into_iter()
+            .collect()
+        };
+
+        let closed = NaiveDate::from_ymd_opt(2024, 3, 1).unwrap();
+        for id in ["XTSUSD", "EURUSD", "MANUAL", "CLOSED"] {
+            let mut state = QuoteSyncState::new(id.into(), "YAHOO".into());
+            for _ in 0..10 {
+                state.mark_sync_failed("provider error".into());
+            }
+            if id == "CLOSED" {
+                state.mark_closed(closed);
+            }
+            states.upsert(&state).await.unwrap();
+        }
+
+        crate::fx::FxRepository::new(repo.pool.clone(), repo.writer.clone())
+            .delete_exchange_rate("XTSUSD")
+            .await
+            .unwrap();
+        assert!(states.get_by_asset_id("XTSUSD").unwrap().is_some());
+        // Health leaves it out before the cleanup has run.
+        assert_eq!(reported(), ["CLOSED", "EURUSD"]);
+
+        quotes
+            .update_position_status_from_holdings(&HashMap::new())
+            .await
+            .unwrap();
+
+        assert!(states.get_by_asset_id("XTSUSD").unwrap().is_none());
+        let kept: Vec<String> = states
+            .get_with_errors()
+            .unwrap()
+            .into_iter()
+            .map(|state| state.asset_id)
+            .collect::<std::collections::BTreeSet<_>>()
+            .into_iter()
+            .collect();
+        assert_eq!(kept, ["CLOSED", "EURUSD", "MANUAL"]);
+        assert_eq!(
+            states
+                .get_by_asset_id("CLOSED")
+                .unwrap()
+                .unwrap()
+                .position_closed_date,
+            Some(closed)
+        );
     }
 
     #[tokio::test]

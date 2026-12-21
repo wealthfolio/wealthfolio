@@ -108,9 +108,9 @@ describe("RecentActivityCard", () => {
         </MemoryRouter>,
       );
     renderCard(2);
-    expect(screen.getByRole("link", { name: "2 to review →" })).toHaveAttribute("href", href);
+    expect(screen.getByRole("link", { name: "2 to review" })).toHaveAttribute("href", href);
     renderCard(0);
-    expect(screen.getByRole("link", { name: "View all →" })).toHaveAttribute(
+    expect(screen.getByRole("link", { name: "View all" })).toHaveAttribute(
       "href",
       "/activities?tab=spending",
     );

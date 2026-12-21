@@ -241,12 +241,12 @@
     "today": "今天",
     "yesterday": "昨天",
     "recentActivity": "近期活动",
-    "viewAll": "查看全部 →",
+    "viewAll": "查看全部",
     "noRecentActivity": "没有近期活动。",
     "noPayee": "无收款方",
     "uncategorized": "未归类",
-    "reviewCount_one": "{{count}} 项待审核 →",
-    "reviewCount_other": "{{count}} 项待审核 →"
+    "reviewCount_one": "{{count}} 项待审核",
+    "reviewCount_other": "{{count}} 项待审核"
   },
   "filters": {
     "statusNeedsReview": "需要审核",
@@ -867,7 +867,7 @@
     "byCategory": "按类别",
     "previousBudgetMonth": "上一预算月份",
     "nextBudgetMonth": "下一预算月份",
-    "manage": "管理 →"
+    "manage": "管理"
   },
   "cashForm": {
     "none": "无",
@@ -964,6 +964,7 @@
     "deselectAllVisible": "取消选择所有可见交易",
     "selectAllVisible": "选择所有可见交易",
     "nameNotes": "名称 / 备注",
+    "bankDescription": "银行描述",
     "time": "时间",
     "net": "净额",
     "dayCount_one": "{{count}} 笔交易",
@@ -1007,7 +1008,7 @@
     "whereItWentView": "支出去向视图",
     "listView": "列表",
     "mapView": "地图",
-    "viewAll": "查看全部 →",
+    "viewAll": "查看全部",
     "digDeeper": "深入了解",
     "worthALook": "值得一看",
     "signalCount_one": "{{count}} 个信号",

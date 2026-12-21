@@ -1,0 +1,25 @@
+# This file contains settings for `cargo hakari`. See docs/ci-checks.md.
+# https://docs.rs/cargo-hakari/latest/cargo_hakari/config
+
+hakari-package = "workspace-hack"
+workspace-hack-line-style = "workspace-dotted"
+
+# Format version for hakari's output. Version 4 requires cargo-hakari 0.9.22 or above.
+dep-format-version = "4"
+resolver = "2"
+
+# Where most local builds run. Features that only other platforms turn on are not unified.
+platforms = ["aarch64-apple-darwin"]
+
+[final-excludes]
+# Its runtime dependencies are a closed list (docs/architecture/portfolio-engine.md).
+workspace-members = ["wealthfolio-portfolio-engine"]
+# Keep desktop-only (Tauri/GUI) crates out, so the web server never builds them.
+third-party = [
+    { name = "tauri" }, { name = "tauri-runtime" }, { name = "tauri-runtime-wry" },
+    { name = "tauri-utils" }, { name = "tauri-macros" }, { name = "tauri-codegen" },
+    { name = "wry" }, { name = "tao" }, { name = "muda" }, { name = "insta" },
+    { name = "block2" }, { name = "objc2" }, { name = "objc2-app-kit" },
+    { name = "objc2-core-foundation" }, { name = "objc2-foundation" },
+    { name = "objc2-uniform-type-identifiers" },
+]

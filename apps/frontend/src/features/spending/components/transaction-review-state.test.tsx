@@ -208,6 +208,20 @@ describe("running balance", () => {
 
     expect(screen.getByText(/Balance/)).toHaveTextContent("Balance $850.00");
   });
+
+  it("leaves the balance off a card when it is turned off", () => {
+    render(
+      <TransactionCard
+        row={toRowVM(activity(balanced), new Map())}
+        selectionMode={false}
+        {...shared}
+        showBalance={false}
+      />,
+      { wrapper: withProviders },
+    );
+
+    expect(screen.queryByText(/Balance/)).not.toBeInTheDocument();
+  });
 });
 
 describe("no notes", () => {

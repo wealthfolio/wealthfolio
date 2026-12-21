@@ -242,12 +242,12 @@
     "today": "Today",
     "yesterday": "Yesterday",
     "recentActivity": "Recent activity",
-    "viewAll": "View all →",
+    "viewAll": "View all",
     "noRecentActivity": "No recent activity.",
     "noPayee": "No payee",
     "uncategorized": "Uncategorized",
-    "reviewCount_one": "{{count}} to review →",
-    "reviewCount_other": "{{count}} to review →"
+    "reviewCount_one": "{{count}} to review",
+    "reviewCount_other": "{{count}} to review"
   },
   "filters": {
     "statusNeedsReview": "Needs review",
@@ -874,7 +874,7 @@
     "byCategory": "By category",
     "previousBudgetMonth": "Previous budget month",
     "nextBudgetMonth": "Next budget month",
-    "manage": "Manage →"
+    "manage": "Manage"
   },
   "cashForm": {
     "none": "None",
@@ -971,6 +971,7 @@
     "deselectAllVisible": "Deselect all visible transactions",
     "selectAllVisible": "Select all visible transactions",
     "nameNotes": "Name / Notes",
+    "bankDescription": "Bank description",
     "time": "Time",
     "net": "Net",
     "dayCount_one": "{{count}} transaction",
@@ -1014,7 +1015,7 @@
     "whereItWentView": "Where it went view",
     "listView": "List",
     "mapView": "Map",
-    "viewAll": "View all →",
+    "viewAll": "View all",
     "digDeeper": "Dig deeper",
     "worthALook": "Worth a look",
     "signalCount_one": "{{count}} signal",

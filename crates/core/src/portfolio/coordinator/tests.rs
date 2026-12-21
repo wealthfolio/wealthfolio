@@ -879,6 +879,187 @@ fn normalized_lots(mut rows: Vec<crate::lots::LotRecord>) -> Vec<crate::lots::Lo
     rows
 }
 
+/// A calculated snapshot's day, its positions (asset, quantity, average
+/// cost, cost basis) and its cash.
+type SnapshotRow = (
+    chrono::NaiveDate,
+    Vec<(String, Decimal, Decimal, Decimal)>,
+    String,
+);
+
+/// An account's calculated snapshots as the readers see them: each day's
+/// positions (closed ones included) and cash, without write stamps.
+fn normalized_snapshots(h: &Harness, account: &str) -> Vec<SnapshotRow> {
+    let mut rows: Vec<_> = h
+        .snapshot_repo
+        .get_snapshots_by_account(account, None, None)
+        .unwrap()
+        .into_iter()
+        .filter(|s| s.source == SnapshotSource::Calculated)
+        .map(|s| {
+            let mut positions: Vec<_> = s
+                .positions
+                .values()
+                .map(|p| {
+                    (
+                        p.asset_id.clone(),
+                        p.quantity,
+                        p.average_cost,
+                        p.total_cost_basis,
+                    )
+                })
+                .collect();
+            positions.sort_by(|a, b| a.0.cmp(&b.0));
+            let cash: BTreeMap<_, _> = s.cash_balances.into_iter().collect();
+            (s.snapshot_date, positions, format!("{cash:?}"))
+        })
+        .collect();
+    rows.sort_by_key(|row| row.0);
+    rows
+}
+
+/// The assets an account's calculated snapshots hold at quantity zero, by
+/// day: only the latest snapshot keeps the positions the account closed.
+fn closed_positions_by_day(h: &Harness, account: &str) -> Vec<(chrono::NaiveDate, Vec<String>)> {
+    normalized_snapshots(h, account)
+        .into_iter()
+        .map(|(day, positions, _)| {
+            (
+                day,
+                positions
+                    .into_iter()
+                    .filter(|p| p.1.is_zero())
+                    .map(|p| p.0)
+                    .collect::<Vec<_>>(),
+            )
+        })
+        .filter(|(_, closed)| !closed.is_empty())
+        .collect()
+}
+
+fn day(text: &str) -> chrono::NaiveDate {
+    text.parse().unwrap()
+}
+
+/// Issue #3049: a closed position stays in the account's state at quantity
+/// zero, and every later snapshot used to carry it. Only the latest snapshot
+/// keeps it now, through a full run, a later activity appended after that
+/// snapshot, its deletion, and a price revalue that reads the stored
+/// snapshots, and every step still equals a fresh run that values from the
+/// kernel's own keyframes.
+#[tokio::test]
+async fn only_the_latest_snapshot_keeps_closed_positions() {
+    // NOM-TRADE-01 buys MSFT on 01-03 and 01-06 and sells all of it by 01-13.
+    let mut facts = scenario("NOM-TRADE-01").facts();
+    let account = facts.accounts[0].id.clone();
+    let deposit = facts
+        .activities
+        .iter()
+        .find(|a| a.activity_type == "DEPOSIT")
+        .expect("deposit")
+        .clone();
+    let mut later_deposit = deposit.clone();
+    later_deposit.id = "dep-later".to_string();
+    later_deposit.amount = Some(dec!(100));
+    later_deposit.activity_date = "2025-01-14T10:00:00Z".parse().unwrap();
+    facts.activities.push(later_deposit);
+    let mut reopen = facts
+        .activities
+        .iter()
+        .find(|a| a.id == "buy-1")
+        .expect("buy")
+        .clone();
+    reopen.id = "buy-reopen".to_string();
+    reopen.quantity = Some(dec!(2));
+    reopen.unit_price = Some(dec!(130));
+    reopen.amount = Some(dec!(265));
+    reopen.activity_date = "2025-01-16T10:00:00Z".parse().unwrap();
+    // The lot double only links lots to the activities it was built with:
+    // build it with the reopening, which arrives later.
+    let mut known = facts.clone();
+    known.activities.push(reopen.clone());
+    let live = harness(known).await;
+    live.activity_repo
+        .apply(Vec::new(), Vec::new(), std::slice::from_ref(&reopen.id));
+    live.coordinator
+        .run_job(request(), &SilentObserver)
+        .await
+        .unwrap();
+    assert_eq!(
+        closed_positions_by_day(&live, &account),
+        vec![(day("2025-01-14"), vec!["msft".to_string()])],
+        "full run: only the latest snapshot lists the closed position"
+    );
+    assert_matches_a_fresh_rebuild(&live, &facts, "full run").await;
+
+    // A price of the closed position's last days revalues from stored rows,
+    // which no longer list it on 01-13: the values match a fresh fold.
+    let first_run = crate::utils::clock::now();
+    crate::utils::clock::set_frozen(first_run + chrono::Duration::hours(1));
+    let template = facts.quotes[0].clone();
+    let quote = Quote {
+        id: "msft-0110".to_string(),
+        timestamp: "2025-01-10T00:00:00Z".parse().unwrap(),
+        close: dec!(121),
+        ..template
+    };
+    live.add_quotes(vec![quote.clone()]);
+    let report = live
+        .coordinator
+        .try_update_all(MarketSyncMode::None, &SilentObserver)
+        .await
+        .unwrap();
+    assert_eq!(
+        plan_of(&report, &account),
+        Some(RebuildPlan::Revalue {
+            from: day("2025-01-10")
+        })
+    );
+    facts.quotes.push(quote);
+    assert_matches_a_fresh_rebuild(&live, &facts, "revalue").await;
+
+    // Reopening two days after the latest snapshot writes from 01-15: the
+    // 01-14 snapshot is no longer the latest and drops the closed position.
+    let before = facts.activities.clone();
+    facts.activities.push(reopen.clone());
+    live.change_activities(vec![reopen.clone()], Vec::new(), &[], &before);
+    let report = live
+        .coordinator
+        .try_update_all(MarketSyncMode::None, &SilentObserver)
+        .await
+        .unwrap();
+    assert_eq!(
+        plan_of(&report, &account),
+        Some(RebuildPlan::Refold {
+            from: day("2025-01-15")
+        })
+    );
+    assert_eq!(closed_positions_by_day(&live, &account), Vec::new());
+    let latest = normalized_snapshots(&live, &account).pop().unwrap();
+    assert_eq!(latest.0, day("2025-01-16"));
+    assert_eq!(latest.1[0].0, "msft");
+    assert_eq!(latest.1[0].1, dec!(2), "reopened");
+    assert_matches_a_fresh_rebuild(&live, &facts, "reopened").await;
+
+    // Deleting the reopening leaves 01-14 the latest snapshot again: it gets
+    // the closed position back.
+    let before = facts.activities.clone();
+    facts.activities.retain(|a| a.id != reopen.id);
+    live.change_activities(Vec::new(), Vec::new(), &[reopen.id.clone()], &before);
+    let report = live
+        .coordinator
+        .try_update_all(MarketSyncMode::None, &SilentObserver)
+        .await
+        .unwrap();
+    assert!(report.failures.is_empty(), "{:?}", report.failures);
+    assert_eq!(
+        closed_positions_by_day(&live, &account),
+        vec![(day("2025-01-14"), vec!["msft".to_string()])],
+        "reopening deleted"
+    );
+    assert_matches_a_fresh_rebuild(&live, &facts, "reopening deleted").await;
+}
+
 /// LIFE fixtures: after every lifecycle step (appends, backdated edits,
 /// deletions, quote backfills, a new day) the incrementally maintained
 /// projection must equal a fresh run over the same facts.
@@ -973,6 +1154,12 @@ async fn lifecycle_steps_match_a_fresh_rebuild() {
                     normalized_valuations(live.rows(&account.id)),
                     normalized_valuations(fresh.rows(&account.id)),
                     "{label}: valuations of {}",
+                    account.id
+                );
+                assert_eq!(
+                    normalized_snapshots(&live, &account.id),
+                    normalized_snapshots(&fresh, &account.id),
+                    "{label}: snapshots of {}",
                     account.id
                 );
                 let incremental = live
@@ -1521,6 +1708,12 @@ async fn assert_matches_a_fresh_rebuild(live: &Harness, facts: &ScenarioFacts, l
             normalized_valuations(live.rows(&account.id)),
             normalized_valuations(fresh.rows(&account.id)),
             "{label}: valuations of {}",
+            account.id
+        );
+        assert_eq!(
+            normalized_snapshots(live, &account.id),
+            normalized_snapshots(&fresh, &account.id),
+            "{label}: snapshots of {}",
             account.id
         );
         let incremental = live

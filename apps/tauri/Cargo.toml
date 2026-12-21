@@ -70,6 +70,9 @@ name = "wealthfolio_app_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
 
 [target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
+workspace-hack = { workspace = true }
+# Only to keep library events out of the log file; see `desktop::silence_tracing`.
+tracing = { version = "0.1", default-features = false, features = ["std"] }
 tauri-plugin-updater = "2"
 tauri-plugin-window-state = "2"
 tauri-plugin-single-instance = { version = "2", features = ["deep-link"] }

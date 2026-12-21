@@ -4,6 +4,8 @@ import { usePortfolioAllocations } from "@/hooks/use-portfolio-allocations";
 import { useIsMobileViewport } from "@/hooks/use-platform";
 import { getNetWorthCategoryLabel } from "@/lib/net-worth-category-label";
 import { useSettingsContext } from "@/lib/settings-provider";
+import { localizeAllocation } from "@/lib/taxonomy-labels";
+import type { AccountScope } from "@/lib/types";
 import { formatDateISO, parseLocalDate } from "@/lib/utils";
 import Balance from "@/pages/dashboard/balance";
 import { AllocationDetailSheet } from "@/pages/holdings/components/allocation-detail-sheet";
@@ -204,10 +206,32 @@ export function NetWorthContent() {
   // Breakdown row → detail drawer. Investments open the existing asset-class
   // allocation sheet; every other row opens the category detail sheet.
   const [selected, setSelected] = useState<SelectedCategory | null>(null);
-  const { allocations } = usePortfolioAllocations({ type: "all" });
+  // The account the investments drawer is for, kept while the drawer closes.
+  const [investmentAccount, setInvestmentAccount] = useState<{ id: string; name: string }>();
+  const investmentAccountId = investmentAccount?.id;
+  const investmentScope = useMemo<AccountScope>(
+    () =>
+      investmentAccountId ? { type: "account", accountId: investmentAccountId } : { type: "all" },
+    [investmentAccountId],
+  );
+  const {
+    allocations,
+    isLoading: allocationsLoading,
+    isError: allocationsFailed,
+    refetch: refetchAllocations,
+  } = usePortfolioAllocations(investmentScope);
+  const handleSelect = (next: SelectedCategory) => {
+    if (next.isInvestment) {
+      setInvestmentAccount(next.accountId ? { id: next.accountId, name: next.name } : undefined);
+    }
+    setSelected(next);
+  };
   const investmentsAlloc = useMemo(
-    () => investmentAllocation(allocations?.assetClasses),
-    [allocations],
+    () =>
+      investmentAllocation(
+        allocations?.assetClasses && localizeAllocation(t, allocations.assetClasses),
+      ),
+    [allocations, t],
   );
   const investmentSheetOpen = !!selected && selected.isInvestment;
   const categorySheetOpen = !!selected && !selected.isInvestment;
@@ -348,7 +372,8 @@ export function NetWorthContent() {
               </p>
             </div>
           )}
-          {historyData && historyData.length > 0 && (
+          {/* A custom period without data still needs the way back to a preset. */}
+          {(!!historyData?.length || periodCode === null) && (
             <div className="flex w-full justify-center">
               <div className="pointer-events-auto relative z-20 flex w-full max-w-screen-sm min-w-0 items-center justify-center gap-1.5 pe-4 sm:max-w-screen-md md:max-w-2xl md:pe-0 lg:max-w-3xl">
                 <IntervalSelector
@@ -377,7 +402,8 @@ export function NetWorthContent() {
 
         {/* Content section */}
         <div className="grow px-4 pt-14 pb-[var(--mobile-nav-total-offset)] md:px-6 md:pt-12 md:pb-6 lg:px-10 lg:pt-14 lg:pb-8">
-          <div className="grid grid-cols-1 gap-8 lg:grid-cols-3 lg:gap-12">
+          {/* Phones clip every grid sideways (globals.css), which cuts the cards' shadow. */}
+          <div className="grid grid-cols-1 gap-8 overflow-visible! lg:grid-cols-3 lg:gap-12">
             {/* Left column: Breakdown */}
             <div className="lg:col-span-2">
               {isLoading || isHistoryLoading ? (
@@ -398,7 +424,7 @@ export function NetWorthContent() {
                   currency={currency}
                   periodLabel={periodLabel}
                   isIncomplete={!isValuationComplete(netWorthData?.valueStatus)}
-                  onSelect={setSelected}
+                  onSelect={handleSelect}
                 />
               ) : (
                 <div
@@ -450,7 +476,11 @@ export function NetWorthContent() {
           if (!open) setSelected(null);
         }}
         allocation={investmentsAlloc}
-        accountFilter={{ type: "all" }}
+        accountFilter={investmentScope}
+        title={investmentAccount?.name}
+        isLoading={allocationsLoading}
+        isError={allocationsFailed}
+        onRetry={() => void refetchAllocations()}
         baseCurrency={currency}
       />
       <CategoryDetailSheet
