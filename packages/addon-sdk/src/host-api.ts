@@ -294,8 +294,16 @@ export interface ActivitiesAPI {
  * A cash dividend event returned by a market data provider.
  */
 export interface DividendEvent {
+  /** Cash paid per share, in `currency`. */
   amount: number;
   date: number; // unix seconds
+  /**
+   * Currency of `amount`. When the provider names it and `quoteCcy` (or the
+   * exchange's currency) is another unit of the same currency, `amount` is
+   * converted to `quoteCcy`: a London dividend Yahoo states in pence comes
+   * back in GBP for `quoteCcy: 'GBP'`. Absent when the provider does not say.
+   */
+  currency?: string;
 }
 
 export interface FetchDividendsOptions {
