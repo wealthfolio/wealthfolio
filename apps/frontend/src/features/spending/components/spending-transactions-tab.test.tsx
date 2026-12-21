@@ -959,8 +959,30 @@ describe("SpendingTransactionsTab approve", () => {
     options.onError(error, rows);
 
     expect(mocks.toastError).toHaveBeenCalledExactlyOnceWith("spending:txTab.approveFailedCount", {
-      description: "Activity changed",
+      description: "-> Revolut (EUR): Activity changed",
     });
+  });
+
+  // One refused row stops them all, so the message has to say which.
+  it("names the refused rows, and gives each reason once", async () => {
+    const reason = "TAX activities are not supported for credit card accounts";
+    const named = (id: string, texts: object) => {
+      const row = reviewRow(id, ActivityStatus.DRAFT);
+      row.activity = { ...row.activity, notes: undefined, ...texts };
+      return row;
+    };
+    mocks.saveActivities.mockResolvedValue({
+      errors: ["tax-1", "tax-2"].map((id) => ({ id, action: "update", message: reason })),
+    });
+    const { options } = mount();
+
+    await expect(
+      options.mutationFn([
+        named("fine-1", { description: "GROCER 12" }),
+        named("tax-1", { description: "CARD TAX 0412" }),
+        named("tax-2", { description: "TAX 88", payee: { id: "p-1", name: "City Office" } }),
+      ]),
+    ).rejects.toThrow(new Error(`CARD TAX 0412, City Office: ${reason}`));
   });
 
   it("leaves out a row with no amount, and approves the rest", async () => {

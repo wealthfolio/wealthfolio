@@ -18,7 +18,7 @@ import type { DateRange } from "react-day-picker";
 
 import { deleteActivity, saveActivities, updateActivity } from "@/adapters";
 import { chargeLinesForCopy } from "@/lib/activity-charges";
-import { localizeActivityTypeName } from "@/lib/activity-utils";
+import { activityTexts, localizeActivityTypeName } from "@/lib/activity-utils";
 import { generateId } from "@/lib/id";
 import { useAccounts } from "@/hooks/use-accounts";
 import { useIsCompactTableViewport, useIsMobileViewport } from "@/hooks/use-platform";
@@ -850,7 +850,24 @@ export const SpendingTransactionsTab = forwardRef<SpendingTransactionsTabHandle>
           })),
         );
         const { errors } = await saveActivities({ updates });
-        if (errors.length > 0) throw new Error(errors.map((e) => e.message).join("; "));
+        if (errors.length === 0) return;
+        // One refused row stops them all, so say which: each reason once, with
+        // the titles of the first rows it applies to.
+        const titles = new Map<string, string[]>();
+        for (const { id, message } of errors) {
+          const refused = approved.find((row) => row.activity.id === id)?.activity;
+          const texts = activityTexts(refused?.description, refused?.notes);
+          const title = refused && (refused.payee?.name || texts.description || texts.note);
+          titles.set(message, [...(titles.get(message) ?? []), ...(title ? [title] : [])]);
+        }
+        throw new Error(
+          [...titles]
+            .map(([message, names]) => {
+              const shown = names.slice(0, 3).join(", ") + (names.length > 3 ? "…" : "");
+              return shown ? `${shown}: ${message}` : message;
+            })
+            .join("; "),
+        );
       },
       onError: (error: unknown, approved) => {
         if (!isActivityEditCancelled(error))
@@ -875,8 +892,8 @@ export const SpendingTransactionsTab = forwardRef<SpendingTransactionsTabHandle>
         qc.invalidateQueries({ queryKey: [QueryKeys.ACTIVITY_DATA] });
       },
     });
-    // A row without its amount cannot be posted, so it is left out and named,
-    // as in the grid, rather than failing the rows approved with it.
+    // A row without its amount cannot be posted, so it is left out with a
+    // message, as in the grid, rather than failing the rows approved with it.
     const approveRows = (reviewRows: TransactionRowVM[]) => {
       const approvable = reviewRows.filter(({ activity: a }) =>
         hasFinalCashAmountForApproval({
