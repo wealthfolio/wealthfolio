@@ -35,13 +35,16 @@ export function RowPreview({
   const { t } = useTranslation();
   const accountId = selected.isLiability ? cardAccountId(selected.key) : null;
   const {
-    data: transactions = [],
+    data: loadedTransactions,
     isLoading,
     isError,
   } = usePeriodTransactions(accountId ? selected.key : null, dateFrom, dateTo);
 
   const children = [...selected.children].sort((a, b) => b.value - a.value);
+  const transactions = loadedTransactions ?? [];
   const total = accountId ? transactions.length : children.length;
+  // Without the list, after a failed load or before it arrives, there is no count to show.
+  const isCounted = !accountId || loadedTransactions !== undefined;
 
   return (
     <div
@@ -99,7 +102,9 @@ export function RowPreview({
           onClick={onViewAll}
           className="text-muted-foreground hover:text-foreground mt-1 inline-flex items-center gap-1 text-xs underline-offset-4 hover:underline"
         >
-          {t("insights:networth.row_preview.view_all", { count: total })}
+          {isCounted
+            ? t("insights:networth.row_preview.view_all", { count: total })
+            : t("dashboard:view_all")}
           <Icons.ChevronRight className="h-3 w-3 rtl:rotate-180" aria-hidden />
         </button>
       )}
