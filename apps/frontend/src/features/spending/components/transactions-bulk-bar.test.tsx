@@ -3,7 +3,7 @@ import type { ReactNode } from "react";
 import { describe, expect, it, vi } from "vitest";
 
 import { render, screen } from "@/test/render";
-import { TransactionsBulkBar } from "./transactions-bulk-bar";
+import { TransactionsBulkBar, TransactionsPhoneBulkBar } from "./transactions-bulk-bar";
 
 // The pickers load their own data; only their triggers matter here.
 vi.mock("./payee-picker", () => ({
@@ -47,5 +47,56 @@ describe("TransactionsBulkBar", () => {
     renderBar(0);
 
     expect(screen.queryByRole("button", { name: /approve/i })).not.toBeInTheDocument();
+  });
+});
+
+describe("TransactionsPhoneBulkBar", () => {
+  function renderPhoneBar(selectedCount: number) {
+    const handlers = { onDelete: vi.fn(), onDone: vi.fn(), onToggleSelectAll: vi.fn() };
+    render(
+      <TransactionsPhoneBulkBar
+        selectedCount={selectedCount}
+        net={{
+          converted: null,
+          byCurrency: selectedCount ? [{ currency: "USD", amount: -20 }] : [],
+        }}
+        categoryScope={null}
+        onCategorize={vi.fn()}
+        onTagEvent={vi.fn()}
+        onSetPayee={vi.fn()}
+        allSelected={false}
+        {...handlers}
+      />,
+    );
+    return handlers;
+  }
+
+  it("waits for a selection, and can be left without one", async () => {
+    const user = userEvent.setup();
+    const { onDone, onToggleSelectAll } = renderPhoneBar(0);
+
+    await user.click(screen.getByText("Select All"));
+    expect(onToggleSelectAll).toHaveBeenCalledOnce();
+    for (const name of ["Categorize", "Set payee", "Tag event", "Delete"]) {
+      expect(screen.getByRole("button", { name })).toBeDisabled();
+    }
+    await user.click(screen.getByRole("button", { name: "Done" }));
+    expect(onDone).toHaveBeenCalledOnce();
+  });
+
+  it("says why a mixed selection cannot be categorized", () => {
+    renderPhoneBar(2);
+    expect(screen.getByRole("button", { name: "Categorize" })).toBeDisabled();
+    expect(screen.getByText(/^To categorize, select only/)).toBeInTheDocument();
+  });
+
+  it("acts on the selection and shows what it adds up to", async () => {
+    const user = userEvent.setup();
+    const { onDelete } = renderPhoneBar(2);
+
+    expect(screen.getByText("2 selected")).toBeInTheDocument();
+    expect(screen.getByText("Selected net")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Delete" }));
+    expect(onDelete).toHaveBeenCalledOnce();
   });
 });

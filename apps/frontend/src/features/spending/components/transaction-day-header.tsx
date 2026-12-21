@@ -2,9 +2,11 @@ import { memo, type Ref } from "react";
 import { useTranslation } from "react-i18next";
 
 import { SELECTION_SLOT } from "@/lib/hover-slot";
+import { cn } from "@/lib/utils";
 import { DayHeaderRow, DayHeading } from "@/components/day-header";
 import { Checkbox, PrivacyAmount, TableCell, useDateFormatting } from "@wealthfolio/ui";
 
+import { useShortDayLabel } from "../hooks/use-short-day-label";
 import type { TransactionDayGroup } from "../lib/transactions-helpers";
 
 /** The day's date, formatted in the app timezone the rows were bucketed by. */
@@ -35,8 +37,11 @@ function DayNet({ group }: { group: TransactionDayGroup }) {
   return (
     <span className="text-muted-foreground text-xs whitespace-nowrap tabular-nums">
       <span className="sr-only">{t("spending:txTab.net")}</span>
-      {group.net.amount < 0 ? "-" : "+"}
-      <PrivacyAmount value={Math.abs(group.net.amount)} currency={group.net.currency} />
+      {/* In a right-to-left page the sign stays in front of its amount. */}
+      <bdi>
+        {group.net.amount < 0 ? "-" : "+"}
+        <PrivacyAmount value={Math.abs(group.net.amount)} currency={group.net.currency} />
+      </bdi>
     </span>
   );
 }
@@ -112,22 +117,25 @@ function TransactionDayHeaderImpl({
 
 export const TransactionDayHeader = memo(TransactionDayHeaderImpl);
 
-function TransactionDayHeadingImpl({ group, appTimezone, isPartial }: TransactionDayHeaderProps) {
-  const { t } = useTranslation();
-  const label = useDayLabel(group, appTimezone);
+function TransactionDayHeadingImpl({
+  group,
+  appTimezone,
+  isPartial,
+  isFirst = false,
+}: Pick<TransactionDayHeaderProps, "group" | "appTimezone" | "isPartial"> & {
+  /** The list's first day, which needs no gap from a day before it. */
+  isFirst?: boolean;
+}) {
+  const dayLabel = useShortDayLabel(appTimezone);
 
   return (
-    // No per-day checkbox here: it sat left of the cards' own checkboxes rather
+    // No per-day checkbox here: it sat left of the rows' own checkboxes rather
     // than in line with them, and selecting a whole day is already covered by
     // the list's select-all control.
-    <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 px-1 pt-2">
-      <DayHeading
-        label={label}
-        count={group.items.length}
-        isPartial={isPartial}
-        countLabel={(count) => t("spending:txTab.dayCount", { count })}
-        muted
-      />
+    <div className={cn("flex items-baseline gap-2 px-3 pb-1.5", !isFirst && "pt-4")}>
+      <span className="text-foreground text-xs font-medium whitespace-nowrap">
+        {dayLabel(group.key)}
+      </span>
       <span className="ms-auto">{!isPartial && <DayNet group={group} />}</span>
     </div>
   );

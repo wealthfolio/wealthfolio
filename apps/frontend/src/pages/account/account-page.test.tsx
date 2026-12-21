@@ -137,6 +137,10 @@ vi.mock("@/pages/activity/components/mobile-forms/mobile-activity-form", () => (
   MobileActivityForm: () => <div>mobile-activity-form</div>,
 }));
 
+vi.mock("@/pages/activity/hooks/use-activity-list-display", () => ({
+  useActivityListDisplay: () => [{ account: true, price: false }, vi.fn()],
+}));
+
 vi.mock("@/pages/activity/hooks/use-activity-action-dialogs", () => ({
   useActivityActionDialogs: () => ({
     selectedActivity: undefined,
@@ -817,6 +821,13 @@ describe("AccountPage", () => {
       expect(screen.queryByTestId("spending-list")).not.toBeInTheDocument();
       expect(lastSearch()).toMatchObject({ filters: { accountIds: ["account-1"] } });
       expect(mockActivityTable).toHaveBeenCalled();
+    });
+
+    it("tells the activity table the account's type, which signs a card's interest", () => {
+      mockSpendingAccount(AccountType.CREDIT_CARD);
+      render(<AccountPage />);
+      const { accountTypeById } = mockActivityTable.mock.lastCall![0];
+      expect(accountTypeById?.get("account-1")).toBe("CREDIT_CARD");
     });
 
     it.each([

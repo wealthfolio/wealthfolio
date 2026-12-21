@@ -80,6 +80,7 @@ import ActivityTableMobile from "@/pages/activity/components/activity-table/acti
 import { BulkHoldingsModal } from "@/pages/activity/components/forms/bulk-holdings-modal";
 import { MobileActivityForm } from "@/pages/activity/components/mobile-forms/mobile-activity-form";
 import { useActivityActionDialogs } from "@/pages/activity/hooks/use-activity-action-dialogs";
+import { useActivityListDisplay } from "@/pages/activity/hooks/use-activity-list-display";
 import { isConversionActivity } from "@/pages/activity/utils/conversion-counterpart";
 import { useActivitySearch } from "@/pages/activity/hooks/use-activity-search";
 import { PortfolioUpdateTrigger } from "@/pages/dashboard/portfolio-update-trigger";
@@ -188,6 +189,7 @@ const AccountPage = () => {
   const navigate = useNavigate();
   const goBack = useBackNavigation();
   const isMobile = useIsMobileViewport();
+  const [activityListDisplay] = useActivityListDisplay();
   const [selectedIntervalCode, setSelectedIntervalCode] =
     useState<TimePeriod>(INITIAL_INTERVAL_CODE);
   const todayISO = formatZonedDateKey(new Date(), appTimezone);
@@ -228,6 +230,11 @@ const AccountPage = () => {
   const { accounts, isLoading: isAccountsLoading } = useAccounts({ filterActive: false });
   const account = useMemo(() => accounts.find((acc) => acc.id === id), [accounts, id]);
   const brokerLogos = useBrokerLogos();
+  // Interest on a credit card is a charge, not income.
+  const accountTypeById = useMemo(
+    () => new Map(accounts.map((acc) => [acc.id, acc.accountType])),
+    [accounts],
+  );
   const isLiabilityAccount = isLiabilityAccountType(account?.accountType);
   const isCashOnlyAccount = account?.accountType === AccountType.CASH || isLiabilityAccount;
   const supportsPerformance = accountSupportsPurpose(account, AccountPurpose.PERFORMANCE);
@@ -759,6 +766,8 @@ const AccountPage = () => {
         activities={accountActivitiesSearch.data}
         isLoading={accountActivitiesSearch.isLoading}
         isCompactView={true}
+        display={activityListDisplay}
+        accountTypeById={accountTypeById}
         groupByDay={isActivitiesDateOrder}
         handleEdit={handleActivityEdit}
         handleDelete={handleActivityDelete}
@@ -784,6 +793,7 @@ const AccountPage = () => {
         isLoading={accountActivitiesSearch.isLoading}
         sorting={accountActivitiesSorting}
         onSortingChange={setAccountActivitiesSorting}
+        accountTypeById={accountTypeById}
         groupByDay={isActivitiesDateOrder}
         handleEdit={handleActivityEdit}
         handleDelete={handleActivityDelete}

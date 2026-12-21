@@ -182,7 +182,7 @@
     "selectedCount_one": "已選取 {{count}} 筆",
     "selectedCount_other": "已選取 {{count}} 筆",
     "categorize": "歸類",
-    "categorizeHint": "請從同一個非中性現金流群組中選取要歸類的交易",
+    "categorizeHint": "若要歸類，請只選取支出、只選取收入或只選取儲蓄",
     "tagEvent": "標記事件",
     "deselect": "取消選取交易",
     "select": "選取交易",

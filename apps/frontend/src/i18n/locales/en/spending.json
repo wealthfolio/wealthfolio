@@ -182,7 +182,7 @@
     "selectedCount_one": "{{count}} selected",
     "selectedCount_other": "{{count}} selected",
     "categorize": "Categorize",
-    "categorizeHint": "Select transactions from one non-neutral cash-flow bucket to categorize",
+    "categorizeHint": "To categorize, select only spending, only income or only saving",
     "tagEvent": "Tag event",
     "deselect": "Deselect transaction",
     "select": "Select transaction",
