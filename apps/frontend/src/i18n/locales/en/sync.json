@@ -66,7 +66,7 @@
   "orphaned": {
     "restoreTitle": "Use This Device to Restore Sync",
     "restoreDescription": "No other connected device is available. We'll restart sync using the data already on this device.",
-    "confirmDescription": "We'll restart sync using the data already on this device.",
+    "confirmDescription": "We'll restart sync using the data already on this device. Your saved backups are kept, but devices without backup access may need your recovery code.",
     "restarting": "Restarting..."
   },
   "untrusted": {
@@ -109,7 +109,7 @@
   },
   "reinit": {
     "title": "Set up sync again from this device?",
-    "description": "We'll keep the data on this device and use it to restart sync. Other connected devices may need to be connected again.",
+    "description": "We'll restart sync using the data on this device. Other devices will need to be linked again. Your saved backups are kept, but devices without backup access may need your recovery code.",
     "notNow": "Not now",
     "continue": "Continue"
   },
@@ -129,7 +129,7 @@
   "unpairDialog": {
     "titleLast": "Unpair your last device?",
     "title": "Unpair device?",
-    "descriptionLast": "This is your only connected device. You'll need to connect a device again to continue syncing your data.",
+    "descriptionLast": "This is your only connected device. Unpairing resets sync for your account and clears trusted cloud backup access (your local data and saved backups are kept). You'll need to set up sync again to continue syncing.",
     "description": "This will remove \"{{name}}\" from your account. The device will need to be connected again to sync data.",
     "unpairing": "Unpairing...",
     "unpair": "Unpair"
@@ -347,10 +347,7 @@
   },
   "troubleshooting": {
     "heading": "If sync can't be fixed",
-    "description": "Use these options if support asks for a report or if you need to restart sync from scratch.",
-    "uploadFreshCopy": "Upload fresh copy",
-    "resetSync": "Reset sync on this account",
-    "resetConfirmTitle": "Reset sync on this account?",
-    "resetConfirmDescription": "This disconnects all devices from sync so you can start fresh. Your local data on this device will not be deleted."
+    "description": "Use these options if support asks for a report or if another device needs a fresh snapshot.",
+    "uploadFreshCopy": "Upload fresh copy"
   }
 }

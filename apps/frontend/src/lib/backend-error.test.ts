@@ -23,6 +23,12 @@ afterEach(async () => {
 });
 
 describe("public backend errors", () => {
+  it("preserves pending account performance across HTTP and Tauri errors", () => {
+    const code = "ACCOUNT_PERFORMANCE_PENDING";
+    expect(backendError({ errorCode: code })?.errorCode).toBe(code);
+    expect(backendError(code)?.errorCode).toBe(code);
+  });
+
   it.each([
     ["SECRET_TOO_LARGE", "secretTooLarge"],
     ["SECRET_STORE_UNAVAILABLE", "secretStoreUnavailable"],
@@ -63,6 +69,25 @@ describe("public backend errors", () => {
       expect(backendError(`${privateMessage}: ${code}`)).toBeUndefined();
     },
   );
+
+  it.each([
+    "SYNC_PAIRING_SESSION_INVALID",
+    "SYNC_PAIRING_SESSION_EXPIRED",
+    "SYNC_IDENTITY_CHANGED",
+  ])("preserves reviewed pairing control codes without private suffixes (%s)", (code) => {
+    for (const payload of [
+      `${code}: ${privateMessage}`,
+      new Error(`${code}: ${privateMessage}`),
+      { errorCode: code, message: privateMessage },
+    ]) {
+      const error = backendError(payload);
+      expect(error?.errorCode).toBe(code);
+      expect(String(error)).not.toContain("FAKE-KEY");
+      expect(JSON.stringify(error)).not.toContain("/private");
+    }
+    expect(backendError(`${code}_OTHER: ${privateMessage}`)).toBeUndefined();
+    expect(backendError(`${privateMessage}: ${code}`)).toBeUndefined();
+  });
 
   it.each(["custom_provider_code_reserved", "custom_provider_in_use"])(
     "translates actionable validation without interpolating data (%s)",

@@ -77,6 +77,62 @@ const FORMATTING_REGION_LOCALES: Record<Exclude<FormattingRegionSetting, "system
 export interface PercentFormatOptions {
   digits?: number;
   signDisplay?: "auto" | "always" | "exceptZero" | "never";
+  /**
+   * Writes every digit of a percentage that would otherwise be shortened (see
+   * `isShortenedPercent`): for details, popovers and accessible names.
+   */
+  full?: boolean;
+}
+
+/** From 100,000% a percentage is written short: +219.6K%, +482.68M%. */
+const COMPACT_PERCENT_MIN = 1e3;
+/** From 1,000T% most languages have no larger unit: +2.33E15%. */
+const SCIENTIFIC_PERCENT_MIN = 1e13;
+
+/** Whether `formatPercent` shortens this ratio unless asked for the full percentage. */
+export function isShortenedPercent(value: number | null | undefined): boolean {
+  return value != null && Math.abs(value) >= COMPACT_PERCENT_MIN;
+}
+
+/** The `Intl.NumberFormat` options `formatPercent` writes a ratio with. */
+export function percentNumberFormat(
+  value: number,
+  { digits = 2, signDisplay = "auto", full = false }: PercentFormatOptions = {},
+): Intl.NumberFormatOptions {
+  if (full || !isShortenedPercent(value)) {
+    return {
+      style: "percent",
+      useGrouping: true,
+      minimumFractionDigits: digits,
+      maximumFractionDigits: digits,
+      signDisplay,
+    };
+  }
+  // Two decimals whatever `digits` says: a 2,500,000% axis tick is 2.5M%, not 3M%.
+  return {
+    style: "percent",
+    notation: Math.abs(value) >= SCIENTIFIC_PERCENT_MIN ? "scientific" : "compact",
+    maximumFractionDigits: 2,
+    signDisplay,
+  };
+}
+
+/**
+ * Whether NumberFlow can draw a figure, given the text Intl writes for it. It can't
+ * draw scientific notation, leaves out digits that aren't 0-9 (ar-EG), and lays its
+ * parts out left to right, which reverses a figure with an Arabic unit.
+ */
+export function canAnimateNumber(
+  locale: string,
+  format: Pick<Intl.NumberFormatOptions, "notation">,
+  text: string,
+): boolean {
+  return (
+    format.notation !== "scientific" &&
+    format.notation !== "engineering" &&
+    new Intl.NumberFormat(locale).resolvedOptions().numberingSystem === "latn" &&
+    !/\p{Script=Arabic}/u.test(text)
+  );
 }
 
 export type NumberDisplayOptions = Pick<
@@ -1058,6 +1114,7 @@ function currencyFormattingKey(currency: string): string {
   return getQuoteUnitCurrency(currency)?.major ?? currency?.toUpperCase?.() ?? "";
 }
 
+const RIGHT_TO_LEFT_MARK = "\u200f";
 const FIRST_STRONG_ISOLATE = "\u2068";
 const POP_DIRECTIONAL_ISOLATE = "\u2069";
 
@@ -1171,21 +1228,19 @@ export function createNumberFormatting(
     groupSeparator: group,
     formatPercent(value, options = {}) {
       if (value == null) return "-";
-      const digits = options.digits ?? 2;
-      const signDisplay = options.signDisplay ?? "auto";
-      const key = `${digits}:${signDisplay}`;
+      const format = percentNumberFormat(value, options);
+      const key = `${format.notation ?? ""}:${format.maximumFractionDigits}:${format.signDisplay}`;
       let formatter = percentFormatters.get(key);
       if (!formatter) {
-        formatter = new Intl.NumberFormat(resolvedLocale, {
-          style: "percent",
-          useGrouping: true,
-          minimumFractionDigits: digits,
-          maximumFractionDigits: digits,
-          signDisplay,
-        });
+        formatter = new Intl.NumberFormat(resolvedLocale, format);
         percentFormatters.set(key, formatter);
       }
-      return formatter.format(value);
+      const text = formatter.format(value);
+      // Intl opens a signed Arabic figure with a left-to-right mark, which would lay
+      // "+482.68 مليون٪" out backwards; its unit makes it right-to-left text.
+      return format.notation === "compact" && /\p{Script=Arabic}/u.test(text)
+        ? RIGHT_TO_LEFT_MARK + text
+        : text;
     },
     formatQuantity(value) {
       const quantity = numeric(value);

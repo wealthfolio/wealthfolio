@@ -7,6 +7,21 @@ import type { TFunction } from "i18next";
 // instrument_type taxonomy key ("CASH" is the key of the "Cash Balance" category).
 export const CASH_HOLDING_TYPE_KEY = "__CASH__";
 
+// Assets created before 3.14.0 keep the narrower type; new ones get the broader
+// one. Both filter by the narrower, which saved table filters already name.
+const GROUPED_TYPES = new Map<string, string>([
+  ["EQUITY_SECURITY", "STOCK_COMMON"],
+  ["DIGITAL_ASSET", "CRYPTO_NATIVE"],
+]);
+
+export function normalizeHoldingTypeFilterValue(value: string): string {
+  return GROUPED_TYPES.get(value) ?? value;
+}
+
+export function normalizeHoldingTypeFilterValues(values: string[]): string[] {
+  return Array.from(new Set(values.map(normalizeHoldingTypeFilterValue)));
+}
+
 export interface HoldingTypeFilterOption {
   value: string;
   label: string;
@@ -17,7 +32,8 @@ export function getHoldingTypeFilterValue(holding: Holding): string | undefined 
     return CASH_HOLDING_TYPE_KEY;
   }
 
-  return holding.instrument?.classifications?.assetType?.key;
+  const key = holding.instrument?.classifications?.assetType?.key;
+  return key ? normalizeHoldingTypeFilterValue(key) : key;
 }
 
 export function getHoldingTypeFilterOption(
@@ -31,18 +47,30 @@ export function getHoldingTypeFilterOption(
   const assetType = holding.instrument?.classifications?.assetType;
   if (!assetType) return undefined;
 
+  const value = normalizeHoldingTypeFilterValue(assetType.key);
   return {
-    value: assetType.key,
-    label: t(`holdings:instrument_types.${assetType.key}`, {
+    value,
+    label: t(`holdings:instrument_types.${value}`, {
       defaultValue: getCategoryLabel(t, assetType.taxonomyId, assetType.id, assetType.name),
     }),
   };
 }
 
+export function matchesHoldingTypeFilter(
+  holdingType: string | undefined,
+  selectedTypes: string[],
+): boolean {
+  if (holdingType == null) return false;
+  const normalizedHoldingType = normalizeHoldingTypeFilterValue(holdingType);
+  return selectedTypes.some(
+    (selected) => normalizeHoldingTypeFilterValue(selected) === normalizedHoldingType,
+  );
+}
+
 export function filterHoldingsByType(holdings: Holding[], selectedTypes: string[]): Holding[] {
   if (selectedTypes.length === 0) return holdings;
 
-  const selectedTypeSet = new Set(selectedTypes);
+  const selectedTypeSet = new Set(selectedTypes.map(normalizeHoldingTypeFilterValue));
   return holdings.filter((holding) => {
     const type = getHoldingTypeFilterValue(holding);
     return type ? selectedTypeSet.has(type) : false;

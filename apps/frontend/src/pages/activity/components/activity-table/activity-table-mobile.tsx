@@ -52,11 +52,7 @@ import { ActivityTypeBadge } from "../activity-type-badge";
 import { flattenDayGroups } from "@/lib/day-groups";
 import { groupActivitiesByDay } from "./activity-day-groups";
 import { ActivityDayHeading } from "./activity-day-header";
-import {
-  NEEDS_REVIEW_CARD_CLASS,
-  NeedsReviewMark,
-  NeedsReviewStripe,
-} from "@/components/needs-review";
+import { NEEDS_REVIEW_CARD_CLASS, NeedsReviewMark } from "@/components/needs-review";
 
 /**
  * Starting heights for virtualized cards. The detailed card grows with the
@@ -294,12 +290,8 @@ export const ActivityTableMobile = ({
       return (
         <Card
           key={activity.id}
-          className={cn(
-            "p-3",
-            activity.needsReview && ["relative overflow-hidden", NEEDS_REVIEW_CARD_CLASS],
-          )}
+          className={cn("p-3", activity.needsReview && NEEDS_REVIEW_CARD_CLASS)}
         >
-          {activity.needsReview && <NeedsReviewStripe />}
           <div className="flex items-center gap-3">
             {(() => {
               const inner = (
@@ -394,12 +386,8 @@ export const ActivityTableMobile = ({
     return (
       <Card
         key={activity.id}
-        className={cn(
-          "p-3",
-          activity.needsReview && ["relative overflow-hidden", NEEDS_REVIEW_CARD_CLASS],
-        )}
+        className={cn("p-3", activity.needsReview && NEEDS_REVIEW_CARD_CLASS)}
       >
-        {activity.needsReview && <NeedsReviewStripe />}
         <div className="space-y-2">
           {/* Header: Symbol and Date */}
           <div className="flex items-start justify-between">

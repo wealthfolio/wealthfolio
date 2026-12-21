@@ -1,6 +1,12 @@
 import i18n from "i18next";
 import { logger } from "@/adapters";
-import { backendError } from "@/lib/backend-error";
+import {
+  backendError,
+  PAIRING_INVALID_CODE,
+  PAIRING_SESSION_EXPIRED,
+  SYNC_PAIRING_SESSION_EXPIRED,
+} from "@/lib/backend-error";
+import { SyncError } from "../types";
 
 export function rawSyncErrorMessage(error: unknown): string {
   if (!error) return "";
@@ -67,6 +73,14 @@ export function userFacingSyncErrorMessage(
   error: unknown,
   fallback = i18n.t("sync:errors.fallback"),
 ): string {
+  const code = error instanceof SyncError ? error.code : backendError(error)?.errorCode;
+  if (code === PAIRING_INVALID_CODE) {
+    return i18n.t("sync:errors.invalidCode");
+  }
+  if (code === PAIRING_SESSION_EXPIRED || code === SYNC_PAIRING_SESSION_EXPIRED) {
+    return i18n.t("sync:errors.expired");
+  }
+
   const message = rawSyncErrorMessage(error).trim();
   if (!message) return fallback;
 

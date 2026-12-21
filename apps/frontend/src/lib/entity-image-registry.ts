@@ -238,13 +238,14 @@ export function useAssetLogoOverride(
 
 /**
  * An account's uploaded image: its own logo, or else its platform's. Remote
- * platform logos are not part of it, so no caller gains a network request.
+ * platform logos are not part of it; show one only without a `ref`, which is
+ * there before the image has loaded.
  */
 export function useAccountImage(
   accountId?: string | null,
   platformId?: string | null,
   registry: EntityImageRegistry = entityImageRegistry,
-): string | undefined {
+): EntityImageOverride {
   const account = useEntityImage(
     { entityType: "account", entityId: accountId, role: "logo" },
     registry,
@@ -254,5 +255,5 @@ export function useAccountImage(
     { entityType: "platform", entityId: account.ref ? undefined : platformId, role: "logo" },
     registry,
   );
-  return account.ref ? account.dataUri : platform.dataUri;
+  return account.ref ? account : platform;
 }

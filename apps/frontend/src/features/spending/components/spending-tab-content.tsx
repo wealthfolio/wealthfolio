@@ -1,3 +1,4 @@
+import { ExpandablePercent } from "@/components/expandable-percent";
 import { getCategoryLabel } from "@/lib/taxonomy-labels";
 import { getBudgetGroupLabel } from "@/features/spending/lib/labels";
 import { useCallback, useEffect, useMemo, useRef, useState, type FC } from "react";
@@ -15,6 +16,7 @@ import {
 } from "recharts";
 
 import { DashboardCard } from "@/components/dashboard-card";
+import { DashboardSectionHeader, DashboardSectionLink } from "@/components/dashboard-section";
 import { PrivacyToggle } from "@/components/privacy-toggle";
 import { useAccounts } from "@/hooks/use-accounts";
 import { useBalancePrivacy } from "@/hooks/use-balance-privacy";
@@ -314,6 +316,26 @@ function previousFullMonthRange(range: DateRange): DateRange | undefined {
   return monthRange(monthKeyFromParts(priorMonth));
 }
 
+/**
+ * This month so far against the same days of last month, as Insights compares it. A
+ * day past the end of last month stops at its end; a month ended compares in full.
+ */
+function previousMonthToDateRange(range: DateRange): DateRange | undefined {
+  if (!range.from || !range.to) return undefined;
+  const start = localDateParts(range.from);
+  const end = localDateParts(range.to);
+  const priorStart = addCalendarMonths({ year: start.year, month: start.month, day: 1 }, -1);
+  const priorLastDay = daysInCalendarMonth(priorStart.year, priorStart.month);
+  const monthEnded = end.day === daysInCalendarMonth(end.year, end.month);
+  return {
+    from: localDateFromParts(priorStart),
+    to: localDateFromParts({
+      ...priorStart,
+      day: monthEnded ? priorLastDay : Math.min(end.day, priorLastDay),
+    }),
+  };
+}
+
 function usesCalendarMonthComparison(selection: SpendingSelection) {
   return (
     selection.kind === "month" || (selection.kind === "period" && selection.code === "LAST_MONTH")
@@ -338,6 +360,9 @@ function priorRange(
   if (selection?.kind === "year") return yearRange(selection.year - 1);
   if (selection && usesCalendarMonthComparison(selection)) {
     return previousFullMonthRange(range);
+  }
+  if (selection?.kind === "period" && selection.code === "MTD") {
+    return previousMonthToDateRange(range);
   }
   const start = localDateParts(range.from);
   const end = localDateParts(range.to);
@@ -1001,11 +1026,11 @@ export default function SpendingTabContent({ compareEnabled = false }: SpendingT
           <>
             {t("spending:tabContent.spendingAbovePrefix")}{" "}
             <span className="font-semibold">
-              {t("spending:tabContent.pctAbove", {
-                pct: numberFormatting.formatPercent(deltaPct, {
-                  digits: 0,
-                }),
-              })}
+              <ExpandablePercent
+                value={deltaPct}
+                digits={0}
+                around={(pct) => t("spending:tabContent.pctAbove", { pct })}
+              />
             </span>{" "}
             {t("spending:tabContent.thePriorPeriod")}
           </>
@@ -1452,7 +1477,8 @@ export default function SpendingTabContent({ compareEnabled = false }: SpendingT
             fits the main column beside the 24rem right column; below that the cards
             interleave in one column (order-*). */}
         <div className="@container grow px-4 pt-14 pb-[var(--mobile-nav-total-offset)] md:px-6 md:pt-12 md:pb-6 lg:px-10 lg:pt-14 lg:pb-8">
-          <div className="flex flex-col gap-6 @min-[53rem]:grid @min-[53rem]:grid-cols-[minmax(0,2fr)_minmax(24rem,1fr)] @min-[53rem]:gap-12">
+          {/* Phones clip every flex box sideways (globals.css), which cuts the cards' shadow. */}
+          <div className="flex flex-col gap-6 overflow-visible! @min-[53rem]:grid @min-[53rem]:grid-cols-[minmax(0,2fr)_minmax(24rem,1fr)] @min-[53rem]:gap-12">
             <div className="contents @min-[53rem]:block @min-[53rem]:space-y-6">
               <DashboardCard
                 title={t("spending:tabContent.whereItWent")}
@@ -1468,12 +1494,9 @@ export default function SpendingTabContent({ compareEnabled = false }: SpendingT
                       value={whereItWentView}
                       onChange={(v) => setWhereItWentView(v as "list" | "map")}
                     />
-                    <Link
-                      to={dashboardInsightHref.where}
-                      className="text-muted-foreground hover:text-foreground text-xs underline-offset-4 hover:underline"
-                    >
+                    <DashboardSectionLink to={dashboardInsightHref.where}>
                       {t("spending:tabContent.viewAll")}
-                    </Link>
+                    </DashboardSectionLink>
                   </div>
                 }
               >
@@ -1512,9 +1535,7 @@ export default function SpendingTabContent({ compareEnabled = false }: SpendingT
               </div>
 
               <div className="order-6 @min-[53rem]:order-none">
-                <h2 className="pb-2 text-sm font-semibold tracking-tight">
-                  {t("spending:tabContent.digDeeper")}
-                </h2>
+                <DashboardSectionHeader title={t("spending:tabContent.digDeeper")} />
                 <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
                   {INSIGHT_STAGES.map((s) => (
                     <Link

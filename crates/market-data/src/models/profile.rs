@@ -32,8 +32,8 @@ pub struct AssetProfile {
 
     /// Trading currency the provider reports for the listing it matched.
     ///
-    /// Not stored on the asset - it exists so a caller can confirm the provider
-    /// answered for the instrument that was asked for.
+    /// Lets a caller confirm the provider answered for the instrument that was
+    /// asked for. Yahoo's also settles pounds or pence for a new London asset.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub currency: Option<String>,
 

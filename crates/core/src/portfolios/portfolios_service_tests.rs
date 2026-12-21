@@ -476,4 +476,41 @@ mod tests {
             ]
         );
     }
+
+    #[tokio::test]
+    async fn performance_scope_leaves_out_ineligible_types_only_from_all_and_portfolios() {
+        let svc = PortfolioService::new(
+            Arc::new(MockPortfolioRepo::default()),
+            Arc::new(MockAccountRepo::with_accounts(vec![
+                mock_account("a1", account_types::SECURITIES, TrackingMode::Transactions),
+                mock_account("a2", account_types::CREDIT_CARD, TrackingMode::Transactions),
+            ])),
+        );
+        let portfolio = AccountScope::Portfolio {
+            portfolio_id: "p1".to_string(),
+        };
+        for scope in [AccountScope::All, portfolio] {
+            let resolved = svc
+                .resolve_performance_account_scope(&scope, "USD")
+                .unwrap();
+            assert_eq!(resolved.account_ids, vec!["a1".to_string()]);
+        }
+
+        // Picked accounts are kept, so the caller can say which were left out.
+        let picked = AccountScope::Accounts {
+            account_ids: vec!["a1".to_string(), "a2".to_string()],
+        };
+        let resolved = svc
+            .resolve_performance_account_scope(&picked, "USD")
+            .unwrap();
+        assert_eq!(
+            resolved.account_ids,
+            vec!["a1".to_string(), "a2".to_string()]
+        );
+        let card = AccountScope::Account {
+            account_id: "a2".to_string(),
+        };
+        let resolved = svc.resolve_performance_account_scope(&card, "USD").unwrap();
+        assert_eq!(resolved.account_ids, vec!["a2".to_string()]);
+    }
 }

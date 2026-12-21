@@ -7,18 +7,19 @@ import {
   useMemo,
   useRef,
   useState,
+  type ReactNode,
 } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import type { SortingState } from "@tanstack/react-table";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { toast } from "sonner";
-import { useSearchParams } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import type { DateRange } from "react-day-picker";
 
-import { deleteActivity, updateActivity } from "@/adapters";
+import { deleteActivity, saveActivities, updateActivity } from "@/adapters";
 import { chargeLinesForCopy } from "@/lib/activity-charges";
-import { localizeActivityTypeName } from "@/lib/activity-utils";
+import { activityTexts, localizeActivityTypeName } from "@/lib/activity-utils";
 import { generateId } from "@/lib/id";
 import { useAccounts } from "@/hooks/use-accounts";
 import { useIsCompactTableViewport, useIsMobileViewport } from "@/hooks/use-platform";
@@ -38,6 +39,7 @@ import { useSettingsContext } from "@/lib/settings-provider";
 
 import {
   Button,
+  buttonVariants,
   Checkbox,
   Icons,
   Skeleton,
@@ -60,6 +62,7 @@ import { isActivityEditCancelled, useActivitySplitReview } from "./activity-spli
 import { ActivityForm } from "@/pages/activity/components/activity-form";
 import { MobileActivityForm } from "@/pages/activity/components/mobile-forms/mobile-activity-form";
 import { TransferMatchDialog } from "@/pages/activity/components/transfer-match-dialog";
+import { hasFinalCashAmountForApproval } from "@/pages/activity/components/activity-data-grid/activity-utils";
 import { nonCashTransferAssetKey } from "@/pages/activity/components/transfer-link-utils";
 import {
   ActivityViewModeToggle,
@@ -76,7 +79,7 @@ import {
 import { clearActivityUrlDateFilters } from "@/pages/activity/utils/url-filters";
 import { ActivityLoanPaymentSheet } from "@/pages/asset/alternative-assets/components/activity-loan-payment-sheet";
 import { getActivityRestrictionLevel } from "@/lib/activity-restrictions";
-import { ActivityType } from "@/lib/constants";
+import { ActivityStatus, ActivityType } from "@/lib/constants";
 import type { AmountRange } from "./amount-range-filter";
 import { DeleteTransactionsDialog, type DeletePreview } from "./delete-transactions-dialog";
 import { TransactionCard } from "./transaction-card";
@@ -88,6 +91,10 @@ import { TransactionRow } from "./transaction-row";
 import { SpendingActivityDataGrid } from "./spending-activity-data-grid";
 import { SplitTransactionSheet } from "./split-transaction-sheet";
 import { TransactionsBulkBar } from "./transactions-bulk-bar";
+import {
+  TransactionsDisplayMenu,
+  type TransactionsDisplayOption,
+} from "./transactions-display-menu";
 import { TransactionsFilterBar, type FilterOption } from "./transactions-filter-bar";
 import type { QuickCategorizeScope } from "./quick-categorize-popover";
 import {
@@ -138,6 +145,14 @@ import type {
   ActivitySplit,
   NewActivitySplit,
 } from "../types/cash-activity";
+
+/** What the transaction list shows besides the parts it always has. */
+interface ListDisplay {
+  bankDescription: boolean;
+  account: boolean;
+  balance: boolean;
+}
+const DEFAULT_LIST_DISPLAY: ListDisplay = { bankDescription: true, account: true, balance: true };
 
 const SPENDING_TAXONOMY = "spending_categories";
 const INCOME_TAXONOMY = "income_sources";
@@ -221,10 +236,25 @@ export interface SpendingTransactionsTabHandle {
   openAddForm: () => void;
 }
 
-export const SpendingTransactionsTab = forwardRef<SpendingTransactionsTabHandle>(
-  function SpendingTransactionsTab(_, ref) {
+interface SpendingTabProps {
+  /**
+   * Shows this account alone, on its own page: the list keeps its filters to
+   * itself, apart from the URL and the date the Activities page stores, and
+   * offers no grid. Give it the account as `key`, so another starts afresh.
+   */
+  accountId?: string;
+  /** With `accountId`: shown beside the list's controls, such as a link. */
+  action?: ReactNode;
+}
+
+/** Stands in for the page's URL when the list doesn't follow it. */
+const NO_SEARCH_PARAMS = new URLSearchParams();
+
+export const SpendingTransactionsTab = forwardRef<SpendingTransactionsTabHandle, SpendingTabProps>(
+  function SpendingTransactionsTab({ accountId, action }, ref) {
     const { t } = useTranslation();
-    const [searchParams, setSearchParams] = useSearchParams();
+    const [pageSearchParams, setSearchParams] = useSearchParams();
+    const searchParams = accountId ? NO_SEARCH_PARAMS : pageSearchParams;
     const urlCategoryId = searchParams.get("category");
     const urlSubcategoryId = searchParams.get("subcategory");
     const urlStartDate = searchParams.get("from");
@@ -300,22 +330,30 @@ export const SpendingTransactionsTab = forwardRef<SpendingTransactionsTabHandle>
       ACTIVITY_DATE_RANGE_KEY,
       {},
     );
+    // An account's own list starts on all dates and keeps its date to itself:
+    // a stored one would hide rows there without a word.
+    const [accountDateRange, setAccountDateRange] = useState<DateRange | undefined>();
     const hasUrlDateRange = urlStartDate != null || urlEndDate != null;
-    const dateRange = useMemo(
+    const pageDateRange = useMemo(
       () =>
         hasUrlDateRange
           ? parseDateRangeParams(urlStartDate, urlEndDate)
           : toDateRange({ from: storedDateRange.from, to: storedDateRange.to }),
       [hasUrlDateRange, urlStartDate, urlEndDate, storedDateRange.from, storedDateRange.to],
     );
+    const dateRange = accountId ? accountDateRange : pageDateRange;
     const setDateRange = useCallback(
       (next: DateRange | undefined) => {
+        if (accountId) {
+          setAccountDateRange(next);
+          return;
+        }
         setStoredDateRange(fromDateRange(next));
         if (hasUrlDateRange) {
           setSearchParams((prev) => clearActivityUrlDateFilters(prev), { replace: true });
         }
       },
-      [hasUrlDateRange, setSearchParams, setStoredDateRange],
+      [accountId, hasUrlDateRange, setSearchParams, setStoredDateRange],
     );
 
     useEffect(() => {
@@ -379,6 +417,7 @@ export const SpendingTransactionsTab = forwardRef<SpendingTransactionsTabHandle>
     // history. Empty/default values are removed from the URL so a "clean"
     // state reflects in the address bar.
     useEffect(() => {
+      if (accountId) return;
       if (applyingUrlParamsRef.current) {
         applyingUrlParamsRef.current = false;
         return;
@@ -420,6 +459,7 @@ export const SpendingTransactionsTab = forwardRef<SpendingTransactionsTabHandle>
       selectedFlows,
       debouncedSearch,
       amountRange,
+      accountId,
       searchParams,
       setSearchParams,
     ]);
@@ -527,7 +567,7 @@ export const SpendingTransactionsTab = forwardRef<SpendingTransactionsTabHandle>
     const searchRequest: Omit<CashActivitySearchRequest, "offset" | "limit"> = useMemo(() => {
       return {
         search: debouncedSearch || undefined,
-        accountIds: stableArr(selectedAccounts),
+        accountIds: accountId ? [accountId] : stableArr(selectedAccounts),
         activityTypes: stableArr(selectedTypes),
         categoryIds: expandedCategoryIds,
         subcategoryIds: stableArr(selectedSubcategories),
@@ -550,6 +590,7 @@ export const SpendingTransactionsTab = forwardRef<SpendingTransactionsTabHandle>
       };
     }, [
       debouncedSearch,
+      accountId,
       selectedAccounts,
       selectedTypes,
       expandedCategoryIds,
@@ -570,7 +611,7 @@ export const SpendingTransactionsTab = forwardRef<SpendingTransactionsTabHandle>
       "table",
     );
     // The grid needs the room of a desktop table; smaller screens keep the list.
-    const showGrid = viewMode === "datagrid" && !isCompactTableViewport;
+    const showGrid = viewMode === "datagrid" && !isCompactTableViewport && !accountId;
     const [gridSorting, setGridSorting] = usePersistentState<SortingState>(
       "spending-datagrid-sorting",
       [{ id: "date", desc: true }],
@@ -600,7 +641,7 @@ export const SpendingTransactionsTab = forwardRef<SpendingTransactionsTabHandle>
       showGrid ? gridPage : listSearch;
     // Rows carry a balance only when the search covers one cash or
     // credit-card account, so their presence decides the column.
-    const showBalance = useMemo(() => items.some((item) => item.cashBalance != null), [items]);
+    const hasBalance = useMemo(() => items.some((item) => item.cashBalance != null), [items]);
 
     const accountById = useMemo(() => {
       const m = new Map<string, Account>();
@@ -620,10 +661,29 @@ export const SpendingTransactionsTab = forwardRef<SpendingTransactionsTabHandle>
     shownRef.current = showGrid ? gridPage.items : items;
 
     /** Account is only worth a slot in the row when the results span several. */
-    const showAccount = useMemo(
+    const spansAccounts = useMemo(
       () => new Set(rows.map((r) => r.activity.accountId)).size > 1,
       [rows],
     );
+
+    const [listDisplay, setListDisplay] = usePersistentState(
+      "spending-list-display",
+      DEFAULT_LIST_DISPLAY,
+    );
+    const showAccount = spansAccounts && listDisplay.account;
+    const showBalance = hasBalance && listDisplay.balance;
+    const displayOption = (id: keyof ListDisplay, label: string): TransactionsDisplayOption => ({
+      id,
+      label,
+      checked: listDisplay[id],
+      onChange: (checked) => setListDisplay((prev) => ({ ...prev, [id]: checked })),
+    });
+    // Account and Balance are offered only while the list has them to show.
+    const displayOptions = [
+      displayOption("bankDescription", t("spending:txTab.bankDescription")),
+      ...(spansAccounts ? [displayOption("account", t("common:account"))] : []),
+      ...(hasBalance ? [displayOption("balance", t("activity:table_balance"))] : []),
+    ];
 
     const dayGroups = useMemo(() => groupRowsByDay(rows, appTimezone), [rows, appTimezone]);
 
@@ -797,6 +857,88 @@ export const SpendingTransactionsTab = forwardRef<SpendingTransactionsTabHandle>
           toast.error(t("spending:txTab.markReimbursementFailed"));
       },
     });
+
+    // Approving clears the review flag and posts a draft, through the same bulk
+    // save as the grid's Approve: the server saves every row or none, and takes
+    // both legs of a transfer in one request. Only the review fields are sent;
+    // an update that leaves a field out keeps what is stored.
+    const approveMutation = useMutation({
+      mutationFn: async (approved: TransactionRowVM[]) => {
+        const updates = await reviewEdits(
+          approved.map(({ activity: a }) => ({
+            id: a.id,
+            accountId: a.accountId,
+            // The type the row shows: a synced row keeps its source type and
+            // holds the user's as an override, which the source type undoes.
+            activityType: getEffectiveCashActivityType(a),
+            activityDate: a.activityDate,
+            currency: a.currency,
+            needsReview: false,
+            ...(a.status === ActivityStatus.DRAFT ? { status: ActivityStatus.POSTED } : {}),
+          })),
+        );
+        const { errors } = await saveActivities({ updates });
+        if (errors.length === 0) return;
+        // One refused row stops them all, so say which: each reason once, with
+        // the titles of the first rows it applies to.
+        const titles = new Map<string, string[]>();
+        for (const { id, message } of errors) {
+          const refused = approved.find((row) => row.activity.id === id)?.activity;
+          const texts = activityTexts(refused?.description, refused?.notes);
+          const title = refused && (refused.payee?.name || texts.description || texts.note);
+          titles.set(message, [...(titles.get(message) ?? []), ...(title ? [title] : [])]);
+        }
+        throw new Error(
+          [...titles]
+            .map(([message, names]) => {
+              const shown = names.slice(0, 3).join(", ") + (names.length > 3 ? "…" : "");
+              return shown ? `${shown}: ${message}` : message;
+            })
+            .join("; "),
+        );
+      },
+      onError: (error: unknown, approved) => {
+        if (!isActivityEditCancelled(error))
+          toast.error(t("spending:txTab.approveFailedCount", { count: approved.length }), {
+            description: error instanceof Error ? error.message : String(error),
+          });
+      },
+      onSuccess: (_, approved) => {
+        toast.success(t("spending:txTab.approvedCount", { count: approved.length }));
+        // Only the approved rows leave the selection, so approving one row from
+        // its menu leaves a selection alone.
+        setSelectedRowIds((prev) => {
+          const next = new Set(prev);
+          approved.forEach((row) => next.delete(row.activity.id));
+          return next;
+        });
+      },
+      // Also after a failure, which usually means the list was out of date.
+      onSettled: () => {
+        invalidateSpendingCaches(qc);
+        qc.invalidateQueries({ queryKey: [QueryKeys.ACTIVITIES] });
+        qc.invalidateQueries({ queryKey: [QueryKeys.ACTIVITY_DATA] });
+      },
+    });
+    // A row without its amount cannot be posted, so it is left out with a
+    // message, as in the grid, rather than failing the rows approved with it.
+    const approveRows = (reviewRows: TransactionRowVM[]) => {
+      const approvable = reviewRows.filter(({ activity: a }) =>
+        hasFinalCashAmountForApproval({
+          ...a,
+          activityType: getEffectiveCashActivityType(a) as ActivityType,
+        }),
+      );
+      const incomplete = reviewRows.length - approvable.length;
+      if (incomplete > 0)
+        toast.error(t("activity:datagrid.approve_missing_amount", { count: incomplete }), {
+          description: t("activity:datagrid.approve_missing_amount_description"),
+        });
+      if (approvable.length > 0) approveMutation.mutate(approvable);
+    };
+    const selectedReviewRows = rows.filter(
+      (row) => row.needsReview && selectedRowIds.has(row.activity.id),
+    );
 
     const deleteMutation = useMutation({
       mutationFn: async (ids: string[]) => {
@@ -1236,6 +1378,9 @@ export const SpendingTransactionsTab = forwardRef<SpendingTransactionsTabHandle>
         event: ev ?? null,
         eventTypeColor: ev ? (eventTypeById.get(ev.eventTypeId)?.color ?? null) : null,
         appTimezone,
+        showAccount,
+        showBalance,
+        showBankDescription: listDisplay.bankDescription,
         isSelected: selectedRowIds.has(r.activity.id),
         onToggleSelect: handleToggleRow,
         onAssignCategory: handleAssignCategory,
@@ -1251,6 +1396,7 @@ export const SpendingTransactionsTab = forwardRef<SpendingTransactionsTabHandle>
         onLinkTransfer: handleLinkTransfer,
         onUnlinkTransfer: handleUnlinkTransfer,
         onLoanPayment: setLoanPaymentRow,
+        onApprove: (row: TransactionRowVM) => approveRows([row]),
       };
     };
 
@@ -1280,11 +1426,7 @@ export const SpendingTransactionsTab = forwardRef<SpendingTransactionsTabHandle>
                 isPartial={hasNextPage === true && item.isLastGroup}
               />
             ) : (
-              <TransactionCard
-                {...sharedRowProps(item.item)}
-                showAccount={showAccount}
-                selectionMode={selectionMode}
-              />
+              <TransactionCard {...sharedRowProps(item.item)} selectionMode={selectionMode} />
             )}
           </div>
         );
@@ -1331,8 +1473,6 @@ export const SpendingTransactionsTab = forwardRef<SpendingTransactionsTabHandle>
               ref={virtualizer.measureElement}
               data-index={virtualItem.index}
               {...sharedRowProps(item.item)}
-              showAccount={showAccount}
-              showBalance={showBalance}
             />
           );
         })}
@@ -1402,10 +1542,14 @@ export const SpendingTransactionsTab = forwardRef<SpendingTransactionsTabHandle>
           filteredNet={filteredNet}
           isRefreshing={isRefreshing}
           isMobile={isMobile}
+          displayOptions={displayOptions}
           // The grid's pager shows its own count.
           showCount={!showGrid}
-          viewToggle={
-            isCompactTableViewport ? undefined : (
+          singleAccount={!!accountId}
+          endControl={
+            accountId ? (
+              action
+            ) : isCompactTableViewport ? undefined : (
               <ActivityViewModeToggle
                 value={viewMode}
                 onChange={(mode) => {
@@ -1449,11 +1593,15 @@ export const SpendingTransactionsTab = forwardRef<SpendingTransactionsTabHandle>
             }
             onDelete={handleBulkDelete}
             onClearSelection={clearSelection}
+            reviewCount={selectedReviewRows.length}
+            onApprove={() => approveRows(selectedReviewRows)}
           />
         )}
 
         {isLoading ? (
-          <div className="space-y-2">
+          // Below an account's chart the list keeps a screen's height while a
+          // filter loads: a shorter page would pull the scroll position up.
+          <div className={cn("space-y-2", accountId && "min-h-dvh")}>
             <Skeleton className="h-12" />
             <Skeleton className="h-12" />
             <Skeleton className="h-12" />
@@ -1522,10 +1670,21 @@ export const SpendingTransactionsTab = forwardRef<SpendingTransactionsTabHandle>
                   {t("spending:txTab.clearFilters")}
                 </Button>
               ) : (
-                <Button onClick={openAddForm}>
-                  <Icons.Plus className="me-2 h-4 w-4" aria-hidden="true" />
-                  {t("spending:txTab.addTransaction")}
-                </Button>
+                <div className="flex flex-wrap items-center justify-center gap-3">
+                  <Button onClick={openAddForm}>
+                    <Icons.Plus className="me-2 h-4 w-4" aria-hidden="true" />
+                    {t("spending:txTab.addTransaction")}
+                  </Button>
+                  {accountId && (
+                    <Link
+                      to={`/import?account=${accountId}`}
+                      className={buttonVariants({ variant: "outline" })}
+                    >
+                      <Icons.Import className="me-2 h-4 w-4" aria-hidden="true" />
+                      {t("activity:page.import_from_csv")}
+                    </Link>
+                  )}
+                </div>
               )}
             </EmptyContent>
           </Empty>
@@ -1539,6 +1698,7 @@ export const SpendingTransactionsTab = forwardRef<SpendingTransactionsTabHandle>
               allVisibleSelected={allVisibleSelected}
               someVisibleSelected={someVisibleSelected}
               onToggleSelectAllVisible={toggleSelectAllVisible}
+              startControl={action}
             />
             {/* `overflow-anchor: none` keeps the browser from picking a row
                 inside here as its scroll anchor: rows are recycled as you
@@ -1599,7 +1759,9 @@ export const SpendingTransactionsTab = forwardRef<SpendingTransactionsTabHandle>
                       {t("activity:table_balance")}
                     </TableHead>
                   )}
-                  <TableHead className="w-10 px-3" />
+                  <TableHead className="w-10 px-1 text-center">
+                    <TransactionsDisplayMenu options={displayOptions} />
+                  </TableHead>
                 </TableRow>
               </TableHeader>
               {/* The ref goes on the body, not the table: the virtualizer's
@@ -1619,6 +1781,7 @@ export const SpendingTransactionsTab = forwardRef<SpendingTransactionsTabHandle>
           open={showForm}
           onOpenChange={setShowForm}
           activity={editingActivityForForm}
+          defaultAccountId={accountId}
           onTransferClick={handleTransferClick}
           onSaved={(activityId, { category, payee }) => {
             if (category) void offerCategory(activityId, category);

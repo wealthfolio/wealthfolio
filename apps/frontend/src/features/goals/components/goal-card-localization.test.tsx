@@ -69,8 +69,8 @@ describe("GoalCard localization", () => {
         </MemoryRouter>,
       );
       expect(screen.queryByText(/\bdue\b/i)).not.toBeInTheDocument();
-      // The date line reads in normal case: "<date> · 0m left".
-      expect(screen.getByText(/ · 0m left$/)).not.toHaveClass("uppercase");
+      // The date line reads in normal case: "<date> · 0 mo left".
+      expect(screen.getByText(/ · 0 mo left$/)).not.toHaveClass("uppercase");
     } finally {
       vi.useRealTimers();
     }

@@ -578,6 +578,23 @@
     "form_institution_create_failed": "无法创建机构。",
     "form_institution_hint": "账户没有自己的 Logo 时，将显示机构的 Logo。"
   },
+  "institutions": {
+    "title": "机构",
+    "description": "您的账户所在的银行和券商。",
+    "add": "添加机构",
+    "edit": "编辑机构",
+    "manage": "管理机构",
+    "connected": "已连接",
+    "actions": "{{name}} 的操作",
+    "name_taken": "已有其他机构使用此名称。",
+    "save_failed": "无法保存机构。",
+    "load_failed": "无法加载机构。",
+    "empty_title": "暂无机构",
+    "empty_description": "添加您使用的银行和券商，然后在账户中选择。",
+    "delete_title": "删除 {{name}}？",
+    "delete_description": "其账户会保留，但不再有机构。其 Logo 也会被删除。",
+    "delete_failed": "无法删除机构。"
+  },
   "limits": {
     "day_left": "剩余 {{days}} 天"
   },

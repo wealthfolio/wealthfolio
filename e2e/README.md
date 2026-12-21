@@ -69,6 +69,12 @@ keeps its results and HTML report in its own folder: `test-results/onboarding`
 and `playwright-report/onboarding`, `test-results/app` and
 `playwright-report/app`.
 
+On POSIX, the main and add-on sandbox runners start each server in its own
+process group. Cleanup signals the group even if the launcher has exited and
+waits for the launcher if it is still running. A runner killed with `SIGKILL`
+leaves its detached server groups running. On Windows, cleanup signals and waits
+for the direct child.
+
 The runner replaces supported market-data providers with fixtures and disables
 other providers. Treasury fixtures supply security terms and yield curves to the
 real Treasury parser and calculator. See
@@ -111,7 +117,8 @@ server key to `secret.key` in that directory and points `WF_SECRET_KEY_FILE` at
 it; a key you set yourself is kept. The profile registry and profile databases
 stay in that directory too. **Run this every time** before starting the server —
 changing only the database filename would reuse the previous installation's
-profiles.
+profiles. The script also deletes `db/app-testing-*` directories from runs more
+than three days old that no server has open; copy one elsewhere to keep it.
 
 #### Step 2 — Start the web app
 

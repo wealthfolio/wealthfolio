@@ -7,6 +7,8 @@ import { QueryKeys } from "@/lib/query-keys";
 // Define the parameters the hook accepts
 interface UsePerformanceSummaryParams {
   itemId: string; // The Account ID
+  enabled?: boolean;
+  reportingCurrency?: "account";
   startDate?: Date | null; // Optional start date (YYYY-MM-DD)
   endDate?: Date | null; // Optional end date (YYYY-MM-DD)
 }
@@ -23,25 +25,29 @@ interface UsePerformanceSummaryParams {
  */
 export const usePerformanceSummary = ({
   itemId,
+  enabled = true,
+  reportingCurrency,
   startDate,
   endDate,
 }: UsePerformanceSummaryParams) => {
   return useQuery<PerformanceResult, Error>({
     // Unique query key based on the function and its parameters
-    queryKey: [QueryKeys.PERFORMANCE_SUMMARY, itemId, { startDate, endDate }],
+    queryKey: [QueryKeys.PERFORMANCE_SUMMARY, itemId, { startDate, endDate, reportingCurrency }],
 
-    // The function that will fetch the data
+    meta: { accountPerformance: reportingCurrency === "account" },
     queryFn: () =>
       calculatePerformanceSummary({
         itemId,
         itemType: "account",
+        profile: "summary",
+        reportingCurrency,
         startDate: startDate ? format(startDate, "yyyy-MM-dd") : undefined,
         endDate: endDate ? format(endDate, "yyyy-MM-dd") : undefined,
       }),
 
     // Control whether the query should automatically run
     // Disable if 'enabled' prop is false or if itemId is missing
-    enabled: !!itemId,
+    enabled: enabled && !!itemId,
 
     // Optional: Configuration for caching behavior
     // staleTime: 5 * 60 * 1000, // Data considered fresh for 5 minutes

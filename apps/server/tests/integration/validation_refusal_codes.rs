@@ -92,6 +92,47 @@ async fn addon_package_refusals_keep_their_codes() {
 }
 
 #[tokio::test]
+async fn an_unapproved_addon_network_host_keeps_its_code() {
+    let temp_dir = tempdir().unwrap();
+    let path = |name: &str| temp_dir.path().join(name).to_string_lossy().into_owned();
+    let config = test_config(path("app.db"), path("addons"));
+    // Declared in the manifest, but the user left it unchecked.
+    let addon_dir = temp_dir.path().join("addons/addons/network-addon");
+    std::fs::create_dir_all(&addon_dir).unwrap();
+    std::fs::write(
+        addon_dir.join("manifest.json"),
+        serde_json::json!({
+            "id": "network-addon",
+            "name": "Network Addon",
+            "version": "1.0.0",
+            "main": "addon.js",
+            "enabled": true,
+            "permissions": [{
+                "category": "network",
+                "purpose": "Network access",
+                "functions": [{ "name": "request", "isDeclared": true, "isDetected": false }]
+            }],
+            "network": { "allowedHosts": ["private-host.example.com"], "approvedHosts": [] }
+        })
+        .to_string(),
+    )
+    .unwrap();
+    std::fs::write(addon_dir.join("addon.js"), "export default {}").unwrap();
+    let state = build_state(&config).await.unwrap();
+    let app = app_router(state, &config).unwrap();
+
+    let (status, body) = post(
+        &app,
+        "/api/v1/addons/network-addon/network/request",
+        serde_json::json!({ "request": { "url": "https://private-host.example.com/v1" } }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert_eq!(error_code(&body), "ADDON_HOST_NOT_APPROVED", "{body}");
+    assert!(!body.contains("private-host"), "{body}");
+}
+
+#[tokio::test]
 async fn a_trade_without_a_quote_currency_names_the_missing_currency() {
     let temp_dir = tempdir().unwrap();
     let path = |name: &str| temp_dir.path().join(name).to_string_lossy().into_owned();

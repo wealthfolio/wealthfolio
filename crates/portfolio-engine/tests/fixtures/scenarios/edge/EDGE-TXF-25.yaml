@@ -1,0 +1,27 @@
+id: EDGE-TXF-25
+title: An account opened by shares that gained before they arrived
+intent: >
+  A linked transfer crosses each account boundary at market value. Both
+  accounts together keep the original investment and no transfer flow.
+expected_notes: >
+  A bought 10 at 100. Moving them at 126 gives A 1260 out and a gain
+  of 260 without a sale. A's money-weighted return stays at 26% from
+  January 3 through January 6 because the transfer emptied the account.
+  B receives 1260, holds 1320 and gains 60.
+  Combined gain is 1320 - 1000 = 320. The transferred lot still costs
+  1000. All amounts are USD. Regression for #2785.
+policy: { base_currency: USD, timezone: UTC, as_of: 2025-01-06 }
+accounts:
+  - { id: acc-a, currency: USD }
+  - { id: acc-b, currency: USD }
+assets:
+  - { id: aapl, quote_ccy: USD }
+activities:
+  - { id: dep, account: acc-a, type: DEPOSIT, date: 2025-01-02T10:00:00Z, amount: 1000 }
+  - { id: buy, account: acc-a, type: BUY, date: 2025-01-02T11:00:00Z, asset: aapl, quantity: 10, unit_price: 100, amount: 1000 }
+  - { id: out, account: acc-a, type: TRANSFER_OUT, date: 2025-01-03T10:00:00Z, asset: aapl, quantity: 10, source_group_id: g }
+  - { id: in, account: acc-b, type: TRANSFER_IN, date: 2025-01-03T10:01:00Z, asset: aapl, quantity: 10, source_group_id: g }
+quotes:
+  - { asset: aapl, day: 2025-01-02, close: 100 }
+  - { asset: aapl, day: 2025-01-03, close: 126 }
+  - { asset: aapl, day: 2025-01-06, close: 132 }

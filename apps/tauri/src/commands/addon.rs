@@ -11,9 +11,10 @@ use wealthfolio_core::addons::{
 };
 use wealthfolio_core::errors::PublicError;
 
-/// Package refusals the add-on screens explain (no manifest, no main file, a
-/// newer Wealthfolio needed) are sent as their reviewed code alone.
-fn addon_error(error: String) -> String {
+/// Refusals with a reviewed code, such as the package refusals the add-on
+/// screens explain (no manifest, no main file, a newer Wealthfolio needed) or a
+/// network host the user has not approved, are sent as that code alone.
+pub(crate) fn addon_error(error: String) -> String {
     PublicError::from_control_message(&error).map_or(error, |public| public.error_code)
 }
 

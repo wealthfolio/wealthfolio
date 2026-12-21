@@ -8758,6 +8758,7 @@ dependencies = [
  "wealthfolio-core",
  "wealthfolio-spending",
  "wealthfolio-statement-import",
+ "workspace-hack",
 ]
 
 [[package]]
@@ -8790,6 +8791,7 @@ dependencies = [
  "wealthfolio-core",
  "wealthfolio-http",
  "wealthfolio-spending",
+ "workspace-hack",
 ]
 
 [[package]]
@@ -8834,6 +8836,7 @@ dependencies = [
  "tempfile",
  "tokio",
  "tokio-util",
+ "tracing",
  "uuid",
  "wealthfolio-agent-tools",
  "wealthfolio-ai",
@@ -8846,6 +8849,7 @@ dependencies = [
  "wealthfolio-storage-sqlite",
  "windows-native-keyring-store",
  "windows-sys 0.61.2",
+ "workspace-hack",
  "zbus 5.19.0",
  "zbus-secret-service-keyring-store",
  "zeroize",
@@ -8869,6 +8873,7 @@ dependencies = [
  "wealthfolio-core",
  "wealthfolio-http",
  "wealthfolio-spending",
+ "workspace-hack",
 ]
 
 [[package]]
@@ -8916,6 +8921,7 @@ dependencies = [
  "wealthfolio-market-data",
  "wealthfolio-portfolio-engine",
  "wealthfolio-statement-import",
+ "workspace-hack",
  "zeroize",
  "zip",
 ]
@@ -8942,6 +8948,7 @@ dependencies = [
  "uuid",
  "wealthfolio-core",
  "wealthfolio-http",
+ "workspace-hack",
  "x25519-dalek",
  "zeroize",
 ]
@@ -8957,6 +8964,7 @@ dependencies = [
  "tokio",
  "tokio-rustls",
  "webpki-root-certs",
+ "workspace-hack",
 ]
 
 [[package]]
@@ -8965,6 +8973,7 @@ version = "3.14.0"
 dependencies = [
  "async-trait",
  "chrono",
+ "chrono-tz",
  "lazy_static",
  "log",
  "num-traits",
@@ -8979,6 +8988,7 @@ dependencies = [
  "tracing",
  "urlencoding",
  "wealthfolio-http",
+ "workspace-hack",
  "yahoo_finance_api",
 ]
 
@@ -9005,6 +9015,7 @@ dependencies = [
  "wealthfolio-core",
  "wealthfolio-spending",
  "wealthfolio-storage-sqlite",
+ "workspace-hack",
 ]
 
 [[package]]
@@ -9072,6 +9083,7 @@ dependencies = [
  "wealthfolio-mcp",
  "wealthfolio-spending",
  "wealthfolio-storage-sqlite",
+ "workspace-hack",
  "zeroize",
 ]
 
@@ -9093,6 +9105,7 @@ dependencies = [
  "tokio",
  "uuid",
  "wealthfolio-core",
+ "workspace-hack",
 ]
 
 [[package]]
@@ -9103,6 +9116,7 @@ dependencies = [
  "regex",
  "serde",
  "serde_json",
+ "workspace-hack",
 ]
 
 [[package]]
@@ -9137,6 +9151,7 @@ dependencies = [
  "wealthfolio-device-sync",
  "wealthfolio-market-data",
  "wealthfolio-spending",
+ "workspace-hack",
  "zeroize",
 ]
 
@@ -9808,6 +9823,107 @@ dependencies = [
  "group",
  "hybrid-array",
  "primefield",
+]
+
+[[package]]
+name = "workspace-hack"
+version = "0.1.0"
+dependencies = [
+ "aws-lc-rs",
+ "aws-lc-sys",
+ "axum",
+ "axum-core",
+ "bit-set",
+ "bit-vec 0.10.1",
+ "bitflags 2.13.2",
+ "block-buffer 0.12.1",
+ "brotli",
+ "cc",
+ "chacha20",
+ "chrono",
+ "chrono-tz",
+ "cipher 0.5.2",
+ "crc32fast",
+ "crossbeam-utils",
+ "crypto-common 0.2.2",
+ "ctutils",
+ "curve25519-dalek",
+ "digest 0.10.7",
+ "digest 0.11.3",
+ "either",
+ "errno",
+ "fastrand 2.5.0",
+ "flate2",
+ "foldhash",
+ "form_urlencoded",
+ "futures-channel",
+ "futures-core",
+ "futures-sink",
+ "futures-task",
+ "futures-util",
+ "getrandom 0.2.17",
+ "getrandom 0.3.4",
+ "getrandom 0.4.3",
+ "hashbrown 0.17.1",
+ "hybrid-array",
+ "hyper",
+ "hyper-util",
+ "icu_properties",
+ "idna",
+ "indexmap 2.14.2",
+ "lazy_static",
+ "libc",
+ "libsqlite3-sys",
+ "log",
+ "memchr",
+ "mime_guess",
+ "num-traits",
+ "once_cell",
+ "percent-encoding",
+ "phf_shared 0.14.0",
+ "proc-macro2",
+ "quick-xml",
+ "quote",
+ "regex",
+ "regex-automata",
+ "regex-syntax",
+ "reqwest",
+ "rust_decimal",
+ "rustls",
+ "rustls-pki-types",
+ "rustls-webpki",
+ "schemars 0.8.22",
+ "schemars 1.2.3",
+ "security-framework-sys",
+ "semver",
+ "serde",
+ "serde_core",
+ "serde_json",
+ "serde_spanned 1.1.3",
+ "serde_with",
+ "sha2 0.10.9",
+ "simd-adler32",
+ "slab",
+ "smallvec",
+ "stable_deref_trait",
+ "subtle",
+ "syn 2.0.119",
+ "syn 3.0.9",
+ "time",
+ "time-macros",
+ "tokio",
+ "tokio-stream",
+ "tokio-util",
+ "toml_parser",
+ "tower",
+ "tower-http",
+ "tracing",
+ "tracing-core",
+ "url",
+ "uuid",
+ "zerocopy",
+ "zeroize",
+ "zlib-rs",
 ]
 
 [[package]]

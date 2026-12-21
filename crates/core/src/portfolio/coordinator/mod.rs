@@ -41,6 +41,10 @@ pub(crate) use facts::{raw_activity, replace_unusable_quotes};
 pub use facts::{window_quotes, FactSources, LoadedFacts};
 pub use persist::{valuation_rows, WindowCadence};
 
+pub(crate) fn account_history_pending() -> Error {
+    Error::Unexpected("Account currency history is pending recalculation".into())
+}
+
 /// One portfolio job: whether to sync market data first and whether the user
 /// asked for a recalculation. Everything the stored projection no longer
 /// reflects is brought up to date, whoever asked.

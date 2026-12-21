@@ -158,6 +158,7 @@
   "total_pnl": "G/P totale",
   "total_return": "Rendimento totale",
   "day_pnl": "G/P del giorno",
+  "unrealized_only_hint": "Solo guadagni o perdite non realizzati. Sono esclusi i proventi e le vendite passate.",
   "unrealized_pnl": "G/P non realizzato",
   "realized_pnl": "G/P realizzato",
   "income": "Reddito",

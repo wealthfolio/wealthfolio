@@ -1,5 +1,6 @@
 import { usePersistentState } from "@/hooks/use-persistent-state";
 import { searchActivities } from "@/adapters";
+import { ExpandablePercent } from "@/components/expandable-percent";
 import HistoryChart, {
   type HistoryChartActivity,
   type HistoryChartActivityMarker,
@@ -31,7 +32,6 @@ import {
   TooltipProvider,
   TooltipTrigger,
   useDateFormatting,
-  useNumberFormatting,
   Spinner,
 } from "@wealthfolio/ui";
 import { format, subMonths } from "date-fns";
@@ -69,7 +69,6 @@ const AssetHistoryCard: React.FC<AssetHistoryProps> = ({
   averageCost,
   className,
 }) => {
-  const numberFormatting = useNumberFormatting();
   const dateFormatting = useDateFormatting();
 
   const { t } = useTranslation();
@@ -209,9 +208,11 @@ const AssetHistoryCard: React.FC<AssetHistoryProps> = ({
                 <p className={`text-sm ${ganAmount > 0 ? "text-gain" : "text-loss"}`}>
                   <AmountDisplay value={ganAmount} currency={currency} isHidden={isBalanceHidden} />{" "}
                   (
-                  {percentage == null
-                    ? t("asset:historyCard.na")
-                    : numberFormatting.formatPercent(percentage)}
+                  {percentage == null ? (
+                    t("asset:historyCard.na")
+                  ) : (
+                    <ExpandablePercent value={percentage} />
+                  )}
                   ) {selectedIntervalDesc}
                 </p>
               </HoverCardTrigger>

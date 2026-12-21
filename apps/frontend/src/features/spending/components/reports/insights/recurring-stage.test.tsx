@@ -305,6 +305,26 @@ describe("what it shows", () => {
     expect(screen.getByText("1 of 1 paid")).toBeInTheDocument();
   });
 
+  it("counts payments, so one due again this month counts what it already paid", async () => {
+    renderCard(
+      overview({
+        subscriptions: [
+          view("mortgage", "Mortgage", {
+            cadence: "biweekly",
+            nextDate: "2026-12-15",
+            payments: [{ activityId: "m", date: "2026-12-01", amount: 10 }],
+            dueDates: ["2026-12-01", "2026-12-15", "2026-12-29"],
+          }),
+        ],
+        totals: [total({ thisMonth: { paid: 10, left: 20 } })],
+      }),
+    );
+    // Still coming up, as it is due again, while its payment is counted.
+    expect(await screen.findByText("Coming up")).toBeInTheDocument();
+    expect(screen.getByText("1 of 3 paid")).toBeInTheDocument();
+    expect(screen.getByText("$10.00 paid so far")).toBeInTheDocument();
+  });
+
   it("groups them by this month, and orders them by date or size", async () => {
     const { user } = renderCard(
       overview({

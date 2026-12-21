@@ -298,6 +298,20 @@ impl WebProfiles {
         }
     }
 
+    /// Clear transient pairing sessions for any protected profile whose idle grant expired.
+    pub(crate) async fn clear_expired_pairing_sessions(&self) {
+        let expired = self.registry.sessions.take_expired_profiles();
+        if expired.is_empty() {
+            return;
+        }
+        let runtimes = self.runtimes.lock().await;
+        for profile_id in expired {
+            if let Some(runtime) = runtimes.get(&profile_id) {
+                runtime.device_sync_runtime.clear_pairing_sessions();
+            }
+        }
+    }
+
     pub async fn runtime(self: &Arc<Self>, id: Uuid) -> Result<Arc<AppState>> {
         {
             let runtimes = self.runtimes.lock().await;
@@ -470,6 +484,7 @@ async fn command(
     if !allowed_profile_origin(&headers, &root.config.cors_allow) {
         return Err(failure("PROFILE_ORIGIN_REJECTED: Preserve the public Host header or configure its exact origin in WF_CORS_ALLOW_ORIGINS. Cross-site profile requests are not allowed."));
     }
+    root.clear_expired_pairing_sessions().await;
     let registry = root.registry.clone();
     let admitted = || {
         registry
@@ -541,6 +556,12 @@ async fn command(
                 .sessions
                 .unlock_revision(&owner.0)
                 .map_err(failure)?;
+            let previous_profile_id = registry
+                .sessions
+                .current(&owner.0)
+                .ok()
+                .flatten()
+                .map(|s| s.profile_id);
             let id = id(&body)?;
             let proof = body
                 .get("proof")
@@ -552,6 +573,11 @@ async fn command(
                     .await
                     .map_err(failure)?
                     .map_err(failure)?;
+            if let Some(prev_id) = previous_profile_id.filter(|prev_id| *prev_id != id) {
+                if let Some(prev_runtime) = root.runtimes.lock().await.get(&prev_id).cloned() {
+                    prev_runtime.device_sync_runtime.clear_pairing_sessions();
+                }
+            }
             root.runtime(id).await?;
             registry.auth_flows.select(&owner.0, id).map_err(failure)?;
             let session = registry
@@ -565,6 +591,13 @@ async fn command(
                 .lock()
                 .map_err(failure)?
                 .insert(owner.0.clone());
+            if let Some(prev) = registry.sessions.current(&owner.0).ok().flatten() {
+                if let Some(prev_runtime) =
+                    root.runtimes.lock().await.get(&prev.profile_id).cloned()
+                {
+                    prev_runtime.device_sync_runtime.clear_pairing_sessions();
+                }
+            }
             registry.auth_flows.cancel(&owner.0).map_err(failure)?;
             registry.sessions.revoke(&owner.0).map_err(failure)?;
             Ok(Json(Value::Null))
@@ -649,25 +682,6 @@ async fn command(
             };
             Ok(Json(result))
         }
-        "get_profile_sync_identity" | "update_profile_sync_identity" => {
-            let session = admitted()?;
-            let runtime = root.runtime(session.profile_id).await?;
-            let _admission = connect_guard(&runtime)
-                .map_err(|error| (StatusCode::SERVICE_UNAVAILABLE, error))?;
-            let profile = registry.profile(session.profile_id).map_err(failure)?;
-            let store = registry.secret_store(&profile);
-            let key = wealthfolio_core::secrets::SYNC_IDENTITY_KEY;
-            if command == "get_profile_sync_identity" {
-                return Ok(Json(json!(store.get_secret(key).map_err(failure)?)));
-            }
-            let identity = body
-                .get("identity")
-                .and_then(Value::as_str)
-                .ok_or_else(|| failure("Use device sync reset to remove enrollment."))?;
-            wealthfolio_core::secrets::update_existing_sync_identity(store.as_ref(), identity)
-                .map_err(failure)?;
-            Ok(Json(Value::Null))
-        }
         _ => Err((StatusCode::NOT_FOUND, "Unknown profile operation".into())),
     }
 }
@@ -694,20 +708,26 @@ pub async fn admit(
         None
     };
     let session = if let Some(selected) = selected {
-        root.registry
-            .sessions
-            .admit(&owner, selected)
-            .map_err(failure)?
+        match root.registry.sessions.admit(&owner, selected) {
+            Ok(session) => session,
+            Err(err) => {
+                root.clear_expired_pairing_sessions().await;
+                return Err(failure(err));
+            }
+        }
     } else {
         let profiles = root.registry.list().map_err(failure)?;
         if profiles.len() != 1 || profiles[0].lock_enabled {
+            root.clear_expired_pairing_sessions().await;
             return Err(failure("PROFILE_LOCKED"));
         }
         match root.registry.sessions.current(&owner).map_err(failure)? {
             Some(session) => session,
-            None => root
-                .auto_open(&owner)?
-                .ok_or_else(|| failure("PROFILE_LOCKED"))?,
+            None => {
+                root.clear_expired_pairing_sessions().await;
+                root.auto_open(&owner)?
+                    .ok_or_else(|| failure("PROFILE_LOCKED"))?
+            }
         }
     };
     let selected = session.scope_id;
@@ -723,10 +743,10 @@ pub async fn admit(
         session,
     });
     let response = next.run(request).await;
-    root.registry
-        .sessions
-        .admit(&owner, selected)
-        .map_err(failure)?;
+    if let Err(err) = root.registry.sessions.admit(&owner, selected) {
+        root.clear_expired_pairing_sessions().await;
+        return Err(failure(err));
+    }
     let (parts, body) = response.into_parts();
     // Recheck each chunk, and wake idle SSE/AI bodies on revocation.
     let stream = futures::stream::unfold(
@@ -817,6 +837,14 @@ pub async fn instance_logout(
                     } else {
                         claims.sid
                     };
+                    if let Some(prev) = root.registry.sessions.current(&owner).ok().flatten() {
+                        if let Some(prev_runtime) =
+                            root.runtimes.lock().await.get(&prev.profile_id).cloned()
+                        {
+                            prev_runtime.device_sync_runtime.clear_pairing_sessions();
+                        }
+                    }
+                    root.clear_expired_pairing_sessions().await;
                     let _ = root.registry.sessions.revoke(&owner);
                     let _ = root.registry.auth_flows.cancel(&owner);
                 }

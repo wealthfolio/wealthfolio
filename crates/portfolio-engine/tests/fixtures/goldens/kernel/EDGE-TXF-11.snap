@@ -111,7 +111,7 @@ baseline:
             realized_pnl: "0"
             residual: "0"
             taxes: "0"
-            unrealized_pnl_change: "0"
+            unrealized_pnl_change: "5"
           basis_status: notApplicable
           is_holdings_mode: false
           is_mixed_tracking_mode: false
@@ -167,7 +167,7 @@ baseline:
             trough_date: 2025-01-02
             volatility: "0"
           summary:
-            amount: "-5"
+            amount: "0"
             amount_status: complete
             basis: marketValue
             basis_status: notApplicable

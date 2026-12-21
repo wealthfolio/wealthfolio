@@ -98,7 +98,7 @@ export default function HistoryChart({
   };
 
   return (
-    <div className="relative flex h-full flex-col" data-no-swipe-drag>
+    <div className="relative flex h-full flex-col">
       <div className="grow">
         <ResponsiveContainer width="100%" height="100%" minHeight={height}>
           <AreaChart
