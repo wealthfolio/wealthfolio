@@ -22,7 +22,7 @@ use crate::fx::{FxConversionIssue, FxError, FxServiceTrait};
 use crate::portfolio::coordinator::blocking;
 use crate::portfolio::snapshot::SnapshotServiceTrait;
 use crate::portfolio::valuation::{
-    DailyAccountValuation, NegativeBalanceInfo, ValuationRepositoryTrait, ValuationStatus,
+    DailyAccountValuation, ValuationRepositoryTrait, ValuationStatus,
 };
 use crate::quotes::QuoteServiceTrait;
 use crate::utils::time_utils::{
@@ -38,8 +38,7 @@ pub(crate) const CREDIT_CARD_KEY_PREFIX: &str = "CREDIT_CARD:";
 
 /// Key prefix for money borrowed in an investment or cash account (a margin loan or a
 /// line of credit): the account's cash below zero, shown as a liability rather than as
-/// negative cash. Followed by the account id, and by `:<currency>` for accounts valued
-/// from snapshots.
+/// negative cash. Followed by the account id.
 pub(crate) const BORROWING_KEY_PREFIX: &str = "BORROWING:";
 
 /// Service for calculating net worth.
@@ -369,61 +368,30 @@ impl NetWorthService {
     /// Dates each credit-card and borrowing row by the first day the account owed a
     /// balance. The history omits a card or a margin loan on days nothing is owed, so
     /// without this one paid off before a range looks the same as one opened during it.
-    fn date_credit_card_first_balances(&self, liabilities: &mut LiabilitiesSection) -> Result<()> {
-        // (account id, is borrowing) for each card or borrowing row.
-        let card_account_id = |item: &BreakdownItem| {
+    fn date_first_balances(&self, liabilities: &mut LiabilitiesSection) -> Result<()> {
+        let owing_account_id = |item: &BreakdownItem| {
             let key = item.asset_id.as_deref()?;
-            let (rest, is_borrowing) = match key.strip_prefix(CREDIT_CARD_KEY_PREFIX) {
-                Some(rest) => (rest, false),
-                None => (key.strip_prefix(BORROWING_KEY_PREFIX)?, true),
-            };
-            Some((
-                rest.split(':').next().unwrap_or(rest).to_string(),
-                is_borrowing,
-            ))
+            key.strip_prefix(CREDIT_CARD_KEY_PREFIX)
+                .or_else(|| key.strip_prefix(BORROWING_KEY_PREFIX))
+                .map(str::to_string)
         };
-        let (borrowing, cards): (Vec<_>, Vec<_>) = liabilities
+        let account_ids: Vec<String> = liabilities
             .breakdown
             .iter()
-            .filter_map(card_account_id)
-            .partition(|(_, is_borrowing)| *is_borrowing);
-        let card_ids: Vec<String> = cards.into_iter().map(|(id, _)| id).collect();
-        let borrowing_ids: Vec<String> = borrowing.into_iter().map(|(id, _)| id).collect();
-        if card_ids.is_empty() && borrowing_ids.is_empty() {
+            .filter_map(owing_account_id)
+            .collect();
+        if account_ids.is_empty() {
             return Ok(());
         }
-        let first_dates = |infos: Vec<NegativeBalanceInfo>| -> HashMap<String, NaiveDate> {
-            infos
-                .into_iter()
-                .map(|info| (info.account_id, info.first_negative_date))
-                .collect()
-        };
-        let card_dates = if card_ids.is_empty() {
-            HashMap::new()
-        } else {
-            first_dates(
-                self.valuation_repository
-                    .get_accounts_with_negative_balance(&card_ids)?,
-            )
-        };
-        // Borrowing starts when cash first went below zero, not when a short position
-        // first made the account's value negative.
-        let borrowing_dates = if borrowing_ids.is_empty() {
-            HashMap::new()
-        } else {
-            first_dates(
-                self.valuation_repository
-                    .get_accounts_with_negative_cash(&borrowing_ids)?,
-            )
-        };
+        let first_balance_dates: HashMap<String, NaiveDate> = self
+            .valuation_repository
+            .get_accounts_with_negative_balance(&account_ids)?
+            .into_iter()
+            .map(|info| (info.account_id, info.first_negative_date))
+            .collect();
         for item in &mut liabilities.breakdown {
-            if let Some((account_id, is_borrowing)) = card_account_id(item) {
-                let dates = if is_borrowing {
-                    &borrowing_dates
-                } else {
-                    &card_dates
-                };
-                item.first_value_date = dates.get(&account_id).copied();
+            if let Some(account_id) = owing_account_id(item) {
+                item.first_value_date = first_balance_dates.get(&account_id).copied();
             }
         }
         Ok(())
@@ -640,9 +608,7 @@ impl NetWorthService {
                 }
             }
 
-            // Positions that cannot be valued make the daily valuation of this account
-            // unavailable, and an unavailable day does not confirm borrowing.
-            let position_issues_before = missing_fx.len();
+            let account_issues_before = missing_fx.len();
             // Process positions (securities, alternative assets)
             if is_liability_account {
                 if !snapshot.positions.is_empty() {
@@ -804,97 +770,39 @@ impl NetWorthService {
                 continue;
             }
 
-            let positions_valued = missing_fx.len() == position_issues_before;
-
             // Process cash balances
             if stored_account_valuation.is_some() {
                 continue;
             }
-            // Value cash the way the daily valuation does: each currency into the account
-            // currency, then the account currency into the base currency. The netted balance
-            // in the account currency gives the sign, and Cash and Borrowing carry the same
-            // values, so saving a valuation or choosing either one never changes the amount.
-            let mut base_rows: Vec<(String, Decimal)> = Vec::new();
-            let mut net_cash = Decimal::ZERO;
-            // Every currency reached the account currency (the sign is known)...
-            let mut cash_complete = true;
-            // ...and every row was valued along the daily valuation's route.
-            let mut rows_complete = true;
-            // Rates missing on that route are reported below; a row valued directly
-            // instead reports its own failure.
-            let mut classification_fx = Vec::new();
+            let mut cash_rows: Vec<(&String, Decimal)> = Vec::new();
             for (currency, &amount) in &snapshot.cash_balances {
                 if amount.is_zero() {
                     continue;
                 }
-                let item_id = format!("CASH:{}:{}", account.id, currency);
-                let in_account = self.convert_value_to_base(
+                if let Some(cash_base) = self.convert_value_to_base(
                     amount,
                     currency,
-                    &account.currency,
+                    &base_currency,
                     date,
-                    &item_id,
-                    &mut classification_fx,
-                );
-                match in_account {
-                    Some(value) => net_cash += value,
-                    None => cash_complete = false,
+                    &format!("CASH:{}:{}", account.id, currency),
+                    &mut missing_fx,
+                ) {
+                    cash_rows.push((currency, cash_base));
                 }
-                let routed = in_account.and_then(|value| {
-                    self.convert_value_to_base(
-                        value,
-                        &account.currency,
-                        &base_currency,
-                        date,
-                        &item_id,
-                        &mut classification_fx,
-                    )
-                });
-                // Off the daily route (a rate missing), value the row directly so a
-                // currency that converts is not dropped; the account is then not
-                // classified as borrowing.
-                let value = match routed {
-                    Some(value) => Some(value),
-                    None => {
-                        rows_complete = false;
-                        self.convert_value_to_base(
-                            amount,
-                            currency,
-                            &base_currency,
-                            date,
-                            &item_id,
-                            &mut missing_fx,
-                        )
-                    }
-                };
-                if let Some(value) = value {
-                    base_rows.push((currency.clone(), value));
-                }
-            }
-            // A rate missing for the account's netted sign leaves its classification unknown:
-            // report it, so the balance sheet is not taken as complete.
-            if !cash_complete || !rows_complete {
-                missing_fx.extend(classification_fx);
             }
 
-            // Only a fully converted balance can be confirmed as borrowed.
-            // The account total is rounded once, as the stored valuation's is.
-            let total_base: Decimal = base_rows
+            // One row per account, keyed like the history. As for a card, an account with a
+            // missing rate does not establish the sign of its net cash.
+            let cash_total = cash_rows
                 .iter()
                 .map(|(_, value)| *value)
                 .sum::<Decimal>()
                 .round_dp(DECIMAL_PRECISION);
-            if cash_complete
-                && rows_complete
-                && positions_valued
-                && net_cash < Decimal::ZERO
-                && total_base < Decimal::ZERO
-            {
-                // One row per account, keyed like the history so its trend lines up.
+            if cash_total < Decimal::ZERO && missing_fx.len() == account_issues_before {
                 valuations.push(ValuationInfo {
                     asset_id: format!("{BORROWING_KEY_PREFIX}{}", account.id),
                     name: Some(account.name.clone()),
-                    market_value_base: total_base.abs(),
+                    market_value_base: cash_total.abs(),
                     valuation_date: snapshot.snapshot_date,
                     category: AssetCategory::Liability,
                     is_cash_like: true,
@@ -904,7 +812,7 @@ impl NetWorthService {
 
             // Name by account (with currency suffix) so the Cash drill-down
             // lists each account distinctly instead of repeating "Cash (USD)".
-            for (currency, cash_base) in base_rows {
+            for (currency, cash_base) in cash_rows {
                 let cash_base = cash_base.round_dp(DECIMAL_PRECISION);
                 // Long-closed accounts keep residual balances around 1e-15 that
                 // are non-zero yet round to nothing; skip them so the Cash
@@ -1044,7 +952,7 @@ impl NetWorthService {
         // Build assets and liabilities sections
         let assets = Self::build_assets_section(&valuations);
         let mut liabilities = Self::build_liabilities_section(&valuations);
-        self.date_credit_card_first_balances(&mut liabilities)?;
+        self.date_first_balances(&mut liabilities)?;
 
         // Calculate net worth
         let net_worth = assets.total - liabilities.total;

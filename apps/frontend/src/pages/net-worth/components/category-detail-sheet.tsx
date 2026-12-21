@@ -9,6 +9,7 @@ import { Link } from "react-router-dom";
 import { CategoryTrendChart } from "./category-trend-chart";
 import { cardAccountId, TransactionRow, usePeriodTransactions } from "./period-transactions";
 import {
+  BORROWING_KEY_PREFIX,
   categoryItemDetailPath,
   deriveChange,
   formatChangePercent,
@@ -108,6 +109,11 @@ export function CategoryDetailSheet({
                     {t("insights:networth.category_sheet.over_period", { period: periodLabel })}
                   </span>
                 </div>
+                {selected.isLiability && selected.key.startsWith(BORROWING_KEY_PREFIX) && (
+                  <p className="text-muted-foreground mt-3 text-xs leading-relaxed">
+                    {t("insights:networth.category_sheet.borrowing_note")}
+                  </p>
+                )}
               </div>
 
               {/* Trend */}

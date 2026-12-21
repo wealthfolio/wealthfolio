@@ -758,39 +758,6 @@ impl MockValuationRepository {
     }
 }
 
-/// Per account, the first stored valuation with negative cash (`cash_only`), or with
-/// negative cash or total value, as the SQLite repository answers both queries.
-fn first_negative_valuations(
-    valuations: &[DailyAccountValuation],
-    account_ids: &[String],
-    cash_only: bool,
-) -> Vec<NegativeBalanceInfo> {
-    account_ids
-        .iter()
-        .filter_map(|account_id| {
-            let first = valuations
-                .iter()
-                .filter(|v| &v.account_id == account_id)
-                .filter(|v| {
-                    if cash_only {
-                        v.cash_balance < Decimal::ZERO
-                            && v.value_status != ValuationStatus::Unavailable
-                    } else {
-                        v.cash_balance < Decimal::ZERO || v.total_value < Decimal::ZERO
-                    }
-                })
-                .min_by_key(|v| v.valuation_date)?;
-            Some(NegativeBalanceInfo {
-                account_id: account_id.clone(),
-                first_negative_date: first.valuation_date,
-                cash_balance: first.cash_balance,
-                total_value: first.total_value,
-                account_currency: first.account_currency.clone(),
-            })
-        })
-        .collect()
-}
-
 #[async_trait]
 impl ValuationRepositoryTrait for MockValuationRepository {
     async fn replace_valuations_for_account(
@@ -885,22 +852,24 @@ impl ValuationRepositoryTrait for MockValuationRepository {
         &self,
         account_ids: &[String],
     ) -> Result<Vec<NegativeBalanceInfo>> {
-        Ok(first_negative_valuations(
-            &self.valuations,
-            account_ids,
-            false,
-        ))
-    }
-
-    fn get_accounts_with_negative_cash(
-        &self,
-        account_ids: &[String],
-    ) -> Result<Vec<NegativeBalanceInfo>> {
-        Ok(first_negative_valuations(
-            &self.valuations,
-            account_ids,
-            true,
-        ))
+        Ok(account_ids
+            .iter()
+            .filter_map(|account_id| {
+                let first = self
+                    .valuations
+                    .iter()
+                    .filter(|v| &v.account_id == account_id)
+                    .filter(|v| v.cash_balance < Decimal::ZERO || v.total_value < Decimal::ZERO)
+                    .min_by_key(|v| v.valuation_date)?;
+                Some(NegativeBalanceInfo {
+                    account_id: account_id.clone(),
+                    first_negative_date: first.valuation_date,
+                    cash_balance: first.cash_balance,
+                    total_value: first.total_value,
+                    account_currency: first.account_currency.clone(),
+                })
+            })
+            .collect())
     }
 }
 
@@ -1617,59 +1586,6 @@ async fn test_mixed_currency_borrowing_is_one_row_per_account() {
 }
 
 #[tokio::test]
-async fn test_snapshot_cash_is_valued_like_the_daily_valuation() {
-    // A GBP account with USD -100 and EUR +40, base USD, with independent rates:
-    // USD/GBP=1, EUR/GBP=1, EUR/USD=1.5, GBP/USD=1. The daily valuation nets -60 GBP and
-    // converts it, so the snapshot must report borrowing of 60, not -100 + 60 = -40.
-    let date = NaiveDate::from_ymd_opt(2024, 1, 15).unwrap();
-    let mut fx = MockFxService::new("USD");
-    fx.pair_rates = HashMap::from([
-        (("USD".to_string(), "GBP".to_string()), dec!(1)),
-        (("EUR".to_string(), "GBP".to_string()), dec!(1)),
-        (("EUR".to_string(), "USD".to_string()), dec!(1.5)),
-        (("GBP".to_string(), "USD".to_string()), dec!(1)),
-    ]);
-    let cash = HashMap::from([
-        ("USD".to_string(), dec!(-100)),
-        ("EUR".to_string(), dec!(40)),
-    ]);
-    let service = create_net_worth_service_with_fx(
-        vec![create_test_account("acc1", "SECURITIES", "GBP")],
-        vec![],
-        vec![create_test_snapshot("acc1", vec![], cash)],
-        vec![],
-        vec![],
-        Arc::new(fx),
-    );
-
-    let result = service.get_net_worth(date).await.unwrap();
-    assert_eq!(result.value_status, ValuationStatus::Complete);
-    assert_eq!(result.liabilities.total, dec!(60));
-    assert_eq!(result.net_worth, dec!(-60));
-}
-
-#[tokio::test]
-async fn test_first_borrowing_date_skips_unavailable_days() {
-    let [d1, d2, d3] = dates();
-    let valuation = |date, cash, status| {
-        let mut v = create_account_valuation("acc1", date, cash);
-        v.cash_balance = cash;
-        v.cash_balance_base = cash;
-        v.value_status = status;
-        v
-    };
-    let repo = MockValuationRepository::new(vec![
-        valuation(d1, dec!(-50), ValuationStatus::Unavailable),
-        valuation(d2, Decimal::ZERO, ValuationStatus::Complete),
-        valuation(d3, dec!(-80), ValuationStatus::Complete),
-    ]);
-    let first = repo
-        .get_accounts_with_negative_cash(&["acc1".to_string()])
-        .unwrap();
-    assert_eq!(first[0].first_negative_date, d3);
-}
-
-#[tokio::test]
 async fn test_snapshot_rounds_the_account_cash_total_once() {
     // EUR -0.1 and GBP +0.1 in a USD account whose rates differ in the eighth decimal:
     // rounding each row first would leave a borrowing of 0.00000001; the stored
@@ -1729,33 +1645,6 @@ async fn test_unvalued_position_does_not_confirm_snapshot_borrowing() {
     let result = service.get_net_worth(date).await.unwrap();
     assert!(!result.missing_fx.is_empty());
     assert_eq!(result.liabilities.total, Decimal::ZERO);
-}
-
-#[tokio::test]
-async fn test_missing_account_currency_rate_is_reported_not_complete() {
-    // A GBP account holding USD -100, base USD: the USD row values fine, but without a
-    // USD->GBP rate the account's netted sign is unknown and must be reported.
-    let date = NaiveDate::from_ymd_opt(2024, 1, 15).unwrap();
-    let account = create_test_account("acc1", "SECURITIES", "GBP");
-    let cash = HashMap::from([("USD".to_string(), dec!(-100))]);
-    let fx = MockFxService::new("USD");
-    *fx.missing_pairs.write().unwrap() = [("USD".to_string(), "GBP".to_string())]
-        .into_iter()
-        .collect();
-    let service = create_net_worth_service_with_fx(
-        vec![account],
-        vec![],
-        vec![create_test_snapshot("acc1", vec![], cash)],
-        vec![],
-        vec![],
-        Arc::new(fx),
-    );
-
-    let result = service.get_net_worth(date).await.unwrap();
-    assert!(!result.missing_fx.is_empty());
-    assert_ne!(result.value_status, ValuationStatus::Complete);
-    assert_eq!(result.liabilities.total, Decimal::ZERO);
-    assert_eq!(result.net_worth, dec!(-100));
 }
 
 #[tokio::test]
