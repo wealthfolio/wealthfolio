@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 import { render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
-import { HistoryChart } from "./history-chart";
+import { HistoryChart, zeroSplit } from "./history-chart";
 
 vi.mock("@/hooks/use-balance-privacy", () => ({
   useBalancePrivacy: () => ({ isBalanceHidden: false }),
@@ -61,4 +61,15 @@ describe("HistoryChart incomplete values", () => {
     const domain: number[] = JSON.parse(screen.getByTestId("domain").textContent ?? "[]");
     expect(Math.max(...domain)).toBeLessThan(1000);
   });
+});
+
+const split = (...values: number[]) => zeroSplit(values.map((totalValue) => ({ totalValue })));
+
+it("splits the colours where the line itself crosses zero", () => {
+  expect(split(60, -20)).toEqual({ zeroOffset: 0.75, allPositive: false, allNegative: false });
+});
+
+it("uses one colour for a line on one side of zero", () => {
+  expect(split(0, 10)).toMatchObject({ allPositive: true });
+  expect(split(-10, 0)).toMatchObject({ allNegative: true });
 });

@@ -198,6 +198,12 @@ vi.mock("@/features/spending/components/spending-transactions-tab", () => ({
   },
 }));
 
+vi.mock("./credit-card-overview", () => ({
+  CreditCardOverview: ({ account }: { account: Account }) => (
+    <div data-testid="credit-card-overview">{account.id}</div>
+  ),
+}));
+
 vi.mock("@/pages/dashboard/portfolio-update-trigger", () => ({
   PortfolioUpdateTrigger: ({
     children,
@@ -816,6 +822,26 @@ describe("AccountPage", () => {
         fireEvent.click(screen.getByRole("button", { name: "Record Transaction" }));
         expect(openAddForm).toHaveBeenCalledOnce();
         expect(navigate).not.toHaveBeenCalled();
+      },
+    );
+
+    it.each([AccountType.CASH, AccountType.CREDIT_CARD])(
+      "opens a %s account with what is owed only when it is a card",
+      (accountType) => {
+        mockSpendingAccount(accountType);
+        const others = mockUseQuery.getMockImplementation()!;
+        // Neither is an investment account, so neither lists holdings.
+        mockUseQuery.mockImplementation((options, ...rest) =>
+          options.queryKey[0] === QueryKeys.HOLDINGS
+            ? ({ data: { holdings: [], incompleteAccounts: [] } } as unknown as ReturnType<
+                typeof useQuery
+              >)
+            : others(options, ...rest),
+        );
+        render(<AccountPage />);
+        expect(Boolean(screen.queryByTestId("credit-card-overview"))).toBe(
+          accountType === AccountType.CREDIT_CARD,
+        );
       },
     );
 

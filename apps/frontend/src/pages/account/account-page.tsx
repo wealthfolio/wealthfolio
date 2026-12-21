@@ -128,6 +128,7 @@ import {
   toDateKey,
 } from "./cash-audit";
 import AccountSnapshotHistory from "./account-snapshot-history";
+import { CreditCardOverview } from "./credit-card-overview";
 
 interface HistoryChartData {
   date: string;
@@ -1288,7 +1289,18 @@ const AccountPage = () => {
             )}
           </>
         ) : accountDetailTabs.length > 0 ? (
-          accountDetailsContent
+          <>
+            {account && isLiabilityAccount && (
+              <CreditCardOverview
+                key={id}
+                account={account}
+                dateRange={dateRange}
+                interval={selectedIntervalCode}
+                onIntervalSelect={handleIntervalSelect}
+              />
+            )}
+            {accountDetailsContent}
+          </>
         ) : (
           <AccountHoldings
             accountId={id}
