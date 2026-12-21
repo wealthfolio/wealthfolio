@@ -1,4 +1,4 @@
-import { cloneElement } from "react";
+import { cloneElement, useImperativeHandle } from "react";
 import { getHoldingsList, searchActivities } from "@/adapters";
 import type { ActionPaletteGroup } from "@/components/action-palette";
 import { useAccounts } from "@/hooks/use-accounts";
@@ -178,18 +178,24 @@ const spendingSettings = vi.hoisted(() => ({
 vi.mock("@/features/spending/hooks/use-spending-settings", () => ({
   useSpendingSettings: () => spendingSettings,
 }));
+const openAddForm = vi.hoisted(() => vi.fn());
 vi.mock("@/features/spending/components/spending-transactions-tab", () => ({
   SpendingTransactionsTab: ({
     accountId,
     action,
+    ref,
   }: {
     accountId?: string;
     action?: React.ReactNode;
-  }) => (
-    <div data-testid="spending-list" data-account={accountId}>
-      {action}
-    </div>
-  ),
+    ref?: React.Ref<{ openAddForm: () => void }>;
+  }) => {
+    useImperativeHandle(ref, () => ({ openAddForm }));
+    return (
+      <div data-testid="spending-list" data-account={accountId}>
+        {action}
+      </div>
+    );
+  },
 }));
 
 vi.mock("@/pages/dashboard/portfolio-update-trigger", () => ({
@@ -807,6 +813,9 @@ describe("AccountPage", () => {
         expect(screen.getAllByRole("link", { name: /Explore/i })).toHaveLength(1);
         expect(lastSearch()).toMatchObject({ filters: { accountIds: [] } });
         expect(mockActivityTable).not.toHaveBeenCalled();
+        fireEvent.click(screen.getByRole("button", { name: "Record Transaction" }));
+        expect(openAddForm).toHaveBeenCalledOnce();
+        expect(navigate).not.toHaveBeenCalled();
       },
     );
 
@@ -819,6 +828,9 @@ describe("AccountPage", () => {
       render(<AccountPage />);
 
       expect(screen.queryByTestId("spending-list")).not.toBeInTheDocument();
+      fireEvent.click(screen.getByRole("button", { name: "Record Transaction" }));
+      expect(openAddForm).not.toHaveBeenCalled();
+      expect(navigate).toHaveBeenCalledWith("/activities/manage?account=account-1");
       expect(lastSearch()).toMatchObject({ filters: { accountIds: ["account-1"] } });
       expect(mockActivityTable).toHaveBeenCalled();
     });
