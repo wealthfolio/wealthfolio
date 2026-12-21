@@ -48,7 +48,7 @@ export function isAssetMarkerActivity(activity: ActivityDetails, assetId: string
  * activity list shows. Activity dates are UTC instants, so their first ten characters
  * can be the day before (east of UTC) or after (west of UTC).
  */
-export function activityDateKey(activity: Pick<ActivityDetails, "date">, timezone?: string) {
+export function activityDateKey(activity: { date?: string | Date }, timezone?: string) {
   return toDateKey(activity.date, timezone) ?? "";
 }
 
