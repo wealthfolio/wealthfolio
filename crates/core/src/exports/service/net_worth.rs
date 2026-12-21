@@ -518,8 +518,7 @@ fn history_column_label(
     };
     if let Some(account_id) = key.strip_prefix(CREDIT_CARD_KEY_PREFIX) {
         format!("Credit card: {}", account_name(account_id))
-    } else if let Some(rest) = key.strip_prefix(BORROWING_KEY_PREFIX) {
-        let account_id = rest.split(':').next().unwrap_or(rest);
+    } else if let Some(account_id) = key.strip_prefix(BORROWING_KEY_PREFIX) {
         format!("Borrowing: {}", account_name(account_id))
     } else {
         format!(
@@ -544,7 +543,6 @@ mod history_label_tests {
 
         assert_eq!(label("CREDIT_CARD:card-1"), "Credit card: Travel card");
         assert_eq!(label("BORROWING:margin-1"), "Borrowing: Margin account");
-        assert_eq!(label("BORROWING:margin-1:USD"), "Borrowing: Margin account");
         assert_eq!(label("loan-1"), "Liability: Car loan");
         assert_eq!(label("BORROWING:gone"), "Borrowing: gone");
     }
