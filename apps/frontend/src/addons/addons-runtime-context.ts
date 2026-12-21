@@ -7,6 +7,7 @@ import type {
   RedirectFlowOptions,
   SidebarItemConfig,
 } from "@wealthfolio/addon-sdk";
+import type { QueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { createPermissionGuard, createSDKHostAPIBridge, type PermissionGuard } from "./type-bridge";
 import { normalizeAddonExternalUrl } from "./addon-external-url";
@@ -26,6 +27,7 @@ import {
 import { profileScope } from "@/features/profiles/session";
 import { BackendError } from "@/lib/backend-error";
 import { LEGACY_PORTFOLIO_ACCOUNT_ID } from "@/lib/constants";
+import { invalidateRiskFreeSourceCaches } from "@/lib/performance-cache";
 import { getDurableNavItems, getDurableRoutes } from "./contribution-registry";
 
 import {
@@ -157,11 +159,6 @@ export interface DynamicRouteEntry {
   title?: string;
 }
 
-interface QueryClientLike {
-  invalidateQueries: (opts: { queryKey: string[]; exact?: boolean }) => unknown;
-  refetchQueries: (opts: { queryKey: string[]; exact?: boolean }) => unknown;
-}
-
 const dynamicNavItems = new Map<string, DynamicNavItem>();
 const dynamicRoutes = new Map<string, DynamicRouteEntry>();
 const claimedRouteNamespaces = new Map<string, string>();
@@ -177,7 +174,7 @@ const navigationUpdateListeners = new Set<() => void>();
 const ADDON_ID_SUFFIX = "-addon";
 
 let hostNavigate: ((route: string) => void) | undefined;
-let hostQueryClient: QueryClientLike | undefined;
+let hostQueryClient: QueryClient | undefined;
 
 function navigateWithoutReload(route: string) {
   const targetUrl = new URL(route, window.location.href);
@@ -203,7 +200,7 @@ export function clearAddonNavigationHandler(navigate: (route: string) => void) {
   }
 }
 
-export function setAddonQueryClient(queryClient: QueryClientLike) {
+export function setAddonQueryClient(queryClient: QueryClient | undefined) {
   hostQueryClient = queryClient;
 }
 
@@ -661,7 +658,13 @@ export function createAddonHostAPI(
       getHolding,
 
       getSettings,
-      updateSettings,
+      updateSettings: async (update) => {
+        const settings = await updateSettings(update);
+        if (hostQueryClient && ("riskFreeRatePercent" in update || "baseCurrency" in update)) {
+          await invalidateRiskFreeSourceCaches(hostQueryClient);
+        }
+        return settings;
+      },
       backupDatabase,
 
       createAccount,

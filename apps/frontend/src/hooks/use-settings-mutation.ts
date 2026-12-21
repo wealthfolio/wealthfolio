@@ -1,7 +1,10 @@
 import { logger, updateSettings } from "@/adapters";
 import { toast } from "@wealthfolio/ui/components/ui/use-toast";
 import { QueryKeys } from "@/lib/query-keys";
-import { invalidatePerformanceCaches } from "@/lib/performance-cache";
+import {
+  invalidatePerformanceCaches,
+  invalidateRiskFreeSourceCaches,
+} from "@/lib/performance-cache";
 import { invalidateSpendingCaches } from "@/features/spending/lib/invalidation";
 import { Settings } from "@/lib/types";
 import { useIsMutating, useMutation, useQueryClient } from "@tanstack/react-query";
@@ -39,23 +42,17 @@ export function useSettingsMutation(
     mutationKey: UPDATE_SETTINGS_KEY,
     mutationFn: updateSettings,
     onSuccess: async (updatedSettings, variables) => {
-      queryClient.invalidateQueries({ queryKey: [QueryKeys.SETTINGS] });
-      if ("baseCurrency" in variables || "timezone" in variables) {
-        invalidatePerformanceCaches(queryClient);
-      } else if ("riskFreeRatePercent" in variables || "riskFreeAssetId" in variables) {
-        // Sharpe and Sortino come with the performance results, measured
-        // against the rate when they are read. A read still on its way may
-        // have measured against the old rate, and would settle as fresh after
-        // the change: cancel it first, so the refetch reads the new one.
-        const performanceKeys = [[QueryKeys.PERFORMANCE_HISTORY], [QueryKeys.PERFORMANCE_SUMMARY]];
-        await Promise.all(
-          performanceKeys.map((queryKey) => queryClient.cancelQueries({ queryKey })),
-        );
-        for (const queryKey of performanceKeys) {
-          queryClient.invalidateQueries({ queryKey });
-        }
+      const currencyOrTimezoneChanged = "baseCurrency" in variables || "timezone" in variables;
+      if (
+        !currencyOrTimezoneChanged &&
+        ("riskFreeRatePercent" in variables || "riskFreeAssetId" in variables)
+      ) {
+        await invalidateRiskFreeSourceCaches(queryClient);
+      } else {
+        queryClient.invalidateQueries({ queryKey: [QueryKeys.SETTINGS] });
       }
-      if ("baseCurrency" in variables || "timezone" in variables) {
+      if (currencyOrTimezoneChanged) {
+        invalidatePerformanceCaches(queryClient);
         // Spending responses carry amounts converted into the base currency,
         // so a change leaves every cached page denominated in the old one.
         // The timezone matters for the same reason: the server dates each

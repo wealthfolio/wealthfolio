@@ -1,4 +1,5 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { QueryClient } from "@tanstack/react-query";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 
 const web = vi.hoisted(() => ({
   isWeb: false,
@@ -19,6 +20,7 @@ vi.mock("@/adapters", async (importOriginal) => ({
     return !web.isWeb;
   },
   openUrlInBrowser: vi.fn().mockResolvedValue(undefined),
+  updateSettings: vi.fn(),
   registerAddonRedirectFlow: web.register,
   pollAddonRedirectFlow: web.poll,
   releaseAddonRedirectFlow: web.release,
@@ -34,9 +36,11 @@ import {
   calculatePerformanceSummary,
   getHoldings,
   openUrlInBrowser,
+  updateSettings,
 } from "@/adapters";
 import { HoldingType } from "@/lib/constants";
-import type { Holding, PerformanceResult } from "@/lib/types";
+import { QueryKeys } from "@/lib/query-keys";
+import type { Holding, PerformanceResult, Settings } from "@/lib/types";
 import { profileScope } from "@/features/profiles/session";
 import {
   deliverAddonRedirectCallback,
@@ -55,6 +59,7 @@ import {
   registerAddonNavItem,
   registerAddonRoute,
   setInstalledAddonIds,
+  setAddonQueryClient,
 } from "./addons-runtime-context";
 
 describe("addons runtime route policy", () => {
@@ -296,6 +301,45 @@ describe("addon performance", () => {
         expect(result).toStrictEqual({ ...response, risk: expectedRisk });
       }
       expect(response.risk.riskFreeAsset).toEqual(riskFreeAsset);
+    },
+  );
+});
+
+describe("addon settings", () => {
+  it.each([{ riskFreeRatePercent: "4" }, { baseCurrency: "EUR" }])(
+    "refreshes risk-free caches after saving %j",
+    async (update) => {
+      vi.mocked(updateSettings).mockResolvedValueOnce(update as Settings);
+      const queryClient = new QueryClient();
+      onTestFinished(() => {
+        setAddonQueryClient(undefined);
+        queryClient.clear();
+      });
+      setAddonQueryClient(queryClient);
+
+      const settingsKey = [QueryKeys.SETTINGS];
+      const historyKey = [QueryKeys.PERFORMANCE_HISTORY, "account", "account-a"];
+      const summaryKey = [QueryKeys.PERFORMANCE_SUMMARY, "account", "account-a"];
+      queryClient.setQueryData(settingsKey, { riskFreeAssetId: "proxy" });
+      queryClient.setQueryData(summaryKey, { riskFreeAssetId: "proxy" });
+      void queryClient
+        .fetchQuery({ queryKey: historyKey, queryFn: () => new Promise(() => {}) })
+        .catch(() => undefined);
+      expect(queryClient.getQueryState(historyKey)?.fetchStatus).toBe("fetching");
+
+      const api = createAddonHostAPI("settings-addon", [
+        {
+          category: "settings",
+          purpose: "Update settings",
+          functions: [{ name: "update", isDeclared: true, isDetected: true }],
+        },
+      ]);
+      await expect(api.settings.update(update)).resolves.toEqual(update);
+
+      expect(queryClient.getQueryState(historyKey)?.fetchStatus).toBe("idle");
+      for (const queryKey of [settingsKey, historyKey, summaryKey]) {
+        expect(queryClient.getQueryState(queryKey)?.isInvalidated).toBe(true);
+      }
     },
   );
 });
