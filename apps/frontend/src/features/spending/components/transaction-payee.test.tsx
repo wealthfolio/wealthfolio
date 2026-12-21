@@ -94,21 +94,27 @@ function Providers({ children }: { children: ReactNode }) {
   );
 }
 
-function renderRow(item: CashActivity) {
+function renderRow(item: CashActivity, display: { showBankDescription?: boolean } = {}) {
   render(
     <Table>
       <TableBody>
-        <TransactionRow row={toRowVM(item, new Map())} {...shared} />
+        <TransactionRow row={toRowVM(item, new Map())} {...shared} {...display} />
       </TableBody>
     </Table>,
     { wrapper: Providers },
   );
 }
 
-function renderCard(item: CashActivity) {
-  render(<TransactionCard row={toRowVM(item, new Map())} selectionMode={false} {...shared} />, {
-    wrapper: Providers,
-  });
+function renderCard(item: CashActivity, display: { showBankDescription?: boolean } = {}) {
+  render(
+    <TransactionCard
+      row={toRowVM(item, new Map())}
+      selectionMode={false}
+      {...shared}
+      {...display}
+    />,
+    { wrapper: Providers },
+  );
 }
 
 const search = () => screen.findByPlaceholderText("Search or add a payee");
@@ -294,4 +300,37 @@ it("offers no reset in the bulk bar when no selected payee was set by hand", asy
   await user.click(screen.getByRole("button", { name: "Set payee" }));
   expect(await screen.findByText("No payee")).toBeInTheDocument();
   expect(screen.queryByText("Reset to automatic")).not.toBeInTheDocument();
+});
+
+describe.each([
+  ["row", renderRow],
+  ["card", renderCard],
+])("a transaction %s with the bank description hidden", (_layout, renderItem) => {
+  const payee = { id: "p-cafe", name: "Corner Cafe" };
+  const bankText = "SQ *CORNER 3021";
+
+  it.each([
+    ["a payee and a note", { payee, notes: "Lunch" }, ["Corner Cafe", "Lunch"]],
+    ["a payee", { payee, notes: null }, ["Corner Cafe"]],
+    ["a payee and a note that repeats it", { payee, notes: bankText }, ["Corner Cafe"]],
+    ["a note", { notes: "Lunch" }, ["Lunch"]],
+  ])("shows only %s", (_name, fields, shown) => {
+    renderItem(activity(fields as Partial<CashActivity>), { showBankDescription: false });
+    shown.forEach((text) => expect(screen.getByText(text)).toBeInTheDocument());
+    expect(screen.queryByText(/SQ \*CORNER/)).not.toBeInTheDocument();
+  });
+
+  it.each([
+    ["no payee or note", {}],
+    // A linked transfer shows no payee, even if one is stored.
+    [
+      "a linked transfer without a note",
+      { activityType: "TRANSFER_OUT", transferLinkStatus: "linked", payee },
+    ],
+  ])("still shows it for %s", (_name, fields) => {
+    renderItem(activity({ notes: null, ...fields } as unknown as Partial<CashActivity>), {
+      showBankDescription: false,
+    });
+    expect(screen.getByText(bankText)).toBeInTheDocument();
+  });
 });

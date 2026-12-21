@@ -74,6 +74,23 @@
     "form_institution_create_failed": "تعذر إنشاء المؤسسة.",
     "form_institution_hint": "يظهر شعارها لهذا الحساب عندما لا يكون له شعار خاص به."
   },
+  "institutions": {
+    "title": "المؤسسات",
+    "description": "البنوك وشركات الوساطة التي توجد لديها حساباتك.",
+    "add": "إضافة مؤسسة",
+    "edit": "تعديل المؤسسة",
+    "manage": "إدارة المؤسسات",
+    "connected": "متصلة",
+    "actions": "إجراءات {{name}}",
+    "name_taken": "توجد مؤسسة أخرى بهذا الاسم.",
+    "save_failed": "تعذر حفظ المؤسسة.",
+    "load_failed": "تعذر تحميل المؤسسات.",
+    "empty_title": "لا توجد مؤسسات بعد",
+    "empty_description": "أضف البنوك وشركات الوساطة التي تستخدمها، ثم اخترها في حساباتك.",
+    "delete_title": "حذف {{name}}؟",
+    "delete_description": "تبقى حساباتها بدون مؤسسة، ويُحذف شعارها أيضًا.",
+    "delete_failed": "تعذر حذف المؤسسة."
+  },
   "accounts_add_aria": "إضافة حساب",
   "accounts_add_button": "إضافة حساب",
   "accounts_add_first": "أضف حسابًا",

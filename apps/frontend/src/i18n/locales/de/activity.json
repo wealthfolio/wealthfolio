@@ -251,8 +251,8 @@
   "view_controls": {
     "status": "Status",
     "status_all": "Alle Aktivitäten",
-    "status_pending": "Prüfung ausstehend",
-    "status_validated": "Validiert",
+    "status_pending": "Prüfung erforderlich",
+    "status_validated": "Geprüft",
     "instrument": "Instrument",
     "instrument_all": "Alle Instrumente"
   },
@@ -732,8 +732,7 @@
     "warn_dates_differ": "Die Daten unterscheiden sich um {{count}} Tage.",
     "warn_currencies_differ": "Die Währungen unterscheiden sich ({{from}} → {{to}}). Das Paar wird trotzdem verknüpft.",
     "warn_amounts_differ": "Die Beträge unterscheiden sich um mehr als 1 %.",
-    "status_tooltip_line1": "Neu importiert &",
-    "status_tooltip_line2": "Ausstehende Überprüfung",
+    "status_tooltip": "Prüfen Sie, ob die Angaben stimmen.",
     "column": {
       "type": "Typ",
       "subtype": "Untertyp",

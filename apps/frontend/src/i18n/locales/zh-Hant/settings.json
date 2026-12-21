@@ -578,6 +578,23 @@
     "form_institution_create_failed": "無法建立機構。",
     "form_institution_hint": "帳戶沒有自己的 Logo 時，會顯示機構的 Logo。"
   },
+  "institutions": {
+    "title": "機構",
+    "description": "您的帳戶所在的銀行和券商。",
+    "add": "新增機構",
+    "edit": "編輯機構",
+    "manage": "管理機構",
+    "connected": "已連線",
+    "actions": "{{name}} 的操作",
+    "name_taken": "已有其他機構使用此名稱。",
+    "save_failed": "無法儲存機構。",
+    "load_failed": "無法載入機構。",
+    "empty_title": "尚無機構",
+    "empty_description": "新增您使用的銀行和券商，然後在帳戶中選擇。",
+    "delete_title": "刪除 {{name}}？",
+    "delete_description": "其帳戶會保留，但不再有機構。其 Logo 也會一併刪除。",
+    "delete_failed": "無法刪除機構。"
+  },
   "limits": {
     "day_left": "剩餘 {{days}} 天"
   },

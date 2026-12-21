@@ -578,6 +578,23 @@
     "form_institution_create_failed": "金融機関を作成できませんでした。",
     "form_institution_hint": "この口座に独自のロゴがない場合、金融機関のロゴが表示されます。"
   },
+  "institutions": {
+    "title": "金融機関",
+    "description": "口座を保有している銀行や証券会社です。",
+    "add": "金融機関を追加",
+    "edit": "金融機関を編集",
+    "manage": "金融機関を管理",
+    "connected": "接続済み",
+    "actions": "{{name}} の操作",
+    "name_taken": "この名前の金融機関がすでにあります。",
+    "save_failed": "金融機関を保存できませんでした。",
+    "load_failed": "金融機関を読み込めませんでした。",
+    "empty_title": "金融機関はまだありません",
+    "empty_description": "利用している銀行や証券会社を追加して、口座で選択してください。",
+    "delete_title": "{{name}} を削除しますか？",
+    "delete_description": "口座は金融機関なしで残ります。ロゴも削除されます。",
+    "delete_failed": "金融機関を削除できませんでした。"
+  },
   "limits": {
     "day_left": "残り{{days}}日"
   },

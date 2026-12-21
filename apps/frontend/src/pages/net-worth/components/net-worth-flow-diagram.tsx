@@ -421,6 +421,7 @@ export function NetWorthFlow({ data, currency, isIncomplete, onSelect }: NetWort
           ),
           debts: t("insights:networth.flow.debts_label"),
           otherHoldings: (count) => t("insights:networth.flow.other_holdings", { count }),
+          otherAccounts: (count) => t("insights:networth.flow.other_accounts", { count }),
           unattributed: t("insights:networth.flow.unattributed"),
         },
         investmentAccounts,

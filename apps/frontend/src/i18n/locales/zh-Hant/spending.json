@@ -242,12 +242,12 @@
     "today": "今天",
     "yesterday": "昨天",
     "recentActivity": "近期活動",
-    "viewAll": "查看全部 →",
+    "viewAll": "查看全部",
     "noRecentActivity": "沒有近期活動。",
     "noPayee": "無收款方",
     "uncategorized": "未歸類",
-    "reviewCount_one": "{{count}} 筆待檢查 →",
-    "reviewCount_other": "{{count}} 筆待檢查 →"
+    "reviewCount_one": "{{count}} 筆待檢查",
+    "reviewCount_other": "{{count}} 筆待檢查"
   },
   "filters": {
     "statusNeedsReview": "需要檢查",
@@ -874,7 +874,7 @@
     "byCategory": "依類別",
     "previousBudgetMonth": "上一預算月份",
     "nextBudgetMonth": "下一預算月份",
-    "manage": "管理 →"
+    "manage": "管理"
   },
   "cashForm": {
     "none": "無",
@@ -976,6 +976,7 @@
     "selectDay": "選取 {{date}} 的所有交易",
     "selectAllVisible": "選取所有可見交易",
     "nameNotes": "名稱／備註",
+    "bankDescription": "銀行描述",
     "time": "時間"
   },
   "tabContent": {
@@ -1014,7 +1015,7 @@
     "whereItWentView": "支出去向檢視",
     "listView": "清單",
     "mapView": "地圖",
-    "viewAll": "查看全部 →",
+    "viewAll": "查看全部",
     "digDeeper": "深入了解",
     "worthALook": "值得一看",
     "signalCount_one": "{{count}} 個提示",

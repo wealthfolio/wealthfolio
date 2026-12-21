@@ -352,8 +352,8 @@
   "view_controls": {
     "status": "ステータス",
     "status_all": "すべての取引",
-    "status_pending": "確認待ち",
-    "status_validated": "検証済み",
+    "status_pending": "要確認",
+    "status_validated": "確認済み",
     "instrument": "商品",
     "instrument_all": "すべての商品"
   },
@@ -831,8 +831,7 @@
     "warn_dates_differ": "日付が{{count}}日ずれています。",
     "warn_currencies_differ": "通貨が異なります({{from}} → {{to}})。ペアはそのままリンクされます。",
     "warn_amounts_differ": "金額の差が1%を超えています。",
-    "status_tooltip_line1": "新規インポート済み・",
-    "status_tooltip_line2": "検証待ち",
+    "status_tooltip": "内容が正しいか確認してください。",
     "column": {
       "type": "タイプ",
       "subtype": "サブタイプ",

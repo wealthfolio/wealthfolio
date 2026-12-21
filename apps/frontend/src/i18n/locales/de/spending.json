@@ -242,12 +242,12 @@
     "today": "Heute",
     "yesterday": "Gestern",
     "recentActivity": "Letzte Aktivität",
-    "viewAll": "Alle anzeigen →",
+    "viewAll": "Alle anzeigen",
     "noRecentActivity": "Keine letzte Aktivität.",
     "noPayee": "Kein Empfänger",
     "uncategorized": "Nicht kategorisiert",
-    "reviewCount_one": "{{count}} zu prüfen →",
-    "reviewCount_other": "{{count}} zu prüfen →"
+    "reviewCount_one": "{{count}} zu prüfen",
+    "reviewCount_other": "{{count}} zu prüfen"
   },
   "filters": {
     "statusNeedsReview": "Zu prüfen",
@@ -874,7 +874,7 @@
     "byCategory": "Nach Kategorie",
     "previousBudgetMonth": "Vorheriger Budgetmonat",
     "nextBudgetMonth": "Nächster Budgetmonat",
-    "manage": "Verwalten →"
+    "manage": "Verwalten"
   },
   "cashForm": {
     "none": "Keiner",
@@ -971,6 +971,7 @@
     "deselectAllVisible": "Alle sichtbaren Transaktionen abwählen",
     "selectAllVisible": "Alle sichtbaren Transaktionen auswählen",
     "nameNotes": "Name / Notizen",
+    "bankDescription": "Banktext",
     "time": "Uhrzeit",
     "net": "Netto",
     "dayCount_one": "{{count}} Transaktion",
@@ -1014,7 +1015,7 @@
     "whereItWentView": "Ansicht „Wohin es ging“",
     "listView": "Liste",
     "mapView": "Karte",
-    "viewAll": "Alle anzeigen →",
+    "viewAll": "Alle anzeigen",
     "digDeeper": "Tiefer eintauchen",
     "worthALook": "Einen Blick wert",
     "signalCount_one": "{{count}} Signal",

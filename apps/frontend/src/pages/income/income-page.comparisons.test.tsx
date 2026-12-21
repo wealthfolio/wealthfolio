@@ -112,6 +112,21 @@ describe("IncomePage comparisons", () => {
     expect(screen.getAllByText("No comparison with the year before")).toHaveLength(2);
   });
 
+  it("opens the full growth over a tiny income last year", async () => {
+    await renderPeriod(
+      [
+        summary("ALL", { "2025-05": 1, "2026-06": 2197 }, 130, null),
+        summary("YTD", { "2026-06": 2197 }, 250, 2196),
+        summary("LAST_YEAR", { "2025-05": 1 }, 0, null),
+        summary("TWO_YEARS_AGO", {}, 0, null),
+      ],
+      "Year to Date",
+    );
+
+    await userEvent.click(screen.getByRole("button", { name: "+219,600.00%" }));
+    expect(await screen.findByRole("dialog")).toHaveTextContent("+219,600.00%");
+  });
+
   it("shows no monthly change when last year's average rounds to zero", async () => {
     await renderPeriod(
       [

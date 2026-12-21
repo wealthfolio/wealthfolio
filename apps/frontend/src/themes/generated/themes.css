@@ -4,11 +4,10 @@
   --button-radius: 9999px;
   --control-radius: 1rem;
   --control-height: 2.5rem;
-  --card-radius: var(--radius);
-  --card-border: transparent;
-  --card-shadow:
-    0 0 0 0.5px rgb(18 18 18 / 0.05), 0 1px 2px rgb(18 18 18 / 0.03),
-    0 4px 12px rgb(18 18 18 / 0.025), 0 16px 36px -12px rgb(18 18 18 / 0.07);
+  --card-radius: 1.625rem;
+  --card-bg: color-mix(in srgb, var(--card) 66%, transparent);
+  --card-border: rgb(255 255 255 / 0.75);
+  --card-shadow: 0 1px 20px rgb(0 0 0 / 0.05);
   --popup-radius: 1.25rem;
   --dialog-radius: 1.75rem;
   --badge-radius: 9999px;
@@ -148,6 +147,7 @@
 }
 
 :root[data-theme="signature"].dark {
+  --card-bg: color-mix(in srgb, var(--card) 90%, transparent);
   --card-border: transparent;
   --card-shadow:
     0 0 0 0.5px rgb(255 255 255 / 0.06), 0 -0.5px 0 rgb(255 255 255 / 0.08),
@@ -308,6 +308,7 @@
   --control-radius: calc(var(--radius) - 0.125rem);
   --control-height: 2.75rem;
   --card-radius: var(--radius);
+  --card-bg: var(--card);
   --card-border: var(--border);
   --card-shadow: 0 1px 2px 0 rgb(0 0 0 / 0.05);
   --popup-radius: 1rem;
@@ -838,9 +839,9 @@
   --control-radius: 0.875rem;
   --control-height: 2.75rem;
   --card-radius: 1.625rem;
-  --card-border: transparent;
-  --card-shadow:
-    0 0 0 0.5px rgb(0 0 0 / 0.04), 0 1px 2px rgb(0 0 0 / 0.04), 0 6px 20px -10px rgb(0 0 0 / 0.1);
+  --card-bg: color-mix(in srgb, var(--card) 66%, transparent);
+  --card-border: rgb(255 255 255 / 0.75);
+  --card-shadow: 0 1px 20px rgb(0 0 0 / 0.05);
   --popup-radius: 1.375rem;
   --dialog-radius: 2.25rem;
   --badge-radius: 9999px;
@@ -987,6 +988,9 @@
 }
 
 :root[data-theme="cupertino"].dark {
+  --card-bg: color-mix(in srgb, var(--card) 90%, transparent);
+  --card-border: rgb(255 255 255 / 0.06);
+  --card-shadow: 0 1px 2px rgb(0 0 0 / 0.3), 0 6px 20px rgb(0 0 0 / 0.4);
   --background: #000000;
   --foreground: #ffffff;
   --card: #1c1c1e;

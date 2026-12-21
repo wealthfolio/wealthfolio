@@ -1,3 +1,4 @@
+import { ExpandablePercent } from "@/components/expandable-percent";
 import { usePayeeMutations, useSetActivityPayees } from "@/features/spending/hooks/use-payees";
 import { useSubscriptionMutations } from "@/features/spending/hooks/use-subscriptions";
 import { useSubscriptionText } from "@/features/spending/hooks/use-subscription-text";
@@ -5,7 +6,7 @@ import { cn } from "@/lib/utils";
 import type { PaymentDirection, SubscriptionStatus } from "@/features/spending/types/subscription";
 import type { ToolCallMessagePartProps } from "@assistant-ui/react";
 import { makeAssistantToolUI } from "@assistant-ui/react";
-import { Badge, Button, Spinner, useDateFormatting, useNumberFormatting } from "@wealthfolio/ui";
+import { Badge, Button, Spinner, useDateFormatting } from "@wealthfolio/ui";
 import { Icons } from "@wealthfolio/ui/components/ui/icons";
 import type { ComponentType, ReactNode } from "react";
 import { memo, useMemo, useState } from "react";
@@ -449,7 +450,6 @@ export function RecurringChangeContentImpl({
 }: CardProps<RecurringChangeOutput>) {
   const { t } = useTranslation();
   const text = useSubscriptionText();
-  const { formatPercent } = useNumberFormatting();
   const result = useMemo(() => unwrapSpendingResult<RecurringChangeOutput>(raw), [raw]);
   const { decide, update } = useSubscriptionMutations();
   const draft = useApplyDraft(result, toolCallId);
@@ -579,7 +579,7 @@ export function RecurringChangeContentImpl({
                   {signed(newAmount, currency, result.direction)}
                   {priceChange !== null && priceChange !== 0 ? (
                     <Badge variant={priceChange > 0 ? "warning-subtle" : "success-subtle"}>
-                      {formatPercent(priceChange, { digits: 0, signDisplay: "exceptZero" })}
+                      <ExpandablePercent value={priceChange} digits={0} signDisplay="exceptZero" />
                     </Badge>
                   ) : null}
                 </p>

@@ -241,12 +241,12 @@
     "today": "今日",
     "yesterday": "昨日",
     "recentActivity": "最近の取引",
-    "viewAll": "すべて表示 →",
+    "viewAll": "すべて表示",
     "noRecentActivity": "最近の取引はありません。",
     "noPayee": "支払先なし",
     "uncategorized": "未分類",
-    "reviewCount_one": "要確認 {{count}} 件 →",
-    "reviewCount_other": "要確認 {{count}} 件 →"
+    "reviewCount_one": "要確認 {{count}} 件",
+    "reviewCount_other": "要確認 {{count}} 件"
   },
   "filters": {
     "statusNeedsReview": "要確認",
@@ -867,7 +867,7 @@
     "byCategory": "カテゴリ別",
     "previousBudgetMonth": "前の予算月",
     "nextBudgetMonth": "次の予算月",
-    "manage": "管理 →"
+    "manage": "管理"
   },
   "cashForm": {
     "none": "なし",
@@ -964,6 +964,7 @@
     "deselectAllVisible": "表示中の取引の選択をすべて解除",
     "selectAllVisible": "表示中の取引をすべて選択",
     "nameNotes": "名前 / メモ",
+    "bankDescription": "銀行テキスト",
     "time": "時刻",
     "net": "収支",
     "dayCount_one": "取引{{count}}件",
@@ -1007,7 +1008,7 @@
     "whereItWentView": "支出の内訳ビュー",
     "listView": "リスト",
     "mapView": "マップ",
-    "viewAll": "すべて表示 →",
+    "viewAll": "すべて表示",
     "digDeeper": "詳しく見る",
     "worthALook": "注目ポイント",
     "signalCount_one": "シグナル{{count}}件",
