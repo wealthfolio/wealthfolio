@@ -132,6 +132,48 @@ describe("useSettingsMutation", () => {
     expect(invalidated).toContain(QueryKeys.ACTIVITIES);
   });
 
+  it.each([{ baseCurrency: "EUR" }, { timezone: "America/New_York" }])(
+    "discards inactive performance reads started before saving %j",
+    async (update) => {
+      vi.mocked(updateSettings).mockResolvedValue({
+        ...update,
+        baseCurrency: update.baseCurrency ?? "USD",
+        onboardingCompleted: true,
+      } as Settings);
+      const queryClient = new QueryClient({
+        defaultOptions: { queries: { staleTime: 5 * 60 * 1000 } },
+      });
+      const keys = [
+        [QueryKeys.PERFORMANCE_HISTORY, "account", "a1"],
+        [QueryKeys.PERFORMANCE_SUMMARY, "account", "a1"],
+      ];
+      let finishOldRead!: (value: string) => void;
+      const oldRead = new Promise<string>((resolve) => {
+        finishOldRead = resolve;
+      });
+      const pendingReads = keys.map((queryKey) =>
+        queryClient.fetchQuery({ queryKey, queryFn: () => oldRead }).catch(() => undefined),
+      );
+      const wrapper = ({ children }: { children: ReactNode }) => (
+        <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
+      );
+      const { result } = renderHook(() => useSettingsMutation(vi.fn(), vi.fn()), { wrapper });
+
+      await act(async () => {
+        await result.current.mutateAsync(update);
+      });
+      finishOldRead("before the save");
+      await Promise.all(pendingReads);
+
+      const results = await Promise.all(
+        keys.map((queryKey) =>
+          queryClient.fetchQuery({ queryKey, queryFn: () => Promise.resolve("after the save") }),
+        ),
+      );
+      expect(results).toEqual(["after the save", "after the save"]);
+    },
+  );
+
   /**
    * Sharpe and Sortino come with the performance results, measured against the
    * rate when they are read; the rate travels in no request and no query key.

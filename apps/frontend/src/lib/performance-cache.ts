@@ -2,15 +2,22 @@ import type { QueryClient } from "@tanstack/react-query";
 
 import { QueryKeys } from "@/lib/query-keys";
 
+const performanceReadKeys = [[QueryKeys.PERFORMANCE_HISTORY], [QueryKeys.PERFORMANCE_SUMMARY]];
+
+export function cancelPerformanceReads(queryClient: QueryClient) {
+  return Promise.all(
+    performanceReadKeys.map((queryKey) => queryClient.cancelQueries({ queryKey })),
+  );
+}
+
 export async function invalidateRiskFreeSourceCaches(queryClient: QueryClient) {
-  const keys = [
-    [QueryKeys.SETTINGS],
-    [QueryKeys.PERFORMANCE_HISTORY],
-    [QueryKeys.PERFORMANCE_SUMMARY],
-  ];
+  const settingsKey = [QueryKeys.SETTINGS];
   // Cancel pending reads so the refetch cannot reuse a response for the old source.
-  await Promise.all(keys.map((queryKey) => queryClient.cancelQueries({ queryKey })));
-  for (const queryKey of keys) {
+  await Promise.all([
+    queryClient.cancelQueries({ queryKey: settingsKey }),
+    cancelPerformanceReads(queryClient),
+  ]);
+  for (const queryKey of [settingsKey, ...performanceReadKeys]) {
     void queryClient.invalidateQueries({ queryKey });
   }
 }

@@ -2,6 +2,7 @@ import { logger, updateSettings } from "@/adapters";
 import { toast } from "@wealthfolio/ui/components/ui/use-toast";
 import { QueryKeys } from "@/lib/query-keys";
 import {
+  cancelPerformanceReads,
   invalidatePerformanceCaches,
   invalidateRiskFreeSourceCaches,
 } from "@/lib/performance-cache";
@@ -52,6 +53,7 @@ export function useSettingsMutation(
         queryClient.invalidateQueries({ queryKey: [QueryKeys.SETTINGS] });
       }
       if (currencyOrTimezoneChanged) {
+        await cancelPerformanceReads(queryClient);
         invalidatePerformanceCaches(queryClient);
         // Spending responses carry amounts converted into the base currency,
         // so a change leaves every cached page denominated in the old one.
