@@ -31,6 +31,7 @@ export type DeviceSyncStatusReason =
   | "syncing"
   | "offline"
   | "update_needed"
+  | "clock_skew"
   | "unresolved_changes"
   | "needs_reconnect"
   | "restore_needed"
@@ -143,6 +144,17 @@ export function deriveDeviceSyncStatus({
       labelKey: "sync:status.syncPaused",
       descriptionKey: "sync:quietStatus.pausedDescription",
       dotClass: "bg-muted-foreground",
+    };
+  }
+
+  if (engineStatus?.lastCycleStatus === "clock_skew") {
+    return {
+      ...base,
+      tier: "needs_you",
+      reason: "clock_skew",
+      labelKey: "sync:quietStatus.clockSkew",
+      descriptionKey: "sync:quietStatus.clockSkewDescription",
+      dotClass: "bg-warning",
     };
   }
 

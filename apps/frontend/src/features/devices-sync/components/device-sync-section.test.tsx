@@ -44,8 +44,10 @@ interface SyncActionsMock {
   retryUnresolved: MutationMock;
   dismissUnresolved: MutationMock;
   generateSnapshot: MutationMock;
+  triggerSyncCycle: MutationMock;
   reinitializeSync: MutationMock;
   resetSync: MutationMock;
+  resetPortfolioSync: MutationMock;
 }
 
 // The section uses the real restore controller; only transport is mocked.
@@ -702,7 +704,10 @@ describe("DeviceSyncSection", () => {
 
     expect(screen.getByRole("button", { name: "Copy sync report" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Upload fresh copy" })).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: /Reset sync/i })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Reset sync stream" })).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: /Reset sync for account/i }),
+    ).not.toBeInTheDocument();
   });
 
   it("confirms before reinitializing sync when restore_required is hit on the only connected device", async () => {
@@ -804,6 +809,123 @@ describe("DeviceSyncSection", () => {
       vi.useRealTimers();
     }
   });
+
+  it("renders the clock-skew banner and triggers a manual sync cycle on Check again", async () => {
+    const user = userEvent.setup();
+    const triggerSyncCycle = {
+      mutateAsync: vi.fn().mockResolvedValue({ status: "ok" }),
+      isPending: false,
+    };
+    hookMocks.useSyncStatus.mockReturnValue(
+      readyStatus({
+        engineStatus: {
+          lastCycleStatus: "clock_skew",
+          bootstrapRequired: false,
+          backgroundRunning: true,
+          consecutiveFailures: 1,
+        },
+      }),
+    );
+    hookMocks.useSyncActions.mockReturnValue(createActions({ triggerSyncCycle }));
+
+    renderWithQueryClient(<DeviceSyncSection />);
+
+    const banner = screen.getByTestId("sync-clock-skew-banner");
+    expect(banner).toBeInTheDocument();
+    expect(screen.getByText("Device clock is out of sync")).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Check again" }));
+    expect(triggerSyncCycle.mutateAsync).toHaveBeenCalledTimes(1);
+  });
+
+  it("resets portfolio sync stream from Troubleshooting and uploads a fresh snapshot", async () => {
+    const user = userEvent.setup();
+    const resetPortfolioSync = {
+      mutateAsync: vi.fn().mockResolvedValue({
+        portfolioGeneration: 2,
+        deletedEvents: 10,
+        deletedSnapshots: 1,
+      }),
+      isPending: false,
+    };
+    const generateSnapshot = {
+      mutateAsync: vi.fn().mockResolvedValue({
+        status: "uploaded",
+        snapshotId: "snap-gen-2",
+        oplogSeq: 0,
+        message: "ok",
+      }),
+      isPending: false,
+    };
+    hookMocks.useSyncStatus.mockReturnValue(
+      readyStatus({
+        engineStatus: {
+          lastCycleStatus: "ok",
+          bootstrapRequired: false,
+          backgroundRunning: true,
+        },
+      }),
+    );
+    hookMocks.useSyncActions.mockReturnValue(
+      createActions({ resetPortfolioSync, generateSnapshot }),
+    );
+
+    renderWithQueryClient(<DeviceSyncSection />);
+
+    await user.click(screen.getByRole("button", { name: "If sync can't be fixed" }));
+    await user.click(screen.getByRole("button", { name: "Reset sync stream" }));
+
+    expect(screen.getByText("Reset synced portfolio?")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Reset & upload copy" }));
+
+    await waitFor(() => {
+      expect(resetPortfolioSync.mutateAsync).toHaveBeenCalledTimes(1);
+      expect(generateSnapshot.mutateAsync).toHaveBeenCalledTimes(1);
+    });
+    expect(resetPortfolioSync.mutateAsync.mock.invocationCallOrder[0]).toBeLessThan(
+      generateSnapshot.mutateAsync.mock.invocationCallOrder[0],
+    );
+  });
+
+  it("keeps Troubleshooting accessible when post-reset snapshot upload fails", async () => {
+    const user = userEvent.setup();
+    const resetPortfolioSync = {
+      mutateAsync: vi.fn().mockResolvedValue({
+        portfolioGeneration: 2,
+        deletedEvents: 4,
+        deletedSnapshots: 1,
+      }),
+      isPending: false,
+    };
+    const generateSnapshot = {
+      mutateAsync: vi.fn().mockRejectedValue(new Error("Network error")),
+      isPending: false,
+    };
+    hookMocks.useSyncStatus.mockReturnValue(
+      readyStatus({
+        engineStatus: {
+          lastCycleStatus: "ok",
+          bootstrapRequired: false,
+          backgroundRunning: true,
+        },
+      }),
+    );
+    hookMocks.useSyncActions.mockReturnValue(
+      createActions({ resetPortfolioSync, generateSnapshot }),
+    );
+
+    renderWithQueryClient(<DeviceSyncSection />);
+
+    await user.click(screen.getByRole("button", { name: "If sync can't be fixed" }));
+    await user.click(screen.getByRole("button", { name: "Reset sync stream" }));
+    await user.click(screen.getByRole("button", { name: "Reset & upload copy" }));
+
+    await waitFor(() => {
+      expect(generateSnapshot.mutateAsync).toHaveBeenCalledTimes(1);
+    });
+    // Troubleshooting stays expanded so "Upload fresh copy" is immediately clickable.
+    expect(screen.getByRole("button", { name: "Upload fresh copy" })).toBeInTheDocument();
+  });
 });
 
 function createActions(overrides?: Partial<SyncActionsMock>): SyncActionsMock {
@@ -832,6 +954,10 @@ function createActions(overrides?: Partial<SyncActionsMock>): SyncActionsMock {
       mutateAsync: vi.fn(),
       isPending: false,
     },
+    triggerSyncCycle: {
+      mutateAsync: vi.fn().mockResolvedValue({ status: "ok" }),
+      isPending: false,
+    },
     reinitializeSync: {
       mutateAsync: vi.fn().mockResolvedValue(undefined),
       isPending: false,
@@ -839,6 +965,14 @@ function createActions(overrides?: Partial<SyncActionsMock>): SyncActionsMock {
     },
     resetSync: {
       mutateAsync: vi.fn().mockResolvedValue(undefined),
+      isPending: false,
+    },
+    resetPortfolioSync: {
+      mutateAsync: vi.fn().mockResolvedValue({
+        portfolioGeneration: 2,
+        deletedEvents: 0,
+        deletedSnapshots: 0,
+      }),
       isPending: false,
     },
     ...overrides,

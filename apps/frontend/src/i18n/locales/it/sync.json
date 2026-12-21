@@ -326,7 +326,9 @@
     "needsReconnectDescription": "Apri le impostazioni di sincronizzazione per riconnettere questo dispositivo.",
     "restoreNeeded": "La sincronizzazione deve completare la configurazione",
     "restoreNeededDescription": "Apri le impostazioni di sincronizzazione per completare la configurazione di questo dispositivo.",
-    "errorDescription": "Wealthfolio non è riuscito a sincronizzare ora. Continuerà a riprovare automaticamente."
+    "errorDescription": "Wealthfolio non è riuscito a sincronizzare ora. Continuerà a riprovare automaticamente.",
+    "clockSkew": "L'orologio del dispositivo non è sincronizzato",
+    "clockSkewDescription": "La data e l'ora del dispositivo differiscono di oltre 5 minuti. Attiva data e ora automatiche nelle impostazioni di sistema, poi riprova."
   },
   "unresolved": {
     "retrying": "Nuovo tentativo…",
@@ -355,6 +357,21 @@
   "troubleshooting": {
     "heading": "Se la sincronizzazione non si risolve",
     "description": "Usa queste opzioni se l'assistenza richiede un rapporto o se un altro dispositivo ha bisogno di uno snapshot aggiornato.",
-    "uploadFreshCopy": "Carica una nuova copia"
+    "uploadFreshCopy": "Carica una nuova copia",
+    "resetSyncStream": "Reimposta flusso di sincronizzazione"
+  },
+  "resetPortfolio": {
+    "title": "Reimpostare il portafoglio sincronizzato?",
+    "description": "Questo cancella la cronologia di sincronizzazione cloud e riparte da zero usando i dati attuali di questo dispositivo.",
+    "keepsTrust": "I dispositivi associati, i collegamenti broker e i backup cloud restano connessi (non serve ripetere l'associazione).",
+    "peersRefresh": "Gli altri dispositivi sostituiranno la loro copia locale alla prossima sincronizzazione. Aggiornali prima all'ultima versione.",
+    "confirm": "Reimposta e carica copia",
+    "resetting": "Reimpostazione in corso…",
+    "uploading": "Caricamento nuova copia…",
+    "successTitle": "Flusso di sincronizzazione reimpostato",
+    "successDescription": "Gli altri dispositivi si aggiorneranno dalla copia di questo dispositivo alla prossima sincronizzazione.",
+    "uploadRetryTitle": "Flusso reimpostato — nuova copia necessaria",
+    "uploadRetryDescription": "Il flusso è stato reimpostato, ma il caricamento della nuova copia non è riuscito. Fai clic su Carica una nuova copia affinché gli altri dispositivi possano allinearsi.",
+    "resetFailed": "Impossibile reimpostare il flusso di sincronizzazione"
   }
 }

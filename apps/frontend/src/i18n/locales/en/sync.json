@@ -319,7 +319,9 @@
     "needsReconnectDescription": "Open Device Sync settings to reconnect this device.",
     "restoreNeeded": "Sync needs to finish setting up",
     "restoreNeededDescription": "Open Device Sync settings to finish setting up this device.",
-    "errorDescription": "Wealthfolio couldn't sync right now. It will keep trying automatically."
+    "errorDescription": "Wealthfolio couldn't sync right now. It will keep trying automatically.",
+    "clockSkew": "Device clock is out of sync",
+    "clockSkewDescription": "Your device's date and time are more than 5 minutes off. Turn on automatic date and time in your system settings, then try again."
   },
   "unresolved": {
     "retrying": "Retrying…",
@@ -348,6 +350,21 @@
   "troubleshooting": {
     "heading": "If sync can't be fixed",
     "description": "Use these options if support asks for a report or if another device needs a fresh snapshot.",
-    "uploadFreshCopy": "Upload fresh copy"
+    "uploadFreshCopy": "Upload fresh copy",
+    "resetSyncStream": "Reset sync stream"
+  },
+  "resetPortfolio": {
+    "title": "Reset synced portfolio?",
+    "description": "This clears cloud sync history and starts fresh using this device's current data.",
+    "keepsTrust": "Paired devices, broker links, and cloud backups stay connected (no re-pairing needed).",
+    "peersRefresh": "Other devices will replace their local copy when they next sync. Update them to the latest version first.",
+    "confirm": "Reset & upload copy",
+    "resetting": "Resetting sync stream…",
+    "uploading": "Uploading fresh copy…",
+    "successTitle": "Sync stream reset",
+    "successDescription": "Your other devices will refresh from this device's copy on their next sync.",
+    "uploadRetryTitle": "Sync stream reset — fresh copy needed",
+    "uploadRetryDescription": "The stream was reset, but uploading your fresh copy failed. Click Upload fresh copy so your other devices can catch up.",
+    "resetFailed": "Failed to reset sync stream"
   }
 }

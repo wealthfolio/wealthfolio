@@ -326,7 +326,9 @@
     "needsReconnectDescription": "Ouvrez les paramètres de synchronisation pour reconnecter cet appareil.",
     "restoreNeeded": "La configuration de la synchronisation doit se terminer",
     "restoreNeededDescription": "Ouvrez les paramètres de synchronisation pour terminer la configuration de cet appareil.",
-    "errorDescription": "Wealthfolio n'a pas pu se synchroniser pour le moment. Il réessaiera automatiquement."
+    "errorDescription": "Wealthfolio n'a pas pu se synchroniser pour le moment. Il réessaiera automatiquement.",
+    "clockSkew": "L'horloge de l'appareil est désynchronisée",
+    "clockSkewDescription": "La date et l'heure de votre appareil ont plus de 5 minutes d'écart. Activez le réglage automatique dans les paramètres système, puis réessayez."
   },
   "unresolved": {
     "retrying": "Nouvelle tentative…",
@@ -355,6 +357,21 @@
   "troubleshooting": {
     "heading": "Si la synchronisation ne peut pas être réparée",
     "description": "Utilisez ces options si le support demande un rapport ou si un autre appareil a besoin d'une copie fraîche.",
-    "uploadFreshCopy": "Envoyer une nouvelle copie"
+    "uploadFreshCopy": "Envoyer une nouvelle copie",
+    "resetSyncStream": "Réinitialiser le flux de synchronisation"
+  },
+  "resetPortfolio": {
+    "title": "Réinitialiser le portefeuille synchronisé ?",
+    "description": "Cela efface l'historique de synchronisation cloud et repart à zéro à partir des données actuelles de cet appareil.",
+    "keepsTrust": "Les appareils associés, les connexions courtier et les sauvegardes cloud restent connectés (aucun nouvel appairage requis).",
+    "peersRefresh": "Les autres appareils remplaceront leur copie locale lors de leur prochaine synchronisation. Mettez-les d'abord à jour vers la dernière version.",
+    "confirm": "Réinitialiser et envoyer une copie",
+    "resetting": "Réinitialisation du flux…",
+    "uploading": "Envoi d'une nouvelle copie…",
+    "successTitle": "Flux de synchronisation réinitialisé",
+    "successDescription": "Vos autres appareils se mettront à jour depuis la copie de cet appareil lors de leur prochaine synchronisation.",
+    "uploadRetryTitle": "Flux réinitialisé — nouvelle copie requise",
+    "uploadRetryDescription": "Le flux a été réinitialisé, mais l'envoi de la nouvelle copie a échoué. Cliquez sur Envoyer une nouvelle copie pour que vos autres appareils puissent se synchroniser.",
+    "resetFailed": "Échec de la réinitialisation du flux de synchronisation"
   }
 }

@@ -171,6 +171,10 @@ impl PublicError {
                 "SIGNING_KEY_INVALID",
                 "Device signing key verification failed.",
             )),
+            "DEVICE_SIGNATURE_EXPIRED" => Some(Self::new(
+                "DEVICE_SIGNATURE_EXPIRED",
+                "Your device's date and time are out of sync. Turn on automatic date and time, then try again.",
+            )),
             "PAIRING_SIGNATURE_INVALID" => Some(Self::new(
                 "PAIRING_SIGNATURE_INVALID",
                 "Pairing signature verification failed. Start pairing again.",
