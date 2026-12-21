@@ -2,7 +2,12 @@ import { describe, expect, it } from "vitest";
 
 import type { ActivityDetails } from "@/lib/types";
 
-import { otherBalanceCurrencies, owedByDay, periodSeries } from "./liability-overview";
+import {
+  hasBalanceInPeriod,
+  otherBalanceCurrencies,
+  owedByDay,
+  periodSeries,
+} from "./liability-overview";
 
 function row(
   date: string,
@@ -109,6 +114,15 @@ describe("periodSeries", () => {
     expect(points[0]).toMatchObject({ date: "2026-10-01", totalValue: 0 });
     expect(points.filter((p) => p.date === "2026-10-01")).toHaveLength(1);
     expect(opening).toBe(0);
+  });
+
+  it("counts a balance repaid on the period's first day", () => {
+    const repaid = [point("2026-11-01", 25), point("2026-11-05", 0)];
+    const period = { from: "2026-11-05", end: "2026-11-10", startsFromNothing: true };
+    expect(periodSeries(repaid, period).points.every((p) => p.totalValue === 0)).toBe(true);
+    expect(hasBalanceInPeriod(repaid, period)).toBe(true);
+    expect(hasBalanceInPeriod(repaid, { ...period, from: "2026-11-06" })).toBe(false);
+    expect(hasBalanceInPeriod([], period)).toBe(false);
   });
 
   it("carries the last balance out to the period end", () => {
