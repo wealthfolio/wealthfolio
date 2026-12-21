@@ -836,8 +836,17 @@ export const SpendingTransactionsTab = forwardRef<SpendingTransactionsTabHandle>
     // its splits without asking.
     const approveMutation = useMutation({
       mutationFn: async (approved: TransactionRowVM[]) => {
+        // Approving one leg of a linked transfer approves the other with it, so
+        // a pair with both legs selected goes as one update, whose result both
+        // rows share; a second update would find its leg already changed.
+        const pairOf = (row: TransactionRowVM) =>
+          getTransferLinkStatus(row.activity) === "linked" ? row.activity.sourceGroupId : undefined;
+        const sent = approved.filter((row, i) => {
+          const pair = pairOf(row);
+          return !pair || approved.findIndex((other) => pairOf(other) === pair) === i;
+        });
         const reviewed = await reviewEdits(
-          approved.map(({ activity: a }) => ({
+          sent.map(({ activity: a }) => ({
             id: a.id,
             accountId: a.accountId,
             // The type the row shows: a synced row keeps its source type and
@@ -849,7 +858,11 @@ export const SpendingTransactionsTab = forwardRef<SpendingTransactionsTabHandle>
             ...(a.status === ActivityStatus.DRAFT ? { status: ActivityStatus.POSTED } : {}),
           })),
         );
-        return Promise.allSettled(reviewed.map((update) => updateActivity(update)));
+        const results = await Promise.allSettled(reviewed.map((update) => updateActivity(update)));
+        return approved.map((row) => {
+          const pair = pairOf(row);
+          return results[sent.findIndex((s) => s === row || (!!pair && pairOf(s) === pair))];
+        });
       },
       onError: (error, approved) => {
         if (!isActivityEditCancelled(error))

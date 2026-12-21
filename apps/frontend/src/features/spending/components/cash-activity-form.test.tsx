@@ -1198,6 +1198,27 @@ describe("CashActivityForm review and amount direction", () => {
     expect(vi.mocked(updateActivity).mock.lastCall?.[0]).not.toHaveProperty("needsReview");
   });
 
+  // An import or sync keeps a transaction it got no amount for as a draft.
+  // Saving it must not write a 0 nobody typed, which Approve would then post.
+  it("asks for the amount of a draft that has none, instead of saving 0", async () => {
+    const user = userEvent.setup();
+    render(
+      <CashActivityForm
+        open
+        onOpenChange={vi.fn()}
+        activity={
+          { ...chequingCharge, amount: null, needsReview: true, status: "DRAFT" } as Activity
+        }
+      />,
+      { wrapper },
+    );
+
+    await user.click(await screen.findByRole("button", { name: /update/i }));
+
+    expect(await screen.findByText("Amount is required.")).toBeInTheDocument();
+    expect(updateActivity).not.toHaveBeenCalled();
+  });
+
   it("shows no notice and leaves the flag alone for a reviewed transaction", async () => {
     const user = userEvent.setup();
     render(<CashActivityForm open onOpenChange={vi.fn()} activity={chequingCharge} />, {

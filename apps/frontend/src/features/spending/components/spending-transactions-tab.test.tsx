@@ -920,6 +920,34 @@ describe("SpendingTransactionsTab approve", () => {
     );
   });
 
+  // Approving one leg of a linked transfer approves the other too, so a second
+  // update for the other leg would be refused as out of date.
+  it("sends one update for both legs of a linked transfer, and both share its result", async () => {
+    const { options } = mount();
+    const leg = (id: string, activityType: string) => {
+      const row = reviewRow(id, ActivityStatus.POSTED);
+      row.activity = { ...row.activity, activityType, sourceGroupId: "pair-1" };
+      return row;
+    };
+    const rows = [
+      leg("out-leg", ActivityType.TRANSFER_OUT),
+      reviewRow("other-1", ActivityStatus.POSTED),
+      leg("in-leg", ActivityType.TRANSFER_IN),
+    ];
+
+    const results = await options.mutationFn(rows);
+
+    expect(mocks.updateActivity.mock.calls.map(([update]) => update.id)).toEqual([
+      "out-leg",
+      "other-1",
+    ]);
+    expect(results).toEqual([
+      { status: "fulfilled", value: {} },
+      { status: "fulfilled", value: {} },
+      { status: "fulfilled", value: {} },
+    ]);
+  });
+
   // Approving takes only the approved rows out of the selection. Failed rows
   // stay selected only if they still were: a filter change meanwhile cleared
   // the selection, and a bulk Delete must not reach rows no longer shown.

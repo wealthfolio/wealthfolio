@@ -124,7 +124,9 @@ function buildFormSchema(t: TFunction) {
       "CREDIT",
     ]),
     activityDate: z.date({ error: requiredError(t("spending:cashForm.pickDate")) }),
-    amount: z.coerce.number().min(0, { message: t("spending:cashForm.amountNonNegative") }),
+    amount: z.coerce
+      .number({ error: invalidTypeError(t("spending:grid.amountRequired")) })
+      .min(0, { message: t("spending:cashForm.amountNonNegative") }),
     notes: z.string().optional(),
     description: z.string().optional(),
     // Advanced options. Currency defaults to the account's, so the common case
@@ -332,13 +334,17 @@ export function CashActivityForm({
   const { isIOS } = usePlatform();
   const [confirmDiscard, setConfirmDiscard] = useState(false);
 
+  // An import or sync can leave a draft without its amount. The field stays
+  // empty for it, so a save asks for one instead of writing a 0 nobody typed.
+  const initialAmount =
+    activity?.amount != null ? Math.abs(parseFloat(activity.amount)) : isEditing ? undefined : 0;
   const form = useForm<FormValues>({
     resolver: zodResolver(formSchema) as Resolver<FormValues>,
     defaultValues: {
       accountId: activity?.accountId ?? "",
       activityType: savedType ?? initialType,
       activityDate: activity?.activityDate ? new Date(activity.activityDate) : new Date(),
-      amount: activity?.amount != null ? Math.abs(parseFloat(activity.amount)) : 0,
+      amount: initialAmount,
       currency: activity?.currency ?? "",
       fxRate: activity?.fxRate != null ? Number(activity.fxRate) : undefined,
       notes: editableNote(activity?.notes, activity) ?? "",
@@ -358,7 +364,7 @@ export function CashActivityForm({
           (isQuickEntry && spendingAccounts.length !== 1 ? "" : (spendingAccounts[0]?.id ?? "")),
         activityType: savedType ?? initialType,
         activityDate: activity?.activityDate ? new Date(activity.activityDate) : new Date(),
-        amount: activity?.amount != null ? Math.abs(parseFloat(activity.amount)) : 0,
+        amount: initialAmount,
         // Seeded from the activity, not the account: recomputing it on save is
         // what would silently turn a 9.59 USD charge into 9.59 CAD.
         currency: activity?.currency ?? "",
@@ -1318,7 +1324,7 @@ export function CashActivityForm({
             <FormControl>
               <MoneyInput
                 ref={amountInputRef}
-                value={field.value === 0 && !amountTyped ? undefined : field.value}
+                value={!field.value && !amountTyped ? undefined : field.value}
                 onValueChange={(v: number | undefined) => {
                   setAmountTyped(v !== undefined);
                   field.onChange(v ?? 0);
@@ -1339,7 +1345,7 @@ export function CashActivityForm({
             {/* The "0" hint sits beside the field rather than in it: an empty centred
                 field puts its caret at the centre, so while a caret shows the hint
                 moves just before it instead of under it. */}
-            {field.value === 0 && !amountTyped && (
+            {!field.value && !amountTyped && (
               <span
                 aria-hidden="true"
                 className="pointer-events-none absolute inset-0 flex items-center justify-center"
