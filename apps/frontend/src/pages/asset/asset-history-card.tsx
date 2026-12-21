@@ -296,7 +296,9 @@ const AssetHistoryCard: React.FC<AssetHistoryProps> = ({
             activityMarkers={activityMarkers}
             averageCost={showActivityMarkers && !isBalanceHidden ? averageCost : undefined}
             onActivityMarkerClick={(marker) => {
-              setSelectedActivityDate(dateKey(marker.point));
+              // The activities' day: a quote created by a trade can be dated the day before.
+              const [activity] = marker.point.activities ?? [];
+              setSelectedActivityDate(activity ? activityDateKey(activity, appTimezone) : null);
               setIsActivitySheetOpen(true);
             }}
           />
@@ -395,9 +397,18 @@ function buildChartActivityData(
     return { chartData: data, activityMarkers: [] };
   }
 
+  const quoteDays = new Set(data.map(dateKey));
+  const quoteDayByInstant = new Map(
+    data.map((point) => [new Date(point.timestamp).getTime(), dateKey(point)]),
+  );
   const activitiesByDate = new Map<string, HistoryChartActivity[]>();
   for (const activity of activities) {
-    const key = activityDateKey(activity, timezone);
+    let key = activityDateKey(activity, timezone);
+    if (!quoteDays.has(key)) {
+      // Trades of a manually priced asset create a quote at the trade's own instant,
+      // which can be the day before in UTC.
+      key = quoteDayByInstant.get(new Date(activity.date).getTime()) ?? key;
+    }
     const chartActivity = {
       id: activity.id,
       variant: activityMarkerVariant(activity.activityType),
