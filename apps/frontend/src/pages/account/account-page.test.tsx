@@ -71,8 +71,15 @@ vi.mock("@/pages/settings/accounts/components/account-edit-modal", () => ({
     ),
 }));
 
+const historyChartProps = vi.hoisted(() => ({
+  current: null as { netContributionMaxDomainSpanRatio?: number } | null,
+}));
+
 vi.mock("@/components/history-chart", () => ({
-  HistoryChart: () => <div>history-chart</div>,
+  HistoryChart: (props: { netContributionMaxDomainSpanRatio?: number }) => {
+    historyChartProps.current = props;
+    return <div>history-chart</div>;
+  },
 }));
 
 vi.mock("@/components/privacy-toggle", () => ({
@@ -387,6 +394,7 @@ const mockUseRecalculatePortfolioMutation = vi.mocked(useRecalculatePortfolioMut
 describe("AccountPage", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    historyChartProps.current = null;
 
     mockUseSettingsContext.mockReturnValue({
       settings: createSettings(),
@@ -453,6 +461,16 @@ describe("AccountPage", () => {
 
     expect(screen.getByText("value:USD:125")).toBeInTheDocument();
     expect(screen.queryByText("value:USD:100")).not.toBeInTheDocument();
+  });
+
+  it("includes net contributions in the account chart scale", () => {
+    mockAccountPage([createAccount()]);
+
+    render(<AccountPage />);
+
+    expect(historyChartProps.current?.netContributionMaxDomainSpanRatio).toBe(
+      Number.POSITIVE_INFINITY,
+    );
   });
 
   it("never displays a cached gain in another currency during recalculation", () => {

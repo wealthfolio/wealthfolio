@@ -1149,6 +1149,7 @@ const AccountPage = () => {
                           data={chartData}
                           isLoading={false}
                           color="var(--investments)"
+                          netContributionMaxDomainSpanRatio={Number.POSITIVE_INFINITY}
                           showMarkers={showSnapshotMarkers}
                           snapshotDates={markerDates}
                           markerLabels={markerLabels}

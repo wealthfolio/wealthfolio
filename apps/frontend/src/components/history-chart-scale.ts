@@ -108,7 +108,7 @@ export function getAutomaticHistoryChartScale(
     const combinedValues = [...totalValues, ...netContributionValues];
     const combinedDomain = getLinearDomain(
       combinedValues,
-      mode === "automatic",
+      false,
       options.minDomainSpanRatio,
       upperPaddingRatio,
     );
@@ -163,6 +163,14 @@ export function getAutomaticHistoryChartScale(
     (value) =>
       Number.isFinite(value) && value > 0 && value >= logDomain[0] && value <= logDomain[1],
   );
+
+  if (!showNetContribution && showNetContributionInLinearScale) {
+    return {
+      scale: "linear",
+      domain: linearDomain,
+      showNetContribution: true,
+    };
+  }
 
   return {
     scale: "log",
