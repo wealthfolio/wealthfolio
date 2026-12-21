@@ -1,4 +1,4 @@
-import { render, screen, fireEvent } from "@/test/render";
+import { act, render, screen, fireEvent } from "@/test/render";
 import { MemoryRouter, useLocation } from "react-router-dom";
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -13,6 +13,8 @@ const mocks = vi.hoisted(() => ({
   refetchCurrent: vi.fn(),
   reportQuery: vi.fn(),
   chartRows: [] as Record<string, unknown>[],
+  chartHandlers: {} as Omit<BarChartProps, "data" | "children">,
+  xAxis: undefined as XAxisProps | undefined,
   toReviewPeriod: {},
   recentProps: {} as Record<string, unknown>,
 }));
@@ -78,8 +80,9 @@ vi.mock("./spending-period-toggle", () => ({ SpendingPeriodSelector: () => null 
 vi.mock("recharts", async (importOriginal) => ({
   ...(await importOriginal<typeof import("recharts")>()),
   ResponsiveContainer: ({ children }: { children: ReactNode }) => <div>{children}</div>,
-  BarChart: ({ data, children }: { data: Record<string, unknown>[]; children: ReactNode }) => {
+  BarChart: ({ data, children, ...handlers }: BarChartProps) => {
     mocks.chartRows = data;
+    mocks.chartHandlers = handlers;
     return <div>{children}</div>;
   },
   Tooltip: ({ content }: { content: (props: unknown) => ReactNode }) => (
@@ -93,8 +96,21 @@ vi.mock("recharts", async (importOriginal) => ({
   Cell: () => null,
   ReferenceLine: () => null,
   Treemap: () => null,
-  XAxis: () => null,
+  XAxis: (props: XAxisProps) => {
+    mocks.xAxis = props;
+    return null;
+  },
 }));
+
+type ChartHandler = (state: { activeTooltipIndex: number }) => void;
+type BarChartProps = {
+  data: Record<string, unknown>[];
+  children: ReactNode;
+  onMouseDown?: ChartHandler;
+  onMouseMove?: ChartHandler;
+  onMouseUp?: () => void;
+};
+type XAxisProps = { dataKey: string; tickFormatter: (value: unknown) => string };
 
 function Location() {
   const location = useLocation();
@@ -256,4 +272,36 @@ it("compares a whole February with the whole of January", () => {
       endDate: "2026-01-31T23:59:59.999Z",
     }),
   );
+});
+
+it("places every row once when a month is both a current and a prior bucket", () => {
+  localStorage.setItem(
+    "dashboard-period",
+    JSON.stringify({ kind: "range", from: "2026-04-15", to: "2026-10-31" }),
+  );
+  setup();
+  // The prior window starts a month earlier than it has rows for, and ends in April too.
+  expect(mocks.chartRows).toHaveLength(8);
+  expect(mocks.chartRows[7].key).toBe(mocks.chartRows[0].key);
+
+  const { dataKey, tickFormatter } = mocks.xAxis!;
+  const places = mocks.chartRows.map((row) => row[dataKey]);
+  expect(new Set(places).size).toBe(8);
+  expect(places.map(tickFormatter)).toEqual(["1", "2", "3", "4", "5", "6", "7", "8"]);
+});
+
+it("ends a dragged selection at the last selected-period row", () => {
+  localStorage.setItem(
+    "dashboard-period",
+    JSON.stringify({ kind: "range", from: "2026-04-15", to: "2026-10-31" }),
+  );
+  setup();
+  act(() => mocks.chartHandlers.onMouseDown?.({ activeTooltipIndex: 5 }));
+  act(() => mocks.chartHandlers.onMouseMove?.({ activeTooltipIndex: 7 }));
+  act(() => mocks.chartHandlers.onMouseUp?.());
+  expect(JSON.parse(localStorage.getItem("dashboard-period")!)).toMatchObject({
+    kind: "range",
+    from: "2026-09-01",
+    to: "2026-10-31",
+  });
 });

@@ -934,7 +934,8 @@ export default function SpendingTabContent({ compareEnabled = false }: SpendingT
   }, [report?.byDay, granularity, dateRange, appTimezone, t]);
 
   const chartData = useMemo<ComparisonChartRow[]>(() => {
-    if (!showComparison) return barData.map((entry) => ({ ...entry, priorValue: null }));
+    if (!showComparison)
+      return barData.map((entry, position) => ({ ...entry, position, priorValue: null }));
     const current = comparisonBuckets(report?.byDay ?? [], dateRange, granularity, todayISO);
     const prior = comparisonBuckets(
       priorReport?.byDay ?? [],
@@ -943,6 +944,7 @@ export default function SpendingTabContent({ compareEnabled = false }: SpendingT
       todayISO,
     );
     return Array.from({ length: Math.max(current.length, prior.length) }, (_, index) => ({
+      position: index,
       key: current[index]?.key ?? prior[index]?.key ?? String(index),
       label: numberFormatting.formatDecimal(index + 1),
       value: current[index] && !current[index].future ? current[index].value : null,
@@ -972,8 +974,10 @@ export default function SpendingTabContent({ compareEnabled = false }: SpendingT
       entry.from && entry.to
         ? { from: entry.from, to: entry.to }
         : barKeyToRange(entry.key, granularity);
-    const first = chartData[start];
-    const last = chartData[end];
+    // A row that only the prior period reaches has no dates in the selected period.
+    const rows = chartData.slice(start, end + 1).filter((row) => !showComparison || row.from);
+    const first = rows[0];
+    const last = rows.at(-1);
     if (!first || !last) return;
     const rangeStart = dateRange?.from ? formatDateISO(dateRange.from) : undefined;
     const rangeEnd = dateRange?.to ? formatDateISO(dateRange.to) : undefined;
@@ -1288,12 +1292,11 @@ export default function SpendingTabContent({ compareEnabled = false }: SpendingT
                     <stop offset="100%" stopColor={theme.mid} stopOpacity={0.7} />
                   </linearGradient>
                 </defs>
-                {/* Keys are unique per bar; labels such as "16" repeat across months. */}
+                {/* Bars are placed by position: labels such as "16" repeat across months, and
+                    a comparison can hold one month as both a current and a prior bucket. */}
                 <XAxis
-                  dataKey="key"
-                  tickFormatter={(key: string) =>
-                    chartData.find((row) => row.key === key)?.label ?? key
-                  }
+                  dataKey="position"
+                  tickFormatter={(position: number) => chartData[position]?.label ?? ""}
                   axisLine={false}
                   tickLine={false}
                   tick={{ fontSize: "0.6875rem", fill: "var(--muted-foreground)" }}
@@ -1398,8 +1401,8 @@ export default function SpendingTabContent({ compareEnabled = false }: SpendingT
                 />
                 {barRangeSelection.selection && (
                   <ReferenceArea
-                    x1={chartData[barRangeSelection.selection.start]?.key}
-                    x2={chartData[barRangeSelection.selection.end]?.key}
+                    x1={barRangeSelection.selection.start}
+                    x2={barRangeSelection.selection.end}
                     fill="var(--foreground)"
                     fillOpacity={0.08}
                     stroke="var(--foreground)"

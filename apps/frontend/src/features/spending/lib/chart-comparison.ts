@@ -18,6 +18,9 @@ interface ComparisonBucket {
 }
 
 export interface ComparisonChartRow {
+  /** Place on the axis. Unlike `key`, no other row has it. */
+  position: number;
+  /** The bucket's day, week or month: the current period's, else the prior period's. */
   key: string;
   label: string;
   value: number | null;
