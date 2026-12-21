@@ -151,6 +151,30 @@ impl PublicError {
                 SYNC_IDENTITY_CHANGED,
                 "Device enrollment changed. Start sync setup again.",
             )),
+            "SECRET_STORE_UNAVAILABLE" => Some(Self::new(
+                "SECRET_STORE_UNAVAILABLE",
+                "Secure credential storage is unavailable or full.",
+            )),
+            "SECRET_TOO_LARGE" => Some(Self::new(
+                "SECRET_TOO_LARGE",
+                "This secret is too large to store.",
+            )),
+            "RECENT_AUTH_REQUIRED" => Some(Self::new(
+                "RECENT_AUTH_REQUIRED",
+                "Sign in again to complete this security update.",
+            )),
+            "SIGNING_KEY_ALREADY_BOUND" => Some(Self::new(
+                "SIGNING_KEY_ALREADY_BOUND",
+                "This device already has a signing key bound.",
+            )),
+            "SIGNING_KEY_INVALID" => Some(Self::new(
+                "SIGNING_KEY_INVALID",
+                "Device signing key verification failed.",
+            )),
+            "PAIRING_SIGNATURE_INVALID" => Some(Self::new(
+                "PAIRING_SIGNATURE_INVALID",
+                "Pairing signature verification failed. Start pairing again.",
+            )),
             "PLAN_UPGRADE_REQUIRED" => Some(Self::new(
                 "PLAN_UPGRADE_REQUIRED",
                 "Upgrade your plan to use this feature.",

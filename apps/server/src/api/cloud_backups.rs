@@ -16,11 +16,14 @@ use wealthfolio_device_sync::backups::client::{
     BackupClient, BackupOperation, BackupPoint, BackupSource, CapturePlan,
 };
 use wealthfolio_storage_sqlite::db;
-fn client() -> ApiResult<BackupClient> {
+fn client(
+    secret_store: Arc<dyn wealthfolio_core::secrets::SecretStore>,
+) -> ApiResult<BackupClient> {
     BackupClient::new(
         &crate::features::cloud_api_base_url()
             .ok_or_else(|| ApiError::NotImplemented("Connect unavailable".into()))?,
     )
+    .map(|client| client.with_secret_store(secret_store))
     .map_err(|e| ApiError::BadRequest(e.to_string()))
 }
 #[derive(serde::Deserialize)]
@@ -55,7 +58,7 @@ async fn action(
     }
     let _lifecycle = state.profile_lifecycle.lock().await;
     let token = super::connect::mint_access_token(&state).await?;
-    let result = client()?
+    let result = client(Arc::clone(&state.secret_store))?
         .management(&token, state.secret_store.as_ref(), &input.operation)
         .await
         .map_err(|e| ApiError::BadRequest(e.to_string()))?;
@@ -120,7 +123,7 @@ async fn capture_in_phases(
     let _guard = crate::profiles::connect_guard(state).map_err(ApiError::Forbidden)?;
     let _lifecycle = state.profile_lifecycle.lock().await;
     let token = super::connect::mint_access_token(state).await?;
-    let client = client()?;
+    let client = client(Arc::clone(&state.secret_store))?;
     let source = client
         .source_policy(&token, state.secret_store.as_ref())
         .await
@@ -258,7 +261,7 @@ async fn download(
 ) -> ApiResult<Response> {
     let _guard = crate::profiles::connect_guard(&state).map_err(ApiError::Forbidden)?;
     let token = super::connect::mint_access_token(&state).await?;
-    let package = client()?
+    let package = client(Arc::clone(&state.secret_store))?
         .package(&token, &id)
         .await
         .map_err(|e| ApiError::BadRequest(e.to_string()))?;

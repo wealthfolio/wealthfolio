@@ -27,6 +27,7 @@ const NONCE_SIZE: usize = 24; // XChaCha20 uses 24-byte nonce
 const DEK_INFO: &[u8] = b"wealthfolio-dek";
 const SESSION_INFO: &[u8] = b"wealthfolio-session";
 const SAS_INFO: &[u8] = b"wealthfolio-sas";
+const BROKER_UNLOCK_SALT: &[u8] = b"wealthfolio-broker-unlock-v1";
 
 /// Generate a cryptographically secure root key (32 bytes)
 pub fn generate_root_key() -> String {
@@ -60,6 +61,38 @@ pub fn derive_dek(root_key_b64: &str, version: u32) -> Result<String, String> {
         .map_err(|e| format!("HKDF expansion failed: {}", e))?;
 
     Ok(BASE64.encode(dek.as_slice()))
+}
+
+/// Derive the 32-byte broker credential unlock key from the personal sync root key
+/// and the user's canonical internal UUID (ADR-010: HKDF-SHA256,
+/// salt `"wealthfolio-broker-unlock-v1"`, info canonical lowercase UUID bytes).
+pub fn derive_broker_unlock_key(
+    root_key_b64: &str,
+    internal_user_id: &str,
+) -> Result<Zeroizing<[u8; ROOT_KEY_SIZE]>, String> {
+    let root_key = Zeroizing::new(
+        BASE64
+            .decode(root_key_b64)
+            .map_err(|e| format!("Invalid root key: {}", e))?,
+    );
+    if root_key.len() != ROOT_KEY_SIZE {
+        return Err(format!(
+            "Root key must be {} bytes, got {}",
+            ROOT_KEY_SIZE,
+            root_key.len()
+        ));
+    }
+
+    let parsed_user_id = uuid::Uuid::parse_str(internal_user_id.trim())
+        .map_err(|_| "Invalid internal user ID (must be a UUID)".to_string())?;
+    let canonical_user_id = parsed_user_id.hyphenated().to_string();
+
+    let hk = Hkdf::<Sha256>::new(Some(BROKER_UNLOCK_SALT), &root_key);
+    let mut unlock_key = Zeroizing::new([0u8; ROOT_KEY_SIZE]);
+    hk.expand(canonical_user_id.as_bytes(), unlock_key.as_mut())
+        .map_err(|e| format!("HKDF expansion failed: {}", e))?;
+
+    Ok(unlock_key)
 }
 
 /// Ephemeral key pair for ECDH (secret key is zeroized on drop and redacted from Debug).
@@ -145,6 +178,12 @@ pub fn encrypt(key_b64: &str, plaintext: &str) -> Result<String, String> {
     encrypt_bytes(key_b64, plaintext.as_bytes()).map(|bytes| BASE64.encode(bytes))
 }
 
+/// Encrypt UTF-8 plaintext using XChaCha20-Poly1305 with Additional Authenticated Data (AAD),
+/// returning standard base64 of `nonce || ciphertext || tag`.
+pub fn encrypt_with_aad(key_b64: &str, plaintext: &str, aad: &[u8]) -> Result<String, String> {
+    encrypt_bytes_with_aad(key_b64, plaintext.as_bytes(), aad).map(|bytes| BASE64.encode(bytes))
+}
+
 /// Encrypt binary data, returning the nonce followed by authenticated ciphertext.
 pub fn encrypt_bytes(key_b64: &str, plaintext: &[u8]) -> Result<Vec<u8>, String> {
     encrypt_bytes_with_aad(key_b64, plaintext, &[])
@@ -203,10 +242,15 @@ pub(crate) fn encrypt_bytes_with_nonce_and_aad(
 
 /// Decrypt data using XChaCha20-Poly1305
 pub fn decrypt(key_b64: &str, ciphertext_b64: &str) -> Result<String, String> {
+    decrypt_with_aad(key_b64, ciphertext_b64, &[])
+}
+
+/// Decrypt base64-encoded `nonce || ciphertext || tag` with Additional Authenticated Data (AAD).
+pub fn decrypt_with_aad(key_b64: &str, ciphertext_b64: &str, aad: &[u8]) -> Result<String, String> {
     let data = BASE64
         .decode(ciphertext_b64)
         .map_err(|e| format!("Invalid ciphertext: {}", e))?;
-    let plaintext = decrypt_bytes(key_b64, &data)?;
+    let plaintext = decrypt_bytes_with_aad(key_b64, &data, aad)?;
     String::from_utf8(plaintext).map_err(|e| format!("Invalid UTF-8 in plaintext: {}", e))
 }
 
@@ -327,6 +371,24 @@ pub fn compute_sas(shared_secret_b64: &str) -> Result<String, String> {
         .map_err(|e| format!("HKDF expansion failed: {}", e))?;
 
     // Convert to number and take modulo to get 6 digits
+    let num = u32::from_be_bytes(sas_bytes) % 1_000_000;
+    Ok(format!("{:06}", num))
+}
+
+/// Compute Short Authentication String (SAS v2) bound to the full Pairing v2 transcript
+/// (session ID, key version, device IDs, ephemeral keys, and Ed25519 signing keys).
+/// Uses `HMAC-SHA256(key = raw_shared_secret, msg = transcript)` → first 4 bytes BE % 1_000_000.
+pub fn compute_sas_v2(shared_secret_b64: &str, transcript: &str) -> Result<String, String> {
+    let shared_secret = Zeroizing::new(
+        BASE64
+            .decode(shared_secret_b64)
+            .map_err(|e| format!("Invalid shared secret: {}", e))?,
+    );
+    let mut mac = <Hmac<Sha256> as KeyInit>::new_from_slice(&shared_secret)
+        .map_err(|e| format!("HMAC key error: {}", e))?;
+    mac.update(transcript.as_bytes());
+    let digest = mac.finalize().into_bytes();
+    let sas_bytes: [u8; 4] = [digest[0], digest[1], digest[2], digest[3]];
     let num = u32::from_be_bytes(sas_bytes) % 1_000_000;
     Ok(format!("{:06}", num))
 }
@@ -545,5 +607,51 @@ mod tests {
             .unwrap(),
             GOLDEN_ROOT_KEY
         );
+    }
+
+    #[test]
+    fn golden_broker_unlock_key_derivation_adr_010() {
+        // Frozen test vector from device-authorized-broker-sync-design.md (ADR-010).
+        let key = derive_broker_unlock_key(GOLDEN_ROOT_KEY, "123e4567-e89b-42d3-a456-426614174000")
+            .unwrap();
+        let hex: String = key.iter().map(|b| format!("{:02x}", b)).collect();
+        assert_eq!(
+            hex,
+            "ffa20bdf75074afb63bab1f6f730f6b89e315c506e5313b7073a73fbc601096c"
+        );
+
+        // Uppercase UUID input normalizes to canonical lowercase before HKDF info.
+        let key_upper =
+            derive_broker_unlock_key(GOLDEN_ROOT_KEY, "123E4567-E89B-42D3-A456-426614174000")
+                .unwrap();
+        assert_eq!(*key_upper, *key);
+
+        // Invalid UUID or invalid root key must fail closed.
+        assert!(derive_broker_unlock_key(GOLDEN_ROOT_KEY, "not-a-uuid").is_err());
+        assert!(
+            derive_broker_unlock_key("dG9vLXNob3J0", "123e4567-e89b-42d3-a456-426614174000")
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn sas_v2_and_aad_encryption_bind_transcript() {
+        let transcript = "wealthfolio-pairing-v2\nsession_id=s1\nkey_version=1";
+        let other_transcript = "wealthfolio-pairing-v2\nsession_id=s2\nkey_version=1";
+
+        let sas1 = compute_sas_v2(GOLDEN_SHARED_SECRET, transcript).unwrap();
+        let sas2 = compute_sas_v2(GOLDEN_SHARED_SECRET, other_transcript).unwrap();
+        assert_eq!(sas1.len(), 6);
+        assert!(sas1.chars().all(|c| c.is_ascii_digit()));
+        assert_ne!(sas1, sas2);
+
+        let session_key = derive_session_key(GOLDEN_SHARED_SECRET, "pairing").unwrap();
+        let ct = encrypt_with_aad(&session_key, "secret-bundle", transcript.as_bytes()).unwrap();
+        assert_eq!(
+            decrypt_with_aad(&session_key, &ct, transcript.as_bytes()).unwrap(),
+            "secret-bundle"
+        );
+        assert!(decrypt_with_aad(&session_key, &ct, other_transcript.as_bytes()).is_err());
+        assert!(decrypt(&session_key, &ct).is_err());
     }
 }

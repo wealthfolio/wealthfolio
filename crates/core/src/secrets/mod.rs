@@ -20,6 +20,10 @@ pub const CLOUD_BACKUP_SOURCE_ID_PREFIX: &str = "cloud_backup_source_v1:";
 
 pub const SYNC_IDENTITY_KEY: &str = "sync_identity";
 
+/// Per-device Ed25519 signing seed stored in OS Keychain / encrypted server store.
+/// Never synced, never backed up, and never exposed across IPC/HTTP boundaries.
+pub const DEVICE_SIGNING_KEY: &str = "sync_device_signing_key";
+
 /// Retired device ID entry; used only to clean up older installations.
 pub const LEGACY_SYNC_DEVICE_ID_KEY: &str = "sync_device_id";
 
@@ -113,6 +117,7 @@ pub fn validate_unscoped_secret_service_id(service: &str) -> std::result::Result
             CLOUD_REFRESH_TOKEN_KEY,
             CLOUD_ACCESS_TOKEN_KEY,
             SYNC_IDENTITY_KEY,
+            DEVICE_SIGNING_KEY,
             CLOUD_BACKUP_CONSENT_KEY,
             LEGACY_SYNC_DEVICE_ID_KEY,
         ]
@@ -177,6 +182,7 @@ mod tests {
             ("database_encryption_key", "database_encryption_Key"),
             (CLOUD_REFRESH_TOKEN_KEY, "sync_refresh_toKen"),
             (CLOUD_ACCESS_TOKEN_KEY, "sync_access_toKen"),
+            (DEVICE_SIGNING_KEY, "sync_device_signing_Key"),
         ] {
             assert_eq!(format_service_id(alias), format_service_id(canonical));
             assert!(validate_unscoped_secret_service_id(alias).is_err());
@@ -256,6 +262,7 @@ mod tests {
             "database_encryption_key",
             CLOUD_REFRESH_TOKEN_KEY,
             SYNC_IDENTITY_KEY,
+            DEVICE_SIGNING_KEY,
             CLOUD_BACKUP_CONSENT_KEY,
         ] {
             assert!(validate_unscoped_secret_service_id(key).is_err(), "{key}");

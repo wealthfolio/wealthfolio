@@ -743,7 +743,11 @@
     "ofxNotAStatement": "Questo file non è un estratto conto OFX. Scaricalo di nuovo dalla tua banca oppure esporta un file CSV.",
     "ofxInvestmentStatement": "Questo file OFX contiene un estratto conto di investimento. Per ora da OFX si possono importare solo estratti conto di conti bancari e carte di credito; esporta invece le attività del conto in formato CSV.",
     "ofxNoStatement": "Questo file OFX non contiene estratti conto di conti bancari o carte di credito da importare.",
-    "ofxNoTransactions": "Questo estratto conto OFX non contiene transazioni."
+    "ofxNoTransactions": "Questo estratto conto OFX non contiene transazioni.",
+    "recentAuthRequired": "Accedi di nuovo per completare questo aggiornamento di sicurezza.",
+    "signingKeyAlreadyBound": "Questo dispositivo ha già una chiave di firma associata.",
+    "signingKeyInvalid": "Verifica della chiave di firma del dispositivo non riuscita.",
+    "pairingSignatureInvalid": "Verifica della firma di abbinamento non riuscita. Avvia di nuovo l'abbinamento."
   },
   "image": {
     "title_asset": "Logo dell'asset",

@@ -43,7 +43,7 @@ impl RestorePorts for TauriEnginePorts {
         token: &str,
         device_id: &str,
     ) -> Result<Option<SnapshotLatestResponse>, TransportError> {
-        match create_client()
+        match create_client(&self.context)
             .map_err(transport_err_permanent)?
             .get_latest_snapshot_with_cursor_fallback(token, device_id)
             .await
@@ -60,7 +60,7 @@ impl RestorePorts for TauriEnginePorts {
         device_id: &str,
         snapshot_id: &str,
     ) -> Result<Option<(SnapshotDownloadHeaders, Vec<u8>)>, TransportError> {
-        match create_client()
+        match create_client(&self.context)
             .map_err(transport_err_permanent)?
             .download_snapshot(token, device_id, snapshot_id)
             .await
@@ -83,6 +83,20 @@ impl RestorePorts for TauriEnginePorts {
             .app_sync_repository()
             .get_engine_status()
             .map(|status| status.last_cycle_status)
+            .map_err(|e| e.to_string())
+    }
+
+    fn local_cursor(&self) -> Result<i64, String> {
+        self.context
+            .app_sync_repository()
+            .get_cursor()
+            .map_err(|e| e.to_string())
+    }
+
+    fn local_portfolio_generation(&self) -> Result<Option<i32>, String> {
+        self.context
+            .app_sync_repository()
+            .get_portfolio_generation()
             .map_err(|e| e.to_string())
     }
 
@@ -159,12 +173,13 @@ impl RestorePorts for TauriEnginePorts {
     async fn replace_local_data(&self, snapshot: RestoreFile<'_>) -> Result<(), String> {
         self.context
             .app_sync_repository()
-            .restore_snapshot_tables_from_file(
+            .restore_snapshot_tables_from_file_with_generation(
                 snapshot.path.to_string_lossy().to_string(),
                 snapshot.tables,
                 snapshot.oplog_seq,
                 snapshot.device_id,
                 snapshot.key_version,
+                snapshot.portfolio_generation,
             )
             .await
             .map_err(|e| e.to_string())
@@ -236,7 +251,7 @@ pub(super) async fn begin_pairing_restore(
     let _in_flight = runtime.begin_pairing_in_flight(&handle_id, false)?;
 
     let token = get_access_token(&context).await?;
-    let client = create_client()?;
+    let client = create_client(&context)?;
 
     // 1. Key exchange completion (independent of portfolio restore).
     let completed = wealthfolio_device_sync::pairing::complete_claimer_key_exchange(

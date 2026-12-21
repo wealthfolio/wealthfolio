@@ -714,9 +714,13 @@ pub fn run() {
             commands::device_sync::delete_device,
             #[cfg(feature = "device-sync")]
             commands::device_sync::revoke_device,
-            // Sync reset
+            // Sync reset & device signing key
             #[cfg(feature = "device-sync")]
             commands::device_sync::reset_team_sync,
+            #[cfg(feature = "device-sync")]
+            commands::device_sync::reset_portfolio_sync_data,
+            #[cfg(feature = "device-sync")]
+            commands::device_sync::bind_device_signing_key,
             #[cfg(feature = "device-sync")]
             commands::device_sync::device_sync_engine_status,
             #[cfg(feature = "device-sync")]

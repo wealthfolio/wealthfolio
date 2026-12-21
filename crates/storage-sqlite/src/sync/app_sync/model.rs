@@ -42,6 +42,7 @@ pub struct SyncCursorDB {
     pub id: i32,
     pub cursor: i64,
     pub updated_at: String,
+    pub portfolio_generation: Option<i32>,
 }
 
 #[derive(

@@ -20,6 +20,7 @@ log = { workspace = true }
 # HTTP client (for Connect API)
 reqwest = { workspace = true }
 base64 = "0.22"
+zeroize = { workspace = true }
 
 [features]
 default = ["broker"]
