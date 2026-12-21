@@ -825,6 +825,25 @@ describe("AccountPage", () => {
       },
     );
 
+    // A broker's cash account that sends its balance opens on its snapshots.
+    it("still records a transaction while the Spending list is not open", () => {
+      Object.assign(spendingSettings, { isEnabled: true, accountIds: ["account-1"] });
+      mockAccountPage([
+        {
+          ...createAccount(),
+          accountType: AccountType.CASH,
+          trackingMode: "HOLDINGS",
+          providerAccountId: "broker-1",
+        },
+      ]);
+      mockOutsideSpending({ data: 0 });
+      render(<AccountPage />);
+
+      expect(screen.queryByTestId("spending-list")).not.toBeInTheDocument();
+      fireEvent.click(screen.getByRole("button", { name: "Record Transaction" }));
+      expect(navigate).toHaveBeenCalledWith("/activities/manage?account=account-1");
+    });
+
     it.each([AccountType.CASH, AccountType.CREDIT_CARD])(
       "opens a %s account with what is owed only when it is a card",
       (accountType) => {

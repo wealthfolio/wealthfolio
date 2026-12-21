@@ -929,9 +929,10 @@ const AccountPage = () => {
                                 icon: Icons.Plus,
                                 label: t("account:action_record_transaction"),
                                 // The Spending list has its own form, set to this account.
+                                // The list is not there while another tab is open.
                                 onClick: () =>
-                                  usesSpendingList
-                                    ? spendingListRef.current?.openAddForm()
+                                  spendingListRef.current
+                                    ? spendingListRef.current.openAddForm()
                                     : navigate(`/activities/manage?account=${id}`),
                               },
                             ]

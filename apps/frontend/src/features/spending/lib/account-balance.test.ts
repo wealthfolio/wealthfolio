@@ -8,6 +8,7 @@ const valuation = (values: Partial<AccountValuation>) =>
   ({
     totalValue: -900,
     totalValueBase: -650,
+    baseCurrency: "USD",
     fxRateToBase: 0.72,
     valueStatus: "complete",
     ...values,
@@ -23,27 +24,22 @@ it.each([
 });
 
 it("holds nothing before its first transaction", () => {
-  expect(accountBalance({ currency: "USD" }, undefined, "USD")).toEqual({ value: 0, baseValue: 0 });
+  expect(accountBalance(undefined, "USD")).toEqual({ value: 0, baseValue: 0 });
 });
 
-it("keeps a foreign card's own balance when its rate is missing", () => {
-  expect(
-    accountBalance(
-      { currency: "CAD" },
-      valuation({ totalValueBase: 0, fxRateToBase: 0, valueStatus: "unavailable" }),
-      "USD",
-    ),
-  ).toEqual({ value: -900, baseValue: undefined });
+it("gives a balance in the account's and the base currency", () => {
+  expect(accountBalance(valuation({}), "USD")).toEqual({ value: -900, baseValue: -650 });
 });
 
-it("does not pass off a foreign card's balance that leaves out a charge", () => {
-  expect(
-    accountBalance(
-      { currency: "CAD" },
-      valuation({ totalValue: 0, valueStatus: "unavailable" }),
-      "USD",
-    ),
-  ).toEqual({ value: undefined, baseValue: undefined });
+// What a missing rate leaves out can be a charge, so the rest is not what is owed.
+it.each([0, 0.72])("does not pass off an incomplete balance (base rate %s)", (fxRateToBase) => {
+  expect(accountBalance(valuation({ fxRateToBase, valueStatus: "unavailable" }), "USD")).toEqual(
+    {},
+  );
+});
+
+it("leaves out a base value from before the base currency changed", () => {
+  expect(accountBalance(valuation({}), "EUR")).toEqual({ value: -900, baseValue: undefined });
 });
 
 it("totals a group only when every balance is known", () => {
