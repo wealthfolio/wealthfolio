@@ -241,12 +241,12 @@
     "today": "오늘",
     "yesterday": "어제",
     "recentActivity": "최근 활동",
-    "viewAll": "전체 보기 →",
+    "viewAll": "전체 보기",
     "noRecentActivity": "최근 활동이 없습니다.",
     "noPayee": "수취인 없음",
     "uncategorized": "미분류",
-    "reviewCount_one": "검토할 항목 {{count}}건 →",
-    "reviewCount_other": "검토할 항목 {{count}}건 →"
+    "reviewCount_one": "검토할 항목 {{count}}건",
+    "reviewCount_other": "검토할 항목 {{count}}건"
   },
   "filters": {
     "statusNeedsReview": "검토 필요",
@@ -867,7 +867,7 @@
     "byCategory": "카테고리별",
     "previousBudgetMonth": "이전 예산 월",
     "nextBudgetMonth": "다음 예산 월",
-    "manage": "관리 →"
+    "manage": "관리"
   },
   "cashForm": {
     "none": "없음",
@@ -964,6 +964,7 @@
     "deselectAllVisible": "표시된 거래 모두 선택 해제",
     "selectAllVisible": "표시된 거래 모두 선택",
     "nameNotes": "이름 / 메모",
+    "bankDescription": "은행 텍스트",
     "time": "시간",
     "net": "순액",
     "dayCount_one": "거래 {{count}}건",
@@ -1007,7 +1008,7 @@
     "whereItWentView": "지출처 보기",
     "listView": "목록",
     "mapView": "지도",
-    "viewAll": "전체 보기 →",
+    "viewAll": "전체 보기",
     "digDeeper": "자세히 보기",
     "worthALook": "확인해 볼 만한 항목",
     "signalCount_one": "신호 {{count}}건",

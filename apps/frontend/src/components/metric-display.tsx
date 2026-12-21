@@ -1,5 +1,5 @@
 import { cn } from "@/lib/utils";
-import { GainAmount, GainPercent, useNumberFormatting } from "@wealthfolio/ui";
+import { GainAmount, GainPercent, isShortenedPercent, useNumberFormatting } from "@wealthfolio/ui";
 import { Button } from "@wealthfolio/ui/components/ui/button";
 import { Icons } from "@wealthfolio/ui/components/ui/icons";
 import { Popover, PopoverContent, PopoverTrigger } from "@wealthfolio/ui/components/ui/popover";
@@ -43,6 +43,12 @@ export interface MetricDisplayProps {
   tone?: "gain" | "neutral";
   /** Makes the whole tile open a details panel; the info button stays on every screen size. */
   onOpenDetails?: () => void;
+}
+
+/** Every digit of a percentage the tile shortens, above its explanation; nothing otherwise. */
+export function FullPercentLine({ value }: { value?: number | null }) {
+  if (value == null || !isShortenedPercent(value)) return null;
+  return <GainPercent value={value} full className="mb-2 block text-start wrap-anywhere" />;
 }
 
 export const MetricDisplay: React.FC<MetricDisplayProps> = ({
@@ -90,6 +96,13 @@ export const MetricDisplay: React.FC<MetricDisplayProps> = ({
       />
     );
 
+  const explanation = (
+    <>
+      {isPercentage && <FullPercentLine value={value} />}
+      {infoText}
+    </>
+  );
+
   const labelContent = labelComponent ?? (
     <>
       <div className="text-muted-foreground flex w-full items-center justify-center text-xs">
@@ -123,7 +136,7 @@ export const MetricDisplay: React.FC<MetricDisplayProps> = ({
           <span className="sr-only">{t("common:component.more_info_about", { label })}</span>
         </PopoverTrigger>
         <PopoverContent className="w-60 text-xs" side="top" align="end">
-          {infoText}
+          {explanation}
         </PopoverContent>
       </Popover>
     </>
@@ -131,7 +144,7 @@ export const MetricDisplay: React.FC<MetricDisplayProps> = ({
 
   const formatTooltipValue = (tooltipValue: number) =>
     isPercentage ? (
-      <GainPercent value={tooltipValue} animated={false} />
+      <GainPercent value={tooltipValue} animated={false} full />
     ) : (
       <GainAmount value={tooltipValue} currency={currency} displayCurrency={false} />
     );
@@ -215,7 +228,7 @@ export const MetricDisplay: React.FC<MetricDisplayProps> = ({
             }
           />
           <PopoverContent className="w-60 text-xs md:hidden" side="top" align="center">
-            {infoText}
+            {explanation}
           </PopoverContent>
         </Popover>
       )}

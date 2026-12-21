@@ -1,3 +1,4 @@
+import { ExpandablePercent } from "@/components/expandable-percent";
 import type { AssetLotView } from "@/lib/types";
 import { useNameComparator } from "@/hooks/use-name-comparator";
 import { cn, formatDate, normalizeCurrency } from "@/lib/utils";
@@ -373,7 +374,9 @@ function KpiStrip({
           displayCurrency={false}
           className={cn("items-start text-start", bigAmountClass)}
         />
-        <GainPercent value={totals.gainLossPercent} className="text-2xs justify-start" />
+        <ExpandablePercent value={totals.gainLossPercent} signDisplay="exceptZero">
+          <GainPercent value={totals.gainLossPercent} className="text-2xs justify-start" />
+        </ExpandablePercent>
       </KpiCell>
 
       <KpiCell label={t("asset:lots.days_change")}>
@@ -386,7 +389,9 @@ function KpiStrip({
               className={cn("items-start text-start", bigAmountClass)}
             />
             {dayChangePct != null && (
-              <GainPercent value={dayChangePct} className="text-2xs justify-start" />
+              <ExpandablePercent value={dayChangePct} signDisplay="exceptZero">
+                <GainPercent value={dayChangePct} className="text-2xs justify-start" />
+              </ExpandablePercent>
             )}
           </>
         ) : (
@@ -546,7 +551,9 @@ function AccountLotGroup({
               displayCurrency={false}
               className="text-xs"
             />
-            <GainPercent value={group.gainLossPercent} variant="badge" className="text-xs" />
+            <ExpandablePercent value={group.gainLossPercent} signDisplay="exceptZero">
+              <GainPercent value={group.gainLossPercent} variant="badge" className="text-xs" />
+            </ExpandablePercent>
           </div>
         </div>
       </div>
@@ -690,7 +697,9 @@ function AssetLotTableRow({ item, currency }: { item: ComputedLot; currency: str
               displayCurrency={false}
             />
             {item.gainLossPercent != null && (
-              <GainPercent value={item.gainLossPercent} className="text-2xs" />
+              <ExpandablePercent value={item.gainLossPercent} signDisplay="exceptZero">
+                <GainPercent value={item.gainLossPercent} className="text-2xs" />
+              </ExpandablePercent>
             )}
           </div>
         ) : (
@@ -740,7 +749,9 @@ function AssetLotMobileRow({ item, currency }: { item: ComputedLot; currency: st
               displayCurrency={false}
             />
             {item.gainLossPercent != null && (
-              <GainPercent value={item.gainLossPercent} className="text-2xs" />
+              <ExpandablePercent value={item.gainLossPercent} signDisplay="exceptZero">
+                <GainPercent value={item.gainLossPercent} className="text-2xs" />
+              </ExpandablePercent>
             )}
           </div>
         )}

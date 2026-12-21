@@ -22,7 +22,8 @@ fn runtime_dependencies_are_the_closed_list() {
     let mut found = BTreeSet::new();
     for line in manifest.lines().map(str::trim) {
         if line.starts_with('[') {
-            in_dependencies = line == "[dependencies]";
+            in_dependencies = line == "[dependencies]"
+                || (line.starts_with("[target.") && line.ends_with(".dependencies]"));
             continue;
         }
         if in_dependencies && !line.is_empty() && !line.starts_with('#') {

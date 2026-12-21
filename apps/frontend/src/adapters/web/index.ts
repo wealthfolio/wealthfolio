@@ -311,7 +311,12 @@ export {
 } from "../shared/entity-images";
 
 // Institution Commands
-export { createInstitution, getInstitutions } from "../shared/institutions";
+export {
+  createInstitution,
+  deleteInstitution,
+  getInstitutions,
+  renameInstitution,
+} from "../shared/institutions";
 
 // Connect Commands (Broker + Device Sync + Auth)
 export {

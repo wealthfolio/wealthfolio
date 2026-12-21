@@ -537,6 +537,23 @@
     "form_institution_create_failed": "The institution could not be created.",
     "form_institution_hint": "Its logo shows for this account when the account has none of its own."
   },
+  "institutions": {
+    "title": "Institutions",
+    "description": "The banks and brokers your accounts are with.",
+    "add": "Add institution",
+    "edit": "Edit institution",
+    "manage": "Manage institutions",
+    "connected": "Connected",
+    "actions": "Actions for {{name}}",
+    "name_taken": "Another institution already has this name.",
+    "save_failed": "The institution could not be saved.",
+    "load_failed": "Institutions could not be loaded.",
+    "empty_title": "No institutions yet",
+    "empty_description": "Add the banks and brokers you use, then pick them on your accounts.",
+    "delete_title": "Delete {{name}}?",
+    "delete_description": "Its accounts are kept, without an institution. Its logo is deleted too.",
+    "delete_failed": "The institution could not be deleted."
+  },
   "limits": {
     "day_left": "{{days}}d left"
   },

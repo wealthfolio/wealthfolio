@@ -437,7 +437,7 @@ function RiskReturnMap({
         ? { volatility: (yMin - rate) / slope, yearlyReturn: yMin }
         : { volatility: xMax, yearlyReturn: atEdge };
   const describe = (point: (typeof points)[number]) =>
-    `${point.line.name}: ${t("performance:metric.annualized_twr")} ${formatPercent(point.yearlyReturn)}, ${t("performance:metric.volatility")} ${formatPercent(point.volatility)}`;
+    `${point.line.name}: ${t("performance:metric.annualized_twr")} ${formatPercent(point.yearlyReturn, { full: true })}, ${t("performance:metric.volatility")} ${formatPercent(point.volatility, { full: true })}`;
 
   return (
     <div>
@@ -527,12 +527,18 @@ function RiskReturnMap({
                       {t("performance:metric.annualized_twr")}
                     </dt>
                     <dd>
-                      <GainPercent value={point.yearlyReturn} className="text-xs font-medium" />
+                      <GainPercent
+                        value={point.yearlyReturn}
+                        full
+                        className="text-xs font-medium"
+                      />
                     </dd>
                   </div>
                   <div className="flex items-center justify-between gap-6">
                     <dt className="text-muted-foreground">{t("performance:metric.volatility")}</dt>
-                    <dd className="font-medium tabular-nums">{formatPercent(point.volatility)}</dd>
+                    <dd className="font-medium tabular-nums">
+                      {formatPercent(point.volatility, { full: true })}
+                    </dd>
                   </div>
                   <div className="flex items-center justify-between gap-6">
                     <dt className="text-muted-foreground">{t("performance:risk.sharpe")}</dt>
@@ -711,7 +717,7 @@ export function RiskDetailSheet({
               <div className="min-w-0">
                 <div className={SECTION_LABEL_CLASS}>{t("performance:metric.volatility")}</div>
                 <div className="mt-2 text-2xl leading-none font-semibold tabular-nums">
-                  {volatility == null ? notAvailable : formatPercent(volatility)}
+                  {volatility == null ? notAvailable : formatPercent(volatility, { full: true })}
                 </div>
               </div>
               <div className="min-w-0">

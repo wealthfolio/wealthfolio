@@ -581,6 +581,23 @@
     "form_institution_create_failed": "Impossibile creare l'istituzione.",
     "form_institution_hint": "Il suo logo appare per questo conto quando il conto non ne ha uno proprio."
   },
+  "institutions": {
+    "title": "Istituzioni",
+    "description": "Le banche e i broker presso cui hai i tuoi conti.",
+    "add": "Aggiungi istituzione",
+    "edit": "Modifica istituzione",
+    "manage": "Gestisci istituzioni",
+    "connected": "Collegata",
+    "actions": "Azioni per {{name}}",
+    "name_taken": "Un'altra istituzione ha già questo nome.",
+    "save_failed": "Impossibile salvare l'istituzione.",
+    "load_failed": "Impossibile caricare le istituzioni.",
+    "empty_title": "Ancora nessuna istituzione",
+    "empty_description": "Aggiungi le banche e i broker che usi, poi selezionali nei tuoi conti.",
+    "delete_title": "Eliminare {{name}}?",
+    "delete_description": "I suoi conti vengono mantenuti, senza istituzione. Viene eliminato anche il logo.",
+    "delete_failed": "Impossibile eliminare l'istituzione."
+  },
   "limits": {
     "day_left": "{{days}}g rimanenti"
   },

@@ -583,6 +583,23 @@
     "form_institution_create_failed": "L'institution n'a pas pu être créée.",
     "form_institution_hint": "Son logo s'affiche pour ce compte lorsque le compte n'en a pas."
   },
+  "institutions": {
+    "title": "Institutions",
+    "description": "Les banques et courtiers où se trouvent vos comptes.",
+    "add": "Ajouter une institution",
+    "edit": "Modifier l'institution",
+    "manage": "Gérer les institutions",
+    "connected": "Connectée",
+    "actions": "Actions pour {{name}}",
+    "name_taken": "Une autre institution porte déjà ce nom.",
+    "save_failed": "L'institution n'a pas pu être enregistrée.",
+    "load_failed": "Impossible de charger les institutions.",
+    "empty_title": "Aucune institution pour l'instant",
+    "empty_description": "Ajoutez vos banques et courtiers, puis choisissez-les dans vos comptes.",
+    "delete_title": "Supprimer {{name}} ?",
+    "delete_description": "Ses comptes sont conservés, sans institution. Son logo est aussi supprimé.",
+    "delete_failed": "L'institution n'a pas pu être supprimée."
+  },
   "limits": {
     "day_left": "{{days}}j restants"
   },

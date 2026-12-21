@@ -581,6 +581,23 @@
     "form_institution_create_failed": "Não foi possível criar a instituição.",
     "form_institution_hint": "O logotipo dela aparece nesta conta quando a conta não tem um próprio."
   },
+  "institutions": {
+    "title": "Instituições",
+    "description": "Os bancos e corretoras onde estão suas contas.",
+    "add": "Adicionar instituição",
+    "edit": "Editar instituição",
+    "manage": "Gerenciar instituições",
+    "connected": "Conectada",
+    "actions": "Ações para {{name}}",
+    "name_taken": "Outra instituição já tem este nome.",
+    "save_failed": "Não foi possível salvar a instituição.",
+    "load_failed": "Não foi possível carregar as instituições.",
+    "empty_title": "Nenhuma instituição ainda",
+    "empty_description": "Adicione os bancos e corretoras que você usa e depois escolha-os nas suas contas.",
+    "delete_title": "Excluir {{name}}?",
+    "delete_description": "As contas são mantidas, sem instituição. O logotipo também é excluído.",
+    "delete_failed": "Não foi possível excluir a instituição."
+  },
   "limits": {
     "day_left": "{{days}} d restantes"
   },

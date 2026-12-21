@@ -769,16 +769,22 @@ impl MarketDataClient {
         };
 
         let instrument_type = Self::search_result_instrument_type(&result, exchange_mic.as_deref());
-        let quote_type =
-            Self::search_result_quote_type(&result.asset_type, instrument_type.as_ref());
         let provider_id = result
             .data_source
             .clone()
             .or_else(|| Some("YAHOO".to_string()));
+        let is_yahoo_index = provider_id.as_deref() == Some("YAHOO")
+            && result.asset_type.trim().eq_ignore_ascii_case("INDEX");
+        let quote_type = if is_yahoo_index {
+            "INDEX".to_string()
+        } else {
+            Self::search_result_quote_type(&result.asset_type, instrument_type.as_ref())
+        };
         let provider_symbol = Some(result.symbol.clone());
-        let symbol_for_identity = if provider_id.as_deref() == Some("YAHOO")
+        let use_yahoo_equity_symbol_rules = provider_id.as_deref() == Some("YAHOO")
             && instrument_type.as_ref() == Some(&InstrumentType::Equity)
-        {
+            && !is_yahoo_index;
+        let symbol_for_identity = if use_yahoo_equity_symbol_rules {
             yahoo_equity_provider_symbol_to_canonical(&result.symbol)
         } else {
             result.symbol.clone()
@@ -789,9 +795,7 @@ impl MarketDataClient {
             exchange_mic.as_deref(),
             currency.as_deref(),
         );
-        let review_symbol = if provider_id.as_deref() == Some("YAHOO")
-            && instrument_type.as_ref() == Some(&InstrumentType::Equity)
-        {
+        let review_symbol = if use_yahoo_equity_symbol_rules {
             let display_symbol = canonical_identity
                 .instrument_symbol
                 .as_deref()
@@ -1112,6 +1116,61 @@ mod tests {
         assert_eq!(result.canonical_exchange_mic.as_deref(), Some("XTSE"));
         assert_eq!(result.provider_id.as_deref(), Some("YAHOO"));
         assert_eq!(result.provider_symbol.as_deref(), Some("SHOP.TO"));
+    }
+
+    #[test]
+    fn test_convert_search_result_keeps_yahoo_index_symbols() {
+        for (symbol, exchange, mic, canonical_symbol, currency, quote_type) in [
+            ("^CRSLDX", "NSI", "XNSE", "^CRSLDX", "INR", "INDEX"),
+            ("^BSESN", "BSE", "XBOM", "^BSESN", "INR", "INDEX"),
+            ("000001.SS", "SHH", "XSHG", "000001", "CNY", "INDEX"),
+            ("^INDEX-A", "NSI", "XNSE", "^INDEX-A", "INR", " index "),
+        ] {
+            let provider_result = MarketSearchResult::new(symbol, "Index", exchange, quote_type)
+                .with_exchange_mic(mic)
+                .with_currency(currency)
+                .with_data_source("YAHOO");
+
+            let result = MarketDataClient::convert_search_result(provider_result);
+
+            assert_eq!(result.symbol, symbol);
+            assert_eq!(result.canonical_symbol.as_deref(), Some(canonical_symbol));
+            assert_eq!(result.canonical_exchange_mic.as_deref(), Some(mic));
+            assert_eq!(result.exchange_mic.as_deref(), Some(mic));
+            assert_eq!(result.provider_symbol.as_deref(), Some(symbol));
+            assert_eq!(result.currency.as_deref(), Some(currency));
+            assert_eq!(result.quote_type, "INDEX");
+
+            let mut asset = create_test_asset(AssetKind::Investment, &result.symbol, currency);
+            asset.instrument_exchange_mic = None;
+            let context = create_test_client()
+                .build_quote_context(&asset)
+                .expect("index context");
+            let resolved = wealthfolio_market_data::SymbolResolver::resolve(
+                &ResolverChain::new(),
+                &Cow::Borrowed("YAHOO"),
+                &context,
+            )
+            .expect("index resolves");
+            assert_eq!(resolved.instrument.to_symbol_string(), symbol);
+        }
+    }
+
+    #[test]
+    fn test_convert_search_result_adds_nse_suffix_to_equity_and_etf() {
+        for (symbol, quote_type) in [("RELIANCE", "EQUITY"), ("NIFTYBEES", "ETF")] {
+            let provider_result = MarketSearchResult::new(symbol, "Security", "NSI", quote_type)
+                .with_exchange_mic("XNSE")
+                .with_data_source("YAHOO");
+
+            let result = MarketDataClient::convert_search_result(provider_result);
+
+            assert_eq!(result.symbol, format!("{symbol}.NS"));
+            assert_eq!(result.canonical_symbol.as_deref(), Some(symbol));
+            assert_eq!(result.canonical_exchange_mic.as_deref(), Some("XNSE"));
+            assert_eq!(result.provider_symbol.as_deref(), Some(symbol));
+            assert_eq!(result.quote_type, quote_type);
+        }
     }
 
     #[test]
