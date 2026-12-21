@@ -1,4 +1,4 @@
-use chrono::{DateTime, NaiveDate, NaiveTime, SecondsFormat, Utc};
+use chrono::{DateTime, Datelike, NaiveDate, NaiveTime, SecondsFormat, Utc};
 use diesel::expression_methods::ExpressionMethods;
 use diesel::prelude::*;
 use diesel::r2d2::{ConnectionManager, Pool};
@@ -98,11 +98,14 @@ fn activity_date_index_bounds(
     to: Option<DateTime<Utc>>,
 ) -> (Option<String>, Option<String>) {
     // Chrono's accepted offsets are at most 23:59; raw calendar dates can
-    // differ from UTC by one day. The exact key still decides membership.
+    // differ from UTC by one day. Keep coarse bounds within four-digit years;
+    // the exact key still decides membership when padding leaves that range.
     (
         from.and_then(|date| date.date_naive().pred_opt())
+            .filter(|date| (0..=9999).contains(&date.year()))
             .map(|date| date.to_string()),
         to.and_then(|date| date.date_naive().succ_opt()?.succ_opt())
+            .filter(|date| (0..=9999).contains(&date.year()))
             .map(|date| date.to_string()),
     )
 }
@@ -5003,6 +5006,7 @@ mod tests {
             ("invalid-minute", "flagged", "2026-08-29T09:00:00+04:60"),
             ("raw-before", "flagged", "2026-08-28T23:59:00-23:59"),
             ("raw-after", "flagged", "2026-08-31T03:58:00+23:59"),
+            ("max-date", "flagged", "9999-12-30T12:00:00Z"),
         ] {
             insert_activity_with_subtype(&mut conn, id, account, "WITHDRAWAL", None, None);
             diesel::update(activities::table.find(id))
@@ -5145,6 +5149,37 @@ mod tests {
         let mut ids: Vec<_> = leap.data.iter().map(|row| row.id.as_str()).collect();
         ids.sort_unstable();
         assert_eq!(ids, ["leap", "leap-offset"]);
+
+        let max_day = NaiveDate::from_ymd_opt(9999, 12, 30).unwrap();
+        let max = repo
+            .search_activities(
+                0,
+                50,
+                accounts(),
+                None,
+                None,
+                sort(),
+                None,
+                Some(max_day),
+                Some(max_day),
+                None,
+                None,
+            )
+            .expect("search last supported calendar day");
+        assert_eq!(max.meta.total_row_count, 1);
+        assert_eq!(max.data[0].id, "max-date");
+        let (_, raw_to) = activity_date_index_bounds(
+            None,
+            Some(
+                max_day
+                    .succ_opt()
+                    .unwrap()
+                    .and_hms_opt(0, 0, 0)
+                    .unwrap()
+                    .and_utc(),
+            ),
+        );
+        assert_eq!(raw_to, None);
     }
 
     #[tokio::test]
