@@ -385,6 +385,10 @@ async fn store_sync_session(
         .await
         .map_err(ApiError::Forbidden)?;
 
+    #[cfg(feature = "device-sync")]
+    state
+        .device_sync_runtime
+        .reset_legacy_signing_bind_attempt();
     state.backup_scheduler.wake();
     Ok(Json(()))
 }
@@ -469,9 +473,32 @@ async fn run_post_login_device_bootstrap(state: Arc<AppState>) -> PostLoginBoots
     .await;
 
     match decision {
-        PostLoginDeviceBootstrapDecision::StartBackground => {}
+        PostLoginDeviceBootstrapDecision::StartBackground => {
+            state
+                .device_sync_runtime
+                .reset_legacy_signing_bind_attempt();
+            let _ = state
+                .device_enroll_service
+                .try_auto_bind_legacy_signing_key(&state.device_sync_runtime, || async {
+                    mint_access_token(&state)
+                        .await
+                        .map_err(|err| format!("{err:?}"))
+                })
+                .await;
+        }
         PostLoginDeviceBootstrapDecision::Skip(reason) => {
             if matches!(reason, PostLoginBootstrapReason::AlreadyRunning) {
+                state
+                    .device_sync_runtime
+                    .reset_legacy_signing_bind_attempt();
+                let _ = state
+                    .device_enroll_service
+                    .try_auto_bind_legacy_signing_key(&state.device_sync_runtime, || async {
+                        mint_access_token(&state)
+                            .await
+                            .map_err(|err| format!("{err:?}"))
+                    })
+                    .await;
                 state.device_sync_runtime.notify_sync_work_available();
             }
             return PostLoginBootstrapSyncResult::skipped(reason);
@@ -515,6 +542,10 @@ async fn disconnect_cloud_session(state: &AppState) -> Result<(), String> {
         .clear_session_with(state.secret_store.as_ref(), || async {
             #[cfg(feature = "device-sync")]
             state.device_sync_runtime.clear_restore().await;
+            #[cfg(feature = "device-sync")]
+            state
+                .device_sync_runtime
+                .reset_legacy_signing_bind_attempt();
             #[cfg(feature = "device-sync")]
             device_sync_engine::clear_min_snapshot_created_at_from_store(state);
             let _ = state
@@ -1114,6 +1145,9 @@ pub(crate) async fn clear_local_sync_state(
     }
     // A restore or pairing prepared for the old identity must never complete later.
     state.device_sync_runtime.clear_restore().await;
+    state
+        .device_sync_runtime
+        .reset_legacy_signing_bind_attempt();
     device_sync_engine::ensure_background_engine_stopped(Arc::clone(state))
         .await
         .map_err(ApiError::Internal)?;
@@ -1348,7 +1382,15 @@ async fn generate_device_snapshot_now(
     ensure_device_sync_enabled()?;
     let result = device_sync_engine::generate_snapshot_now(state)
         .await
-        .map_err(ApiError::Internal)?;
+        .map_err(|message| {
+            match wealthfolio_core::errors::PublicError::from_control_message(&message) {
+                Some(public) if public.error_code == "SECRET_STORE_UNAVAILABLE" => {
+                    ApiError::Core(wealthfolio_core::errors::Error::SecretStoreUnavailable)
+                }
+                Some(_) => ApiError::BadRequest(message),
+                None => ApiError::Internal(message),
+            }
+        })?;
     Ok(Json(DeviceSyncSnapshotUploadResponse {
         status: result.status,
         snapshot_id: result.snapshot_id,

@@ -82,6 +82,9 @@ pub(crate) async fn clear_local_sync_state(
     }
     // A restore or pairing prepared for the old identity must never complete later.
     context.device_sync_runtime().clear_restore().await;
+    context
+        .device_sync_runtime()
+        .reset_legacy_signing_bind_attempt();
     ensure_background_engine_stopped(Arc::clone(context)).await?;
     let _ = context
         .app_sync_repository()

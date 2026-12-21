@@ -179,4 +179,37 @@ describe("deriveDeviceSyncStatus", () => {
     expect(persistent.reason).toBe("error");
     expect(persistent.dotClass).toBe("bg-destructive");
   });
+
+  it("surfaces clock_skew immediately as needs_you without waiting for 3 failures", () => {
+    const skewed = deriveDeviceSyncStatus({
+      syncState: SyncStates.READY,
+      device: { trustState: "trusted" },
+      engineStatus: engine({
+        consecutiveFailures: 1,
+        lastCycleStatus: "clock_skew",
+        lastError: "API error (401): DEVICE_SIGNATURE_EXPIRED: Request timestamp outside window",
+      }),
+      isOnline: true,
+    });
+
+    expect(skewed.tier).toBe("needs_you");
+    expect(skewed.reason).toBe("clock_skew");
+    expect(skewed.labelKey).toBe("sync:quietStatus.clockSkew");
+    expect(skewed.descriptionKey).toBe("sync:quietStatus.clockSkewDescription");
+    expect(skewed.dotClass).toBe("bg-warning");
+
+    // Paused stays quiet even if the last cycle before pause hit clock_skew.
+    const pausedSkew = deriveDeviceSyncStatus({
+      syncState: SyncStates.READY,
+      device: { trustState: "trusted" },
+      engineStatus: engine({
+        paused: true,
+        backgroundRunning: false,
+        lastCycleStatus: "clock_skew",
+      }),
+      isOnline: true,
+    });
+    expect(pausedSkew.tier).toBe("quiet");
+    expect(pausedSkew.reason).toBe("paused");
+  });
 });

@@ -326,7 +326,9 @@
     "needsReconnectDescription": "Abra as configurações de sincronização de dispositivos para reconectar este dispositivo.",
     "restoreNeeded": "A sincronização precisa concluir a configuração",
     "restoreNeededDescription": "Abra as configurações de sincronização de dispositivos para concluir a configuração deste dispositivo.",
-    "errorDescription": "Não foi possível sincronizar agora. O Wealthfolio continuará tentando automaticamente."
+    "errorDescription": "Não foi possível sincronizar agora. O Wealthfolio continuará tentando automaticamente.",
+    "clockSkew": "O relógio do dispositivo está dessincronizado",
+    "clockSkewDescription": "A data e a hora do dispositivo estão com mais de 5 minutos de diferença. Ative data e hora automáticas nas configurações do sistema e tente novamente."
   },
   "unresolved": {
     "retrying": "Tentando novamente…",
@@ -355,6 +357,21 @@
   "troubleshooting": {
     "heading": "Se a sincronização não puder ser corrigida",
     "description": "Use estas opções se o suporte pedir um relatório ou se outro dispositivo precisar de um novo snapshot.",
-    "uploadFreshCopy": "Enviar nova cópia"
+    "uploadFreshCopy": "Enviar nova cópia",
+    "resetSyncStream": "Redefinir fluxo de sincronização"
+  },
+  "resetPortfolio": {
+    "title": "Redefinir portfólio sincronizado?",
+    "description": "Isso limpa o histórico de sincronização na nuvem e recomeça usando os dados atuais deste dispositivo.",
+    "keepsTrust": "Dispositivos pareados, conexões de corretoras e backups na nuvem permanecem conectados (não é preciso parear novamente).",
+    "peersRefresh": "Outros dispositivos substituirão sua cópia local na próxima sincronização. Atualize-os primeiro para a versão mais recente.",
+    "confirm": "Redefinir e enviar cópia",
+    "resetting": "Redefinindo fluxo…",
+    "uploading": "Enviando nova cópia…",
+    "successTitle": "Fluxo de sincronização redefinido",
+    "successDescription": "Seus outros dispositivos serão atualizados a partir da cópia deste dispositivo na próxima sincronização.",
+    "uploadRetryTitle": "Fluxo redefinido — nova cópia necessária",
+    "uploadRetryDescription": "O fluxo foi redefinido, mas o envio da nova cópia falhou. Clique em Enviar nova cópia para que seus outros dispositivos possam se atualizar.",
+    "resetFailed": "Falha ao redefinir o fluxo de sincronização"
   }
 }

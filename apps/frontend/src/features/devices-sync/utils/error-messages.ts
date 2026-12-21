@@ -2,8 +2,11 @@ import i18n from "i18next";
 import { logger } from "@/adapters";
 import {
   backendError,
+  backendErrorText,
+  DEVICE_SIGNATURE_EXPIRED,
   PAIRING_INVALID_CODE,
   PAIRING_SESSION_EXPIRED,
+  RECENT_AUTH_REQUIRED,
   SYNC_PAIRING_SESSION_EXPIRED,
 } from "@/lib/backend-error";
 import { SyncError } from "../types";
@@ -73,12 +76,23 @@ export function userFacingSyncErrorMessage(
   error: unknown,
   fallback = i18n.t("sync:errors.fallback"),
 ): string {
-  const code = error instanceof SyncError ? error.code : backendError(error)?.errorCode;
+  const normalizedBackend =
+    error instanceof SyncError ? backendError(error.code) : backendError(error);
+  const code = error instanceof SyncError ? error.code : normalizedBackend?.errorCode;
   if (code === PAIRING_INVALID_CODE) {
     return i18n.t("sync:errors.invalidCode");
   }
   if (code === PAIRING_SESSION_EXPIRED || code === SYNC_PAIRING_SESSION_EXPIRED) {
     return i18n.t("sync:errors.expired");
+  }
+  if (code === DEVICE_SIGNATURE_EXPIRED) {
+    return i18n.t("sync:quietStatus.clockSkewDescription");
+  }
+  if (code === RECENT_AUTH_REQUIRED) {
+    return i18n.t("common:backendErrors.recentAuthRequired");
+  }
+  if (normalizedBackend && normalizedBackend.errorCode !== "internal_error") {
+    return backendErrorText(normalizedBackend, i18n.t);
   }
 
   const message = rawSyncErrorMessage(error).trim();
@@ -93,6 +107,9 @@ export function userFacingSyncErrorMessage(
 
   if (lower.includes("sync_source_restore_required")) {
     return i18n.t("sync:errors.restoreRequired");
+  }
+  if (lower.includes("device_signature_expired")) {
+    return i18n.t("sync:quietStatus.clockSkewDescription");
   }
   if (lower.includes("invalid") && lower.includes("code")) {
     return i18n.t("sync:errors.invalidCode");

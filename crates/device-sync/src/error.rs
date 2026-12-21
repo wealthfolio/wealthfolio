@@ -189,6 +189,12 @@ impl DeviceSyncError {
         )
     }
 
+    /// Returns true specifically when Cloud rejected a signed device request because the
+    /// device's clock is outside the allowed timestamp window.
+    pub fn is_device_signature_expired(&self) -> bool {
+        self.error_code() == Some(DEVICE_SIGNATURE_EXPIRED)
+    }
+
     /// Optional server-supplied Retry-After wait in seconds (carried in `details.retryAfterSeconds`).
     pub fn retry_after_seconds(&self) -> Option<u64> {
         match self {
