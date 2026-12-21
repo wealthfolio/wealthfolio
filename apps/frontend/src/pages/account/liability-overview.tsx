@@ -66,6 +66,15 @@ export function periodSeries(
   return { points: fillDays(points, nextDay(end)), opening };
 }
 
+/** Whether a balance existed at any time in the period, one it opened with and cleared included. */
+export function hasBalanceInPeriod(
+  history: HistoryChartData[],
+  period: Parameters<typeof periodSeries>[1],
+): boolean {
+  const { points, opening } = periodSeries(history, period);
+  return Boolean(opening) || points.some((point) => point.totalValue !== 0);
+}
+
 /**
  * Amount owed at the end of each day, from the running balance the activity search returns
  * for a credit-card account (negative while money is owed). A credit balance (the card owes
@@ -178,7 +187,7 @@ export function LiabilityOverview({
       ...periodSeries(own?.points ?? [], period),
       // Balances in other currencies cannot be added to the line, so they are named instead.
       omitted: others
-        .filter(({ points }) => periodSeries(points, period).points.some((p) => p.totalValue !== 0))
+        .filter(({ points }) => hasBalanceInPeriod(points, period))
         .map((other) => other.currency),
     };
   }, [histories, dateFrom, timezone]);
