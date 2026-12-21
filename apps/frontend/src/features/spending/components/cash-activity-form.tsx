@@ -234,6 +234,8 @@ interface CashActivityFormProps {
     activityId: string,
     changes: { category?: { taxonomyId: string; categoryId: string }; payee: boolean },
   ) => void;
+  /** The account a new transaction starts on. */
+  defaultAccountId?: string;
   /** A known creation action opens directly on its details. */
   intent?: "expense" | "income";
 }
@@ -245,6 +247,7 @@ export function CashActivityForm({
   onTransferClick,
   onLinkTransfer,
   onSaved,
+  defaultAccountId,
   intent,
 }: CashActivityFormProps) {
   const { t } = useTranslation();
@@ -267,16 +270,17 @@ export function CashActivityForm({
   const { data: appSettings } = useSettings();
   const baseCurrency = appSettings?.baseCurrency;
   const trackedAccountIds = settings?.accountIds;
+  const presetAccountId = activity?.accountId ?? defaultAccountId;
   const spendingAccounts = useMemo(() => {
     const tracked = new Set(trackedAccountIds ?? []);
     return (accounts ?? []).filter(
       (a: Account) =>
         isSpendingAccountType(a.accountType) &&
-        (tracked.has(a.id) || a.id === activity?.accountId) &&
-        (a.isActive || a.id === activity?.accountId) &&
+        (tracked.has(a.id) || a.id === presetAccountId) &&
+        (a.isActive || a.id === presetAccountId) &&
         (!isQuickEntry || intent !== "income" || !isCreditCardAccountType(a.accountType)),
     );
-  }, [accounts, activity?.accountId, trackedAccountIds, isQuickEntry, intent]);
+  }, [accounts, presetAccountId, trackedAccountIds, isQuickEntry, intent]);
 
   const accountItems = useMemo(
     () =>
@@ -337,7 +341,7 @@ export function CashActivityForm({
   const form = useForm<FormValues>({
     resolver: zodResolver(formSchema) as Resolver<FormValues>,
     defaultValues: {
-      accountId: activity?.accountId ?? "",
+      accountId: presetAccountId ?? "",
       activityType: savedType ?? initialType,
       activityDate: activity?.activityDate ? new Date(activity.activityDate) : new Date(),
       amount: initialAmount,
@@ -356,7 +360,7 @@ export function CashActivityForm({
     if (open) {
       form.reset({
         accountId:
-          activity?.accountId ??
+          presetAccountId ??
           (isQuickEntry && spendingAccounts.length !== 1 ? "" : (spendingAccounts[0]?.id ?? "")),
         activityType: savedType ?? initialType,
         activityDate: activity?.activityDate ? new Date(activity.activityDate) : new Date(),

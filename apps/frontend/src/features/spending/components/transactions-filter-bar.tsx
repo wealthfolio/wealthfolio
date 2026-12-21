@@ -153,8 +153,13 @@ interface TransactionsFilterBarProps {
   isMobile?: boolean;
   /** Hides the loaded-of-total count, e.g. when a pager shows it instead. */
   showCount?: boolean;
-  /** The list / grid switch, shown at the end of the desktop bar. */
-  viewToggle?: React.ReactNode;
+  /** Shown at the end of the desktop bar, such as the list / grid switch. */
+  endControl?: React.ReactNode;
+  /**
+   * For a list that covers one account: no Account filter, and a desktop bar
+   * that keeps to one line, with search and Status.
+   */
+  singleAccount?: boolean;
   /** What the list shows, set in the phone's filter sheet; wider lists have a header menu. */
   displayOptions?: TransactionsDisplayOption[];
 }
@@ -198,7 +203,8 @@ export function TransactionsFilterBar({
   isRefreshing,
   isMobile = false,
   showCount = true,
-  viewToggle,
+  endControl,
+  singleAccount = false,
   displayOptions = [],
 }: TransactionsFilterBarProps) {
   const { t } = useTranslation();
@@ -233,24 +239,29 @@ export function TransactionsFilterBar({
         })
       : t("spending:filters.countZero");
 
+  const statusControl = (
+    <FacetedFilter
+      title={t("common:status")}
+      options={statusOptions}
+      selectedValues={new Set(statusFilter === "all" ? [] : [statusFilter])}
+      onFilterChange={(v) => {
+        const arr = Array.from(v);
+        onStatusFilterChange((arr[0] as CashActivityStatusFilter) ?? "all");
+      }}
+    />
+  );
   const filterControls = (
     <>
-      <FacetedFilter
-        title={t("common:status")}
-        options={statusOptions}
-        selectedValues={new Set(statusFilter === "all" ? [] : [statusFilter])}
-        onFilterChange={(v) => {
-          const arr = Array.from(v);
-          onStatusFilterChange((arr[0] as CashActivityStatusFilter) ?? "all");
-        }}
-      />
+      {statusControl}
       <DateRangeFilter value={dateRange} onChange={onDateRangeChange} />
-      <FacetedFilter
-        title={t("common:account")}
-        options={accountOptions}
-        selectedValues={selectedAccounts}
-        onFilterChange={onAccountsChange}
-      />
+      {!singleAccount && (
+        <FacetedFilter
+          title={t("common:account")}
+          options={accountOptions}
+          selectedValues={selectedAccounts}
+          onFilterChange={onAccountsChange}
+        />
+      )}
       <FacetedFilter
         title={t("common:type")}
         options={typeOptions}
@@ -394,7 +405,7 @@ export function TransactionsFilterBar({
         onChange={onSearchInputChange}
         className="w-40 lg:w-60"
       />
-      {filterControls}
+      {singleAccount ? statusControl : filterControls}
       {filtersActive && (
         <Button
           variant="ghost"
@@ -416,7 +427,7 @@ export function TransactionsFilterBar({
             <Spinner className="h-3 w-3" aria-label={t("spending:filters.refreshing")} />
           )}
         </span>
-        {viewToggle}
+        {endControl}
       </div>
     </div>
   );

@@ -7,12 +7,13 @@ import {
   useMemo,
   useRef,
   useState,
+  type ReactNode,
 } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import type { SortingState } from "@tanstack/react-table";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { toast } from "sonner";
-import { useSearchParams } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import type { DateRange } from "react-day-picker";
 
@@ -38,6 +39,7 @@ import { useSettingsContext } from "@/lib/settings-provider";
 
 import {
   Button,
+  buttonVariants,
   Checkbox,
   Icons,
   Skeleton,
@@ -234,10 +236,25 @@ export interface SpendingTransactionsTabHandle {
   openAddForm: () => void;
 }
 
-export const SpendingTransactionsTab = forwardRef<SpendingTransactionsTabHandle>(
-  function SpendingTransactionsTab(_, ref) {
+interface SpendingTabProps {
+  /**
+   * Shows this account alone, on its own page: the list keeps its filters to
+   * itself, apart from the URL and the date the Activities page stores, and
+   * offers no grid. Give it the account as `key`, so another starts afresh.
+   */
+  accountId?: string;
+  /** With `accountId`: shown beside the list's controls, such as a link. */
+  action?: ReactNode;
+}
+
+/** Stands in for the page's URL when the list doesn't follow it. */
+const NO_SEARCH_PARAMS = new URLSearchParams();
+
+export const SpendingTransactionsTab = forwardRef<SpendingTransactionsTabHandle, SpendingTabProps>(
+  function SpendingTransactionsTab({ accountId, action }, ref) {
     const { t } = useTranslation();
-    const [searchParams, setSearchParams] = useSearchParams();
+    const [pageSearchParams, setSearchParams] = useSearchParams();
+    const searchParams = accountId ? NO_SEARCH_PARAMS : pageSearchParams;
     const urlCategoryId = searchParams.get("category");
     const urlSubcategoryId = searchParams.get("subcategory");
     const urlStartDate = searchParams.get("from");
@@ -313,22 +330,30 @@ export const SpendingTransactionsTab = forwardRef<SpendingTransactionsTabHandle>
       ACTIVITY_DATE_RANGE_KEY,
       {},
     );
+    // An account's own list starts on all dates and keeps its date to itself:
+    // a stored one would hide rows there without a word.
+    const [accountDateRange, setAccountDateRange] = useState<DateRange | undefined>();
     const hasUrlDateRange = urlStartDate != null || urlEndDate != null;
-    const dateRange = useMemo(
+    const pageDateRange = useMemo(
       () =>
         hasUrlDateRange
           ? parseDateRangeParams(urlStartDate, urlEndDate)
           : toDateRange({ from: storedDateRange.from, to: storedDateRange.to }),
       [hasUrlDateRange, urlStartDate, urlEndDate, storedDateRange.from, storedDateRange.to],
     );
+    const dateRange = accountId ? accountDateRange : pageDateRange;
     const setDateRange = useCallback(
       (next: DateRange | undefined) => {
+        if (accountId) {
+          setAccountDateRange(next);
+          return;
+        }
         setStoredDateRange(fromDateRange(next));
         if (hasUrlDateRange) {
           setSearchParams((prev) => clearActivityUrlDateFilters(prev), { replace: true });
         }
       },
-      [hasUrlDateRange, setSearchParams, setStoredDateRange],
+      [accountId, hasUrlDateRange, setSearchParams, setStoredDateRange],
     );
 
     useEffect(() => {
@@ -392,6 +417,7 @@ export const SpendingTransactionsTab = forwardRef<SpendingTransactionsTabHandle>
     // history. Empty/default values are removed from the URL so a "clean"
     // state reflects in the address bar.
     useEffect(() => {
+      if (accountId) return;
       if (applyingUrlParamsRef.current) {
         applyingUrlParamsRef.current = false;
         return;
@@ -433,6 +459,7 @@ export const SpendingTransactionsTab = forwardRef<SpendingTransactionsTabHandle>
       selectedFlows,
       debouncedSearch,
       amountRange,
+      accountId,
       searchParams,
       setSearchParams,
     ]);
@@ -540,7 +567,7 @@ export const SpendingTransactionsTab = forwardRef<SpendingTransactionsTabHandle>
     const searchRequest: Omit<CashActivitySearchRequest, "offset" | "limit"> = useMemo(() => {
       return {
         search: debouncedSearch || undefined,
-        accountIds: stableArr(selectedAccounts),
+        accountIds: accountId ? [accountId] : stableArr(selectedAccounts),
         activityTypes: stableArr(selectedTypes),
         categoryIds: expandedCategoryIds,
         subcategoryIds: stableArr(selectedSubcategories),
@@ -563,6 +590,7 @@ export const SpendingTransactionsTab = forwardRef<SpendingTransactionsTabHandle>
       };
     }, [
       debouncedSearch,
+      accountId,
       selectedAccounts,
       selectedTypes,
       expandedCategoryIds,
@@ -583,7 +611,7 @@ export const SpendingTransactionsTab = forwardRef<SpendingTransactionsTabHandle>
       "table",
     );
     // The grid needs the room of a desktop table; smaller screens keep the list.
-    const showGrid = viewMode === "datagrid" && !isCompactTableViewport;
+    const showGrid = viewMode === "datagrid" && !isCompactTableViewport && !accountId;
     const [gridSorting, setGridSorting] = usePersistentState<SortingState>(
       "spending-datagrid-sorting",
       [{ id: "date", desc: true }],
@@ -1517,8 +1545,11 @@ export const SpendingTransactionsTab = forwardRef<SpendingTransactionsTabHandle>
           displayOptions={displayOptions}
           // The grid's pager shows its own count.
           showCount={!showGrid}
-          viewToggle={
-            isCompactTableViewport ? undefined : (
+          singleAccount={!!accountId}
+          endControl={
+            accountId ? (
+              action
+            ) : isCompactTableViewport ? undefined : (
               <ActivityViewModeToggle
                 value={viewMode}
                 onChange={(mode) => {
@@ -1568,7 +1599,9 @@ export const SpendingTransactionsTab = forwardRef<SpendingTransactionsTabHandle>
         )}
 
         {isLoading ? (
-          <div className="space-y-2">
+          // Below an account's chart the list keeps a screen's height while a
+          // filter loads: a shorter page would pull the scroll position up.
+          <div className={cn("space-y-2", accountId && "min-h-dvh")}>
             <Skeleton className="h-12" />
             <Skeleton className="h-12" />
             <Skeleton className="h-12" />
@@ -1637,10 +1670,21 @@ export const SpendingTransactionsTab = forwardRef<SpendingTransactionsTabHandle>
                   {t("spending:txTab.clearFilters")}
                 </Button>
               ) : (
-                <Button onClick={openAddForm}>
-                  <Icons.Plus className="me-2 h-4 w-4" aria-hidden="true" />
-                  {t("spending:txTab.addTransaction")}
-                </Button>
+                <div className="flex flex-wrap items-center justify-center gap-3">
+                  <Button onClick={openAddForm}>
+                    <Icons.Plus className="me-2 h-4 w-4" aria-hidden="true" />
+                    {t("spending:txTab.addTransaction")}
+                  </Button>
+                  {accountId && (
+                    <Link
+                      to={`/import?account=${accountId}`}
+                      className={buttonVariants({ variant: "outline" })}
+                    >
+                      <Icons.Import className="me-2 h-4 w-4" aria-hidden="true" />
+                      {t("activity:page.import_from_csv")}
+                    </Link>
+                  )}
+                </div>
               )}
             </EmptyContent>
           </Empty>
@@ -1654,6 +1698,7 @@ export const SpendingTransactionsTab = forwardRef<SpendingTransactionsTabHandle>
               allVisibleSelected={allVisibleSelected}
               someVisibleSelected={someVisibleSelected}
               onToggleSelectAllVisible={toggleSelectAllVisible}
+              startControl={action}
             />
             {/* `overflow-anchor: none` keeps the browser from picking a row
                 inside here as its scroll anchor: rows are recycled as you
@@ -1736,6 +1781,7 @@ export const SpendingTransactionsTab = forwardRef<SpendingTransactionsTabHandle>
           open={showForm}
           onOpenChange={setShowForm}
           activity={editingActivityForForm}
+          defaultAccountId={accountId}
           onTransferClick={handleTransferClick}
           onSaved={(activityId, { category, payee }) => {
             if (category) void offerCategory(activityId, category);

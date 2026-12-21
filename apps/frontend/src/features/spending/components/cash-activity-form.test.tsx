@@ -730,6 +730,18 @@ vi.mock("@/features/spending/components/activity-split-review-provider", () => (
   isActivityEditCancelled: () => false,
 }));
 
+describe("CashActivityForm default account", () => {
+  it("starts a new transaction on the given account, not the first", () => {
+    const { rerender } = render(
+      <CashActivityForm open={false} onOpenChange={vi.fn()} defaultAccountId="chequing" />,
+      { wrapper },
+    );
+    rerender(<CashActivityForm open onOpenChange={vi.fn()} defaultAccountId="chequing" />);
+
+    expect(screen.getByRole("combobox", { name: "Account" })).toHaveTextContent("WS Chequing");
+  });
+});
+
 describe("CashActivityForm direct entry", () => {
   beforeEach(() => {
     vi.clearAllMocks();
