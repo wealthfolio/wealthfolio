@@ -163,8 +163,8 @@ const MoneyInput = React.forwardRef<HTMLInputElement, MoneyInputProps>(
           event.preventDefault();
           const parsed = formatting.parseNumber(clipboardValue);
           if (parsed === undefined) return;
-          // Amounts are stored without a sign, so a pasted "-17.99" from a
-          // statement keeps its digits; the form's type says the direction.
+          // The field takes no sign, typed or pasted, so a "-17.99" copied from
+          // a statement keeps its digits.
           const magnitude = Math.abs(parsed);
           onValueChange?.(magnitude, true);
           if (!onValueChange && onChange) {
