@@ -54,16 +54,19 @@ use wealthfolio_spending::cash_activities::model::CashFlowBucket;
 
 // SQLite's date functions round subseconds; keep a fixed-width UTC key for
 // legacy dates without rewriting stored rows.
+// SQLite rejects :60; convert :59 to UTC, then restore the leap second.
 // ponytail: query-time normalization scans account rows; index a stored key if unfiltered date searches become slow.
 const ACTIVITY_INSTANT_SQL: &str = r#"
     CASE WHEN length(activities.activity_date) = 10
         THEN activities.activity_date || 'T00:00:00.000000000Z'
-        ELSE strftime('%Y-%m-%dT%H:%M:%S',
+        ELSE strftime('%Y-%m-%dT%H:%M',
             substr(activities.activity_date, 1, 10) || 'T' ||
-            substr(activities.activity_date, 12, 8) ||
+            substr(activities.activity_date, 12, 6) ||
+            CASE WHEN substr(activities.activity_date, 18, 2) = '60'
+                THEN '59' ELSE substr(activities.activity_date, 18, 2) END ||
             CASE WHEN substr(activities.activity_date, -6, 1) IN ('+', '-')
                 THEN substr(activities.activity_date, -6) ELSE '' END) ||
-            '.' || substr(
+            ':' || substr(activities.activity_date, 18, 2) || '.' || substr(
                 CASE WHEN substr(activities.activity_date, 20, 1) = '.'
                     THEN substr(activities.activity_date, 21,
                         CASE WHEN substr(activities.activity_date, -6, 1) IN ('+', '-')
@@ -4950,6 +4953,10 @@ mod tests {
             ("end-z", "flagged", "2026-08-30T04:00:00Z"),
             ("end-after", "flagged", "2026-08-30T04:00:00.000000001Z"),
             ("other-account", "other", "2026-08-29 12:00:00"),
+            ("before-leap", "flagged", "2016-12-31T23:59:59.999999999Z"),
+            ("leap", "flagged", "2016-12-31T23:59:60+00:00"),
+            ("leap-offset", "flagged", "2017-01-01T05:29:60+05:30"),
+            ("after-leap", "flagged", "2017-01-01T00:00:00Z"),
         ] {
             insert_activity_with_subtype(&mut conn, id, account, "WITHDRAWAL", None, None);
             diesel::update(activities::table.find(id))
@@ -5055,6 +5062,25 @@ mod tests {
         let mut ids: Vec<_> = narrow.data.iter().map(|row| row.id.as_str()).collect();
         ids.sort_unstable();
         assert_eq!(ids, ["naive-nano", "start-nano"]);
+
+        let leap = repo
+            .search_activities_in_utc_range(
+                0,
+                50,
+                accounts(),
+                None,
+                None,
+                sort(),
+                None,
+                Some(instant("2016-12-31T23:59:60Z")),
+                Some(instant("2017-01-01T00:00:00Z")),
+                None,
+                None,
+            )
+            .expect("search leap second");
+        let mut ids: Vec<_> = leap.data.iter().map(|row| row.id.as_str()).collect();
+        ids.sort_unstable();
+        assert_eq!(ids, ["leap", "leap-offset"]);
     }
 
     #[tokio::test]
