@@ -159,7 +159,7 @@ describe("Form Schemas Validation", () => {
         {
           activityType: ActivityType.ADJUSTMENT,
           accountId: "acc-123",
-          date: new Date(),
+          date: new Date().toISOString(),
           amount: "0",
           currency: "USD",
           subtype: "CASH_SWEEP",
@@ -170,7 +170,7 @@ describe("Form Schemas Validation", () => {
         {
           activityType: ActivityType.ADJUSTMENT,
           accountId: "acc-123",
-          date: new Date(),
+          date: new Date().toISOString(),
           assetId: "asset-option",
           assetSymbol: "AAPL260116C00200000",
           instrumentType: "OPTION",
@@ -203,7 +203,7 @@ describe("Form Schemas Validation", () => {
         {
           activityType: ActivityType.ADJUSTMENT,
           accountId: "acc-123",
-          date: new Date(),
+          date: new Date().toISOString(),
           assetId: "opaque-cash-asset-id",
           assetSymbol: "$CASH-USD",
           amount: "10",
@@ -261,7 +261,7 @@ describe("Form Schemas Validation", () => {
         {
           activityType: ActivityType.CREDIT,
           accountId: "acc-123",
-          date: new Date(),
+          date: new Date().toISOString(),
           amount: "25",
           currency: "USD",
           subtype: ACTIVITY_SUBTYPES.REBATE,
@@ -286,7 +286,7 @@ describe("Form Schemas Validation", () => {
         {
           activityType,
           accountId: "acc-123",
-          date: new Date(),
+          date: new Date().toISOString(),
           assetSymbol: "AAPL7 260116C00200000",
           instrumentType: "OPTION",
           assetContractMultiplier: "10",
@@ -1440,7 +1440,7 @@ describe("Form Schemas Validation", () => {
         {
           activityType: ActivityType.TRANSFER_IN,
           accountId: "acc-123",
-          date: new Date(),
+          date: new Date().toISOString(),
           amount: "1000",
           currency: "USD",
           assetId: "CASH:USD",
@@ -1459,7 +1459,7 @@ describe("Form Schemas Validation", () => {
           id: "transfer-in-1",
           activityType: ActivityType.TRANSFER_IN,
           accountId: "acc-123",
-          date: new Date(),
+          date: new Date().toISOString(),
           amount: "1000",
           currency: "USD",
         },
@@ -1477,7 +1477,7 @@ describe("Form Schemas Validation", () => {
           id: "transfer-in-1",
           activityType: ActivityType.TRANSFER_IN,
           accountId: "acc-123",
-          date: new Date(),
+          date: new Date().toISOString(),
           amount: "1000",
           currency: "USD",
           metadata: { flow: { is_external: true } },
@@ -1659,7 +1659,7 @@ describe("Form Schemas Validation", () => {
         {
           activityType: ActivityType.FEE,
           accountId: "acc-123",
-          date: new Date(),
+          date: new Date().toISOString(),
           fee: "10",
           amount: "0",
           currency: "USD",
@@ -1675,7 +1675,7 @@ describe("Form Schemas Validation", () => {
         {
           activityType: ActivityType.FEE,
           accountId: "acc-123",
-          date: new Date(),
+          date: new Date().toISOString(),
           fee: "0",
           amount: "25",
           currency: "USD",
@@ -1704,7 +1704,7 @@ describe("Form Schemas Validation", () => {
         {
           activityType: ActivityType.TAX,
           accountId: "acc-123",
-          date: new Date(),
+          date: new Date().toISOString(),
           tax: "15",
           fee: "0",
           amount: "0",
@@ -1721,7 +1721,7 @@ describe("Form Schemas Validation", () => {
         {
           activityType: ActivityType.TAX,
           accountId: "acc-123",
-          date: new Date(),
+          date: new Date().toISOString(),
           tax: "0",
           fee: "10",
           amount: "25",
@@ -1735,7 +1735,7 @@ describe("Form Schemas Validation", () => {
         {
           activityType: ActivityType.TAX,
           accountId: "acc-123",
-          date: new Date(),
+          date: new Date().toISOString(),
           tax: "0",
           fee: "0",
           amount: "25",

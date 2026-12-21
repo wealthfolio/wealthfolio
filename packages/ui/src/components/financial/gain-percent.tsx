@@ -1,5 +1,11 @@
 import * as React from "react";
 import { cn } from "../../lib/utils";
+import {
+  canAnimateNumber,
+  isShortenedPercent,
+  percentNumberFormat,
+  type PercentFormatOptions,
+} from "../../lib/formatting";
 import { useLocalizationSettings, useNumberFormatting } from "../formatting-provider";
 
 type GainPercentVariant = "text" | "badge";
@@ -10,6 +16,29 @@ interface GainPercentProps extends React.HTMLAttributes<HTMLDivElement> {
   variant?: GainPercentVariant;
   showSign?: boolean;
   invertColor?: boolean;
+  /** Writes every digit of a very large percentage instead of shortening it. */
+  full?: boolean;
+}
+
+/**
+ * A percentage as text. A very large one is shortened on screen; hovering it and
+ * screen readers give every digit. `children` replaces the visible text.
+ */
+export function PercentText({
+  value,
+  children,
+  ...options
+}: PercentFormatOptions & { value: number; children?: React.ReactNode }) {
+  const { formatPercent } = useNumberFormatting();
+  const shown = children ?? formatPercent(value, options);
+  if (options.full || !isShortenedPercent(value)) return <>{shown}</>;
+  const full = formatPercent(value, { ...options, full: true });
+  return (
+    <span className="relative" title={full}>
+      <span aria-hidden="true">{shown}</span>
+      <span className="sr-only">{full}</span>
+    </span>
+  );
 }
 
 function normalizeDisplayPercent(value: number) {
@@ -19,12 +48,12 @@ function normalizeDisplayPercent(value: number) {
 function AnimatedNumber({
   value,
   locale,
-  showSign,
+  format,
   fallback,
 }: {
   value: number;
   locale: string;
-  showSign: boolean;
+  format: Intl.NumberFormatOptions;
   fallback: string;
 }) {
   const [NumberFlow, setNumberFlow] = React.useState<typeof import("@number-flow/react").default | null>(null);
@@ -35,7 +64,7 @@ function AnimatedNumber({
     });
   }, []);
 
-  if (!NumberFlow) {
+  if (!NumberFlow || !canAnimateNumber(locale, format, fallback)) {
     return <span>{fallback}</span>;
   }
 
@@ -43,13 +72,7 @@ function AnimatedNumber({
     <NumberFlow
       value={value}
       animated={true}
-      format={{
-        style: "percent",
-        useGrouping: true,
-        minimumFractionDigits: 2,
-        maximumFractionDigits: 2,
-        signDisplay: showSign ? "exceptZero" : "never",
-      }}
+      format={format as React.ComponentProps<typeof NumberFlow>["format"]}
       locales={locale}
     />
   );
@@ -61,12 +84,14 @@ export function GainPercent({
   variant = "text",
   showSign = true,
   invertColor = false,
+  full = false,
   className,
   ...props
 }: GainPercentProps) {
   const { locale } = useLocalizationSettings();
   const { formatPercent } = useNumberFormatting();
   const displayValue = normalizeDisplayPercent(value);
+  const options: PercentFormatOptions = { signDisplay: showSign ? "exceptZero" : "never", full };
   const gainColor = invertColor ? "text-loss" : "text-gain";
   const lossColor = invertColor ? "text-gain" : "text-loss";
   // The badge sits on the gain or loss subtle surface with its text colour; text on a
@@ -90,18 +115,16 @@ export function GainPercent({
       )}
       {...props}
     >
-      {animated ? (
-        <AnimatedNumber
-          value={displayValue}
-          locale={locale}
-          showSign={showSign}
-          fallback={formatPercent(displayValue, {
-            signDisplay: showSign ? "exceptZero" : "never",
-          })}
-        />
-      ) : (
-        formatPercent(displayValue, { signDisplay: showSign ? "exceptZero" : "never" })
-      )}
+      <PercentText value={displayValue} {...options}>
+        {animated ? (
+          <AnimatedNumber
+            value={displayValue}
+            locale={locale}
+            format={percentNumberFormat(displayValue, options)}
+            fallback={formatPercent(displayValue, options)}
+          />
+        ) : undefined}
+      </PercentText>
     </div>
   );
 }

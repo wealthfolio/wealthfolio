@@ -1,6 +1,5 @@
-import { syncTriggerCycle } from "@/adapters";
+import { getDeviceSyncIdentityStatus, syncTriggerCycle } from "@/adapters";
 import { useEffect, useRef } from "react";
-import { syncStorage } from "../storage/keyring";
 
 const ACTIVE_APP_SYNC_THROTTLE_MS = 30_000;
 const VISIBLE_SYNC_INTERVAL_MS = 60_000;
@@ -68,14 +67,8 @@ export function useActiveAppSyncTrigger({
       }
       inFlightRef.current = true;
       void (async () => {
-        const deviceId = await syncStorage.getDeviceId();
-        if (!deviceId) {
-          lastAttemptFailedRef.current = false;
-          return;
-        }
-
-        const rootKey = await syncStorage.getRootKey();
-        if (!rootKey) {
+        const identity = await getDeviceSyncIdentityStatus();
+        if (!identity.deviceId || !identity.hasRootKey) {
           lastAttemptFailedRef.current = false;
           return;
         }

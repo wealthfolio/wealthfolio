@@ -142,10 +142,12 @@
       "hide": "フローを隠す",
       "debts_label": "負債",
       "other_holdings_other": "その他 {{count}} 件の保有",
+      "other_accounts_other": "その他 {{count}} 口座",
       "unattributed": "その他",
       "node_aria": "{{name}} — {{amount}}"
     },
     "back_to_period_end": "期間末に戻る",
+    "investments_as_of_today": "本日時点の保有資産です。内訳は{{date}}時点の評価です。",
     "row_preview": {
       "largest_transactions": "期間内の大きな取引",
       "largest_items": "主な項目",

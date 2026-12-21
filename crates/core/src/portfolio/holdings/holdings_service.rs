@@ -3415,6 +3415,180 @@ mod tests {
             );
         }
 
+        /// One account bought and no longer holds the asset, the other still
+        /// does. Returns the open row of both accounts together, in CAD.
+        async fn open_row_after_one_account_closed(
+            closed: Account,
+            exit: Activity,
+            traded: &str,
+            quoted: &str,
+            price: Decimal,
+        ) -> Holding {
+            let open = account("open", "CAD", TrackingMode::Transactions);
+            let fixture = Fixture::with_quote(
+                vec![
+                    buy(&closed.id, traded, dec!(100)),
+                    exit,
+                    buy(&open.id, traded, dec!(100)),
+                ],
+                vec![
+                    usd_cad_rate(),
+                    rate("GBP", "CAD", "2025-01-02", dec!(2)),
+                    rate("USD", "GBP", "2025-01-02", dec!(1)),
+                ],
+                quoted,
+                price,
+            );
+            let _clock = crate::utils::clock::freeze(fixture.now);
+            let (coordinator, holdings, _) = fixture.services(vec![closed.clone(), open.clone()]);
+            run(&coordinator).await;
+            let mut rows = holdings
+                .get_holdings_for_accounts(&[closed.id, open.id], "CAD", "portfolio")
+                .await
+                .unwrap();
+            rows.retain(|row| row.holding_type == HoldingType::Security);
+            assert_eq!(rows.len(), 1);
+            rows.remove(0)
+        }
+
+        fn exit(activity_type: &str, account: &str, currency: &str, price: Decimal) -> Activity {
+            let mut activity = test_income_activity(
+                "exit",
+                account,
+                Some(ASSET_ID),
+                activity_type,
+                price,
+                currency,
+                NaiveDate::from_ymd_opt(2025, 1, 3).unwrap(),
+            );
+            activity.quantity = Some(dec!(1));
+            activity.unit_price = Some(price);
+            activity
+        }
+
+        // The engine books no account or base cost for a position without lots.
+        // Its cost is still zero, so it must not hide the open row's basis.
+        #[tokio::test]
+        async fn open_row_keeps_its_base_basis_when_another_account_sold_the_asset() {
+            for (traded, quoted, closed_currency, price, rate) in [
+                ("CAD", "CAD", "CAD", dec!(110), dec!(1)),
+                ("USD", "USD", "CAD", dec!(110), dec!(2)),
+                ("USD", "USD", "USD", dec!(110), dec!(2)),
+                ("USD", "USD", "GBP", dec!(110), dec!(2)),
+                ("GBP", "GBp", "GBP", dec!(11000), dec!(2)),
+                ("GBP", "GBp", "CAD", dec!(11000), dec!(2)),
+            ] {
+                let case = format!("{traded} trade, {quoted} asset, {closed_currency} account");
+                let closed = account("closed", closed_currency, TrackingMode::Transactions);
+                let sale = exit(ACTIVITY_TYPE_SELL, &closed.id, traded, dec!(120));
+                let row =
+                    open_row_after_one_account_closed(closed, sale, traded, quoted, price).await;
+                let expected = |local: Decimal| Some(money(local, local * rate));
+                assert_eq!(row.cost_basis, expected(dec!(100)), "{case}");
+                assert_eq!(row.realized_gain, expected(dec!(20)), "{case}");
+                assert_eq!(row.total_gain, expected(dec!(30)), "{case}");
+                assert_eq!(row.return_basis, expected(dec!(200)), "{case}");
+                assert_eq!(row.total_gain_pct, Some(dec!(0.15)), "{case}");
+            }
+        }
+
+        #[tokio::test]
+        async fn open_row_keeps_its_base_basis_when_another_account_transferred_the_asset_out() {
+            let closed = account("closed", "USD", TrackingMode::Transactions);
+            let transfer = exit(
+                crate::activities::ACTIVITY_TYPE_TRANSFER_OUT,
+                &closed.id,
+                "USD",
+                dec!(120),
+            );
+            let row =
+                open_row_after_one_account_closed(closed, transfer, "USD", "USD", dec!(110)).await;
+            assert_eq!(row.total_gain, Some(money(dec!(10), dec!(20))));
+            assert_eq!(row.return_basis, Some(money(dec!(100), dec!(200))));
+        }
+
+        /// Issue #3049: only the latest calculated snapshot keeps a closed
+        /// position. The holdings read lists it from there, with its realized
+        /// gain, and the open holdings around it are unchanged.
+        #[tokio::test]
+        async fn a_closed_position_is_listed_from_the_latest_snapshot_only() {
+            let account = account("cad-account", "CAD", TrackingMode::Transactions);
+            let mut purchase = buy(&account.id, "CAD", dec!(100));
+            purchase.quantity = Some(dec!(2));
+            purchase.amount = Some(dec!(200));
+            let mut sale = test_income_activity(
+                "sale",
+                &account.id,
+                Some(ASSET_ID),
+                ACTIVITY_TYPE_SELL,
+                dec!(220),
+                "CAD",
+                NaiveDate::from_ymd_opt(2025, 1, 3).unwrap(),
+            );
+            sale.quantity = Some(dec!(2));
+            sale.unit_price = Some(dec!(110));
+            let deposit = test_income_activity(
+                "deposit",
+                &account.id,
+                None,
+                crate::activities::ACTIVITY_TYPE_DEPOSIT,
+                dec!(50),
+                "CAD",
+                NaiveDate::from_ymd_opt(2025, 1, 6).unwrap(),
+            );
+            let fixture = Fixture::new(vec![purchase, sale, deposit], Vec::new());
+            let _clock = crate::utils::clock::freeze(fixture.now);
+            let (coordinator, holdings, _) = fixture.services(vec![account.clone()]);
+            run(&coordinator).await;
+
+            let closed_by_day: Vec<(NaiveDate, bool)> =
+                crate::portfolio::snapshot::SnapshotRepositoryTrait::get_snapshots_by_account(
+                    fixture.snapshots.as_ref(),
+                    &account.id,
+                    None,
+                    None,
+                )
+                .unwrap()
+                .into_iter()
+                .map(|s| (s.snapshot_date, s.positions.contains_key(ASSET_ID)))
+                .collect();
+            let day = |d| NaiveDate::from_ymd_opt(2025, 1, d).unwrap();
+            assert_eq!(
+                closed_by_day,
+                vec![(day(2), true), (day(3), false), (day(6), true)],
+                "the closing day's snapshot is not the latest; the deposit's is"
+            );
+
+            let scope = holdings
+                .get_holdings_scope(std::slice::from_ref(&account.id), "CAD", &account.id, true)
+                .await
+                .unwrap();
+            let closed = scope
+                .holdings
+                .iter()
+                .find(|h| h.instrument.as_ref().is_some_and(|i| i.id == ASSET_ID))
+                .expect("the closed position is listed");
+            assert!(closed.is_closed);
+            assert_eq!(closed.quantity, Decimal::ZERO);
+            assert_eq!(closed.realized_gain, Some(money(dec!(20), dec!(20))));
+            let cash: Decimal = scope
+                .holdings
+                .iter()
+                .filter(|h| h.holding_type == HoldingType::Cash)
+                .map(|h| h.quantity)
+                .sum();
+            assert_eq!(cash, dec!(70), "-200 + 220 + 50");
+
+            let open = holdings
+                .get_holdings_scope(std::slice::from_ref(&account.id), "CAD", &account.id, false)
+                .await
+                .unwrap();
+            assert!(open
+                .holdings
+                .iter()
+                .all(|h| h.holding_type == HoldingType::Cash));
+        }
+
         #[tokio::test]
         async fn issue_2487_base_currency_change_keeps_realized_gain_currency() {
             let account = account("cad-account", "CAD", TrackingMode::Transactions);

@@ -503,6 +503,7 @@ impl DeviceSyncRuntimeState {
     /// there, and after a restart the committed bootstrap state decides what
     /// happens next.
     pub async fn clear_restore(&self) {
+        self.clear_pairing_sessions();
         let Some(entry) = self
             .restore
             .lock()

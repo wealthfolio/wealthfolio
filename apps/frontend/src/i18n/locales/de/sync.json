@@ -66,7 +66,7 @@
   "orphaned": {
     "restoreTitle": "Dieses Gerät zur Wiederherstellung der Synchronisierung verwenden",
     "restoreDescription": "Kein anderes verbundenes Gerät ist verfügbar. Wir starten die Synchronisierung mit den bereits auf diesem Gerät vorhandenen Daten neu.",
-    "confirmDescription": "Wir starten die Synchronisierung mit den bereits auf diesem Gerät vorhandenen Daten neu.",
+    "confirmDescription": "Wir starten die Synchronisierung mit den bereits auf diesem Gerät vorhandenen Daten neu. Deine gespeicherten Backups bleiben erhalten, aber Geräte ohne Backup-Zugriff benötigen möglicherweise deinen Wiederherstellungscode.",
     "restarting": "Wird neu gestartet..."
   },
   "untrusted": {
@@ -109,7 +109,7 @@
   },
   "reinit": {
     "title": "Synchronisierung von diesem Gerät aus neu einrichten?",
-    "description": "Wir behalten die Daten auf diesem Gerät und verwenden sie, um die Synchronisierung neu zu starten. Andere verbundene Geräte müssen möglicherweise erneut verbunden werden.",
+    "description": "Wir starten die Synchronisierung mit den Daten dieses Geräts neu. Andere Geräte müssen erneut verknüpft werden. Deine gespeicherten Backups bleiben erhalten, aber Geräte ohne Backup-Zugriff benötigen möglicherweise deinen Wiederherstellungscode.",
     "notNow": "Nicht jetzt",
     "continue": "Fortfahren"
   },
@@ -129,7 +129,7 @@
   "unpairDialog": {
     "titleLast": "Ihr letztes Gerät entkoppeln?",
     "title": "Gerät entkoppeln?",
-    "descriptionLast": "Dies ist Ihr einziges verbundenes Gerät. Sie müssen ein Gerät erneut verbinden, um Ihre Daten weiterhin zu synchronisieren.",
+    "descriptionLast": "Dies ist dein einziges verbundenes Gerät. Durch das Trennen wird die Synchronisierung für dein Konto zurückgesetzt und der vertrauenswürdige Zugriff auf Cloud-Backups gelöscht (deine lokalen Daten und gespeicherten Backups bleiben erhalten). Du musst die Synchronisierung erneut einrichten, um weiter zu synchronisieren.",
     "description": "Dadurch wird „{{name}}“ aus Ihrem Konto entfernt. Das Gerät muss erneut verbunden werden, um Daten zu synchronisieren.",
     "unpairing": "Wird entkoppelt...",
     "unpair": "Entkoppeln"
@@ -347,10 +347,7 @@
   },
   "troubleshooting": {
     "heading": "Wenn sich die Synchronisierung nicht beheben lässt",
-    "description": "Nutzen Sie diese Optionen, wenn der Support einen Bericht anfordert oder Sie die Synchronisierung neu starten müssen.",
-    "uploadFreshCopy": "Neue Kopie hochladen",
-    "resetSync": "Synchronisierung für dieses Konto zurücksetzen",
-    "resetConfirmTitle": "Synchronisierung für dieses Konto zurücksetzen?",
-    "resetConfirmDescription": "Dadurch werden alle Geräte getrennt, damit Sie neu starten können. Ihre lokalen Daten auf diesem Gerät werden nicht gelöscht."
+    "description": "Nutze diese Optionen, wenn der Support einen Bericht anfordert oder ein anderes Gerät einen frischen Schnappschuss benötigt.",
+    "uploadFreshCopy": "Neue Kopie hochladen"
   }
 }

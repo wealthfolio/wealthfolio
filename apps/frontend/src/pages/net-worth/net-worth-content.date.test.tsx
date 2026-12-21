@@ -12,7 +12,9 @@ const intervalMocks = vi.hoisted(() => ({ period: "ALL" as "ALL" | "1M" | "YTD" 
 
 vi.mock("@/hooks/use-alternative-assets", () => queryMocks);
 vi.mock("@/hooks/use-portfolio-allocations", () => ({
-  usePortfolioAllocations: () => ({ allocations: undefined }),
+  usePortfolioAllocations: (scope: unknown) => ({
+    allocations: { assetClasses: { taxonomyId: "asset_classes", categories: [] }, scope },
+  }),
 }));
 vi.mock("@/hooks/use-health", () => ({
   useHealthStatus: () => ({ data: undefined, isLoading: false }),
@@ -32,9 +34,42 @@ vi.mock("@/components/dashboard-card", () => ({
 vi.mock("@/pages/dashboard/balance", () => ({ default: () => <div /> }));
 vi.mock("@/components/privacy-toggle", () => ({ PrivacyToggle: () => null }));
 vi.mock("@/pages/holdings/components/allocation-detail-sheet", () => ({
-  AllocationDetailSheet: () => null,
+  AllocationDetailSheet: ({
+    isOpen,
+    title,
+    note,
+    accountFilter,
+  }: {
+    isOpen: boolean;
+    title?: string;
+    note?: string;
+    accountFilter: unknown;
+  }) =>
+    isOpen && <output data-testid="sheet">{JSON.stringify({ title, note, accountFilter })}</output>,
 }));
-vi.mock("./components/breakdown-table", () => ({ BreakdownTable: () => <div /> }));
+vi.mock("./components/breakdown-table", () => ({
+  BreakdownTable: ({ onSelect }: { onSelect: (selected: unknown) => void }) => (
+    <>
+      {[undefined, "acc-1"].map((accountId) => (
+        <button
+          key={accountId ?? "all"}
+          onClick={() =>
+            onSelect({
+              key: "investments",
+              category: "investments",
+              name: accountId ? "Roth IRA" : "Investments",
+              value: 100,
+              isInvestment: true,
+              accountId,
+            })
+          }
+        >
+          {accountId ?? "all-investments"}
+        </button>
+      ))}
+    </>
+  ),
+}));
 vi.mock("./components/category-detail-sheet", () => ({ CategoryDetailSheet: () => null }));
 vi.mock("./components/net-worth-attention", () => ({
   NetWorthAttention: ({ hasIncompleteValuation }: { hasIncompleteValuation: boolean }) => (
@@ -51,9 +86,13 @@ vi.mock("./components/velocity-card", () => ({
     <span data-testid="trailing-average">{trailingYearMonthly ?? "none"}</span>
   ),
 }));
-vi.mock("./net-worth-chart", () => ({ NetWorthChart: () => null }));
+vi.mock("./net-worth-chart", () => ({
+  NetWorthChart: ({ onSelectDate }: { onSelectDate: (date: string) => void }) => (
+    <button onClick={() => onSelectDate("2026-09-10")}>pin-sep-10</button>
+  ),
+}));
 vi.mock("@/features/spending/components/date-period-picker", () => ({
-  DatePeriodPicker: () => null,
+  DatePeriodPicker: () => <div>date-period-picker</div>,
 }));
 vi.mock("@wealthfolio/ui", async () => {
   const { getInitialIntervalData } =
@@ -91,7 +130,9 @@ vi.mock("@wealthfolio/ui", async () => {
             ? intervalMocks.period
             : initial;
       }),
-    useDateFormatting: () => ({ formatCalendarDate: () => "" }),
+    useDateFormatting: () => ({
+      formatCalendarDate: (date: unknown) => (typeof date === "string" ? date : ""),
+    }),
   };
 });
 vi.mock("@wealthfolio/ui/components/ui/icons", () => ({
@@ -105,7 +146,10 @@ vi.mock("@wealthfolio/ui/components/ui/tooltip", () => ({
   TooltipTrigger: ({ children }: { children: React.ReactNode }) => <>{children}</>,
 }));
 vi.mock("react-i18next", () => ({
-  useTranslation: () => ({ t: (key: string) => key }),
+  useTranslation: () => ({
+    t: (key: string, options?: { period?: string; date?: string }) =>
+      [key, options?.period ?? options?.date].filter(Boolean).join(" "),
+  }),
 }));
 
 import { NetWorthContent } from "./net-worth-content";
@@ -184,6 +228,44 @@ describe("NetWorthContent current-date queries", () => {
     },
   );
 
+  it("opens the holdings of the account selected, or of every account", () => {
+    render(<NetWorthContent />);
+    fireEvent.click(screen.getByText("acc-1"));
+    expect(JSON.parse(screen.getByTestId("sheet").textContent!)).toEqual({
+      title: "Roth IRA",
+      accountFilter: { type: "account", accountId: "acc-1" },
+    });
+    fireEvent.click(screen.getByText("all-investments"));
+    expect(JSON.parse(screen.getByTestId("sheet").textContent!)).toEqual({
+      accountFilter: { type: "all" },
+    });
+  });
+
+  it("covers the pinned span in the header change and dates the investments drawer", () => {
+    intervalMocks.period = "1M";
+    queryMocks.useNetWorthHistory.mockReturnValue({
+      data: [
+        { date: "2026-08-15", netWorth: 100 },
+        { date: "2026-09-10", netWorth: 150 },
+        { date: "2026-09-15", netWorth: 200 },
+      ],
+      isLoading: false,
+    });
+    render(<NetWorthContent />);
+    expect(screen.getByTestId("change-amount")).toHaveTextContent("100");
+    fireEvent.click(screen.getByText("all-investments"));
+    expect(JSON.parse(screen.getByTestId("sheet").textContent!)).not.toHaveProperty("note");
+
+    fireEvent.click(screen.getByText("pin-sep-10"));
+    expect(screen.getByTestId("change-amount")).toHaveTextContent("50");
+    expect(
+      screen.getByText("insights:networth.breakdown_table.change_over 2026-08-15 – 2026-09-10"),
+    ).toBeInTheDocument();
+    expect(JSON.parse(screen.getByTestId("sheet").textContent!)).toMatchObject({
+      note: "insights:networth.investments_as_of_today 2026-09-10",
+    });
+  });
+
   it("keeps a calendar year's momentum separate from the extended prior-year history fetch", () => {
     localStorage.setItem("dashboard-period", JSON.stringify({ kind: "year", year: 2025 }));
     const history = [
@@ -249,6 +331,18 @@ describe("NetWorthContent current-date queries", () => {
       startDate: "2026-08-16",
       endDate: "2026-09-16",
     });
+  });
+
+  it("offers the period controls without history only for a custom period", () => {
+    localStorage.setItem(
+      "dashboard-period",
+      JSON.stringify({ kind: "month", monthKey: "2019-12" }),
+    );
+    render(<NetWorthContent />);
+    expect(screen.getByText("date-period-picker")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "1M" }));
+    expect(screen.queryByRole("button", { name: "1M" })).not.toBeInTheDocument();
+    expect(screen.queryByText("date-period-picker")).not.toBeInTheDocument();
   });
 
   it("clamps the rolling month at month end", () => {

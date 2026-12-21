@@ -328,7 +328,8 @@ export const COMMANDS: CommandMap = {
   get_addon_storage_item: { method: "GET", path: "/addons/storage" },
   set_addon_storage_item: { method: "PUT", path: "/addons/storage" },
   delete_addon_storage_item: { method: "DELETE", path: "/addons/storage" },
-  // Device Sync - Device management
+  // Device Sync - Sanitized identity status & device management
+  device_sync_identity_status: { method: "GET", path: "/sync/identity/status" },
   get_device: { method: "GET", path: "/sync/device" },
   list_devices: { method: "GET", path: "/sync/devices" },
   update_device: { method: "PATCH", path: "/sync/device" },
@@ -336,16 +337,12 @@ export const COMMANDS: CommandMap = {
   revoke_device: { method: "POST", path: "/sync/device" },
   // Device Sync - Sync reset
   reset_team_sync: { method: "POST", path: "/sync/team/reset" },
-  // Device Sync - Pairing (Issuer - Trusted Device)
-  create_pairing: { method: "POST", path: "/sync/pairing" },
-  get_pairing: { method: "GET", path: "/sync/pairing" },
-  approve_pairing: { method: "POST", path: "/sync/pairing" },
-  complete_pairing: { method: "POST", path: "/sync/pairing" },
-  cancel_pairing: { method: "POST", path: "/sync/pairing" },
-  // Device Sync - Pairing (Claimer - New Device)
-  claim_pairing: { method: "POST", path: "/sync/pairing/claim" },
-  get_pairing_messages: { method: "GET", path: "/sync/pairing" },
-  confirm_pairing: { method: "POST", path: "/sync/pairing" },
+  // Device Sync - Scoped Rust-owned pairing sessions
+  start_pairing_session: { method: "POST", path: "/sync/pairing/start" },
+  poll_pairing_session: { method: "POST", path: "/sync/pairing/poll" },
+  cancel_pairing_session: { method: "POST", path: "/sync/pairing/cancel" },
+  claim_pairing_session: { method: "POST", path: "/sync/pairing/claim" },
+  poll_pairing_keys: { method: "POST", path: "/sync/pairing/poll-keys" },
   complete_pairing_with_transfer: {
     method: "POST",
     path: "/sync/pairing/complete-with-transfer",
@@ -377,6 +374,8 @@ export const COMMANDS: CommandMap = {
   get_synced_accounts: { method: "GET", path: "/connect/synced-accounts" },
   get_institutions: { method: "GET", path: "/institutions" },
   create_institution: { method: "POST", path: "/institutions" },
+  rename_institution: { method: "PUT", path: "/institutions" },
+  delete_institution: { method: "DELETE", path: "/institutions" },
   get_broker_sync_states: { method: "GET", path: "/connect/sync-states" },
   get_broker_ingest_states: { method: "GET", path: "/connect/sync-states" },
   get_import_runs: { method: "GET", path: "/connect/import-runs" },
@@ -777,24 +776,44 @@ export const invoke = async <T>(command: string, payload?: Record<string, unknow
       break;
     }
     case "calculate_performance_history": {
-      const { itemType, itemId, startDate, endDate, trackingMode, filter } = payload as {
-        itemType: string;
-        itemId: string;
-        startDate?: string;
-        endDate?: string;
-        trackingMode?: string;
-        filter?: unknown;
-      };
-      body = JSON.stringify({ itemType, itemId, startDate, endDate, trackingMode, filter });
+      const { itemType, itemId, startDate, endDate, trackingMode, reportingCurrency, filter } =
+        payload as {
+          itemType: string;
+          itemId: string;
+          startDate?: string;
+          endDate?: string;
+          trackingMode?: string;
+          reportingCurrency?: "account";
+          filter?: unknown;
+        };
+      body = JSON.stringify({
+        itemType,
+        itemId,
+        startDate,
+        endDate,
+        trackingMode,
+        reportingCurrency,
+        filter,
+      });
       break;
     }
     case "calculate_performance_summary": {
-      const { itemType, itemId, startDate, endDate, trackingMode, filter, profile } = payload as {
+      const {
+        itemType,
+        itemId,
+        startDate,
+        endDate,
+        trackingMode,
+        reportingCurrency,
+        filter,
+        profile,
+      } = payload as {
         itemType: string;
         itemId: string;
         startDate?: string;
         endDate?: string;
         trackingMode?: string;
+        reportingCurrency?: "account";
         filter?: unknown;
         profile?: string;
       };
@@ -804,6 +823,7 @@ export const invoke = async <T>(command: string, payload?: Record<string, unknow
         startDate,
         endDate,
         trackingMode,
+        reportingCurrency,
         filter,
         profile,
       });
@@ -1940,65 +1960,15 @@ export const invoke = async <T>(command: string, payload?: Record<string, unknow
       body = reason ? JSON.stringify({ reason }) : JSON.stringify({});
       break;
     }
-    // Device Sync commands - Pairing (Issuer - Trusted Device)
-    case "create_pairing": {
-      const { codeHash, ephemeralPublicKey } = payload as {
-        codeHash: string;
-        ephemeralPublicKey: string;
-      };
-      body = JSON.stringify({ codeHash, ephemeralPublicKey });
+    // Device Sync commands - Scoped Rust-owned pairing sessions
+    case "device_sync_identity_status":
+    case "start_pairing_session": {
       break;
     }
-    case "get_pairing": {
-      const { pairingId } = payload as { pairingId: string };
-      url += `/${encodeURIComponent(pairingId)}`;
-      break;
-    }
-    case "approve_pairing": {
-      const { pairingId } = payload as { pairingId: string };
-      url += `/${encodeURIComponent(pairingId)}/approve`;
-      break;
-    }
-    case "complete_pairing": {
-      const { pairingId, encryptedKeyBundle, sasProof, signature } = payload as {
-        pairingId: string;
-        encryptedKeyBundle: string;
-        sasProof: string | Record<string, unknown>;
-        signature: string;
-      };
-      url += `/${encodeURIComponent(pairingId)}/complete`;
-      body = JSON.stringify({ encryptedKeyBundle, sasProof, signature });
-      break;
-    }
-    case "cancel_pairing": {
-      const { pairingId } = payload as { pairingId: string };
-      url += `/${encodeURIComponent(pairingId)}/cancel`;
-      break;
-    }
-    // Claimer-side pairing commands
-    case "claim_pairing": {
-      const { code, ephemeralPublicKey } = payload as {
-        code: string;
-        ephemeralPublicKey: string;
-      };
-      body = JSON.stringify({ code, ephemeralPublicKey });
-      break;
-    }
-    case "get_pairing_messages": {
-      const { pairingId } = payload as { pairingId: string };
-      url += `/${encodeURIComponent(pairingId)}/messages`;
-      break;
-    }
-    case "confirm_pairing": {
-      const { pairingId, proof, minSnapshotCreatedAt } = payload as {
-        pairingId: string;
-        proof?: string;
-        minSnapshotCreatedAt?: string;
-      };
-      url += `/${encodeURIComponent(pairingId)}/confirm`;
-      body = JSON.stringify({ proof, minSnapshotCreatedAt });
-      break;
-    }
+    case "poll_pairing_session":
+    case "cancel_pairing_session":
+    case "claim_pairing_session":
+    case "poll_pairing_keys":
     case "complete_pairing_with_transfer": {
       body = JSON.stringify(payload);
       break;
@@ -2129,6 +2099,17 @@ export const invoke = async <T>(command: string, payload?: Record<string, unknow
     case "create_institution":
       body = JSON.stringify(payload);
       break;
+    case "rename_institution": {
+      const { id, name } = payload as { id: string; name: string };
+      url += `/${encodeURIComponent(id)}`;
+      body = JSON.stringify({ name });
+      break;
+    }
+    case "delete_institution": {
+      const { id } = payload as { id: string };
+      url += `/${encodeURIComponent(id)}`;
+      break;
+    }
     case "recalculate_loan":
     case "calculate_loan":
     case "create_alternative_asset": {

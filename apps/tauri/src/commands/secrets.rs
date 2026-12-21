@@ -1,4 +1,4 @@
-use crate::profiles::{ConnectAccess, ProfileAccess};
+use crate::profiles::ProfileAccess;
 use tauri::AppHandle;
 use wealthfolio_core::secrets::{
     addon_secret_service_id, legacy_addon_secret_service_id, validate_unscoped_secret_service_id,
@@ -109,25 +109,4 @@ pub async fn delete_addon_secret(
         .secret_store
         .delete_secret(&legacy_service_id)
         .map_err(|e| e.public_error().error_code)
-}
-
-// These read the keyring, which can wait on a slow Secret Service or an unlock
-// prompt. `async` keeps that off the UI thread, where sync commands run.
-#[tauri::command]
-pub async fn get_profile_sync_identity(profile: ConnectAccess) -> Result<Option<String>, String> {
-    profile
-        .secret_store
-        .get_secret(wealthfolio_core::secrets::SYNC_IDENTITY_KEY)
-        .map_err(|e| e.public_error().error_code)
-}
-#[tauri::command]
-pub async fn update_profile_sync_identity(
-    profile: ConnectAccess,
-    identity: Option<String>,
-) -> Result<(), String> {
-    let identity = identity.ok_or("Use device sync reset to remove enrollment.")?;
-    wealthfolio_core::secrets::update_existing_sync_identity(
-        profile.secret_store.as_ref(),
-        &identity,
-    )
 }

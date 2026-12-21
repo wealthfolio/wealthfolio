@@ -6,6 +6,7 @@ edition = "2021"
 [dependencies]
 async-trait = "0.1"
 chrono = { version = "0.4", features = ["serde"] }
+chrono-tz = "0.10"
 log = "0.4"
 num-traits = "0.2"
 reqwest = { workspace = true }
@@ -27,3 +28,6 @@ tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "io-uti
 
 [lints]
 workspace = true
+
+[target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
+workspace-hack = { workspace = true }

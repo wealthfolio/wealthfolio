@@ -144,7 +144,7 @@ export function AddonIframeRoute({ addonId, routeId }: AddonIframeRouteProps) {
   );
 }
 
-function AddonRouteSkeleton() {
+export function AddonRouteSkeleton() {
   const { t } = useTranslation();
   return (
     <div

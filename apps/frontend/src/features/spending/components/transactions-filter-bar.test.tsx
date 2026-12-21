@@ -1,9 +1,11 @@
 import { render, screen } from "@/test/render";
+import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 
 import enCommon from "@/i18n/locales/en/common.json";
 
 import type { NetSummary } from "../types/cash-activity";
+import type { TransactionsDisplayOption } from "./transactions-display-menu";
 import { TransactionsFilterBar } from "./transactions-filter-bar";
 
 const EMPTY: NetSummary = { byCurrency: [], converted: null };
@@ -17,7 +19,12 @@ function net(
 
 function renderBar(
   nets: { selectedNet?: NetSummary; filteredNet?: NetSummary | null },
-  overrides: { isMobile?: boolean; selectedFlows?: Set<string> } = {},
+  overrides: {
+    isMobile?: boolean;
+    selectedFlows?: Set<string>;
+    displayOptions?: TransactionsDisplayOption[];
+    singleAccount?: boolean;
+  } = {},
 ) {
   return render(
     <TransactionsFilterBar
@@ -58,6 +65,8 @@ function renderBar(
       filteredNet={nets.filteredNet ?? null}
       isRefreshing={false}
       isMobile={overrides.isMobile}
+      displayOptions={overrides.displayOptions}
+      singleAccount={overrides.singleAccount}
     />,
   );
 }
@@ -163,5 +172,50 @@ describe("TransactionsFilterBar search box", () => {
       expect(screen.getByPlaceholderText(enCommon.search_placeholder)).toBeInTheDocument();
       unmount();
     }
+  });
+});
+
+describe("TransactionsFilterBar for one account", () => {
+  it("keeps the desktop bar to search and Status", () => {
+    renderBar({}, { singleAccount: true });
+
+    expect(screen.getByPlaceholderText(enCommon.search_placeholder)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Status" })).toBeInTheDocument();
+    for (const name of ["Account", "Type", "Category"]) {
+      expect(screen.queryByRole("button", { name })).not.toBeInTheDocument();
+    }
+  });
+
+  it("offers every filter but Account in the phone's sheet", async () => {
+    const user = userEvent.setup();
+    renderBar({}, { isMobile: true, singleAccount: true });
+
+    await user.click(screen.getByRole("button", { name: "Filter transactions" }));
+
+    expect(await screen.findByRole("button", { name: "Status" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Type" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Category" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Account" })).not.toBeInTheDocument();
+  });
+});
+
+describe("TransactionsFilterBar display options", () => {
+  it("offers them in the phone's filter sheet", async () => {
+    const user = userEvent.setup();
+    const onChange = vi.fn();
+    renderBar(
+      {},
+      {
+        isMobile: true,
+        displayOptions: [
+          { id: "bankDescription", label: "Bank description", checked: true, onChange },
+        ],
+      },
+    );
+
+    await user.click(screen.getByRole("button", { name: "Filter transactions" }));
+    expect(await screen.findByRole("group", { name: "Display" })).toBeInTheDocument();
+    await user.click(screen.getByRole("switch", { name: "Bank description" }));
+    expect(onChange).toHaveBeenCalledExactlyOnceWith(false);
   });
 });

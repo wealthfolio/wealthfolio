@@ -151,10 +151,14 @@
       "other_holdings_one": "{{count}} posizione minore",
       "other_holdings_many": "{{count}} posizioni minori",
       "other_holdings_other": "{{count}} posizioni minori",
+      "other_accounts_one": "{{count}} conto minore",
+      "other_accounts_many": "{{count}} conti minori",
+      "other_accounts_other": "{{count}} conti minori",
       "unattributed": "Altro",
       "node_aria": "{{name}} — {{amount}}"
     },
     "back_to_period_end": "Torna alla fine del periodo",
+    "investments_as_of_today": "Posizioni di oggi. Il dettaglio è valutato al {{date}}.",
     "row_preview": {
       "largest_transactions": "Transazioni più grandi del periodo",
       "largest_items": "Voci principali",

@@ -147,6 +147,96 @@ describe("AccountMetrics", () => {
     expect(screen.getByRole("dialog")).toHaveTextContent("risk:Brokerage");
   });
 
+  it("keeps all-time performance separate from the selected period and lot cost", () => {
+    const lifetime = createPerformance({
+      attribution: {
+        ...createPerformance().attribution,
+        contributions: 1260,
+        unrealizedPnlChange: 60,
+      },
+      summary: {
+        amount: 60,
+        amountStatus: "complete",
+        basis: "marketValue",
+        quality: "ok",
+        basisStatus: "complete",
+        reasons: [],
+      },
+    });
+    render(
+      <AccountMetrics
+        valuation={createValuation({
+          totalValue: 1320,
+          investmentMarketValue: 1320,
+          costBasis: 1000,
+          netContribution: 1000,
+          basisStatus: "complete",
+        })}
+        performance={{ ...lifetime, summary: { ...lifetime.summary!, amount: 10 } }}
+        allTimePerformance={lifetime}
+      />,
+    );
+    expect(screen.getByText("value:USD:1260")).toBeInTheDocument();
+    expect(screen.getByText("gain-amount:60")).toBeInTheDocument();
+    expect(screen.getByText("value:USD:1000")).toBeInTheDocument();
+    expect(screen.getByText("gain-amount:320")).toBeInTheDocument();
+  });
+
+  it("marks the last lifetime result as updating until the refreshed data arrives", () => {
+    const props = { valuation: createValuation(), allTimePerformance: createPerformance() };
+    const { rerender } = render(<AccountMetrics {...props} isRecalculating />);
+    expect(screen.getByRole("status")).toHaveTextContent("Calculating portfolio performance");
+    expect(screen.getByText("Net Contribution").parentElement).not.toHaveTextContent("N/A");
+    rerender(<AccountMetrics {...props} />);
+    expect(screen.queryByRole("status")).toBeNull();
+  });
+
+  it("keeps the first day's deposit before there are two valuation points", () => {
+    render(
+      <AccountMetrics
+        valuation={createValuation({ totalValue: 500, netContribution: 500 })}
+        allTimePerformance={createPerformance({
+          dataQuality: { status: "noData", warnings: [], notApplicableReasons: [] },
+        })}
+      />,
+    );
+    expect(screen.getByText("Net Contribution").parentElement).toHaveTextContent("value:USD:500");
+    expect(screen.getByText("All-time Return").parentElement).toHaveTextContent("N/A");
+  });
+
+  it("keeps known delivery flows when an unpriced position withholds the gain", () => {
+    const result = createPerformance();
+    render(
+      <AccountMetrics
+        valuation={createValuation({ netContribution: 1000, valueStatus: "partialUnpriced" })}
+        allTimePerformance={{
+          ...result,
+          amounts: { flows: "confirmed" },
+          attribution: { ...result.attribution, contributions: 1300, distributions: 40 },
+        }}
+      />,
+    );
+    expect(screen.getByText("Net Contribution").parentElement).toHaveTextContent("value:USD:1260");
+    expect(screen.getByText("All-time Return").parentElement).toHaveTextContent("N/A");
+  });
+
+  it.each([null, createPerformance(), createPerformance({ amounts: { flows: "missing" } })])(
+    "never shows book gain for pending or unavailable performance",
+    (result) => {
+      render(
+        <AccountMetrics
+          valuation={createValuation({ totalValue: 1320, netContribution: 1000 })}
+          allTimePerformance={result}
+        />,
+      );
+      expect(screen.queryByText("gain-amount:320")).not.toBeInTheDocument();
+      if (!result || result.amounts?.flows === "missing") {
+        expect(screen.getByText("Net Contribution").parentElement).toHaveTextContent("N/A");
+      }
+      expect(screen.getByText("All-time Return").parentElement).toHaveTextContent("N/A");
+    },
+  );
+
   it("shows unrealized P&L after cost basis for transaction accounts with complete basis", () => {
     render(
       <AccountMetrics

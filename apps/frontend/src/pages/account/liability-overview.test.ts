@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import type { ActivityDetails } from "@/lib/types";
 
-import { owedByDay, periodSeries } from "./liability-overview";
+import { otherBalanceCurrencies, owedByDay, periodSeries } from "./liability-overview";
 
 function row(
   date: string,
@@ -59,6 +59,17 @@ describe("owedByDay", () => {
     );
     expect(owedOn(points, "2026-11-13")).toBe(100);
   });
+
+  it("names the other currencies the card keeps a balance in", () => {
+    const activities = [
+      row("2026-11-13T12:00:00Z", "-100"),
+      row("2026-11-14T12:00:00Z", "-10", "USD"),
+      row("2026-11-15T12:00:00Z", "0", "USD"),
+      row("2026-11-16T12:00:00Z", null, "EUR"),
+    ];
+    expect(otherBalanceCurrencies(activities, "CAD")).toEqual(["USD"]);
+    expect(otherBalanceCurrencies([activities[0]], "CAD")).toEqual([]);
+  });
 });
 
 describe("periodSeries", () => {
@@ -107,5 +118,19 @@ describe("periodSeries", () => {
       startsFromNothing: false,
     });
     expect(points.at(-1)).toMatchObject({ date: "2026-11-12", totalValue: 100 });
+  });
+
+  it("has one point per calendar day over the whole period, quiet days included", () => {
+    const { points } = periodSeries([point("2026-11-20", 40), point("2026-11-21", 60)], {
+      from: "2026-10-15",
+      end: "2026-12-10",
+      startsFromNothing: true,
+    });
+    expect(points).toHaveLength(57);
+    expect(new Set(points.map((p) => p.date)).size).toBe(57);
+    const on = (date: string) => points.find((p) => p.date === date)?.totalValue;
+    expect(on("2026-11-19")).toBe(0);
+    expect(on("2026-11-20")).toBe(40);
+    expect(on("2026-12-09")).toBe(60);
   });
 });

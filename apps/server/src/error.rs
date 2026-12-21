@@ -196,6 +196,8 @@ fn core_status(error: &CoreError) -> StatusCode {
         CoreError::Database(DatabaseError::NotFound(_)) => StatusCode::NOT_FOUND,
         // A rebuild in progress clears on its own, so the client can retry.
         CoreError::HoldingsPending(_) => StatusCode::SERVICE_UNAVAILABLE,
+        // The saved ledger and its valuation are at different revisions.
+        CoreError::AccountPerformancePending => StatusCode::CONFLICT,
         // Missing valuation inputs stay until the account data changes.
         CoreError::HoldingsUnavailable(_) => StatusCode::CONFLICT,
         // Any other database error is a failure on the server, not in the request.
@@ -514,7 +516,7 @@ mod tests {
     }
 
     #[test]
-    fn incomplete_holdings_are_retryable_states_without_an_api_error_log() {
+    fn pending_portfolio_reads_do_not_emit_an_api_error_log() {
         use std::io::Write;
         use std::sync::{Arc, Mutex};
 
@@ -530,6 +532,11 @@ mod tests {
         }
 
         for (error, status, code) in [
+            (
+                CoreError::AccountPerformancePending,
+                StatusCode::CONFLICT,
+                "ACCOUNT_PERFORMANCE_PENDING",
+            ),
             (
                 CoreError::HoldingsPending(vec!["FAKE-ACCOUNT-2700".into()]),
                 StatusCode::SERVICE_UNAVAILABLE,

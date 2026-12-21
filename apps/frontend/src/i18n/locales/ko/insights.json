@@ -142,10 +142,12 @@
       "hide": "흐름 숨기기",
       "debts_label": "부채",
       "other_holdings_other": "소규모 보유 {{count}}개",
+      "other_accounts_other": "소규모 계좌 {{count}}개",
       "unattributed": "기타",
       "node_aria": "{{name}} — {{amount}}"
     },
     "back_to_period_end": "기간 말로 돌아가기",
+    "investments_as_of_today": "오늘 기준 보유 자산입니다. 내역은 {{date}} 기준으로 평가되었습니다.",
     "row_preview": {
       "largest_transactions": "이 기간의 큰 거래",
       "largest_items": "주요 항목",

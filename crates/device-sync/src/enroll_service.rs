@@ -5,9 +5,11 @@
 
 use log::{debug, info, warn};
 use serde::{Deserialize, Serialize};
+use std::fmt;
 use std::sync::{Arc, OnceLock};
 use tokio::sync::Mutex;
 use tokio::time::{sleep, Duration};
+use zeroize::Zeroizing;
 
 use wealthfolio_core::secrets::{SecretStore, SYNC_IDENTITY_KEY};
 
@@ -24,7 +26,7 @@ const RESET_REASON_REINITIALIZE: &str = "reinitialize";
 
 static ENROLL_OPERATION_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
 
-fn enroll_operation_lock() -> &'static Mutex<()> {
+pub(crate) fn enroll_operation_lock() -> &'static Mutex<()> {
     ENROLL_OPERATION_LOCK.get_or_init(|| Mutex::new(()))
 }
 
@@ -33,7 +35,7 @@ fn enroll_operation_lock() -> &'static Mutex<()> {
 // ─────────────────────────────────────────────────────────────────────────────
 
 /// Sync identity stored in secret store
-#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[derive(Clone, Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct SyncIdentity {
     /// Storage format version (defaults to 0 for old data without version field)
@@ -45,6 +47,118 @@ pub struct SyncIdentity {
     pub key_version: Option<i32>,
     pub device_secret_key: Option<String>,
     pub device_public_key: Option<String>,
+}
+
+impl fmt::Debug for SyncIdentity {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("SyncIdentity")
+            .field("version", &self.version)
+            .field(
+                "device_nonce",
+                &self.device_nonce.as_ref().map(|_| "[REDACTED]"),
+            )
+            .field("device_id", &self.device_id)
+            .field("root_key", &self.root_key.as_ref().map(|_| "[REDACTED]"))
+            .field("key_version", &self.key_version)
+            .field(
+                "device_secret_key",
+                &self.device_secret_key.as_ref().map(|_| "[REDACTED]"),
+            )
+            .field("device_public_key", &self.device_public_key)
+            .finish()
+    }
+}
+
+/// Sanitized local sync identity status safe to return across IPC/HTTP boundaries.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct SyncIdentityStatus {
+    pub device_id: Option<String>,
+    pub has_root_key: bool,
+    pub key_version: Option<i32>,
+}
+
+/// Enrollment identity snapshot captured before a multi-step operation
+/// (pairing or remote reset) so local state changes fail closed if the device
+/// re-enrolled or switched accounts mid-flight.
+#[derive(Clone, PartialEq, Eq)]
+pub struct EnrollmentBinding {
+    pub device_id: String,
+    pub device_nonce: Zeroizing<String>,
+}
+
+impl fmt::Debug for EnrollmentBinding {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("EnrollmentBinding")
+            .field("device_id", &self.device_id)
+            .field("device_nonce", &"[REDACTED]")
+            .finish()
+    }
+}
+
+/// Controls whether local sync cleanup runs unconditionally or only when the
+/// stored enrollment still matches the binding captured before an async reset.
+#[derive(Debug, Clone, Copy)]
+pub enum EnrollmentClearGuard<'a> {
+    /// Unconditional local reset (`clear_device_sync_data`).
+    Unconditional,
+    /// Only clear if the current enrollment still matches the captured binding
+    /// (`None` means no device was enrolled when the reset began).
+    IfMatches(Option<&'a EnrollmentBinding>),
+}
+
+/// Capture the current `(device_id, device_nonce)` under the shared enrollment lock.
+pub async fn read_enrollment_binding(
+    store: &dyn SecretStore,
+) -> std::result::Result<Option<EnrollmentBinding>, String> {
+    let _guard = enroll_operation_lock().lock().await;
+    let Some(json) = store
+        .get_secret(SYNC_IDENTITY_KEY)
+        .map_err(|e| e.public_error().error_code)?
+        .map(Zeroizing::new)
+    else {
+        return Ok(None);
+    };
+    let identity: SyncIdentity =
+        serde_json::from_str(&json).map_err(|_| "Invalid stored sync identity".to_string())?;
+    let (Some(device_id), Some(device_nonce)) = (
+        identity.device_id.filter(|id| !id.is_empty()),
+        identity.device_nonce.filter(|n| !n.is_empty()),
+    ) else {
+        return Ok(None);
+    };
+    Ok(Some(EnrollmentBinding {
+        device_id,
+        device_nonce: Zeroizing::new(device_nonce),
+    }))
+}
+
+/// Read non-secret sync identity status from `SecretStore`.
+pub fn read_sync_identity_status(
+    store: &dyn SecretStore,
+) -> std::result::Result<SyncIdentityStatus, String> {
+    let Some(json) = store
+        .get_secret(SYNC_IDENTITY_KEY)
+        .map_err(|e| e.public_error().error_code)?
+        .map(Zeroizing::new)
+    else {
+        return Ok(SyncIdentityStatus::default());
+    };
+    let identity = match serde_json::from_str::<SyncIdentity>(&json) {
+        Ok(identity) => identity,
+        Err(err) => {
+            warn!("[DeviceSync] Failed to parse stored sync identity: {}", err);
+            return Ok(SyncIdentityStatus::default());
+        }
+    };
+    if identity.version < 2 && identity.device_nonce.is_none() {
+        return Ok(SyncIdentityStatus::default());
+    }
+    Ok(SyncIdentityStatus {
+        device_id: identity.device_id.filter(|id| !id.is_empty()),
+        has_root_key: identity.root_key.as_deref().is_some_and(|k| !k.is_empty()),
+        key_version: identity.key_version,
+    })
 }
 
 /// Current sync state
@@ -402,16 +516,51 @@ impl DeviceEnrollService {
     }
 
     /// Clear all sync data and return to FRESH state.
-    pub fn clear_sync_data(&self) -> Result<(), EnrollServiceError> {
+    pub async fn clear_sync_data(&self) -> Result<(), EnrollServiceError> {
+        let _ = self
+            .clear_sync_data_with_guard(EnrollmentClearGuard::Unconditional)
+            .await?;
+        Ok(())
+    }
+
+    /// Clear local sync credentials only when `guard` permits it. Returns `true`
+    /// if cleared, or `false` if the stored enrollment changed concurrently.
+    pub async fn clear_sync_data_with_guard(
+        &self,
+        guard: EnrollmentClearGuard<'_>,
+    ) -> Result<bool, EnrollServiceError> {
+        let _guard = enroll_operation_lock().lock().await;
         info!("[DeviceEnrollService] Clearing sync data...");
         let existing_identity = self.read_identity()?;
+        match guard {
+            EnrollmentClearGuard::Unconditional => {}
+            EnrollmentClearGuard::IfMatches(Some(expected)) => {
+                if existing_identity.device_id.as_deref() != Some(expected.device_id.as_str())
+                    || existing_identity.device_nonce.as_deref()
+                        != Some(expected.device_nonce.as_str())
+                {
+                    warn!(
+                        "[DeviceEnrollService] Skipping local sync clear because enrollment changed"
+                    );
+                    return Ok(false);
+                }
+            }
+            EnrollmentClearGuard::IfMatches(None) => {
+                if existing_identity.device_id.is_some() {
+                    warn!(
+                        "[DeviceEnrollService] Skipping local sync clear because a new device enrolled"
+                    );
+                    return Ok(false);
+                }
+            }
+        }
         let preserved_nonce = existing_identity.device_nonce;
         self.save_identity(&SyncIdentity {
             version: 2,
             device_nonce: preserved_nonce,
             ..Default::default()
         })?;
-        Ok(())
+        Ok(true)
     }
 
     /// Reinitialize sync - reset server data and enable sync in one operation.
@@ -535,7 +684,7 @@ impl DeviceEnrollService {
         let mut identity = self.read_identity()?;
         identity.root_key = Some(root_key);
         identity.key_version = Some(key_version);
-        identity.device_secret_key = Some(device_keypair.secret_key);
+        identity.device_secret_key = Some((*device_keypair.secret_key).clone());
         identity.device_public_key = Some(device_keypair.public_key);
         self.save_identity(&identity)?;
 
@@ -553,6 +702,7 @@ impl DeviceEnrollService {
     fn read_identity(&self) -> Result<SyncIdentity, EnrollServiceError> {
         match self.secret_store.get_secret(SYNC_IDENTITY_KEY) {
             Ok(Some(json)) => {
+                let json = Zeroizing::new(json);
                 debug!("[DeviceEnrollService] Read identity from secret store");
                 serde_json::from_str(&json)
                     .map_err(|e| format!("Failed to parse identity: {}", e).into())
@@ -566,8 +716,10 @@ impl DeviceEnrollService {
     }
 
     fn save_identity(&self, identity: &SyncIdentity) -> Result<(), EnrollServiceError> {
-        let json = serde_json::to_string(identity)
-            .map_err(|e| format!("Failed to serialize identity: {}", e))?;
+        let json = Zeroizing::new(
+            serde_json::to_string(identity)
+                .map_err(|e| format!("Failed to serialize identity: {}", e))?,
+        );
         self.secret_store
             .set_secret(SYNC_IDENTITY_KEY, &json)
             .map_err(|e| format!("Failed to save identity: {}", e).into())
@@ -904,5 +1056,79 @@ mod tests {
         let service = DeviceEnrollService::new(store, "http://127.0.0.1:1", "test".into(), None);
         let error = service.get_trusted_devices("test-token").await.unwrap_err();
         assert!(error.message.contains("Failed to list trusted devices"));
+    }
+
+    #[tokio::test]
+    async fn guarded_clear_skips_when_device_or_nonce_changed_and_clears_on_match() {
+        let store = Arc::new(MemorySecrets::default());
+        let service =
+            DeviceEnrollService::new(store.clone(), "http://127.0.0.1:1", "test".into(), None);
+
+        let initial = SyncIdentity {
+            version: 2,
+            device_id: Some("dev-1".to_string()),
+            device_nonce: Some("nonce-1".to_string()),
+            root_key: Some("root-key-1".to_string()),
+            key_version: Some(1),
+            ..Default::default()
+        };
+        service.save_identity(&initial).unwrap();
+        let captured = read_enrollment_binding(store.as_ref())
+            .await
+            .unwrap()
+            .expect("captured binding");
+
+        // Nonce-only replacement must block guarded clear.
+        service
+            .save_identity(&SyncIdentity {
+                device_nonce: Some("nonce-2".to_string()),
+                ..initial.clone()
+            })
+            .unwrap();
+        assert!(!service
+            .clear_sync_data_with_guard(EnrollmentClearGuard::IfMatches(Some(&captured)))
+            .await
+            .unwrap());
+        assert_eq!(
+            service.read_identity().unwrap().root_key.as_deref(),
+            Some("root-key-1")
+        );
+
+        // Device-id replacement must block guarded clear.
+        service
+            .save_identity(&SyncIdentity {
+                device_id: Some("dev-2".to_string()),
+                ..initial.clone()
+            })
+            .unwrap();
+        assert!(!service
+            .clear_sync_data_with_guard(EnrollmentClearGuard::IfMatches(Some(&captured)))
+            .await
+            .unwrap());
+        assert_eq!(
+            service.read_identity().unwrap().device_id.as_deref(),
+            Some("dev-2")
+        );
+
+        // Reset started with no local device must not wipe a concurrently enrolled device.
+        assert!(!service
+            .clear_sync_data_with_guard(EnrollmentClearGuard::IfMatches(None))
+            .await
+            .unwrap());
+        assert_eq!(
+            service.read_identity().unwrap().device_id.as_deref(),
+            Some("dev-2")
+        );
+
+        // Exact match clears root_key and device_id while preserving nonce.
+        service.save_identity(&initial).unwrap();
+        assert!(service
+            .clear_sync_data_with_guard(EnrollmentClearGuard::IfMatches(Some(&captured)))
+            .await
+            .unwrap());
+        let after = service.read_identity().unwrap();
+        assert!(after.device_id.is_none());
+        assert!(after.root_key.is_none());
+        assert_eq!(after.device_nonce.as_deref(), Some("nonce-1"));
     }
 }

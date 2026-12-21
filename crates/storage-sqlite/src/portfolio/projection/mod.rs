@@ -374,6 +374,18 @@ impl ProjectionStoreTrait for ProjectionStore {
         let consumed = completion.consumed;
         self.writer
             .exec(move |conn: &mut SqliteConnection| {
+                use crate::schema::lot_disposals::dsl as d;
+                // A sale moved to another account keeps its row's id: clear
+                // every book's rows before any book writes its own.
+                for (account, since, _, _) in &books {
+                    diesel::delete(
+                        d::lot_disposals
+                            .filter(d::account_id.eq(account))
+                            .filter(d::disposal_date.ge(since)),
+                    )
+                    .execute(conn)
+                    .map_err(StorageError::from)?;
+                }
                 for (account, since, lots, disposals) in books {
                     {
                         use crate::schema::lots::dsl as l;
@@ -423,14 +435,6 @@ impl ProjectionStoreTrait for ProjectionStore {
                                 .map_err(StorageError::from)?;
                         }
                     }
-                    use crate::schema::lot_disposals::dsl as d;
-                    diesel::delete(
-                        d::lot_disposals
-                            .filter(d::account_id.eq(&account))
-                            .filter(d::disposal_date.ge(&since)),
-                    )
-                    .execute(conn)
-                    .map_err(StorageError::from)?;
                     let disposals = referentially_valid_disposals(conn, disposals, &account)?;
                     if !disposals.is_empty() {
                         diesel::insert_into(d::lot_disposals)
@@ -653,6 +657,17 @@ mod tests {
 
     fn valuation(day: u32, total: i64) -> DailyAccountValuation {
         DailyAccountValuation {
+            account_performance: Some(
+                wealthfolio_core::portfolio::valuation::AccountPerformanceDay {
+                    inflow: Decimal::new(12345, 2),
+                    outflow: Decimal::from(5),
+                    source: ExternalFlowSource::CashAmount,
+                    value_status: ValuationStatus::Unavailable,
+                    basis_status: BasisStatus::Unknown,
+                    net_contribution: Decimal::new(11845, 2),
+                    cost_basis: Decimal::new(120, 0),
+                },
+            ),
             id: format!("acc1_{}", date(day)),
             account_id: "acc1".to_string(),
             valuation_date: date(day),
@@ -1008,9 +1023,19 @@ mod tests {
             .get_historical_valuations("acc1", None, None)
             .unwrap()
             .iter()
-            .map(|v| v.valuation_date)
+            .map(|v| {
+                assert_eq!(v.account_performance, valuation(1, 1).account_performance);
+                assert_eq!(v.value_status, ValuationStatus::Complete);
+                v.valuation_date
+            })
             .collect();
         assert_eq!(valued, vec![date(2), date(3), date(4), date(6)]);
+        let latest = valuations.get_latest_valuations(&["acc1".into()]).unwrap();
+        assert_eq!(latest[0].valuation_date, date(6));
+        assert_eq!(
+            latest[0].account_performance,
+            valuation(6, 1).account_performance
+        );
         assert_eq!(
             store.last_valued_days().unwrap().get("acc1"),
             Some(&date(6))
@@ -1739,6 +1764,67 @@ mod tests {
         );
     }
 
+    /// #2764: moving a buy and its sale to another account keeps their ids, so
+    /// the receiving account's sale row must not meet the sending account's
+    /// old one, whichever of the two books is written first.
+    #[tokio::test]
+    async fn a_sale_moved_to_another_account_leaves_no_row_behind() {
+        for receiver_first in [true, false] {
+            let db = setup();
+            sql(
+                &db,
+                "INSERT INTO accounts (id, name, account_type, currency, is_default, is_active) \
+                 VALUES ('acc2', 'Second', 'SECURITIES', 'USD', 0, 1)",
+            );
+            let store = ProjectionStore::new(db.pool.clone(), db.writer.clone());
+            let lots = LotsRepository::new(db.pool.clone(), db.writer.clone());
+            let book = |account: &str, holds: bool| LotBook {
+                account_id: account.to_string(),
+                since: GENESIS,
+                lots: holds
+                    .then(|| LotRecord {
+                        account_id: account.to_string(),
+                        ..lot("lot-1")
+                    })
+                    .into_iter()
+                    .collect(),
+                disposals: holds
+                    .then(|| LotDisposal {
+                        account_id: account.to_string(),
+                        ..disposal("d-1")
+                    })
+                    .into_iter()
+                    .collect(),
+            };
+            store
+                .complete_run(RunCompletion {
+                    lot_books: vec![book("acc1", true)],
+                    ..RunCompletion::default()
+                })
+                .await
+                .unwrap();
+
+            let mut moved = vec![book("acc1", false), book("acc2", true)];
+            if receiver_first {
+                moved.reverse();
+            }
+            store
+                .complete_run(RunCompletion {
+                    lot_books: moved,
+                    ..RunCompletion::default()
+                })
+                .await
+                .unwrap();
+
+            for (account, expected) in [("acc1", 0), ("acc2", 1)] {
+                let stored = lots.get_lot_disposals_for_account(account).await.unwrap();
+                assert_eq!(stored.len(), expected, "{account}");
+                let held = lots.get_all_lots_for_account(account).await.unwrap();
+                assert_eq!(held.len(), expected, "{account}");
+            }
+        }
+    }
+
     #[tokio::test]
     async fn a_later_lot_book_keeps_earlier_disposals_of_open_lots() {
         // lot-open was partly sold on day 3; a run from day 4 re-emits the lot
@@ -2331,7 +2417,7 @@ mod tests {
                     "INSERT INTO daily_account_valuation (id, account_id, valuation_date, \
                      account_currency, base_currency, fx_rate_to_base, cash_balance, \
                      investment_market_value, total_value, cost_basis, net_contribution, \
-                     external_flow_source, value_status, basis_status) \
+                     external_flow_source_base, value_status_base, basis_status_base) \
                      VALUES ('{account}-{day}', '{account}', '2025-01-0{day}', 'USD', 'USD', '1', \
                      '0', '0', '0', '0', '0', 'NO_FLOW', '{status}', 'COMPLETE')"
                 ),
@@ -2339,6 +2425,11 @@ mod tests {
         }
 
         let mut conn = get_connection(&db.pool).unwrap();
+        // This historical migration reads the portfolio status under its original name.
+        conn.batch_execute(include_str!(
+            "../../../migrations/2026-12-15-000001_account_performance/down.sql"
+        ))
+        .unwrap();
         conn.batch_execute(include_str!(
             "../../../migrations/2026-11-23-000001_revalue_unquoted_positions/up.sql"
         ))

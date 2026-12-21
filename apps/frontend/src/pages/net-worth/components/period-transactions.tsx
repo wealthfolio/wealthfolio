@@ -1,11 +1,11 @@
 import { useQuery } from "@tanstack/react-query";
 
-import { searchActivities } from "@/adapters";
+import { getExchangeRatesForDates, searchActivities } from "@/adapters";
 import { QueryKeys } from "@/lib/query-keys";
 import type { ActivityDetails } from "@/lib/types";
 import { calculateActivityCashImpact } from "@/lib/activity-utils";
 import { useSettingsContext } from "@/lib/settings-provider";
-import { formatDateTime } from "@/lib/utils";
+import { formatDateISO, formatDateTime } from "@/lib/utils";
 import { PrivacyAmount, useDateFormatting } from "@wealthfolio/ui";
 
 import { CREDIT_CARD_KEY_PREFIX, liabilityAccountId } from "./utils";
@@ -23,6 +23,11 @@ export interface PeriodTransaction {
   /** Change to what is owed: positive for a charge, negative for a payment or credit. */
   owedChange: number;
   currency: string;
+  /**
+   * `owedChange` in the currency all of the period's transactions are compared in, for
+   * ranking only. Equal to `owedChange` when no exchange rate is known.
+   */
+  comparableChange: number;
 }
 
 /**
@@ -37,10 +42,9 @@ export function toPeriodTransaction(
 ): PeriodTransaction | null {
   const cashImpact = calculateActivityCashImpact(activity, isCreditCard);
   if (cashImpact === 0) return null;
-  const date = typeof activity.date === "string" ? activity.date : activity.date.toISOString();
   return {
     id: activity.id,
-    date,
+    date: activity.date,
     description:
       activity.description?.trim() ||
       activity.comment?.trim() ||
@@ -48,7 +52,29 @@ export function toPeriodTransaction(
       activity.activityType,
     owedChange: -cashImpact,
     currency: activity.currency,
+    comparableChange: -cashImpact,
   };
+}
+
+/**
+ * Sets `comparableChange` when the transactions are in several currencies, with one rate per
+ * currency (that of `date`), so their sizes can be compared. A failed lookup keeps the native
+ * amounts: it only affects which rows the preview picks.
+ */
+export async function withComparableChanges(
+  transactions: PeriodTransaction[],
+  date: string,
+): Promise<PeriodTransaction[]> {
+  const [target, ...others] = new Set(transactions.map((transaction) => transaction.currency));
+  if (others.length === 0) return transactions;
+  const rates = await getExchangeRatesForDates(
+    others.map((fromCurrency) => ({ fromCurrency, toCurrency: target, date })),
+  ).catch(() => []);
+  const rateByCurrency = new Map(rates.map(({ fromCurrency, rate }) => [fromCurrency, rate]));
+  return transactions.map((transaction) => ({
+    ...transaction,
+    comparableChange: transaction.owedChange * (rateByCurrency.get(transaction.currency) ?? 1),
+  }));
 }
 
 /**
@@ -84,21 +110,22 @@ export function usePeriodTransactions(
         activities.push(...response.data);
         if (response.data.length < PAGE_SIZE) break;
       }
-      return activities
+      const transactions = activities
         .map((activity) => toPeriodTransaction(activity, isCreditCard))
         .filter((transaction): transaction is PeriodTransaction => transaction !== null);
+      return withComparableChanges(transactions, dateTo ?? formatDateISO(new Date()));
     },
     enabled: Boolean(accountId),
   });
 }
 
-/** The largest transactions by size, for a short preview. */
+/** The largest transactions by size in a common currency, for a short preview. */
 export function largestTransactions(
   transactions: PeriodTransaction[],
   limit: number,
 ): PeriodTransaction[] {
   return [...transactions]
-    .sort((a, b) => Math.abs(b.owedChange) - Math.abs(a.owedChange))
+    .sort((a, b) => Math.abs(b.comparableChange) - Math.abs(a.comparableChange))
     .slice(0, limit);
 }
 
@@ -120,9 +147,7 @@ export function TransactionRow({ transaction }: { transaction: PeriodTransaction
           {formatDateTime(transaction.date, dateFormatting, appTimezone).date}
         </p>
       </div>
-      <span
-        className={`shrink-0 text-sm tabular-nums ${isCharge ? "text-destructive" : "text-success"}`}
-      >
+      <span className={`shrink-0 text-sm tabular-nums ${isCharge ? "text-loss" : "text-gain"}`}>
         {isCharge ? "+" : "−"}
         <PrivacyAmount value={Math.abs(transaction.owedChange)} currency={transaction.currency} />
       </span>

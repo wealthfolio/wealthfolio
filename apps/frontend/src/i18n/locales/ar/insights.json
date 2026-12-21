@@ -213,10 +213,17 @@
       "other_holdings_few": "{{count}} حيازات أصغر",
       "other_holdings_many": "{{count}} حيازة أصغر",
       "other_holdings_other": "{{count}} حيازة أصغر",
+      "other_accounts_zero": "{{count}} حساب أصغر",
+      "other_accounts_one": "حساب أصغر واحد",
+      "other_accounts_two": "حسابان أصغر",
+      "other_accounts_few": "{{count}} حسابات أصغر",
+      "other_accounts_many": "{{count}} حسابًا أصغر",
+      "other_accounts_other": "{{count}} حساب أصغر",
       "unattributed": "أخرى",
       "node_aria": "{{name}} — {{amount}}"
     },
     "back_to_period_end": "العودة إلى نهاية الفترة",
+    "investments_as_of_today": "الحيازات كما هي اليوم. التفاصيل مقيّمة بتاريخ {{date}}.",
     "row_preview": {
       "largest_transactions": "أكبر المعاملات في هذه الفترة",
       "largest_items": "أكبر البنود",

@@ -228,7 +228,7 @@ function activity(activityType: ActivityType): Partial<ActivityDetails> {
     activityType,
     accountId: "acc_1",
     currency: "USD",
-    date: new Date("2026-01-15T00:00:00Z"),
+    date: "2026-01-15T00:00:00Z",
   };
 }
 
@@ -394,7 +394,7 @@ describe("mobile linked transfer edits", () => {
             transferInId: "pair-in",
             sourceRecordId: "provider-record",
             sourceGroupId: "wf-transfer-pair",
-            date: new Date("2026-01-18T00:00:00Z"),
+            date: "2026-01-18T00:00:00Z",
             comment: "Original reference",
           }}
         />,
@@ -751,7 +751,7 @@ describe("saved charges on a phone edit", () => {
           fee: "5",
           transferOutId: "pair-out",
           transferInId: "pair-in",
-          date: new Date("2026-01-18T00:00:00Z"),
+          date: "2026-01-18T00:00:00Z",
         }}
       />,
     );

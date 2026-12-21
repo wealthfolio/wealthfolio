@@ -1,17 +1,17 @@
 import { render, screen } from "@/test/render";
-import type { Account } from "@/lib/types";
+import type { Account, Institution } from "@/lib/types";
 import { MemoryRouter } from "react-router-dom";
 import { describe, expect, it, vi } from "vitest";
 import { AccountItem } from "./account-item";
 
-const useAccountImage = vi.hoisted(() => vi.fn());
+const useAccountImage = vi.hoisted(() => vi.fn(() => ({})));
 vi.mock("@/lib/entity-image-registry", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/entity-image-registry")>()),
   useAccountImage,
 }));
 vi.mock("react-i18next", () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
 
-function renderItem(overrides: Partial<Account> = {}) {
+function renderItem(overrides: Partial<Account> = {}, platform?: Institution) {
   const account = {
     id: "acc-1",
     name: "Checking",
@@ -28,6 +28,7 @@ function renderItem(overrides: Partial<Account> = {}) {
     <MemoryRouter>
       <AccountItem
         account={account}
+        platform={platform}
         onEdit={vi.fn()}
         onDelete={vi.fn()}
         onArchive={vi.fn()}
@@ -41,6 +42,37 @@ describe("AccountItem logo", () => {
   it("looks up the linked institution's upload without the institution list", () => {
     renderItem({ platformId: "bank-1" });
     expect(useAccountImage).toHaveBeenCalledWith("acc-1", "bank-1");
+  });
+
+  it("shows the broker's logo for a manual account linked to it", async () => {
+    vi.stubGlobal(
+      "Image",
+      class {
+        onload?: () => void;
+        set src(_value: string) {
+          queueMicrotask(() => this.onload?.());
+        }
+      },
+    );
+    try {
+      renderItem(
+        { platformId: "IBKR" },
+        {
+          id: "IBKR",
+          name: "Interactive Brokers",
+          url: "",
+          externalId: "x",
+          kind: "BROKERAGE",
+          logoUrl: "https://logos.test/ibkr.png",
+        },
+      );
+      expect(await screen.findByRole("img", { name: "Interactive Brokers" })).toHaveAttribute(
+        "src",
+        "https://logos.test/ibkr.png",
+      );
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });
 

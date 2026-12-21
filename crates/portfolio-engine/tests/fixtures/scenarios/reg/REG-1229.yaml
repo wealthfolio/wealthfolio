@@ -8,9 +8,9 @@ intent: >
   BY DESIGN; the transfer merely unmasks that the position was never funded
   by a contribution. The external transfer is priced at the transfer-day quote
   (2 x 60 = 120 QUOTE_DERIVED_MARKET_VALUE outflow) while the disposal is
-  recorded at basis (P&L 0), so the 20 of unrealized gain that leaves with
-  the shares is not attributed anywhere and the attribution residual warning
-  fires. Pins cash buckets (USD 0 stays as a bucket) and the portfolio view.
+  recorded at basis (P&L 0). Performance includes the 20 of appreciation
+  earned on the shares before they left. Pins cash buckets (USD 0 stays as
+  a bucket) and the portfolio view.
 policy:
   base_currency: USD
   timezone: UTC
@@ -56,6 +56,5 @@ expected_notes: >
   10 x 2^16) -> warning "IRR unavailable: solver did not converge.", irr
   null. Attribution (inception): contributions 0, distributions 120, income
   100 (the DRIP on the inception day counts against an inception baseline),
-  realized 0, unrealized 0; summary amount 100. Quality stays partial: the
-  transfer-out is valued at market (120) while its disposal is at basis
-  (100), so the 20 earned before the transfer is not attributed yet.
+  realized 0 and unrealized 20 give a gain of 120. The return has no
+  contributed capital. The transfer leaves no unexplained amount.
