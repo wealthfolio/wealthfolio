@@ -154,6 +154,7 @@
       "value": "القيمة"
     },
     "category_sheet": {
+      "borrowing_note": "النقد في هذا الحساب أقل من الصفر. إن لم تكن قد اقترضته، فقد يكون هناك إيداع مفقود.",
       "items": "العناصر",
       "over_period": "خلال {{period}}",
       "trend_period": "الاتجاه · {{period}}",

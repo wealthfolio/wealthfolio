@@ -340,51 +340,6 @@ impl ValuationRepositoryTrait for ValuationRepository {
         &self,
         input_account_ids: &[String],
     ) -> Result<Vec<NegativeBalanceInfo>> {
-        self.first_negative_dates(input_account_ids, false)
-    }
-
-    fn get_accounts_with_negative_cash(
-        &self,
-        input_account_ids: &[String],
-    ) -> Result<Vec<NegativeBalanceInfo>> {
-        self.first_negative_dates(input_account_ids, true)
-    }
-
-    fn get_valuations_on_date(
-        &self,
-        input_account_ids: &[String],
-        input_date: NaiveDate,
-    ) -> Result<Vec<DailyAccountValuation>> {
-        if input_account_ids.is_empty() {
-            return Ok(Vec::new()); // No need to query if the list is empty
-        }
-
-        let mut conn = get_connection(&self.pool)?;
-
-        let history_dbs = daily_account_valuation::table
-            .filter(account_id.eq_any(input_account_ids)) // Use eq_any for multiple IDs
-            .filter(valuation_date.eq(input_date)) // Filter by the specific date
-            .load::<DailyAccountValuationDB>(&mut conn)
-            .map_err(StorageError::from)?;
-
-        // Convert Vec<DailyAccountValuationDB> to Vec<DailyAccountValuation>
-        let history_records: Vec<DailyAccountValuation> = history_dbs
-            .into_iter()
-            .map(DailyAccountValuation::from)
-            .collect();
-
-        Ok(history_records)
-    }
-}
-
-impl ValuationRepository {
-    /// Per account, the first valuation day with negative cash (`cash_only`) or with
-    /// negative cash or total value.
-    fn first_negative_dates(
-        &self,
-        input_account_ids: &[String],
-        cash_only: bool,
-    ) -> Result<Vec<NegativeBalanceInfo>> {
         if input_account_ids.is_empty() {
             return Ok(Vec::new());
         }
@@ -394,29 +349,15 @@ impl ValuationRepository {
             .map(|_| "?")
             .collect::<Vec<&str>>()
             .join(", ");
-        // Borrowing counts only on days valued in full: an unavailable day may be missing
-        // cash it could not convert. Like ValuationStatus::from_code, any code not known to
-        // be available reads as unavailable. SQLite's TRIM alone takes only spaces, so it is
-        // given every character str::trim removes. The base status is the one every row has;
-        // value_status is set for foreign accounts only.
-        let negative_condition = if cash_only {
-            "CAST(cash_balance AS REAL) < 0 \
-             AND UPPER(TRIM(value_status_base, \
-             char(9, 10, 11, 12, 13, 32, 133, 160, 5760, 8192, 8193, 8194, 8195, 8196, 8197, \
-             8198, 8199, 8200, 8201, 8202, 8232, 8233, 8239, 8287, 12288))) IN \
-             ('COMPLETE', 'PARTIAL_UNPRICED', 'PARTIAL_MISSING_QUOTE', 'PARTIAL_MISSING_VALUE')"
-        } else {
-            "CAST(cash_balance AS REAL) < 0 OR CAST(total_value AS REAL) < 0"
-        };
         // SQLite returns non-aggregated columns from the row that determines MIN().
         let sql = format!(
             "SELECT account_id, MIN(valuation_date) AS first_negative_date, \
              cash_balance, total_value, account_currency \
              FROM daily_account_valuation \
-             WHERE ({}) \
+             WHERE (CAST(cash_balance AS REAL) < 0 OR CAST(total_value AS REAL) < 0) \
              AND account_id IN ({}) \
              GROUP BY account_id",
-            negative_condition, placeholders
+            placeholders
         );
         let mut query_builder = sql_query(sql).into_boxed::<Sqlite>();
         for acc_id in input_account_ids {
@@ -454,6 +395,32 @@ impl ValuationRepository {
             })
             .collect();
         Ok(result)
+    }
+
+    fn get_valuations_on_date(
+        &self,
+        input_account_ids: &[String],
+        input_date: NaiveDate,
+    ) -> Result<Vec<DailyAccountValuation>> {
+        if input_account_ids.is_empty() {
+            return Ok(Vec::new()); // No need to query if the list is empty
+        }
+
+        let mut conn = get_connection(&self.pool)?;
+
+        let history_dbs = daily_account_valuation::table
+            .filter(account_id.eq_any(input_account_ids)) // Use eq_any for multiple IDs
+            .filter(valuation_date.eq(input_date)) // Filter by the specific date
+            .load::<DailyAccountValuationDB>(&mut conn)
+            .map_err(StorageError::from)?;
+
+        // Convert Vec<DailyAccountValuationDB> to Vec<DailyAccountValuation>
+        let history_records: Vec<DailyAccountValuation> = history_dbs
+            .into_iter()
+            .map(DailyAccountValuation::from)
+            .collect();
+
+        Ok(history_records)
     }
 }
 
@@ -647,133 +614,5 @@ mod tests {
                 ("unfunded_buy", date(2), Decimal::from(-1000), Decimal::ZERO),
             ]
         );
-    }
-
-    #[tokio::test]
-    async fn negative_cash_skips_short_positions_and_unavailable_days() {
-        std::env::set_var("CONNECT_API_URL", "http://test.local");
-        let dir = TestDir::new();
-        let db_path = dir.path().join("test.db").to_string_lossy().to_string();
-        run_migrations(&db_path).unwrap();
-        let pool = create_pool(&db_path).unwrap();
-        let writer = spawn_writer((*pool).clone()).unwrap();
-        let mut conn = get_connection(&pool).unwrap();
-        for account in ["margin", "short"] {
-            sql_query(format!(
-                "INSERT INTO accounts (id, name, account_type, currency, is_default, is_active, \
-                 created_at, updated_at, tracking_mode, is_archived) \
-                 VALUES ('{account}', '{account}', 'SECURITIES', 'USD', 0, 1, datetime('now'), \
-                 datetime('now'), 'TRANSACTIONS', 0)"
-            ))
-            .execute(&mut conn)
-            .unwrap();
-        }
-        let repository = ValuationRepository::new(pool.clone(), writer);
-        repository
-            .replace_valuations_for_account(
-                "margin",
-                None,
-                &[
-                    DailyAccountValuation {
-                        value_status: ValuationStatus::Unavailable,
-                        ..valuation("margin", 1, -10, 500)
-                    },
-                    valuation("margin", 2, 0, 500),
-                    valuation("margin", 3, -300, 900),
-                    valuation("margin", 4, -200, 900),
-                ],
-            )
-            .await
-            .unwrap();
-        repository
-            .replace_valuations_for_account("short", None, &[valuation("short", 1, 300, -50)])
-            .await
-            .unwrap();
-
-        let found = repository
-            .get_accounts_with_negative_cash(&["margin".to_string(), "short".to_string()])
-            .unwrap();
-
-        let summary: Vec<_> = found
-            .iter()
-            .map(|info| {
-                (
-                    info.account_id.as_str(),
-                    info.first_negative_date,
-                    info.cash_balance,
-                )
-            })
-            .collect();
-        assert_eq!(summary, vec![("margin", date(3), Decimal::from(-300))]);
-    }
-
-    #[tokio::test]
-    async fn negative_cash_reads_status_codes_like_the_model() {
-        std::env::set_var("CONNECT_API_URL", "http://test.local");
-        let dir = TestDir::new();
-        let db_path = dir.path().join("test.db").to_string_lossy().to_string();
-        run_migrations(&db_path).unwrap();
-        let pool = create_pool(&db_path).unwrap();
-        let writer = spawn_writer((*pool).clone()).unwrap();
-        let mut conn = get_connection(&pool).unwrap();
-        let repository = ValuationRepository::new(pool.clone(), writer);
-        let codes = [
-            "COMPLETE",
-            " complete\n",
-            "\u{000B}COMPLETE\u{000B}",
-            "\u{000C}\u{0085}\u{00A0}COMPLETE\u{2003}\u{3000}",
-            "PARTIAL_UNPRICED",
-            "partial_missing_quote",
-            "PARTIAL_MISSING_VALUE",
-            "UNAVAILABLE",
-            " unavailable ",
-            "MISSING_QUOTE",
-            "MISSING_VALUE",
-            "MISSING_FX",
-            "SOMETHING_NEW",
-            "",
-        ];
-        // Every character str::trim removes, one by one.
-        let padded: Vec<String> = (0..=char::MAX as u32)
-            .filter_map(char::from_u32)
-            .filter(|c| c.is_whitespace())
-            .map(|c| format!("{c}COMPLETE{c}"))
-            .collect();
-        let codes = codes.into_iter().chain(padded.iter().map(String::as_str));
-        for (index, code) in codes.enumerate() {
-            let account = format!("account-{index}");
-            sql_query(format!(
-                "INSERT INTO accounts (id, name, account_type, currency, is_default, is_active, \
-                 created_at, updated_at, tracking_mode, is_archived) \
-                 VALUES ('{account}', '{account}', 'SECURITIES', 'USD', 0, 1, datetime('now'), \
-                 datetime('now'), 'TRANSACTIONS', 0)"
-            ))
-            .execute(&mut conn)
-            .unwrap();
-            repository
-                .replace_valuations_for_account(
-                    &account,
-                    None,
-                    &[valuation(&account, 1, -100, 500)],
-                )
-                .await
-                .unwrap();
-            sql_query(
-                "UPDATE daily_account_valuation SET value_status_base = ? WHERE account_id = ?",
-            )
-            .bind::<Text, _>(code)
-            .bind::<Text, _>(&account)
-            .execute(&mut conn)
-            .unwrap();
-
-            let found = repository
-                .get_accounts_with_negative_cash(std::slice::from_ref(&account))
-                .unwrap();
-            assert_eq!(
-                found.len() == 1,
-                ValuationStatus::from_code(code) != ValuationStatus::Unavailable,
-                "status code {code:?}"
-            );
-        }
     }
 }
