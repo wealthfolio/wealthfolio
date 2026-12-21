@@ -2,10 +2,15 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, renderHook, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { BackendError } from "@/lib/backend-error";
+import { useCalculatePerformanceHistory } from "@/pages/performance/hooks/use-performance-data";
+import { usePerformanceSummary } from "@/pages/performance/hooks/use-performance-summary";
 import { QueryKeys } from "@/lib/query-keys";
 import useGlobalEventListener from "./use-global-event-listener";
 
 const mocks = vi.hoisted(() => ({
+  calculatePerformanceHistory: vi.fn(),
+  calculatePerformanceSummary: vi.fn(),
   updatePortfolio: vi.fn(),
   getAccounts: vi.fn(async (): Promise<unknown[]> => []),
   error: vi.fn(),
@@ -29,6 +34,8 @@ vi.mock("@/adapters", () => {
       return vi.fn();
     });
   return {
+    calculatePerformanceHistory: mocks.calculatePerformanceHistory,
+    calculatePerformanceSummary: mocks.calculatePerformanceSummary,
     isTauri: false,
     updatePortfolio: mocks.updatePortfolio,
     getAccounts: mocks.getAccounts,
@@ -96,6 +103,40 @@ describe("day-advance recovery through the existing portfolio job", () => {
     vi.clearAllMocks();
     mocks.listeners.clear();
     mocks.updatePortfolio.mockResolvedValue(undefined);
+  });
+
+  it("refreshes uncached account reads when completion beats the pending responses", async () => {
+    const { client } = await setup();
+    let rejectFirst!: (error: Error) => void;
+    const first = new Promise<never>((_, reject) => {
+      rejectFirst = reject;
+    });
+    const fresh = { scope: { id: "acc-1", currency: "EUR" } };
+    mocks.calculatePerformanceHistory.mockReturnValueOnce(first).mockResolvedValue(fresh);
+    mocks.calculatePerformanceSummary.mockReturnValueOnce(first).mockResolvedValue(fresh);
+    const { result } = renderHook(
+      () => ({
+        history: useCalculatePerformanceHistory({
+          selectedItems: [{ id: "acc-1", type: "account", name: "Brokerage" }],
+          dateRange: { from: new Date(2026, 2, 1), to: new Date(2026, 2, 10) },
+          reportingCurrency: "account",
+        }),
+        summary: usePerformanceSummary({ itemId: "acc-1", reportingCurrency: "account" }),
+      }),
+      {
+        wrapper: ({ children }) => (
+          <QueryClientProvider client={client}>{children}</QueryClientProvider>
+        ),
+      },
+    );
+    expect(mocks.calculatePerformanceHistory).toHaveBeenCalledTimes(1);
+    expect(mocks.calculatePerformanceSummary).toHaveBeenCalledTimes(1);
+    fire("listenPortfolioUpdateComplete");
+    rejectFirst(new BackendError("ACCOUNT_PERFORMANCE_PENDING"));
+    await waitFor(() => {
+      expect(result.current.history.queries[0].data).toEqual(fresh);
+      expect(result.current.summary.data).toEqual(fresh);
+    });
   });
 
   it("requests one update across holdings and asset reads, then can advance another day", async () => {

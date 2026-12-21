@@ -1,6 +1,7 @@
 import React from "react";
 import { useTranslation } from "react-i18next";
 
+import { ExpandablePercent } from "@/components/expandable-percent";
 import { useBalancePrivacy } from "@/hooks/use-balance-privacy";
 import {
   AmountDisplay,
@@ -268,7 +269,9 @@ const AssetDetailCard: React.FC<AssetDetailProps> = ({ assetData, className }) =
                           </span>
                         )}
                         {percent != null && (
-                          <GainPercent variant="badge" value={percent} className="text-xs" />
+                          <ExpandablePercent value={percent} signDisplay="exceptZero">
+                            <GainPercent variant="badge" value={percent} className="text-xs" />
+                          </ExpandablePercent>
                         )}
                       </>
                     )}

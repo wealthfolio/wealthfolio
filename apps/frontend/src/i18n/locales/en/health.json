@@ -1,4 +1,138 @@
 {
+  "diagnostics": {
+    "invalid_symbol_or_provider": {
+      "title": "Symbol or provider problem",
+      "explanation": "These assets have never returned a quote, which usually means the symbol is unresolved or the configured data provider can't price them. Check the symbol and provider in Market Data settings."
+    },
+    "quote_sync_failed": {
+      "title": "Price sync failing",
+      "explanation": "These assets have failed to sync a quote. This may be a temporary provider issue, or the symbol/provider may need correcting."
+    },
+    "preferred_provider_turned_off": {
+      "title": "{{provider}} is turned off",
+      "explanation": "Price sync failed. The preferred provider, {{provider}}, is currently turned off. Turn it on under Add provider in Market data settings, then retry."
+    },
+    "price_missing_manual_valuation": {
+      "title": "Missing manual valuation",
+      "explanation": "These are manual/custom holdings with no manual valuation entered, so their market value can't be determined until you add a price."
+    },
+    "price_missing_market_quote": {
+      "title": "No market price",
+      "explanation": "These holdings have no market price on record. Until one is available a holding is valued at its cost; an option contract, a holding without a cost, or one whose cost has no exchange rate is left out. The symbol may be unresolved or the data provider has no data."
+    },
+    "stale_market_quote_outdated": {
+      "title": "Outdated price",
+      "explanation": "These prices are several days old, so portfolio value for the affected holdings may be inaccurate until they are refreshed."
+    },
+    "stale_market_quote_warning": {
+      "title": "Price update needed",
+      "explanation": "These prices haven't been refreshed recently; portfolio value for the affected holdings may drift until they are synced."
+    },
+    "stale_manual_valuation": {
+      "title": "Valuation not updated",
+      "explanation": "These values were entered by hand and haven't been updated in over {{days}} days, so net worth may not reflect what they are worth today."
+    },
+    "fx_missing_rate": {
+      "title": "Missing exchange rate",
+      "explanation": "No exchange rate is on record for these currency pairs, so holdings in those currencies can't be converted to your base currency."
+    },
+    "stale_fx_rate_outdated": {
+      "title": "Outdated exchange rate",
+      "explanation": "These exchange rates are out of date, so currency conversions for the affected holdings may be inaccurate."
+    },
+    "stale_fx_rate_warning": {
+      "title": "Exchange rate update needed",
+      "explanation": "These exchange rates haven't been refreshed recently; conversions for the affected holdings may drift until they are updated."
+    },
+    "missing_asset_class": {
+      "title": "Missing asset class",
+      "explanation": "These holdings do not have an asset class assigned, so allocation charts and analytics are incomplete."
+    },
+    "missing_sector": {
+      "title": "Missing sector",
+      "explanation": "These holdings do not have a sector assigned, so allocation charts and analytics are incomplete."
+    },
+    "missing_country": {
+      "title": "Missing country",
+      "explanation": "These holdings do not have a country assigned, so allocation charts and analytics are incomplete."
+    },
+    "missing_classification": {
+      "title": "Missing classification",
+      "explanation": "These holdings do not have a classification assigned, so allocation charts and analytics are incomplete."
+    },
+    "legacy_classification_migration": {
+      "title": "Legacy classification data",
+      "explanation": "These assets still use the previous sector/country fields. Migrate them to the taxonomy system to keep allocation reporting consistent."
+    },
+    "invalid_transfer_group": {
+      "title": "Transfer needs review",
+      "explanation": "This transfer is missing the other side of the move. Match the two transactions if it moved between your accounts, or mark it external if money entered or left your portfolio."
+    },
+    "option_expiry_without_contract": {
+      "title": "Expiries to link",
+      "explanation": "Each row shows the contract the expiry moves to and the units it ends. Open a row without one to choose the contract yourself."
+    },
+    "invalid_activity_date": {
+      "title": "Why these activities were skipped",
+      "explanation": "The account's existing portfolio history remains unchanged until these source activities are corrected."
+    },
+    "invalid_holdings_date_malformed": {
+      "title": "Why this holdings entry was skipped",
+      "explanation": "This source holdings entry has a malformed stored date, so it cannot be included in holdings and valuation calculations."
+    },
+    "invalid_holdings_date_unsupported": {
+      "title": "Why this holdings entry was skipped",
+      "explanation": "This source holdings entry is outside the supported portfolio-history range, so it is excluded from holdings and valuation calculations."
+    },
+    "cash_account_went_negative": {
+      "title": "Balance went below zero",
+      "explanation": "This may be a normal overdraft. If not, add the missing deposit or transfer, dated on or before this day."
+    },
+    "cash_went_negative": {
+      "title": "Cash went below zero",
+      "explanation": "A buy or withdrawal used more cash than the account held, so returns for this account can be wrong. Add the deposit or transfer in that paid for it, dated on or before this day."
+    },
+    "holdings_went_negative": {
+      "title": "Holdings went below zero",
+      "explanation": "A sell or transfer out has no matching buy, so the account holds a negative position. Add the missing buy or transfer in, dated on or before this day."
+    },
+    "cash_and_holdings_went_negative": {
+      "title": "Cash and holdings went below zero",
+      "explanation": "Activities on this day used cash and shares the account didn't have. Add the missing deposits, buys or transfers, dated on or before this day."
+    },
+    "transfer_date_needs_review": {
+      "title": "Transfer needs review",
+      "explanation": "Review the transfers on this date. Match the two transactions if money moved between your accounts, or mark it external if money entered or left your portfolio."
+    },
+    "valuation_missing_market_quote": {
+      "title": "No price to use",
+      "explanation": "There's no price to use on or before the affected dates, and prices of 0 don't count. The symbol may be wrong, or the price may be too small for the provider to report. On those dates, this holding is valued at its cost if possible. It's left out if it's an option, or has no cost or no exchange rate for it. Check the symbol and refetch prices on the asset page. If that doesn't help, switch to manual pricing and add a price."
+    },
+    "valuation_missing_manual_valuation": {
+      "title": "No price to use",
+      "explanation": "There's no price to use on or before the affected dates, and prices of 0 don't count. On those dates, this holding is valued at its cost if possible. It's left out if it's an option, or has no cost or no exchange rate for it. Add a price above 0 for the first affected date or an earlier one."
+    },
+    "valuation_missing_fx_rate": {
+      "title": "No exchange rate",
+      "explanation": "An exchange rate is missing, so this holding cannot be converted to your base currency."
+    },
+    "unavailable_valuation": {
+      "title": "Account value is missing",
+      "explanation": "This account could not be valued on the affected date. Wealthfolio hides returns for that period instead of showing a misleading number."
+    },
+    "incomplete_valuation": {
+      "title": "Holding value needs review",
+      "explanation": "At least one holding could not be valued on the affected date. Add the missing price or value to restore complete returns."
+    },
+    "incomplete_basis_activity": {
+      "title": "Missing purchase price",
+      "explanation": "This transaction has no price, so Wealthfolio cannot calculate what you paid or your gain/loss. Add the price you paid. If the shares were free, record them as a Transfer In."
+    },
+    "incomplete_basis_snapshot": {
+      "title": "Missing cost basis",
+      "explanation": "This holding has no cost basis, so Wealthfolio cannot calculate gain/loss. Add what you paid in the holdings entry."
+    }
+  },
   "issues": {
     "price_manual_valuation_missing": {
       "title_one": "Missing manual valuation for {{symbol}}",
@@ -33,7 +167,7 @@
     "fx_stale_error": {
       "title_one": "Outdated exchange rate",
       "title_other": "Outdated exchange rates for {{count}} currencies",
-      "message": "Some exchange rates haven't been updated in over 3 days. Currency conversions may be inaccurate."
+      "message": "Some exchange rates haven't been updated recently. Currency conversions may be inaccurate."
     },
     "fx_stale_warning": {
       "title_one": "Exchange rate update needed",
@@ -79,6 +213,11 @@
       "title_one": "Cash account had a negative balance",
       "title_other": "{{count}} cash accounts had a negative balance",
       "message": "One or more cash accounts show a negative balance in their history. This may be a normal bank overdraft or a missing deposit entry."
+    },
+    "data_missing_activity_currency": {
+      "title_one": "Transaction has no currency",
+      "title_other": "{{count}} transactions have no currency",
+      "message": "Some transactions were saved without a currency, so they can't be converted to your base currency and account values fail to calculate. Open each transaction and set its currency — usually the account's own currency."
     },
     "data_missing_lot_disposal_for_sell": {
       "title_one": "Sale missing cost-basis match",

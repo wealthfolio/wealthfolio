@@ -38,7 +38,6 @@ export type {
   CreateAgentAccessTokenInput,
   CreatedAgentAccessToken,
   DataExportResult,
-  EphemeralKeyPair,
   EventCallback,
   ExtractedAddon,
   FunctionPermission,
@@ -312,25 +311,27 @@ export {
 } from "../shared/entity-images";
 
 // Institution Commands
-export { createInstitution, getInstitutions } from "../shared/institutions";
+export {
+  createInstitution,
+  deleteInstitution,
+  getInstitutions,
+  renameInstitution,
+} from "../shared/institutions";
 
 // Connect Commands (Broker + Device Sync + Auth)
 export {
   approveDeviceSyncRestore,
-  approvePairing,
   beginPairingRestore,
   cancelDeviceSyncRestore,
-  cancelPairing,
-  claimPairing,
+  cancelPairingSession,
+  claimPairingSession,
   clearDeviceSyncData,
   clearSyncSession,
   getSyncSessionStatus,
-  completePairing,
   completePairingWithTransfer,
-  confirmPairing,
-  createPairing,
   deleteDevice,
   deviceSyncCancelSnapshotUpload,
+  getDeviceSyncIdentityStatus,
   getDeviceSyncReport,
   dismissDeviceSyncUnresolved,
   retryDeviceSyncUnresolved,
@@ -345,8 +346,6 @@ export {
   getDeviceSyncState,
   getImportRuns,
   getPairingSourceStatus,
-  getPairing,
-  getPairingMessages,
   getSubscriptionPlans,
   getSubscriptionPlansPublic,
   getSyncedAccounts,
@@ -354,6 +353,8 @@ export {
   getUserInfo,
   listBrokerAccounts,
   listBrokerConnections,
+  pollPairingKeys,
+  pollPairingSession,
   postLoginBootstrap,
   listDevices,
   reinitializeDeviceSync,
@@ -362,6 +363,7 @@ export {
   retryDeviceSyncRestore,
   revokeDevice,
   startDeviceSyncRestore,
+  startPairingSession,
   storeSyncSession,
   syncBrokerData,
   syncTriggerCycle,
@@ -554,22 +556,6 @@ export {
   runRetirementSorr,
   runRetirementStressTests,
 } from "./fire-planner";
-
-// Crypto Commands (web stubs - not available in web mode)
-export {
-  syncComputeSas,
-  syncComputeSharedSecret,
-  syncDecrypt,
-  syncDeriveDek,
-  syncDeriveSessionKey,
-  syncEncrypt,
-  syncGenerateDeviceId,
-  syncGenerateKeypair,
-  syncGeneratePairingCode,
-  syncGenerateRootKey,
-  syncHashPairingCode,
-  syncHmacSha256,
-} from "./crypto";
 
 export {
   cloudBackupAction,

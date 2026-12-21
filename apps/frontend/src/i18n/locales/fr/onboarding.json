@@ -17,7 +17,7 @@
           "priceBased": "Performance basée sur les cours",
           "fastSetup": "Configuration rapide et légère"
         },
-        "limit": "Limite : pas de TWR/TRI basé sur les transactions.",
+        "limit": "Limite : les rendements viennent de vos instantanés, donc pas de rendement pondéré par l'argent (MWR).",
         "note": "Remarque : nécessite de maintenir les positions à jour."
       },
       "transactions": {

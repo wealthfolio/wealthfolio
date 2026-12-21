@@ -37,6 +37,18 @@ describe("percentTicks", () => {
     expect(percentTicks([0, 100], 5).ticks.length).toBeLessThanOrEqual(6);
   });
 
+  // A nearly empty account that keeps earning compounds to returns this large. One
+  // tick per 10,000% then ran out of memory or threw "Invalid array length".
+  it.each([350, 1_000_000, 23_298_085_122_480])("covers a return of %d in a few ticks", (value) => {
+    for (const maxIntervals of [3, 5]) {
+      const { ticks, digits } = percentTicks([0, value], maxIntervals);
+      expect(ticks.length).toBeLessThanOrEqual(maxIntervals + 1);
+      expect(ticks[0]).toBe(0);
+      expect(ticks.at(-1)).toBeGreaterThanOrEqual(value);
+      expect(digits).toBe(0);
+    }
+  });
+
   it("returns the zero line alone for no values", () => {
     expect(percentTicks([], 5).ticks).toEqual([0]);
   });

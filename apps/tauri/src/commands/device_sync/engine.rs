@@ -43,8 +43,8 @@ pub(super) fn transport_err_permanent(message: String) -> TransportError {
 }
 
 use super::{
-    create_client, decrypt_sync_payload, encrypt_sync_payload, get_sync_identity_from_store,
-    persist_device_config_from_identity, sync_identity_can_run_background, SyncCycleResult,
+    create_client, get_sync_identity_from_store, persist_device_config_from_identity,
+    sync_identity_can_run_background, SyncCycleResult,
 };
 
 pub(super) struct TauriEnginePorts {
@@ -386,32 +386,6 @@ impl CredentialStore for TauriEnginePorts {
     async fn persist_device_config(&self, identity: &SyncIdentity, trust_state: &str) {
         let identity = Self::to_parent_identity(identity);
         persist_device_config_from_identity(self.context.as_ref(), &identity, trust_state).await;
-    }
-
-    fn encrypt_sync_payload(
-        &self,
-        plaintext_payload: &str,
-        identity: &SyncIdentity,
-        payload_key_version: i32,
-    ) -> Result<String, String> {
-        encrypt_sync_payload(
-            plaintext_payload,
-            &Self::to_parent_identity(identity),
-            payload_key_version,
-        )
-    }
-
-    fn decrypt_sync_payload(
-        &self,
-        encrypted_payload: &str,
-        identity: &SyncIdentity,
-        payload_key_version: i32,
-    ) -> Result<String, String> {
-        decrypt_sync_payload(
-            encrypted_payload,
-            &Self::to_parent_identity(identity),
-            payload_key_version,
-        )
     }
 }
 

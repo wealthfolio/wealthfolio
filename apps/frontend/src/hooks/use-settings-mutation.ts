@@ -17,6 +17,7 @@ const appearanceKeys = new Set([
   "textSize",
   "menuBarVisible",
   "defaultReturnMetric",
+  "accountOrder",
 ]);
 
 const UPDATE_SETTINGS_KEY = [QueryKeys.SETTINGS, "update"];

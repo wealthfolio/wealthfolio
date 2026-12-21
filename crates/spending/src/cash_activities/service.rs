@@ -2253,6 +2253,10 @@ mod tests {
 
     use super::*;
     use crate::activity_assignments::NewActivityTaxonomyAssignment;
+    use crate::budget::model::{
+        BudgetGroup, BudgetGroupAssignment, BudgetRolloverSetting, BudgetTarget, NewBudgetGroup,
+        NewBudgetGroupAssignment, NewBudgetRolloverSetting, NewBudgetTarget, UpdateBudgetGroup,
+    };
     use crate::events::{Event, EventType, NewEvent, NewEventType, UpdateEvent};
     use crate::settings::{
         SpendingSettingsRepositoryTrait, SETTING_KEY_ACCOUNT_IDS, SETTING_KEY_ENABLED,
@@ -4785,6 +4789,238 @@ mod tests {
         } else {
             assert!(category.is_ok());
         }
+    }
+
+    #[tokio::test]
+    async fn monthly_report_ignores_voids_in_both_windows_and_card_counterparts() {
+        let march = "2024-03-15T12:00:00Z";
+        let feb = "2024-02-20T12:00:00Z";
+        let charge = dated_leg("charge", "WITHDRAWAL", 25, None, "account-1", march);
+        let mut duplicate = dated_leg("duplicate", "WITHDRAWAL", 25, None, "account-1", march);
+        duplicate.status = ActivityStatus::Void;
+        let mut prior = dated_leg("prior", "WITHDRAWAL", 50, None, "account-1", feb);
+        prior.status = ActivityStatus::Void;
+        let out = dated_leg("out", "TRANSFER_OUT", 40, Some("pair"), "account-1", march);
+        // Outside Spending, this leg is only loaded by the liability group lookup.
+        let mut other = dated_leg("in", "TRANSFER_IN", 40, Some("pair"), "other-card", feb);
+        other.status = ActivityStatus::Void;
+
+        let (mut cash, assignments, _) =
+            make_service_with(vec![charge, duplicate, prior, out, other]);
+        cash.account_repo = Arc::new(MockAccountRepo {
+            accounts: vec![
+                account(account_types::CREDIT_CARD),
+                Account {
+                    id: "other-card".to_string(),
+                    ..account(account_types::CREDIT_CARD)
+                },
+            ],
+        });
+        let analytics = crate::analytics::AnalyticsService::new(
+            cash.activity_repo.clone(),
+            cash.account_repo.clone(),
+            assignments,
+            cash.splits.clone(),
+            cash.settings.clone(),
+            cash.taxonomy_service.clone(),
+            cash.events.clone(),
+            cash.fx.clone(),
+            cash.activity_events.clone(),
+            cash.payees.clone(),
+        );
+        let report = analytics
+            .monthly_report(
+                crate::analytics::ReportRequest {
+                    start_date: "2024-03-01T00:00:00Z".to_string(),
+                    end_date: "2024-03-31T23:59:59Z".to_string(),
+                    account_ids: None,
+                },
+                "UTC",
+                "USD",
+            )
+            .await
+            .unwrap();
+
+        assert_eq!(report.current.outflow, 25.0);
+        assert_eq!(report.current.saved, 40.0);
+        assert_eq!(report.current.net, -65.0);
+        assert_eq!(report.current.count, 2);
+        assert_eq!(report.prior.count, 0);
+        assert_eq!(report.by_day.len(), 1);
+        assert_eq!(report.by_day[0].outflow, 25.0);
+        assert_eq!(report.spending_breakdown.len(), 1);
+        assert_eq!(report.spending_breakdown[0].amount, 25.0);
+        assert_eq!(report.spending_breakdown[0].count, 1);
+    }
+
+    /// No budget set up: Insight and Budgets fall back to the default group.
+    struct EmptyBudgetRepo;
+
+    #[async_trait]
+    impl crate::budget::BudgetRepositoryTrait for EmptyBudgetRepo {
+        async fn apply_reviewed(
+            &self,
+            _: crate::budget::model::BudgetSnapshotState,
+            _: crate::budget::model::BudgetOperation,
+        ) -> Result<()> {
+            unimplemented!()
+        }
+        async fn list_groups(&self) -> Result<Vec<BudgetGroup>> {
+            Ok(Vec::new())
+        }
+        async fn create_group(&self, _: NewBudgetGroup) -> Result<BudgetGroup> {
+            unimplemented!()
+        }
+        async fn update_group(&self, _: &str, _: UpdateBudgetGroup) -> Result<BudgetGroup> {
+            unimplemented!()
+        }
+        async fn delete_group(&self, _: &str) -> Result<()> {
+            unimplemented!()
+        }
+        async fn delete_group_and_reassign(&self, _: &str, _: &str) -> Result<()> {
+            unimplemented!()
+        }
+        async fn upsert_system_groups(&self, _: Vec<NewBudgetGroup>) -> Result<Vec<BudgetGroup>> {
+            unimplemented!()
+        }
+        async fn reset_groups(&self) -> Result<()> {
+            unimplemented!()
+        }
+        async fn list_group_assignments(&self) -> Result<Vec<BudgetGroupAssignment>> {
+            Ok(Vec::new())
+        }
+        async fn upsert_group_assignment(
+            &self,
+            _: NewBudgetGroupAssignment,
+        ) -> Result<BudgetGroupAssignment> {
+            unimplemented!()
+        }
+        async fn upsert_group_assignments(
+            &self,
+            _: Vec<NewBudgetGroupAssignment>,
+        ) -> Result<Vec<BudgetGroupAssignment>> {
+            unimplemented!()
+        }
+        async fn upsert_system_group_assignments(
+            &self,
+            _: Vec<NewBudgetGroupAssignment>,
+        ) -> Result<Vec<BudgetGroupAssignment>> {
+            unimplemented!()
+        }
+        async fn list_targets(&self) -> Result<Vec<BudgetTarget>> {
+            Ok(Vec::new())
+        }
+        async fn upsert_target(&self, _: NewBudgetTarget) -> Result<BudgetTarget> {
+            unimplemented!()
+        }
+        async fn delete_target(&self, _: &str) -> Result<()> {
+            unimplemented!()
+        }
+        async fn list_rollover_settings(&self) -> Result<Vec<BudgetRolloverSetting>> {
+            Ok(Vec::new())
+        }
+        async fn upsert_rollover_setting(
+            &self,
+            _: NewBudgetRolloverSetting,
+        ) -> Result<BudgetRolloverSetting> {
+            unimplemented!()
+        }
+        async fn delete_rollover_setting(&self, _: &str) -> Result<()> {
+            unimplemented!()
+        }
+        async fn disable_category_rollovers(
+            &self,
+            _: &str,
+            _: &[String],
+        ) -> Result<Vec<BudgetRolloverSetting>> {
+            unimplemented!()
+        }
+        async fn copy_period_targets(
+            &self,
+            _: &str,
+            _: &str,
+            _: bool,
+        ) -> Result<Vec<BudgetTarget>> {
+            unimplemented!()
+        }
+    }
+
+    #[tokio::test]
+    async fn insight_and_budget_ignore_voids_and_voided_card_transfers() {
+        let march = "2024-03-15T12:00:00Z";
+        let charge = dated_leg("charge", "WITHDRAWAL", 25, None, "account-1", march);
+        let mut duplicate = dated_leg("duplicate", "WITHDRAWAL", 25, None, "account-1", march);
+        duplicate.status = ActivityStatus::Void;
+        // Voiding a linked transfer voids both legs; the other card is outside Spending.
+        let mut out = dated_leg("out", "TRANSFER_OUT", 40, Some("pair"), "account-1", march);
+        out.status = ActivityStatus::Void;
+        let mut other = dated_leg("in", "TRANSFER_IN", 40, Some("pair"), "other-card", march);
+        other.status = ActivityStatus::Void;
+
+        let (mut cash, assignments, _) = make_service_full(
+            vec![charge, duplicate, out, other],
+            MockFx::none(),
+            Vec::new(),
+            vec![spending_category("food", None)],
+        );
+        cash.account_repo = Arc::new(MockAccountRepo {
+            accounts: vec![
+                account(account_types::CREDIT_CARD),
+                Account {
+                    id: "other-card".to_string(),
+                    ..account(account_types::CREDIT_CARD)
+                },
+            ],
+        });
+        for id in ["charge", "duplicate"] {
+            cash.assign_category(id, SPENDING_TAXONOMY, "food")
+                .await
+                .unwrap();
+        }
+
+        let insight = crate::insight::InsightService::new(
+            Arc::new(EmptyBudgetRepo),
+            cash.activity_repo.clone(),
+            cash.account_repo.clone(),
+            assignments.clone(),
+            cash.splits.clone(),
+            cash.settings.clone(),
+            cash.taxonomy_service.clone(),
+            cash.fx.clone(),
+            cash.payees.clone(),
+        )
+        .compute(
+            crate::insight::SpendingInsightRequest {
+                start_date: "2024-03-01T00:00:00Z".to_string(),
+                end_date: "2024-03-31T23:59:59Z".to_string(),
+                compare_start_date: None,
+                compare_end_date: None,
+                account_ids: None,
+                payee_ids: None,
+                compare: None,
+            },
+            "USD",
+            "UTC",
+        )
+        .await
+        .unwrap();
+        assert_eq!(insight.headline.spent, 25.0);
+        assert_eq!(insight.headline.saved, 0.0);
+
+        let budget = crate::budget::BudgetService::new(
+            Arc::new(EmptyBudgetRepo),
+            cash.activity_repo.clone(),
+            cash.account_repo.clone(),
+            assignments,
+            cash.splits.clone(),
+            cash.settings.clone(),
+            cash.taxonomy_service.clone(),
+            cash.fx.clone(),
+        )
+        .get_readonly(Some("2024-03".to_string()), "USD", "UTC")
+        .await
+        .unwrap();
+        assert_eq!(budget.computed.totals.spending_actual, 25.0);
     }
 
     #[tokio::test]

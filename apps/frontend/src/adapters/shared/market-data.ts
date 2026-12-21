@@ -227,9 +227,9 @@ export interface FetchDividendsOptions {
 export const fetchDividends = async (
   symbol: string,
   options: FetchDividendsOptions = {},
-): Promise<{ amount: number; date: number }[]> => {
+): Promise<{ amount: number; date: number; currency?: string }[]> => {
   try {
-    return await invoke<{ amount: number; date: number }[]>("fetch_dividends", {
+    return await invoke<{ amount: number; date: number; currency?: string }[]>("fetch_dividends", {
       symbol,
       ...options,
     });

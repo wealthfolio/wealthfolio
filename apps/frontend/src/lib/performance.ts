@@ -1,4 +1,6 @@
+import { isValuationComplete } from "./valuation";
 import type {
+  AccountValuation,
   PerformanceResult,
   PerformanceReturnView,
   PerformanceReturnViewKey,
@@ -39,6 +41,19 @@ export function performancePeriodPnl(result: PerformanceResult | null | undefine
   return numberOrNull(result.summary.amount);
 }
 
+// Stored contributions carry lot cost. The engine prices shares at delivery.
+// Undefined means the account can only be valued locally. Null means the
+// performance query has no result yet, so keep the gain unavailable.
+export function accountAllTimeGain(
+  valuation: AccountValuation | null | undefined,
+  performance: PerformanceResult | null | undefined,
+): number | null {
+  if (!valuation || !isValuationComplete(valuation.valueStatus)) return null;
+  return performance === undefined
+    ? valuation.totalValue - valuation.netContribution
+    : performancePeriodPnl(performance);
+}
+
 /** The two methods a person can choose between. */
 export type ChosenReturnView = Extract<PerformanceReturnViewKey, "twr" | "moneyWeighted">;
 
@@ -46,7 +61,7 @@ export type ChosenReturnView = Extract<PerformanceReturnViewKey, "twr" | "moneyW
 export function chosenReturnView(
   metric: Settings["defaultReturnMetric"] | null | undefined,
 ): ChosenReturnView {
-  return metric === "irr" || metric === "valueReturn" ? "moneyWeighted" : "twr";
+  return metric === "twr" ? "twr" : "moneyWeighted";
 }
 
 export function returnMetricForView(view: ChosenReturnView): Settings["defaultReturnMetric"] {

@@ -11,17 +11,17 @@ use axum::{
     Json, Router,
 };
 use serde::Deserialize;
-use tracing::{debug, info, warn};
+use tracing::info;
 
 use crate::api::device_sync_engine;
 use crate::error::{ApiError, ApiResult};
 use crate::main_lib::AppState;
 use wealthfolio_device_sync::engine::{RestoreOperation, StartRestore};
+use wealthfolio_device_sync::pairing;
 use wealthfolio_device_sync::{
-    ClaimPairingRequest, ClaimPairingResponse, CompletePairingRequest, CompletePairingResponse,
-    ConfirmPairingRequest, ConfirmPairingResponse, CreatePairingRequest, CreatePairingResponse,
-    Device, DeviceSyncClient, GetPairingResponse, PairingMessagesResponse, ResetTeamSyncResponse,
-    SuccessResponse, UpdateDeviceRequest,
+    read_sync_identity_status, ClaimedPairingSession, Device, DeviceSyncClient, PolledPairingKeys,
+    PolledPairingSession, ResetTeamSyncResponse, StartedPairingSession, SuccessResponse,
+    SyncIdentityStatus, UpdateDeviceRequest,
 };
 
 fn cloud_api_base_url() -> String {
@@ -43,6 +43,16 @@ fn create_client() -> DeviceSyncClient {
     DeviceSyncClient::new(&cloud_api_base_url())
 }
 
+/// Preserve reviewed pairing control codes (`SYNC_PAIRING_SESSION_*`, `SYNC_IDENTITY_CHANGED`)
+/// as 400 BadRequest `PublicError` responses while keeping all other diagnostics internal.
+fn pairing_error(message: String) -> ApiError {
+    if wealthfolio_core::errors::PublicError::from_control_message(&message).is_some() {
+        ApiError::BadRequest(message)
+    } else {
+        ApiError::Internal(message)
+    }
+}
+
 // ─────────────────────────────────────────────────────────────────────────────
 // Request/Response Types
 // ─────────────────────────────────────────────────────────────────────────────
@@ -61,47 +71,20 @@ pub struct ListDevicesQuery {
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct CreatePairingBody {
-    pub code_hash: String,
-    pub ephemeral_public_key: String,
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct CompletePairingBody {
-    pub encrypted_key_bundle: String,
-    pub sas_proof: serde_json::Value,
-    pub signature: String,
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(rename_all = "camelCase")]
 pub struct ResetTeamSyncBody {
     pub reason: Option<String>,
 }
 
-// Claimer-side pairing body types
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct ClaimPairingBody {
+pub struct PairingHandleBody {
+    pub handle_id: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ClaimPairingSessionBody {
     pub code: String,
-    pub ephemeral_public_key: String,
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ConfirmPairingBody {
-    pub proof: String,
-    pub min_snapshot_created_at: Option<String>,
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct CompletePairingWithTransferBody {
-    pub pairing_id: String,
-    pub encrypted_key_bundle: String,
-    pub sas_proof: serde_json::Value,
-    pub signature: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -109,14 +92,6 @@ pub struct CompletePairingWithTransferBody {
 pub struct StartRestoreBody {
     /// The user asked to finish setup; otherwise a recurring check.
     pub new_attempt: bool,
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct BeginPairingRestoreBody {
-    pub pairing_id: String,
-    pub proof: String,
-    pub min_snapshot_created_at: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -242,8 +217,16 @@ async fn revoke_device_endpoint(
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// Team Keys (E2EE)
+// Sanitized Identity Status & Team Keys Reset
 // ─────────────────────────────────────────────────────────────────────────────
+
+async fn get_identity_status(
+    axum::Extension(state): axum::Extension<Arc<AppState>>,
+) -> ApiResult<Json<SyncIdentityStatus>> {
+    let status =
+        read_sync_identity_status(state.secret_store.as_ref()).map_err(ApiError::Internal)?;
+    Ok(Json(status))
+}
 
 async fn reset_team_sync(
     axum::Extension(state): axum::Extension<Arc<AppState>>,
@@ -251,6 +234,10 @@ async fn reset_team_sync(
 ) -> ApiResult<Json<ResetTeamSyncResponse>> {
     info!("[DeviceSync] Resetting team sync...");
 
+    let expected_enrollment =
+        wealthfolio_device_sync::read_enrollment_binding(state.secret_store.as_ref())
+            .await
+            .map_err(ApiError::Internal)?;
     let token = get_access_token(&state).await?;
 
     let result = create_client()
@@ -258,255 +245,90 @@ async fn reset_team_sync(
         .await
         .map_err(|e| ApiError::Internal(e.to_string()))?;
 
+    super::connect::clear_local_sync_state(
+        &state,
+        wealthfolio_device_sync::EnrollmentClearGuard::IfMatches(expected_enrollment.as_ref()),
+    )
+    .await?;
+
     Ok(Json(result))
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// Pairing
+// Pairing — Scoped Rust-Owned Sessions (Issuer & Claimer)
 // ─────────────────────────────────────────────────────────────────────────────
 
-async fn create_pairing(
+async fn start_pairing_session(
     axum::Extension(state): axum::Extension<Arc<AppState>>,
-    Json(body): Json<CreatePairingBody>,
-) -> ApiResult<Json<CreatePairingResponse>> {
-    debug!("Creating pairing session...");
-
-    let token = get_access_token(&state).await?;
-    let device_id = get_device_id(&state)
-        .ok_or_else(|| ApiError::BadRequest("No device ID configured".to_string()))?;
-
-    let result = create_client()
-        .create_pairing(
-            &token,
-            &device_id,
-            CreatePairingRequest {
-                code_hash: body.code_hash,
-                ephemeral_public_key: body.ephemeral_public_key,
-            },
-        )
-        .await
-        .map_err(|e| ApiError::Internal(e.to_string()))?;
-
+) -> ApiResult<Json<StartedPairingSession>> {
+    let client = create_client();
+    let result = pairing::start_issuer_session(
+        &state.device_sync_runtime,
+        state.secret_store.as_ref(),
+        &client,
+        || async { get_access_token(&state).await.map_err(|e| e.to_string()) },
+    )
+    .await
+    .map_err(pairing_error)?;
     Ok(Json(result))
 }
 
-async fn get_pairing(
+async fn poll_pairing_session(
     axum::Extension(state): axum::Extension<Arc<AppState>>,
-    Path(pairing_id): Path<String>,
-) -> ApiResult<Json<GetPairingResponse>> {
-    debug!("Getting pairing session: {}", pairing_id);
-
+    Json(body): Json<PairingHandleBody>,
+) -> ApiResult<Json<PolledPairingSession>> {
     let token = get_access_token(&state).await?;
-    let device_id = get_device_id(&state)
-        .ok_or_else(|| ApiError::BadRequest("No device ID configured".to_string()))?;
-
-    let result = create_client()
-        .get_pairing(&token, &device_id, &pairing_id)
-        .await
-        .map_err(|e| ApiError::Internal(e.to_string()))?;
-
+    let client = create_client();
+    let result =
+        pairing::poll_issuer_session(&state.device_sync_runtime, &client, &token, &body.handle_id)
+            .await
+            .map_err(pairing_error)?;
     Ok(Json(result))
 }
 
-async fn approve_pairing(
+async fn cancel_pairing_session(
     axum::Extension(state): axum::Extension<Arc<AppState>>,
-    Path(pairing_id): Path<String>,
+    Json(body): Json<PairingHandleBody>,
 ) -> ApiResult<Json<SuccessResponse>> {
-    debug!("Approving pairing session: {}", pairing_id);
-
-    let token = get_access_token(&state).await?;
-    let device_id = get_device_id(&state)
-        .ok_or_else(|| ApiError::BadRequest("No device ID configured".to_string()))?;
-
-    let result = create_client()
-        .approve_pairing(&token, &device_id, &pairing_id)
-        .await
-        .map_err(|e| ApiError::Internal(e.to_string()))?;
-
+    let client = create_client();
+    let result = pairing::cancel_pairing_session(
+        &state.device_sync_runtime,
+        &client,
+        || async { get_access_token(&state).await.map_err(|e| e.to_string()) },
+        &body.handle_id,
+    )
+    .await
+    .map_err(pairing_error)?;
     Ok(Json(result))
 }
 
-async fn complete_pairing(
+async fn claim_pairing_session(
     axum::Extension(state): axum::Extension<Arc<AppState>>,
-    Path(pairing_id): Path<String>,
-    Json(body): Json<CompletePairingBody>,
-) -> ApiResult<Json<CompletePairingResponse>> {
-    debug!("Completing pairing session: {}", pairing_id);
-
-    // Snapshot upload is now handled by the frontend issuer flow BEFORE calling
-    // this endpoint, so complete_pairing only sends the key bundle.
-
-    let device_id = get_device_id(&state)
-        .ok_or_else(|| ApiError::BadRequest("No device ID configured".to_string()))?;
-
-    let _ = device_sync_engine::share_backup_access(&state).await;
-    let result = create_client()
-        .complete_pairing(
-            || async {
-                get_access_token(&state)
-                    .await
-                    .map_err(|e| wealthfolio_device_sync::DeviceSyncError::Auth(e.to_string()))
-            },
-            &device_id,
-            &pairing_id,
-            CompletePairingRequest {
-                encrypted_key_bundle: body.encrypted_key_bundle,
-                sas_proof: body.sas_proof,
-                signature: body.signature,
-            },
-        )
-        .await
-        .map_err(|e| ApiError::Internal(e.to_string()))?;
-
-    // Ensure the background sync engine is running (no-op if already active).
-    let engine_state = Arc::clone(&state);
-    tokio::spawn(async move {
-        if let Err(err) = device_sync_engine::ensure_background_engine_started(engine_state).await {
-            warn!("[DeviceSync] Post-pairing engine start failed: {}", err);
-        }
-    });
-
+    Json(body): Json<ClaimPairingSessionBody>,
+) -> ApiResult<Json<ClaimedPairingSession>> {
+    let client = create_client();
+    let result = pairing::claim_pairing_session(
+        &state.device_sync_runtime,
+        state.secret_store.as_ref(),
+        &client,
+        || async { get_access_token(&state).await.map_err(|e| e.to_string()) },
+        body.code,
+    )
+    .await
+    .map_err(pairing_error)?;
     Ok(Json(result))
 }
 
-async fn cancel_pairing(
+async fn poll_pairing_keys(
     axum::Extension(state): axum::Extension<Arc<AppState>>,
-    Path(pairing_id): Path<String>,
-) -> ApiResult<Json<SuccessResponse>> {
-    debug!("Canceling pairing session: {}", pairing_id);
-
+    Json(body): Json<PairingHandleBody>,
+) -> ApiResult<Json<PolledPairingKeys>> {
     let token = get_access_token(&state).await?;
-    let device_id = get_device_id(&state)
-        .ok_or_else(|| ApiError::BadRequest("No device ID configured".to_string()))?;
-
-    let result = create_client()
-        .cancel_pairing(&token, &device_id, &pairing_id)
-        .await
-        .map_err(|e| ApiError::Internal(e.to_string()))?;
-
-    Ok(Json(result))
-}
-
-// ─────────────────────────────────────────────────────────────────────────────
-// Pairing (Claimer - New Device)
-// ─────────────────────────────────────────────────────────────────────────────
-
-async fn claim_pairing(
-    axum::Extension(state): axum::Extension<Arc<AppState>>,
-    Json(body): Json<ClaimPairingBody>,
-) -> ApiResult<Json<ClaimPairingResponse>> {
-    debug!("Claiming pairing session with code...");
-
-    let token = get_access_token(&state).await?;
-    let device_id = get_device_id(&state)
-        .ok_or_else(|| ApiError::BadRequest("No device ID configured".to_string()))?;
-
-    let result = create_client()
-        .claim_pairing(
-            &token,
-            &device_id,
-            ClaimPairingRequest {
-                code: body.code,
-                ephemeral_public_key: body.ephemeral_public_key,
-            },
-        )
-        .await
-        .map_err(|e| ApiError::Internal(e.to_string()))?;
-
-    Ok(Json(result))
-}
-
-async fn get_pairing_messages(
-    axum::Extension(state): axum::Extension<Arc<AppState>>,
-    Path(pairing_id): Path<String>,
-) -> ApiResult<Json<PairingMessagesResponse>> {
-    debug!("Getting pairing messages: {}", pairing_id);
-
-    let token = get_access_token(&state).await?;
-    let device_id = get_device_id(&state)
-        .ok_or_else(|| ApiError::BadRequest("No device ID configured".to_string()))?;
-
-    let result = create_client()
-        .get_pairing_messages(&token, &device_id, &pairing_id)
-        .await
-        .map_err(|e| ApiError::Internal(e.to_string()))?;
-
-    Ok(Json(result))
-}
-
-async fn confirm_pairing_endpoint(
-    axum::Extension(state): axum::Extension<Arc<AppState>>,
-    Path(pairing_id): Path<String>,
-    Json(body): Json<ConfirmPairingBody>,
-) -> ApiResult<Json<ConfirmPairingResponse>> {
-    debug!("Confirming pairing session: {}", pairing_id);
-
-    let token = get_access_token(&state).await?;
-    let device_id = get_device_id(&state)
-        .ok_or_else(|| ApiError::BadRequest("No device ID configured".to_string()))?;
-
-    let result = create_client()
-        .confirm_pairing(
-            &token,
-            &device_id,
-            &pairing_id,
-            ConfirmPairingRequest {
-                proof: Some(body.proof),
-            },
-        )
-        .await
-        .map_err(|e| ApiError::Internal(e.to_string()))?;
-
-    if let Some(min_created_at) = body.min_snapshot_created_at.as_deref() {
-        if let Ok(parsed_min) = wealthfolio_device_sync::parse_sync_datetime_to_utc(min_created_at)
-        {
-            let max_allowed = chrono::Utc::now() + chrono::Duration::minutes(10);
-            if parsed_min > max_allowed {
-                warn!(
-                    "[DeviceSync] Ignoring minSnapshotCreatedAt too far in the future: {}",
-                    min_created_at
-                );
-            } else {
-                match wealthfolio_device_sync::normalize_sync_datetime(min_created_at) {
-                    Ok(normalized) => {
-                        if let Err(err) = device_sync_engine::set_min_snapshot_created_at_in_store(
-                            &state,
-                            &device_id,
-                            &normalized,
-                        ) {
-                            warn!(
-                                "[DeviceSync] Failed to set in-memory freshness gate after confirm_pairing: {}",
-                                err
-                            );
-                        }
-                        // Persist to SQLite so the gate survives process restarts
-                        if let Err(err) = state
-                            .app_sync_repository
-                            .set_min_snapshot_created_at(device_id.clone(), normalized)
-                            .await
-                        {
-                            warn!(
-                                "[DeviceSync] Failed to persist freshness gate to SQLite: {}",
-                                err
-                            );
-                        }
-                    }
-                    Err(err) => {
-                        warn!(
-                            "[DeviceSync] Ignoring invalid minSnapshotCreatedAt value after normalization: {} ({})",
-                            min_created_at, err
-                        );
-                    }
-                }
-            }
-        } else {
-            warn!(
-                "[DeviceSync] Ignoring invalid minSnapshotCreatedAt value: {}",
-                min_created_at
-            );
-        }
-    }
-
+    let client = create_client();
+    let result =
+        pairing::poll_claimer_keys(&state.device_sync_runtime, &client, &token, &body.handle_id)
+            .await
+            .map_err(pairing_error)?;
     Ok(Json(result))
 }
 
@@ -516,17 +338,11 @@ async fn confirm_pairing_endpoint(
 
 async fn complete_pairing_with_transfer(
     axum::Extension(state): axum::Extension<Arc<AppState>>,
-    Json(body): Json<CompletePairingWithTransferBody>,
+    Json(body): Json<PairingHandleBody>,
 ) -> ApiResult<Json<serde_json::Value>> {
-    device_sync_engine::complete_pairing_with_transfer(
-        state,
-        body.pairing_id,
-        body.encrypted_key_bundle,
-        body.sas_proof,
-        body.signature,
-    )
-    .await
-    .map_err(ApiError::Internal)?;
+    device_sync_engine::complete_pairing_with_transfer(state, body.handle_id)
+        .await
+        .map_err(pairing_error)?;
     Ok(Json(serde_json::json!({ "success": true })))
 }
 
@@ -588,16 +404,11 @@ async fn cancel_restore(
 
 async fn begin_pairing_restore(
     axum::Extension(state): axum::Extension<Arc<AppState>>,
-    Json(body): Json<BeginPairingRestoreBody>,
+    Json(body): Json<PairingHandleBody>,
 ) -> ApiResult<Json<RestoreOperation>> {
-    let result = device_sync_engine::begin_pairing_restore(
-        state,
-        body.pairing_id,
-        body.proof,
-        body.min_snapshot_created_at,
-    )
-    .await
-    .map_err(ApiError::Internal)?;
+    let result = device_sync_engine::begin_pairing_restore(state, body.handle_id)
+        .await
+        .map_err(pairing_error)?;
     Ok(Json(result))
 }
 
@@ -611,7 +422,8 @@ pub fn router<S: Clone + Send + Sync + 'static>() -> Router<S> {
     }
 
     Router::new()
-        // Device management
+        // Sanitized identity status & device management
+        .route("/sync/identity/status", get(get_identity_status))
         .route("/sync/device/current", get(get_current_device))
         .route("/sync/devices", get(list_devices))
         .route("/sync/device/{device_id}", get(get_device_endpoint))
@@ -623,25 +435,12 @@ pub fn router<S: Clone + Send + Sync + 'static>() -> Router<S> {
         )
         // Sync reset
         .route("/sync/team/reset", post(reset_team_sync))
-        // Pairing (Issuer - Trusted Device)
-        .route("/sync/pairing", post(create_pairing))
-        .route("/sync/pairing/{pairing_id}", get(get_pairing))
-        .route("/sync/pairing/{pairing_id}/approve", post(approve_pairing))
-        .route(
-            "/sync/pairing/{pairing_id}/complete",
-            post(complete_pairing),
-        )
-        .route("/sync/pairing/{pairing_id}/cancel", post(cancel_pairing))
-        // Pairing (Claimer - New Device)
-        .route("/sync/pairing/claim", post(claim_pairing))
-        .route(
-            "/sync/pairing/{pairing_id}/messages",
-            get(get_pairing_messages),
-        )
-        .route(
-            "/sync/pairing/{pairing_id}/confirm",
-            post(confirm_pairing_endpoint),
-        )
+        // Scoped Rust-owned pairing sessions
+        .route("/sync/pairing/start", post(start_pairing_session))
+        .route("/sync/pairing/poll", post(poll_pairing_session))
+        .route("/sync/pairing/cancel", post(cancel_pairing_session))
+        .route("/sync/pairing/claim", post(claim_pairing_session))
+        .route("/sync/pairing/poll-keys", post(poll_pairing_keys))
         // Composite pairing endpoints
         .route(
             "/sync/pairing/complete-with-transfer",
@@ -655,4 +454,30 @@ pub fn router<S: Clone + Send + Sync + 'static>() -> Router<S> {
         .route("/sync/restore/retry", post(retry_restore))
         .route("/sync/restore/cancel", post(cancel_restore))
         .route_layer(axum::middleware::from_fn(crate::profiles::admit_connect))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use axum::http::StatusCode;
+    use axum::response::IntoResponse;
+
+    #[test]
+    fn pairing_error_maps_invalid_and_expired_codes_to_bad_request() {
+        for raw in [
+            "API error (400): PAIRING_INVALID_CODE: Invalid or already used pairing code",
+            "API error (400): PAIRING_SESSION_EXPIRED: Pairing session expired",
+        ] {
+            let response = pairing_error(raw.to_string()).into_response();
+            assert_eq!(
+                response.status(),
+                StatusCode::BAD_REQUEST,
+                "expected 400 for {raw}"
+            );
+        }
+
+        let unknown =
+            pairing_error("API error (500): DB_ERROR: connection lost".to_string()).into_response();
+        assert_eq!(unknown.status(), StatusCode::INTERNAL_SERVER_ERROR);
+    }
 }

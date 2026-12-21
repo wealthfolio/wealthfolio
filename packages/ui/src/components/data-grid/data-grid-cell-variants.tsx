@@ -1835,94 +1835,66 @@ export function DateTimeCell<TData>({
     setValue(toDateTimeLocalString(initialValue, effectiveTimezone));
   }
 
-  const onBlur = React.useCallback(() => {
-    if (readOnly) {
-      tableMeta?.onCellEditingStop?.();
-      return;
-    }
-    const date = value ? parseDateTimeInTimezone(value, effectiveTimezone) : undefined;
-    const initialDate = initialValue
-      ? initialValue instanceof Date
-        ? initialValue
-        : new Date(initialValue)
-      : undefined;
-
-    // Only update if value changed
-    if (date?.getTime() !== initialDate?.getTime()) {
-      tableMeta?.onDataUpdate?.({ rowIndex, columnId, value: date });
-    }
-    tableMeta?.onCellEditingStop?.();
-  }, [tableMeta, rowIndex, columnId, value, initialValue, readOnly, effectiveTimezone]);
+  // Blur, keyboard navigation and the grid ending an edit can overlap.
+  // Consume each change once, and discard it on Escape.
+  const pendingEditRef = React.useRef(false);
 
   const onChange = React.useCallback((event: React.ChangeEvent<HTMLInputElement>) => {
+    pendingEditRef.current = true;
     setValue(event.target.value);
   }, []);
 
-  // Track previous editing state to detect when editing stops
-  const wasEditingRef = React.useRef(isEditing);
-  const valueRef = React.useRef(value);
-  valueRef.current = value;
+  const commitEdit = React.useCallback(() => {
+    if (!pendingEditRef.current) return;
+    pendingEditRef.current = false;
+
+    // The input only shows minutes. Re-parsing an unchanged value loses seconds
+    // and can select the other occurrence of a repeated hour.
+    if (readOnly || value === toDateTimeLocalString(initialValue, effectiveTimezone)) return;
+    const date = value ? parseDateTimeInTimezone(value, effectiveTimezone) : undefined;
+    if ((date?.getTime() ?? null) !== currentTimestamp) {
+      tableMeta?.onDataUpdate?.({ rowIndex, columnId, value: date });
+    }
+  }, [readOnly, value, initialValue, effectiveTimezone, currentTimestamp, tableMeta, rowIndex, columnId]);
+
+  const onBlur = React.useCallback(() => {
+    commitEdit();
+    tableMeta?.onCellEditingStop?.();
+  }, [commitEdit, tableMeta]);
 
   React.useEffect(() => {
-    // When editing stops (transitions from true to false), save the value
-    if (wasEditingRef.current && !isEditing) {
-      const currentValue = valueRef.current;
-      const date = currentValue ? parseDateTimeInTimezone(currentValue, effectiveTimezone) : undefined;
-      const initialDate = initialValue
-        ? initialValue instanceof Date
-          ? initialValue
-          : new Date(initialValue)
-        : undefined;
+    if (!isEditing) commitEdit();
+  }, [isEditing, commitEdit]);
 
-      if (!readOnly && date?.getTime() !== initialDate?.getTime()) {
-        tableMeta?.onDataUpdate?.({ rowIndex, columnId, value: date });
-      }
-    }
-    wasEditingRef.current = isEditing;
-  }, [isEditing, initialValue, readOnly, tableMeta, rowIndex, columnId, effectiveTimezone]);
+  // The grid's native key handler can blur the input before React's bubbling
+  // handler runs. Discard the pending change before that blur can commit it.
+  const onInputKeyDownCapture = React.useCallback(
+    (event: React.KeyboardEvent<HTMLInputElement>) => {
+      if (event.key !== "Escape" || isKeyboardEventComposing(event.nativeEvent)) return;
+      event.preventDefault();
+      event.stopPropagation();
+      pendingEditRef.current = false;
+      setValue(toDateTimeLocalString(initialValue, effectiveTimezone));
+      tableMeta?.onCellEditingStop?.();
+    },
+    [initialValue, effectiveTimezone, tableMeta],
+  );
 
   const onWrapperKeyDown = React.useCallback(
     (event: React.KeyboardEvent<HTMLDivElement>) => {
-      if (isEditing) {
-        if (event.key === "Enter") {
-          event.preventDefault();
-          const date = value ? parseDateTimeInTimezone(value, effectiveTimezone) : undefined;
-          const initialDate = initialValue
-            ? initialValue instanceof Date
-              ? initialValue
-              : new Date(initialValue)
-            : undefined;
-          if (date?.getTime() !== initialDate?.getTime()) {
-            tableMeta?.onDataUpdate?.({ rowIndex, columnId, value: date });
-          }
-          tableMeta?.onCellEditingStop?.({ moveToNextRow: true });
-        } else if (event.key === "Tab") {
-          event.preventDefault();
-          const date = value ? parseDateTimeInTimezone(value, effectiveTimezone) : undefined;
-          const initialDate = initialValue
-            ? initialValue instanceof Date
-              ? initialValue
-              : new Date(initialValue)
-            : undefined;
-          if (date?.getTime() !== initialDate?.getTime()) {
-            tableMeta?.onDataUpdate?.({ rowIndex, columnId, value: date });
-          }
-          tableMeta?.onCellEditingStop?.({
-            direction: event.shiftKey ? "previous" : "next",
-          });
-        } else if (event.key === "Escape") {
-          event.preventDefault();
-          setValue(toDateTimeLocalString(initialValue, effectiveTimezone));
-          tableMeta?.onCellEditingStop?.();
-        }
-      } else if (isFocused && event.key === "Tab") {
+      if (isEditing && event.key === "Enter") {
         event.preventDefault();
+        commitEdit();
+        tableMeta?.onCellEditingStop?.({ moveToNextRow: true });
+      } else if ((isEditing || isFocused) && event.key === "Tab") {
+        event.preventDefault();
+        if (isEditing) commitEdit();
         tableMeta?.onCellEditingStop?.({
           direction: event.shiftKey ? "previous" : "next",
         });
       }
     },
-    [isEditing, isFocused, initialValue, tableMeta, rowIndex, columnId, value, effectiveTimezone],
+    [isEditing, isFocused, tableMeta, commitEdit],
   );
 
   React.useEffect(() => {
@@ -1956,6 +1928,7 @@ export function DateTimeCell<TData>({
           value={value}
           onChange={onChange}
           onBlur={onBlur}
+          onKeyDownCapture={onInputKeyDownCapture}
           className="w-full border-none bg-transparent p-0 text-sm outline-none"
         />
       ) : (

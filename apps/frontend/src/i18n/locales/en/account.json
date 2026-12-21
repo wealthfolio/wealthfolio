@@ -170,6 +170,7 @@
     "owed": "Amount owed",
     "paid_off": "Paid off",
     "change_in_period": "over this period",
-    "unavailable": "Balance unavailable"
+    "unavailable": "Balance unavailable",
+    "history_incomplete": "This history leaves out the {{currencies}} balance"
   }
 }

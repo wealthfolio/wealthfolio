@@ -2,19 +2,15 @@ import { Icons, Tooltip, TooltipContent, TooltipTrigger } from "@wealthfolio/ui"
 
 /** The faint wash a list row needing review takes. */
 export const NEEDS_REVIEW_ROW_CLASS = "bg-warning/5";
-/** The same for a card in a phone list; the card must also be `relative overflow-hidden`. */
+/** The same for a card in a phone list. */
 export const NEEDS_REVIEW_CARD_CLASS = "border-warning/40 bg-warning/5";
 
-/** The amber stripe on the row's leading edge; its cell must be `relative`. */
-export function NeedsReviewStripe() {
-  return <span className="bg-warning absolute inset-y-0 start-0 w-[3px]" aria-hidden="true" />;
-}
-
 /**
- * The stripe carries the state too, but colour alone says nothing to a screen
- * reader or to a reader who cannot separate amber from the row behind it, so
- * the row also shows this icon. Hovering or focusing it tells why the row needs
- * review: the source's reasons when it gave any, else the general explanation.
+ * The row's tint carries the state too, but colour alone says nothing to a
+ * screen reader or to a reader who cannot separate amber from the row behind
+ * it, so the row also shows this icon. Hovering or focusing it tells why the
+ * row needs review: the source's reasons when it gave any, else the general
+ * explanation.
  */
 export function NeedsReviewIcon({
   label,

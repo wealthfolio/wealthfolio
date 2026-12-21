@@ -301,7 +301,7 @@ export function HistoryChart({
   };
 
   return (
-    <ChartContainer config={chartConfig} className="h-full w-full" data-no-swipe-drag>
+    <ChartContainer config={chartConfig} className="h-full w-full">
       <AreaChart
         data={plotData}
         stackOffset="sign"

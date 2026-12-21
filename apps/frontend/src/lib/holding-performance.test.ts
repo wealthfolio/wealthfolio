@@ -1,7 +1,10 @@
 import { describe, expect, it } from "vitest";
+import { HoldingType } from "./constants";
+import type { Holding } from "./types";
 
 import {
   getBaseHoldingPerformancePercent,
+  presentHoldingPerformance,
   getBaseHoldingPerformancePercentForMode,
 } from "./holding-performance";
 
@@ -82,5 +85,107 @@ describe("getBaseHoldingPerformancePercentForMode", () => {
     };
 
     expect(getBaseHoldingPerformancePercentForMode(holding, "pnl")).toBeNull();
+  });
+});
+
+describe("presentHoldingPerformance", () => {
+  const snapshot: Holding = {
+    id: "asset",
+    accountId: "snapshot",
+    holdingType: HoldingType.SECURITY,
+    quantity: 10,
+    asOfDate: "2026-01-02",
+    localCurrency: "USD",
+    baseCurrency: "CAD",
+    weight: 1,
+    marketValue: { local: 120, base: 135 },
+    costBasis: { local: 100, base: 150 },
+    unrealizedGain: { local: 20, base: -15 },
+    unrealizedGainPct: 0.2,
+    realizedGain: { local: null, base: null },
+    totalGain: { local: null, base: null },
+    totalReturn: { local: null, base: null },
+    income: { local: 5, base: 7 },
+  };
+
+  it.each(["pnl", "return"] as const)(
+    "shows only the open gain in %s for snapshot and mixed holdings",
+    (mode) => {
+      expect(presentHoldingPerformance(snapshot, mode, "local")).toEqual({
+        amount: 20,
+        percent: 0.2,
+        isFallback: true,
+      });
+      // Same asset in two accounts. The merged row has no lifetime sales
+      // history, even though one account has recorded sales and dividends.
+      const mixed = {
+        ...snapshot,
+        accountId: "all",
+        sourceAccountIds: ["snapshot", "trades"],
+        costBasis: { local: 200, base: 300 },
+        unrealizedGain: { local: 40, base: -15 },
+        marketValue: { local: 240, base: 285 },
+      };
+      expect(presentHoldingPerformance(mixed, mode, "base")).toEqual({
+        amount: -15,
+        percent: -0.05,
+        isFallback: true,
+      });
+    },
+  );
+
+  it("keeps recorded sales, income and genuine zero totals", () => {
+    const known = {
+      ...snapshot,
+      realizedGain: { local: -20, base: 15 },
+      returnBasis: { local: 200, base: 300 },
+      totalGain: { local: 0, base: 0 },
+      totalGainPct: 0,
+      totalReturn: { local: 5, base: 7 },
+      totalReturnPct: 0.025,
+    };
+    expect(presentHoldingPerformance(known, "pnl", "local")).toEqual({
+      amount: 0,
+      percent: 0,
+      isFallback: false,
+    });
+    expect(presentHoldingPerformance(known, "return", "local")).toEqual({
+      amount: 5,
+      percent: 0.025,
+      isFallback: false,
+    });
+    expect(
+      presentHoldingPerformance(
+        { ...known, totalReturn: null, totalReturnPct: null },
+        "return",
+        "base",
+      ).isFallback,
+    ).toBe(false);
+  });
+
+  it("preserves missing values, closed positions and explicit daily or unrealized views", () => {
+    for (const change of [
+      { isClosed: true },
+      { holdingType: HoldingType.CASH },
+      { costBasis: null },
+      { unrealizedGain: { local: 20, base: null } },
+    ]) {
+      expect(presentHoldingPerformance({ ...snapshot, ...change }, "pnl", "base").isFallback).toBe(
+        false,
+      );
+    }
+    expect(presentHoldingPerformance(snapshot, "daily", "base").isFallback).toBe(false);
+    expect(presentHoldingPerformance(snapshot, "unrealized", "base").isFallback).toBe(false);
+    expect(
+      presentHoldingPerformance(
+        { ...snapshot, unrealizedGain: { local: 20, base: 0 } },
+        "pnl",
+        "base",
+      ),
+    ).toEqual({
+      amount: 0,
+      percent: 0,
+      isFallback: true,
+    });
   });
 });

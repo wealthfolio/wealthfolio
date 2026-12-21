@@ -1,5 +1,6 @@
 import { resolveSymbolQuote } from "@/adapters";
 import { ACTIVITY_SUBTYPES } from "@/lib/constants";
+import type { ResolvedQuote, SymbolSearchResult } from "@/lib/types";
 import { act, render, screen, waitFor } from "@/test/render";
 import { zodResolver } from "@hookform/resolvers/zod";
 import userEvent from "@testing-library/user-event";
@@ -7,6 +8,17 @@ import { FormProvider, useForm, useWatch, type Resolver } from "react-hook-form"
 import { describe, expect, it, vi } from "vitest";
 import { buyFormSchema, type BuyFormValues } from "../buy-form";
 import { OptionContractFields } from "./option-contract-fields";
+
+const searchResult: SymbolSearchResult = {
+  symbol: "MSFT",
+  exchange: "",
+  shortName: "",
+  quoteType: "EQUITY",
+  index: "",
+  score: 0,
+  typeDisplay: "",
+  longName: "",
+};
 
 vi.mock("@/adapters", () => ({
   resolveSymbolQuote: vi.fn(() => Promise.resolve(undefined)),
@@ -18,12 +30,21 @@ vi.mock("@/components/ticker-search", () => ({
     onSelectResult,
   }: {
     value?: string;
-    onSelectResult: (symbol: string) => void;
+    onSelectResult: (symbol: string, searchResult?: SymbolSearchResult) => void;
   }) => (
     <>
       <input aria-label="Option underlying" value={value ?? ""} readOnly />
       <button type="button" onClick={() => onSelectResult("MSFT280121P00200000")}>
         Select option contract
+      </button>
+      <button type="button" onClick={() => onSelectResult("MSFT", searchResult)}>
+        Select underlying without currency
+      </button>
+      <button
+        type="button"
+        onClick={() => onSelectResult("MSFT", { ...searchResult, currency: "USD" })}
+      >
+        Select underlying with currency
       </button>
     </>
   ),
@@ -71,6 +92,7 @@ function OptionContractTestForm({
   });
 
   const unitPrice = useWatch({ control: form.control, name: "unitPrice" });
+  const quoteCcy = useWatch({ control: form.control, name: "symbolQuoteCcy" });
 
   return (
     <FormProvider {...form}>
@@ -86,6 +108,7 @@ function OptionContractTestForm({
         />
         <output data-testid="unit-price">{unitPrice}</output>
         <output data-testid="expiration-value">{expirationDate ?? ""}</output>
+        <output data-testid="quote-currency">{quoteCcy ?? ""}</output>
         <button
           type="button"
           onClick={() =>
@@ -401,6 +424,104 @@ describe("OptionContractFields", () => {
         "OPTION",
       ),
     );
+  });
+
+  it.each([
+    { label: "no quote", selection: "without", quote: null, interim: "", expected: "" },
+    {
+      label: "quote without currency",
+      selection: "without",
+      quote: { price: 25 },
+      interim: "",
+      expected: "",
+    },
+    { label: "search currency", selection: "with", quote: null, interim: "USD", expected: "USD" },
+    {
+      label: "provider currency",
+      selection: "without",
+      quote: { currency: "GBP" },
+      interim: "",
+      expected: "GBP",
+    },
+  ])(
+    "replaces the previous quote currency for a new underlying: $label",
+    async ({ selection, quote, interim, expected }) => {
+      const user = userEvent.setup();
+      vi.mocked(resolveSymbolQuote).mockClear();
+      render(
+        <OptionContractTestForm
+          defaultExpirationDate="2027-06-18"
+          defaultCurrency="CAD"
+          defaultQuoteCcy="EUR"
+        />,
+      );
+      await waitFor(() => expect(resolveSymbolQuote).toHaveBeenCalledOnce());
+      expect(screen.getByTestId("quote-currency")).toHaveTextContent("EUR");
+      expect(screen.getByText("Jun 18 €150.00 CALL")).toBeInTheDocument();
+
+      let resolveQuote!: (quote: ResolvedQuote | null) => void;
+      vi.mocked(resolveSymbolQuote).mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            resolveQuote = resolve;
+          }),
+      );
+      await user.click(
+        screen.getByRole("button", { name: `Select underlying ${selection} currency` }),
+      );
+      expect(screen.getByTestId("quote-currency").textContent).toBe(interim);
+      if (!interim) expect(screen.getByText("Jun 18 CA$150.00 CALL")).toBeInTheDocument();
+      await waitFor(() =>
+        expect(resolveSymbolQuote).toHaveBeenLastCalledWith(
+          "MSFT270618C00150000",
+          undefined,
+          "OPTION",
+        ),
+      );
+
+      await act(async () => resolveQuote(quote));
+      expect(screen.getByTestId("quote-currency").textContent).toBe(expected);
+      if (!expected) expect(screen.getByText("Jun 18 CA$150.00 CALL")).toBeInTheDocument();
+    },
+  );
+
+  it("keeps a confirmed quote currency when the same underlying is reselected without a search currency", async () => {
+    const user = userEvent.setup();
+    const onSubmit = vi.fn();
+    vi.mocked(resolveSymbolQuote).mockClear();
+    vi.mocked(resolveSymbolQuote)
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce({ currency: "EUR" });
+    render(
+      <OptionContractTestForm
+        defaultExpirationDate="2027-06-18"
+        defaultCurrency="CAD"
+        onSubmit={onSubmit}
+      />,
+    );
+    await waitFor(() =>
+      expect(resolveSymbolQuote).toHaveBeenCalledExactlyOnceWith(
+        "AAPL270618C00150000",
+        undefined,
+        "OPTION",
+      ),
+    );
+
+    await user.click(screen.getByRole("button", { name: "Select underlying without currency" }));
+    await waitFor(() => expect(screen.getByTestId("quote-currency")).toHaveTextContent("EUR"));
+    expect(screen.getByText("Jun 18 €150.00 CALL")).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Select underlying without currency" }));
+    expect(screen.getByTestId("quote-currency")).toHaveTextContent("EUR");
+    expect(screen.getByText("Jun 18 €150.00 CALL")).toBeInTheDocument();
+    expect(resolveSymbolQuote).toHaveBeenCalledTimes(2);
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledOnce());
+    expect(onSubmit.mock.calls[0][0]).toMatchObject({ currency: "CAD", symbolQuoteCcy: "EUR" });
+
+    await user.click(screen.getByRole("button", { name: "Select underlying with currency" }));
+    expect(screen.getByTestId("quote-currency")).toHaveTextContent("USD");
+    expect(resolveSymbolQuote).toHaveBeenCalledTimes(2);
   });
 
   it("summarizes the strike in the option's quote currency, not the activity's", () => {

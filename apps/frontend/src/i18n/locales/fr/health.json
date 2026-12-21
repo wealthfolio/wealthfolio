@@ -1,4 +1,138 @@
 {
+  "diagnostics": {
+    "invalid_symbol_or_provider": {
+      "title": "Problème de symbole ou de fournisseur",
+      "explanation": "Ces actifs n'ont jamais renvoyé de cours, ce qui signifie généralement que le symbole n'est pas reconnu ou que le fournisseur de données configuré ne peut pas les évaluer. Vérifiez le symbole et le fournisseur dans les paramètres Données de marché."
+    },
+    "quote_sync_failed": {
+      "title": "Échec de la synchronisation des cours",
+      "explanation": "Ces actifs n'ont pas réussi à synchroniser un cours. Il peut s'agir d'un problème temporaire du fournisseur, ou le symbole ou le fournisseur doit être corrigé."
+    },
+    "preferred_provider_turned_off": {
+      "title": "{{provider}} est désactivé",
+      "explanation": "La synchronisation des cours a échoué. Le fournisseur préféré, {{provider}}, est actuellement désactivé. Activez-le via « Ajouter un fournisseur » dans les paramètres Données de marché, puis réessayez."
+    },
+    "price_missing_manual_valuation": {
+      "title": "Valorisation manuelle manquante",
+      "explanation": "Il s'agit de positions manuelles ou personnalisées sans valorisation manuelle saisie. Leur valeur de marché ne peut pas être déterminée tant que vous n'avez pas ajouté de cours."
+    },
+    "price_missing_market_quote": {
+      "title": "Aucun cours de marché",
+      "explanation": "Aucun cours de marché n'est enregistré pour ces positions. En attendant, une position est valorisée à son coût ; un contrat d'option, une position sans coût ou une position dont le coût n'a pas de taux de change est exclu. Le symbole est peut-être non reconnu ou le fournisseur n'a pas de données."
+    },
+    "stale_market_quote_outdated": {
+      "title": "Cours obsolète",
+      "explanation": "Ces cours datent de plusieurs jours. La valeur du portefeuille pour les positions concernées peut donc être inexacte tant qu'ils ne sont pas actualisés."
+    },
+    "stale_market_quote_warning": {
+      "title": "Mise à jour du cours nécessaire",
+      "explanation": "Ces cours n'ont pas été actualisés récemment ; la valeur du portefeuille pour les positions concernées peut s'écarter de la réalité tant qu'ils ne sont pas synchronisés."
+    },
+    "stale_manual_valuation": {
+      "title": "Valorisation non mise à jour",
+      "explanation": "Ces valeurs ont été saisies manuellement et n'ont pas été mises à jour depuis plus de {{days}} jours ; la valeur nette peut donc ne pas refléter leur valeur actuelle."
+    },
+    "fx_missing_rate": {
+      "title": "Taux de change manquant",
+      "explanation": "Aucun taux de change n'est enregistré pour ces paires de devises. Les positions dans ces devises ne peuvent donc pas être converties dans votre devise de base."
+    },
+    "stale_fx_rate_outdated": {
+      "title": "Taux de change obsolète",
+      "explanation": "Ces taux de change ne sont plus à jour ; les conversions de devises pour les positions concernées peuvent donc être inexactes."
+    },
+    "stale_fx_rate_warning": {
+      "title": "Mise à jour du taux de change nécessaire",
+      "explanation": "Ces taux de change n'ont pas été actualisés récemment ; les conversions pour les positions concernées peuvent s'écarter de la réalité tant qu'ils ne sont pas mis à jour."
+    },
+    "missing_asset_class": {
+      "title": "Classe d'actifs manquante",
+      "explanation": "Aucune classe d'actifs n'est attribuée à ces positions ; les graphiques de répartition et les analyses sont donc incomplets."
+    },
+    "missing_sector": {
+      "title": "Secteur manquant",
+      "explanation": "Aucun secteur n'est attribué à ces positions ; les graphiques de répartition et les analyses sont donc incomplets."
+    },
+    "missing_country": {
+      "title": "Pays manquant",
+      "explanation": "Aucun pays n'est attribué à ces positions ; les graphiques de répartition et les analyses sont donc incomplets."
+    },
+    "missing_classification": {
+      "title": "Classification manquante",
+      "explanation": "Aucune classification n'est attribuée à ces positions ; les graphiques de répartition et les analyses sont donc incomplets."
+    },
+    "legacy_classification_migration": {
+      "title": "Données de classification anciennes",
+      "explanation": "Ces actifs utilisent encore les anciens champs secteur/pays. Migrez-les vers le système de taxonomie pour garder des rapports de répartition cohérents."
+    },
+    "invalid_transfer_group": {
+      "title": "Transfert à vérifier",
+      "explanation": "La contrepartie de ce transfert est manquante. Appariez les deux transactions s'il s'agissait d'un mouvement entre vos comptes, ou marquez-le comme externe si de l'argent est entré dans votre portefeuille ou en est sorti."
+    },
+    "option_expiry_without_contract": {
+      "title": "Expirations à associer",
+      "explanation": "Chaque ligne indique le contrat vers lequel l'expiration sera déplacée et les unités qu'elle clôt. Ouvrez une ligne sans contrat pour le choisir vous-même."
+    },
+    "invalid_activity_date": {
+      "title": "Pourquoi ces activités ont été ignorées",
+      "explanation": "L'historique du portefeuille du compte reste inchangé tant que ces activités sources ne sont pas corrigées."
+    },
+    "invalid_holdings_date_malformed": {
+      "title": "Pourquoi cette entrée de positions a été ignorée",
+      "explanation": "Cette entrée de positions source contient une date enregistrée mal formée. Elle ne peut donc pas être incluse dans les calculs des positions et de la valorisation."
+    },
+    "invalid_holdings_date_unsupported": {
+      "title": "Pourquoi cette entrée de positions a été ignorée",
+      "explanation": "Cette entrée de positions source est en dehors de la plage prise en charge pour l'historique du portefeuille. Elle est donc exclue des calculs des positions et de la valorisation."
+    },
+    "cash_account_went_negative": {
+      "title": "Le solde est passé sous zéro",
+      "explanation": "Il peut s'agir d'un découvert bancaire normal. Sinon, ajoutez le dépôt ou le transfert manquant, daté de ce jour ou d'un jour antérieur."
+    },
+    "cash_went_negative": {
+      "title": "La trésorerie est passée sous zéro",
+      "explanation": "Un achat ou un retrait a utilisé plus de trésorerie que le compte n'en détenait ; les rendements de ce compte peuvent donc être erronés. Ajoutez le dépôt ou le transfert entrant qui l'a financé, daté de ce jour ou d'un jour antérieur."
+    },
+    "holdings_went_negative": {
+      "title": "Les positions sont passées sous zéro",
+      "explanation": "Une vente ou un transfert sortant n'a pas d'achat correspondant ; le compte détient donc une position négative. Ajoutez l'achat ou le transfert entrant manquant, daté de ce jour ou d'un jour antérieur."
+    },
+    "cash_and_holdings_went_negative": {
+      "title": "La trésorerie et les positions sont passées sous zéro",
+      "explanation": "Les activités de ce jour ont utilisé de la trésorerie et des parts que le compte ne détenait pas. Ajoutez les dépôts, achats ou transferts manquants, datés de ce jour ou d'un jour antérieur."
+    },
+    "transfer_date_needs_review": {
+      "title": "Transfert à vérifier",
+      "explanation": "Vérifiez les transferts de cette date. Appariez les deux transactions si de l'argent a circulé entre vos comptes, ou marquez-les comme externes si de l'argent est entré dans votre portefeuille ou en est sorti."
+    },
+    "valuation_missing_market_quote": {
+      "title": "Aucun cours utilisable",
+      "explanation": "Il n'y a aucun cours utilisable à ces dates ou avant, et les cours de 0 ne comptent pas. Le symbole est peut-être incorrect ou le cours est trop faible pour que le fournisseur le communique. À ces dates, cette position est valorisée à son coût si possible. Elle est exclue s'il s'agit d'une option, si elle n'a pas de coût ou si aucun taux de change n'est disponible pour ce coût. Vérifiez le symbole et rechargez les cours sur la page de l'actif. Si cela ne suffit pas, passez à la tarification manuelle et ajoutez un cours."
+    },
+    "valuation_missing_manual_valuation": {
+      "title": "Aucun cours utilisable",
+      "explanation": "Il n'y a aucun cours utilisable à ces dates ou avant, et les cours de 0 ne comptent pas. À ces dates, cette position est valorisée à son coût si possible. Elle est exclue s'il s'agit d'une option, si elle n'a pas de coût ou si aucun taux de change n'est disponible pour ce coût. Ajoutez un cours supérieur à 0 pour la première date concernée ou une date antérieure."
+    },
+    "valuation_missing_fx_rate": {
+      "title": "Aucun taux de change",
+      "explanation": "Un taux de change manque ; cette position ne peut donc pas être convertie dans votre devise de base."
+    },
+    "unavailable_valuation": {
+      "title": "La valeur du compte est manquante",
+      "explanation": "Ce compte n'a pas pu être valorisé à la date concernée. Wealthfolio masque les rendements de cette période plutôt que d'afficher un chiffre trompeur."
+    },
+    "incomplete_valuation": {
+      "title": "La valeur de la position doit être vérifiée",
+      "explanation": "Au moins une position n'a pas pu être valorisée à la date concernée. Ajoutez le cours ou la valeur manquante pour rétablir des rendements complets."
+    },
+    "incomplete_basis_activity": {
+      "title": "Prix d'achat manquant",
+      "explanation": "Cette transaction n'a pas de prix ; Wealthfolio ne peut donc pas calculer ce que vous avez payé ni votre gain ou perte. Ajoutez le prix payé. Si les parts étaient gratuites, enregistrez-les comme un transfert entrant."
+    },
+    "incomplete_basis_snapshot": {
+      "title": "Prix de revient manquant",
+      "explanation": "Cette position n'a pas de prix de revient ; Wealthfolio ne peut donc pas calculer le gain ou la perte. Ajoutez ce que vous avez payé dans l'entrée de positions."
+    }
+  },
   "issues": {
     "price_manual_valuation_missing": {
       "title_one": "Valorisation manuelle manquante pour {{symbol}}",
@@ -40,7 +174,7 @@
       "title_one": "Taux de change obsolète",
       "title_other": "Taux de change obsolètes pour {{count}} devises",
       "title_many": "Taux de change obsolètes pour {{count}} devises",
-      "message": "Certains taux de change n'ont pas été mis à jour depuis plus de 3 jours. Les conversions de devises peuvent être inexactes."
+      "message": "Certains taux de change n'ont pas été mis à jour récemment. Les conversions de devises peuvent être inexactes."
     },
     "fx_stale_warning": {
       "title_one": "Mise à jour du taux de change nécessaire",
@@ -95,6 +229,12 @@
       "title_other": "{{count}} comptes de trésorerie ont eu un solde négatif",
       "title_many": "{{count}} comptes de trésorerie ont eu un solde négatif",
       "message": "Un ou plusieurs comptes de trésorerie affichent un solde négatif dans leur historique. Il peut s'agir d'un découvert bancaire normal ou d'une écriture de dépôt manquante."
+    },
+    "data_missing_activity_currency": {
+      "title_one": "Transaction sans devise",
+      "title_other": "{{count}} transactions sans devise",
+      "title_many": "{{count}} transactions sans devise",
+      "message": "Certaines transactions ont été enregistrées sans devise ; elles ne peuvent donc pas être converties dans votre devise de base et les valeurs des comptes ne peuvent pas être calculées. Ouvrez chaque transaction et définissez sa devise, généralement celle du compte."
     },
     "data_missing_lot_disposal_for_sell": {
       "title_one": "Vente sans correspondance de coût de revient",

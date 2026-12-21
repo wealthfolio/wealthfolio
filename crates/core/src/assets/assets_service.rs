@@ -4,8 +4,10 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use crate::events::{DomainEvent, DomainEventSink, NoOpDomainEventSink};
-use crate::fx::{normalize_amount, normalize_currency_code};
-use crate::quotes::{search_result_matches_query, QuoteServiceTrait, SymbolSearchResult};
+use crate::fx::{get_normalization_rule, normalize_amount, normalize_currency_code};
+use crate::quotes::{
+    search_result_matches_query, QuoteServiceTrait, SymbolSearchResult, DATA_SOURCE_YAHOO,
+};
 use crate::taxonomies::TaxonomyServiceTrait;
 use crate::utils::isin::looks_like_isin;
 use futures::stream::{self, StreamExt};
@@ -1618,6 +1620,7 @@ impl AssetService {
                 "Asset changed during enrichment; retry with its current identity".into(),
             ));
         }
+        let quote_ccy_at_request = existing_asset.quote_ccy.clone();
         let existing_asset = latest_asset;
         let old_multiplier = existing_asset.contract_multiplier();
 
@@ -1722,14 +1725,27 @@ impl AssetService {
             existing_asset.instrument_exchange_mic.as_deref(),
             Some(provider_profile.currency.as_str()),
         );
-        // Profiles carry no currency, so `canonical` holds the exchange's. It only
-        // fixes the unit (GBP to GBp): CSPX on XLON trades in USD and stays USD.
+        // `canonical` holds the listing's currency when Yahoo gave it, else the
+        // exchange's. It only fixes the unit, and takes pence back to pounds only
+        // when Yahoo says so: CSPX on XLON trades in USD and stays USD. Yahoo's
+        // search fallback names no currency, so the unit stays as it is; Yahoo's
+        // quotes carry their own.
+        let provider_currency_empty = provider_profile.currency.trim().is_empty();
+        let unit_unknown =
+            provider_currency_empty && provider_profile.data_source == DATA_SOURCE_YAHOO;
         let resolved_quote_ccy = canonical
             .quote_ccy
+            .filter(|_| quote_ccy_at_request == existing_asset.quote_ccy)
+            .filter(|_| {
+                !provider_currency_empty
+                    || get_normalization_rule(&existing_asset.quote_ccy).is_none()
+            })
             .filter(|ccy| {
                 existing_asset.quote_ccy.trim().is_empty()
-                    || normalize_currency_code(ccy)
-                        .eq_ignore_ascii_case(normalize_currency_code(&existing_asset.quote_ccy))
+                    || !unit_unknown
+                        && normalize_currency_code(ccy).eq_ignore_ascii_case(
+                            normalize_currency_code(&existing_asset.quote_ccy),
+                        )
             })
             .unwrap_or_else(|| existing_asset.quote_ccy.clone());
 
@@ -3450,6 +3466,35 @@ mod tests {
         }
     }
 
+    /// #396: SILV.L trades in USD even if the account buying it is in EUR.
+    #[tokio::test]
+    async fn issue_396_london_listing_keeps_provider_currency_in_a_euro_account() {
+        let quotes = TestQuoteService {
+            resolved_currency: Some("USD".into()),
+            ..Default::default()
+        };
+        let service = test_asset_service(Vec::new(), quotes);
+        let listing = super::super::AssetMetadata {
+            instrument_symbol: Some("SILV".into()),
+            instrument_exchange_mic: Some("XLON".into()),
+            instrument_type: Some(InstrumentType::Equity),
+            ..Default::default()
+        };
+        let asset = service
+            .get_or_create_minimal_asset("silv", Some("EUR".into()), Some(listing), None)
+            .await
+            .unwrap();
+        assert_eq!(asset.quote_ccy, "USD");
+        assert_eq!(
+            service
+                .asset_repository
+                .get_by_id(&asset.id)
+                .unwrap()
+                .quote_ccy,
+            "USD"
+        );
+    }
+
     #[tokio::test]
     async fn find_asset_by_listing_matches_what_saving_a_listing_reuses() {
         let service = test_asset_service(Vec::new(), TestQuoteService::default());
@@ -4012,6 +4057,7 @@ mod tests {
 
     #[derive(Default)]
     struct TestQuoteService {
+        resolved_currency: Option<String>,
         results: Arc<Mutex<HashMap<String, Vec<SymbolSearchResult>>>>,
         profiles: Arc<Mutex<HashMap<String, ProviderProfile>>>,
         latest_quotes: Arc<Mutex<HashMap<String, Quote>>>,
@@ -4020,6 +4066,7 @@ mod tests {
         reject_provider_calls: bool,
         enriched: Mutex<HashSet<String>>,
         edit_during_fetch: Mutex<Option<Arc<TestAssetRepository>>>,
+        edit_quote_ccy_during_fetch: Mutex<Option<(Arc<TestAssetRepository>, String)>>,
     }
 
     impl TestQuoteService {
@@ -4169,7 +4216,10 @@ mod tests {
                 !self.reject_provider_calls,
                 "asset resolution must not fetch a quote"
             );
-            Ok(crate::quotes::ResolvedQuote::default())
+            Ok(crate::quotes::ResolvedQuote {
+                currency: self.resolved_currency.clone(),
+                ..Default::default()
+            })
         }
 
         async fn get_asset_profile(
@@ -4186,6 +4236,11 @@ mod tests {
                 assets[0].metadata.as_mut().unwrap()["bond"]["couponRate"] =
                     serde_json::json!(0.07);
                 assets[0].notes = Some("User edit during fetch".into());
+            }
+            if let Some((repo, quote_ccy)) = self.edit_quote_ccy_during_fetch.lock().unwrap().take()
+            {
+                let mut assets = repo.assets.lock().unwrap();
+                assets[0].quote_ccy = quote_ccy;
             }
             let symbol = asset
                 .instrument_symbol
@@ -7101,41 +7156,87 @@ mod tests {
 
     /// #2532: a USD-traded London ETF kept its quote currency until the first
     /// enrichment, which reported none and so took the exchange's GBp. The
-    /// exchange still fixes the unit of a pence-quoted listing stored as GBP.
+    /// exchange still fixes the unit of a pence-quoted listing stored as GBP,
+    /// while preserving GBp/GBX when the provider names no currency.
     #[tokio::test]
     async fn enrichment_keeps_a_listing_currency_other_than_the_exchanges() {
-        let listing = |id: &str, symbol: &str, quote_ccy: &str| Asset {
-            id: id.to_string(),
-            instrument_symbol: Some(symbol.to_string()),
-            instrument_exchange_mic: Some("XLON".to_string()),
-            quote_ccy: quote_ccy.to_string(),
-            ..test_market_asset()
-        };
-        let repo = Arc::new(TestAssetRepository::with_assets(vec![
-            listing("cspx", "CSPX", "USD"),
-            listing("vod", "VOD", "GBP"),
-            listing("lloy", "LLOY", "gbp"),
-        ]));
+        let cases = [
+            ("cspx", "CSPX", "USD", "YAHOO", "", "USD"),
+            ("vod", "VOD", "GBP", "ALPHA_VANTAGE", "", "GBp"),
+            ("lloy", "LLOY", "gbp", "YAHOO", "GBp", "GBp"),
+            ("azn", "AZN", "GBP", "YAHOO", "GBp", "GBp"),
+            ("vusa", "VUSA", "GBP", "YAHOO", "GBP", "GBP"),
+            // Import saves London's pence; Yahoo says these trade in pounds.
+            ("vuke", "VUKE", "GBp", "YAHOO", "GBP", "GBP"),
+            ("vags", "VAGS", "GBX", "YAHOO", "GBP", "GBP"),
+            ("barc", "BARC", "GBX", "YAHOO", "GBp", "GBp"),
+            // Yahoo's search fallback names no currency: existing unit stays.
+            ("vmid", "VMID", "GBP", "YAHOO", "", "GBP"),
+            ("hsba", "HSBA", "GBX", "YAHOO", "", "GBX"),
+            ("ulvr", "ULVR", "GBp", "YAHOO", "", "GBp"),
+            // Non-Yahoo providers without a currency keep existing minor units.
+            ("bp", "BP", "GBX", "ALPHA_VANTAGE", "", "GBX"),
+            ("shel", "SHEL", "GBp", "ALPHA_VANTAGE", "", "GBp"),
+            // Empty quote currency on XLON still takes the exchange default.
+            ("tsco", "TSCO", "", "YAHOO", "", "GBp"),
+        ];
+        let repo = Arc::new(TestAssetRepository::with_assets(
+            cases
+                .iter()
+                .map(|(id, symbol, quote_ccy, _, _, _)| Asset {
+                    id: (*id).to_string(),
+                    instrument_symbol: Some((*symbol).to_string()),
+                    instrument_exchange_mic: Some("XLON".to_string()),
+                    quote_ccy: (*quote_ccy).to_string(),
+                    ..test_market_asset()
+                })
+                .collect(),
+        ));
         let quotes = TestQuoteService::default();
-        for symbol in ["CSPX", "VOD", "LLOY"] {
+        for (_, symbol, _, source, currency, _) in cases {
             quotes.profiles.lock().unwrap().insert(
                 symbol.to_string(),
                 ProviderProfile {
                     symbol: symbol.to_string(),
-                    data_source: "YAHOO".to_string(),
+                    currency: currency.to_string(),
+                    data_source: source.to_string(),
                     ..Default::default()
                 },
             );
         }
         let service = AssetService::new(repo.clone(), Arc::new(quotes)).unwrap();
 
-        service.enrich_asset_profile("cspx").await.unwrap();
-        service.enrich_asset_profile("vod").await.unwrap();
-        service.enrich_asset_profile("lloy").await.unwrap();
+        for (id, _, _, _, _, expected) in cases {
+            service.enrich_asset_profile(id).await.unwrap();
+            assert_eq!(repo.get_by_id(id).unwrap().quote_ccy, expected, "{id}");
+        }
+    }
 
-        assert_eq!(repo.get_by_id("cspx").unwrap().quote_ccy, "USD");
-        assert_eq!(repo.get_by_id("vod").unwrap().quote_ccy, "GBp");
-        assert_eq!(repo.get_by_id("lloy").unwrap().quote_ccy, "GBp");
+    #[tokio::test]
+    async fn enrichment_preserves_concurrent_quote_currency_edit() {
+        let repo = Arc::new(TestAssetRepository::with_assets(vec![Asset {
+            id: "vuke".to_string(),
+            instrument_symbol: Some("VUKE".to_string()),
+            instrument_exchange_mic: Some("XLON".to_string()),
+            quote_ccy: "GBP".to_string(),
+            ..test_market_asset()
+        }]));
+        let quotes = TestQuoteService::default();
+        quotes.profiles.lock().unwrap().insert(
+            "VUKE".to_string(),
+            ProviderProfile {
+                symbol: "VUKE".to_string(),
+                currency: "GBP".to_string(),
+                data_source: "YAHOO".to_string(),
+                ..Default::default()
+            },
+        );
+        *quotes.edit_quote_ccy_during_fetch.lock().unwrap() =
+            Some((repo.clone(), "GBp".to_string()));
+        let service = AssetService::new(repo.clone(), Arc::new(quotes)).unwrap();
+
+        service.enrich_asset_profile("vuke").await.unwrap();
+        assert_eq!(repo.get_by_id("vuke").unwrap().quote_ccy, "GBp");
     }
 
     /// #2265: a profile without a name (Yahoo has none for some funds, AMFI never
