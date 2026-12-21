@@ -126,7 +126,10 @@ export function ActivityRowMobile({
       <div className="min-w-0 flex-1">
         <div className="flex items-center gap-2">
           {activity.needsReview && <NeedsReviewMark label={t("activity:detail.needs_review")} />}
-          <span className="text-foreground min-w-0 flex-1 truncate text-sm font-medium">
+          <span
+            dir="auto"
+            className="text-foreground min-w-0 flex-1 truncate text-sm font-medium rtl:text-right"
+          >
             {title}
           </span>
           {value !== null && (

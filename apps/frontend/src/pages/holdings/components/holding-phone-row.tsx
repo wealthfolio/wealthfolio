@@ -34,13 +34,17 @@ export function HoldingPhoneRowContent({
       <div className="min-w-0 flex-1">
         <div className="flex items-center gap-2 text-sm">
           <div className="flex min-w-0 flex-1 items-center gap-1.5">
-            <span className="truncate font-medium">{title}</span>
+            <span dir="auto" className="truncate font-medium rtl:text-right">
+              {title}
+            </span>
             {badge}
           </div>
           <span className="shrink-0 font-medium tabular-nums">{value}</span>
         </div>
         <div className="mt-0.5 flex items-center gap-2 text-xs">
-          <span className="text-muted-foreground min-w-0 flex-1 truncate">{subtitle}</span>
+          <span dir="auto" className="text-muted-foreground min-w-0 flex-1 truncate rtl:text-right">
+            {subtitle}
+          </span>
           {performance}
         </div>
         {footer && <div className="mt-0.5 text-end text-xs">{footer}</div>}
