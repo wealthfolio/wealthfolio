@@ -1428,5 +1428,11 @@
     "howOften": "빈도",
     "from": "이 거래일인 {{date}}부터.",
     "save": "정기 결제로 추적"
+  },
+  "accountsCard": {
+    "creditCards": "신용카드",
+    "bankAccounts": "은행 계좌",
+    "bankAccount": "은행 계좌",
+    "inCredit": "크레딧 잔액"
   }
 }

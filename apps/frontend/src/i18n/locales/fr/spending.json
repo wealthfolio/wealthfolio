@@ -1532,5 +1532,11 @@
     "howOften": "Fréquence",
     "from": "À partir du {{date}}, jour de cette transaction.",
     "save": "Suivre comme récurrent"
+  },
+  "accountsCard": {
+    "creditCards": "Cartes de crédit",
+    "bankAccounts": "Comptes bancaires",
+    "bankAccount": "Compte bancaire",
+    "inCredit": "Solde créditeur"
   }
 }

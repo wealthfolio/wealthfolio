@@ -1428,5 +1428,11 @@
     "howOften": "頻度",
     "from": "この取引の日 {{date}} から。",
     "save": "定期的な支払いとして追跡"
+  },
+  "accountsCard": {
+    "creditCards": "クレジットカード",
+    "bankAccounts": "銀行口座",
+    "bankAccount": "銀行口座",
+    "inCredit": "クレジット残高"
   }
 }

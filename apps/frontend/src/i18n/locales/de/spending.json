@@ -1439,5 +1439,11 @@
     "howOften": "Wie oft",
     "from": "Ab {{date}}, dem Tag dieser Transaktion.",
     "save": "Als wiederkehrend verfolgen"
+  },
+  "accountsCard": {
+    "creditCards": "Kreditkarten",
+    "bankAccounts": "Bankkonten",
+    "bankAccount": "Bankkonto",
+    "inCredit": "Guthaben"
   }
 }

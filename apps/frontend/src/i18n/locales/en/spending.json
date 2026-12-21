@@ -1439,5 +1439,11 @@
     "howOften": "How often",
     "from": "Starting from {{date}}, the day of this transaction.",
     "save": "Track as recurring"
+  },
+  "accountsCard": {
+    "creditCards": "Credit cards",
+    "bankAccounts": "Bank accounts",
+    "bankAccount": "Bank account",
+    "inCredit": "In credit"
   }
 }
