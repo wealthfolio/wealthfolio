@@ -544,6 +544,23 @@
     "form_institution_create_failed": "Das Institut konnte nicht angelegt werden.",
     "form_institution_hint": "Sein Logo erscheint für dieses Konto, wenn das Konto kein eigenes hat."
   },
+  "institutions": {
+    "title": "Institute",
+    "description": "Die Banken und Broker, bei denen Ihre Konten liegen.",
+    "add": "Institut hinzufügen",
+    "edit": "Institut bearbeiten",
+    "manage": "Institute verwalten",
+    "connected": "Verbunden",
+    "actions": "Aktionen für {{name}}",
+    "name_taken": "Ein anderes Institut hat bereits diesen Namen.",
+    "save_failed": "Das Institut konnte nicht gespeichert werden.",
+    "load_failed": "Institute konnten nicht geladen werden.",
+    "empty_title": "Noch keine Institute",
+    "empty_description": "Fügen Sie Ihre Banken und Broker hinzu und wählen Sie sie dann bei Ihren Konten aus.",
+    "delete_title": "{{name}} löschen?",
+    "delete_description": "Die zugehörigen Konten bleiben ohne Institut erhalten. Das Logo wird ebenfalls gelöscht.",
+    "delete_failed": "Das Institut konnte nicht gelöscht werden."
+  },
   "limits": {
     "day_left": "Noch {{days}} T"
   },

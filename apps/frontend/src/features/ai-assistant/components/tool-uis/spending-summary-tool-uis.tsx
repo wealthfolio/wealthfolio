@@ -1,8 +1,9 @@
+import { ExpandablePercent } from "@/components/expandable-percent";
 import { getCategoryLabel } from "@/lib/taxonomy-labels";
 import { cn } from "@/lib/utils";
 import type { ToolCallMessagePartProps } from "@assistant-ui/react";
 import { makeAssistantToolUI } from "@assistant-ui/react";
-import { Badge, useDateFormatting, useNumberFormatting } from "@wealthfolio/ui";
+import { Badge, useDateFormatting } from "@wealthfolio/ui";
 import { Icons } from "@wealthfolio/ui/components/ui/icons";
 import { memo, useMemo } from "react";
 import { useTranslation } from "react-i18next";
@@ -108,7 +109,6 @@ interface CategoryRow {
 
 function ChangeCell({ row }: { row: CategoryRow }) {
   const { t } = useTranslation();
-  const numbers = useNumberFormatting();
   const pct = row.deltaVsPriorPct;
   if (pct === null || pct === undefined) {
     return row.priorSpent <= 0 && row.spent > 0 ? (
@@ -126,7 +126,7 @@ function ChangeCell({ row }: { row: CategoryRow }) {
         pct === 0 && "text-muted-foreground",
       )}
     >
-      {direction} {numbers.formatPercent(Math.abs(pct), { digits: 0 })}
+      {direction} <ExpandablePercent value={Math.abs(pct)} digits={0} />
     </span>
   );
 }
@@ -148,7 +148,6 @@ type InsightProps = ToolCallMessagePartProps<ToolArgs, SpendingInsightOutput>;
 export function SpendingInsightContentImpl({ result, status }: InsightProps) {
   const { t } = useTranslation();
   const dates = useDateFormatting();
-  const numbers = useNumberFormatting();
   const formatAmount = useSpendingAmount();
   const data = unwrapSpendingResult<SpendingInsightOutput>(result);
   const insight = data?.insight;
@@ -227,9 +226,11 @@ export function SpendingInsightContentImpl({ result, status }: InsightProps) {
             )}
           >
             {headline.deltaVsPriorPct > 0 ? "↑" : "↓"}{" "}
-            {t("ai:spendingCards.vsPrevious", {
-              percent: numbers.formatPercent(Math.abs(headline.deltaVsPriorPct), { digits: 0 }),
-            })}
+            <ExpandablePercent
+              value={Math.abs(headline.deltaVsPriorPct)}
+              digits={0}
+              around={(percent) => t("ai:spendingCards.vsPrevious", { percent })}
+            />
           </span>
         )}
       </div>

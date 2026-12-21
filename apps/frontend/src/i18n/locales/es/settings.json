@@ -581,6 +581,23 @@
     "form_institution_create_failed": "No se pudo crear la institución.",
     "form_institution_hint": "Su logo se muestra en esta cuenta cuando la cuenta no tiene uno propio."
   },
+  "institutions": {
+    "title": "Instituciones",
+    "description": "Los bancos y brókeres donde tienes tus cuentas.",
+    "add": "Añadir institución",
+    "edit": "Editar institución",
+    "manage": "Gestionar instituciones",
+    "connected": "Conectada",
+    "actions": "Acciones para {{name}}",
+    "name_taken": "Otra institución ya tiene este nombre.",
+    "save_failed": "No se pudo guardar la institución.",
+    "load_failed": "No se pudieron cargar las instituciones.",
+    "empty_title": "Aún no hay instituciones",
+    "empty_description": "Añade los bancos y brókeres que usas y elígelos en tus cuentas.",
+    "delete_title": "¿Eliminar {{name}}?",
+    "delete_description": "Sus cuentas se conservan, sin institución. Su logo también se elimina.",
+    "delete_failed": "No se pudo eliminar la institución."
+  },
   "limits": {
     "day_left": "{{days}} d restantes"
   },

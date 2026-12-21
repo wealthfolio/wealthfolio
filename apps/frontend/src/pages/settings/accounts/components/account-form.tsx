@@ -51,7 +51,9 @@ import { Input } from "@wealthfolio/ui/components/ui/input";
 import { Label } from "@wealthfolio/ui/components/ui/label";
 
 import { EntityImageDialog } from "@/components/entity-image/entity-image-dialog";
+import { getAccountTypeIcon, iconTileTone } from "@/lib/account-type-icons";
 import { useAccountImage } from "@/lib/entity-image-registry";
+import type { Account } from "@/lib/types";
 import { InstitutionField, useIsCreatingInstitution } from "./institution-field";
 import { useAccountMutations } from "./use-account-mutations";
 
@@ -135,13 +137,6 @@ function setCostBasisMethodInMeta(meta: string | null | undefined, method: strin
   return JSON.stringify(parsed);
 }
 
-const accountTypeIcons = {
-  [AccountType.SECURITIES]: Icons.Briefcase,
-  [AccountType.CASH]: Icons.DollarSign,
-  [AccountType.CREDIT_CARD]: Icons.CreditCard,
-  [AccountType.CRYPTOCURRENCY]: Icons.Bitcoin,
-} as const;
-
 const formCardClassName =
   "rounded-xl border border-border bg-background p-4 sm:p-5 dark:border-border/70 dark:bg-muted/20";
 const formSectionLabelClassName =
@@ -157,7 +152,7 @@ interface AccountFormlProps {
   defaultValues?: AccountFormInput;
   /** A broker-synced account: its number comes from the broker and is only shown. */
   isSynced?: boolean;
-  onSuccess?: () => void;
+  onSuccess?: (saved?: Account) => void;
 }
 
 export function AccountForm({
@@ -342,10 +337,10 @@ export function AccountForm({
   const formDescription = defaultValues?.id
     ? t("settings:accounts_form_update_description")
     : t("settings:accounts_form_add_description");
-  const AccountTypeIcon = accountTypeIcons[currentAccountType] ?? Icons.Wallet;
+  const AccountTypeIcon = getAccountTypeIcon(currentAccountType);
   const accountId = defaultValues?.id;
   const currentPlatformId = isSynced ? defaultValues?.platformId : form.watch("platformId");
-  const accountImage = useAccountImage(accountId, currentPlatformId);
+  const accountImage = useAccountImage(accountId, currentPlatformId).dataUri;
   const [accountLogoOpen, setAccountLogoOpen] = useState(false);
   const formId = useId();
   const isCreatingInstitution = useIsCreatingInstitution(formId);
@@ -353,11 +348,11 @@ export function AccountForm({
     const image = src ?? accountImage;
     return image ? (
       <span className={cn("flex items-center justify-center overflow-hidden bg-white", className)}>
-        <img src={image} alt="" className="size-full object-contain p-1" />
+        <img src={image} alt="" className="size-full object-contain" />
       </span>
     ) : (
-      <span className={cn("bg-muted flex items-center justify-center", className)}>
-        <AccountTypeIcon className="text-muted-foreground h-5 w-5" />
+      <span className={cn("flex items-center justify-center", iconTileTone, className)}>
+        <AccountTypeIcon className="h-5 w-5" />
       </span>
     );
   };
@@ -447,6 +442,8 @@ export function AccountForm({
                     value={defaultValues?.platformId}
                     onChange={() => undefined}
                     readOnly
+                    hasUnsavedChanges={form.formState.isDirty}
+                    onLeave={() => onSuccess()}
                   />
                 ) : (
                   <FormField
@@ -458,6 +455,8 @@ export function AccountForm({
                           formId={formId}
                           value={field.value}
                           onChange={field.onChange}
+                          hasUnsavedChanges={form.formState.isDirty}
+                          onLeave={() => onSuccess()}
                         />
                       </FormItem>
                     )}

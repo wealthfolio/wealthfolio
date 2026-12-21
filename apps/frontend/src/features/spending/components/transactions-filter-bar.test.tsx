@@ -1,9 +1,11 @@
 import { render, screen } from "@/test/render";
+import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 
 import enCommon from "@/i18n/locales/en/common.json";
 
 import type { NetSummary } from "../types/cash-activity";
+import type { TransactionsDisplayOption } from "./transactions-display-menu";
 import { TransactionsFilterBar } from "./transactions-filter-bar";
 
 const EMPTY: NetSummary = { byCurrency: [], converted: null };
@@ -17,7 +19,11 @@ function net(
 
 function renderBar(
   nets: { selectedNet?: NetSummary; filteredNet?: NetSummary | null },
-  overrides: { isMobile?: boolean; selectedFlows?: Set<string> } = {},
+  overrides: {
+    isMobile?: boolean;
+    selectedFlows?: Set<string>;
+    displayOptions?: TransactionsDisplayOption[];
+  } = {},
 ) {
   return render(
     <TransactionsFilterBar
@@ -58,6 +64,7 @@ function renderBar(
       filteredNet={nets.filteredNet ?? null}
       isRefreshing={false}
       isMobile={overrides.isMobile}
+      displayOptions={overrides.displayOptions}
     />,
   );
 }
@@ -163,5 +170,26 @@ describe("TransactionsFilterBar search box", () => {
       expect(screen.getByPlaceholderText(enCommon.search_placeholder)).toBeInTheDocument();
       unmount();
     }
+  });
+});
+
+describe("TransactionsFilterBar display options", () => {
+  it("offers them in the phone's filter sheet", async () => {
+    const user = userEvent.setup();
+    const onChange = vi.fn();
+    renderBar(
+      {},
+      {
+        isMobile: true,
+        displayOptions: [
+          { id: "bankDescription", label: "Bank description", checked: true, onChange },
+        ],
+      },
+    );
+
+    await user.click(screen.getByRole("button", { name: "Filter transactions" }));
+    expect(await screen.findByRole("group", { name: "Display" })).toBeInTheDocument();
+    await user.click(screen.getByRole("switch", { name: "Bank description" }));
+    expect(onChange).toHaveBeenCalledExactlyOnceWith(false);
   });
 });

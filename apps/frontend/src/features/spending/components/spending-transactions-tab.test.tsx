@@ -2,9 +2,11 @@ import { createInstance, type TFunction } from "i18next";
 import zhCommon from "@/i18n/locales/zh/common.json";
 import zhCommonTaxonomies from "@/i18n/locales/zh/taxonomies.json";
 import type { TaxonomyCategory } from "@/lib/types";
+import type { TransactionsDisplayOption } from "./transactions-display-menu";
 import type { FilterOption } from "./transactions-filter-bar";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@/test/render";
 import { ActivityStatus, ActivityType } from "@/lib/constants";
+import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ActivityUpdate } from "@/lib/types";
 import {
@@ -107,6 +109,7 @@ const mocks = vi.hoisted(() => {
           filtersActive: boolean;
           onClearAll: () => void;
           viewToggle?: React.ReactNode;
+          displayOptions: TransactionsDisplayOption[];
           selectedNet: { byCurrency: unknown[] };
           dateRange: DateRange | undefined;
           onDateRangeChange: (next: DateRange | undefined) => void;
@@ -315,10 +318,16 @@ vi.mock("./transaction-row", async () => {
         onEdit: (row: unknown) => void;
         onToggleSelect: (id: string) => void;
         onSetPayee: (ids: string[], payee: { id: string } | null) => Promise<boolean>;
+        showBankDescription?: boolean;
+        showAccount?: boolean;
       },
       _ref: unknown,
     ) => (
-      <tr>
+      <tr
+        data-testid={`row-${props.row.activity.id}`}
+        data-bank={String(props.showBankDescription)}
+        data-account={String(props.showAccount)}
+      >
         <td>
           <button
             type="button"
@@ -880,6 +889,61 @@ describe("SpendingTransactionsTab view switch", () => {
     // The mocked search has one page.
     act(() => mocks.gridProps?.onPageChange(3));
     await waitFor(() => expect(mocks.gridProps?.pageIndex).toBe(0));
+  });
+});
+
+describe("SpendingTransactionsTab display options", () => {
+  const shown = () =>
+    mocks.filterProps?.displayOptions.map((option) => [option.label, option.checked]);
+
+  beforeEach(() => {
+    mocks.useMutation.mockReset().mockReturnValue(mocks.mutation);
+    mocks.compactViewport = false;
+    mocks.moreItems = [];
+    localStorage.clear();
+  });
+  afterEach(() => {
+    mocks.moreItems = [];
+  });
+
+  it("turns the bank description off from the list header, and remembers it", async () => {
+    const user = userEvent.setup();
+    render(<SpendingTransactionsTab />);
+    await user.click(screen.getByRole("button", { name: "holdings:display_options" }));
+    await user.click(
+      await screen.findByRole("menuitemcheckbox", { name: "spending:txTab.bankDescription" }),
+    );
+    expect(shown()).toEqual([["spending:txTab.bankDescription", false]]);
+    expect(screen.getByTestId("row-out-1")).toHaveAttribute("data-bank", "false");
+
+    cleanup();
+    render(<SpendingTransactionsTab />);
+    expect(shown()).toEqual([["spending:txTab.bankDescription", false]]);
+    expect(screen.getByTestId("row-out-1")).toHaveAttribute("data-bank", "false");
+  });
+
+  it("offers the account only when the list spans several", () => {
+    mocks.moreItems = [{ ...mocks.transferOut, id: "out-2", accountId: "acc-other" }];
+    render(<SpendingTransactionsTab />);
+    expect(shown()).toEqual([
+      ["spending:txTab.bankDescription", true],
+      ["common:account", true],
+    ]);
+    expect(screen.getByTestId("row-out-1")).toHaveAttribute("data-account", "true");
+
+    act(() => mocks.filterProps?.displayOptions[1]?.onChange(false));
+    expect(screen.getByTestId("row-out-1")).toHaveAttribute("data-account", "false");
+  });
+
+  it("offers the balance only when rows carry one, and drops its column when off", async () => {
+    mocks.moreItems = [{ ...mocks.transferOut, id: "out-2", cashBalance: "850" }];
+    render(<SpendingTransactionsTab />);
+    expect(shown()).toContainEqual(["activity:table_balance", true]);
+    const columns = screen.getAllByRole("columnheader").length;
+
+    act(() => mocks.filterProps?.displayOptions.at(-1)?.onChange(false));
+    expect(shown()).toContainEqual(["activity:table_balance", false]);
+    expect(screen.getAllByRole("columnheader")).toHaveLength(columns - 1);
   });
 });
 

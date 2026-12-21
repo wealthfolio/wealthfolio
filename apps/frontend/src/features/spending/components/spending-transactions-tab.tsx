@@ -88,6 +88,10 @@ import { TransactionRow } from "./transaction-row";
 import { SpendingActivityDataGrid } from "./spending-activity-data-grid";
 import { SplitTransactionSheet } from "./split-transaction-sheet";
 import { TransactionsBulkBar } from "./transactions-bulk-bar";
+import {
+  TransactionsDisplayMenu,
+  type TransactionsDisplayOption,
+} from "./transactions-display-menu";
 import { TransactionsFilterBar, type FilterOption } from "./transactions-filter-bar";
 import type { QuickCategorizeScope } from "./quick-categorize-popover";
 import {
@@ -138,6 +142,14 @@ import type {
   ActivitySplit,
   NewActivitySplit,
 } from "../types/cash-activity";
+
+/** What the transaction list shows besides the parts it always has. */
+interface ListDisplay {
+  bankDescription: boolean;
+  account: boolean;
+  balance: boolean;
+}
+const DEFAULT_LIST_DISPLAY: ListDisplay = { bankDescription: true, account: true, balance: true };
 
 const SPENDING_TAXONOMY = "spending_categories";
 const INCOME_TAXONOMY = "income_sources";
@@ -600,7 +612,7 @@ export const SpendingTransactionsTab = forwardRef<SpendingTransactionsTabHandle>
       showGrid ? gridPage : listSearch;
     // Rows carry a balance only when the search covers one cash or
     // credit-card account, so their presence decides the column.
-    const showBalance = useMemo(() => items.some((item) => item.cashBalance != null), [items]);
+    const hasBalance = useMemo(() => items.some((item) => item.cashBalance != null), [items]);
 
     const accountById = useMemo(() => {
       const m = new Map<string, Account>();
@@ -620,10 +632,29 @@ export const SpendingTransactionsTab = forwardRef<SpendingTransactionsTabHandle>
     shownRef.current = showGrid ? gridPage.items : items;
 
     /** Account is only worth a slot in the row when the results span several. */
-    const showAccount = useMemo(
+    const spansAccounts = useMemo(
       () => new Set(rows.map((r) => r.activity.accountId)).size > 1,
       [rows],
     );
+
+    const [listDisplay, setListDisplay] = usePersistentState(
+      "spending-list-display",
+      DEFAULT_LIST_DISPLAY,
+    );
+    const showAccount = spansAccounts && listDisplay.account;
+    const showBalance = hasBalance && listDisplay.balance;
+    const displayOption = (id: keyof ListDisplay, label: string): TransactionsDisplayOption => ({
+      id,
+      label,
+      checked: listDisplay[id],
+      onChange: (checked) => setListDisplay((prev) => ({ ...prev, [id]: checked })),
+    });
+    // Account and Balance are offered only while the list has them to show.
+    const displayOptions = [
+      displayOption("bankDescription", t("spending:txTab.bankDescription")),
+      ...(spansAccounts ? [displayOption("account", t("common:account"))] : []),
+      ...(hasBalance ? [displayOption("balance", t("activity:table_balance"))] : []),
+    ];
 
     const dayGroups = useMemo(() => groupRowsByDay(rows, appTimezone), [rows, appTimezone]);
 
@@ -1236,6 +1267,9 @@ export const SpendingTransactionsTab = forwardRef<SpendingTransactionsTabHandle>
         event: ev ?? null,
         eventTypeColor: ev ? (eventTypeById.get(ev.eventTypeId)?.color ?? null) : null,
         appTimezone,
+        showAccount,
+        showBalance,
+        showBankDescription: listDisplay.bankDescription,
         isSelected: selectedRowIds.has(r.activity.id),
         onToggleSelect: handleToggleRow,
         onAssignCategory: handleAssignCategory,
@@ -1280,11 +1314,7 @@ export const SpendingTransactionsTab = forwardRef<SpendingTransactionsTabHandle>
                 isPartial={hasNextPage === true && item.isLastGroup}
               />
             ) : (
-              <TransactionCard
-                {...sharedRowProps(item.item)}
-                showAccount={showAccount}
-                selectionMode={selectionMode}
-              />
+              <TransactionCard {...sharedRowProps(item.item)} selectionMode={selectionMode} />
             )}
           </div>
         );
@@ -1331,8 +1361,6 @@ export const SpendingTransactionsTab = forwardRef<SpendingTransactionsTabHandle>
               ref={virtualizer.measureElement}
               data-index={virtualItem.index}
               {...sharedRowProps(item.item)}
-              showAccount={showAccount}
-              showBalance={showBalance}
             />
           );
         })}
@@ -1402,6 +1430,7 @@ export const SpendingTransactionsTab = forwardRef<SpendingTransactionsTabHandle>
           filteredNet={filteredNet}
           isRefreshing={isRefreshing}
           isMobile={isMobile}
+          displayOptions={displayOptions}
           // The grid's pager shows its own count.
           showCount={!showGrid}
           viewToggle={
@@ -1599,7 +1628,9 @@ export const SpendingTransactionsTab = forwardRef<SpendingTransactionsTabHandle>
                       {t("activity:table_balance")}
                     </TableHead>
                   )}
-                  <TableHead className="w-10 px-3" />
+                  <TableHead className="w-10 px-1 text-center">
+                    <TransactionsDisplayMenu options={displayOptions} />
+                  </TableHead>
                 </TableRow>
               </TableHeader>
               {/* The ref goes on the body, not the table: the virtualizer's

@@ -1,4 +1,138 @@
 {
+  "diagnostics": {
+    "invalid_symbol_or_provider": {
+      "title": "Problema con el símbolo o el proveedor",
+      "explanation": "Estos activos nunca han devuelto un precio, lo que normalmente significa que el símbolo no se puede resolver o que el proveedor de datos configurado no puede valorarlos. Comprueba el símbolo y el proveedor en los ajustes de Datos de mercado."
+    },
+    "quote_sync_failed": {
+      "title": "Falla la sincronización de precios",
+      "explanation": "Estos activos no han podido sincronizar un precio. Puede ser un problema temporal del proveedor, o puede que haya que corregir el símbolo o el proveedor."
+    },
+    "preferred_provider_turned_off": {
+      "title": "{{provider}} está desactivado",
+      "explanation": "La sincronización de precios falló. El proveedor preferido, {{provider}}, está desactivado. Actívalo en «Añadir proveedor» en los ajustes de Datos de mercado y vuelve a intentarlo."
+    },
+    "price_missing_manual_valuation": {
+      "title": "Falta la valoración manual",
+      "explanation": "Son posiciones manuales o personalizadas sin una valoración manual introducida; su valor de mercado no puede determinarse hasta que añadas un precio."
+    },
+    "price_missing_market_quote": {
+      "title": "Sin precio de mercado",
+      "explanation": "No hay ningún precio de mercado registrado para estas posiciones. Hasta que haya uno, una posición se valora a su coste; se excluyen los contratos de opciones, las posiciones sin coste y las que no tienen un tipo de cambio para ese coste. El símbolo podría no resolverse o el proveedor podría no tener datos."
+    },
+    "stale_market_quote_outdated": {
+      "title": "Precio desactualizado",
+      "explanation": "Estos precios tienen varios días de antigüedad; el valor de cartera de las posiciones afectadas puede ser inexacto hasta que se actualicen."
+    },
+    "stale_market_quote_warning": {
+      "title": "Es necesario actualizar el precio",
+      "explanation": "Estos precios no se han actualizado recientemente; el valor de cartera de las posiciones afectadas puede desviarse hasta que se sincronicen."
+    },
+    "stale_manual_valuation": {
+      "title": "Valoración no actualizada",
+      "explanation": "Estos valores se introdujeron manualmente y no se han actualizado en más de {{days}} días; el patrimonio neto podría no reflejar su valor actual."
+    },
+    "fx_missing_rate": {
+      "title": "Falta un tipo de cambio",
+      "explanation": "No hay ningún tipo de cambio registrado para estos pares de divisas, por lo que las posiciones en esas divisas no se pueden convertir a tu divisa base."
+    },
+    "stale_fx_rate_outdated": {
+      "title": "Tipo de cambio desactualizado",
+      "explanation": "Estos tipos de cambio están desactualizados; las conversiones de las posiciones afectadas pueden ser inexactas."
+    },
+    "stale_fx_rate_warning": {
+      "title": "Es necesario actualizar el tipo de cambio",
+      "explanation": "Estos tipos de cambio no se han actualizado recientemente; las conversiones de las posiciones afectadas pueden desviarse hasta que se actualicen."
+    },
+    "missing_asset_class": {
+      "title": "Falta la clase de activo",
+      "explanation": "Estas posiciones no tienen asignada una clase de activo; los gráficos de asignación y los análisis están incompletos."
+    },
+    "missing_sector": {
+      "title": "Falta el sector",
+      "explanation": "Estas posiciones no tienen asignado un sector; los gráficos de asignación y los análisis están incompletos."
+    },
+    "missing_country": {
+      "title": "Falta el país",
+      "explanation": "Estas posiciones no tienen asignado un país; los gráficos de asignación y los análisis están incompletos."
+    },
+    "missing_classification": {
+      "title": "Falta la clasificación",
+      "explanation": "Estas posiciones no tienen asignada una clasificación; los gráficos de asignación y los análisis están incompletos."
+    },
+    "legacy_classification_migration": {
+      "title": "Datos de clasificación antiguos",
+      "explanation": "Estos activos aún usan los campos anteriores de sector/país. Migra los datos al sistema de taxonomías para mantener coherentes los informes de asignación."
+    },
+    "invalid_transfer_group": {
+      "title": "Transferencia que requiere revisión",
+      "explanation": "A esta transferencia le falta la otra parte del movimiento. Empareja las dos transacciones si fue entre tus cuentas, o márcala como externa si el dinero entró o salió de tu cartera."
+    },
+    "option_expiry_without_contract": {
+      "title": "Vencimientos por vincular",
+      "explanation": "Cada fila muestra el contrato al que se mueve el vencimiento y las unidades que cierra. Abre una fila sin contrato para elegirlo tú mismo."
+    },
+    "invalid_activity_date": {
+      "title": "Por qué se omitieron estas actividades",
+      "explanation": "El historial de cartera existente de la cuenta no cambia hasta que se corrijan estas actividades de origen."
+    },
+    "invalid_holdings_date_malformed": {
+      "title": "Por qué se omitió esta entrada de posiciones",
+      "explanation": "Esta entrada de posiciones de origen tiene una fecha guardada mal formada, por lo que no se puede incluir en los cálculos de posiciones y valoración."
+    },
+    "invalid_holdings_date_unsupported": {
+      "title": "Por qué se omitió esta entrada de posiciones",
+      "explanation": "Esta entrada de posiciones de origen está fuera del intervalo admitido para el historial de cartera, por lo que se excluye de los cálculos de posiciones y valoración."
+    },
+    "cash_account_went_negative": {
+      "title": "El saldo bajó de cero",
+      "explanation": "Puede ser un descubierto bancario normal. Si no lo es, añade el depósito o la transferencia que falta, con fecha de ese día o anterior."
+    },
+    "cash_went_negative": {
+      "title": "El efectivo bajó de cero",
+      "explanation": "Una compra o retirada usó más efectivo del que tenía la cuenta; las rentabilidades de esta cuenta pueden ser incorrectas. Añade el depósito o la transferencia entrante que lo pagó, con fecha de ese día o anterior."
+    },
+    "holdings_went_negative": {
+      "title": "Las posiciones bajaron de cero",
+      "explanation": "Una venta o transferencia saliente no tiene una compra correspondiente, por lo que la cuenta tiene una posición negativa. Añade la compra o transferencia entrante que falta, con fecha de ese día o anterior."
+    },
+    "cash_and_holdings_went_negative": {
+      "title": "El efectivo y las posiciones bajaron de cero",
+      "explanation": "Las actividades de ese día usaron efectivo y acciones que la cuenta no tenía. Añade los depósitos, compras o transferencias que faltan, con fecha de ese día o anterior."
+    },
+    "transfer_date_needs_review": {
+      "title": "Transferencia que requiere revisión",
+      "explanation": "Revisa las transferencias de esta fecha. Empareja las dos transacciones si el dinero se movió entre tus cuentas, o márcalas como externas si el dinero entró o salió de tu cartera."
+    },
+    "valuation_missing_market_quote": {
+      "title": "No hay precio utilizable",
+      "explanation": "No hay un precio utilizable en las fechas afectadas o antes, y los precios de 0 no cuentan. El símbolo puede ser incorrecto o el precio puede ser demasiado pequeño para que el proveedor lo informe. En esas fechas, esta posición se valora a su coste si es posible. Se excluye si es una opción, no tiene coste o no tiene un tipo de cambio para ese coste. Comprueba el símbolo y vuelve a obtener los precios en la página del activo. Si no ayuda, cambia a precios manuales y añade un precio."
+    },
+    "valuation_missing_manual_valuation": {
+      "title": "No hay precio utilizable",
+      "explanation": "No hay un precio utilizable en las fechas afectadas o antes, y los precios de 0 no cuentan. En esas fechas, esta posición se valora a su coste si es posible. Se excluye si es una opción, no tiene coste o no tiene un tipo de cambio para ese coste. Añade un precio superior a 0 para la primera fecha afectada o una anterior."
+    },
+    "valuation_missing_fx_rate": {
+      "title": "Sin tipo de cambio",
+      "explanation": "Falta un tipo de cambio; esta posición no se puede convertir a tu divisa base."
+    },
+    "unavailable_valuation": {
+      "title": "Falta el valor de la cuenta",
+      "explanation": "No se pudo valorar esta cuenta en la fecha afectada. Wealthfolio oculta las rentabilidades de ese período en lugar de mostrar una cifra engañosa."
+    },
+    "incomplete_valuation": {
+      "title": "El valor de la posición requiere revisión",
+      "explanation": "Al menos una posición no se pudo valorar en la fecha afectada. Añade el precio o valor que falta para recuperar rentabilidades completas."
+    },
+    "incomplete_basis_activity": {
+      "title": "Falta el precio de compra",
+      "explanation": "Esta transacción no tiene precio, por lo que Wealthfolio no puede calcular lo que pagaste ni tu ganancia o pérdida. Añade el precio que pagaste. Si las acciones fueron gratis, regístralas como una transferencia entrante."
+    },
+    "incomplete_basis_snapshot": {
+      "title": "Falta el coste base",
+      "explanation": "Esta posición no tiene coste base, por lo que Wealthfolio no puede calcular la ganancia o pérdida. Añade lo que pagaste en la entrada de posiciones."
+    }
+  },
   "issues": {
     "price_manual_valuation_missing": {
       "title_one": "Falta la valoración manual de {{symbol}}",
@@ -40,7 +174,7 @@
       "title_one": "Tipo de cambio desactualizado",
       "title_other": "Tipos de cambio desactualizados en {{count}} divisas",
       "title_many": "Tipos de cambio desactualizados en {{count}} divisas",
-      "message": "Algunos tipos de cambio no se han actualizado en más de 3 días. Las conversiones de divisas pueden ser inexactas."
+      "message": "Algunos tipos de cambio no se han actualizado recientemente. Las conversiones de divisas pueden ser inexactas."
     },
     "fx_stale_warning": {
       "title_one": "Es necesario actualizar el tipo de cambio",
@@ -95,6 +229,12 @@
       "title_other": "{{count}} cuentas de efectivo tuvieron un saldo negativo",
       "title_many": "{{count}} cuentas de efectivo tuvieron un saldo negativo",
       "message": "Una o varias cuentas de efectivo muestran un saldo negativo en su historial. Esto puede ser un descubierto bancario normal o una entrada de depósito faltante."
+    },
+    "data_missing_activity_currency": {
+      "title_one": "La transacción no tiene divisa",
+      "title_other": "{{count}} transacciones no tienen divisa",
+      "title_many": "{{count}} transacciones no tienen divisa",
+      "message": "Algunas transacciones se guardaron sin divisa, por lo que no se pueden convertir a tu divisa base y no se pueden calcular los valores de las cuentas. Abre cada transacción y establece su divisa, normalmente la de la cuenta."
     },
     "data_missing_lot_disposal_for_sell": {
       "title_one": "Una venta sin coincidencia de coste base",

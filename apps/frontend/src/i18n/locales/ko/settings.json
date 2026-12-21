@@ -578,6 +578,23 @@
     "form_institution_create_failed": "금융기관을 만들 수 없습니다.",
     "form_institution_hint": "이 계좌에 자체 로고가 없으면 금융기관 로고가 표시됩니다."
   },
+  "institutions": {
+    "title": "금융기관",
+    "description": "계좌가 있는 은행과 증권사입니다.",
+    "add": "금융기관 추가",
+    "edit": "금융기관 수정",
+    "manage": "금융기관 관리",
+    "connected": "연결됨",
+    "actions": "{{name}} 작업",
+    "name_taken": "이 이름의 금융기관이 이미 있습니다.",
+    "save_failed": "금융기관을 저장할 수 없습니다.",
+    "load_failed": "금융기관을 불러올 수 없습니다.",
+    "empty_title": "아직 금융기관이 없습니다",
+    "empty_description": "이용하는 은행과 증권사를 추가한 다음 계좌에서 선택하세요.",
+    "delete_title": "{{name}}을(를) 삭제할까요?",
+    "delete_description": "계좌는 금융기관 없이 유지됩니다. 로고도 삭제됩니다.",
+    "delete_failed": "금융기관을 삭제할 수 없습니다."
+  },
   "limits": {
     "day_left": "{{days}}일 남음"
   },

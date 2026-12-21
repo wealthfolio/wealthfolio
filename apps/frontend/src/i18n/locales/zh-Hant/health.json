@@ -1,4 +1,138 @@
 {
+  "diagnostics": {
+    "invalid_symbol_or_provider": {
+      "title": "代號或供應商有問題",
+      "explanation": "這些資產從未回傳過價格，通常表示無法辨識代號，或設定的資料供應商無法為其定價。請在市場資料設定中檢查代號與供應商。"
+    },
+    "quote_sync_failed": {
+      "title": "價格同步失敗",
+      "explanation": "這些資產同步價格失敗。可能是供應商的暫時問題，也可能需要更正代號或供應商。"
+    },
+    "preferred_provider_turned_off": {
+      "title": "{{provider}} 已停用",
+      "explanation": "價格同步失敗。偏好的供應商 {{provider}} 目前已停用。請在市場資料設定的「新增資料來源」中啟用，再重試。"
+    },
+    "price_missing_manual_valuation": {
+      "title": "缺少手動估值",
+      "explanation": "這些手動或自訂持有部位尚未輸入手動估值。新增價格之前，無法確定其市場價值。"
+    },
+    "price_missing_market_quote": {
+      "title": "沒有市場價格",
+      "explanation": "這些持有部位沒有市場價格紀錄。在價格可用前，部位以成本計價；選擇權合約、沒有成本的部位，以及成本沒有匯率的部位會被排除。代號可能無法辨識，或資料供應商沒有資料。"
+    },
+    "stale_market_quote_outdated": {
+      "title": "價格已過期",
+      "explanation": "這些價格已是幾天前的資料。更新前，受影響部位的投資組合價值可能不準確。"
+    },
+    "stale_market_quote_warning": {
+      "title": "需要更新價格",
+      "explanation": "這些價格近期未更新；同步前，受影響部位的投資組合價值可能與實際不符。"
+    },
+    "stale_manual_valuation": {
+      "title": "估值未更新",
+      "explanation": "這些值是手動輸入的，且已超過 {{days}} 天未更新；淨資產可能無法反映其目前價值。"
+    },
+    "fx_missing_rate": {
+      "title": "缺少匯率",
+      "explanation": "這些幣別對沒有匯率紀錄，因此無法將這些幣別的持有部位換算為你的基準幣別。"
+    },
+    "stale_fx_rate_outdated": {
+      "title": "匯率已過期",
+      "explanation": "這些匯率已過期，受影響部位的幣別換算可能不準確。"
+    },
+    "stale_fx_rate_warning": {
+      "title": "需要更新匯率",
+      "explanation": "這些匯率近期未更新；更新前，受影響部位的換算可能與實際不符。"
+    },
+    "missing_asset_class": {
+      "title": "缺少資產類別",
+      "explanation": "這些持有部位尚未指派資產類別，因此資產配置圖表與分析不完整。"
+    },
+    "missing_sector": {
+      "title": "缺少產業",
+      "explanation": "這些持有部位尚未指派產業，因此資產配置圖表與分析不完整。"
+    },
+    "missing_country": {
+      "title": "缺少國家",
+      "explanation": "這些持有部位尚未指派國家，因此資產配置圖表與分析不完整。"
+    },
+    "missing_classification": {
+      "title": "缺少分類",
+      "explanation": "這些持有部位尚未指派分類，因此資產配置圖表與分析不完整。"
+    },
+    "legacy_classification_migration": {
+      "title": "舊版分類資料",
+      "explanation": "這些資產仍使用先前的產業／國家欄位。請移轉至分類體系，以維持資產配置報告的一致性。"
+    },
+    "invalid_transfer_group": {
+      "title": "轉帳需要檢查",
+      "explanation": "此轉帳缺少另一端。若資金在你的帳戶之間移動，請配對這兩筆交易；若資金進出投資組合，請將其標記為外部轉帳。"
+    },
+    "option_expiry_without_contract": {
+      "title": "待連結的到期紀錄",
+      "explanation": "每列顯示到期紀錄將移至的合約，以及其結束的單位數。請開啟沒有合約的列，自行選擇合約。"
+    },
+    "invalid_activity_date": {
+      "title": "為何略過這些交易",
+      "explanation": "在這些來源交易更正前，帳戶現有的投資組合歷史保持不變。"
+    },
+    "invalid_holdings_date_malformed": {
+      "title": "為何略過此持有部位紀錄",
+      "explanation": "此來源持有部位紀錄儲存的日期格式錯誤，因此無法納入持有部位與估值計算。"
+    },
+    "invalid_holdings_date_unsupported": {
+      "title": "為何略過此持有部位紀錄",
+      "explanation": "此來源持有部位紀錄超出投資組合歷史支援的範圍，因此被排除在持有部位與估值計算之外。"
+    },
+    "cash_account_went_negative": {
+      "title": "餘額降至零以下",
+      "explanation": "這可能是正常的銀行透支。如不是，請新增缺少的存入或轉帳，日期設為當天或之前。"
+    },
+    "cash_went_negative": {
+      "title": "現金降至零以下",
+      "explanation": "買入或提款使用的現金超過帳戶持有的現金，因此此帳戶的報酬可能不正確。請新增支付此筆款項的存入或轉入，日期設為當天或之前。"
+    },
+    "holdings_went_negative": {
+      "title": "持有部位降至零以下",
+      "explanation": "賣出或轉出沒有對應的買入，因此帳戶持有負部位。請新增缺少的買入或轉入，日期設為當天或之前。"
+    },
+    "cash_and_holdings_went_negative": {
+      "title": "現金與持有部位降至零以下",
+      "explanation": "當天的交易使用了帳戶沒有的現金與股票。請新增缺少的存入、買入或轉帳，日期設為當天或之前。"
+    },
+    "transfer_date_needs_review": {
+      "title": "轉帳需要檢查",
+      "explanation": "請檢查此日期的轉帳。若資金在你的帳戶之間移動，請配對兩筆交易；若資金進出投資組合，請將其標記為外部轉帳。"
+    },
+    "valuation_missing_market_quote": {
+      "title": "沒有可用價格",
+      "explanation": "受影響日期及之前沒有可用價格，0 價格不計入。代號可能有誤，或價格太小，供應商無法回報。在這些日期，此部位會盡可能以成本計價；如果是選擇權、沒有成本或成本沒有匯率，則會被排除。請檢查代號，並在資產頁面重新取得價格。如果仍無效，請切換為手動定價並新增價格。"
+    },
+    "valuation_missing_manual_valuation": {
+      "title": "沒有可用價格",
+      "explanation": "受影響日期及之前沒有可用價格，0 價格不計入。在這些日期，此部位會盡可能以成本計價；如果是選擇權、沒有成本或成本沒有匯率，則會被排除。請為第一個受影響日期或更早日期新增大於 0 的價格。"
+    },
+    "valuation_missing_fx_rate": {
+      "title": "沒有匯率",
+      "explanation": "缺少匯率，因此無法將此部位換算為你的基準幣別。"
+    },
+    "unavailable_valuation": {
+      "title": "缺少帳戶價值",
+      "explanation": "無法在受影響日期估值此帳戶。Wealthfolio 會隱藏該期間的報酬，而不是顯示可能誤導的數字。"
+    },
+    "incomplete_valuation": {
+      "title": "部位價值需要檢查",
+      "explanation": "在受影響日期，至少有一個部位無法估值。請新增缺少的價格或價值，以還原完整報酬。"
+    },
+    "incomplete_basis_activity": {
+      "title": "缺少買入價格",
+      "explanation": "此交易沒有價格，因此 Wealthfolio 無法計算你支付的金額或損益。請新增支付的價格。如果股票是免費的，請記錄為轉入。"
+    },
+    "incomplete_basis_snapshot": {
+      "title": "缺少成本基礎",
+      "explanation": "此部位沒有成本基礎，因此 Wealthfolio 無法計算損益。請在持有部位紀錄中新增支付的金額。"
+    }
+  },
   "issues": {
     "price_manual_valuation_missing": {
       "title_one": "{{symbol}} 缺少手動估值",
@@ -33,7 +167,7 @@
     "fx_stale_error": {
       "title_one": "匯率已過期",
       "title_other": "{{count}} 種幣別的匯率已過期",
-      "message": "部分匯率已超過 3 天未更新。幣別換算可能不準確。"
+      "message": "部分匯率近期未更新。幣別換算可能不準確。"
     },
     "fx_stale_warning": {
       "title_one": "需要更新匯率",
@@ -79,6 +213,11 @@
       "title_one": "現金帳戶曾出現負餘額",
       "title_other": "{{count}} 個現金帳戶曾出現負餘額",
       "message": "一個或多個現金帳戶的歷史紀錄顯示負餘額。這可能是正常的銀行透支，也可能是缺少一筆存款紀錄。"
+    },
+    "data_missing_activity_currency": {
+      "title_one": "交易沒有幣別",
+      "title_other": "{{count}} 筆交易沒有幣別",
+      "message": "部分交易儲存時沒有幣別，因此無法換算為你的基準幣別，也無法計算帳戶價值。請開啟每筆交易並設定幣別，通常為帳戶本身的幣別。"
     },
     "data_missing_lot_disposal_for_sell": {
       "title_one": "賣出交易缺少成本基礎配對",

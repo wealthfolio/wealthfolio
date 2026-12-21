@@ -112,8 +112,9 @@ function comeNear() {
   act(() => intersect.forEach((enter) => enter()));
 }
 
+/** Found by its year's button: looking a row up by name reads every cell in the table. */
 function row(year: number) {
-  return screen.getByRole("row", { name: new RegExp(`^${year}`) });
+  return screen.getByRole("button", { name: new RegExp(`^${year}`) }).closest("tr")!;
 }
 
 describe("MonthlyReturns", () => {
@@ -294,6 +295,24 @@ describe("MonthlyReturns", () => {
     expect(screen.queryByRole("button", { name: /Show/ })).not.toBeInTheDocument();
   });
 
+  it("opens a shortened month and year total on a phone, where nothing else is tapped", async () => {
+    const user = userEvent.setup();
+    mocks.calculatePerformanceHistory.mockResolvedValue(
+      resultWith([
+        { date: "2025-12-31", value: 0 },
+        { date: "2026-01-31", value: 2196 },
+      ]),
+    );
+    await setup(brokerage, { width: 375 });
+    comeNear();
+
+    const figures = await screen.findAllByRole("button", { name: "+219,600.0%" });
+    expect(figures).toHaveLength(2);
+    expect(figures[0]).toHaveTextContent("+219.6K%");
+    await user.click(figures[1]);
+    expect(await screen.findByRole("dialog")).toHaveTextContent("+219,600.0%");
+  });
+
   it("gives each year its own bar scale", async () => {
     const user = userEvent.setup();
     mocks.calculatePerformanceHistory.mockResolvedValue(
@@ -337,6 +356,25 @@ describe("MonthlyReturns", () => {
 
     expect(row(2025)).toHaveAttribute("data-state", "selected");
     expect(row(2026)).not.toHaveAttribute("data-state");
+  });
+
+  // WebKit places a row's absolute ::after against an outer box, so the band
+  // covered the page around the table (#3061). Each cell draws its piece instead.
+  it("draws the row band in the cells, not as an absolute layer on the row", async () => {
+    await setup(brokerage);
+    comeNear();
+    await screen.findByRole("table");
+
+    expect(row(2026).className).not.toMatch(/after:/);
+    const cells = Array.from(row(2026).children);
+    expect(cells).toHaveLength(14);
+    for (const cell of cells) {
+      expect(cell).toHaveClass(
+        "relative",
+        "before:absolute",
+        "group-data-[state=selected]:before:bg-muted",
+      );
+    }
   });
 
   it("marks a bar that is cut short, and says what the mark means", async () => {

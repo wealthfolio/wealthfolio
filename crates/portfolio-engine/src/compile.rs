@@ -631,6 +631,9 @@ fn flow_for(
                     counterparty: counterparty.clone(),
                 },
                 None if activity.external_transfer == Some(true) => Boundary::External,
+                // Until the other leg posts, its account shows nothing to net
+                // against: this one is money crossing the boundary (R2.6).
+                None if facts.transfer_pairs.is_settling(&activity.id) => Boundary::External,
                 None => {
                     diagnostics.push(Diagnostic::warning(
                         DiagnosticCode::UnknownTransferBoundary,

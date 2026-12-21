@@ -1,7 +1,13 @@
 import { DashboardCard } from "@/components/dashboard-card";
+import {
+  DashboardSectionLink,
+  dashboardListClassName,
+  dashboardRowClassName,
+} from "@/components/dashboard-section";
 import { HoldingPerformanceHint } from "@/components/holding-performance-hint";
 import { HoldingPerformancePercent } from "@/components/holding-performance-percent";
 import { TickerAvatar } from "@/components/ticker-avatar";
+import { ViewMenu, ViewMenuOptions, ViewMenuSeparator } from "@/components/view-menu";
 import { useBalancePrivacy } from "@/hooks/use-balance-privacy";
 import { HoldingType, isAlternativeAssetKind } from "@/lib/constants";
 import { presentHoldingPerformance, type HoldingPerformanceMode } from "@/lib/holding-performance";
@@ -10,7 +16,6 @@ import { Holding } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import {
   AmountDisplay,
-  Button,
   GainAmount,
   Icons,
   useAmountFormatting,
@@ -26,11 +31,10 @@ import {
   ItemSeparator,
   ItemTitle,
 } from "@wealthfolio/ui/components/ui/item";
-import { Popover, PopoverContent, PopoverTrigger } from "@wealthfolio/ui/components/ui/popover";
 import { Skeleton } from "@wealthfolio/ui/components/ui/skeleton";
 import { Fragment, useMemo } from "react";
 import { useTranslation } from "react-i18next";
-import { Link, useNavigate } from "react-router-dom";
+import { Link } from "react-router-dom";
 
 const MAX_DISPLAYED_HOLDINGS = 7;
 const MAX_STACKED_AVATARS = 5;
@@ -132,7 +136,7 @@ function HoldingRow({
           aria-description={isFallback ? t("holdings:unrealized_only_hint") : undefined}
         />
       }
-      className="-mx-2 flex-nowrap gap-3 border-0 px-2 md:py-4"
+      className={cn(dashboardRowClassName, "gap-3")}
     >
       {/* Not in ItemMedia, which pins media to the top whenever a row has a description. */}
       <TickerAvatar
@@ -141,12 +145,12 @@ function HoldingRow({
         instrumentType={holding.instrument?.instrumentType}
         assetId={holding.instrument?.id}
         fallbackLabel={schemeFund?.initials}
-        className="size-8 shrink-0"
+        className="size-9 shrink-0"
       />
-      <ItemContent className="min-w-0 gap-0">
+      <ItemContent className="min-w-0 gap-1">
         <ItemTitle
           dir="auto"
-          className="block w-full truncate text-base font-semibold rtl:text-right"
+          className="block w-full truncate text-base leading-tight font-medium tracking-tight rtl:text-right"
         >
           {title}
         </ItemTitle>
@@ -159,7 +163,7 @@ function HoldingRow({
           value={marketValue}
           currency={baseCurrency}
           isHidden={isHidden}
-          className="text-base font-semibold"
+          className="text-base leading-tight font-semibold"
         />
         <HoldingPerformanceHint isFallback={isFallback} insideLink>
           <div className="flex items-center gap-2">
@@ -194,7 +198,7 @@ function StackedAvatars({ holdings, totalRemaining, to }: StackedAvatarsProps) {
   const extraCount = totalRemaining - displayedHoldings.length;
 
   return (
-    <Item size="sm" render={<Link to={to} />} className="-mx-2 flex-nowrap gap-2 border-0 px-2">
+    <Item size="sm" render={<Link to={to} />} className={cn(dashboardRowClassName, "gap-2")}>
       <div className="flex items-center">
         {displayedHoldings.map((holding, index) => {
           const symbol = holding.instrument?.symbol ?? holding.id;
@@ -203,7 +207,7 @@ function StackedAvatars({ holdings, totalRemaining, to }: StackedAvatarsProps) {
           return (
             <div
               key={holding.id}
-              className={cn("relative", index > 0 && "-ms-2")}
+              className={cn("relative", index > 0 && "-ms-1")}
               style={{ zIndex: displayedHoldings.length - index }}
             >
               <TickerAvatar
@@ -211,8 +215,11 @@ function StackedAvatars({ holdings, totalRemaining, to }: StackedAvatarsProps) {
                 exchangeMic={holding.instrument?.exchangeMic}
                 instrumentType={holding.instrument?.instrumentType}
                 assetId={holding.instrument?.id}
-                fallbackLabel={getSchemeFundLabels(holding)?.initials}
-                className="ring-background size-8 ring-2"
+                // The previous avatar covers this one's edge, so a ticker is cut to two letters.
+                fallbackLabel={
+                  getSchemeFundLabels(holding)?.initials ?? [...avatarSym].slice(0, 2).join("")
+                }
+                className="bg-card ring-card size-8 ring-2"
               />
             </div>
           );
@@ -223,7 +230,7 @@ function StackedAvatars({ holdings, totalRemaining, to }: StackedAvatarsProps) {
           ? t("dashboard:holdings.more_holdings", { count: totalRemaining })
           : t("dashboard:holdings.more", { count: totalRemaining })}
       </span>
-      <Icons.ChevronRight className="text-muted-foreground ms-auto h-3 w-3 rtl:rotate-180" />
+      <Icons.ChevronRight className="text-muted-foreground ms-auto size-4 rtl:rotate-180" />
     </Item>
   );
 }
@@ -231,12 +238,12 @@ function StackedAvatars({ holdings, totalRemaining, to }: StackedAvatarsProps) {
 function TopHoldingsSkeleton() {
   const { t } = useTranslation();
   return (
-    <DashboardCard title={t("dashboard:holdings.title")}>
+    <DashboardCard title={t("dashboard:holdings.title")} className={dashboardListClassName}>
       {Array.from({ length: 5 }).map((_, i) => (
         <div key={i} className="border-border border-b py-3 last:border-0">
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-3">
-              <Skeleton className="h-9 w-9 rounded-full" />
+              <Skeleton className="size-9 rounded-full" />
               <div className="flex flex-col gap-1.5">
                 <Skeleton className="h-3.5 w-12" />
                 <Skeleton className="h-3 w-16" />
@@ -276,7 +283,6 @@ function TopHoldingsEmptyState() {
 
 export function TopHoldings({ holdings, isLoading, baseCurrency }: TopHoldingsProps) {
   const { t } = useTranslation();
-  const navigate = useNavigate();
   const { isBalanceHidden } = useBalancePrivacy();
   const [performanceMode, setPerformanceMode] = usePersistentState<HoldingPerformanceMode>(
     PERFORMANCE_MODE_KEY,
@@ -332,117 +338,44 @@ export function TopHoldings({ holdings, isLoading, baseCurrency }: TopHoldingsPr
   return (
     <DashboardCard
       title={t("dashboard:holdings.title")}
+      className={dashboardListClassName}
       action={
-        <div className="flex items-center gap-1">
-          <Popover>
-            <PopoverTrigger
-              render={
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  className="text-muted-foreground hover:bg-success-subtle h-8 w-8 p-0"
-                  aria-label={t("common:filter")}
-                />
-              }
-            >
-              <Icons.ListFilter className="h-4 w-4" />
-            </PopoverTrigger>
-            <PopoverContent
-              align="end"
-              className="border-border/50 bg-card min-w-50 rounded-2xl border p-2 shadow-lg backdrop-blur-xl"
-            >
-              <p className="text-muted-foreground px-2 py-1.5 text-xs font-medium tracking-wider uppercase">
-                {t("dashboard:holdings.filter_show")}
-              </p>
-              {(["daily", "unrealized", "pnl", "return"] as const).map((v) => (
-                <button
-                  key={v}
-                  className="hover:bg-accent flex w-full items-center justify-between rounded-xl px-3 py-3 text-sm font-medium transition-colors"
-                  onClick={() => setPerformanceMode(v)}
-                >
-                  {v === "daily"
-                    ? t("dashboard:holdings.perf_daily_change")
-                    : v === "pnl"
-                      ? t("dashboard:holdings.perf_total_pnl")
-                      : v === "unrealized"
-                        ? t("holdings:unrealized_pnl")
-                        : t("dashboard:holdings.perf_total_return")}
-                  <span
-                    className={cn(
-                      "flex h-4 w-4 items-center justify-center rounded-full border-2",
-                      performanceMode === v
-                        ? "border-primary bg-primary"
-                        : "border-muted-foreground",
-                    )}
-                  >
-                    {performanceMode === v && (
-                      <span className="bg-primary-foreground h-1.5 w-1.5 rounded-full" />
-                    )}
-                  </span>
-                </button>
-              ))}
-              <div className="bg-border/70 mx-2 my-1.5 h-px" />
-              <p className="text-muted-foreground px-2 py-1.5 text-xs font-medium tracking-wider uppercase">
-                {t("dashboard:holdings.filter_sort_by")}
-              </p>
-              {(["value", "gain"] as const).map((v) => (
-                <button
-                  key={v}
-                  className="hover:bg-accent flex w-full items-center justify-between rounded-xl px-3 py-3 text-sm font-medium transition-colors"
-                  onClick={() => setSortBy(v)}
-                >
-                  {v === "value"
-                    ? t("dashboard:holdings.sort_total_value")
-                    : t("dashboard:holdings.sort_gain")}
-                  <span
-                    className={cn(
-                      "flex h-4 w-4 items-center justify-center rounded-full border-2",
-                      sortBy === v ? "border-primary bg-primary" : "border-muted-foreground",
-                    )}
-                  >
-                    {sortBy === v && (
-                      <span className="bg-primary-foreground h-1.5 w-1.5 rounded-full" />
-                    )}
-                  </span>
-                </button>
-              ))}
-              <div className="bg-border/70 mx-2 my-1.5 h-px" />
-              <p className="text-muted-foreground px-2 py-1.5 text-xs font-medium tracking-wider uppercase">
-                {t("dashboard:holdings.filter_display")}
-              </p>
-              {(["symbol", "name"] as const).map((v) => (
-                <button
-                  key={v}
-                  className="hover:bg-accent flex w-full items-center justify-between rounded-xl px-3 py-3 text-sm font-medium transition-colors"
-                  onClick={() => setDisplayMode(v)}
-                >
-                  {v === "symbol"
-                    ? t("dashboard:holdings.display_symbol")
-                    : t("dashboard:holdings.display_name")}
-                  <span
-                    className={cn(
-                      "flex h-4 w-4 items-center justify-center rounded-full border-2",
-                      displayMode === v ? "border-primary bg-primary" : "border-muted-foreground",
-                    )}
-                  >
-                    {displayMode === v && (
-                      <span className="bg-primary-foreground h-1.5 w-1.5 rounded-full" />
-                    )}
-                  </span>
-                </button>
-              ))}
-            </PopoverContent>
-          </Popover>
-          <Button
-            variant="ghost"
-            size="sm"
-            className="text-muted-foreground hover:bg-success-subtle text-xs"
-            onClick={() => navigate("/holdings")}
-          >
-            {t("dashboard:view_all")}
-            <Icons.ChevronRight className="ms-1 h-3 w-3 rtl:rotate-180" />
-          </Button>
-        </div>
+        <>
+          <ViewMenu label={t("common:filter")}>
+            <ViewMenuOptions
+              title={t("dashboard:holdings.filter_show")}
+              value={performanceMode}
+              onChange={setPerformanceMode}
+              options={[
+                { value: "daily", label: t("dashboard:holdings.perf_daily_change") },
+                { value: "unrealized", label: t("holdings:unrealized_pnl") },
+                { value: "pnl", label: t("dashboard:holdings.perf_total_pnl") },
+                { value: "return", label: t("dashboard:holdings.perf_total_return") },
+              ]}
+            />
+            <ViewMenuSeparator />
+            <ViewMenuOptions
+              title={t("dashboard:holdings.filter_sort_by")}
+              value={sortBy}
+              onChange={setSortBy}
+              options={[
+                { value: "value", label: t("dashboard:holdings.sort_total_value") },
+                { value: "gain", label: t("dashboard:holdings.sort_gain") },
+              ]}
+            />
+            <ViewMenuSeparator />
+            <ViewMenuOptions
+              title={t("dashboard:holdings.filter_display")}
+              value={displayMode}
+              onChange={setDisplayMode}
+              options={[
+                { value: "symbol", label: t("dashboard:holdings.display_symbol") },
+                { value: "name", label: t("dashboard:holdings.display_name") },
+              ]}
+            />
+          </ViewMenu>
+          <DashboardSectionLink to="/holdings">{t("dashboard:view_all")}</DashboardSectionLink>
+        </>
       }
     >
       {topHoldings.map((holding, index) => {
