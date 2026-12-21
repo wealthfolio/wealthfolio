@@ -151,6 +151,7 @@
       "node_aria": "{{name}} — {{amount}}"
     },
     "back_to_period_end": "Zurück zum Periodenende",
+    "investments_as_of_today": "Bestände von heute. Die Aufschlüsselung ist zum {{date}} bewertet.",
     "row_preview": {
       "largest_transactions": "Größte Transaktionen im Zeitraum",
       "largest_items": "Größte Posten",

@@ -151,6 +151,7 @@
       "node_aria": "{{name}} — {{amount}}"
     },
     "back_to_period_end": "Back to period end",
+    "investments_as_of_today": "Holdings as of today. The breakdown is valued on {{date}}.",
     "row_preview": {
       "largest_transactions": "Largest transactions this period",
       "largest_items": "Largest items",

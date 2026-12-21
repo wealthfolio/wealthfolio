@@ -147,6 +147,7 @@
       "node_aria": "{{name}} — {{amount}}"
     },
     "back_to_period_end": "期間末に戻る",
+    "investments_as_of_today": "本日時点の保有資産です。内訳は{{date}}時点の評価です。",
     "row_preview": {
       "largest_transactions": "期間内の大きな取引",
       "largest_items": "主な項目",

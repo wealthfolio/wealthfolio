@@ -147,6 +147,7 @@
       "node_aria": "{{name}} — {{amount}}"
     },
     "back_to_period_end": "返回期末",
+    "investments_as_of_today": "显示今日持仓。明细按{{date}}估值。",
     "row_preview": {
       "largest_transactions": "本期最大交易",
       "largest_items": "主要项目",

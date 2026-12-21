@@ -223,6 +223,7 @@
       "node_aria": "{{name}} — {{amount}}"
     },
     "back_to_period_end": "العودة إلى نهاية الفترة",
+    "investments_as_of_today": "الحيازات كما هي اليوم. التفاصيل مقيّمة بتاريخ {{date}}.",
     "row_preview": {
       "largest_transactions": "أكبر المعاملات في هذه الفترة",
       "largest_items": "أكبر البنود",

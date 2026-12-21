@@ -6,7 +6,7 @@ import { formatDate } from "@/lib/utils";
 import { AmountDisplay, useAmountFormatting, useDateFormatting } from "@wealthfolio/ui";
 import { ChartConfig, ChartContainer } from "@wealthfolio/ui/components/ui/chart";
 import type { TFunction } from "i18next";
-import { useId, useRef } from "react";
+import { useEffect, useId, useRef, type RefObject } from "react";
 import { useTranslation } from "react-i18next";
 import {
   Area,
@@ -16,11 +16,24 @@ import {
   Tooltip,
   XAxis,
   YAxis,
+  useActiveTooltipLabel,
 } from "recharts";
 import type { MouseHandlerDataParam } from "recharts/types/synchronisation/types";
 import { THEME_COLOR } from "./components/utils";
 
 const CHART_SCRUB_HAPTIC_INTERVAL_MS = 80;
+
+/** Every pointer event is handled at once, so a click picks the day under the pointer. */
+const NO_THROTTLED_EVENTS: [] = [];
+
+/** Keeps the day the tooltip is on, moved by mouse or arrow keys, readable by event handlers. */
+function ActiveDay({ dayRef }: { dayRef: RefObject<string | null> }) {
+  const label = useActiveTooltipLabel();
+  useEffect(() => {
+    dayRef.current = label == null ? null : String(label);
+  }, [dayRef, label]);
+  return null;
+}
 
 interface ChartDataPoint {
   date: string;
@@ -148,12 +161,7 @@ interface NetWorthChartProps {
   onSelectDate?: (date: string) => void;
 }
 
-export function NetWorthChart({
-  data,
-  isLoading,
-  selectedDate,
-  onSelectDate,
-}: NetWorthChartProps) {
+export function NetWorthChart({ data, isLoading, selectedDate, onSelectDate }: NetWorthChartProps) {
   const { t } = useTranslation();
   const { triggerHaptic } = useHapticFeedback();
   const { formatAmount } = useAmountFormatting();
@@ -164,6 +172,7 @@ export function NetWorthChart({
   const isTouchScrubbingRef = useRef(false);
   const lastHapticLabelRef = useRef<string | number | undefined>(undefined);
   const lastHapticAtRef = useRef(0);
+  const activeDayRef = useRef<string | null>(null);
   const id = useId();
   const fillGradientId = `nwFill-${id}`;
 
@@ -217,9 +226,23 @@ export function NetWorthChart({
   };
 
   return (
-    <ChartContainer config={chartConfig} className="h-full w-full">
+    <ChartContainer
+      config={chartConfig}
+      className="h-full w-full"
+      // The arrow keys move the tooltip along the focused chart; Enter picks its day. Capture
+      // keeps Enter from Recharts, which would hide the tooltip.
+      onKeyDownCapture={(event) => {
+        if (event.key !== "Enter" || !onSelectDate) return;
+        const point = chartData.find(({ date }) => date === activeDayRef.current);
+        if (!point || point.netWorth === null) return;
+        event.preventDefault();
+        event.stopPropagation();
+        onSelectDate(point.date);
+      }}
+    >
       <AreaChart
         data={chartData}
+        throttledEvents={NO_THROTTLED_EVENTS}
         margin={{
           top: 0,
           right: 0,
@@ -250,6 +273,7 @@ export function NetWorthChart({
             <stop offset="100%" stopColor={THEME_COLOR} stopOpacity={0} />
           </linearGradient>
         </defs>
+        <ActiveDay dayRef={activeDayRef} />
         <Tooltip
           position={keepTooltipInside ? { y: 60 } : { y: -20 }}
           content={(props) => (

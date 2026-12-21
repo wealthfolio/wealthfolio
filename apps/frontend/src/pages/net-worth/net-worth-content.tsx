@@ -383,10 +383,10 @@ export function NetWorthContent() {
                   )}
                 </>
               )}
-              {(period.isHistorical || !!period.customRange) && (
+              {(period.isHistorical || !!period.customRange || !!pinnedDate) && (
                 <span className="text-muted-foreground text-sm font-light">
                   {t("insights:networth.breakdown_table.change_over", {
-                    period: localizedPeriodLabel,
+                    period: pinnedDate ? breakdownPeriodLabel : localizedPeriodLabel,
                   })}
                 </span>
               )}
@@ -535,6 +535,13 @@ export function NetWorthContent() {
         isError={allocationsFailed}
         onRetry={() => void refetchAllocations()}
         baseCurrency={currency}
+        note={
+          valuationDateISO === currentDateISO
+            ? undefined
+            : t("insights:networth.investments_as_of_today", {
+                date: dateFormatting.formatCalendarDate(valuationDateISO),
+              })
+        }
       />
       <CategoryDetailSheet
         open={categorySheetOpen}

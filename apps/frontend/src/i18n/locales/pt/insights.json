@@ -158,6 +158,7 @@
       "node_aria": "{{name}} — {{amount}}"
     },
     "back_to_period_end": "Voltar ao fim do período",
+    "investments_as_of_today": "Posições de hoje. O detalhamento está avaliado em {{date}}.",
     "row_preview": {
       "largest_transactions": "Maiores transações do período",
       "largest_items": "Principais itens",
