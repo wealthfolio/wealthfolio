@@ -96,6 +96,7 @@ const mocks = vi.hoisted(() => {
       | undefined
       | {
           selectedCount: number;
+          onApprove?: () => void;
           onSetPayee: (payee: { id: string } | null) => Promise<void>;
           onResumePayee?: () => Promise<void>;
         },
@@ -836,7 +837,8 @@ describe("SpendingTransactionsTab approve", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mocks.useMutation.mockReset().mockReturnValue(mocks.mutation);
-    mocks.updateActivity.mockResolvedValue({});
+    mocks.saveActivities.mockReset().mockResolvedValue({ errors: [] });
+    mocks.moreItems = [];
     // Nothing to remove: the preview echoes a harmless effect per row.
     mocks.reviewActivitiesSplitEffects
       .mockReset()
@@ -861,7 +863,7 @@ describe("SpendingTransactionsTab approve", () => {
     const options = mocks.useMutation.mock.calls[2][0] as {
       mutationFn: (rows: TransactionRowVM[]) => Promise<unknown>;
       onError: (error: unknown, rows: TransactionRowVM[]) => void;
-      onSuccess: (results: PromiseSettledResult<unknown>[], rows: TransactionRowVM[]) => void;
+      onSuccess: (result: unknown, rows: TransactionRowVM[]) => void;
     };
     return { ...view, options };
   };
@@ -898,10 +900,12 @@ describe("SpendingTransactionsTab approve", () => {
       needsReview: false,
     };
     const review = (id: string) => [expect.objectContaining({ fingerprint: `fp-${id}` })];
-    expect(mocks.updateActivity.mock.calls.map(([update]) => update)).toEqual([
-      { id: "posted-1", ...base, splitReview: review("posted-1") },
-      { id: "draft-1", ...base, status: ActivityStatus.POSTED, splitReview: review("draft-1") },
-    ]);
+    expect(mocks.saveActivities).toHaveBeenCalledExactlyOnceWith({
+      updates: [
+        { id: "posted-1", ...base, splitReview: review("posted-1") },
+        { id: "draft-1", ...base, status: ActivityStatus.POSTED, splitReview: review("draft-1") },
+      ],
+    });
   });
 
   it("keeps the type a synced row was given", async () => {
@@ -915,63 +919,82 @@ describe("SpendingTransactionsTab approve", () => {
 
     await options.mutationFn([row]);
 
-    expect(mocks.updateActivity).toHaveBeenCalledExactlyOnceWith(
-      expect.objectContaining({ id: "synced-1", activityType: "CREDIT" }),
-    );
+    expect(mocks.saveActivities).toHaveBeenCalledExactlyOnceWith({
+      updates: [expect.objectContaining({ id: "synced-1", activityType: "CREDIT" })],
+    });
   });
 
-  // Approving one leg of a linked transfer approves the other too, so a second
-  // update for the other leg would be refused as out of date.
-  it("sends one update for both legs of a linked transfer, and both share its result", async () => {
+  // The server takes both legs of a transfer in one request. Sent apart, the
+  // first would approve both, and the second be refused as out of date.
+  it("sends both legs of a linked transfer in one request", async () => {
     const { options } = mount();
     const leg = (id: string, activityType: string) => {
       const row = reviewRow(id, ActivityStatus.POSTED);
       row.activity = { ...row.activity, activityType, sourceGroupId: "pair-1" };
       return row;
     };
-    const rows = [
+
+    await options.mutationFn([
       leg("out-leg", ActivityType.TRANSFER_OUT),
-      reviewRow("other-1", ActivityStatus.POSTED),
       leg("in-leg", ActivityType.TRANSFER_IN),
-    ];
-
-    const results = await options.mutationFn(rows);
-
-    expect(mocks.updateActivity.mock.calls.map(([update]) => update.id)).toEqual([
-      "out-leg",
-      "other-1",
     ]);
-    expect(results).toEqual([
-      { status: "fulfilled", value: {} },
-      { status: "fulfilled", value: {} },
-      { status: "fulfilled", value: {} },
+
+    expect(mocks.saveActivities).toHaveBeenCalledExactlyOnceWith({
+      updates: [
+        expect.objectContaining({ id: "out-leg" }),
+        expect.objectContaining({ id: "in-leg" }),
+      ],
+    });
+  });
+
+  // The server reports refused rows in its result rather than failing the call.
+  it("reports a refused approval with the server's reason", async () => {
+    mocks.saveActivities.mockResolvedValue({
+      errors: [{ id: "posted-1", action: "update", message: "Activity changed" }],
+    });
+    const { options } = mount();
+    const rows = [reviewRow("posted-1", ActivityStatus.POSTED)];
+
+    const error = await options.mutationFn(rows).catch((e: unknown) => e);
+    options.onError(error, rows);
+
+    expect(mocks.toastError).toHaveBeenCalledExactlyOnceWith("spending:txTab.approveFailedCount", {
+      description: "Activity changed",
+    });
+  });
+
+  it("leaves out a row with no amount, and approves the rest", async () => {
+    const pending = { activityType: "WITHDRAWAL", sourceGroupId: undefined, needsReview: true };
+    mocks.moreItems = [
+      { ...mocks.transferOut, ...pending, id: "whole-1" },
+      { ...mocks.transferOut, ...pending, id: "blank-1", status: "DRAFT", amount: null },
+    ];
+    mount();
+    for (const id of ["whole-1", "blank-1"]) {
+      fireEvent.click(await screen.findByTestId(`select-${id}`));
+    }
+
+    act(() => mocks.bulkProps?.onApprove?.());
+
+    expect(mocks.toastError).toHaveBeenCalledExactlyOnceWith(
+      "activity:datagrid.approve_missing_amount",
+      { description: "activity:datagrid.approve_missing_amount_description" },
+    );
+    expect(mocks.mutation.mutate).toHaveBeenCalledExactlyOnceWith([
+      expect.objectContaining({ activity: expect.objectContaining({ id: "whole-1" }) }),
     ]);
   });
 
-  // Approving takes only the approved rows out of the selection. Failed rows
-  // stay selected only if they still were: a filter change meanwhile cleared
-  // the selection, and a bulk Delete must not reach rows no longer shown.
   it("deselects only the rows it approved", async () => {
     const { container, options } = mount();
     const list = container.querySelector(".group\\/list");
-    const failed = { status: "rejected", reason: new Error("x") } as const;
-    const ok = { status: "fulfilled", value: {} } as const;
 
     (await screen.findByTestId("select-out-1")).click();
     await waitFor(() => expect(list).toHaveAttribute("data-selecting"));
     // Another row approved from its menu leaves the selection alone.
-    act(() => options.onSuccess([ok], [reviewRow("other-1", ActivityStatus.POSTED)]));
+    act(() => options.onSuccess(undefined, [reviewRow("other-1", ActivityStatus.POSTED)]));
     expect(list).toHaveAttribute("data-selecting");
-    // A failed row stays; a hidden one does not come back.
-    act(() =>
-      options.onSuccess(
-        [failed, failed],
-        [reviewRow("out-1", ActivityStatus.POSTED), reviewRow("hidden-1", ActivityStatus.POSTED)],
-      ),
-    );
-    expect(mocks.bulkProps?.selectedCount).toBe(1);
-    // An approved row leaves it.
-    act(() => options.onSuccess([ok], [reviewRow("out-1", ActivityStatus.POSTED)]));
+    act(() => options.onSuccess(undefined, [reviewRow("out-1", ActivityStatus.POSTED)]));
     expect(list).not.toHaveAttribute("data-selecting");
   });
 
@@ -1004,7 +1027,7 @@ describe("SpendingTransactionsTab approve", () => {
       await result;
     });
 
-    expect(mocks.updateActivity).not.toHaveBeenCalled();
+    expect(mocks.saveActivities).not.toHaveBeenCalled();
     expect(mocks.toastError).not.toHaveBeenCalled();
   });
 });

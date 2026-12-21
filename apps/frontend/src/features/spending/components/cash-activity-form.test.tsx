@@ -920,6 +920,7 @@ describe("CashActivityForm direct entry", () => {
     await user.click(screen.getByRole("combobox", { name: "Account" }));
     expect(screen.queryByRole("option", { name: /WS Visa/ })).not.toBeInTheDocument();
     await user.click(await screen.findByRole("option", { name: /WS Chequing/ }));
+    await user.type(screen.getByRole("textbox", { name: "Amount" }), "12.50");
     await user.click(screen.getByRole("button", { name: "Create" }));
     await waitFor(() =>
       expect(createActivity).toHaveBeenCalledWith(
@@ -1217,6 +1218,25 @@ describe("CashActivityForm review and amount direction", () => {
 
     expect(await screen.findByText("Amount is required.")).toBeInTheDocument();
     expect(updateActivity).not.toHaveBeenCalled();
+  });
+
+  // An empty field is not a 0: clearing one asks for an amount too.
+  it("asks for an amount once it is cleared, and still takes a typed 0", async () => {
+    const user = userEvent.setup();
+    render(<CashActivityForm open onOpenChange={vi.fn()} activity={chequingCharge} />, {
+      wrapper,
+    });
+    const amount = await screen.findByRole("textbox", { name: "Amount" });
+
+    await user.clear(amount);
+    await user.click(screen.getByRole("button", { name: /update/i }));
+    expect(await screen.findByText("Amount is required.")).toBeInTheDocument();
+    expect(updateActivity).not.toHaveBeenCalled();
+
+    await user.type(amount, "0");
+    await user.click(screen.getByRole("button", { name: /update/i }));
+    await waitFor(() => expect(updateActivity).toHaveBeenCalled());
+    expect(vi.mocked(updateActivity).mock.lastCall?.[0]).toMatchObject({ amount: 0 });
   });
 
   it("shows no notice and leaves the flag alone for a reviewed transaction", async () => {

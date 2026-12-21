@@ -124,7 +124,7 @@ function buildFormSchema(t: TFunction) {
       "CREDIT",
     ]),
     activityDate: z.date({ error: requiredError(t("spending:cashForm.pickDate")) }),
-    amount: z.coerce
+    amount: z
       .number({ error: invalidTypeError(t("spending:grid.amountRequired")) })
       .min(0, { message: t("spending:cashForm.amountNonNegative") }),
     notes: z.string().optional(),
@@ -154,7 +154,8 @@ interface FormValues {
     | "INTEREST"
     | "CREDIT";
   activityDate: Date;
-  amount: number;
+  /** Null while the field is empty, which is not the same as a 0. */
+  amount: number | null;
   currency?: string;
   fxRate?: number;
   notes?: string;
@@ -323,9 +324,6 @@ export function CashActivityForm({
   // anything else never turns an automatic payee into one set by hand.
   const [payeeChange, setPayeeChange] = useState<PayeeChange>();
   const [moreOptionsOpen, setMoreOptionsOpen] = useState(false);
-  // The amount starts at 0 in the form, but shows as an empty field with a grey "0"
-  // hint until something is typed, and again once it is cleared.
-  const [amountTyped, setAmountTyped] = useState(false);
   const [amountFocused, setAmountFocused] = useState(false);
   // iOS shows no caret for a field focused without a tap, so while the amount has
   // focus but has not been tapped, a drawn caret stands in for it.
@@ -334,10 +332,8 @@ export function CashActivityForm({
   const { isIOS } = usePlatform();
   const [confirmDiscard, setConfirmDiscard] = useState(false);
 
-  // An import or sync can leave a draft without its amount. The field stays
-  // empty for it, so a save asks for one instead of writing a 0 nobody typed.
-  const initialAmount =
-    activity?.amount != null ? Math.abs(parseFloat(activity.amount)) : isEditing ? undefined : 0;
+  // Empty for a new entry, and for a draft an import or sync got no amount for.
+  const initialAmount = activity?.amount != null ? Math.abs(parseFloat(activity.amount)) : null;
   const form = useForm<FormValues>({
     resolver: zodResolver(formSchema) as Resolver<FormValues>,
     defaultValues: {
@@ -382,7 +378,6 @@ export function CashActivityForm({
       // A new session starts on the form, with the amount's placeholder showing.
       setMoreOptionsOpen(false);
       setConfirmDiscard(false);
-      setAmountTyped(false);
       setAmountTapped(false);
     }
   }, [open, activity, savedType, spendingAccounts, form, initialType, isQuickEntry]);
@@ -697,7 +692,7 @@ export function CashActivityForm({
               value={field.value}
               prefix={amountSign}
               className={amountColor}
-              onValueChange={(v: number | undefined) => field.onChange(v ?? 0)}
+              onValueChange={(v: number | undefined) => field.onChange(v ?? null)}
             />
           </FormControl>
           {amountDirection && <FormDescription>{amountDirection}</FormDescription>}
@@ -1324,11 +1319,8 @@ export function CashActivityForm({
             <FormControl>
               <MoneyInput
                 ref={amountInputRef}
-                value={!field.value && !amountTyped ? undefined : field.value}
-                onValueChange={(v: number | undefined) => {
-                  setAmountTyped(v !== undefined);
-                  field.onChange(v ?? 0);
-                }}
+                value={field.value}
+                onValueChange={(v: number | undefined) => field.onChange(v ?? null)}
                 placeholder=""
                 prefix={amountSign}
                 onBlur={() => {
@@ -1345,7 +1337,7 @@ export function CashActivityForm({
             {/* The "0" hint sits beside the field rather than in it: an empty centred
                 field puts its caret at the centre, so while a caret shows the hint
                 moves just before it instead of under it. */}
-            {!field.value && !amountTyped && (
+            {field.value === null && (
               <span
                 aria-hidden="true"
                 className="pointer-events-none absolute inset-0 flex items-center justify-center"
