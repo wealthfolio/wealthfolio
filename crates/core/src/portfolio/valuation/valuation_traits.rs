@@ -96,12 +96,4 @@ pub trait ValuationRepositoryTrait: Send + Sync {
         &self,
         account_ids: &[String],
     ) -> Result<Vec<NegativeBalanceInfo>>;
-
-    /// Returns, per account, the first day its cash balance was negative: when money was
-    /// first borrowed against it. A negative total value alone (a short position) does not
-    /// count.
-    fn get_accounts_with_negative_cash(
-        &self,
-        account_ids: &[String],
-    ) -> Result<Vec<NegativeBalanceInfo>>;
 }

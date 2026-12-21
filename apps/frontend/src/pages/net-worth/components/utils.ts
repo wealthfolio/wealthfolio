@@ -47,12 +47,11 @@ export const BORROWING_KEY_PREFIX = "BORROWING:";
 
 /**
  * The account behind a credit-card or borrowing liability key, or null for a loan or
- * other liability asset. Borrowing keys may end in `:<currency>`.
+ * other liability asset.
  */
 export function liabilityAccountId(key: string): string | null {
   const prefix = [CREDIT_CARD_KEY_PREFIX, BORROWING_KEY_PREFIX].find((p) => key.startsWith(p));
-  if (!prefix) return null;
-  return key.slice(prefix.length).split(":")[0] || null;
+  return prefix ? key.slice(prefix.length) : null;
 }
 const CASH_ACCOUNT_KEY_PREFIX = "CASH:";
 const CASH_CLASS_ID = "CASH";
