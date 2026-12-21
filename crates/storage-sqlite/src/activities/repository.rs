@@ -1,4 +1,4 @@
-use chrono::{DateTime, NaiveDate, NaiveTime, Utc};
+use chrono::{DateTime, NaiveDate, NaiveTime, SecondsFormat, Utc};
 use diesel::expression_methods::ExpressionMethods;
 use diesel::prelude::*;
 use diesel::r2d2::{ConnectionManager, Pool};
@@ -51,6 +51,28 @@ use diesel::dsl::{max, min, sql};
 use num_traits::Zero;
 use sha2::{Digest, Sha256};
 use wealthfolio_spending::cash_activities::model::CashFlowBucket;
+
+// SQLite's date functions round subseconds; keep a fixed-width UTC key for
+// legacy dates without rewriting stored rows.
+// ponytail: query-time normalization scans account rows; index a stored key if unfiltered date searches become slow.
+const ACTIVITY_INSTANT_SQL: &str = r#"
+    CASE WHEN length(activities.activity_date) = 10
+        THEN activities.activity_date || 'T00:00:00.000000000Z'
+        ELSE strftime('%Y-%m-%dT%H:%M:%S',
+            substr(activities.activity_date, 1, 10) || 'T' ||
+            substr(activities.activity_date, 12, 8) ||
+            CASE WHEN substr(activities.activity_date, -6, 1) IN ('+', '-')
+                THEN substr(activities.activity_date, -6) ELSE '' END) ||
+            '.' || substr(
+                CASE WHEN substr(activities.activity_date, 20, 1) = '.'
+                    THEN substr(activities.activity_date, 21,
+                        CASE WHEN substr(activities.activity_date, -6, 1) IN ('+', '-')
+                            THEN length(activities.activity_date) - 26
+                            WHEN upper(substr(activities.activity_date, -1)) = 'Z'
+                            THEN length(activities.activity_date) - 21
+                            ELSE length(activities.activity_date) - 20 END)
+                    ELSE '' END || '000000000', 1, 9) || 'Z'
+    END"#;
 
 /// Repository for managing activity data in the database
 pub struct ActivityRepository {
@@ -892,6 +914,12 @@ impl ActivityRepository {
         let mut conn = get_connection(&self.pool)?;
 
         let offset = page * page_size;
+        let has_date_filter = date_from_utc.is_some() || date_to_utc_exclusive.is_some();
+        let date_sort = if has_date_filter {
+            ACTIVITY_INSTANT_SQL
+        } else {
+            "activities.activity_date"
+        };
 
         let create_base_query = |_conn: &SqliteConnection| {
             let mut query = activities::table
@@ -929,10 +957,16 @@ impl ActivityRepository {
                 query = query.filter(activities::needs_review.eq(i32::from(needs_review)));
             }
             if let Some(from_utc) = date_from_utc {
-                query = query.filter(activities::activity_date.ge(from_utc.to_rfc3339()));
+                query = query.filter(
+                    sql::<Text>(ACTIVITY_INSTANT_SQL)
+                        .ge(from_utc.to_rfc3339_opts(SecondsFormat::Nanos, true)),
+                );
             }
             if let Some(to_utc) = date_to_utc_exclusive {
-                query = query.filter(activities::activity_date.lt(to_utc.to_rfc3339()));
+                query = query.filter(
+                    sql::<Text>(ACTIVITY_INSTANT_SQL)
+                        .lt(to_utc.to_rfc3339_opts(SecondsFormat::Nanos, true)),
+                );
             }
             if let Some(ref instrument_types) = instrument_type_filter {
                 query = query.filter(assets::instrument_type.eq_any(instrument_types));
@@ -947,13 +981,13 @@ impl ActivityRepository {
                         // above one the engine applied after it.
                         if sort.desc {
                             query = query.order((
-                                activities::activity_date.desc(),
+                                sql::<Text>(date_sort).desc(),
                                 activities::created_at.desc(),
                                 activities::id.desc(),
                             ));
                         } else {
                             query = query.order((
-                                activities::activity_date.asc(),
+                                sql::<Text>(date_sort).asc(),
                                 activities::created_at.asc(),
                                 activities::id.asc(),
                             ));
@@ -984,7 +1018,7 @@ impl ActivityRepository {
                     }
                     _ => {
                         query = query.order((
-                            activities::activity_date.desc(),
+                            sql::<Text>(date_sort).desc(),
                             activities::created_at.desc(),
                             activities::id.desc(),
                         ))
@@ -992,7 +1026,7 @@ impl ActivityRepository {
                 }
             } else {
                 query = query.order((
-                    activities::activity_date.desc(),
+                    sql::<Text>(date_sort).desc(),
                     activities::created_at.desc(),
                     activities::id.desc(),
                 ));
@@ -4885,6 +4919,142 @@ mod tests {
 
         assert_eq!(response.meta.total_row_count, 1);
         assert_eq!(response.data[0].id, "local-evening-transfer");
+    }
+
+    #[tokio::test]
+    async fn search_activities_in_utc_range_includes_supported_stored_date_formats() {
+        let (pool, writer, _dir) = setup_db();
+        let repo = ActivityRepository::new(pool.clone(), writer);
+        let mut conn = get_connection(&pool).expect("conn");
+        insert_account(&mut conn, "flagged");
+        insert_account(&mut conn, "other");
+        for (id, account, date) in [
+            ("before-naive", "flagged", "2026-08-29 03:59:59"),
+            ("bare", "flagged", "2026-08-29"),
+            ("start-naive", "flagged", "2026-08-29 04:00:00"),
+            ("start-offset", "flagged", "2026-08-29T00:00:00-04:00"),
+            ("start-canonical", "flagged", "2026-08-29T04:00:00+00:00"),
+            ("start-z", "flagged", "2026-08-29T04:00:00.000Z"),
+            (
+                "start-nano",
+                "flagged",
+                "2026-08-29T04:00:00.000000001+00:00",
+            ),
+            ("naive-nano", "flagged", "2026-08-29 04:00:00.000000001"),
+            ("naive-midday", "flagged", "2026-08-29 12:00:00"),
+            ("cross-offset", "flagged", "2026-08-30T01:00:00+02:00"),
+            ("end-before", "flagged", "2026-08-30T03:59:59.999999999Z"),
+            ("end-naive", "flagged", "2026-08-30 04:00:00"),
+            ("end-bare", "flagged", "2026-08-30"),
+            ("end-offset", "flagged", "2026-08-30T00:00:00-04:00"),
+            ("end-z", "flagged", "2026-08-30T04:00:00Z"),
+            ("end-after", "flagged", "2026-08-30T04:00:00.000000001Z"),
+            ("other-account", "other", "2026-08-29 12:00:00"),
+        ] {
+            insert_activity_with_subtype(&mut conn, id, account, "WITHDRAWAL", None, None);
+            diesel::update(activities::table.find(id))
+                .set(activities::activity_date.eq(date))
+                .execute(&mut conn)
+                .expect("stored activity date");
+        }
+
+        let instant = |value: &str| {
+            DateTime::parse_from_rfc3339(value)
+                .unwrap()
+                .with_timezone(&Utc)
+        };
+        let sort = || {
+            Some(Sort {
+                id: "date".to_string(),
+                desc: true,
+            })
+        };
+        let accounts = || Some(vec!["flagged".to_string()]);
+        let response = repo
+            .search_activities_in_utc_range(
+                0,
+                50,
+                accounts(),
+                None,
+                None,
+                sort(),
+                None,
+                Some(instant("2026-08-29T04:00:00Z")),
+                Some(instant("2026-08-30T04:00:00Z")),
+                None,
+                None,
+            )
+            .expect("search flagged account's Toronto day");
+        assert_eq!(response.meta.total_row_count, 10);
+        let ids: Vec<_> = response.data.iter().map(|row| row.id.as_str()).collect();
+        assert_eq!(
+            &ids[..4],
+            ["end-before", "end-bare", "cross-offset", "naive-midday"]
+        );
+        assert_eq!(
+            ids[4..]
+                .iter()
+                .copied()
+                .collect::<std::collections::BTreeSet<_>>(),
+            [
+                "start-naive",
+                "start-offset",
+                "start-canonical",
+                "start-z",
+                "start-nano",
+                "naive-nano",
+            ]
+            .into_iter()
+            .collect()
+        );
+        for (id, date) in [
+            ("start-naive", "2026-08-29T04:00:00+00:00"),
+            ("end-bare", "2026-08-30T00:00:00+00:00"),
+            ("start-offset", "2026-08-29T00:00:00-04:00"),
+        ] {
+            let row = response.data.iter().find(|row| row.id == id).unwrap();
+            assert_eq!(row.date, date);
+        }
+
+        let utc_day = repo
+            .search_activities(
+                0,
+                50,
+                accounts(),
+                None,
+                None,
+                sort(),
+                None,
+                Some(NaiveDate::from_ymd_opt(2026, 8, 29).unwrap()),
+                Some(NaiveDate::from_ymd_opt(2026, 8, 29).unwrap()),
+                None,
+                None,
+            )
+            .expect("search UTC day");
+        assert!(utc_day
+            .data
+            .iter()
+            .any(|row| row.id == "bare" && row.date == "2026-08-29T00:00:00+00:00"));
+        assert!(!utc_day.data.iter().any(|row| row.id == "end-bare"));
+
+        let narrow = repo
+            .search_activities_in_utc_range(
+                0,
+                50,
+                accounts(),
+                None,
+                None,
+                sort(),
+                None,
+                Some(instant("2026-08-29T04:00:00.000000001Z")),
+                Some(instant("2026-08-29T04:00:00.000000002Z")),
+                None,
+                None,
+            )
+            .expect("search exact nanosecond");
+        let mut ids: Vec<_> = narrow.data.iter().map(|row| row.id.as_str()).collect();
+        ids.sort_unstable();
+        assert_eq!(ids, ["naive-nano", "start-nano"]);
     }
 
     #[tokio::test]
