@@ -399,7 +399,7 @@ export function CashActivityForm({
   const amountSign = watchType ? (amountIsOutflow ? "\u2212" : "+") : undefined;
   const amountColor = watchType
     ? amountIsOutflow
-      ? "text-destructive"
+      ? "text-foreground"
       : "text-success"
     : undefined;
   const amountDirection =

@@ -325,7 +325,8 @@
     "title": "Delete activity?",
     "description": "This activity will be permanently deleted. This action cannot be undone.",
     "linked_transfer_desc": "This activity is linked to a transfer pair. Both sides will be permanently deleted. This action cannot be undone.",
-    "linked_conversion_desc": "This activity is one side of a conversion. Both sides will be permanently deleted. This action cannot be undone."
+    "linked_conversion_desc": "This activity is one side of a conversion. Both sides will be permanently deleted. This action cannot be undone.",
+    "selection_linked_desc": "Linked transfers and conversions are deleted on both sides."
   },
   "form_renderer": {
     "select_type": "Select an activity type above to continue",
@@ -333,6 +334,7 @@
   },
   "operations": {
     "more_details": "More details",
+    "view_holding": "View holding",
     "unlink_transfer": "Unlink transfer",
     "link_transfer": "Link transfer...",
     "convert_to_transfer": "Make it a transfer..."
@@ -875,6 +877,8 @@
     "warn_dates_differ_other": "Dates differ by {{count}} days.",
     "approve_count_one": "Approve {{count}}",
     "approve_count_other": "Approve {{count}}",
+    "approved_count_one": "Approved {{count}} activity.",
+    "approved_count_other": "Approved {{count}} activities.",
     "approve_missing_amount_one": "{{count}} activity still needs a final cash amount",
     "approve_missing_amount_other": "{{count}} activities still need final cash amounts",
     "approve_missing_amount_description": "Enter the correct final cash amount for each blank or zero trade before approving it."

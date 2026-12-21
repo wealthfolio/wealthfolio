@@ -96,6 +96,19 @@ export interface TransactionDisplay {
   safeAmount: number | null;
 }
 
+/**
+ * The colour of a transaction's amount: money in stands out, while spending and
+ * saving, most of any list, stay plain. Grey counts as neither, or has no amount.
+ */
+export function amountColorClass({
+  isOutflow,
+  isNeutral,
+  safeAmount,
+}: Pick<TransactionDisplay, "isOutflow" | "isNeutral" | "safeAmount">): string {
+  if (safeAmount === null || isNeutral) return "text-muted-foreground";
+  return isOutflow ? "text-foreground" : "text-success";
+}
+
 export function isTransferCashActivity(activity: {
   activityType: string;
   activityTypeOverride?: string | null;
@@ -132,7 +145,7 @@ export function secondaryTexts(
 
 /**
  * An activity's texts beside its shown payee: the statement's description
- * only when it says more than the payee's name. With the bank description
+ * only when it says more than the payee's name, whatever its capitals. With the bank description
  * hidden, it stays only on a row that has neither a payee nor a note.
  */
 export function textsBesidePayee(
@@ -142,7 +155,7 @@ export function textsBesidePayee(
 ): ActivityTexts {
   const texts = activityTexts(activity.description, activity.notes);
   const hidden = showBankDescription
-    ? payee && texts.description === payee.name.trim()
+    ? payee && texts.description?.toLowerCase() === payee.name.trim().toLowerCase()
     : payee || texts.note;
   return hidden ? { ...texts, description: undefined } : texts;
 }

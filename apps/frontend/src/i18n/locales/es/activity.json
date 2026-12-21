@@ -326,7 +326,8 @@
     "title": "¿Eliminar actividad?",
     "description": "Esta actividad se eliminará de forma permanente. Esta acción no se puede deshacer.",
     "linked_transfer_desc": "Esta actividad está vinculada a un par de transferencia. Ambas partes se eliminarán de forma permanente. Esta acción no se puede deshacer.",
-    "linked_conversion_desc": "Esta actividad es una de las dos partes de un traspaso. Ambas partes se eliminarán de forma permanente. Esta acción no se puede deshacer."
+    "linked_conversion_desc": "Esta actividad es una de las dos partes de un traspaso. Ambas partes se eliminarán de forma permanente. Esta acción no se puede deshacer.",
+    "selection_linked_desc": "De las transferencias y los traspasos vinculados se eliminarán ambas partes."
   },
   "form_renderer": {
     "select_type": "Selecciona un tipo de actividad arriba para continuar",
@@ -334,6 +335,7 @@
   },
   "operations": {
     "more_details": "Más detalles",
+    "view_holding": "Ver posición",
     "unlink_transfer": "Desvincular transferencia",
     "link_transfer": "Vincular transferencia...",
     "convert_to_transfer": "Convertir en transferencia..."
@@ -899,6 +901,9 @@
     "approve_count_one": "Aprobar {{count}}",
     "approve_count_other": "Aprobar {{count}}",
     "approve_count_many": "Aprobar {{count}}",
+    "approved_count_one": "Se aprobó {{count}} actividad.",
+    "approved_count_other": "Se aprobaron {{count}} actividades.",
+    "approved_count_many": "Se aprobaron {{count}} actividades.",
     "approve_missing_amount_one": "A {{count}} actividad todavía le falta el importe final de efectivo",
     "approve_missing_amount_other": "A {{count}} actividades todavía les falta el importe final de efectivo",
     "approve_missing_amount_many": "A {{count}} actividades todavía les falta el importe final de efectivo",

@@ -1122,7 +1122,7 @@
     "assignCategory": "تعيين فئة",
     "bulkActions": "إجراءات جماعية",
     "categorize": "تصنيف",
-    "categorizeHint": "حدد معاملات من فئة تدفق نقدي واحدة غير محايدة لتصنيفها",
+    "categorizeHint": "للتصنيف، حدد معاملات إنفاق فقط أو دخل فقط أو ادخار فقط",
     "changeCategory": "تغيير الفئة ({{name}})",
     "changeEvent": "تغيير الحدث ({{name}})",
     "deleteConfirmMany": "هل تريد بالتأكيد حذف {{count}} معاملة؟",

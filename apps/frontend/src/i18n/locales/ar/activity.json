@@ -31,6 +31,12 @@
     "approve_count_other": "اعتماد {{count}}",
     "approve_count_two": "اعتماد {{count}}",
     "approve_count_zero": "اعتماد {{count}}",
+    "approved_count_few": "تم اعتماد {{count}} أنشطة.",
+    "approved_count_many": "تم اعتماد {{count}} نشاطًا.",
+    "approved_count_one": "تم اعتماد {{count}} نشاط.",
+    "approved_count_other": "تم اعتماد {{count}} نشاط.",
+    "approved_count_two": "تم اعتماد نشاطين.",
+    "approved_count_zero": "تم اعتماد {{count}} أنشطة.",
     "approve_missing_amount_description": "أدخل المبلغ النقدي النهائي الصحيح لكل صفقة فارغة أو صفرية قبل اعتمادها.",
     "approve_missing_amount_few": "{{count}} أنشطة لا تزال تحتاج إلى مبالغ نقدية نهائية",
     "approve_missing_amount_many": "{{count}} نشاطًا لا يزال يحتاج إلى مبالغ نقدية نهائية",
@@ -182,6 +188,7 @@
     "description": "سيتم حذف هذا النشاط نهائيًا. لا يمكن التراجع عن هذا الإجراء.",
     "linked_transfer_desc": "هذا النشاط مرتبط بزوج تحويل. سيتم حذف الطرفين نهائيًا. لا يمكن التراجع عن هذا الإجراء.",
     "linked_conversion_desc": "هذا النشاط أحد طرفي عملية تبديل. سيتم حذف الطرفين نهائيًا. لا يمكن التراجع عن هذا الإجراء.",
+    "selection_linked_desc": "سيتم حذف طرفي كل تحويل أو تبديل مرتبط.",
     "title": "حذف النشاط؟"
   },
   "delete_selected": "حذف المحدد",
@@ -1653,6 +1660,7 @@
   "operations": {
     "link_transfer": "ربط التحويل...",
     "more_details": "مزيد من التفاصيل",
+    "view_holding": "عرض الأصل",
     "unlink_transfer": "إلغاء ربط التحويل",
     "convert_to_transfer": "جعله تحويلاً..."
   },

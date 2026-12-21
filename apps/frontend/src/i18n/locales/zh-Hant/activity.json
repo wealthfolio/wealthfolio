@@ -325,7 +325,8 @@
     "title": "刪除交易紀錄？",
     "description": "系統會永久刪除此交易紀錄。此操作無法復原。",
     "linked_transfer_desc": "此交易紀錄已與另一筆轉帳配對。系統會永久刪除兩筆轉帳，此操作無法復原。",
-    "linked_conversion_desc": "此交易紀錄是一筆轉換的其中一方。系統會永久刪除兩筆紀錄，此操作無法復原。"
+    "linked_conversion_desc": "此交易紀錄是一筆轉換的其中一方。系統會永久刪除兩筆紀錄，此操作無法復原。",
+    "selection_linked_desc": "已配對的轉帳和轉換，系統會刪除兩筆紀錄。"
   },
   "form_renderer": {
     "select_type": "請在上方選取一種交易類型以繼續",
@@ -333,6 +334,7 @@
   },
   "operations": {
     "more_details": "更多詳細資訊",
+    "view_holding": "查看持倉",
     "unlink_transfer": "取消轉帳配對",
     "link_transfer": "配對轉帳……",
     "convert_to_transfer": "轉為轉帳..."
@@ -875,6 +877,8 @@
     "approve_count_other": "核准 {{count}} 筆",
     "warn_dates_differ_one": "日期相差 {{count}} 天。",
     "approve_count_one": "核准 {{count}} 筆",
+    "approved_count_one": "已核准 {{count}} 筆活動。",
+    "approved_count_other": "已核准 {{count}} 筆活動。",
     "approve_missing_amount_one": "{{count}} 筆交易紀錄仍需填寫最終現金金額",
     "approve_missing_amount_other": "{{count}} 筆交易紀錄仍需填寫最終現金金額",
     "approve_missing_amount_description": "核准前，請為每筆空白或金額為零的交易輸入正確的最終現金金額。"

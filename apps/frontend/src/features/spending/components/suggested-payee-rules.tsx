@@ -27,7 +27,7 @@ import { usePayeeIndex } from "../hooks/use-payees";
 import { indexPayees } from "../lib/payee";
 import type { NewCategorizationRule, RulePreview } from "../types/rule";
 import { PayeeAvatar } from "./payee-avatar";
-import { SelectionCheckbox } from "./selection-checkbox";
+import { SelectionCheckbox } from "@/components/selection-checkbox";
 
 /** A "contains" rule suggested for a payee, from the words its bank texts share. */
 export interface SuggestedPayeeRule {

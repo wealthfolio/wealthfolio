@@ -24,6 +24,7 @@ function renderBar(
     selectedFlows?: Set<string>;
     displayOptions?: TransactionsDisplayOption[];
     singleAccount?: boolean;
+    selection?: React.ComponentProps<typeof TransactionsFilterBar>["selection"];
   } = {},
 ) {
   return render(
@@ -67,9 +68,23 @@ function renderBar(
       isMobile={overrides.isMobile}
       displayOptions={overrides.displayOptions}
       singleAccount={overrides.singleAccount}
+      selection={overrides.selection}
     />,
   );
 }
+
+describe("TransactionsFilterBar on a phone", () => {
+  it("turns selecting on from beside the filter button", async () => {
+    const user = userEvent.setup();
+    const onToggle = vi.fn();
+    renderBar({}, { isMobile: true, selection: { active: false, disabled: false, onToggle } });
+
+    const select = screen.getByRole("button", { name: "Select" });
+    expect(select).toHaveAttribute("aria-pressed", "false");
+    await user.click(select);
+    expect(onToggle).toHaveBeenCalledOnce();
+  });
+});
 
 describe("TransactionsFilterBar net readouts", () => {
   it("shows neither readout when there is nothing to report", () => {
@@ -200,7 +215,7 @@ describe("TransactionsFilterBar for one account", () => {
 });
 
 describe("TransactionsFilterBar display options", () => {
-  it("offers them in the phone's filter sheet", async () => {
+  it("offers them in a menu of their own on a phone, not among the filters", async () => {
     const user = userEvent.setup();
     const onChange = vi.fn();
     renderBar(
@@ -213,9 +228,14 @@ describe("TransactionsFilterBar display options", () => {
       },
     );
 
-    await user.click(screen.getByRole("button", { name: "Filter transactions" }));
+    await user.click(screen.getByRole("button", { name: "Display Options" }));
     expect(await screen.findByRole("group", { name: "Display" })).toBeInTheDocument();
     await user.click(screen.getByRole("switch", { name: "Bank description" }));
     expect(onChange).toHaveBeenCalledExactlyOnceWith(false);
+
+    await user.keyboard("{Escape}");
+    await user.click(screen.getByRole("button", { name: "Filter transactions" }));
+    expect(await screen.findByRole("button", { name: "Status" })).toBeInTheDocument();
+    expect(screen.queryByRole("switch")).not.toBeInTheDocument();
   });
 });
