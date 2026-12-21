@@ -2,8 +2,10 @@
 
 Complete reference for Wealthfolio addon APIs. Data APIs require an appropriate
 permission entry in `manifest.json`. The baseline capabilities — `query`,
-`storage`, `toast`, `logger`, navigation, UI integration, and packaged assets —
-are available to every addon and need no declaration.
+`storage`, `toast`, `logger`, `navigation.navigate`, UI integration, and
+packaged assets — are available to every addon and need no declaration.
+`navigation.openExternal` and `navigation.startRedirectFlow` require the
+`external-links` permission.
 
 ## Context Overview
 
@@ -120,7 +122,9 @@ imports are intentionally unavailable inside the addon sandbox.
 
 ## Navigation API
 
-Navigate programmatically within the Wealthfolio application.
+Navigate programmatically within the Wealthfolio application, open an external
+page in the user's browser, or sign the user in at a provider and receive the
+result.
 
 ### Methods
 
@@ -145,6 +149,225 @@ await ctx.api.navigation.navigate("/settings");
 > **Info** **Navigation Routes**: The navigation API uses the same route
 > structure as the main application. Common routes include `/accounts`,
 > `/portfolio`, `/activities`, `/goals`, and `/settings`.
+
+#### `openExternal(url: string): Promise<void>`
+
+Open an HTTPS page in the user's default browser, such as a provider sign-in
+page or your documentation. The sandbox blocks `window.open` and
+`target="_blank"` links, so use this method instead.
+
+It requires the `external-links` permission, and the host checks the URL before
+opening it:
+
+- it must be an absolute `https:` URL without credentials, of at most 4096
+  characters;
+- its host must be one of the addon's `network` hosts the user approved, exact
+  hosts only; wildcard entries such as `*.example.com` are ignored, unlike for
+  `ctx.api.network.request()`;
+- local hosts (`localhost`, `*.local`, `*.localhost`) and IP addresses are
+  refused.
+
+A host you list for links is also reachable through `ctx.api.network.request()`
+if your addon declares the `network` permission, so the user approves both uses
+at once.
+
+Opening a page on a host can send data to it in the URL, just as a network
+request can, which is why only approved hosts are accepted. Wildcards are
+ignored because an opened page runs in the browser: on a domain where anyone can
+publish a page, such as `*.github.io`, it could forward its URL anywhere.
+Redirects that the opened page performs afterwards happen in the browser and are
+not checked.
+
+Each call then asks the user to confirm in a Wealthfolio dialog that shows your
+addon's name and the host, with its port when it is not 443, never the full URL.
+The page opens only from the user's click on Open, which on the web build is
+also the user gesture the browser's popup blocker expects. Only one request can
+wait for confirmation at a time: a second call made while the dialog is open is
+refused. Calls made while Wealthfolio cannot show the dialog, such as while the
+user is on the profile screens, are refused rather than queued.
+
+Call it once your addon has loaded, typically from a click handler in your UI.
+Calls made while the addon is still loading, such as from `enable()`, or once it
+is stopping are refused, so an addon cannot open a page on its own at launch.
+
+```json
+{
+  "permissions": [
+    {
+      "category": "external-links",
+      "functions": ["openExternal"],
+      "purpose": "Open the provider sign-in page"
+    }
+  ],
+  "network": {
+    "allowedHosts": ["api.example.com", "auth.example.com"]
+  }
+}
+```
+
+```typescript
+await ctx.api.navigation.openExternal(
+  "https://auth.example.com/start?state=abc",
+);
+```
+
+The promise rejects when the permission is missing, the URL is refused, the
+addon is loading or stopping, the dialog cannot be shown, the user declines, or
+another request is already waiting. Older hosts without this method reject the
+call as an unknown method.
+
+A resolved promise does not prove the page opened. On desktop, it means
+Wealthfolio handed the URL to the system launcher. On the web build, it only
+means the browser was asked to open a new tab: a popup blocker or browser
+setting can still stop it, and the host cannot tell. Keep a fallback such as
+showing the link with a copy button, and leave it available after the call
+resolves.
+
+#### `getRedirectUri(): Promise<string>`
+
+Returns the address a sign-in provider must send the user back to for
+`startRedirectFlow`, with your manifest `id`. It needs no permission.
+
+- Desktop app: `wealthfolio://addon/<addon-id>/callback`.
+- Web build: `<instance-origin>/addon-callback/<addon-id>`, on the origin the
+  user opened Wealthfolio from, such as
+  `https://wealthfolio.example.com/addon-callback/<addon-id>`. An instance
+  served over plain HTTP gives an `http://` address. Each instance has its own
+  address.
+
+#### `startRedirectFlow(options: { url: string; state: string }): Promise<RedirectFlowResult>`
+
+Open a provider sign-in page and wait for the provider's redirect back to your
+addon, so the user no longer copies the return address by hand. This works in
+the desktop app and on the web build. The mobile app refuses the call with
+"Sign-in redirects are not available in the mobile app".
+
+It requires `startRedirectFlow` in the `external-links` permission. Declaring
+`openExternal` alone does not allow it.
+
+- `url` goes through the same checks as `openExternal`: absolute `https:` URL,
+  exact approved `network` host, no credentials, no local host or IP address.
+- `state` is the OAuth `state` you send to the provider: 16 to 512 characters
+  among `A-Z a-z 0-9 . _ ~ -`. Generate a new random value for each call, for
+  example with `crypto.randomUUID()`.
+
+The user confirms in the same dialog as `openExternal`, which also says that the
+result comes back to your addon. Before the page opens, Wealthfolio remembers
+your addon, the profile session that started the flow and the expected `state`.
+On the web build, the instance registers the flow while the dialog is shown, and
+its confirm button becomes available once that is done. The provider, or a relay
+page you host, must then open `getRedirectUri()` with the `state` and either
+`code` or `error` in the query string:
+
+```text
+<redirect-uri>?code=…&state=…
+<redirect-uri>?error=access_denied&error_description=…&state=…
+```
+
+Wealthfolio delivers the callback to your addon only if its route is exactly the
+one `getRedirectUri()` returns, with a query string, the query string or address
+is at most 4096 characters long, no delivered parameter is repeated, and its
+`state` matches. Each flow is delivered once. A callback that does not match is
+dropped silently, and the flow keeps waiting. Callback addresses and codes are
+never logged, never shown in errors, and never broadcast to other addons.
+
+**Desktop app.** Many providers accept only HTTPS redirect addresses. Register a
+page you host as the provider's redirect, and have it forward its query string
+unchanged to the `wealthfolio://` address, without a fragment.
+
+**Web build.** The provider sends the user back to the instance in a new browser
+tab. That page removes the query string from the address bar, hands the callback
+to the tab where your addon waits, and tells the user to go back to it.
+Wealthfolio checks that the callback comes from the same signed-in browser, that
+the profile session is still the one that started the flow, and that the `state`
+matches. The provider must answer in the query string: a `form_post` response is
+not supported. The address must be reachable from the user's browser, and each
+user must register their own instance's address with the provider, or with your
+relay page if it forwards there. A provider that requires HTTPS cannot redirect
+to an instance served over plain HTTP.
+
+The promise resolves with the parsed callback:
+
+```typescript
+interface RedirectFlowResult {
+  code?: string; // authorization code, when the sign-in succeeded
+  state: string; // the state of the flow
+  error?: string; // error code, when the provider reports a failure
+  errorDescription?: string; // `error_description`
+}
+```
+
+Check `error` before using `code`. Other query parameters are not delivered.
+
+An addon cannot keep a client secret: anyone can read its code. If your provider
+treats it as an OAuth public client, use PKCE with the `S256` method: send a
+`code_challenge` with the sign-in request and the matching `code_verifier` when
+you exchange the code. This happens between your addon and the provider, and
+Wealthfolio takes no part in it.
+
+Only one flow waits per addon. A new call replaces the previous one once the
+user confirms it: the previous promise rejects, and its callback is no longer
+accepted. On the web build, the instance holds one flow per addon for each
+signed-in browser: the previous flow already stops waiting when the new call
+shows its dialog, even if the user then declines, and a flow your addon starts
+in another tab of the same browser replaces it too. A flow also ends, and its
+promise rejects, when no callback arrives within 10 minutes, when your addon
+stops or reloads, and when the profile locks, signs out or the user opens the
+profile screens. A callback that arrives after a protected profile expired from
+inactivity also ends the flow instead of reaching your addon, even if the window
+stayed open. As for `openExternal`, calls made while your addon is loading or
+stopping are refused.
+
+```json
+{
+  "permissions": [
+    {
+      "category": "external-links",
+      "functions": ["startRedirectFlow"],
+      "purpose": "Sign in at your bank"
+    }
+  ],
+  "network": {
+    "allowedHosts": ["api.example.com", "auth.example.com"]
+  }
+}
+```
+
+```typescript
+const state = crypto.randomUUID();
+const redirectUri = await ctx.api.navigation.getRedirectUri();
+// Ask the provider for its sign-in page with your relay page as redirect,
+// passing `state` and, for a public client, a PKCE S256 challenge. Then open it:
+const result = await ctx.api.navigation.startRedirectFlow({
+  url: signInUrl,
+  state,
+});
+if (result.error) {
+  throw new Error(result.errorDescription ?? result.error);
+}
+if (!result.code) {
+  throw new Error("The provider returned no authorization code");
+}
+await exchangeCode(result.code);
+```
+
+Keep a fallback such as pasting the return address by hand: the promise rejects
+when the permission is missing, the URL or state is refused, the user declines,
+the dialog cannot be shown, or the flow ends as described above. Older hosts
+without this method reject the call as an unknown method.
+
+##### Moving a web addon to `startRedirectFlow`
+
+Some addons already receive the provider on their own route of a web instance,
+such as `https://<your-instance>/addons/<addon-id>?code=…&state=…`, and read the
+query string from their route location. That keeps working unchanged.
+
+On the web build, call `startRedirectFlow` only when the address registered with
+the provider, or the one your relay page forwards to, is `getRedirectUri()`.
+Otherwise the provider still sends the user to your own route in the new tab,
+which finishes the sign-in there, while the tab that called `startRedirectFlow`
+waits 10 minutes for a callback that never comes. Until the user registers the
+new address, keep your own route and its copy-and-paste fallback.
 
 ---
 
@@ -352,8 +575,10 @@ const activities = await ctx.api.activities.getAll("account-123");
 Searches activities with pagination, filters, and one optional sort.
 
 - `page`: Zero-based page index. Use `0` for the first page.
-- `filters`: Accepts a string or array for `accountIds` and `activityTypes`.
-  Empty values are ignored.
+- `filters`: Use `accountIds`, `activityTypes`, `instrumentTypes`, or
+  `activityIds` with a string or array. Empty values are ignored. Use `dateFrom`
+  and `dateTo` in `YYYY-MM-DD` format, and `needsReview` to filter by review
+  status.
 - `searchKeyword`: Free-form keyword search; pass an empty string when unused.
 - `sort`: Defaults to `{ id: "date", desc: true }` when omitted.
 
@@ -365,6 +590,8 @@ const { data, meta } = await ctx.api.activities.search(
     accountIds: "account-1",
     activityTypes: ["BUY", "DIVIDEND"],
     symbol: "AAPL",
+    dateFrom: "2026-01-01",
+    dateTo: "2026-01-31",
   },
   "",
   { id: "date", desc: true },
@@ -398,6 +625,17 @@ Updates an activity. Wealthfolio 3.8 adds the optional `status` and
 `needsReview` fields. Omit `asset` to preserve the current asset association;
 pass `asset: {}` to clear it.
 
+Omit `comment` to preserve the stored note, pass `comment: null` to clear it, or
+pass a string to replace it (including an empty string). The legacy `notes`
+alias has the same behavior. These patch semantics also apply to updates in
+`saveMany`. To correct a bank's statement text, send `description` with the
+required activity fields and omit `comment`. An omitted description is
+preserved. Passing `null` or a blank description clears it.
+
+Wealthfolio 3.13.1 clears the note when an update omits `comment`. Add-ons that
+rely on preservation should set `minWealthfolioVersion` to 3.14.0, the first
+release with the fix.
+
 ```typescript
 const updated = await ctx.api.activities.update({
   ...editableActivity, // ActivityUpdate
@@ -412,7 +650,10 @@ Addons using the review fields or asset patch semantics must set
 
 #### `saveMany(request: ActivityBulkMutationRequest): Promise<ActivityBulkMutationResult>`
 
-Creates, updates, and deletes activities in one request.
+Creates, updates, and deletes activities in one request. Update payloads expose
+only the public SDK fields, including the legacy `notes` alias for `comment`.
+Native controls such as `unlinkTransferPairId` are not forwarded by `update` or
+`saveMany`. Use `activities.unlinkTransfer` with its explicit function grant.
 
 ```typescript
 const result = await ctx.api.activities.saveMany({
@@ -463,6 +704,108 @@ omitted, `TRANSFER_IN` and `TRANSFER_OUT` default to internal at the portfolio
 boundary. For `CREDIT`, omission keeps the subtype default (`BONUS` is external;
 other credit subtypes are internal).
 
+An in-kind conversion (a fund switch carried at cost, such as a Spanish
+_traspaso_) is two `ADJUSTMENT` rows that share a `sourceGroupId`: the units
+that leave (`CONVERSION_OUT`) and the units that arrive (`CONVERSION_IN`), in
+one account on one day, without price, amount or fee. Import both rows together;
+a conversion row without its other row fails the import. Other rows ignore
+`sourceGroupId`.
+
+```typescript
+const conversion: ActivityImport[] = [
+  {
+    accountId: "account-123",
+    activityType: "ADJUSTMENT",
+    subtype: "CONVERSION_OUT",
+    date: "2026-09-04",
+    symbol: "FUNDA",
+    quantity: 25,
+    currency: "EUR",
+    sourceGroupId: "switch-2026-09-04",
+    isValid: true,
+    isDraft: false,
+  },
+  {
+    accountId: "account-123",
+    activityType: "ADJUSTMENT",
+    subtype: "CONVERSION_IN",
+    date: "2026-09-04",
+    symbol: "FUNDB",
+    quantity: 40,
+    currency: "EUR",
+    sourceGroupId: "switch-2026-09-04",
+    isValid: true,
+    isDraft: false,
+  },
+];
+```
+
+Use `charges` to keep the fee and tax lines a statement lists. Each line is a
+`fee` or `tax` with a free-text label and an amount in the row's currency. The
+fee lines must add up to `fee` and the tax lines to `tax`, or the row is
+rejected (`checkImport` reports it under `errors.charges`). Lines in a minor
+unit such as GBp are converted to the major unit with the totals. The lines are
+stored in the activity's `metadata.charges` and only describe the totals: every
+calculation keeps using `fee` and `tax`. Editing a total later without sending
+new lines drops them.
+
+```typescript
+const buy: ActivityImport = {
+  accountId: "account-123",
+  activityType: "BUY",
+  date: "2026-09-04",
+  symbol: "AZN.L",
+  quantity: 10,
+  unitPrice: 140.82,
+  currency: "GBP",
+  fee: 9.99,
+  tax: 7.04,
+  charges: [
+    { category: "fee", label: "Commission", amount: 8 },
+    { category: "fee", label: "Exchange fee", amount: 1.99 },
+    { category: "tax", label: "Stamp duty", amount: 7.04 },
+  ],
+  isValid: true,
+  isDraft: false,
+};
+```
+
+Use `sourceRecordId` to give each row the ID your source has for its
+transaction, such as a statement's reference. A row with an ID is a duplicate of
+the activity your add-on imported with the same ID into the same account,
+whatever its values or comment, and is skipped like other duplicates
+(`checkImport` sets `duplicateOfId`). Without IDs, two transactions with the
+same values and comment in one account are duplicates of each other; with
+different IDs, both import. Keep each ID the same in every import and different
+for every separate transaction. A row with an ID also matches an activity it
+would match without one that was imported before you sent IDs, so sending IDs
+doesn't import earlier rows again.
+
+Use `metadata` for details to keep with the activity. Your add-on's rows are
+stored with `sourceRecordId` `addon:<your add-on id>:<ID>` and the metadata
+under `metadata.addons[<your add-on id>]`. Matching by ID is scoped to your
+add-on; the values fallback can match any older import without an ID in the
+account, including CSV or another add-on's imports. Your metadata can't change
+the metadata keys Wealthfolio reads. `checkImport` and `import` return these
+fields without the host namespace. IDs are trimmed; blank IDs and null or
+omitted fields are omitted.
+
+```typescript
+const row: ActivityImport = {
+  accountId: "account-123",
+  activityType: "BUY",
+  date: "2026-09-04",
+  symbol: "AAPL",
+  quantity: 10,
+  unitPrice: 180,
+  currency: "USD",
+  sourceRecordId: "statement-2026-09/txn-0042",
+  metadata: { statementLine: 42 },
+  isValid: true,
+  isDraft: false,
+};
+```
+
 #### `checkImport(activities: ActivityImport[]): Promise<ActivityImport[]>`
 
 Validates and normalizes activities without importing them.
@@ -492,6 +835,8 @@ const savedMapping = await ctx.api.activities.saveImportMapping(mapping);
 
 Get the linked transfer pair for a given activity. Returns `null` when the
 activity has no pair; rejects only on failure, such as an unknown activity id.
+For a conversion row it returns the conversion: `transferOut` is the
+`CONVERSION_OUT` row and `transferIn` the `CONVERSION_IN` row.
 
 ```typescript
 const pair = await ctx.api.activities.getTransferPair("activity-123");
@@ -715,31 +1060,88 @@ to see these APIs in action.
 
 ---
 
+## Portfolio account scopes
+
+Import `AccountScope` from `@wealthfolio/addon-sdk` to select the accounts for a
+portfolio or performance query.
+
+If your add-on uses these scoped calls, set `minWealthfolioVersion` in its
+manifest to 3.14.0, the first release that includes them. Wealthfolio 3.13.1
+ignores the scope on `getIncomeSummary` and returns income across accounts.
+
+| Scope                                | Accounts                        |
+| ------------------------------------ | ------------------------------- |
+| `{ type: "all" }`                    | All eligible accounts           |
+| `{ type: "account", accountId }`     | One account                     |
+| `{ type: "portfolio", portfolioId }` | Accounts in a saved portfolio   |
+| `{ type: "accounts", accountIds }`   | An explicit list of account IDs |
+
+An explicit account list must contain at least one ID. An empty list rejects
+with error code `invalid_input` on desktop and web.
+
+```typescript
+import type { AccountScope } from "@wealthfolio/addon-sdk";
+
+const scope: AccountScope = { type: "portfolio", portfolioId: "portfolio-123" };
+const holdings = await ctx.api.portfolio.getHoldings(scope);
+const income = await ctx.api.portfolio.getIncomeSummary(scope);
+const valuations = await ctx.api.portfolio.getHistoricalValuations(
+  scope,
+  "2026-01-01",
+);
+```
+
+`getHoldings` and `getHistoricalValuations` still accept a string account ID.
+`getHoldings("TOTAL")` is the legacy alias for `{ type: "all" }`. Omitting the
+scope in `getIncomeSummary` or `getHistoricalValuations` uses the existing
+default across accounts.
+
 ## Performance API
 
 Calculate portfolio and account performance metrics with historical analysis.
-`returns.irr` is the selected-period money-weighted return.
-`returns.annualizedIrr` is the annualized XIRR on the same dated cash flows.
+`returns` holds one view per return method, each with `period`, `annualized`,
+`series` (from `calculateHistory`) and an `unavailableReason` when `period` is
+missing:
+
+- `returns.twr`: time-weighted return; deposits and withdrawals do not move it.
+- `returns.moneyWeighted`: the internal rate of return on the dated deposits and
+  withdrawals, for the period; `annualized` is the same rate over a year, from
+  one year of history. Unavailable for a holdings account and for a scope that
+  includes one.
+- `returns.returnOnCost`: ROI. Gain over book cost for holdings accounts over
+  their full history; for a scope that mixes holdings and transactions accounts,
+  their summed gains over their summed capital. It has no yearly rate.
+
+`Settings.defaultReturnMetric` (`'twr'` or `'irr'`) is the method the person
+chose to see.
 
 ### Methods
 
-#### `calculateHistory(itemType: 'account' | 'symbol', itemId: string, startDate?: string, endDate?: string): Promise<PerformanceResult>`
+#### `calculateHistory(itemType, itemIdOrScope, startDate?, endDate?): Promise<PerformanceResult>`
 
-Calculates detailed performance history for charts and analysis.
+Calculates detailed performance history for charts and analysis. Pass an account
+or symbol ID as the second argument. With `itemType: "account"`, you can pass an
+`AccountScope` in the same position.
 
 ```typescript
 const history = await ctx.api.performance.calculateHistory(
   "account",
-  "account-123",
+  { type: "all" },
   "2024-01-01",
   "2024-12-31",
 );
-console.log(history.returns.twr, history.returns.irr, history.series);
+console.log(
+  history.returns.twr.period,
+  history.returns.moneyWeighted.period,
+  history.returns.twr.series,
+);
 ```
 
-#### `calculateSummary(args: { itemType: 'account' | 'symbol'; itemId: string; startDate?: string | null; endDate?: string | null; }): Promise<PerformanceResult>`
+#### `calculateSummary(query: PerformanceQuery): Promise<PerformanceResult>`
 
-Calculates comprehensive performance summary with key metrics.
+Calculates a performance summary with key metrics. Pass `scope` with
+`itemType: "account"` for an account scope, or `itemId` for a specific account
+or symbol.
 
 ```typescript
 const summary = await ctx.api.performance.calculateSummary({
@@ -749,8 +1151,8 @@ const summary = await ctx.api.performance.calculateSummary({
   endDate: "2024-12-31",
 });
 console.log(
-  summary.returns.twr ?? summary.returns.valueReturn,
-  summary.returns.irr,
+  summary.returns.twr.period ?? summary.returns.returnOnCost.period,
+  summary.returns.moneyWeighted.period,
   summary.risk.maxDrawdown,
 );
 ```
@@ -764,6 +1166,58 @@ const performance = await ctx.api.performance.calculateAccountsSimple([
   "account-123",
   "account-456",
 ]);
+```
+
+---
+
+## Allocation Targets API
+
+Read the user's allocation targets and how their holdings compare to them.
+Read-only: targets are created and edited only in the Wealthfolio UI. Requires a
+release shipping the Allocation Targets API. Both methods use the high-risk
+`allocation-targets` permission; declare only the methods your addon calls.
+
+Weights and differences are in basis points (10000 = 100%). Values are in the
+base currency.
+
+| Method               | Permission category       | Behavior                                                                                 |
+| -------------------- | ------------------------- | ---------------------------------------------------------------------------------------- |
+| `getAll()`           | high `allocation-targets` | Live targets with scope, range settings and weights; archived targets are left out       |
+| `getDrift(targetId)` | high `allocation-targets` | Current against target by category over the target's own scope; `null` for an unknown id |
+
+### Methods
+
+#### `getAll(): Promise<AllocationTarget[]>`
+
+Returns every live target. Several targets can share a scope: `scopeType` is
+`'all'`, `'portfolio'` or `'account'`, and `scopeId` is the portfolio or account
+id (`null` for `'all'`). Each weight carries its category's `categoryId`,
+`categoryKey` and `categoryName`. Ids of user-created categories differ between
+installs, so match categories by `categoryKey`.
+
+```typescript
+const targets = await ctx.api.allocationTargets.getAll();
+const overall = targets.find((target) => target.scopeType === "all");
+const realEstateBps =
+  overall?.weights.find((weight) => weight.categoryKey === "REAL_ESTATE")
+    ?.targetBps ?? 0;
+```
+
+#### `getDrift(targetId: string): Promise<AllocationDrift | null>`
+
+Compares current holdings with the target over the target's own scope. There is
+one row per weighted category, and a `not_targeted` row for each held category
+without a weight. `status` is `'in_band'`, `'underweight'`, `'overweight'` or
+`'not_targeted'`, judged against `effectiveBandBps`. It values holdings live, so
+call it when the user opens a view rather than on a timer.
+
+```typescript
+const drift = await ctx.api.allocationTargets.getDrift(targetId);
+if (drift) {
+  for (const row of drift.rows) {
+    console.log(row.categoryName, row.currentBps, row.targetBps, row.driftBps);
+  }
+}
 ```
 
 ---
@@ -851,15 +1305,36 @@ applying to future matching imports, not just the activities that exist when
 it's created.
 
 The categorization methods require Wealthfolio 3.8 or newer. `getReport` and
-`searchCashActivities` require a Wealthfolio release that ships those methods
-(unreleased at the time of writing). Most methods use the medium-risk `spending`
-permission. Transaction-level `searchCashActivities` uses the high-risk
-`activities` permission because it returns transaction records. Declare only the
-methods your addon calls.
+`searchCashActivities` require Wealthfolio 3.9 or newer. Most methods use the
+medium-risk `spending` permission. Transaction-level `searchCashActivities` uses
+the high-risk `activities` permission because it returns transaction records.
+Declare only the methods your addon calls.
 
 `kind` selects which of Wealthfolio's three fixed activity-scope taxonomies a
 category or rule belongs to: `"expense"`, `"income"`, or `"saving"`. Asset
 classification taxonomies aren't reachable through this API.
+
+### Context, budget, events and explicit metadata writes
+
+The following methods require a release shipping the expanded Spending API.
+Declare each exact function; existing addon grants are never widened.
+
+| Method                                         | Permission category | Behavior                                                                                                |
+| ---------------------------------------------- | ------------------- | ------------------------------------------------------------------------------------------------------- |
+| `getContext()`                                 | medium `spending`   | Enabled state, effective opted-in account IDs and excluded category IDs                                 |
+| `getBudget(periodKey?)`                        | medium `spending`   | Pure native snapshot with groups, mappings, targets, rollovers and computed actuals; no default seeding |
+| `getEvents()` / `getEventTypes()`              | medium `spending`   | Existing event definitions/type metadata                                                                |
+| `assignCategory(activityId, kind, categoryId)` | high `activities`   | Native manual assignment; protects split rows and validates the cashflow taxonomy                       |
+| `unassignCategory(activityId, kind)`           | high `activities`   | Clear the selected single assignment; split rows require the explicit native split workflow             |
+| `setEvent(activityId, eventIdOrNull)`          | high `activities`   | Tag/untag an eligible opted-in cash transaction; dates may lie outside the event                        |
+| `upsertBudgetTarget(target, periodKey?)`       | high `budgets`      | Native target write and resulting snapshot; `target.periodKey` explicitly selects default or month      |
+
+Defaults affect every month that inherits them, including historical months;
+monthly overrides remain authoritative. Missing-FX conversions are omitted from
+native totals; additive `calculationQuality` reports affected transaction counts
+and currencies on report periods, event summaries and `budget.computed`. Budget
+coverage includes historical actuals read for rollovers. A zero count only
+describes conversion coverage, not source-data completeness.
 
 ### Methods
 
@@ -882,6 +1357,9 @@ their cash-flow bucket, category assignments, splits, and effective spending
 amount. Filters supplied in `accountIds` are intersected with the configured
 Spending accounts. This method requires the high-risk
 `activities.searchCashActivities` permission.
+
+Split `amount` values are exact decimal strings. Wealthfolio 3.11.0 returned
+numbers; consumers should use explicit decimal arithmetic when totaling them.
 
 `netAmount` and `visibleSpendingAmount` use the activity's own `currency`.
 `netAmountBase`, when available, uses the response's `baseCurrency` with the
@@ -1244,6 +1722,47 @@ await ctx.api.storage.delete("prefs");
 Securely store and retrieve sensitive data like API keys and tokens. All data is
 scoped to your addon for security.
 
+On Windows, the host transparently splits values that exceed Credential
+Manager's per-entry limit and reassembles them on reads. Add-ons do not need to
+split values or inspect platform error messages. Each value may contain up to 1
+MiB of UTF-8 data on Windows, subject to the system credential store's available
+capacity. Existing single-entry credentials remain readable, and deleting a
+secret removes its chunks. A missing or invalid chunk causes `get` to reject; it
+does not return a partial value or `null`.
+
+Chunked values require a host version that supports this format. Older host
+versions cannot reconstruct values written in chunks. They also cannot remove
+the chunks or their metadata when replacing or deleting a secret. If you
+downgrade, replace or delete that secret, and upgrade again, the old chunked
+value can reappear because its metadata still takes precedence. Before
+downgrading, delete affected secrets using this API in a host that supports
+chunking, then configure them again in the older host.
+
+Other platforms continue to use their existing native or file-backed secret
+storage.
+
+Rejected host calls expose a stable `code` property on the `Error` when the host
+can classify the failure. `SECRET_TOO_LARGE` means the value exceeds the storage
+limit; `SECRET_STORE_UNAVAILABLE` means the system credential store cannot be
+accessed or has insufficient capacity. A refused chunked write preserves the
+previous value. Messages are localized and must not be parsed to identify a
+failure. Older host versions may omit `code`.
+
+```typescript
+try {
+  await ctx.api.secrets.set("auth-token", userAuthToken);
+} catch (error) {
+  if (
+    error instanceof Error &&
+    "code" in error &&
+    error.code === "SECRET_STORE_UNAVAILABLE"
+  ) {
+    // Ask the user to check credential store access and available capacity.
+  }
+  throw error;
+}
+```
+
 ### Methods
 
 #### `set(key: string, value: string): Promise<void>`
@@ -1291,6 +1810,78 @@ await ctx.api.secrets.delete("old-api-key");
 
 > **Info** **Security Note**: Secrets are encrypted at rest and scoped to your
 > addon. Other addons cannot access your secrets, and you cannot access theirs.
+
+---
+
+## Network API
+
+Sends HTTPS requests through the host to the hosts declared in the manifest's
+`network.allowedHosts`. The user approves each host when installing the addon
+and can change these approvals later in the addon settings.
+
+### Methods
+
+#### `request(request: NetworkRequest): Promise<NetworkResponse>`
+
+Requires the `network` permission. The host must be declared and approved. A
+request to a host the user has not approved rejects before anything is sent,
+with an `Error` whose `code` property is `ADDON_HOST_NOT_APPROVED`, in the
+desktop app and on the web build. A host missing from `network.allowedHosts`
+gets the same refusal, but the user cannot approve it: declare every host your
+addon calls. Messages are localized; read the `code`. Older host versions report
+this refusal without that code.
+
+```typescript
+try {
+  const response = await ctx.api.network.request({
+    url: "https://api.example.com/v1/accounts",
+  });
+} catch (error) {
+  if (
+    error instanceof Error &&
+    "code" in error &&
+    error.code === "ADDON_HOST_NOT_APPROVED"
+  ) {
+    // Ask the user to approve api.example.com in the addon settings.
+    await ctx.api.navigation.navigate("/settings/addons");
+  }
+}
+```
+
+#### `getApprovedHosts(): Promise<string[]>`
+
+Returns the entries of `network.allowedHosts` that the user approved, wildcard
+entries included, in the form Wealthfolio stores them: trimmed, lowercase,
+without a trailing dot, sorted and without duplicates. It needs no permission:
+an addon reads only its own approvals. An addon loaded from a dev server has all
+its declared hosts approved.
+
+Wealthfolio reloads every addon after the user saves host approvals, so reading
+the list once when the addon loads is enough. On the web build, approvals saved
+in another browser tab reach an addon once its own tab reloads; requests always
+use the saved approvals. Older host versions reject the call as an unknown
+method (`Unknown addon host API method 'network.getApprovedHosts'`); treat that
+as "unknown" rather than "none".
+
+```typescript
+let approvedHosts: string[] | undefined;
+try {
+  approvedHosts = await ctx.api.network.getApprovedHosts();
+} catch {
+  // Older Wealthfolio: approvals are unknown.
+}
+
+// A wildcard entry such as `*.example.com` covers subdomains, not example.com.
+function isApproved(hosts: string[], host: string): boolean {
+  return hosts.some((entry) =>
+    entry.startsWith("*.") ? host.endsWith(entry.slice(1)) : entry === host,
+  );
+}
+
+// `undefined` when the approvals are unknown.
+const canReachApi =
+  approvedHosts && isApproved(approvedHosts, "api.example.com");
+```
 
 ---
 

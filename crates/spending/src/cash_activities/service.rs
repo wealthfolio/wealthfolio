@@ -1,26 +1,28 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::{hash_map::Entry, HashMap, HashSet};
 use std::sync::Arc;
 
 use anyhow::Result;
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, Days, NaiveDate, Utc};
 use chrono_tz::Tz;
 use rust_decimal::{prelude::ToPrimitive, Decimal};
 use wealthfolio_core::accounts::{
-    account_supports_purpose, AccountPurpose, AccountRepositoryTrait,
+    account_supports_purpose, account_types, Account, AccountPurpose, AccountRepositoryTrait,
 };
 use wealthfolio_core::activities::{
     application_order, running_cash_balances, shows_running_cash_balance, Activity,
-    ActivityCashBalance, ActivityRepositoryTrait, CashLedgerActivity, TransferPairResolution,
-    ACTIVITY_TYPE_TRANSFER_IN, ACTIVITY_TYPE_TRANSFER_OUT,
+    ActivityCashBalance, ActivityError, ActivityRepositoryTrait, CashLedgerActivity,
+    TransferPairResolution, ACTIVITY_TYPE_TRANSFER_IN, ACTIVITY_TYPE_TRANSFER_OUT,
 };
+use wealthfolio_core::errors::Error as CoreError;
 use wealthfolio_core::taxonomies::TaxonomyServiceTrait;
 use wealthfolio_core::utils::time_utils::{activity_date_in_tz, parse_user_timezone_or_default};
 
 use super::{
     model::{
-        CashActivity, CashActivityFilter, CashActivitySearchRequest, CashActivitySearchResponse,
-        CashActivitySortField, CashActivityStatusFilter, CashFlowBucket, CurrencyNet, NetSummary,
-        SortDirection, TransferLinkStatus,
+        AcceptedPayeeSuggestion, AppliedPayeeSuggestion, CashActivity, CashActivityFilter,
+        CashActivitySearchRequest, CashActivitySearchResponse, CashActivitySortField,
+        CashActivityStatusFilter, CashFlowBucket, CurrencyNet, NetSummary, PayeeSuggestion,
+        PayeeUsage, SortDirection, TransferLinkStatus,
     },
     CASH_ACTIVITY_TYPES,
 };
@@ -33,18 +35,25 @@ use crate::activity_assignments::{
 };
 use crate::activity_classification::{
     activity_abs_amount, classify_activity, classify_activity_for_aggregation, decimal_to_f64,
-    net_amount, within_spending_transfer_groups, SpendingClassification,
+    net_amount, neutral_transfer_groups, SpendingClassification,
 };
 use crate::activity_splits::{ActivitySplit, ActivitySplitRepositoryTrait, NewActivitySplit};
 use crate::category_exclusions::{excluded_spending_native, ExclusionIndex};
 use crate::error::SpendingError;
 use crate::events::EventsService;
-use crate::settings::SpendingSettingsService;
+use crate::payees::{
+    bank_text, is_transfer_text, normalize_payee, suggested_payee, validate_payee_name,
+    ActivityPayees, ClearedPayee, NewPayee, PayeeDirectory, PayeeRepositoryTrait, PayeeSummary,
+    SuggestedPayee, MIN_SUGGESTED_TRANSACTIONS, PAYEE_SOURCE_MANUAL,
+};
+use crate::recurring::{PayeePayment, Payment, PaymentDirection, RecurringPayments};
+use crate::settings::{SpendingSettings, SpendingSettingsService};
 
 const SPENDING_TAXONOMY: &str = "spending_categories";
 const INCOME_TAXONOMY: &str = "income_sources";
 const SAVINGS_TAXONOMY: &str = "savings_categories";
 const MAX_CASH_ACTIVITY_SEARCH_LIMIT: usize = 1_000;
+const MAX_PAYEE_BATCH: usize = 1_000;
 
 /// Service for listing/searching activities scoped to the user's spending accounts.
 /// Mutation (create/update/delete) goes through the existing core ActivityService;
@@ -59,6 +68,7 @@ pub struct CashActivityService {
     events: Arc<EventsService>,
     fx: Arc<dyn wealthfolio_core::fx::FxServiceTrait>,
     taxonomy_service: Arc<dyn TaxonomyServiceTrait>,
+    payees: Arc<dyn PayeeRepositoryTrait>,
 }
 
 /// Accounts in scope for a spending query, with the two lookups callers need.
@@ -78,6 +88,13 @@ struct TargetAccounts {
     currencies: HashMap<String, String>,
 }
 
+/// What a category's cash-flow bucket check reads: the Spending accounts'
+/// types, and the groups neutral within or across the Spending boundary.
+struct BucketContext {
+    account_types: HashMap<String, String>,
+    transfer_groups: HashSet<String>,
+}
+
 impl CashActivityService {
     #[allow(clippy::too_many_arguments)]
     pub fn new(
@@ -90,6 +107,7 @@ impl CashActivityService {
         events: Arc<EventsService>,
         fx: Arc<dyn wealthfolio_core::fx::FxServiceTrait>,
         taxonomy_service: Arc<dyn TaxonomyServiceTrait>,
+        payees: Arc<dyn PayeeRepositoryTrait>,
     ) -> Self {
         Self {
             activity_repo,
@@ -101,7 +119,453 @@ impl CashActivityService {
             events,
             fx,
             taxonomy_service,
+            payees,
         }
+    }
+
+    pub async fn payee_directory(&self) -> Result<PayeeDirectory> {
+        self.payees.directory().await
+    }
+
+    async fn payees_of(
+        &self,
+        activity_ids: impl Iterator<Item = &String>,
+    ) -> Result<ActivityPayees> {
+        let ids: Vec<String> = activity_ids.cloned().collect();
+        ActivityPayees::load(self.payees.as_ref(), &ids).await
+    }
+
+    /// Fills each row's payee and imported name.
+    async fn with_payees(&self, mut items: Vec<CashActivity>) -> Result<Vec<CashActivity>> {
+        let payees = self
+            .payees_of(items.iter().map(|item| &item.activity.id))
+            .await?;
+        for item in &mut items {
+            let id = &item.activity.id;
+            item.payee = payees.payee(id).map(PayeeSummary::from);
+            item.imported_payee = payees.imported_name(id).map(str::to_string);
+            item.payee_by_hand = payees.by_hand(id);
+            item.payee_link = payees.stored(id);
+            item.suggested_payee_name = proposed_payee_name(item, &payees);
+        }
+        Ok(items)
+    }
+
+    /// Sets the payee of these transactions by hand, or clears it by hand when
+    /// none is given.
+    pub async fn set_payee(&self, activity_ids: &[String], payee_id: Option<String>) -> Result<()> {
+        self.ensure_payee_batch(activity_ids).await?;
+        self.payees.set_manual(activity_ids, payee_id).await
+    }
+
+    /// Sets the payee by hand on those of these transactions that still have
+    /// none, whatever happened since they were offered, and returns them.
+    pub async fn set_unresolved_payees(
+        &self,
+        activity_ids: &[String],
+        payee_id: String,
+    ) -> Result<Vec<String>> {
+        self.ensure_payee_batch(activity_ids).await?;
+        self.payees
+            .set_manual_if_unresolved(activity_ids, payee_id)
+            .await
+    }
+
+    /// The transactions whose payee was not found yet, that go in the same
+    /// direction as this one and have a similar description, or note for those
+    /// without one. Newest first.
+    pub async fn similar_without_payee(&self, activity_id: &str) -> Result<Vec<CashActivity>> {
+        self.ensure_activity_in_spending_scope(activity_id).await?;
+        let mut rows = self
+            .list_without_payees(CashActivityFilter::default())
+            .await?;
+        let Some((bucket, text)) = rows
+            .iter()
+            .find(|row| row.activity.id == activity_id)
+            .filter(|row| row.cash_flow_bucket != CashFlowBucket::Neutral)
+            .and_then(|row| Some((row.cash_flow_bucket, similar_text(&row.activity)?)))
+        else {
+            return Ok(Vec::new());
+        };
+        rows.retain(|row| {
+            row.activity.id != activity_id
+                && row.cash_flow_bucket == bucket
+                && similar_text(&row.activity).as_ref() == Some(&text)
+        });
+        let payees = self
+            .payees_of(rows.iter().map(|row| &row.activity.id))
+            .await?;
+        rows.retain(|row| payees.is_unresolved(&row.activity.id));
+        rows.truncate(MAX_PAYEE_BATCH);
+        Ok(rows)
+    }
+
+    /// The payees proposed for transactions without one, by the money they
+    /// cover. Nothing is stored: each call works them out again.
+    pub async fn payee_suggestions(
+        &self,
+        base: &str,
+        timezone: &str,
+    ) -> Result<Vec<PayeeSuggestion>> {
+        let timezone = parse_user_timezone_or_default(timezone);
+        let rows = self
+            .list_without_payees(CashActivityFilter::default())
+            .await?;
+        let payees = self
+            .payees_of(rows.iter().map(|row| &row.activity.id))
+            .await?;
+        let groups = suggestion_groups(&rows, &payees, MIN_SUGGESTED_TRANSACTIONS);
+        if groups.is_empty() {
+            return Ok(Vec::new());
+        }
+        let accounts = self
+            .settings
+            .get()
+            .await
+            .and_then(|s| self.resolve_target_accounts(None, &s.account_ids))?;
+        let mut suggestions: Vec<PayeeSuggestion> = groups
+            .into_iter()
+            .map(|(key, group)| {
+                let mut total = Decimal::ZERO;
+                let mut missing_rates = false;
+                for row in &group.rows {
+                    let Some(amount) = Decimal::from_f64_retain(row.net_amount.abs())
+                        .filter(|amount| !amount.is_zero())
+                    else {
+                        continue;
+                    };
+                    let account = accounts
+                        .currencies
+                        .get(&row.activity.account_id)
+                        .map(String::as_str);
+                    match self.net_amount_in_base(&row.activity, amount, base, account, timezone) {
+                        Some(amount) => total += amount,
+                        None => missing_rates = true,
+                    }
+                }
+                let name = group.name();
+                PayeeSuggestion {
+                    payee_id: payees.directory.find_by_name(&name).map(|p| p.id.clone()),
+                    transaction_count: group.rows.len(),
+                    total: decimal_to_f64(total.abs()),
+                    missing_rates,
+                    texts: group.texts(),
+                    transfer: group.texts.keys().any(|text| is_transfer_text(text)),
+                    activity_ids: group
+                        .rows
+                        .iter()
+                        .map(|row| row.activity.id.clone())
+                        .collect(),
+                    name,
+                    key,
+                }
+            })
+            .collect();
+        suggestions.sort_by(|a, b| {
+            b.total
+                .total_cmp(&a.total)
+                .then(b.transaction_count.cmp(&a.transaction_count))
+                .then_with(|| a.key.cmp(&b.key))
+        });
+        Ok(suggestions)
+    }
+
+    /// Creates the payees of the accepted suggestions and sets them by hand on
+    /// the transactions of each that still have none, as a bulk set by the
+    /// user does. A suggestion whose transactions all got a payee since is
+    /// left out; one with fewer left is still set. Each suggestion is written
+    /// on its own.
+    pub async fn accept_payee_suggestions(
+        &self,
+        accepted: Vec<AcceptedPayeeSuggestion>,
+    ) -> Result<Vec<AppliedPayeeSuggestion>> {
+        let names = accepted
+            .iter()
+            .map(|suggestion| validate_payee_name(&suggestion.name))
+            .collect::<std::result::Result<Vec<_>, _>>()?;
+        let mut keys = HashSet::new();
+        if !accepted
+            .iter()
+            .all(|suggestion| keys.insert(&suggestion.key))
+        {
+            return Err(SpendingError::InvalidInput {
+                message: "A payee suggestion can be accepted only once".into(),
+            }
+            .into());
+        }
+        let rows = self
+            .list_without_payees(CashActivityFilter::default())
+            .await?;
+        let payees = self
+            .payees_of(rows.iter().map(|row| &row.activity.id))
+            .await?;
+        let groups = suggestion_groups(&rows, &payees, 1);
+        let mut applied: Vec<AppliedPayeeSuggestion> = Vec::new();
+        for (suggestion, name) in accepted.iter().zip(names) {
+            let Some(group) = groups.get(&suggestion.key) else {
+                continue;
+            };
+            let payee = self
+                .payees
+                .find_or_create(NewPayee {
+                    name,
+                    ..NewPayee::default()
+                })
+                .await?;
+            let created = payees.directory.get(&payee.id).is_none()
+                && !applied.iter().any(|done| done.payee_id == payee.id);
+            let activity_ids: Vec<String> = group
+                .rows
+                .iter()
+                .map(|row| row.activity.id.clone())
+                .collect();
+            for chunk in activity_ids.chunks(MAX_PAYEE_BATCH) {
+                self.payees
+                    .set_manual_if_unresolved(chunk, payee.id.clone())
+                    .await?;
+            }
+            applied.push(AppliedPayeeSuggestion {
+                payee_id: payee.id,
+                created,
+                activity_ids,
+            });
+        }
+        Ok(applied)
+    }
+
+    /// Undoes accepted suggestions: the transactions that still have the
+    /// payee they were given by hand find theirs automatically again, and a
+    /// payee accepting created is deleted once nothing names it.
+    pub async fn undo_payee_suggestions(&self, applied: Vec<AppliedPayeeSuggestion>) -> Result<()> {
+        let in_scope: HashSet<String> = self
+            .list_without_payees(CashActivityFilter::default())
+            .await?
+            .into_iter()
+            .map(|row| row.activity.id)
+            .collect();
+        let mut deletable = Vec::new();
+        for suggestion in &applied {
+            let ids: Vec<String> = suggestion
+                .activity_ids
+                .iter()
+                .filter(|id| in_scope.contains(*id))
+                .cloned()
+                .collect();
+            let links = self.payees.links_for_activities(&ids).await?;
+            let unchanged: Vec<String> = ids
+                .into_iter()
+                .filter(|id| {
+                    links.get(id).is_some_and(|link| {
+                        link.source == PAYEE_SOURCE_MANUAL
+                            && link.payee_id.as_deref() == Some(suggestion.payee_id.as_str())
+                    })
+                })
+                .collect();
+            for chunk in unchanged.chunks(MAX_PAYEE_BATCH) {
+                self.payees.resume_automatic(chunk).await?;
+            }
+            if suggestion.created && unchanged.len() == suggestion.activity_ids.len() {
+                deletable.push(suggestion.payee_id.as_str());
+            }
+        }
+        // One the user merged, or that a transaction, rule or recurring
+        // payment has meanwhile, is theirs now and stays.
+        for payee_id in deletable {
+            self.payees.delete_if_unused(payee_id).await?;
+        }
+        Ok(())
+    }
+
+    /// Puts back the payees of transactions the user cleared, each with the
+    /// source it had, so one a rule or an import found is automatic again and
+    /// no correction. A row whose payee was chosen again since keeps that
+    /// choice. Returns how many were put back.
+    pub async fn restore_cleared_payees(&self, cleared: Vec<ClearedPayee>) -> Result<usize> {
+        let ids: Vec<String> = cleared
+            .iter()
+            .map(|cleared| cleared.activity_id.clone())
+            .collect();
+        self.ensure_payee_batch(&ids).await?;
+        for link in cleared.iter().filter_map(|cleared| cleared.link.as_ref()) {
+            link.validate()?;
+        }
+        self.payees.restore_cleared(cleared).await
+    }
+
+    /// The accounts of transactions whose payees may all be changed.
+    async fn ensure_payee_batch(&self, activity_ids: &[String]) -> Result<Vec<String>> {
+        if activity_ids.len() > MAX_PAYEE_BATCH {
+            return Err(SpendingError::InvalidInput {
+                message: format!(
+                    "Payees can be changed for at most {MAX_PAYEE_BATCH} transactions at a time"
+                ),
+            }
+            .into());
+        }
+        if activity_ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        // The settings and each account are read once for the batch.
+        let settings = self.spending_scope().await?;
+        let mut accounts: HashMap<String, Account> = HashMap::new();
+        let mut account_ids = Vec::new();
+        for id in activity_ids {
+            let activity = self.scoped_activity(id, &settings, &mut accounts)?;
+            if !account_ids.contains(&activity.account_id) {
+                account_ids.push(activity.account_id);
+            }
+        }
+        Ok(account_ids)
+    }
+
+    /// The accounts of these transactions, when their payees may all be
+    /// changed.
+    pub(super) async fn payee_accounts(&self, activity_ids: &[String]) -> Result<Vec<String>> {
+        self.ensure_payee_batch(activity_ids).await
+    }
+
+    /// Makes the transactions' payees automatic again and returns their
+    /// accounts. The rule service finds the payees afterwards.
+    pub(super) async fn resume_payees(&self, activity_ids: &[String]) -> Result<Vec<String>> {
+        let account_ids = self.ensure_payee_batch(activity_ids).await?;
+        self.payees.resume_automatic(activity_ids).await?;
+        Ok(account_ids)
+    }
+
+    /// How each payee is used over all Spending transactions. A payee without
+    /// any is left out.
+    pub async fn payee_usage(&self, base: &str, timezone: &str) -> Result<Vec<PayeeUsage>> {
+        let timezone = parse_user_timezone_or_default(timezone);
+        let accounts = self
+            .settings
+            .get()
+            .await
+            .and_then(|s| self.resolve_target_accounts(None, &s.account_ids))?;
+        let mut usage: HashMap<String, PayeeUsage> = HashMap::new();
+        let mut names: HashMap<String, HashMap<String, usize>> = HashMap::new();
+        // Newest first, so a payee's first row has its newest date.
+        for row in self.list(CashActivityFilter::default()).await? {
+            // What Insights leaves out is no payee's business either, even when
+            // it kept the payee it had before: transfers between the user's
+            // accounts, money back from savings and ignored rows.
+            if row.cash_flow_bucket == CashFlowBucket::Neutral {
+                continue;
+            }
+            let Some(payee) = row.payee else {
+                continue;
+            };
+            let entry = usage.entry(payee.id.clone()).or_insert_with(|| PayeeUsage {
+                payee_id: payee.id.clone(),
+                last_date: row.activity.activity_date.to_rfc3339(),
+                ..PayeeUsage::default()
+            });
+            entry.transaction_count += 1;
+            if let Some(name) = row.imported_payee {
+                *names.entry(payee.id).or_default().entry(name).or_default() += 1;
+            }
+            let income = match row.cash_flow_bucket {
+                CashFlowBucket::Income => row.net_amount,
+                _ => 0.0,
+            };
+            for (amount, total) in [
+                (row.visible_spending_amount, &mut entry.spent),
+                (income, &mut entry.income),
+            ] {
+                if amount == 0.0 {
+                    continue;
+                }
+                let account = accounts.currencies.get(&row.activity.account_id);
+                let converted = Decimal::from_f64_retain(amount).and_then(|amount| {
+                    let account = account.map(String::as_str);
+                    self.net_amount_in_base(&row.activity, amount, base, account, timezone)
+                });
+                match converted {
+                    Some(amount) => *total += decimal_to_f64(amount),
+                    None => entry.missing_rates = true,
+                }
+            }
+        }
+        for (payee_id, counts) in names {
+            let mut counts: Vec<(String, usize)> = counts.into_iter().collect();
+            counts.sort_by(|a, b| (b.1, &a.0).cmp(&(a.1, &b.0)));
+            if let Some(entry) = usage.get_mut(&payee_id) {
+                entry.imported_names = counts.into_iter().map(|(name, _)| name).collect();
+            }
+        }
+        let mut usage: Vec<PayeeUsage> = usage.into_values().collect();
+        usage.sort_by(|a, b| a.payee_id.cmp(&b.payee_id));
+        Ok(usage)
+    }
+
+    /// The posted payments of these days, both included, that have a payee:
+    /// spending without refunds, and income. Rows are classified with every
+    /// transfer, also those outside the days.
+    pub(crate) async fn recurring_payments(
+        &self,
+        since: NaiveDate,
+        until: NaiveDate,
+        timezone: Tz,
+    ) -> Result<RecurringPayments> {
+        let settings = self.settings.get().await?;
+        let accounts = self.resolve_target_accounts(None, &settings.account_ids)?;
+        // A day more, as `since` starts earlier where the user is east of UTC.
+        let start = since.checked_sub_days(Days::new(1)).unwrap_or(since);
+        let rows = self
+            .list_without_payees(CashActivityFilter {
+                start_date: Some(format!("{start}T00:00:00Z")),
+                ..CashActivityFilter::default()
+            })
+            .await?;
+        let payees = self
+            .payees_of(rows.iter().map(|row| &row.activity.id))
+            .await?;
+        let mut found = RecurringPayments::default();
+        for row in rows {
+            let date = activity_date_in_tz(row.activity.activity_date, timezone);
+            if date < since || date > until || !row.activity.is_posted() {
+                continue;
+            }
+            let account_id = &row.activity.account_id;
+            let newest = found
+                .newest_by_account
+                .entry(account_id.clone())
+                .or_insert(date);
+            *newest = date.max(*newest);
+
+            let amount = net_amount(&row.activity, &accounts.types);
+            let direction = match row.cash_flow_bucket {
+                CashFlowBucket::Spending if amount < Decimal::ZERO => PaymentDirection::Outflow,
+                CashFlowBucket::Income if amount > Decimal::ZERO => PaymentDirection::Inflow,
+                _ => continue,
+            };
+            let payee = payees.payee(&row.activity.id).map(PayeeSummary::from);
+            let subscription_id = payees.subscription_id(&row.activity.id);
+            if payee.is_none() && subscription_id.is_none() {
+                continue;
+            }
+            let category_id = row
+                .effective_allocations()
+                .into_iter()
+                .max_by(|a, b| a.amount.abs().cmp(&b.amount.abs()))
+                .map(|allocation| allocation.category_id);
+            found.payments.push(PayeePayment {
+                payee,
+                direction,
+                currency: row.activity.currency,
+                payment: Payment {
+                    activity_id: row.activity.id,
+                    account_id: row.activity.account_id,
+                    date,
+                    amount: amount.abs(),
+                    // Only spending can be excluded. In part, it still shows.
+                    excluded: direction == PaymentDirection::Outflow
+                        && row.visible_spending_amount == 0.0,
+                    category_id,
+                    subscription_id: subscription_id.map(str::to_string),
+                },
+            });
+        }
+        Ok(found)
     }
 
     /// Resolved exclusion set for `visible_spending_amount`. Only touches the
@@ -124,6 +588,28 @@ impl CashActivityService {
         ))
     }
 
+    /// Accounts opted in to spending tracking; empty when tracking is disabled.
+    /// The same scope the rerun command passes to `rerun_all`.
+    pub async fn spending_account_ids(&self) -> Result<Vec<String>> {
+        Ok(self.context().await?.account_ids)
+    }
+
+    /// Read availability and effective enrollment without exposing other accounts.
+    pub async fn context(&self) -> Result<super::model::SpendingContext> {
+        let settings = self.settings.get().await?;
+        let account_ids = if settings.enabled {
+            self.resolve_target_accounts(None, &settings.account_ids)?
+                .ids
+        } else {
+            Vec::new()
+        };
+        Ok(super::model::SpendingContext {
+            enabled: settings.enabled,
+            account_ids,
+            excluded_category_ids: settings.excluded_category_ids,
+        })
+    }
+
     /// List cash activities matching the (legacy) filter, scoped to opted-in
     /// spending accounts. Returns empty vec if spending tracking is disabled
     /// or no accounts opted in.
@@ -136,6 +622,16 @@ impl CashActivityService {
     /// regression on either path can't diverge from the other — `list()`
     /// previously missed the event-tag enrichment `search()` got).
     pub async fn list(&self, filter: CashActivityFilter) -> Result<Vec<CashActivity>> {
+        let items = self.list_without_payees(filter).await?;
+        self.with_payees(items).await
+    }
+
+    /// The rows for a rule run, which reads their payees itself: a failure
+    /// there must not keep the rows from being categorized.
+    pub(super) async fn list_without_payees(
+        &self,
+        filter: CashActivityFilter,
+    ) -> Result<Vec<CashActivity>> {
         let s = self.settings.get().await?;
         if !s.enabled || s.account_ids.is_empty() {
             return Ok(Vec::new());
@@ -168,7 +664,12 @@ impl CashActivityService {
             .map_err(|e| anyhow::anyhow!(e.to_string()))?;
         let transfer_link_resolution = self.transfer_link_resolution()?;
         let transfer_context_acts: Vec<&Activity> = activities.iter().collect();
-        let transfer_groups = within_spending_transfer_groups(&transfer_context_acts);
+        let transfer_groups = neutral_transfer_groups(
+            &transfer_context_acts,
+            &account_types,
+            self.activity_repo.as_ref(),
+            self.account_repo.as_ref(),
+        )?;
         activities.retain(|a| target_accounts.contains(&a.account_id));
 
         let allowed_types: Vec<String> = filter
@@ -218,6 +719,11 @@ impl CashActivityService {
                     assignments,
                     splits,
                     event_id,
+                    payee: None,
+                    imported_payee: None,
+                    payee_by_hand: false,
+                    payee_link: None,
+                    suggested_payee_name: None,
                     transfer_link_status,
                     net_amount,
                     net_amount_base: None,
@@ -421,7 +927,29 @@ impl CashActivityService {
             .map_err(|e| anyhow::anyhow!(e.to_string()))?;
         let transfer_link_resolution = self.transfer_link_resolution()?;
         let transfer_context_acts: Vec<&Activity> = activities.iter().collect();
-        let transfer_groups = within_spending_transfer_groups(&transfer_context_acts);
+        let transfer_groups = neutral_transfer_groups(
+            &transfer_context_acts,
+            &account_types,
+            self.activity_repo.as_ref(),
+            self.account_repo.as_ref(),
+        )?;
+        // Without a payee, a transaction is to review only when its text
+        // recurs among all Spending transactions, whatever the filters: one
+        // seen once is left to the user.
+        let recurring_without_payee = if req.status == CashActivityStatusFilter::ToReview {
+            let mut spending: Vec<Activity> = activities
+                .iter()
+                .filter(|a| CASH_ACTIVITY_TYPES.contains(&a.effective_type()))
+                .cloned()
+                .collect();
+            retain_classified_cash_activities(&mut spending, &account_types);
+            let payees = self.payees_of(spending.iter().map(|a| &a.id)).await?;
+            recurring_without_payee(&spending, &payees, |a| {
+                cash_flow_bucket_for(a, &account_types, &transfer_groups)
+            })
+        } else {
+            HashSet::new()
+        };
         activities.retain(|a| target_accounts.contains(&a.account_id));
         // A row's balance counts every earlier row of the account, so it is
         // taken here, before the filters below narrow the list.
@@ -461,6 +989,11 @@ impl CashActivityService {
             }
         }
 
+        if let Some(ids) = req.activity_ids.as_ref() {
+            let ids: HashSet<&str> = ids.iter().map(String::as_str).collect();
+            activities.retain(|activity| ids.contains(activity.id.as_str()));
+        }
+
         if let Some(min) = req.min_amount {
             activities.retain(|a| {
                 a.amount
@@ -479,11 +1012,31 @@ impl CashActivityService {
         if let Some(needle) = req.search.as_deref() {
             let needle = needle.trim().to_lowercase();
             if !needle.is_empty() {
+                let payees = self.payees_of(activities.iter().map(|a| &a.id)).await?;
+                // All of a row's texts are searched alike.
                 activities.retain(|a| {
-                    let notes = a.notes.as_deref().unwrap_or("").to_lowercase();
-                    notes.contains(&needle)
+                    [
+                        a.notes.as_deref(),
+                        a.description.as_deref(),
+                        payees.imported_name(&a.id),
+                        payees.payee(&a.id).map(|payee| payee.name.as_str()),
+                    ]
+                    .into_iter()
+                    .flatten()
+                    .any(|text| text.to_lowercase().contains(&needle))
                 });
             }
+        }
+
+        if let Some(filter) = req.payee_ids.as_deref().filter(|ids| !ids.is_empty()) {
+            let payees = self.payees_of(activities.iter().map(|a| &a.id)).await?;
+            activities.retain(|a| payees.matches(&a.id, filter));
+        }
+
+        if let Some(buckets) = req.cash_flow_buckets.as_deref().filter(|b| !b.is_empty()) {
+            activities.retain(|a| {
+                buckets.contains(&cash_flow_bucket_for(a, &account_types, &transfer_groups))
+            });
         }
 
         // Status / category filters need assignments; fetch in batch first.
@@ -505,12 +1058,25 @@ impl CashActivityService {
             let by_activity = group_assignments(&assignments);
             let splits = self.splits.list_for_activities(&ids).await?;
             let splits_by_activity = group_splits(&splits);
+            let payees = match req.status {
+                CashActivityStatusFilter::NoPayee | CashActivityStatusFilter::ToReview => {
+                    Some(self.payees_of(ids.iter()).await?)
+                }
+                _ => None,
+            };
+            let lacks_payee = |id: &str, bucket: CashFlowBucket| {
+                matches!(bucket, CashFlowBucket::Spending | CashFlowBucket::Income)
+                    && payees.as_ref().is_some_and(|p| p.is_unresolved(id))
+            };
+            let has_payees = payees
+                .as_ref()
+                .is_some_and(|payees| payees.directory.shown().next().is_some());
 
             activities.retain(|a| {
                 let asgs = by_activity.get(a.id.as_str());
                 let activity_splits = splits_by_activity.get(a.id.as_str());
                 let bucket = cash_flow_bucket_for(a, &account_types, &transfer_groups);
-                let expected_taxonomy = taxonomy_for_bucket(bucket);
+                let expected_taxonomy = bucket.taxonomy_id();
                 let has_category =
                     expected_taxonomy.map_or(bucket == CashFlowBucket::Neutral, |taxonomy_id| {
                         asgs.map(|v| v.iter().any(|asg| asg.taxonomy_id == taxonomy_id))
@@ -534,6 +1100,21 @@ impl CashActivityService {
                     }
                     CashActivityStatusFilter::Categorized => {
                         if !has_category {
+                            return false;
+                        }
+                    }
+                    CashActivityStatusFilter::NoPayee => {
+                        if !lacks_payee(&a.id, bucket) {
+                            return false;
+                        }
+                    }
+                    CashActivityStatusFilter::ToReview => {
+                        if !a.needs_review
+                            && has_category
+                            && !(has_payees
+                                && lacks_payee(&a.id, bucket)
+                                && recurring_without_payee.contains(&a.id))
+                        {
                             return false;
                         }
                     }
@@ -677,6 +1258,11 @@ impl CashActivityService {
                     assignments,
                     splits,
                     event_id,
+                    payee: None,
+                    imported_payee: None,
+                    payee_by_hand: false,
+                    payee_link: None,
+                    suggested_payee_name: None,
                     transfer_link_status,
                     net_amount: decimal_to_f64(net),
                     net_amount_base,
@@ -690,7 +1276,7 @@ impl CashActivityService {
             .collect();
 
         Ok(CashActivitySearchResponse {
-            items,
+            items: self.with_payees(items).await?,
             total_count,
             net,
             base_currency: base_currency.map(str::to_string),
@@ -751,7 +1337,12 @@ impl CashActivityService {
             .map_err(|e| anyhow::anyhow!(e.to_string()))?;
         let transfer_link_resolution = self.transfer_link_resolution()?;
         let transfer_context_acts: Vec<&Activity> = context_activities.iter().collect();
-        let transfer_groups = within_spending_transfer_groups(&transfer_context_acts);
+        let transfer_groups = neutral_transfer_groups(
+            &transfer_context_acts,
+            &account_types,
+            self.activity_repo.as_ref(),
+            self.account_repo.as_ref(),
+        )?;
         let requested_ids: HashSet<&str> = activity_ids.iter().map(String::as_str).collect();
         let mut activities = context_activities
             .into_iter()
@@ -767,7 +1358,7 @@ impl CashActivityService {
         let mut splits_by_activity = group_splits_owned(splits);
         let mut tag_map = self.activity_events.list_for_activities(&ids).await?;
         let exclusions = self.spending_exclusions(&s.excluded_category_ids)?;
-        Ok(activities
+        let items = activities
             .into_iter()
             .map(|activity| {
                 let visible_spending_amount = visible_spending_amount(
@@ -792,6 +1383,11 @@ impl CashActivityService {
                     assignments,
                     splits,
                     event_id,
+                    payee: None,
+                    imported_payee: None,
+                    payee_by_hand: false,
+                    payee_link: None,
+                    suggested_payee_name: None,
                     transfer_link_status,
                     net_amount,
                     net_amount_base: None,
@@ -800,7 +1396,8 @@ impl CashActivityService {
                     cash_balance_currency: None,
                 }
             })
-            .collect())
+            .collect();
+        self.with_payees(items).await
     }
 
     pub async fn list_assignments(
@@ -817,15 +1414,19 @@ impl CashActivityService {
         taxonomy_id: &str,
         category_id: &str,
     ) -> Result<ActivityTaxonomyAssignment> {
-        self.ensure_activity_assignment_allowed(activity_id, taxonomy_id, true)
-            .await?;
-        self.assignments
-            .assign_single_clearing_splits(activity_id, taxonomy_id, category_id)
-            .await
+        self.bulk_assign_categories(&[BulkCategoryAssignment {
+            activity_id: activity_id.to_string(),
+            taxonomy_id: taxonomy_id.to_string(),
+            category_id: category_id.to_string(),
+            expected_splits: None,
+        }])
+        .await?
+        .pop()
+        .ok_or_else(|| anyhow::anyhow!("assignment write returned no row"))
     }
 
     pub async fn unassign_category(&self, activity_id: &str, taxonomy_id: &str) -> Result<()> {
-        self.ensure_activity_assignment_allowed(activity_id, taxonomy_id, false)
+        self.ensure_activity_assignment_allowed(activity_id, taxonomy_id)
             .await?;
         self.assignments.unassign(activity_id, taxonomy_id).await
     }
@@ -834,13 +1435,63 @@ impl CashActivityService {
         &self,
         items: &[BulkCategoryAssignment],
     ) -> Result<Vec<ActivityTaxonomyAssignment>> {
-        for item in items {
-            self.ensure_activity_assignment_allowed(&item.activity_id, &item.taxonomy_id, true)
-                .await?;
-        }
+        self.ensure_category_batch(items).await?;
         self.assignments
             .assign_many_single_select_clearing_splits(items)
             .await
+    }
+
+    /// Sets a category by hand on those of these transactions that still have
+    /// neither one nor splits, whatever happened since they were offered, and
+    /// returns how many.
+    pub async fn assign_uncategorized(&self, items: &[BulkCategoryAssignment]) -> Result<usize> {
+        self.ensure_category_batch(items).await?;
+        self.assignments.assign_uncategorized(items).await
+    }
+
+    async fn ensure_category_batch(&self, items: &[BulkCategoryAssignment]) -> Result<()> {
+        let mut activity_ids = HashSet::new();
+        let mut categories_by_taxonomy: HashMap<String, Vec<String>> = HashMap::new();
+        // Read at most once for the whole batch, when the first row gets this
+        // far: it loads every activity on the Spending accounts, which costs
+        // too much to repeat for each row.
+        let mut bucket_context = None;
+        for item in items {
+            if !activity_ids.insert(&item.activity_id) {
+                return Err(SpendingError::InvalidInput {
+                    message: "Category batch repeats an activity".to_string(),
+                }
+                .into());
+            }
+            let activity = self
+                .ensure_activity_assignment_allowed(&item.activity_id, &item.taxonomy_id)
+                .await?;
+            let context = match &bucket_context {
+                Some(context) => context,
+                None => bucket_context.insert(self.bucket_context().await?),
+            };
+            ensure_assignment_bucket(&activity, &item.taxonomy_id, context)?;
+            categories_by_taxonomy
+                .entry(item.taxonomy_id.clone())
+                .or_default()
+                .push(item.category_id.clone());
+        }
+        for (taxonomy_id, mut category_ids) in categories_by_taxonomy {
+            category_ids.sort();
+            category_ids.dedup();
+            if !self
+                .splits
+                .categories_belong_to_taxonomy(&taxonomy_id, &category_ids)
+                .await?
+            {
+                return Err(SpendingError::InvalidInput {
+                    message: "Category does not belong to the selected cash-flow taxonomy"
+                        .to_string(),
+                }
+                .into());
+            }
+        }
+        Ok(())
     }
 
     pub async fn list_splits(&self, activity_id: &str) -> Result<Vec<ActivitySplit>> {
@@ -853,6 +1504,41 @@ impl CashActivityService {
         activity_id: &str,
         splits: Vec<NewActivitySplit>,
     ) -> Result<Vec<ActivitySplit>> {
+        let taxonomy = self.validate_splits(activity_id, &splits).await?;
+        self.splits
+            .replace_for_activity_clearing_assignment(activity_id, taxonomy, splits)
+            .await
+    }
+
+    pub async fn replace_splits_reviewed(
+        &self,
+        expected: crate::activity_splits::SplitReviewState,
+        splits: Vec<NewActivitySplit>,
+    ) -> Result<Vec<ActivitySplit>> {
+        let taxonomy = self.validate_splits(&expected.activity.id, &splits).await?;
+        self.splits
+            .replace_reviewed(expected, taxonomy, splits)
+            .await
+    }
+
+    pub async fn clear_allocations_reviewed(
+        &self,
+        expected: crate::activity_splits::SplitReviewState,
+        taxonomy_id: &str,
+    ) -> Result<()> {
+        self.ensure_activity_assignment_allowed(&expected.activity.id, taxonomy_id)
+            .await?;
+        self.splits
+            .replace_reviewed(expected, taxonomy_id, Vec::new())
+            .await?;
+        Ok(())
+    }
+
+    pub async fn validate_splits(
+        &self,
+        activity_id: &str,
+        splits: &[NewActivitySplit],
+    ) -> Result<&'static str> {
         let (activity, expected_taxonomy) = self.ensure_activity_split_allowed(activity_id).await?;
         if splits.is_empty() {
             return Err(SpendingError::InvalidInput {
@@ -863,7 +1549,7 @@ impl CashActivityService {
 
         let mut sum = Decimal::ZERO;
         let mut category_ids = Vec::with_capacity(splits.len());
-        for split in &splits {
+        for split in splits {
             if split.taxonomy_id != expected_taxonomy {
                 return Err(SpendingError::InvalidInput {
                     message: "Split line taxonomy must match the activity cash-flow bucket"
@@ -904,9 +1590,7 @@ impl CashActivityService {
             .into());
         }
 
-        self.splits
-            .replace_for_activity_clearing_assignment(activity_id, expected_taxonomy, splits)
-            .await
+        Ok(expected_taxonomy)
     }
 
     pub async fn clear_splits(&self, activity_id: &str) -> Result<()> {
@@ -941,6 +1625,26 @@ impl CashActivityService {
             .set_activity_event_tag(activity_id, event_id)
             .await?;
         Ok(activity)
+    }
+
+    pub async fn set_event_reviewed(
+        &self,
+        activity_id: &str,
+        expected: Option<String>,
+        event_id: Option<String>,
+    ) -> Result<()> {
+        self.ensure_activity_in_spending_scope(activity_id).await?;
+        if let Some(id) = &event_id {
+            if self.events.get_event(id).await?.is_none() {
+                return Err(SpendingError::InvalidInput {
+                    message: "Spending event not found".into(),
+                }
+                .into());
+            }
+        }
+        self.activity_events
+            .set_event_reviewed(activity_id, expected, event_id)
+            .await
     }
 
     fn resolve_target_accounts(
@@ -1003,7 +1707,6 @@ impl CashActivityService {
         &self,
         activity_id: &str,
         taxonomy_id: &str,
-        enforce_bucket: bool,
     ) -> Result<Activity> {
         if taxonomy_id != SPENDING_TAXONOMY
             && taxonomy_id != INCOME_TAXONOMY
@@ -1014,52 +1717,31 @@ impl CashActivityService {
             }
             .into());
         }
-        let activity = self.ensure_activity_in_spending_scope(activity_id).await?;
-        if !enforce_bucket {
-            return Ok(activity);
-        }
+        self.ensure_activity_in_spending_scope(activity_id).await
+    }
 
+    async fn bucket_context(&self) -> Result<BucketContext> {
         let s = self.settings.get().await?;
         let TargetAccounts {
             ids: target_accounts,
             types: account_types,
             ..
         } = self.resolve_target_accounts(None, &s.account_ids)?;
-        let Some(account_type) = account_types.get(&activity.account_id) else {
-            return Err(SpendingError::InvalidInput {
-                message: "Activity account does not support spending tracking".to_string(),
-            }
-            .into());
-        };
         let context_activities = self
             .activity_repo
             .get_activities_by_account_ids(&target_accounts)
             .map_err(|e| anyhow::anyhow!(e.to_string()))?;
         let transfer_context_acts: Vec<&Activity> = context_activities.iter().collect();
-        let transfer_groups = within_spending_transfer_groups(&transfer_context_acts);
-        let bucket = cash_flow_bucket_from_classification(classify_activity_for_aggregation(
-            &activity,
-            account_type,
-            &transfer_groups,
-        ));
-        let Some(expected_taxonomy) = taxonomy_for_bucket(bucket) else {
-            return Err(SpendingError::InvalidInput {
-                message: "Neutral transfers cannot be categorized. Change or unlink the transfer if it should count as spending.".to_string(),
-            }
-            .into());
-        };
-        if expected_taxonomy != taxonomy_id {
-            return Err(SpendingError::InvalidInput {
-                message: format!(
-                    "{} activities can only use {} categories. Categories label the cash-flow bucket; they do not change it.",
-                    bucket.label(),
-                    bucket.taxonomy_label(),
-                ),
-            }
-            .into());
-        }
-
-        Ok(activity)
+        let transfer_groups = neutral_transfer_groups(
+            &transfer_context_acts,
+            &account_types,
+            self.activity_repo.as_ref(),
+            self.account_repo.as_ref(),
+        )?;
+        Ok(BucketContext {
+            account_types,
+            transfer_groups,
+        })
     }
 
     async fn ensure_activity_split_allowed(
@@ -1084,15 +1766,20 @@ impl CashActivityService {
             .get_activities_by_account_ids(&target_accounts)
             .map_err(|e| anyhow::anyhow!(e.to_string()))?;
         let transfer_context_acts: Vec<&Activity> = context_activities.iter().collect();
-        let transfer_groups = within_spending_transfer_groups(&transfer_context_acts);
+        let transfer_groups = neutral_transfer_groups(
+            &transfer_context_acts,
+            &account_types,
+            self.activity_repo.as_ref(),
+            self.account_repo.as_ref(),
+        )?;
         let bucket = cash_flow_bucket_from_classification(classify_activity_for_aggregation(
             &activity,
             account_type,
             &transfer_groups,
         ));
-        let Some(expected_taxonomy) = taxonomy_for_bucket(bucket) else {
+        let Some(expected_taxonomy) = bucket.taxonomy_id() else {
             return Err(SpendingError::InvalidInput {
-                message: "Neutral transfers cannot be split. Change or unlink the transfer if it should count as spending.".to_string(),
+                message: "Neutral activities cannot be split. Change the type or subtype, or unlink a transfer, if it should count as spending.".to_string(),
             }
             .into());
         };
@@ -1106,6 +1793,12 @@ impl CashActivityService {
     }
 
     async fn ensure_activity_in_spending_scope(&self, activity_id: &str) -> Result<Activity> {
+        let settings = self.spending_scope().await?;
+        self.scoped_activity(activity_id, &settings, &mut HashMap::new())
+    }
+
+    /// The Spending settings, when Spending is on.
+    async fn spending_scope(&self) -> Result<SpendingSettings> {
         let s = self.settings.get().await?;
         if !s.enabled {
             return Err(SpendingError::InvalidInput {
@@ -1113,11 +1806,26 @@ impl CashActivityService {
             }
             .into());
         }
+        Ok(s)
+    }
 
+    /// The activity, when it is a Spending transaction of an opted-in
+    /// account. Accounts already read are taken from `accounts`.
+    fn scoped_activity(
+        &self,
+        activity_id: &str,
+        s: &SpendingSettings,
+        accounts: &mut HashMap<String, Account>,
+    ) -> Result<Activity> {
         let activity = self
             .activity_repo
             .get_activity(activity_id)
-            .map_err(|e| anyhow::anyhow!(e.to_string()))?;
+            .map_err(|e| match e {
+                CoreError::Activity(ActivityError::NotFound(_)) => {
+                    anyhow::Error::from(SpendingError::ActivityNotFound)
+                }
+                other => anyhow::anyhow!(other.to_string()),
+            })?;
         if !s.account_ids.iter().any(|id| id == &activity.account_id) {
             return Err(SpendingError::InvalidInput {
                 message: "Activity account is not opted into spending tracking".to_string(),
@@ -1125,10 +1833,14 @@ impl CashActivityService {
             .into());
         }
 
-        let account = self
-            .account_repo
-            .get_by_id(&activity.account_id)
-            .map_err(|e| anyhow::anyhow!(e.to_string()))?;
+        let account = match accounts.entry(activity.account_id.clone()) {
+            Entry::Occupied(entry) => entry.into_mut(),
+            Entry::Vacant(entry) => entry.insert(
+                self.account_repo
+                    .get_by_id(&activity.account_id)
+                    .map_err(|e| anyhow::anyhow!(e.to_string()))?,
+            ),
+        };
         if account.is_archived
             || !account_supports_purpose(&account.account_type, AccountPurpose::Spending)
         {
@@ -1138,8 +1850,51 @@ impl CashActivityService {
             .into());
         }
 
+        if !is_visible_cash_activity(&activity, &account.account_type) {
+            return Err(SpendingError::InvalidInput {
+                message: "Activity is not an eligible Spending cash transaction".into(),
+            }
+            .into());
+        }
         Ok(activity)
     }
+}
+
+/// Categories label an activity's cash-flow bucket, so the taxonomy must be
+/// the bucket's own.
+fn ensure_assignment_bucket(
+    activity: &Activity,
+    taxonomy_id: &str,
+    context: &BucketContext,
+) -> Result<()> {
+    let Some(account_type) = context.account_types.get(&activity.account_id) else {
+        return Err(SpendingError::InvalidInput {
+            message: "Activity account does not support spending tracking".to_string(),
+        }
+        .into());
+    };
+    let bucket = cash_flow_bucket_from_classification(classify_activity_for_aggregation(
+        activity,
+        account_type,
+        &context.transfer_groups,
+    ));
+    let Some(expected_taxonomy) = bucket.taxonomy_id() else {
+        return Err(SpendingError::InvalidInput {
+            message: "Neutral activities cannot be categorized. Change the type or subtype, or unlink a transfer, if it should count as spending.".to_string(),
+        }
+        .into());
+    };
+    if expected_taxonomy != taxonomy_id {
+        return Err(SpendingError::InvalidInput {
+            message: format!(
+                "{} activities can only use {} categories. Categories label the cash-flow bucket; they do not change it.",
+                bucket.label(),
+                bucket.taxonomy_label(),
+            ),
+        }
+        .into());
+    }
+    Ok(())
 }
 
 fn retain_classified_cash_activities(
@@ -1204,18 +1959,12 @@ fn cash_flow_bucket_from_classification(classification: SpendingClassification) 
             CashFlowBucket::Spending
         }
         SpendingClassification::Saving => CashFlowBucket::Saving,
-        SpendingClassification::InternalTransfer | SpendingClassification::Ignored => {
-            CashFlowBucket::Neutral
-        }
-    }
-}
-
-fn taxonomy_for_bucket(bucket: CashFlowBucket) -> Option<&'static str> {
-    match bucket {
-        CashFlowBucket::Spending => Some(SPENDING_TAXONOMY),
-        CashFlowBucket::Income => Some(INCOME_TAXONOMY),
-        CashFlowBucket::Saving => Some(SAVINGS_TAXONOMY),
-        CashFlowBucket::Neutral => None,
+        // Money brought back from savings offsets the saving total, but it takes
+        // no category: the report shows it as one "From savings" figure. As a
+        // neutral row it can't be categorized or split.
+        SpendingClassification::FromSavings
+        | SpendingClassification::InternalTransfer
+        | SpendingClassification::Ignored => CashFlowBucket::Neutral,
     }
 }
 
@@ -1273,6 +2022,12 @@ fn is_visible_cash_activity(activity: &Activity, account_type: &str) -> bool {
 }
 
 fn is_neutral_visible_cash_activity(activity: &Activity, account_type: &str) -> bool {
+    // Cash credits affect the balance even when their subtype gives them no
+    // income/spending classification. Keep them accessible in the ledger.
+    if account_type == account_types::CASH && activity.effective_type() == "CREDIT" {
+        return true;
+    }
+
     // Transfers on a spending account — card payments, balance transfers and
     // cash advances, savings moves to investing accounts, internal moves.
     // Always shown in the ledger (we never hide an account's transactions);
@@ -1300,6 +2055,151 @@ fn group_splits(splits: &[ActivitySplit]) -> HashMap<&str, Vec<&ActivitySplit>> 
             .push(split);
     }
     map
+}
+
+/// The transactions of a payee suggestion, which have no payee yet.
+struct SuggestionGroup<'a> {
+    names: HashMap<String, usize>,
+    texts: HashMap<&'a str, usize>,
+    rows: Vec<&'a CashActivity>,
+}
+
+impl SuggestionGroup<'_> {
+    /// The name most of its texts give.
+    fn name(&self) -> String {
+        most_frequent(&self.names)
+            .next()
+            .unwrap_or_default()
+            .to_string()
+    }
+
+    fn texts(&self) -> Vec<String> {
+        most_frequent(&self.texts)
+            .take(3)
+            .map(str::to_string)
+            .collect()
+    }
+}
+
+/// Most frequent first, then in order.
+fn most_frequent<K: AsRef<str> + Ord>(counts: &HashMap<K, usize>) -> impl Iterator<Item = &str> {
+    let mut counts: Vec<(&K, &usize)> = counts.iter().collect();
+    counts.sort_by(|a, b| b.1.cmp(a.1).then_with(|| a.0.cmp(b.0)));
+    counts.into_iter().map(|(key, _)| key.as_ref())
+}
+
+/// Spending whose payee was not found yet, grouped by the payee
+/// their bank text names. Groups of fewer than `min` rows are left out.
+fn suggestion_groups<'a>(
+    rows: &'a [CashActivity],
+    payees: &'a ActivityPayees,
+    min: usize,
+) -> HashMap<String, SuggestionGroup<'a>> {
+    let mut groups: HashMap<String, SuggestionGroup<'a>> = HashMap::new();
+    // Income may have a payee, but is not asked for one.
+    for row in rows
+        .iter()
+        .filter(|row| row.cash_flow_bucket == CashFlowBucket::Spending)
+    {
+        let Some((text, SuggestedPayee { name, key })) = proposed_payee(row, payees) else {
+            continue;
+        };
+        let group = groups.entry(key).or_insert_with(|| SuggestionGroup {
+            names: HashMap::new(),
+            texts: HashMap::new(),
+            rows: Vec::new(),
+        });
+        *group.names.entry(name).or_default() += 1;
+        *group.texts.entry(text).or_default() += 1;
+        group.rows.push(row);
+    }
+    groups.retain(|_, group| group.rows.len() >= min);
+    groups
+}
+
+/// The spending without a payee whose text at least
+/// [`MIN_SUGGESTED_TRANSACTIONS`] of them share: the payee it names, else the
+/// text as similar rows compare it. Income may have a payee, but one without
+/// is never to review.
+fn recurring_without_payee(
+    activities: &[Activity],
+    payees: &ActivityPayees,
+    bucket: impl Fn(&Activity) -> CashFlowBucket,
+) -> HashSet<String> {
+    let mut by_text: HashMap<String, Vec<&str>> = HashMap::new();
+    for activity in activities {
+        if bucket(activity) != CashFlowBucket::Spending || !payees.is_unresolved(&activity.id) {
+            continue;
+        }
+        let Some(text) = payee_text(activity, payees)
+            .map(|text| {
+                suggested_payee(text)
+                    .map(|payee| payee.key)
+                    .unwrap_or_else(|| normalize_payee(text))
+            })
+            .filter(|text| !text.is_empty())
+        else {
+            continue;
+        };
+        by_text.entry(text).or_default().push(&activity.id);
+    }
+    by_text
+        .into_values()
+        .filter(|ids| ids.len() >= MIN_SUGGESTED_TRANSACTIONS)
+        .flatten()
+        .map(str::to_string)
+        .collect()
+}
+
+/// Whether a transaction is spending or income whose payee was not found yet.
+fn lacks_payee(row: &CashActivity, payees: &ActivityPayees) -> bool {
+    matches!(
+        row.cash_flow_bucket,
+        CashFlowBucket::Spending | CashFlowBucket::Income
+    ) && payees.is_unresolved(&row.activity.id)
+}
+
+/// The bank text of a transaction without a payee, and the payee proposed
+/// from it.
+fn proposed_payee<'a>(
+    row: &'a CashActivity,
+    payees: &'a ActivityPayees,
+) -> Option<(&'a str, SuggestedPayee)> {
+    if !lacks_payee(row, payees) {
+        return None;
+    }
+    let text = payee_text(&row.activity, payees)?;
+    Some((text, suggested_payee(text)?))
+}
+
+/// The payee name proposed for a transaction without one: the name of the
+/// payee that already has it, as written there, else the bank text's.
+fn proposed_payee_name(row: &CashActivity, payees: &ActivityPayees) -> Option<String> {
+    let (_, proposed) = proposed_payee(row, payees)?;
+    Some(
+        payees
+            .directory
+            .find_by_name(&proposed.name)
+            .map_or(proposed.name, |payee| payee.name.clone()),
+    )
+}
+
+/// The text a transaction's payee is proposed from.
+fn payee_text<'a>(activity: &'a Activity, payees: &'a ActivityPayees) -> Option<&'a str> {
+    bank_text(
+        payees.imported_name(&activity.id),
+        activity.description.as_deref(),
+        activity.notes.as_deref(),
+    )
+}
+
+/// The text similar transactions share: the description, or the note.
+fn similar_text(activity: &Activity) -> Option<String> {
+    [&activity.description, &activity.notes]
+        .into_iter()
+        .flatten()
+        .map(|text| normalize_payee(text))
+        .find(|text| !text.is_empty())
 }
 
 fn retain_by_date_range(
@@ -1335,6 +2235,7 @@ fn activity_date_in_range(
 
 #[cfg(test)]
 mod tests {
+    use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::Mutex;
 
     use async_trait::async_trait;
@@ -1352,6 +2253,10 @@ mod tests {
 
     use super::*;
     use crate::activity_assignments::NewActivityTaxonomyAssignment;
+    use crate::budget::model::{
+        BudgetGroup, BudgetGroupAssignment, BudgetRolloverSetting, BudgetTarget, NewBudgetGroup,
+        NewBudgetGroupAssignment, NewBudgetRolloverSetting, NewBudgetTarget, UpdateBudgetGroup,
+    };
     use crate::events::{Event, EventType, NewEvent, NewEventType, UpdateEvent};
     use crate::settings::{
         SpendingSettingsRepositoryTrait, SETTING_KEY_ACCOUNT_IDS, SETTING_KEY_ENABLED,
@@ -1368,6 +2273,7 @@ mod tests {
 
     fn activity(activity_type: &str) -> Activity {
         Activity {
+            description: None,
             id: "activity-1".to_string(),
             account_id: "account-1".to_string(),
             asset_id: None,
@@ -1401,15 +2307,21 @@ mod tests {
 
     #[derive(Default)]
     struct MockSettingsRepo {
+        account_ids: Option<Vec<String>>,
         excluded_category_ids: Vec<String>,
+        disabled: bool,
     }
 
     #[async_trait]
     impl SpendingSettingsRepositoryTrait for MockSettingsRepo {
         async fn get_setting(&self, key: &str) -> Result<Option<String>> {
             match key {
-                SETTING_KEY_ENABLED => Ok(Some("true".to_string())),
-                SETTING_KEY_ACCOUNT_IDS => Ok(Some(r#"["account-1"]"#.to_string())),
+                SETTING_KEY_ENABLED => Ok(Some((!self.disabled).to_string())),
+                SETTING_KEY_ACCOUNT_IDS => Ok(Some(serde_json::to_string(
+                    self.account_ids
+                        .as_deref()
+                        .unwrap_or(&["account-1".to_string()]),
+                )?)),
                 SETTING_KEY_EXCLUDED_CATEGORY_IDS => {
                     Ok(Some(serde_json::to_string(&self.excluded_category_ids)?))
                 }
@@ -1427,7 +2339,7 @@ mod tests {
     }
 
     struct MockAccountRepo {
-        account: Account,
+        accounts: Vec<Account>,
     }
 
     #[async_trait]
@@ -1445,13 +2357,15 @@ mod tests {
         }
 
         fn get_by_id(&self, account_id: &str) -> wealthfolio_core::Result<Account> {
-            if self.account.id == account_id {
-                Ok(self.account.clone())
-            } else {
-                Err(wealthfolio_core::errors::Error::Validation(
-                    wealthfolio_core::errors::ValidationError::InvalidInput("not found".into()),
-                ))
-            }
+            self.accounts
+                .iter()
+                .find(|account| account.id == account_id)
+                .cloned()
+                .ok_or_else(|| {
+                    wealthfolio_core::errors::Error::Validation(
+                        wealthfolio_core::errors::ValidationError::InvalidInput("not found".into()),
+                    )
+                })
         }
 
         fn list(
@@ -1460,44 +2374,50 @@ mod tests {
             is_archived_filter: Option<bool>,
             account_ids: Option<&[String]>,
         ) -> wealthfolio_core::Result<Vec<Account>> {
-            let include = account_ids
-                .map(|ids| ids.iter().any(|id| id == &self.account.id))
-                .unwrap_or(true)
-                && is_active_filter
-                    .map(|active| active == self.account.is_active)
-                    .unwrap_or(true)
-                && is_archived_filter
-                    .map(|archived| archived == self.account.is_archived)
-                    .unwrap_or(true);
-            Ok(if include {
-                vec![self.account.clone()]
-            } else {
-                Vec::new()
-            })
+            Ok(self
+                .accounts
+                .iter()
+                .filter(|account| {
+                    account_ids.is_none_or(|ids| ids.contains(&account.id))
+                        && is_active_filter.is_none_or(|active| active == account.is_active)
+                        && is_archived_filter.is_none_or(|archived| archived == account.is_archived)
+                })
+                .cloned()
+                .collect())
         }
     }
 
+    /// An id whose lookup fails with a database error, not a missing row.
+    const UNREADABLE_ACTIVITY: &str = "unreadable";
+
     struct MockActivityRepo {
         activities: Vec<Activity>,
+        /// Calls to `get_activities_by_account_ids`, the full-history read.
+        account_loads: AtomicUsize,
     }
 
     #[async_trait]
     impl ActivityRepositoryTrait for MockActivityRepo {
+        /// Fails like the SQLite repository: a missing row is `NotFound`, and
+        /// any other read error (the `UNREADABLE_ACTIVITY` id) is not.
         fn get_activity(&self, activity_id: &str) -> wealthfolio_core::Result<Activity> {
+            if activity_id == UNREADABLE_ACTIVITY {
+                return Err(ActivityError::DatabaseError("disk I/O error".to_string()).into());
+            }
             self.activities
                 .iter()
                 .find(|activity| activity.id == activity_id)
                 .cloned()
-                .ok_or_else(|| {
-                    wealthfolio_core::errors::Error::Validation(
-                        wealthfolio_core::errors::ValidationError::InvalidInput(
-                            "not found".to_string(),
-                        ),
-                    )
-                })
+                .ok_or_else(|| ActivityError::NotFound("Record not found".to_string()).into())
         }
 
         fn get_activities(&self) -> wealthfolio_core::Result<Vec<Activity>> {
+            Ok(self.activities.clone())
+        }
+
+        fn get_activities_including_archived_accounts(
+            &self,
+        ) -> wealthfolio_core::Result<Vec<Activity>> {
             Ok(self.activities.clone())
         }
 
@@ -1517,6 +2437,7 @@ mod tests {
             &self,
             account_ids: &[String],
         ) -> wealthfolio_core::Result<Vec<Activity>> {
+            self.account_loads.fetch_add(1, Ordering::SeqCst);
             Ok(self
                 .activities
                 .iter()
@@ -1538,7 +2459,6 @@ mod tests {
             _: &[String],
             _: DateTime<Utc>,
             _: DateTime<Utc>,
-            _: Option<i32>,
         ) -> wealthfolio_core::Result<Vec<ContributionActivity>> {
             unimplemented!()
         }
@@ -1772,9 +2692,24 @@ mod tests {
 
         async fn assign_many_single_select_clearing_splits(
             &self,
-            _: Vec<NewActivityTaxonomyAssignment>,
+            items: Vec<NewActivityTaxonomyAssignment>,
+            _: std::collections::HashMap<String, Vec<crate::activity_splits::ActivitySplit>>,
         ) -> Result<Vec<ActivityTaxonomyAssignment>> {
-            unimplemented!()
+            let rows: Vec<ActivityTaxonomyAssignment> = items
+                .into_iter()
+                .map(|item| ActivityTaxonomyAssignment {
+                    id: format!("asg-{}", item.activity_id),
+                    activity_id: item.activity_id,
+                    taxonomy_id: item.taxonomy_id,
+                    category_id: item.category_id,
+                    weight: item.weight,
+                    source: item.source,
+                    created_at: now_naive(),
+                    updated_at: now_naive(),
+                })
+                .collect();
+            self.assignments.lock().unwrap().extend(rows.clone());
+            Ok(rows)
         }
 
         async fn assign_rule_many_single_select(
@@ -1809,6 +2744,15 @@ mod tests {
 
     #[async_trait]
     impl ActivitySplitRepositoryTrait for MockSplitRepo {
+        async fn replace_reviewed(
+            &self,
+            _: crate::activity_splits::SplitReviewState,
+            _: &str,
+            _: Vec<NewActivitySplit>,
+        ) -> Result<Vec<ActivitySplit>> {
+            unimplemented!("reviewed MCP path")
+        }
+
         async fn list_for_activity(&self, _: &str) -> Result<Vec<ActivitySplit>> {
             Ok(Vec::new())
         }
@@ -1878,6 +2822,15 @@ mod tests {
 
     #[async_trait]
     impl crate::activity_events::ActivityEventsRepositoryTrait for MockActivityEventsRepo {
+        async fn set_event_reviewed(
+            &self,
+            _: &str,
+            _: Option<String>,
+            _: Option<String>,
+        ) -> Result<()> {
+            unimplemented!("reviewed tags")
+        }
+
         async fn list_for_activities(
             &self,
             _: &[String],
@@ -1934,6 +2887,13 @@ mod tests {
 
     #[async_trait]
     impl crate::events::EventsRepositoryTrait for MockEventsRepo {
+        async fn update_reviewed(&self, _: Event, _: crate::events::UpdateEvent) -> Result<Event> {
+            unimplemented!("reviewed events")
+        }
+        async fn delete_reviewed(&self, _: Event, _: usize) -> Result<()> {
+            unimplemented!("reviewed events")
+        }
+
         async fn list(&self) -> Result<Vec<Event>> {
             Ok(Vec::new())
         }
@@ -2195,6 +3155,20 @@ mod tests {
         }
     }
 
+    /// An empty batch reads nothing, so it passes also with Spending off; a
+    /// transaction is then refused.
+    #[tokio::test]
+    async fn an_empty_payee_batch_needs_no_spending() {
+        let (mut cash, _, _) = make_service(activity("WITHDRAWAL"));
+        cash.settings = Arc::new(SpendingSettingsService::new(Arc::new(MockSettingsRepo {
+            disabled: true,
+            ..Default::default()
+        })));
+        assert!(cash.payee_accounts(&[]).await.unwrap().is_empty());
+        let refused = cash.payee_accounts(&["activity-1".to_string()]).await;
+        assert!(refused.unwrap_err().to_string().contains("disabled"));
+    }
+
     fn make_service(
         activity: Activity,
     ) -> (
@@ -2234,6 +3208,28 @@ mod tests {
 
     #[async_trait]
     impl TaxonomyServiceTrait for MockTaxonomyService {
+        async fn update_category_reviewed(
+            &self,
+            _: wealthfolio_core::taxonomies::Category,
+            _: wealthfolio_core::taxonomies::Category,
+        ) -> wealthfolio_core::Result<wealthfolio_core::taxonomies::Category> {
+            unimplemented!("reviewed categories are not used by this fixture")
+        }
+        async fn delete_category_reviewed(
+            &self,
+            _: wealthfolio_core::taxonomies::Category,
+        ) -> wealthfolio_core::Result<usize> {
+            unimplemented!("reviewed categories are not used by this fixture")
+        }
+
+        fn get_category_references(
+            &self,
+            _: &str,
+            _: &str,
+        ) -> wealthfolio_core::Result<wealthfolio_core::taxonomies::CategoryReferences> {
+            unimplemented!("category references are not used by this fixture")
+        }
+
         fn get_taxonomies(&self) -> wealthfolio_core::Result<Vec<Taxonomy>> {
             unimplemented!()
         }
@@ -2340,12 +3336,29 @@ mod tests {
         Arc<MockAssignmentRepo>,
         Arc<MockSplitRepo>,
     ) {
-        let activity_repo = Arc::new(MockActivityRepo { activities });
+        let activity_repo = Arc::new(MockActivityRepo {
+            activities,
+            account_loads: AtomicUsize::new(0),
+        });
+        make_service_from_repo(activity_repo, fx, excluded_category_ids, categories)
+    }
+
+    fn make_service_from_repo(
+        activity_repo: Arc<MockActivityRepo>,
+        fx: Arc<dyn wealthfolio_core::fx::FxServiceTrait>,
+        excluded_category_ids: Vec<String>,
+        categories: Vec<Category>,
+    ) -> (
+        CashActivityService,
+        Arc<MockAssignmentRepo>,
+        Arc<MockSplitRepo>,
+    ) {
         let account_repo = Arc::new(MockAccountRepo {
-            account: account(account_types::CASH),
+            accounts: vec![account(account_types::CASH)],
         });
         let settings = Arc::new(SpendingSettingsService::new(Arc::new(MockSettingsRepo {
             excluded_category_ids,
+            ..Default::default()
         })));
         let assignment_repo = Arc::new(MockAssignmentRepo::default());
         let assignment_service = Arc::new(ActivityTaxonomyAssignmentService::new(
@@ -2371,6 +3384,7 @@ mod tests {
             events,
             fx,
             Arc::new(MockTaxonomyService { categories }),
+            Arc::new(crate::payees::testing::MemoryPayees::default()),
         );
         (service, assignment_repo, split_repo)
     }
@@ -2505,6 +3519,615 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn keyword_search_reads_the_note_and_the_description() {
+        let mut described = cash_row("described", "WITHDRAWAL", 12, "USD");
+        described.notes = None;
+        described.description = Some("CARD TESCO STORES".to_string());
+        let mut noted = cash_row("noted", "WITHDRAWAL", 30, "USD");
+        noted.notes = Some("Tesco click and collect".to_string());
+        let other = cash_row("other", "WITHDRAWAL", 5, "USD");
+        let (service, _, _) = make_service_with(vec![described, noted, other]);
+
+        let response = service
+            .search(
+                CashActivitySearchRequest {
+                    limit: 50,
+                    search: Some("tesco".to_string()),
+                    ..Default::default()
+                },
+                None,
+                "UTC",
+            )
+            .await
+            .unwrap();
+
+        let mut ids: Vec<&str> = response
+            .items
+            .iter()
+            .map(|item| item.activity.id.as_str())
+            .collect();
+        ids.sort();
+        assert_eq!(ids, ["described", "noted"]);
+    }
+
+    /// Every read gives the payee to show and the imported name, and a search
+    /// reads both. A merged payee is the one it was merged into; a payee this
+    /// device does not have is none, under any name.
+    #[tokio::test]
+    async fn reads_and_search_use_the_payee_shown_and_the_imported_name() {
+        let payees = Arc::new(crate::payees::testing::MemoryPayees::default());
+        payees.add_payee("Old Cafe");
+        payees.add_payee("Cafe Nero");
+        payees
+            .merges
+            .lock()
+            .unwrap()
+            .push(crate::payees::PayeeMerge {
+                source_id: "Old Cafe".into(),
+                target_id: "Cafe Nero".into(),
+            });
+        payees.set_link("merged", Some("Old Cafe"), Some("CFE*3021"), "import");
+        payees.set_link("missing", Some("gone"), Some("CFE*7"), "rule");
+        let (mut service, _, _) = make_service_with(
+            ["merged", "missing", "plain"]
+                .map(|id| cash_row(id, "WITHDRAWAL", 5, "USD"))
+                .to_vec(),
+        );
+        service.payees = payees;
+        let shown = |rows: Vec<CashActivity>| {
+            let mut shown: Vec<_> = rows
+                .into_iter()
+                .map(|row| {
+                    let payee = row.payee.map(|payee| payee.name);
+                    (row.activity.id, payee, row.imported_payee)
+                })
+                .collect();
+            shown.sort();
+            shown
+        };
+        let some = |text: &str| Some(text.to_string());
+        let merged = ("merged".to_string(), some("Cafe Nero"), some("CFE*3021"));
+        let missing = ("missing".to_string(), None, some("CFE*7"));
+        let plain = ("plain".to_string(), None, None);
+        let all = [merged.clone(), missing.clone(), plain];
+
+        let listed = service.list(CashActivityFilter::default()).await.unwrap();
+        assert_eq!(shown(listed), all);
+        let ids = ["merged", "missing", "plain"].map(str::to_string);
+        let explicit = service.get_by_activity_ids(&ids).await.unwrap();
+        assert_eq!(shown(explicit), all);
+
+        for (text, found) in [
+            ("", all.to_vec()),
+            ("cafe nero", vec![merged.clone()]),
+            ("old cafe", vec![]),
+            ("cfe*", vec![merged.clone(), missing.clone()]),
+            ("gone", vec![]),
+        ] {
+            let request = CashActivitySearchRequest {
+                limit: 50,
+                search: some(text),
+                ..Default::default()
+            };
+            let response = service.search(request, None, "UTC").await.unwrap();
+            assert_eq!(shown(response.items), found, "{text:?}");
+        }
+    }
+
+    fn described(id: &str, activity_type: &str, amount: i64, text: Option<&str>) -> Activity {
+        Activity {
+            description: text.map(str::to_string),
+            ..cash_row(id, activity_type, amount, "USD")
+        }
+    }
+
+    fn with_payees(
+        activities: Vec<Activity>,
+        payees: &Arc<crate::payees::testing::MemoryPayees>,
+    ) -> (CashActivityService, Arc<MockAssignmentRepo>) {
+        let (mut service, assignments, _) = make_service_with(activities);
+        service.payees = payees.clone();
+        (service, assignments)
+    }
+
+    fn payee_names(payees: &crate::payees::testing::MemoryPayees) -> Vec<String> {
+        let mut names: Vec<String> = payees
+            .payees
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|payee| payee.name.clone())
+            .collect();
+        names.sort();
+        names
+    }
+
+    /// A name one text gives as a transfer's may be the user's own account,
+    /// so its suggestion is flagged even when other texts give the name alone.
+    #[tokio::test]
+    async fn a_payee_suggestion_with_a_transfer_text_is_flagged() {
+        let payees = Arc::new(crate::payees::testing::MemoryPayees::default());
+        let (service, _) = with_payees(
+            vec![
+                described(
+                    "t1",
+                    "WITHDRAWAL",
+                    300,
+                    Some("TRANSFERENCIA A FAVOR DE JUAN PEREZ GARCIA"),
+                ),
+                described("t2", "WITHDRAWAL", 300, Some("JUAN PEREZ GARCIA")),
+                described("c1", "WITHDRAWAL", 5, Some("CORNER CAFE 12")),
+                described("c2", "WITHDRAWAL", 6, Some("CORNER CAFE 13")),
+            ],
+            &payees,
+        );
+
+        let suggestions = service.payee_suggestions("USD", "UTC").await.unwrap();
+        let found: Vec<_> = suggestions
+            .iter()
+            .map(|s| (s.name.as_str(), s.transfer))
+            .collect();
+        assert_eq!(found, [("Juan Perez Garcia", true), ("Corner Cafe", false)]);
+    }
+
+    /// Spending and income still without a payee are grouped by the name their
+    /// bank text gives, by money. Rows the user cleared, rows naming a payee
+    /// this device does not have, texts seen once and aggregators without a
+    /// merchant are left out.
+    #[tokio::test]
+    async fn payee_suggestions_group_rows_without_a_payee_by_their_name() {
+        let payees = Arc::new(crate::payees::testing::MemoryPayees::default());
+        payees.add_payee("Acme Payroll");
+        payees.add_payee("Starbucks");
+        payees.set_link("cleared", None, None, "manual");
+        payees.set_link("deleted", Some("gone"), None, "import");
+        payees.set_link("imported", None, Some("STARBUCKS #77"), "import");
+        payees.set_link("has-one", Some("Starbucks"), None, "import");
+        let (service, _) = with_payees(
+            vec![
+                described("s1", "WITHDRAWAL", 5, Some("STARBUCKS STORE 04287")),
+                described("s2", "WITHDRAWAL", 7, Some("STARBUCKS 1123 TORONTO ON")),
+                described("cleared", "WITHDRAWAL", 50, Some("STARBUCKS STORE 9")),
+                described("deleted", "WITHDRAWAL", 50, Some("STARBUCKS STORE 9")),
+                described("imported", "WITHDRAWAL", 3, None),
+                described("has-one", "WITHDRAWAL", 40, Some("STARBUCKS")),
+                described("once", "WITHDRAWAL", 500, Some("LONELY DINER 1")),
+                described("pp1", "WITHDRAWAL", 100, Some("PAYPAL *")),
+                described("pp2", "WITHDRAWAL", 100, Some("PAYPAL *")),
+                described("sq1", "WITHDRAWAL", 4, Some("SQ *MORNING OWL #1")),
+                described("sq2", "WITHDRAWAL", 6, Some("SQ *MORNING OWL #2")),
+                described("d1", "DEPOSIT", 900, Some("ACME PAYROLL")),
+                described("d2", "DEPOSIT", 900, Some("ACME PAYROLL")),
+            ],
+            &payees,
+        );
+
+        let suggestions = service.payee_suggestions("USD", "UTC").await.unwrap();
+        let found: Vec<_> = suggestions
+            .iter()
+            .map(|s| {
+                let payee = s.payee_id.as_deref();
+                (
+                    s.key.as_str(),
+                    s.name.as_str(),
+                    s.transaction_count,
+                    s.total,
+                    payee,
+                )
+            })
+            .collect();
+        // Income may have a payee, but none is proposed for it.
+        assert_eq!(
+            found,
+            [
+                ("starbucks", "Starbucks", 3, 15.0, Some("Starbucks")),
+                ("morning owl", "Morning Owl", 2, 10.0, None),
+            ]
+        );
+        assert_eq!(
+            suggestions[0].texts,
+            [
+                "STARBUCKS #77",
+                "STARBUCKS 1123 TORONTO ON",
+                "STARBUCKS STORE 04287"
+            ]
+        );
+        // Each says which transactions it covers.
+        let mut covered = suggestions[0].activity_ids.clone();
+        covered.sort();
+        assert_eq!(covered, ["imported", "s1", "s2"]);
+        assert!(payees.writes.load(std::sync::atomic::Ordering::SeqCst) == 0);
+        assert_eq!(payee_names(&payees), ["Acme Payroll", "Starbucks"]);
+    }
+
+    /// A cleared payee is put back with the source its row had, which must be
+    /// one the app writes, on transactions Spending covers.
+    #[tokio::test]
+    async fn a_cleared_payee_is_put_back_with_a_known_source_only() {
+        use crate::payees::{ClearedPayee, PayeeLinkState};
+        let payees = Arc::new(crate::payees::testing::MemoryPayees::default());
+        payees.add_payee("Starbucks");
+        payees.set_link("s1", None, Some("STARBUCKS #77"), "manual");
+        let (service, _) = with_payees(
+            vec![described("s1", "WITHDRAWAL", 5, Some("STARBUCKS #77"))],
+            &payees,
+        );
+        let cleared = |activity: &str, source: &str| ClearedPayee {
+            activity_id: activity.into(),
+            link: Some(PayeeLinkState {
+                payee_id: Some("Starbucks".into()),
+                source: source.into(),
+            }),
+        };
+        let restore = |cleared| service.restore_cleared_payees(vec![cleared]);
+
+        assert!(restore(cleared("s1", "admin")).await.is_err());
+        assert!(restore(cleared("not-spending", "rule")).await.is_err());
+        let untouched = payees.links.lock().unwrap()["s1"].clone();
+        assert_eq!(
+            (untouched.payee_id, untouched.source.as_str()),
+            (None, "manual")
+        );
+
+        assert_eq!(restore(cleared("s1", "rule")).await.unwrap(), 1);
+        let rows = service.list(CashActivityFilter::default()).await.unwrap();
+        assert!(!rows[0].payee_by_hand);
+        assert_eq!(rows[0].payee_link, cleared("s1", "rule").link);
+        assert_eq!(restore(cleared("s1", "rule")).await.unwrap(), 0);
+    }
+
+    /// Two merchants whose names start alike are two suggestions, and
+    /// accepting both as proposed makes two payees.
+    #[tokio::test]
+    async fn merchants_that_start_alike_become_two_payees() {
+        let payees = Arc::new(crate::payees::testing::MemoryPayees::default());
+        let (service, _) = with_payees(
+            vec![
+                described(
+                    "h1",
+                    "WITHDRAWAL",
+                    5,
+                    Some("NORTH COUNTY ANIMAL HOSPITAL #12"),
+                ),
+                described(
+                    "h2",
+                    "WITHDRAWAL",
+                    7,
+                    Some("NORTH COUNTY ANIMAL HOSPITAL #13"),
+                ),
+                described(
+                    "p1",
+                    "WITHDRAWAL",
+                    4,
+                    Some("NORTH COUNTY ANIMAL PHARMACY #34"),
+                ),
+                described(
+                    "p2",
+                    "WITHDRAWAL",
+                    6,
+                    Some("NORTH COUNTY ANIMAL PHARMACY #35"),
+                ),
+            ],
+            &payees,
+        );
+        let accepted: Vec<AcceptedPayeeSuggestion> = service
+            .payee_suggestions("USD", "UTC")
+            .await
+            .unwrap()
+            .into_iter()
+            .map(|suggestion| AcceptedPayeeSuggestion {
+                key: suggestion.key,
+                name: suggestion.name,
+            })
+            .collect();
+        assert_eq!(accepted.len(), 2);
+        let applied = service.accept_payee_suggestions(accepted).await.unwrap();
+        assert_eq!(applied.len(), 2);
+        assert_ne!(applied[0].payee_id, applied[1].payee_id);
+        assert_eq!(
+            payee_names(&payees),
+            [
+                "North County Animal Hospital",
+                "North County Animal Pharmacy"
+            ]
+        );
+    }
+
+    /// Accepting sets the payees by hand on the rows still without one,
+    /// creating those that do not exist. Undoing makes untouched rows
+    /// automatic again and deletes a created payee nothing has any more; a
+    /// row the user changed since keeps its payee, and so does its payee.
+    #[tokio::test]
+    async fn accepted_payee_suggestions_are_set_by_hand_and_can_be_undone() {
+        let payees = Arc::new(crate::payees::testing::MemoryPayees::default());
+        payees.add_payee("Acme Payroll");
+        payees.set_link("s3", None, Some("STARBUCKS #77"), "import");
+        let (service, _) = with_payees(
+            vec![
+                described("s1", "WITHDRAWAL", 5, Some("STARBUCKS STORE 04287")),
+                described("s2", "WITHDRAWAL", 7, Some("STARBUCKS 1123 TORONTO ON")),
+                described("s3", "WITHDRAWAL", 3, None),
+                described("sq1", "WITHDRAWAL", 4, Some("SQ *MORNING OWL #1")),
+                described("sq2", "WITHDRAWAL", 6, Some("SQ *MORNING OWL #2")),
+                described("d1", "DEPOSIT", 900, Some("ACME PAYROLL")),
+                described("d2", "DEPOSIT", 900, Some("ACME PAYROLL")),
+            ],
+            &payees,
+        );
+        let accept = |key: &str, name: &str| AcceptedPayeeSuggestion {
+            key: key.into(),
+            name: name.into(),
+        };
+
+        let invalid = service
+            .accept_payee_suggestions(vec![
+                accept("starbucks", "Starbucks"),
+                accept("acme payroll", " "),
+            ])
+            .await;
+        assert!(invalid.is_err());
+        let twice = service
+            .accept_payee_suggestions(vec![
+                accept("starbucks", "Starbucks"),
+                accept("starbucks", "Starbucks Coffee"),
+            ])
+            .await;
+        assert!(twice.is_err());
+        assert_eq!(payee_names(&payees), ["Acme Payroll"], "nothing is written");
+
+        // One of a reviewed pair gets a payee meanwhile; the other is still set.
+        payees.set_link("sq1", Some("Acme Payroll"), None, "manual");
+
+        let mut applied = service
+            .accept_payee_suggestions(vec![
+                accept("starbucks", "Starbucks"),
+                accept("morning owl", "Morning Owl Café"),
+                accept("acme payroll", "Acme Payroll"),
+                accept("no-such-group", "Nobody"),
+            ])
+            .await
+            .unwrap();
+        for suggestion in &mut applied {
+            suggestion.activity_ids.sort();
+        }
+        let summary: Vec<_> = applied
+            .iter()
+            .map(|a| (a.payee_id.as_str(), a.created, a.activity_ids.join(",")))
+            .collect();
+        assert_eq!(
+            summary,
+            [
+                ("Starbucks", true, "s1,s2,s3".to_string()),
+                ("Morning Owl Café", true, "sq2".to_string()),
+            ],
+            "income is never suggested, so it is not accepted either"
+        );
+        let manual = |payee: &str| Some((Some(payee.to_string()), "manual".to_string()));
+        assert_eq!(payees.link("s1"), manual("Starbucks"));
+        assert_eq!(payees.link("s3"), manual("Starbucks"));
+        assert_eq!(payees.link("sq2"), manual("Morning Owl Café"));
+        assert_eq!(payees.link("d1"), None);
+        assert!(service
+            .payee_suggestions("USD", "UTC")
+            .await
+            .unwrap()
+            .is_empty());
+
+        // The user changes one row before undoing.
+        payees.set_link("s1", Some("Acme Payroll"), None, "manual");
+        service.undo_payee_suggestions(applied).await.unwrap();
+
+        assert_eq!(payees.link("s1"), manual("Acme Payroll"));
+        assert_eq!(payees.link("s2"), None);
+        assert_eq!(payees.link("s3"), Some((None, "import".to_string())));
+        assert_eq!(payees.link("sq1"), manual("Acme Payroll"));
+        assert_eq!(payees.link("sq2"), None);
+        assert_eq!(payees.link("d2"), None);
+        assert_eq!(payee_names(&payees), ["Acme Payroll", "Starbucks"]);
+    }
+
+    /// Undone in batches, a created payee is deleted with the last of them.
+    #[tokio::test]
+    async fn a_created_payee_goes_with_the_last_undo_batch() {
+        let payees = Arc::new(crate::payees::testing::MemoryPayees::default());
+        let (service, _) = with_payees(
+            vec![
+                described("b1", "WITHDRAWAL", 5, Some("COBS BREAD 1")),
+                described("b2", "WITHDRAWAL", 5, Some("COBS BREAD 2")),
+            ],
+            &payees,
+        );
+        let applied = service
+            .accept_payee_suggestions(vec![AcceptedPayeeSuggestion {
+                key: "cobs bread".into(),
+                name: "Cobs".into(),
+            }])
+            .await
+            .unwrap();
+        let [suggestion] = applied.as_slice() else {
+            panic!("one suggestion applied: {applied:?}");
+        };
+        for (id, left) in [("b1", vec!["Cobs".to_string()]), ("b2", vec![])] {
+            let batch = AppliedPayeeSuggestion {
+                activity_ids: vec![id.to_string()],
+                ..suggestion.clone()
+            };
+            service.undo_payee_suggestions(vec![batch]).await.unwrap();
+            assert_eq!(payee_names(&payees), left, "after {id}");
+        }
+    }
+
+    /// A transfer between the user's accounts that kept its payee does not
+    /// count for that payee, as Insights leaves it out too.
+    #[tokio::test]
+    async fn payee_usage_leaves_out_transfers_between_own_accounts() {
+        let payees = Arc::new(crate::payees::testing::MemoryPayees::default());
+        payees.add_payee("Cafe");
+        let mut out = described("t-out", "TRANSFER_OUT", 50, None);
+        let mut back = described("t-in", "TRANSFER_IN", 50, None);
+        out.source_group_id = Some("g1".into());
+        back.source_group_id = Some("g1".into());
+        let (service, _) = with_payees(
+            vec![described("spend", "WITHDRAWAL", 5, None), out, back],
+            &payees,
+        );
+        for id in ["spend", "t-out", "t-in"] {
+            payees.set_link(id, Some("Cafe"), None, "manual");
+        }
+
+        let usage = service.payee_usage("USD", "UTC").await.unwrap();
+
+        let counts: Vec<_> = usage
+            .iter()
+            .map(|payee| (payee.payee_id.as_str(), payee.transaction_count))
+            .collect();
+        assert_eq!(counts, [("Cafe", 1)]);
+    }
+
+    /// A payee merged before the undo is the user's now: the rows still find
+    /// theirs again, and the payee stays.
+    #[tokio::test]
+    async fn an_undo_keeps_a_created_payee_that_was_merged_meanwhile() {
+        let payees = Arc::new(crate::payees::testing::MemoryPayees::default());
+        payees.add_payee("Bakery");
+        let (service, _) = with_payees(
+            vec![
+                described("b1", "WITHDRAWAL", 5, Some("COBS BREAD 1")),
+                described("b2", "WITHDRAWAL", 5, Some("COBS BREAD 2")),
+            ],
+            &payees,
+        );
+        let applied = service
+            .accept_payee_suggestions(vec![AcceptedPayeeSuggestion {
+                key: "cobs bread".into(),
+                name: "Cobs".into(),
+            }])
+            .await
+            .unwrap();
+        payees
+            .merges
+            .lock()
+            .unwrap()
+            .push(crate::payees::PayeeMerge {
+                source_id: "Cobs".into(),
+                target_id: "Bakery".into(),
+            });
+
+        service.undo_payee_suggestions(applied).await.unwrap();
+
+        assert_eq!(payees.link("b1"), None);
+        assert_eq!(payees.link("b2"), None);
+        assert_eq!(payee_names(&payees), ["Bakery", "Cobs"]);
+    }
+
+    /// Once there are payees, a row without one is to review only when its
+    /// text recurs among rows without one, over all dates.
+    #[tokio::test]
+    async fn rows_without_a_payee_are_to_review_only_when_their_text_recurs() {
+        let payees = Arc::new(crate::payees::testing::MemoryPayees::default());
+        payees.add_payee("Starbucks");
+        let mut old = described("old", "WITHDRAWAL", 5, Some("COBS BREAD 1"));
+        old.activity_date = chrono::TimeZone::with_ymd_and_hms(&Utc, 2026, 1, 1, 0, 0, 0).unwrap();
+        let (service, assignments) = with_payees(
+            vec![
+                old,
+                described("new", "WITHDRAWAL", 5, Some("COBS BREAD 2")),
+                described("once", "WITHDRAWAL", 5, Some("LONELY DINER")),
+                described("hydro", "WITHDRAWAL", 5, Some("ONLINE BILL PAYMENT HYDRO")),
+                described("telco", "WITHDRAWAL", 5, Some("ONLINE BILL PAYMENT TELCO")),
+                described("fee", "FEE", 5, Some("ACME STORE 1")),
+                described("charge", "WITHDRAWAL", 5, Some("ACME STORE 2")),
+                described("pay1", "DEPOSIT", 5, Some("ACME PAYROLL")),
+                described("pay2", "DEPOSIT", 5, Some("ACME PAYROLL")),
+            ],
+            &payees,
+        );
+        let mut categorized: Vec<_> = ["old", "new", "once", "hydro", "telco", "charge", "fee"]
+            .map(|id| spending_assignment(id, "cat_food"))
+            .to_vec();
+        categorized.extend(["pay1", "pay2"].map(|id| ActivityTaxonomyAssignment {
+            taxonomy_id: INCOME_TAXONOMY.to_string(),
+            ..spending_assignment(id, "inc_salary")
+        }));
+        *assignments.assignments.lock().unwrap() = categorized;
+        let found = |status, start: Option<&str>, types: Option<&str>| {
+            let service = &service;
+            let request = CashActivitySearchRequest {
+                status,
+                start_date: start.map(str::to_string),
+                activity_types: types.map(|kind| vec![kind.to_string()]),
+                limit: 50,
+                ..Default::default()
+            };
+            async move {
+                let response = service.search(request, None, "UTC").await.unwrap();
+                let mut ids: Vec<String> = response
+                    .items
+                    .into_iter()
+                    .map(|row| row.activity.id)
+                    .collect();
+                ids.sort();
+                ids
+            }
+        };
+        use CashActivityStatusFilter::{NoPayee, ToReview};
+        // Two payees behind the same first words do not recur, and income
+        // without a payee is never to review.
+        assert_eq!(
+            found(ToReview, None, None).await,
+            ["charge", "fee", "new", "old"]
+        );
+        assert_eq!(
+            found(ToReview, Some("2026-06-01T00:00:00Z"), None).await,
+            ["charge", "fee", "new"]
+        );
+        // Filtered to one type, a row still recurs through one of another.
+        assert_eq!(
+            found(ToReview, None, Some("WITHDRAWAL")).await,
+            ["charge", "new", "old"]
+        );
+        assert_eq!(
+            found(NoPayee, None, None).await,
+            ["charge", "fee", "hydro", "new", "old", "once", "pay1", "pay2", "telco"]
+        );
+    }
+
+    /// A row without a payee carries the name proposed from its text, as the
+    /// payee that has it writes it, and a row the user set or cleared says so.
+    #[tokio::test]
+    async fn rows_say_their_proposed_payee_and_whether_it_was_set_by_hand() {
+        let payees = Arc::new(crate::payees::testing::MemoryPayees::default());
+        payees.set_link("cleared", None, None, "manual");
+        payees.add_payee("maple-bakery");
+        let (service, _) = with_payees(
+            vec![
+                described("open", "WITHDRAWAL", 5, Some("COBS BREAD 1")),
+                described("cleared", "WITHDRAWAL", 5, Some("COBS BREAD 2")),
+                described("aggregator", "WITHDRAWAL", 5, Some("PAYPAL *")),
+                described("named", "WITHDRAWAL", 5, Some("MAPLE BAKERY 7")),
+            ],
+            &payees,
+        );
+        let mut rows: Vec<_> = service
+            .list(CashActivityFilter::default())
+            .await
+            .unwrap()
+            .into_iter()
+            .map(|row| (row.activity.id, row.suggested_payee_name, row.payee_by_hand))
+            .collect();
+        rows.sort();
+        assert_eq!(
+            rows,
+            [
+                ("aggregator".to_string(), None, false),
+                ("cleared".to_string(), None, true),
+                ("named".to_string(), Some("maple-bakery".to_string()), false),
+                ("open".to_string(), Some("Cobs Bread".to_string()), false),
+            ]
+        );
+    }
+
+    #[tokio::test]
     async fn search_nets_the_filtered_set_in_its_own_currency() {
         let (service, _, _) = make_service_with(vec![
             cash_row("a", "DEPOSIT", 1000, "USD"),
@@ -2530,6 +4153,41 @@ mod tests {
                 amount: 600.0,
             }]
         );
+    }
+
+    /// A bucket filter keeps the rows of those buckets, and no filter keeps all.
+    #[tokio::test]
+    async fn search_filters_by_cash_flow_bucket() {
+        let (service, _, _) = make_service_with(vec![
+            cash_row("pay", "DEPOSIT", 900, "USD"),
+            cash_row("shop", "WITHDRAWAL", 250, "USD"),
+        ]);
+        for (buckets, expected) in [
+            (Some(vec![CashFlowBucket::Income]), vec!["pay"]),
+            (Some(vec![CashFlowBucket::Spending]), vec!["shop"]),
+            (Some(vec![]), vec!["pay", "shop"]),
+            (None, vec!["pay", "shop"]),
+        ] {
+            let response = service
+                .search(
+                    CashActivitySearchRequest {
+                        cash_flow_buckets: buckets.clone(),
+                        limit: 50,
+                        ..Default::default()
+                    },
+                    None,
+                    "UTC",
+                )
+                .await
+                .unwrap();
+            let mut ids: Vec<_> = response
+                .items
+                .iter()
+                .map(|row| row.activity.id.as_str())
+                .collect();
+            ids.sort();
+            assert_eq!(ids, expected, "{buckets:?}");
+        }
     }
 
     /// The reported case: a transfer filter used to answer with nothing,
@@ -2923,6 +4581,7 @@ mod tests {
             cash.events.clone(),
             cash.fx.clone(),
             cash.activity_events.clone(),
+            cash.payees.clone(),
         );
         for (account_ids, expected_outflow) in [(None, 120.0), (Some(vec![]), 0.0)] {
             let report = analytics
@@ -2955,6 +4614,652 @@ mod tests {
         assert_eq!(page.base_currency.as_deref(), Some("CAD"));
         assert_eq!(page.items[0].net_amount, -60.0);
         assert_eq!(page.items[0].net_amount_base, Some(-120.0));
+    }
+
+    fn dated_leg(
+        id: &str,
+        activity_type: &str,
+        amount: i64,
+        group: Option<&str>,
+        account_id: &str,
+        date: &str,
+    ) -> Activity {
+        Activity {
+            account_id: account_id.to_string(),
+            source_group_id: group.map(str::to_string),
+            activity_date: DateTime::parse_from_rfc3339(date).unwrap().into(),
+            ..cash_row(id, activity_type, amount, "USD")
+        }
+    }
+
+    async fn assert_linked_transfer_behavior(
+        current_type: &str,
+        counterpart_type: &str,
+        activity_type: &str,
+        track_counterpart: bool,
+        archive_counterpart: bool,
+        expected_saved: f64,
+        expected_withdrawal: f64,
+    ) {
+        let date = "2024-03-15T12:00:00Z";
+        let rows = vec![
+            dated_leg(
+                "card",
+                activity_type,
+                1000,
+                Some("balance-transfer"),
+                "account-1",
+                date,
+            ),
+            // Use a different month to ensure counterpart resolution is not window-scoped.
+            dated_leg(
+                "other",
+                if activity_type == "TRANSFER_OUT" {
+                    "TRANSFER_IN"
+                } else {
+                    "TRANSFER_OUT"
+                },
+                1000,
+                Some("balance-transfer"),
+                "other-account",
+                "2024-02-28T12:00:00Z",
+            ),
+        ];
+        let (mut cash, assignments, _) = make_service_with(rows);
+        cash.account_repo = Arc::new(MockAccountRepo {
+            accounts: vec![
+                account(current_type),
+                Account {
+                    id: "other-account".to_string(),
+                    is_archived: archive_counterpart,
+                    ..account(counterpart_type)
+                },
+            ],
+        });
+        let mut enrolled = vec!["account-1".to_string()];
+        if track_counterpart {
+            enrolled.push("other-account".to_string());
+        }
+        cash.settings = Arc::new(SpendingSettingsService::new(Arc::new(MockSettingsRepo {
+            account_ids: Some(enrolled),
+            ..Default::default()
+        })));
+        let analytics = crate::analytics::AnalyticsService::new(
+            cash.activity_repo.clone(),
+            cash.account_repo.clone(),
+            assignments.clone(),
+            cash.splits.clone(),
+            cash.settings.clone(),
+            cash.taxonomy_service.clone(),
+            cash.events.clone(),
+            cash.fx.clone(),
+            cash.activity_events.clone(),
+            cash.payees.clone(),
+        );
+        let report = analytics
+            .monthly_report(
+                crate::analytics::ReportRequest {
+                    start_date: "2024-03-01T00:00:00Z".to_string(),
+                    end_date: "2024-03-31T23:59:59Z".to_string(),
+                    account_ids: Some(vec!["account-1".to_string()]),
+                },
+                "UTC",
+                "USD",
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            report.current.saved, expected_saved,
+            "saved: {current_type} {activity_type} {counterpart_type}"
+        );
+        assert_eq!(report.current.from_savings, expected_withdrawal);
+        assert_eq!(report.current.income, 0.0);
+        assert_eq!(report.current.outflow, 0.0);
+        assert_eq!(report.current.net, expected_withdrawal - expected_saved);
+        assert_eq!(
+            report
+                .savings_breakdown
+                .iter()
+                .map(|row| row.amount)
+                .sum::<f64>(),
+            expected_saved
+        );
+        assert!(report.spending_breakdown.is_empty());
+        assert!(report.income_breakdown.is_empty());
+
+        let listed = cash
+            .list(CashActivityFilter {
+                account_ids: Some(vec!["account-1".to_string()]),
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+        let searched = cash
+            .search(
+                CashActivitySearchRequest {
+                    account_ids: Some(vec!["account-1".to_string()]),
+                    limit: 50,
+                    ..Default::default()
+                },
+                None,
+                "UTC",
+            )
+            .await
+            .unwrap();
+        let fetched = cash
+            .get_by_activity_ids(&["card".to_string(), "other".to_string()])
+            .await
+            .unwrap();
+        let expected_bucket = if expected_saved > 0.0 {
+            CashFlowBucket::Saving
+        } else {
+            CashFlowBucket::Neutral
+        };
+        for rows in [&listed, &searched.items, &fetched] {
+            let row = rows.iter().find(|row| row.activity.id == "card").unwrap();
+            assert_eq!(row.cash_flow_bucket, expected_bucket);
+            assert_eq!(row.visible_spending_amount, 0.0);
+            assert_eq!(
+                row.net_amount,
+                if activity_type == "TRANSFER_OUT" {
+                    -1000.0
+                } else {
+                    1000.0
+                }
+            );
+        }
+        if !track_counterpart {
+            assert_eq!(fetched.len(), 1, "counterpart must stay outside Spending");
+        }
+        let category = cash
+            .assign_category("card", SAVINGS_TAXONOMY, "retirement")
+            .await;
+        if expected_bucket == CashFlowBucket::Neutral {
+            assert!(category
+                .unwrap_err()
+                .to_string()
+                .contains("Neutral activities cannot be categorized"));
+            assert!(cash
+                .validate_splits("card", &[])
+                .await
+                .unwrap_err()
+                .to_string()
+                .contains("Neutral activities cannot be split"));
+            assert!(assignments.assignments.lock().unwrap().is_empty());
+        } else {
+            assert!(category.is_ok());
+        }
+    }
+
+    #[tokio::test]
+    async fn monthly_report_ignores_voids_in_both_windows_and_card_counterparts() {
+        let march = "2024-03-15T12:00:00Z";
+        let feb = "2024-02-20T12:00:00Z";
+        let charge = dated_leg("charge", "WITHDRAWAL", 25, None, "account-1", march);
+        let mut duplicate = dated_leg("duplicate", "WITHDRAWAL", 25, None, "account-1", march);
+        duplicate.status = ActivityStatus::Void;
+        let mut prior = dated_leg("prior", "WITHDRAWAL", 50, None, "account-1", feb);
+        prior.status = ActivityStatus::Void;
+        let out = dated_leg("out", "TRANSFER_OUT", 40, Some("pair"), "account-1", march);
+        // Outside Spending, this leg is only loaded by the liability group lookup.
+        let mut other = dated_leg("in", "TRANSFER_IN", 40, Some("pair"), "other-card", feb);
+        other.status = ActivityStatus::Void;
+
+        let (mut cash, assignments, _) =
+            make_service_with(vec![charge, duplicate, prior, out, other]);
+        cash.account_repo = Arc::new(MockAccountRepo {
+            accounts: vec![
+                account(account_types::CREDIT_CARD),
+                Account {
+                    id: "other-card".to_string(),
+                    ..account(account_types::CREDIT_CARD)
+                },
+            ],
+        });
+        let analytics = crate::analytics::AnalyticsService::new(
+            cash.activity_repo.clone(),
+            cash.account_repo.clone(),
+            assignments,
+            cash.splits.clone(),
+            cash.settings.clone(),
+            cash.taxonomy_service.clone(),
+            cash.events.clone(),
+            cash.fx.clone(),
+            cash.activity_events.clone(),
+            cash.payees.clone(),
+        );
+        let report = analytics
+            .monthly_report(
+                crate::analytics::ReportRequest {
+                    start_date: "2024-03-01T00:00:00Z".to_string(),
+                    end_date: "2024-03-31T23:59:59Z".to_string(),
+                    account_ids: None,
+                },
+                "UTC",
+                "USD",
+            )
+            .await
+            .unwrap();
+
+        assert_eq!(report.current.outflow, 25.0);
+        assert_eq!(report.current.saved, 40.0);
+        assert_eq!(report.current.net, -65.0);
+        assert_eq!(report.current.count, 2);
+        assert_eq!(report.prior.count, 0);
+        assert_eq!(report.by_day.len(), 1);
+        assert_eq!(report.by_day[0].outflow, 25.0);
+        assert_eq!(report.spending_breakdown.len(), 1);
+        assert_eq!(report.spending_breakdown[0].amount, 25.0);
+        assert_eq!(report.spending_breakdown[0].count, 1);
+    }
+
+    /// No budget set up: Insight and Budgets fall back to the default group.
+    struct EmptyBudgetRepo;
+
+    #[async_trait]
+    impl crate::budget::BudgetRepositoryTrait for EmptyBudgetRepo {
+        async fn apply_reviewed(
+            &self,
+            _: crate::budget::model::BudgetSnapshotState,
+            _: crate::budget::model::BudgetOperation,
+        ) -> Result<()> {
+            unimplemented!()
+        }
+        async fn list_groups(&self) -> Result<Vec<BudgetGroup>> {
+            Ok(Vec::new())
+        }
+        async fn create_group(&self, _: NewBudgetGroup) -> Result<BudgetGroup> {
+            unimplemented!()
+        }
+        async fn update_group(&self, _: &str, _: UpdateBudgetGroup) -> Result<BudgetGroup> {
+            unimplemented!()
+        }
+        async fn delete_group(&self, _: &str) -> Result<()> {
+            unimplemented!()
+        }
+        async fn delete_group_and_reassign(&self, _: &str, _: &str) -> Result<()> {
+            unimplemented!()
+        }
+        async fn upsert_system_groups(&self, _: Vec<NewBudgetGroup>) -> Result<Vec<BudgetGroup>> {
+            unimplemented!()
+        }
+        async fn reset_groups(&self) -> Result<()> {
+            unimplemented!()
+        }
+        async fn list_group_assignments(&self) -> Result<Vec<BudgetGroupAssignment>> {
+            Ok(Vec::new())
+        }
+        async fn upsert_group_assignment(
+            &self,
+            _: NewBudgetGroupAssignment,
+        ) -> Result<BudgetGroupAssignment> {
+            unimplemented!()
+        }
+        async fn upsert_group_assignments(
+            &self,
+            _: Vec<NewBudgetGroupAssignment>,
+        ) -> Result<Vec<BudgetGroupAssignment>> {
+            unimplemented!()
+        }
+        async fn upsert_system_group_assignments(
+            &self,
+            _: Vec<NewBudgetGroupAssignment>,
+        ) -> Result<Vec<BudgetGroupAssignment>> {
+            unimplemented!()
+        }
+        async fn list_targets(&self) -> Result<Vec<BudgetTarget>> {
+            Ok(Vec::new())
+        }
+        async fn upsert_target(&self, _: NewBudgetTarget) -> Result<BudgetTarget> {
+            unimplemented!()
+        }
+        async fn delete_target(&self, _: &str) -> Result<()> {
+            unimplemented!()
+        }
+        async fn list_rollover_settings(&self) -> Result<Vec<BudgetRolloverSetting>> {
+            Ok(Vec::new())
+        }
+        async fn upsert_rollover_setting(
+            &self,
+            _: NewBudgetRolloverSetting,
+        ) -> Result<BudgetRolloverSetting> {
+            unimplemented!()
+        }
+        async fn delete_rollover_setting(&self, _: &str) -> Result<()> {
+            unimplemented!()
+        }
+        async fn disable_category_rollovers(
+            &self,
+            _: &str,
+            _: &[String],
+        ) -> Result<Vec<BudgetRolloverSetting>> {
+            unimplemented!()
+        }
+        async fn copy_period_targets(
+            &self,
+            _: &str,
+            _: &str,
+            _: bool,
+        ) -> Result<Vec<BudgetTarget>> {
+            unimplemented!()
+        }
+    }
+
+    #[tokio::test]
+    async fn insight_and_budget_ignore_voids_and_voided_card_transfers() {
+        let march = "2024-03-15T12:00:00Z";
+        let charge = dated_leg("charge", "WITHDRAWAL", 25, None, "account-1", march);
+        let mut duplicate = dated_leg("duplicate", "WITHDRAWAL", 25, None, "account-1", march);
+        duplicate.status = ActivityStatus::Void;
+        // Voiding a linked transfer voids both legs; the other card is outside Spending.
+        let mut out = dated_leg("out", "TRANSFER_OUT", 40, Some("pair"), "account-1", march);
+        out.status = ActivityStatus::Void;
+        let mut other = dated_leg("in", "TRANSFER_IN", 40, Some("pair"), "other-card", march);
+        other.status = ActivityStatus::Void;
+
+        let (mut cash, assignments, _) = make_service_full(
+            vec![charge, duplicate, out, other],
+            MockFx::none(),
+            Vec::new(),
+            vec![spending_category("food", None)],
+        );
+        cash.account_repo = Arc::new(MockAccountRepo {
+            accounts: vec![
+                account(account_types::CREDIT_CARD),
+                Account {
+                    id: "other-card".to_string(),
+                    ..account(account_types::CREDIT_CARD)
+                },
+            ],
+        });
+        for id in ["charge", "duplicate"] {
+            cash.assign_category(id, SPENDING_TAXONOMY, "food")
+                .await
+                .unwrap();
+        }
+
+        let insight = crate::insight::InsightService::new(
+            Arc::new(EmptyBudgetRepo),
+            cash.activity_repo.clone(),
+            cash.account_repo.clone(),
+            assignments.clone(),
+            cash.splits.clone(),
+            cash.settings.clone(),
+            cash.taxonomy_service.clone(),
+            cash.fx.clone(),
+            cash.payees.clone(),
+        )
+        .compute(
+            crate::insight::SpendingInsightRequest {
+                start_date: "2024-03-01T00:00:00Z".to_string(),
+                end_date: "2024-03-31T23:59:59Z".to_string(),
+                compare_start_date: None,
+                compare_end_date: None,
+                account_ids: None,
+                payee_ids: None,
+                compare: None,
+            },
+            "USD",
+            "UTC",
+        )
+        .await
+        .unwrap();
+        assert_eq!(insight.headline.spent, 25.0);
+        assert_eq!(insight.headline.saved, 0.0);
+
+        let budget = crate::budget::BudgetService::new(
+            Arc::new(EmptyBudgetRepo),
+            cash.activity_repo.clone(),
+            cash.account_repo.clone(),
+            assignments,
+            cash.splits.clone(),
+            cash.settings.clone(),
+            cash.taxonomy_service.clone(),
+            cash.fx.clone(),
+        )
+        .get_readonly(Some("2024-03".to_string()), "USD", "UTC")
+        .await
+        .unwrap();
+        assert_eq!(budget.computed.totals.spending_actual, 25.0);
+    }
+
+    #[tokio::test]
+    async fn liability_balance_transfer_across_spending_boundary_is_neutral() {
+        for activity_type in ["TRANSFER_OUT", "TRANSFER_IN"] {
+            for archived in [false, true] {
+                assert_linked_transfer_behavior(
+                    account_types::CREDIT_CARD,
+                    account_types::CREDIT_CARD,
+                    activity_type,
+                    false,
+                    archived,
+                    0.0,
+                    0.0,
+                )
+                .await;
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn liability_balance_transfer_within_spending_is_neutral() {
+        for activity_type in ["TRANSFER_OUT", "TRANSFER_IN"] {
+            assert_linked_transfer_behavior(
+                account_types::CREDIT_CARD,
+                account_types::CREDIT_CARD,
+                activity_type,
+                true,
+                false,
+                0.0,
+                0.0,
+            )
+            .await;
+        }
+    }
+
+    #[tokio::test]
+    async fn card_investment_transfer_preserves_saving_and_withdrawal() {
+        for investment in [account_types::SECURITIES, account_types::CRYPTOCURRENCY] {
+            assert_linked_transfer_behavior(
+                account_types::CREDIT_CARD,
+                investment,
+                "TRANSFER_OUT",
+                false,
+                false,
+                1000.0,
+                0.0,
+            )
+            .await;
+            assert_linked_transfer_behavior(
+                account_types::CREDIT_CARD,
+                investment,
+                "TRANSFER_IN",
+                false,
+                false,
+                0.0,
+                1000.0,
+            )
+            .await;
+        }
+    }
+
+    #[tokio::test]
+    async fn cash_liability_repayment_keeps_existing_spending_boundary_behavior() {
+        assert_linked_transfer_behavior(
+            account_types::CASH,
+            account_types::CREDIT_CARD,
+            "TRANSFER_OUT",
+            false,
+            false,
+            1000.0,
+            0.0,
+        )
+        .await;
+        assert_linked_transfer_behavior(
+            account_types::CASH,
+            account_types::CREDIT_CARD,
+            "TRANSFER_OUT",
+            true,
+            false,
+            0.0,
+            0.0,
+        )
+        .await;
+        assert_linked_transfer_behavior(
+            account_types::CREDIT_CARD,
+            account_types::CASH,
+            "TRANSFER_IN",
+            false,
+            false,
+            0.0,
+            1000.0,
+        )
+        .await;
+    }
+
+    /// Money moved to an account outside spending and brought back: the
+    /// outbound leg is saving, the inbound leg offsets it, and a transfer
+    /// with both legs inside spending stays neutral — across windows too.
+    #[tokio::test]
+    async fn monthly_report_offsets_saving_with_money_brought_back() {
+        let march = "2024-03-15T12:00:00Z";
+        let rows = vec![
+            dated_leg("salary", "DEPOSIT", 2000, None, "account-1", march),
+            dated_leg("rent", "WITHDRAWAL", 1400, None, "account-1", march),
+            // To savings this month, categorized, and its brokerage leg.
+            dated_leg(
+                "out-now",
+                "TRANSFER_OUT",
+                1000,
+                Some("g-now"),
+                "account-1",
+                march,
+            ),
+            dated_leg(
+                "out-now-b",
+                "TRANSFER_IN",
+                1000,
+                Some("g-now"),
+                "brokerage",
+                march,
+            ),
+            // Brought back this month from money saved last month.
+            dated_leg(
+                "out-prior",
+                "TRANSFER_OUT",
+                700,
+                Some("g-prior"),
+                "account-1",
+                "2024-02-20T12:00:00Z",
+            ),
+            dated_leg(
+                "back",
+                "TRANSFER_IN",
+                400,
+                Some("g-back"),
+                "account-1",
+                march,
+            ),
+            dated_leg(
+                "back-b",
+                "TRANSFER_OUT",
+                400,
+                Some("g-back"),
+                "brokerage",
+                march,
+            ),
+            // Both legs inside spending, split across the window boundary.
+            dated_leg(
+                "fx-out",
+                "TRANSFER_OUT",
+                300,
+                Some("g-internal"),
+                "account-1",
+                "2024-02-29T23:00:00Z",
+            ),
+            dated_leg(
+                "fx-in",
+                "TRANSFER_IN",
+                300,
+                Some("g-internal"),
+                "account-1",
+                "2024-03-01T01:00:00Z",
+            ),
+        ];
+        let (cash, assignments, _) = make_service_with_fx(rows, MockFx::none());
+        assignments
+            .assignments
+            .lock()
+            .unwrap()
+            .push(ActivityTaxonomyAssignment {
+                taxonomy_id: SAVINGS_TAXONOMY.to_string(),
+                ..spending_assignment("out-now", "retirement")
+            });
+        let analytics = crate::analytics::AnalyticsService::new(
+            cash.activity_repo.clone(),
+            cash.account_repo.clone(),
+            assignments,
+            cash.splits.clone(),
+            cash.settings.clone(),
+            cash.taxonomy_service.clone(),
+            cash.events.clone(),
+            cash.fx.clone(),
+            cash.activity_events.clone(),
+            cash.payees.clone(),
+        );
+
+        let report = analytics
+            .monthly_report(
+                crate::analytics::ReportRequest {
+                    start_date: "2024-03-01T00:00:00Z".to_string(),
+                    end_date: "2024-03-31T23:59:59Z".to_string(),
+                    account_ids: None,
+                },
+                "UTC",
+                "USD",
+            )
+            .await
+            .unwrap();
+
+        let current = &report.current;
+        assert_eq!(current.income, 2000.0);
+        assert_eq!(current.outflow, 1400.0);
+        assert_eq!(current.saved, 1000.0);
+        assert_eq!(current.from_savings, 400.0);
+        // Equals the change in cash: +2000 − 1400 − 1000 + 400 (+300 moved
+        // within spending, which nets out with its other leg).
+        assert_eq!(current.net, 0.0);
+        assert_eq!(current.count, 4);
+        // The breakdown stays gross: only money moved to savings is in it.
+        let breakdown: f64 = report.savings_breakdown.iter().map(|row| row.amount).sum();
+        assert_eq!(breakdown, current.saved);
+        assert_eq!(report.savings_breakdown[0].category_id, "retirement");
+
+        assert_eq!(report.prior.saved, 700.0);
+        assert_eq!(report.prior.from_savings, 0.0);
+        assert_eq!(report.prior.net, -700.0);
+    }
+
+    #[tokio::test]
+    async fn money_brought_back_from_savings_stays_neutral_and_uncategorizable() {
+        let mut transfer = activity("TRANSFER_IN");
+        transfer.source_group_id = Some("group-1".to_string());
+        let (service, assignment_repo, _) = make_service(transfer);
+
+        let rows = service
+            .get_by_activity_ids(&["activity-1".to_string()])
+            .await
+            .unwrap();
+        assert_eq!(rows[0].cash_flow_bucket, CashFlowBucket::Neutral);
+
+        let err = service
+            .assign_category("activity-1", SAVINGS_TAXONOMY, "retirement")
+            .await
+            .unwrap_err();
+        assert!(err
+            .to_string()
+            .contains("Neutral activities cannot be categorized"));
+        assert!(assignment_repo.assignments.lock().unwrap().is_empty());
     }
 
     #[tokio::test]
@@ -3171,6 +5476,241 @@ mod tests {
         assert!(!activity_date_in_range(&after_end, None, Some(&same_end)));
     }
 
+    #[tokio::test]
+    async fn cash_credits_without_reporting_subtypes_remain_visible() {
+        for subtype in [
+            None,
+            Some(""),
+            Some(" "),
+            Some("ADJUSTMENT"),
+            Some("refund"),
+        ] {
+            let mut credit = activity("CREDIT");
+            credit.subtype = subtype.map(str::to_string);
+            credit.metadata = Some(serde_json::json!({"flow": {"is_external": false}}));
+            let (service, _, _) = make_service(credit.clone());
+
+            let listed = service.list(CashActivityFilter::default()).await.unwrap();
+            assert_eq!(listed.len(), 1, "subtype {subtype:?}");
+            let searched = service
+                .search(
+                    CashActivitySearchRequest {
+                        activity_types: Some(vec!["CREDIT".to_string()]),
+                        include_cash_balances: true,
+                        limit: 50,
+                        ..Default::default()
+                    },
+                    None,
+                    "UTC",
+                )
+                .await
+                .unwrap();
+            assert_eq!(searched.total_count, 1);
+            assert_eq!(searched.items[0].cash_balance.as_deref(), Some("100"));
+            assert_eq!(searched.net.unwrap().by_currency[0].amount, 100.0);
+            let explicit = service
+                .get_by_activity_ids(std::slice::from_ref(&credit.id))
+                .await
+                .unwrap();
+            assert_eq!(explicit.len(), 1);
+            for row in listed.iter().chain(&searched.items).chain(&explicit) {
+                assert_eq!(row.cash_flow_bucket, CashFlowBucket::Neutral);
+                assert_eq!(row.net_amount, 100.0);
+                assert_eq!(row.visible_spending_amount, 0.0);
+                assert_eq!(row.activity.subtype, credit.subtype);
+                assert_eq!(row.activity.metadata, credit.metadata);
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn neutral_cash_credits_follow_neutral_status_filters() {
+        let mut credit = activity("CREDIT");
+        credit.needs_review = true;
+        let (service, _, _) = make_service(credit);
+        for (status, expected_count) in [
+            (CashActivityStatusFilter::All, 1),
+            (CashActivityStatusFilter::Categorized, 1),
+            (CashActivityStatusFilter::Uncategorized, 0),
+            (CashActivityStatusFilter::NeedsReview, 1),
+        ] {
+            let response = service
+                .search(
+                    CashActivitySearchRequest {
+                        status,
+                        ..Default::default()
+                    },
+                    None,
+                    "UTC",
+                )
+                .await
+                .unwrap();
+            assert_eq!(response.total_count, expected_count);
+        }
+    }
+
+    /// Each row's bucket check needs every activity on the Spending accounts.
+    /// A batch reads that history at most once, not once per row (#2509),
+    /// still checks every row against it, and skips the read when no row
+    /// reaches the bucket check.
+    #[tokio::test]
+    async fn bulk_assignment_reads_the_spending_history_once_per_batch() {
+        let activity_repo = Arc::new(MockActivityRepo {
+            activities: vec![
+                cash_row("a", "WITHDRAWAL", 10, "USD"),
+                cash_row("b", "WITHDRAWAL", 20, "USD"),
+                cash_row("c", "WITHDRAWAL", 30, "USD"),
+                cash_row("neutral", "CREDIT", 40, "USD"),
+            ],
+            account_loads: AtomicUsize::new(0),
+        });
+        let (service, assignments, _) = make_service_from_repo(
+            activity_repo.clone(),
+            MockFx::none(),
+            Vec::new(),
+            Vec::new(),
+        );
+        let batch = |ids: &[&str]| -> Vec<BulkCategoryAssignment> {
+            ids.iter()
+                .map(|id| BulkCategoryAssignment {
+                    activity_id: id.to_string(),
+                    taxonomy_id: SPENDING_TAXONOMY.to_string(),
+                    category_id: "groceries".to_string(),
+                    expected_splits: None,
+                })
+                .collect()
+        };
+
+        assert!(service
+            .bulk_assign_categories(&[])
+            .await
+            .unwrap()
+            .is_empty());
+        let mut wrong_taxonomy = batch(&["a", "b"]);
+        wrong_taxonomy[0].taxonomy_id = "not_a_taxonomy".to_string();
+        let error = service
+            .bulk_assign_categories(&wrong_taxonomy)
+            .await
+            .unwrap_err();
+        assert!(error.to_string().contains("not assignable"));
+        assert_eq!(activity_repo.account_loads.load(Ordering::SeqCst), 0);
+
+        let error = service
+            .bulk_assign_categories(&batch(&["a", "neutral", "b"]))
+            .await
+            .unwrap_err();
+        assert!(error.to_string().contains("cannot be categorized"));
+        assert!(assignments.assignments.lock().unwrap().is_empty());
+        assert_eq!(activity_repo.account_loads.load(Ordering::SeqCst), 1);
+
+        let written = service
+            .bulk_assign_categories(&batch(&["a", "b", "c"]))
+            .await
+            .unwrap();
+        assert_eq!(written.len(), 3);
+        assert_eq!(activity_repo.account_loads.load(Ordering::SeqCst), 2);
+    }
+
+    /// An activity id the client got wrong is a "not found" the client can act
+    /// on, not a server fault. Reads that fail for other reasons stay faults.
+    /// The message leaves the id out: MCP tool errors go to the audit log.
+    #[tokio::test]
+    async fn unknown_activity_is_not_found_and_other_read_errors_are_not() {
+        let (service, assignments, _) = make_service(activity("WITHDRAWAL"));
+        let assert_not_found = |error: anyhow::Error| {
+            assert!(
+                matches!(
+                    error.downcast_ref::<SpendingError>(),
+                    Some(SpendingError::ActivityNotFound)
+                ),
+                "expected ActivityNotFound, got {error}"
+            );
+            assert!(!error.to_string().contains("missing"), "{error}");
+        };
+
+        let error = service
+            .assign_category("missing", SPENDING_TAXONOMY, "groceries")
+            .await
+            .unwrap_err();
+        assert_not_found(error);
+        let error = service
+            .unassign_category("missing", SPENDING_TAXONOMY)
+            .await
+            .unwrap_err();
+        assert_not_found(error);
+        let error = service.list_splits("missing").await.unwrap_err();
+        assert_not_found(error);
+        let error = service
+            .bulk_assign_categories(&[
+                BulkCategoryAssignment {
+                    activity_id: "activity-1".to_string(),
+                    taxonomy_id: SPENDING_TAXONOMY.to_string(),
+                    category_id: "groceries".to_string(),
+                    expected_splits: None,
+                },
+                BulkCategoryAssignment {
+                    activity_id: "missing".to_string(),
+                    taxonomy_id: SPENDING_TAXONOMY.to_string(),
+                    category_id: "groceries".to_string(),
+                    expected_splits: None,
+                },
+            ])
+            .await
+            .unwrap_err();
+        assert_not_found(error);
+        assert!(assignments.assignments.lock().unwrap().is_empty());
+
+        let error = service
+            .assign_category(UNREADABLE_ACTIVITY, SPENDING_TAXONOMY, "groceries")
+            .await
+            .unwrap_err();
+        assert!(error.downcast_ref::<SpendingError>().is_none());
+        assert!(error.to_string().contains("disk I/O error"));
+    }
+
+    #[tokio::test]
+    async fn neutral_cash_credits_allow_cleanup_but_reject_new_allocations() {
+        let (service, assignments, splits) = make_service(activity("CREDIT"));
+        let error = service
+            .assign_category("activity-1", SPENDING_TAXONOMY, "groceries")
+            .await
+            .unwrap_err();
+        assert!(error.to_string().contains("cannot be categorized"));
+        let error = service
+            .replace_splits(
+                "activity-1",
+                vec![split("groceries", 100, SPENDING_TAXONOMY)],
+            )
+            .await
+            .unwrap_err();
+        assert!(error.to_string().contains("cannot be split"));
+        assert!(splits.replaced.lock().unwrap().is_empty());
+
+        service
+            .unassign_category("activity-1", SPENDING_TAXONOMY)
+            .await
+            .unwrap();
+        assert_eq!(assignments.cleared.lock().unwrap().len(), 1);
+        service.clear_splits("activity-1").await.unwrap();
+        assert_eq!(splits.cleared.lock().unwrap().as_slice(), &["activity-1"]);
+        service.set_event("activity-1", None).await.unwrap();
+    }
+
+    #[test]
+    fn cash_credit_visibility_respects_type_overrides_and_account_scope() {
+        let mut overridden = activity("DEPOSIT");
+        overridden.activity_type_override = Some("CREDIT".to_string());
+        assert!(is_visible_cash_activity(&overridden, account_types::CASH));
+        assert!(!is_visible_cash_activity(
+            &overridden,
+            account_types::SECURITIES
+        ));
+
+        overridden.activity_type = "CREDIT".to_string();
+        overridden.activity_type_override = Some("BUY".to_string());
+        assert!(!is_visible_cash_activity(&overridden, account_types::CASH));
+    }
+
     #[test]
     fn credit_card_payment_is_visible_as_neutral_cash_activity() {
         let mut linked_payment = activity("TRANSFER_IN");
@@ -3300,7 +5840,7 @@ mod tests {
 
         assert!(err
             .to_string()
-            .contains("Neutral transfers cannot be split"));
+            .contains("Neutral activities cannot be split"));
         assert!(assignment_repo.cleared.lock().unwrap().is_empty());
         assert!(split_repo.replaced.lock().unwrap().is_empty());
     }

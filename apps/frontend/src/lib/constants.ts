@@ -4,9 +4,14 @@ import { z } from "zod";
 export const DECIMAL_PRECISION = 8;
 export const DISPLAY_DECIMAL_PRECISION = 2;
 
+// Must match crates/core/src/limits/limits_model.rs.
+export const MIN_CONTRIBUTION_YEAR = 1900;
+export const MAX_CONTRIBUTION_YEAR = 9999;
+
 // Wealthfolio Connect Portal URL - centralized configuration
 export const WEALTHFOLIO_CONNECT_PORTAL_URL = "https://connect.wealthfolio.app";
 
+export const LEGACY_PORTFOLIO_ACCOUNT_ID = "TOTAL";
 export const PORTFOLIO_SCOPE_ID = "portfolio:all";
 export const PORTFOLIO_ACCOUNT_TYPE = "PORTFOLIO";
 
@@ -19,7 +24,6 @@ export function createPortfolioAccount(baseCurrency: string) {
     id: PORTFOLIO_SCOPE_ID,
     name: "All Portfolio",
     accountType: PORTFOLIO_ACCOUNT_TYPE as never,
-    balance: 0,
     currency: baseCurrency,
     isDefault: false,
     isActive: true,
@@ -32,6 +36,8 @@ export function createPortfolioAccount(baseCurrency: string) {
 
 /** JSON metadata key for a non-standard option contract multiplier (e.g. mini options = 10). */
 export const METADATA_CONTRACT_MULTIPLIER = "contract_multiplier";
+
+export const CASH_INSTRUMENT_ID_PREFIX = "cash:";
 
 export const HoldingType = {
   CASH: "cash",
@@ -238,13 +244,31 @@ export const ImportFormat = {
   CURRENCY: "currency",
   FEE: "fee",
   TAX: "tax",
-  COMMENT: "comment",
+  /** The source's statement text. */
+  DESCRIPTION: "description",
+  /** The other party's name, when the source gives it on its own. */
+  PAYEE: "payee",
+  /** The user's own notes. */
+  NOTES: "notes",
   FX_RATE: "fxRate",
   SUBTYPE: "subtype",
   INSTRUMENT_TYPE: "instrumentType",
 } as const;
 
 export type ImportFormat = (typeof ImportFormat)[keyof typeof ImportFormat];
+
+/**
+ * The field saved mappings used for the statement's text before notes had a
+ * field of their own. A saved mapping that names it fills the description.
+ */
+export const LEGACY_COMMENT_IMPORT_FIELD = "comment";
+
+/**
+ * The column of Wealthfolio's own export that holds the name a source gave.
+ * Its "payee" column is the name of the payee shown for the transaction, which
+ * the user may have renamed.
+ */
+export const IMPORTED_PAYEE_HEADER = "importedPayee";
 
 export const importFormatSchema = z.enum([
   ImportFormat.DATE,
@@ -258,7 +282,9 @@ export const importFormatSchema = z.enum([
   ImportFormat.CURRENCY,
   ImportFormat.FEE,
   ImportFormat.TAX,
-  ImportFormat.COMMENT,
+  ImportFormat.DESCRIPTION,
+  ImportFormat.PAYEE,
+  ImportFormat.NOTES,
   ImportFormat.FX_RATE,
   ImportFormat.SUBTYPE,
   ImportFormat.INSTRUMENT_TYPE,
@@ -276,19 +302,34 @@ export const ExportDataType = {
   ACCOUNTS: "accounts",
   ACTIVITIES: "activities",
   HOLDINGS: "holdings",
-  GOALS: "goals",
+  LOTS: "lots",
+  REALIZED_GAINS: "realized-gains",
+  MANUAL_PRICES: "manual-prices",
+  INCOME: "income",
+  INCOME_BY_SOURCE: "income-by-source",
+  ASSETS_AND_LIABILITIES: "assets-and-liabilities",
+  ASSET_VALUATIONS: "asset-valuations",
+  LOAN_PAYMENTS: "loan-payments",
+  NET_WORTH_HISTORY: "net-worth-history",
   PORTFOLIO_HISTORY: "portfolio-history",
+  BUDGETS: "budgets",
+  BUDGET_ACTUALS: "budget-actuals",
+  BUDGET_GROUPS: "budget-groups",
+  SPENDING_RULES: "spending-rules",
+  SPENDING_EVENTS: "spending-events",
+  GOALS: "goals",
+  CONTRIBUTION_LIMITS: "contribution-limits",
+  PORTFOLIOS: "portfolios",
+  CATEGORIES: "categories",
+  CLASSIFICATIONS: "classifications",
 } as const;
 
 export type ExportDataType = (typeof ExportDataType)[keyof typeof ExportDataType];
 
-export const exportDataTypeSchema = z.enum([
-  ExportDataType.ACCOUNTS,
-  ExportDataType.ACTIVITIES,
-  ExportDataType.HOLDINGS,
-  ExportDataType.GOALS,
-  ExportDataType.PORTFOLIO_HISTORY,
-]);
+export const exportDataTypeSchema = z.enum(ExportDataType);
+
+/** One dataset, or every dataset in one file. */
+export type ExportTarget = ExportDataType | "all";
 
 export const ExportedFileFormat = {
   CSV: "CSV",
@@ -433,6 +474,11 @@ export const ACTIVITY_SUBTYPES = {
   // NOTIONAL_DISTRIBUTION: taxable distribution reinvested without new units; income
   // that raises the asset's cost basis, no unit or cash effect
   NOTIONAL_DISTRIBUTION: "NOTIONAL_DISTRIBUTION",
+  // CONVERSION_OUT / CONVERSION_IN: the two rows of a conversion (a fund switch
+  // or share-class conversion that keeps its cost), linked by sourceGroupId.
+  // Written together by the conversion form, never offered on their own.
+  CONVERSION_OUT: "CONVERSION_OUT",
+  CONVERSION_IN: "CONVERSION_IN",
 
   // BUY/SELL position intent subtypes
   // POSITION_OPEN: opens or extends a long/short position
@@ -502,6 +548,8 @@ export const SUBTYPE_DISPLAY_NAMES: Record<string, string> = {
   [ACTIVITY_SUBTYPES.OPTION_EXPIRY]: "Option Expiry",
   [ACTIVITY_SUBTYPES.RETURN_OF_CAPITAL]: "Return of Capital",
   [ACTIVITY_SUBTYPES.NOTIONAL_DISTRIBUTION]: "Notional Distribution",
+  [ACTIVITY_SUBTYPES.CONVERSION_OUT]: "Conversion Out",
+  [ACTIVITY_SUBTYPES.CONVERSION_IN]: "Conversion In",
   [ACTIVITY_SUBTYPES.POSITION_OPEN]: "Open Position",
   [ACTIVITY_SUBTYPES.POSITION_CLOSE]: "Close Position",
 };

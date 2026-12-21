@@ -34,7 +34,7 @@ import { getNoQuoteReasonText, isStaleQuote, ParsedAsset } from "./asset-utils";
 interface AssetsTableMobileProps {
   assets: ParsedAsset[];
   latestQuotes?: Record<string, LatestQuoteSnapshot>;
-  heldAssetIds: Set<string>;
+  heldAssetIds: Set<string> | null;
   isLoading?: boolean;
   onEdit: (asset: ParsedAsset) => void;
   onDelete: (asset: ParsedAsset) => void;
@@ -107,7 +107,7 @@ export function AssetsTableMobile({
     }
 
     // Filter by holding status (held/not held)
-    if (selectedStatus.length > 0) {
+    if (selectedStatus.length > 0 && heldAssetIds != null) {
       filtered = filtered.filter((asset) => {
         const held = heldAssetIds.has(asset.id) ? "true" : "false";
         return selectedStatus.includes(held);
@@ -366,7 +366,7 @@ export function AssetsTableMobile({
 
       {/* Filter Sheet */}
       <Sheet open={isFilterSheetOpen} onOpenChange={setIsFilterSheetOpen}>
-        <SheetContent side="bottom" className="rounded-t-4xl mx-1 flex h-[70vh] flex-col">
+        <SheetContent side="bottom" className="mx-1 flex h-[70vh] flex-col rounded-t-4xl">
           <SheetHeader className="text-start">
             <SheetTitle>{t("asset:mobileTable.filter_options")}</SheetTitle>
           </SheetHeader>
@@ -375,7 +375,7 @@ export function AssetsTableMobile({
               {/* Status Filter */}
               <div className="space-y-3">
                 <div className="flex items-center justify-between">
-                  <h4 className="text-muted-foreground text-xs font-medium uppercase tracking-wider">
+                  <h4 className="text-muted-foreground text-xs font-medium tracking-wider uppercase">
                     {t("asset:mobileTable.portfolio")}
                   </h4>
                   {selectedStatus.length > 0 &&
@@ -396,13 +396,17 @@ export function AssetsTableMobile({
                     { label: t("asset:mobileTable.past"), value: "false" },
                   ].map((option) => {
                     const isSelected = selectedStatus.includes(option.value);
-                    const count = assets.filter(
-                      (a) => (heldAssetIds.has(a.id) ? "true" : "false") === option.value,
-                    ).length;
+                    const count =
+                      heldAssetIds == null
+                        ? "—"
+                        : assets.filter(
+                            (a) => (heldAssetIds.has(a.id) ? "true" : "false") === option.value,
+                          ).length;
                     return (
                       <button
                         key={option.value}
                         type="button"
+                        disabled={heldAssetIds == null}
                         onClick={() => {
                           setSelectedStatus((prev) =>
                             isSelected
@@ -444,7 +448,7 @@ export function AssetsTableMobile({
               {/* Data Source Filter */}
               <div className="space-y-3">
                 <div className="flex items-center justify-between">
-                  <h4 className="text-muted-foreground text-xs font-medium uppercase tracking-wider">
+                  <h4 className="text-muted-foreground text-xs font-medium tracking-wider uppercase">
                     {t("asset:mobileTable.data_source")}
                   </h4>
                   {selectedDataSources.length > 0 && (
@@ -505,7 +509,7 @@ export function AssetsTableMobile({
               {/* Asset Kind Filter */}
               <div className="space-y-3">
                 <div className="flex items-center justify-between">
-                  <h4 className="text-muted-foreground text-xs font-medium uppercase tracking-wider">
+                  <h4 className="text-muted-foreground text-xs font-medium tracking-wider uppercase">
                     {t("asset:mobileTable.asset_kind")}
                   </h4>
                   {selectedAssetKinds.length > 0 && (
@@ -568,7 +572,7 @@ export function AssetsTableMobile({
               {/* Price Status Filter */}
               <div className="space-y-3">
                 <div className="flex items-center justify-between">
-                  <h4 className="text-muted-foreground text-xs font-medium uppercase tracking-wider">
+                  <h4 className="text-muted-foreground text-xs font-medium tracking-wider uppercase">
                     {t("asset:mobileTable.price_status")}
                   </h4>
                   {selectedPriceStatus.length > 0 && (

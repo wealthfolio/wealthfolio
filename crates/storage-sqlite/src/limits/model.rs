@@ -16,11 +16,14 @@ pub struct ContributionLimitDB {
     pub contribution_year: i32,
     pub limit_amount: f64,
     pub account_ids: Option<String>,
-    pub contribution_type: Option<String>,
     pub created_at: NaiveDateTime,
     pub updated_at: NaiveDateTime,
     pub start_date: Option<String>,
     pub end_date: Option<String>,
+    pub is_recurring: bool,
+    #[serde(default)]
+    pub excluded_activity_ids: Option<String>,
+    pub contribution_type: Option<String>,
 }
 
 /// Database model for creating/updating contribution limits
@@ -33,33 +36,34 @@ pub struct NewContributionLimitDB {
     pub contribution_year: i32,
     pub limit_amount: f64,
     pub account_ids: Option<String>,
-    pub contribution_type: Option<String>,
     pub start_date: Option<String>,
     pub end_date: Option<String>,
+    pub is_recurring: bool,
+    #[diesel(treat_none_as_null = true)]
+    pub contribution_type: Option<String>,
 }
 
 // Conversion implementations
-impl From<ContributionLimitDB> for ContributionLimit {
-    fn from(db: ContributionLimitDB) -> Self {
-        Self {
+impl TryFrom<ContributionLimitDB> for ContributionLimit {
+    type Error = wealthfolio_core::Error;
+
+    fn try_from(db: ContributionLimitDB) -> Result<Self, Self::Error> {
+        Ok(Self {
             id: db.id,
             group_name: db.group_name,
             contribution_year: db.contribution_year,
             limit_amount: db.limit_amount,
             account_ids: db.account_ids,
-            contribution_type: db
-                .contribution_type
-                .as_deref()
-                .and_then(|value| match value {
-                    "employee" => Some(wealthfolio_core::limits::ContributionType::Employee),
-                    "employer" => Some(wealthfolio_core::limits::ContributionType::Employer),
-                    _ => None,
-                }),
             created_at: db.created_at,
             updated_at: db.updated_at,
             start_date: db.start_date,
             end_date: db.end_date,
-        }
+            is_recurring: db.is_recurring,
+            contribution_type: db
+                .contribution_type
+                .map(|source| serde_json::from_value(serde_json::Value::String(source)))
+                .transpose()?,
+        })
     }
 }
 
@@ -71,11 +75,12 @@ impl From<NewContributionLimit> for NewContributionLimitDB {
             contribution_year: domain.contribution_year,
             limit_amount: domain.limit_amount,
             account_ids: domain.account_ids,
-            contribution_type: domain
-                .contribution_type
-                .map(|value| value.as_str().to_string()),
             start_date: domain.start_date,
             end_date: domain.end_date,
+            is_recurring: domain.is_recurring,
+            contribution_type: domain
+                .contribution_type
+                .map(|source| source.as_str().to_owned()),
         }
     }
 }
@@ -88,13 +93,15 @@ impl From<ContributionLimit> for ContributionLimitDB {
             contribution_year: domain.contribution_year,
             limit_amount: domain.limit_amount,
             account_ids: domain.account_ids,
-            contribution_type: domain
-                .contribution_type
-                .map(|value| value.as_str().to_string()),
             created_at: domain.created_at,
             updated_at: domain.updated_at,
             start_date: domain.start_date,
             end_date: domain.end_date,
+            is_recurring: domain.is_recurring,
+            contribution_type: domain
+                .contribution_type
+                .map(|source| source.as_str().to_owned()),
+            excluded_activity_ids: None,
         }
     }
 }

@@ -1,9 +1,148 @@
 {
+  "diagnostics": {
+    "invalid_symbol_or_provider": {
+      "title": "Problem mit Symbol oder Anbieter",
+      "explanation": "Diese Vermögenswerte haben noch nie einen Kurs geliefert. Das bedeutet meist, dass das Symbol nicht aufgelöst werden kann oder der konfigurierte Datenanbieter sie nicht bewerten kann. Prüfen Sie Symbol und Anbieter in den Marktdateneinstellungen."
+    },
+    "quote_sync_failed": {
+      "title": "Kurssynchronisierung schlägt fehl",
+      "explanation": "Die Synchronisierung eines Kurses für diese Vermögenswerte ist fehlgeschlagen. Das kann ein vorübergehendes Anbieterproblem sein, oder Symbol bzw. Anbieter müssen korrigiert werden."
+    },
+    "preferred_provider_turned_off": {
+      "title": "{{provider}} ist deaktiviert",
+      "explanation": "Die Kurssynchronisierung ist fehlgeschlagen. Der bevorzugte Anbieter {{provider}} ist derzeit deaktiviert. Aktivieren Sie ihn unter „Anbieter hinzufügen“ in den Marktdateneinstellungen und versuchen Sie es erneut."
+    },
+    "price_missing_manual_valuation": {
+      "title": "Manuelle Bewertung fehlt",
+      "explanation": "Für diese manuellen oder benutzerdefinierten Positionen wurde keine manuelle Bewertung eingegeben. Ihr Marktwert kann daher erst nach Eingabe eines Kurses bestimmt werden."
+    },
+    "price_missing_market_quote": {
+      "title": "Kein Marktpreis",
+      "explanation": "Für diese Positionen ist kein Marktpreis gespeichert. Bis einer verfügbar ist, wird eine Position zu ihren Anschaffungskosten bewertet; Optionskontrakte, Positionen ohne Anschaffungskosten und Positionen ohne Wechselkurs für diese Kosten bleiben außen vor. Das Symbol kann möglicherweise nicht aufgelöst werden oder der Datenanbieter hat keine Daten."
+    },
+    "stale_market_quote_outdated": {
+      "title": "Veralteter Kurs",
+      "explanation": "Diese Kurse sind mehrere Tage alt. Der Portfoliowert für die betroffenen Positionen kann daher bis zur Aktualisierung ungenau sein."
+    },
+    "stale_market_quote_warning": {
+      "title": "Kursaktualisierung erforderlich",
+      "explanation": "Diese Kurse wurden kürzlich nicht aktualisiert; der Portfoliowert für die betroffenen Positionen kann bis zur Synchronisierung abweichen."
+    },
+    "stale_manual_valuation": {
+      "title": "Bewertung nicht aktualisiert",
+      "explanation": "Diese Werte wurden manuell eingegeben und seit mehr als {{days}} Tagen nicht aktualisiert. Das Nettovermögen spiegelt daher möglicherweise nicht ihren heutigen Wert wider."
+    },
+    "fx_missing_rate": {
+      "title": "Wechselkurs fehlt",
+      "explanation": "Für diese Währungspaare ist kein Wechselkurs gespeichert. Positionen in diesen Währungen können daher nicht in Ihre Basiswährung umgerechnet werden."
+    },
+    "stale_fx_rate_outdated": {
+      "title": "Veralteter Wechselkurs",
+      "explanation": "Diese Wechselkurse sind veraltet. Währungsumrechnungen für die betroffenen Positionen können daher ungenau sein."
+    },
+    "stale_fx_rate_warning": {
+      "title": "Wechselkursaktualisierung erforderlich",
+      "explanation": "Diese Wechselkurse wurden kürzlich nicht aktualisiert; Umrechnungen für die betroffenen Positionen können bis zur Aktualisierung abweichen."
+    },
+    "missing_asset_class": {
+      "title": "Anlageklasse fehlt",
+      "explanation": "Diesen Positionen wurde keine Anlageklasse zugewiesen; Allokationsdiagramme und Analysen sind daher unvollständig."
+    },
+    "missing_sector": {
+      "title": "Sektor fehlt",
+      "explanation": "Diesen Positionen wurde kein Sektor zugewiesen; Allokationsdiagramme und Analysen sind daher unvollständig."
+    },
+    "missing_country": {
+      "title": "Land fehlt",
+      "explanation": "Diesen Positionen wurde kein Land zugewiesen; Allokationsdiagramme und Analysen sind daher unvollständig."
+    },
+    "missing_classification": {
+      "title": "Klassifizierung fehlt",
+      "explanation": "Diesen Positionen wurde keine Klassifizierung zugewiesen; Allokationsdiagramme und Analysen sind daher unvollständig."
+    },
+    "legacy_classification_migration": {
+      "title": "Alte Klassifizierungsdaten",
+      "explanation": "Diese Vermögenswerte verwenden noch die früheren Felder für Sektor/Land. Migrieren Sie sie ins Taxonomiesystem, damit die Allokationsberichte konsistent bleiben."
+    },
+    "invalid_transfer_group": {
+      "title": "Übertragung prüfen",
+      "explanation": "Die Gegenbuchung dieser Übertragung fehlt. Ordnen Sie die beiden Transaktionen einander zu, wenn Geld zwischen Ihren Konten bewegt wurde, oder markieren Sie sie als extern, wenn Geld in Ihr Portfolio einging oder es verließ."
+    },
+    "option_expiry_without_contract": {
+      "title": "Abläufe zuordnen",
+      "explanation": "Jede Zeile zeigt den Kontrakt, auf den der Ablauf verschoben wird, und die dadurch beendeten Einheiten. Öffnen Sie eine Zeile ohne Kontrakt, um ihn selbst auszuwählen."
+    },
+    "invalid_activity_date": {
+      "title": "Warum diese Aktivitäten übersprungen wurden",
+      "explanation": "Der vorhandene Portfolioverlauf des Kontos bleibt unverändert, bis diese Quellaktivitäten korrigiert sind."
+    },
+    "invalid_holdings_date_malformed": {
+      "title": "Warum dieser Positionseintrag übersprungen wurde",
+      "explanation": "Dieser Quell-Positionseintrag enthält ein fehlerhaft gespeichertes Datum und kann daher nicht in Positions- und Bewertungsberechnungen einbezogen werden."
+    },
+    "invalid_holdings_date_unsupported": {
+      "title": "Warum dieser Positionseintrag übersprungen wurde",
+      "explanation": "Dieser Quell-Positionseintrag liegt außerhalb des unterstützten Portfolioverlaufs und wird daher von Positions- und Bewertungsberechnungen ausgeschlossen."
+    },
+    "cash_account_went_negative": {
+      "title": "Saldo fiel unter null",
+      "explanation": "Das kann ein normaler Banküberziehungskredit sein. Falls nicht, fügen Sie die fehlende Einzahlung oder Übertragung mit diesem oder einem früheren Datum hinzu."
+    },
+    "cash_went_negative": {
+      "title": "Bargeld fiel unter null",
+      "explanation": "Ein Kauf oder eine Abhebung verbrauchte mehr Bargeld, als das Konto hatte; die Renditen dieses Kontos können daher falsch sein. Fügen Sie die Einzahlung oder Einlieferung hinzu, die dafür zahlte, mit diesem oder einem früheren Datum."
+    },
+    "holdings_went_negative": {
+      "title": "Positionen fielen unter null",
+      "explanation": "Ein Verkauf oder eine Auslieferung hat keinen passenden Kauf, sodass das Konto eine negative Position hält. Fügen Sie den fehlenden Kauf oder die Einlieferung mit diesem oder einem früheren Datum hinzu."
+    },
+    "cash_and_holdings_went_negative": {
+      "title": "Bargeld und Positionen fielen unter null",
+      "explanation": "Aktivitäten an diesem Tag verwendeten Bargeld und Anteile, die das Konto nicht hatte. Fügen Sie die fehlenden Einzahlungen, Käufe oder Übertragungen mit diesem oder einem früheren Datum hinzu."
+    },
+    "transfer_date_needs_review": {
+      "title": "Übertragung prüfen",
+      "explanation": "Prüfen Sie die Übertragungen an diesem Datum. Ordnen Sie die beiden Transaktionen einander zu, wenn Geld zwischen Ihren Konten bewegt wurde, oder markieren Sie sie als extern, wenn Geld in Ihr Portfolio einging oder es verließ."
+    },
+    "valuation_missing_market_quote": {
+      "title": "Kein verwendbarer Kurs",
+      "explanation": "An oder vor den betroffenen Daten gibt es keinen verwendbaren Kurs; Kurse von 0 zählen nicht. Das Symbol kann falsch sein oder der Kurs zu klein, damit der Anbieter ihn meldet. An diesen Tagen wird diese Position nach Möglichkeit zu ihren Anschaffungskosten bewertet. Sie bleibt außen vor, wenn sie eine Option ist oder keine Anschaffungskosten bzw. keinen Wechselkurs dafür hat. Prüfen Sie das Symbol und laden Sie die Kurse auf der Vermögenswertseite neu. Hilft das nicht, wechseln Sie zur manuellen Preisgestaltung und fügen Sie einen Kurs hinzu."
+    },
+    "valuation_missing_manual_valuation": {
+      "title": "Kein verwendbarer Kurs",
+      "explanation": "An oder vor den betroffenen Daten gibt es keinen verwendbaren Kurs; Kurse von 0 zählen nicht. An diesen Tagen wird diese Position nach Möglichkeit zu ihren Anschaffungskosten bewertet. Sie bleibt außen vor, wenn sie eine Option ist oder keine Anschaffungskosten bzw. keinen Wechselkurs dafür hat. Fügen Sie für das erste betroffene oder ein früheres Datum einen Kurs über 0 hinzu."
+    },
+    "valuation_missing_fx_rate": {
+      "title": "Kein Wechselkurs",
+      "explanation": "Ein Wechselkurs fehlt, daher kann diese Position nicht in Ihre Basiswährung umgerechnet werden."
+    },
+    "unavailable_valuation": {
+      "title": "Kontowert fehlt",
+      "explanation": "Dieses Konto konnte am betroffenen Datum nicht bewertet werden. Wealthfolio blendet die Renditen für diesen Zeitraum aus, statt eine irreführende Zahl anzuzeigen."
+    },
+    "incomplete_valuation": {
+      "title": "Positionswert prüfen",
+      "explanation": "Mindestens eine Position konnte am betroffenen Datum nicht bewertet werden. Fügen Sie den fehlenden Kurs oder Wert hinzu, um vollständige Renditen wiederherzustellen."
+    },
+    "incomplete_basis_activity": {
+      "title": "Kaufpreis fehlt",
+      "explanation": "Diese Transaktion hat keinen Preis, daher kann Wealthfolio weder Ihre Anschaffungskosten noch Gewinn/Verlust berechnen. Fügen Sie den gezahlten Preis hinzu. Waren die Anteile kostenlos, erfassen Sie sie als Einlieferung."
+    },
+    "incomplete_basis_snapshot": {
+      "title": "Kostenbasis fehlt",
+      "explanation": "Diese Position hat keine Kostenbasis, daher kann Wealthfolio keinen Gewinn/Verlust berechnen. Tragen Sie im Positionseintrag ein, was Sie bezahlt haben."
+    }
+  },
   "issues": {
     "price_manual_valuation_missing": {
       "title_one": "Fehlende manuelle Bewertung für {{symbol}}",
       "title_other": "Fehlende manuelle Bewertungen für {{count}} Bestände",
       "message": "Manuelle/benutzerdefinierte Bestände benötigen eine manuelle Bewertung, bevor sie als bewertete Performance-Positionen einbezogen werden können."
+    },
+    "price_manual_valuation_stale": {
+      "title_one": "Bewertung von {{name}} nicht aktualisiert",
+      "title_other": "Bewertungen von {{count}} Vermögenswerten nicht aktualisiert",
+      "message": "Einige manuell bewertete Vermögenswerte wurden seit über {{days}} Tagen nicht aktualisiert. Ihr Nettovermögen ist daher möglicherweise nicht aktuell."
     },
     "price_no_market_data": {
       "title_one": "Keine Marktdaten für {{symbol}}",
@@ -28,7 +167,7 @@
     "fx_stale_error": {
       "title_one": "Veralteter Wechselkurs",
       "title_other": "Veraltete Wechselkurse für {{count}} Währungen",
-      "message": "Einige Wechselkurse wurden seit mehr als 3 Tagen nicht aktualisiert. Währungsumrechnungen sind möglicherweise ungenau."
+      "message": "Einige Wechselkurse wurden kürzlich nicht aktualisiert. Währungsumrechnungen sind möglicherweise ungenau."
     },
     "fx_stale_warning": {
       "title_one": "Aktualisierung des Wechselkurses erforderlich",
@@ -75,6 +214,11 @@
       "title_other": "{{count}} Barkonten hatten einen negativen Saldo",
       "message": "Ein oder mehrere Barkonten weisen in ihrem Verlauf einen negativen Saldo auf. Dies kann ein normaler Bankdispo oder ein fehlender Einzahlungseintrag sein."
     },
+    "data_missing_activity_currency": {
+      "title_one": "Transaktion ohne Währung",
+      "title_other": "{{count}} Transaktionen ohne Währung",
+      "message": "Einige Transaktionen wurden ohne Währung gespeichert und können daher nicht in Ihre Basiswährung umgerechnet werden; Kontowerte lassen sich nicht berechnen. Öffnen Sie jede Transaktion und setzen Sie ihre Währung, normalerweise die des Kontos."
+    },
     "data_missing_lot_disposal_for_sell": {
       "title_one": "Verkauf ohne Kostenbasis-Zuordnung",
       "title_other": "{{count}} Verkäufe ohne Kostenbasis-Zuordnung",
@@ -86,9 +230,9 @@
       "message": "Für einige Bestands-Snapshot-Daten gibt es keine generierten Bewertungszeilen. Erstellen Sie den Kontoverlauf neu, nachdem Sie fehlende Kurse, manuelle Bewertungen oder Wechselkurse korrigiert haben."
     },
     "data_incomplete_valuation_value": {
-      "title_one": "Bewertungsabdeckung ist unvollständig",
-      "title_other": "{{count}} Bewertungszeilen haben einen unvollständigen Marktwert",
-      "message": "Einige generierte Bewertungszeilen haben eine unvollständige Marktwertabdeckung. Die Performance schützt die Korrektheit, indem betroffene Renditen als nicht verfügbar oder eingeschränkt markiert werden; überprüfen Sie fehlende Kurse oder manuelle Bewertungen."
+      "title_one": "Ein Preis oder Wert muss geprüft werden",
+      "title_other": "{{count}} Preise oder Werte müssen geprüft werden",
+      "message": "Für einige Positionen gab es an Tagen, an denen Sie sie gehalten haben, keinen Kurs, der genutzt werden kann. Kurse von 0 zählen nicht. Bei automatischen Kursen kann eine 0 bedeuten, dass das Symbol falsch oder der Kurs so klein ist, dass der Anbieter ihn nicht liefern kann. An diesen Tagen werden diese Positionen zu ihren Anschaffungskosten bewertet. Optionen sowie Positionen ohne Anschaffungskosten oder ohne Wechselkurs dafür werden ausgelassen. Daher können einige Renditen unvollständig oder nicht verfügbar sein. Laden Sie automatische Kurse neu oder fügen Sie die fehlenden Kurse selbst hinzu."
     },
     "data_incomplete_valuation_basis": {
       "title_one": "Kostenbasisabdeckung ist unvollständig",
@@ -128,6 +272,11 @@
       "title_other": "Synchronisierungsprobleme für {{count}} Anlagen",
       "message": "Einige Anlagen haben Schwierigkeiten, ihre Kurse zu synchronisieren. Dies kann sich automatisch beheben."
     },
+    "quote_sync_provider_off": {
+      "title_one": "{{provider}} ist für {{symbol}} ausgeschaltet",
+      "title_other": "{{provider}} ist für {{count}} Anlagen ausgeschaltet",
+      "message": "Die Kurssynchronisierung ist fehlgeschlagen. Der bevorzugte Anbieter {{provider}} ist derzeit ausgeschaltet. Schalten Sie ihn in den Marktdaten-Einstellungen unter „Anbieter hinzufügen“ ein und versuchen Sie es dann erneut."
+    },
     "transfer_incomplete": {
       "title_one": "Unvollständiger Transfer erkannt",
       "title_other": "{{count}} unvollständige Transfers erkannt",
@@ -157,6 +306,11 @@
       "title_one": "Wechselkurse für {{from}} und {{to}} widersprechen sich",
       "title_other": "Wechselkurse widersprechen sich für {{count}} Währungspaare",
       "message": "Für dieselben Tage sind Kurse in beide Richtungen erfasst, die nicht zusammenpassen. Jede Richtung wird wie erfasst verwendet, sodass eine Umrechnung hin und zurück einen anderen Betrag ergibt. Korrigieren oder entfernen Sie die falschen Kurse."
+    },
+    "option_expiry_without_contract": {
+      "title_one": "Optionsverfall ist nicht mit seinem Kontrakt verknüpft",
+      "title_other": "{{count}} Optionsverfälle sind nicht mit ihren Kontrakten verknüpft",
+      "message": "Diese Optionsverfälle nennen die zugrunde liegende Aktie statt des Optionskontrakts, daher bleibt der Kontrakt offen und sein Gewinn oder Verlust wird nicht erfasst. Verknüpfen Sie jeden Verfall mit dem verfallenen Kontrakt."
     }
   },
   "page": {
@@ -192,7 +346,16 @@
     "to_market_data": "Marktdaten anzeigen",
     "to_general_settings": "Allgemeine Einstellungen öffnen",
     "to_connect": "Konten konfigurieren",
-    "review_transfers": "Überweisungen prüfen"
+    "review_transfers": "Überweisungen prüfen",
+    "rebuild_account_history": "Verlauf neu erstellen",
+    "add_price": "Preis hinzufügen",
+    "update_cost_basis": "Kostenbasis aktualisieren",
+    "update_value": "Wert aktualisieren",
+    "review_transaction": "Transaktion prüfen",
+    "review_entry": "Eintrag prüfen",
+    "match_option_expiry_contracts": "Zugeordnete Kontrakte verwenden",
+    "undo": "Rückgängig",
+    "restore": "Wiederherstellen"
   },
   "updatedAt": "Aktualisiert um {{time}}",
   "healthy": {
@@ -204,9 +367,8 @@
     "retry": "Erneut versuchen"
   },
   "sheet": {
-    "groupedPriceMessage": "Wealthfolio verwendet für diese Daten fortgeschriebene Kurse. Aktualisieren Sie die Kurse oder fügen Sie Kurse für echte Handelstage hinzu; verwerfen Sie das Problem, wenn die Daten Feier- oder handelsfreie Tage waren.",
     "pricesByInvestment": "Kurse nach Anlage",
-    "pricesByInvestmentHint": "Öffnen Sie eine Anlage, um Kurse zu aktualisieren oder hinzuzufügen. Wenn die Daten Feier- oder handelsfreie Tage waren, verwerfen Sie das Problem.",
+    "pricesByInvestmentHint": "Öffnen Sie eine Anlage, um Kurse zu aktualisieren oder hinzuzufügen.",
     "priceHistoryNeedsReview": "Kurshistorie muss überprüft werden",
     "missingTradingDay_one": "1 fehlender Handelstag: {{dates}}",
     "missingTradingDay_other": "{{count}} fehlende Handelstage: {{dates}}",
@@ -270,5 +432,25 @@
     },
     "affectedItems_one": "Betroffenes Element ({{count}})",
     "affectedItems_other": "Betroffene Elemente ({{count}})"
+  },
+  "activityReasons": {
+    "activity_id": "Transaktion: {{id}}",
+    "missing_fx_rate": "Für den {{date}} ist kein Wechselkurs von {{from}} nach {{to}} verfügbar.",
+    "close_buy_without_short_position": "Dieser Kauf soll eine Position in {{asset}} schließen, es gibt jedoch keine Short-Position zum Schließen.",
+    "sell_short_intent_required": "Dieser Verkauf würde die Short-Position in {{asset}} erhöhen. Kennzeichnen Sie ihn als Leerverkauf.",
+    "conversion_insufficient_holdings": "Diese Umwandlung erfordert {{requested}} Einheiten von {{asset}}, das Konto hält jedoch nur {{held}}.",
+    "conversion_currency_mismatch": "{{fromAsset}} wird in {{fromCurrency}} und {{toAsset}} in {{toCurrency}} gehalten. Bei einer Umwandlung muss die Währung gleich bleiben.",
+    "return_of_capital_amount_required": "Geben Sie einen Betrag für diese Kapitalrückzahlung ein.",
+    "sell_without_position": "Es gibt keine Position in {{asset}} zum Verkaufen. Nur die Auswirkung auf den Barbestand wurde verbucht.",
+    "insufficient_quantity": "Diese Transaktion entfernt {{requested}} Einheiten von {{asset}}, es wurden jedoch nur {{held}} gehalten. Die verbleibenden {{excess}} Einheiten haben keine Kostenbasis.",
+    "missing_final_cash": "Diese gebuchte Transaktion hat keinen endgültigen Barbetrag und hat daher den Barbestand nicht verändert.",
+    "option_expiry_not_option": "Dieser Optionsverfall nennt {{asset}}, das kein Optionskontrakt ist, daher hat er nichts verändert. Verknüpfen Sie ihn mit dem verfallenen Kontrakt."
+  },
+  "dismissed": {
+    "filter": "Ausgeblendet",
+    "note": "Du hast dieses Problem ausgeblendet. Es erscheint wieder, wenn sich seine Daten ändern.",
+    "noOpenTitle": "Keine offenen Probleme",
+    "show_one": "{{count}} ausgeblendetes Problem anzeigen",
+    "show_other": "{{count}} ausgeblendete Probleme anzeigen"
   }
 }

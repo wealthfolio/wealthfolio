@@ -126,6 +126,16 @@ receiving it money out. The receiver books the short units its activity records,
 those the sender lacked at the transfer's price (R2.1). Fixtures: EDGE-TXF-07,
 EDGE-TXF-08, EDGE-TXF-23.
 
+**R2.6 A linked transfer with one leg still pending.** Only posted legs move
+cash, lots and contributions, so a pending leg changes nothing in its account.
+When it would otherwise make a valid pair, it confirms the link: the posted leg
+is money crossing the boundary, as a transfer marked external is, and becomes
+half of an ordinary pair once both legs post. That holds when both accounts are
+in the scope too, so its total is off by the transfer until then, and its
+returns are not. A missing, draft or voided counterpart, or a group that makes
+no single valid pair, leaves the flow unknown. Checks: LIFE-INC-06 and
+`crates/portfolio-engine/tests/pending_transfers.rs`.
+
 ## 3. Dates and currencies
 
 **R3.1** An activity's day is its business date in the portfolio's time zone.
@@ -134,9 +144,11 @@ EDGE-TXF-08, EDGE-TXF-23.
 UTC), and its day is that instant's UTC date. Normal writes store both
 consistently; synced rows are normalized where applied (R6.1).
 
-**R3.3** A sale's or cover's proceeds convert to the base currency at the
-disposal day's rate; costs at their acquisition rate, so realized P&L in base
-includes the currency move. Exception: transfer legs (R2.4).
+**R3.3** Performance uses the cash the broker settled on a sale or cover. When
+the activity supplies an execution rate, net proceeds and charges convert at
+that rate into the account currency, then at the day's rate into base. Otherwise
+the disposal day's rate applies. Costs keep their acquisition rate. The stored
+disposal retains its daily-rate book amounts. Transfer legs follow R2.4.
 
 **R3.4** A rate is the direct pair's (or its inverse's) observation on the day,
 else its nearest observation before or after (on a tie, the one before), however
@@ -156,6 +168,24 @@ of the lots that carry them, including a lot a transfer moved within the scope
 charges the transfer out took less those its lots arrived with). Fixtures:
 NOM-OPT-01, NOM-TXF-02, NOM-TXF-04, EDGE-TXF-10, EDGE-POS-06.
 
+For performance, a quoted security enters or leaves the measured accounts at its
+value on the transfer date. The sender keeps the price movement up to delivery.
+The receiver measures subsequent gains, including a sale or cover, from delivery
+value. When both accounts are included the transfer is internal and the original
+purchase still determines the gain. A receiving charge stays a fee even if the
+recipient sells only part of the delivery. Only the sold units' share of that
+charge is added back to realized gain. A further internal transfer preserves
+each lot's entry value for the measured scope. Units the sender lacked (R2.1)
+enter at the delivery quote even on the first day. If delivery closes an
+opposite position, only the unmatched units used in that cover realize the
+difference between book and delivery value. The lots and disposal records keep
+their book costs throughout. When the lot cost is in the account currency,
+compare it with delivery value in that currency and translate the price change
+at the period-end rate. The remaining base-currency change is FX. A sale
+releases both parts for the shares sold, so realized P&L includes the currency
+move since delivery (R3.3). Fixtures: EDGE-TXF-25, EDGE-CB-08, EDGE-CB-09,
+REG-1229.
+
 ## 4. Dated reads
 
 **R4.1** A dated read equals the full read on every day after its first; its
@@ -163,10 +193,14 @@ first day carries no flow.
 
 **R4.2** Units in transit between the legs of a transfer spread over several
 days belong to neither account. A window starting between the legs reads their
-return as gain; a window spanning both legs is unaffected (§8). A cash pair's
-execution FX difference is attributed only when both legs are inside the period.
-A cut pair's principal stays unreconciled, subject to the existing diagnostic
-tolerance, rather than being labelled as FX.
+return as gain; a window spanning both legs is unaffected (§8). A cash pair's FX
+difference includes changes in the base value of cash in transit, even if both
+legs use the same currency. For those pairs, revalue the amount sent at the
+receipt date. Any difference in principal stays unexplained and is subject to
+the usual diagnostic tolerance. Both legs must be inside the period. Securities
+already carry their price and currency movement through the lots. A cut pair's
+principal stays unreconciled, subject to the existing diagnostic tolerance,
+rather than being labelled as FX.
 
 ## 5. What invalidates what
 
@@ -408,6 +442,43 @@ How each moves cost:
   the pool's average). These single-account CAD examples illustrate average
   basis; a taxpayer's ACB may require pooling across accounts.
 
+**R7.5 Conversions.** A conversion exchanges units of one asset for units of
+another in the same account and keeps their cost: a fund switch carried at cost
+(Spain's _traspaso_), a share-class conversion, a fund merger. As with R7.4, the
+user or broker says the exchange kept the cost; the engine applies no tax rule.
+It is recorded as two ADJUSTMENT rows sharing a source group id: subtype
+`CONVERSION_OUT` names the asset and units that leave, `CONVERSION_IN` the asset
+and units that arrive.
+
+- The engine pairs the rows by their group id, trimmed: one row of each subtype
+  and nothing else in the group, both posted, in the same account on the same
+  business day, two different non-cash assets, units on both rows, no fee or
+  tax. Every conversion row of a group that fails this is rejected; it changes
+  nothing, and each is reported. Other rows of that group fold as they would
+  alone. Core applies the same rule to look up, edit, delete and validate a
+  conversion as a pair, and a table test keeps the two in agreement.
+- The engine applies a pair as one event, at the place of its first row in the
+  ledger, after that day's earlier activities and before its later ones. Both
+  rows apply or neither does: the pair is rejected, both rows reported, unless
+  the account holds at least the units that leave, long, does not hold the
+  arriving asset short, keeps both positions in one currency, records no split
+  of either asset that day, and at least 0.00000001 units leave and arrive
+  (fewer leaving could relieve nothing; fewer arriving would leave the arriving
+  position without its cost).
+- The units that leave are relieved by the account's method (R7.1), as a
+  transfer out relieves them: each removed lot's proceeds are its cost, so
+  nothing is realized (R2.4).
+- Each relieved lot opens a lot of the arriving asset, with r = units in ÷ units
+  out: its units after splits times r, no split history, and its price per unit
+  divided by the same factor; the last lot takes the rounding, so the new lots
+  hold exactly the units in. Its cost, charges, acquisition date, rates and book
+  costs are carried as they were. Like a lot a transfer delivered, it stays
+  apart from a WAC pool (R7.2), and its purchase charges count once, where they
+  were paid (R3.5).
+- No cash, net contribution or flow moves, at any scope. The two assets' market
+  values on the day differ only by gain, which shows as unrealized P&L.
+- Fixtures: NOM-CONV-01, EDGE-CONV-01 to EDGE-CONV-06.
+
 ## 8. Known limits
 
 - Holdings mode assumes trades and transfers happen at snapshot prices: a price
@@ -452,6 +523,14 @@ How each moves cost:
   not trim it (the addon SDK's `getEffectiveType` and `hasUserOverride`, broker
   sync's split check) reads a blank one as a type, or keeps the whitespace
   around another.
+- A conversion is applied only within one account, on one day, in one currency,
+  without a fee and on a day without a split of either asset (R7.5). Brokers
+  that settle a switch over several days (a _traspaso_ takes two or three) are
+  recorded on one day: units in transit are not valued (R4.2), so legs on two
+  days would read as a loss and a gain. A switch between brokers is a transfer,
+  then a conversion. A spin-off (the first asset stays and part of its cost
+  moves) and cash in lieu of fractional units (a separate SELL) are other
+  activities.
 - The §5 trigger accepts some JSON the job's reader rejects: a lone surrogate
   escape, a number beyond a double, nesting deeper than 128 levels. A change
   elsewhere in an account's meta that adds one leaves no marker, and the account

@@ -1,10 +1,150 @@
 {
+  "diagnostics": {
+    "invalid_symbol_or_provider": {
+      "title": "Problema con il simbolo o il fornitore",
+      "explanation": "Questi asset non hanno mai restituito un prezzo: di solito significa che il simbolo non viene riconosciuto o che il fornitore dati configurato non può valutarli. Controlla il simbolo e il fornitore nelle impostazioni Dati di mercato."
+    },
+    "quote_sync_failed": {
+      "title": "Sincronizzazione prezzi non riuscita",
+      "explanation": "Questi asset non sono riusciti a sincronizzare un prezzo. Potrebbe essere un problema temporaneo del fornitore, oppure il simbolo o il fornitore deve essere corretto."
+    },
+    "preferred_provider_turned_off": {
+      "title": "{{provider}} è disattivato",
+      "explanation": "Sincronizzazione prezzi non riuscita. Il fornitore preferito, {{provider}}, è attualmente disattivato. Attivalo da «Aggiungi provider» nelle impostazioni Dati di mercato, poi riprova."
+    },
+    "price_missing_manual_valuation": {
+      "title": "Valutazione manuale mancante",
+      "explanation": "Queste sono posizioni manuali o personalizzate senza una valutazione manuale inserita; il loro valore di mercato non può essere determinato finché non aggiungi un prezzo."
+    },
+    "price_missing_market_quote": {
+      "title": "Nessun prezzo di mercato",
+      "explanation": "Non è registrato alcun prezzo di mercato per queste posizioni. Finché non ne è disponibile uno, una posizione viene valutata al costo; sono escluse le opzioni, le posizioni senza costo e quelle il cui costo non ha un tasso di cambio. Il simbolo potrebbe non essere riconosciuto oppure il fornitore non ha dati."
+    },
+    "stale_market_quote_outdated": {
+      "title": "Prezzo non aggiornato",
+      "explanation": "Questi prezzi risalgono a diversi giorni fa; il valore del portafoglio per le posizioni interessate potrebbe essere impreciso finché non vengono aggiornati."
+    },
+    "stale_market_quote_warning": {
+      "title": "Aggiornamento del prezzo necessario",
+      "explanation": "Questi prezzi non sono stati aggiornati di recente; il valore del portafoglio per le posizioni interessate potrebbe discostarsi dalla realtà finché non vengono sincronizzati."
+    },
+    "stale_manual_valuation": {
+      "title": "Valutazione non aggiornata",
+      "explanation": "Questi valori sono stati inseriti manualmente e non sono stati aggiornati da oltre {{days}} giorni; il patrimonio netto potrebbe non riflettere il loro valore attuale."
+    },
+    "fx_missing_rate": {
+      "title": "Tasso di cambio mancante",
+      "explanation": "Non è registrato alcun tasso di cambio per queste coppie di valute, quindi le posizioni in quelle valute non possono essere convertite nella valuta di base."
+    },
+    "stale_fx_rate_outdated": {
+      "title": "Tasso di cambio non aggiornato",
+      "explanation": "Questi tassi di cambio non sono aggiornati; le conversioni per le posizioni interessate potrebbero essere imprecise."
+    },
+    "stale_fx_rate_warning": {
+      "title": "Aggiornamento del tasso di cambio necessario",
+      "explanation": "Questi tassi di cambio non sono stati aggiornati di recente; le conversioni per le posizioni interessate potrebbero discostarsi dalla realtà finché non vengono aggiornati."
+    },
+    "missing_asset_class": {
+      "title": "Classe di attività mancante",
+      "explanation": "A queste posizioni non è assegnata una classe di attività; i grafici di allocazione e le analisi sono quindi incompleti."
+    },
+    "missing_sector": {
+      "title": "Settore mancante",
+      "explanation": "A queste posizioni non è assegnato un settore; i grafici di allocazione e le analisi sono quindi incompleti."
+    },
+    "missing_country": {
+      "title": "Paese mancante",
+      "explanation": "A queste posizioni non è assegnato un paese; i grafici di allocazione e le analisi sono quindi incompleti."
+    },
+    "missing_classification": {
+      "title": "Classificazione mancante",
+      "explanation": "A queste posizioni non è assegnata una classificazione; i grafici di allocazione e le analisi sono quindi incompleti."
+    },
+    "legacy_classification_migration": {
+      "title": "Dati di classificazione precedenti",
+      "explanation": "Questi asset usano ancora i vecchi campi settore/paese. Migra i dati al sistema di tassonomia per mantenere coerenti i report di allocazione."
+    },
+    "invalid_transfer_group": {
+      "title": "Trasferimento da verificare",
+      "explanation": "Manca l'altra parte di questo trasferimento. Abbina le due transazioni se il denaro si è spostato tra i tuoi conti, oppure segna il trasferimento come esterno se il denaro è entrato o uscito dal tuo portafoglio."
+    },
+    "option_expiry_without_contract": {
+      "title": "Scadenze da collegare",
+      "explanation": "Ogni riga mostra il contratto a cui viene spostata la scadenza e le unità che chiude. Apri una riga senza contratto per sceglierlo tu stesso."
+    },
+    "invalid_activity_date": {
+      "title": "Perché queste attività sono state saltate",
+      "explanation": "La cronologia esistente del portafoglio del conto resta invariata finché queste attività di origine non vengono corrette."
+    },
+    "invalid_holdings_date_malformed": {
+      "title": "Perché questa voce di posizioni è stata saltata",
+      "explanation": "Questa voce di posizioni di origine ha una data salvata in un formato non valido e non può essere inclusa nei calcoli delle posizioni e delle valutazioni."
+    },
+    "invalid_holdings_date_unsupported": {
+      "title": "Perché questa voce di posizioni è stata saltata",
+      "explanation": "Questa voce di posizioni di origine è fuori dall'intervallo supportato per la cronologia del portafoglio ed è esclusa dai calcoli delle posizioni e delle valutazioni."
+    },
+    "cash_account_went_negative": {
+      "title": "Il saldo è sceso sotto zero",
+      "explanation": "Potrebbe essere un normale scoperto bancario. In caso contrario, aggiungi il deposito o il trasferimento mancante, datandolo a quel giorno o prima."
+    },
+    "cash_went_negative": {
+      "title": "La liquidità è scesa sotto zero",
+      "explanation": "Un acquisto o un prelievo ha usato più liquidità di quanta il conto ne avesse; i rendimenti di questo conto possono quindi essere errati. Aggiungi il deposito o il trasferimento in entrata che l'ha pagato, datandolo a quel giorno o prima."
+    },
+    "holdings_went_negative": {
+      "title": "Le posizioni sono scese sotto zero",
+      "explanation": "Una vendita o un trasferimento in uscita non ha un acquisto corrispondente, quindi il conto ha una posizione negativa. Aggiungi l'acquisto o il trasferimento in entrata mancante, datandolo a quel giorno o prima."
+    },
+    "cash_and_holdings_went_negative": {
+      "title": "Liquidità e posizioni sono scese sotto zero",
+      "explanation": "Le attività di quel giorno hanno usato liquidità e azioni che il conto non aveva. Aggiungi i depositi, gli acquisti o i trasferimenti mancanti, datandoli a quel giorno o prima."
+    },
+    "transfer_date_needs_review": {
+      "title": "Trasferimento da verificare",
+      "explanation": "Controlla i trasferimenti di questa data. Abbina le due transazioni se il denaro si è spostato tra i tuoi conti, oppure segnale come esterne se il denaro è entrato o uscito dal tuo portafoglio."
+    },
+    "valuation_missing_market_quote": {
+      "title": "Nessun prezzo utilizzabile",
+      "explanation": "Non c'è un prezzo utilizzabile nelle date interessate o prima, e i prezzi pari a 0 non contano. Il simbolo potrebbe essere errato o il prezzo troppo piccolo perché il fornitore lo riporti. In quelle date questa posizione viene valutata al costo, se possibile. È esclusa se è un'opzione, non ha costo o non ha un tasso di cambio per quel costo. Controlla il simbolo e recupera di nuovo i prezzi dalla pagina dell'asset. Se non basta, passa ai prezzi manuali e aggiungi un prezzo."
+    },
+    "valuation_missing_manual_valuation": {
+      "title": "Nessun prezzo utilizzabile",
+      "explanation": "Non c'è un prezzo utilizzabile nelle date interessate o prima, e i prezzi pari a 0 non contano. In quelle date questa posizione viene valutata al costo, se possibile. È esclusa se è un'opzione, non ha costo o non ha un tasso di cambio per quel costo. Aggiungi un prezzo superiore a 0 per la prima data interessata o per una precedente."
+    },
+    "valuation_missing_fx_rate": {
+      "title": "Nessun tasso di cambio",
+      "explanation": "Manca un tasso di cambio, quindi questa posizione non può essere convertita nella valuta di base."
+    },
+    "unavailable_valuation": {
+      "title": "Manca il valore del conto",
+      "explanation": "Questo conto non ha potuto essere valutato alla data interessata. Wealthfolio nasconde i rendimenti di quel periodo anziché mostrare un numero fuorviante."
+    },
+    "incomplete_valuation": {
+      "title": "Il valore della posizione richiede una verifica",
+      "explanation": "Almeno una posizione non ha potuto essere valutata alla data interessata. Aggiungi il prezzo o il valore mancante per ripristinare rendimenti completi."
+    },
+    "incomplete_basis_activity": {
+      "title": "Prezzo di acquisto mancante",
+      "explanation": "Questa transazione non ha un prezzo, quindi Wealthfolio non può calcolare quanto hai pagato o il guadagno/perdita. Aggiungi il prezzo pagato. Se le azioni erano gratuite, registrale come trasferimento in entrata."
+    },
+    "incomplete_basis_snapshot": {
+      "title": "Costo di carico mancante",
+      "explanation": "Questa posizione non ha un costo di carico, quindi Wealthfolio non può calcolare il guadagno/perdita. Aggiungi quanto hai pagato nella voce delle posizioni."
+    }
+  },
   "issues": {
     "price_manual_valuation_missing": {
       "title_one": "Valutazione manuale mancante per {{symbol}}",
       "title_many": "Valutazioni manuali mancanti per {{count}} posizioni",
       "title_other": "Valutazioni manuali mancanti per {{count}} posizioni",
       "message": "Le posizioni manuali/personalizzate richiedono una valutazione manuale prima di poter essere incluse nel calcolo della performance."
+    },
+    "price_manual_valuation_stale": {
+      "title_one": "Valutazione di {{name}} non aggiornata",
+      "title_many": "Valutazioni di {{count}} attività non aggiornate",
+      "title_other": "Valutazioni di {{count}} attività non aggiornate",
+      "message": "Alcune attività valutate manualmente non vengono aggiornate da oltre {{days}} giorni, quindi il patrimonio netto potrebbe non essere aggiornato."
     },
     "price_no_market_data": {
       "title_one": "Nessun dato di mercato per {{symbol}}",
@@ -34,7 +174,7 @@
       "title_one": "Tasso di cambio obsoleto",
       "title_many": "Tassi di cambio obsoleti per {{count}} valute",
       "title_other": "Tassi di cambio obsoleti per {{count}} valute",
-      "message": "Alcuni tassi di cambio non sono stati aggiornati da oltre 3 giorni. Le conversioni valutarie potrebbero essere imprecise."
+      "message": "Alcuni tassi di cambio non sono stati aggiornati di recente. Le conversioni valutarie potrebbero essere imprecise."
     },
     "fx_stale_warning": {
       "title_one": "Aggiornamento tasso di cambio necessario",
@@ -90,6 +230,12 @@
       "title_other": "{{count}} conti in contanti hanno avuto un saldo negativo",
       "message": "Uno o più conti in contanti mostrano un saldo negativo nella loro cronologia. Questo potrebbe essere un normale scoperto bancario oppure un deposito mancante."
     },
+    "data_missing_activity_currency": {
+      "title_one": "La transazione non ha una valuta",
+      "title_other": "{{count}} transazioni non hanno una valuta",
+      "title_many": "{{count}} transazioni non hanno una valuta",
+      "message": "Alcune transazioni sono state salvate senza valuta, quindi non possono essere convertite nella valuta di base e i valori dei conti non possono essere calcolati. Apri ogni transazione e imposta la valuta, di solito quella del conto."
+    },
     "data_missing_lot_disposal_for_sell": {
       "title_one": "Una vendita non ha una corrispondenza di costo di carico",
       "title_many": "{{count}} vendite senza corrispondenza di costo di carico",
@@ -103,10 +249,10 @@
       "message": "Alcune date delle istantanee delle posizioni non hanno righe di valutazione generate. Ricostruisci la cronologia del conto dopo aver corretto i prezzi mancanti, le valutazioni manuali o i tassi di cambio."
     },
     "data_incomplete_valuation_value": {
-      "title_one": "La copertura della valutazione è incompleta",
-      "title_many": "{{count}} righe di valutazione hanno un valore di mercato incompleto",
-      "title_other": "{{count}} righe di valutazione hanno un valore di mercato incompleto",
-      "message": "Alcune righe di valutazione generate hanno una copertura del valore di mercato incompleta. Il modulo Performance tutela la correttezza contrassegnando i rendimenti interessati come non disponibili o degradati; controlla i prezzi mancanti o le valutazioni manuali."
+      "title_one": "Un prezzo o valore da verificare",
+      "title_many": "{{count}} prezzi o valori da verificare",
+      "title_other": "{{count}} prezzi o valori da verificare",
+      "message": "Alcune posizioni non avevano un prezzo da usare in giorni in cui le detenevi. Gli zeri non contano. Per i prezzi automatici, uno 0 può indicare che il simbolo è errato o che il prezzo è troppo piccolo per essere riportato dal provider. In quei giorni, queste posizioni sono valutate al costo di carico. Le opzioni e le posizioni senza costo di carico, o senza un tasso di cambio per convertirlo, vengono escluse, quindi alcuni rendimenti potrebbero essere incompleti o non disponibili. Recupera nuovamente i prezzi automatici oppure aggiungi tu i prezzi mancanti."
     },
     "data_incomplete_valuation_basis": {
       "title_one": "La copertura del costo di carico è incompleta",
@@ -152,6 +298,12 @@
       "title_other": "Problemi di sincronizzazione per {{count}} asset",
       "message": "Alcuni asset hanno problemi nella sincronizzazione dei prezzi. Potrebbe risolversi automaticamente."
     },
+    "quote_sync_provider_off": {
+      "title_one": "{{provider}} è disattivato per {{symbol}}",
+      "title_many": "{{provider}} è disattivato per {{count}} asset",
+      "title_other": "{{provider}} è disattivato per {{count}} asset",
+      "message": "La sincronizzazione dei prezzi non è riuscita. Il provider preferito, {{provider}}, è attualmente disattivato. Attivalo da «Aggiungi provider» nelle impostazioni Dati di mercato, quindi riprova."
+    },
     "transfer_incomplete": {
       "title_one": "Rilevato un trasferimento incompleto",
       "title_many": "Rilevati {{count}} trasferimenti incompleti",
@@ -187,6 +339,12 @@
       "title_other": "I tassi di cambio non coincidono per {{count}} coppie di valute",
       "title_many": "I tassi di cambio non coincidono per {{count}} coppie di valute",
       "message": "Per gli stessi giorni sono registrati tassi in entrambe le direzioni che non corrispondono. Ogni direzione viene usata come registrata, quindi una conversione di andata e ritorno dà un importo diverso. Correggi o rimuovi i tassi errati."
+    },
+    "option_expiry_without_contract": {
+      "title_one": "Scadenza di opzione non collegata al suo contratto",
+      "title_other": "{{count}} scadenze di opzioni non collegate ai loro contratti",
+      "title_many": "{{count}} scadenze di opzioni non collegate ai loro contratti",
+      "message": "Queste scadenze di opzioni indicano l’azione sottostante invece del contratto di opzione, quindi il contratto resta aperto e il suo utile o la sua perdita non viene registrato. Collega ogni scadenza al contratto scaduto."
     }
   },
   "page": {
@@ -222,7 +380,16 @@
     "to_market_data": "Visualizza dati di mercato",
     "to_general_settings": "Apri impostazioni generali",
     "to_connect": "Configura conti",
-    "review_transfers": "Rivedi trasferimenti"
+    "review_transfers": "Rivedi trasferimenti",
+    "rebuild_account_history": "Ricostruisci cronologia",
+    "add_price": "Aggiungi prezzo",
+    "update_cost_basis": "Aggiorna base di costo",
+    "update_value": "Aggiorna valore",
+    "review_transaction": "Verifica transazione",
+    "review_entry": "Esamina voce",
+    "match_option_expiry_contracts": "Usa i contratti trovati",
+    "undo": "Annulla",
+    "restore": "Ripristina"
   },
   "updatedAt": "Aggiornato {{time}}",
   "healthy": {
@@ -234,9 +401,8 @@
     "retry": "Riprova"
   },
   "sheet": {
-    "groupedPriceMessage": "Wealthfolio sta utilizzando prezzi riportati per queste date. Recupera nuovamente o aggiungi i prezzi per i giorni di negoziazione effettivi; ignora il problema se le date erano festivi o giorni non lavorativi.",
     "pricesByInvestment": "Prezzi per investimento",
-    "pricesByInvestmentHint": "Apri un investimento per recuperare nuovamente o aggiungere prezzi. Se le date erano festivi o giorni non lavorativi, ignora il problema.",
+    "pricesByInvestmentHint": "Apri un investimento per recuperare nuovamente o aggiungere prezzi.",
     "priceHistoryNeedsReview": "Lo storico dei prezzi richiede revisione",
     "missingTradingDay_one": "1 giorno di negoziazione mancante: {{dates}}",
     "missingTradingDay_many": "{{count}} giorni di negoziazione mancanti: {{dates}}",
@@ -304,5 +470,26 @@
     "affectedItems_one": "Elemento interessato ({{count}})",
     "affectedItems_many": "Elementi interessati ({{count}})",
     "affectedItems_other": "Elementi interessati ({{count}})"
+  },
+  "activityReasons": {
+    "activity_id": "Operazione: {{id}}",
+    "missing_fx_rate": "Nessun tasso di cambio da {{from}} a {{to}} è disponibile per il {{date}}.",
+    "close_buy_without_short_position": "Questo acquisto è contrassegnato per chiudere una posizione in {{asset}}, ma non esiste una posizione corta da chiudere.",
+    "sell_short_intent_required": "Questa vendita aumenterebbe la posizione corta in {{asset}}. Contrassegnala come vendita allo scoperto.",
+    "conversion_insufficient_holdings": "Questa conversione richiede {{requested}} unità di {{asset}}, ma il conto ne detiene solo {{held}}.",
+    "conversion_currency_mismatch": "{{fromAsset}} è detenuto in {{fromCurrency}} e {{toAsset}} in {{toCurrency}}. Una conversione deve mantenere la stessa valuta.",
+    "return_of_capital_amount_required": "Inserisci un importo per questo rimborso di capitale.",
+    "sell_without_position": "Non esiste una posizione in {{asset}} da vendere. È stato applicato solo l’effetto sulla liquidità.",
+    "insufficient_quantity": "Questa transazione rimuove {{requested}} unità di {{asset}}, ma ne erano detenute solo {{held}}. Le {{excess}} unità rimanenti non hanno una base di costo.",
+    "missing_final_cash": "Questa transazione contabilizzata non ha un importo finale in contanti, quindi non ha modificato il saldo di liquidità.",
+    "option_expiry_not_option": "Questa scadenza di opzione indica {{asset}}, che non è un contratto di opzione, quindi non ha modificato nulla. Collegala al contratto scaduto."
+  },
+  "dismissed": {
+    "filter": "Ignorati",
+    "note": "Hai ignorato questo problema. Riapparirà se i suoi dati cambiano.",
+    "noOpenTitle": "Nessun problema aperto",
+    "show_one": "Mostra {{count}} problema ignorato",
+    "show_many": "Mostra {{count}} problemi ignorati",
+    "show_other": "Mostra {{count}} problemi ignorati"
   }
 }

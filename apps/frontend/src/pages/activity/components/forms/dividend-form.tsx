@@ -1,5 +1,6 @@
 import { useSettings } from "@/hooks/use-settings";
-import { ACTIVITY_SUBTYPES, ActivityType } from "@/lib/constants";
+import { ACTIVITY_SUBTYPES, ActivityType, DECIMAL_PRECISION } from "@/lib/constants";
+import { cryptoMoneyDecimals } from "@/lib/currency-decimals";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { Button } from "@wealthfolio/ui/components/ui/button";
 import { Icons } from "@wealthfolio/ui/components/ui/icons";
@@ -15,16 +16,24 @@ import {
   AccountSelect,
   AdvancedOptionsSection,
   AmountInput,
+  ChargeLinesField,
   createValidatedSubmit,
   DatePicker,
   FormSection,
+  DescriptionInput,
   NotesInput,
   QuantityInput,
   SymbolSearch,
   type AccountSelectOption,
 } from "./fields";
 import { calculateIncomeFinalAmount } from "@/lib/activity-final-amount";
-import { assetMetadataSchema } from "./schemas";
+import { invalidTypeError, requiredError } from "@/lib/zod-errors";
+import {
+  assetMetadataSchema,
+  createChargeLineFields,
+  createChargeLinesRefinement,
+} from "./schemas";
+import { useIncomeAmounts } from "./use-income-amounts";
 import { Spinner } from "@wealthfolio/ui";
 
 // Non-UI sentinel for the "cash" income mode (not a DB value; internal only).
@@ -48,22 +57,23 @@ export const createDividendFormSchema = (t?: TFunction) =>
       existingAssetId: z.string().nullable().optional(),
       exchangeMic: z.string().nullable().optional(),
       activityDate: z.date({
-        required_error: msg(t, "activity:form.err_select_date", "Please select a date."),
+        error: requiredError(msg(t, "activity:form.err_select_date", "Please select a date.")),
       }),
       amount: z.coerce
         .number({
-          required_error: msg(t, "activity:form.err_enter_amount", "Please enter an amount."),
-          invalid_type_error: msg(t, "activity:form.err_amount_number", "Amount must be a number."),
+          error: invalidTypeError(
+            msg(t, "activity:form.err_amount_number", "Amount must be a number."),
+          ),
         })
         .min(0, {
           message: msg(t, "activity:form.err_amount_non_negative", "Amount must be non-negative."),
         }),
+      // A cash dividend's amount before tax: input only, never saved.
+      grossAmount: z.coerce.number().optional(),
       tax: z.coerce
         .number({
-          invalid_type_error: msg(
-            t,
-            "activity:form.err_withholding_tax_number",
-            "Withholding tax must be a number.",
+          error: invalidTypeError(
+            msg(t, "activity:form.err_withholding_tax_number", "Withholding tax must be a number."),
           ),
         })
         .min(0, {
@@ -75,16 +85,17 @@ export const createDividendFormSchema = (t?: TFunction) =>
         })
         .default(0),
       comment: z.string().optional().nullable(),
+      description: z.string().optional(),
       // Advanced options
-      currency: z.string().min(1, {
-        message: msg(t, "activity:form.err_currency_required", "Currency is required."),
-      }),
+      currency: z
+        .string({ error: msg(t, "activity:form.err_currency_required", "Currency is required.") })
+        .min(1, {
+          message: msg(t, "activity:form.err_currency_required", "Currency is required."),
+        }),
       fxRate: z.coerce
         .number({
-          invalid_type_error: msg(
-            t,
-            "activity:form.err_fxrate_number",
-            "FX Rate must be a number.",
+          error: invalidTypeError(
+            msg(t, "activity:form.err_fxrate_number", "FX Rate must be a number."),
           ),
         })
         .positive({
@@ -98,27 +109,42 @@ export const createDividendFormSchema = (t?: TFunction) =>
       // and a top-level .positive() would reject editing them.
       unitPrice: z.coerce
         .number({
-          invalid_type_error: msg(
-            t,
-            "activity:form.err_fmv_number",
-            "FMV per unit must be a number.",
+          error: invalidTypeError(
+            msg(t, "activity:form.err_fmv_number", "FMV per unit must be a number."),
           ),
         })
         .optional(),
       quantity: z.coerce
         .number({
-          invalid_type_error: msg(
-            t,
-            "activity:form.err_received_quantity_number",
-            "Received quantity must be a number.",
+          error: invalidTypeError(
+            msg(
+              t,
+              "activity:form.err_received_quantity_number",
+              "Received quantity must be a number.",
+            ),
           ),
         })
         .optional(),
       symbolQuoteCcy: z.string().nullable().optional(),
       symbolInstrumentType: z.string().nullable().optional(),
       assetMetadata: assetMetadataSchema,
+      // Fee and tax lines (metadata.charges)
+      ...createChargeLineFields(t),
     })
+    .superRefine(createChargeLinesRefinement(t))
     .superRefine((data, ctx) => {
+      if (data.grossAmount !== undefined && (data.tax ?? 0) > data.grossAmount) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ["tax"],
+          message: msg(
+            t,
+            "activity:form.err_charges_exceed_amount_before_tax",
+            "Tax and fees can't be more than the amount before tax.",
+          ),
+        });
+      }
+
       const isAssetBacked =
         data.subtype === ACTIVITY_SUBTYPES.DRIP ||
         data.subtype === ACTIVITY_SUBTYPES.DIVIDEND_IN_KIND;
@@ -215,7 +241,7 @@ export function DividendForm({
       symbol: "",
       activityDate: new Date(),
       amount: undefined,
-      tax: 0,
+      tax: undefined,
       comment: null,
       fxRate: undefined,
       subtype: null,
@@ -230,6 +256,7 @@ export function DividendForm({
   const { getFieldState, getValues, setValue } = form;
   const accountId = watch("accountId");
   const currency = watch("currency");
+  const symbolInstrumentType = watch("symbolInstrumentType");
   const subtype = watch("subtype");
   const quantity = watch("quantity");
   const unitPrice = watch("unitPrice");
@@ -237,17 +264,20 @@ export function DividendForm({
   const isAssetBacked =
     subtype === ACTIVITY_SUBTYPES.DRIP || subtype === ACTIVITY_SUBTYPES.DIVIDEND_IN_KIND;
   const dividendMode = subtype ?? INCOME_MODE_CASH;
+  // A cash dividend (including a return of capital) is entered before tax.
+  const incomeAmounts = useIncomeAmounts(form, { enabled: !isAssetBacked });
 
   useEffect(() => {
     if (!isAssetBacked) return;
     const q = Number(quantity);
     const p = Number(unitPrice);
     if (amountWasEdited.current) return;
-    const computedAmount = calculateIncomeFinalAmount(
+    const computedAmount = calculateIncomeFinalAmount({
       quantity,
       unitPrice,
-      getValues("symbolInstrumentType"),
-    );
+      instrumentType: symbolInstrumentType,
+      currency,
+    });
     if (computedAmount === undefined) return;
     const currentAmount = Number(getValues("amount"));
     const quantityIsDirty = getFieldState("quantity").isDirty;
@@ -264,7 +294,16 @@ export function DividendForm({
         });
       }
     }
-  }, [getFieldState, getValues, isAssetBacked, quantity, setValue, unitPrice]);
+  }, [
+    currency,
+    getFieldState,
+    getValues,
+    isAssetBacked,
+    quantity,
+    setValue,
+    symbolInstrumentType,
+    unitPrice,
+  ]);
 
   const handleDividendModeChange = (value: string) => {
     setValue("subtype", value === INCOME_MODE_CASH ? null : value, {
@@ -283,6 +322,7 @@ export function DividendForm({
     [accounts, accountId],
   );
   const accountCurrency = selectedAccount?.currency;
+  const moneyDecimals = cryptoMoneyDecimals(selectedAccount?.accountType, symbolInstrumentType);
 
   const handleSubmit = createValidatedSubmit(form, async (data) => {
     await onSubmit(data);
@@ -381,31 +421,56 @@ export function DividendForm({
                     : t("activity:form.label_fmv_per_unit")
                 }
                 labelHelpText={subtype === ACTIVITY_SUBTYPES.DRIP ? undefined : fmvHelpText}
-                maxDecimalPlaces={4}
+                maxDecimalPlaces={DECIMAL_PRECISION}
                 currency={currency}
               />
             </div>
           )}
 
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-            <AmountInput
-              name="amount"
-              data-testid={isAssetBacked ? "dividend-amount-input" : undefined}
-              label={
-                isAssetBacked
-                  ? t("activity:form.label_dividend_amount")
-                  : t("activity:form.label_amount")
-              }
-              currency={currency}
-              onValueChange={() => {
-                amountWasEdited.current = true;
-              }}
-            />
-            <AmountInput
-              name="tax"
+            {isAssetBacked ? (
+              <AmountInput
+                name="amount"
+                data-testid="dividend-amount-input"
+                label={t("activity:form.label_dividend_amount")}
+                currency={currency}
+                onValueChange={() => {
+                  amountWasEdited.current = true;
+                }}
+                maxDecimalPlaces={moneyDecimals}
+              />
+            ) : (
+              <AmountInput
+                name="grossAmount"
+                label={t("activity:form.label_amount_before_tax")}
+                currency={currency}
+                onValueChange={incomeAmounts.onGrossAmountChange}
+                maxDecimalPlaces={moneyDecimals}
+              />
+            )}
+            <ChargeLinesField
+              totalName="tax"
+              linesName="taxLines"
+              category="tax"
               label={t("activity:form.label_withholding_tax")}
               currency={currency}
+              onValueChange={incomeAmounts.onChargeChange}
+              onTotalChange={incomeAmounts.onChargeChange}
+              maxDecimalPlaces={moneyDecimals}
             />
+            {!isAssetBacked && (
+              <AmountInput
+                name="amount"
+                label={t("activity:form.received_amount")}
+                labelHelpText={t("activity:form.help_total_credit")}
+                currency={currency}
+                onValueChange={(value) => {
+                  amountWasEdited.current = true;
+                  incomeAmounts.onReceivedAmountChange(value);
+                }}
+                maxDecimalPlaces={moneyDecimals}
+              />
+            )}
           </div>
         </FormSection>
 
@@ -421,6 +486,7 @@ export function DividendForm({
           baseCurrency={baseCurrency}
           showSubtype={false}
         >
+          <DescriptionInput />
           <NotesInput
             name="comment"
             label={t("activity:form.label_notes")}

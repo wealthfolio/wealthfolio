@@ -5,8 +5,15 @@ import { MemoryRouter } from "react-router-dom";
 
 import { SavingGoals } from "./goals";
 
+const queryMocks = vi.hoisted(() => ({
+  unavailable: false,
+  progress: 0.285 as number | null,
+  statusHealth: "at_risk",
+  isBalanceHidden: false,
+}));
+
 vi.mock("@/lib/settings-provider", () => ({
-  useSettingsContext: () => ({ settings: { timezone: "Asia/Shanghai" } }),
+  useSettingsContext: () => ({ settings: { timezone: "Asia/Shanghai", baseCurrency: "CAD" } }),
 }));
 
 vi.mock("@tanstack/react-query", () => ({
@@ -17,13 +24,14 @@ vi.mock("@tanstack/react-query", () => ({
         goalType: "retirement",
         title: "Retirement",
         statusLifecycle: "active",
-        statusHealth: "at_risk",
+        statusHealth: queryMocks.statusHealth,
         priority: 1,
-        currency: "CAD",
+        // Saved while the base currency was USD; amounts are in the current base currency.
+        currency: "USD",
         targetDate: "2034-08-09",
-        summaryCurrentValue: 980_000,
+        summaryCurrentValue: queryMocks.unavailable ? null : 980_000,
         summaryTargetAmount: 3_433_731,
-        summaryProgress: 0.285,
+        summaryProgress: queryMocks.unavailable ? null : queryMocks.progress,
         createdAt: "2026-01-01T00:00:00Z",
         updatedAt: "2026-01-01T00:00:00Z",
       },
@@ -33,17 +41,21 @@ vi.mock("@tanstack/react-query", () => ({
 }));
 
 vi.mock("@/hooks/use-balance-privacy", () => ({
-  useBalancePrivacy: () => ({ isBalanceHidden: false }),
+  useBalancePrivacy: () => ({ isBalanceHidden: queryMocks.isBalanceHidden }),
 }));
 
 vi.mock("react-i18next", () => ({
   useTranslation: () => ({
-    t: (key: string, options?: { count?: number; years?: number; months?: number }) => {
+    t: (
+      key: string,
+      options?: { count?: number; years?: number; months?: number; amount?: string },
+    ) => {
       if (key === "goals:card.months_left") return `${options?.count} MOIS RESTANTS`;
       if (key === "goals:card.years_left") return `${options?.count} ANS RESTANTS`;
       if (key === "goals:card.years_months_left") {
         return `${options?.years} A ${options?.months} M RESTANTS`;
       }
+      if (key === "dashboard:goals.of_target") return `SUR ${options?.amount}`;
       return key;
     },
   }),
@@ -72,6 +84,81 @@ describe("SavingGoals localization", () => {
     vi.setSystemTime(new Date("2026-08-18T12:00:00Z"));
   });
 
+  it("shows unavailable savings instead of zero progress", () => {
+    queryMocks.unavailable = true;
+    try {
+      render(
+        <MemoryRouter>
+          <SavingGoals />
+        </MemoryRouter>,
+      );
+      expect(screen.getByText("–")).toBeInTheDocument();
+      expect(screen.getByText("N/A")).toBeInTheDocument();
+      expect(screen.queryByText(/^0%$/)).not.toBeInTheDocument();
+    } finally {
+      queryMocks.unavailable = false;
+    }
+  });
+
+  it.each([
+    { status: "on_track", ring: ".stroke-success", reached: true },
+    // No deadline, so no status.
+    { status: "not_applicable", ring: ".stroke-success", reached: true },
+    { status: "at_risk", ring: ".stroke-warning", reached: false },
+    { status: "off_track", ring: ".stroke-destructive", reached: false },
+  ])("draws a full $status goal, with a check only when reached", ({ status, ring, reached }) => {
+    queryMocks.progress = 1;
+    queryMocks.statusHealth = status;
+    try {
+      const { container } = render(
+        <MemoryRouter>
+          <FormattingProvider locale="en-US">
+            <SavingGoals />
+          </FormattingProvider>
+        </MemoryRouter>,
+      );
+      expect(container.querySelector(ring)).toBeInTheDocument();
+      expect(container.querySelectorAll("svg.text-success")).toHaveLength(reached ? 1 : 0);
+      // The check replaces the percentage on screen, not for screen readers.
+      expect(screen.getByText("100%").classList.contains("sr-only")).toBe(reached);
+    } finally {
+      queryMocks.progress = 0.285;
+      queryMocks.statusHealth = "at_risk";
+    }
+  });
+
+  it("hides the saved and target amounts with the balances", () => {
+    queryMocks.isBalanceHidden = true;
+    try {
+      render(
+        <MemoryRouter>
+          <SavingGoals />
+        </MemoryRouter>,
+      );
+      expect(screen.getByText("••••")).toBeInTheDocument();
+      expect(screen.getByText("SUR ••••")).toBeInTheDocument();
+    } finally {
+      queryMocks.isBalanceHidden = false;
+    }
+  });
+
+  it("shows no percentage when the balance is known but the progress isn't", () => {
+    queryMocks.progress = null;
+    try {
+      render(
+        <MemoryRouter>
+          <FormattingProvider locale="en-US">
+            <SavingGoals />
+          </FormattingProvider>
+        </MemoryRouter>,
+      );
+      expect(screen.getByText("–")).toBeInTheDocument();
+      expect(screen.queryByText("0%")).not.toBeInTheDocument();
+    } finally {
+      queryMocks.progress = 0.285;
+    }
+  });
+
   it("formats progress and remaining time with the active locales", () => {
     render(
       <MemoryRouter>
@@ -83,5 +170,19 @@ describe("SavingGoals localization", () => {
 
     expect(screen.getByText(/^29[\u00a0\u202f ]%$/)).toBeInTheDocument();
     expect(screen.getByText("7 A 11 M RESTANTS")).toBeInTheDocument();
+  });
+
+  it("formats amounts in the base currency, not the goal's saved currency", () => {
+    render(
+      <MemoryRouter>
+        <FormattingProvider locale="en-CA">
+          <SavingGoals />
+        </FormattingProvider>
+      </MemoryRouter>,
+    );
+
+    expect(screen.getByText("$980K")).toBeInTheDocument();
+    expect(screen.getByText("SUR $3.43M")).toBeInTheDocument();
+    expect(screen.queryByText(/US\$/)).not.toBeInTheDocument();
   });
 });

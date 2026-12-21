@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useId, useState } from "react";
 import type { DateRange } from "react-day-picker";
 import { useTranslation } from "react-i18next";
 
@@ -19,10 +19,13 @@ import {
   Spinner,
 } from "@wealthfolio/ui";
 
+import { ViewMenuSwitch } from "@/components/view-menu";
 import { cn } from "@/lib/utils";
 
 import { AmountRangeFilter, type AmountRange } from "./amount-range-filter";
 import { DateRangeFilter } from "./date-range-filter";
+import type { TransactionsDisplayOption } from "./transactions-display-menu";
+import { CASH_FLOW_FILTERS } from "../lib/transactions-helpers";
 import type { CurrencyNet, NetSummary } from "../types/cash-activity";
 import type { CashActivityStatusFilter } from "../types/cash-activity";
 
@@ -40,7 +43,7 @@ function CurrencyNetPill({ total }: { total: CurrencyNet }) {
   const { isBalanceHidden } = useBalancePrivacy();
   const isNegative = total.amount < 0;
   return (
-    <span className="bg-muted/45 inline-flex items-center gap-1.5 whitespace-nowrap rounded-full px-2 py-0.5">
+    <span className="bg-muted/45 inline-flex items-center gap-1.5 rounded-full px-2 py-0.5 whitespace-nowrap">
       <span
         className={cn("h-2 w-1 rounded-sm", isNegative ? "bg-destructive/70" : "bg-success/70")}
         aria-hidden="true"
@@ -118,6 +121,11 @@ interface TransactionsFilterBarProps {
   onSubcategoriesChange: (next: Set<string>) => void;
   selectedEvents: Set<string>;
   onEventsChange: (next: Set<string>) => void;
+  selectedPayees: Set<string>;
+  onPayeesChange: (next: Set<string>) => void;
+  /** Shown only while set: a report reaches it through a link. */
+  selectedFlows: Set<string>;
+  onFlowsChange: (next: Set<string>) => void;
   amountRange: AmountRange;
   onAmountRangeChange: (next: AmountRange) => void;
 
@@ -128,6 +136,7 @@ interface TransactionsFilterBarProps {
   subcategoryOptions: FilterOption[];
   eventOptions: FilterOption[];
   hasEvents: boolean;
+  payeeOptions: FilterOption[];
 
   // Status
   filtersActive: boolean;
@@ -142,6 +151,12 @@ interface TransactionsFilterBarProps {
   filteredNet: NetSummary | null;
   isRefreshing: boolean;
   isMobile?: boolean;
+  /** Hides the loaded-of-total count, e.g. when a pager shows it instead. */
+  showCount?: boolean;
+  /** The list / grid switch, shown at the end of the desktop bar. */
+  viewToggle?: React.ReactNode;
+  /** What the list shows, set in the phone's filter sheet; wider lists have a header menu. */
+  displayOptions?: TransactionsDisplayOption[];
 }
 
 export function TransactionsFilterBar({
@@ -161,6 +176,10 @@ export function TransactionsFilterBar({
   onSubcategoriesChange,
   selectedEvents,
   onEventsChange,
+  selectedPayees,
+  onPayeesChange,
+  selectedFlows,
+  onFlowsChange,
   amountRange,
   onAmountRangeChange,
   accountOptions,
@@ -169,6 +188,7 @@ export function TransactionsFilterBar({
   subcategoryOptions,
   eventOptions,
   hasEvents,
+  payeeOptions,
   filtersActive,
   onClearAll,
   visibleCount,
@@ -177,13 +197,19 @@ export function TransactionsFilterBar({
   filteredNet,
   isRefreshing,
   isMobile = false,
+  showCount = true,
+  viewToggle,
+  displayOptions = [],
 }: TransactionsFilterBarProps) {
   const { t } = useTranslation();
+  const displayTitleId = useId();
   const [mobileFiltersOpen, setMobileFiltersOpen] = useState(false);
   const statusOptions = [
+    { value: "to_review", label: t("spending:filters.statusToReview") },
     { value: "needs_review", label: t("spending:filters.statusNeedsReview") },
     { value: "uncategorized", label: t("spending:filters.statusUncategorized") },
     { value: "categorized", label: t("spending:filters.statusCategorized") },
+    { value: "no_payee", label: t("spending:filters.statusNoPayee") },
   ];
   const controlFiltersActive =
     statusFilter !== "all" ||
@@ -192,6 +218,8 @@ export function TransactionsFilterBar({
     selectedCategories.size > 0 ||
     selectedSubcategories.size > 0 ||
     selectedEvents.size > 0 ||
+    selectedPayees.size > 0 ||
+    selectedFlows.size > 0 ||
     amountRange.min != null ||
     amountRange.max != null ||
     !!dateRange?.from ||
@@ -231,6 +259,12 @@ export function TransactionsFilterBar({
       />
       <AmountRangeFilter value={amountRange} onChange={onAmountRangeChange} />
       <FacetedFilter
+        title={t("spending:payees.payee")}
+        options={payeeOptions}
+        selectedValues={selectedPayees}
+        onFilterChange={onPayeesChange}
+      />
+      <FacetedFilter
         title={t("spending:filters.category")}
         options={categoryOptions}
         selectedValues={selectedCategories}
@@ -248,6 +282,17 @@ export function TransactionsFilterBar({
           options={eventOptions}
           selectedValues={selectedEvents}
           onFilterChange={onEventsChange}
+        />
+      )}
+      {selectedFlows.size > 0 && (
+        <FacetedFilter
+          title={t("spending:filters.cashFlow")}
+          options={CASH_FLOW_FILTERS.map((flow) => ({
+            value: flow,
+            label: t(`spending:cashFlow.${flow}`),
+          }))}
+          selectedValues={selectedFlows}
+          onFilterChange={onFlowsChange}
         />
       )}
     </>
@@ -280,12 +325,34 @@ export function TransactionsFilterBar({
           </Button>
         </div>
         <Sheet open={mobileFiltersOpen} onOpenChange={setMobileFiltersOpen}>
-          <SheetContent side="bottom" className="rounded-t-4xl mx-1 flex h-[80vh] flex-col p-0">
+          <SheetContent side="bottom" className="mx-1 flex h-[80vh] flex-col rounded-t-4xl p-0">
             <SheetHeader className="border-border border-b px-6 py-4 text-start">
               <SheetTitle>{t("spending:filters.filterTransactions")}</SheetTitle>
             </SheetHeader>
             <ScrollArea className="flex-1">
               <div className="flex flex-wrap gap-2 px-6 py-4">{filterControls}</div>
+              {displayOptions.length > 0 && (
+                <div
+                  role="group"
+                  aria-labelledby={displayTitleId}
+                  className="border-border border-t px-3 py-4"
+                >
+                  <p
+                    id={displayTitleId}
+                    className="text-muted-foreground px-3 py-1.5 text-xs font-medium tracking-wider uppercase"
+                  >
+                    {t("dashboard:holdings.filter_display")}
+                  </p>
+                  {displayOptions.map((option) => (
+                    <ViewMenuSwitch
+                      key={option.id}
+                      label={option.label}
+                      checked={option.checked}
+                      onChange={option.onChange}
+                    />
+                  ))}
+                </div>
+              )}
             </ScrollArea>
             <SheetFooter className="border-border flex-row border-t px-6 py-4">
               <Button
@@ -323,6 +390,7 @@ export function TransactionsFilterBar({
     <div className="-mx-1 flex flex-wrap items-center gap-2 px-1 pb-1">
       <FacetedSearchInput
         value={searchInput}
+        placeholder={t("common:search_placeholder")}
         onChange={onSearchInputChange}
         className="w-40 lg:w-60"
       />
@@ -342,12 +410,13 @@ export function TransactionsFilterBar({
           <NetReadout label={t("spending:filters.selectedNet")} net={selectedNet} />
         )}
         {filteredNet && <NetReadout label={t("spending:filters.filteredNet")} net={filteredNet} />}
-        <span className="text-muted-foreground inline-flex items-center gap-1.5 whitespace-nowrap text-xs tabular-nums">
-          {countLabel}
+        <span className="text-muted-foreground inline-flex items-center gap-1.5 text-xs whitespace-nowrap tabular-nums">
+          {showCount && countLabel}
           {isRefreshing && (
             <Spinner className="h-3 w-3" aria-label={t("spending:filters.refreshing")} />
           )}
         </span>
+        {viewToggle}
       </div>
     </div>
   );

@@ -6,6 +6,7 @@ import { StatusHeaderIndicator, StatusIndicator } from "./status-indicator";
 import type { LocalTransaction } from "./types";
 
 vi.mock("@wealthfolio/ui", () => ({
+  Icons: { AlertTriangle: () => <svg aria-hidden="true" /> },
   TooltipProvider: ({ children }: { children: ReactNode }) => <>{children}</>,
   Tooltip: ({ children }: { children: ReactNode }) => <>{children}</>,
   TooltipTrigger: ({ children, render }: { children: ReactNode; render?: ReactElement }) =>
@@ -20,15 +21,15 @@ function transaction(metadata?: Record<string, unknown>): LocalTransaction {
     accountName: "Brokerage",
     accountCurrency: "USD",
     activityType: ActivityType.BUY,
-    date: new Date("2026-07-29T12:01:00Z"),
+    date: "2026-07-29T12:01:00Z",
     quantity: "1",
     unitPrice: "100",
     amount: "100",
     fee: null,
     currency: "USD",
     needsReview: true,
-    createdAt: new Date("2026-07-29T12:01:00Z"),
-    updatedAt: new Date("2026-07-29T12:01:00Z"),
+    createdAt: "2026-07-29T12:01:00Z",
+    updatedAt: "2026-07-29T12:01:00Z",
     assetId: "asset-1",
     assetSymbol: "AAPL",
     metadata,
@@ -44,7 +45,7 @@ describe("StatusIndicator", () => {
     );
 
     expect(screen.getByText("Ambiguous activity type")).toBeInTheDocument();
-    expect(screen.queryByText("Newly imported &")).not.toBeInTheDocument();
+    expect(screen.queryByText("Check that the details are correct.")).not.toBeInTheDocument();
     expect(
       screen.getByRole("button", {
         name: "Needs Review: Ambiguous activity type",
@@ -55,11 +56,10 @@ describe("StatusIndicator", () => {
   it("shows the generic message when the provider supplied no reasons", () => {
     render(<StatusIndicator transaction={transaction()} />);
 
-    expect(screen.getByText("Newly imported &")).toBeInTheDocument();
-    expect(screen.getByText("Pending verification")).toBeInTheDocument();
+    expect(screen.getByText("Check that the details are correct.")).toBeInTheDocument();
     expect(
       screen.getByRole("button", {
-        name: "Needs Review: Newly imported & Pending verification",
+        name: "Needs Review: Check that the details are correct.",
       }),
     ).toBeInTheDocument();
   });
@@ -69,7 +69,7 @@ describe("StatusIndicator", () => {
 
     expect(
       screen.getByRole("button", {
-        name: "Newly imported & Pending verification",
+        name: "Needs Review: Check that the details are correct.",
       }),
     ).toBeInTheDocument();
   });

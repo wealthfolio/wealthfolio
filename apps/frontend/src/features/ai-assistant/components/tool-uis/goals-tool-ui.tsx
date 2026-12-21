@@ -276,7 +276,7 @@ function GoalCard({
           ) : (
             <Icons.Target className="text-muted-foreground h-4 w-4 flex-shrink-0" />
           )}
-          <span className="text-sm font-medium leading-tight">
+          <span className="text-sm leading-tight font-medium">
             {goal.title || t("ai:goals.untitled")}
           </span>
         </div>
@@ -284,7 +284,7 @@ function GoalCard({
           variant={goal.isAchieved ? "default" : "secondary"}
           className={cn("text-xs", goal.isAchieved && "bg-success text-success-foreground")}
         >
-          {goal.progressPercent.toFixed(0)}%
+          {formatting.formatPercent(goal.progressPercent / 100, { digits: 0 })}
         </Badge>
       </div>
 

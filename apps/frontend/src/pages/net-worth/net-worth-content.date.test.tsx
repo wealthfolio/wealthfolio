@@ -12,7 +12,12 @@ const intervalMocks = vi.hoisted(() => ({ period: "ALL" as "ALL" | "1M" | "YTD" 
 
 vi.mock("@/hooks/use-alternative-assets", () => queryMocks);
 vi.mock("@/hooks/use-portfolio-allocations", () => ({
-  usePortfolioAllocations: () => ({ allocations: undefined }),
+  usePortfolioAllocations: (scope: unknown) => ({
+    allocations: { assetClasses: { taxonomyId: "asset_classes", categories: [] }, scope },
+  }),
+}));
+vi.mock("@/hooks/use-health", () => ({
+  useHealthStatus: () => ({ data: undefined, isLoading: false }),
 }));
 vi.mock("@/hooks/use-platform", () => ({ useIsMobileViewport: () => false }));
 vi.mock("@/lib/net-worth-category-label", () => ({
@@ -27,19 +32,61 @@ vi.mock("@/components/dashboard-card", () => ({
   DashboardCard: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
 }));
 vi.mock("@/pages/dashboard/balance", () => ({ default: () => <div /> }));
+vi.mock("@/components/privacy-toggle", () => ({ PrivacyToggle: () => null }));
 vi.mock("@/pages/holdings/components/allocation-detail-sheet", () => ({
-  AllocationDetailSheet: () => null,
+  AllocationDetailSheet: ({
+    isOpen,
+    title,
+    accountFilter,
+  }: {
+    isOpen: boolean;
+    title?: string;
+    accountFilter: unknown;
+  }) => isOpen && <output data-testid="sheet">{JSON.stringify({ title, accountFilter })}</output>,
 }));
-vi.mock("./components/breakdown-table", () => ({ BreakdownTable: () => <div /> }));
+vi.mock("./components/breakdown-table", () => ({
+  BreakdownTable: ({ onSelect }: { onSelect: (selected: unknown) => void }) => (
+    <>
+      {[undefined, "acc-1"].map((accountId) => (
+        <button
+          key={accountId ?? "all"}
+          onClick={() =>
+            onSelect({
+              key: "investments",
+              category: "investments",
+              name: accountId ? "Roth IRA" : "Investments",
+              value: 100,
+              isInvestment: true,
+              accountId,
+            })
+          }
+        >
+          {accountId ?? "all-investments"}
+        </button>
+      ))}
+    </>
+  ),
+}));
 vi.mock("./components/category-detail-sheet", () => ({ CategoryDetailSheet: () => null }));
-vi.mock("./components/net-worth-attention", () => ({ NetWorthAttention: () => null }));
-vi.mock("./components/momentum-card", () => ({ MomentumCard: () => null }));
+vi.mock("./components/net-worth-attention", () => ({
+  NetWorthAttention: ({ hasIncompleteValuation }: { hasIncompleteValuation: boolean }) => (
+    <output data-testid="valuation-attention">{String(hasIncompleteValuation)}</output>
+  ),
+}));
+vi.mock("./components/momentum-card", () => ({
+  MomentumCard: ({ momentum }: { momentum: unknown }) => (
+    <output data-testid="momentum">{JSON.stringify(momentum)}</output>
+  ),
+}));
 vi.mock("./components/velocity-card", () => ({
   VelocityCard: ({ trailingYearMonthly }: { trailingYearMonthly?: number }) => (
     <span data-testid="trailing-average">{trailingYearMonthly ?? "none"}</span>
   ),
 }));
 vi.mock("./net-worth-chart", () => ({ NetWorthChart: () => null }));
+vi.mock("@/features/spending/components/date-period-picker", () => ({
+  DatePeriodPicker: () => <div>date-period-picker</div>,
+}));
 vi.mock("@wealthfolio/ui", async () => {
   const { getInitialIntervalData } =
     await import("@wealthfolio/ui/components/financial/interval-selector");
@@ -67,7 +114,16 @@ vi.mock("@wealthfolio/ui", async () => {
       formatDecimal: (value: number) =>
         new Intl.NumberFormat("en-US", { maximumFractionDigits: 1 }).format(value),
     }),
-    usePersistentState: () => useState(intervalMocks.period),
+    usePersistentState: (key: string, initial: unknown) =>
+      useState(() => {
+        const stored = localStorage.getItem(key);
+        return stored
+          ? JSON.parse(stored)
+          : key.endsWith("interval")
+            ? intervalMocks.period
+            : initial;
+      }),
+    useDateFormatting: () => ({ formatCalendarDate: () => "" }),
   };
 });
 vi.mock("@wealthfolio/ui/components/ui/icons", () => ({
@@ -101,15 +157,16 @@ function latestEnabledHistoryCalls(count: number) {
 
 describe("NetWorthContent current-date queries", () => {
   beforeEach(() => {
+    localStorage.clear();
     vi.useFakeTimers();
     vi.setSystemTime(new Date("2026-09-15T12:00:00+08:00"));
     settingsMock.timezone = "Asia/Shanghai";
     intervalMocks.period = "ALL";
     queryMocks.useNetWorth.mockReturnValue({
       data: {
-        netWorth: "100",
-        assets: { total: "100", breakdown: [] },
-        liabilities: { total: "0", breakdown: [] },
+        netWorth: 100,
+        assets: { total: 100, breakdown: [] },
+        liabilities: { total: 0, breakdown: [] },
         currency: "USD",
         staleAssets: [],
       },
@@ -122,9 +179,78 @@ describe("NetWorthContent current-date queries", () => {
 
   afterEach(() => {
     cleanup();
+    localStorage.clear();
     vi.clearAllTimers();
     vi.useRealTimers();
     vi.clearAllMocks();
+  });
+
+  it.each([
+    { current: "unavailable", history: "complete", attention: true },
+    { current: "partialUnpriced", history: "complete", attention: true },
+    { current: "complete", history: "unavailable", attention: true },
+    { current: "complete", history: "complete", attention: false },
+    { current: undefined, history: undefined, attention: false },
+  ])(
+    "routes current $current / historical $history valuation issues to the attention card",
+    ({ current, history, attention }) => {
+      queryMocks.useNetWorth.mockReturnValue({
+        data: {
+          netWorth: 100,
+          assets: { total: 100, breakdown: [] },
+          liabilities: { total: 0, breakdown: [] },
+          currency: "USD",
+          staleAssets: [],
+          valueStatus: current,
+        },
+        isLoading: false,
+      });
+      queryMocks.useNetWorthHistory.mockReturnValue({
+        data: [{ date: "2026-09-15", netWorth: 100, valueStatus: history }],
+        isLoading: false,
+      });
+      render(<NetWorthContent />);
+      expect(screen.getByTestId("valuation-attention")).toHaveTextContent(String(attention));
+      expect(screen.queryByText("common:valuation_incomplete")).not.toBeInTheDocument();
+      expect(screen.queryByText("common:valuation_history_incomplete")).not.toBeInTheDocument();
+    },
+  );
+
+  it("opens the holdings of the account selected, or of every account", () => {
+    render(<NetWorthContent />);
+    fireEvent.click(screen.getByText("acc-1"));
+    expect(JSON.parse(screen.getByTestId("sheet").textContent!)).toEqual({
+      title: "Roth IRA",
+      accountFilter: { type: "account", accountId: "acc-1" },
+    });
+    fireEvent.click(screen.getByText("all-investments"));
+    expect(JSON.parse(screen.getByTestId("sheet").textContent!)).toEqual({
+      accountFilter: { type: "all" },
+    });
+  });
+
+  it("keeps a calendar year's momentum separate from the extended prior-year history fetch", () => {
+    localStorage.setItem("dashboard-period", JSON.stringify({ kind: "year", year: 2025 }));
+    const history = [
+      { date: "2024-01-01", netWorth: 100 },
+      { date: "2024-12-31", netWorth: 200 },
+      { date: "2025-01-01", netWorth: 200 },
+      { date: "2025-12-31", netWorth: 200 },
+    ];
+    queryMocks.useNetWorthHistory.mockImplementation(({ startDate }) => ({
+      data: history.filter((point) => point.date >= startDate!),
+      isLoading: false,
+    }));
+    render(<NetWorthContent />);
+    expect(latestEnabledHistoryCalls(2)).toEqual([
+      { startDate: "2025-01-01", endDate: "2025-12-31", enabled: true },
+      { startDate: "2024-01-01", endDate: "2025-12-31", enabled: true },
+    ]);
+    expect(JSON.parse(screen.getByTestId("momentum").textContent!)).toMatchObject({
+      currentChange: 0,
+      priorChange: 100,
+      beatBy: -100,
+    });
   });
 
   it.each([
@@ -158,7 +284,7 @@ describe("NetWorthContent current-date queries", () => {
 
   it("uses the configured day when a new period is selected", () => {
     queryMocks.useNetWorthHistory.mockReturnValue({
-      data: [{ date: "2026-09-15", netWorth: "100" }],
+      data: [{ date: "2026-09-15", netWorth: 100 }],
       isLoading: false,
     });
     vi.setSystemTime(new Date("2026-09-15T16:30:00Z"));
@@ -168,6 +294,18 @@ describe("NetWorthContent current-date queries", () => {
       startDate: "2026-08-16",
       endDate: "2026-09-16",
     });
+  });
+
+  it("offers the period controls without history only for a custom period", () => {
+    localStorage.setItem(
+      "dashboard-period",
+      JSON.stringify({ kind: "month", monthKey: "2019-12" }),
+    );
+    render(<NetWorthContent />);
+    expect(screen.getByText("date-period-picker")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "1M" }));
+    expect(screen.queryByRole("button", { name: "1M" })).not.toBeInTheDocument();
+    expect(screen.queryByText("date-period-picker")).not.toBeInTheDocument();
   });
 
   it("clamps the rolling month at month end", () => {
@@ -204,7 +342,7 @@ describe("NetWorthContent current-date queries", () => {
       queryMocks.useNetWorthHistory.mockReturnValue({
         data: series.map((netWorth, index) => ({
           date: `2026-09-${10 + index}`,
-          netWorth: String(netWorth),
+          netWorth,
         })),
         isLoading: false,
       });
@@ -221,7 +359,7 @@ describe("NetWorthContent current-date queries", () => {
       queryMocks.useNetWorthHistory.mockReturnValue({
         data: series.map((netWorth, index) => ({
           date: `2026-09-${10 + index}`,
-          netWorth: String(netWorth),
+          netWorth,
         })),
         isLoading: false,
       });
@@ -240,8 +378,8 @@ describe("NetWorthContent current-date queries", () => {
       intervalMocks.period = "1M";
       queryMocks.useNetWorthHistory.mockImplementation(({ startDate }) => ({
         data: [
-          { date: startDate === "2026-08-15" ? startDate : start, netWorth: "100" },
-          { date: "2026-09-15", netWorth: "110" },
+          { date: startDate === "2026-08-15" ? startDate : start, netWorth: 100 },
+          { date: "2026-09-15", netWorth: 110 },
         ],
         isLoading: false,
       }));

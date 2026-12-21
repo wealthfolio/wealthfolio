@@ -2,6 +2,8 @@
 //! `projection_state` migration), windowed row writes, and the end-of-run
 //! commit of lot books, activity issues and consumed markers.
 
+mod holdings;
+
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
@@ -171,42 +173,122 @@ fn write_window_rows(conn: &mut SqliteConnection, window: PreparedWindow) -> Res
     Ok(())
 }
 
+fn load_markers(conn: &mut SqliteConnection) -> Result<Vec<ProjectionMarker>> {
+    let rows: Vec<MarkerRow> = diesel::sql_query(
+        "SELECT scope, dirty_from, version FROM projection_state WHERE dirty_from IS NOT NULL",
+    )
+    .load(conn)
+    .map_err(StorageError::from)?;
+    Ok(rows
+        .into_iter()
+        .map(|row| ProjectionMarker {
+            scope: MarkerScope::parse(&row.scope),
+            // A day the triggers could not date means "everything".
+            dirty_from: row
+                .dirty_from
+                .as_deref()
+                .and_then(parse_day)
+                .unwrap_or(GENESIS),
+            version: row.version,
+        })
+        .collect())
+}
+
+fn load_last_valued(conn: &mut SqliteConnection) -> Result<HashMap<String, NaiveDate>> {
+    let rows: Vec<LastValuedRow> = diesel::sql_query(
+        "SELECT account_id, MAX(valuation_date) AS day FROM daily_account_valuation \
+             GROUP BY account_id",
+    )
+    .load(conn)
+    .map_err(StorageError::from)?;
+    Ok(rows
+        .into_iter()
+        .filter_map(|row| Some((row.account_id, parse_day(&row.day)?)))
+        .collect())
+}
+
 #[async_trait]
 impl ProjectionStoreTrait for ProjectionStore {
+    fn holdings_read(
+        &self,
+        accounts: &[String],
+        day: NaiveDate,
+        detail_asset: Option<&str>,
+    ) -> Result<wealthfolio_core::portfolio::holdings::HoldingsRead> {
+        let mut conn = get_connection(&self.pool)?;
+        holdings::read(&mut conn, accounts, day, detail_asset)
+    }
+
+    async fn ensure_calculation_markers(
+        &self,
+        accounts: &[(String, NaiveDate)],
+    ) -> Result<Vec<ProjectionMarker>> {
+        let accounts = accounts.to_vec();
+        self.writer
+            .exec(move |conn: &mut SqliteConnection| {
+                let mut added = Vec::new();
+                for (account, from) in accounts {
+                    let existing: Option<MarkerRow> = diesel::sql_query(
+                        "SELECT scope, dirty_from, version FROM projection_state WHERE scope = ?",
+                    )
+                    .bind::<Text, _>(&account)
+                    .get_result(conn)
+                    .optional()
+                    .map_err(StorageError::from)?;
+                    if existing
+                        .as_ref()
+                        .is_some_and(|row| row.dirty_from.is_some())
+                    {
+                        diesel::sql_query(
+                            "UPDATE projection_state SET failed_version = NULL WHERE scope = ?",
+                        )
+                        .bind::<Text, _>(&account)
+                        .execute(conn)
+                        .map_err(StorageError::from)?;
+                        continue;
+                    }
+                    diesel::sql_query(INVALIDATE)
+                        .bind::<Text, _>(&account)
+                        .bind::<Text, _>(from.to_string())
+                        .execute(conn)
+                        .map_err(StorageError::from)?;
+                    let row: MarkerRow = diesel::sql_query(
+                        "SELECT scope, dirty_from, version FROM projection_state WHERE scope = ?",
+                    )
+                    .bind::<Text, _>(&account)
+                    .get_result(conn)
+                    .map_err(StorageError::from)?;
+                    added.push(ProjectionMarker {
+                        scope: MarkerScope::Account(account),
+                        dirty_from: from,
+                        version: row.version,
+                    });
+                }
+                Ok(added)
+            })
+            .await
+    }
+
+    async fn record_failed_calculations(&self, attempted: &[ProjectionMarker]) -> Result<()> {
+        let attempted = attempted.to_vec();
+        self.writer.exec(move |conn: &mut SqliteConnection| {
+            for marker in attempted {
+                diesel::sql_query("UPDATE projection_state SET failed_version = version WHERE scope = ? AND version = ? AND dirty_from IS NOT NULL")
+                    .bind::<Text, _>(marker.scope.key()).bind::<BigInt, _>(marker.version)
+                    .execute(conn).map_err(StorageError::from)?;
+            }
+            Ok(())
+        }).await
+    }
+
     fn pending_markers(&self) -> Result<Vec<ProjectionMarker>> {
         let mut conn = get_connection(&self.pool)?;
-        let rows: Vec<MarkerRow> = diesel::sql_query(
-            "SELECT scope, dirty_from, version FROM projection_state WHERE dirty_from IS NOT NULL",
-        )
-        .load(&mut conn)
-        .map_err(StorageError::from)?;
-        Ok(rows
-            .into_iter()
-            .map(|row| ProjectionMarker {
-                scope: MarkerScope::parse(&row.scope),
-                // A day the triggers could not date means "everything".
-                dirty_from: row
-                    .dirty_from
-                    .as_deref()
-                    .and_then(parse_day)
-                    .unwrap_or(GENESIS),
-                version: row.version,
-            })
-            .collect())
+        load_markers(&mut conn)
     }
 
     fn last_valued_days(&self) -> Result<HashMap<String, NaiveDate>> {
         let mut conn = get_connection(&self.pool)?;
-        let rows: Vec<LastValuedRow> = diesel::sql_query(
-            "SELECT account_id, MAX(valuation_date) AS day FROM daily_account_valuation \
-             GROUP BY account_id",
-        )
-        .load(&mut conn)
-        .map_err(StorageError::from)?;
-        Ok(rows
-            .into_iter()
-            .filter_map(|row| Some((row.account_id, parse_day(&row.day)?)))
-            .collect())
+        load_last_valued(&mut conn)
     }
 
     fn activity_issues(&self, account_ids: &[String]) -> Result<Vec<ActivityIssue>> {
@@ -292,6 +374,18 @@ impl ProjectionStoreTrait for ProjectionStore {
         let consumed = completion.consumed;
         self.writer
             .exec(move |conn: &mut SqliteConnection| {
+                use crate::schema::lot_disposals::dsl as d;
+                // A sale moved to another account keeps its row's id: clear
+                // every book's rows before any book writes its own.
+                for (account, since, _, _) in &books {
+                    diesel::delete(
+                        d::lot_disposals
+                            .filter(d::account_id.eq(account))
+                            .filter(d::disposal_date.ge(since)),
+                    )
+                    .execute(conn)
+                    .map_err(StorageError::from)?;
+                }
                 for (account, since, lots, disposals) in books {
                     {
                         use crate::schema::lots::dsl as l;
@@ -341,14 +435,6 @@ impl ProjectionStoreTrait for ProjectionStore {
                                 .map_err(StorageError::from)?;
                         }
                     }
-                    use crate::schema::lot_disposals::dsl as d;
-                    diesel::delete(
-                        d::lot_disposals
-                            .filter(d::account_id.eq(&account))
-                            .filter(d::disposal_date.ge(&since)),
-                    )
-                    .execute(conn)
-                    .map_err(StorageError::from)?;
                     let disposals = referentially_valid_disposals(conn, disposals, &account)?;
                     if !disposals.is_empty() {
                         diesel::insert_into(d::lot_disposals)
@@ -373,7 +459,7 @@ impl ProjectionStoreTrait for ProjectionStore {
                     // that change is not in the run, so the marker stays.
                     let statement = match marker.scope {
                         MarkerScope::Account(_) => {
-                            "UPDATE projection_state SET dirty_from = NULL \
+                            "UPDATE projection_state SET dirty_from = NULL, failed_version = NULL \
                              WHERE scope = ? AND version = ?"
                         }
                         _ => "DELETE FROM projection_state WHERE scope = ? AND version = ?",
@@ -412,7 +498,6 @@ mod tests {
 
     use chrono::{NaiveDate, Utc};
     use rust_decimal::Decimal;
-    use tempfile::tempdir;
     use wealthfolio_core::lots::{LotDisposal, LotRecord, LotRepositoryTrait};
     use wealthfolio_core::portfolio::economic_events::BasisStatus;
     use wealthfolio_core::portfolio::projection::{ActivityIssueKind, LotBook};
@@ -422,18 +507,20 @@ mod tests {
     };
 
     use super::*;
-    use crate::db::{create_pool, get_connection, run_migrations, write_actor::spawn_writer};
+    use crate::db::{
+        create_pool, get_connection, run_migrations, write_actor::spawn_writer, TestDir,
+    };
     use crate::lots::LotsRepository;
     use crate::portfolio::valuation::ValuationRepository;
     struct Db {
         pool: Arc<DbPool>,
         writer: WriteHandle,
-        _dir: tempfile::TempDir,
+        _dir: TestDir,
     }
 
     fn setup() -> Db {
         std::env::set_var("CONNECT_API_URL", "http://test.local");
-        let dir = tempdir().unwrap();
+        let dir = TestDir::new();
         let db_path = dir.path().join("test.db").to_string_lossy().to_string();
         run_migrations(&db_path).unwrap();
         let pool = create_pool(&db_path).unwrap();
@@ -493,7 +580,7 @@ mod tests {
             },
         );
         AccountStateSnapshot {
-            id: AccountStateSnapshot::stable_id("acc1", date(day)),
+            id: AccountStateSnapshot::calculated_id("acc1", date(day)),
             account_id: "acc1".to_string(),
             snapshot_date: date(day),
             currency: "USD".to_string(),
@@ -504,6 +591,7 @@ mod tests {
             net_contribution_base: Decimal::from(1500),
             cash_total_account_currency: Decimal::from(500),
             cash_total_base_currency: Decimal::from(500),
+            base_currency: Some("USD".into()),
             calculated_at: Utc::now().naive_utc(),
             source: SnapshotSource::Calculated,
         }
@@ -556,6 +644,8 @@ mod tests {
             realized_pnl: "80".to_string(),
             proceeds_base: "480".to_string(),
             cost_basis_base: "400".to_string(),
+            proceeds_base_known: Some(true),
+            cost_basis_base_known: Some(true),
             realized_pnl_base: "80".to_string(),
             currency: "USD".to_string(),
             base_currency: "USD".to_string(),
@@ -567,6 +657,17 @@ mod tests {
 
     fn valuation(day: u32, total: i64) -> DailyAccountValuation {
         DailyAccountValuation {
+            account_performance: Some(
+                wealthfolio_core::portfolio::valuation::AccountPerformanceDay {
+                    inflow: Decimal::new(12345, 2),
+                    outflow: Decimal::from(5),
+                    source: ExternalFlowSource::CashAmount,
+                    value_status: ValuationStatus::Unavailable,
+                    basis_status: BasisStatus::Unknown,
+                    net_contribution: Decimal::new(11845, 2),
+                    cost_basis: Decimal::new(120, 0),
+                },
+            ),
             id: format!("acc1_{}", date(day)),
             account_id: "acc1".to_string(),
             valuation_date: date(day),
@@ -922,13 +1023,58 @@ mod tests {
             .get_historical_valuations("acc1", None, None)
             .unwrap()
             .iter()
-            .map(|v| v.valuation_date)
+            .map(|v| {
+                assert_eq!(v.account_performance, valuation(1, 1).account_performance);
+                assert_eq!(v.value_status, ValuationStatus::Complete);
+                v.valuation_date
+            })
             .collect();
         assert_eq!(valued, vec![date(2), date(3), date(4), date(6)]);
+        let latest = valuations.get_latest_valuations(&["acc1".into()]).unwrap();
+        assert_eq!(latest[0].valuation_date, date(6));
+        assert_eq!(
+            latest[0].account_performance,
+            valuation(6, 1).account_performance
+        );
         assert_eq!(
             store.last_valued_days().unwrap().get("acc1"),
             Some(&date(6))
         );
+    }
+
+    #[tokio::test]
+    async fn holdings_read_captures_latest_valuation_dates_for_its_scope() {
+        let db = setup();
+        let store = ProjectionStore::new(db.pool.clone(), db.writer.clone());
+        store
+            .write_window(vec![window(2, None, &[2, 4])])
+            .await
+            .unwrap();
+        let mut other = window(3, None, &[3]);
+        other.account_id = "other".into();
+        other.snapshots = None;
+        for row in &mut other.valuations {
+            row.account_id = "other".into();
+            row.id = "other-valuation".into();
+        }
+        store.write_window(vec![other]).await.unwrap();
+
+        let read = store
+            .holdings_read(&["acc1".into(), "empty".into()], date(3), None)
+            .unwrap();
+        assert_eq!(read.last_valued, HashMap::from([("acc1".into(), date(4))]));
+        assert_eq!(
+            store
+                .holdings_read(&["other".into()], date(3), None)
+                .unwrap()
+                .last_valued,
+            HashMap::from([("other".into(), date(3))])
+        );
+        assert!(store
+            .holdings_read(&[], date(3), None)
+            .unwrap()
+            .last_valued
+            .is_empty());
     }
 
     #[tokio::test]
@@ -953,7 +1099,7 @@ mod tests {
             .map(|row| (row.snapshot_id, row.quantity))
             .collect()
         };
-        let id = |day: u32| AccountStateSnapshot::stable_id("acc1", date(day));
+        let id = |day: u32| AccountStateSnapshot::calculated_id("acc1", date(day));
 
         store
             .write_window(vec![window(2, None, &[2, 3, 4])])
@@ -974,6 +1120,504 @@ mod tests {
         let mut expected = vec![(id(2), "10".to_string()), (id(3), "7".to_string())];
         expected.sort();
         assert_eq!(positions(), expected);
+    }
+
+    #[tokio::test]
+    async fn issue_2487_manual_save_does_not_compare_against_calculated_sibling() {
+        use wealthfolio_core::portfolio::snapshot::{SnapshotService, SnapshotServiceTrait};
+        let db = setup();
+        sql(
+            &db,
+            "UPDATE accounts SET tracking_mode = 'HOLDINGS' WHERE id = 'acc1'",
+        );
+        let repository = Arc::new(SnapshotRepository::new(db.pool.clone(), db.writer.clone()));
+        let mut observed = snapshot(2, "1");
+        repository
+            .save_snapshots(std::slice::from_ref(&observed))
+            .await
+            .unwrap();
+        observed.source = SnapshotSource::ManualEntry;
+        observed.base_currency = None;
+        let service = SnapshotService::new(
+            Arc::new(std::sync::RwLock::new("UTC".into())),
+            Arc::new(crate::accounts::AccountRepository::new(
+                db.pool.clone(),
+                db.writer.clone(),
+            )),
+            repository.clone(),
+            Arc::new(crate::activities::ActivityRepository::new(
+                db.pool.clone(),
+                db.writer.clone(),
+            )),
+        );
+        service
+            .save_manual_snapshot("acc1", observed)
+            .await
+            .unwrap();
+        let rows = repository
+            .get_snapshots_by_account("acc1", None, None)
+            .unwrap();
+        assert_eq!(
+            rows.len(),
+            2,
+            "matching a calculation does not make a user observation redundant"
+        );
+        assert!(rows.iter().any(
+            |row| row.id == AccountStateSnapshot::stable_id("acc1", date(2))
+                && row.source == SnapshotSource::ManualEntry
+        ));
+    }
+
+    #[tokio::test]
+    async fn issue_2487_provenance_migration_preserves_observations_and_invalidates_calculations() {
+        use diesel::connection::SimpleConnection;
+        let db = setup();
+        let repository = SnapshotRepository::new(db.pool.clone(), db.writer.clone());
+        let mut observed = snapshot(2, "1");
+        observed.id = AccountStateSnapshot::stable_id("acc1", date(2));
+        observed.source = SnapshotSource::ManualEntry;
+        repository
+            .save_snapshots(std::slice::from_ref(&observed))
+            .await
+            .unwrap();
+        let mut conn = get_connection(&db.pool).unwrap();
+        conn.batch_execute(include_str!(
+            "../../../migrations/2026-11-06-000001_snapshot_basis_provenance/down.sql"
+        ))
+        .unwrap();
+        diesel::sql_query("UPDATE projection_state SET dirty_from = NULL")
+            .execute(&mut conn)
+            .unwrap();
+        conn.batch_execute(include_str!(
+            "../../../migrations/2026-11-06-000001_snapshot_basis_provenance/up.sql"
+        ))
+        .unwrap();
+        drop(conn);
+        let rows = repository
+            .get_snapshots_by_account("acc1", None, None)
+            .unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].id, observed.id);
+        assert_eq!(rows[0].positions, observed.positions);
+        assert_eq!(rows[0].base_currency, None);
+        let store = ProjectionStore::new(db.pool.clone(), db.writer.clone());
+        assert!(store
+            .pending_markers()
+            .unwrap()
+            .iter()
+            .any(|marker| marker.scope == MarkerScope::All && marker.dirty_from == GENESIS));
+    }
+
+    #[tokio::test]
+    async fn issue_2487_recalculation_preserves_observed_snapshot_on_the_same_day() {
+        let db = setup();
+        let repository = SnapshotRepository::new(db.pool.clone(), db.writer.clone());
+        let store = ProjectionStore::new(db.pool.clone(), db.writer.clone());
+        let mut observed = snapshot(2, "1");
+        observed.id = AccountStateSnapshot::stable_id("acc1", date(2));
+        observed.source = SnapshotSource::ManualEntry;
+        observed.base_currency = None;
+        observed.positions.get_mut("AAPL").unwrap().total_cost_basis = Decimal::from(120);
+        repository
+            .save_snapshots(&[observed.clone()])
+            .await
+            .unwrap();
+        for _ in 0..2 {
+            store
+                .write_window(vec![window(2, None, &[2])])
+                .await
+                .unwrap();
+            let snapshots = repository
+                .get_snapshots_by_account("acc1", None, None)
+                .unwrap();
+            assert_eq!(
+                snapshots.len(),
+                2,
+                "a calculated row must not replace the user's observed row"
+            );
+            assert!(snapshots.iter().any(|s| s.id == observed.id
+                && s.source == SnapshotSource::ManualEntry
+                && s.positions["AAPL"].total_cost_basis == Decimal::from(120)));
+        }
+        for mode in ["HOLDINGS", "TRANSACTIONS", "HOLDINGS"] {
+            sql(
+                &db,
+                &format!("UPDATE accounts SET tracking_mode = '{mode}' WHERE id = 'acc1'"),
+            );
+            let read = store
+                .holdings_read(&["acc1".into()], date(2), None)
+                .unwrap();
+            let selected = &read.snapshots["acc1"];
+            assert_eq!(
+                selected.positions["AAPL"].total_cost_basis,
+                Decimal::from(if mode == "HOLDINGS" { 120 } else { 1000 })
+            );
+            assert_eq!(
+                selected.source == SnapshotSource::Calculated,
+                mode == "TRANSACTIONS"
+            );
+        }
+        repository
+            .delete_snapshot_for_account_by_id("acc1", &observed.id)
+            .await
+            .unwrap();
+        let remaining = repository
+            .get_snapshots_by_account("acc1", None, None)
+            .unwrap();
+        assert_eq!(remaining.len(), 1);
+        assert_eq!(remaining[0].source, SnapshotSource::Calculated);
+        assert_eq!(
+            remaining[0].id,
+            AccountStateSnapshot::calculated_id("acc1", date(2))
+        );
+    }
+
+    #[tokio::test]
+    async fn issue_2487_refold_fence_preserves_edits_before_and_after_fact_capture() {
+        for edit in ["none", "before", "after"] {
+            let db = setup();
+            let store = ProjectionStore::new(db.pool.clone(), db.writer.clone());
+            store
+                .complete_run(RunCompletion {
+                    consumed: store.pending_markers().unwrap(),
+                    ..Default::default()
+                })
+                .await
+                .unwrap();
+            let captured = store.pending_markers().unwrap();
+            assert!(captured.is_empty());
+            if edit == "before" {
+                store
+                    .invalidate(MarkerScope::Account("acc1".into()), date(2))
+                    .await
+                    .unwrap();
+            }
+            let fenced = store
+                .ensure_calculation_markers(&[("acc1".into(), date(2))])
+                .await
+                .unwrap();
+            assert_eq!(fenced.len(), usize::from(edit != "before"));
+            if edit == "after" {
+                store
+                    .invalidate(MarkerScope::Account("acc1".into()), date(3))
+                    .await
+                    .unwrap();
+            }
+            store
+                .complete_run(RunCompletion {
+                    consumed: captured.into_iter().chain(fenced).collect(),
+                    ..Default::default()
+                })
+                .await
+                .unwrap();
+            assert_eq!(
+                store.pending_markers().unwrap().is_empty(),
+                edit == "none",
+                "{edit}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn failed_calculation_status_is_versioned_and_cleared_on_retry() {
+        let db = setup();
+        let store = ProjectionStore::new(db.pool.clone(), db.writer.clone());
+        let account = MarkerScope::Account("acc1".into());
+        let captured = store
+            .pending_markers()
+            .unwrap()
+            .into_iter()
+            .find(|marker| marker.scope == account)
+            .unwrap();
+        store.invalidate(account.clone(), date(2)).await.unwrap();
+        store.record_failed_calculations(&[captured]).await.unwrap();
+        assert!(
+            store
+                .holdings_read(&["acc1".into()], date(2), None)
+                .unwrap()
+                .failed_accounts
+                .is_empty(),
+            "a newer edit must not inherit an obsolete failure"
+        );
+        let current = store
+            .pending_markers()
+            .unwrap()
+            .into_iter()
+            .find(|marker| marker.scope == account)
+            .unwrap();
+        store
+            .record_failed_calculations(std::slice::from_ref(&current))
+            .await
+            .unwrap();
+        assert!(store
+            .holdings_read(&["acc1".into()], date(2), None)
+            .unwrap()
+            .failed_accounts
+            .contains("acc1"));
+        store
+            .ensure_calculation_markers(&[("acc1".into(), date(2))])
+            .await
+            .unwrap();
+        assert!(store
+            .holdings_read(&["acc1".into()], date(2), None)
+            .unwrap()
+            .failed_accounts
+            .is_empty());
+        store.record_failed_calculations(&[current]).await.unwrap();
+        sql(
+            &db,
+            "UPDATE activities SET notes = 'edited' WHERE account_id = 'acc1'",
+        );
+        assert!(
+            store
+                .holdings_read(&["acc1".into()], date(2), None)
+                .unwrap()
+                .failed_accounts
+                .is_empty(),
+            "existing triggers invalidate the failed version without a new trigger"
+        );
+    }
+
+    #[tokio::test]
+    async fn out_of_policy_snapshot_is_unavailable_even_with_pending_markers() {
+        let db = setup();
+        let store = ProjectionStore::new(db.pool.clone(), db.writer.clone());
+        store
+            .write_window(vec![window(2, None, &[2])])
+            .await
+            .unwrap();
+        sql(
+            &db,
+            "UPDATE holdings_snapshots SET snapshot_date = '0024-01-02' WHERE account_id = 'acc1'",
+        );
+        let read = store
+            .holdings_read(&["acc1".into()], date(2), None)
+            .unwrap();
+        assert_eq!(
+            read.unavailable_reason("acc1"),
+            Some("ACCOUNTING_UNAVAILABLE")
+        );
+        assert!(!read.snapshots.contains_key("acc1"));
+    }
+
+    #[tokio::test]
+    async fn issue_2487_existing_dirty_fence_does_not_change_captured_versions() {
+        let db = setup();
+        let store = ProjectionStore::new(db.pool.clone(), db.writer.clone());
+        store
+            .invalidate(MarkerScope::Account("acc1".into()), date(2))
+            .await
+            .unwrap();
+        let captured = store.pending_markers().unwrap();
+        assert!(store
+            .ensure_calculation_markers(&[("acc1".into(), date(2))])
+            .await
+            .unwrap()
+            .is_empty());
+        assert_eq!(store.pending_markers().unwrap(), captured);
+        store
+            .complete_run(RunCompletion {
+                consumed: captured,
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+        assert!(store.pending_markers().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn issue_2487_failed_final_transaction_keeps_snapshot_read_pending() {
+        let db = setup();
+        let store = ProjectionStore::new(db.pool.clone(), db.writer.clone());
+        store
+            .complete_run(RunCompletion {
+                consumed: store.pending_markers().unwrap(),
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+        let fenced = store
+            .ensure_calculation_markers(&[("acc1".into(), date(2))])
+            .await
+            .unwrap();
+        store
+            .write_window(vec![window(2, None, &[2])])
+            .await
+            .unwrap();
+        sql(&db, "CREATE TRIGGER fail_issue2487_completion BEFORE UPDATE OF dirty_from ON projection_state WHEN NEW.dirty_from IS NULL BEGIN SELECT RAISE(ABORT, 'injected completion failure'); END");
+        assert!(store
+            .complete_run(RunCompletion {
+                consumed: fenced,
+                ..Default::default()
+            })
+            .await
+            .is_err());
+        let read = store
+            .holdings_read(&["acc1".into()], date(2), None)
+            .unwrap();
+        assert!(read.position_pending("acc1", date(2)));
+        assert!(read.snapshots.contains_key("acc1"));
+        assert!(read
+            .markers
+            .iter()
+            .any(|m| m.scope == MarkerScope::Account("acc1".into())));
+    }
+
+    #[tokio::test]
+    async fn issue_2487_corrupt_selected_snapshot_is_isolated_from_healthy_peer() {
+        let db = setup();
+        sql(&db, "INSERT INTO accounts (id, name, account_type, currency, is_default, is_active, created_at, updated_at, tracking_mode, is_archived) VALUES ('acc2', 'Peer', 'SECURITIES', 'USD', 0, 1, datetime('now'), datetime('now'), 'TRANSACTIONS', 0)");
+        let store = ProjectionStore::new(db.pool.clone(), db.writer.clone());
+        let first = snapshot(2, "1");
+        let mut peer = first.clone();
+        peer.id = AccountStateSnapshot::stable_id("acc2", date(2));
+        peer.account_id = "acc2".into();
+        let mut peer_window = window(2, None, &[2]);
+        peer_window.account_id = "acc2".into();
+        peer_window.snapshots = Some(vec![peer]);
+        store
+            .write_window(vec![window(2, None, &[2]), peer_window])
+            .await
+            .unwrap();
+        sql(
+            &db,
+            "UPDATE holdings_snapshots SET positions = 'invalid-json' WHERE account_id = 'acc1'",
+        );
+        let read = store
+            .holdings_read(&["acc1".into(), "acc2".into()], date(2), None)
+            .unwrap();
+        assert!(read.unavailable_accounts.contains("acc1"));
+        assert!(!read.unavailable_accounts.contains("acc2"));
+        assert!(read.snapshots.contains_key("acc2"));
+        assert!(!read.snapshots.contains_key("acc1"));
+    }
+
+    #[tokio::test]
+    async fn issue_2487_a_read_transaction_can_observe_unpublished_history_windows() {
+        #[derive(QueryableByName)]
+        struct Costs {
+            #[diesel(sql_type = Text)]
+            snapshot_cost: String,
+            #[diesel(sql_type = Text)]
+            lot_cost: String,
+        }
+
+        let db = setup();
+        let store = ProjectionStore::new(db.pool.clone(), db.writer.clone());
+        let mut original = lot("lot-1");
+        original.original_quantity = "1".into();
+        original.remaining_quantity = "1".into();
+        original.original_cost_basis = "100".into();
+        original.remaining_cost_basis = "100".into();
+        original.original_cost_basis_base = "100".into();
+        original.remaining_cost_basis_base = "100".into();
+        let commit = |lot: LotRecord| RunCompletion {
+            lot_books: vec![LotBook {
+                account_id: "acc1".into(),
+                since: GENESIS,
+                lots: vec![lot],
+                disposals: Vec::new(),
+            }],
+            ..RunCompletion::default()
+        };
+        store.complete_run(commit(original.clone())).await.unwrap();
+
+        let mut updated = snapshot(2, "2");
+        let position = updated.positions.get_mut("AAPL").unwrap();
+        position.average_cost = Decimal::from(120);
+        position.total_cost_basis = Decimal::from(240);
+        let mut rows = window(2, None, &[]);
+        rows.snapshots = Some(vec![updated]);
+        store.write_window(vec![rows]).await.unwrap();
+
+        let read = || {
+            let mut conn = get_connection(&db.pool).unwrap();
+            conn.transaction::<Costs, diesel::result::Error, _>(|conn| {
+                diesel::sql_query(
+                    "SELECT sp.total_cost_basis AS snapshot_cost, l.remaining_cost_basis_base AS lot_cost \
+                     FROM snapshot_positions sp JOIN lots l ON l.asset_id = sp.asset_id \
+                     WHERE l.id = 'lot-1'",
+                ).get_result(conn)
+            }).unwrap()
+        };
+        // Both writes are real SQLite transactions. A consistent reader still
+        // sees different calculation editions between the two publication jobs.
+        let between = read();
+        assert_eq!(
+            (between.snapshot_cost.as_str(), between.lot_cost.as_str()),
+            ("240", "100")
+        );
+
+        let mut completed = original;
+        completed.original_quantity = "2".into();
+        completed.cost_per_unit = "120".into();
+        completed.original_cost_basis = "240".into();
+        completed.original_cost_basis_base = "240".into();
+        completed.remaining_quantity = "2".into();
+        completed.remaining_cost_basis = "240".into();
+        completed.remaining_cost_basis_base = "240".into();
+        store.complete_run(commit(completed)).await.unwrap();
+        let after = read();
+        assert_eq!(
+            (after.snapshot_cost.as_str(), after.lot_cost.as_str()),
+            ("240", "240")
+        );
+    }
+
+    #[tokio::test]
+    async fn issue_2487_fact_deletion_changes_lot_books_before_recalculation() {
+        #[derive(QueryableByName)]
+        struct Counts {
+            #[diesel(sql_type = diesel::sql_types::BigInt)]
+            lots: i64,
+            #[diesel(sql_type = diesel::sql_types::BigInt)]
+            disposals: i64,
+        }
+
+        for deleted in ["buy-1", "sell-1"] {
+            let db = setup();
+            sql(&db, "INSERT INTO activities (id, account_id, activity_type, status, activity_date, currency, is_user_modified, needs_review, created_at, updated_at) VALUES ('buy-1', 'acc1', 'BUY', 'POSTED', '2025-01-02T00:00:00Z', 'USD', 0, 0, datetime('now'), datetime('now'))");
+            let store = ProjectionStore::new(db.pool.clone(), db.writer.clone());
+            let mut open = lot("lot-1");
+            open.open_activity_id = Some("buy-1".into());
+            open.remaining_quantity = "6".into();
+            open.remaining_cost_basis = "600".into();
+            open.remaining_cost_basis_base = "600".into();
+            store
+                .write_window(vec![window(2, None, &[2])])
+                .await
+                .unwrap();
+            store
+                .complete_run(RunCompletion {
+                    lot_books: vec![LotBook {
+                        account_id: "acc1".into(),
+                        since: GENESIS,
+                        lots: vec![open],
+                        disposals: vec![disposal("disposal-1")],
+                    }],
+                    ..RunCompletion::default()
+                })
+                .await
+                .unwrap();
+            let count = || {
+                let mut conn = get_connection(&db.pool).unwrap();
+                diesel::sql_query("SELECT (SELECT count(*) FROM lots) AS lots, (SELECT count(*) FROM lot_disposals) AS disposals")
+                    .get_result::<Counts>(&mut conn).unwrap()
+            };
+            let before = count();
+            assert_eq!((before.lots, before.disposals), (1, 1));
+
+            // No coordinator job runs: foreign keys alone change these records.
+            sql(
+                &db,
+                &format!("DELETE FROM activities WHERE id = '{deleted}'"),
+            );
+            let after = count();
+            assert_eq!(
+                (after.lots, after.disposals),
+                if deleted == "buy-1" { (0, 0) } else { (1, 0) }
+            );
+        }
     }
 
     #[tokio::test]
@@ -1040,6 +1684,12 @@ mod tests {
                         activity_id: "sell-1".to_string(),
                         kind: ActivityIssueKind::Oversold,
                         message: "oversold".to_string(),
+                        reason: Some(
+                            serde_json::from_value(serde_json::json!({
+                            "code": "INSUFFICIENT_QUANTITY",
+                            "params": { "action": "SELL", "asset": "aapl", "requested": "15", "held": "10", "excess": "5" }
+                        })).expect("activity reason fixture"),
+                        ),
                     }],
                 )],
                 consumed: seen.clone(),
@@ -1053,6 +1703,12 @@ mod tests {
                 activity_id: "sell-1".to_string(),
                 kind: ActivityIssueKind::Oversold,
                 message: "oversold".to_string(),
+                reason: Some(
+                    serde_json::from_value(serde_json::json!({
+                            "code": "INSUFFICIENT_QUANTITY",
+                            "params": { "action": "SELL", "asset": "aapl", "requested": "15", "held": "10", "excess": "5" }
+                        })).expect("activity reason fixture")
+                ),
             }]
         );
 
@@ -1106,6 +1762,67 @@ mod tests {
             Some("2025-01-04"),
             "a write after the run read the marker keeps it"
         );
+    }
+
+    /// #2764: moving a buy and its sale to another account keeps their ids, so
+    /// the receiving account's sale row must not meet the sending account's
+    /// old one, whichever of the two books is written first.
+    #[tokio::test]
+    async fn a_sale_moved_to_another_account_leaves_no_row_behind() {
+        for receiver_first in [true, false] {
+            let db = setup();
+            sql(
+                &db,
+                "INSERT INTO accounts (id, name, account_type, currency, is_default, is_active) \
+                 VALUES ('acc2', 'Second', 'SECURITIES', 'USD', 0, 1)",
+            );
+            let store = ProjectionStore::new(db.pool.clone(), db.writer.clone());
+            let lots = LotsRepository::new(db.pool.clone(), db.writer.clone());
+            let book = |account: &str, holds: bool| LotBook {
+                account_id: account.to_string(),
+                since: GENESIS,
+                lots: holds
+                    .then(|| LotRecord {
+                        account_id: account.to_string(),
+                        ..lot("lot-1")
+                    })
+                    .into_iter()
+                    .collect(),
+                disposals: holds
+                    .then(|| LotDisposal {
+                        account_id: account.to_string(),
+                        ..disposal("d-1")
+                    })
+                    .into_iter()
+                    .collect(),
+            };
+            store
+                .complete_run(RunCompletion {
+                    lot_books: vec![book("acc1", true)],
+                    ..RunCompletion::default()
+                })
+                .await
+                .unwrap();
+
+            let mut moved = vec![book("acc1", false), book("acc2", true)];
+            if receiver_first {
+                moved.reverse();
+            }
+            store
+                .complete_run(RunCompletion {
+                    lot_books: moved,
+                    ..RunCompletion::default()
+                })
+                .await
+                .unwrap();
+
+            for (account, expected) in [("acc1", 0), ("acc2", 1)] {
+                let stored = lots.get_lot_disposals_for_account(account).await.unwrap();
+                assert_eq!(stored.len(), expected, "{account}");
+                let held = lots.get_all_lots_for_account(account).await.unwrap();
+                assert_eq!(held.len(), expected, "{account}");
+            }
+        }
     }
 
     #[tokio::test]
@@ -1662,6 +2379,273 @@ mod tests {
             .unwrap();
         assert_eq!(rows, vec!["sell-1"]);
         assert!(!wealthfolio_core::sync::APP_SYNC_TABLES.contains(&"projection_state"));
+    }
+
+    #[tokio::test]
+    async fn the_cost_rule_migration_marks_accounts_from_their_first_degraded_day() {
+        use diesel::connection::SimpleConnection;
+        let db = setup();
+        sql(
+            &db,
+            "INSERT INTO accounts (id, name, account_type, currency, is_default, is_active, \
+             created_at, updated_at, tracking_mode, is_archived) \
+             VALUES ('acc2', 'Complete', 'SECURITIES', 'USD', 0, 1, datetime('now'), datetime('now'), 'TRANSACTIONS', 0), \
+                    ('acc3', 'Already dirty', 'SECURITIES', 'USD', 0, 1, datetime('now'), datetime('now'), 'TRANSACTIONS', 0), \
+                    ('acc4', 'Archived', 'SECURITIES', 'USD', 0, 1, datetime('now'), datetime('now'), 'HOLDINGS', 1)",
+        );
+        consume_all(&db).await;
+        // acc3 is already waiting from an earlier day than its degraded one.
+        sql(
+            &db,
+            "UPDATE activities SET account_id = 'acc3', activity_date = '2025-01-03T00:00:00Z' WHERE id = 'sell-1'",
+        );
+        let waiting = dirty(&db, "acc3").unwrap();
+        for (account, day, status) in [
+            ("acc1", 2, "COMPLETE"),
+            ("acc1", 4, "UNAVAILABLE"),
+            ("acc1", 3, "PARTIAL_UNPRICED"),
+            ("acc2", 2, "COMPLETE"),
+            ("acc3", 6, "PARTIAL_UNPRICED"),
+            // An archived account is not valued, and a row whose account is
+            // gone names nothing to value.
+            ("acc4", 2, "PARTIAL_UNPRICED"),
+            ("gone", 2, "PARTIAL_UNPRICED"),
+        ] {
+            sql(
+                &db,
+                &format!(
+                    "INSERT INTO daily_account_valuation (id, account_id, valuation_date, \
+                     account_currency, base_currency, fx_rate_to_base, cash_balance, \
+                     investment_market_value, total_value, cost_basis, net_contribution, \
+                     external_flow_source_base, value_status_base, basis_status_base) \
+                     VALUES ('{account}-{day}', '{account}', '2025-01-0{day}', 'USD', 'USD', '1', \
+                     '0', '0', '0', '0', '0', 'NO_FLOW', '{status}', 'COMPLETE')"
+                ),
+            );
+        }
+
+        let mut conn = get_connection(&db.pool).unwrap();
+        // This historical migration reads the portfolio status under its original name.
+        conn.batch_execute(include_str!(
+            "../../../migrations/2026-12-15-000001_account_performance/down.sql"
+        ))
+        .unwrap();
+        conn.batch_execute(include_str!(
+            "../../../migrations/2026-11-23-000001_revalue_unquoted_positions/up.sql"
+        ))
+        .unwrap();
+
+        assert_eq!(dirty(&db, "acc1").as_deref(), Some("2025-01-03"));
+        assert_eq!(dirty(&db, "acc2"), None);
+        assert_eq!(dirty(&db, "acc3"), Some(waiting));
+        assert_eq!(dirty(&db, "acc4"), None);
+        assert_eq!(marker(&db, "gone"), None);
+        assert_eq!(dirty(&db, "@all"), None);
+    }
+
+    #[tokio::test]
+    async fn the_same_instant_ordering_migration_marks_accounts_with_shared_timestamps() {
+        use diesel::connection::SimpleConnection;
+        let db = setup();
+        sql(
+            &db,
+            "INSERT INTO accounts (id, name, account_type, currency, is_default, is_active, \
+             created_at, updated_at, tracking_mode, is_archived) \
+             VALUES ('acc-shared', 'Shared', 'SECURITIES', 'USD', 0, 1, datetime('now'), datetime('now'), 'TRANSACTIONS', 0), \
+                    ('acc-distinct', 'Distinct', 'SECURITIES', 'USD', 0, 1, datetime('now'), datetime('now'), 'TRANSACTIONS', 0), \
+                    ('acc-draft', 'Draft', 'SECURITIES', 'USD', 0, 1, datetime('now'), datetime('now'), 'TRANSACTIONS', 0), \
+                    ('acc-earlier', 'Earlier dirty', 'SECURITIES', 'USD', 0, 1, datetime('now'), datetime('now'), 'TRANSACTIONS', 0), \
+                    ('acc-archived', 'Archived', 'SECURITIES', 'USD', 0, 1, datetime('now'), datetime('now'), 'TRANSACTIONS', 1)",
+        );
+        for (id, account, date, status) in [
+            ("s1", "acc-shared", "2026-11-25T00:00:00+00:00", "POSTED"),
+            ("s2", "acc-shared", "2026-11-25T00:00:00+00:00", "POSTED"),
+            ("s3", "acc-shared", "2026-11-28T00:00:00+00:00", "POSTED"),
+            ("s4", "acc-shared", "2026-11-28T00:00:00+00:00", "POSTED"),
+            ("d1", "acc-distinct", "2026-11-25T14:00:00+00:00", "POSTED"),
+            ("d2", "acc-distinct", "2026-11-25T15:00:00+00:00", "POSTED"),
+            ("dr1", "acc-draft", "2026-11-25T00:00:00+00:00", "POSTED"),
+            ("dr2", "acc-draft", "2026-11-25T00:00:00+00:00", "DRAFT"),
+            ("e1", "acc-earlier", "2026-11-25T00:00:00+00:00", "POSTED"),
+            ("e2", "acc-earlier", "2026-11-25T00:00:00+00:00", "POSTED"),
+            ("a1", "acc-archived", "2026-11-25T00:00:00+00:00", "POSTED"),
+            ("a2", "acc-archived", "2026-11-25T00:00:00+00:00", "POSTED"),
+        ] {
+            sql(
+                &db,
+                &format!(
+                    "INSERT INTO activities (id, account_id, asset_id, activity_type, activity_date, \
+                     quantity, unit_price, currency, fee, amount, status, created_at, updated_at) \
+                     VALUES ('{id}', '{account}', NULL, 'DEPOSIT', '{date}', 0, 0, 'USD', 0, 100, '{status}', \
+                     datetime('now'), datetime('now'))"
+                ),
+            );
+        }
+        consume_all(&db).await;
+        // acc-earlier is already waiting from an earlier date than its shared timestamp.
+        sql(
+            &db,
+            "INSERT INTO projection_state (scope, dirty_from, version) VALUES ('acc-earlier', '2026-01-01', 1) \
+             ON CONFLICT (scope) DO UPDATE SET dirty_from = '2026-01-01', version = version + 1",
+        );
+
+        let mut conn = get_connection(&db.pool).unwrap();
+        conn.batch_execute(include_str!(
+            "../../../migrations/2026-12-02-000001_reproject_same_instant_activities/up.sql"
+        ))
+        .unwrap();
+
+        assert_eq!(dirty(&db, "acc-shared").as_deref(), Some("2026-11-24"));
+        assert_eq!(dirty(&db, "acc-distinct"), None);
+        assert_eq!(dirty(&db, "acc-draft"), None);
+        assert_eq!(dirty(&db, "acc-earlier").as_deref(), Some("2026-01-01"));
+        assert_eq!(dirty(&db, "acc-archived"), None);
+    }
+
+    #[tokio::test]
+    async fn the_historical_broker_date_backfill_normalizes_unmodified_non_crypto_rows_only() {
+        use diesel::sql_types::Text;
+        use diesel::{QueryableByName, RunQueryDsl};
+
+        #[derive(QueryableByName)]
+        struct ActivityDateRow {
+            #[diesel(sql_type = Text)]
+            id: String,
+            #[diesel(sql_type = Text)]
+            activity_date: String,
+        }
+
+        let db = setup();
+        // Reset the one-time completion marker set during `setup()` so this
+        // test simulates upgrading an existing pre-backfill database.
+        sql(
+            &db,
+            "DELETE FROM app_settings WHERE setting_key = 'migration.synced_utc_midnight_backfill_v1'",
+        );
+        sql(
+            &db,
+            "INSERT INTO app_settings (setting_key, setting_value) VALUES ('timezone', 'America/New_York') \
+             ON CONFLICT (setting_key) DO UPDATE SET setting_value = excluded.setting_value",
+        );
+        sql(
+            &db,
+            "INSERT INTO accounts (id, name, account_type, currency, is_default, is_active, \
+             created_at, updated_at, tracking_mode, is_archived) \
+             VALUES ('acc-schwab', 'Schwab', 'SECURITIES', 'USD', 0, 1, datetime('now'), datetime('now'), 'TRANSACTIONS', 0), \
+                    ('acc-crypto', 'Coinbase', 'CRYPTOCURRENCY', 'USD', 0, 1, datetime('now'), datetime('now'), 'TRANSACTIONS', 0)",
+        );
+        sql(
+            &db,
+            "INSERT INTO assets (id, kind, instrument_type, instrument_symbol, quote_ccy, quote_mode, is_active, created_at, updated_at) \
+             VALUES ('asset-btc', 'INVESTMENT', 'CRYPTO', 'BTC', 'USD', 'MARKET', 1, datetime('now'), datetime('now'))",
+        );
+        for (id, account, asset, date, source_system, user_modified) in [
+            (
+                "schwab-est",
+                "acc-schwab",
+                "NULL",
+                "2026-11-25T00:00:00+00:00",
+                "'SNAPTRADE'",
+                0,
+            ),
+            (
+                "schwab-edt",
+                "acc-schwab",
+                "NULL",
+                "2026-07-15T00:00:00+00:00",
+                "'SNAPTRADE'",
+                0,
+            ),
+            (
+                "schwab-intraday",
+                "acc-schwab",
+                "NULL",
+                "2026-11-25T14:32:10+00:00",
+                "'SNAPTRADE'",
+                0,
+            ),
+            (
+                "schwab-edited",
+                "acc-schwab",
+                "NULL",
+                "2026-11-25T00:00:00+00:00",
+                "'SNAPTRADE'",
+                1,
+            ),
+            (
+                "schwab-btc",
+                "acc-schwab",
+                "'asset-btc'",
+                "2026-11-25T00:00:00+00:00",
+                "'SNAPTRADE'",
+                0,
+            ),
+            (
+                "manual-row",
+                "acc-schwab",
+                "NULL",
+                "2026-11-25T00:00:00+00:00",
+                "'MANUAL'",
+                0,
+            ),
+            (
+                "csv-row",
+                "acc-schwab",
+                "NULL",
+                "2026-11-25T00:00:00+00:00",
+                "'CSV'",
+                0,
+            ),
+            (
+                "crypto-acc-row",
+                "acc-crypto",
+                "NULL",
+                "2026-11-25T00:00:00+00:00",
+                "'SNAPTRADE'",
+                0,
+            ),
+        ] {
+            sql(
+                &db,
+                &format!(
+                    "INSERT INTO activities (id, account_id, asset_id, activity_type, activity_date, \
+                     quantity, unit_price, currency, fee, amount, status, source_system, is_user_modified, \
+                     created_at, updated_at) \
+                     VALUES ('{id}', '{account}', {asset}, 'DEPOSIT', '{date}', 0, 0, 'USD', 0, 100, \
+                     'POSTED', {source_system}, {user_modified}, datetime('now'), datetime('now'))"
+                ),
+            );
+        }
+        consume_all(&db).await;
+
+        let mut conn = get_connection(&db.pool).unwrap();
+        let updated = crate::db::backfill_synced_utc_midnight_dates(&mut conn).unwrap();
+        assert_eq!(updated, 2);
+
+        let rows: std::collections::HashMap<String, String> = diesel::sql_query(
+            "SELECT id, activity_date FROM activities WHERE account_id IN ('acc-schwab', 'acc-crypto')",
+        )
+        .load::<ActivityDateRow>(&mut conn)
+        .unwrap()
+        .into_iter()
+        .map(|row| (row.id, row.activity_date))
+        .collect();
+
+        assert_eq!(rows["schwab-est"], "2026-11-25T05:00:00+00:00");
+        assert_eq!(rows["schwab-edt"], "2026-07-15T04:00:00+00:00");
+        assert_eq!(rows["schwab-intraday"], "2026-11-25T14:32:10+00:00");
+        assert_eq!(rows["schwab-edited"], "2026-11-25T00:00:00+00:00");
+        assert_eq!(rows["schwab-btc"], "2026-11-25T00:00:00+00:00");
+        assert_eq!(rows["manual-row"], "2026-11-25T00:00:00+00:00");
+        assert_eq!(rows["csv-row"], "2026-11-25T00:00:00+00:00");
+        assert_eq!(rows["crypto-acc-row"], "2026-11-25T00:00:00+00:00");
+        // Updating activity_date fires `projection_activity_update` for the affected account.
+        assert_eq!(dirty(&db, "acc-schwab").as_deref(), Some("2026-07-14"));
+        assert_eq!(dirty(&db, "acc-crypto"), None);
+
+        // Second run is a no-op (idempotent).
+        let second = crate::db::backfill_synced_utc_midnight_dates(&mut conn).unwrap();
+        assert_eq!(second, 0);
     }
 
     #[tokio::test]

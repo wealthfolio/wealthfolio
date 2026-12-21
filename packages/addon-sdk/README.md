@@ -496,7 +496,7 @@ export function FeesPage({ ctx }: FeesPageProps) {
                 <div>
                   <p className="font-medium">{activity.activityType}</p>
                   <p className="text-sm text-gray-600">
-                    {activity.date.toLocaleDateString()}
+                    {new Date(activity.date).toLocaleDateString()}
                   </p>
                 </div>
                 <span className="text-red-600 font-medium">
@@ -517,7 +517,7 @@ export function FeesPage({ ctx }: FeesPageProps) {
                   <p className="text-sm text-gray-600">{account.accountType}</p>
                 </div>
                 <span className="text-gray-900 font-medium">
-                  ${account.balance?.toLocaleString('en-US', { minimumFractionDigits: 2 }) || '0.00'}
+                  {account.currency}
                 </span>
               </div>
             ))}
@@ -529,22 +529,6 @@ export function FeesPage({ ctx }: FeesPageProps) {
 }
 
 export default FeesPage;
-          <h2 className="text-lg font-semibold mb-4">Holdings Overview</h2>
-          <p>Total holdings: {holdings.length}</p>
-          {/* Add your custom analytics here */}
-        </div>
-
-        <div className="bg-white p-4 rounded-lg shadow">
-          <h2 className="text-lg font-semibold mb-4">Account Summary</h2>
-          <p>Total accounts: {accounts.length}</p>
-          {/* Add account analytics here */}
-        </div>
-      </div>
-    </div>
-  );
-}
-
-export default AnalyticsDashboard;
 ```
 
 ### Using Hooks and State Management
@@ -586,8 +570,8 @@ export function usePortfolioData(ctx: AddonContext, accountId?: string) {
           itemId: accountId,
         });
         console.log(
-          performanceData.returns.twr,
-          performanceData.returns.irr,
+          performanceData.returns.twr.period,
+          performanceData.returns.moneyWeighted.period,
           performanceData.risk.maxDrawdown,
         );
         setPerformance(performanceData);
@@ -605,9 +589,13 @@ export function usePortfolioData(ctx: AddonContext, accountId?: string) {
 }
 ```
 
-`performanceData.returns.irr` is the selected-period money-weighted return.
-`performanceData.returns.annualizedIrr` is the annualized XIRR on the same dated
-cash flows.
+`performanceData.returns` holds one view per return method, each with `period`,
+`annualized`, `series` and an `unavailableReason` when `period` is missing:
+`twr` (time-weighted), `moneyWeighted` (the internal rate of return on the dated
+deposits and withdrawals, for the period; `annualized` is the same rate over a
+year, from one year of history) and `returnOnCost` (ROI: gain over book cost for
+holdings accounts over their full history, and summed gains over summed capital
+for a scope that mixes holdings and transactions accounts).
 
 ## 🔐 Security & Permissions
 
@@ -631,10 +619,13 @@ cash flows.
 | `accounts`            | High       | Access and create accounts                   |
 | `snapshots`           | High       | Access and modify holdings snapshots         |
 | `network`             | High       | Request declared external HTTPS hosts        |
+| `external-links`      | High       | Open pages and sign-ins on approved hosts    |
 | `secrets`             | High       | Store and use secrets through the OS keyring |
 
-`ui`, `navigation`, `query`, `toast`, `logger`, and `storage` are baseline
-capabilities and must not be declared as permissions.
+`ui`, `navigation.navigate`, `query`, `toast`, `logger`, and `storage` are
+baseline capabilities and must not be declared as permissions.
+`navigation.openExternal` and `navigation.startRedirectFlow` are not: they
+require the `external-links` permission.
 
 ### Declaring Permissions
 
@@ -890,7 +881,7 @@ ctx.api.logger.debug(`Debug info: ${JSON.stringify(debugData)}`);
 
 | Method                                     | Description                                 | Permission Required   |
 | ------------------------------------------ | ------------------------------------------- | --------------------- |
-| `portfolio.getHoldings(accountId)`         | Get portfolio holdings for an account       | `portfolio`           |
+| `portfolio.getHoldings(scope)`             | Get holdings by account scope or account ID | `portfolio`           |
 | `portfolio.getHolding(accountId, assetId)` | Get a specific holding                      | `portfolio`           |
 | `performance.calculateSummary(params)`     | Calculate performance metrics               | `performance`         |
 | `accounts.getAll()`                        | Get all account information                 | `accounts`            |
@@ -910,6 +901,10 @@ ctx.api.logger.debug(`Debug info: ${JSON.stringify(debugData)}`);
 | `goals.getAll()`                           | Get financial goals                         | `financial-planning`  |
 | `contributionLimits.getAll()`              | Get contribution limits                     | `contribution-limits` |
 | `settings.get()`                           | Get application settings                    | `settings`            |
+| `navigation.openExternal(url)`             | Open an approved HTTPS page in the browser  | `external-links`      |
+| `navigation.startRedirectFlow(options)`    | Sign in at a provider, desktop and web      | `external-links`      |
+| `navigation.getRedirectUri()`              | Get this addon's sign-in callback address   | None                  |
+| `network.getApprovedHosts()`               | List the network hosts the user approved    | None                  |
 | `query.getClient()`                        | Get this addon's QueryClient                | None                  |
 
 The Spending and dated exchange-rate APIs require Wealthfolio 3.8 or newer. See

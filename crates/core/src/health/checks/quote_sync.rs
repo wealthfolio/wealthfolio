@@ -3,16 +3,17 @@
 //! Detects assets that are consistently failing to sync quotes.
 
 use async_trait::async_trait;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
-use crate::assets::{AssetServiceTrait, QuoteMode};
+use crate::assets::{Asset, AssetKind, AssetServiceTrait, QuoteMode};
 use crate::errors::Result;
+use crate::fx::{normalize_currency_code, FxServiceTrait};
 use crate::health::model::{
     AffectedItem, DiagnosticDomain, Evidence, FixAction, HealthCategory, HealthDiagnostic,
     HealthEntityRef, HealthIssue, NavigateAction, Severity,
 };
 use crate::health::traits::{HealthCheck, HealthContext};
-use crate::quotes::QuoteServiceTrait;
+use crate::quotes::{QuoteServiceTrait, TurnedOffProvider};
 
 /// Data about an asset with sync errors.
 #[derive(Debug, Clone)]
@@ -29,6 +30,9 @@ pub struct QuoteSyncErrorInfo {
     pub market_value: f64,
     /// Whether this asset has ever synced successfully (has any quotes)
     pub has_synced_before: bool,
+    /// The asset's preferred provider, when it is turned off and the last
+    /// historical quote fetch failed.
+    pub turned_off_provider: Option<TurnedOffProvider>,
 }
 
 /// Gathers quote sync errors from the sync state.
@@ -45,12 +49,14 @@ pub fn gather_quote_sync_errors(
     asset_service: &dyn AssetServiceTrait,
     holding_market_values: &HashMap<String, f64>,
     latest_quote_times: &HashMap<String, chrono::DateTime<chrono::Utc>>,
+    fx_service: Option<&dyn FxServiceTrait>,
 ) -> Vec<QuoteSyncErrorInfo> {
-    // Get sync states with errors
-    let sync_states_with_errors = match quote_service.get_sync_states_with_errors() {
-        Ok(states) => states,
-        Err(_) => return Vec::new(),
-    };
+    // Get sync states with errors, with any turned-off preferred provider
+    let sync_states_with_errors =
+        match quote_service.get_sync_states_with_errors_and_turned_off_providers() {
+            Ok(states) => states,
+            Err(_) => return Vec::new(),
+        };
 
     if sync_states_with_errors.is_empty() {
         return Vec::new();
@@ -59,7 +65,7 @@ pub fn gather_quote_sync_errors(
     // Get asset IDs that have errors
     let asset_ids_set: HashSet<String> = sync_states_with_errors
         .iter()
-        .map(|s| s.asset_id.clone())
+        .map(|(s, _)| s.asset_id.clone())
         .collect();
 
     // Get all assets and filter to those with errors
@@ -68,10 +74,34 @@ pub fn gather_quote_sync_errors(
         Err(_) => return Vec::new(),
     };
 
-    // Build a map of asset_id -> (symbol, quote_mode)
-    let asset_map: HashMap<String, (String, QuoteMode)> = all_assets
+    let failing_assets: Vec<Asset> = all_assets
         .into_iter()
-        .filter(|a| asset_ids_set.contains(&a.id))
+        .filter(|asset| asset_ids_set.contains(&asset.id))
+        .collect();
+    let fx_ids: Vec<String> = failing_assets
+        .iter()
+        .filter(|asset| asset.kind == AssetKind::Fx)
+        .map(|asset| asset.id.clone())
+        .collect();
+    let quoted_ids: HashSet<String> = if fx_service.is_some() && !fx_ids.is_empty() {
+        match quote_service.get_latest_quotes(&fx_ids) {
+            Ok(quotes) => quotes.into_keys().collect(),
+            // If quote history cannot be read, keep reporting these failures.
+            Err(_) => fx_ids.into_iter().collect(),
+        }
+    } else {
+        HashSet::new()
+    };
+    let converted_fx_ids = fx_service
+        .map(|fx| {
+            fx_pairs_converted_without_quotes(&failing_assets, &quoted_ids, |from, to| {
+                fx.get_latest_exchange_rate(from, to).is_ok()
+            })
+        })
+        .unwrap_or_default();
+
+    let asset_map: HashMap<String, (String, QuoteMode)> = failing_assets
+        .into_iter()
         .map(|a| {
             (
                 a.id.clone(),
@@ -80,17 +110,16 @@ pub fn gather_quote_sync_errors(
         })
         .collect();
 
-    // Convert to QuoteSyncErrorInfo, filtering out manual pricing assets
+    // Convert to QuoteSyncErrorInfo, filtering out manual pricing assets and
+    // states whose asset is gone: nothing syncs them, and the position status
+    // update deletes them.
     sync_states_with_errors
         .into_iter()
-        .filter_map(|s| {
-            let (symbol, quote_mode) = asset_map
-                .get(&s.asset_id)
-                .cloned()
-                .unwrap_or_else(|| (s.asset_id.clone(), QuoteMode::Market));
+        .filter_map(|(s, turned_off_provider)| {
+            let (symbol, quote_mode) = asset_map.get(&s.asset_id).cloned()?;
 
             // Skip assets with manual pricing - they don't need quote syncing
-            if quote_mode == QuoteMode::Manual {
+            if quote_mode == QuoteMode::Manual || converted_fx_ids.contains(&s.asset_id) {
                 return None;
             }
 
@@ -108,7 +137,27 @@ pub fn gather_quote_sync_errors(
                 last_error: s.last_error,
                 market_value,
                 has_synced_before,
+                turned_off_provider,
             })
+        })
+        .collect()
+}
+
+/// Suppress unsupported direct crosses only when they have never had a quote
+/// and the converter can resolve them through stored rates.
+fn fx_pairs_converted_without_quotes(
+    assets: &[Asset],
+    quoted_ids: &HashSet<String>,
+    converts: impl Fn(&str, &str) -> bool,
+) -> HashSet<String> {
+    assets
+        .iter()
+        .filter(|asset| asset.kind == AssetKind::Fx && !quoted_ids.contains(&asset.id))
+        .filter_map(|asset| {
+            let from = normalize_currency_code(asset.instrument_symbol.as_deref()?.trim())
+                .to_ascii_uppercase();
+            let to = normalize_currency_code(asset.quote_ccy.trim()).to_ascii_uppercase();
+            (!from.is_empty() && !to.is_empty() && converts(&from, &to)).then(|| asset.id.clone())
         })
         .collect()
 }
@@ -146,13 +195,32 @@ impl QuoteSyncCheck {
         let warning_threshold = 1;
         let error_threshold = 6;
 
-        let warning_errors: Vec<_> = sync_errors
+        // An asset whose preferred provider is off cannot be priced by it, so it
+        // is reported at once, grouped by that provider.
+        let mut by_turned_off_provider: BTreeMap<&str, Vec<&QuoteSyncErrorInfo>> = BTreeMap::new();
+        let mut other_errors = Vec::new();
+        for error in sync_errors {
+            match &error.turned_off_provider {
+                Some(provider) => by_turned_off_provider
+                    .entry(provider.id.as_str())
+                    .or_default()
+                    .push(error),
+                None => other_errors.push(error),
+            }
+        }
+        for errors in by_turned_off_provider.values() {
+            issues.push(turned_off_provider_issue(errors, ctx));
+        }
+
+        let warning_errors: Vec<_> = other_errors
             .iter()
+            .copied()
             .filter(|e| e.error_count >= warning_threshold && e.error_count < error_threshold)
             .collect();
 
-        let persistent_errors: Vec<_> = sync_errors
+        let persistent_errors: Vec<_> = other_errors
             .iter()
+            .copied()
             .filter(|e| e.error_count >= error_threshold)
             .collect();
 
@@ -162,14 +230,10 @@ impl QuoteSyncCheck {
 
         // Emit error-level issue for persistent sync failures
         if !persistent_errors.is_empty() {
-            let mv_pct = if ctx.total_portfolio_value > 0.0 {
-                error_mv / ctx.total_portfolio_value
-            } else {
-                0.0
-            };
+            let mv_pct = ctx.affected_mv_pct(error_mv);
 
             // Escalate to Critical if MV% exceeds threshold
-            let severity = if mv_pct > ctx.config.mv_escalation_threshold {
+            let severity = if mv_pct.is_some_and(|pct| pct > ctx.config.mv_escalation_threshold) {
                 Severity::Critical
             } else {
                 Severity::Error
@@ -220,11 +284,7 @@ impl QuoteSyncCheck {
 
         // Emit warning-level issue for recent sync failures
         if !warning_errors.is_empty() {
-            let mv_pct = if ctx.total_portfolio_value > 0.0 {
-                warning_mv / ctx.total_portfolio_value
-            } else {
-                0.0
-            };
+            let mv_pct = ctx.affected_mv_pct(warning_mv);
 
             let count = warning_errors.len();
             let title = if count == 1 {
@@ -276,9 +336,10 @@ impl QuoteSyncCheck {
 /// count and (truncated) last provider error.
 fn quote_sync_diagnostic(errors: &[&QuoteSyncErrorInfo]) -> HealthDiagnostic {
     let never_synced = errors.iter().all(|e| !e.has_synced_before);
-    let (code, title, explanation) = if never_synced {
+    let (code, message_key, title, explanation) = if never_synced {
         (
             "INVALID_SYMBOL_OR_PROVIDER",
+            "invalid_symbol_or_provider",
             "Symbol or provider problem",
             "These assets have never returned a quote, which usually means the symbol is \
              unresolved or the configured data provider can't price them. Check the symbol and \
@@ -287,14 +348,98 @@ fn quote_sync_diagnostic(errors: &[&QuoteSyncErrorInfo]) -> HealthDiagnostic {
     } else {
         (
             "QUOTE_SYNC_FAILED",
+            "quote_sync_failed",
             "Price sync failing",
-            "These assets have repeatedly failed to sync a quote. This may be a temporary \
+            "These assets have failed to sync a quote. This may be a temporary \
              provider issue, or the symbol/provider may need correcting.",
         )
     };
 
-    let mut diagnostic =
-        HealthDiagnostic::new(code, title, explanation).domain(DiagnosticDomain::MarketData);
+    let asset_ids: Vec<String> = errors.iter().map(|e| e.asset_id.clone()).collect();
+    with_failure_evidence(
+        HealthDiagnostic::new(code, title, explanation)
+            .domain(DiagnosticDomain::MarketData)
+            .message_key(message_key),
+        errors,
+    )
+    .fix(true, FixAction::retry_sync(asset_ids))
+    .navigate(false, NavigateAction::to_market_data())
+}
+
+/// Builds the issue for assets whose preferred provider is turned off, with
+/// Market data settings as the primary action and a retry as the secondary.
+fn turned_off_provider_issue(errors: &[&QuoteSyncErrorInfo], ctx: &HealthContext) -> HealthIssue {
+    let provider = errors[0]
+        .turned_off_provider
+        .as_ref()
+        .expect("errors are grouped by their turned-off provider");
+    let mv: f64 = errors.iter().map(|e| e.market_value).sum();
+    let mv_pct = ctx.affected_mv_pct(mv);
+    let severity = if mv_pct.is_some_and(|pct| pct > ctx.config.mv_escalation_threshold) {
+        Severity::Critical
+    } else {
+        Severity::Error
+    };
+
+    let count = errors.len();
+    let name = &provider.name;
+    let title = if count == 1 {
+        format!("{name} is turned off for {}", errors[0].symbol)
+    } else {
+        format!("{name} is turned off for {count} assets")
+    };
+    let asset_ids: Vec<String> = errors.iter().map(|e| e.asset_id.clone()).collect();
+    let affected_items: Vec<AffectedItem> = errors
+        .iter()
+        .map(|e| AffectedItem::asset(&e.asset_id, &e.symbol))
+        .collect();
+    let data_hash = compute_data_hash(&asset_ids, severity);
+    let diagnostic = with_failure_evidence(
+        HealthDiagnostic::new(
+            "PREFERRED_PROVIDER_TURNED_OFF",
+            format!("{name} is turned off"),
+            format!(
+                "Price sync failed. The preferred provider, {name}, is currently turned off. \
+                 Turn it on under Add provider in Market data settings, then retry."
+            ),
+        )
+        .domain(DiagnosticDomain::MarketData)
+        .message_key("preferred_provider_turned_off")
+        .param("provider", name.clone())
+        .param("providerId", provider.id.clone()),
+        errors,
+    )
+    .navigate(true, NavigateAction::to_market_data())
+    .fix(false, FixAction::retry_sync(asset_ids));
+
+    HealthIssue::builder()
+        .id(format!("quote_sync:provider_off:{}:{}", provider.id, data_hash))
+        .severity(severity)
+        .category(HealthCategory::PriceStaleness)
+        .code("quote_sync_provider_off")
+        .param("count", count as u32)
+        .param("symbol", errors[0].symbol.clone())
+        .param("provider", name.clone())
+        .param("providerId", provider.id.clone())
+        .title(title)
+        .message(format!(
+            "Price sync failed. The preferred provider, {name}, is currently turned off. Turn it on under Add provider in Market data settings, then retry."
+        ))
+        .affected_count(count as u32)
+        .affected_mv_pct(mv_pct)
+        .affected_items(affected_items)
+        .diagnostics(vec![diagnostic])
+        .details(build_error_details(errors))
+        .data_hash(data_hash)
+        .build()
+}
+
+/// Adds each failing asset as an entity, with its failure count and (truncated)
+/// last provider error as evidence.
+fn with_failure_evidence(
+    mut diagnostic: HealthDiagnostic,
+    errors: &[&QuoteSyncErrorInfo],
+) -> HealthDiagnostic {
     for error in errors {
         let asset_route = format!(
             "/holdings/{}?tab=quotes&healthContext=price",
@@ -317,11 +462,7 @@ fn quote_sync_diagnostic(errors: &[&QuoteSyncErrorInfo]) -> HealthDiagnostic {
             )
             .evidence(Evidence::new(error.symbol.clone(), value).with_route(asset_route));
     }
-
-    let asset_ids: Vec<String> = errors.iter().map(|e| e.asset_id.clone()).collect();
     diagnostic
-        .fix(true, FixAction::retry_sync(asset_ids))
-        .navigate(false, NavigateAction::to_market_data())
 }
 
 impl Default for QuoteSyncCheck {
@@ -393,7 +534,30 @@ fn compute_data_hash(asset_ids: &[String], severity: Severity) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::health::model::HealthConfig;
+    use crate::health::model::{ActionRef, HealthConfig};
+
+    #[test]
+    fn only_unquoted_fx_pairs_with_a_working_route_are_suppressed() {
+        use crate::assets::AssetKind;
+        let asset = |id: &str, kind, from: &str| Asset {
+            id: id.into(),
+            kind,
+            instrument_symbol: Some(from.into()),
+            quote_ccy: "AED".into(),
+            ..Default::default()
+        };
+        let assets = vec![
+            asset("unsupported", AssetKind::Fx, "cop"),
+            asset("quoted", AssetKind::Fx, "COP"),
+            asset("missing", AssetKind::Fx, "XYZ"),
+            asset("security", AssetKind::Investment, "COP"),
+        ];
+        let quoted = HashSet::from(["quoted".to_string()]);
+        let suppressed = fx_pairs_converted_without_quotes(&assets, &quoted, |from, to| {
+            from == "COP" && to == "AED"
+        });
+        assert_eq!(suppressed, HashSet::from(["unsupported".to_string()]));
+    }
 
     #[test]
     fn test_no_errors_no_issues() {
@@ -409,14 +573,15 @@ mod tests {
         let check = QuoteSyncCheck::new();
         let ctx = HealthContext::new(HealthConfig::default(), "USD", 100_000.0);
 
-        // 2 failures - should show as warning (matches toast behavior)
+        // One failure should show as a warning (matches toast behavior).
         let sync_errors = vec![QuoteSyncErrorInfo {
             asset_id: "SEC:AAPL:XNAS".to_string(),
             symbol: "AAPL".to_string(),
-            error_count: 2,
+            error_count: 1,
             last_error: Some("Network timeout".to_string()),
             market_value: 10_000.0,
             has_synced_before: true,
+            turned_off_provider: None,
         }];
 
         let issues = check.analyze(&sync_errors, &ctx);
@@ -427,6 +592,11 @@ mod tests {
         // evidence surfaces the failure count + provider error.
         let diagnostics = issues[0].diagnostics.as_ref().expect("diagnostics");
         assert_eq!(diagnostics[0].code, "QUOTE_SYNC_FAILED");
+        assert_eq!(
+            diagnostics[0].message_key.as_deref(),
+            Some("quote_sync_failed")
+        );
+        assert!(!diagnostics[0].explanation.contains("repeatedly"));
         assert!(diagnostics[0].evidence[0].value.contains("Network timeout"));
     }
 
@@ -442,12 +612,17 @@ mod tests {
             last_error: Some("Symbol not found".to_string()),
             market_value: 0.0,
             has_synced_before: false,
+            turned_off_provider: None,
         }];
 
         let issues = check.analyze(&sync_errors, &ctx);
         assert_eq!(issues.len(), 1);
         let diagnostics = issues[0].diagnostics.as_ref().expect("diagnostics");
         assert_eq!(diagnostics[0].code, "INVALID_SYMBOL_OR_PROVIDER");
+        assert_eq!(
+            diagnostics[0].message_key.as_deref(),
+            Some("invalid_symbol_or_provider")
+        );
         // Retry is the primary fix; market-data settings is the secondary nav.
         assert!(diagnostics[0].actions[0].primary);
     }
@@ -465,6 +640,7 @@ mod tests {
             last_error: Some("Provider error".to_string()),
             market_value: 10_000.0,
             has_synced_before: true,
+            turned_off_provider: None,
         }];
 
         let issues = check.analyze(&sync_errors, &ctx);
@@ -485,6 +661,7 @@ mod tests {
             last_error: Some("Symbol not found".to_string()),
             market_value: 10_000.0,
             has_synced_before: true,
+            turned_off_provider: None,
         }];
 
         let issues = check.analyze(&sync_errors, &ctx);
@@ -506,6 +683,7 @@ mod tests {
             last_error: Some("Symbol not found".to_string()),
             market_value: 0.0,
             has_synced_before: false,
+            turned_off_provider: None,
         }];
 
         let issues = check.analyze(&sync_errors, &ctx);
@@ -526,6 +704,7 @@ mod tests {
             last_error: Some("Symbol not found".to_string()),
             market_value: 0.0,
             has_synced_before: false,
+            turned_off_provider: None,
         }];
 
         let issues = check.analyze(&sync_errors, &ctx);
@@ -546,6 +725,7 @@ mod tests {
                 last_error: Some("Network timeout".to_string()),
                 market_value: 5_000.0,
                 has_synced_before: true,
+                turned_off_provider: None,
             },
             QuoteSyncErrorInfo {
                 asset_id: "SEC:MSFT:XNAS".to_string(),
@@ -554,6 +734,7 @@ mod tests {
                 last_error: Some("Symbol delisted".to_string()),
                 market_value: 15_000.0,
                 has_synced_before: true,
+                turned_off_provider: None,
             },
         ];
 
@@ -565,6 +746,94 @@ mod tests {
         let has_error = issues.iter().any(|i| i.severity == Severity::Error);
         assert!(has_warning);
         assert!(has_error);
+    }
+
+    fn failure(id: &str, error_count: i32, provider: Option<&str>) -> QuoteSyncErrorInfo {
+        QuoteSyncErrorInfo {
+            asset_id: id.to_string(),
+            symbol: id.to_string(),
+            error_count,
+            last_error: Some("Provider error".to_string()),
+            market_value: 1_000.0,
+            has_synced_before: false,
+            turned_off_provider: provider.map(|name| TurnedOffProvider {
+                id: name.to_ascii_uppercase(),
+                name: name.to_string(),
+            }),
+        }
+    }
+
+    #[test]
+    fn turned_off_preferred_provider_is_named_and_points_to_settings() {
+        let check = QuoteSyncCheck::new();
+        let ctx = HealthContext::new(HealthConfig::default(), "USD", 100_000.0);
+
+        // One failure is enough: the preferred provider cannot be used while off.
+        let issues = check.analyze(&[failure("119551", 1, Some("AMFI"))], &ctx);
+
+        assert_eq!(issues.len(), 1);
+        let issue = &issues[0];
+        assert_eq!(issue.severity, Severity::Error);
+        assert_eq!(issue.code.as_deref(), Some("quote_sync_provider_off"));
+        assert_eq!(issue.title, "AMFI is turned off for 119551");
+        assert!(issue.message.contains("Add provider"));
+        assert!(!issue.message.contains("resolve automatically"));
+        let diagnostic = &issue.diagnostics.as_ref().expect("diagnostics")[0];
+        assert_eq!(diagnostic.code, "PREFERRED_PROVIDER_TURNED_OFF");
+        assert_eq!(
+            diagnostic.message_key.as_deref(),
+            Some("preferred_provider_turned_off")
+        );
+        assert_eq!(diagnostic.params["provider"], "AMFI");
+        assert_eq!(diagnostic.params["providerId"], "AMFI");
+        assert!(!diagnostic.explanation.contains("temporary"));
+        let primary = diagnostic
+            .actions
+            .iter()
+            .find(|action| action.primary)
+            .expect("primary action");
+        assert!(matches!(primary.action, ActionRef::Navigate { .. }));
+        assert!(diagnostic
+            .actions
+            .iter()
+            .any(|action| !action.primary && matches!(action.action, ActionRef::Fix { .. })));
+    }
+
+    #[test]
+    fn turned_off_providers_get_one_issue_each_and_other_failures_keep_theirs() {
+        let check = QuoteSyncCheck::new();
+        let ctx = HealthContext::new(HealthConfig::default(), "USD", 100_000.0);
+
+        let issues = check.analyze(
+            &[
+                failure("fund_a", 2, Some("AMFI")),
+                failure("fund_b", 7, Some("AMFI")),
+                failure("moex_share", 1, Some("MOEX")),
+                failure("stock", 2, None),
+            ],
+            &ctx,
+        );
+
+        let titles: Vec<&str> = issues.iter().map(|issue| issue.title.as_str()).collect();
+        assert_eq!(
+            titles,
+            vec![
+                "AMFI is turned off for 2 assets",
+                "MOEX is turned off for moex_share",
+                "Sync issues for stock",
+            ]
+        );
+        assert_eq!(issues[0].affected_count, 2);
+    }
+
+    #[test]
+    fn turned_off_provider_issue_escalates_by_affected_value() {
+        let check = QuoteSyncCheck::new();
+        let ctx = HealthContext::new(HealthConfig::default(), "USD", 1_000.0);
+
+        let issues = check.analyze(&[failure("119551", 1, Some("AMFI"))], &ctx);
+
+        assert_eq!(issues[0].severity, Severity::Critical);
     }
 
     #[test]

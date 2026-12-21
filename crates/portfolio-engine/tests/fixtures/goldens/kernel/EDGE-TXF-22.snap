@@ -1,6 +1,5 @@
 ---
 source: crates/portfolio-engine/tests/goldens.rs
-assertion_line: 34
 ---
 as_of: 2025-01-09
 base_currency: USD
@@ -121,44 +120,65 @@ baseline:
           period_start: 2025-01-02
           quality: partial
           returns:
-            annualized_irr: "0"
-            annualized_twr: ~
-            annualized_value_return: ~
-            irr: "0"
-            twr: "0"
-            value_return: "0"
+            money_weighted:
+              annualized: ~
+              period: "0"
+              series:
+                - date: 2025-01-02
+                  value: "0"
+                - date: 2025-01-03
+                  value: "0"
+                - date: 2025-01-04
+                  value: "0"
+                - date: 2025-01-05
+                  value: "0"
+                - date: 2025-01-06
+                  value: "0"
+                - date: 2025-01-07
+                  value: "0"
+                - date: 2025-01-08
+                  value: "0"
+                - date: 2025-01-09
+                  value: "0"
+              unavailable_reason: ~
+            return_on_cost:
+              annualized: ~
+              period: ~
+              series: []
+              unavailable_reason: RETURN_ON_COST_NOT_APPLICABLE
+            twr:
+              annualized: ~
+              period: "0"
+              series:
+                - date: 2025-01-02
+                  value: "0"
+                - date: 2025-01-03
+                  value: "0"
+                - date: 2025-01-04
+                  value: "0"
+                - date: 2025-01-05
+                  value: "0"
+                - date: 2025-01-06
+                  value: "0"
+                - date: 2025-01-07
+                  value: "0"
+                - date: 2025-01-08
+                  value: "0"
+                - date: 2025-01-09
+                  value: "0"
+              unavailable_reason: ~
           risk:
-            drawdown_duration_days: 6
-            max_drawdown: "-0.75"
+            drawdown_duration_days: 1
+            max_drawdown: "0"
             peak_date: 2025-01-02
-            recovery_date: 2025-01-08
+            recovery_date: ~
             trough_date: 2025-01-03
-            volatility: "15.296425"
-          series:
-            - date: 2025-01-02
-              value: "0"
-            - date: 2025-01-03
-              value: "-0.75"
-            - date: 2025-01-04
-              value: "-0.75"
-            - date: 2025-01-05
-              value: "-0.75"
-            - date: 2025-01-06
-              value: "-0.75"
-            - date: 2025-01-07
-              value: "-0.75"
-            - date: 2025-01-08
-              value: "0"
-            - date: 2025-01-09
-              value: "0"
+            volatility: "0"
           summary:
             amount: "0"
             amount_status: complete
             basis: marketValue
             basis_status: notApplicable
-            method: timeWeighted
-            percent: "0"
-            percent_status: complete
             quality: partial
       tracking_mode: TRANSACTIONS
       valuations:
@@ -194,14 +214,14 @@ baseline:
           external_inflow_base: "0"
           external_outflow_base: "0"
           fx_rate_to_base: "1"
-          investment_market_value: "0"
-          investment_market_value_base: "0"
+          investment_market_value: "1500"
+          investment_market_value_base: "1500"
           net_contribution: "2000"
           net_contribution_base: "2000"
-          performance_eligible_value_base: "500"
-          total_value: "500"
-          total_value_base: "500"
-          value_status: partialUnpriced
+          performance_eligible_value_base: "2000"
+          total_value: "2000"
+          total_value_base: "2000"
+          value_status: complete
         - basis_status: complete
           book_basis: "2000"
           book_basis_base: "2000"
@@ -214,14 +234,14 @@ baseline:
           external_inflow_base: "0"
           external_outflow_base: "0"
           fx_rate_to_base: "1"
-          investment_market_value: "0"
-          investment_market_value_base: "0"
+          investment_market_value: "1500"
+          investment_market_value_base: "1500"
           net_contribution: "2000"
           net_contribution_base: "2000"
-          performance_eligible_value_base: "500"
-          total_value: "500"
-          total_value_base: "500"
-          value_status: partialUnpriced
+          performance_eligible_value_base: "2000"
+          total_value: "2000"
+          total_value_base: "2000"
+          value_status: complete
         - basis_status: complete
           book_basis: "2000"
           book_basis_base: "2000"
@@ -234,14 +254,14 @@ baseline:
           external_inflow_base: "0"
           external_outflow_base: "0"
           fx_rate_to_base: "1"
-          investment_market_value: "0"
-          investment_market_value_base: "0"
+          investment_market_value: "1500"
+          investment_market_value_base: "1500"
           net_contribution: "2000"
           net_contribution_base: "2000"
-          performance_eligible_value_base: "500"
-          total_value: "500"
-          total_value_base: "500"
-          value_status: partialUnpriced
+          performance_eligible_value_base: "2000"
+          total_value: "2000"
+          total_value_base: "2000"
+          value_status: complete
         - basis_status: complete
           book_basis: "2000"
           book_basis_base: "2000"
@@ -254,14 +274,14 @@ baseline:
           external_inflow_base: "0"
           external_outflow_base: "0"
           fx_rate_to_base: "1"
-          investment_market_value: "0"
-          investment_market_value_base: "0"
+          investment_market_value: "1500"
+          investment_market_value_base: "1500"
           net_contribution: "2000"
           net_contribution_base: "2000"
-          performance_eligible_value_base: "500"
-          total_value: "500"
-          total_value_base: "500"
-          value_status: partialUnpriced
+          performance_eligible_value_base: "2000"
+          total_value: "2000"
+          total_value_base: "2000"
+          value_status: complete
         - basis_status: complete
           book_basis: "2000"
           book_basis_base: "2000"
@@ -274,14 +294,14 @@ baseline:
           external_inflow_base: "0"
           external_outflow_base: "0"
           fx_rate_to_base: "1"
-          investment_market_value: "0"
-          investment_market_value_base: "0"
+          investment_market_value: "1500"
+          investment_market_value_base: "1500"
           net_contribution: "2000"
           net_contribution_base: "2000"
-          performance_eligible_value_base: "500"
-          total_value: "500"
-          total_value_base: "500"
-          value_status: partialUnpriced
+          performance_eligible_value_base: "2000"
+          total_value: "2000"
+          total_value_base: "2000"
+          value_status: complete
         - basis_status: notApplicable
           book_basis: "500"
           book_basis_base: "500"
@@ -462,12 +482,21 @@ baseline:
           period_start: 2025-01-02
           quality: partial
           returns:
-            annualized_irr: ~
-            annualized_twr: ~
-            annualized_value_return: ~
-            irr: ~
-            twr: ~
-            value_return: ~
+            money_weighted:
+              annualized: ~
+              period: ~
+              series: []
+              unavailable_reason: COVERAGE_UNAVAILABLE
+            return_on_cost:
+              annualized: ~
+              period: ~
+              series: []
+              unavailable_reason: RETURN_ON_COST_NOT_APPLICABLE
+            twr:
+              annualized: ~
+              period: ~
+              series: []
+              unavailable_reason: TWR_COVERAGE_UNAVAILABLE
           risk:
             drawdown_duration_days: ~
             max_drawdown: ~
@@ -475,31 +504,11 @@ baseline:
             recovery_date: ~
             trough_date: ~
             volatility: ~
-          series:
-            - date: 2025-01-02
-              value: "0"
-            - date: 2025-01-03
-              value: "0"
-            - date: 2025-01-04
-              value: "0"
-            - date: 2025-01-05
-              value: "0"
-            - date: 2025-01-06
-              value: "0"
-            - date: 2025-01-07
-              value: "0"
-            - date: 2025-01-08
-              value: "0"
-            - date: 2025-01-09
-              value: "0"
           summary:
             amount: ~
             amount_status: unavailable
             basis: marketValue
             basis_status: notApplicable
-            method: timeWeighted
-            percent: ~
-            percent_status: unavailable
             quality: partial
       tracking_mode: TRANSACTIONS
       valuations:
@@ -635,13 +644,13 @@ baseline:
           external_inflow_base: "1500"
           external_outflow_base: "0"
           fx_rate_to_base: "1"
-          investment_market_value: "0"
-          investment_market_value_base: "0"
+          investment_market_value: "900"
+          investment_market_value_base: "900"
           net_contribution: "2900"
           net_contribution_base: "2900"
-          performance_eligible_value_base: "2000"
-          total_value: "2000"
-          total_value_base: "2000"
+          performance_eligible_value_base: "2900"
+          total_value: "2900"
+          total_value_base: "2900"
           value_status: unavailable
         - basis_status: complete
           book_basis: "2900"
@@ -655,13 +664,13 @@ baseline:
           external_inflow_base: "0"
           external_outflow_base: "0"
           fx_rate_to_base: "1"
-          investment_market_value: "0"
-          investment_market_value_base: "0"
+          investment_market_value: "900"
+          investment_market_value_base: "900"
           net_contribution: "2900"
           net_contribution_base: "2900"
-          performance_eligible_value_base: "2000"
-          total_value: "2000"
-          total_value_base: "2000"
+          performance_eligible_value_base: "2900"
+          total_value: "2900"
+          total_value_base: "2900"
           value_status: unavailable
   diagnostics:
     - "project/acc-b@2025-01-03: Warning FxUnavailable: no EUR->USD rate on 2025-01-03; cash 440 EUR excluded from the USD total"
@@ -669,10 +678,11 @@ baseline:
     - "project/in-1: Warning FxUnavailable: no EUR->USD rate on 2025-01-03 or 2025-01-08; lot basis excluded"
     - "project/short-1: Warning FxUnavailable: no EUR->USD rate on 2025-01-03 for lot basis"
     - "project/x: Warning FxUnavailable: no EUR->USD rate on 2025-01-03; book cost excluded"
-    - "value/acc-a:x: Warning MissingQuote: no quote on or before 2025-01-03 for x; position unpriced"
+    - "value/acc-a:x:cost: Warning MissingQuote: no quote on or before 2025-01-03 for x; position valued at its cost"
     - "value/acc-b:basis:x: Warning FxUnavailable: no EUR->USD rate on 2025-01-03; book cost of x unknown"
     - "value/acc-b:cash:EUR->USD: Warning FxUnavailable: no EUR->USD rate on 2025-01-03; cash bucket excluded"
     - "value/acc-b:x: Warning MissingQuote: no quote on or before 2025-01-03 for x; position unpriced"
+    - "value/acc-b:x:cost: Warning MissingQuote: no quote on or before 2025-01-08 for x; position valued at its cost"
   portfolio:
     all_time:
       attribution:
@@ -693,12 +703,21 @@ baseline:
       period_start: 2025-01-02
       quality: partial
       returns:
-        annualized_irr: ~
-        annualized_twr: ~
-        annualized_value_return: ~
-        irr: ~
-        twr: ~
-        value_return: ~
+        money_weighted:
+          annualized: ~
+          period: ~
+          series: []
+          unavailable_reason: COVERAGE_UNAVAILABLE
+        return_on_cost:
+          annualized: ~
+          period: ~
+          series: []
+          unavailable_reason: RETURN_ON_COST_NOT_APPLICABLE
+        twr:
+          annualized: ~
+          period: ~
+          series: []
+          unavailable_reason: TWR_COVERAGE_UNAVAILABLE
       risk:
         drawdown_duration_days: ~
         max_drawdown: ~
@@ -706,31 +725,11 @@ baseline:
         recovery_date: ~
         trough_date: ~
         volatility: ~
-      series:
-        - date: 2025-01-02
-          value: "0"
-        - date: 2025-01-03
-          value: "0"
-        - date: 2025-01-04
-          value: "0"
-        - date: 2025-01-05
-          value: "0"
-        - date: 2025-01-06
-          value: "0"
-        - date: 2025-01-07
-          value: "0"
-        - date: 2025-01-08
-          value: "0"
-        - date: 2025-01-09
-          value: "0"
       summary:
         amount: ~
         amount_status: unavailable
         basis: marketValue
         basis_status: notApplicable
-        method: timeWeighted
-        percent: ~
-        percent_status: unavailable
         quality: partial
   portfolio_flows:
     - date: 2025-01-08

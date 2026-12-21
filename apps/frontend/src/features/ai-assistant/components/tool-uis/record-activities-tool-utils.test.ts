@@ -187,6 +187,36 @@ describe("buildRecordActivitiesCreatePayload", () => {
 
     expect(creates[0].asset?.quoteCcy).toBeUndefined();
   });
+
+  it("passes a drafted payee to the created activity", () => {
+    const normalized = normalizeRecordActivitiesResult(
+      {
+        drafts: [
+          {
+            rowIndex: 0,
+            draft: {
+              activityType: "WITHDRAWAL",
+              activityDate: "2026-02-01",
+              amount: 42,
+              currency: "USD",
+              accountId: "acc-1",
+              payee: "Corner Cafe",
+            },
+            validation: { isValid: true, missingFields: [], errors: [] },
+            errors: [],
+            availableSubtypes: [],
+          },
+        ],
+        validation: { totalRows: 1, validRows: 1, errorRows: 0 },
+        availableAccounts: [],
+      },
+      "USD",
+    );
+
+    const { creates } = buildRecordActivitiesCreatePayload(normalized?.drafts ?? []);
+
+    expect(creates[0].payee).toBe("Corner Cafe");
+  });
 });
 
 describe("mapRecordActivitiesSubmission", () => {
@@ -212,6 +242,30 @@ describe("mapRecordActivitiesSubmission", () => {
     expect(mapped.rowStatuses).toEqual([
       { rowIndex: 0, status: "submitted" },
       { rowIndex: 1, status: "error", error: "Invalid symbol" },
+    ]);
+  });
+
+  it("reports an error that refused the whole save on every row", () => {
+    const result: ActivityBulkMutationResult = {
+      created: [],
+      updated: [],
+      deleted: [],
+      createdMappings: [],
+      errors: [{ action: "save", message: "A conversion is written as a pair" }],
+    };
+
+    const mapped = mapRecordActivitiesSubmission(
+      result,
+      new Map([
+        ["record-activities-0", 0],
+        ["record-activities-1", 1],
+      ]),
+    );
+
+    expect(mapped.errorCount).toBe(2);
+    expect(mapped.rowStatuses).toEqual([
+      { rowIndex: 0, status: "error", error: "A conversion is written as a pair" },
+      { rowIndex: 1, status: "error", error: "A conversion is written as a pair" },
     ]);
   });
 });

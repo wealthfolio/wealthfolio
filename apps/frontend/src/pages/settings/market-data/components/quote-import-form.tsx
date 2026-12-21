@@ -6,7 +6,11 @@ import { Input } from "@wealthfolio/ui/components/ui/input";
 import { AnimatePresence, motion } from "motion/react";
 import React, { useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Spinner } from "@wealthfolio/ui";
+import { toast } from "sonner";
+import { Spinner, useNumberFormatting } from "@wealthfolio/ui";
+import { matchesAccept, useFilePickerAccept } from "@/lib/file-accept";
+
+const QUOTE_FILE_ACCEPT = ".csv,text/csv";
 
 interface QuoteImportFormProps {
   file: File | null;
@@ -24,11 +28,23 @@ export function QuoteImportForm({
   onValidate,
 }: QuoteImportFormProps) {
   const { t } = useTranslation();
+  const numbers = useNumberFormatting();
   const [isDragging, setIsDragging] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const pickerAccept = useFilePickerAccept(QUOTE_FILE_ACCEPT);
 
   const handleFileSelect = (event: React.ChangeEvent<HTMLInputElement>) => {
     const selectedFile = event.target.files?.[0] || null;
+    // A picker shown without its filter lets any file through.
+    if (
+      selectedFile &&
+      pickerAccept === undefined &&
+      !matchesAccept(selectedFile, QUOTE_FILE_ACCEPT)
+    ) {
+      event.target.value = "";
+      toast.error(t("settings:market_data_page.csv_only"));
+      return;
+    }
     onFileSelect(selectedFile);
   };
 
@@ -38,7 +54,7 @@ export function QuoteImportForm({
     setIsDragging(false);
 
     const droppedFile = event.dataTransfer.files?.[0];
-    if (!isValidating && droppedFile?.type === "text/csv") {
+    if (!isValidating && droppedFile && matchesAccept(droppedFile, QUOTE_FILE_ACCEPT)) {
       onFileSelect(droppedFile);
     }
   };
@@ -237,7 +253,13 @@ export function QuoteImportForm({
                     className="space-y-0"
                   >
                     <p className="text-destructive font-medium">{file.name}</p>
-                    <p className="text-destructive text-xs">{(file.size / 1024).toFixed(2)} KB</p>
+                    <p className="text-destructive text-xs">
+                      {numbers.formatDecimal(file.size / 1024, {
+                        minimumFractionDigits: 2,
+                        maximumFractionDigits: 2,
+                      })}{" "}
+                      KB
+                    </p>
                   </motion.div>
                 ) : file ? (
                   <motion.div
@@ -250,7 +272,11 @@ export function QuoteImportForm({
                   >
                     <p className="text-xs font-medium">{file.name}</p>
                     <p className="text-muted-foreground text-xs">
-                      {(file.size / 1024).toFixed(2)} KB
+                      {numbers.formatDecimal(file.size / 1024, {
+                        minimumFractionDigits: 2,
+                        maximumFractionDigits: 2,
+                      })}{" "}
+                      KB
                     </p>
                   </motion.div>
                 ) : (
@@ -281,7 +307,7 @@ export function QuoteImportForm({
         <Input
           ref={fileInputRef}
           type="file"
-          accept=".csv"
+          accept={pickerAccept}
           onChange={handleFileSelect}
           className="hidden"
         />

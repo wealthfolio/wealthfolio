@@ -1,3 +1,7 @@
+import {
+  SPENDING_ENTRY_PATH,
+  spendingEntryNavigationOptions,
+} from "@/features/spending/lib/activity-entry";
 import { ActionPalette, type ActionPaletteGroup } from "@/components/action-palette";
 import { syncService } from "@/features/devices-sync";
 import { useSyncStatus } from "@/features/devices-sync/hooks";
@@ -9,27 +13,39 @@ import {
   useRecalculatePortfolioMutation,
   useUpdatePortfolioMutation,
 } from "@/hooks/use-calculate-portfolio";
-import { useRunHealthChecks } from "@/hooks/use-health";
+import { useRefreshHealthStatus } from "@/hooks/use-health";
 import { Button } from "@wealthfolio/ui/components/ui/button";
 import { Icons } from "@wealthfolio/ui/components/ui/icons";
 import { useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { useNavigate } from "react-router-dom";
+import { useLocation, useNavigate } from "react-router-dom";
 
 interface DashboardActionsProps {
+  view?: "investments" | "net-worth" | "spending";
+  spendingEnabled?: boolean;
   onAddAsset?: () => void;
   onAddLiability?: () => void;
+  compareEnabled?: boolean;
+  onCompareToggle?: () => void;
 }
 
-export function DashboardActions({ onAddAsset, onAddLiability }: DashboardActionsProps) {
+export function DashboardActions({
+  onAddAsset,
+  onAddLiability,
+  view = onAddAsset && onAddLiability ? "net-worth" : "investments",
+  spendingEnabled = false,
+  compareEnabled = false,
+  onCompareToggle,
+}: DashboardActionsProps) {
   const { t } = useTranslation();
   const navigate = useNavigate();
+  const location = useLocation();
   const [open, setOpen] = useState(false);
 
   // Portfolio update mutations
   const updatePortfolioMutation = useUpdatePortfolioMutation();
   const recalculatePortfolioMutation = useRecalculatePortfolioMutation();
-  const runHealthChecksMutation = useRunHealthChecks({ navigate });
+  const refreshHealthStatus = useRefreshHealthStatus();
 
   // Wealthfolio Connect sync
   const { isEnabled, isConnected, userInfo } = useWealthfolioConnect();
@@ -60,18 +76,71 @@ export function DashboardActions({ onAddAsset, onAddLiability }: DashboardAction
               onClick: () => navigate("/holdings?tab=assets"),
             },
           ]
-        : [
-            {
-              icon: Icons.Plus,
-              label: t("dashboard:actions.record_transaction"),
-              onClick: () => navigate("/activities/manage"),
-            },
-          ];
+        : view === "spending"
+          ? []
+          : [
+              {
+                icon: Icons.Plus,
+                label: t("common:component.add_transaction"),
+                onClick: () => navigate("/activities/manage"),
+              },
+            ];
 
     return [
       {
         items: [
+          ...(view === "spending" && onCompareToggle
+            ? [
+                {
+                  icon: Icons.BarChart,
+                  label: t("spending:tabContent.comparePriorPeriod"),
+                  checked: compareEnabled,
+                  onClick: onCompareToggle,
+                },
+              ]
+            : []),
           ...primaryActions,
+          ...(spendingEnabled
+            ? [
+                {
+                  icon: Icons.ArrowUpRight,
+                  label: t("spending:cashForm.addExpense"),
+                  onClick: () =>
+                    navigate(
+                      `${SPENDING_ENTRY_PATH}?type=WITHDRAWAL`,
+                      spendingEntryNavigationOptions(location),
+                    ),
+                },
+                {
+                  icon: Icons.ArrowDownLeft,
+                  label: t("spending:cashForm.addIncome"),
+                  onClick: () =>
+                    navigate(
+                      `${SPENDING_ENTRY_PATH}?type=DEPOSIT`,
+                      spendingEntryNavigationOptions(location),
+                    ),
+                },
+              ]
+            : []),
+          ...(view === "spending"
+            ? [
+                {
+                  icon: Icons.ArrowLeftRight,
+                  label: t("spending:cashForm.transfer"),
+                  onClick: () =>
+                    navigate(
+                      `${SPENDING_ENTRY_PATH}?type=TRANSFER`,
+                      spendingEntryNavigationOptions(location),
+                    ),
+                },
+                {
+                  icon: Icons.Plus,
+                  label: t("spending:txTab.addTransaction"),
+                  onClick: () =>
+                    navigate(SPENDING_ENTRY_PATH, spendingEntryNavigationOptions(location)),
+                },
+              ]
+            : []),
           ...(showSyncAction
             ? [
                 {
@@ -95,7 +164,7 @@ export function DashboardActions({ onAddAsset, onAddLiability }: DashboardAction
             label: t("dashboard:actions.update_prices"),
             onClick: () => updatePortfolioMutation.mutate(),
           },
-          ...(!(onAddAsset && onAddLiability)
+          ...(view === "investments"
             ? [
                 {
                   icon: Icons.History,
@@ -106,8 +175,12 @@ export function DashboardActions({ onAddAsset, onAddLiability }: DashboardAction
             : []),
           {
             icon: Icons.ShieldCheck,
-            label: t("dashboard:actions.verify_data"),
-            onClick: () => runHealthChecksMutation.mutate(),
+            label: t("dashboard:actions.data_health"),
+            // A fresh check, as before; the page shows it once it lands.
+            onClick: () => {
+              void refreshHealthStatus();
+              navigate("/health");
+            },
           },
         ],
       },
@@ -115,14 +188,19 @@ export function DashboardActions({ onAddAsset, onAddLiability }: DashboardAction
   }, [
     t,
     navigate,
+    location,
+    spendingEnabled,
+    view,
     onAddAsset,
     onAddLiability,
+    compareEnabled,
+    onCompareToggle,
     showSyncAction,
     showDeviceSyncAction,
     syncBrokerData,
     updatePortfolioMutation,
     recalculatePortfolioMutation,
-    runHealthChecksMutation,
+    refreshHealthStatus,
   ]);
 
   return (
@@ -134,7 +212,7 @@ export function DashboardActions({ onAddAsset, onAddLiability }: DashboardAction
         <Button
           variant="secondary"
           size="icon-xs"
-          className="bg-secondary/50 rounded-full"
+          className="rounded-full"
           aria-label={t("common:layout.more_options")}
         >
           <Icons.DotsThreeVertical className="size-5" weight="fill" />

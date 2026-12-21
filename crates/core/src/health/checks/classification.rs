@@ -257,17 +257,13 @@ impl ClassificationCheck {
         // Emit issue for each taxonomy type
         for (taxonomy, assets) in by_taxonomy {
             let total_mv: f64 = assets.iter().map(|a| a.market_value).sum();
-            let mv_pct = if ctx.total_portfolio_value > 0.0 {
-                total_mv / ctx.total_portfolio_value
-            } else {
-                0.0
-            };
+            let mv_pct = ctx.affected_mv_pct(total_mv);
 
             // Determine severity based on MV%
             // 5% → Error, 30% → Critical (per requirements)
-            let severity = if mv_pct > ctx.config.mv_escalation_threshold {
+            let severity = if mv_pct.is_some_and(|pct| pct > ctx.config.mv_escalation_threshold) {
                 Severity::Critical
-            } else if mv_pct > ctx.config.classification_warn_threshold {
+            } else if mv_pct.is_some_and(|pct| pct > ctx.config.classification_warn_threshold) {
                 Severity::Error
             } else {
                 Severity::Warning
@@ -388,6 +384,12 @@ fn classification_diagnostic(
     taxonomy_label: &str,
     assets: &[&UnclassifiedAssetInfo],
 ) -> HealthDiagnostic {
+    let message_key = match taxonomy {
+        "asset_class" => "missing_asset_class",
+        "sector" => "missing_sector",
+        "country" => "missing_country",
+        _ => "missing_classification",
+    };
     let mut diagnostic = HealthDiagnostic::new(
         format!("MISSING_{}", taxonomy.to_ascii_uppercase()),
         format!("Missing {taxonomy_label}"),
@@ -396,6 +398,7 @@ fn classification_diagnostic(
         ),
     )
     .domain(DiagnosticDomain::Classification)
+    .message_key(message_key)
     .navigate(true, NavigateAction::to_holdings(Some("unclassified")));
 
     for asset in assets {
@@ -424,6 +427,7 @@ fn legacy_classification_diagnostic(info: &LegacyMigrationInfo) -> HealthDiagnos
         "These assets still use the previous sector/country fields. Migrate them to the taxonomy system to keep allocation reporting consistent.",
     )
     .domain(DiagnosticDomain::Classification)
+    .message_key("legacy_classification_migration")
     .fix(true, FixAction::migrate_legacy_classifications())
     .navigate(false, NavigateAction::to_taxonomies());
 
@@ -469,7 +473,11 @@ impl HealthCheck for ClassificationCheck {
 }
 
 /// Computes a data hash for issue identity and change detection.
-fn compute_data_hash(asset_ids: &[String], severity: Severity, mv_pct: f64) -> String {
+fn compute_data_hash(
+    asset_ids: &[String],
+    severity: Severity,
+    mv_pct: impl Into<Option<f64>>,
+) -> String {
     use std::collections::hash_map::DefaultHasher;
     use std::hash::{Hash, Hasher};
 
@@ -480,7 +488,10 @@ fn compute_data_hash(asset_ids: &[String], severity: Severity, mv_pct: f64) -> S
         id.hash(&mut hasher);
     }
     severity.as_str().hash(&mut hasher);
-    ((mv_pct * 100.0) as u32).hash(&mut hasher);
+    match mv_pct.into() {
+        Some(pct) => ((pct * 100.0) as u32).hash(&mut hasher),
+        None => "unknown".hash(&mut hasher),
+    }
 
     format!("{:x}", hasher.finish())
 }
@@ -527,6 +538,53 @@ mod tests {
         let issues = check.analyze(&unclassified, &ctx);
         assert_eq!(issues.len(), 1);
         assert_eq!(issues[0].severity, Severity::Warning);
+        assert_eq!(
+            issues[0].diagnostics.as_ref().unwrap()[0]
+                .message_key
+                .as_deref(),
+            Some("missing_asset_class")
+        );
+    }
+
+    #[test]
+    fn diagnostic_message_keys_cover_taxonomies_and_legacy_migration() {
+        let check = ClassificationCheck::new();
+        let ctx = HealthContext::new(HealthConfig::default(), "USD", 100_000.0);
+        for (taxonomy, key) in [
+            ("sector", "missing_sector"),
+            ("country", "missing_country"),
+            ("custom", "missing_classification"),
+        ] {
+            let asset = UnclassifiedAssetInfo {
+                asset_id: "asset".to_string(),
+                symbol: "AAPL".to_string(),
+                name: None,
+                market_value: 1_000.0,
+                missing_taxonomy: taxonomy.to_string(),
+            };
+            let issues = check.analyze(&[asset], &ctx);
+            assert_eq!(
+                issues[0].diagnostics.as_ref().unwrap()[0]
+                    .message_key
+                    .as_deref(),
+                Some(key)
+            );
+        }
+        let legacy = LegacyMigrationInfo {
+            assets_needing_migration: vec![LegacyAssetInfo {
+                asset_id: "asset".to_string(),
+                symbol: "AAPL".to_string(),
+                name: None,
+            }],
+            assets_already_migrated: 0,
+        };
+        let issues = check.analyze_legacy_migration(&Some(legacy), &ctx);
+        assert_eq!(
+            issues[0].diagnostics.as_ref().unwrap()[0]
+                .message_key
+                .as_deref(),
+            Some("legacy_classification_migration")
+        );
     }
 
     #[test]

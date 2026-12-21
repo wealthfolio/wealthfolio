@@ -1,5 +1,6 @@
+// Per-component entry points: the react-aria-components index loads every component.
+import { composeRenderProps } from "react-aria-components/composeRenderProps";
 import {
-  composeRenderProps,
   DateFieldProps,
   DateField as DateFieldRac,
   DateInputProps as DateInputPropsRac,
@@ -7,11 +8,9 @@ import {
   DateSegmentProps,
   DateSegment as DateSegmentRac,
   DateValue as DateValueRac,
-  TimeFieldProps,
-  TimeField as TimeFieldRac,
-  TimeValue as TimeValueRac,
-  useLocale,
-} from "react-aria-components";
+} from "react-aria-components/DateField";
+import { useLocale } from "react-aria-components/I18nProvider";
+import { TimeFieldProps, TimeField as TimeFieldRac, TimeValue as TimeValueRac } from "react-aria-components/TimeField";
 
 import { cn } from "../../lib/utils";
 
@@ -46,7 +45,7 @@ function DateSegment({ className, ...props }: DateSegmentProps) {
 }
 
 const dateInputStyle =
-  "relative inline-flex h-input-height w-full items-center overflow-hidden whitespace-nowrap rounded-md border border-input bg-input-bg dark:bg-input/30 px-3 py-2 text-sm shadow-xs transition-[color,box-shadow] outline-none data-focus-within:outline-solid data-focus-within:outline-2 data-focus-within:outline-offset-2 data-focus-within:outline-ring data-focus-within:has-aria-invalid:outline-destructive data-focus-within:has-aria-invalid:border-destructive";
+  "relative inline-flex h-input-height w-full items-center overflow-hidden whitespace-nowrap rounded-md border border-input bg-input-bg dark:bg-input/30 px-3 py-2 text-sm shadow-xs transition-[color,box-shadow] outline-none data-focus-within:outline-solid data-focus-within:outline-2 data-focus-within:outline-offset-2 pointer-coarse:data-focus-within:-outline-offset-2 data-focus-within:outline-ring data-focus-within:has-aria-invalid:outline-destructive data-focus-within:has-aria-invalid:border-destructive";
 
 interface DateInputProps extends DateInputPropsRac {
   className?: string;

@@ -17,7 +17,6 @@ import { ActivityType } from "@/lib/constants";
 import { debounce } from "@/lib/debounce";
 import { QueryKeys } from "@/lib/query-keys";
 import { Account, AccountScope, ActivityDetails } from "@/lib/types";
-import { formatDateISO } from "@/lib/utils";
 import { AlternativeAssetQuickAddModal } from "@/pages/asset/alternative-assets";
 import { useQuery } from "@tanstack/react-query";
 import type { SortingState } from "@tanstack/react-table";
@@ -39,17 +38,19 @@ import { BulkHoldingsModal } from "./components/forms/bulk-holdings-modal";
 import { MobileActivityForm } from "./components/mobile-forms/mobile-activity-form";
 import { TransferMatchDialog } from "./components/transfer-match-dialog";
 import { useActivityActionDialogs } from "./hooks/use-activity-action-dialogs";
+import { isConversionActivity } from "./utils/conversion-counterpart";
 import { useActivitySearch, type ActivityStatusFilter } from "./hooks/use-activity-search";
+import {
+  ACTIVITY_DATE_RANGE_KEY,
+  fromDateRange,
+  toDateRange,
+  type ActivityDateRangeFilter,
+} from "./utils/date-range-filter";
 import {
   clearActivityUrlFilters,
   resolveActivityTabFromUrlFilters,
   resolveActivityUrlFilters,
 } from "./utils/url-filters";
-
-interface ActivityDateRangeFilter {
-  from?: string;
-  to?: string;
-}
 
 interface InvestmentFilterOverrides {
   accountScope?: AccountScope;
@@ -64,29 +65,15 @@ const ALL_ACCOUNT_SCOPE: AccountScope = { type: "all" };
 const EMPTY_ACTIVITY_TYPES: ActivityType[] = [];
 const EMPTY_INSTRUMENT_TYPES: string[] = [];
 
-function parseLocalDate(value?: string): Date | undefined {
-  if (!value) return undefined;
-  const [year, month, day] = value.split("-").map(Number);
-  if (!year || !month || !day) return undefined;
-  return new Date(year, month - 1, day);
+interface ActivityPageProps {
+  initialAction?: "transfer-holdings";
 }
 
-function toDateRange(value: ActivityDateRangeFilter): DateRange | undefined {
-  const from = parseLocalDate(value.from);
-  const to = parseLocalDate(value.to);
-  return from || to ? { from, to } : undefined;
-}
-
-function fromDateRange(range: DateRange | undefined): ActivityDateRangeFilter {
-  return {
-    ...(range?.from ? { from: formatDateISO(range.from) } : {}),
-    ...(range?.to ? { to: formatDateISO(range.to) } : {}),
-  };
-}
-
-const ActivityPage = () => {
+const ActivityPage = ({ initialAction }: ActivityPageProps) => {
   const { t } = useTranslation();
-  const [showBulkHoldingsForm, setShowBulkHoldingsForm] = useState(false);
+  const [showBulkHoldingsForm, setShowBulkHoldingsForm] = useState(
+    initialAction === "transfer-holdings",
+  );
   const [showAlternativeAssetModal, setShowAlternativeAssetModal] = useState(false);
   const [transferMatchDialog, setTransferMatchDialog] = useState<{
     open: boolean;
@@ -110,6 +97,12 @@ const ActivityPage = () => {
     duplicateActivity: handleDuplicate,
   } = useActivityActionDialogs();
   const navigate = useNavigate();
+  const closeBulkHoldings = () => {
+    setShowBulkHoldingsForm(false);
+    if (initialAction === "transfer-holdings") {
+      navigate("/activities", { replace: true });
+    }
+  };
   const showConnectAccountLink = useShowConnectAccountLink();
   const [searchParams, setSearchParams] = useSearchParams();
   const activityUrlFilterKey = searchParams.toString();
@@ -135,7 +128,7 @@ const ActivityPage = () => {
   const [persistedStatusFilter, setPersistedStatusFilter] =
     usePersistentState<ActivityStatusFilter>("activity-filter-status", "all");
   const [selectedDateRange, setSelectedDateRange] = usePersistentState<ActivityDateRangeFilter>(
-    "activity-filter-date-range",
+    ACTIVITY_DATE_RANGE_KEY,
     {},
   );
   const [searchInput, setSearchInput] = usePersistentState<string>("activity-filter-search", "");
@@ -359,13 +352,6 @@ const ActivityPage = () => {
     [debouncedUpdateSearch, hasActivityUrlFilters, materializeInvestmentFilters, setSearchInput],
   );
 
-  // Cleanup debounced function on unmount
-  useEffect(() => {
-    return () => {
-      debouncedUpdateSearch.cancel();
-    };
-  }, [debouncedUpdateSearch]);
-
   const { data: accounts = [] } = useQuery<Account[], Error>({
     queryKey: [QueryKeys.ACCOUNTS],
     queryFn: () => getAccounts(),
@@ -391,6 +377,12 @@ const ActivityPage = () => {
     return accounts.filter((a) => !excluded.has(a.id));
   }, [accounts, spendingAccountIds, isSpendingEnabled]);
 
+  // Each account's type, so a row menu can offer a card's own actions.
+  const accountTypeById = useMemo(
+    () => new Map(accounts.map((account) => [account.id, account.accountType])),
+    [accounts],
+  );
+
   const investmentAccountIds = useMemo(
     () => investmentAccounts.map((a) => a.id),
     [investmentAccounts],
@@ -413,6 +405,8 @@ const ActivityPage = () => {
         label: account.name,
         currency: account.currency,
         accountType: account.accountType,
+        platformId: account.platformId,
+        group: account.group,
         restrictionLevel: getActivityRestrictionLevel(account),
       }));
   }, [accounts, investmentAccounts, isSpendingEnabled, selectedActivity?.accountId]);
@@ -430,6 +424,8 @@ const ActivityPage = () => {
           label: account.name,
           currency: account.currency,
           accountType: account.accountType,
+          platformId: account.platformId,
+          group: account.group,
           restrictionLevel: getActivityRestrictionLevel(account),
         })),
     [accounts],
@@ -611,6 +607,16 @@ const ActivityPage = () => {
             : []),
         ],
       },
+      {
+        items: [
+          {
+            icon: Icons.ArrowLeftRight,
+            label: t("activity:transfer_review.title"),
+            testId: "match-transfers-action",
+            onClick: () => navigate("/activities/transfers"),
+          },
+        ],
+      },
     ],
     [handleEdit, navigate, showConnectAccountLink, t],
   );
@@ -720,9 +726,10 @@ const ActivityPage = () => {
   );
 
   const investmentContent = (
-    // `overflow-clip` rather than `hidden`: it clips the same, but isn't a
-    // scroll container, so the table's sticky header can pin to the page.
-    <div className="flex min-h-0 flex-1 flex-col space-y-4 overflow-clip">
+    // No clipping here: the table's card scrolls sideways itself when it is
+    // too wide, a clip would cut off the card's edge and shadow, and a scroll
+    // container would stop the table's sticky header pinning to the page.
+    <div className="flex min-h-0 flex-1 flex-col space-y-4">
       {statusFilter !== "pending" && (
         <NeedsReviewBanner
           accountIds={effectiveInvestmentAccountIds}
@@ -798,8 +805,10 @@ const ActivityPage = () => {
           onDuplicate={handleDuplicate}
           onLinkTransfer={handleLinkTransfer}
           onUnlinkTransfer={handleUnlinkTransfer}
+          accountTypeById={accountTypeById}
           filtersActive={investmentsFiltersActive}
           onAdd={() => handleEdit(undefined)}
+          onImport={() => navigate("/import")}
           showConnectAccountLink={showConnectAccountLink}
           onClearFilters={clearInvestmentsFilters}
           onLoadMore={infiniteSearch.fetchNextPage}
@@ -836,8 +845,10 @@ const ActivityPage = () => {
           handleDelete={handleDelete}
           onLinkTransfer={handleLinkTransfer}
           onUnlinkTransfer={handleUnlinkTransfer}
+          accountTypeById={accountTypeById}
           filtersActive={investmentsFiltersActive}
           onAdd={() => handleEdit(undefined)}
+          onImport={() => navigate("/import")}
           showConnectAccountLink={showConnectAccountLink}
           onClearFilters={clearInvestmentsFilters}
           onLoadMore={infiniteSearch.fetchNextPage}
@@ -882,15 +893,14 @@ const ActivityPage = () => {
         isOpen={showDeleteAlert}
         isDeleting={isDeleting}
         linkedTransfer={!!selectedActivity?.sourceGroupId}
+        conversion={isConversionActivity(selectedActivity)}
         onConfirm={handleDeleteConfirm}
         onCancel={handleDeleteCancel}
       />
       <BulkHoldingsModal
         open={showBulkHoldingsForm}
-        onClose={() => setShowBulkHoldingsForm(false)}
-        onSuccess={() => {
-          setShowBulkHoldingsForm(false);
-        }}
+        onClose={closeBulkHoldings}
+        onSuccess={closeBulkHoldings}
       />
       <AlternativeAssetQuickAddModal
         open={showAlternativeAssetModal}

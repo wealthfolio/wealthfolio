@@ -15,7 +15,10 @@ use axum::{
 };
 use serde_json::json;
 use wealthfolio_core::{
-    health::{FixAction, HealthConfig, HealthStatus},
+    health::{
+        match_option_expiry_contracts, FixAction, HealthConfig, HealthStatus,
+        MatchOptionExpiryContractsPayload, MATCH_OPTION_EXPIRY_CONTRACTS_FIX,
+    },
     quotes::MarketSyncMode,
 };
 
@@ -32,14 +35,8 @@ async fn get_health_status(
     }
 
     // Run fresh checks
-    let base_currency = state
-        .base_currency
-        .read()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
-        .clone();
     let client_timezone = extract_client_timezone(&headers);
-    let status =
-        run_health_checks_internal(&state, &base_currency, client_timezone.as_deref()).await?;
+    let status = run_health_checks_internal(&state, client_timezone.as_deref()).await?;
     Ok(Json(status))
 }
 
@@ -48,32 +45,33 @@ async fn run_health_checks(
     axum::Extension(state): axum::Extension<Arc<AppState>>,
     headers: HeaderMap,
 ) -> ApiResult<Json<HealthStatus>> {
-    let base_currency = state
-        .base_currency
-        .read()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
-        .clone();
     let client_timezone = extract_client_timezone(&headers);
-    let status =
-        run_health_checks_internal(&state, &base_currency, client_timezone.as_deref()).await?;
+    let status = run_health_checks_internal(&state, client_timezone.as_deref()).await?;
     Ok(Json(status))
 }
 
 /// Internal function to run health checks.
 async fn run_health_checks_internal(
     state: &Arc<AppState>,
-    base_currency: &str,
     client_timezone: Option<&str>,
 ) -> Result<HealthStatus, anyhow::Error> {
-    let configured_timezone = state
-        .timezone
-        .read()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
-        .clone();
+    let read_settings = || {
+        let base_currency = state
+            .base_currency
+            .read()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clone();
+        let timezone = state
+            .timezone
+            .read()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clone();
+        (base_currency, Some(timezone))
+    };
     state
         .health_service
         .run_full_checks(
-            base_currency,
+            &read_settings,
             state.account_service.clone(),
             state.holdings_service.clone(),
             state.quote_service.clone(),
@@ -83,7 +81,6 @@ async fn run_health_checks_internal(
             state.snapshot_service.clone(),
             state.activity_service.clone(),
             state.lots_repository.clone(),
-            Some(configured_timezone.as_str()),
             client_timezone,
         )
         .await
@@ -200,6 +197,31 @@ async fn execute_health_fix(
             }
         }
 
+        state.health_service.clear_cache().await;
+        return Ok(());
+    }
+
+    // Move option expiries recorded against a stock onto their contracts.
+    // The activity updates emit domain events, which recalculate the accounts.
+    if action.id == MATCH_OPTION_EXPIRY_CONTRACTS_FIX {
+        let payload: MatchOptionExpiryContractsPayload =
+            serde_json::from_value(action.payload.clone()).map_err(|e| {
+                ApiError::BadRequest(format!("Invalid payload for {}: {}", action.id, e))
+            })?;
+        let timezone = state
+            .timezone
+            .read()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clone();
+        match_option_expiry_contracts(
+            state.activity_service.clone(),
+            state.account_service.clone(),
+            state.asset_service.clone(),
+            state.snapshot_service.clone(),
+            payload,
+            Some(timezone).filter(|tz| !tz.trim().is_empty()),
+        )
+        .await?;
         state.health_service.clear_cache().await;
         return Ok(());
     }

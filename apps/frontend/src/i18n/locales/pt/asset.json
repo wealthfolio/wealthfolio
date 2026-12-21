@@ -12,7 +12,6 @@
     "more": "Mais"
   },
   "securities": {
-    "heading": "Valores mobiliários",
     "subtitle": "Explore e gerencie os ativos disponíveis na sua carteira.",
     "add_security": "Adicionar ativo",
     "delete_title": "Excluir ativo",
@@ -64,12 +63,12 @@
       "symbol_required": "O símbolo é obrigatório",
       "symbol_max": "O símbolo deve ter no máximo 100 caracteres",
       "name_required": "O nome é obrigatório",
-      "name_max": "O nome deve ter no máximo 100 caracteres",
+      "name_max": "O nome deve ter no máximo 200 caracteres",
       "instrument_type_required": "O tipo de instrumento é obrigatório",
       "currency_required": "A moeda é obrigatória"
     },
     "instrumentType": {
-      "equity": "Renda variável (Ação, ETF, Fundo)",
+      "equity": "Renda variável (ação, ETF, fundo)",
       "crypto": "Criptomoeda",
       "bond": "Título",
       "option": "Opção",
@@ -211,12 +210,12 @@
     "health": {
       "add_price_for_date": "Adicionar um preço para {{date}}",
       "manual_prices_need_review": "Os preços manuais precisam de revisão",
-      "carrying_forward_add_date": "O Wealthfolio está transportando o último preço. Adicione esta data somente se ela precisar do seu próprio valor.",
-      "review_missing_dates": "Revise as datas ausentes. Adicione os preços que precisam do seu próprio valor; os preços transportados continuam sendo usados entre as entradas.",
+      "no_usable_price_add": "Não há nenhum preço anterior para usar. Adicione um preço acima de 0 para esta data ou uma anterior.",
+      "review_missing_dates": "Adicione os preços ou valores que faltam. Não é preciso um para cada dia.",
       "price_missing_for_date": "Preço ausente para {{date}}",
       "price_history_needs_review": "O histórico de preços precisa de revisão",
-      "carrying_forward_refetch": "O Wealthfolio está transportando o último preço disponível. Reobtenha os preços se foi um dia de mercado.",
-      "refetch_history": "Reobtenha o histórico do provedor para restaurar preços ausentes ou desatualizados. Os preços transportados são usados até que preços exatos estejam disponíveis.",
+      "no_usable_price_refetch": "Não há nenhum preço anterior para usar, e preços iguais a 0 não contam. Verifique o símbolo e reobtenha os preços. Se isso não resolver, ative a opção \"Manual\" para adicionar um preço.",
+      "refetch_history": "Reobtenha os preços para preencher as lacunas e atualizar os preços antigos.",
       "cost_basis_needs_review": "O custo de aquisição precisa de revisão",
       "cost_basis_description": "Atualize o que você pagou para que o Wealthfolio possa calcular o ganho ou perda.",
       "transactions_need_review": "As transações precisam de revisão",
@@ -235,6 +234,8 @@
     }
   },
   "editSheet": {
+    "moex_symbol_placeholder": "ex.: SBER, AFLT",
+    "moex_symbol_hint": "Use um código de título da MOEX sem prefixo ou sufixo. Defina a bolsa como Moscow Exchange (MISX).",
     "identity_conflict": "Outro ativo já tem esta identidade. As alterações não foram guardadas. Utilize o ativo existente ou escolha outra bolsa.",
     "general": "Geral",
     "classification": "Classificação",
@@ -268,6 +269,7 @@
     "select_type": "Selecionar tipo",
     "exchange": "Bolsa",
     "select_exchange": "Selecionar bolsa",
+    "no_exchange": "Sem bolsa",
     "search_exchanges": "Buscar bolsas...",
     "contract_multiplier": "Multiplicador do contrato",
     "contract_multiplier_hint": "Cada contrato representa esta quantidade de unidades do ativo subjacente. Deixe em branco para usar o padrão {{default}}.",
@@ -308,7 +310,7 @@
     "data_provider_sheet_description": "Selecione o provedor de dados para este mapeamento de símbolo",
     "invalid_mappings_warning": "Alguns mapeamentos de símbolo não puderam ser validados. Os preços podem não ser atualizados para essas entradas.",
     "instrumentType": {
-      "equity": "Renda variável (Ação, ETF, Fundo)",
+      "equity": "Renda variável (ação, ETF, fundo)",
       "crypto": "Criptomoeda",
       "bond": "Título",
       "option": "Opção",
@@ -701,6 +703,18 @@
       "precious_metal": "Metal precioso",
       "liability": "Passivo",
       "other": "Outro"
+    },
+    "validation": {
+      "name_is_required": "O nome é obrigatório",
+      "quantity_must_be_greater_than_0": "A quantidade deve ser maior que 0",
+      "purchase_price_must_be_greater_than_0": "O preço de compra deve ser maior que 0",
+      "notes_must_be_less_than_1000_characters": "As notas devem ter menos de 1000 caracteres",
+      "address_must_be_less_than_200_characters": "O endereço deve ter menos de 200 caracteres",
+      "interest_rate_must_be_100_or_less": "A taxa de juros deve ser 100 ou menos",
+      "name_must_be_less_than_100_characters": "O nome deve ter menos de 100 caracteres",
+      "interest_rate_must_be_0_or_greater": "A taxa de juros deve ser 0 ou superior",
+      "description_must_be_less_than_200_characters": "A descrição deve ter menos de 200 caracteres",
+      "original_amount_must_be_greater_than_0": "O valor original precisa ser maior que 0"
     }
   },
   "updateValuation": {
@@ -715,7 +729,12 @@
     "notes_placeholder": "Adicione qualquer contexto sobre esta avaliação (ex.: fonte da avaliação, condições de mercado)",
     "cancel": "Cancelar",
     "update_value": "Atualizar valor",
-    "na": "N/D"
+    "na": "N/D",
+    "validation": {
+      "number": "O valor deve ser um número.",
+      "non_negative": "O valor não pode ser negativo",
+      "notes": "As notas não devem exceder 500 caracteres"
+    }
   },
   "valueHistory": {
     "date": "Data",
@@ -750,33 +769,40 @@
     "to_delete_many": "{{count}} para excluir"
   },
   "logo": {
-    "change": "Alterar logotipo",
-    "title": "Logotipo do ativo",
-    "badge_default": "Padrão",
-    "badge_custom": "Personalizado",
-    "updated_at": "Atualizado em {{date}}",
-    "dropzone_cta": "Escolher uma imagem",
-    "dropzone_or_drop": "ou arraste e solte aqui",
-    "dropzone_hint": "PNG, JPEG, WebP ou SVG · redimensionada para PNG 256×256",
-    "processing": "Preparando a imagem…",
     "preview_title": "Pré-visualização",
     "preview_new": "Novo logo",
     "preview_current": "Logo atual",
     "preview_card": "Cartão da posição",
     "preview_table": "Tabela de posições",
-    "preview_list": "Lista de atividades",
-    "preview_meta": "{{width}}×{{height}} · {{size}} (de {{original}})",
-    "choose_different": "Escolher outra imagem",
-    "save": "Salvar logotipo",
-    "reset": "Restaurar padrão",
-    "saved": "Logotipo salvo.",
-    "reset_done": "Logotipo restaurado para o padrão.",
-    "error_unsupported_type": "Arquivo não suportado. Use uma imagem PNG, JPEG, WebP ou SVG.",
-    "error_too_large_input": "O arquivo é muito grande. Escolha uma imagem com menos de 10 MB.",
-    "error_decode_failed": "Não foi possível ler o arquivo como imagem.",
-    "error_encode_failed": "Não foi possível converter a imagem para PNG.",
-    "error_too_large_output": "A imagem é detalhada demais para caber em 150 KB. Tente uma imagem mais simples ou menor.",
-    "error_save_failed": "Não foi possível salvar o logotipo."
+    "preview_list": "Lista de atividades"
+  },
+  "loanExport": {
+    "action": "Exportar cronograma",
+    "title": "Cronograma do empréstimo",
+    "date": "Data",
+    "status": "Status",
+    "status_past": "Passado",
+    "status_projected": "Projetado",
+    "confirmed": "Saldo confirmado",
+    "scheduled_payment": "Pagamento programado",
+    "opening_balance": "Saldo inicial",
+    "payment": "Pagamento",
+    "principal": "Capital",
+    "interest": "Juros",
+    "extra_payment": "Amortização adicional",
+    "balance_adjustment": "Ajuste de saldo",
+    "balance": "Saldo final",
+    "loan": "Empréstimo",
+    "exported_on": "Exportado em",
+    "currency": "Moeda",
+    "annual_rate": "Taxa de juros (%)",
+    "payment_amount": "Pagamento regular",
+    "payoff_date": "Data estimada de liquidação",
+    "interest_to_date": "Juros até hoje",
+    "projected_interest": "Juros projetados",
+    "note_label": "Observação",
+    "note": "As linhas após a data de exportação são projeções com base na taxa, nos pagamentos e nos saldos registrados. Elas mudam quando você registra novos pagamentos, saldos ou mudanças de taxa.",
+    "failed": "Não foi possível exportar o cronograma."
   },
   "loanActions": {
     "payment_frequency": "Frequência de pagamento",
@@ -800,6 +826,9 @@
     "recalculate_current_balance": "Saldo atual",
     "recalculate_new_rate": "Nova taxa anual (%)",
     "recalculate_confirm": "Recalcular",
+    "change_rate": "Alterar taxa de juros",
+    "change_rate_description": "Registre a nova taxa informada pelo seu credor. Os saldos e pagamentos anteriores permanecem como estão.",
+    "rate_in_effect": "Taxa nesta data: {{rate}}",
     "automatic_schedule": "Estimar o saldo pelos pagamentos",
     "automatic_schedule_description": "Usa a taxa de juros e o cronograma de pagamentos. Os saldos de extrato que você informar têm prioridade. Desative para atualizar o saldo você mesmo.",
     "original_terms": "Condições originais",
@@ -823,7 +852,9 @@
       "amount_exceeds_balance": "O reembolso não pode exceder o saldo atual.",
       "closure_date_invalid": "A data de encerramento deve estar entre a origem e hoje.",
       "required": "Obrigatório",
-      "first_payment_after_origination": "O primeiro pagamento deve ser após a data de originação."
+      "first_payment_after_origination": "O primeiro pagamento deve ser após a data de originação.",
+      "payment_positive": "O pagamento deve ser maior que 0.",
+      "term_too_long": "O prazo não pode passar de 100 anos."
     },
     "accelerated_biweekly": "Quinzenal acelerado",
     "first_payment_date": "Data do primeiro pagamento",
@@ -1020,5 +1051,25 @@
     "payment_invalid": "Insira um pagamento maior que zero.",
     "payment_unavailable": "Não é possível calcular um pagamento com estas condições. Verifique o valor, a taxa e a amortização.",
     "fields_read_only": "As condições do empréstimo só podem ser alteradas nos detalhes do empréstimo."
+  },
+  "notifications": {
+    "profile_updated": "Perfil do ativo atualizado.",
+    "quote_mode_updated": "Modo de cotação do ativo atualizado.",
+    "profile_failed": "Não foi possível atualizar o perfil do ativo.",
+    "quote_mode_failed": "Não foi possível atualizar o modo de cotação.",
+    "quote_added": "Cotação adicionada.",
+    "quote_updated": "Cotação atualizada.",
+    "quote_deleted": "Cotação excluída.",
+    "quote_save_failed": "Não foi possível salvar a cotação.",
+    "quote_delete_failed": "Não foi possível excluir a cotação."
+  },
+  "noQuote": {
+    "manual": "O modo de cotação é manual",
+    "inactive": "O ativo está inativo",
+    "matured": "O título venceu",
+    "expired": "A opção expirou",
+    "paused": "Sincronização pausada após erros repetidos",
+    "pending": "Nenhuma cotação do provedor foi sincronizada ainda",
+    "no_data": "Ainda não há dados disponíveis do provedor"
   }
 }

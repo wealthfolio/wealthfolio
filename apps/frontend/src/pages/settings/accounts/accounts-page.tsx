@@ -1,17 +1,19 @@
-import { getPlatforms } from "@/features/wealthfolio-connect";
+import { getInstitutions } from "@/features/wealthfolio-connect";
 import { connectPagePath } from "@/features/wealthfolio-connect/lib/connect-url";
 import { useShowConnectAccountLink } from "@/features/wealthfolio-connect/hooks/use-show-connect-account-link";
 import { useAccounts } from "@/hooks/use-accounts";
 import { QueryKeys } from "@/lib/query-keys";
-import type { Account, Platform } from "@/lib/types";
+import type { Account, Institution } from "@/lib/types";
+import { cn } from "@/lib/utils";
 import { useQuery } from "@tanstack/react-query";
 import {
   Button,
+  Card,
+  CardContent,
   Icons,
   Separator,
   Skeleton,
-  ToggleGroup,
-  ToggleGroupItem,
+  AnimatedToggleGroup,
   buttonVariants,
   Empty,
   EmptyHeader,
@@ -26,6 +28,7 @@ import { useTranslation } from "react-i18next";
 import { Link } from "react-router-dom";
 import { SettingsHeader } from "../settings-header";
 import { AccountEditModal } from "./components/account-edit-modal";
+import { SettingsList } from "@/components/settings-list";
 import { AccountItem } from "./components/account-item";
 import { useAccountMutations } from "./components/use-account-mutations";
 import { badgeVariants } from "@wealthfolio/ui";
@@ -37,14 +40,14 @@ const SettingsAccountsPage = () => {
   const { accounts, isLoading } = useAccounts({ filterActive: false, includeArchived: true });
   const showConnectLink = useShowConnectAccountLink();
 
-  const { data: platforms } = useQuery<Platform[], Error>({
+  const { data: platforms } = useQuery<Institution[], Error>({
     queryKey: [QueryKeys.PLATFORMS],
-    queryFn: getPlatforms,
+    queryFn: getInstitutions,
   });
 
   // Create a map of platform ID to platform for quick lookup
   const platformMap = useMemo(() => {
-    if (!platforms) return new Map<string, Platform>();
+    if (!platforms) return new Map<string, Institution>();
     return new Map(platforms.map((p) => [p.id, p]));
   }, [platforms]);
 
@@ -151,15 +154,16 @@ const SettingsAccountsPage = () => {
   }
 
   const renderAccountItem = (account: Account) => (
-    <AccountItem
-      key={account.id}
-      account={account}
-      platform={account.platformId ? platformMap.get(account.platformId) : undefined}
-      onEdit={handleEditAccount}
-      onDelete={handleDeleteAccount}
-      onArchive={handleArchiveAccount}
-      onHide={handleHideAccount}
-    />
+    <li key={account.id}>
+      <AccountItem
+        account={account}
+        platform={account.platformId ? platformMap.get(account.platformId) : undefined}
+        onEdit={handleEditAccount}
+        onDelete={handleDeleteAccount}
+        onArchive={handleArchiveAccount}
+        onHide={handleHideAccount}
+      />
+    </li>
   );
 
   const showSections = filter === "all";
@@ -168,12 +172,29 @@ const SettingsAccountsPage = () => {
     <>
       <div data-testid="settings-accounts-page" className="space-y-6">
         <SettingsHeader
-          heading={t("settings:accounts_title")}
+          heading={t("settings:nav.items.accounts")}
           text={t("settings:accounts_description")}
           actionsInline
         >
           {/* Mobile: icon button; Desktop: full button */}
-          <>
+          <div className="flex items-center gap-2">
+            <Link
+              to="/settings/accounts/institutions"
+              className={cn(buttonVariants({ variant: "outline", size: "icon" }), "sm:hidden")}
+              aria-label={t("settings:institutions.title")}
+            >
+              <Icons.Landmark className="h-4 w-4" />
+            </Link>
+            <Link
+              to="/settings/accounts/institutions"
+              className={cn(
+                buttonVariants({ variant: "outline", size: "sm" }),
+                "hidden sm:inline-flex",
+              )}
+            >
+              <Icons.Landmark className="me-2 h-4 w-4" />
+              {t("settings:institutions.title")}
+            </Link>
             <Button
               data-testid="add-account-icon-button"
               size="icon"
@@ -192,7 +213,7 @@ const SettingsAccountsPage = () => {
               <Icons.Plus className="me-2 h-4 w-4" />
               {t("settings:accounts_add_button")}
             </Button>
-          </>
+          </div>
         </SettingsHeader>
         <Separator />
 
@@ -205,7 +226,7 @@ const SettingsAccountsPage = () => {
               placeholder={t("settings:accounts.search_placeholder")}
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              className="!h-9 pe-9 ps-9 text-sm"
+              className="!h-9 ps-9 pe-9 text-sm"
             />
             {searchQuery && (
               <button
@@ -219,36 +240,18 @@ const SettingsAccountsPage = () => {
             )}
           </div>
 
-          <ToggleGroup
-            value={[filter]}
-            onValueChange={([value]) => value && setFilter(value as FilterType)}
-            className="bg-muted h-9 rounded-md p-1"
-          >
-            <ToggleGroupItem
-              value="all"
-              className="aria-pressed:bg-background h-7 rounded px-3 text-xs"
-            >
-              {t("settings:accounts.filter_all")}
-            </ToggleGroupItem>
-            <ToggleGroupItem
-              value="active"
-              className="aria-pressed:bg-background h-7 rounded px-3 text-xs"
-            >
-              {t("settings:accounts.filter_active")}
-            </ToggleGroupItem>
-            <ToggleGroupItem
-              value="hidden"
-              className="aria-pressed:bg-background h-7 rounded px-3 text-xs"
-            >
-              {t("settings:accounts.filter_hidden")}
-            </ToggleGroupItem>
-            <ToggleGroupItem
-              value="archived"
-              className="aria-pressed:bg-background h-7 rounded px-3 text-xs"
-            >
-              {t("settings:accounts.filter_archived")}
-            </ToggleGroupItem>
-          </ToggleGroup>
+          <AnimatedToggleGroup<FilterType>
+            size="sm"
+            className="max-sm:flex max-sm:w-full max-sm:[&>button]:flex-1"
+            value={filter}
+            onValueChange={setFilter}
+            items={[
+              { value: "all", label: t("settings:accounts.filter_all") },
+              { value: "active", label: t("settings:accounts.filter_active") },
+              { value: "hidden", label: t("settings:accounts.filter_hidden") },
+              { value: "archived", label: t("settings:accounts.filter_archived") },
+            ]}
+          />
         </div>
 
         {/* Account Lists */}
@@ -294,9 +297,13 @@ const SettingsAccountsPage = () => {
                       {counts.active}
                     </span>
                   </div>
-                  <div className="divide-border bg-card divide-y rounded-md border">
-                    {activeAccounts.map(renderAccountItem)}
-                  </div>
+                  <Card>
+                    <CardContent className="pt-6">
+                      <SettingsList label={t("settings:accounts.section_active")}>
+                        {activeAccounts.map(renderAccountItem)}
+                      </SettingsList>
+                    </CardContent>
+                  </Card>
                 </div>
               )}
 
@@ -311,17 +318,25 @@ const SettingsAccountsPage = () => {
                       {counts.hidden + counts.archived}
                     </span>
                   </div>
-                  <div className="divide-border bg-card divide-y rounded-md border">
-                    {inactiveAccounts.map(renderAccountItem)}
-                  </div>
+                  <Card>
+                    <CardContent className="pt-6">
+                      <SettingsList label={t("settings:accounts.section_hidden_archived")}>
+                        {inactiveAccounts.map(renderAccountItem)}
+                      </SettingsList>
+                    </CardContent>
+                  </Card>
                 </div>
               )}
             </>
           ) : (
             /* Flat list when filtered */
-            <div className="divide-border bg-card divide-y rounded-md border">
-              {filteredAccounts.map(renderAccountItem)}
-            </div>
+            <Card>
+              <CardContent className="pt-6">
+                <SettingsList label={t("settings:nav.items.accounts")}>
+                  {filteredAccounts.map(renderAccountItem)}
+                </SettingsList>
+              </CardContent>
+            </Card>
           )}
         </div>
       </div>

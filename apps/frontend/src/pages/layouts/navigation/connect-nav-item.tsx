@@ -1,3 +1,4 @@
+import { useLocalDeviceSyncStatus } from "@/features/devices-sync/hooks";
 import { SyncStatusIcon } from "@/features/wealthfolio-connect/components/sync-status-icon";
 import { useAggregatedSyncStatus } from "@/features/wealthfolio-connect/hooks";
 import { formatDistanceToNow } from "@/lib/utils";
@@ -18,7 +19,16 @@ export function ConnectNavItem({ collapsed }: ConnectNavItemProps) {
   const { t } = useTranslation();
   const location = useLocation();
   const { status, lastSyncTime } = useAggregatedSyncStatus();
+  const deviceSync = useLocalDeviceSyncStatus();
   const isActive = isPathActive(location.pathname, "/connect");
+  const deviceSyncNeedsAttention =
+    !deviceSync.isLoading &&
+    deviceSync.tier === "needs_you" &&
+    status !== "not_connected" &&
+    status !== "subscription_required" &&
+    status !== "restoring" &&
+    status !== "unavailable";
+  const hasBrokerDot = status === "needs_review" || status === "failed";
 
   const tooltipContent =
     status === "restoring"
@@ -27,13 +37,15 @@ export function ConnectNavItem({ collapsed }: ConnectNavItemProps) {
         ? t("connect:session.unavailable", { defaultValue: "Connect is temporarily unavailable" })
         : status === "subscription_required"
           ? t("connect:subscription.syncPausedTooltip")
-          : lastSyncTime
-            ? t("common:layout.connect_last_synced", {
-                time: formatDistanceToNow(new Date(lastSyncTime), localizationSettings, {
-                  addSuffix: true,
-                }),
-              })
-            : t("common:connect");
+          : deviceSyncNeedsAttention
+            ? t(deviceSync.labelKey)
+            : lastSyncTime
+              ? t("common:layout.connect_last_synced", {
+                  time: formatDistanceToNow(new Date(lastSyncTime), localizationSettings, {
+                    addSuffix: true,
+                  }),
+                })
+              : t("common:connect");
 
   return (
     <Tooltip>
@@ -45,7 +57,8 @@ export function ConnectNavItem({ collapsed }: ConnectNavItemProps) {
             aria-label={
               status === "subscription_required" ||
               status === "restoring" ||
-              status === "unavailable"
+              status === "unavailable" ||
+              deviceSyncNeedsAttention
                 ? `${t("common:connect")}: ${tooltipContent}`
                 : undefined
             }
@@ -53,15 +66,28 @@ export function ConnectNavItem({ collapsed }: ConnectNavItemProps) {
             className={cn(
               buttonVariants({ variant: isActive ? "secondary" : "ghost" }),
               cn(
-                "text-foreground [&_svg]:size-5! mb-1 h-12 rounded-md transition-all duration-300",
+                "text-foreground [&_svg]:size-5! mb-1 h-12 rounded-md transition-all duration-300 motion-reduce:transition-colors",
                 collapsed ? "justify-center" : "justify-start",
               ),
             )}
           />
         }
       >
-        <span aria-hidden="true">
+        <span className="relative" aria-hidden="true">
           <SyncStatusIcon status={status} className="size-5" />
+          {deviceSyncNeedsAttention && !hasBrokerDot && (
+            <span
+              data-testid="device-sync-nav-attention-dot"
+              className="absolute -end-0.5 -top-0.5 flex h-1.5 w-1.5"
+            >
+              <span
+                className={cn(
+                  "absolute inline-flex h-full w-full rounded-full",
+                  deviceSync.reason === "error" ? "bg-destructive/80" : "bg-warning/80",
+                )}
+              />
+            </span>
+          )}
         </span>
 
         <span

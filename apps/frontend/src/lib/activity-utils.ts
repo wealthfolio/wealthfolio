@@ -1,5 +1,6 @@
 import type { TFunction } from "i18next";
 import { resolveActivityCashMultiplier } from "./activity-final-amount";
+import { currencyMinorUnit } from "./currency-decimals";
 import {
   ACTIVITY_SUBTYPES,
   ActivityStatus,
@@ -113,7 +114,9 @@ export const isAssetIdentityRequired = (activityType: string, subtype?: string |
     return (
       canonical === ACTIVITY_SUBTYPES.OPTION_EXPIRY ||
       canonical === ACTIVITY_SUBTYPES.RETURN_OF_CAPITAL ||
-      canonical === ACTIVITY_SUBTYPES.NOTIONAL_DISTRIBUTION
+      canonical === ACTIVITY_SUBTYPES.NOTIONAL_DISTRIBUTION ||
+      canonical === ACTIVITY_SUBTYPES.CONVERSION_OUT ||
+      canonical === ACTIVITY_SUBTYPES.CONVERSION_IN
     );
   }
   return isSymbolRequired(activityType) || isAssetBackedIncomeSubtype(activityType, subtype);
@@ -134,13 +137,23 @@ export const needsImportAssetResolution = (
   );
 };
 
-/** Whether an imported symbol represents an asset the user must resolve. */
+/**
+ * Mapping can show a security symbol before parsing numbers. Draft and asset
+ * review pass false for transfers with no nonzero quantity or price.
+ */
 export const shouldResolveImportAsset = (
   activityType: string,
   subtype: string | null | undefined,
   symbol: string,
+  hasNonzeroQuantityOrPrice = true,
 ): boolean => {
-  if (!needsImportAssetResolution(activityType, subtype)) return false;
+  if (!needsImportAssetResolution(activityType, subtype)) {
+    return (
+      hasNonzeroQuantityOrPrice &&
+      isSecuritiesTransfer(activityType, symbol) &&
+      !isGarbageSymbol(symbol)
+    );
+  }
   // Required-asset rows still enter validation so malformed symbols surface
   // as errors. Optional-asset rows mirror backend classification and treat
   // placeholders as cash movements.
@@ -191,12 +204,37 @@ export const canonicalizeActivitySubtype = (
   if (
     knownSubtype === ACTIVITY_SUBTYPES.RETURN_OF_CAPITAL ||
     knownSubtype === ACTIVITY_SUBTYPES.NOTIONAL_DISTRIBUTION ||
-    knownSubtype === ACTIVITY_SUBTYPES.OPTION_EXPIRY
+    knownSubtype === ACTIVITY_SUBTYPES.OPTION_EXPIRY ||
+    knownSubtype === ACTIVITY_SUBTYPES.CONVERSION_OUT ||
+    knownSubtype === ACTIVITY_SUBTYPES.CONVERSION_IN
   ) {
     return knownSubtype;
   }
   return trimmedSubtype;
 };
+
+/**
+ * A row of an in-kind conversion (rules R7.5): units of one asset leave or
+ * arrive at cost, with no price and no cash, so lists show no amount for it.
+ */
+export const isConversionRow = (
+  activity: Pick<ActivityDetails, "activityType" | "subtype">,
+): boolean => {
+  const subtype = canonicalizeActivitySubtype(ActivityType.ADJUSTMENT, activity.subtype);
+  return (
+    activity.activityType === ActivityType.ADJUSTMENT &&
+    (subtype === ACTIVITY_SUBTYPES.CONVERSION_OUT || subtype === ACTIVITY_SUBTYPES.CONVERSION_IN)
+  );
+};
+
+/** A list's label for a row: a conversion row names its direction. */
+export const localizeActivityRowLabel = (
+  t: TFunction,
+  activity: Pick<ActivityDetails, "activityType" | "subtype">,
+): string =>
+  isConversionRow(activity) && activity.subtype
+    ? localizeActivitySubtypeName(t, activity.subtype)
+    : localizeActivityTypeName(t, activity.activityType);
 
 /**
  * Determines if an activity is a cash transfer based on its type and identifiers.
@@ -426,68 +464,6 @@ function isProvenNegativeSell(activity: ActivityDetails, finalAmount: number): b
 }
 
 /**
- * Crypto quote currencies priced at 8 fraction digits. Keep in lockstep with
- * the crypto arm of `currency_fraction_digits` in
- * crates/core/src/fx/currency.rs (dollar-pegged stablecoins deliberately keep
- * the two-decimal fiat default there and here).
- */
-const CRYPTO_QUOTE_CURRENCIES = new Set([
-  "BTC",
-  "ETH",
-  "XRP",
-  "LTC",
-  "BCH",
-  "ADA",
-  "DOT",
-  "LINK",
-  "XLM",
-  "DOGE",
-  "UNI",
-  "SOL",
-  "AVAX",
-  "MATIC",
-  "ATOM",
-  "ALGO",
-  "VET",
-  "FIL",
-  "TRX",
-  "ETC",
-  "XMR",
-  "AAVE",
-  "MKR",
-  "COMP",
-  "SNX",
-  "YFI",
-  "SUSHI",
-  "CRV",
-]);
-
-const minorUnitCache = new Map<string, number>();
-
-/**
- * One minor unit of the currency. Keep in lockstep with `currency_minor_unit`
- * in crates/core/src/fx/currency.rs, including the crypto quote arm.
- */
-function currencyMinorUnit(currency: string | undefined): number {
-  if (!currency) return 0.01;
-  const upper = currency.toUpperCase();
-  if (CRYPTO_QUOTE_CURRENCIES.has(upper)) return 1e-8;
-  const cached = minorUnitCache.get(upper);
-  if (cached !== undefined) return cached;
-  let unit = 0.01;
-  try {
-    const digits =
-      new Intl.NumberFormat("en", { style: "currency", currency: upper }).resolvedOptions()
-        .maximumFractionDigits ?? 2;
-    unit = Math.pow(10, -digits);
-  } catch {
-    unit = 0.01;
-  }
-  minorUnitCache.set(upper, unit);
-  return unit;
-}
-
-/**
  * Uses the asset-owned multiplier, with the activity's creation seed as a
  * compatibility fallback for older payloads. Presentation only: never let
  * this decide a persisted amount.
@@ -512,4 +488,42 @@ export const isNegativeValueActivity = (activityType: string): boolean => {
     activityType === ActivityType.FEE ||
     activityType === ActivityType.TAX
   );
+};
+
+export interface ActivityTexts {
+  /** The source's statement text. */
+  description?: string;
+  /** The user's note, left out when it repeats the description. */
+  note?: string;
+}
+
+/**
+ * An activity's text as lists and details show it: the source's description,
+ * and the user's note only when it differs from the description. Imports used
+ * to put the description in the note, so older rows often hold it twice.
+ */
+export const activityTexts = (description?: string | null, note?: string | null): ActivityTexts => {
+  const shownDescription = description?.trim() || undefined;
+  const shownNote = note?.trim() || undefined;
+  return {
+    description: shownDescription,
+    note: shownNote === shownDescription ? undefined : shownNote,
+  };
+};
+
+/**
+ * The note an activity's editor opens with: none when it only repeats the
+ * description, as the lists show it, so saving the row drops the copy.
+ * Otherwise an edited description would leave its old text behind as a note.
+ *
+ * A row in a group keeps its note as stored. Saving one side of a linked
+ * transfer or a conversion can write its note to the other side, and an empty
+ * one would clear the other side's own.
+ */
+export const editableNote = <T extends string | null | undefined>(
+  note: T,
+  row: { description?: string | null; sourceGroupId?: string | null } | undefined,
+): T | undefined => {
+  if (!note || row?.sourceGroupId?.trim()) return note;
+  return activityTexts(row?.description, note).note === undefined ? undefined : note;
 };

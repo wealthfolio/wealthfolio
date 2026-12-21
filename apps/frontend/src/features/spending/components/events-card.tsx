@@ -4,7 +4,13 @@ import { Link } from "react-router-dom";
 
 import type { Activity } from "@/lib/types";
 import { cn, formatDateISO } from "@/lib/utils";
-import { Icons, PrivacyAmount, Skeleton, useDateFormatting } from "@wealthfolio/ui";
+import {
+  Icons,
+  PrivacyAmount,
+  Skeleton,
+  useDateFormatting,
+  useNumberFormatting,
+} from "@wealthfolio/ui";
 
 import { useEventSpendingSummaries } from "../hooks/use-spending-events";
 import { getVisibleSpendingAmount } from "../lib/constants";
@@ -33,6 +39,7 @@ export function EventsCard({
 }) {
   const formatting = useDateFormatting();
   const { t } = useTranslation();
+  const numbers = useNumberFormatting();
   const eventSummaryRequest = useMemo(
     () => ({ startDate: eventSummaryStartDate, endDate: eventSummaryEndDate }),
     [eventSummaryEndDate, eventSummaryStartDate],
@@ -263,7 +270,7 @@ export function EventsCard({
 
       {pick.mode === "upcoming" && eventSpent <= 0 ? (
         <div className="mt-3">
-          <div className="text-foreground text-2xl font-bold tabular-nums tracking-tight">
+          <div className="text-foreground text-2xl font-bold tracking-tight tabular-nums">
             {t("spending:eventsCard.daysValue", { count: pick.days })}
           </div>
           <div className="text-muted-foreground/80 text-xs">
@@ -276,7 +283,7 @@ export function EventsCard({
       ) : eventSpent > 0 ? (
         <>
           <div className="mt-3">
-            <div className="text-foreground text-2xl font-bold tabular-nums tracking-tight">
+            <div className="text-foreground text-2xl font-bold tracking-tight tabular-nums">
               <PrivacyAmount value={eventSpent} currency={currency} />
             </div>
             <div className="text-muted-foreground/80 text-xs">
@@ -315,7 +322,10 @@ export function EventsCard({
                 >
                   {compareMultiple >= 1 ? "↑" : "↓"}{" "}
                   {t("spending:eventsCard.vsTypical", {
-                    multiple: compareMultiple.toFixed(1),
+                    multiple: numbers.formatDecimal(compareMultiple, {
+                      minimumFractionDigits: 1,
+                      maximumFractionDigits: 1,
+                    }),
                     days: totalDays,
                   })}
                 </span>
@@ -331,7 +341,7 @@ export function EventsCard({
 
       {eventSpent > 0 && topCategories.length > 0 && (
         <div className="mt-3 flex flex-wrap items-center gap-2">
-          <span className="text-muted-foreground/60 text-2xs font-semibold uppercase tracking-wide">
+          <span className="text-muted-foreground/60 text-2xs font-semibold tracking-wide uppercase">
             {t("spending:eventsCard.top")}
           </span>
           {topCategories.map((c) => {
@@ -371,7 +381,7 @@ export function EventsCard({
         </button>
       ) : (
         <Link
-          to="/spending/insights?stage=when"
+          to="/insights?tab=spending&stage=when"
           className="text-muted-foreground hover:text-foreground mt-3 inline-flex items-center gap-1 text-xs underline-offset-4 hover:underline"
         >
           {pick.mode === "recent"

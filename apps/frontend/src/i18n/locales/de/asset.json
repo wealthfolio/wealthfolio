@@ -12,7 +12,6 @@
     "more": "Mehr"
   },
   "securities": {
-    "heading": "Wertpapiere",
     "subtitle": "Durchsuchen und verwalten Sie die in Ihrem Portfolio verfügbaren Wertpapiere.",
     "add_security": "Wertpapier hinzufügen",
     "delete_title": "Wertpapier löschen",
@@ -64,7 +63,7 @@
       "symbol_required": "Symbol ist erforderlich",
       "symbol_max": "Symbol darf höchstens 100 Zeichen lang sein",
       "name_required": "Name ist erforderlich",
-      "name_max": "Name darf höchstens 100 Zeichen lang sein",
+      "name_max": "Name darf höchstens 200 Zeichen lang sein",
       "instrument_type_required": "Instrumententyp ist erforderlich",
       "currency_required": "Währung ist erforderlich"
     },
@@ -211,12 +210,12 @@
     "health": {
       "add_price_for_date": "Preis für {{date}} hinzufügen",
       "manual_prices_need_review": "Manuelle Preise müssen geprüft werden",
-      "carrying_forward_add_date": "Wealthfolio übernimmt den letzten Preis. Fügen Sie dieses Datum nur hinzu, wenn es einen eigenen Wert benötigt.",
-      "review_missing_dates": "Prüfen Sie die fehlenden Daten. Fügen Sie Preise mit eigenem Wert hinzu; zwischen den Einträgen werden weiterhin übernommene Preise verwendet.",
+      "no_usable_price_add": "Es gibt keinen früheren Preis, der genutzt werden kann. Fügen Sie einen Preis über 0 für dieses oder ein früheres Datum hinzu.",
+      "review_missing_dates": "Fügen Sie fehlende Preise oder Werte hinzu. Sie brauchen nicht für jeden Tag einen Eintrag.",
       "price_missing_for_date": "Preis für {{date}} fehlt",
       "price_history_needs_review": "Der Preisverlauf muss geprüft werden",
-      "carrying_forward_refetch": "Wealthfolio übernimmt den letzten verfügbaren Preis. Laden Sie die Preise neu, wenn dies ein Handelstag war.",
-      "refetch_history": "Laden Sie den Anbieterverlauf neu, um fehlende oder veraltete Preise wiederherzustellen. Bis genaue Preise verfügbar sind, werden übernommene Preise verwendet.",
+      "no_usable_price_refetch": "Es gibt keinen früheren Preis, der genutzt werden kann, und Preise von 0 zählen nicht. Prüfen Sie das Symbol und laden Sie die Preise neu. Wenn das nicht hilft, aktivieren Sie den Schalter „Manuell“, um einen Preis hinzuzufügen.",
+      "refetch_history": "Laden Sie die Preise neu, um Lücken zu schließen und alte Preise zu aktualisieren.",
       "cost_basis_needs_review": "Die Kostenbasis muss geprüft werden",
       "cost_basis_description": "Aktualisieren Sie den gezahlten Betrag, damit Wealthfolio Gewinn oder Verlust berechnen kann.",
       "transactions_need_review": "Transaktionen müssen geprüft werden",
@@ -235,6 +234,8 @@
     }
   },
   "editSheet": {
+    "moex_symbol_placeholder": "z. B. SBER, AFLT",
+    "moex_symbol_hint": "Verwenden Sie eine MOEX-Wertpapierkennung ohne Präfix oder Suffix. Wählen Sie Moscow Exchange (MISX) als Börse.",
     "identity_conflict": "Ein anderer Vermögenswert hat bereits diese Identität. Ihre Änderungen wurden nicht gespeichert. Verwenden Sie den vorhandenen Vermögenswert oder wählen Sie einen anderen Handelsplatz.",
     "general": "Allgemein",
     "classification": "Klassifizierung",
@@ -268,6 +269,7 @@
     "select_type": "Typ auswählen",
     "exchange": "Börse",
     "select_exchange": "Börse auswählen",
+    "no_exchange": "Keine Börse",
     "search_exchanges": "Börsen suchen...",
     "contract_multiplier": "Kontraktmultiplikator",
     "contract_multiplier_hint": "Jeder Kontrakt entspricht so vielen Basiswerteinheiten. Leer lassen für den Standardwert {{default}}.",
@@ -697,6 +699,18 @@
       "precious_metal": "Edelmetall",
       "liability": "Verbindlichkeit",
       "other": "Sonstiges"
+    },
+    "validation": {
+      "name_is_required": "Name ist erforderlich",
+      "quantity_must_be_greater_than_0": "Die Menge muss größer als 0 sein",
+      "purchase_price_must_be_greater_than_0": "Der Kaufpreis muss größer als 0 sein",
+      "notes_must_be_less_than_1000_characters": "Notizen müssen weniger als 1000 Zeichen lang sein",
+      "address_must_be_less_than_200_characters": "Die Adresse muss weniger als 200 Zeichen lang sein",
+      "interest_rate_must_be_100_or_less": "Der Zinssatz muss 100 oder weniger betragen",
+      "name_must_be_less_than_100_characters": "Der Name muss weniger als 100 Zeichen lang sein",
+      "interest_rate_must_be_0_or_greater": "Der Zinssatz muss 0 oder höher sein",
+      "description_must_be_less_than_200_characters": "Die Beschreibung muss weniger als 200 Zeichen lang sein",
+      "original_amount_must_be_greater_than_0": "Der ursprüngliche Betrag muss größer als 0 sein"
     }
   },
   "updateValuation": {
@@ -711,7 +725,12 @@
     "notes_placeholder": "Fügen Sie Kontext zu dieser Bewertung hinzu (z. B. Gutachtenquelle, Marktbedingungen)",
     "cancel": "Abbrechen",
     "update_value": "Wert aktualisieren",
-    "na": "N/V"
+    "na": "N/V",
+    "validation": {
+      "number": "Der Wert muss eine Zahl sein.",
+      "non_negative": "Der Wert darf nicht negativ sein",
+      "notes": "Notizen dürfen höchstens 500 Zeichen enthalten"
+    }
   },
   "valueHistory": {
     "date": "Datum",
@@ -743,33 +762,40 @@
     "to_delete_other": "{{count}} zu löschen"
   },
   "logo": {
-    "change": "Logo ändern",
-    "title": "Logo der Anlage",
-    "badge_default": "Standard",
-    "badge_custom": "Benutzerdefiniert",
-    "updated_at": "Aktualisiert am {{date}}",
-    "dropzone_cta": "Bild auswählen",
-    "dropzone_or_drop": "oder hierher ziehen und ablegen",
-    "dropzone_hint": "PNG, JPEG, WebP oder SVG · wird auf 256×256 PNG skaliert",
-    "processing": "Bild wird vorbereitet…",
     "preview_title": "Vorschau",
     "preview_new": "Neues Logo",
     "preview_current": "Aktuelles Logo",
     "preview_card": "Positionskarte",
     "preview_table": "Positionstabelle",
-    "preview_list": "Aktivitätenliste",
-    "preview_meta": "{{width}}×{{height}} · {{size}} (statt {{original}})",
-    "choose_different": "Anderes Bild auswählen",
-    "save": "Logo speichern",
-    "reset": "Auf Standard zurücksetzen",
-    "saved": "Logo gespeichert.",
-    "reset_done": "Logo auf Standard zurückgesetzt.",
-    "error_unsupported_type": "Nicht unterstützte Datei. Verwenden Sie ein PNG-, JPEG-, WebP- oder SVG-Bild.",
-    "error_too_large_input": "Die Datei ist zu groß. Wählen Sie ein Bild unter 10 MB.",
-    "error_decode_failed": "Die Datei konnte nicht als Bild gelesen werden.",
-    "error_encode_failed": "Das Bild konnte nicht in PNG konvertiert werden.",
-    "error_too_large_output": "Das Bild ist zu detailliert für 150 KB. Versuchen Sie ein einfacheres oder kleineres Bild.",
-    "error_save_failed": "Das Logo konnte nicht gespeichert werden."
+    "preview_list": "Aktivitätenliste"
+  },
+  "loanExport": {
+    "action": "Tilgungsplan exportieren",
+    "title": "Tilgungsplan",
+    "date": "Datum",
+    "status": "Status",
+    "status_past": "Vergangen",
+    "status_projected": "Prognostiziert",
+    "confirmed": "Bestätigter Saldo",
+    "scheduled_payment": "Planmäßige Rate",
+    "opening_balance": "Anfangssaldo",
+    "payment": "Zahlung",
+    "principal": "Tilgung",
+    "interest": "Zinsen",
+    "extra_payment": "Sondertilgung",
+    "balance_adjustment": "Saldoanpassung",
+    "balance": "Endsaldo",
+    "loan": "Kredit",
+    "exported_on": "Exportiert am",
+    "currency": "Währung",
+    "annual_rate": "Zinssatz (%)",
+    "payment_amount": "Reguläre Rate",
+    "payoff_date": "Voraussichtliches Tilgungsende",
+    "interest_to_date": "Bisher gezahlte Zinsen",
+    "projected_interest": "Prognostizierte Zinsen",
+    "note_label": "Hinweis",
+    "note": "Zeilen nach dem Exportdatum sind Prognosen auf Basis Ihres erfassten Zinssatzes, Ihrer Zahlungen und Salden. Sie ändern sich, wenn Sie neue Zahlungen, Salden oder Zinsänderungen erfassen.",
+    "failed": "Der Tilgungsplan konnte nicht exportiert werden."
   },
   "loanActions": {
     "payment_frequency": "Zahlungsfrequenz",
@@ -793,6 +819,9 @@
     "recalculate_current_balance": "Aktueller Saldo",
     "recalculate_new_rate": "Neuer Jahreszinssatz (%)",
     "recalculate_confirm": "Neu berechnen",
+    "change_rate": "Zinssatz ändern",
+    "change_rate_description": "Erfassen Sie einen neuen Zinssatz Ihres Kreditgebers. Frühere Salden und Zahlungen bleiben unverändert.",
+    "rate_in_effect": "Zinssatz an diesem Datum: {{rate}}",
     "automatic_schedule": "Saldo aus Zahlungen schätzen",
     "automatic_schedule_description": "Nutzt Zinssatz und Zahlungsplan. Von Ihnen erfasste Kontoauszugssalden haben Vorrang. Deaktivieren Sie die Option, um den Saldo selbst zu pflegen.",
     "original_terms": "Ursprüngliche Konditionen",
@@ -815,7 +844,9 @@
       "amount_exceeds_balance": "Die Rückzahlung darf den aktuellen Saldo nicht überschreiten.",
       "closure_date_invalid": "Das Abschlussdatum muss zwischen Auszahlung und heute liegen.",
       "required": "Erforderlich",
-      "first_payment_after_origination": "Die erste Zahlung muss nach dem Auszahlungsdatum liegen."
+      "first_payment_after_origination": "Die erste Zahlung muss nach dem Auszahlungsdatum liegen.",
+      "payment_positive": "Die Zahlung muss größer als 0 sein.",
+      "term_too_long": "Die Laufzeit darf höchstens 100 Jahre betragen."
     },
     "accelerated_biweekly": "Beschleunigt zweiwöchentlich",
     "first_payment_date": "Erster Zahlungstermin",
@@ -1004,5 +1035,25 @@
     "payment_invalid": "Geben Sie eine Rate über null ein.",
     "payment_unavailable": "Für diese Konditionen lässt sich keine Rate berechnen. Prüfen Sie Betrag, Zinssatz und Tilgungsdauer.",
     "fields_read_only": "Darlehenskonditionen können nur in den Darlehensdetails geändert werden."
+  },
+  "notifications": {
+    "profile_updated": "Anlagenprofil aktualisiert.",
+    "quote_mode_updated": "Kursmodus der Anlage aktualisiert.",
+    "profile_failed": "Das Anlagenprofil konnte nicht aktualisiert werden.",
+    "quote_mode_failed": "Der Kursmodus konnte nicht aktualisiert werden.",
+    "quote_added": "Kurs hinzugefügt.",
+    "quote_updated": "Kurs aktualisiert.",
+    "quote_deleted": "Kurs gelöscht.",
+    "quote_save_failed": "Der Kurs konnte nicht gespeichert werden.",
+    "quote_delete_failed": "Der Kurs konnte nicht gelöscht werden."
+  },
+  "noQuote": {
+    "manual": "Der Kursmodus ist manuell",
+    "inactive": "Die Anlage ist inaktiv",
+    "matured": "Die Anleihe ist fällig geworden",
+    "expired": "Die Option ist abgelaufen",
+    "paused": "Synchronisierung nach wiederholten Fehlern pausiert",
+    "pending": "Noch kein Anbieterkurs synchronisiert",
+    "no_data": "Noch keine Daten vom Anbieter verfügbar"
   }
 }

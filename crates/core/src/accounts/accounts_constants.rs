@@ -1,6 +1,14 @@
 /// Default account type for new accounts
 pub const DEFAULT_ACCOUNT_TYPE: &str = "SECURITIES";
 
+/// The longest account number a user can enter for a manual account, in
+/// characters. Room for an IBAN (at most 34) with spaces.
+pub const ACCOUNT_NUMBER_MAX_CHARS: usize = 64;
+
+/// Key broker sync sets to `true` in the metadata of an account it creates,
+/// until the user has reviewed the account.
+pub const PENDING_REVIEW_META_KEY: &str = "pending_review";
+
 /// Account type constants
 pub mod account_types {
     pub const SECURITIES: &str = "SECURITIES";

@@ -5,13 +5,16 @@ import {
   calculateActivityValue,
   formatSplitRatio,
   isAssetBackedIncomeActivity,
+  isAssetBackedIncomeSubtype,
   isCashActivity,
   isCashTransfer,
+  isConversionRow,
   isFeeActivity,
   isIncomeActivity,
   isSecuritiesTransfer,
   isSplitActivity,
   localizeActivitySubtypeName,
+  activityTexts,
 } from "@/lib/activity-utils";
 import { ActivityType, getExchangeDisplayName } from "@/lib/constants";
 import { formatOptionSubtitle, parseOccSymbol } from "@/lib/occ-symbol";
@@ -29,7 +32,7 @@ import {
   getSortedRowModel,
   useReactTable,
 } from "@tanstack/react-table";
-import { observeElementOffset, useVirtualizer } from "@tanstack/react-virtual";
+import { useVirtualizer } from "@tanstack/react-virtual";
 import {
   AmountDisplay,
   Button,
@@ -37,6 +40,7 @@ import {
   useAmountFormatting,
   useDateFormatting,
   buttonVariants,
+  Card,
   Empty,
   EmptyHeader,
   EmptyMedia,
@@ -67,12 +71,24 @@ import { InfiniteScrollTrigger } from "@/components/infinite-scroll-trigger";
 import { useBalancePrivacy } from "@/hooks/use-balance-privacy";
 import { useHorizontalOverflow } from "@/hooks/use-horizontal-overflow";
 import { usePersistentState } from "@/hooks/use-persistent-state";
-import { useVirtualScrollContainer } from "@/hooks/use-virtual-scroll-container";
+import {
+  observeCurrentScrollOffset,
+  useVirtualScrollContainer,
+} from "@/hooks/use-virtual-scroll-container";
 import { useActivityMutations } from "../../hooks/use-activity-mutations";
 import { ActivityOperations } from "../activity-operations";
 import { ActivityTypeBadge } from "../activity-type-badge";
-import { flattenActivityDayGroups, groupActivitiesByDay } from "./activity-day-groups";
+import { calculateIncomeGrossAmount } from "@/lib/activity-final-amount";
+import { flattenDayGroups } from "@/lib/day-groups";
+import { groupActivitiesByDay } from "./activity-day-groups";
 import { ActivityDayHeaderRow } from "./activity-day-header";
+import { useReviewExplanation } from "../activity-data-grid/status-indicator";
+import { getProviderMappingReasons } from "../activity-data-grid/types";
+import {
+  NEEDS_REVIEW_ROW_CLASS,
+  NeedsReviewIcon,
+  NeedsReviewStripe,
+} from "@/components/needs-review";
 
 /**
  * Starting heights for virtualized rows. Rows report their real height once
@@ -84,6 +100,27 @@ const DAY_HEADER_HEIGHT = 30;
 /** Rows kept mounted past the viewport edge, so a fast scroll stays painted. */
 const OVERSCAN = 8;
 const ACTIVITY_TABLE_COLUMN_VISIBILITY_KEY = "activity-table-column-visibility";
+/**
+ * Column widths, in rem, for the table's fixed layout. Rows are recycled as
+ * the list scrolls, so widths fitted to the mounted rows would change with
+ * every scroll; these fit the widest values instead. The symbol column has
+ * none: it takes the rest of the table and truncates.
+ */
+const COLUMN_WIDTHS: Partial<Record<string, number>> = {
+  date: 7.5,
+  activityType: 8,
+  quantity: 9,
+  unitPrice: 8,
+  fee: 5.5,
+  tax: 5.5,
+  value: 9,
+  cashBalance: 9,
+  account: 11.5,
+  currency: 5.5,
+  actions: 3.5,
+};
+/** Below this the symbol column stops shrinking and the table scrolls sideways. */
+const SYMBOL_MIN_WIDTH = 10;
 
 interface ActivityTableProps {
   activities: ActivityDetails[];
@@ -99,8 +136,12 @@ interface ActivityTableProps {
   handleDelete: (activity: ActivityDetails) => void;
   onLinkTransfer?: (activity: ActivityDetails) => void;
   onUnlinkTransfer?: (activity: ActivityDetails) => void;
+  /** Each account's type by id, for the row menu's card actions. */
+  accountTypeById?: ReadonlyMap<string, string>;
   filtersActive?: boolean;
   onAdd?: () => void;
+  /** Show an "Import from file" button next to the add button when there are no activities. */
+  onImport?: () => void;
   /** Show a "Connect Account" button next to the add button when there are no activities. */
   showConnectAccountLink?: boolean;
   onClearFilters?: () => void;
@@ -121,8 +162,10 @@ export const ActivityTable = ({
   handleDelete,
   onLinkTransfer,
   onUnlinkTransfer,
+  accountTypeById,
   filtersActive = false,
   onAdd,
+  onImport,
   showConnectAccountLink = false,
   onClearFilters,
   onLoadMore,
@@ -135,6 +178,7 @@ export const ActivityTable = ({
   const dateFormatting = useDateFormatting();
   const { isBalanceHidden } = useBalancePrivacy();
   const { t } = useTranslation();
+  const reviewExplanation = useReviewExplanation();
   const { duplicateActivityMutation } = useActivityMutations();
   // mutateAsync is stable; the mutation object is not, and `columns` depends on this handler.
   const { mutateAsync: duplicateActivity } = duplicateActivityMutation;
@@ -211,9 +255,10 @@ export const ActivityTable = ({
           const isOptionActivity = instrumentType === "OPTION";
           const parsedOption = isOptionActivity ? parseOccSymbol(symbol) : null;
 
-          // For cash activities, surface the payee/merchant from notes when available
-          // (e.g., "AMAZON*MARKETPLACE" instead of just "Cash").
-          const cashPayee = isCash ? (row.original.comment ?? "").trim() : "";
+          // For cash activities, surface the statement's text when available
+          // (e.g., "AMAZON*MARKETPLACE" instead of just "Cash"), else the note.
+          const texts = activityTexts(row.original.description, row.original.comment);
+          const cashPayee = isCash ? (texts.description ?? texts.note ?? "") : "";
           const displaySymbol = isCash
             ? cashPayee || t("activity:table.cash")
             : parsedOption
@@ -240,7 +285,7 @@ export const ActivityTable = ({
             : null;
 
           const content = (
-            <div className="max-w-55 flex items-center gap-2">
+            <div className="flex max-w-55 items-center gap-2">
               <TickerAvatar
                 symbol={avatarSymbol}
                 exchangeMic={row.original.exchangeMic}
@@ -271,13 +316,26 @@ export const ActivityTable = ({
             </div>
           );
 
-          if (isCash || !hasAsset) {
-            return content;
-          }
+          const body =
+            isCash || !hasAsset ? (
+              content
+            ) : (
+              <Link to={`/holdings/${encodeURIComponent(assetId)}`} className="-m-1 block p-1">
+                {content}
+              </Link>
+            );
+          if (!row.original.needsReview) return body;
+          // The review icon is a button with its own tooltip, so it sits beside
+          // the asset link rather than inside it.
           return (
-            <Link to={`/holdings/${encodeURIComponent(assetId)}`} className="-m-1 block p-1">
-              {content}
-            </Link>
+            <div className="flex items-center gap-2">
+              <NeedsReviewIcon
+                label={t("activity:detail.needs_review")}
+                reasons={getProviderMappingReasons(row.original)}
+                explanation={reviewExplanation}
+              />
+              {body}
+            </div>
           );
         },
         enableHiding: false,
@@ -299,7 +357,7 @@ export const ActivityTable = ({
               omitSeconds: true,
             });
             return (
-              <span className="text-muted-foreground ms-2 whitespace-nowrap text-xs tabular-nums">
+              <span className="text-muted-foreground ms-2 text-xs whitespace-nowrap tabular-nums">
                 {time}
               </span>
             );
@@ -330,10 +388,10 @@ export const ActivityTable = ({
               : undefined;
 
           return (
-            <div className="flex min-w-0 max-w-40 flex-col items-start gap-1 text-sm">
+            <div className="flex max-w-40 min-w-0 flex-col items-start gap-1 text-sm">
               <ActivityTypeBadge
                 type={activityType as ActivityType}
-                className="whitespace-nowrap text-xs font-normal"
+                className="text-xs font-normal whitespace-nowrap"
               />
               {subtypeLabel && (
                 <span className="text-muted-foreground max-w-full truncate text-xs font-light">
@@ -400,7 +458,7 @@ export const ActivityTable = ({
           }
 
           return (
-            <div className="whitespace-nowrap pe-4 text-end tabular-nums">
+            <div className="pe-4 text-end whitespace-nowrap tabular-nums">
               {isBalanceHidden
                 ? "••••"
                 : typeof quantity === "number"
@@ -435,31 +493,60 @@ export const ActivityTable = ({
               ? currencyVal
               : row.original.accountCurrency || "USD";
           const assetSymbol = String(row.getValue("assetSymbol"));
-          const isAssetBackedIncome = isAssetBackedIncomeActivity(
-            activityType,
-            assetSymbol,
-            row.original.assetId,
-          );
+          // A cash dividend names its paying asset too; only the subtype says
+          // the income arrived as units with a price.
+          const isIncomeInKind = isAssetBackedIncomeSubtype(activityType, row.original.subtype);
 
-          if (activityType === "FEE") {
+          if (activityType === "FEE" || isConversionRow(row.original)) {
             return <div className="pe-4 text-end">-</div>;
           }
           if (activityType === "SPLIT") {
             return (
-              <div className="whitespace-nowrap text-end tabular-nums">
+              <div className="text-end whitespace-nowrap tabular-nums">
                 {formatSplitRatio(Number(amount))}
+              </div>
+            );
+          }
+          // Cash income (Dividend/Interest, not asset-backed): Price/Amount shows
+          // the gross amount before charges so the row reads
+          //   Price/Amount (gross) − Tax − Fee = Total (net received).
+          // calculateIncomeGrossAmount uses scaled-integer arithmetic to avoid
+          // float rounding (e.g. 0.60 + 0.28 → 0.88, not 0.8800000000000001).
+          if (isIncomeActivity(activityType) && !isIncomeInKind) {
+            // Use the absolute magnitude so legacy negatively-stored income
+            // amounts still produce the correct positive gross. Null/empty are
+            // passed through unchanged so the missing-amount guard below fires.
+            const absAmount =
+              amount != null && amount !== "" && Number.isFinite(Number(amount))
+                ? Math.abs(Number(amount))
+                : amount;
+            // Mirror the core resolver: gross = received + tax + fee.
+            // The dividend form hides the fee field, so form-created dividends
+            // always have fee = null — their gross is unaffected (null → 0).
+            // Imported dividends may carry a stored fee; including it here keeps
+            // the table gross aligned with the core resolver for those rows.
+            const gross = calculateIncomeGrossAmount({
+              receivedAmount: absAmount,
+              tax: row.original.tax,
+              fee: row.original.fee,
+            });
+            // gross is undefined only when receivedAmount is missing; render
+            // "—" rather than a misleading zero.
+            if (gross === undefined) return <div className="pe-4 text-end">-</div>;
+            return (
+              <div className="text-end whitespace-nowrap tabular-nums">
+                <AmountDisplay value={gross} currency={currency} isHidden={isBalanceHidden} />
               </div>
             );
           }
           if (
             (isCashActivity(activityType) &&
-              !isAssetBackedIncome &&
+              !isIncomeInKind &&
               !isSecuritiesTransfer(activityType, assetSymbol, row.original.assetId)) ||
-            isCashTransfer(activityType, assetSymbol, row.original.assetId) ||
-            (isIncomeActivity(activityType) && !isAssetBackedIncome)
+            isCashTransfer(activityType, assetSymbol, row.original.assetId)
           ) {
             return (
-              <div className="whitespace-nowrap text-end tabular-nums">
+              <div className="text-end whitespace-nowrap tabular-nums">
                 <AmountDisplay
                   value={Number(amount)}
                   currency={currency}
@@ -470,7 +557,7 @@ export const ActivityTable = ({
           }
 
           return (
-            <div className="whitespace-nowrap text-end tabular-nums">
+            <div className="text-end whitespace-nowrap tabular-nums">
               <PriceDisplay value={unitPrice} currency={currency} isHidden={isBalanceHidden} />
             </div>
           );
@@ -501,7 +588,7 @@ export const ActivityTable = ({
               : row.original.accountCurrency || "USD";
 
           return (
-            <div className="whitespace-nowrap text-end tabular-nums">
+            <div className="text-end whitespace-nowrap tabular-nums">
               {activityType === "SPLIT" ? (
                 "-"
               ) : (
@@ -536,7 +623,7 @@ export const ActivityTable = ({
               : row.original.accountCurrency || "USD";
 
           return (
-            <div className="whitespace-nowrap text-end tabular-nums">
+            <div className="text-end whitespace-nowrap tabular-nums">
               {activityType === "SPLIT" ? (
                 "-"
               ) : (
@@ -566,13 +653,13 @@ export const ActivityTable = ({
           const activityType = activity.activityType;
           const currency = activity.currency || activity.accountCurrency || "USD";
 
-          if (activityType === "SPLIT") {
+          if (activityType === "SPLIT" || isConversionRow(activity)) {
             return <div className="pe-4 text-end">-</div>;
           }
 
           const displayValue = calculateActivityValue(activity);
           return (
-            <div className="whitespace-nowrap pe-4 text-end font-medium tabular-nums">
+            <div className="pe-4 text-end font-medium whitespace-nowrap tabular-nums">
               <AmountDisplay value={displayValue} currency={currency} isHidden={isBalanceHidden} />
             </div>
           );
@@ -601,7 +688,7 @@ export const ActivityTable = ({
                   return <div className="pe-4 text-end">-</div>;
                 }
                 return (
-                  <div className="whitespace-nowrap pe-4 text-end tabular-nums">
+                  <div className="pe-4 text-end whitespace-nowrap tabular-nums">
                     <AmountDisplay
                       value={Number(cashBalance)}
                       currency={cashBalanceCurrency}
@@ -628,7 +715,7 @@ export const ActivityTable = ({
           const accountName = row.getValue("account");
           const accountCurrency = row.getValue("accountCurrency");
           return (
-            <div className="min-w-37.5 ms-2 flex flex-col">
+            <div className="ms-2 flex min-w-37.5 flex-col">
               <span>
                 <bdi>{String(accountName)}</bdi>
               </span>
@@ -692,11 +779,11 @@ export const ActivityTable = ({
                     />
                   }
                 >
-                  <Icons.ChevronDown className="h-4 w-4" />
+                  <Icons.Settings2 className="h-4 w-4" />
                 </DropdownMenuTrigger>
                 <DropdownMenuContent align="end">
                   {hideableColumns.map((column) => {
-                    const meta = column.columnDef.meta as { label?: string } | undefined;
+                    const meta = column.columnDef.meta;
                     return (
                       <DropdownMenuCheckboxItem
                         key={column.id}
@@ -722,6 +809,7 @@ export const ActivityTable = ({
               onDuplicate={handleDuplicate}
               onLinkTransfer={onLinkTransfer}
               onUnlinkTransfer={onUnlinkTransfer}
+              accountType={accountTypeById?.get(row.original.accountId)}
               hoverReveal
             />
           );
@@ -739,9 +827,11 @@ export const ActivityTable = ({
       handleDuplicate,
       onLinkTransfer,
       onUnlinkTransfer,
+      accountTypeById,
       amountFormatting,
       showsCashBalance,
       symbolExchangeCountMap,
+      reviewExplanation,
       t,
     ],
   );
@@ -786,7 +876,7 @@ export const ActivityTable = ({
       (row) => row.original,
       (activity) => formatDateTime(activity.date, dateFormatting, appTimezone).date,
     );
-    return flattenActivityDayGroups(groups, (row) => row.id);
+    return flattenDayGroups(groups, (row) => row.id);
   }, [appTimezone, dateFormatting, groupByDay, tableRows]);
 
   // Embedded tables may scroll with the page; the body can start below both
@@ -810,10 +900,7 @@ export const ActivityTable = ({
     getScrollElement: () => scrollElement,
     // A tab can mount this table inside an already-scrolled page. Read the
     // current offset before the virtualizer performs its initial scrollTo.
-    observeElementOffset: (instance, onChange) => {
-      onChange(instance.scrollElement?.scrollTop ?? 0, false);
-      return observeElementOffset(instance, onChange);
-    },
+    observeElementOffset: observeCurrentScrollOffset,
     estimateSize: (index) => (listItems[index]?.kind === "header" ? DAY_HEADER_HEIGHT : ROW_HEIGHT),
     getItemKey,
     overscan: OVERSCAN,
@@ -835,23 +922,19 @@ export const ActivityTable = ({
     : totalSize;
   const visibleColumns = table.getVisibleFlatColumns();
   const columnCount = visibleColumns.length;
+  const tableMinWidth = visibleColumns.reduce(
+    (width, column) => width + (COLUMN_WIDTHS[column.id] ?? 0),
+    SYMBOL_MIN_WIDTH,
+  );
   // A day's closing cash sits under the row totals, or at the row's end when
   // the Total column is hidden.
   const cashColumnIndex = visibleColumns.findIndex((column) => column.id === "value");
 
-  if (isLoading) {
-    return (
-      <div className="text-muted-foreground flex h-full items-center justify-center text-sm">
-        {t("activity:table.loading")}
-      </div>
-    );
-  }
-
   const hasRows = tableRows.length > 0;
 
-  if (!hasRows) {
+  if (!hasRows && !isLoading) {
     return (
-      <div className="flex h-full flex-col">
+      <div className="flex h-full flex-col py-16">
         <Empty>
           <EmptyHeader>
             <EmptyMedia variant="icon">
@@ -875,8 +958,14 @@ export const ActivityTable = ({
               <div className="flex flex-col items-center gap-3 sm:flex-row">
                 <Button onClick={onAdd}>
                   <Icons.Plus className="me-2 h-4 w-4" aria-hidden="true" />
-                  {t("activity:add_activity")}
+                  {t("activity:add_transaction")}
                 </Button>
+                {onImport && (
+                  <Button variant="outline" onClick={onImport}>
+                    <Icons.Import className="me-2 h-4 w-4" aria-hidden="true" />
+                    {t("activity:page.import_from_csv")}
+                  </Button>
+                )}
                 {showConnectAccountLink && (
                   <Link
                     to={connectPagePath("activities_empty")}
@@ -903,35 +992,44 @@ export const ActivityTable = ({
           nothing between them is a scroll container. A box that scrolls
           sideways is one, so the box scrolls only while the table is wider
           than it, and `Table`'s own wrapper never does. */}
-      <div
+      <Card
         ref={setTableBox}
         data-virtual-scroll-parent
-        className={cn(
-          "min-h-0 flex-1 rounded-md border",
-          scrollsSideways ? "overflow-auto" : "overflow-clip",
-        )}
+        className={cn("min-h-0 flex-1", scrollsSideways ? "overflow-auto" : "overflow-clip")}
         style={{ overflowAnchor: "none" }}
       >
-        <Table ref={setTableElement} containerClassName="overflow-visible">
+        <Table
+          ref={setTableElement}
+          containerClassName="overflow-visible"
+          className="table-fixed"
+          style={{ minWidth: `${tableMinWidth}rem` }}
+        >
           {/* Opaque, so rows don't show through the pinned header. A collapsed
               row border stays with the table grid instead of moving with
               sticky cells, so the cells draw the header's bottom line.
               The page header's offset only applies when the header pins to
-              the page. Otherwise it pins to a nearer scroll container (the
-              box while it scrolls sideways, or at 1024px and below an
-              ancestor `globals.css` gives `overflow-x: hidden`), where that
-              offset would push it down over the rows. */}
+              the page. While the box scrolls sideways the header pins to the
+              box instead, where that offset would push it down over the rows.
+              Engines without `overflow: clip` keep `globals.css`'s
+              `overflow-x: hidden` up to 1024px, which makes an ancestor the
+              scroller there too, so they get the offset only above 1024px. */}
           <TableHeader
             className={cn(
-              "bg-background sticky top-0 z-10 [&_th]:shadow-[inset_0_-1px_0_var(--color-border)] [&_tr]:border-b-0",
-              !scrollsSideways && "[@media(width>1024px)]:top-[var(--page-header-height,0px)]",
+              "bg-card sticky top-0 z-10 [&_th]:shadow-[inset_0_-1px_0_var(--color-border)] [&_tr]:border-b-0",
+              !scrollsSideways &&
+                "supports-[overflow:clip]:top-[var(--page-header-height,0px)] [@media(width>1024px)]:top-[var(--page-header-height,0px)]",
             )}
           >
             {table.getHeaderGroups().map((headerGroup) => (
-              <TableRow key={headerGroup.id} className="bg-muted-foreground/5">
+              <TableRow key={headerGroup.id}>
                 {headerGroup.headers.map((header) => {
+                  const width = COLUMN_WIDTHS[header.column.id];
                   return (
-                    <TableHead key={header.id} className="px-3">
+                    <TableHead
+                      key={header.id}
+                      className="px-3"
+                      style={width ? { width: `${width}rem` } : undefined}
+                    >
                       {header.isPlaceholder
                         ? null
                         : flexRender(header.column.columnDef.header, header.getContext())}
@@ -947,50 +1045,62 @@ export const ActivityTable = ({
               rendered window are stood in for by one spacer row at each end
               and the real rows stay in normal table flow. */}
           <TableBody ref={listRef}>
-            {paddingTop > 0 && (
+            {isLoading && (
+              <TableRow>
+                <TableCell colSpan={columnCount} className="text-muted-foreground h-32 text-center">
+                  <span role="status">{t("activity:table.loading")}</span>
+                </TableCell>
+              </TableRow>
+            )}
+            {!isLoading && paddingTop > 0 && (
               <TableRow aria-hidden className="hover:bg-transparent">
                 <TableCell colSpan={columnCount} className="p-0" style={{ height: paddingTop }} />
               </TableRow>
             )}
-            {virtualItems.map((virtualItem) => {
-              const listItem = listItems[virtualItem.index];
-              if (!listItem) return null;
-              if (listItem.kind === "header") {
+            {!isLoading &&
+              virtualItems.map((virtualItem) => {
+                const listItem = listItems[virtualItem.index];
+                if (!listItem) return null;
+                if (listItem.kind === "header") {
+                  return (
+                    <ActivityDayHeaderRow
+                      key={virtualItem.key}
+                      ref={virtualizer.measureElement}
+                      data-index={virtualItem.index}
+                      group={listItem.group}
+                      date={listItem.group.items[0].original.date}
+                      isPartial={hasNextPage && listItem.isLastGroup}
+                      columnCount={columnCount}
+                      cashColumnIndex={cashColumnIndex}
+                    />
+                  );
+                }
+                const row = listItem.item;
                 return (
-                  <ActivityDayHeaderRow
+                  <TableRow
                     key={virtualItem.key}
                     ref={virtualizer.measureElement}
                     data-index={virtualItem.index}
-                    group={listItem.group}
-                    date={listItem.group.items[0].original.date}
-                    isPartial={hasNextPage && listItem.isLastGroup}
-                    columnCount={columnCount}
-                    cashColumnIndex={cashColumnIndex}
-                  />
+                    className={cn(
+                      "group/row cursor-pointer",
+                      row.original.needsReview && NEEDS_REVIEW_ROW_CLASS,
+                    )}
+                    onClick={(e) => isRowBodyClick(e) && handleEdit(row.original)}
+                  >
+                    {row.getVisibleCells().map((cell, cellIndex) => (
+                      <TableCell
+                        key={cell.id}
+                        className={cn("px-3 py-2", cellIndex === 0 && "relative")}
+                        data-row-click-ignore={cell.column.id === "actions" || undefined}
+                      >
+                        {cellIndex === 0 && row.original.needsReview && <NeedsReviewStripe />}
+                        {flexRender(cell.column.columnDef.cell, cell.getContext())}
+                      </TableCell>
+                    ))}
+                  </TableRow>
                 );
-              }
-              const row = listItem.item;
-              return (
-                <TableRow
-                  key={virtualItem.key}
-                  ref={virtualizer.measureElement}
-                  data-index={virtualItem.index}
-                  className="group/row cursor-pointer"
-                  onClick={(e) => isRowBodyClick(e) && handleEdit(row.original)}
-                >
-                  {row.getVisibleCells().map((cell) => (
-                    <TableCell
-                      key={cell.id}
-                      className="px-3 py-2"
-                      data-row-click-ignore={cell.column.id === "actions" || undefined}
-                    >
-                      {flexRender(cell.column.columnDef.cell, cell.getContext())}
-                    </TableCell>
-                  ))}
-                </TableRow>
-              );
-            })}
-            {paddingBottom > 0 && (
+              })}
+            {!isLoading && paddingBottom > 0 && (
               <TableRow aria-hidden className="hover:bg-transparent">
                 <TableCell
                   colSpan={columnCount}
@@ -1010,7 +1120,7 @@ export const ActivityTable = ({
             hasLoadMoreError={hasLoadMoreError}
           />
         )}
-      </div>
+      </Card>
     </div>
   );
 };

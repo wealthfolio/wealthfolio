@@ -67,6 +67,7 @@ mod tests {
 
     fn create_test_activity() -> Activity {
         Activity {
+            description: None,
             id: "test-id".to_string(),
             account_id: "account-1".to_string(),
             asset_id: Some("AAPL".to_string()),
@@ -306,6 +307,8 @@ mod tests {
 
     fn create_test_new_activity() -> NewActivity {
         NewActivity {
+            payee: None,
+            description: None,
             id: None,
             account_id: "account-1".to_string(),
             asset: Some(AssetResolutionInput {
@@ -648,6 +651,9 @@ mod tests {
 
     fn create_test_activity_update() -> ActivityUpdate {
         ActivityUpdate {
+            description: None,
+            unlink_transfer_pair_id: None,
+            split_review: None,
             id: "activity-1".to_string(),
             account_id: "account-1".to_string(),
             asset: Some(AssetResolutionInput {
@@ -668,6 +674,35 @@ mod tests {
             notes: None,
             fx_rate: None,
             metadata: None,
+        }
+    }
+
+    #[test]
+    fn test_activity_update_notes_patch_round_trip() {
+        for key in ["comment", "notes"] {
+            for (value, expected) in [
+                (None, None),
+                (Some(serde_json::Value::Null), Some(None)),
+                (
+                    Some(serde_json::json!("new notes")),
+                    Some(Some("new notes".to_string())),
+                ),
+                (Some(serde_json::json!("")), Some(Some(String::new()))),
+            ] {
+                let mut input = serde_json::to_value(create_test_activity_update()).unwrap();
+                assert!(input.get("notes").is_none());
+                if let Some(value) = value {
+                    input[key] = value;
+                }
+                let parsed: ActivityUpdate = serde_json::from_value(input).unwrap();
+                assert_eq!(parsed.notes, expected);
+                let serialized = serde_json::to_value(&parsed).unwrap();
+                if expected.is_none() {
+                    assert!(serialized.get("notes").is_none());
+                }
+                let round_trip: ActivityUpdate = serde_json::from_value(serialized).unwrap();
+                assert_eq!(round_trip.notes, expected);
+            }
         }
     }
 
@@ -951,6 +986,8 @@ mod tests {
     #[test]
     fn test_new_activity_symbol_helpers() {
         let activity = NewActivity {
+            payee: None,
+            description: None,
             id: Some("a1".to_string()),
             account_id: "acc-1".to_string(),
             asset: Some(AssetResolutionInput {
@@ -988,6 +1025,8 @@ mod tests {
     #[test]
     fn test_activity_import_to_new_activity_preserves_asset_resolution_inputs() {
         let import = ActivityImport {
+            payee: None,
+            description: None,
             id: Some("imp-1".to_string()),
             date: "2024-01-15".to_string(),
             symbol: "AZN".to_string(),
@@ -1021,6 +1060,10 @@ mod tests {
             isin: None,
             force_import: false,
             is_external: None,
+            source_group_id: None,
+            charges: None,
+            source_record_id: None,
+            metadata: None,
         };
 
         let converted = NewActivity::from(import);
@@ -1038,6 +1081,8 @@ mod tests {
         // Regression: issue #927 — external transfer from CSV import was losing the
         // `is_external` flag because `From<ActivityImport>` hard-coded `metadata: None`.
         let import = ActivityImport {
+            payee: None,
+            description: None,
             id: None,
             date: "2024-01-15".to_string(),
             symbol: "AAPL".to_string(),
@@ -1071,6 +1116,10 @@ mod tests {
             isin: None,
             force_import: false,
             is_external: Some(true),
+            source_group_id: None,
+            charges: None,
+            source_record_id: None,
+            metadata: None,
         };
 
         let converted = NewActivity::from(import);
@@ -1080,9 +1129,58 @@ mod tests {
     }
 
     #[test]
+    fn test_activity_import_charges_reach_metadata_beside_the_flow() {
+        // An add-on sends the lines as JSON; they land beside the boundary flag.
+        let import: ActivityImport = serde_json::from_value(serde_json::json!({
+            "date": "2024-01-15",
+            "symbol": "",
+            "activityType": "TRANSFER_IN",
+            "currency": "USD",
+            "amount": 100,
+            "fee": 1.5,
+            "isDraft": false,
+            "isValid": true,
+            "isExternal": true,
+            "charges": [{ "category": "fee", "label": "Wire fee", "amount": "1.5" }],
+        }))
+        .expect("import row should parse");
+
+        let converted = NewActivity::from(import);
+        let metadata: serde_json::Value =
+            serde_json::from_str(&converted.metadata.expect("metadata should be set")).unwrap();
+        assert_eq!(
+            metadata["flow"]["is_external"],
+            serde_json::Value::Bool(true)
+        );
+        assert_eq!(
+            metadata["charges"],
+            serde_json::json!([{ "category": "fee", "label": "Wire fee", "amount": "1.5" }])
+        );
+    }
+
+    #[test]
+    fn test_activity_import_charge_errors_do_not_include_input_values() {
+        for line in [
+            serde_json::json!({"category": "fee", "label": "Private label", "amount": "123.45invalid"}),
+            serde_json::json!({"category": "fee", "label": 123.45, "amount": "1"}),
+            serde_json::json!({"category": "Private category", "label": "Private label", "amount": "1"}),
+        ] {
+            let error = serde_json::from_value::<ActivityImport>(serde_json::json!({
+                "date": "2024-01-15", "symbol": "", "activityType": "WITHDRAWAL",
+                "currency": "USD", "amount": 100, "isDraft": false, "isValid": true,
+                "charges": [line],
+            }))
+            .unwrap_err();
+            assert_eq!(error.to_string(), "Invalid fee and tax lines");
+        }
+    }
+
+    #[test]
     fn test_activity_import_to_new_activity_preserves_credit_boundary_metadata() {
         for (subtype, is_external) in [("REFUND", true), ("BONUS", false)] {
             let import = ActivityImport {
+                payee: None,
+                description: None,
                 id: None,
                 date: "2024-01-15".to_string(),
                 symbol: String::new(),
@@ -1116,6 +1214,10 @@ mod tests {
                 isin: None,
                 force_import: false,
                 is_external: Some(is_external),
+                source_group_id: None,
+                charges: None,
+                source_record_id: None,
+                metadata: None,
             };
 
             let converted = NewActivity::from(import);
@@ -1132,6 +1234,8 @@ mod tests {
     #[test]
     fn test_activity_import_to_new_activity_omits_metadata_when_not_external() {
         let import = ActivityImport {
+            payee: None,
+            description: None,
             id: None,
             date: "2024-01-15".to_string(),
             symbol: "AAPL".to_string(),
@@ -1165,6 +1269,10 @@ mod tests {
             isin: None,
             force_import: false,
             is_external: Some(false),
+            source_group_id: None,
+            charges: None,
+            source_record_id: None,
+            metadata: None,
         };
 
         assert!(NewActivity::from(import).metadata.is_none());
@@ -1173,6 +1281,8 @@ mod tests {
     #[test]
     fn test_activity_import_to_new_activity_ignores_external_flag_for_non_transfers() {
         let import = ActivityImport {
+            payee: None,
+            description: None,
             id: None,
             date: "2024-01-15".to_string(),
             symbol: "AAPL".to_string(),
@@ -1206,8 +1316,74 @@ mod tests {
             isin: None,
             force_import: false,
             is_external: Some(true),
+            source_group_id: None,
+            charges: None,
+            source_record_id: None,
+            metadata: None,
         };
 
         assert!(NewActivity::from(import).metadata.is_none());
+    }
+
+    #[test]
+    fn test_activity_import_to_new_activity_keeps_source_record_id_and_metadata() {
+        let import: ActivityImport = serde_json::from_value(serde_json::json!({
+            "date": "2024-01-15",
+            "symbol": "AAPL",
+            "activityType": "TRANSFER_IN",
+            "quantity": 10,
+            "currency": "USD",
+            "fee": 1,
+            "accountId": "acc-1",
+            "isDraft": false,
+            "isValid": true,
+            "isExternal": true,
+            "sourceRecordId": "  stmt-7  ",
+            "metadata": {
+                "addons": { "statement-importer": { "folio": "123" } },
+                "flow": { "is_external": false },
+                "charges": [{ "category": "tax", "label": "Stamp duty", "amount": 5 }]
+            },
+            "charges": [{ "category": "fee", "label": "Commission", "amount": 1 }]
+        }))
+        .unwrap();
+
+        let converted = NewActivity::from(import);
+        assert_eq!(converted.source_system.as_deref(), Some("CSV"));
+        assert_eq!(converted.source_record_id.as_deref(), Some("stmt-7"));
+        let metadata: serde_json::Value =
+            serde_json::from_str(&converted.metadata.unwrap()).unwrap();
+        assert_eq!(
+            metadata["addons"],
+            serde_json::json!({ "statement-importer": { "folio": "123" } })
+        );
+        assert_eq!(metadata["flow"], serde_json::json!({ "is_external": true }));
+        assert_eq!(metadata["charges"].as_array().unwrap().len(), 1);
+        assert_eq!(metadata["charges"][0]["label"], "Commission");
+    }
+
+    #[test]
+    fn test_activity_import_metadata_cannot_set_flow_or_charges() {
+        let import: ActivityImport = serde_json::from_value(serde_json::json!({
+            "date": "2024-01-15",
+            "symbol": "AAPL",
+            "activityType": "BUY",
+            "quantity": 10,
+            "unitPrice": 150,
+            "currency": "USD",
+            "accountId": "acc-1",
+            "isDraft": false,
+            "isValid": true,
+            "sourceRecordId": "   ",
+            "metadata": {
+                "flow": { "is_external": true },
+                "charges": [{ "category": "fee", "label": "Commission", "amount": 1 }]
+            }
+        }))
+        .unwrap();
+
+        let converted = NewActivity::from(import);
+        assert!(converted.source_record_id.is_none());
+        assert!(converted.metadata.is_none());
     }
 }

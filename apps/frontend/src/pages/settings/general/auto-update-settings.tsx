@@ -27,7 +27,7 @@ export function AutoUpdateSettings() {
     },
     onError: (error) => {
       toast({
-        title: t("settings:auto_update_error_title"),
+        title: t("common:error"),
         description: t("settings:auto_update_error_description"),
         variant: "destructive",
       });
@@ -38,10 +38,9 @@ export function AutoUpdateSettings() {
   const handleAutoUpdateToggle = (enabled: boolean) => {
     if (!settings) return;
 
-    updateSettingsMutation.mutate({
-      ...settings,
-      autoUpdateCheckEnabled: enabled,
-    });
+    // Only the switch: the settings read here can be older than a save still on
+    // its way, such as the risk-free rate, and would write that back.
+    updateSettingsMutation.mutate({ autoUpdateCheckEnabled: enabled });
   };
 
   if (!settings) {

@@ -1,10 +1,21 @@
-import { fireEvent, render, screen, waitFor } from "@/test/render";
+import { act, fireEvent, render, screen, waitFor } from "@/test/render";
+import { createInstance } from "i18next";
+import { I18nextProvider } from "react-i18next";
+import en from "@/i18n/locales/en/common.json";
+import fr from "@/i18n/locales/fr/common.json";
+import ar from "@/i18n/locales/ar/common.json";
+import enSettings from "@/i18n/locales/en/settings.json";
 import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { Asset } from "@/lib/types";
-import type { CustomProviderWithSources, NewCustomProvider } from "@/lib/types/custom-provider";
+import type {
+  CustomProviderWithSources,
+  NewCustomProvider,
+  TestSourceRequest,
+  TestSourceResult,
+} from "@/lib/types/custom-provider";
 import { CustomProviderForm } from "./custom-provider-form";
 
 const createProvider = vi.fn();
@@ -32,11 +43,11 @@ vi.mock("@/adapters", () => ({
 
 vi.mock("@/hooks/use-custom-providers", () => ({
   useCreateCustomProvider: () => ({
-    mutate: createProvider,
+    mutateAsync: createProvider,
     isPending: false,
   }),
   useUpdateCustomProvider: () => ({
-    mutate: updateProvider,
+    mutateAsync: updateProvider,
     isPending: false,
   }),
   useTestCustomProviderSource: () => ({
@@ -57,6 +68,54 @@ describe("CustomProviderForm", () => {
     updateProvider.mockReset();
     testSource.mockReset();
   });
+
+  it.each(["fetch", "verification"])(
+    "translates retained %s transport failures when the language changes",
+    async (flow) => {
+      const i18n = createInstance();
+      await i18n.init({
+        lng: "en",
+        fallbackLng: "en",
+        resources: {
+          en: { common: en, settings: enSettings },
+          fr: { common: fr },
+          ar: { common: ar },
+        },
+      });
+      const failure = {
+        success: false,
+        errorCode: "provider_unavailable",
+        error: "FAKE-KEY-2531 /private/portfolio.db",
+      };
+      testSource.mockImplementation((_request, callbacks) => callbacks.onSuccess(failure));
+      if (flow === "verification") {
+        testSource.mockImplementationOnce((_request, callbacks) =>
+          callbacks.onSuccess({ success: true, rawResponse: '{"price":42}' }),
+        );
+      }
+      render(
+        <I18nextProvider i18n={i18n}>
+          <CustomProviderForm open onOpenChange={vi.fn()} />
+        </I18nextProvider>,
+      );
+      setInputValue(screen.getByLabelText(/url template/i), "https://example.test/quotes");
+      setInputValue(screen.getByPlaceholderText("e.g. AAPL"), "AAPL");
+      fireEvent.click(screen.getByRole("button", { name: /^fetch$/i }));
+      if (flow === "verification") {
+        fireEvent.click((await screen.findByText('"price"')).closest('[role="button"]')!);
+        await waitFor(() => expect(testSource).toHaveBeenCalledTimes(2));
+      }
+      expect(await screen.findByText(en.backendErrors.providerUnavailable)).toBeInTheDocument();
+      await act(() => i18n.changeLanguage("fr"));
+      expect(screen.getByText(fr.backendErrors.providerUnavailable)).toBeInTheDocument();
+      await act(() => i18n.changeLanguage("ar"));
+      expect(i18n.dir()).toBe("rtl");
+      expect(screen.getByText(ar.backendErrors.providerUnavailable)).toBeInTheDocument();
+      expect(document.body.textContent).not.toContain("FAKE-KEY");
+      expect(document.body.textContent).not.toContain("/private");
+      expect(testSource).toHaveBeenCalledTimes(flow === "fetch" ? 1 : 2);
+    },
+  );
 
   it("keeps latest and historical source values separate while switching tabs", async () => {
     const user = userEvent.setup();
@@ -104,6 +163,42 @@ describe("CustomProviderForm", () => {
     ]);
   }, 10_000);
 
+  it("keeps the public-only policy for both preview requests", async () => {
+    const provider: CustomProviderWithSources = {
+      id: "fund",
+      name: "Fund",
+      description: "",
+      enabled: true,
+      priority: 50,
+      useAsFallback: false,
+      sources: [
+        {
+          id: "fund:latest",
+          providerId: "fund",
+          kind: "latest",
+          format: "json",
+          url: "https://funds.example.com/nav",
+          pricePath: "$.price",
+          publicOnly: true,
+        },
+      ],
+    };
+    testSource.mockImplementationOnce(
+      (_request: TestSourceRequest, callbacks: { onSuccess: (result: TestSourceResult) => void }) =>
+        callbacks.onSuccess({ success: true, rawResponse: '{"price":42}' }),
+    );
+    render(<CustomProviderForm open onOpenChange={vi.fn()} provider={provider} />);
+
+    setInputValue(screen.getByPlaceholderText("e.g. AAPL"), "AAPL");
+    fireEvent.click(screen.getByRole("button", { name: /^fetch$/i }));
+    fireEvent.click((await screen.findByText('"price"')).closest('[role="button"]')!);
+    await waitFor(() => expect(testSource).toHaveBeenCalledTimes(2));
+
+    for (const [request] of testSource.mock.calls) {
+      expect(request).toMatchObject({ publicOnly: true });
+    }
+  });
+
   it("shows body-only identity inputs and passes them to the source tester", async () => {
     const user = userEvent.setup();
 
@@ -142,6 +237,30 @@ describe("CustomProviderForm", () => {
 
     expect(screen.getByLabelText(/http method/i)).toHaveValue("GET");
     expect(screen.queryByLabelText(/request body/i)).not.toBeInTheDocument();
+  });
+
+  it("applies the method and body of a POST quick-start template", async () => {
+    const user = userEvent.setup();
+
+    render(<CustomProviderForm open onOpenChange={vi.fn()} />);
+
+    await user.click(screen.getByRole("button", { name: /tmx money/i }));
+
+    expect(screen.getByLabelText(/http method/i)).toHaveValue("POST");
+    const body = (screen.getByLabelText(/request body/i) as HTMLTextAreaElement).value;
+    expect(JSON.parse(body).variables.symbol).toBe("{SYMBOL}");
+
+    await user.click(screen.getByRole("button", { name: /^fetch$/i }));
+
+    expect(testSource).toHaveBeenCalledWith(
+      expect.objectContaining({
+        url: "https://app-money.tmx.com/graphql",
+        method: "POST",
+        body,
+        symbol: "RBF556",
+      }),
+      expect.any(Object),
+    );
   });
 
   it("clears the request body when switching between GET and POST", async () => {

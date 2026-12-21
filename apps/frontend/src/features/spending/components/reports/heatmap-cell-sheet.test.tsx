@@ -99,4 +99,18 @@ describe("HeatmapCellSheet spending subtotals", () => {
     expect(screen.getByText("Total").parentElement).toHaveTextContent("$100");
     expect(weeklyHeader("Card interest")).toHaveTextContent("3 · $100");
   });
+
+  it("titles a row with its description, its note, or its type when both are blank", () => {
+    renderSheet([
+      activity("a", { description: "CARD TESCO 3021", notes: "Weekly shop" }),
+      activity("b", { notes: "Rent" }),
+      activity("c", { notes: "" }),
+    ]);
+
+    const titles = screen
+      .getAllByRole("listitem")
+      .map((item) => item.querySelector(".font-medium")?.textContent);
+    expect(titles).toEqual(["CARD TESCO 3021", "Rent", "withdrawal"]);
+    expect(screen.getByText("Weekly shop")).toBeInTheDocument();
+  });
 });

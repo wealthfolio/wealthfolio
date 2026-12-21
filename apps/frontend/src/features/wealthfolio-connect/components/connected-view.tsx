@@ -7,7 +7,7 @@ import { DeviceSyncSection } from "@/features/devices-sync";
 import { WEALTHFOLIO_CONNECT_PORTAL_URL } from "@/lib/constants";
 import { QueryKeys } from "@/lib/query-keys";
 import { formatDate } from "@/lib/utils";
-import { useMutation, useQuery } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import { ActionConfirm, useDateFormatting, Spinner } from "@wealthfolio/ui";
 import { Alert, AlertDescription, AlertTitle } from "@wealthfolio/ui/components/ui/alert";
 import { Avatar, AvatarFallback, AvatarImage } from "@wealthfolio/ui/components/ui/avatar";
@@ -17,16 +17,12 @@ import { Card, CardContent, CardHeader } from "@wealthfolio/ui/components/ui/car
 import { Icons } from "@wealthfolio/ui/components/ui/icons";
 import { Skeleton } from "@wealthfolio/ui/components/ui/skeleton";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@wealthfolio/ui/components/ui/tooltip";
-import { toast } from "@wealthfolio/ui/components/ui/use-toast";
 import { useCallback, useState } from "react";
 import { Trans, useTranslation } from "react-i18next";
 import { hasBrokerSync, isSubscriptionStatusActive } from "../lib/plan-capabilities";
 import { useWealthfolioConnect } from "../providers/wealthfolio-connect-provider";
-import {
-  listBrokerAccounts,
-  listBrokerConnections,
-  syncBrokerData,
-} from "../services/broker-service";
+import { listBrokerAccounts, listBrokerConnections } from "../services/broker-service";
+import { useSyncBrokerData } from "../hooks/use-sync-broker-data";
 import type { BrokerAccount, BrokerConnection } from "../types";
 import { BrokerageLogo } from "./brokerage-logo";
 import { PortalLink } from "./portal-link";
@@ -76,7 +72,7 @@ function ServiceUnavailableCard({ onRetry, isRetrying }: ServiceUnavailableCardP
     <Card className={statusSurfaceVariants({ status: "warning" })}>
       <CardContent className="py-8">
         <div className="flex flex-col items-center justify-center text-center">
-          <div className="text-warning-subtle-foreground bg-current/15 mb-4 rounded-full p-4">
+          <div className="text-warning-subtle-foreground mb-4 rounded-full bg-current/15 p-4">
             <Icons.CloudOff className="h-8 w-8" />
           </div>
           <h3 className="text-foreground mb-2 text-base font-medium">
@@ -343,6 +339,7 @@ export function ConnectedView() {
     signOut,
     isLoading,
     isLoadingUserInfo,
+    isUserInfoRateLimited,
     error,
     clearError,
     refetchUserInfo,
@@ -354,7 +351,7 @@ export function ConnectedView() {
   const isConnected = !!session;
 
   // Check if there's a service unavailable error (failed to fetch user info)
-  const isServiceUnavailable = !!error && !isLoadingUserInfo && !userInfo;
+  const isServiceUnavailable = !!error && !userInfo;
 
   // Check if user has an active subscription
   const hasSubscription = isSubscriptionStatusActive(userInfo?.team?.subscription_status);
@@ -369,29 +366,16 @@ export function ConnectedView() {
   // Retry handler for service unavailable state
   const handleRetry = useCallback(async () => {
     setIsRetrying(true);
-    clearError();
     try {
       await refetchUserInfo();
     } finally {
       setIsRetrying(false);
     }
-  }, [clearError, refetchUserInfo]);
+  }, [refetchUserInfo]);
 
   // Sync accounts to local database
   // Sync runs in background, global event listener handles toasts and query invalidation
-  const syncToLocalMutation = useMutation({
-    mutationFn: syncBrokerData,
-    onSuccess: () => {
-      toast.loading(t("connect:sync.syncingBrokerData"), { id: "broker-sync-start" });
-    },
-    onError: (error) => {
-      toast.error(
-        t("connect:sync.startFailed", {
-          error: error instanceof Error ? error.message : t("connect:errors.unknown"),
-        }),
-      );
-    },
-  });
+  const syncToLocalMutation = useSyncBrokerData();
 
   // Handlers
   const handleSignOut = useCallback(async () => {
@@ -492,7 +476,10 @@ export function ConnectedView() {
 
       {/* Show Service Unavailable card when API is down */}
       {isServiceUnavailable && (
-        <ServiceUnavailableCard onRetry={handleRetry} isRetrying={isRetrying} />
+        <ServiceUnavailableCard
+          onRetry={handleRetry}
+          isRetrying={isRetrying || isLoadingUserInfo || isUserInfoRateLimited}
+        />
       )}
 
       {/* Show Subscription Plans if user has no active subscription (keep mounted during refresh) */}
@@ -506,7 +493,7 @@ export function ConnectedView() {
           <SubscriptionPlans
             enabled={isConnected && !hasSubscription}
             onRefresh={refetchUserInfo}
-            isRefreshing={isLoadingUserInfo}
+            isRefreshing={isLoadingUserInfo || isUserInfoRateLimited}
           />
         </>
       )}

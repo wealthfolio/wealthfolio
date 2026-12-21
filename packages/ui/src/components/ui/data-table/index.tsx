@@ -1,6 +1,8 @@
+import { useTranslation } from "react-i18next";
 import {
   ColumnDef,
   ColumnFiltersState,
+  ColumnOrderState,
   SortingState,
   VisibilityState,
   flexRender,
@@ -14,11 +16,14 @@ import {
 } from "@tanstack/react-table";
 import * as React from "react";
 
+import { cn } from "../../../lib/utils";
+import { Card } from "../card";
 import { Icons } from "../icons";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "../table";
 import { usePersistentState } from "../../../hooks/use-persistent-state";
 
 import type { DataTableFacetedFilterProps } from "./data-table-faceted-filter";
+import { mergeColumnOrder } from "./column-order";
 import { DataTableToolbar } from "./data-table-toolbar";
 
 export { DataTableColumnHeader } from "./data-table-column-header";
@@ -31,6 +36,8 @@ interface DataTableProps<TData, TValue> {
   defaultColumnVisibility?: VisibilityState;
   defaultSorting?: SortingState;
   defaultColumnFilters?: ColumnFiltersState;
+  /** Normalize restored or persisted column filters before passing them to the table. */
+  normalizeColumnFilters?: (filters: ColumnFiltersState) => ColumnFiltersState;
   storageKey?: string;
   /** Read old preferences when the primary key is absent; updates use storageKey. */
   fallbackStorageKey?: string;
@@ -38,28 +45,40 @@ interface DataTableProps<TData, TValue> {
   manualPagination?: boolean;
   scrollable?: boolean;
   showColumnToggle?: boolean;
+  /**
+   * Let the column menu move columns. The first column stays first. The order is saved
+   * under storageKey when one is given.
+   */
+  enableColumnReordering?: boolean;
   toolbarView?: React.ReactNode;
   toolbarFilters?: React.ReactNode;
   toolbarActions?: React.ReactNode;
   pinRowsToTop?: (row: TData) => boolean;
+  /** Draw the table on a Card. Pass false for a table already inside a card or dialog. */
+  card?: boolean;
 }
 
 /**
- * Ids of the columns tanstack would let you sort, resolved the same way it resolves them
- * when it builds the table: `id ?? accessorKey.replaceAll(".", "_") ?? string header`,
- * sortable only when the column has an accessor and sorting is not disabled. Group defs
- * carry no accessor, so we descend into their children instead.
+ * Ids of the leaf columns, or with `sortableOnly` of those tanstack would let you sort,
+ * resolved the same way it resolves them when it builds the table:
+ * `id ?? accessorKey.replaceAll(".", "_") ?? string header`, sortable only when the
+ * column has an accessor and sorting is not disabled. Group defs carry no accessor, so we
+ * descend into their children instead.
  */
-function collectSortableColumnIds<TData, TValue>(columns: ColumnDef<TData, TValue>[], ids: string[] = []): string[] {
+function collectLeafColumnIds<TData, TValue>(
+  columns: ColumnDef<TData, TValue>[],
+  sortableOnly: boolean,
+  ids: string[] = [],
+): string[] {
   for (const column of columns) {
     const children = "columns" in column ? column.columns : undefined;
     if (children?.length) {
-      collectSortableColumnIds(children, ids);
+      collectLeafColumnIds(children, sortableOnly, ids);
       continue;
     }
-    if (column.enableSorting === false) continue;
     const accessorKey = "accessorKey" in column ? String(column.accessorKey) : undefined;
-    if (!("accessorFn" in column) && accessorKey === undefined) continue;
+    if (sortableOnly && column.enableSorting === false) continue;
+    if (sortableOnly && !("accessorFn" in column) && accessorKey === undefined) continue;
     const id =
       column.id ?? accessorKey?.replaceAll(".", "_") ?? (typeof column.header === "string" ? column.header : undefined);
     if (id) ids.push(id);
@@ -76,15 +95,20 @@ export function DataTable<TData, TValue>({
   defaultColumnVisibility,
   defaultSorting,
   defaultColumnFilters,
+  normalizeColumnFilters,
   storageKey,
   fallbackStorageKey,
   scrollable = false,
   showColumnToggle = false,
+  enableColumnReordering = false,
   toolbarView,
   toolbarFilters,
   toolbarActions,
   pinRowsToTop,
+  card = true,
 }: DataTableProps<TData, TValue>) {
+  const { t } = useTranslation();
+  const Frame = card ? Card : "div";
   const [rowSelection, setRowSelection] = React.useState({});
   const [storedColumnVisibility, setColumnVisibility] = storageKey
     ? usePersistentState<VisibilityState>(
@@ -97,13 +121,17 @@ export function DataTable<TData, TValue>({
     ...(defaultColumnVisibility || {}),
     ...storedColumnVisibility,
   };
-  const [columnFilters, setColumnFilters] = storageKey
+  const [storedColumnFilters, setColumnFilters] = storageKey
     ? usePersistentState<ColumnFiltersState>(
         `${storageKey}:column-filters`,
         defaultColumnFilters || [],
         fallbackStorageKey ? `${fallbackStorageKey}:column-filters` : undefined,
       )
     : React.useState<ColumnFiltersState>(defaultColumnFilters || []);
+  const columnFilters = React.useMemo(
+    () => (normalizeColumnFilters ? normalizeColumnFilters(storedColumnFilters) : storedColumnFilters),
+    [normalizeColumnFilters, storedColumnFilters],
+  );
   const [storedSorting, setSorting] = storageKey
     ? usePersistentState<SortingState>(
         `${storageKey}:sorting`,
@@ -112,10 +140,23 @@ export function DataTable<TData, TValue>({
       )
     : React.useState<SortingState>(defaultSorting || []);
 
+  const [columnOrder, setColumnOrder] = storageKey
+    ? usePersistentState<ColumnOrderState>(
+        `${storageKey}:column-order`,
+        [],
+        fallbackStorageKey ? `${fallbackStorageKey}:column-order` : undefined,
+      )
+    : React.useState<ColumnOrderState>([]);
+  const leafColumnIdsKey = collectLeafColumnIds(columns, false).join("\0");
+  const effectiveColumnOrder = React.useMemo(
+    () => (enableColumnReordering ? mergeColumnOrder(leafColumnIdsKey.split("\0").filter(Boolean), columnOrder) : []),
+    [columnOrder, enableColumnReordering, leafColumnIdsKey],
+  );
+
   // Views sharing one storageKey can render different column sets, so a stored sort
   // may reference a column that is absent right now. Fall back for this render only —
   // rewriting the stored value would discard the choice the user made in the other view.
-  const sortableColumnIdsKey = collectSortableColumnIds(columns).join("\0");
+  const sortableColumnIdsKey = collectLeafColumnIds(columns, true).join("\0");
   // Serialised so the memo below stays stable: callers pass defaultSorting as a literal.
   const defaultSortingKey = JSON.stringify(defaultSorting ?? []);
 
@@ -135,6 +176,7 @@ export function DataTable<TData, TValue>({
     state: {
       sorting,
       columnVisibility,
+      columnOrder: effectiveColumnOrder,
       rowSelection,
       columnFilters,
       pagination: manualPagination
@@ -150,8 +192,10 @@ export function DataTable<TData, TValue>({
     // Resolve the updater against the sorting the table is actually showing, not the
     // stored value it may have fallen back from.
     onSortingChange: (updater) => setSorting(typeof updater === "function" ? updater(sorting) : updater),
-    onColumnFiltersChange: setColumnFilters,
+    onColumnFiltersChange: (updater) =>
+      setColumnFilters(typeof updater === "function" ? updater(columnFilters) : updater),
     onColumnVisibilityChange: setColumnVisibility,
+    onColumnOrderChange: setColumnOrder,
     getCoreRowModel: getCoreRowModel(),
     getFilteredRowModel: getFilteredRowModel(),
     getPaginationRowModel: getPaginationRowModel(),
@@ -175,12 +219,45 @@ export function DataTable<TData, TValue>({
           viewControl={toolbarView}
           additionalFilters={toolbarFilters}
           showColumnToggle={showColumnToggle}
+          enableColumnReordering={enableColumnReordering}
+          hasCustomColumnOrder={columnOrder.length > 0}
           actions={toolbarActions}
         />
       </div>
-      <div className={`min-h-0 flex-1 rounded-md border ${scrollable ? "overflow-auto" : ""}`}>
-        <Table>
-          <TableHeader className="bg-muted/50 sticky top-0 z-10">
+      {/* Sticky cells pin to the nearest scroll container. On pages that scroll as a
+          whole nothing bounds this box, so it grew to the table's height and the header
+          moved with it. Capping it to the viewport makes it the scroller (9rem leaves
+          room for the Holdings page's tabs and toolbar, so the table fits the window
+          there), and letting the Table's own overflow wrapper spill into it keeps
+          sideways scrolling here too.
+          `isolate` stops WebKitGTK painting the sticky header over this scrollbar, and
+          top scroll padding as tall as the header cells (h-12) plus the 4px a button's
+          focus outline reaches out stops keyboard focus scrolling a control, or its
+          outline, in under the header.
+          Otherwise overflow-clip rounds the header row into the frame without making the
+          frame a scroll container, so a sticky header still follows the page. */}
+      <Frame
+        className={cn(
+          "min-h-0 flex-1",
+          !card && "rounded-md border",
+          scrollable ? "scroll-pt-13 isolate max-h-[calc(100dvh-9rem)] overflow-auto" : "overflow-clip",
+        )}
+      >
+        <Table containerClassName={scrollable ? "overflow-visible" : undefined}>
+          {/* Rows pass under a pinned header: give it an opaque surface (the card's, or
+              the look of bg-muted/50 on the page), and draw its bottom line on the
+              cells, since the collapsed row border scrolls away with the table. */}
+          <TableHeader
+            className={cn(
+              "sticky top-0 z-10",
+              card
+                ? "bg-card"
+                : scrollable
+                  ? "bg-[color-mix(in_srgb,var(--muted)_50%,var(--background))]"
+                  : "bg-muted/50",
+              scrollable && "[&_th]:shadow-[inset_0_-1px_0_var(--border)] [&_tr]:border-b-0",
+            )}
+          >
             {table.getHeaderGroups().map((headerGroup) => (
               <TableRow key={headerGroup.id}>
                 {headerGroup.headers.map((header) => {
@@ -207,14 +284,14 @@ export function DataTable<TData, TValue>({
                 <TableCell colSpan={columns.length} className="h-24 text-center">
                   <div className="flex flex-col items-center justify-center">
                     <Icons.FileText className="text-muted-foreground mb-2 h-10 w-10" />
-                    <p className="text-muted-foreground text-sm">No results found.</p>
+                    <p className="text-muted-foreground text-sm">{t("common:no_results_found", "No results found.")}</p>
                   </div>
                 </TableCell>
               </TableRow>
             )}
           </TableBody>
         </Table>
-      </div>
+      </Frame>
     </div>
   );
 }

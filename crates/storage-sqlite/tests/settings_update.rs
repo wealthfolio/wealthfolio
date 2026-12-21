@@ -1,7 +1,9 @@
-//! Settings updates on real SQLite: a rejected update changes neither the base
-//! currency nor its FX pairs, and one that fails to save keeps the old base
-//! currency.
+//! Settings updates on real SQLite: a rejected update, including one with an
+//! invalid base currency, changes neither the base currency nor its FX pairs,
+//! and one that fails to save keeps the old base currency.
 #![allow(clippy::unwrap_used, clippy::panic, reason = "test code")]
+mod common;
+
 use std::sync::Arc;
 
 use diesel::prelude::*;
@@ -17,11 +19,11 @@ struct Fixture {
     settings: SettingsService,
     pool: Arc<DbPool>,
     events: MockDomainEventSink,
-    _dir: tempfile::TempDir,
+    _dir: common::TestDir,
 }
 
 async fn fixture() -> Fixture {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = common::TestDir::new();
     let access = db::DbAccess::plaintext(dir.path().join("app.db").to_str().unwrap());
     access.prepare().unwrap();
     access.run_migrations().unwrap();
@@ -116,4 +118,126 @@ async fn failed_save_keeps_the_base_currency() {
     assert!(fixture.settings.update_settings(&failing).await.is_err());
 
     assert_unchanged(&fixture);
+}
+
+#[tokio::test]
+async fn invalid_base_currency_is_rejected_before_any_fx_pair_is_registered() {
+    let fixture = fixture().await;
+
+    for invalid in ["", "usd", "GBp", "GBX", "USDT", "NOT A CURRENCY"] {
+        let rejected = update(json!({"baseCurrency": invalid}));
+        assert!(
+            fixture.settings.update_settings(&rejected).await.is_err(),
+            "{invalid:?} was accepted"
+        );
+    }
+
+    assert_unchanged(&fixture);
+    assert_eq!(fx_pairs(&fixture.pool), [Some("FX:CAD/USD".to_string())]);
+    assert!(fixture.events.events().is_empty());
+}
+
+#[tokio::test]
+async fn saved_invalid_base_currency_is_rejected_when_sent_again() {
+    let fixture = fixture().await;
+    diesel::sql_query(
+        "UPDATE app_settings SET setting_value = 'usd' WHERE setting_key = 'base_currency'",
+    )
+    .execute(&mut db::get_connection(&fixture.pool).unwrap())
+    .unwrap();
+
+    let resent = update(json!({"baseCurrency": "usd", "timezone": "Europe/Paris"}));
+    assert!(fixture.settings.update_settings(&resent).await.is_err());
+
+    let settings = fixture.settings.get_settings().unwrap();
+    assert_eq!(settings.base_currency, "usd");
+    assert_eq!(settings.timezone, "UTC");
+}
+
+#[tokio::test]
+async fn risk_free_rate_saves_in_percent_and_clears_when_empty() {
+    let fixture = fixture().await;
+    let saved = || {
+        fixture
+            .settings
+            .get_settings()
+            .unwrap()
+            .risk_free_rate_percent
+    };
+    assert_eq!(saved(), None);
+
+    for (sent, stored) in [(" 6.50 ", "6.5"), ("-0.75", "-0.75"), ("1000", "1000")] {
+        let accepted = update(json!({"riskFreeRatePercent": sent}));
+        fixture.settings.update_settings(&accepted).await.unwrap();
+        assert_eq!(saved().as_deref(), Some(stored), "{sent:?}");
+    }
+
+    // -100% has no log return, past 1000% is not a rate cash earns, and the
+    // field and the Risk panel go to hundredths of a percent.
+    for invalid in [
+        "six",
+        "-100",
+        "1000.01",
+        "6.5%",
+        "6.555",
+        "0.0000000001",
+        // More digits than a decimal holds: refused, not rounded to 1000 or 0.
+        "1000.00000000000000000000000000001",
+        "0.00000000000000000000000000001",
+    ] {
+        let rejected = update(json!({"riskFreeRatePercent": invalid}));
+        assert!(
+            fixture.settings.update_settings(&rejected).await.is_err(),
+            "{invalid:?} was accepted"
+        );
+    }
+    assert_eq!(saved().as_deref(), Some("1000"));
+
+    let cleared = update(json!({"riskFreeRatePercent": ""}));
+    fixture.settings.update_settings(&cleared).await.unwrap();
+    assert_eq!(saved(), None);
+}
+
+#[tokio::test]
+async fn saved_risk_free_rate_the_ratios_cannot_use_reads_as_none() {
+    let fixture = fixture().await;
+    fixture
+        .settings
+        .set_setting_value("risk_free_rate_percent", "-150")
+        .await
+        .unwrap();
+
+    assert_eq!(
+        fixture
+            .settings
+            .get_settings()
+            .unwrap()
+            .risk_free_rate_percent,
+        None
+    );
+}
+
+#[tokio::test]
+async fn default_return_is_money_weighted_unless_a_method_was_saved() {
+    let fixture = fixture().await;
+    let settings = fixture.settings;
+    assert_eq!(
+        settings.get_settings().unwrap().default_return_metric,
+        "irr"
+    );
+    assert_eq!(
+        settings
+            .get_setting_value("default_return_metric")
+            .unwrap()
+            .as_deref(),
+        Some("irr")
+    );
+    settings
+        .update_settings(&update(json!({"defaultReturnMetric": "twr"})))
+        .await
+        .unwrap();
+    assert_eq!(
+        settings.get_settings().unwrap().default_return_metric,
+        "twr"
+    );
 }

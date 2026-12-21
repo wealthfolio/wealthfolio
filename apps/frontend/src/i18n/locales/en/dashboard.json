@@ -14,7 +14,7 @@
   "top_holdings": "Top Holdings",
   "asset_allocation": "Asset Allocation",
   "performance_chart": "Performance Chart",
-  "view_all": "View All",
+  "view_all": "View all",
   "no_data": "No data available",
   "sync_portfolio": "Sync Portfolio",
   "last_updated": "Last updated",
@@ -28,10 +28,16 @@
   "error_loading_accounts": "Error loading accounts",
   "no_accounts_found": "No accounts found.",
   "add_first_account": "Add your first account",
-  "list_view": "List view",
-  "group_view": "Group view",
-  "switch_to_list_view": "Switch to list view",
-  "switch_to_group_view": "Switch to group view",
+  "accounts_view": {
+    "label": "Group and sort accounts",
+    "group_by": "Group by",
+    "no_grouping": "None",
+    "custom_order": "Custom",
+    "show_icons": "Show logos and icons",
+    "reorder": "Reorder accounts…",
+    "reorder_title": "Reorder accounts",
+    "reorder_description": "Drag accounts into place, or use the arrows. A group takes the place of its first account."
+  },
   "saving_goals": "Saving Goals",
   "could_not_load_goals": "Could not load saving goals data.",
   "please_try_again_later": "Please try again later.",
@@ -45,12 +51,11 @@
   "actions": {
     "add_asset": "Add Asset",
     "add_liability": "Add Liability",
-    "record_transaction": "Record Transaction",
     "sync_broker_accounts": "Sync Broker Accounts",
     "sync_devices": "Sync Devices",
     "update_prices": "Update prices",
     "rebuild_full_history": "Refresh full history",
-    "verify_data": "Verify Data"
+    "data_health": "Data health"
   },
   "update": {
     "as_of": "As of:",
@@ -64,8 +69,9 @@
     "create_first_goal": "Create your first goal",
     "more_goals_one": "+{{count}} more goal",
     "more_goals_other": "+{{count}} more goals",
-    "time_no_deadline": "NO DEADLINE",
-    "time_due": "DUE"
+    "time_no_deadline": "No deadline",
+    "of_target": "of {{amount}}",
+    "time_due": "Due"
   },
   "tabs": {
     "investments": "Investments",

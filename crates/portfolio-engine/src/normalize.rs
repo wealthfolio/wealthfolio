@@ -1,7 +1,8 @@
 //! Stage 1: strings → types, once. Bad data becomes diagnostics here; an
 //! unusable request becomes an error. Applies the total order (local date,
-//! timestamp, id), resolves transfer pairs by `source_group_id`, and keeps
-//! only POSTED activities.
+//! timestamp, same-instant rank, created_at, id), resolves transfer pairs by
+//! `source_group_id`, and keeps only POSTED activities (a PENDING transfer leg
+//! only confirms where its posted counterpart's money went).
 
 use std::collections::{BTreeMap, HashSet};
 
@@ -67,11 +68,15 @@ pub fn normalize(raw: RawFacts) -> Result<Normalized, EngineError> {
 
     let mut seen_ids = HashSet::new();
     let mut activities = Vec::new();
+    let mut pending_legs = Vec::new();
     for activity in raw.activities {
         if !seen_ids.insert(activity.id.clone()) {
             return Err(EngineError::DuplicateActivityId(activity.id));
         }
         if !is_posted(&activity.status) {
+            if let Some(leg) = pending_transfer_leg(activity, &accounts, &policy) {
+                pending_legs.push(leg);
+            }
             continue;
         }
         let account_id = AccountId::new(activity.account_id.clone());
@@ -101,17 +106,22 @@ pub fn normalize(raw: RawFacts) -> Result<Normalized, EngineError> {
             &mut diagnostics,
         ));
     }
-    // Same-instant activities (date-only imports) fold in insertion order,
-    // as the legacy pipeline's scan order did; the id is the last resort.
+    // Same-instant activities (e.g. date-only broker feeds or CSV imports
+    // where `created_at` reflects arbitrary batch order) apply splits, then
+    // inflows/openings, then mid-lifecycle adjustments, then outflows/closings,
+    // before falling back to `created_at` and `id`.
     activities.sort_by(|a, b| {
         a.date
             .cmp(&b.date)
             .then_with(|| a.timestamp.cmp(&b.timestamp))
+            .then_with(|| same_instant_rank(a).cmp(&same_instant_rank(b)))
             .then_with(|| a.created_at.cmp(&b.created_at))
             .then_with(|| a.id.cmp(&b.id))
     });
 
-    let transfer_pairs = resolve_transfer_pairs(&activities, &mut diagnostics);
+    let mut transfer_pairs = resolve_transfer_pairs(&activities, &mut diagnostics);
+    mark_settling_legs(&activities, &pending_legs, &mut transfer_pairs);
+    let conversions = resolve_conversions(&activities);
 
     let quotes = normalize_quotes(raw.quotes, &assets, &mut diagnostics);
 
@@ -211,6 +221,7 @@ pub fn normalize(raw: RawFacts) -> Result<Normalized, EngineError> {
             assets,
             activities,
             transfer_pairs,
+            conversions,
             quotes,
             fx_rates,
             observed_snapshots,
@@ -342,8 +353,64 @@ pub fn fx_conflicts(observations: &[FxObservation]) -> Vec<FxConflict> {
     conflicts.into_values().collect()
 }
 
+/// Deterministic precedence for activities sharing the exact same timestamp
+/// (e.g. date-only broker feeds or CSV imports).
+///
+/// 0. `SPLIT` — scales prior-day lots (`< event.date`) before any same-day
+///    disposal relieves them (same-day buys are unaffected).
+/// 1. Inflows and position-opening/increasing trades — ensures long or short
+///    positions exist before same-timestamp closing trades reduce them.
+/// 2. Mid-lifecycle adjustments (return of capital—both `ADJUSTMENT` and
+///    `DIVIDEND` with `RETURN_OF_CAPITAL`—notional distribution, conversions)
+///    — apply after acquisitions and before disposals.
+/// 3. Outflows and position-closing/reducing trades (`SELL`, `BUY_TO_CLOSE`,
+///    `OPTION_EXPIRY`, `TRANSFER_OUT`, `FEE`, `TAX`, `WITHDRAWAL`, `UNKNOWN`).
+pub(crate) fn same_instant_rank(activity: &Activity) -> u8 {
+    same_instant_rank_for(activity.kind, activity.subtype)
+}
+
+/// Same-instant tie-breaking rank for raw activity type/subtype strings.
+/// Shared with host-side consistency checks so they stay aligned with the
+/// engine's total order `(local date, timestamp, rank, created_at, id)`.
+pub fn activity_same_instant_rank(activity_type: &str, subtype: Option<&str>) -> u8 {
+    let kind = ActivityKind::parse(activity_type).unwrap_or(ActivityKind::Unknown);
+    let parsed_subtype = subtype
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .and_then(|raw| parse_subtype(kind, raw));
+    same_instant_rank_for(kind, parsed_subtype)
+}
+
+fn same_instant_rank_for(kind: ActivityKind, subtype: Option<Subtype>) -> u8 {
+    use ActivityKind::*;
+    match kind {
+        Split => 0,
+        Dividend if subtype == Some(Subtype::ReturnOfCapital) => 2,
+        Deposit | Credit | Dividend | Interest | TransferIn => 1,
+        Buy if subtype != Some(Subtype::PositionClose) => 1,
+        Sell if subtype == Some(Subtype::PositionOpen) => 1,
+        Adjustment if subtype != Some(Subtype::OptionExpiry) => 2,
+        Sell | Buy | Adjustment | TransferOut | Fee | Tax | Withdrawal | Unknown => 3,
+    }
+}
+
 pub(crate) fn is_posted(status: &str) -> bool {
     status.trim().eq_ignore_ascii_case("POSTED")
+}
+
+/// A PENDING transfer leg linked to a counterpart, read as a posted one would
+/// be. It is never folded, so what is wrong with it is not reported.
+fn pending_transfer_leg(
+    raw: RawActivity,
+    accounts: &BTreeMap<AccountId, AccountFacts>,
+    policy: &Policy,
+) -> Option<Activity> {
+    if !raw.status.trim().eq_ignore_ascii_case("PENDING") || activity_out_of_range(&raw).is_some() {
+        return None;
+    }
+    let account = accounts.get(&AccountId::new(raw.account_id.clone()))?;
+    let leg = canonical_activity(raw, account, policy, &mut Vec::new());
+    (leg.kind.is_transfer() && leg.source_group_id.is_some()).then_some(leg)
 }
 
 fn account_kind(raw: &str) -> AccountKind {
@@ -388,24 +455,16 @@ pub fn normalize_quotes(
             ));
             continue;
         };
-        // A zero or negative close is a broken row, not a price: using it
-        // would value the position at nothing while reporting Complete.
-        if quote.close <= Decimal::ZERO {
+        if !is_usable_close(quote.close) {
+            let (code, problem) = if quote.close <= Decimal::ZERO {
+                (DiagnosticCode::InvalidQuote, "not positive")
+            } else {
+                (DiagnosticCode::ValueOutOfRange, "outside the kernel range")
+            };
             diagnostics.push(Diagnostic::warning(
-                DiagnosticCode::InvalidQuote,
+                code,
                 format!("{}@{}", quote.asset_id, quote.day),
-                format!("quote close {} is not positive; ignored", quote.close),
-            ));
-            continue;
-        }
-        if quote.close > MAX_MAGNITUDE {
-            diagnostics.push(Diagnostic::warning(
-                DiagnosticCode::ValueOutOfRange,
-                format!("{}@{}", quote.asset_id, quote.day),
-                format!(
-                    "quote close {} is outside the kernel range; ignored",
-                    quote.close
-                ),
+                format!("quote close {} is {problem}; ignored", quote.close),
             ));
             continue;
         }
@@ -432,6 +491,13 @@ pub fn normalize_quotes(
     });
     quotes.dedup_by(|later, earlier| later.asset == earlier.asset && later.day == earlier.day);
     quotes
+}
+
+/// Whether a close is a price the kernel uses. A zero or negative one is a
+/// broken row: using it would value the position at nothing while reporting
+/// Complete. One beyond the kernel range cannot be computed with.
+pub fn is_usable_close(close: Decimal) -> bool {
+    close > Decimal::ZERO && close <= MAX_MAGNITUDE
 }
 
 fn source_rank(source: &str) -> u8 {
@@ -482,6 +548,11 @@ fn asset_facts(id: &AssetId, asset: &RawAsset, diagnostics: &mut Vec<Diagnostic>
         contract_multiplier,
         allows_negative_lots: is_option || equity_like,
         requires_explicit_short_intent: equity_like,
+        instrument: match instrument.as_deref() {
+            Some("OPTION") => InstrumentClass::Option,
+            Some(_) => InstrumentClass::NotOption,
+            None => InstrumentClass::Untyped,
+        },
     }
 }
 
@@ -628,15 +699,7 @@ pub(crate) fn is_cash_symbol(symbol: &str) -> bool {
         })
 }
 
-/// Legacy `canonicalize_subtype_for_activity`: trade intent aliases first,
-/// then the shared vocabulary; anything else is reported and dropped.
-fn canonical_subtype(
-    kind: ActivityKind,
-    raw: Option<&str>,
-    activity_id: &str,
-    diagnostics: &mut Vec<Diagnostic>,
-) -> Option<Subtype> {
-    let raw = raw.map(str::trim).filter(|s| !s.is_empty())?;
+fn parse_subtype(kind: ActivityKind, raw: &str) -> Option<Subtype> {
     let normalized: String = raw
         .chars()
         .map(|c| match c {
@@ -662,7 +725,7 @@ fn canonical_subtype(
     if intent.is_some() {
         return intent;
     }
-    let shared = match normalized.as_str() {
+    match normalized.as_str() {
         "DRIP" => Some(Subtype::Drip),
         "DIVIDEND_IN_KIND" => Some(Subtype::DividendInKind),
         "STAKING_REWARD" => Some(Subtype::StakingReward),
@@ -675,16 +738,143 @@ fn canonical_subtype(
         "POSITION_CLOSE" => Some(Subtype::PositionClose),
         "RETURN_OF_CAPITAL" => Some(Subtype::ReturnOfCapital),
         "NOTIONAL_DISTRIBUTION" => Some(Subtype::NotionalDistribution),
+        "CONVERSION_OUT" => Some(Subtype::ConversionOut),
+        "CONVERSION_IN" => Some(Subtype::ConversionIn),
         _ => None,
-    };
-    if shared.is_none() {
+    }
+}
+
+/// Legacy `canonicalize_subtype_for_activity`: trade intent aliases first,
+/// then the shared vocabulary; anything else is reported and dropped.
+fn canonical_subtype(
+    kind: ActivityKind,
+    raw: Option<&str>,
+    activity_id: &str,
+    diagnostics: &mut Vec<Diagnostic>,
+) -> Option<Subtype> {
+    let raw = raw.map(str::trim).filter(|s| !s.is_empty())?;
+    let parsed = parse_subtype(kind, raw);
+    if parsed.is_none() {
         diagnostics.push(Diagnostic::info(
             DiagnosticCode::UnknownSubtype,
             activity_id,
             format!("subtype {raw:?} is not canonical; treated as none"),
         ));
     }
-    shared
+    parsed
+}
+
+/// Whether a posted activity is a conversion row (rules R7.5).
+pub(crate) fn is_conversion_row(activity: &Activity) -> bool {
+    activity.kind == ActivityKind::Adjustment
+        && matches!(
+            activity.subtype,
+            Some(Subtype::ConversionOut | Subtype::ConversionIn)
+        )
+}
+
+/// Pairs conversion rows by `source_group_id` (rules R7.5). A group with a
+/// conversion row is a conversion: exactly one `CONVERSION_OUT` and one
+/// `CONVERSION_IN` ADJUSTMENT row and nothing else, in one account on one
+/// business day, with two different non-cash assets, units on both rows and
+/// no fee or tax. Every posted row of a group that breaks this, and a
+/// conversion row without a group, is rejected whole. Core's
+/// `ConversionPairResolution` applies the same rule when writing; a table
+/// test keeps the two in agreement.
+fn resolve_conversions(activities: &[Activity]) -> Conversions {
+    let mut conversions = Conversions::default();
+    let mut groups: BTreeMap<&str, Vec<&Activity>> = BTreeMap::new();
+    for activity in activities {
+        if let Some(group) = conversion_group(activity) {
+            groups.entry(group).or_default().push(activity);
+        }
+    }
+    for activity in activities.iter().filter(|a| is_conversion_row(a)) {
+        if conversion_group(activity).is_none() {
+            conversions.reject(
+                activity.id.clone(),
+                "a conversion row must be linked to its other row by a group".into(),
+            );
+        }
+    }
+    for (group, rows) in groups {
+        if !rows.iter().any(|row| is_conversion_row(row)) {
+            continue;
+        }
+        match build_conversion(group, &rows) {
+            Ok(pair) => conversions.insert(pair),
+            // The group's conversion rows are rejected; its other rows fold
+            // as they would alone, so no reader of them disagrees with the fold.
+            Err(reason) => {
+                for row in rows.into_iter().filter(|row| is_conversion_row(row)) {
+                    conversions.reject(row.id.clone(), reason.clone());
+                }
+            }
+        }
+    }
+    conversions
+}
+
+/// A row's group id; a blank one is none.
+fn conversion_group(activity: &Activity) -> Option<&str> {
+    activity
+        .source_group_id
+        .as_deref()
+        .filter(|group| !group.trim().is_empty())
+}
+
+fn build_conversion(group: &str, rows: &[&Activity]) -> Result<ConversionPair, String> {
+    let (out_leg, in_leg) = match rows {
+        [first, second] => match (first.subtype, second.subtype) {
+            (Some(Subtype::ConversionOut), Some(Subtype::ConversionIn)) => (*first, *second),
+            (Some(Subtype::ConversionIn), Some(Subtype::ConversionOut)) => (*second, *first),
+            _ => {
+                return Err(
+                    "a conversion must be one CONVERSION_OUT row and one CONVERSION_IN row".into(),
+                )
+            }
+        },
+        _ => {
+            return Err(format!(
+                "a conversion must be two rows, and its group has {}",
+                rows.len()
+            ))
+        }
+    };
+    if !is_conversion_row(out_leg) || !is_conversion_row(in_leg) {
+        return Err("both rows of a conversion must be adjustments".into());
+    }
+    if out_leg.account != in_leg.account {
+        return Err("both rows of a conversion must be in one account".into());
+    }
+    if out_leg.date != in_leg.date {
+        return Err("both rows of a conversion must be on one day".into());
+    }
+    let asset = |leg: &Activity| {
+        leg.asset
+            .as_ref()
+            .filter(|asset| !is_cash_symbol(asset.as_str()))
+            .map(|asset| asset.as_str().to_ascii_uppercase())
+    };
+    match (asset(out_leg), asset(in_leg)) {
+        (Some(from), Some(to)) if from != to => {}
+        _ => return Err("a conversion must exchange two different assets".into()),
+    }
+    if out_leg.quantity.is_zero() || in_leg.quantity.is_zero() {
+        return Err("both rows of a conversion must have units".into());
+    }
+    if [out_leg, in_leg]
+        .iter()
+        .any(|leg| !leg.fee.is_zero() || !leg.tax.is_zero())
+    {
+        return Err("a conversion must not have a fee or tax".into());
+    }
+    Ok(ConversionPair {
+        group_id: group.to_string(),
+        out_activity: out_leg.id.clone(),
+        in_activity: in_leg.id.clone(),
+        account: out_leg.account.clone(),
+    })
 }
 
 /// Pairs transfer legs by `source_group_id` (legacy `TransferPairResolution`):
@@ -695,15 +885,8 @@ fn resolve_transfer_pairs(
     activities: &[Activity],
     diagnostics: &mut Vec<Diagnostic>,
 ) -> TransferPairs {
-    let mut groups: BTreeMap<&str, Vec<&Activity>> = BTreeMap::new();
-    for activity in activities.iter().filter(|a| a.kind.is_transfer()) {
-        if let Some(group) = activity.source_group_id.as_deref() {
-            groups.entry(group).or_default().push(activity);
-        }
-    }
-
     let mut pairs = TransferPairs::default();
-    for (group, legs) in groups {
+    for (group, legs) in transfer_groups(activities) {
         match build_pair(group, &legs) {
             Ok(pair) => pairs.insert(pair),
             Err(reason) => {
@@ -718,6 +901,32 @@ fn resolve_transfer_pairs(
         }
     }
     pairs
+}
+
+fn transfer_groups<'a>(
+    activities: impl IntoIterator<Item = &'a Activity>,
+) -> BTreeMap<&'a str, Vec<&'a Activity>> {
+    let mut groups: BTreeMap<&str, Vec<&Activity>> = BTreeMap::new();
+    for activity in activities.into_iter().filter(|a| a.kind.is_transfer()) {
+        if let Some(group) = activity.source_group_id.as_deref() {
+            groups.entry(group).or_default().push(activity);
+        }
+    }
+    groups
+}
+
+/// Marks the posted legs whose counterpart is still pending: their group makes
+/// a valid pair once its pending legs are counted. The pair itself waits for
+/// both legs to post, so it moves no lots and nets no flows until then.
+fn mark_settling_legs(posted: &[Activity], pending: &[Activity], pairs: &mut TransferPairs) {
+    if pending.is_empty() {
+        return;
+    }
+    for (group, legs) in transfer_groups(posted.iter().chain(pending)) {
+        if !pairs.by_group.contains_key(group) && build_pair(group, &legs).is_ok() {
+            pairs.settling.extend(legs.iter().map(|leg| leg.id.clone()));
+        }
+    }
 }
 
 fn build_pair(group: &str, legs: &[&Activity]) -> Result<TransferPair, String> {
@@ -827,12 +1036,13 @@ mod tests {
     }
 
     #[test]
-    fn same_instant_activities_fold_by_created_at_then_id() {
+    fn same_instant_activities_fold_by_rank_then_created_at_then_id() {
+        // Within the same rank, created_at still breaks ties before id.
         let mut later_id_created_first =
             activity("z-first", "a1", "DEPOSIT", "2025-01-03T00:00:00Z");
         later_id_created_first.created_at = "2025-01-03T15:00:00Z".parse().unwrap();
         let mut earlier_id_created_second =
-            activity("a-second", "a1", "WITHDRAWAL", "2025-01-03T00:00:00Z");
+            activity("a-second", "a1", "DEPOSIT", "2025-01-03T00:00:00Z");
         earlier_id_created_second.created_at = "2025-01-03T15:00:01Z".parse().unwrap();
         let raw = facts(
             vec![earlier_id_created_second, later_id_created_first],
@@ -846,6 +1056,93 @@ mod tests {
             .map(|a| a.id.as_str().to_string())
             .collect();
         assert_eq!(ids, vec!["z-first", "a-second"]);
+    }
+
+    #[test]
+    fn same_instant_inflows_and_openings_precede_outflows_and_closings() {
+        let mut sell_first = activity("01-sell", "a1", "SELL", "2026-11-25T00:00:00Z");
+        sell_first.created_at = "2026-11-27T23:05:19.001Z".parse().unwrap();
+        let mut buy_second = activity("99-buy", "a1", "BUY", "2026-11-25T00:00:00Z");
+        buy_second.created_at = "2026-11-27T23:05:19.002Z".parse().unwrap();
+        let mut split_last = activity("zz-split", "a1", "SPLIT", "2026-11-25T00:00:00Z");
+        split_last.created_at = "2026-11-27T23:05:19.003Z".parse().unwrap();
+
+        let raw = facts(vec![sell_first, buy_second, split_last], chrono_tz::UTC);
+        let ids: Vec<String> = normalize(raw)
+            .unwrap()
+            .facts
+            .activities
+            .iter()
+            .map(|a| a.id.as_str().to_string())
+            .collect();
+        assert_eq!(ids, vec!["zz-split", "99-buy", "01-sell"]);
+    }
+
+    #[test]
+    fn same_instant_short_open_precedes_buy_to_cover() {
+        let mut cover_first = activity("01-cover", "a1", "BUY", "2026-11-25T00:00:00Z");
+        cover_first.subtype = Some("BUY_TO_CLOSE".into());
+        cover_first.created_at = "2026-11-27T23:05:19.001Z".parse().unwrap();
+        let mut short_open_second = activity("99-short", "a1", "SELL", "2026-11-25T00:00:00Z");
+        short_open_second.subtype = Some("SELL_TO_OPEN".into());
+        short_open_second.created_at = "2026-11-27T23:05:19.002Z".parse().unwrap();
+
+        let raw = facts(vec![cover_first, short_open_second], chrono_tz::UTC);
+        let ids: Vec<String> = normalize(raw)
+            .unwrap()
+            .facts
+            .activities
+            .iter()
+            .map(|a| a.id.as_str().to_string())
+            .collect();
+        assert_eq!(ids, vec!["99-short", "01-cover"]);
+    }
+
+    #[test]
+    fn distinct_timestamps_never_reorder_sell_after_buy() {
+        let sell_morning = activity("01-sell", "a1", "SELL", "2026-11-25T14:30:00Z");
+        let buy_afternoon = activity("02-buy", "a1", "BUY", "2026-11-25T19:00:00Z");
+
+        let raw = facts(vec![buy_afternoon, sell_morning], chrono_tz::UTC);
+        let ids: Vec<String> = normalize(raw)
+            .unwrap()
+            .facts
+            .activities
+            .iter()
+            .map(|a| a.id.as_str().to_string())
+            .collect();
+        assert_eq!(ids, vec!["01-sell", "02-buy"]);
+    }
+
+    #[test]
+    fn same_instant_dividend_return_of_capital_runs_after_buy_and_before_sell() {
+        let mut sell_first = activity("01-sell", "a1", "SELL", "2026-11-25T00:00:00Z");
+        sell_first.created_at = "2026-11-27T23:05:19.001Z".parse().unwrap();
+        let mut roc_div = activity("02-roc", "a1", "DIVIDEND", "2026-11-25T00:00:00Z");
+        roc_div.subtype = Some("RETURN_OF_CAPITAL".into());
+        roc_div.created_at = "2026-11-27T23:05:19.002Z".parse().unwrap();
+        let mut buy_last = activity("03-buy", "a1", "BUY", "2026-11-25T00:00:00Z");
+        buy_last.created_at = "2026-11-27T23:05:19.003Z".parse().unwrap();
+
+        let raw = facts(vec![sell_first, roc_div, buy_last], chrono_tz::UTC);
+        let ids: Vec<String> = normalize(raw)
+            .unwrap()
+            .facts
+            .activities
+            .iter()
+            .map(|a| a.id.as_str().to_string())
+            .collect();
+        assert_eq!(ids, vec!["03-buy", "02-roc", "01-sell"]);
+
+        assert_eq!(activity_same_instant_rank("SPLIT", None), 0);
+        assert_eq!(activity_same_instant_rank("BUY", None), 1);
+        assert_eq!(activity_same_instant_rank("SELL", Some("SELL_TO_OPEN")), 1);
+        assert_eq!(
+            activity_same_instant_rank("DIVIDEND", Some("RETURN_OF_CAPITAL")),
+            2
+        );
+        assert_eq!(activity_same_instant_rank("BUY", Some("BUY_TO_CLOSE")), 3);
+        assert_eq!(activity_same_instant_rank("SELL", None), 3);
     }
 
     fn activity(id: &str, account: &str, kind: &str, ts: &str) -> RawActivity {

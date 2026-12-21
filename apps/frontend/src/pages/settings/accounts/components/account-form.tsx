@@ -1,5 +1,6 @@
+import { ExternalLink } from "@/components/external-link";
 import { zodResolver } from "@hookform/resolvers/zod";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useId, useMemo, useState } from "react";
 import { useForm } from "react-hook-form";
 import { useTranslation } from "react-i18next";
 import * as z from "zod";
@@ -16,8 +17,7 @@ import {
   RadioGroup,
   RadioGroupItem,
   ResponsiveSelect,
-  ToggleGroup,
-  ToggleGroupItem,
+  AnimatedToggleGroup,
   type ResponsiveSelectOption,
 } from "@wealthfolio/ui";
 import { Alert, AlertDescription } from "@wealthfolio/ui/components/ui/alert";
@@ -40,14 +40,21 @@ import {
 import {
   Form,
   FormControl,
+  FormDescription,
   FormField,
   FormItem,
   FormLabel,
-  FormMessage,
+  useFormField,
 } from "@wealthfolio/ui/components/ui/form";
 import { Icons } from "@wealthfolio/ui/components/ui/icons";
 import { Input } from "@wealthfolio/ui/components/ui/input";
+import { Label } from "@wealthfolio/ui/components/ui/label";
 
+import { EntityImageDialog } from "@/components/entity-image/entity-image-dialog";
+import { getAccountTypeIcon, iconTileTone } from "@/lib/account-type-icons";
+import { useAccountImage } from "@/lib/entity-image-registry";
+import type { Account } from "@/lib/types";
+import { InstitutionField, useIsCreatingInstitution } from "./institution-field";
 import { useAccountMutations } from "./use-account-mutations";
 
 const CASH_ALLOCATION_DEFAULT_VALUE = "__default__";
@@ -130,22 +137,12 @@ function setCostBasisMethodInMeta(meta: string | null | undefined, method: strin
   return JSON.stringify(parsed);
 }
 
-const accountTypeIcons = {
-  [AccountType.SECURITIES]: Icons.Briefcase,
-  [AccountType.CASH]: Icons.DollarSign,
-  [AccountType.CREDIT_CARD]: Icons.CreditCard,
-  [AccountType.CRYPTOCURRENCY]: Icons.Bitcoin,
-} as const;
-
 const formCardClassName =
   "rounded-xl border border-border bg-background p-4 sm:p-5 dark:border-border/70 dark:bg-muted/20";
 const formSectionLabelClassName =
   "text-muted-foreground text-xs font-semibold uppercase tracking-[0.18em]";
 const trackingOptionClassName =
   "hover:bg-accent/50 relative flex cursor-pointer gap-3 rounded-xl border bg-card p-4 transition-colors dark:bg-muted/20 dark:hover:bg-muted/30";
-const cashClassificationItemClassName =
-  "aria-pressed:bg-primary aria-pressed:text-primary-foreground h-9 rounded-md text-sm aria-pressed:shadow-sm dark:aria-pressed:bg-secondary dark:aria-pressed:text-foreground";
-
 // Input type (what the form receives)
 type AccountFormInput = z.input<typeof newAccountSchema>;
 // Output type after zod parsing (with defaults applied)
@@ -153,10 +150,16 @@ type AccountFormOutput = z.output<typeof newAccountSchema>;
 
 interface AccountFormlProps {
   defaultValues?: AccountFormInput;
-  onSuccess?: () => void;
+  /** A broker-synced account: its number comes from the broker and is only shown. */
+  isSynced?: boolean;
+  onSuccess?: (saved?: Account) => void;
 }
 
-export function AccountForm({ defaultValues, onSuccess = () => undefined }: AccountFormlProps) {
+export function AccountForm({
+  defaultValues,
+  isSynced = false,
+  onSuccess = () => undefined,
+}: AccountFormlProps) {
   const { t } = useTranslation();
   const { createAccountMutation, updateAccountMutation } = useAccountMutations({ onSuccess });
 
@@ -185,6 +188,10 @@ export function AccountForm({ defaultValues, onSuccess = () => undefined }: Acco
       ...defaultValues,
       // Don't default to any mode if account needs setup (must come after spread)
       trackingMode: needsSetup ? undefined : defaultValues?.trackingMode,
+      // A synced account's number is never sent, so the backend keeps the broker's.
+      accountNumber: isSynced ? undefined : defaultValues?.accountNumber,
+      // Nor is its institution: the broker sets it.
+      platformId: isSynced ? undefined : defaultValues?.platformId,
     },
   });
 
@@ -330,7 +337,25 @@ export function AccountForm({ defaultValues, onSuccess = () => undefined }: Acco
   const formDescription = defaultValues?.id
     ? t("settings:accounts_form_update_description")
     : t("settings:accounts_form_add_description");
-  const AccountTypeIcon = accountTypeIcons[currentAccountType] ?? Icons.Wallet;
+  const AccountTypeIcon = getAccountTypeIcon(currentAccountType);
+  const accountId = defaultValues?.id;
+  const currentPlatformId = isSynced ? defaultValues?.platformId : form.watch("platformId");
+  const accountImage = useAccountImage(accountId, currentPlatformId).dataUri;
+  const [accountLogoOpen, setAccountLogoOpen] = useState(false);
+  const formId = useId();
+  const isCreatingInstitution = useIsCreatingInstitution(formId);
+  const renderAccountLogo = (className: string, src?: string) => {
+    const image = src ?? accountImage;
+    return image ? (
+      <span className={cn("flex items-center justify-center overflow-hidden bg-white", className)}>
+        <img src={image} alt="" className="size-full object-contain" />
+      </span>
+    ) : (
+      <span className={cn("flex items-center justify-center", iconTileTone, className)}>
+        <AccountTypeIcon className="h-5 w-5" />
+      </span>
+    );
+  };
 
   return (
     <Form {...form}>
@@ -341,9 +366,24 @@ export function AccountForm({ defaultValues, onSuccess = () => undefined }: Acco
       >
         <DialogHeader className="pe-10 text-start">
           <div className="flex items-start gap-3">
-            <div className="bg-muted flex h-11 w-11 shrink-0 items-center justify-center rounded-xl">
-              <AccountTypeIcon className="text-muted-foreground h-5 w-5" />
-            </div>
+            {accountId ? (
+              // An existing account's logo opens its upload; a new one has no owner yet.
+              <button
+                type="button"
+                className="group focus-visible:ring-ring relative h-11 w-11 shrink-0 rounded-xl focus-visible:ring-2 focus-visible:outline-none"
+                aria-label={t("common:image.title_account")}
+                title={t("common:image.title_account")}
+                data-testid="account-logo-button"
+                onClick={() => setAccountLogoOpen(true)}
+              >
+                {renderAccountLogo("h-11 w-11 rounded-xl")}
+                <span className="absolute inset-0 flex items-center justify-center rounded-xl bg-black/45 text-white opacity-0 transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100">
+                  <Icons.ImageUp className="size-4" />
+                </span>
+              </button>
+            ) : (
+              renderAccountLogo("h-11 w-11 shrink-0 rounded-xl")
+            )}
             <div className="min-w-0 space-y-1">
               <DialogTitle>{formTitle}</DialogTitle>
               <DialogDescription>{formDescription}</DialogDescription>
@@ -353,7 +393,7 @@ export function AccountForm({ defaultValues, onSuccess = () => undefined }: Acco
 
         <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(20rem,0.9fr)]">
           <input type="hidden" name="id" />
-          <div className="contents lg:grid lg:content-start lg:gap-4">
+          <div className="grid content-start gap-4">
             <section className={formCardClassName}>
               <h3 className={formSectionLabelClassName}>{t("settings:accounts.form_identity")}</h3>
               <div className="mt-4 grid gap-4">
@@ -370,7 +410,7 @@ export function AccountForm({ defaultValues, onSuccess = () => undefined }: Acco
                           {...field}
                         />
                       </FormControl>
-                      <FormMessage />
+                      <AccountFormMessage />
                     </FormItem>
                   )}
                 />
@@ -379,17 +419,95 @@ export function AccountForm({ defaultValues, onSuccess = () => undefined }: Acco
                   name="group"
                   render={({ field }) => (
                     <FormItem>
-                      <FormLabel>{t("settings:accounts_form_group_label")}</FormLabel>
+                      <FormLabel>
+                        {t("settings:accounts_form_group_label")}
+                        <span className="text-muted-foreground ms-1 text-xs font-normal">
+                          {t("settings:accounts.form_optional")}
+                        </span>
+                      </FormLabel>
                       <FormControl>
                         <Input
                           placeholder={t("settings:accounts_form_group_placeholder")}
                           {...field}
+                          value={field.value ?? ""}
                         />
                       </FormControl>
-                      <FormMessage />
+                      <AccountFormMessage />
                     </FormItem>
                   )}
                 />
+                {isSynced ? (
+                  <InstitutionField
+                    formId={formId}
+                    value={defaultValues?.platformId}
+                    onChange={() => undefined}
+                    readOnly
+                    hasUnsavedChanges={form.formState.isDirty}
+                    onLeave={() => onSuccess()}
+                  />
+                ) : (
+                  <FormField
+                    control={form.control}
+                    name="platformId"
+                    render={({ field }) => (
+                      <FormItem>
+                        <InstitutionField
+                          formId={formId}
+                          value={field.value}
+                          onChange={field.onChange}
+                          hasUnsavedChanges={form.formState.isDirty}
+                          onLeave={() => onSuccess()}
+                        />
+                      </FormItem>
+                    )}
+                  />
+                )}
+                {isSynced ? (
+                  <div className="grid gap-2">
+                    <Label htmlFor="account-number-synced">
+                      {t("settings:accounts.form_account_number_label")}
+                    </Label>
+                    <Input
+                      id="account-number-synced"
+                      data-testid="account-number-input"
+                      value={defaultValues?.accountNumber ?? ""}
+                      readOnly
+                      disabled
+                      aria-describedby="account-number-synced-hint"
+                    />
+                    <p id="account-number-synced-hint" className="text-muted-foreground text-sm">
+                      {t("settings:accounts.form_account_number_synced")}
+                    </p>
+                  </div>
+                ) : (
+                  <FormField
+                    control={form.control}
+                    name="accountNumber"
+                    render={({ field }) => (
+                      <FormItem>
+                        <FormLabel>
+                          {t("settings:accounts.form_account_number_label")}
+                          <span className="text-muted-foreground ms-1 text-xs font-normal">
+                            {t("settings:accounts.form_optional")}
+                          </span>
+                        </FormLabel>
+                        <FormControl>
+                          <Input
+                            data-testid="account-number-input"
+                            autoComplete="off"
+                            spellCheck={false}
+                            {...field}
+                            value={field.value ?? ""}
+                          />
+                        </FormControl>
+                        <FormDescription>
+                          {t("settings:accounts.form_account_number_hint")}
+                        </FormDescription>
+                        <AccountFormMessage />
+                      </FormItem>
+                    )}
+                  />
+                )}
 
                 <FormField
                   control={form.control}
@@ -408,7 +526,7 @@ export function AccountForm({ defaultValues, onSuccess = () => undefined }: Acco
                           triggerClassName="h-11"
                         />
                       </FormControl>
-                      <FormMessage />
+                      <AccountFormMessage />
                     </FormItem>
                   )}
                 />
@@ -418,7 +536,7 @@ export function AccountForm({ defaultValues, onSuccess = () => undefined }: Acco
                     name="currency"
                     render={({ field }) => (
                       <FormItem className="flex flex-col">
-                        <FormLabel>{t("settings:accounts_form_currency_label")}</FormLabel>
+                        <FormLabel>{t("common:currency")}</FormLabel>
                         <FormControl>
                           <CurrencyInput
                             data-testid="account-currency-select"
@@ -426,7 +544,7 @@ export function AccountForm({ defaultValues, onSuccess = () => undefined }: Acco
                             onChange={(value: string) => field.onChange(value)}
                           />
                         </FormControl>
-                        <FormMessage />
+                        <AccountFormMessage />
                       </FormItem>
                     )}
                   />
@@ -442,11 +560,11 @@ export function AccountForm({ defaultValues, onSuccess = () => undefined }: Acco
                         {t("settings:accounts.form_cash_classification_description")}
                       </p>
                     </div>
-                    <ToggleGroup
+                    <AnimatedToggleGroup
+                      size="md"
                       aria-label={t("settings:accounts.form_cash_classification_aria")}
-                      value={[getSelectableCashCategoryFromMeta(form.watch("meta"))]}
-                      onValueChange={([v]) => {
-                        if (!v) return;
+                      value={getSelectableCashCategoryFromMeta(form.watch("meta"))}
+                      onValueChange={(v) => {
                         const categoryId = v === CASH_ALLOCATION_DEFAULT_VALUE ? null : v;
                         const updatedMeta = setCashCategoryInMeta(
                           form.getValues("meta"),
@@ -454,75 +572,16 @@ export function AccountForm({ defaultValues, onSuccess = () => undefined }: Acco
                         );
                         form.setValue("meta", updatedMeta, { shouldDirty: true });
                       }}
-                      className="bg-muted grid h-11 grid-cols-2 rounded-lg p-1"
-                    >
-                      <ToggleGroupItem
-                        value={CASH_ALLOCATION_DEFAULT_VALUE}
-                        className={cashClassificationItemClassName}
-                      >
-                        {t("settings:accounts.form_cash_classification_cash")}
-                      </ToggleGroupItem>
-                      <ToggleGroupItem
-                        value={CASH_FIXED_INCOME_CATEGORY_ID}
-                        className={cashClassificationItemClassName}
-                      >
-                        {fixedIncomeCategoryName}
-                      </ToggleGroupItem>
-                    </ToggleGroup>
+                      className="grid w-full grid-cols-2"
+                      items={[
+                        {
+                          value: CASH_ALLOCATION_DEFAULT_VALUE,
+                          label: t("settings:accounts.form_cash_classification_cash"),
+                        },
+                        { value: CASH_FIXED_INCOME_CATEGORY_ID, label: fixedIncomeCategoryName },
+                      ]}
+                    />
                   </div>
-                )}
-              </div>
-            </section>
-            <section className={cn(formCardClassName, "order-last lg:order-none")}>
-              <h3 className={formSectionLabelClassName}>
-                {t("settings:accounts.form_visibility")}
-              </h3>
-              <div className="mt-4 grid gap-4">
-                <FormField
-                  control={form.control}
-                  name="isActive"
-                  render={({ field }) => (
-                    <FormItem className="flex items-center justify-between gap-4 space-y-0">
-                      <div className="min-w-0">
-                        <FormLabel className="text-sm font-normal">
-                          {t("settings:accounts.form_hide_label")}
-                          <span className="text-muted-foreground ms-1 text-xs font-normal">
-                            {t("settings:accounts.form_hide_hint")}
-                          </span>
-                        </FormLabel>
-                        <FormMessage />
-                      </div>
-                      <FormControl>
-                        <Switch
-                          checked={!field.value}
-                          onCheckedChange={(checked) => field.onChange(!checked)}
-                        />
-                      </FormControl>
-                    </FormItem>
-                  )}
-                />
-
-                {defaultValues?.id && (
-                  <FormField
-                    control={form.control}
-                    name="isArchived"
-                    render={({ field }) => (
-                      <FormItem className="flex items-center justify-between gap-4 space-y-0">
-                        <div className="min-w-0">
-                          <FormLabel className="text-sm font-normal">
-                            {t("settings:accounts.form_archive_label")}
-                            <span className="text-muted-foreground ms-1 text-xs font-normal">
-                              {t("settings:accounts.form_archive_hint")}
-                            </span>
-                          </FormLabel>
-                          <FormMessage />
-                        </div>
-                        <FormControl>
-                          <Switch checked={field.value} onCheckedChange={field.onChange} />
-                        </FormControl>
-                      </FormItem>
-                    )}
-                  />
                 )}
               </div>
             </section>
@@ -533,7 +592,7 @@ export function AccountForm({ defaultValues, onSuccess = () => undefined }: Acco
               control={form.control}
               name="trackingMode"
               render={({ field }) => (
-                <FormItem className={cn(formCardClassName, "space-y-4")}>
+                <FormItem className={cn(formCardClassName, "gap-4")}>
                   <FormLabel className={formSectionLabelClassName}>
                     {t("settings:accounts.form_tracking_mode_label")}
                   </FormLabel>
@@ -542,14 +601,14 @@ export function AccountForm({ defaultValues, onSuccess = () => undefined }: Acco
                       <Icons.AlertTriangle className="h-4 w-4" />
                       <AlertDescription className="text-xs">
                         {t("settings:accounts.form_tracking_setup_hint")}{" "}
-                        <a
-                          href="https://wealthfolio.app/docs/concepts/activity-types"
+                        <ExternalLink
+                          href="https://wealthfolio.app/docs/concepts/tracking-modes/"
                           target="_blank"
                           rel="noopener noreferrer"
                           className="hover:text-foreground underline"
                         >
                           {t("settings:accounts.form_learn_more")}
-                        </a>
+                        </ExternalLink>
                       </AlertDescription>
                     </Alert>
                   )}
@@ -606,18 +665,18 @@ export function AccountForm({ defaultValues, onSuccess = () => undefined }: Acco
                       <Icons.AlertTriangle className="h-4 w-4" />
                       <AlertDescription className="text-xs">
                         {t("settings:accounts.form_tracking_holdings_warning")}{" "}
-                        <a
-                          href="https://wealthfolio.app/docs/concepts/activity-types"
+                        <ExternalLink
+                          href="https://wealthfolio.app/docs/concepts/tracking-modes/"
                           target="_blank"
                           rel="noopener noreferrer"
                           className="hover:text-foreground underline"
                         >
                           {t("settings:accounts.form_learn_more")}
-                        </a>
+                        </ExternalLink>
                       </AlertDescription>
                     </Alert>
                   )}
-                  <FormMessage />
+                  <AccountFormMessage />
                   {showsCostBasisMethod && (
                     <div className="border-border border-t pt-4">
                       <button
@@ -679,18 +738,72 @@ export function AccountForm({ defaultValues, onSuccess = () => undefined }: Acco
                 </FormItem>
               )}
             />
+            <section className={formCardClassName}>
+              <h3 className={formSectionLabelClassName}>
+                {t("settings:accounts.form_visibility")}
+              </h3>
+              <div className="mt-4 grid gap-4">
+                <FormField
+                  control={form.control}
+                  name="isActive"
+                  render={({ field }) => (
+                    <FormItem className="flex items-center justify-between gap-4">
+                      <div className="min-w-0">
+                        <FormLabel className="text-sm font-normal">
+                          {t("settings:accounts.form_hide_label")}
+                          <span className="text-muted-foreground ms-1 text-xs font-normal">
+                            {t("settings:accounts.form_hide_hint")}
+                          </span>
+                        </FormLabel>
+                        <AccountFormMessage />
+                      </div>
+                      <FormControl>
+                        <Switch
+                          checked={!field.value}
+                          onCheckedChange={(checked) => field.onChange(!checked)}
+                        />
+                      </FormControl>
+                    </FormItem>
+                  )}
+                />
+
+                {defaultValues?.id && (
+                  <FormField
+                    control={form.control}
+                    name="isArchived"
+                    render={({ field }) => (
+                      <FormItem className="flex items-center justify-between gap-4">
+                        <div className="min-w-0">
+                          <FormLabel className="text-sm font-normal">
+                            {t("settings:accounts.form_archive_label")}
+                            <span className="text-muted-foreground ms-1 text-xs font-normal">
+                              {t("settings:accounts.form_archive_hint")}
+                            </span>
+                          </FormLabel>
+                          <AccountFormMessage />
+                        </div>
+                        <FormControl>
+                          <Switch checked={field.value} onCheckedChange={field.onChange} />
+                        </FormControl>
+                      </FormItem>
+                    )}
+                  />
+                )}
+              </div>
+            </section>
           </div>
         </div>
         <DialogFooter className="gap-2">
           <DialogClose
             render={<Button data-testid="account-cancel-button" type="button" variant="outline" />}
           >
-            {t("settings:accounts_cancel_button")}
+            {t("common:cancel")}
           </DialogClose>
           <Button
             data-testid="account-submit-button"
             type="submit"
-            disabled={needsSetup && !currentTrackingMode}
+            // Saving before the new institution is selected would leave it out.
+            disabled={(needsSetup && !currentTrackingMode) || isCreatingInstitution}
           >
             {defaultValues?.id ? (
               <Icons.Save className="h-4 w-4" />
@@ -709,7 +822,7 @@ export function AccountForm({ defaultValues, onSuccess = () => undefined }: Acco
       {/* Mode Switch Confirmation Dialog */}
       <AlertDialog open={showModeConfirmation} onOpenChange={setShowModeConfirmation}>
         <AlertDialogContent className="max-w-105 gap-0 overflow-hidden p-0">
-          <div className="px-5 pb-4 pt-5">
+          <div className="px-5 pt-5 pb-4">
             <AlertDialogHeader className="space-y-3">
               <div className="flex items-center gap-3">
                 <div className="bg-warning-subtle flex h-9 w-9 shrink-0 items-center justify-center rounded-xl">
@@ -781,13 +894,40 @@ export function AccountForm({ defaultValues, onSuccess = () => undefined }: Acco
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
-            <AlertDialogCancel>{t("settings:accounts_cancel_button")}</AlertDialogCancel>
+            <AlertDialogCancel>{t("common:cancel")}</AlertDialogCancel>
             <Button onClick={handleConfirmArchive}>
               {t("settings:accounts.operations_archive")}
             </Button>
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
+      {accountId && accountLogoOpen ? (
+        <EntityImageDialog
+          open
+          onOpenChange={setAccountLogoOpen}
+          entityType="account"
+          entityId={accountId}
+          role="logo"
+          description={defaultValues?.name}
+          renderCurrent={(className) => renderAccountLogo(cn("rounded-full", className))}
+          renderCandidate={(src, className) =>
+            renderAccountLogo(cn("rounded-full", className), src)
+          }
+        />
+      ) : null}
     </Form>
+  );
+}
+
+/** Translate stored schema message keys at render time, without revalidating the draft. */
+function AccountFormMessage() {
+  const { t } = useTranslation();
+  const { error, formMessageId } = useFormField();
+  const message = error?.message;
+  if (!message) return null;
+  return (
+    <p id={formMessageId} className="text-destructive text-xs font-light">
+      {message.startsWith("common:validation.") ? t(message) : message}
+    </p>
   );
 }

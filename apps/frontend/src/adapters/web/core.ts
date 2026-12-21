@@ -3,8 +3,11 @@ import { profileFetch } from "@/features/profiles/session";
 // This module exports invoke, logger, and platform constants for shared modules
 
 import { notifyUnauthorized } from "@/lib/auth-token";
+import { BackendError, backendError } from "@/lib/backend-error";
+import type { ExportOptions } from "@/lib/types";
 import type { Logger } from "../types";
 import { invokeTimeoutMs } from "../invoke-timeout";
+import { exportOptionsQuery } from "./export-options";
 
 /** True in every Tauri build (desktop and mobile); use getPlatform() for the OS */
 export const isTauri = false;
@@ -65,6 +68,7 @@ export const COMMANDS: CommandMap = {
   calculate_performance_history: { method: "POST", path: "/performance/history" },
   calculate_performance_summary: { method: "POST", path: "/performance/summary" },
   get_performance_summaries: { method: "POST", path: "/performance/summaries" },
+  get_realized_sales: { method: "POST", path: "/performance/realized-sales" },
   get_income_summary: { method: "POST", path: "/income/summary/query" },
   // Goals
   get_goals: { method: "GET", path: "/goals" },
@@ -104,13 +108,25 @@ export const COMMANDS: CommandMap = {
   // Activities
   search_activities: { method: "POST", path: "/activities/search" },
   create_activity: { method: "POST", path: "/activities" },
+  review_internal_transfer_pair_split_effects: {
+    method: "POST",
+    path: "/activities/transfer-pair/split-effects",
+  },
+  review_activity_split_effects: { method: "POST", path: "/activities/split-effects" },
   update_activity: { method: "PUT", path: "/activities" },
   save_activities: { method: "POST", path: "/activities/bulk" },
   delete_activity: { method: "DELETE", path: "/activities" },
   get_transfer_pair_for_activity: { method: "GET", path: "/activities" },
   find_transfer_match_candidates: { method: "POST", path: "/activities/transfer-match-candidates" },
   save_internal_transfer_pair: { method: "POST", path: "/activities/transfer-pair" },
+  convert_to_internal_transfer: { method: "POST", path: "/activities/convert-to-transfer" },
+  review_convert_to_transfer_split_effects: {
+    method: "POST",
+    path: "/activities/convert-to-transfer/split-effects",
+  },
   link_transfer_activities: { method: "POST", path: "/activities/link" },
+  link_transfer_pairs: { method: "POST", path: "/activities/link-pairs" },
+  review_transfer_matches: { method: "GET", path: "/activities/transfer-review" },
   unlink_transfer_activities: { method: "POST", path: "/activities/unlink" },
   // Activity import
   check_activities_import: { method: "POST", path: "/activities/import/check" },
@@ -140,6 +156,8 @@ export const COMMANDS: CommandMap = {
   update_contribution_limit: { method: "PUT", path: "/limits" },
   delete_contribution_limit: { method: "DELETE", path: "/limits" },
   calculate_deposits_for_contribution_limit: { method: "GET", path: "/limits" },
+  get_contribution_limit_details: { method: "GET", path: "/limits" },
+  set_contribution_activity_excluded: { method: "PUT", path: "/limits" },
   // Asset profile
   get_assets: { method: "GET", path: "/assets" },
   create_asset: { method: "POST", path: "/assets" },
@@ -147,11 +165,11 @@ export const COMMANDS: CommandMap = {
   get_asset_profile: { method: "GET", path: "/assets/profile" },
   update_asset_profile: { method: "PUT", path: "/assets/profile" },
   update_quote_mode: { method: "PUT", path: "/assets/pricing-mode" },
-  // Asset logos
-  list_asset_logos: { method: "GET", path: "/assets/logos" },
-  get_asset_logo: { method: "GET", path: "/assets/logo" },
-  upsert_asset_logo: { method: "PUT", path: "/assets/logo" },
-  delete_asset_logo: { method: "DELETE", path: "/assets/logo" },
+  // Entity images
+  list_entity_images: { method: "GET", path: "/entity-images" },
+  get_entity_image: { method: "GET", path: "/entity-images" },
+  set_entity_image: { method: "PUT", path: "/entity-images" },
+  delete_entity_image: { method: "DELETE", path: "/entity-images" },
   // Market data
   search_symbol: { method: "GET", path: "/market-data/search" },
   resolve_symbol_quote: { method: "GET", path: "/market-data/resolve-currency" },
@@ -177,6 +195,9 @@ export const COMMANDS: CommandMap = {
   get_addon_secret: { method: "GET", path: "/addons" },
   delete_addon_secret: { method: "DELETE", path: "/addons" },
   addon_network_request: { method: "POST", path: "/addons" },
+  start_addon_redirect_flow: { method: "POST", path: "/addon-redirect-flows" },
+  get_addon_redirect_flow: { method: "GET", path: "/addon-redirect-flows" },
+  cancel_addon_redirect_flow: { method: "DELETE", path: "/addon-redirect-flows" },
   // Taxonomies
   get_taxonomies: { method: "GET", path: "/taxonomies" },
   get_taxonomy: { method: "GET", path: "/taxonomies" },
@@ -186,6 +207,8 @@ export const COMMANDS: CommandMap = {
   create_category: { method: "POST", path: "/taxonomies/categories" },
   update_category: { method: "PUT", path: "/taxonomies/categories" },
   delete_category: { method: "DELETE", path: "/taxonomies" },
+  review_category_merge: { method: "POST", path: "/spending/categories/merge/review" },
+  merge_category: { method: "POST", path: "/spending/categories/merge" },
   move_category: { method: "POST", path: "/taxonomies/categories/move" },
   import_taxonomy_json: { method: "POST", path: "/taxonomies/import" },
   export_taxonomy_json: { method: "GET", path: "/taxonomies" },
@@ -197,6 +220,8 @@ export const COMMANDS: CommandMap = {
   migrate_legacy_classifications: { method: "POST", path: "/taxonomies/migration/run" },
   // Spending budget
   get_budget: { method: "GET", path: "/spending/budget" },
+  get_budget_readonly: { method: "GET", path: "/spending/budget/snapshot" },
+  get_spending_context: { method: "GET", path: "/spending/context" },
   upsert_budget_target: { method: "POST", path: "/spending/budget/targets" },
   delete_budget_target: { method: "DELETE", path: "/spending/budget/targets" },
   upsert_budget_rollover_setting: { method: "POST", path: "/spending/budget/rollovers" },
@@ -221,6 +246,7 @@ export const COMMANDS: CommandMap = {
   replace_activity_splits: { method: "PUT", path: "/spending/activities" },
   clear_activity_splits: { method: "DELETE", path: "/spending/activities" },
   bulk_assign_categories: { method: "POST", path: "/spending/assignments/bulk" },
+  assign_uncategorized: { method: "POST", path: "/spending/assignments/uncategorized" },
   // Spending categorization rules
   list_categorization_rules: { method: "GET", path: "/spending/rules" },
   create_categorization_rule: { method: "POST", path: "/spending/rules" },
@@ -228,9 +254,35 @@ export const COMMANDS: CommandMap = {
   upsert_categorization_rule: { method: "POST", path: "/spending/rules/upsert" },
   delete_categorization_rule: { method: "DELETE", path: "/spending/rules" },
   rerun_categorization_rules: { method: "POST", path: "/spending/rules/rerun" },
+  rerun_categorization_rules_detailed: { method: "POST", path: "/spending/rules/rerun/detailed" },
+  preview_categorization_rule: { method: "POST", path: "/spending/rules/preview" },
+  preview_categorization_rule_counts: { method: "POST", path: "/spending/rules/preview/counts" },
   list_rule_presets: { method: "GET", path: "/spending/rule-presets" },
   import_rule_preset: { method: "POST", path: "/spending/rule-presets" },
   remove_rule_preset: { method: "DELETE", path: "/spending/rule-presets" },
+  // Spending payees
+  list_payees: { method: "GET", path: "/spending/payees" },
+  list_payee_brands: { method: "GET", path: "/spending/payee-brands" },
+  create_payee: { method: "POST", path: "/spending/payees" },
+  update_payee: { method: "PUT", path: "/spending/payees" },
+  merge_payee: { method: "POST", path: "/spending/payees" },
+  delete_payee: { method: "DELETE", path: "/spending/payees" },
+  get_payee_usage: { method: "GET", path: "/spending/payee-usage" },
+  get_lookalike_payees: { method: "GET", path: "/spending/lookalike-payees" },
+  get_payee_matching: { method: "GET", path: "/spending/payees" },
+  get_payees_matching: { method: "POST", path: "/spending/payees/matching" },
+  get_payee_suggestions: { method: "GET", path: "/spending/payee-suggestions" },
+  accept_payee_suggestions: { method: "POST", path: "/spending/payee-suggestions" },
+  undo_payee_suggestions: { method: "POST", path: "/spending/payee-suggestions/undo" },
+  set_activity_payees: { method: "PUT", path: "/spending/activity-payees" },
+  restore_activity_payees: { method: "POST", path: "/spending/activity-payees/restore" },
+  get_subscriptions: { method: "GET", path: "/spending/subscriptions" },
+  decide_subscription: { method: "POST", path: "/spending/subscriptions" },
+  update_subscription: { method: "PUT", path: "/spending/subscriptions" },
+  merge_subscription_duplicates: { method: "POST", path: "/spending/subscriptions" },
+  set_unresolved_payees: { method: "PUT", path: "/spending/activity-payees/unresolved" },
+  list_similar_activities: { method: "GET", path: "/spending/similar-activities" },
+  resume_activity_payees: { method: "POST", path: "/spending/activity-payees/resume" },
   // Spending events + event types
   list_event_types: { method: "GET", path: "/spending/event-types" },
   create_event_type: { method: "POST", path: "/spending/event-types" },
@@ -276,7 +328,8 @@ export const COMMANDS: CommandMap = {
   get_addon_storage_item: { method: "GET", path: "/addons/storage" },
   set_addon_storage_item: { method: "PUT", path: "/addons/storage" },
   delete_addon_storage_item: { method: "DELETE", path: "/addons/storage" },
-  // Device Sync - Device management
+  // Device Sync - Sanitized identity status & device management
+  device_sync_identity_status: { method: "GET", path: "/sync/identity/status" },
   get_device: { method: "GET", path: "/sync/device" },
   list_devices: { method: "GET", path: "/sync/devices" },
   update_device: { method: "PATCH", path: "/sync/device" },
@@ -284,16 +337,12 @@ export const COMMANDS: CommandMap = {
   revoke_device: { method: "POST", path: "/sync/device" },
   // Device Sync - Sync reset
   reset_team_sync: { method: "POST", path: "/sync/team/reset" },
-  // Device Sync - Pairing (Issuer - Trusted Device)
-  create_pairing: { method: "POST", path: "/sync/pairing" },
-  get_pairing: { method: "GET", path: "/sync/pairing" },
-  approve_pairing: { method: "POST", path: "/sync/pairing" },
-  complete_pairing: { method: "POST", path: "/sync/pairing" },
-  cancel_pairing: { method: "POST", path: "/sync/pairing" },
-  // Device Sync - Pairing (Claimer - New Device)
-  claim_pairing: { method: "POST", path: "/sync/pairing/claim" },
-  get_pairing_messages: { method: "GET", path: "/sync/pairing" },
-  confirm_pairing: { method: "POST", path: "/sync/pairing" },
+  // Device Sync - Scoped Rust-owned pairing sessions
+  start_pairing_session: { method: "POST", path: "/sync/pairing/start" },
+  poll_pairing_session: { method: "POST", path: "/sync/pairing/poll" },
+  cancel_pairing_session: { method: "POST", path: "/sync/pairing/cancel" },
+  claim_pairing_session: { method: "POST", path: "/sync/pairing/claim" },
+  poll_pairing_keys: { method: "POST", path: "/sync/pairing/poll-keys" },
   complete_pairing_with_transfer: {
     method: "POST",
     path: "/sync/pairing/complete-with-transfer",
@@ -323,7 +372,10 @@ export const COMMANDS: CommandMap = {
   get_user_info: { method: "GET", path: "/connect/user" },
   // Local data queries (from local database)
   get_synced_accounts: { method: "GET", path: "/connect/synced-accounts" },
-  get_platforms: { method: "GET", path: "/connect/platforms" },
+  get_institutions: { method: "GET", path: "/institutions" },
+  create_institution: { method: "POST", path: "/institutions" },
+  rename_institution: { method: "PUT", path: "/institutions" },
+  delete_institution: { method: "DELETE", path: "/institutions" },
   get_broker_sync_states: { method: "GET", path: "/connect/sync-states" },
   get_broker_ingest_states: { method: "GET", path: "/connect/sync-states" },
   get_import_runs: { method: "GET", path: "/connect/import-runs" },
@@ -357,9 +409,26 @@ export const COMMANDS: CommandMap = {
     method: "POST",
     path: "/connect/device/cancel-snapshot",
   },
+  device_sync_set_paused: {
+    method: "POST",
+    path: "/connect/device/set-paused",
+  },
+  device_sync_retry_unresolved: {
+    method: "POST",
+    path: "/connect/device/retry-unresolved",
+  },
+  device_sync_dismiss_unresolved: {
+    method: "POST",
+    path: "/connect/device/dismiss-unresolved",
+  },
+  device_sync_get_report: {
+    method: "GET",
+    path: "/connect/device/report",
+  },
   // Net Worth
   get_net_worth: { method: "GET", path: "/net-worth" },
   get_net_worth_history: { method: "GET", path: "/net-worth/history" },
+  get_data_export_summary: { method: "GET", path: "/utilities/export/summary" },
   // AI Providers
   get_ai_providers: { method: "GET", path: "/ai/providers" },
   update_ai_provider_settings: { method: "PUT", path: "/ai/providers/settings" },
@@ -391,7 +460,14 @@ export const COMMANDS: CommandMap = {
   get_allocation_target_drift: { method: "POST", path: "/allocation-targets" },
   list_target_constraints: { method: "GET", path: "/allocation-targets" },
   save_target_constraints: { method: "POST", path: "/allocation-targets" },
-  calculate_rebalance_plan: { method: "POST", path: "/allocation-targets/rebalance/calculate" },
+  generate_calculated_adjustments: {
+    method: "POST",
+    path: "/allocation-targets/worksheet/generate",
+  },
+  calculate_allocation_worksheet: {
+    method: "POST",
+    path: "/allocation-targets/worksheet/calculate",
+  },
   // Alternative Assets
   create_alternative_asset: { method: "POST", path: "/alternative-assets" },
   update_alternative_asset_valuation: { method: "PUT", path: "/alternative-assets" },
@@ -410,6 +486,7 @@ export const COMMANDS: CommandMap = {
   get_agent_access_status: { method: "GET", path: "/agent-access/status" },
   list_agent_access_tokens: { method: "GET", path: "/agent-access/tokens" },
   create_agent_access_token: { method: "POST", path: "/agent-access/tokens" },
+  update_agent_access_token_scopes: { method: "PATCH", path: "/agent-access/tokens" },
   delete_agent_access_token: { method: "DELETE", path: "/agent-access/tokens" },
   list_agent_audit_log: { method: "GET", path: "/agent-access/audit" },
   purge_agent_audit_log: { method: "POST", path: "/agent-access/audit/purge" },
@@ -431,14 +508,14 @@ export const logger: Logger = {
  */
 export function toBase64(data: Uint8Array | number[]): string {
   const bytes = Array.isArray(data) ? new Uint8Array(data) : data;
-  // Fast base64 encoding without TextEncoder for binary
-  let binary = "";
-  const len = bytes.byteLength;
-  for (let i = 0; i < len; i++) {
-    binary += String.fromCharCode(bytes[i]);
+  // Bound each call to avoid argument limits and per-byte string concatenation.
+  const chunkSize = 32 * 1024;
+  const chunks: string[] = [];
+  for (let i = 0; i < bytes.byteLength; i += chunkSize) {
+    chunks.push(String.fromCharCode(...bytes.subarray(i, i + chunkSize)));
   }
   // btoa expects binary string
-  return btoa(binary);
+  return btoa(chunks.join(""));
 }
 
 /**
@@ -535,8 +612,14 @@ export const invoke = async <T>(command: string, payload?: Record<string, unknow
       break;
     }
     case "get_asset_holdings": {
-      const p = payload as { assetId: string };
-      url += `?assetId=${encodeURIComponent(p.assetId)}`;
+      const p = payload as { assetId: string; filter?: unknown };
+      if (p.filter) {
+        url = `${API_PREFIX}/holdings/by-asset/query`;
+        method = "POST";
+        body = JSON.stringify({ assetId: p.assetId, filter: p.filter });
+      } else {
+        url += `?assetId=${encodeURIComponent(p.assetId)}`;
+      }
       break;
     }
     case "get_asset_lots": {
@@ -693,24 +776,44 @@ export const invoke = async <T>(command: string, payload?: Record<string, unknow
       break;
     }
     case "calculate_performance_history": {
-      const { itemType, itemId, startDate, endDate, trackingMode, filter } = payload as {
-        itemType: string;
-        itemId: string;
-        startDate?: string;
-        endDate?: string;
-        trackingMode?: string;
-        filter?: unknown;
-      };
-      body = JSON.stringify({ itemType, itemId, startDate, endDate, trackingMode, filter });
+      const { itemType, itemId, startDate, endDate, trackingMode, reportingCurrency, filter } =
+        payload as {
+          itemType: string;
+          itemId: string;
+          startDate?: string;
+          endDate?: string;
+          trackingMode?: string;
+          reportingCurrency?: "account";
+          filter?: unknown;
+        };
+      body = JSON.stringify({
+        itemType,
+        itemId,
+        startDate,
+        endDate,
+        trackingMode,
+        reportingCurrency,
+        filter,
+      });
       break;
     }
     case "calculate_performance_summary": {
-      const { itemType, itemId, startDate, endDate, trackingMode, filter, profile } = payload as {
+      const {
+        itemType,
+        itemId,
+        startDate,
+        endDate,
+        trackingMode,
+        reportingCurrency,
+        filter,
+        profile,
+      } = payload as {
         itemType: string;
         itemId: string;
         startDate?: string;
         endDate?: string;
         trackingMode?: string;
+        reportingCurrency?: "account";
         filter?: unknown;
         profile?: string;
       };
@@ -720,6 +823,7 @@ export const invoke = async <T>(command: string, payload?: Record<string, unknow
         startDate,
         endDate,
         trackingMode,
+        reportingCurrency,
         filter,
         profile,
       });
@@ -733,6 +837,15 @@ export const invoke = async <T>(command: string, payload?: Record<string, unknow
         profile?: string;
       };
       body = JSON.stringify({ scopes, startDate, endDate, profile });
+      break;
+    }
+    case "get_realized_sales": {
+      const { filter, startDate, endDate } = payload as {
+        filter: unknown;
+        startDate?: string | null;
+        endDate?: string | null;
+      };
+      body = JSON.stringify({ filter, startDate, endDate });
       break;
     }
     case "check_update": {
@@ -861,6 +974,11 @@ export const invoke = async <T>(command: string, payload?: Record<string, unknow
       body = JSON.stringify(activity);
       break;
     }
+    case "review_activity_split_effects": {
+      const { activities } = payload as { activities: Record<string, unknown>[] };
+      body = JSON.stringify(activities);
+      break;
+    }
     case "update_activity": {
       const { activity } = payload as { activity: Record<string, unknown> };
       body = JSON.stringify(activity);
@@ -886,7 +1004,10 @@ export const invoke = async <T>(command: string, payload?: Record<string, unknow
       body = JSON.stringify(request);
       break;
     }
-    case "save_internal_transfer_pair": {
+    case "review_internal_transfer_pair_split_effects":
+    case "save_internal_transfer_pair":
+    case "convert_to_internal_transfer":
+    case "review_convert_to_transfer_split_effects": {
       const { request } = payload as { request: Record<string, unknown> };
       body = JSON.stringify(request);
       break;
@@ -897,6 +1018,11 @@ export const invoke = async <T>(command: string, payload?: Record<string, unknow
         activityBId: string;
       };
       body = JSON.stringify({ activityAId, activityBId });
+      break;
+    }
+    case "link_transfer_pairs": {
+      const { pairs } = payload as { pairs: unknown[] };
+      body = JSON.stringify({ pairs });
       break;
     }
     case "unlink_transfer_activities": {
@@ -1007,6 +1133,21 @@ export const invoke = async <T>(command: string, payload?: Record<string, unknow
       url += `/${encodeURIComponent(limitId)}/deposits`;
       break;
     }
+    case "get_contribution_limit_details": {
+      const { limitId } = payload as { limitId: string };
+      url += `/${encodeURIComponent(limitId)}/details`;
+      break;
+    }
+    case "set_contribution_activity_excluded": {
+      const { limitId, activityId, excluded } = payload as {
+        limitId: string;
+        activityId: string;
+        excluded: boolean;
+      };
+      url += `/${encodeURIComponent(limitId)}/activities/${encodeURIComponent(activityId)}`;
+      body = JSON.stringify({ excluded });
+      break;
+    }
     case "get_asset_profile": {
       const { assetId } = payload as { assetId: string };
       const params = new URLSearchParams();
@@ -1023,19 +1164,30 @@ export const invoke = async <T>(command: string, payload?: Record<string, unknow
       body = JSON.stringify(bodyPayload);
       break;
     }
-    case "get_asset_logo":
-    case "delete_asset_logo": {
-      const { assetId } = payload as { assetId: string };
-      url += `/${encodeURIComponent(assetId)}`;
+    case "get_entity_image":
+    case "delete_entity_image": {
+      const { entityType, entityId, role } = payload as {
+        entityType: string;
+        entityId: string;
+        role: string;
+      };
+      url += `/${encodeURIComponent(entityType)}/${encodeURIComponent(role)}/${encodeURIComponent(entityId)}`;
       break;
     }
-    case "upsert_asset_logo": {
-      const { assetId, payload: logoPayload } = payload as {
-        assetId: string;
+    case "set_entity_image": {
+      const {
+        entityType,
+        entityId,
+        role,
+        payload: imagePayload,
+      } = payload as {
+        entityType: string;
+        entityId: string;
+        role: string;
         payload: Record<string, unknown>;
       };
-      url += `/${encodeURIComponent(assetId)}`;
-      body = JSON.stringify(logoPayload);
+      url += `/${encodeURIComponent(entityType)}/${encodeURIComponent(role)}/${encodeURIComponent(entityId)}`;
+      body = JSON.stringify(imagePayload);
       break;
     }
     case "update_quote_mode": {
@@ -1222,6 +1374,11 @@ export const invoke = async <T>(command: string, payload?: Record<string, unknow
       url += `/${encodeURIComponent(taxonomyId)}/categories/${encodeURIComponent(categoryId)}`;
       break;
     }
+    case "review_category_merge":
+    case "merge_category": {
+      body = JSON.stringify(payload?.request);
+      break;
+    }
     case "move_category": {
       const { taxonomyId, categoryId, newParentId, position } = payload as {
         taxonomyId: string;
@@ -1272,7 +1429,8 @@ export const invoke = async <T>(command: string, payload?: Record<string, unknow
     case "migrate_legacy_classifications":
       break;
     // Spending budget commands
-    case "get_budget": {
+    case "get_budget":
+    case "get_budget_readonly": {
       const { periodKey } = (payload ?? {}) as { periodKey?: string };
       addPeriodKey(periodKey);
       break;
@@ -1339,13 +1497,14 @@ export const invoke = async <T>(command: string, payload?: Record<string, unknow
       break;
     }
     case "assign_category_to_group": {
-      const { categoryId, groupId, periodKey } = payload as {
+      const { taxonomyId, categoryId, groupId, periodKey } = payload as {
+        taxonomyId: string;
         categoryId: string;
         groupId: string;
         periodKey?: string;
       };
       addPeriodKey(periodKey);
-      body = JSON.stringify({ categoryId, groupId });
+      body = JSON.stringify({ taxonomyId, categoryId, groupId });
       break;
     }
     case "reset_budget_groups": {
@@ -1363,6 +1522,7 @@ export const invoke = async <T>(command: string, payload?: Record<string, unknow
       break;
     }
     // Spending settings
+    case "get_spending_context":
     case "get_spending_settings":
       break;
     case "update_spending_settings": {
@@ -1457,7 +1617,8 @@ export const invoke = async <T>(command: string, payload?: Record<string, unknow
       url += `/${encodeURIComponent(activityId)}/splits`;
       break;
     }
-    case "bulk_assign_categories": {
+    case "bulk_assign_categories":
+    case "assign_uncategorized": {
       const { items } = payload as { items: unknown[] };
       body = JSON.stringify(items);
       break;
@@ -1466,9 +1627,15 @@ export const invoke = async <T>(command: string, payload?: Record<string, unknow
     case "list_categorization_rules":
     case "list_rule_presets":
       break;
-    case "create_categorization_rule": {
+    case "create_categorization_rule":
+    case "preview_categorization_rule": {
       const { rule } = payload as { rule: Record<string, unknown> };
       body = JSON.stringify(rule);
+      break;
+    }
+    case "preview_categorization_rule_counts": {
+      const { rules } = payload as { rules: Record<string, unknown>[] };
+      body = JSON.stringify({ rules });
       break;
     }
     case "update_categorization_rule": {
@@ -1487,7 +1654,8 @@ export const invoke = async <T>(command: string, payload?: Record<string, unknow
       url += `/${encodeURIComponent(id)}`;
       break;
     }
-    case "rerun_categorization_rules": {
+    case "rerun_categorization_rules":
+    case "rerun_categorization_rules_detailed": {
       const { onlyUncategorized } = payload as { onlyUncategorized: boolean };
       body = JSON.stringify({ onlyUncategorized });
       break;
@@ -1500,6 +1668,76 @@ export const invoke = async <T>(command: string, payload?: Record<string, unknow
     case "remove_rule_preset": {
       const { presetId } = payload as { presetId: string };
       url += `/${encodeURIComponent(presetId)}`;
+      break;
+    }
+    // Spending payees
+    case "list_payees":
+    case "list_payee_brands":
+    case "get_payee_usage":
+    case "get_lookalike_payees":
+    case "get_payee_suggestions":
+      break;
+    case "get_subscriptions":
+      break;
+    case "decide_subscription": {
+      const { decision } = payload as { decision: Record<string, unknown> };
+      body = JSON.stringify(decision);
+      break;
+    }
+    case "update_subscription": {
+      const { id, patch } = payload as { id: string; patch: Record<string, unknown> };
+      url += `/${encodeURIComponent(id)}`;
+      body = JSON.stringify(patch);
+      break;
+    }
+    case "merge_subscription_duplicates": {
+      const { id } = payload as { id: string };
+      url += `/${encodeURIComponent(id)}/merge`;
+      break;
+    }
+    case "list_similar_activities": {
+      const { activityId } = payload as { activityId: string };
+      url += `/${encodeURIComponent(activityId)}`;
+      break;
+    }
+    case "set_activity_payees":
+    case "set_unresolved_payees":
+    case "resume_activity_payees":
+    case "restore_activity_payees":
+    case "accept_payee_suggestions":
+    case "undo_payee_suggestions":
+      body = JSON.stringify(payload);
+      break;
+    case "create_payee": {
+      const { newPayee } = payload as { newPayee: Record<string, unknown> };
+      body = JSON.stringify(newPayee);
+      break;
+    }
+    case "update_payee": {
+      const { id, patch } = payload as { id: string; patch: Record<string, unknown> };
+      url += `/${encodeURIComponent(id)}`;
+      body = JSON.stringify(patch);
+      break;
+    }
+    case "get_payee_matching": {
+      const { id } = payload as { id: string };
+      url += `/${encodeURIComponent(id)}/matching`;
+      break;
+    }
+    case "get_payees_matching": {
+      const { ids } = payload as { ids: string[] };
+      body = JSON.stringify({ ids });
+      break;
+    }
+    case "merge_payee": {
+      const { id, targetId } = payload as { id: string; targetId: string };
+      url += `/${encodeURIComponent(id)}/merge`;
+      body = JSON.stringify({ targetId });
+      break;
+    }
+    case "delete_payee": {
+      const { id } = payload as { id: string };
+      url += `/${encodeURIComponent(id)}`;
       break;
     }
     // Spending events + event types
@@ -1604,6 +1842,17 @@ export const invoke = async <T>(command: string, payload?: Record<string, unknow
     case "load_addon_for_runtime": {
       const { addonId } = payload as { addonId: string };
       url += `/${encodeURIComponent(addonId)}`;
+      break;
+    }
+    case "start_addon_redirect_flow": {
+      const { addonId, state } = payload as { addonId: string; state: string };
+      body = JSON.stringify({ addonId, state });
+      break;
+    }
+    case "get_addon_redirect_flow":
+    case "cancel_addon_redirect_flow": {
+      const { flowId } = payload as { flowId: string };
+      url += `/${encodeURIComponent(flowId)}`;
       break;
     }
     case "get_addon_storage_item":
@@ -1711,65 +1960,15 @@ export const invoke = async <T>(command: string, payload?: Record<string, unknow
       body = reason ? JSON.stringify({ reason }) : JSON.stringify({});
       break;
     }
-    // Device Sync commands - Pairing (Issuer - Trusted Device)
-    case "create_pairing": {
-      const { codeHash, ephemeralPublicKey } = payload as {
-        codeHash: string;
-        ephemeralPublicKey: string;
-      };
-      body = JSON.stringify({ codeHash, ephemeralPublicKey });
+    // Device Sync commands - Scoped Rust-owned pairing sessions
+    case "device_sync_identity_status":
+    case "start_pairing_session": {
       break;
     }
-    case "get_pairing": {
-      const { pairingId } = payload as { pairingId: string };
-      url += `/${encodeURIComponent(pairingId)}`;
-      break;
-    }
-    case "approve_pairing": {
-      const { pairingId } = payload as { pairingId: string };
-      url += `/${encodeURIComponent(pairingId)}/approve`;
-      break;
-    }
-    case "complete_pairing": {
-      const { pairingId, encryptedKeyBundle, sasProof, signature } = payload as {
-        pairingId: string;
-        encryptedKeyBundle: string;
-        sasProof: string | Record<string, unknown>;
-        signature: string;
-      };
-      url += `/${encodeURIComponent(pairingId)}/complete`;
-      body = JSON.stringify({ encryptedKeyBundle, sasProof, signature });
-      break;
-    }
-    case "cancel_pairing": {
-      const { pairingId } = payload as { pairingId: string };
-      url += `/${encodeURIComponent(pairingId)}/cancel`;
-      break;
-    }
-    // Claimer-side pairing commands
-    case "claim_pairing": {
-      const { code, ephemeralPublicKey } = payload as {
-        code: string;
-        ephemeralPublicKey: string;
-      };
-      body = JSON.stringify({ code, ephemeralPublicKey });
-      break;
-    }
-    case "get_pairing_messages": {
-      const { pairingId } = payload as { pairingId: string };
-      url += `/${encodeURIComponent(pairingId)}/messages`;
-      break;
-    }
-    case "confirm_pairing": {
-      const { pairingId, proof, minSnapshotCreatedAt } = payload as {
-        pairingId: string;
-        proof?: string;
-        minSnapshotCreatedAt?: string;
-      };
-      url += `/${encodeURIComponent(pairingId)}/confirm`;
-      body = JSON.stringify({ proof, minSnapshotCreatedAt });
-      break;
-    }
+    case "poll_pairing_session":
+    case "cancel_pairing_session":
+    case "claim_pairing_session":
+    case "poll_pairing_keys":
     case "complete_pairing_with_transfer": {
       body = JSON.stringify(payload);
       break;
@@ -1807,16 +2006,24 @@ export const invoke = async <T>(command: string, payload?: Record<string, unknow
     case "get_subscription_plans_public":
     case "get_user_info":
     case "get_synced_accounts":
-    case "get_platforms":
+    case "get_institutions":
     case "get_broker_sync_states":
     case "get_broker_ingest_states":
     // Device Sync / Enrollment (falls through)
-    // eslint-disable-next-line no-fallthrough
+    // oxlint-disable-next-line no-fallthrough
     case "get_device_sync_state":
     case "enable_device_sync":
     case "clear_device_sync_data":
     case "reinitialize_device_sync":
+    case "device_sync_retry_unresolved":
+    case "device_sync_dismiss_unresolved":
+    case "device_sync_get_report":
       break;
+    case "device_sync_set_paused": {
+      const { paused } = (payload ?? {}) as { paused: boolean };
+      body = JSON.stringify({ paused });
+      break;
+    }
     case "get_import_runs":
     case "get_data_import_runs": {
       const { runType, limit, offset } = (payload ?? {}) as {
@@ -1855,6 +2062,11 @@ export const invoke = async <T>(command: string, payload?: Record<string, unknow
       }
       break;
     }
+    case "get_data_export_summary": {
+      const { options } = (payload ?? {}) as { options?: ExportOptions };
+      url += exportOptionsQuery(options);
+      break;
+    }
     case "get_net_worth_history": {
       const { startDate, endDate } = payload as { startDate: string; endDate: string };
       const params = new URLSearchParams();
@@ -1884,6 +2096,20 @@ export const invoke = async <T>(command: string, payload?: Record<string, unknow
     case "preview_loan_terms":
       body = JSON.stringify(payload);
       break;
+    case "create_institution":
+      body = JSON.stringify(payload);
+      break;
+    case "rename_institution": {
+      const { id, name } = payload as { id: string; name: string };
+      url += `/${encodeURIComponent(id)}`;
+      body = JSON.stringify({ name });
+      break;
+    }
+    case "delete_institution": {
+      const { id } = payload as { id: string };
+      url += `/${encodeURIComponent(id)}`;
+      break;
+    }
     case "recalculate_loan":
     case "calculate_loan":
     case "create_alternative_asset": {
@@ -1907,13 +2133,13 @@ export const invoke = async <T>(command: string, payload?: Record<string, unknow
         liabilityId: string;
         request: Record<string, unknown>;
       };
-      url += `/${encodeURIComponent(liabilityId)}/link`;
+      url += `/${encodeURIComponent(liabilityId)}/link-liability`;
       body = JSON.stringify(request);
       break;
     }
     case "unlink_liability": {
       const { liabilityId } = payload as { liabilityId: string };
-      url += `/${encodeURIComponent(liabilityId)}/unlink`;
+      url += `/${encodeURIComponent(liabilityId)}/link-liability`;
       break;
     }
     case "update_alternative_asset_metadata": {
@@ -2003,21 +2229,47 @@ export const invoke = async <T>(command: string, payload?: Record<string, unknow
       body = JSON.stringify(constraints);
       break;
     }
-    case "calculate_rebalance_plan": {
-      const { targetId, availableCash, filter, scenarioMode, eligibleAssetIds } = payload as {
+    case "generate_calculated_adjustments": {
+      const {
+        targetId,
+        mode,
+        rule,
+        cash,
+        selectedAccountIds,
+        filter,
+        eligibleAssetIds,
+        sellableAssetIds,
+      } = payload as {
         targetId: string;
-        availableCash: number;
+        mode: string;
+        rule: string;
+        cash: unknown;
+        selectedAccountIds: string[];
         filter: unknown;
-        scenarioMode: string;
         eligibleAssetIds?: string[];
+        sellableAssetIds?: string[];
       };
       body = JSON.stringify({
         targetId,
-        availableCash,
+        mode,
+        rule,
+        cash,
+        selectedAccountIds,
         filter,
-        scenarioMode,
         ...(eligibleAssetIds === undefined ? {} : { eligibleAssetIds }),
+        ...(sellableAssetIds === undefined ? {} : { sellableAssetIds }),
       });
+      break;
+    }
+    case "calculate_allocation_worksheet": {
+      const { targetId, cash, lines, selectedAccountIds, filter } = payload as {
+        targetId: string;
+        cash: unknown;
+        lines: unknown[];
+        selectedAccountIds: string[];
+        filter: unknown;
+      };
+      body = JSON.stringify({ targetId, cash, lines, selectedAccountIds, filter });
       break;
     }
     // AI Providers
@@ -2113,6 +2365,12 @@ export const invoke = async <T>(command: string, payload?: Record<string, unknow
       body = JSON.stringify({ name, expiresAt, scopes });
       break;
     }
+    case "update_agent_access_token_scopes": {
+      const { id, scopes } = payload as { id: string; scopes: string[] };
+      url += `/${encodeURIComponent(id)}`;
+      body = JSON.stringify({ scopes });
+      break;
+    }
     case "delete_agent_access_token": {
       const { id } = payload as { id: string };
       url += `/${encodeURIComponent(id)}`;
@@ -2160,6 +2418,11 @@ export const invoke = async <T>(command: string, payload?: Record<string, unknow
     body,
     credentials: "same-origin",
     signal: AbortSignal.timeout(invokeTimeoutMs(command)),
+  }).catch((error: unknown) => {
+    if (command === "preview_import_assets" && error instanceof TypeError) {
+      throw new DOMException("Could not reach the application server.", "NetworkError");
+    }
+    throw error;
   });
 
   // 401 = app auth failure (JWT expired/invalid). Cloud auth failures return 403.
@@ -2167,25 +2430,28 @@ export const invoke = async <T>(command: string, payload?: Record<string, unknow
     notifyUnauthorized();
   }
   if (!res.ok) {
-    let msg = res.statusText;
+    let publicError = new BackendError("internal_error");
     try {
       const err = (await res.json()) as unknown;
+      publicError = backendError(err) ?? publicError;
       if (
         typeof err === "object" &&
         err !== null &&
         "message" in err &&
         typeof err.message === "string"
       ) {
-        msg = err.message;
+        // Compatibility for legacy code-only errors, never arbitrary messages.
+        publicError = backendError(err) ?? backendError(err.message) ?? publicError;
       }
     } catch (_e) {
       // ignore JSON parse error from non-JSON error bodies
       void 0;
     }
-    console.error(`[Invoke] Command "${command}" failed: ${msg}`);
+    console.error(`[Invoke] Command "${command}" failed (HTTP ${res.status})`);
     // The server's 408 timeout leaves owned reset tasks running; 5xx responses
     // can also follow a committed reset whose completion failed.
-    throw Object.assign(new Error(msg), {
+    throw Object.assign(publicError, {
+      httpStatus: res.status,
       outcomeUnknown: res.status === 408 || res.status >= 500,
     });
   }

@@ -1,0 +1,127 @@
+import { Button } from "@wealthfolio/ui/components/ui/button";
+import { Icons } from "@wealthfolio/ui/components/ui/icons";
+import { Popover, PopoverContent, PopoverTrigger } from "@wealthfolio/ui/components/ui/popover";
+import { Switch } from "@wealthfolio/ui/components/ui/switch";
+import { useId, type ReactNode } from "react";
+
+import { cn } from "@/lib/utils";
+
+const rowClassName =
+  "hover:bg-accent flex w-full items-center justify-between gap-3 rounded-xl px-3 py-3 text-start text-sm font-medium transition-colors";
+
+/** The button and popover that hold a list's view options. */
+export function ViewMenu({
+  label,
+  disabled,
+  open,
+  onOpenChange,
+  children,
+}: {
+  label: string;
+  disabled?: boolean;
+  open?: boolean;
+  onOpenChange?: (open: boolean) => void;
+  children: ReactNode;
+}) {
+  return (
+    <Popover open={open} onOpenChange={onOpenChange}>
+      <PopoverTrigger
+        render={
+          <Button
+            variant="ghost"
+            size="sm"
+            className="text-muted-foreground hover:bg-success-subtle h-8 w-8 p-0"
+            aria-label={label}
+            disabled={disabled}
+          />
+        }
+      >
+        <Icons.ListFilter className="h-4 w-4" />
+      </PopoverTrigger>
+      <PopoverContent
+        align="end"
+        className="border-border/50 bg-card min-w-50 rounded-2xl border p-2 shadow-lg backdrop-blur-xl"
+      >
+        {children}
+      </PopoverContent>
+    </Popover>
+  );
+}
+
+/** A titled set of options, one of which is selected. */
+export function ViewMenuOptions<T extends string>({
+  title,
+  options,
+  value,
+  onChange,
+}: {
+  title: string;
+  options: { value: T; label: string }[];
+  value: T;
+  onChange: (value: T) => void;
+}) {
+  const titleId = useId();
+  return (
+    <div role="group" aria-labelledby={titleId}>
+      <p
+        id={titleId}
+        className="text-muted-foreground px-2 py-1.5 text-xs font-medium tracking-wider uppercase"
+      >
+        {title}
+      </p>
+      {options.map((option) => {
+        const selected = option.value === value;
+        return (
+          <button
+            key={option.value}
+            type="button"
+            aria-pressed={selected}
+            className={rowClassName}
+            onClick={() => onChange(option.value)}
+          >
+            {option.label}
+            <span
+              className={cn(
+                "flex h-4 w-4 shrink-0 items-center justify-center rounded-full border-2",
+                selected ? "border-primary bg-primary" : "border-muted-foreground",
+              )}
+            >
+              {selected && <span className="bg-primary-foreground h-1.5 w-1.5 rounded-full" />}
+            </span>
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
+/** A row that turns something on or off. */
+export function ViewMenuSwitch({
+  label,
+  checked,
+  onChange,
+}: {
+  label: string;
+  checked: boolean;
+  onChange: (checked: boolean) => void;
+}) {
+  return (
+    <label className={cn(rowClassName, "cursor-pointer")}>
+      {label}
+      <Switch size="sm" checked={checked} onCheckedChange={(next) => onChange(next)} />
+    </label>
+  );
+}
+
+/** A row that does something instead of selecting an option. */
+export function ViewMenuAction({ label, onClick }: { label: string; onClick: () => void }) {
+  return (
+    <button type="button" className={rowClassName} onClick={onClick}>
+      {label}
+    </button>
+  );
+}
+
+export function ViewMenuSeparator() {
+  return <div className="bg-border/70 mx-2 my-1.5 h-px" />;
+}

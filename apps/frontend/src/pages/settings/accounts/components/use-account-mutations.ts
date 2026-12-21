@@ -1,17 +1,20 @@
+import i18n from "i18next";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { toast } from "@wealthfolio/ui/components/ui/use-toast";
 import { createAccount, updateAccount, deleteAccount, logger } from "@/adapters";
+import type { Account } from "@/lib/types";
 import { shouldInvalidateAfterPortfolioUpdate } from "@/lib/query-invalidation";
 
 interface UseAccountMutationsProps {
-  onSuccess?: () => void;
+  /** Gets the account when one was saved. */
+  onSuccess?: (saved?: Account) => void;
 }
 
 export function useAccountMutations({ onSuccess = () => undefined }: UseAccountMutationsProps) {
   const queryClient = useQueryClient();
 
-  const handleSuccess = (message?: string) => {
-    onSuccess();
+  const handleSuccess = (message?: string, saved?: Account) => {
+    onSuccess(saved);
     if (message) {
       toast({ title: message, variant: "success" });
     }
@@ -26,18 +29,18 @@ export function useAccountMutations({ onSuccess = () => undefined }: UseAccountM
     });
   };
 
-  const handleError = (action: string) => {
+  const handleError = (action: "creating" | "updating" | "deleting") => {
     toast({
-      title: `Uh oh! Something went wrong ${action} this account.`,
-      description: "Please try again or report an issue if the problem persists.",
+      title: i18n.t(`settings:messages.account.${action}Failed`),
+      description: i18n.t("activity:import.errors.importErrorDescription"),
       variant: "destructive",
     });
   };
 
   const createAccountMutation = useMutation({
     mutationFn: createAccount,
-    onSuccess: () => {
-      handleSuccess("Account created successfully.");
+    onSuccess: (account) => {
+      handleSuccess(i18n.t("settings:messages.account.created"), account);
       invalidateAccountDependentQueries();
     },
     onError: (e) => {
@@ -48,8 +51,8 @@ export function useAccountMutations({ onSuccess = () => undefined }: UseAccountM
 
   const updateAccountMutation = useMutation({
     mutationFn: updateAccount,
-    onSuccess: () => {
-      handleSuccess();
+    onSuccess: (account) => {
+      handleSuccess(undefined, account);
       invalidateAccountDependentQueries();
     },
     onError: (e) => {

@@ -14,13 +14,17 @@ async-trait = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 thiserror = { workspace = true }
+tokio = { workspace = true }
 chrono = { workspace = true }
 log = { workspace = true }
 rust_decimal = { workspace = true }
+sha2 = { workspace = true }
+hex = { workspace = true }
 uuid = { workspace = true }
 
 wealthfolio-core = { path = "../core" }
 wealthfolio-spending = { path = "../spending" }
+wealthfolio-statement-import = { workspace = true }
 
 [dev-dependencies]
 anyhow = { workspace = true }
@@ -28,3 +32,6 @@ tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
 
 [lints]
 workspace = true
+
+[target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
+workspace-hack = { workspace = true }

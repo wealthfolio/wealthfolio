@@ -25,6 +25,10 @@ with a React frontend, Tauri desktop/mobile runtime, and Axum web server.
 - For multi-step work, give a brief plan with verification steps. Keep plans
   clear and concise; identify what is reused, added, and deferred, and list
   unresolved questions only when they need an answer.
+- Name branches `fix/…`, `feat/…` or `chore/…` plus a short slug (e.g.
+  `fix/monte-carlo-caption-overlap`). If the session gave you an auto-generated
+  `claude/…` branch, rename it with `git branch -m` before the first push; once
+  a PR is open its branch can't be renamed.
 
 ## Architecture boundaries for fixes and refactors
 

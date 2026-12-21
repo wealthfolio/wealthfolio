@@ -5,6 +5,7 @@ mod commands;
 mod context;
 mod data_dir;
 mod database;
+mod deep_links;
 mod domain_events;
 mod events;
 mod listeners;
@@ -67,23 +68,18 @@ fn start_sync_outbox_wake_worker(
 mod desktop {
     use super::*;
 
+    /// Keeps library `tracing` events (MCP, market data, HTTP) out of the app's
+    /// log file. The build enables `tracing/log`, which forwards them to `log`
+    /// until a subscriber is set.
+    pub fn silence_tracing() {
+        let _ =
+            tracing::subscriber::set_global_default(tracing::subscriber::NoSubscriber::default());
+    }
+
     /// Sets up the application menu and its event handler.
     pub fn setup_menu(handle: &AppHandle, menu_bar_visible: bool) {
-        // macOS always keeps the menu: without it, Cmd+C, Cmd+V, Cmd+Z and
-        // Cmd+Q stop working, so the setting only applies on other platforms.
-        if menu_bar_visible || cfg!(target_os = "macos") {
-            match menu::create_menu(handle) {
-                Ok(menu) => {
-                    if let Err(e) = handle.set_menu(menu) {
-                        error!("Failed to set menu: {}", e);
-                    }
-                }
-                Err(e) => {
-                    error!("Failed to create menu: {}", e);
-                }
-            }
-        } else if let Err(e) = handle.remove_menu() {
-            error!("Failed to remove menu: {}", e);
+        if let Err(e) = menu::set_menu_visibility(handle, menu_bar_visible) {
+            error!("Failed to apply menu visibility: {}", e);
         }
 
         handle.on_menu_event(move |app, event| {
@@ -196,6 +192,9 @@ fn get_app_data_dir(handle: &AppHandle) -> Result<String, Box<dyn std::error::Er
 pub fn run() {
     dotenv().ok();
 
+    #[cfg(desktop)]
+    desktop::silence_tracing();
+
     let builder = tauri::Builder::default();
 
     // Single-instance must be the first plugin registered (per Tauri docs).
@@ -213,6 +212,8 @@ pub fn run() {
     let builder = builder
         .plugin(
             tauri_plugin_log::Builder::new()
+                .max_file_size(2 * 1024 * 1024)
+                .rotation_strategy(tauri_plugin_log::RotationStrategy::KeepSome(3))
                 .level(if cfg!(debug_assertions) {
                     log::LevelFilter::Debug
                 } else {
@@ -264,15 +265,37 @@ pub fn run() {
                 let urls = event.urls();
                 log::debug!("Deep link received (count: {})", urls.len());
                 for url in urls {
-                    if url.as_str().starts_with("wealthfolio://auth/") {
-                        if let Some(profiles) =
-                            deep_link_handle.try_state::<profiles::NativeProfiles>()
-                        {
-                            let _ = profiles
-                                .registry
-                                .auth_flows
-                                .capture_native(profiles::NATIVE_OWNER, url.as_str());
+                    match deep_links::route_deep_link(&url) {
+                        deep_links::DeepLinkRoute::Auth => {
+                            if let Some(profiles) =
+                                deep_link_handle.try_state::<profiles::NativeProfiles>()
+                            {
+                                let _ = profiles
+                                    .registry
+                                    .auth_flows
+                                    .capture_native(profiles::NATIVE_OWNER, url.as_str());
+                            }
                         }
+                        // Addon callbacks carry an authorization code: only the
+                        // main window receives them, never the broadcast below.
+                        deep_links::DeepLinkRoute::Addon => {
+                            if let Some(profiles) =
+                                deep_link_handle.try_state::<profiles::NativeProfiles>()
+                            {
+                                let _ = deep_link_handle.emit_to(
+                                    profiles::NATIVE_OWNER,
+                                    deep_links::ADDON_REDIRECT_EVENT,
+                                    deep_links::addon_redirect_payload(
+                                        &url,
+                                        &profiles.registry.sessions,
+                                        profiles::NATIVE_OWNER,
+                                    ),
+                                );
+                            }
+                            continue;
+                        }
+                        deep_links::DeepLinkRoute::DroppedAddon => continue,
+                        deep_links::DeepLinkRoute::Other => {}
                     }
                     let _ = deep_link_handle.emit("deep-link-received", url.to_string());
                 }
@@ -311,12 +334,18 @@ pub fn run() {
             commands::activity::search_activities,
             commands::activity::create_activity,
             commands::activity::update_activity,
+            commands::activity::review_activity_split_effects,
+            commands::activity::review_internal_transfer_pair_split_effects,
             commands::activity::save_activities,
             commands::activity::delete_activity,
             commands::activity::get_transfer_pair_for_activity,
             commands::activity::find_transfer_match_candidates,
+            commands::activity::review_transfer_matches,
             commands::activity::save_internal_transfer_pair,
+            commands::activity::convert_to_internal_transfer,
+            commands::activity::review_convert_to_transfer_split_effects,
             commands::activity::link_transfer_activities,
+            commands::activity::link_transfer_pairs,
             commands::activity::unlink_transfer_activities,
             commands::activity::check_activities_import,
             commands::activity::preview_import_assets,
@@ -329,7 +358,8 @@ pub fn run() {
             commands::activity::save_import_template,
             commands::activity::delete_import_template,
             commands::activity::check_existing_duplicates,
-            commands::activity::parse_csv,
+            commands::activity::parse_statement,
+            commands::activity::interpret_statement,
             // Settings commands
             commands::settings::get_settings,
             commands::settings::is_auto_update_check_enabled,
@@ -352,15 +382,41 @@ pub fn run() {
             commands::spending::replace_activity_splits,
             commands::spending::clear_activity_splits,
             commands::spending::bulk_assign_categories,
+            commands::spending::assign_uncategorized,
             commands::spending::list_categorization_rules,
             commands::spending::create_categorization_rule,
             commands::spending::update_categorization_rule,
             commands::spending::upsert_categorization_rule,
             commands::spending::delete_categorization_rule,
             commands::spending::rerun_categorization_rules,
+            commands::spending::rerun_categorization_rules_detailed,
+            commands::spending::preview_categorization_rule,
+            commands::spending::preview_categorization_rule_counts,
             commands::spending::list_rule_presets,
             commands::spending::import_rule_preset,
             commands::spending::remove_rule_preset,
+            commands::spending::list_payees,
+            commands::spending::list_payee_brands,
+            commands::spending::create_payee,
+            commands::spending::update_payee,
+            commands::spending::merge_payee,
+            commands::spending::delete_payee,
+            commands::spending::get_payee_usage,
+            commands::spending::get_lookalike_payees,
+            commands::spending::get_payee_matching,
+            commands::spending::get_payees_matching,
+            commands::spending::get_subscriptions,
+            commands::spending::decide_subscription,
+            commands::spending::update_subscription,
+            commands::spending::merge_subscription_duplicates,
+            commands::spending::set_activity_payees,
+            commands::spending::set_unresolved_payees,
+            commands::spending::list_similar_activities,
+            commands::spending::resume_activity_payees,
+            commands::spending::restore_activity_payees,
+            commands::spending::get_payee_suggestions,
+            commands::spending::accept_payee_suggestions,
+            commands::spending::undo_payee_suggestions,
             commands::spending::list_event_types,
             commands::spending::create_event_type,
             commands::spending::update_event_type,
@@ -370,6 +426,8 @@ pub fn run() {
             commands::spending::update_event,
             commands::spending::delete_event,
             commands::spending::get_budget,
+            commands::spending::get_budget_readonly,
+            commands::spending::get_spending_context,
             commands::spending::upsert_budget_target,
             commands::spending::delete_budget_target,
             commands::spending::upsert_budget_rollover_setting,
@@ -377,6 +435,8 @@ pub fn run() {
             commands::spending::create_budget_group,
             commands::spending::update_budget_group,
             commands::spending::delete_budget_group,
+            commands::spending::review_category_merge,
+            commands::spending::merge_category,
             commands::spending::assign_category_to_group,
             commands::spending::reset_budget_groups,
             commands::spending::copy_budget_targets,
@@ -422,6 +482,7 @@ pub fn run() {
             commands::portfolio::recalculate_portfolio,
             commands::portfolio::calculate_performance_summary,
             commands::portfolio::calculate_performance_history,
+            commands::portfolio::get_realized_sales,
             commands::portfolio::get_performance_summaries,
             commands::portfolio::save_manual_holdings,
             commands::portfolio::import_holdings_csv,
@@ -435,6 +496,8 @@ pub fn run() {
             commands::limits::update_contribution_limit,
             commands::limits::delete_contribution_limit,
             commands::limits::calculate_deposits_for_contribution_limit,
+            commands::limits::get_contribution_limit_details,
+            commands::limits::set_contribution_activity_excluded,
             commands::cloud_backups::cloud_backup_action,
             commands::cloud_backups::cloud_backup_capture,
             commands::cloud_backups::cloud_backup_download,
@@ -445,6 +508,7 @@ pub fn run() {
             commands::utilities::write_pending_export_text_file,
             commands::utilities::write_pending_export_file,
             commands::utilities::export_data_file,
+            commands::utilities::get_data_export_summary,
             commands::utilities::open_external_url,
             commands::utilities::get_app_info,
             commands::utilities::profile_transfer_file,
@@ -472,11 +536,16 @@ pub fn run() {
             commands::asset::update_quote_mode,
             commands::asset::delete_asset,
             commands::asset::create_asset,
-            // Asset logo commands
-            commands::asset_logo::get_asset_logo,
-            commands::asset_logo::list_asset_logos,
-            commands::asset_logo::upsert_asset_logo,
-            commands::asset_logo::delete_asset_logo,
+            // Entity image commands
+            commands::entity_image::list_entity_images,
+            commands::entity_image::get_entity_image,
+            commands::entity_image::set_entity_image,
+            commands::entity_image::delete_entity_image,
+            // Institution commands
+            commands::institutions::get_institutions,
+            commands::institutions::create_institution,
+            commands::institutions::rename_institution,
+            commands::institutions::delete_institution,
             // Alternative asset commands
             commands::alternative_assets::create_alternative_asset,
             commands::alternative_assets::update_alternative_asset_valuation,
@@ -535,8 +604,6 @@ pub fn run() {
             // Secrets commands
             commands::secrets::set_secret,
             commands::secrets::get_secret,
-            commands::secrets::get_profile_sync_identity,
-            commands::secrets::update_profile_sync_identity,
             commands::secrets::delete_secret,
             commands::secrets::set_addon_secret,
             commands::secrets::get_addon_secret,
@@ -575,6 +642,7 @@ pub fn run() {
             commands::mcp::mcp_list_tokens,
             commands::mcp::mcp_create_token,
             commands::mcp::mcp_delete_token,
+            commands::mcp::mcp_update_token_scopes,
             // Addon commands
             commands::addon::extract_addon_zip,
             commands::addon::install_addon_zip,
@@ -613,8 +681,6 @@ pub fn run() {
             commands::brokers_sync::broker_ingest_run,
             #[cfg(feature = "connect-sync")]
             commands::brokers_sync::get_synced_accounts,
-            #[cfg(feature = "connect-sync")]
-            commands::brokers_sync::get_platforms,
             #[cfg(feature = "connect-sync")]
             commands::brokers_sync::list_broker_connections,
             #[cfg(feature = "connect-sync")]
@@ -665,24 +731,27 @@ pub fn run() {
             commands::device_sync::device_sync_generate_snapshot_now,
             #[cfg(feature = "device-sync")]
             commands::device_sync::device_sync_cancel_snapshot_upload,
-            // Pairing (Issuer - Trusted Device)
             #[cfg(feature = "device-sync")]
-            commands::device_sync::create_pairing,
+            commands::device_sync::device_sync_set_paused,
             #[cfg(feature = "device-sync")]
-            commands::device_sync::get_pairing,
+            commands::device_sync::device_sync_retry_unresolved,
             #[cfg(feature = "device-sync")]
-            commands::device_sync::approve_pairing,
+            commands::device_sync::device_sync_dismiss_unresolved,
             #[cfg(feature = "device-sync")]
-            commands::device_sync::complete_pairing,
+            commands::device_sync::device_sync_get_report,
             #[cfg(feature = "device-sync")]
-            commands::device_sync::cancel_pairing,
-            // Pairing (Claimer - New Device)
+            commands::device_sync::device_sync_identity_status,
+            // Pairing (Scoped Rust-owned sessions)
             #[cfg(feature = "device-sync")]
-            commands::device_sync::claim_pairing,
+            commands::device_sync::start_pairing_session,
             #[cfg(feature = "device-sync")]
-            commands::device_sync::get_pairing_messages,
+            commands::device_sync::poll_pairing_session,
             #[cfg(feature = "device-sync")]
-            commands::device_sync::confirm_pairing,
+            commands::device_sync::cancel_pairing_session,
+            #[cfg(feature = "device-sync")]
+            commands::device_sync::claim_pairing_session,
+            #[cfg(feature = "device-sync")]
+            commands::device_sync::poll_pairing_keys,
             // Composite pairing endpoints
             #[cfg(feature = "device-sync")]
             commands::device_sync::complete_pairing_with_transfer,
@@ -708,31 +777,6 @@ pub fn run() {
             commands::device_enroll_service::clear_device_sync_data,
             #[cfg(feature = "device-sync")]
             commands::device_enroll_service::reinitialize_device_sync,
-            // Sync crypto commands
-            #[cfg(feature = "device-sync")]
-            commands::sync_crypto::sync_generate_root_key,
-            #[cfg(feature = "device-sync")]
-            commands::sync_crypto::sync_derive_dek,
-            #[cfg(feature = "device-sync")]
-            commands::sync_crypto::sync_generate_keypair,
-            #[cfg(feature = "device-sync")]
-            commands::sync_crypto::sync_compute_shared_secret,
-            #[cfg(feature = "device-sync")]
-            commands::sync_crypto::sync_derive_session_key,
-            #[cfg(feature = "device-sync")]
-            commands::sync_crypto::sync_encrypt,
-            #[cfg(feature = "device-sync")]
-            commands::sync_crypto::sync_decrypt,
-            #[cfg(feature = "device-sync")]
-            commands::sync_crypto::sync_generate_pairing_code,
-            #[cfg(feature = "device-sync")]
-            commands::sync_crypto::sync_hash_pairing_code,
-            #[cfg(feature = "device-sync")]
-            commands::sync_crypto::sync_hmac_sha256,
-            #[cfg(feature = "device-sync")]
-            commands::sync_crypto::sync_compute_sas,
-            #[cfg(feature = "device-sync")]
-            commands::sync_crypto::sync_generate_device_id,
             // Custom provider commands
             commands::custom_provider::get_custom_providers,
             commands::custom_provider::create_custom_provider,
@@ -761,7 +805,8 @@ pub fn run() {
             commands::allocation_targets::list_target_constraints,
             commands::allocation_targets::save_target_constraints,
             commands::allocation_targets::get_allocation_target_drift,
-            commands::allocation_targets::calculate_rebalance_plan,
+            commands::allocation_targets::generate_calculated_adjustments,
+            commands::allocation_targets::calculate_allocation_worksheet,
             // RetirementPlan-based FIRE commands
             commands::fire::calculate_retirement_projection,
             commands::fire::run_retirement_decision_sensitivity_map,
@@ -815,6 +860,21 @@ pub fn run() {
                     tauri::async_runtime::spawn(async move {
                         if context.is_active() {
                             let _ = commands::device_sync::share_backup_access(&context).await;
+                            if !context
+                                .app_sync_repository()
+                                .is_sync_paused()
+                                .unwrap_or(false)
+                            {
+                                let was_running =
+                                    context.device_sync_runtime().is_background_running().await;
+                                let _ = commands::device_sync::ensure_background_engine_started(
+                                    context.clone(),
+                                )
+                                .await;
+                                if was_running {
+                                    context.device_sync_runtime().notify_sync_work_available();
+                                }
+                            }
                         }
                     });
                 }
@@ -829,4 +889,40 @@ pub fn run() {
                 profiles::release_for_exit(_handle);
             }
         });
+}
+
+#[cfg(all(test, desktop))]
+mod tests {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    static FORWARDED: AtomicUsize = AtomicUsize::new(0);
+
+    struct CountEvents;
+
+    impl log::Log for CountEvents {
+        fn enabled(&self, _: &log::Metadata) -> bool {
+            true
+        }
+
+        fn log(&self, record: &log::Record) {
+            if record.target() == "silence_tracing_test" {
+                FORWARDED.fetch_add(1, Ordering::SeqCst);
+            }
+        }
+
+        fn flush(&self) {}
+    }
+
+    #[test]
+    fn library_tracing_events_stay_out_of_the_log() {
+        log::set_logger(&CountEvents).expect("no other test sets a logger");
+        log::set_max_level(log::LevelFilter::Trace);
+
+        log::warn!(target: "silence_tracing_test", "the logger works");
+        assert_eq!(FORWARDED.load(Ordering::SeqCst), 1);
+
+        super::desktop::silence_tracing();
+        tracing::warn!(target: "silence_tracing_test", "from a library");
+        assert_eq!(FORWARDED.load(Ordering::SeqCst), 1);
+    }
 }

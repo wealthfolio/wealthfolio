@@ -25,10 +25,12 @@ use tower_http::{
 };
 use tracing::Level;
 use utoipa::OpenApi;
+use wealthfolio_http::timeouts::request_timeout;
 
 mod accounts;
 mod activities;
 mod addon_network;
+mod addon_redirects;
 mod addons;
 mod agent_access;
 mod ai_chat;
@@ -47,10 +49,12 @@ mod database_backups;
 mod device_sync;
 #[cfg(feature = "device-sync")]
 pub(crate) mod device_sync_engine;
+mod entity_images;
 mod exchange_rates;
 mod goals;
 mod health;
 mod holdings;
+mod institutions;
 mod limits;
 mod market_data;
 mod net_worth;
@@ -62,8 +66,6 @@ mod secrets;
 mod settings;
 pub mod shared;
 mod spending;
-#[cfg(feature = "device-sync")]
-mod sync_crypto;
 mod taxonomies;
 
 #[utoipa::path(get, path = "/api/v1/healthz", responses((status = 200, description = "Health")))]
@@ -85,7 +87,7 @@ pub async fn readyz() -> &'static str {
 pub struct ApiDoc;
 
 // Keep the addon bootstrap hash as well as the application's inline theme script.
-const SERVER_CSP: &str = "default-src 'self'; script-src 'self' 'sha256-OUUXM+aKkYdqwM38Z84FhgHpIYOk/e5Dz9UaAnwYXk8=' 'sha256-s/UhdlprnzFxx+iXOtDj2n/Jk+MSRz1g/1lyBtFatVw=' 'wasm-unsafe-eval' blob:; style-src 'self' 'unsafe-inline' blob:; img-src 'self' data: blob: https:; font-src 'self' data: blob:; media-src 'self' data: blob:; connect-src 'self' https://wealthfolio.app https://auth.wealthfolio.app https://connect.wealthfolio.app https://connect-staging.wealthfolio.app; frame-src 'none'; child-src 'self' blob: about:; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'; worker-src 'self' blob:";
+const SERVER_CSP: &str = "default-src 'self'; script-src 'self' 'sha256-D1v4ywjanIFjwd0sc3hfrECnF+RP8rCRJUbNae2k1+s=' 'sha256-s/UhdlprnzFxx+iXOtDj2n/Jk+MSRz1g/1lyBtFatVw=' 'wasm-unsafe-eval' blob:; style-src 'self' 'unsafe-inline' blob:; img-src 'self' data: blob: https:; font-src 'self' data: blob:; media-src 'self' data: blob:; connect-src 'self' https://wealthfolio.app https://auth.wealthfolio.app https://connect.wealthfolio.app https://connect-staging.wealthfolio.app; frame-src 'none'; child-src 'self' blob: about:; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'; worker-src 'self' blob:";
 const ADDON_SANDBOX_CSP: &str = "default-src 'none'; script-src 'sha256-s/UhdlprnzFxx+iXOtDj2n/Jk+MSRz1g/1lyBtFatVw=' 'wasm-unsafe-eval' blob:; style-src 'unsafe-inline' blob:; img-src data: blob:; font-src data: blob:; media-src data: blob:; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'";
 
 // Match the configured Connect issuer without granting access to arbitrary HTTPS hosts.
@@ -205,8 +207,11 @@ fn app_router_with_profiles(
         .merge(exchange_rates::router())
         .merge(market_data::router())
         .merge(assets::router())
+        .merge(entity_images::router())
+        .merge(institutions::router())
         .merge(secrets::router())
         .merge(addon_network::router())
+        .merge(addon_redirects::router())
         .merge(limits::router())
         .merge(addons::router())
         .merge(taxonomies::router())
@@ -222,9 +227,7 @@ fn app_router_with_profiles(
 
     #[cfg(feature = "device-sync")]
     {
-        protected_api = protected_api
-            .merge(device_sync::router())
-            .merge(sync_crypto::router());
+        protected_api = protected_api.merge(device_sync::router());
     }
 
     #[cfg(any(feature = "connect-sync", feature = "device-sync"))]
@@ -248,6 +251,7 @@ fn app_router_with_profiles(
             crate::profiles::admit,
         ))
         .merge(crate::profiles::router(profiles.clone()))
+        .merge(addon_redirects::callback_router(profiles.clone()))
         .layer(middleware::from_fn_with_state(
             auth_state.auth.clone(),
             auth::require_backup_session,
@@ -271,13 +275,7 @@ fn app_router_with_profiles(
         .with_state(())
         .layer(middleware::from_fn({
             let ordinary_timeout = config.request_timeout;
-            move |request: axum::extract::Request, next: middleware::Next| async move {
-                use axum::response::IntoResponse;
-                let timeout = request_timeout(request.uri().path(), ordinary_timeout);
-                tokio::time::timeout(timeout, next.run(request))
-                    .await
-                    .unwrap_or_else(|_| axum::http::StatusCode::REQUEST_TIMEOUT.into_response())
-            }
+            move |request, next| with_request_timeout(request, next, ordinary_timeout)
         }));
 
     if config.mcp_enabled {
@@ -305,28 +303,56 @@ fn app_router_with_profiles(
         ))
 }
 
-fn request_timeout(path: &str, ordinary: std::time::Duration) -> std::time::Duration {
-    // Accept either the outer URI or Axum's prefix-stripped nested route URI.
-    let path = path.strip_prefix("/api/v1").unwrap_or(path);
-    if matches!(
-        path,
-        "/cloud-backups/capture"
-            | "/connect/device/generate-snapshot"
-            | "/sync/pairing/complete-with-transfer"
-    ) || (path.starts_with("/cloud-backups/") && path.ends_with("/package"))
-        || (path.starts_with("/utilities/database/backups/") && path.ends_with("/export"))
-    {
-        std::time::Duration::from_secs(
-            wealthfolio_device_sync::limits::BACKUP_CAPTURE_TIMEOUT_SECONDS,
-        )
-    } else {
-        ordinary
-    }
+async fn with_request_timeout(
+    request: axum::extract::Request,
+    next: Next,
+    ordinary_timeout: std::time::Duration,
+) -> Response {
+    use axum::response::IntoResponse;
+    let timeout = request_timeout(request.uri().path(), ordinary_timeout);
+    tokio::time::timeout(timeout, next.run(request))
+        .await
+        .unwrap_or_else(|_| axum::http::StatusCode::REQUEST_TIMEOUT.into_response())
 }
 
 #[cfg(test)]
 mod request_timeout_tests {
     use super::*;
+    use tower::ServiceExt;
+
+    #[tokio::test(start_paused = true)]
+    async fn middleware_returns_408_but_does_not_apply_the_routine_limit_to_imports() {
+        for (path, expected) in [
+            ("/api/v1/accounts", 408),
+            ("/api/v1/activities/import/parse", 200),
+            ("/api/v1/activities/import/assets/preview", 200),
+            ("/api/v1/activities/import/check", 200),
+            ("/api/v1/snapshots/import/check", 200),
+            ("/api/v1/activities/import", 200),
+            ("/api/v1/snapshots/import", 200),
+            ("/api/v1/valuations/history/query", 200),
+            ("/api/v1/connect/device/trigger-cycle", 200),
+            ("/api/v1/taxonomies/migration/run", 200),
+            ("/api/v1/sync/team/reset", 200),
+        ] {
+            let router = Router::new()
+                .route(
+                    path,
+                    get(|| async {
+                        tokio::time::sleep(std::time::Duration::from_millis(30)).await;
+                        "finished"
+                    }),
+                )
+                .layer(middleware::from_fn(|request, next| {
+                    with_request_timeout(request, next, std::time::Duration::from_millis(1))
+                }));
+            let response = router
+                .oneshot(Request::builder().uri(path).body(Body::empty()).unwrap())
+                .await
+                .unwrap();
+            assert_eq!(response.status().as_u16(), expected, "{path}");
+        }
+    }
     #[test]
     fn transfer_routes_include_preparation_time_without_changing_ordinary_routes() {
         let ordinary = std::time::Duration::from_secs(300);
@@ -345,13 +371,13 @@ mod request_timeout_tests {
                 request_timeout(&format!("/api/v1{path}"), ordinary)
             );
         }
-        for path in [
-            "/api/v1/accounts",
-            "/api/v1/cloud-backups/action",
-            "/api/v1/connect/device/status",
-        ] {
+        for path in ["/api/v1/accounts", "/api/v1/connect/device/status"] {
             assert_eq!(request_timeout(path, ordinary), ordinary);
         }
+        assert_eq!(
+            request_timeout("/api/v1/cloud-backups/action", ordinary),
+            std::time::Duration::from_secs(270),
+        );
     }
 }
 

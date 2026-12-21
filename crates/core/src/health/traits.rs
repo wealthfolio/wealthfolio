@@ -32,7 +32,7 @@ pub struct HealthContext {
     pub now: DateTime<Utc>,
 
     /// Total portfolio market value in base currency (for MV% calculations)
-    pub total_portfolio_value: f64,
+    pub total_portfolio_value: Option<f64>,
 }
 
 impl HealthContext {
@@ -40,13 +40,13 @@ impl HealthContext {
     pub fn new(
         config: HealthConfig,
         base_currency: impl Into<String>,
-        total_portfolio_value: f64,
+        total_portfolio_value: impl Into<Option<f64>>,
     ) -> Self {
         Self {
             config,
             base_currency: base_currency.into(),
             now: Utc::now(),
-            total_portfolio_value,
+            total_portfolio_value: total_portfolio_value.into(),
         }
     }
 
@@ -54,15 +54,26 @@ impl HealthContext {
     pub fn with_timestamp(
         config: HealthConfig,
         base_currency: impl Into<String>,
-        total_portfolio_value: f64,
+        total_portfolio_value: impl Into<Option<f64>>,
         now: DateTime<Utc>,
     ) -> Self {
         Self {
             config,
             base_currency: base_currency.into(),
             now,
-            total_portfolio_value,
+            total_portfolio_value: total_portfolio_value.into(),
         }
+    }
+
+    /// Unknown totals cannot establish a percentage or a value-based escalation.
+    pub fn affected_mv_pct(&self, affected_value: f64) -> Option<f64> {
+        self.total_portfolio_value.map(|total| {
+            if total > 0.0 {
+                affected_value / total
+            } else {
+                0.0
+            }
+        })
     }
 }
 
@@ -312,7 +323,7 @@ pub trait HealthServiceTrait: Send + Sync {
     ///
     /// # Arguments
     ///
-    /// * `base_currency` - The user's base currency
+    /// * `read_settings` - Reads the base currency and configured timezone after capturing the cache generation
     /// * `account_service` - Service for accessing accounts
     /// * `holdings_service` - Service for accessing holdings
     /// * `quote_service` - Service for accessing quotes
@@ -322,12 +333,11 @@ pub trait HealthServiceTrait: Send + Sync {
     /// * `snapshot_service` - Service for accessing generated holdings snapshots
     /// * `activity_service` - Service for accessing activities
     /// * `lot_repository` - Repository for accessing lot disposal records
-    /// * `configured_timezone` - App-configured timezone from settings
     /// * `client_timezone` - Client/browser timezone from request context
     #[allow(clippy::too_many_arguments)]
     async fn run_full_checks(
         &self,
-        base_currency: &str,
+        read_settings: &(dyn Fn() -> (String, Option<String>) + Sync),
         account_service: Arc<dyn AccountServiceTrait>,
         holdings_service: Arc<dyn HoldingsServiceTrait>,
         quote_service: Arc<dyn QuoteServiceTrait>,
@@ -337,7 +347,6 @@ pub trait HealthServiceTrait: Send + Sync {
         snapshot_service: Arc<dyn SnapshotServiceTrait>,
         activity_service: Arc<dyn ActivityServiceTrait>,
         lot_repository: Arc<dyn LotRepositoryTrait>,
-        configured_timezone: Option<&str>,
         client_timezone: Option<&str>,
     ) -> Result<HealthStatus>;
 }
@@ -352,7 +361,7 @@ mod tests {
         let ctx = HealthContext::new(config.clone(), "USD", 100_000.0);
 
         assert_eq!(ctx.base_currency, "USD");
-        assert_eq!(ctx.total_portfolio_value, 100_000.0);
+        assert_eq!(ctx.total_portfolio_value, Some(100_000.0));
         assert_eq!(ctx.config, config);
     }
 

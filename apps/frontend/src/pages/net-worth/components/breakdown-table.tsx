@@ -1,5 +1,7 @@
 import { DashboardCard } from "@/components/dashboard-card";
-import { useNumberFormatting } from "@wealthfolio/ui";
+import { CompactAmount } from "@/components/financial/compact-amount";
+import { CARD_LABEL, CATEGORY_CSS_COLORS } from "@/components/financial/styles";
+import { useNumberFormatting, usePersistentState } from "@wealthfolio/ui";
 import {
   Collapsible,
   CollapsibleContent,
@@ -8,13 +10,13 @@ import {
 import { Icons } from "@wealthfolio/ui/components/ui/icons";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
-import { CompactAmount } from "./compact-amount";
 import { CompositionBar } from "./composition-bar";
+import { NetWorthFlow } from "./net-worth-flow-diagram";
+import { FLOW_EXPANDED_STORAGE_KEY } from "./net-worth-flow-utils";
 import {
-  CARD_LABEL,
-  CATEGORY_CSS_COLORS,
   deriveChange,
   formatChangePercent,
+  hadBalanceBefore,
   seriesFor,
   type Change,
   type ParsedHistoryPoint,
@@ -32,18 +34,15 @@ const NAME_CELL = "col-span-full min-w-0 @min-[28rem]/breakdown:col-span-1";
 const AMOUNT_CELL =
   "min-w-0 text-end text-xs tabular-nums [overflow-wrap:anywhere] @min-[40rem]/breakdown:text-sm";
 
-function ChangeCell({ change, currency }: { change: Change; currency: string }) {
+function ChangeCell({ change, currency }: { change: Change | null; currency: string }) {
   const formatting = useNumberFormatting();
   const { t } = useTranslation();
+  if (!change) return <span className={`${AMOUNT_CELL} text-muted-foreground`}>—</span>;
   const isZero = Math.abs(change.amount) < 0.005;
-  const color = isZero
-    ? "text-muted-foreground/60"
-    : change.amount > 0
-      ? "text-success"
-      : "text-destructive";
+  const color = isZero ? "text-muted-foreground/60" : change.amount > 0 ? "text-gain" : "text-loss";
   const sign = isZero ? "" : change.amount > 0 ? "+" : "-";
   return (
-    <div className="@min-[48rem]/breakdown:flex-row @min-[48rem]/breakdown:flex-wrap @min-[48rem]/breakdown:items-baseline @min-[48rem]/breakdown:justify-end flex min-w-0 flex-col items-end gap-x-2 gap-y-0.5 text-end">
+    <div className="flex min-w-0 flex-col items-end gap-x-2 gap-y-0.5 text-end @min-[48rem]/breakdown:flex-row @min-[48rem]/breakdown:flex-wrap @min-[48rem]/breakdown:items-baseline @min-[48rem]/breakdown:justify-end">
       <span className={`${AMOUNT_CELL} ${color} inline-flex items-baseline justify-end`}>
         {sign}
         <CompactAmount className="min-w-0" value={Math.abs(change.amount)} currency={currency} />
@@ -60,7 +59,7 @@ interface RowProps {
   dotColor: string;
   value: number;
   percentOfSection: number;
-  change: Change;
+  change: Change | null;
   currency: string;
   negative?: boolean;
   onClick?: () => void;
@@ -76,8 +75,12 @@ function BreakdownRow({
   negative,
   onClick,
 }: RowProps) {
+  const formatting = useNumberFormatting();
+  // The hover is a layer reaching 8px past the row on each side, so the row, its
+  // subgrid columns and its divider stay put (the layout guard keeps rows inside
+  // their parent).
   const interactive = onClick
-    ? "hover:bg-muted/40 cursor-pointer rounded-md transition-colors"
+    ? "relative isolate cursor-pointer before:absolute before:-inset-x-2 before:inset-y-0 before:-z-10 before:rounded-md before:transition-colors hover:before:bg-muted/40"
     : "";
   return (
     <div
@@ -98,12 +101,12 @@ function BreakdownRow({
     >
       <div className={`${NAME_CELL} flex items-center gap-2.5`}>
         <div className="h-2 w-2 shrink-0 rounded-full" style={{ backgroundColor: dotColor }} />
-        <span className="text-foreground @min-[40rem]/breakdown:text-sm min-w-0 text-xs [overflow-wrap:anywhere]">
+        <span className="text-foreground min-w-0 text-xs [overflow-wrap:anywhere] @min-[40rem]/breakdown:text-sm">
           {name}
         </span>
       </div>
-      <span className="text-muted-foreground/70 @min-[40rem]/breakdown:block hidden text-end text-sm tabular-nums">
-        {percentOfSection.toFixed(1)}%
+      <span className="text-muted-foreground/70 hidden text-end text-sm tabular-nums @min-[40rem]/breakdown:block">
+        {formatting.formatPercent(percentOfSection / 100, { digits: 1 })}
       </span>
       <span className={`text-foreground ${AMOUNT_CELL} inline-flex items-baseline justify-end`}>
         {negative && value !== 0 ? "-" : ""}
@@ -119,6 +122,7 @@ interface BreakdownTableProps {
   history: ParsedHistoryPoint[];
   currency: string;
   periodLabel: string;
+  isIncomplete?: boolean;
   onSelect: (selected: SelectedCategory) => void;
 }
 
@@ -127,16 +131,30 @@ export function BreakdownTable({
   history,
   currency,
   periodLabel,
+  isIncomplete = false,
   onSelect,
 }: BreakdownTableProps) {
   const { t } = useTranslation();
   const hasLiabilities = data.liabilities.total > 0 || data.liabilities.breakdown.length > 0;
-  const netWorthChange = deriveChange(
-    history.map((point) => point.netWorth),
-    false,
-  );
+  const canCompare = history.length >= 2;
+  const netWorthChange = canCompare
+    ? deriveChange(
+        history.map((point) => point.netWorth),
+        false,
+      )
+    : null;
   const [assetsOpen, setAssetsOpen] = useState(true);
   const [liabilitiesOpen, setLiabilitiesOpen] = useState(true);
+  // CompositionBar is the collapsed state of the Sankey flow diagram —
+  // clicking it expands in place. Nothing is removed; the bar keeps its
+  // at-a-glance job and the diagram adds the structure it can't show.
+  const [flowExpanded, setFlowExpanded] = usePersistentState<boolean>(
+    FLOW_EXPANDED_STORAGE_KEY,
+    false,
+  );
+  const flowToggleLabel = t(
+    flowExpanded ? "insights:networth.flow.hide" : "insights:networth.flow.show",
+  );
 
   return (
     <div className="@container/breakdown min-w-0">
@@ -144,7 +162,7 @@ export function BreakdownTable({
         title={t("insights:networth.breakdown")}
         meta={t("insights:networth.breakdown_table.change_over", { period: periodLabel })}
       >
-        <div className="grid-cols-(--breakdown-columns) @min-[28rem]/breakdown:[--breakdown-fallback-columns:repeat(3,minmax(0,1fr))] @min-[40rem]/breakdown:[--breakdown-fallback-columns:minmax(0,2fr)_4rem_minmax(0,1.5fr)_minmax(0,2fr)] supports-[grid-template-columns:subgrid]:@min-[28rem]/breakdown:[--breakdown-columns:minmax(0,1fr)_minmax(0,max-content)_minmax(0,max-content)] supports-[grid-template-columns:subgrid]:@min-[40rem]/breakdown:[--breakdown-columns:minmax(0,1fr)_max-content_minmax(0,max-content)_minmax(0,max-content)] @min-[40rem]/breakdown:gap-x-4 grid gap-x-3 [--breakdown-columns:var(--breakdown-fallback-columns)] [--breakdown-fallback-columns:repeat(2,minmax(0,1fr))]">
+        <div className="grid grid-cols-(--breakdown-columns) gap-x-3 [--breakdown-columns:var(--breakdown-fallback-columns)] [--breakdown-fallback-columns:repeat(2,minmax(0,1fr))] @min-[28rem]/breakdown:[--breakdown-fallback-columns:repeat(3,minmax(0,1fr))] supports-[grid-template-columns:subgrid]:@min-[28rem]/breakdown:[--breakdown-columns:minmax(0,1fr)_minmax(0,max-content)_minmax(0,max-content)] @min-[40rem]/breakdown:gap-x-4 @min-[40rem]/breakdown:[--breakdown-fallback-columns:minmax(0,2fr)_4rem_minmax(0,1.5fr)_minmax(0,2fr)] supports-[grid-template-columns:subgrid]:@min-[40rem]/breakdown:[--breakdown-columns:minmax(0,1fr)_max-content_minmax(0,max-content)_minmax(0,max-content)]">
           {/* Assets — collapsible */}
           <Collapsible className={SHARED_GRID} open={assetsOpen} onOpenChange={setAssetsOpen}>
             <CollapsibleTrigger className="col-span-full flex min-w-0 flex-wrap items-baseline justify-between gap-x-3 gap-y-1 text-start">
@@ -154,14 +172,41 @@ export function BreakdownTable({
                 />
                 {t("insights:networth.breakdown_table.assets")}
               </span>
-              <span className="text-success min-w-0 text-sm font-semibold tabular-nums [overflow-wrap:anywhere]">
+              <span className="text-success min-w-0 text-sm font-semibold [overflow-wrap:anywhere] tabular-nums">
                 <CompactAmount value={data.assets.total} currency={currency} />
               </span>
             </CollapsibleTrigger>
             <CollapsibleContent className={SHARED_GRID}>
-              {/* Composition — proportion of assets (the rows below are its legend) */}
-              <div className="border-border/60 col-span-full mb-1 mt-2.5 border-b pb-3">
-                <CompositionBar data={data} />
+              {/* Composition bar — click to expand in place into the Sankey flow
+                  diagram (the same category proportions, rotated, with flows
+                  attached). The rows below remain its legend. */}
+              <div className="border-border/60 col-span-full mt-2.5 mb-1 min-w-0 border-b pb-3">
+                <Collapsible open={flowExpanded} onOpenChange={setFlowExpanded}>
+                  <CollapsibleTrigger
+                    className="focus-visible:ring-ring focus-visible:ring-offset-background group flex w-full flex-col gap-1.5 rounded-md text-start outline-none focus-visible:ring-2 focus-visible:ring-offset-2"
+                    aria-label={flowToggleLabel}
+                  >
+                    <CompositionBar data={data} />
+                    <span
+                      className={`${CARD_LABEL} group-hover:text-foreground flex items-center gap-1 transition-colors`}
+                    >
+                      <Icons.ChevronRight
+                        className={`h-3 w-3 transition-transform ${flowExpanded ? "rotate-90" : "rtl:rotate-180"}`}
+                      />
+                      {flowToggleLabel}
+                    </span>
+                  </CollapsibleTrigger>
+                  <CollapsibleContent>
+                    {flowExpanded && (
+                      <NetWorthFlow
+                        data={data}
+                        currency={currency}
+                        isIncomplete={isIncomplete}
+                        onSelect={onSelect}
+                      />
+                    )}
+                  </CollapsibleContent>
+                </Collapsible>
               </div>
 
               {/* Column labels */}
@@ -169,7 +214,7 @@ export function BreakdownTable({
                 <span className={`${CARD_LABEL} ${NAME_CELL}`}>
                   {t("insights:networth.breakdown_table.category")}
                 </span>
-                <span className={`${CARD_LABEL} @min-[40rem]/breakdown:block hidden text-end`}>
+                <span className={`${CARD_LABEL} hidden text-end @min-[40rem]/breakdown:block`}>
                   %
                 </span>
                 <span className={`${CARD_LABEL} min-w-0 text-end [overflow-wrap:anywhere]`}>
@@ -190,7 +235,9 @@ export function BreakdownTable({
                     percentOfSection={
                       data.assets.total > 0 ? (item.value / data.assets.total) * 100 : 0
                     }
-                    change={deriveChange(seriesFor(history, item.category), false)}
+                    change={
+                      canCompare ? deriveChange(seriesFor(history, item.category), false) : null
+                    }
                     currency={currency}
                     onClick={() =>
                       onSelect({
@@ -232,7 +279,7 @@ export function BreakdownTable({
                   />
                   {t("insights:networth.breakdown_table.liabilities")}
                 </span>
-                <span className="text-destructive inline-flex min-w-0 items-baseline justify-end text-sm font-semibold tabular-nums [overflow-wrap:anywhere]">
+                <span className="text-destructive inline-flex min-w-0 items-baseline justify-end text-sm font-semibold [overflow-wrap:anywhere] tabular-nums">
                   -
                   <CompactAmount
                     className="min-w-0"
@@ -258,7 +305,15 @@ export function BreakdownTable({
                             ? (item.value / data.liabilities.total) * 100
                             : 0
                         }
-                        change={deriveChange(series, true)}
+                        change={
+                          series.length >= 2
+                            ? deriveChange(
+                                series,
+                                true,
+                                hadBalanceBefore(history, item.firstValueDate),
+                              )
+                            : null
+                        }
                         currency={currency}
                         onClick={
                           item.assetId
@@ -269,6 +324,7 @@ export function BreakdownTable({
                                   value: item.value,
                                   isLiability: true,
                                   isInvestment: false,
+                                  firstValueDate: item.firstValueDate,
                                   children: [],
                                 })
                             : undefined
@@ -290,9 +346,13 @@ export function BreakdownTable({
               <span className="text-muted-foreground w-3.5 shrink-0 text-center font-normal">
                 =
               </span>
-              {t("insights:networth.breakdown_table.net_worth")}
+              {t(
+                isIncomplete
+                  ? "common:known_subtotal"
+                  : "insights:networth.breakdown_table.net_worth",
+              )}
             </span>
-            <span className="@min-[40rem]/breakdown:block hidden" />
+            <span className="hidden @min-[40rem]/breakdown:block" />
             <span className={`${AMOUNT_CELL} font-bold`}>
               <CompactAmount value={data.netWorth} currency={currency} />
             </span>

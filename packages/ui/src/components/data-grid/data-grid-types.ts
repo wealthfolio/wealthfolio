@@ -1,4 +1,4 @@
-import type { Cell, RowData, TableMeta } from "@tanstack/react-table";
+import type { Cell, CellContext, RowData, TableMeta } from "@tanstack/react-table";
 
 export type Direction = "ltr" | "rtl";
 
@@ -73,6 +73,8 @@ export type CellOpts =
       allowEmpty?: boolean;
       /** Label for the empty option (default: "None") */
       emptyLabel?: string;
+      /** Function to determine if the select is disabled based on row data */
+      isDisabled?: (rowData: unknown) => boolean;
     }
   | {
       variant: "multi-select";
@@ -118,7 +120,23 @@ export type CellOpts =
     }
   | {
       variant: "currency";
+    }
+  | {
+      /**
+       * The column's own `cell` draws the content, inside the grid's cell. It
+       * is given a {@link CustomCellContext}.
+       */
+      variant: "custom";
+      /** Rows whose cell cannot be edited. */
+      isDisabled?: (rowData: unknown) => boolean;
     };
+
+/** What a `custom` cell's renderer is given, beside the table's own context. */
+export interface CustomCellContext<TData> extends CellContext<TData, unknown> {
+  isEditing: boolean;
+  /** Starts or ends the cell's edit, as its editor opening or closing does. */
+  onEditingChange: (editing: boolean) => void;
+}
 
 export interface UpdateCell {
   rowIndex: number;
@@ -128,7 +146,6 @@ export interface UpdateCell {
 
 declare module "@tanstack/react-table" {
   // biome-ignore lint/correctness/noUnusedVariables: TData and TValue are used in the ColumnMeta interface
-  // eslint-disable-next-line @typescript-eslint/no-unused-vars
   interface ColumnMeta<TData extends RowData, TValue> {
     label?: string;
     helpText?: string;
@@ -140,7 +157,6 @@ declare module "@tanstack/react-table" {
   }
 
   // biome-ignore lint/correctness/noUnusedVariables: TData is used in the TableMeta interface
-  // eslint-disable-next-line @typescript-eslint/no-unused-vars
   interface TableMeta<TData extends RowData> {
     dataGridRef?: React.RefObject<HTMLElement | null>;
     cellMapRef?: React.RefObject<Map<string, HTMLDivElement>>;

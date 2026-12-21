@@ -1,3 +1,4 @@
+import { formatActivityFieldName } from "../utils/validation-labels";
 import {
   ColumnDef,
   ColumnFiltersState,
@@ -20,13 +21,19 @@ import { useTranslation } from "react-i18next";
 import { useSettingsContext } from "@/lib/settings-provider";
 import type { Account, ActivityImport } from "@/lib/types";
 import { cn, formatDateTime, toPascalCase } from "@/lib/utils";
-import { useAmountFormatting, type FormattingApi, useDateFormatting } from "@wealthfolio/ui";
+import {
+  useAmountFormatting,
+  type FormattingApi,
+  useDateFormatting,
+  useNumberFormatting,
+} from "@wealthfolio/ui";
 import { Badge } from "@wealthfolio/ui/components/ui/badge";
 import { DataTableColumnHeader } from "@wealthfolio/ui/components/ui/data-table/data-table-column-header";
 import { DataTableFacetedFilterProps } from "@wealthfolio/ui/components/ui/data-table/data-table-faceted-filter";
 import { DataTablePagination } from "@wealthfolio/ui/components/ui/data-table/data-table-pagination";
 import { DataTableToolbar } from "@wealthfolio/ui/components/ui/data-table/data-table-toolbar";
 import { Icons } from "@wealthfolio/ui/components/ui/icons";
+import { Card } from "@wealthfolio/ui/components/ui/card";
 import {
   Table,
   TableBody,
@@ -97,6 +104,7 @@ export const ImportPreviewTable = ({
   const dateFormatting = useDateFormatting();
 
   const { t } = useTranslation();
+  const numbers = useNumberFormatting();
   const { settings } = useSettingsContext();
   const baseCurrency = settings?.baseCurrency ?? "USD";
 
@@ -159,7 +167,7 @@ export const ImportPreviewTable = ({
 
   const table = useReactTable({
     data: activities,
-    columns: getColumns(t, accounts, baseCurrency, amountFormatting, dateFormatting),
+    columns: getColumns(t, accounts, baseCurrency, amountFormatting, dateFormatting, numbers),
     state: {
       sorting,
       columnFilters,
@@ -182,9 +190,9 @@ export const ImportPreviewTable = ({
     <div className="pt-0">
       <div className="space-y-2">
         <DataTableToolbar table={table} searchBy="symbol" filters={filters} />
-        <div className="rounded-md border">
+        <Card className="overflow-clip">
           <Table>
-            <TableHeader className="bg-muted/40">
+            <TableHeader>
               {table.getHeaderGroups().map((headerGroup) => (
                 <TableRow key={headerGroup.id}>
                   {headerGroup.headers.map((header) => (
@@ -243,7 +251,7 @@ export const ImportPreviewTable = ({
               )}
             </TableBody>
           </Table>
-        </div>
+        </Card>
       </div>
 
       <DataTablePagination table={table} />
@@ -277,7 +285,7 @@ const ErrorCell = ({
             <Icons.AlertCircle className="text-destructive h-3.5 w-3.5 shrink-0" />
           </div>
         </TooltipTrigger>
-        <TooltipContent className="max-w-100 flex flex-col gap-2 p-3">
+        <TooltipContent className="flex max-w-100 flex-col gap-2 p-3">
           <ul className="list-disc space-y-1 ps-5 text-sm">
             {errorMessages.map((error, index) => (
               <li key={index}>{error}</li>
@@ -295,6 +303,7 @@ function getColumns(
   baseCurrency: string,
   formatting: Pick<FormattingApi, "formatAmount">,
   dateFormatting: Pick<FormattingApi, "formatDate" | "formatTime">,
+  numbers: Pick<FormattingApi, "formatDecimal">,
 ): ColumnDef<ActivityImport>[] {
   const accountCurrencyLookup = new Map(accounts.map((account) => [account.id, account.currency]));
   return [
@@ -313,12 +322,12 @@ function getColumns(
 
         // Format all errors for tooltip display
         const allErrors = Object.entries(errors).flatMap(([field, fieldErrors]) =>
-          fieldErrors.map((err) => `${field}: ${err}`),
+          fieldErrors.map((err) => `${formatActivityFieldName(field)}: ${err}`),
         );
 
         return isValid ? (
-          <div className="w-15 flex items-center gap-1 text-xs">
-            <div className="text-success-subtle-foreground bg-current/15 flex h-5 w-5 items-center justify-center rounded-full">
+          <div className="flex w-15 items-center gap-1 text-xs">
+            <div className="text-success-subtle-foreground flex h-5 w-5 items-center justify-center rounded-full bg-current/15">
               <Icons.CheckCircle className="h-3.5 w-3.5" />
             </div>
             <span className="text-muted-foreground text-xs">
@@ -330,9 +339,9 @@ function getColumns(
             <Tooltip>
               <TooltipTrigger
                 delay={30}
-                render={<div className="w-15 flex cursor-help items-center gap-1 text-xs" />}
+                render={<div className="flex w-15 cursor-help items-center gap-1 text-xs" />}
               >
-                <div className="text-destructive-subtle-foreground bg-current/15 flex h-5 w-5 items-center justify-center rounded-full">
+                <div className="text-destructive-subtle-foreground flex h-5 w-5 items-center justify-center rounded-full bg-current/15">
                   <Icons.XCircle className="h-3.5 w-3.5" />
                 </div>
                 <span className="text-muted-foreground text-xs">
@@ -516,7 +525,9 @@ function getColumns(
               {activityType === "SPLIT"
                 ? (() => {
                     const ratio = toNumber(unitPrice);
-                    return ratio === undefined ? "-" : `${ratio.toFixed(0)} : 1`;
+                    return ratio === undefined
+                      ? "-"
+                      : `${numbers.formatDecimal(ratio, { maximumFractionDigits: 0 })} : 1`;
                   })()
                 : safeFormatAmount(unitPrice, currency, formatting)}
             </div>

@@ -22,13 +22,13 @@ interface UseActivityGridStateOptions {
   activities: ActivityDetails[];
 }
 
-interface UseActivityGridStateReturn {
+interface UseActivityGridStateReturn<TRow extends LocalTransaction> {
   /** Server-provided transactions normalized with IDs */
-  serverTransactions: ActivityDetails[];
+  serverTransactions: TRow[];
   /** Local state of transactions including drafts and modifications */
-  localTransactions: LocalTransaction[];
+  localTransactions: TRow[];
   /** Update local transactions state */
-  setLocalTransactions: React.Dispatch<React.SetStateAction<LocalTransaction[]>>;
+  setLocalTransactions: React.Dispatch<React.SetStateAction<TRow[]>>;
   /** Set of IDs for transactions that have been modified */
   dirtyTransactionIds: Set<string>;
   /** Update dirty transaction IDs */
@@ -51,19 +51,20 @@ interface UseActivityGridStateReturn {
   markForDeletionBatch: (transactions: { id: string; isNew: boolean }[]) => void;
   /** Clear a transaction from dirty state */
   clearDirty: (id: string) => void;
-  /** Reset all change tracking state */
-  resetChangeState: () => void;
+  /** Reset all change tracking state, keeping the given rows marked as changed */
+  resetChangeState: (keepDirtyIds?: Iterable<string>) => void;
   /** Get current change state snapshot */
   getChangeState: () => TransactionChangeState;
 }
 
 /**
  * Hook to manage activity grid state with optimistic updates
- * Provides reliable change tracking for creates, updates, and deletes
+ * Provides reliable change tracking for creates, updates, and deletes.
+ * Rows passed in already shaped as `TRow` (a LocalTransaction) are kept as they are.
  */
-export const useActivityGridState = ({
+export const useActivityGridState = <TRow extends LocalTransaction = LocalTransaction>({
   activities,
-}: UseActivityGridStateOptions): UseActivityGridStateReturn => {
+}: UseActivityGridStateOptions): UseActivityGridStateReturn<TRow> => {
   // Normalize server transactions to ensure all have valid IDs and extract derived fields
   const serverTransactions = useMemo(
     () =>
@@ -72,14 +73,13 @@ export const useActivityGridState = ({
         const activityWithId =
           trimmedId.length > 0 ? activity : { ...activity, id: generateTempActivityId() };
         // Convert to LocalTransaction to extract derived fields like isExternal from metadata
-        return toLocalTransaction(activityWithId);
+        return toLocalTransaction(activityWithId) as TRow;
       }),
     [activities],
   );
 
   // Local state for transactions displayed in the grid
-  const [localTransactions, setLocalTransactions] =
-    useState<LocalTransaction[]>(serverTransactions);
+  const [localTransactions, setLocalTransactions] = useState<TRow[]>(serverTransactions);
 
   // Track modified transaction IDs
   const [dirtyTransactionIds, setDirtyTransactionIds] = useState<Set<string>>(new Set());
@@ -116,30 +116,27 @@ export const useActivityGridState = ({
         return serverTransactions;
       }
 
-      // Merge: preserve local changes, update non-dirty items from server
-      const merged: LocalTransaction[] = [];
-
-      // First, add all local transactions that need preserving (dirty, new, or pending delete)
-      const preservedIds = new Set<string>();
+      // Merge: preserve local changes, update non-dirty items from server.
+      // An edited row keeps its place among the server's rows, so a refetch
+      // (a payee saved apart from the grid's edits) does not move it.
+      const edited = new Map<string, TRow>();
       for (const local of currentLocal) {
-        if (local.isNew || currentDirtyIds.has(local.id)) {
-          merged.push(local);
-          preservedIds.add(local.id);
-        }
+        if (!local.isNew && currentDirtyIds.has(local.id)) edited.set(local.id, local);
       }
+      const onServer = new Set(serverTransactions.map((server) => server.id));
 
-      // Then, add/update non-dirty items from server (excluding pending deletes)
+      // First the rows only the grid has: new ones, and edited ones the
+      // server no longer returns.
+      const merged: TRow[] = currentLocal.filter(
+        (local) => local.isNew || (edited.has(local.id) && !onServer.has(local.id)),
+      );
+
+      // Then the server's rows in its order (excluding pending deletes), an
+      // edited one as the grid has it.
+      const kept = new Set(merged.map((local) => local.id));
       for (const server of serverTransactions) {
-        if (currentPendingDeleteIds.has(server.id)) {
-          // Skip - marked for deletion
-          continue;
-        }
-        if (preservedIds.has(server.id)) {
-          // Already preserved from local - skip
-          continue;
-        }
-        // This is a non-dirty item - use server version
-        merged.push(server);
+        if (currentPendingDeleteIds.has(server.id) || kept.has(server.id)) continue;
+        merged.push(edited.get(server.id) ?? server);
       }
 
       return merged;
@@ -246,8 +243,8 @@ export const useActivityGridState = ({
   }, []);
 
   // Reset all change tracking state
-  const resetChangeState = useCallback(() => {
-    setDirtyTransactionIds(new Set());
+  const resetChangeState = useCallback((keepDirtyIds?: Iterable<string>) => {
+    setDirtyTransactionIds(new Set(keepDirtyIds));
     setPendingDeleteIds(new Set());
   }, []);
 

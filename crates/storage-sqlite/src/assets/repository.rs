@@ -2,7 +2,6 @@ use async_trait::async_trait;
 use diesel::prelude::*;
 use diesel::r2d2::{self, Pool};
 use diesel::sqlite::SqliteConnection;
-use std::collections::HashSet;
 use std::sync::Arc;
 
 use wealthfolio_core::assets::{Asset, AssetRepositoryTrait, NewAsset, UpdateAssetProfile};
@@ -33,10 +32,13 @@ impl AssetRepository {
     pub fn get_by_id_impl(&self, asset_id: &str) -> Result<Asset> {
         let mut conn = get_connection(&self.pool)?;
 
+        // `get_result`, not `first`: the id is the primary key, and `first`
+        // adds a bound `LIMIT ?` that makes SQLite re-prepare the cached
+        // statement on every call. Import checks call this once per row.
         let result = assets::table
             .select(AssetDB::as_select())
             .find(asset_id)
-            .first::<AssetDB>(&mut conn)
+            .get_result::<AssetDB>(&mut conn)
             .map_err(StorageError::from)?;
 
         Ok(result.into())
@@ -134,39 +136,24 @@ impl AssetRepositoryTrait for AssetRepository {
             asset.validate()?;
         }
         let assets_db: Vec<InsertableAssetDB> = new_assets.into_iter().map(|a| a.into()).collect();
-        let ids: Vec<String> = assets_db.iter().filter_map(|a| a.id.clone()).collect();
-
         self.writer
             .exec_tx(move |tx| -> Result<Vec<Asset>> {
-                let existing_ids: HashSet<String> = assets::table
-                    .filter(assets::id.eq_any(&ids))
-                    .select(assets::id)
-                    .load::<String>(tx.conn())
-                    .map_err(StorageError::from)?
-                    .into_iter()
-                    .collect();
-
-                // INSERT OR IGNORE: skip assets that already exist
+                let mut inserted = Vec::with_capacity(assets_db.len());
                 for asset_db in &assets_db {
-                    diesel::insert_into(assets::table)
+                    let result = diesel::insert_into(assets::table)
                         .values(asset_db)
                         .on_conflict(assets::id)
                         .do_nothing()
-                        .execute(tx.conn())
+                        .returning(AssetDB::as_returning())
+                        .get_result(tx.conn())
+                        .optional()
                         .map_err(StorageError::from)?;
-                }
-
-                // Re-read all to return the full set
-                let results = assets::table
-                    .filter(assets::id.eq_any(&ids))
-                    .load::<AssetDB>(tx.conn())
-                    .map_err(StorageError::from)?;
-                for result in &results {
-                    if !existing_ids.contains(&result.id) {
-                        tx.insert(result)?;
+                    if let Some(result) = result {
+                        tx.insert(&result)?;
+                        inserted.push(result.into());
                     }
                 }
-                Ok(results.into_iter().map(|r| r.into()).collect())
+                Ok(inserted)
             })
             .await
     }
@@ -224,12 +211,11 @@ impl AssetRepositoryTrait for AssetRepository {
                     existing.instrument_symbol.clone()
                 };
 
-                let instrument_exchange_mic_value =
-                    if payload_owned.instrument_exchange_mic.is_some() {
-                        payload_owned.instrument_exchange_mic.clone()
-                    } else {
-                        existing.instrument_exchange_mic.clone()
-                    };
+                // `Some(None)` is an explicit clear.
+                let instrument_exchange_mic_value = payload_owned
+                    .instrument_exchange_mic
+                    .clone()
+                    .unwrap_or_else(|| existing.instrument_exchange_mic.clone());
                 let quote_ccy_value = payload_owned
                     .quote_ccy
                     .clone()
@@ -564,26 +550,28 @@ impl AssetRepositoryTrait for AssetRepository {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::db::{create_pool, get_connection, init, run_migrations, write_actor::spawn_writer};
+    use crate::db::{
+        create_pool, get_connection, init, run_migrations, write_actor::spawn_writer, TestDir,
+    };
     use crate::utils::SQLITE_MAX_PARAMS_CHUNK;
     use diesel::r2d2::ConnectionManager;
     use diesel::sql_query;
     use diesel::sql_types::Text;
     use std::sync::Arc;
-    use tempfile::tempdir;
 
-    fn setup_db() -> (Arc<Pool<ConnectionManager<SqliteConnection>>>, WriteHandle) {
+    fn setup_db() -> (
+        Arc<Pool<ConnectionManager<SqliteConnection>>>,
+        WriteHandle,
+        TestDir,
+    ) {
         std::env::set_var("CONNECT_API_URL", "http://test.local");
-        let app_data = tempdir()
-            .expect("tempdir")
-            .keep()
-            .to_string_lossy()
-            .to_string();
+        let dir = TestDir::new();
+        let app_data = dir.path().to_string_lossy().to_string();
         let db_path = init(&app_data).expect("init db");
         run_migrations(&db_path).expect("migrate db");
         let pool = create_pool(&db_path).expect("create pool");
         let writer = spawn_writer(pool.as_ref().clone()).expect("spawn writer");
-        (pool, writer)
+        (pool, writer, dir)
     }
 
     fn insert_asset(conn: &mut SqliteConnection, asset_id: &str) {
@@ -681,9 +669,58 @@ mod tests {
             .expect("asset active flag")
     }
 
+    /// Callers tell a missing asset from a failed read by the error kind.
+    #[tokio::test]
+    async fn get_by_id_loads_an_asset_and_reports_a_missing_one_as_not_found() {
+        let (pool, writer, _dir) = setup_db();
+        insert_asset(&mut get_connection(&pool).expect("conn"), "asset-1");
+        let repo = AssetRepository::new(pool, writer);
+
+        assert_eq!(repo.get_by_id("asset-1").expect("load asset").id, "asset-1");
+        assert!(matches!(
+            repo.get_by_id("missing"),
+            Err(Error::Database(
+                wealthfolio_core::errors::DatabaseError::NotFound(_)
+            ))
+        ));
+    }
+
+    #[tokio::test]
+    async fn create_batch_returns_only_inserted_assets() {
+        let (pool, writer, _dir) = setup_db();
+        let repo = AssetRepository::new(pool, writer);
+        let new_asset = |id: Option<&str>, symbol: &str, name: &str| NewAsset {
+            id: id.map(str::to_string),
+            name: Some(name.to_string()),
+            instrument_symbol: Some(symbol.to_string()),
+            instrument_type: Some(wealthfolio_core::assets::InstrumentType::Equity),
+            quote_ccy: "USD".to_string(),
+            is_active: true,
+            ..Default::default()
+        };
+        repo.create(new_asset(Some("existing"), "TSTOLD", "User name"))
+            .await
+            .expect("seed existing asset");
+
+        let inserted = repo
+            .create_batch(vec![
+                new_asset(Some("existing"), "TSTOLD", "Broker name"),
+                new_asset(None, "TSTNEW", "New position"),
+            ])
+            .await
+            .expect("insert batch");
+
+        assert_eq!(inserted.len(), 1);
+        assert_eq!(inserted[0].instrument_key.as_deref(), Some("EQUITY:TSTNEW"));
+        let existing = repo.get_by_id("existing").expect("reload existing asset");
+        assert_eq!(existing.name.as_deref(), Some("User name"));
+        let persisted = repo.get_by_id(&inserted[0].id).expect("reload new asset");
+        assert_eq!(persisted.instrument_key, inserted[0].instrument_key);
+    }
+
     #[tokio::test]
     async fn metadata_update_preserves_asset_identity() {
-        let (pool, writer) = setup_db();
+        let (pool, writer, _dir) = setup_db();
         let repo = AssetRepository::new(pool.clone(), writer);
         let mut conn = get_connection(&pool).expect("conn");
         insert_asset(&mut conn, "custom-display");
@@ -719,7 +756,7 @@ mod tests {
 
     #[tokio::test]
     async fn legacy_mic_profile_update_succeeds_when_canonical_twin_exists() {
-        let (pool, writer) = setup_db();
+        let (pool, writer, _dir) = setup_db();
         let repo = AssetRepository::new(pool.clone(), writer);
         let mut conn = get_connection(&pool).expect("conn");
         for (id, mic) in [("legacy", "CXE"), ("canonical", "BCXE")] {
@@ -751,7 +788,7 @@ mod tests {
                     quote_ccy: None,
                     instrument_type: None,
                     instrument_symbol: Some("VWRP".to_string()),
-                    instrument_exchange_mic: Some("CXE".to_string()),
+                    instrument_exchange_mic: Some(Some("CXE".to_string())),
                     provider_config: None,
                     metadata: None,
                 },
@@ -764,8 +801,49 @@ mod tests {
         assert_eq!(updated.instrument_key.as_deref(), Some("EQUITY:VWRP@CXE"));
     }
 
+    #[tokio::test]
+    async fn profile_update_clears_the_exchange_only_when_asked() {
+        let (pool, writer, _dir) = setup_db();
+        let repo = AssetRepository::new(pool.clone(), writer);
+        let mut conn = get_connection(&pool).expect("conn");
+        sql_query(
+            "INSERT INTO assets (
+                id, kind, name, display_code, is_active, quote_mode, quote_ccy,
+                instrument_type, instrument_symbol, instrument_exchange_mic,
+                created_at, updated_at
+             ) VALUES ('oaa1', 'INVESTMENT', 'Power Metals Corp.', 'OAA1', 1, 'MARKET', 'EUR',
+                'EQUITY', 'OAA1', 'XSTU', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)",
+        )
+        .execute(&mut conn)
+        .expect("insert asset");
+        drop(conn);
+        let profile = |instrument_exchange_mic| UpdateAssetProfile {
+            name: Some("Power Metals Corp.".to_string()),
+            display_code: Some("OAA1".to_string()),
+            notes: String::new(),
+            kind: None,
+            quote_mode: None,
+            quote_ccy: Some("USD".to_string()),
+            instrument_type: None,
+            instrument_symbol: Some("OAA1".to_string()),
+            instrument_exchange_mic,
+            provider_config: None,
+            metadata: None,
+        };
+
+        let kept = repo.update_profile("oaa1", profile(None)).await.unwrap();
+        assert_eq!(kept.instrument_key.as_deref(), Some("EQUITY:OAA1@XSTU"));
+
+        let cleared = repo
+            .update_profile("oaa1", profile(Some(None)))
+            .await
+            .unwrap();
+        assert_eq!(cleared.instrument_exchange_mic, None);
+        assert_eq!(cleared.instrument_key.as_deref(), Some("EQUITY:OAA1"));
+    }
+
     async fn cleanup_legacy_metadata_for(metadata: serde_json::Value) -> Option<serde_json::Value> {
-        let (pool, writer) = setup_db();
+        let (pool, writer, _dir) = setup_db();
         let repo = AssetRepository::new(pool.clone(), writer);
         let mut conn = get_connection(&pool).expect("conn");
         insert_asset(&mut conn, "legacy-asset");
@@ -833,7 +911,7 @@ mod tests {
 
     #[tokio::test]
     async fn orphan_cleanup_preserves_non_archived_snapshot_history() {
-        let (pool, writer) = setup_db();
+        let (pool, writer, _dir) = setup_db();
         let repo = AssetRepository::new(pool.clone(), writer);
         let mut conn = get_connection(&pool).expect("conn");
 
@@ -882,7 +960,7 @@ mod tests {
 
     #[tokio::test]
     async fn reactivate_batch_handles_more_than_one_sqlite_chunk() {
-        let (pool, writer) = setup_db();
+        let (pool, writer, _dir) = setup_db();
         let repo = AssetRepository::new(pool.clone(), writer);
         let mut conn = get_connection(&pool).expect("conn");
         let asset_ids: Vec<String> = (0..(SQLITE_MAX_PARAMS_CHUNK * 2 + 1))
@@ -910,7 +988,7 @@ mod tests {
 
     #[tokio::test]
     async fn orphan_cleanup_handles_more_than_one_sqlite_chunk() {
-        let (pool, writer) = setup_db();
+        let (pool, writer, _dir) = setup_db();
         let repo = AssetRepository::new(pool.clone(), writer);
         let mut conn = get_connection(&pool).expect("conn");
         let asset_ids: Vec<String> = (0..(SQLITE_MAX_PARAMS_CHUNK * 2 + 1))

@@ -1,6 +1,9 @@
+// @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("@/adapters", () => ({
+  isTauri: true,
+  isWeb: false,
   loadAddonAsset: vi.fn(),
   logger: { debug: vi.fn(), error: vi.fn(), info: vi.fn(), trace: vi.fn(), warn: vi.fn() },
 }));
@@ -24,7 +27,16 @@ import {
 } from "../type-bridge";
 import { resetAddonSandboxRuntimeAssetsForTest } from "./addon-sandbox-assets";
 import { setAddonLocalizationSnapshot } from "./addon-sandbox-localization";
+import {
+  getAddonExternalUrlConfirmation,
+  mountAddonExternalUrlConfirmationDialog,
+  requestAddonExternalUrlConfirmation,
+  settleAddonExternalUrlConfirmation,
+} from "../addon-external-url-confirm";
+import { mountAddonRedirectListener, startAddonRedirectFlow } from "../addon-redirect-flow";
 import { loadAddonAsset } from "@/adapters";
+import { createAddonHostAPI } from "@/addons/addons-runtime-context";
+import { backendError, BackendError } from "@/lib/backend-error";
 
 const input = {
   addonId: "test-addon",
@@ -80,6 +92,133 @@ function successfulRuntimeFetch() {
 }
 
 describe("AddonIframeManager", () => {
+  it.each(["SECRET_TOO_LARGE", "SECRET_STORE_UNAVAILABLE"])(
+    "preserves the reviewed %s code through secret RPC without private text",
+    async (code) => {
+      const manager = new AddonIframeManager();
+      const postMessage = vi.fn();
+      const error = backendError({ errorCode: code, message: "FAKE-SECRET credential-name" });
+      const runtime = {
+        addonId: input.addonId,
+        api: { secrets: { set: vi.fn().mockRejectedValue(error) } },
+        iframe: { contentWindow: { postMessage } },
+        nonce: "nonce-1",
+      };
+      const internals = manager as unknown as {
+        dispatchMessage: (runtime: unknown, message: unknown) => Promise<void>;
+      };
+      await internals.dispatchMessage(runtime, {
+        type: "api",
+        method: "secrets.set",
+        args: ["test", "dummy"],
+        requestId: "secret-write",
+      });
+      expect(postMessage).toHaveBeenCalledWith(
+        expect.objectContaining({
+          type: "rpcResponse",
+          ok: false,
+          errorCode: code,
+          error: expect.any(String) as unknown,
+        }),
+        "*",
+      );
+      expect(JSON.stringify(postMessage.mock.calls)).not.toContain("FAKE-SECRET");
+      expect(JSON.stringify(postMessage.mock.calls)).not.toContain("credential-name");
+    },
+  );
+
+  it.each([
+    ["desktop", "ADDON_HOST_NOT_APPROVED"],
+    ["web", { code: 400, errorCode: "ADDON_HOST_NOT_APPROVED", message: "Not approved" }],
+  ])(
+    "forwards the unapproved host code from a %s network refusal",
+    async (_platform, rejection) => {
+      const manager = new AddonIframeManager();
+      const postMessage = vi.fn();
+      const runtime = {
+        addonId: input.addonId,
+        api: { network: { request: vi.fn().mockRejectedValue(backendError(rejection)) } },
+        iframe: { contentWindow: { postMessage } },
+        nonce: "nonce-1",
+      };
+      const internals = manager as unknown as {
+        dispatchMessage: (runtime: unknown, message: unknown) => Promise<void>;
+      };
+      await internals.dispatchMessage(runtime, {
+        type: "api",
+        method: "network.request",
+        args: [{ url: "https://api.example.com/v1" }],
+        requestId: "network-refused",
+      });
+      expect(postMessage).toHaveBeenCalledWith(
+        expect.objectContaining({
+          type: "rpcResponse",
+          ok: false,
+          errorCode: "ADDON_HOST_NOT_APPROVED",
+          requestId: "network-refused",
+        }),
+        "*",
+      );
+    },
+  );
+
+  it("lets the sandbox call network.getApprovedHosts", async () => {
+    const manager = new AddonIframeManager();
+    const postMessage = vi.fn();
+    const runtime = {
+      addonId: input.addonId,
+      api: { network: { getApprovedHosts: vi.fn().mockResolvedValue(["api.example.com"]) } },
+      iframe: { contentWindow: { postMessage } },
+      nonce: "nonce-1",
+    };
+    const internals = manager as unknown as {
+      dispatchMessage: (runtime: unknown, message: unknown) => Promise<void>;
+    };
+    await internals.dispatchMessage(runtime, {
+      type: "api",
+      method: "network.getApprovedHosts",
+      args: [],
+      requestId: "approved-hosts",
+    });
+    expect(postMessage).toHaveBeenCalledWith(
+      expect.objectContaining({
+        type: "rpcResponse",
+        ok: true,
+        requestId: "approved-hosts",
+        result: ["api.example.com"],
+      }),
+      "*",
+    );
+  });
+
+  it("does not forward arbitrary errorCode properties", () => {
+    const manager = new AddonIframeManager();
+    const postMessage = vi.fn();
+    const runtime = {
+      addonId: input.addonId,
+      iframe: { contentWindow: { postMessage } },
+      nonce: "nonce-1",
+    };
+    const internals = manager as unknown as {
+      respond: (
+        runtime: unknown,
+        requestId: string,
+        ok: boolean,
+        result: unknown,
+        error: unknown,
+      ) => void;
+    };
+    internals.respond(
+      runtime,
+      "failed",
+      false,
+      undefined,
+      Object.assign(new Error("Local failure"), { errorCode: "PRIVATE-CODE" }),
+    );
+    expect(postMessage.mock.calls[0][0].errorCode).toBeUndefined();
+    internals.respond(runtime, "normalized", false, undefined, new BackendError("PRIVATE-CODE"));
+    expect(postMessage.mock.calls[1][0].errorCode).toBe("internal_error");
+  });
   beforeEach(() => {
     resetAddonSandboxRuntimeAssetsForTest();
   });
@@ -93,6 +232,65 @@ describe("AddonIframeManager", () => {
     document.getElementById("addon-sandbox-parking")?.remove();
     vi.unstubAllGlobals();
   });
+
+  it("generates a secure nonce without randomUUID", async () => {
+    const getRandomValues = vi.fn((bytes: Uint8Array) => bytes.fill(0x12));
+    vi.stubGlobal("crypto", { getRandomValues });
+    const manager = new AddonIframeManager();
+    const starting = manager.startAddon(input);
+    const cancelled = expect(starting).rejects.toMatchObject({ name: "AddonLoadCancelled" });
+    await vi.waitFor(() => expect(document.querySelector("iframe")).not.toBeNull());
+    expect(getNonce(getSandboxFrame())).toBe("12121212-1212-4212-9212-121212121212");
+    expect(getRandomValues).toHaveBeenCalledWith(expect.any(Uint8Array));
+    await manager.stopAllAddons();
+    await cancelled;
+  });
+
+  it.each([undefined, {}])(
+    "creates distinct event subscription IDs without crypto (%j)",
+    async (crypto) => {
+      vi.stubGlobal("crypto", crypto);
+      const manager = new AddonIframeManager();
+      const postMessage = vi.fn();
+      const runtime = {
+        addonId: input.addonId,
+        nonce: "nonce-1",
+        iframe: { contentWindow: { postMessage } },
+        api: { events: { portfolio: { onUpdateStart: vi.fn().mockResolvedValue(vi.fn()) } } },
+        subscriptions: new Map(),
+      };
+      const internals = manager as unknown as {
+        dispatchMessage: (runtime: unknown, message: unknown) => Promise<void>;
+      };
+      for (const requestId of ["first", "second"]) {
+        await internals.dispatchMessage(runtime, {
+          type: "eventSubscribe",
+          method: "events.portfolio.onUpdateStart",
+          requestId,
+        });
+      }
+      expect(runtime.subscriptions.size).toBe(2);
+      expect(postMessage).toHaveBeenCalledTimes(2);
+      expect(postMessage.mock.calls[0][0].result.subscriptionId).not.toBe(
+        postMessage.mock.calls[1][0].result.subscriptionId,
+      );
+    },
+  );
+
+  it.each([undefined, {}])(
+    "does not bootstrap an addon without secure randomness (%j)",
+    async (crypto) => {
+      vi.stubGlobal("crypto", crypto);
+      const fetchMock = vi.fn();
+      vi.stubGlobal("fetch", fetchMock);
+      const manager = new AddonIframeManager();
+      await expect(manager.startAddon(input)).rejects.toThrow("Secure randomness");
+      expect(document.querySelector("iframe")).toBeNull();
+      expect(manager.hasRuntime(input.addonId)).toBe(false);
+      expect(fetchMock).not.toHaveBeenCalled();
+      await manager.stopAllAddons();
+    },
+  );
 
   it("awaits resource cleanup after failed boot before starting a replacement", async () => {
     const manager = new AddonIframeManager();
@@ -129,6 +327,202 @@ describe("AddonIframeManager", () => {
     await manager.stopAllAddons();
     await cancelled;
     expect(onStopped).toHaveBeenCalledTimes(1);
+  });
+
+  it("passes the addon name and only the approved network hosts to the addon host API", async () => {
+    const manager = new AddonIframeManager();
+    const starting = manager.startAddon({
+      ...input,
+      manifest: {
+        ...input.manifest,
+        network: { allowedHosts: ["a.example", "b.example"], approvedHosts: ["a.example"] },
+      },
+    });
+    const cancelled = expect(starting).rejects.toMatchObject({ name: "AddonLoadCancelled" });
+    await vi.waitFor(() => expect(document.querySelector("iframe")).not.toBeNull());
+    expect(createAddonHostAPI).toHaveBeenLastCalledWith("test-addon", undefined, {
+      addonName: "Test Addon",
+      approvedNetworkHosts: ["a.example"],
+    });
+    await manager.stopAllAddons();
+    await cancelled;
+  });
+
+  it("lets an addon open external URLs only while it is loaded and not stopping", async () => {
+    const manager = new AddonIframeManager();
+    const postMessage = vi.fn();
+    const openExternal = vi.fn().mockResolvedValue(undefined);
+    const runtime: {
+      addonId: string;
+      api: unknown;
+      iframe: unknown;
+      isLoaded: boolean;
+      nonce: string;
+      stopPromise?: Promise<void>;
+    } = {
+      addonId: input.addonId,
+      api: { navigation: { openExternal } },
+      iframe: { contentWindow: { postMessage } },
+      isLoaded: false,
+      nonce: "nonce-1",
+    };
+    const internals = manager as unknown as {
+      dispatchMessage: (runtime: unknown, message: unknown) => Promise<void>;
+    };
+    const message = {
+      type: "api",
+      method: "navigation.openExternal",
+      args: ["https://auth.provider.example/"],
+      requestId: "open",
+    };
+    const refused = expect.objectContaining({
+      ok: false,
+      error: expect.stringContaining("only while they are running") as unknown,
+    });
+
+    // While loading, as from enable().
+    await internals.dispatchMessage(runtime, message);
+    expect(openExternal).not.toHaveBeenCalled();
+    expect(postMessage).toHaveBeenLastCalledWith(refused, "*");
+
+    runtime.isLoaded = true;
+    await internals.dispatchMessage(runtime, message);
+    expect(openExternal).toHaveBeenCalledExactlyOnceWith("https://auth.provider.example/");
+    expect(postMessage).toHaveBeenLastCalledWith(expect.objectContaining({ ok: true }), "*");
+
+    // While stopping, as a retry from the disable callback after stopRuntime
+    // declined the pending request.
+    runtime.stopPromise = new Promise<void>(() => undefined);
+    await internals.dispatchMessage(runtime, message);
+    expect(openExternal).toHaveBeenCalledTimes(1);
+    expect(postMessage).toHaveBeenLastCalledWith(refused, "*");
+  });
+
+  it("declines a pending link confirmation only for the addon that stops", async () => {
+    const unmountDialog = mountAddonExternalUrlConfirmationDialog();
+    const otherAddon = requestAddonExternalUrlConfirmation({
+      addonId: "other-addon",
+      addonName: "Other",
+      host: "other.example",
+    });
+    const manager = new AddonIframeManager();
+    const starting = manager.startAddon(input);
+    const cancelled = expect(starting).rejects.toMatchObject({ name: "AddonLoadCancelled" });
+    await vi.waitFor(() => expect(document.querySelector("iframe")).not.toBeNull());
+    await manager.stopAllAddons();
+    await cancelled;
+
+    expect(getAddonExternalUrlConfirmation()?.addonId).toBe("other-addon");
+    settleAddonExternalUrlConfirmation(false);
+    await expect(otherAddon).resolves.toBe(false);
+
+    const second = new AddonIframeManager();
+    const restarting = second.startAddon(input);
+    const restartCancelled = expect(restarting).rejects.toMatchObject({
+      name: "AddonLoadCancelled",
+    });
+    await vi.waitFor(() => expect(document.querySelector("iframe")).not.toBeNull());
+    const ownRequest = requestAddonExternalUrlConfirmation({
+      addonId: input.addonId,
+      addonName: "Test Addon",
+      host: "auth.provider.example",
+    });
+    await second.stopAllAddons();
+    await restartCancelled;
+
+    await expect(ownRequest).resolves.toBe(false);
+    expect(getAddonExternalUrlConfirmation()).toBeNull();
+    unmountDialog();
+  });
+
+  it("lets an addon start a redirect flow only while it is loaded and not stopping", async () => {
+    const manager = new AddonIframeManager();
+    const postMessage = vi.fn();
+    const startRedirectFlow = vi.fn().mockResolvedValue({ state: "s" });
+    const runtime: {
+      addonId: string;
+      api: unknown;
+      iframe: unknown;
+      isLoaded: boolean;
+      nonce: string;
+      stopPromise?: Promise<void>;
+    } = {
+      addonId: input.addonId,
+      api: { navigation: { startRedirectFlow } },
+      iframe: { contentWindow: { postMessage } },
+      isLoaded: false,
+      nonce: "nonce-1",
+    };
+    const internals = manager as unknown as {
+      dispatchMessage: (runtime: unknown, message: unknown) => Promise<void>;
+    };
+    const message = {
+      type: "api",
+      method: "navigation.startRedirectFlow",
+      args: [{ url: "https://auth.provider.example/", state: "state-0123456789abcdef" }],
+      requestId: "flow",
+    };
+    const refused = expect.objectContaining({
+      ok: false,
+      error: expect.stringContaining("only while they are running") as unknown,
+    });
+
+    await internals.dispatchMessage(runtime, message);
+    expect(startRedirectFlow).not.toHaveBeenCalled();
+    expect(postMessage).toHaveBeenLastCalledWith(refused, "*");
+
+    runtime.isLoaded = true;
+    await internals.dispatchMessage(runtime, message);
+    expect(startRedirectFlow).toHaveBeenCalledTimes(1);
+    expect(postMessage).toHaveBeenLastCalledWith(expect.objectContaining({ ok: true }), "*");
+
+    runtime.stopPromise = new Promise<void>(() => undefined);
+    await internals.dispatchMessage(runtime, message);
+    expect(startRedirectFlow).toHaveBeenCalledTimes(1);
+    expect(postMessage).toHaveBeenLastCalledWith(refused, "*");
+  });
+
+  it("cancels a waiting redirect flow only for the addon that stops", async () => {
+    const unmountListener = mountAddonRedirectListener();
+    const outcomes: Record<string, string> = {};
+    const track = (name: string, flow: Promise<unknown>) =>
+      flow.then(
+        () => (outcomes[name] = "resolved"),
+        (error: Error) => (outcomes[name] = error.message),
+      );
+    void track("other", startAddonRedirectFlow("other-addon", "state-0123456789abcdef", "scope"));
+    void track("own", startAddonRedirectFlow(input.addonId, "state-0123456789abcdef", "scope"));
+
+    const manager = new AddonIframeManager();
+    const starting = manager.startAddon(input);
+    const cancelled = expect(starting).rejects.toMatchObject({ name: "AddonLoadCancelled" });
+    await vi.waitFor(() => expect(document.querySelector("iframe")).not.toBeNull());
+    await manager.stopAllAddons();
+    await cancelled;
+
+    await vi.waitFor(() => expect(outcomes.own).toBe("The sign-in was cancelled"));
+    expect(outcomes.other).toBeUndefined();
+    unmountListener();
+    await vi.waitFor(() => expect(outcomes.other).toBe("The sign-in was cancelled"));
+  });
+
+  it("cancels a waiting redirect flow when its addon reloads", async () => {
+    const unmountListener = mountAddonRedirectListener();
+    const flow = startAddonRedirectFlow(input.addonId, "state-0123456789abcdef", "scope");
+    const manager = new AddonIframeManager();
+    const internals = manager as unknown as {
+      resetRuntimeForReload: (runtime: unknown) => Promise<void>;
+    };
+
+    await internals.resetRuntimeForReload({
+      addonId: input.addonId,
+      isLoaded: true,
+      iframe: { style: {} },
+      subscriptions: new Map(),
+    });
+
+    await expect(flow).rejects.toThrow("The sign-in was cancelled");
+    unmountListener();
   });
 
   it("rejects a stale boot before it can touch the current runtime", async () => {
@@ -213,6 +607,31 @@ describe("AddonIframeManager", () => {
       "*",
     );
 
+    await manager.stopAllAddons();
+    await cancelled;
+  });
+
+  it("broadcasts a theme update when the gain and loss colours change", async () => {
+    const manager = new AddonIframeManager();
+    const starting = manager.startAddon(input);
+    const cancelled = expect(starting).rejects.toMatchObject({ name: "AddonLoadCancelled" });
+    await vi.waitFor(() => expect(document.querySelector("iframe")).not.toBeNull());
+
+    const iframe = getSandboxFrame();
+    const postMessage = vi.spyOn(iframe.contentWindow!, "postMessage").mockImplementation(() => {});
+    document.documentElement.setAttribute("data-gain-colors", "red-up");
+
+    await vi.waitFor(() =>
+      expect(postMessage).toHaveBeenCalledWith(
+        expect.objectContaining({
+          theme: expect.objectContaining({ gainColors: "red-up" }),
+          type: "themeUpdate",
+        }),
+        "*",
+      ),
+    );
+
+    document.documentElement.removeAttribute("data-gain-colors");
     await manager.stopAllAddons();
     await cancelled;
   });
@@ -703,6 +1122,35 @@ describe("AddonIframeManager", () => {
           ok: true,
           result,
         }),
+        "*",
+      );
+    },
+  );
+
+  it.each(["assignCategory", "unassignCategory", "setEvent", "upsertBudgetTarget"])(
+    "dispatches explicitly permitted spending.%s calls through the sandbox allowlist",
+    async (method) => {
+      const manager = new AddonIframeManager();
+      const postMessage = vi.fn();
+      const invoke = vi.fn().mockResolvedValue({ saved: true });
+      const runtime = {
+        addonId: input.addonId,
+        api: { spending: { [method]: invoke } },
+        iframe: { contentWindow: { postMessage } },
+        nonce: "nonce-1",
+      };
+      const internals = manager as unknown as {
+        dispatchMessage: (runtime: unknown, message: unknown) => Promise<void>;
+      };
+      await internals.dispatchMessage(runtime, {
+        type: "api",
+        method: `spending.${method}`,
+        args: ["activity", null],
+        requestId: "write",
+      });
+      expect(invoke).toHaveBeenCalledExactlyOnceWith("activity", null);
+      expect(postMessage).toHaveBeenCalledWith(
+        expect.objectContaining({ ok: true, result: { saved: true } }),
         "*",
       );
     },

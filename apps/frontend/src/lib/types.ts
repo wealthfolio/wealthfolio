@@ -1,4 +1,9 @@
-import { importActivitySchema, importMappingSchema, parseConfigSchema } from "@/lib/schemas";
+import {
+  activityChargeSchema,
+  importActivitySchema,
+  importMappingSchema,
+  parseConfigSchema,
+} from "@/lib/schemas";
 import * as z from "zod";
 import type { LoanSetup } from "@/adapters/shared/alternative-assets";
 import {
@@ -7,6 +12,7 @@ import {
   ActivityStatus,
   ActivityType,
   AssetKind,
+  type ExportDataType,
   HoldingType,
   QuoteMode,
   SUBTYPE_DISPLAY_NAMES,
@@ -51,6 +57,33 @@ export type { HoldingCategoryFilterId } from "./constants";
 
 export type { ActivitySubtype } from "./constants";
 
+export type { ExportTarget } from "./constants";
+
+/** Export screen choices; each dataset uses only the options that apply to it. */
+export interface ExportOptions {
+  includeArchived: boolean;
+  /** ISO date (YYYY-MM-DD) of the first dated row to include. */
+  startDate?: string;
+  /** ISO date of the last dated row to include. */
+  endDate?: string;
+}
+
+export type ExportDatasetGroup =
+  | "accounts"
+  | "investments"
+  | "net-worth"
+  | "spending"
+  | "planning"
+  | "organization";
+
+export interface ExportDatasetSummary {
+  dataset: ExportDataType;
+  group: ExportDatasetGroup;
+  /** Rows the file would hold; null for daily histories and holdings. */
+  count: number | null;
+  available: boolean;
+}
+
 export interface PortfolioWithAccounts {
   id: string;
   name: string;
@@ -79,7 +112,6 @@ export interface Account {
   name: string;
   accountType: AccountType;
   group?: string; // Optional
-  balance: number;
   currency: string;
   isDefault: boolean;
   isActive: boolean;
@@ -147,6 +179,8 @@ export interface Activity {
 
   // Metadata
   notes?: string;
+  /** The source's statement text, which the user can edit; `notes` is their own note. */
+  description?: string | null;
   metadata?: Record<string, unknown>;
 
   /**
@@ -227,7 +261,13 @@ export interface ActivityDetails {
   activityType: ActivityType;
   subtype?: string | null;
   status?: ActivityStatus;
-  date: Date;
+  /**
+   * RFC 3339 timestamp in UTC, e.g. `2026-11-30T00:00:00+00:00`. Rows made in
+   * the app use `toISOString()`, so compare instants, not the text.
+   */
+  date: string;
+  /** Original timestamp when a cash row is adapted for editing. */
+  activityDate?: string;
   quantity: string | null;
   unitPrice: string | null;
   amount: string | null;
@@ -236,10 +276,14 @@ export interface ActivityDetails {
   currency: string;
   needsReview: boolean;
   comment?: string;
+  /** The source's statement text; `comment` is the user's note. */
+  description?: string | null;
   fxRate?: string | null;
-  createdAt: Date;
+  /** RFC 3339 timestamp in UTC. */
+  createdAt: string;
   assetId: string;
-  updatedAt: Date;
+  /** RFC 3339 timestamp in UTC. */
+  updatedAt: string;
   accountId: string;
   accountName: string;
   accountCurrency: string;
@@ -268,6 +312,11 @@ export interface ActivityDetails {
   counterpartAmount?: string | null;
   counterpartCurrency?: string | null;
   counterpartFxRate?: string | null;
+  /** A conversion's other row: its asset and units (see conversion-counterpart). */
+  counterpartAssetId?: string | null;
+  counterpartAssetSymbol?: string | null;
+  counterpartQuantity?: string | null;
+  counterpartDate?: string | null;
   subRows?: ActivityDetails[];
   /**
    * The account's cash in `cashBalanceCurrency`, as `cashBalanceScope` says:
@@ -333,6 +382,10 @@ export interface ActivityCreate {
   status?: ActivityStatus;
   needsReview?: boolean;
   comment?: string | null;
+  /** The statement's text. */
+  description?: string | null;
+  /** The other party's name as the source gives it. */
+  payee?: string | null;
   fxRate?: string | number | null;
   metadata?: string | Record<string, unknown>; // Metadata (serialized to JSON string before sending)
 }
@@ -340,7 +393,16 @@ export interface ActivityCreate {
 /**
  * Payload for updating an EXISTING activity.
  */
+export interface ActivitySplitEffect {
+  activityId: string;
+  removedSplits: number;
+  hasRetainedCategoryAssignment: boolean;
+  fingerprint: string;
+}
+
 export interface ActivityUpdate {
+  unlinkTransferPairId?: string;
+  splitReview?: ActivitySplitEffect[];
   id: string;
   accountId: string;
   activityType: string;
@@ -361,6 +423,8 @@ export interface ActivityUpdate {
   status?: ActivityStatus;
   needsReview?: boolean;
   comment?: string | null;
+  /** Omit to keep the stored description; null or "" clears it. */
+  description?: string | null;
   fxRate?: string | number | null;
   metadata?: string | Record<string, unknown>; // Metadata (serialized to JSON string before sending)
 }
@@ -388,6 +452,7 @@ export interface ActivityBulkMutationResult {
 }
 
 export interface InternalTransferPairRequest {
+  splitReview?: ActivitySplitEffect[];
   editedActivityId?: string;
   transferOutId?: string;
   transferInId?: string;
@@ -405,7 +470,19 @@ export interface InternalTransferPairRequest {
    */
   fxRate?: string | number | null;
   notes?: string | null;
+  /** Set on both legs of a new pair; an edit changes `editedActivityId` only. */
+  description?: string | null;
   transferMode?: "cash";
+}
+
+/** Exactly one of `counterpartActivityId` or `counterpartAccountId` names the other side. */
+export interface ConvertToTransferRequest {
+  activityId: string;
+  counterpartActivityId?: string;
+  counterpartAccountId?: string;
+  /** Required when the other account's currency differs from the activity's. */
+  counterpartAmount?: string | number;
+  splitReview?: ActivitySplitEffect[];
 }
 
 export interface InternalTransferPairResponse {
@@ -417,17 +494,73 @@ export interface TransferMatchCandidateRequest {
   activityId: string;
   windowDays?: number;
   limit?: number;
+  /** For an unlinked cash transfer, also suggest the opposite deposit or withdrawal. */
+  includeCashFlows?: boolean;
 }
+
+export type TransferMatchReason =
+  | "same_asset"
+  | "same_quantity"
+  | "same_amount"
+  | "same_currency"
+  | "same_date"
+  | "same_time"
+  | "same_account"
+  | "cash_fx_conversion";
+
+export type TransferMatchWarning =
+  | { code: "dates_differ"; days: number }
+  | { code: "currencies_differ"; source: string; candidate: string }
+  | { code: "prices_differ" }
+  | { code: "another_match" };
 
 export interface TransferMatchCandidate {
   activity: Activity;
   matchKind: "cash" | "security" | "cash_fx_conversion";
+  /** "high" only for a certain match, which the core decides. */
   confidence: "high" | "medium" | "low";
   score: number;
   reasons: string[];
   warnings: string[];
+  /** `reasons` as codes to translate, in the same order. */
+  reasonCodes?: TransferMatchReason[];
+  /** `warnings` as codes to translate, in the same order. */
+  warningCodes?: TransferMatchWarning[];
+}
+
+export type TransferLinkState =
+  | "linked"
+  | "linked_but_marked_external"
+  | "external"
+  | "needs_counterpart"
+  | "broken_link";
+
+/** A posted transfer with no linked other side, and its best candidates. */
+export interface UnlinkedTransfer {
+  activity: Activity;
+  linkState: TransferLinkState;
+  candidates: TransferMatchCandidate[];
+}
+
+/** The Match transfers review, newest first. */
+export interface TransferMatchReview {
+  /** Pairs certain enough to link together; the only candidate is the other side. */
+  certain: UnlinkedTransfer[];
+  /** The rest, each with its best candidates (possibly none). */
+  needsReview: UnlinkedTransfer[];
+}
+
+export interface TransferPairLinkRequest {
+  activityAId: string;
+  activityBId: string;
+}
+
+export interface LinkTransferPairsResult {
+  linked: { transferInId: string; transferOutId: string }[];
+  errors: { index: number; message: string }[];
 }
 export type ActivityImport = z.infer<typeof importActivitySchema>;
+export type ActivityCharge = z.infer<typeof activityChargeSchema>;
 export type ImportMappingData = z.infer<typeof importMappingSchema>;
 export type ParseConfig = z.infer<typeof parseConfigSchema>;
 export type ImportTemplateScope = "SYSTEM" | "USER";
@@ -532,7 +665,7 @@ export interface ParseError {
 /**
  * Result of parsing a CSV file.
  */
-export interface ParsedCsvResult {
+export interface ParsedStatement {
   /** Headers extracted from the CSV */
   headers: string[];
   /** Data rows (each row is an array of string values) */
@@ -543,6 +676,129 @@ export interface ParsedCsvResult {
   errors: ParseError[];
   /** Total number of data rows (excluding headers and skipped rows) */
   rowCount: number;
+  /** Built-in importers (by id) that recognize the file. */
+  detectedImporters?: string[];
+  /**
+   * Set when the file is a typed statement rather than a CSV; the headers and
+   * rows are then a read-only view of its records.
+   */
+  format?: StatementFormat;
+  /** Another export from a built-in importer's source, which it doesn't read. */
+  unsupportedStatement?: UnsupportedStatement;
+  /** A typed statement's accounts in file order; absent for a table. */
+  statementAccounts?: StatementAccount[];
+}
+
+/** A file from a built-in importer's source that the importer doesn't read. */
+export interface UnsupportedStatement {
+  /** The importer's id. */
+  importer: string;
+  /** What the file is, such as `schwabEquityAwards`. */
+  kind: string;
+}
+
+/** An account a typed statement holds transactions for. */
+export interface StatementAccount {
+  /** The account number as the statement writes it. */
+  reference: string;
+  transactionCount: number;
+}
+
+/** Typed statement formats the parse call can report. */
+export type StatementFormat = "ofx";
+
+/** A template's mapping as the statement interpreter reads it. */
+export interface StatementMapping {
+  fieldMappings: Record<string, string | string[] | undefined>;
+  activityMappings: Record<string, string[] | undefined>;
+  symbolMappings: Record<string, string | undefined>;
+  symbolMappingMeta?: Record<
+    string,
+    | {
+        exchangeMic?: string;
+        symbolName?: string;
+        quoteCcy?: string;
+        instrumentType?: string;
+        quoteMode?: string;
+        providerId?: string;
+        providerSymbol?: string;
+      }
+    | undefined
+  >;
+  /** Rows the user left out in the mapping step. */
+  skippedRowIndexes?: readonly number[];
+  /** Transaction-only profiles leave the asset columns unread. */
+  ignoreAssetFields?: boolean;
+}
+
+/** How to read a statement file; the file itself is sent alongside. */
+export interface InterpretStatementRequest {
+  parseConfig: ParseConfig;
+  mapping: StatementMapping;
+  /** The user's IANA timezone; dates without a zone are placed in it. */
+  timezone?: string;
+  /** A built-in importer to read the file with, instead of the mapping. */
+  importer?: string;
+}
+
+/** One row as the statement interpreter read it. Numbers are decimal strings. */
+export interface InterpretedActivity {
+  sourceRow: number;
+  lineNumber: number | null;
+  /** An ISO 8601 UTC instant, or the date cell as written when unread. */
+  date: string;
+  activityType: string | null;
+  subtype: string | null;
+  symbol: string | null;
+  symbolName: string | null;
+  isin: string | null;
+  instrumentType: string | null;
+  exchangeMic: string | null;
+  quoteCcy: string | null;
+  quoteMode: string | null;
+  providerId: string | null;
+  providerSymbol: string | null;
+  quantity: string | null;
+  unitPrice: string | null;
+  amount: string | null;
+  fee: string | null;
+  tax: string | null;
+  fxRate: string | null;
+  /** The row's currency; null when the file gives none. */
+  currency: string | null;
+  /** The statement's account reference, as written. */
+  accountId: string | null;
+  /** The statement's text, as the file gives it; "" when its column is blank. */
+  description: string | null;
+  /** The payee's name, as the file gives it; "" when its column is blank. */
+  payee: string | null;
+  comment: string | null;
+  isExternal: boolean | null;
+  /** The file's own id for the row, scoped to its account; null when it has none. */
+  sourceRecordId: string | null;
+}
+
+export type StatementDiagnostic =
+  | {
+      kind: "skipped";
+      sourceRow: number;
+      reason:
+        | "mappedToSkip"
+        | "skippedByUser"
+        | "cancelsOut"
+        | "combinedIntoSplit"
+        | "pending"
+        | "summaryRow";
+    }
+  | { kind: "unknownType"; sourceRow: number; raw: string }
+  | { kind: "unsupportedInput" }
+  | { kind: "invalidNumber"; sourceRow: number; field: string }
+  /** A record that corrects or deletes an earlier one; it is not applied. */
+  | { kind: "correction"; sourceRow: number; action: string; correctedId: string };
+
+export interface InterpretedStatement {
+  activities: InterpretedActivity[];
+  diagnostics: StatementDiagnostic[];
 }
 
 export interface SymbolSearchResult {
@@ -686,8 +942,19 @@ export interface Instrument {
 }
 
 export interface MonetaryValue {
-  local: number;
-  base: number;
+  local: number | null;
+  base: number | null;
+}
+
+export interface IncompleteHoldingsAccount {
+  accountId: string;
+  status: "pending" | "unavailable";
+  reasonCode: string;
+}
+
+export interface HoldingsListResponse {
+  holdings: Holding[];
+  incompleteAccounts: IncompleteHoldingsAccount[];
 }
 
 export interface Lot {
@@ -789,7 +1056,7 @@ export interface Holding {
   dayChange?: MonetaryValue | null;
   dayChangePct?: number | null;
   prevCloseValue?: MonetaryValue | null;
-  weight: number;
+  weight: number | null;
   asOfDate: string;
   /** Source account IDs for aggregated holdings (portfolio/multi-account scope). Empty for single-account. */
   sourceAccountIds?: string[];
@@ -871,17 +1138,28 @@ export interface Asset {
   updatedAt: string; // ISO date string
 }
 
-/** One row of the custom-logo index (no image bytes). */
-export interface AssetLogoSummary {
-  assetId: string;
+/** The kinds of record that can own an uploaded image. */
+export type EntityImageType = "asset" | "platform" | "account" | "goal" | "payee";
+/** `logo` is a square PNG (assets, platforms, accounts, payees); `cover` a wide JPEG (goals). */
+export type EntityImageRole = "logo" | "cover";
+
+/** Index entry for an uploaded image (no bytes). */
+export interface EntityImageSummary {
+  entityType: EntityImageType;
+  entityId: string;
+  role: EntityImageRole;
+  /** The asset's display code; assets only. */
   displayCode: string | null;
   sha256: string;
   updatedAt: string;
 }
 
-/** A custom logo override for an asset, including the PNG bytes as base64. */
-export interface AssetLogo {
-  assetId: string;
+/** An uploaded image with its bytes as base64. */
+export interface EntityImage {
+  id: string;
+  entityType: EntityImageType;
+  entityId: string;
+  role: EntityImageRole;
   mimeType: string;
   dataBase64: string;
   sha256: string;
@@ -889,10 +1167,6 @@ export interface AssetLogo {
   height: number;
   createdAt: string;
   updatedAt: string;
-}
-
-export interface UpsertAssetLogoInput {
-  dataBase64: string;
 }
 
 export interface Quote {
@@ -935,16 +1209,29 @@ export interface QuoteUpdate {
 
 export interface Settings {
   insightsOverviewLayout?: Record<string, unknown> | null;
+  /** The user's own order of accounts, by id, on this device. */
+  accountOrder?: string[];
   /** Read-only restore state, absent on older backends. */
   restoreReconnectRequired?: boolean;
+  /** Theme ID (palette and shape); absent on older backends, which show Classic. */
+  themeId?: string;
+  /** Gain and loss colours (green-up, red-up, red-up-blue-down), synced across devices;
+   * absent on older backends, which show green up. */
+  gainColors?: string;
+  /** Appearance mode: light, dark or system. */
   theme: string;
   font: string;
+  /** Text size name; absent on older backends, which show the default size. */
+  textSize?: string;
   language: string;
   formattingRegion: string;
   /** Formatting regions for amounts in specific currencies, keyed by currency code. */
   currencyFormattingRegions?: Record<string, string>;
   baseCurrency: string;
+  /** Return method shown across the app; legacy "valueReturn" reads as money-weighted. */
   defaultReturnMetric: "twr" | "irr" | "valueReturn";
+  /** Yearly risk-free rate for the base currency, in percent ("6.5"); missing without one. */
+  riskFreeRatePercent?: string | null;
   timezone: string;
   onboardingCompleted: boolean;
   autoUpdateCheckEnabled: boolean;
@@ -957,8 +1244,6 @@ export interface SettingsContextType {
   isLoading: boolean;
   isError: boolean;
   updateBaseCurrency: (currency: Settings["baseCurrency"]) => Promise<void>;
-  accountsGrouped: boolean;
-  setAccountsGrouped: (value: boolean) => void;
 }
 
 export type GoalType = "retirement" | "education" | "wedding" | "home" | "car" | "custom_save_up";
@@ -987,6 +1272,11 @@ export interface Goal {
   createdAt: string;
   updatedAt: string;
   summaryTargetAmount?: number;
+}
+
+/** Omission keeps the existing deadline; explicit null removes it. */
+export interface GoalUpdate extends Omit<Goal, "targetDate"> {
+  targetDate?: string | null;
 }
 
 export interface NewGoal {
@@ -1044,7 +1334,10 @@ export interface IncomeByAsset {
   kind: AssetKind;
   symbol: string;
   name: string;
+  /** Income of every type. */
   income: number;
+  /** The part of `income` that is dividends. */
+  dividendIncome: number;
 }
 
 export interface IncomeByAccount {
@@ -1077,6 +1370,12 @@ export interface DateRange {
 }
 
 export type TimePeriod = "1D" | "1W" | "1M" | "3M" | "6M" | "YTD" | "1Y" | "5Y" | "ALL";
+
+export interface FxConversionIssue {
+  itemId: string;
+  fromCurrency: string;
+  toCurrency: string;
+}
 
 export type ValuationStatus = "complete" | "partialUnpriced" | "unavailable";
 
@@ -1123,6 +1422,10 @@ export interface AccountValuation {
 }
 
 export interface CurrentAccountValuation {
+  /** Amounts are known subtotals unless complete. */
+  valueStatus?: ValuationStatus;
+  accountValueStatus?: ValuationStatus;
+  missingFx?: FxConversionIssue[];
   accountId: string;
   accountCurrency: string;
   baseCurrency: string;
@@ -1146,6 +1449,9 @@ export interface CurrentValuationSplit {
 }
 
 export interface CurrentValuationSummary {
+  /** Amounts are known subtotals unless complete. */
+  valueStatus?: ValuationStatus;
+  missingFx?: FxConversionIssue[];
   scopeId: string;
   baseCurrency: string;
   cashBalanceBase: number;
@@ -1235,11 +1541,12 @@ export interface ContributionLimit {
   id: string;
   groupName: string;
   contributionYear: number;
+  contributionType?: "employee" | "employer" | null;
   limitAmount: number;
   accountIds?: string | null;
-  contributionType?: "employee" | "employer" | null;
   startDate?: string | null;
   endDate?: string | null;
+  isRecurring?: boolean;
   createdAt?: string;
   updatedAt?: string;
 }
@@ -1258,6 +1565,30 @@ export interface DepositsCalculation {
   byAccount: Record<string, AccountDeposit>;
 }
 
+export type ContributionTreatment =
+  | "counted"
+  | "excludedByUser"
+  | "internalTransfer"
+  | "notExternal";
+
+export interface ContributionActivityDetail {
+  id: string;
+  accountId: string;
+  activityType: string;
+  activityInstant: string;
+  amount: number | null;
+  currency: string;
+  countedAmount: number;
+  treatment: ContributionTreatment;
+  canExclude: boolean;
+}
+
+export interface ContributionLimitDetails {
+  limit: ContributionLimit;
+  calculation: DepositsCalculation;
+  activities: ContributionActivityDetail[];
+}
+
 // Renamed from CumulativeReturn to match Rust struct ReturnData
 export interface ReturnData {
   date: string; // Changed from CumulativeReturn
@@ -1267,16 +1598,66 @@ export interface ReturnData {
 export interface PerformanceResult {
   scope: PerformanceScopeDescriptor;
   period: PerformancePeriod;
-  mode: ReturnMethod;
   returns: PerformanceReturns;
   attribution: PerformanceAttribution;
   risk: PerformanceRisk;
   dataQuality: PerformanceDataQuality;
   basisStatus?: BasisStatus;
   summary?: PerformanceSummary;
-  series: ReturnData[];
   isHoldingsMode?: boolean;
   isMixedTrackingMode?: boolean;
+  /** What the returns are built from. */
+  amounts?: PerformanceAmounts;
+  /** Transfers in the period that withhold the time- and money-weighted returns. */
+  unclassifiedTransfers?: PerformanceUnclassifiedTransfer[];
+}
+
+/** How the money in and out of a period is known. */
+export type PerformanceFlowKnowledge = "confirmed" | "inferred" | "missing";
+
+/** The gain and capital of the accounts of one tracking mode in a mixed scope. */
+export interface PerformanceAmountsPart {
+  tracking: "TRANSACTIONS" | "HOLDINGS";
+  gain: number;
+  capital: number;
+}
+
+/**
+ * The amounts a period's return is built from, in the scope's currency. An
+ * amount that does not apply to the scope, or cannot be known, is missing.
+ */
+export interface PerformanceAmounts {
+  /**
+   * The day the amounts open on, when it is later than the period's start: an
+   * account that earned income before any money was put in is measured from
+   * the close before its first deposit.
+   */
+  startDate?: string | null;
+  startValue?: number | null;
+  /** Deposits and transfers in; purchases in an account that does not track cash. */
+  moneyIn?: number | null;
+  moneyOut?: number | null;
+  gain?: number | null;
+  endValue?: number | null;
+  /** What an ROI divides the gain by: book cost, or a mixed scope's capital. */
+  capital?: number | null;
+  flows: PerformanceFlowKnowledge;
+  /** A mixed scope's transactions accounts and its holdings accounts. */
+  parts?: PerformanceAmountsPart[];
+}
+
+/**
+ * A transfer that is neither matched to another account nor marked external;
+ * it withholds the time- and money-weighted returns of its period.
+ */
+export interface PerformanceUnclassifiedTransfer {
+  activityId: string;
+  accountId: string;
+  date: string;
+  /** Unsigned, in `currency`; missing for a transfer of securities. */
+  amount?: number | null;
+  currency: string;
+  outflow: boolean;
 }
 
 export type PerformanceSummaryProfile = "full" | "summary" | "dashboard";
@@ -1291,8 +1672,6 @@ export interface PerformancePeriod {
   endDate?: string | null;
 }
 
-export type ReturnMethod = "timeWeighted" | "valueReturn" | "symbolPriceBased" | "notApplicable";
-
 export type BasisStatus = "complete" | "partialUnknown" | "unknown" | "notApplicable";
 
 export type PerformanceSummaryBasis = "marketValue" | "bookBasis" | "mixed" | "notApplicable";
@@ -1301,26 +1680,35 @@ export type PerformanceSummaryStatus = "complete" | "unavailable";
 
 export interface PerformanceSummary {
   amount?: number | null;
-  percent?: number | null;
-  method: ReturnMethod;
   basis: PerformanceSummaryBasis;
   quality: PerformanceDataQuality["status"];
   amountStatus: PerformanceSummaryStatus;
-  percentStatus: PerformanceSummaryStatus;
   basisStatus: BasisStatus;
   reasons: string[];
 }
 
-export interface PerformanceReturns {
-  twr?: number | null;
-  annualizedTwr?: number | null;
-  /** Selected-period money-weighted return derived from annualized XIRR. */
-  irr?: number | null;
-  /** Annualized XIRR using dated cash flows. */
-  annualizedIrr?: number | null;
-  valueReturn?: number | null;
-  annualizedValueReturn?: number | null;
+/** One way of measuring return; `period` is missing when the scope cannot support it. */
+export interface PerformanceReturnView {
+  period?: number | null;
+  /** Yearly rate: the same return over a year, from one year of history. ROI has none. */
+  annualized?: number | null;
+  /** Cumulative curve, filled for history requests only. */
+  series?: ReturnData[];
+  unavailableReason?: string | null;
+  /** Stable code of `unavailableReason`, for showing translated text. */
+  unavailableReasonCode?: string | null;
 }
+
+export interface PerformanceReturns {
+  /** Time-weighted: deposits and withdrawals do not move it. */
+  twr: PerformanceReturnView;
+  /** Money-weighted: the internal rate of return on the dated deposits and withdrawals. */
+  moneyWeighted: PerformanceReturnView;
+  /** ROI, gain over the capital put in: holdings accounts over their full history, and mixed scopes. */
+  returnOnCost: PerformanceReturnView;
+}
+
+export type PerformanceReturnViewKey = keyof PerformanceReturns;
 
 export interface PerformanceAttribution {
   contributions: number;
@@ -1334,6 +1722,19 @@ export interface PerformanceAttribution {
   residual: number;
 }
 
+/** Why a risk ratio is missing. */
+export type RiskRatioNote =
+  | "UNDER_A_YEAR"
+  | "INCOMPLETE_HISTORY"
+  | "NO_DRAWDOWN"
+  | "NO_VOLATILITY"
+  | "NO_LOSSES"
+  | "TOTAL_LOSS"
+  /** The risk-free rate is set for the base currency, and the line is in another. */
+  | "OTHER_CURRENCY"
+  /** Sortino with a nonzero risk-free rate: no return fell below its share of it. */
+  | "NONE_BELOW_RISK_FREE";
+
 export interface PerformanceRisk {
   volatility?: number | null;
   maxDrawdown?: number | null;
@@ -1341,6 +1742,20 @@ export interface PerformanceRisk {
   troughDate?: string | null;
   recoveryDate?: string | null;
   drawdownDurationDays?: number | null;
+  /** Yearly time-weighted return over the max drawdown; from one year of history. */
+  calmarRatio?: number | null;
+  /** Yearly time-weighted return less the risk-free rate, over volatility. */
+  sharpeRatio?: number | null;
+  /** Yearly time-weighted return less the risk-free rate, over the downside deviation below each period's share of it. */
+  sortinoRatio?: number | null;
+  /** Yearly risk-free rate set for the base currency when the risk figures were read (0.065 for 6.5%); missing without one. Sharpe and Sortino use it for a line in the base currency. */
+  riskFreeRate?: number | null;
+  /** Why each ratio is missing, when the risk figures were computed. */
+  calmarUnavailableReason?: RiskRatioNote | null;
+  sharpeUnavailableReason?: RiskRatioNote | null;
+  sortinoUnavailableReason?: RiskRatioNote | null;
+  /** Number of returns the risk figures are computed from. */
+  periodCount?: number | null;
 }
 
 export interface PerformanceDataQuality {
@@ -1351,9 +1766,45 @@ export interface PerformanceDataQuality {
 
 export interface PerformanceSummaryScope {
   accountIds: string[];
+  /** A scope of one account in the account's own currency, as its page reports it. */
+  reportingCurrency?: "account";
 }
 
 export type PerformanceSummaryMap = Record<string, PerformanceResult>;
+
+export type RealizedSaleKind =
+  | "SELL"
+  | "BUY"
+  | "TRANSFER_IN"
+  | "OPTION_EXPIRY"
+  | "RETURN_OF_CAPITAL";
+
+/** One activity that closed lots, with the slices it closed added up. */
+export interface RealizedSale {
+  activityId: string;
+  accountId: string;
+  assetId: string;
+  symbol?: string | null;
+  assetName?: string | null;
+  kind: RealizedSaleKind;
+  date: string;
+  quantity: number;
+  /** In the scope's base currency; null when a slice has no known base amount. */
+  costBasis?: number | null;
+  proceeds?: number | null;
+  realizedGain?: number | null;
+  costBasisMethod: string;
+}
+
+export interface RealizedSales {
+  currency: string;
+  /** Newest first. */
+  sales: RealizedSale[];
+  /** Accounts in the scope whose lots come from holdings snapshots, not activities. */
+  holdingsAccountCount: number;
+  /** Accounts whose sales may be missing or out of date, as Holdings reports them. */
+  incompleteAccounts: IncompleteHoldingsAccount[];
+}
 
 export interface NewAsset {
   id?: string;
@@ -1364,6 +1815,8 @@ export interface NewAsset {
   quoteMode: string;
   quoteCcy: string;
   instrumentType?: string;
+  /** Provider quote type (e.g. "MUTUALFUND") that `instrumentType` collapses; classifies the new asset. */
+  instrumentTypeLabel?: string;
   instrumentSymbol?: string;
   instrumentExchangeMic?: string;
   providerId?: string;
@@ -1384,6 +1837,8 @@ export interface ImportAssetCandidate {
   isin?: string;
   providerId?: string;
   providerSymbol?: string;
+  /** Instrument name from the import file, used when no provider names a new asset. */
+  name?: string;
 }
 
 export type ImportAssetPreviewStatus =
@@ -1453,14 +1908,24 @@ export interface UpdateInfo {
   storeUrl?: string;
   changelogUrl?: string;
   screenshots?: string[];
+  /** Set when something other than the app installs updates. */
+  externalUpdateSource?: ExternalUpdateSource | null;
 }
 
-// Platform/Broker type
-export interface Platform {
+/** How updates arrive when the in-app updater must leave them to something else. */
+export type ExternalUpdateSource =
+  | { kind: "packager"; explanation: string }
+  | { kind: "flatpak" }
+  | { kind: "packageManager" };
+
+// Institution/Broker type
+export interface Institution {
   id: string;
   name: string | null;
   url: string;
   externalId: string | null;
+  /** "INSTITUTION" for the user's own, else as Connect sets it. */
+  kind: string;
   logoUrl?: string | null;
 }
 
@@ -1630,10 +2095,12 @@ export interface BreakdownItem {
   category: string;
   /** Display name */
   name: string;
-  /** Value in base currency (positive magnitude) as decimal string */
-  value: string;
+  /** Value in base currency (positive magnitude) */
+  value: number;
   /** Optional: asset ID for individual items */
   assetId?: string;
+  /** First day the item carried a balance (YYYY-MM-DD), when known. */
+  firstValueDate?: string;
   /** Individual items rolled up into this category, for drill-down. */
   children?: BreakdownItem[];
 }
@@ -1642,8 +2109,8 @@ export interface BreakdownItem {
  * Assets section of the balance sheet
  */
 export interface AssetsSection {
-  /** Total assets value in base currency as decimal string */
-  total: string;
+  /** Total assets value in base currency */
+  total: number;
   /** Breakdown by category */
   breakdown: BreakdownItem[];
 }
@@ -1652,8 +2119,8 @@ export interface AssetsSection {
  * Liabilities section of the balance sheet
  */
 export interface LiabilitiesSection {
-  /** Total liabilities value in base currency as decimal string */
-  total: string;
+  /** Total liabilities value in base currency */
+  total: number;
   /** Breakdown by individual liability */
   breakdown: BreakdownItem[];
 }
@@ -1662,14 +2129,17 @@ export interface LiabilitiesSection {
  * Response containing net worth calculation - structured as a balance sheet
  */
 export interface NetWorthResponse {
+  /** Totals and breakdowns are known subtotals unless complete. */
+  valueStatus?: ValuationStatus;
+  missingFx?: FxConversionIssue[];
   /** As-of date for the calculation (ISO format) */
   date: string;
   /** Assets section with total and breakdown */
   assets: AssetsSection;
   /** Liabilities section with total and breakdown */
   liabilities: LiabilitiesSection;
-  /** Net worth (assets - liabilities) as decimal string */
-  netWorth: string;
+  /** Net worth (assets - liabilities) */
+  netWorth: number;
   /** Base currency used for the calculation */
   currency: string;
   /** Oldest valuation date used in the calculation */
@@ -1683,34 +2153,36 @@ export interface NetWorthResponse {
  * Provides component-level breakdown for accurate gain calculation.
  */
 export interface NetWorthHistoryPoint {
+  valueStatus?: ValuationStatus;
+  missingFx?: FxConversionIssue[];
   /** Date of this data point (ISO format) */
   date: string;
 
   // Component values
-  /** Portfolio value from aggregated real-account valuations as decimal string */
-  portfolioValue: string;
-  /** Alternative assets value (properties, vehicles, collectibles, etc.) as decimal string */
-  alternativeAssetsValue: string;
-  /** Total liabilities as decimal string (positive magnitude, subtracted for net worth) */
-  totalLiabilities: string;
+  /** Portfolio value from aggregated real-account valuations */
+  portfolioValue: number;
+  /** Alternative assets value (properties, vehicles, collectibles, etc.) */
+  alternativeAssetsValue: number;
+  /** Total liabilities (positive magnitude, subtracted for net worth) */
+  totalLiabilities: number;
 
   // Totals
-  /** Total assets = portfolio_value + alternative_assets_value as decimal string */
-  totalAssets: string;
-  /** Net worth (assets - liabilities) as decimal string */
-  netWorth: string;
+  /** Total assets = portfolio_value + alternative_assets_value */
+  totalAssets: number;
+  /** Net worth (assets - liabilities) */
+  netWorth: number;
 
   // For gain calculation
-  /** Cumulative net contributions (deposits - withdrawals) from portfolio as decimal string */
-  netContribution: string;
+  /** Cumulative net contributions (deposits - withdrawals) from portfolio */
+  netContribution: number;
 
   /**
-   * Per-category / per-liability values at this date as decimal strings.
+   * Per-category / per-liability values at this date.
    * Keys mirror the point-in-time breakdown: asset category keys (`cash`,
    * `investments`, `properties`, ...) for aggregated asset categories, and the
    * individual liability id (matching `BreakdownItem.assetId`) for each liability.
    */
-  breakdown: Record<string, string>;
+  breakdown: Record<string, number>;
 
   /** Currency */
   currency: string;
@@ -2307,13 +2779,25 @@ export interface AffectedItem {
   route?: string;
 }
 
-/**
- * A single supporting-evidence row for a diagnostic.
- */
+/** Stable engine reason code and raw interpolation values. */
+export interface ActivityReason {
+  code: string;
+  params?: Record<string, string>;
+}
+
+export interface EngineActivityIssue {
+  activityId: string;
+  kind: "REJECTED" | "OVERSOLD" | "MISSING_AMOUNT";
+  message: string;
+  reason?: ActivityReason;
+}
+
+/** A single supporting-evidence row for a diagnostic. */
 export interface Evidence {
   label: string;
   value: string;
   route?: string;
+  activityIssue?: EngineActivityIssue;
 }
 
 /**
@@ -2369,6 +2853,9 @@ export interface HealthDiagnostic {
   level: DiagnosticLevel;
   severity: HealthSeverity;
   code: string;
+  /** Stable copy key; `issue:<code>` reuses the issue's translated title/message. */
+  messageKey?: string;
+  params?: Record<string, unknown>;
   title: string;
   explanation: string;
   impact?: HealthImpact;
@@ -2413,6 +2900,8 @@ export interface HealthStatus {
   issues: HealthIssue[];
   checkedAt: string;
   isStale: boolean;
+  /** Dismissed issues whose data hasn't changed; not in `issues` or `issueCounts`. */
+  dismissedIssues: HealthIssue[];
 }
 
 /**
@@ -2561,6 +3050,8 @@ export interface RetirementOverview {
   requiredCapitalAtGoalAge: number;
   leanRequiredCapitalAtGoalAge?: number | null;
   fatRequiredCapitalAtGoalAge?: number | null;
+  /** What active savings goals plan to add each month, from their own plans. */
+  savingsGoalsMonthlyContribution?: number;
   shortfallAtGoalAge: number;
   surplusAtGoalAge: number;
   fundedThroughAge: number | null;
@@ -2662,11 +3153,17 @@ export interface SaveUpPreviewInputDTO {
 }
 
 export interface SaveUpTrajectoryPointDTO {
+  /** YYYY-MM-DD: today, then each month-end, then the target date. */
   date: string;
   nominal: number;
   optimistic: number;
   pessimistic: number;
   target: number;
+  /**
+   * Balance needed on this date to still reach the target on time with the planned
+   * contribution. Not below zero, or below `nominal` when that is negative.
+   */
+  needed: number;
 }
 
 export interface SaveUpProjectionPointDTO extends SaveUpTrajectoryPointDTO {
@@ -2680,7 +3177,6 @@ export interface SaveUpProjectionPointDTO extends SaveUpTrajectoryPointDTO {
 export type TargetScopeType = "all" | "portfolio" | "account";
 export type TriggerType = "manual" | "threshold";
 export type RebalanceGoal = "nearest_band" | "exact_target";
-export type ScenarioMode = "cash_flow_only" | "sell_to_rebalance" | "hybrid";
 export type DriftStatus = "in_band" | "underweight" | "overweight" | "not_targeted";
 export type RebalanceTo = "nearest_band" | "exact_target";
 
@@ -2821,44 +3317,214 @@ export interface DriftHoldingsReport {
   rows: DriftHoldingRow[];
 }
 
-export type RebalanceWarningKind =
-  | "missing_quote"
-  | "no_buy_candidate"
-  | "tagged_cash"
-  | "unclassified_asset"
-  | "partial_classification"
-  | "constraint_skipped_sell"
-  | "turnover_cap_reached";
+// ── Calculated rebalancing worksheet ─────────────────────────────────────────
 
-export interface RebalanceWarning {
-  kind: RebalanceWarningKind;
-  categoryId: string;
-  message: string;
-}
+export type WorksheetMode = "invest_cash" | "rebalance";
+export type AllocationRule = "current_holding_proportions";
+export type WorksheetDirection = "increase" | "reduce";
+export type WorksheetInputMode = "amount" | "quantity";
+export type UnresolvedReason = "no_recorded_security" | "no_eligible_security" | "no_usable_price";
 
-export interface SuggestedManualTrade {
-  action: string;
+export interface UnresolvedCategoryAmount {
   categoryId: string;
   categoryName: string;
-  assetId?: string | null;
-  accountId?: string | null;
-  holdingId?: string | null;
-  symbol?: string | null;
-  name?: string | null;
-  quantity?: number | null;
-  estimatedPrice?: number | null;
-  estimatedAmount: number;
-  reason: string;
+  amount: number;
+  reason: UnresolvedReason;
 }
 
-export interface RebalancePlan {
-  targetId: string;
+export interface AdjustmentScaling {
+  /** The share of the category gaps the selected cash covers, when it covers less than all. */
+  cashFactor?: number | null;
+  reductionFactor?: number | null;
+  increaseFactor?: number | null;
+}
+
+export interface BelowOneUnitSecurity {
+  assetId: string;
+  symbol: string;
+  /** Signed amount it came to before the quantity was floored. */
+  amount: number;
+}
+
+export interface CalculatedAdjustment {
+  lineId: string;
+  direction: WorksheetDirection;
+  assetId: string;
+  symbol: string;
+  /** Null when several accounts could receive the increase and the user places it. */
+  accountId?: string | null;
+  /** Signed, in base currency. Negative for a reduction. */
+  amount: number;
+  quantity: number;
+  unitPrice: number;
+  isBelowMinimum: boolean;
+}
+
+export interface AccountFundingShortfall {
+  accountId: string;
+  required: number;
+  available: number;
+}
+
+export interface CalculatedAdjustments {
+  mode: WorksheetMode;
+  rule: AllocationRule;
+  adjustments: CalculatedAdjustment[];
+  unresolved: UnresolvedCategoryAmount[];
+  scaling: AdjustmentScaling;
+  remainingCash: number;
+  fundingShortfalls: AccountFundingShortfall[];
+  /** Securities sized below one whole unit. Absent from drafts saved before it existed. */
+  belowOneUnit?: BelowOneUnitSecurity[];
+}
+
+export interface WorksheetCashInput {
+  trackedCashToUse: number;
+  /** Hypothetical cash not recorded anywhere, keyed by the account it would arrive in. */
+  externalContribution: Record<string, number>;
+  /**
+   * Tracked cash each selected account may spend. When present it replaces
+   * `trackedCashToUse`: an account left out spends none, and each account's
+   * funding is checked against its own amount.
+   */
+  trackedCashByAccount?: Record<string, number>;
+}
+
+export interface AllocationWorksheetLineInput {
+  lineId: string;
+  direction: WorksheetDirection;
+  assetId: string;
+  /** Omitted for an indicative portfolio preview before account placement. */
+  accountId?: string;
+  inputMode: WorksheetInputMode;
+  value: number;
+}
+
+export type WorksheetWarningKind =
+  | "stale_quote"
+  | "stale_fx"
+  | "partial_classification"
+  | "unclassified_asset"
+  | "external_contribution"
+  | "below_minimum_line"
+  | "turnover_exceeded"
+  | "avoid_constraint"
+  | "insufficient_funding"
+  | "account_funding"
+  | "cash_unavailable"
+  | "below_one_unit";
+
+/** The figures a warning states. Amounts are in the planning currency. */
+export interface WorksheetWarningFacts {
+  amount?: number;
+  limit?: number;
+  unitPrice?: number;
+  shareBps?: number;
+  limitBps?: number;
+  accountId?: string;
+  /** The date a dated price or rate is from. */
+  asOf?: string;
+  reason?: string;
+}
+
+export interface WorksheetWarning {
+  id: string;
+  kind: WorksheetWarningKind;
+  lineId?: string | null;
+  /** The core's English wording; the worksheet words the facts itself. */
+  message: string;
+  facts?: WorksheetWarningFacts;
+  acknowledgementRequired: boolean;
+}
+
+export interface WorksheetPricingSource {
+  id: string;
+  sourceType: string;
+  value: number;
+  fromCurrency: string;
+  toCurrency: string;
+  timestamp: string;
+  isStale: boolean;
+}
+
+export interface WorksheetCategoryExposure {
+  categoryId: string;
+  categoryName: string;
+  weightBps: number;
+  valueDelta: number;
+  isUnclassified: boolean;
+}
+
+export interface AllocationWorksheetLineResult {
+  lineId: string;
+  direction: WorksheetDirection;
+  assetId: string;
+  accountId: string | null;
+  symbol: string;
+  name: string;
+  inputMode: WorksheetInputMode;
+  inputValue: number;
+  quantity: number;
+  unitPrice: number;
+  estimatedAmount: number;
+  contractMultiplier: number;
+  quoteSource: WorksheetPricingSource;
+  fxSource?: WorksheetPricingSource | null;
+  categoryExposures: WorksheetCategoryExposure[];
+}
+
+export interface WorksheetCategoryResult {
+  categoryId: string;
+  categoryName: string;
+  color: string;
+  targetBps: number;
+  currentValue: number;
+  projectedValue: number;
+  currentBps: number;
+  projectedBps: number;
+  currentDifferenceBps: number;
+  projectedDifferenceBps: number;
+  isCash: boolean;
+  isUnclassified: boolean;
+}
+
+export interface WorksheetSourceRecord {
+  sourceType: string;
+  id: string;
+  version: string;
+  details: string;
+}
+
+/** Where one account stands once the worksheet is applied. A negative `remaining` is funding the account needs. */
+export interface WorksheetAccountFunding {
+  accountId: string;
   availableCash: number;
-  cashUsed: number;
+  externalCash: number;
+  reductionProceeds: number;
+  increases: number;
+  remaining: number;
+}
+
+export interface AllocationWorksheetResult {
+  targetId: string;
+  targetName: string;
+  baseCurrency: string;
+  calculatedAt: string;
+  sourceFingerprint: string;
+  resolvedAccountIds: string[];
+  observedTrackedCash: number;
+  /** What each selected account records, before any amount set for it. */
+  recordedCashByAccount: Record<string, number>;
+  trackedCashToUse: number;
+  externalContribution: number;
+  increaseTotal: number;
+  reductionTotal: number;
   cashRemaining: number;
-  maxDriftBpsBefore: number;
-  maxDriftBpsAfter: number;
-  trades: SuggestedManualTrade[];
-  warnings: RebalanceWarning[];
-  afterBpsByCategory: Record<string, number>;
+  maxDifferenceBpsBefore: number;
+  maxDifferenceBpsAfter: number;
+  lines: AllocationWorksheetLineResult[];
+  categories: WorksheetCategoryResult[];
+  accountFunding: WorksheetAccountFunding[];
+  warnings: WorksheetWarning[];
+  sourceRecords: WorksheetSourceRecord[];
 }

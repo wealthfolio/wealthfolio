@@ -7,15 +7,19 @@ import {
   isAssetBackedIncomeActivity,
   isAssetBackedIncomeSubtype,
   isAssetIdentityRequired,
+  isConversionRow,
+  localizeActivityRowLabel,
   needsImportAssetResolution,
   shouldResolveImportAsset,
   calculateActivityValue,
   calculateActivityCashImpact,
+  editableNote,
   canonicalizeActivitySubtype,
   formatSplitRatio,
   supportsPerformanceBoundary,
 } from "./activity-utils";
 import { ActivityDetails } from "./types";
+import type { TFunction } from "i18next";
 
 describe("Activity Utilities", () => {
   describe("isCashActivity", () => {
@@ -224,16 +228,16 @@ describe("Activity Utilities", () => {
     const createActivity = (overrides: Partial<ActivityDetails> = {}): ActivityDetails => ({
       id: "1",
       activityType: ActivityType.BUY,
-      date: new Date(),
+      date: new Date().toISOString(),
       quantity: "10",
       unitPrice: "100",
       amount: "100",
       fee: "10",
       currency: "USD",
       needsReview: false,
-      createdAt: new Date(),
+      createdAt: new Date().toISOString(),
       assetId: "AAPL",
-      updatedAt: new Date(),
+      updatedAt: new Date().toISOString(),
       accountId: "account1",
       accountName: "Test Account",
       accountCurrency: "USD",
@@ -417,5 +421,55 @@ describe("Activity Utilities", () => {
       expect(formatSplitRatio(0)).toBe("0:1");
       expect(formatSplitRatio(-1)).toBe("0:1");
     });
+  });
+});
+
+describe("conversion rows", () => {
+  const conversion = (subtype: string | null, activityType: string = ActivityType.ADJUSTMENT) =>
+    ({ activityType, subtype: subtype ?? undefined }) as Pick<
+      ActivityDetails,
+      "activityType" | "subtype"
+    >;
+
+  it("are adjustments with a conversion subtype, in any accepted spelling", () => {
+    expect(isConversionRow(conversion(ACTIVITY_SUBTYPES.CONVERSION_OUT))).toBe(true);
+    expect(isConversionRow(conversion("conversion in"))).toBe(true);
+    expect(isConversionRow(conversion(ACTIVITY_SUBTYPES.RETURN_OF_CAPITAL))).toBe(false);
+    expect(isConversionRow(conversion(null))).toBe(false);
+    expect(isConversionRow(conversion(ACTIVITY_SUBTYPES.CONVERSION_OUT, ActivityType.BUY))).toBe(
+      false,
+    );
+  });
+
+  it("name their direction in lists", () => {
+    const t = ((key: string, fallback?: string) => fallback ?? key) as unknown as TFunction;
+    expect(localizeActivityRowLabel(t, conversion(ACTIVITY_SUBTYPES.CONVERSION_IN))).toBe(
+      "Conversion In",
+    );
+    expect(localizeActivityRowLabel(t, conversion(null))).not.toBe("Conversion In");
+  });
+
+  it("need an asset, as core requires", () => {
+    expect(isAssetIdentityRequired(ActivityType.ADJUSTMENT, ACTIVITY_SUBTYPES.CONVERSION_OUT)).toBe(
+      true,
+    );
+    expect(isAssetIdentityRequired(ActivityType.ADJUSTMENT, "conversion-in")).toBe(true);
+  });
+});
+
+describe("editableNote", () => {
+  const description = "CARD TESCO 3021";
+
+  it("is empty only when it repeats the description", () => {
+    expect(editableNote(" CARD TESCO 3021 ", { description })).toBeUndefined();
+    expect(editableNote("Weekly shop", { description })).toBe("Weekly shop");
+    expect(editableNote("Weekly shop", { description: null })).toBe("Weekly shop");
+    expect(editableNote("Weekly shop", undefined)).toBe("Weekly shop");
+    expect(editableNote(null, { description })).toBeNull();
+  });
+
+  it("is kept on a row in a group, whose save can write it to the other side", () => {
+    expect(editableNote(description, { description, sourceGroupId: "pair" })).toBe(description);
+    expect(editableNote(description, { description, sourceGroupId: " " })).toBeUndefined();
   });
 });

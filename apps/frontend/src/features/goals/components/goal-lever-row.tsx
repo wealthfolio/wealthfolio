@@ -1,4 +1,4 @@
-import { MoneyInput } from "@wealthfolio/ui";
+import { MoneyInput, useNumericDraft } from "@wealthfolio/ui";
 import type { ReactNode } from "react";
 import { useId, useRef, useState } from "react";
 
@@ -70,9 +70,11 @@ export function GoalLeverRow({
   const [moneyDraftValue, setMoneyDraftValue] = useState<number | undefined>(undefined);
   const [moneyInputFocused, setMoneyInputFocused] = useState(false);
   const skipNextMoneyCommitRef = useRef(false);
-  const [draftValue, setDraftValue] = useState<string | null>(null);
-  const numberDraftDirtyRef = useRef(false);
-  const displayValue = draftValue ?? format(value);
+  const numberDraft = useNumericDraft(value * inputScale, {
+    acceptPercent: suffix === "%",
+    decimalAliases: true,
+    formatValue: (displayValue) => format(displayValue / inputScale),
+  });
 
   const commitMoneyDraftValue = () => {
     if (skipNextMoneyCommitRef.current) {
@@ -89,34 +91,15 @@ export function GoalLeverRow({
   };
 
   const commitDraftValue = () => {
-    if (!numberDraftDirtyRef.current) {
-      setDraftValue(null);
-      return;
-    }
-    numberDraftDirtyRef.current = false;
-
-    const raw = displayValue.trim();
-    if (!raw) {
-      setDraftValue(null);
-      return;
-    }
-
-    const parsed = parseFloat(raw.replace(",", "."));
-    if (Number.isNaN(parsed)) {
-      setDraftValue(null);
-      return;
-    }
-
-    const next = clampInputValue(parsed);
-    onChange(next);
-    setDraftValue(null);
+    const result = numberDraft.commit();
+    if (result.status === "valid") onChange(clampInputValue(result.value));
   };
 
   return (
     <div className="py-4 first:pt-1 last:pb-1">
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0">
-          <div id={labelId} className="text-foreground text-sm font-semibold leading-tight">
+          <div id={labelId} className="text-foreground text-sm leading-tight font-semibold">
             {label}
           </div>
           {hint && <div className="text-muted-foreground mt-1 text-xs leading-tight">{hint}</div>}
@@ -153,37 +136,15 @@ export function GoalLeverRow({
                   event.currentTarget.blur();
                 }
               }}
-              className="text-foreground dark:bg-input/0 h-auto min-w-0 flex-1 rounded-none border-0 bg-transparent p-0 text-end text-sm tabular-nums shadow-none outline-none ring-0 focus-visible:outline-none"
+              className="text-foreground dark:bg-input/0 h-auto min-w-0 flex-1 rounded-none border-0 bg-transparent p-0 text-end text-sm tabular-nums shadow-none ring-0 outline-none focus-visible:outline-none"
             />
           ) : (
             <input
               type="text"
               aria-labelledby={labelId}
               inputMode={suffix === "%" ? "decimal" : "numeric"}
-              value={displayValue}
-              onFocus={() => {
-                numberDraftDirtyRef.current = false;
-                setDraftValue(format(value));
-              }}
-              onChange={(event) => {
-                const next = event.target.value;
-                if (/^-?\d*([.,]\d*)?$/.test(next)) {
-                  numberDraftDirtyRef.current = true;
-                  setDraftValue(next);
-                }
-              }}
-              onBlur={() => {
-                commitDraftValue();
-              }}
-              onKeyDown={(event) => {
-                if (event.key === "Enter") {
-                  event.currentTarget.blur();
-                }
-                if (event.key === "Escape") {
-                  numberDraftDirtyRef.current = false;
-                  setDraftValue(null);
-                }
-              }}
+              {...numberDraft.inputProps}
+              onBlur={commitDraftValue}
               className="text-foreground w-full min-w-0 bg-transparent text-end text-sm tabular-nums outline-none"
             />
           )}

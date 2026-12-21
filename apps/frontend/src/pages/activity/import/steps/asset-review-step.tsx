@@ -7,7 +7,7 @@ import { getExchangeDisplayName } from "@/lib/constants";
 import { normalizeCurrency } from "@/lib/utils";
 import { Button } from "@wealthfolio/ui/components/ui/button";
 import { Icons } from "@wealthfolio/ui/components/ui/icons";
-import { ProgressIndicator } from "@wealthfolio/ui/components/ui/progress-indicator";
+import { AssetPreviewFeedback } from "../components/asset-preview-feedback";
 import { useCallback, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { ImportAlert } from "../components/import-alert";
@@ -16,6 +16,7 @@ import {
   applyAssetResolution,
   buildImportAssetCandidateFromDraft,
   buildNewAssetFromSearchResult,
+  getUnreviewedAssetCandidates,
 } from "../utils/asset-review-utils";
 import { badgeVariants } from "@wealthfolio/ui";
 import { cn } from "@/lib/utils";
@@ -26,6 +27,25 @@ interface AssetDialogState {
   symbol: string;
   mode: "create" | "edit";
   initialAsset?: Partial<NewAsset>;
+}
+
+/** A manual asset for a row marked custom, under the name the import found for it. */
+function buildCustomAssetDraft(symbol: string, name: string, fallbackCurrency: string): NewAsset {
+  return buildNewAssetFromSearchResult(
+    {
+      symbol,
+      shortName: name,
+      longName: name,
+      exchange: "MANUAL",
+      index: "MANUAL",
+      quoteType: "EQUITY",
+      score: 0,
+      typeDisplay: "Custom Asset",
+      dataSource: "MANUAL",
+      quoteMode: "MANUAL",
+    },
+    fallbackCurrency,
+  );
 }
 
 function buildEditableAssetDraft(
@@ -53,6 +73,7 @@ function buildEditableAssetDraft(
       candidateDraft?.currency ||
       fallbackCurrency,
     instrumentType: item.draft?.instrumentType || candidateDraft?.instrumentType || "EQUITY",
+    instrumentTypeLabel: item.draft?.instrumentTypeLabel,
     instrumentSymbol:
       item.draft?.instrumentSymbol || item.draft?.displayCode || candidateDraft?.symbol,
     instrumentExchangeMic:
@@ -69,7 +90,7 @@ interface NeedsFixingRowProps {
   item: ImportAssetPreviewItem;
   symbol: string;
   symbolName?: string;
-  count: number;
+  countLabel: string;
   onSearch: (item: ImportAssetPreviewItem, result?: SymbolSearchResult) => void;
   onMarkCustom: () => void;
   onCreateAsset: () => void;
@@ -82,7 +103,7 @@ function NeedsFixingRow({
   item,
   symbol,
   symbolName,
-  count,
+  countLabel,
   onSearch,
   onMarkCustom,
   onCreateAsset,
@@ -95,11 +116,11 @@ function NeedsFixingRow({
 
   return (
     <div
-      className="grid grid-cols-[auto_1fr_auto] items-center gap-x-3 gap-y-1.5 px-3 py-3 sm:grid-cols-[12rem_1fr_auto] sm:px-4 sm:py-3.5"
+      className="grid grid-cols-[1fr_auto] items-center gap-x-3 gap-y-1.5 px-3 py-3 sm:grid-cols-[12rem_1fr_auto] sm:px-4 sm:py-3.5"
       data-testid="asset-review-row"
     >
-      {/* Col 1: avatar + symbol + count */}
-      <div className="flex items-center gap-2.5">
+      {/* Col 1: avatar + symbol + count; its own line below sm */}
+      <div className="col-span-full flex items-center gap-2.5 sm:col-span-1">
         <TickerAvatar
           symbol={logoSymbol}
           exchangeMic={item.draft?.instrumentExchangeMic}
@@ -107,17 +128,17 @@ function NeedsFixingRow({
           className="size-7 shrink-0"
         />
         <div className="flex min-w-0 flex-col">
-          <div className="flex items-center gap-1.5">
+          <div className="flex flex-wrap items-center gap-x-1.5 gap-y-1">
             <span className="font-mono text-sm font-bold tracking-tight">{symbol}</span>
             <span className="text-2xs bg-warning-subtle text-warning-subtle-foreground rounded px-1.5 py-0.5 font-semibold">
-              {count}×
+              {countLabel}
             </span>
           </div>
           {symbolName && (
             <span className="text-muted-foreground text-2xs truncate">{symbolName}</span>
           )}
         </div>
-        <Icons.ArrowRight className="text-warning ms-auto h-3.5 w-3.5 shrink-0 rtl:rotate-180" />
+        <Icons.ArrowRight className="text-warning ms-auto hidden h-3.5 w-3.5 shrink-0 sm:block rtl:rotate-180" />
       </div>
 
       {/* Col 2: search input with icon */}
@@ -155,9 +176,9 @@ function NeedsFixingRow({
         </Button>
       </div>
 
-      {/* Errors span all 3 columns */}
+      {/* Errors span all columns */}
       {meaningfulErrors.length > 0 && (
-        <p className="text-2xs text-destructive col-span-3 flex items-start gap-1.5">
+        <p className="text-2xs text-destructive col-span-full flex items-start gap-1.5">
           <Icons.AlertCircle className="mt-0.5 h-3 w-3 shrink-0" />
           {meaningfulErrors.join(" ")}
         </p>
@@ -171,7 +192,7 @@ function NeedsFixingRow({
 interface AutoResolvedRowProps {
   item: ImportAssetPreviewItem;
   symbol: string;
-  count: number;
+  countLabel: string;
   isSuspicious: boolean;
   csvCurrency?: string;
   isSearchOpen: boolean;
@@ -183,7 +204,7 @@ interface AutoResolvedRowProps {
 function AutoResolvedRow({
   item,
   symbol,
-  count,
+  countLabel,
   isSuspicious,
   csvCurrency,
   isSearchOpen,
@@ -203,11 +224,11 @@ function AutoResolvedRow({
 
   return (
     <div
-      className="hover:bg-muted/30 grid grid-cols-[auto_1fr_auto] items-center gap-x-3 gap-y-1.5 px-3 py-3 transition-colors sm:grid-cols-[12rem_1fr_auto] sm:px-4 sm:py-3.5"
+      className="hover:bg-muted/30 grid grid-cols-[1fr_auto] items-center gap-x-3 gap-y-1.5 px-3 py-3 transition-colors sm:grid-cols-[12rem_1fr_auto] sm:px-4 sm:py-3.5"
       data-testid="asset-review-row"
     >
-      {/* Col 1: avatar + symbol + name */}
-      <div className="flex items-center gap-2.5">
+      {/* Col 1: avatar + symbol + name; its own line below sm */}
+      <div className="col-span-full flex items-center gap-2.5 sm:col-span-1">
         <TickerAvatar
           symbol={logoSymbol}
           exchangeMic={asset?.instrumentExchangeMic}
@@ -215,10 +236,10 @@ function AutoResolvedRow({
           className="size-7 shrink-0"
         />
         <div className="flex min-w-0 flex-col">
-          <div className="flex items-center gap-1.5">
+          <div className="flex flex-wrap items-center gap-x-1.5 gap-y-1">
             <span className="font-mono text-sm font-bold tracking-tight">{symbol}</span>
             <span className="text-2xs bg-info-subtle text-info-subtle-foreground rounded px-1.5 py-0.5 font-semibold">
-              {count}×
+              {countLabel}
             </span>
           </div>
           {assetName && (
@@ -238,7 +259,7 @@ function AutoResolvedRow({
       ) : (
         <div className="flex min-w-0 flex-wrap items-center gap-1">
           {item.resolutionSource === "mark_custom" && (
-            <span className="text-2xs border-warning-subtle-border bg-warning-subtle text-warning-subtle-foreground inline-flex items-center gap-1 rounded border px-1.5 py-0.5 font-semibold uppercase tracking-wide">
+            <span className="text-2xs border-warning-subtle-border bg-warning-subtle text-warning-subtle-foreground inline-flex items-center gap-1 rounded border px-1.5 py-0.5 font-semibold tracking-wide uppercase">
               <Icons.Tag className="h-3 w-3 shrink-0" />
               {t("activity:import.assets.custom")}
             </span>
@@ -278,6 +299,10 @@ function AutoResolvedRow({
           variant={isSearchOpen ? "secondary" : "ghost"}
           className="text-2xs h-7 gap-1 px-2"
           onClick={onToggleSearch}
+          // Below sm the button is only its icon
+          aria-label={
+            isSearchOpen ? t("activity:import.assets.cancel") : t("activity:import.assets.remap")
+          }
         >
           <Icons.Search className="h-3 w-3" />
           <span className="hidden sm:inline">
@@ -285,7 +310,13 @@ function AutoResolvedRow({
           </span>
         </Button>
         {!isSearchOpen && (
-          <Button size="sm" variant="ghost" className="text-2xs h-7 gap-1 px-2" onClick={onEdit}>
+          <Button
+            size="sm"
+            variant="ghost"
+            className="text-2xs h-7 gap-1 px-2"
+            onClick={onEdit}
+            aria-label={t("activity:import.assets.edit")}
+          >
             <Icons.Pencil className="h-3 w-3" />
             <span className="hidden sm:inline">{t("activity:import.assets.edit")}</span>
           </Button>
@@ -300,7 +331,7 @@ function AutoResolvedRow({
 interface ReadyAssetRowProps {
   item: ImportAssetPreviewItem;
   symbol: string;
-  count: number;
+  countLabel: string;
   isSearchOpen: boolean;
   onToggleSearch: () => void;
   onSearch: (item: ImportAssetPreviewItem, result?: SymbolSearchResult) => void;
@@ -310,7 +341,7 @@ interface ReadyAssetRowProps {
 function ReadyAssetRow({
   item,
   symbol,
-  count,
+  countLabel,
   isSearchOpen,
   onToggleSearch,
   onSearch,
@@ -328,11 +359,11 @@ function ReadyAssetRow({
 
   return (
     <div
-      className="hover:bg-muted/30 grid grid-cols-[auto_1fr_auto] items-center gap-x-3 gap-y-1.5 px-3 py-3 transition-colors sm:grid-cols-[12rem_1fr_auto] sm:px-4 sm:py-3.5"
+      className="hover:bg-muted/30 grid grid-cols-[1fr_auto] items-center gap-x-3 gap-y-1.5 px-3 py-3 transition-colors sm:grid-cols-[12rem_1fr_auto] sm:px-4 sm:py-3.5"
       data-testid="asset-review-row"
     >
-      {/* Col 1: avatar + symbol + name */}
-      <div className="flex items-center gap-2.5">
+      {/* Col 1: avatar + symbol + name; its own line below sm */}
+      <div className="col-span-full flex items-center gap-2.5 sm:col-span-1">
         <TickerAvatar
           symbol={logoSymbol}
           exchangeMic={asset?.instrumentExchangeMic}
@@ -340,7 +371,7 @@ function ReadyAssetRow({
           className="size-7 shrink-0"
         />
         <div className="flex min-w-0 flex-col">
-          <div className="flex items-center gap-1.5">
+          <div className="flex flex-wrap items-center gap-x-1.5 gap-y-1">
             <span className="font-mono text-sm font-bold tracking-tight">{symbol}</span>
             <span
               className={cn(
@@ -348,7 +379,7 @@ function ReadyAssetRow({
                 "text-2xs rounded px-1.5 font-semibold",
               )}
             >
-              {count}×
+              {countLabel}
             </span>
           </div>
           {assetName && (
@@ -390,6 +421,10 @@ function ReadyAssetRow({
           variant={isSearchOpen ? "secondary" : "ghost"}
           className="text-2xs h-7 gap-1 px-2"
           onClick={onToggleSearch}
+          // Below sm the button is only its icon
+          aria-label={
+            isSearchOpen ? t("activity:import.assets.cancel") : t("activity:import.assets.remap")
+          }
         >
           <Icons.Search className="h-3 w-3" />
           <span className="hidden sm:inline">
@@ -397,7 +432,13 @@ function ReadyAssetRow({
           </span>
         </Button>
         {!isSearchOpen && (
-          <Button size="sm" variant="ghost" className="text-2xs h-7 gap-1 px-2" onClick={onEdit}>
+          <Button
+            size="sm"
+            variant="ghost"
+            className="text-2xs h-7 gap-1 px-2"
+            onClick={onEdit}
+            aria-label={t("activity:import.assets.edit")}
+          >
             <Icons.Pencil className="h-3 w-3" />
             <span className="hidden sm:inline">{t("activity:import.assets.edit")}</span>
           </Button>
@@ -409,10 +450,17 @@ function ReadyAssetRow({
 
 // ─── Main Component ───────────────────────────────────────────────────────────
 
-export function AssetReviewStep() {
+interface AssetReviewStepProps {
+  isHoldingsMode?: boolean;
+}
+
+export function AssetReviewStep({ isHoldingsMode = false }: AssetReviewStepProps) {
   const { state, dispatch, previewAssets } = useImportContext();
   const { t } = useTranslation();
   const { draftActivities, assetPreviewItems, isPreviewingAssets } = state;
+  const countLabelKey = isHoldingsMode
+    ? "activity:import.upload.rows"
+    : "activity:import.assets.transactionCount";
   const [activeSearchKey, setActiveSearchKey] = useState<string | null>(null);
   const [assetDialog, setAssetDialog] = useState<AssetDialogState>({
     open: false,
@@ -518,19 +566,9 @@ export function AssetReviewStep() {
       const candidate = candidateMap.get(item.key);
       const symbol = candidate?.draft.symbol || item.key;
       const fallbackCurrency = candidate?.draft.currency || state.parseConfig.defaultCurrency;
-      const assetDraft = buildNewAssetFromSearchResult(
-        {
-          symbol,
-          shortName: symbol,
-          longName: symbol,
-          exchange: "MANUAL",
-          index: "MANUAL",
-          quoteType: "EQUITY",
-          score: 0,
-          typeDisplay: "Custom Asset",
-          dataSource: "MANUAL",
-          quoteMode: "MANUAL",
-        },
+      const assetDraft = buildCustomAssetDraft(
+        symbol,
+        candidate?.draft.symbolName || item.draft?.name || symbol,
         fallbackCurrency,
       );
       const nextDrafts = applyAssetResolution(draftActivities, item.key, assetDraft, {
@@ -560,19 +598,9 @@ export function AssetReviewStep() {
       const candidate = candidateMap.get(item.key);
       const symbol = candidate?.draft.symbol || item.key;
       const fallbackCurrency = candidate?.draft.currency || state.parseConfig.defaultCurrency;
-      const assetDraft = buildNewAssetFromSearchResult(
-        {
-          symbol,
-          shortName: symbol,
-          longName: symbol,
-          exchange: "MANUAL",
-          index: "MANUAL",
-          quoteType: "EQUITY",
-          score: 0,
-          typeDisplay: "Custom Asset",
-          dataSource: "MANUAL",
-          quoteMode: "MANUAL",
-        },
+      const assetDraft = buildCustomAssetDraft(
+        symbol,
+        candidate?.draft.symbolName || item.draft?.name || symbol,
         fallbackCurrency,
       );
       nextDrafts = applyAssetResolution(nextDrafts, item.key, assetDraft, {
@@ -679,61 +707,53 @@ export function AssetReviewStep() {
     );
   }
 
-  // ── Loading state ────────────────────────────────────────────────────────────
-  if (isPreviewingAssets || (assetPreviewItems.length === 0 && !state.assetPreviewError)) {
-    return (
-      <div className="flex flex-col items-center justify-center py-12">
-        <ProgressIndicator
-          message={t("activity:import.assets.resolvingMessage")}
-          description={t("activity:import.assets.resolvingDescription")}
-          className="border-none shadow-none"
-        />
-      </div>
-    );
-  }
-
-  // ── Error state ──────────────────────────────────────────────────────────────
-  if (state.assetPreviewError) {
-    return (
-      <ImportAlert
-        variant="destructive"
-        title={t("activity:import.assets.previewFailedTitle")}
-        description={state.assetPreviewError}
-      >
-        <div className="mt-3">
-          <Button size="sm" variant="outline" onClick={() => void previewAssets(draftActivities)}>
-            {t("activity:import.assets.retry")}
-          </Button>
-        </div>
-      </ImportAlert>
-    );
-  }
+  const remaining = getUnreviewedAssetCandidates(draftActivities, assetPreviewItems).length;
 
   return (
-    <div className="space-y-4">
+    <fieldset
+      disabled={isPreviewingAssets}
+      className="min-w-0 space-y-4"
+      aria-label={t("activity:import.steps.reviewAssets")}
+    >
+      <AssetPreviewFeedback
+        total={candidateMap.size}
+        remaining={remaining}
+        isChecking={isPreviewingAssets}
+        progress={state.assetPreviewProgress}
+        error={state.assetPreviewError}
+        onRetry={() => {
+          setActiveSearchKey(null);
+          setAssetDialog((current) => ({ ...current, open: false }));
+          void previewAssets(draftActivities, { retry: true });
+        }}
+      />
       {/* ── Summary banner ────────────────────────────────────────────────── */}
-      {needsFixing.length === 0 && autoResolvedItems.length === 0 && (
-        <ImportAlert
-          variant="success"
-          title={t("activity:import.assets.allResolvedTitle")}
-          description={t("activity:import.assets.allResolvedDescription")}
-        />
-      )}
+      {remaining === 0 &&
+        !isPreviewingAssets &&
+        !state.assetPreviewError &&
+        needsFixing.length === 0 &&
+        autoResolvedItems.length === 0 && (
+          <ImportAlert
+            variant="success"
+            title={t("activity:import.assets.allResolvedTitle")}
+            description={t("activity:import.assets.allResolvedDescription")}
+          />
+        )}
 
       {/* ── Needs Fixing section ──────────────────────────────────────────── */}
       {needsFixing.length > 0 && (
         <div className="border-warning-subtle-border bg-warning-subtle overflow-hidden rounded-lg border">
           {/* Section header */}
-          <div className="border-warning-subtle-border bg-warning-subtle flex items-center gap-3 border-b px-4 py-2.5">
-            {/* Left: icon + text — clicking collapses */}
+          <div className="border-warning-subtle-border bg-warning-subtle flex flex-wrap items-center gap-3 border-b px-4 py-2.5 sm:flex-nowrap">
+            {/* Left: icon + text — clicking collapses; a full line below sm */}
             <button
               type="button"
-              className="flex flex-1 items-start gap-2 text-start"
+              className="flex flex-1 basis-full items-start gap-2 text-start sm:basis-0"
               onClick={() => toggleSection("needsFixing")}
             >
               <Icons.AlertTriangle className="text-warning mt-0.5 h-3.5 w-3.5 shrink-0" />
               <div className="flex-1">
-                <span className="text-warning-subtle-foreground text-xs font-semibold uppercase tracking-wider">
+                <span className="text-warning-subtle-foreground text-xs font-semibold tracking-wider uppercase">
                   {t("activity:import.assets.needsFixing")}
                 </span>
                 <p className="text-muted-foreground text-2xs mt-0.5">
@@ -741,8 +761,8 @@ export function AssetReviewStep() {
                 </p>
               </div>
             </button>
-            {/* Right: Mark All Custom + count + chevron */}
-            <div className="flex shrink-0 items-center gap-2">
+            {/* Right: Mark All Custom + count + chevron; below sm, a line under the text */}
+            <div className="ms-5.5 flex flex-1 shrink-0 items-center gap-2 sm:ms-0 sm:flex-none">
               <Button
                 type="button"
                 size="sm"
@@ -758,6 +778,7 @@ export function AssetReviewStep() {
               </span>
               <button
                 type="button"
+                className="ms-auto sm:ms-0"
                 onClick={() => toggleSection("needsFixing")}
                 aria-label={t("activity:import.assets.needsFixing")}
                 aria-expanded={!collapsed.has("needsFixing")}
@@ -783,7 +804,7 @@ export function AssetReviewStep() {
                     item={item}
                     symbol={symbol}
                     symbolName={symbolName}
-                    count={count}
+                    countLabel={t(countLabelKey, { count })}
                     onSearch={handleSearchSelection}
                     onMarkCustom={() => handleMarkCustom(item)}
                     onCreateAsset={() =>
@@ -792,6 +813,9 @@ export function AssetReviewStep() {
                         key: item.key,
                         symbol,
                         mode: "create",
+                        initialAsset: item.draft
+                          ? { ...item.draft, quoteMode: "MANUAL" }
+                          : undefined,
                       })
                     }
                   />
@@ -831,7 +855,7 @@ export function AssetReviewStep() {
               >
                 <Icons.Sparkles className="text-info mt-0.5 h-3.5 w-3.5 shrink-0" />
                 <div className="flex-1">
-                  <span className="text-info-subtle-foreground text-xs font-semibold uppercase tracking-wider">
+                  <span className="text-info-subtle-foreground text-xs font-semibold tracking-wider uppercase">
                     {t("activity:import.assets.newAssets")}
                   </span>
                   <p className="text-muted-foreground text-2xs mt-0.5">
@@ -878,7 +902,7 @@ export function AssetReviewStep() {
                         key={item.key}
                         item={item}
                         symbol={symbol}
-                        count={count}
+                        countLabel={t(countLabelKey, { count })}
                         isSuspicious={isSuspicious}
                         csvCurrency={csvCcy}
                         isSearchOpen={activeSearchKey === item.key}
@@ -919,7 +943,7 @@ export function AssetReviewStep() {
           >
             <Icons.CheckCircle className="text-success mt-0.5 h-3.5 w-3.5 shrink-0" />
             <div className="flex-1">
-              <span className="text-success text-xs font-semibold uppercase tracking-wider">
+              <span className="text-success text-xs font-semibold tracking-wider uppercase">
                 {t("activity:import.assets.existingAssets")}
               </span>
               <p className="text-muted-foreground text-2xs mt-0.5">
@@ -953,7 +977,7 @@ export function AssetReviewStep() {
                     key={item.key}
                     item={item}
                     symbol={symbol}
-                    count={count}
+                    countLabel={t(countLabelKey, { count })}
                     isSearchOpen={activeSearchKey === item.key}
                     onToggleSearch={() =>
                       setActiveSearchKey((cur) => (cur === item.key ? null : item.key))
@@ -1008,7 +1032,7 @@ export function AssetReviewStep() {
             : handleManualCreate(payload))
         }
       />
-    </div>
+    </fieldset>
   );
 }
 

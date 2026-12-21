@@ -1,0 +1,389 @@
+/* @name Classic */
+/* @font font-mono */
+/* Flexoki. Classic is the base theme: every other theme inherits its value for
+   any role it leaves out, so the roles it sets here are the whole contract. */
+:root {
+  /* Base radius - desktop default */
+  --radius: 0.625rem;
+
+  /* Geometry the shared components read (packages/ui). Each is the value the
+     component had before themes, so Classic looks the same. */
+  --button-radius: 9999px;
+  /* Fields, select triggers and toggles (rounded-md). */
+  --control-radius: calc(var(--radius) - 0.125rem);
+  /* Field and default button height. Touch screens never go below 2.75rem
+     (globals.css, --control-size). */
+  --control-height: 2.75rem;
+  --card-radius: var(--radius);
+  --card-bg: var(--card);
+  --card-border: var(--border);
+  --card-shadow: 0 1px 2px 0 rgb(0 0 0 / 0.05);
+  /* Select lists, menus, popovers, hover cards, the command palette; their rows
+     are 0.125rem less round (rounded-xl). */
+  --popup-radius: 1rem;
+  /* Dialogs and alert dialogs on wider screens. */
+  --dialog-radius: var(--radius);
+  --badge-radius: 9999px;
+  /* Segmented controls (AnimatedToggleGroup) and their thumb. */
+  --segmented-radius: 9999px;
+
+  /* Component surfaces the shared components read (packages/ui). Themes change a
+     component's look here, never with rules, so a call site's own classes still
+     win (tailwind-merge drops the token class). Each value is what the class it
+     replaced drew. */
+  /* Buttons: the default (primary) variant's light layer and shadow, the label
+     weight of filled buttons, and the outline and secondary surfaces. */
+  --button-image: none;
+  --button-shadow: 0 0 #0000;
+  /* The primary button's 1px border; its fill stops inside it. */
+  --button-border: transparent;
+  --button-weight: 500;
+  --button-outline-bg: var(--input-bg);
+  --button-outline-border: var(--input);
+  --button-outline-image: none;
+  --button-outline-shadow: 0 1px 2px 0 rgb(0 0 0 / 0.05);
+  --button-outline-hover-bg: var(--accent);
+  --button-secondary-bg: var(--secondary);
+  --button-secondary-border: transparent;
+  --button-secondary-image: none;
+  --button-secondary-shadow: 0 0 #0000;
+  --button-secondary-hover-bg: color-mix(in oklab, var(--secondary) 80%, transparent);
+  /* The destructive variant: a red tint, with no border or shadow. */
+  --button-destructive-bg: var(--destructive-subtle);
+  --button-destructive-foreground: var(--destructive-subtle-foreground);
+  --button-destructive-border: transparent;
+  --button-destructive-shadow: 0 0 #0000;
+  --button-destructive-hover-bg: color-mix(
+    in oklab,
+    var(--destructive-subtle-border) 50%,
+    transparent
+  );
+  /* Fields: border, the text input's resting shadow, and a glow the select
+     trigger and textarea add (none in Classic). */
+  --field-border: var(--input);
+  --field-shadow: 0 1px 2px 0 rgb(0 0 0 / 0.05);
+  --field-glow: 0 0 #0000;
+  /* Switches (default size): track colours, size and thumb. */
+  --switch-on: var(--primary);
+  --switch-off: var(--input);
+  --switch-width: 2.75rem;
+  --switch-height: 1.5rem;
+  --switch-thumb: var(--background);
+  --switch-thumb-size: 1.25rem;
+  --switch-thumb-shadow: 0 10px 15px -3px rgb(0 0 0 / 0.1), 0 4px 6px -4px rgb(0 0 0 / 0.1);
+  /* The segmented control's thumb. */
+  --segmented-thumb: var(--background);
+  --segmented-thumb-image: none;
+  --segmented-thumb-shadow: 0 1px 3px 0 rgb(0 0 0 / 0.1), 0 1px 2px -1px rgb(0 0 0 / 0.1);
+  /* Overlays: dialogs, alert dialogs and sheets; popups (lists, menus, popovers,
+     hover cards). */
+  --overlay-border: var(--border);
+  --overlay-shadow: 0 10px 15px -3px rgb(0 0 0 / 0.1), 0 4px 6px -4px rgb(0 0 0 / 0.1);
+  --sheet-bg: var(--background);
+  --popup-shadow: 0 25px 50px -12px rgb(0 0 0 / 0.25);
+  /* Card titles. */
+  --card-title-size: 1.25rem;
+  --card-title-tracking: -0.025em;
+  --card-title-case: none;
+
+  /* Flexoki Light Theme (HSL numeric components). Classic darkens tx-2, gr
+     and ye from Flexoki so text in them reaches 4.5:1 on every surface
+     (e2e/design-system/colors.spec.ts). */
+  --flexoki-bg: 48 100% 97%;
+  --flexoki-bg-2: 51 59% 95%;
+  --flexoki-ui: 51 21% 88%;
+  --flexoki-ui-2: 50 14% 83%;
+  --flexoki-ui-3: 55 10% 79%;
+  --flexoki-tx: 0 3% 6%;
+  --flexoki-tx-2: 50 3% 36%;
+  --flexoki-tx-3: 49 7% 70%;
+  --flexoki-re: 3 62% 42%;
+  --flexoki-gr: 73 84% 26%;
+  --flexoki-ye: 45 99% 28%;
+  --flexoki-bl: 214 67% 39%;
+
+  /* Shadcn tokens as full HSL colors */
+  --background: hsl(var(--flexoki-bg));
+  --foreground: hsl(var(--flexoki-tx));
+  --card: hsl(var(--flexoki-bg-2));
+  --card-foreground: hsl(var(--flexoki-tx));
+  --popover: hsl(var(--flexoki-bg-2));
+  --popover-foreground: hsl(var(--flexoki-tx));
+  --primary: hsl(var(--flexoki-tx));
+  --primary-foreground: hsl(var(--flexoki-bg));
+  --secondary: hsl(var(--flexoki-ui-2));
+  --secondary-foreground: hsl(var(--flexoki-tx-2));
+  --muted: hsl(var(--flexoki-ui));
+  --muted-foreground: hsl(var(--flexoki-tx-2));
+  --accent: hsl(var(--flexoki-ui));
+  --accent-foreground: hsl(var(--flexoki-tx-2));
+  --destructive: hsl(var(--flexoki-re));
+  --destructive-foreground: hsl(var(--flexoki-bg));
+  --success: hsl(var(--flexoki-gr));
+  --success-foreground: hsl(var(--flexoki-bg));
+  --warning: hsl(var(--flexoki-ye));
+  --warning-foreground: hsl(var(--flexoki-bg));
+  --info: hsl(var(--flexoki-bl));
+  --info-foreground: hsl(var(--flexoki-bg));
+  --border: hsl(var(--flexoki-ui));
+  --input: hsl(var(--flexoki-ui));
+  --input-bg: var(--background);
+  /* Focus indicator colour. Controls draw it as a 2px outline 2px out
+     (focus-visible:outline-solid outline-2 outline-offset-2 outline-ring),
+     which forced-colors mode keeps; it needs 3:1 against the page and cards. */
+  --ring: hsl(var(--flexoki-tx-2));
+
+  /* Charts: Flexoki's hues, calmed. Cyan / green / yellow / orange from the 500s
+     lead and blue / purple / magenta from the 400s follow, each with 40% of its
+     chroma taken out (OKLCH) and lifted a little, so slices and markers stay
+     apart without competing with the heatmap; then base. No red: it reads as a
+     loss. */
+  --chart-1: #659892;
+  --chart-2: #83925b;
+  --chart-3: #b99f64;
+  --chart-4: #bb7b5b;
+  --chart-5: #688daf;
+  --chart-6: #938dba;
+  --chart-7: #c07b9b;
+  --chart-8: #9f9d96;
+  --chart-9: #cecdc3;
+  --chart-stone: #b1aa9a;
+  /* Lines and markers compared side by side (performance comparisons, goal
+     funding, risk scenarios): distinct hues at 3:1 or more on the card, which
+     the area palette above can't give. Flexoki's accents, 600 on paper. */
+  --series-1: #205ea6;
+  --series-2: #a02f6f;
+  --series-3: #24837b;
+  --series-4: #5e409d;
+  --series-5: #66800b;
+  --series-6: #ad8301;
+  --series-7: #bc5215;
+  --series-8: #af3029;
+  /* Spending's main chart (forest) and the Net Worth line (gold, 3:1 on paper). */
+  --spending-accent: hsl(155 32% 26%);
+  --spending-deep: #2a573f;
+  --spending-mid: #71a290;
+  /* The Investments value chart (and an account's); below zero it is always --loss. */
+  --investments: var(--gain);
+  --net-worth: #ad8301;
+
+  /* Sidebar (full hsl colors) */
+  --sidebar: hsl(var(--flexoki-bg));
+  --sidebar-foreground: hsl(var(--flexoki-tx));
+  --sidebar-primary: hsl(var(--flexoki-tx));
+  --sidebar-primary-foreground: hsl(var(--flexoki-bg));
+  --sidebar-accent: hsl(var(--flexoki-ui));
+  --sidebar-accent-foreground: hsl(var(--flexoki-tx-2));
+  --sidebar-border: hsl(var(--flexoki-ui));
+  --sidebar-ring: hsl(var(--flexoki-tx-2));
+
+  /* Liquid glass (the floating navigation): fill, rim, blur, depth, sheen. */
+  --liquid-glass-bg: rgba(255, 255, 255, 0.05);
+  --liquid-glass-border: rgba(255, 255, 255, 0.1);
+  --liquid-glass-blur: blur(5px);
+  --liquid-glass-shadow:
+    inset 0 2px 4px rgba(0, 0, 0, 0.1), inset 0 1px 0 rgba(255, 255, 255, 0.4),
+    inset 0 -1px 0 rgba(0, 0, 0, 0.15), 0 0 2px rgba(255, 255, 255, 0.1);
+  --liquid-glass-sheen: linear-gradient(
+    145deg,
+    rgba(255, 255, 255, 0.2) 0.6%,
+    rgba(255, 255, 255, 0.05) 20.56%,
+    rgba(255, 255, 255, 0) 100%
+  );
+  --liquid-glass-rim: none;
+
+  /* Status surfaces: a pale background with text and border of the same hue,
+     for callouts, banners and pills (bg-warning-subtle
+     text-warning-subtle-foreground border-warning-subtle-border). Status text
+     on a tint of itself (text-warning on bg-warning/10) can't reach 4.5:1. */
+  --success-subtle: var(--color-green-50);
+  --success-subtle-foreground: var(--color-green-700);
+  --success-subtle-border: var(--color-green-200);
+  --warning-subtle: var(--color-yellow-50);
+  --warning-subtle-foreground: var(--color-yellow-800);
+  --warning-subtle-border: var(--color-yellow-200);
+  --destructive-subtle: var(--color-red-50);
+  --destructive-subtle-foreground: var(--color-red-700);
+  --destructive-subtle-border: var(--color-red-200);
+  --info-subtle: var(--color-blue-50);
+  --info-subtle-foreground: var(--color-blue-700);
+  --info-subtle-border: var(--color-blue-200);
+  /* Losses when the Gain and loss colours setting draws them in blue (red up, blue
+     down): a true blue, text on the page and cards, with a subtle surface for
+     badges. Flexoki blue; themes keep it unless they set their own. */
+  --loss-blue: var(--color-blue-600);
+  --loss-blue-subtle: var(--color-blue-50);
+  --loss-blue-subtle-foreground: var(--color-blue-700);
+  --loss-blue-subtle-border: var(--color-blue-200);
+  /* Light caught by the top edge of glass surfaces (status alerts); a theme
+     can set it to transparent. */
+  --surface-highlight: rgb(255 255 255 / 0.35);
+
+  /* Sonner toasts - solid backgrounds for better readability */
+  --toast-bg: var(--popover);
+  --toast-fg: var(--popover-foreground);
+  --toast-border: var(--secondary);
+  --toast-success-bg: var(--success-subtle);
+  --toast-success-fg: var(--success-subtle-foreground);
+  --toast-success-border: var(--success-subtle-border);
+  --toast-error-bg: var(--destructive-subtle);
+  --toast-error-fg: var(--destructive-subtle-foreground);
+  --toast-error-border: var(--destructive-subtle-border);
+  --toast-warning-bg: var(--color-orange-50);
+  --toast-warning-fg: var(--color-orange-700);
+  --toast-warning-border: var(--color-orange-200);
+  --toast-info-bg: var(--info-subtle);
+  --toast-info-fg: var(--info-subtle-foreground);
+  --toast-info-border: var(--info-subtle-border);
+
+  /* Olive palette for retirement-planner income streams.
+     All hues live in the olive / green-yellow band (95–140) so nothing reads as brown.
+     Differentiation comes from L and hue-shifts inside that band.
+     Light mode uses darker L for contrast on cream cards; .dark lifts L for dark cards. */
+  --fi-stream-1: oklch(0.52 0.1 100); /* warm yellow-olive */
+  --fi-stream-2: oklch(0.46 0.09 125); /* mid olive */
+  --fi-stream-3: oklch(0.6 0.07 140); /* sage */
+  --fi-stream-4: oklch(0.56 0.09 110); /* standard olive */
+  --fi-stream-5: oklch(0.5 0.08 135); /* deep cool olive */
+
+  /* When-you-spend heatmap (apps/frontend/src/features/spending). Forest accent
+     in light mode, bright leaf in dark. */
+  --heatmap-accent: oklch(0.4 0.07 150);
+
+  /* Target allocation drift beyond the band, as text on cards: over target
+     (and holdings without a target), under target. */
+  --allocation-over: var(--destructive);
+  --allocation-under: var(--info);
+
+  /* Holdings treemap (composition-chart): gains blend from positive-low through
+     -mid to -high, losses from negative-low through -mid to -high, and each label
+     takes whichever of label-dark and label-light has more contrast. Dark mode
+     draws the tiles at 0.45 over the card. Soft sage and rose, so the treemap
+     tells gains from losses without dominating the page; the middle stop is the
+     midpoint, so each ramp is one straight blend. Labels in Flexoki's ink and
+     paper. A theme that sets low and high sets mid too, or it gets these. The blue
+     ramp draws losses when the Gain and loss colours setting shows them in blue: in
+     light mode the negative ramp turned to --loss-blue's hue in OKLCH, same lightness
+     and chroma; in dark mode Flexoki blue at 50/200/400, as the other two. */
+  --heatmap-positive-low: #e6ecd5;
+  --heatmap-positive-mid: #b8c496;
+  --heatmap-positive-high: #8a9c57;
+  --heatmap-negative-low: #fae2da;
+  --heatmap-negative-mid: #dca89d;
+  --heatmap-negative-high: #bd6f60;
+  --heatmap-blue-low: #dbe9fb;
+  --heatmap-blue-mid: #9bb9df;
+  --heatmap-blue-high: #5b8ac4;
+  --heatmap-label-dark: #100f0f;
+  --heatmap-label-light: #fffcf0;
+
+  /* Spending-module shared chart tokens. --status-warn is the "approaching
+     budget" amber (was #C28B47); --bar-stripe is the diagonal-stripe overlay on
+     budget meters; --chart-cursor is the Recharts hover-cursor tint. */
+  --status-warn: oklch(0.66 0.11 60);
+  --bar-stripe: rgba(255, 255, 255, 0.25);
+  --chart-cursor: rgba(0, 0, 0, 0.04);
+
+  /* Events timeline — fallback tag color when an event type has no user-picked
+     color, plus the "today" marker color. */
+  --event-default: oklch(0.4 0.07 150);
+  --event-today: oklch(0.78 0.13 90);
+}
+
+.dark {
+  /* Flexoki Dark Theme (HSL numeric components). Classic lightens tx-2 and
+     re from Flexoki so text in them reaches 4.5:1 on every surface. */
+  --flexoki-bg: 0 3% 6%;
+  --flexoki-bg-2: 30 4% 11%;
+  --flexoki-ui: 30 3% 15%;
+  --flexoki-ui-2: 40 3% 20%;
+  --flexoki-ui-3: 30 3% 24%;
+  --flexoki-tx: 55 10% 79%;
+  --flexoki-tx-2: 43 3% 60.5%;
+  --flexoki-tx-3: 45 2% 33%;
+  --flexoki-re: 5 61% 58.5%;
+  --flexoki-gr: 72 46% 41%;
+  --flexoki-ye: 45 82% 45%;
+  --flexoki-bl: 210 47% 50%;
+
+  --input: hsl(var(--flexoki-ui-2));
+  --button-outline-bg: color-mix(in oklab, var(--input) 30%, transparent);
+  --button-outline-hover-bg: color-mix(in oklab, var(--input) 50%, transparent);
+
+  /* Dark charts: the leading four from the 400s, the next three from the 300s,
+     with 28% of their chroma taken out. */
+  --chart-1: #5ea49c;
+  --chart-2: #899857;
+  --chart-3: #c5a556;
+  --chart-4: #c87c51;
+  --chart-5: #769ebb;
+  --chart-6: #a59cc4;
+  --chart-7: #d489a7;
+  /* The treemap at 0.45 over the dark card: the light sage and rose blur gains
+     into losses there, so dark takes Flexoki green and red at 50, 200 and 400. */
+  --heatmap-positive-low: #edeecf;
+  --heatmap-positive-mid: #bec97e;
+  --heatmap-positive-high: #879a39;
+  --heatmap-negative-low: #ffe1d5;
+  --heatmap-negative-mid: #f89a8a;
+  --heatmap-negative-high: #d14d41;
+  --heatmap-blue-low: var(--color-blue-50);
+  --heatmap-blue-mid: var(--color-blue-200);
+  --heatmap-blue-high: var(--color-blue-400);
+  --chart-8: #9f9d96;
+  --chart-9: #878580;
+  --chart-stone: hsl(49 8% 60%);
+  /* Series in Flexoki's 400 shades, as its dark theme uses them. */
+  --series-1: #4385be;
+  --series-2: #ce5d97;
+  --series-3: #3aa99f;
+  --series-4: #8b7ec8;
+  --series-5: #879a39;
+  --series-6: #d0a215;
+  --series-7: #da702c;
+  --series-8: #d14d41;
+  /* Spending lifted for the dark card, as chart-1 is; Net Worth in Flexoki's gold. */
+  --spending-accent: hsl(156 28% 44%);
+  --spending-deep: hsl(156 28% 44%);
+  --spending-mid: #2a573f;
+  --investments: var(--gain);
+  --net-worth: #d0a215;
+
+  --success-subtle: var(--color-green-950);
+  --success-subtle-foreground: var(--color-green-200);
+  --success-subtle-border: var(--color-green-800);
+  --warning-subtle: var(--color-yellow-950);
+  --warning-subtle-foreground: var(--color-yellow-200);
+  --warning-subtle-border: var(--color-yellow-800);
+  --destructive-subtle: var(--color-red-950);
+  --destructive-subtle-foreground: var(--color-red-200);
+  --destructive-subtle-border: var(--color-red-800);
+  --info-subtle: var(--color-blue-950);
+  --info-subtle-foreground: var(--color-blue-200);
+  --info-subtle-border: var(--color-blue-800);
+  /* Blue 400 reads 4.1:1 on the dark card; 300 passes. */
+  --loss-blue: var(--color-blue-300);
+  --loss-blue-subtle: var(--color-blue-950);
+  --loss-blue-subtle-foreground: var(--color-blue-200);
+  --loss-blue-subtle-border: var(--color-blue-800);
+  --surface-highlight: rgb(255 255 255 / 0.03);
+
+  --toast-warning-bg: var(--color-orange-950);
+  --toast-warning-fg: var(--color-orange-200);
+  --toast-warning-border: var(--color-orange-800);
+
+  --fi-stream-1: oklch(0.78 0.11 100);
+  --fi-stream-2: oklch(0.72 0.1 125);
+  --fi-stream-3: oklch(0.82 0.07 140);
+  --fi-stream-4: oklch(0.75 0.09 110);
+  --fi-stream-5: oklch(0.7 0.09 135);
+  --heatmap-accent: oklch(0.78 0.13 150);
+  --status-warn: oklch(0.78 0.13 70);
+  --bar-stripe: rgba(0, 0, 0, 0.25);
+  --chart-cursor: rgba(255, 255, 255, 0.06);
+  --event-default: oklch(0.78 0.13 150);
+  --event-today: oklch(0.85 0.16 90);
+  /* The info fill read 4.1:1 as under-target drift text on the dark card;
+     its pale text colour passes. */
+  --allocation-under: var(--info-subtle-foreground);
+}

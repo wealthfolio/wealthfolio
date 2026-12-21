@@ -2,7 +2,9 @@
 import type { SpendCategory, SpendCategoryKind } from "@wealthfolio/addon-sdk";
 import type {
   CategorizationRule,
+  CategorizationRunSummary,
   NewCategorizationRule,
+  RulePreview,
   UpdateCategorizationRule,
 } from "@/features/spending/types/rule";
 import type { SpendingSettings } from "@/features/spending/types";
@@ -57,6 +59,33 @@ export const createCategorizationRule = async (
   }
 };
 
+/** What a rule not yet saved would match among the spending transactions. */
+export const previewCategorizationRule = async (
+  rule: NewCategorizationRule,
+): Promise<RulePreview> => {
+  try {
+    return await invoke<RulePreview>("preview_categorization_rule", { rule });
+  } catch (e) {
+    logger.error("Error previewing categorization rule.");
+    throw e;
+  }
+};
+
+/**
+ * What each of these rules not yet saved would match, in their order, from
+ * one read of the spending transactions. Counts only: no example rows.
+ */
+export const previewCategorizationRuleCounts = async (
+  rules: NewCategorizationRule[],
+): Promise<RulePreview[]> => {
+  try {
+    return await invoke<RulePreview[]>("preview_categorization_rule_counts", { rules });
+  } catch (e) {
+    logger.error("Error previewing categorization rules.");
+    throw e;
+  }
+};
+
 export const updateCategorizationRule = async (
   id: string,
   patch: UpdateCategorizationRule,
@@ -97,6 +126,19 @@ export const deleteCategorizationRule = async (id: string): Promise<void> => {
 export const rerunCategorizationRules = async (onlyUncategorized: boolean): Promise<number> => {
   try {
     return await invoke<number>("rerun_categorization_rules", { onlyUncategorized });
+  } catch (e) {
+    logger.error("Error re-running categorization rules.");
+    throw e;
+  }
+};
+
+export const rerunCategorizationRulesDetailed = async (
+  onlyUncategorized: boolean,
+): Promise<CategorizationRunSummary> => {
+  try {
+    return await invoke<CategorizationRunSummary>("rerun_categorization_rules_detailed", {
+      onlyUncategorized,
+    });
   } catch (e) {
     logger.error("Error re-running categorization rules.");
     throw e;

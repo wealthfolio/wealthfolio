@@ -9,6 +9,7 @@ export type {
   CellSelectOption,
   CellValidationState,
   ContextMenuState,
+  CustomCellContext,
   DataGridCellProps,
   DateFilterOperator,
   Direction,

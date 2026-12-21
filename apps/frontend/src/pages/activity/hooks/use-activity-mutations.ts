@@ -1,4 +1,11 @@
+import i18n from "i18next";
 import {
+  isActivityEditCancelled,
+  useActivitySplitReview,
+  useInternalTransferPairSplitReview,
+} from "@/features/spending/components/activity-split-review-provider";
+import {
+  convertToInternalTransfer,
   createActivity,
   deleteActivity,
   linkTransferActivities,
@@ -16,19 +23,23 @@ import {
   ActivityCreate,
   ActivityDetails,
   ActivityUpdate,
+  ConvertToTransferRequest,
   InternalTransferPairRequest,
   InternalTransferPairResponse,
 } from "@/lib/types";
+import { chargeLinesForCopy } from "@/lib/activity-charges";
 import { isSecuritiesTransfer } from "@/lib/activity-utils";
 import { ActivityType, InstrumentType } from "@/lib/constants";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { NewActivityFormValues } from "../components/forms/schemas";
-import { buildSameAccountFxDuplicate } from "../utils/duplicate-fx-transfer";
+import { useDuplicateActivity } from "./use-duplicate-activity";
 
 export function useActivityMutations(
   onSuccess?: (activity: { accountId?: string | null }) => void,
 ) {
+  const reviewEdits = useActivitySplitReview();
+  const reviewPair = useInternalTransferPairSplitReview();
   const queryClient = useQueryClient();
 
   const buildActivityAssetInput = ({
@@ -99,9 +110,10 @@ export function useActivityMutations(
       queryClient.invalidateQueries();
       if (onSuccess) onSuccess(activity);
     },
-    onError: (error: string) => {
+    onError: (error: string | Error) => {
+      if (isActivityEditCancelled(error)) return;
       logger.error(`Error ${action} activity: ${String(error)}`);
-      toast.error(`Failed ${action} activity`, {
+      toast.error(i18n.t(`common:notifications.activity_failed_${action}`), {
         description: String(error),
       });
     },
@@ -191,7 +203,9 @@ export function useActivityMutations(
   });
 
   const updateActivityMutation = useMutation({
-    mutationFn: async (data: NewActivityFormValues & { id: string }) => {
+    mutationFn: async (
+      data: NewActivityFormValues & { id: string; unlinkTransferPairId?: string },
+    ) => {
       // Extract asset-related fields from form data
       const {
         assetId,
@@ -277,7 +291,8 @@ export function useActivityMutations(
         metadata: metadata ? JSON.stringify(metadata) : undefined,
       };
       // Backend handles quote creation for MANUAL pricing mode
-      const result = await updateActivity(updatePayload);
+      const [reviewed] = await reviewEdits([updatePayload]);
+      const result = await updateActivity(reviewed);
 
       if (!result || typeof result !== "object" || !("id" in result)) {
         throw new Error("Failed updating activity");
@@ -303,14 +318,30 @@ export function useActivityMutations(
       linkTransferActivities(activityAId, activityBId),
     onSuccess: () => {
       queryClient.invalidateQueries();
-      toast.success("Transfers linked", {
-        description: "The two activities are now paired as an internal transfer.",
+      toast.success(i18n.t("common:notifications.transfers_linked"), {
+        description: i18n.t("common:notifications.transfers_linked_description"),
       });
     },
     onError: (error: string) => {
+      if (isActivityEditCancelled(error)) return;
       logger.error(`Error linking transfers: ${String(error)}`);
-      toast.error("Failed to link transfers", {
+      toast.error(i18n.t("common:notifications.failed_to_link_transfers"), {
         description: String(error),
+      });
+    },
+  });
+
+  // Links a transfer with a plain deposit or withdrawal, which becomes its other side.
+  const convertToTransferMutation = useMutation({
+    mutationFn: (request: ConvertToTransferRequest) => convertToInternalTransfer(request),
+    onSuccess: () => {
+      queryClient.invalidateQueries();
+      toast.success(i18n.t("activity:transfer_match.convert_success"));
+    },
+    onError: (error: unknown) => {
+      logger.error(`Error converting to a transfer: ${String(error)}`);
+      toast.error(i18n.t("activity:transfer_match.convert_error"), {
+        description: error instanceof Error ? error.message : String(error),
       });
     },
   });
@@ -320,31 +351,20 @@ export function useActivityMutations(
       unlinkTransferActivities(activityAId, activityBId),
     onSuccess: () => {
       queryClient.invalidateQueries();
-      toast.success("Transfers unlinked", {
-        description: "The two activities are external transfers again.",
+      toast.success(i18n.t("common:notifications.transfers_unlinked"), {
+        description: i18n.t("common:notifications.transfers_unlinked_description"),
       });
     },
     onError: (error: string) => {
+      if (isActivityEditCancelled(error)) return;
       logger.error(`Error unlinking transfers: ${String(error)}`);
-      toast.error("Failed to unlink transfers", {
+      toast.error(i18n.t("common:notifications.failed_to_unlink_transfers"), {
         description: String(error),
       });
     },
   });
 
-  const duplicateActivity = async (activityToDuplicate: ActivityDetails) => {
-    const exchange = await buildSameAccountFxDuplicate(activityToDuplicate);
-    if (exchange) {
-      const result = await saveActivities({ creates: exchange });
-      if (result.errors.length)
-        throw new Error(result.errors.map((error) => error.message).join("; "));
-      const duplicated = result.created.find(
-        (leg) => leg.activityType === activityToDuplicate.activityType,
-      );
-      if (!duplicated || result.created.length !== 2)
-        throw new Error("Failed duplicating transfer pair.");
-      return duplicated;
-    }
+  const buildSingleCopy = (activityToDuplicate: ActivityDetails): ActivityCreate => {
     const {
       id: _id,
       createdAt: _createdAt,
@@ -375,9 +395,11 @@ export function useActivityMutations(
       supportsBoundary && typeof flow?.is_external === "boolean"
         ? { flow: { is_external: flow.is_external } }
         : undefined;
+    const chargeLines = chargeLinesForCopy(activityToDuplicate);
+    const metadata =
+      boundaryMetadata || chargeLines ? { ...boundaryMetadata, ...chargeLines } : undefined;
 
-    // For duplicating, use nested asset object
-    const createPayload: ActivityCreate = {
+    return {
       idempotencyKey: generateId("manual-duplicate"),
       accountId: restOfActivityData.accountId,
       activityType: restOfActivityData.activityType,
@@ -391,7 +413,8 @@ export function useActivityMutations(
       fxRate: restOfActivityData.fxRate ?? undefined,
       activityDate: new Date(),
       comment,
-      metadata: boundaryMetadata,
+      description: activityToDuplicate.description,
+      metadata,
       asset: buildAssetResolutionInput({
         id: _assetId,
         symbol: assetSymbol,
@@ -400,12 +423,12 @@ export function useActivityMutations(
         instrumentType: activityToDuplicate.instrumentType,
       }),
     };
-
-    return await createActivity(createPayload);
   };
 
-  const duplicateActivityMutation = useMutation({
-    mutationFn: duplicateActivity,
+  const duplicateActivityMutation = useDuplicateActivity({
+    getActivityDetails: (activity: ActivityDetails) => activity,
+    buildSingleCopy,
+    duplicateConversions: true,
     ...createMutationOptions("duplicating"),
   });
 
@@ -433,6 +456,7 @@ export function useActivityMutations(
       };
 
       // Backend handles quote creation for MANUAL pricing mode
+      normalizedRequest.updates = await reviewEdits(normalizedRequest.updates ?? []);
       return await saveActivities(normalizedRequest);
     },
     onSuccess: (result: ActivityBulkMutationResult) => {
@@ -441,7 +465,9 @@ export function useActivityMutations(
       // Show errors from partial failures
       if (result.errors?.length > 0) {
         const messages = result.errors.map((e) => e.message).join("; ");
-        toast.error("Some activities failed to save", { description: messages });
+        toast.error(i18n.t("common:notifications.some_activities_failed_to_save"), {
+          description: messages,
+        });
         logger.error(`Bulk save partial failure: ${JSON.stringify(result.errors)}`);
       }
 
@@ -451,8 +477,9 @@ export function useActivityMutations(
       }
     },
     onError: (error: string) => {
+      if (isActivityEditCancelled(error)) return;
       logger.error(`Error saving activities: ${String(error)}`);
-      toast.error("Failed to save activities", {
+      toast.error(i18n.t("ai:recordActivities.failedSave"), {
         description: String(error),
       });
     },
@@ -460,15 +487,18 @@ export function useActivityMutations(
 
   const saveInternalTransferPairMutation = useMutation({
     mutationFn: async (request: InternalTransferPairRequest) => {
-      return await saveInternalTransferPair(request);
+      const reviewed =
+        request.transferOutId || request.transferInId ? await reviewPair(request) : request;
+      return await saveInternalTransferPair(reviewed);
     },
     onSuccess: (result: InternalTransferPairResponse) => {
       queryClient.invalidateQueries();
       if (onSuccess) onSuccess({ accountId: result.transferOut.accountId });
     },
     onError: (error: string) => {
+      if (isActivityEditCancelled(error)) return;
       logger.error(`Error saving internal transfer pair: ${String(error)}`);
-      toast.error("Failed to save transfer", {
+      toast.error(i18n.t("common:notifications.failed_to_save_transfer"), {
         description: String(error),
       });
     },
@@ -482,6 +512,7 @@ export function useActivityMutations(
     saveActivitiesMutation,
     saveInternalTransferPairMutation,
     linkTransferActivitiesMutation,
+    convertToTransferMutation,
     unlinkTransferActivitiesMutation,
   };
 }

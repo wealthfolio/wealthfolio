@@ -5,6 +5,8 @@ import {
   type LoanSetupField,
 } from "./loan-error-text";
 import { useLoanSchedulePreview } from "../hooks/use-loan-calculation";
+import { useEffectOnChange } from "@/hooks/use-effect-on-change";
+import { useIsMobileViewport } from "@/hooks/use-platform";
 import { parseLocalDate } from "@/lib/utils";
 import { LoanInterestMethodSelect } from "./loan-interest-method-select";
 import { useState, useMemo, useCallback, useEffect, useId } from "react";
@@ -217,7 +219,7 @@ export function AlternativeAssetQuickAddModal({
   const { createMutation } = useAlternativeAssetMutations();
 
   // Reset form when modal opens
-  useEffect(() => {
+  useEffectOnChange(() => {
     if (open) {
       // Skip step 1 if a defaultKind is provided
       setStep(defaultKind ? 2 : 1);
@@ -341,7 +343,9 @@ export function AlternativeAssetQuickAddModal({
 
   const [submitError, setSubmitError] = useState<string | null>(null);
   // A refusal answers what was submitted, not the form as edited since.
-  useEffect(() => setSubmitError(null), [formData]);
+  useEffectOnChange(() => {
+    setSubmitError(null);
+  }, [formData]);
   const handleSubmit = async () => {
     if (!canProceed || refusedTerms || createMutation.isPending) return;
 
@@ -466,12 +470,26 @@ export function AlternativeAssetQuickAddModal({
   };
 
   const isSubmitting = createMutation.isPending;
+  const isMobile = useIsMobileViewport();
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    <Dialog
+      open={open}
+      onOpenChange={(next, details) => {
+        // Escape (Android's Back) on a phone's details step goes back to the kind
+        // step, as the footer's Back does, instead of closing the dialog.
+        const canStepBack = isMobile && step === 2 && allowKindChange && !isSubmitting;
+        if (!next && details.reason === "escape-key" && canStepBack) {
+          details.cancel();
+          setStep(1);
+          return;
+        }
+        onOpenChange(next);
+      }}
+    >
       <DialogContent
-        className="sm:max-w-140 flex max-h-[90dvh] flex-col gap-0 overflow-hidden p-0"
-        mobileClassName="flex h-[90vh] flex-col"
+        className="flex flex-col gap-0 overflow-hidden p-0 [--overlay-max-height:90dvh] sm:max-w-140"
+        mobileClassName="flex flex-col"
       >
         {/* Header with progress indicator */}
         <DialogHeader className="shrink-0 border-b px-6 py-4">
@@ -508,7 +526,7 @@ export function AlternativeAssetQuickAddModal({
         </DialogHeader>
 
         {/* Content area with animations */}
-        <div className="relative min-h-0 flex-1 overflow-y-auto">
+        <div className="relative min-h-0 flex-auto overflow-y-auto">
           <AnimatePresence mode="wait">
             {step === 1 ? (
               <motion.div
@@ -592,11 +610,12 @@ export function AlternativeAssetQuickAddModal({
                         {t("asset:quickAdd.metal_type")}
                       </Label>
                       <ResponsiveSelect
+                        aria-label={t("asset:quickAdd.metal_type")}
                         value={formData.metalType || "gold"}
                         onValueChange={(v) => updateFormData("metalType", v)}
                         options={METAL_TYPES.map((metal) => ({
                           value: metal.value,
-                          label: metal.label,
+                          label: t(`asset:altContent.metalType.${metal.value}`),
                         }))}
                         placeholder={t("asset:quickAdd.select_metal")}
                         sheetTitle={t("asset:quickAdd.select_metal_title")}
@@ -619,11 +638,12 @@ export function AlternativeAssetQuickAddModal({
                           {t("asset:quickAdd.unit")}
                         </Label>
                         <ResponsiveSelect
+                          aria-label={t("asset:quickAdd.unit")}
                           value={formData.unit || "oz"}
                           onValueChange={(v) => updateFormData("unit", v)}
                           options={WEIGHT_UNITS.map((unit) => ({
                             value: unit.value,
-                            label: unit.label,
+                            label: t(`asset:altContent.weightUnit.${unit.value}`),
                           }))}
                           placeholder={t("asset:quickAdd.select_unit")}
                           sheetTitle={t("asset:quickAdd.select_unit_title")}
@@ -639,11 +659,12 @@ export function AlternativeAssetQuickAddModal({
                       {t("asset:quickAdd.liability_type")}
                     </Label>
                     <ResponsiveSelect
+                      aria-label={t("asset:quickAdd.liability_type")}
                       value={formData.liabilityType || "mortgage"}
                       onValueChange={(v) => updateFormData("liabilityType", v)}
                       options={LIABILITY_TYPES.map((type) => ({
                         value: type.value,
-                        label: type.label,
+                        label: t(`asset:altContent.liabilityType.${type.value}`),
                       }))}
                       placeholder={t("asset:quickAdd.select_type")}
                       sheetTitle={t("asset:quickAdd.select_liability_type_title")}
@@ -760,6 +781,7 @@ export function AlternativeAssetQuickAddModal({
                             {t("asset:loanActions.payment_frequency")}
                           </Label>
                           <ResponsiveSelect
+                            aria-label={t("asset:loanActions.payment_frequency")}
                             value={formData.paymentFrequency ?? "monthly"}
                             onValueChange={(value) =>
                               updateFormData("paymentFrequency", value as LoanPaymentFrequency)
@@ -830,7 +852,7 @@ export function AlternativeAssetQuickAddModal({
                           aria-expanded={moreOptions}
                           aria-controls={moreOptionsId}
                           onClick={() => setMoreOptions((shown) => !shown)}
-                          className="text-muted-foreground hover:text-foreground focus-visible:ring-ring flex items-center gap-1 rounded-sm text-sm focus-visible:outline-none focus-visible:ring-2"
+                          className="text-muted-foreground hover:text-foreground focus-visible:ring-ring flex items-center gap-1 rounded-sm text-sm focus-visible:ring-2 focus-visible:outline-none"
                         >
                           <Icons.ChevronRight
                             className={cn(
@@ -989,6 +1011,7 @@ export function AlternativeAssetQuickAddModal({
                         {t("asset:quickAdd.link_to_asset_optional")}
                       </Label>
                       <ResponsiveSelect
+                        aria-label={t("asset:quickAdd.link_to_asset_optional")}
                         value={formData.linkedAssetId}
                         onValueChange={(v) => updateFormData("linkedAssetId", v)}
                         options={linkableAssetOptions}
@@ -1004,7 +1027,7 @@ export function AlternativeAssetQuickAddModal({
         </div>
 
         {/* Footer with navigation */}
-        <div className="mt-auto shrink-0 border-t px-6 py-4">
+        <div className="shrink-0 border-t px-6 py-4">
           <div className="flex w-full gap-3">
             {step === 2 && allowKindChange && (
               <Button

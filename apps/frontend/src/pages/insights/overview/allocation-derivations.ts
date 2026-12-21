@@ -5,23 +5,15 @@ import type {
   CurrentValuationSummary,
   Holding,
 } from "@/lib/types";
+import { accountGroupOf, type AccountGroup } from "@/lib/account-grouping";
 import { namedChildren } from "@/lib/allocation-children";
-import type { FormattingApi } from "@wealthfolio/ui";
-
-/** Cycling palette built from the theme chart tokens (retargeted to the allocation palette). */
-export const CHART_PALETTE = [
-  "var(--chart-1)",
-  "var(--chart-2)",
-  "var(--chart-3)",
-  "var(--chart-4)",
-  "var(--chart-5)",
-  "var(--chart-stone)",
-] as const;
+import { chartSliceColor, type FormattingApi } from "@wealthfolio/ui";
 
 export const OTHER_COLOR = "var(--chart-stone)";
 
+/** The donut's colour for the item at `index`, so a row matches its slice. */
 export function paletteColor(index: number): string {
-  return CHART_PALETTE[index % CHART_PALETTE.length];
+  return chartSliceColor(index);
 }
 
 /** A single row in a Portfolio Explorer lens (bar segment + list row). */
@@ -310,21 +302,24 @@ export function currencyLensItems(holdings: Holding[]): LensItem[] {
 }
 
 /**
- * Nested account breakdown: account groups at the top level, individual accounts as children.
+ * Nested account breakdown: what `groupOf` groups accounts by (their account group, unless
+ * told otherwise) at the top level, individual accounts as children.
  * A group stays a group at any member count, so its accounts are always reachable underneath.
- * Ungrouped accounts (no `account.group`) appear as flat top-level rows. Values come from real
+ * Ungrouped accounts appear as flat top-level rows. Values come from real
  * per-account valuations (holdings are aggregated under a single id in "all" scope).
  */
 export function accountTreeWeights(
   valuations: AccountValueSource[],
   accounts: Account[],
+  groupOf: (account: Account) => AccountGroup | null = (account) =>
+    accountGroupOf(account, "group", new Map()),
 ): BreakdownNode[] {
   const accountMap = new Map(accounts.map((a) => [a.id, a]));
   const groups = new Map<
     string,
     {
       name: string;
-      groupName: string | null;
+      isGroup: boolean;
       value: number;
       accounts: { id: string; name: string; value: number }[];
     }
@@ -339,12 +334,12 @@ export function accountTreeWeights(
         : num(v.totalValue) * (num(v.fxRateToBase) || 1);
     if (value <= 0) continue;
     total += value;
-    const groupName = account.group?.trim() || null;
+    const accountGroup = groupOf(account);
     // Ungrouped accounts key by id so two accounts sharing a name stay separate rows.
-    const key = groupName ? `grp:${groupName}` : `acct:${account.id}`;
+    const key = accountGroup?.key ?? account.id;
     const group = groups.get(key) ?? {
-      name: groupName ?? account.name,
-      groupName,
+      name: accountGroup?.name ?? account.name,
+      isGroup: accountGroup != null,
       value: 0,
       accounts: [],
     };
@@ -352,19 +347,18 @@ export function accountTreeWeights(
     group.accounts.push({ id: account.id, name: account.name, value });
     groups.set(key, group);
   }
-  return [...groups.values()]
-    .sort((a, b) => b.value - a.value)
-    .map((group, index) => {
+  return [...groups.entries()]
+    .sort(([, a], [, b]) => b.value - a.value)
+    .map(([id, group], index) => {
       const color = paletteColor(index);
-      const isGroup = group.groupName != null;
       return {
-        id: isGroup ? `grp:${group.groupName}` : group.accounts[0].id,
+        id,
         name: group.name,
         value: group.value,
         percentage: total > 0 ? (group.value / total) * 100 : 0,
         color,
         depth: 0,
-        children: isGroup
+        children: group.isGroup
           ? group.accounts
               .sort((a, b) => b.value - a.value)
               .map((acc) => ({

@@ -1,7 +1,4 @@
-import type {
-  HistoryChartMarkerTone,
-  HistoryChartMarkerVariant,
-} from "@/components/history-chart-marker";
+import type { HistoryChartMarkerTone, HistoryChartMarkerVariant } from "@wealthfolio/ui";
 import { isAssetBackedIncomeActivity, isSecuritiesTransfer } from "@/lib/activity-utils";
 import { ActivityTypeNames } from "@/lib/constants";
 import { ActivityDetails, ActivityType } from "@/lib/types";
@@ -55,6 +52,7 @@ export function activityMarkerVariant(activityType: ActivityType): AssetActivity
 export function activityMarkerLabel(activityType: ActivityType) {
   if (activityType === ActivityType.SPLIT) return "SP";
   if (activityType === ActivityType.ADJUSTMENT) return "AD";
+  if (activityType === ActivityType.TAX) return "TX";
   return (ActivityTypeNames[activityType] ?? activityType).charAt(0).toUpperCase();
 }
 

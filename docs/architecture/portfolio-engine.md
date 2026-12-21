@@ -384,6 +384,14 @@ diagnostic. Same-account, two-currency cash conversions are valid pairs. Only a
 valid pair carries lots from its outgoing to its incoming leg; an unpaired
 incoming leg opens a lot at its own price.
 
+**Conversion pairs** are resolved in `normalize` from the group id, like
+transfers (rules R7.5): a valid group pairs its `CONVERSION_OUT` and
+`CONVERSION_IN` rows, and every conversion row of an invalid group compiles to a
+rejected event with an `InvalidConversion` diagnostic; its other rows compile as
+they would alone. Core applies the same rule to handle a conversion as a pair,
+and a table test keeps the two in agreement. `compile` turns a pair into one
+event at its first row, so both rows apply or neither does.
+
 **Deferred flows.** Two ladder steps cannot be priced at compile time because
 they need later outputs: the removed-lot-basis fallback for an unquoted security
 transfer out (needs disposals from `project`) and holdings-mode transition flows
@@ -490,8 +498,11 @@ pub fn aggregate_scope(
 ///    value return, holdings-mode book-basis returns, attribution with a
 ///    residual term, risk, annualisation behind a minimum-window gate.
 ///    Arithmetic over plain data: MeasureInputs holds the priced events
-///    (Effects), the series, lots and disposals, and no facts, ledger or FX
-///    surface, so measuring stored rows resolves nothing.
+///    (Effects), optional prepared daily cash FX, the series, lots and disposals,
+///    and no facts, ledger or FX surface, so measuring stored rows resolves
+///    nothing. Dashboard preparation skips cash FX. Full/Summary reads reject
+///    missing preparation for transaction accounts with a measurable window;
+///    a prepared account with no daily effects means known zero cash FX.
 pub fn measure_account(
     inputs: &MeasureInputs<'_>,
     account: &AccountId,
@@ -599,9 +610,26 @@ product shows when the inputs are imperfect.
   never dropped: a missing row is a silently wrong total, whereas a marked row
   is a fact the reader and the health check can act on. Chart consumers skip
   unavailable days rather than plotting a partial value.
-- **A day is `PartialUnpriced`** when some held position has no quote anywhere.
-  It contributes zero to market value, the day's returns are computed on the
-  priced subset, and a warning says so.
+- **A position no quote prices yet is worth its book cost.** Until the first
+  quote on or before the day, a held position is valued at the book cost the day
+  reports for it (below: at its acquisition rates, else its total at the day's
+  rate), so its market value equals its cost basis and the day stays `Complete`.
+  Buying it, or receiving it in a transfer that flows at cost (rules R2.4), is
+  then no loss, and its first quote is one gain or loss instead of a fall to
+  zero and a rebound. The valuer reports a `MissingQuote` diagnostic for the
+  position; the health check finds the same gap on its own, from the holdings
+  and the usable quotes' dates, and keeps reporting it. The stand-in is a cost,
+  not a price, so it has limits: capitalised fees read as a loss only once a
+  quote arrives, an event that changes cost without cash (a notional
+  distribution) moves the value, and a position whose cost is only partly known
+  is valued at the part that is. An option contract is not valued this way: its
+  cost would outlive its expiry, which the engine does not know. Fixtures:
+  EDGE-QT-03, PERF-TWR-03, PERF-HOLD-03.
+- **A day is `PartialUnpriced`** when some held position has no quote and
+  nothing to stand in for it: no cost, no rate for that cost, or an option
+  contract. It contributes zero to market value, the day's returns are computed
+  on the priced subset, and a warning says so. Fixtures: EDGE-QT-03,
+  PERF-HOLD-02, EDGE-OPT-03.
 - **Returns follow coverage.** TWR excludes any day pair touching an unavailable
   day or an unknown flow. When a period **endpoint** is unavailable, IRR, value
   return, the headline amount and the P&L breakdown are all unavailable: a gain
@@ -637,9 +665,10 @@ product shows when the inputs are imperfect.
   rejects the event or makes the day or metric unavailable, with a
   `ValueOutOfRange` diagnostic.
 - **An unpriceable holding is not a total loss.** A position whose asset has no
-  quote makes the day unavailable rather than valuing it at zero, which would
-  otherwise report a complete −100 % return for an asset the system simply could
-  not price.
+  quote is valued at its cost (above). When it has no cost either and nothing
+  else in the account can be valued, the day is unavailable rather than valued
+  at zero, which would otherwise report a complete −100 % return for an asset
+  the system simply could not price.
 - **A carried quote or rate is visible when it matters.** Prices carry forward
   from the last observation and FX rates resolve to the nearest observation in
   either direction. A carry of a week or more is reported once per account and
@@ -663,7 +692,10 @@ product shows when the inputs are imperfect.
 - **A non-positive price or rate is a broken row.** Quote closes and FX rates at
   or below zero are dropped at normalise with a diagnostic instead of being
   used, so a glitch cannot value a position at nothing or a bucket at zero while
-  the day reads complete.
+  the day reads complete. The current total and the holdings list apply the
+  close rule (`is_usable_close`) to securities too: they fall back to the last
+  usable close, else value the position as one never quoted. Alternative assets
+  keep a zero, which can be their value.
 - **Ambiguous data is decided one way, and shown.** Where the facts admit more
   than one reading, the kernel applies one rule and reports it, and the health
   center lists what it affected:
@@ -792,7 +824,7 @@ itself remains in this repository's history.
 
 ## Appendix A — Activity vocabulary
 
-The compile stage is total over this vocabulary: 14 activity types, 12 canonical
+The compile stage is total over this vocabulary: 14 activity types, 14 canonical
 subtypes with broker-alias canonicalisation (BTO, BTC, STO, STC, SELL_SHORT and
 BUY_TO_COVER map onto POSITION_OPEN and POSITION_CLOSE), and 4 statuses, of
 which only `Posted` computes. An `activity_type_override` wins everywhere.
@@ -807,29 +839,30 @@ transfers (non-empty asset) book only their fee as cash, and a transfer in
 additionally capitalises that fee into the lot basis. A split has no cash
 effect.
 
-| Type         | Cash sign × amount                                                                                                              | Position and lots                                                                                                                                                                                                                                                                             | Net contribution                                         | Flow (portfolio scope)                                                                                                         |
-| ------------ | ------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
-| BUY          | − amount; gross = amount − charges                                                                                              | + qty; opens a lot (basis = gross + charges); a short cover uses POSITION_CLOSE intent with cash prorated to the covered quantity                                                                                                                                                             | —                                                        | Internal                                                                                                                       |
-| SELL         | + amount; − amount when charges exceed proceeds and the derivation reproduces the stored amount within tolerance (NOM-TRADE-05) | − qty; closes lots by the account's method (rules §7) with realised P&L; a short open uses POSITION_OPEN intent (negative lot); a sell with no position is cash only + warning; units beyond the position realise no proceeds + warning                                                       | —                                                        | Internal                                                                                                                       |
-| DIVIDEND     | + amount                                                                                                                        | — (DRIP and dividend-in-kind expand into two legs first); RETURN_OF_CAPITAL: recovers its gross amount of cost, beyond it a capital gain (rules R7.4)                                                                                                                                         | —                                                        | Internal                                                                                                                       |
-| INTEREST     | + amount; on credit-card accounts − amount (EDGE-CC-01)                                                                         | — (staking rewards expand)                                                                                                                                                                                                                                                                    | —                                                        | Internal                                                                                                                       |
-| DEPOSIT      | + amount                                                                                                                        | —                                                                                                                                                                                                                                                                                             | **+ amount**                                             | **External**                                                                                                                   |
-| WITHDRAWAL   | − amount; gross = amount − charges                                                                                              | —                                                                                                                                                                                                                                                                                             | **− amount**                                             | **External**                                                                                                                   |
-| TRANSFER_IN  | cash variant: + amount · security variant: − fee only                                                                           | security: paired lots via the transfer cache (dates and basis preserved, opposite-sign residents netted first), units with no sender lot at the leg's own price, else the book-basis fallback ladder; the whole fee capitalised into the lots it opens, none when it only covers (rules R2.4) | cash: + amount · security: + lot basis at acquisition FX | External when marked; pair resolved **and both accounts in scope** → Internal; unpaired and unmarked → Unknown (gates returns) |
-| TRANSFER_OUT | cash variant: − amount · security variant: − fee only                                                                           | security: removal by the account's method on the net-sign leg; each removed lot's proceeds = its basis, in base at its acquisition rate (P&L 0); removed lots staged for the pair                                                                                                             | cash: − amount · security: − removed basis               | as TRANSFER_IN                                                                                                                 |
-| FEE          | − amount                                                                                                                        | —                                                                                                                                                                                                                                                                                             | —                                                        | Internal                                                                                                                       |
-| TAX          | − amount                                                                                                                        | —                                                                                                                                                                                                                                                                                             | —                                                        | Internal                                                                                                                       |
-| SPLIT        | **none**                                                                                                                        | multiplies the split ratio of lots acquired before the split's local date; ratio from amount, else quantity; a fractional cashout is a separate sell                                                                                                                                          | —                                                        | Internal                                                                                                                       |
-| CREDIT       | + amount                                                                                                                        | —                                                                                                                                                                                                                                                                                             | **+ amount if marked external; unmarked, only BONUS**    | External if `flow.is_external` is true; unmarked, BONUS only; else Internal                                                    |
-| ADJUSTMENT   | none                                                                                                                            | OPTION_EXPIRY: removal by the account's method at zero proceeds (basis becomes a realised loss); RETURN_OF_CAPITAL: recovers its amount of cost, beyond it a capital gain; NOTIONAL_DISTRIBUTION: adds its amount to cost (rules R7.4); other subtypes are no-ops                             | —                                                        | Internal                                                                                                                       |
-| UNKNOWN      | none                                                                                                                            | none (warn and skip)                                                                                                                                                                                                                                                                          | —                                                        | Internal                                                                                                                       |
+| Type         | Cash sign × amount                                                                                                              | Position and lots                                                                                                                                                                                                                                                                                                                                                                                                                                                             | Net contribution                                         | Flow (portfolio scope)                                                                                                         |
+| ------------ | ------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
+| BUY          | − amount; gross = amount − charges                                                                                              | + qty; opens a lot (basis = gross + charges); a short cover uses POSITION_CLOSE intent with cash prorated to the covered quantity                                                                                                                                                                                                                                                                                                                                             | —                                                        | Internal                                                                                                                       |
+| SELL         | + amount; − amount when charges exceed proceeds and the derivation reproduces the stored amount within tolerance (NOM-TRADE-05) | − qty; closes lots by the account's method (rules §7) with realised P&L; a short open uses POSITION_OPEN intent (negative lot); a sell with no position is cash only + warning; units beyond the position realise no proceeds + warning                                                                                                                                                                                                                                       | —                                                        | Internal                                                                                                                       |
+| DIVIDEND     | + amount                                                                                                                        | — (DRIP and dividend-in-kind expand into two legs first); RETURN_OF_CAPITAL: recovers its gross amount of cost, beyond it a capital gain (rules R7.4)                                                                                                                                                                                                                                                                                                                         | —                                                        | Internal                                                                                                                       |
+| INTEREST     | + amount; on credit-card accounts − amount (EDGE-CC-01)                                                                         | — (staking rewards expand)                                                                                                                                                                                                                                                                                                                                                                                                                                                    | —                                                        | Internal                                                                                                                       |
+| DEPOSIT      | + amount                                                                                                                        | —                                                                                                                                                                                                                                                                                                                                                                                                                                                                             | **+ amount**                                             | **External**                                                                                                                   |
+| WITHDRAWAL   | − amount; gross = amount − charges                                                                                              | —                                                                                                                                                                                                                                                                                                                                                                                                                                                                             | **− amount**                                             | **External**                                                                                                                   |
+| TRANSFER_IN  | cash variant: + amount · security variant: − fee only                                                                           | security: paired lots via the transfer cache (dates and basis preserved, opposite-sign residents netted first), units with no sender lot at the leg's own price, else the book-basis fallback ladder; the whole fee capitalised into the lots it opens, none when it only covers (rules R2.4)                                                                                                                                                                                 | cash: + amount · security: + lot basis at acquisition FX | External when marked; pair resolved **and both accounts in scope** → Internal; unpaired and unmarked → Unknown (gates returns) |
+| TRANSFER_OUT | cash variant: − amount · security variant: − fee only                                                                           | security: removal by the account's method on the net-sign leg; each removed lot's proceeds = its basis, in base at its acquisition rate (P&L 0); removed lots staged for the pair                                                                                                                                                                                                                                                                                             | cash: − amount · security: − removed basis               | as TRANSFER_IN                                                                                                                 |
+| FEE          | − amount                                                                                                                        | —                                                                                                                                                                                                                                                                                                                                                                                                                                                                             | —                                                        | Internal                                                                                                                       |
+| TAX          | − amount                                                                                                                        | —                                                                                                                                                                                                                                                                                                                                                                                                                                                                             | —                                                        | Internal                                                                                                                       |
+| SPLIT        | **none**                                                                                                                        | multiplies the split ratio of lots acquired before the split's local date; ratio from amount, else quantity; a fractional cashout is a separate sell                                                                                                                                                                                                                                                                                                                          | —                                                        | Internal                                                                                                                       |
+| CREDIT       | + amount                                                                                                                        | —                                                                                                                                                                                                                                                                                                                                                                                                                                                                             | **+ amount if marked external; unmarked, only BONUS**    | External if `flow.is_external` is true; unmarked, BONUS only; else Internal                                                    |
+| ADJUSTMENT   | none                                                                                                                            | OPTION_EXPIRY: removal by the account's method at zero proceeds (basis becomes a realised loss); RETURN_OF_CAPITAL: recovers its amount of cost, beyond it a capital gain; NOTIONAL_DISTRIBUTION: adds its amount to cost (rules R7.4); a CONVERSION_OUT / CONVERSION_IN pair sharing one group: one event that relieves the first asset by the account's method at cost and opens its lots in the second at the ratio of their units (rules R7.5); other subtypes are no-ops | —                                                        | Internal                                                                                                                       |
+| UNKNOWN      | none                                                                                                                            | none (warn and skip)                                                                                                                                                                                                                                                                                                                                                                                                                                                          | —                                                        | Internal                                                                                                                       |
 
 **Subtypes.** `DRIP` (dividend into two legs), `STAKING_REWARD` (interest into
 two legs), `DIVIDEND_IN_KIND` (two legs), `BONUS`, `REBATE`, `REFUND` and
 `REIMBURSEMENT` (credit variants; external when marked, else only BONUS is),
 `OPTION_EXPIRY`, `RETURN_OF_CAPITAL` (a dividend or adjustment of capital) and
 `NOTIONAL_DISTRIBUTION` (an adjustment for a distribution reinvested without
-units), and `POSITION_OPEN` / `POSITION_CLOSE` (trade intent). A two-leg
+units), `CONVERSION_OUT` / `CONVERSION_IN` (the two rows of a conversion, rules
+R7.5), and `POSITION_OPEN` / `POSITION_CLOSE` (trade intent). A two-leg
 expansion puts the income leg first and carries fee and tax there; the buy leg
 carries the income as its amount, so net cash is about zero, with price
 precedence: explicit positive unit price, then amount over quantity, then the
@@ -842,14 +875,19 @@ activity. A window attributes the events after its start row; an all-time
 Income attribution is gross. A dividend of capital is no income; a return of
 capital adjustment is negative income and a notional distribution positive
 income, each by its amount (rules R7.4). Fees and taxes are attributed for
-trades, income and standalone charge rows; fees on deposits, withdrawals and
-transfers are booked to cash but knowingly not attributed. Credit-card interest
-is a charge on a liability, so its amount is attributed as a fee, never as
-income (EDGE-CC-01). Shortability: options may go negative implicitly, equities
-require explicit intent, everything else rejects a negative lot. Cash books into
-the account currency at the supplied rate when the activity carries one and the
-currencies differ, otherwise into the activity-currency bucket; an empty
-currency is a diagnostic, never a bucket key.
+trades, income and standalone charge rows. Deposits, withdrawals and cash
+transfers always attribute recorded tax. A withdrawal also attributes its fee
+when the final cash amount covers the fee and tax. The remaining principal is
+the external outflow, so the fee reduces P&L once. Fees on deposits and cash
+transfers remain booked to cash without fee attribution. Credit-card interest is
+a charge on a liability, so its amount is attributed as a fee, never as income
+(EDGE-CC-01). A credit inside the boundary (cash back, a rebate, a refund) is
+attributed as income, gross; an external credit is a contribution and attributes
+like a deposit (NOM-CASH-03). Shortability: options may go negative implicitly,
+equities require explicit intent, everything else rejects a negative lot. Cash
+books into the account currency at the supplied rate when the activity carries
+one and the currencies differ, otherwise into the activity-currency bucket; an
+empty currency is a diagnostic, never a bucket key.
 
 ## Glossary
 

@@ -105,6 +105,7 @@ fn snapshot(
         calculated_at: DateTime::<Utc>::from_timestamp(1_776_476_400, 0)
             .unwrap()
             .naive_utc(),
+        base_currency: None,
         source: SnapshotSource::Calculated,
     }
 }
@@ -133,6 +134,7 @@ fn quote_pair(asset_id: &str, close: Decimal, currency: &str) -> LatestQuotePair
 
 fn stale_daily_valuation(account_id: &str) -> DailyAccountValuation {
     DailyAccountValuation {
+        account_performance: None,
         id: format!("{account_id}_2026-03-17"),
         account_id: account_id.to_string(),
         valuation_date: NaiveDate::from_ymd_opt(2026, 3, 17).unwrap(),
@@ -503,21 +505,23 @@ fn current_valuation_surfaces_fx_fallback_warnings() {
                 CurrentValuationRate {
                     rate: Decimal::ONE,
                     warning: Some(
-                        "Some exchange rates are missing, so this value may be approximate."
-                            .to_string(),
+                        "Some exchange rates are missing, so the total is unavailable.".to_string(),
                     ),
                 }
             }
         },
     );
 
-    assert_eq!(response.summary.total_value_base, dec!(100));
-    assert!(response.summary.warnings.contains(
-        &"Some exchange rates are missing, so this value may be approximate.".to_string()
-    ));
-    assert!(response.accounts[0].warnings.contains(
-        &"Some exchange rates are missing, so this value may be approximate.".to_string()
-    ));
+    assert_eq!(response.summary.total_value_base, dec!(0));
+    assert_eq!(response.summary.value_status, ValuationStatus::Unavailable);
+    assert_eq!(response.summary.missing_fx[0].from_currency, "EUR");
+    assert!(response
+        .summary
+        .warnings
+        .contains(&"Some exchange rates are missing, so the total is unavailable.".to_string()));
+    assert!(response.accounts[0]
+        .warnings
+        .contains(&"Some exchange rates are missing, so the total is unavailable.".to_string()));
     assert_eq!(response.accounts[0].fx_rate_to_base, Some(Decimal::ONE));
 }
 
@@ -559,8 +563,7 @@ fn current_valuation_keeps_account_currency_fx_warnings_off_summary() {
                 CurrentValuationRate {
                     rate: Decimal::ONE,
                     warning: Some(
-                        "Some exchange rates are missing, so this value may be approximate."
-                            .to_string(),
+                        "Some exchange rates are missing, so the total is unavailable.".to_string(),
                     ),
                 }
             }
@@ -569,9 +572,9 @@ fn current_valuation_keeps_account_currency_fx_warnings_off_summary() {
 
     assert_eq!(response.summary.total_value_base, dec!(100));
     assert!(response.summary.warnings.is_empty());
-    assert!(response.accounts[0].warnings.contains(
-        &"Some exchange rates are missing, so this value may be approximate.".to_string()
-    ));
+    assert!(response.accounts[0]
+        .warnings
+        .contains(&"Some exchange rates are missing, so the total is unavailable.".to_string()));
     assert_eq!(response.accounts[0].fx_rate_to_base, None);
 }
 
@@ -733,4 +736,497 @@ fn current_valuation_response_summarizes_scope_and_optionally_returns_accounts()
         summary_only.summary.source_data_as_of,
         Some(DateTime::<Utc>::from_timestamp(1_776_480_000, 0).unwrap())
     );
+}
+
+#[test]
+fn missing_fx_preserves_local_cash_and_positions_and_recovers_base_values() {
+    let accounts = [account("cop", "COP")];
+    let snapshots = HashMap::from([(
+        "cop".into(),
+        snapshot(
+            "cop",
+            "COP",
+            HashMap::from([(
+                "stock".into(),
+                position("cop", "stock", dec!(10), "COP", false),
+            )]),
+            HashMap::from([("COP".into(), dec!(100000)), ("AED".into(), dec!(20))]),
+        ),
+    )]);
+    let assets = HashMap::from([("stock".into(), asset("stock", AssetKind::Investment))]);
+    let quotes = HashMap::from([("stock".into(), quote_pair("stock", dec!(20000), "COP"))]);
+    for available in [false, true] {
+        let result = calculate_current_valuation_response_from_snapshots(
+            "all",
+            &accounts,
+            &snapshots,
+            &assets,
+            &quotes,
+            "AED",
+            Utc::now(),
+            true,
+            |from, to| {
+                if from == to {
+                    return Decimal::ONE.into();
+                }
+                if available {
+                    return (if from == "COP" {
+                        dec!(0.001)
+                    } else {
+                        dec!(1000)
+                    })
+                    .into();
+                }
+                CurrentValuationRate {
+                    rate: Decimal::ZERO,
+                    warning: Some("Missing FX".into()),
+                }
+            },
+        );
+        assert_eq!(
+            result.summary.total_value_base,
+            if available { dec!(320) } else { dec!(20) }
+        );
+        assert_eq!(
+            result.accounts[0].total_value,
+            dec!(300000) + if available { dec!(20000) } else { dec!(0) }
+        );
+        assert_eq!(
+            result.summary.value_status,
+            if available {
+                ValuationStatus::Complete
+            } else {
+                ValuationStatus::Unavailable
+            }
+        );
+        assert_eq!(result.accounts[0].value_status, result.summary.value_status);
+        assert_eq!(
+            result.accounts[0].account_value_status,
+            result.summary.value_status
+        );
+        assert_eq!(
+            result.summary.missing_fx.len(),
+            if available { 0 } else { 2 }
+        );
+    }
+}
+
+#[test]
+fn missing_account_currency_fx_does_not_invalidate_a_complete_base_total() {
+    let accounts = [account("cop", "COP")];
+    let snapshots = HashMap::from([(
+        "cop".into(),
+        snapshot(
+            "cop",
+            "COP",
+            HashMap::new(),
+            HashMap::from([("AED".into(), dec!(20))]),
+        ),
+    )]);
+    let result = calculate_current_valuation_response_from_snapshots(
+        "all",
+        &accounts,
+        &snapshots,
+        &HashMap::new(),
+        &HashMap::new(),
+        "AED",
+        Utc::now(),
+        true,
+        |from, to| {
+            if from == to {
+                Decimal::ONE.into()
+            } else {
+                CurrentValuationRate {
+                    rate: Decimal::ZERO,
+                    warning: Some("Missing FX".into()),
+                }
+            }
+        },
+    );
+    assert_eq!(result.summary.total_value_base, dec!(20));
+    assert_eq!(result.summary.value_status, ValuationStatus::Complete);
+    assert!(result.summary.missing_fx.is_empty());
+    assert_eq!(
+        result.accounts[0].account_value_status,
+        ValuationStatus::Unavailable
+    );
+}
+
+#[test]
+fn zero_balances_do_not_require_fx_or_invalidate_an_empty_account() {
+    let accounts = [account("cop", "COP")];
+    let snapshots = HashMap::from([(
+        "cop".into(),
+        snapshot(
+            "cop",
+            "COP",
+            HashMap::new(),
+            HashMap::from([("COP".into(), Decimal::ZERO)]),
+        ),
+    )]);
+    let result = calculate_current_valuation_response_from_snapshots(
+        "all",
+        &accounts,
+        &snapshots,
+        &HashMap::new(),
+        &HashMap::new(),
+        "AED",
+        Utc::now(),
+        true,
+        |_, _| CurrentValuationRate {
+            rate: Decimal::ZERO,
+            warning: Some("Missing FX".into()),
+        },
+    );
+    assert_eq!(result.summary.value_status, ValuationStatus::Complete);
+    assert_eq!(result.summary.total_value_base, Decimal::ZERO);
+    assert!(result.summary.missing_fx.is_empty());
+}
+
+#[test]
+fn unpriced_positions_remain_distinct_from_missing_fx() {
+    let accounts = [account("usd", "USD")];
+    for cash in [dec!(0), dec!(100)] {
+        let snapshots = HashMap::from([(
+            "usd".into(),
+            snapshot(
+                "usd",
+                "USD",
+                HashMap::from([(
+                    "unpriced".into(),
+                    position("usd", "unpriced", dec!(10), "USD", false),
+                )]),
+                HashMap::from([("USD".into(), cash)]),
+            ),
+        )]);
+        let assets = HashMap::from([("unpriced".into(), asset("unpriced", AssetKind::Investment))]);
+        let result = calculate_current_valuation_response_from_snapshots(
+            "all",
+            &accounts,
+            &snapshots,
+            &assets,
+            &HashMap::new(),
+            "USD",
+            Utc::now(),
+            true,
+            |_, _| Decimal::ONE,
+        );
+        assert_eq!(
+            result.summary.value_status,
+            if cash.is_zero() {
+                ValuationStatus::Unavailable
+            } else {
+                ValuationStatus::PartialUnpriced
+            }
+        );
+        assert_eq!(result.summary.total_value_base, cash);
+        assert!(result.summary.missing_fx.is_empty());
+        assert!(result
+            .summary
+            .warnings
+            .iter()
+            .any(|warning| warning.contains("market prices")));
+    }
+}
+
+fn costed_position(
+    account_id: &str,
+    asset_id: &str,
+    quantity: Decimal,
+    currency: &str,
+    total_cost_basis: Decimal,
+) -> Position {
+    Position {
+        average_cost: total_cost_basis / quantity,
+        total_cost_basis,
+        ..position(account_id, asset_id, quantity, currency, false)
+    }
+}
+
+#[test]
+fn unquoted_position_with_a_cost_is_valued_at_its_cost() {
+    let accounts = [account("usd", "USD")];
+    let assets = HashMap::from([("unquoted".into(), asset("unquoted", AssetKind::Investment))]);
+    for cash in [dec!(0), dec!(100)] {
+        let snapshots = HashMap::from([(
+            "usd".into(),
+            snapshot(
+                "usd",
+                "USD",
+                HashMap::from([(
+                    "unquoted".into(),
+                    costed_position("usd", "unquoted", dec!(10), "USD", dec!(250)),
+                )]),
+                HashMap::from([("USD".into(), cash)]),
+            ),
+        )]);
+        let result = calculate_current_valuation_response_from_snapshots(
+            "all",
+            &accounts,
+            &snapshots,
+            &assets,
+            &HashMap::new(),
+            "USD",
+            Utc::now(),
+            true,
+            |_, _| Decimal::ONE,
+        );
+
+        // A missing quote neither blanks the total nor counts the holding as zero.
+        assert_eq!(result.summary.value_status, ValuationStatus::Complete);
+        assert_eq!(result.summary.investment_market_value_base, dec!(250));
+        assert_eq!(result.summary.total_value_base, cash + dec!(250));
+        assert_eq!(
+            result.summary.holdings_count,
+            if cash.is_zero() { 1 } else { 2 }
+        );
+        assert!(result.summary.missing_fx.is_empty());
+        let account = &result.accounts[0];
+        assert_eq!(account.value_status, ValuationStatus::Complete);
+        assert_eq!(account.account_value_status, ValuationStatus::Complete);
+        assert_eq!(account.total_value, cash + dec!(250));
+        // The stand-in is said, not silent.
+        for warnings in [&result.summary.warnings, &account.warnings] {
+            assert_eq!(
+                warnings,
+                &vec![
+                    "Some holdings have no market price yet and are valued at their cost."
+                        .to_string()
+                ]
+            );
+        }
+    }
+}
+
+#[test]
+fn unquoted_position_cost_converts_at_the_latest_rate_and_scales_minor_units() {
+    // An EUR cost in a CAD account on a USD base.
+    let result = calculate_current_valuation_response_from_snapshots(
+        "all",
+        &[account("cad", "CAD")],
+        &HashMap::from([(
+            "cad".into(),
+            snapshot(
+                "cad",
+                "CAD",
+                HashMap::from([(
+                    "unquoted".into(),
+                    costed_position("cad", "unquoted", dec!(4), "EUR", dec!(100)),
+                )]),
+                HashMap::new(),
+            ),
+        )]),
+        &HashMap::from([("unquoted".into(), asset("unquoted", AssetKind::Investment))]),
+        &HashMap::new(),
+        "USD",
+        Utc::now(),
+        true,
+        latest_rate,
+    );
+    assert_eq!(result.summary.value_status, ValuationStatus::Complete);
+    assert_eq!(result.summary.total_value_base, dec!(110));
+    assert_eq!(result.accounts[0].total_value, dec!(137.5));
+
+    // A cost booked in pence is 25 pounds, not 2500.
+    let result = calculate_current_valuation_response_from_snapshots(
+        "all",
+        &[account("gbp", "GBP")],
+        &HashMap::from([(
+            "gbp".into(),
+            snapshot(
+                "gbp",
+                "GBP",
+                HashMap::from([(
+                    "unquoted".into(),
+                    costed_position("gbp", "unquoted", dec!(10), "GBp", dec!(2500)),
+                )]),
+                HashMap::new(),
+            ),
+        )]),
+        &HashMap::from([("unquoted".into(), asset("unquoted", AssetKind::Investment))]),
+        &HashMap::new(),
+        "GBP",
+        Utc::now(),
+        true,
+        |_, _| Decimal::ONE,
+    );
+    assert_eq!(result.summary.value_status, ValuationStatus::Complete);
+    assert_eq!(result.summary.total_value_base, dec!(25));
+}
+
+#[test]
+fn unquoted_position_uses_its_stored_book_cost_before_any_rate() {
+    // 100 EUR booked as 150 CAD when bought: the row's cost basis, whatever
+    // EUR is worth today. The account's own rate then takes it to base.
+    let mut position = costed_position("cad", "unquoted", dec!(4), "EUR", dec!(100));
+    position.cost_basis_account = Some(dec!(150));
+    let result = calculate_current_valuation_response_from_snapshots(
+        "all",
+        &[account("cad", "CAD")],
+        &HashMap::from([(
+            "cad".into(),
+            snapshot(
+                "cad",
+                "CAD",
+                HashMap::from([("unquoted".into(), position)]),
+                HashMap::new(),
+            ),
+        )]),
+        &HashMap::from([("unquoted".into(), asset("unquoted", AssetKind::Investment))]),
+        &HashMap::new(),
+        "USD",
+        Utc::now(),
+        true,
+        latest_rate,
+    );
+    assert_eq!(result.summary.value_status, ValuationStatus::Complete);
+    assert_eq!(result.accounts[0].total_value, dec!(150));
+    assert_eq!(result.summary.total_value_base, dec!(120));
+}
+
+#[test]
+fn unquoted_position_ignores_a_stored_book_cost_in_another_currency() {
+    // The account moved from USD to CAD and its snapshot is not recalculated
+    // yet: the stored 150 is USD, so the cost is taken at today's rate instead.
+    let mut position = costed_position("cad", "unquoted", dec!(4), "EUR", dec!(100));
+    position.cost_basis_account = Some(dec!(150));
+    let result = calculate_current_valuation_response_from_snapshots(
+        "all",
+        &[account("cad", "CAD")],
+        &HashMap::from([(
+            "cad".into(),
+            snapshot(
+                "cad",
+                "USD",
+                HashMap::from([("unquoted".into(), position)]),
+                HashMap::new(),
+            ),
+        )]),
+        &HashMap::from([("unquoted".into(), asset("unquoted", AssetKind::Investment))]),
+        &HashMap::new(),
+        "USD",
+        Utc::now(),
+        true,
+        latest_rate,
+    );
+    assert_eq!(result.summary.value_status, ValuationStatus::Complete);
+    assert_eq!(result.accounts[0].total_value, dec!(137.5));
+    assert_eq!(result.summary.total_value_base, dec!(110));
+}
+
+#[test]
+fn unquoted_position_at_cost_still_needs_the_account_rate_to_base() {
+    let result = calculate_current_valuation_response_from_snapshots(
+        "all",
+        &[account("cad", "CAD")],
+        &HashMap::from([(
+            "cad".into(),
+            snapshot(
+                "cad",
+                "CAD",
+                HashMap::from([(
+                    "unquoted".into(),
+                    costed_position("cad", "unquoted", dec!(4), "CAD", dec!(100)),
+                )]),
+                HashMap::new(),
+            ),
+        )]),
+        &HashMap::from([("unquoted".into(), asset("unquoted", AssetKind::Investment))]),
+        &HashMap::new(),
+        "USD",
+        Utc::now(),
+        true,
+        |from, to| CurrentValuationRate {
+            rate: Decimal::ONE,
+            warning: (from != to)
+                .then(|| "Some exchange rates are missing, so the total is unavailable.".into()),
+        },
+    );
+
+    // Known in the account's currency; in base it is a missing rate, named.
+    let account = &result.accounts[0];
+    assert_eq!(account.account_value_status, ValuationStatus::Complete);
+    assert_eq!(account.total_value, dec!(100));
+    assert_eq!(result.summary.value_status, ValuationStatus::Unavailable);
+    assert_eq!(result.summary.missing_fx.len(), 1);
+    assert_eq!(result.summary.missing_fx[0].from_currency, "CAD");
+    assert_eq!(result.summary.missing_fx[0].to_currency, "USD");
+}
+
+#[test]
+fn unquoted_position_whose_cost_has_no_rate_stays_unpriced() {
+    let result = calculate_current_valuation_response_from_snapshots(
+        "all",
+        &[account("usd", "USD")],
+        &HashMap::from([(
+            "usd".into(),
+            snapshot(
+                "usd",
+                "USD",
+                HashMap::from([(
+                    "unquoted".into(),
+                    costed_position("usd", "unquoted", dec!(4), "EUR", dec!(100)),
+                )]),
+                HashMap::from([("USD".into(), dec!(100))]),
+            ),
+        )]),
+        &HashMap::from([("unquoted".into(), asset("unquoted", AssetKind::Investment))]),
+        &HashMap::new(),
+        "USD",
+        Utc::now(),
+        true,
+        |from, to| CurrentValuationRate {
+            rate: Decimal::ONE,
+            warning: (from != to)
+                .then(|| "Some exchange rates are missing, so the total is unavailable.".into()),
+        },
+    );
+
+    // As before the cost rule: a known subtotal, never the unconverted cost.
+    assert_eq!(
+        result.summary.value_status,
+        ValuationStatus::PartialUnpriced
+    );
+    assert_eq!(result.summary.total_value_base, dec!(100));
+    assert!(result.summary.missing_fx.is_empty());
+    assert!(result
+        .summary
+        .warnings
+        .iter()
+        .any(|warning| warning.contains("market prices are missing")));
+}
+
+#[test]
+fn unquoted_option_contract_is_not_valued_at_its_cost() {
+    // Its cost would outlive its expiry, so it stays unpriced as before.
+    let mut option = asset("option", AssetKind::Investment);
+    option.instrument_type = Some(InstrumentType::Option);
+    let result = calculate_current_valuation_response_from_snapshots(
+        "all",
+        &[account("usd", "USD")],
+        &HashMap::from([(
+            "usd".into(),
+            snapshot(
+                "usd",
+                "USD",
+                HashMap::from([(
+                    "option".into(),
+                    costed_position("usd", "option", dec!(1), "USD", dec!(200)),
+                )]),
+                HashMap::from([("USD".into(), dec!(100))]),
+            ),
+        )]),
+        &HashMap::from([("option".into(), option)]),
+        &HashMap::new(),
+        "USD",
+        Utc::now(),
+        true,
+        |_, _| Decimal::ONE,
+    );
+
+    assert_eq!(
+        result.summary.value_status,
+        ValuationStatus::PartialUnpriced
+    );
+    assert_eq!(result.summary.total_value_base, dec!(100));
 }

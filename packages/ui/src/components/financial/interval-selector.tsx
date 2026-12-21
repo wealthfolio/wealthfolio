@@ -3,7 +3,11 @@ import { useTranslation } from "react-i18next";
 import { useIsMobile } from "../../hooks/use-mobile";
 import { usePersistentState } from "../../hooks/use-persistent-state";
 import { cn } from "../../lib/utils";
-import { startOfYear, subDays, subMonths, subWeeks, subYears } from "date-fns";
+import { startOfYear } from "date-fns/startOfYear";
+import { subDays } from "date-fns/subDays";
+import { subMonths } from "date-fns/subMonths";
+import { subWeeks } from "date-fns/subWeeks";
+import { subYears } from "date-fns/subYears";
 import React, { useCallback, useState } from "react";
 
 export type TimePeriod = "1D" | "1W" | "1M" | "3M" | "6M" | "YTD" | "1Y" | "5Y" | "ALL";
@@ -90,8 +94,8 @@ interface IntervalSelectorProps {
   className?: string;
   isLoading?: boolean;
   defaultValue?: TimePeriod;
-  /** Controlled selection; the parent owns persistence when provided. */
-  value?: TimePeriod;
+  /** Controlled selection; the parent owns persistence when provided. Null highlights no period. */
+  value?: TimePeriod | null;
   /** LocalStorage key to persist selection. When provided, selection is persisted. */
   storageKey?: string;
   /** Optional callback for haptic feedback */
@@ -115,7 +119,7 @@ const IntervalSelector: React.FC<IntervalSelectorProps> = ({
   );
   const [localValue, setLocalValue] = useState<TimePeriod>(defaultValue);
 
-  const currentValue = value ?? (storageKey ? persistedValue : localValue);
+  const currentValue = value !== undefined ? value : storageKey ? persistedValue : localValue;
 
   const handleValueChange = useCallback(
     (nextValue: TimePeriod) => {
@@ -143,14 +147,17 @@ const IntervalSelector: React.FC<IntervalSelectorProps> = ({
   }));
 
   return (
-    <div className={cn("pointer-events-none relative w-full min-w-0", className)}>
+    // data-no-swipe-drag: on a swipe page, a sideways drag scrolls the intervals instead of
+    // switching the page's view.
+    <div className={cn("pointer-events-none relative w-full min-w-0", className)} data-no-swipe-drag>
       <div
         className={cn(
-          "pointer-events-none relative z-30 flex w-full justify-center overflow-x-auto overflow-y-hidden",
+          // Centred by the child's auto margins, not justify-center: those fall back to the
+          // start when the intervals overflow, so the first stays reachable by scrolling.
+          "pointer-events-none relative z-30 flex w-full overflow-x-auto overflow-y-hidden",
           "touch-pan-x snap-x snap-mandatory overscroll-x-contain scroll-smooth",
           "px-2 md:px-0",
-          "[&::-webkit-scrollbar]:hidden",
-          "[scrollbar-width:none]",
+          "scrollbar-hide",
           "[-webkit-overflow-scrolling:touch]",
         )}
       >
@@ -160,7 +167,7 @@ const IntervalSelector: React.FC<IntervalSelectorProps> = ({
           onValueChange={handleValueChange}
           size={isMobile ? "compact" : "sm"}
           variant="default"
-          className="pointer-events-auto bg-transparent"
+          className="pointer-events-auto mx-auto bg-transparent"
         />
       </div>
     </div>

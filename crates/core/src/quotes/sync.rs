@@ -36,8 +36,8 @@ use super::errors::MarketDataError;
 use super::model::Quote;
 use super::store::QuoteStore;
 use super::sync_state::{
-    calculate_sync_window, determine_sync_category, QuoteSyncState, SymbolSyncPlan, SyncCategory,
-    SyncMode, SyncPlanningInputs, SyncStateStore,
+    calculate_sync_window, determine_sync_category, needs_backfill, QuoteSyncState, SymbolSyncPlan,
+    SyncCategory, SyncMode, SyncPlanningInputs, SyncStateStore,
 };
 use super::types::{AssetId, Day, ProviderId};
 use crate::activities::{ActivityRepositoryTrait, ActivityUpsert};
@@ -104,6 +104,10 @@ fn market_fetch_end_date(
 ) -> NaiveDate {
     time_utils::market_calendar_date(now, exchange_mic, is_continuous_market(instrument_type))
 }
+
+/// Starts the sync error recorded when fetched quotes could not be saved, which
+/// tells it apart from provider fetch failures.
+pub(super) const STORAGE_ERROR_PREFIX: &str = "Storage error:";
 
 /// Determine the effective data provider for an asset.
 ///
@@ -243,6 +247,21 @@ fn should_skip_for_error_limit(mode: SyncMode, targeted_sync: bool, error_count:
     !targeted_sync
         && !matches!(mode, SyncMode::BackfillHistory { .. })
         && error_count >= MAX_SYNC_ERRORS
+}
+
+// Keep retrying the initial FX history request until it succeeds. The normal
+// sync error cutoff still applies, and explicit refetch windows stay unchanged.
+fn sync_mode_for_asset(mode: SyncMode, asset: &Asset, state: Option<&QuoteSyncState>) -> SyncMode {
+    if matches!(mode, SyncMode::Incremental)
+        && asset.kind == AssetKind::Fx
+        && state.is_none_or(|state| state.last_synced_at.is_none())
+    {
+        SyncMode::BackfillHistory {
+            days: DEFAULT_HISTORY_DAYS,
+        }
+    } else {
+        mode
+    }
 }
 
 fn min_optional_date(left: Option<NaiveDate>, right: Option<NaiveDate>) -> Option<NaiveDate> {
@@ -955,12 +974,37 @@ where
         }
     }
 
+    async fn record_sync_success(&self, asset: &Asset, mode: SyncMode) -> Result<()> {
+        if asset.kind == AssetKind::Fx && matches!(mode, SyncMode::RefetchRecent { .. }) {
+            if let Some(mut state) = self.sync_state_store.get_by_asset_id(&asset.id)? {
+                if state.last_synced_at.is_none() {
+                    // Recent quotes do not complete the initial history request.
+                    // Clear failures while leaving the existing retry marker unset.
+                    state.error_count = 0;
+                    state.last_error = None;
+                    state.updated_at = Utc::now();
+                    return self.sync_state_store.upsert(&state).await.map(|_| ());
+                }
+            }
+        }
+        self.sync_state_store.update_after_sync(&asset.id).await
+    }
+
     /// Sync a single asset according to its sync plan.
     ///
     /// Uses per-asset locking (US-012) to prevent duplicate sync work when multiple
     /// sync triggers occur for the same asset. If a sync is already in progress for
     /// this asset, the call is skipped (not blocked) to keep the system responsive.
-    async fn sync_asset(&self, asset: &Asset, plan: &SymbolSyncPlan) -> AssetSyncResult {
+    ///
+    /// `follows_latest` marks a fetch of older prices right after the asset's latest ones. It
+    /// must not touch what that fetch stored: the latest price and the provider it came from.
+    async fn sync_asset(
+        &self,
+        asset: &Asset,
+        plan: &SymbolSyncPlan,
+        mode: SyncMode,
+        follows_latest: bool,
+    ) -> AssetSyncResult {
         let asset_id_str = &asset.id;
         let asset_id = AssetId::new(asset_id_str);
 
@@ -1006,6 +1050,11 @@ where
             .await
         {
             Ok(mut quotes) => {
+                if follows_latest {
+                    // A custom provider without history answers any range with today's price.
+                    quotes.retain(|q| q.timestamp <= end_dt);
+                }
+
                 // Sort quotes by timestamp to ensure correct ordering
                 // This is important because we use first()/last() to determine date ranges
                 quotes.sort_by_key(|q| q.timestamp);
@@ -1034,13 +1083,13 @@ where
                             //     .await;
 
                             // Update sync state after a successful sync attempt.
-                            if let Err(e) = self.sync_state_store.update_after_sync(&asset.id).await
-                            {
+                            if let Err(e) = self.record_sync_success(asset, mode).await {
                                 warn!("Failed to update sync state for {}: {:?}", asset.id, e);
                             }
 
                             // Persist the actual provider used so future planning reads correct quote bounds.
-                            if let Some(actual_source) = actual_source {
+                            // The next latest fetch continues from that provider's last quote.
+                            if let Some(actual_source) = actual_source.filter(|_| !follows_latest) {
                                 match self.sync_state_store.get_by_asset_id(&asset.id) {
                                     Ok(Some(mut state)) if state.data_source != actual_source => {
                                         state.data_source = actual_source;
@@ -1073,7 +1122,10 @@ where
                             error!("Failed to save quotes for {}: {:?}", asset.id, e);
                             if let Err(state_err) = self
                                 .sync_state_store
-                                .update_after_failure(&asset.id, &format!("Storage error: {}", e))
+                                .update_after_failure(
+                                    &asset.id,
+                                    &format!("{STORAGE_ERROR_PREFIX} {e}"),
+                                )
                                 .await
                             {
                                 warn!(
@@ -1085,7 +1137,7 @@ where
                                 asset_id,
                                 quotes_added: 0,
                                 status: SyncStatus::Failed,
-                                error: Some(format!("Storage error: {}", e)),
+                                error: Some(format!("{STORAGE_ERROR_PREFIX} {e}")),
                                 skip_reason: None,
                             }
                         }
@@ -1125,8 +1177,7 @@ where
                     &error,
                     plan.suppress_closed_fetch_errors,
                 ) {
-                    if let Err(state_err) = self.sync_state_store.update_after_sync(&asset.id).await
-                    {
+                    if let Err(state_err) = self.record_sync_success(asset, mode).await {
                         warn!(
                             "Failed to update sync state for {}: {:?}",
                             asset.id, state_err
@@ -1175,6 +1226,7 @@ where
     fn execute_sync_plans(
         &self,
         plans: Vec<SymbolSyncPlan>,
+        mode: SyncMode,
     ) -> std::pin::Pin<Box<dyn std::future::Future<Output = SyncResult> + Send + '_>> {
         Box::pin(async move {
             if plans.is_empty() {
@@ -1201,22 +1253,40 @@ where
             let asset_map: HashMap<String, Asset> =
                 assets.into_iter().map(|a| (a.id.clone(), a)).collect();
 
-            let asset_results: Vec<AssetSyncResult> = stream::iter(plans)
-                .map(|plan| {
-                    let asset = asset_map.get(&plan.asset_id).cloned();
+            // An asset's plans are adjacent and share its lock, so they run one after the
+            // other. Different assets run concurrently.
+            let plans_by_asset: Vec<Vec<SymbolSyncPlan>> = plans
+                .chunk_by(|a, b| a.asset_id == b.asset_id)
+                .map(<[_]>::to_vec)
+                .collect();
+
+            let asset_results: Vec<Vec<AssetSyncResult>> = stream::iter(plans_by_asset)
+                .map(|asset_plans| {
+                    let asset = asset_map.get(&asset_plans[0].asset_id).cloned();
                     async move {
-                        if let Some(asset) = asset {
-                            self.sync_asset(&asset, &plan).await
-                        } else {
-                            warn!("Asset not found for asset_id: {}", plan.asset_id);
-                            AssetSyncResult {
-                                asset_id: AssetId::new(&plan.asset_id),
+                        let Some(asset) = asset else {
+                            let asset_id = &asset_plans[0].asset_id;
+                            warn!("Asset not found for asset_id: {}", asset_id);
+                            return vec![AssetSyncResult {
+                                asset_id: AssetId::new(asset_id),
                                 quotes_added: 0,
                                 status: SyncStatus::Failed,
                                 error: Some("Asset not found".to_string()),
                                 skip_reason: None,
+                            }];
+                        };
+
+                        let mut results = Vec::with_capacity(asset_plans.len());
+                        for (i, plan) in asset_plans.iter().enumerate() {
+                            let result = self.sync_asset(&asset, plan, mode, i > 0).await;
+                            let failed = matches!(result.status, SyncStatus::Failed);
+                            results.push(result);
+                            // A later success would clear the failure recorded for the asset.
+                            if failed {
+                                break;
                             }
                         }
+                        results
                     }
                 })
                 .buffer_unordered(SYNC_CONCURRENCY)
@@ -1224,7 +1294,7 @@ where
                 .await;
 
             let mut result = SyncResult::default();
-            for asset_result in asset_results {
+            for asset_result in asset_results.into_iter().flatten() {
                 result.add_result(asset_result);
             }
 
@@ -1366,7 +1436,11 @@ where
                 continue;
             }
 
-            if matches!(category, SyncCategory::NeedsBackfill) && inputs.is_active {
+            let mode = sync_mode_for_asset(SyncMode::Incremental, asset, Some(&state));
+            if matches!(mode, SyncMode::Incremental)
+                && matches!(category, SyncCategory::NeedsBackfill)
+                && inputs.is_active
+            {
                 if let Some((start_date, end_date)) =
                     calculate_sync_window(&category, &inputs, effective_today)
                 {
@@ -1416,9 +1490,18 @@ where
             }
 
             // Use the new calculate_sync_window function
-            let Some((start_date, end_date)) =
+            let window = if matches!(mode, SyncMode::BackfillHistory { .. }) {
+                Some(self.calculate_date_range_for_mode(
+                    &inputs,
+                    mode,
+                    effective_today,
+                    fetch_end_date,
+                    asset,
+                ))
+            } else {
                 calculate_sync_window(&category, &inputs, effective_today)
-            else {
+            };
+            let Some((start_date, end_date)) = window else {
                 continue;
             };
 
@@ -1617,6 +1700,8 @@ where
                 }
             }
 
+            let planning_mode = sync_mode_for_asset(mode, asset, state.as_ref());
+
             // Build SyncPlanningInputs from computed bounds
             let (activity_min, activity_max) = merge_bounds(
                 activity_bounds.get(&asset.id).copied(),
@@ -1666,7 +1751,7 @@ where
                 }
             }
 
-            if matches!(mode, SyncMode::Incremental)
+            if matches!(planning_mode, SyncMode::Incremental)
                 && matches!(category, SyncCategory::NeedsBackfill)
                 && planning_inputs.is_active
             {
@@ -1724,7 +1809,7 @@ where
             } else {
                 self.calculate_date_range_for_mode(
                     &planning_inputs,
-                    mode,
+                    planning_mode,
                     effective_today,
                     fetch_end_date,
                     asset,
@@ -1778,7 +1863,7 @@ where
         );
 
         // Execute sync and merge with skipped results
-        let mut exec_result = self.execute_sync_plans(plans).await;
+        let mut exec_result = self.execute_sync_plans(plans, mode).await;
         exec_result.skipped += result.skipped;
         exec_result.skipped_reasons.extend(result.skipped_reasons);
         Ok(exec_result)
@@ -1810,27 +1895,20 @@ where
         let existing = self.sync_state_store.get_by_asset_id(symbol)?;
 
         if let Some(mut state) = existing {
-            // Check if we need backfill by computing quote bounds on-the-fly
-            // Use QUOTE_HISTORY_BUFFER_DAYS + BACKFILL_SAFETY_MARGIN_DAYS for conservative detection
-            let required_start = activity_date.0
-                - Duration::days(QUOTE_HISTORY_BUFFER_DAYS + BACKFILL_SAFETY_MARGIN_DAYS);
-
-            // Compute quote bounds for this asset filtered by provider
+            // Check if we need backfill by computing quote bounds on-the-fly,
+            // filtered by provider
             let quote_bounds = self
                 .quote_store
                 .get_quote_bounds_for_assets(&[symbol.to_string()], &state.data_source)
                 .unwrap_or_default();
             let earliest_quote = quote_bounds.get(symbol).map(|(min, _)| *min);
 
-            let needs_backfill = earliest_quote
-                .map(|earliest| required_start < earliest)
-                .unwrap_or(true); // If no quotes exist, assume backfill needed
-
-            if needs_backfill {
+            // If no quotes exist, assume backfill needed
+            if earliest_quote.is_none_or(|earliest| needs_backfill(activity_date.0, earliest)) {
                 state.sync_priority = SyncCategory::NeedsBackfill.default_priority();
                 debug!(
-                    "Activity {} needs backfill: required_start={}, earliest_quote={:?}",
-                    symbol, required_start, earliest_quote
+                    "Activity {} needs backfill: activity_date={}, earliest_quote={:?}",
+                    symbol, activity_date.0, earliest_quote
                 );
             }
 
@@ -1897,6 +1975,58 @@ where
 mod tests {
     use super::*;
     use crate::quotes::sync_state::MarketSyncMode;
+
+    #[test]
+    fn initial_fx_history_is_retried_until_first_success() {
+        let asset = Asset {
+            kind: AssetKind::Fx,
+            ..Default::default()
+        };
+        let mut state = QuoteSyncState::new("FX:COP/USD".into(), DATA_SOURCE_YAHOO.into());
+        let backfill = SyncMode::BackfillHistory {
+            days: DEFAULT_HISTORY_DAYS,
+        };
+        assert_eq!(
+            sync_mode_for_asset(SyncMode::Incremental, &asset, None),
+            backfill
+        );
+        state.mark_sync_failed("offline".into());
+        assert_eq!(
+            sync_mode_for_asset(SyncMode::Incremental, &asset, Some(&state)),
+            backfill
+        );
+        state.mark_synced();
+        assert_eq!(
+            sync_mode_for_asset(SyncMode::Incremental, &asset, Some(&state)),
+            SyncMode::Incremental
+        );
+    }
+
+    #[test]
+    fn initial_fx_history_preserves_explicit_windows_and_error_cutoff() {
+        let asset = Asset {
+            kind: AssetKind::Fx,
+            ..Default::default()
+        };
+        let mut state = QuoteSyncState::new("FX:COP/USD".into(), DATA_SOURCE_YAHOO.into());
+        state.error_count = MAX_SYNC_ERRORS;
+        // The caller applies this cutoff before selecting the asset's planning mode.
+        assert!(should_skip_for_error_limit(
+            SyncMode::Incremental,
+            false,
+            state.error_count
+        ));
+        let recent = SyncMode::RefetchRecent { days: 7 };
+        assert_eq!(sync_mode_for_asset(recent, &asset, Some(&state)), recent);
+        let investment = Asset {
+            kind: AssetKind::Investment,
+            ..Default::default()
+        };
+        assert_eq!(
+            sync_mode_for_asset(SyncMode::Incremental, &investment, None),
+            SyncMode::Incremental
+        );
+    }
 
     #[test]
     fn test_clamp_end_date_for_fetch_extends_active_category() {

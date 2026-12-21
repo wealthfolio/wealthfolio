@@ -1,20 +1,24 @@
+import { contributionLimitName } from "@/lib/contribution-source";
 import { Account, ContributionLimit } from "@/lib/types";
 import {
+  Badge,
   Button,
   Card,
   CardContent,
   CardHeader,
   CardTitle,
   Icons,
-  Progress,
   Skeleton,
   useAmountFormatting,
   useDateFormatting,
 } from "@wealthfolio/ui";
-import { useEffect, useState } from "react";
+import { ProgressBar } from "@/features/goals/components/goal-card";
 import { useTranslation } from "react-i18next";
+import { Link } from "react-router-dom";
+import { parseAccountIds } from "../contribution-limit-accounts";
+import { hasFormerDefaultDates } from "../contribution-limit-dates";
 import { useContributionLimitProgress } from "../use-contribution-limit-mutations";
-import { AccountSelection } from "./account-selection";
+import { ContributionLimitProgressError } from "./contribution-limit-progress-error";
 import { ContributionLimitOperations } from "./contribution-limit-operations";
 import { statusSurfaceVariants } from "@wealthfolio/ui/components/ui/status-surface";
 import { cn } from "@/lib/utils";
@@ -34,30 +38,25 @@ export function ContributionLimitItem({
 }: ContributionLimitItemProps) {
   const amountFormatting = useAmountFormatting();
   const dateFormatting = useDateFormatting();
+  // At UTC+12 and beyond the former default dates fall on the next local day,
+  // so they show as saved.
+  const formatLimitDate = hasFormerDefaultDates(limit)
+    ? (date: string, options?: Parameters<typeof dateFormatting.formatDate>[1]) =>
+        dateFormatting.formatCalendarDate(date.slice(0, 10), options)
+    : dateFormatting.formatDate;
 
   const { t } = useTranslation();
-  const [isExpanded, setIsExpanded] = useState(false);
-  const contributionTypeLabel = limit.contributionType
-    ? t(`settings:limits_form_contribution_type_${limit.contributionType}`)
-    : null;
-
-  useEffect(() => {
-    if (!limit.accountIds || limit.accountIds.length === 0) {
-      setIsExpanded(true);
-    }
-  }, []);
-
-  const toggleExpanded = (e: React.MouseEvent) => {
-    e.stopPropagation();
-    setIsExpanded(!isExpanded);
-  };
+  const detailsPath = `/settings/contribution-limits/${encodeURIComponent(limit.id)}`;
+  const limitAccounts = parseAccountIds(limit.accountIds).flatMap((id) => {
+    const account = accounts.find((candidate) => candidate.id === id);
+    return account ? [account] : [];
+  });
 
   const { data: progress, isLoading } = useContributionLimitProgress(limit.id);
 
   const progressValue = progress ? progress.total : 0;
   const progressPercentageNumber =
     limit.limitAmount > 0 ? (progressValue / limit.limitAmount) * 100 : 0;
-  const baseCurrency = progress?.baseCurrency || "USD";
   const isOverLimit = progressPercentageNumber > 100;
   const isComplete = progressPercentageNumber === 100;
   const remainingAmount = limit.limitAmount - progressValue;
@@ -71,13 +70,13 @@ export function ContributionLimitItem({
   return (
     <Card
       className={cn(
-        "w-full",
+        "relative w-full",
         progressPercentageNumber === 100
           ? statusSurfaceVariants({ status: "success" })
           : isOverLimit && statusSurfaceVariants({ status: "destructive" }),
       )}
     >
-      <CardHeader className="cursor-pointer pb-3" onClick={toggleExpanded}>
+      <CardHeader className="pb-3">
         {/* Mobile Layout */}
         <div className="flex flex-col gap-2 sm:hidden">
           {/* Row 1: Title + Actions */}
@@ -86,33 +85,16 @@ export function ContributionLimitItem({
               {isComplete && <Icons.CheckCircle className="text-success h-5 w-5 shrink-0" />}
               {isOverLimit && <Icons.AlertTriangle className="text-destructive h-5 w-5 shrink-0" />}
               <CardTitle className="text-base">
-                {limit.groupName}
-                {contributionTypeLabel && (
-                  <span className="text-muted-foreground ms-2 text-xs font-normal">
-                    {contributionTypeLabel}
-                  </span>
-                )}
+                <LimitLink to={detailsPath}>{contributionLimitName(t, limit)}</LimitLink>
               </CardTitle>
             </div>
-            <div className="flex items-center">
-              <Button
-                variant="ghost"
-                size="icon"
-                className="h-8 w-8"
-                onClick={toggleExpanded}
-                aria-label={limit.groupName}
-                aria-expanded={isExpanded}
-              >
-                <Icons.ChevronDown
-                  className={`h-4 w-4 transition-transform duration-300 ${isExpanded ? "rotate-180" : ""}`}
-                />
-              </Button>
+            <div className="relative">
               <ContributionLimitOperations limit={limit} onEdit={onEdit} onDelete={onDelete} />
             </div>
           </div>
 
           {/* Row 2: Amount display */}
-          {!isLoading && (
+          {progress && (
             <div className="flex flex-col gap-0.5">
               <div className="flex items-baseline gap-1">
                 <span
@@ -120,10 +102,10 @@ export function ContributionLimitItem({
                     isOverLimit ? "text-destructive" : isComplete ? "text-success" : ""
                   }`}
                 >
-                  {amountFormatting.formatAmount(progressValue, baseCurrency)}
+                  {amountFormatting.formatAmount(progressValue, progress.baseCurrency)}
                 </span>
                 <span className="text-muted-foreground text-sm">
-                  / {amountFormatting.formatAmount(limit.limitAmount, baseCurrency)}
+                  / {amountFormatting.formatAmount(limit.limitAmount, progress.baseCurrency)}
                 </span>
               </div>
               {isComplete && (
@@ -132,14 +114,14 @@ export function ContributionLimitItem({
               {isOverLimit && (
                 <span className="text-destructive text-xs">
                   {t("settings:limits_over_limit", {
-                    amount: amountFormatting.formatAmount(overLimitAmount, baseCurrency),
+                    amount: amountFormatting.formatAmount(overLimitAmount, progress.baseCurrency),
                   })}
                 </span>
               )}
               {!isComplete && !isOverLimit && (
                 <span className="text-muted-foreground text-xs">
                   {t("settings:limits_remaining", {
-                    amount: amountFormatting.formatAmount(remainingAmount, baseCurrency),
+                    amount: amountFormatting.formatAmount(remainingAmount, progress.baseCurrency),
                   })}
                 </span>
               )}
@@ -151,12 +133,12 @@ export function ContributionLimitItem({
             <div className="text-muted-foreground flex items-center gap-2 text-xs">
               <Icons.Calendar className="h-3 w-3 shrink-0" />
               <span>
-                {dateFormatting.formatCalendarDate(limit.startDate.slice(0, 10), {
+                {formatLimitDate(limit.startDate, {
                   month: "short",
                   day: "numeric",
                 })}{" "}
                 →{" "}
-                {dateFormatting.formatCalendarDate(limit.endDate.slice(0, 10), {
+                {formatLimitDate(limit.endDate, {
                   month: "short",
                   day: "numeric",
                   year: "numeric",
@@ -184,12 +166,7 @@ export function ContributionLimitItem({
               {isComplete && <Icons.CheckCircle className="text-success me-2 h-5 w-5" />}
               {isOverLimit && <Icons.AlertTriangle className="text-destructive me-2 h-5 w-5" />}
               <CardTitle className="text-lg">
-                {limit.groupName}
-                {contributionTypeLabel && (
-                  <span className="text-muted-foreground ms-2 text-xs font-normal">
-                    {contributionTypeLabel}
-                  </span>
-                )}
+                <LimitLink to={detailsPath}>{contributionLimitName(t, limit)}</LimitLink>
               </CardTitle>
             </div>
 
@@ -197,8 +174,7 @@ export function ContributionLimitItem({
               <div className="text-muted-foreground flex items-center text-xs">
                 <Icons.Calendar className="me-1 h-3 w-3" />
                 <span>
-                  {dateFormatting.formatCalendarDate(limit.startDate.slice(0, 10))} →{" "}
-                  {dateFormatting.formatCalendarDate(limit.endDate.slice(0, 10))}
+                  {formatLimitDate(limit.startDate)} → {formatLimitDate(limit.endDate)}
                 </span>
                 {daysRemaining !== null && daysRemaining > 0 && daysRemaining <= 60 && (
                   <span
@@ -216,7 +192,7 @@ export function ContributionLimitItem({
           </div>
 
           <div className="flex items-center space-x-2">
-            {!isLoading && (
+            {progress && (
               <div className="flex flex-col items-end">
                 <div className="flex items-baseline space-x-1">
                   <span
@@ -225,13 +201,13 @@ export function ContributionLimitItem({
                     }`}
                   >
                     {isComplete
-                      ? amountFormatting.formatAmount(limit.limitAmount, baseCurrency)
+                      ? amountFormatting.formatAmount(limit.limitAmount, progress.baseCurrency)
                       : isOverLimit
-                        ? `${amountFormatting.formatAmount(progressValue, baseCurrency)}`
-                        : `${amountFormatting.formatAmount(progressValue, baseCurrency)}`}
+                        ? `${amountFormatting.formatAmount(progressValue, progress.baseCurrency)}`
+                        : `${amountFormatting.formatAmount(progressValue, progress.baseCurrency)}`}
                   </span>
                   <span className="text-muted-foreground text-xs">
-                    / {amountFormatting.formatAmount(limit.limitAmount, baseCurrency)}
+                    / {amountFormatting.formatAmount(limit.limitAmount, progress.baseCurrency)}
                   </span>
                 </div>
                 <span className="text-muted-foreground text-end text-xs">
@@ -239,27 +215,17 @@ export function ContributionLimitItem({
                     ? t("settings:limits_completed")
                     : isOverLimit
                       ? t("settings:limits_over_limit", {
-                          amount: amountFormatting.formatAmount(overLimitAmount, baseCurrency),
+                          amount: amountFormatting.formatAmount(
+                            overLimitAmount,
+                            progress.baseCurrency,
+                          ),
                         })
                       : `${limit.contributionYear}`}
                 </span>
               </div>
             )}
 
-            <div className="flex items-center space-x-1">
-              <Button
-                variant="ghost"
-                size="icon"
-                className="h-8 w-8"
-                onClick={toggleExpanded}
-                aria-label={limit.groupName}
-                aria-expanded={isExpanded}
-              >
-                <Icons.ChevronDown
-                  className={`h-4 w-4 transition-transform duration-300 ${isExpanded ? "rotate-180" : ""}`}
-                />
-              </Button>
-
+            <div className="relative">
               <ContributionLimitOperations limit={limit} onEdit={onEdit} onDelete={onDelete} />
             </div>
           </div>
@@ -268,24 +234,83 @@ export function ContributionLimitItem({
       <CardContent className="pt-0">
         {isLoading ? (
           <Skeleton className="h-4 w-full" />
+        ) : !progress ? (
+          <ContributionLimitProgressError limitAmount={limit.limitAmount} />
         ) : (
-          <Progress
-            value={progressPercentageNumber > 100 ? 100 : progressPercentageNumber}
-            className={`w-full ${isOverLimit ? "bg-destructive/20" : ""}`}
-          />
-        )}
-        {isExpanded && (
-          <div className="mt-4 border-t pt-4">
-            <AccountSelection
-              limit={limit}
-              accounts={accounts}
-              deposits={progress}
-              isLoading={isLoading}
+          // Clicks pass through to the card's link.
+          <div
+            className="bg-muted pointer-events-none overflow-hidden rounded-full"
+            role="progressbar"
+            aria-label={contributionLimitName(t, limit)}
+            aria-valuemin={0}
+            aria-valuemax={100}
+            aria-valuenow={Math.round(Math.min(progressPercentageNumber, 100))}
+          >
+            <ProgressBar
+              progress={progressPercentageNumber / 100}
+              fillClass={isOverLimit ? "bg-destructive" : isComplete ? "bg-success" : "bg-primary"}
             />
           </div>
         )}
+        <div className="mt-4 flex items-center justify-between gap-3">
+          {limitAccounts.length ? (
+            <ul
+              className="flex min-w-0 flex-wrap gap-1.5"
+              aria-label={t("settings:limits_form_accounts_label")}
+            >
+              {limitAccounts.slice(0, MAX_ACCOUNT_BADGES).map((account) => (
+                <li key={account.id}>
+                  <Badge variant="outline">
+                    <bdi>{account.name}</bdi>
+                  </Badge>
+                </li>
+              ))}
+              {limitAccounts.length > MAX_ACCOUNT_BADGES && (
+                <li>
+                  <Badge variant="outline" className="text-muted-foreground">
+                    {t("settings:limits_accounts_more", {
+                      number: limitAccounts.length - MAX_ACCOUNT_BADGES,
+                    })}
+                  </Badge>
+                </li>
+              )}
+            </ul>
+          ) : (
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="text-muted-foreground text-sm">
+                {t("settings:limits_no_accounts_selected")}
+              </span>
+              <Button
+                variant="outline"
+                size="sm"
+                className="relative"
+                onClick={() => onEdit(limit)}
+              >
+                {t("settings:limits_choose_accounts")}
+              </Button>
+            </div>
+          )}
+          <Icons.ChevronRight
+            className="text-muted-foreground size-4 shrink-0 rtl:rotate-180"
+            aria-hidden="true"
+          />
+        </div>
       </CardContent>
     </Card>
+  );
+}
+
+const MAX_ACCOUNT_BADGES = 3;
+
+/** The title's link covers the card; the actions above it stay clickable. */
+function LimitLink({ to, children }: { to: string; children: React.ReactNode }) {
+  return (
+    <Link
+      to={to}
+      className="focus-visible:ring-ring rounded-sm after:absolute after:inset-0 focus-visible:ring-2 focus-visible:outline-none"
+    >
+      {children}
+    </Link>
   );
 }
 

@@ -135,3 +135,47 @@ fx_rates:
         .collect();
     assert_eq!(valued, vec![DiagnosticCode::ValueOutOfRange]);
 }
+
+/// A book cost outside the kernel range, standing in for a missing quote,
+/// makes the day unavailable as a quoted value outside the range does, rather
+/// than leaving the position quietly unpriced.
+#[test]
+fn a_stand_in_cost_out_of_range_makes_the_day_unavailable() {
+    let scenario: Scenario = serde_yaml::from_str(
+        r#"
+id: BOOK-RANGE-02
+policy: { base_currency: EUR, timezone: UTC, as_of: 2025-01-08 }
+accounts:
+  - { id: acc-gbp, currency: GBP }
+  - { id: acc-usd, currency: USD }
+assets:
+  - { id: big, quote_ccy: GBP }
+activities:
+  - { id: buy-1, account: acc-gbp, type: BUY, date: 2025-01-03T10:00:00Z, asset: big, quantity: 10000000000, unit_price: 5000000000, amount: "50000000000000000000" }
+  - { id: out-1, account: acc-gbp, type: TRANSFER_OUT, date: 2025-01-06T10:00:00Z, asset: big, quantity: 10000000000, unit_price: 5000000000, source_group_id: g1 }
+  - { id: in-1, account: acc-usd, type: TRANSFER_IN, date: 2025-01-06T11:00:00Z, asset: big, quantity: 10000000000, unit_price: 5000000000, source_group_id: g1 }
+  - { id: dep-1, account: acc-usd, type: DEPOSIT, date: 2025-01-06T12:00:00Z, amount: 100 }
+fx_rates:
+  - { from: GBP, to: USD, day: 2025-01-02, rate: 2.5 }
+  - { from: GBP, to: EUR, day: 2025-01-02, rate: 1.2 }
+  - { from: USD, to: EUR, day: 2025-01-02, rate: 0.9 }
+"#,
+    )
+    .expect("scenario");
+    let pipeline = Pipeline::run(scenario.raw_facts()).expect("pipeline");
+    let series = &pipeline.series[&AccountId::new("acc-usd")];
+
+    let day = series
+        .days
+        .iter()
+        .find(|d| d.date == chrono::NaiveDate::from_ymd_opt(2025, 1, 8).unwrap())
+        .expect("valuation day");
+    assert_eq!(day.value_status, ValueStatus::Unavailable);
+    let valued: Vec<_> = series
+        .diagnostics
+        .iter()
+        .filter(|d| d.source == "acc-usd:value:big")
+        .map(|d| d.code)
+        .collect();
+    assert_eq!(valued, vec![DiagnosticCode::ValueOutOfRange]);
+}

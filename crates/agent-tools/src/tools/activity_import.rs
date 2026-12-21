@@ -13,9 +13,11 @@
 
 use std::sync::Arc;
 
+use rust_decimal::prelude::FromPrimitive;
+use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
-use wealthfolio_core::activities::{ActivityImport, ImportActivitiesSummary};
+use wealthfolio_core::activities::{ActivityImport, ImportActivitiesSummary, MAX_PAYEE_NAME_CHARS};
 use wealthfolio_core::assets::{InstrumentType, QuoteMode};
 
 use crate::env::AgentEnvironment;
@@ -65,9 +67,26 @@ pub struct ActivityImportRow {
     #[serde(default)]
     pub fee: Option<f64>,
     #[serde(default)]
+    pub tax: Option<f64>,
+    /// Rate converting the activity currency into the account currency.
+    #[serde(default)]
+    pub fx_rate: Option<f64>,
+    #[serde(default)]
+    pub subtype: Option<String>,
+    #[serde(default)]
     pub account_id: Option<String>,
+    /// The user's note, stored as the activity's notes.
     #[serde(default)]
     pub comment: Option<String>,
+    /// The statement's text for the row, stored as the activity's description.
+    #[serde(default)]
+    pub description: Option<String>,
+    /// The other party's name as the statement gives it.
+    #[serde(default)]
+    pub payee: Option<String>,
+    /// Explicit external marker for a transfer or credit.
+    #[serde(default)]
+    pub is_external: Option<bool>,
     /// 1-based source line, surfaced in previews and duplicate messages.
     #[serde(default)]
     pub line_number: Option<i32>,
@@ -169,6 +188,11 @@ fn is_duplicate(row: &ActivityImport) -> bool {
     row.duplicate_of_id.is_some() || row.duplicate_of_line_number.is_some()
 }
 
+/// A row the import wrote as a draft (no final cash it could establish).
+fn is_saved_draft(row: &ActivityImport) -> bool {
+    row.is_draft && !is_rejected(row) && !(is_duplicate(row) && !row.force_import)
+}
+
 fn to_result(row: &ActivityImport) -> ImportRowResult {
     ImportRowResult {
         line_number: row.line_number,
@@ -193,45 +217,20 @@ fn to_result(row: &ActivityImport) -> ImportRowResult {
     }
 }
 
-/// Match CSV label normalization while reusing the domain's instrument aliases.
+/// The CSV importer's instrument-type labels, as core's type.
 fn normalize_instrument_type(value: &str) -> Option<InstrumentType> {
-    let normalized = value
-        .trim()
-        .split(|c: char| c.is_whitespace() || c == '-' || c == '_')
-        .filter(|part| !part.is_empty())
-        .collect::<Vec<_>>()
-        .join("");
-    // Keep this allowlist aligned with the CSV importer's instrument-type.ts.
-    // The provider parser also accepts futures and money-market labels, which
-    // CSV does not support as explicit types or symbol prefixes.
-    match normalized.to_uppercase().as_str() {
-        "OPT" => Some(InstrumentType::Option),
-        "EQUITY" | "STOCK" | "ETF" | "MUTUALFUND" | "INDEX" | "BOND" | "FIXEDINCOME" | "DEBT"
-        | "OPTION" | "CRYPTO" | "CRYPTOCURRENCY" | "FX" | "FOREX" | "CURRENCY" | "METAL"
-        | "COMMODITY" => InstrumentType::from_external_str(&normalized),
-        _ => None,
-    }
+    wealthfolio_statement_import::normalize_instrument_type(value)
+        .and_then(InstrumentType::from_external_str)
 }
 
-/// CSV recognizes typed prefixes before sending rows to the shared importer.
-/// MCP needs the same preprocessing; otherwise `crypto:BNB-EUR` retains
-/// `crypto:` in the canonical asset symbol. Unknown prefixes remain symbols.
-fn split_instrument_prefixed_symbol(symbol: &str) -> (&str, Option<InstrumentType>) {
-    let symbol = symbol.trim();
-    if let Some((prefix, value)) = symbol.split_once(':') {
-        let value = value.trim();
-        let valid_prefix = (1..=21).contains(&prefix.len())
-            && prefix.starts_with(|c: char| c.is_ascii_alphabetic())
-            && prefix
-                .chars()
-                .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-' || c.is_whitespace());
-        if valid_prefix && !value.is_empty() {
-            if let Some(kind) = normalize_instrument_type(prefix) {
-                return (value, Some(kind));
-            }
-        }
+/// The CSV importer's typed symbol prefixes. MCP needs the same
+/// preprocessing; otherwise `crypto:BNB-EUR` retains `crypto:` in the
+/// canonical asset symbol. Unknown prefixes remain symbols.
+fn split_instrument_prefixed_symbol(symbol: &str) -> (String, Option<InstrumentType>) {
+    match wealthfolio_statement_import::split_instrument_prefixed_symbol(symbol) {
+        Some((symbol, kind)) => (symbol, kind.and_then(InstrumentType::from_external_str)),
+        None => (String::new(), None),
     }
-    (symbol, None)
 }
 
 /// Convert the input allowlist into core rows, normalizing CSV identity hints.
@@ -250,6 +249,16 @@ fn to_import_rows(rows: &[ActivityImportRow]) -> Result<Vec<ActivityImport>, Age
     rows.iter()
         .enumerate()
         .map(|(index, row)| {
+            // Core stores the rate as given and checks it only for transfer pairs.
+            // A rate Decimal cannot hold would fail deserialization with its value.
+            if row.fx_rate.is_some_and(|rate| {
+                Decimal::from_f64(rate).is_none_or(|rate| rate <= Decimal::ZERO)
+            }) {
+                return Err(AgentToolError::InvalidInput(format!(
+                    "Row {}: fxRate must be a positive number.",
+                    index + 1
+                )));
+            }
             // Serialize the input allowlist so identity fields survive both tools.
             // Validation status always belongs to the backend, never to the caller.
             let mut obj = serde_json::to_value(row)?;
@@ -299,6 +308,18 @@ pub struct GetImportMappingArgs {
     pub context_kind: Option<String>,
 }
 
+/// A mapping saved before notes had a field of their own sent the statement's
+/// text to `comment`; it now fills the description, as the app reads it.
+fn with_legacy_comment_as_description<V>(
+    field_mappings: &mut std::collections::HashMap<String, V>,
+) {
+    if let Some(value) = field_mappings.remove("comment") {
+        field_mappings
+            .entry("description".to_string())
+            .or_insert(value);
+    }
+}
+
 /// Fetch an account's saved import mapping/template so the agent can map a
 /// CSV consistently with prior imports.
 pub struct GetImportMapping;
@@ -310,7 +331,7 @@ impl AgentTool for GetImportMapping {
     }
 
     fn description(&self) -> &'static str {
-        "Get an account's saved CSV import mapping/template (column→field mappings, symbol and activity-type mappings, and parse config) so you can map a new CSV the same way prior imports were mapped. Returns an empty mapping when none is saved."
+        "Get an account's saved CSV import mapping/template (column→field mappings, symbol and activity-type mappings, and parse config) so you can map a new CSV the same way prior imports were mapped. A `description` mapping is the statement's text and feeds a row's `description`; a `payee` mapping only names the other party and feeds a row's `payee`; a `notes` mapping is the user's own notes and feeds a row's `comment`. Returns an empty mapping when none is saved."
     }
 
     fn input_schema(&self) -> serde_json::Value {
@@ -349,10 +370,11 @@ impl AgentTool for GetImportMapping {
             .filter(|k| !k.trim().is_empty())
             .unwrap_or_else(|| "CSV_ACTIVITY".to_string());
 
-        let mapping = env
+        let mut mapping = env
             .activity_service()
             .get_import_mapping(account_id.to_string(), context_kind)
             .map_err(|e| AgentToolError::ExecutionFailed(e.to_string()))?;
+        with_legacy_comment_as_description(&mut mapping.field_mappings);
 
         Ok(AgentToolResult {
             content: serde_json::to_value(mapping)?,
@@ -435,11 +457,28 @@ impl AgentTool for PrepareActivityImport {
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CommitActivityImportOutput {
+    /// Confirmed saved IDs (or existing duplicate IDs), for metadata-only follow-up.
+    pub financial_rows: Vec<ImportFinancialRowStatus>,
     pub import_run_id: String,
     pub summary: ImportActivitiesSummary,
+    /// Rows saved as drafts: they wait for review and count toward nothing.
+    pub draft: usize,
+    /// Each draft row with the warning that says why.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub drafts: Vec<ImportRowResult>,
     /// Rows that failed validation/import (with their errors).
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub failed: Vec<ImportRowResult>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ImportFinancialRowStatus {
+    pub index: usize,
+    pub line_number: Option<i32>,
+    pub financial_status: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub activity_id: Option<String>,
 }
 
 /// Import mapped rows through the real pipeline (dedup-safe, one import run).
@@ -452,7 +491,7 @@ impl AgentTool for CommitActivityImport {
     }
 
     fn description(&self) -> &'static str {
-        "Import a batch of mapped activity rows through Wealthfolio's import pipeline as one import run. Include the reviewed identity fields returned by prepare_activity_import to preserve the selected assets; bare symbols are resolved again. Duplicates are skipped unless a row sets forceImport=true. Nothing is imported if any row fails validation; fix or remove the failed rows and retry. A row that passes validation but fails while being written is skipped and listed in failed, with success false; the other rows are still imported. This MUTATES data — only call after previewing with prepare_activity_import and confirming with the user. Returns the import run id, a summary (imported/skipped/duplicates/assets created), and any failed rows."
+        "Import a batch of mapped activity rows through Wealthfolio's import pipeline as one import run. Include the reviewed identity fields returned by prepare_activity_import to preserve the selected assets; bare symbols are resolved again. Duplicates are skipped unless a row sets forceImport=true. Nothing is imported if any row fails validation; fix or remove the failed rows and retry. A row that passes validation but fails while being written is skipped and listed in failed, with success false; the other rows are still imported. This MUTATES data — only call after previewing with prepare_activity_import and confirming with the user. Returns the import run id, financialRows with saved/existing IDs and per-row financial status (imported, draft, duplicate_skipped or failed), a summary, a draft count with each draft row and its warning, and failed rows. Draft rows are saved but wait for review and count toward no holding or balance: tell the user, and fix them with prepare_activity_updates / commit_activity_updates. For Spending category/event columns, use prepare_spending_import_metadata against those saved IDs, review, then commit only metadata. A metadata failure must never trigger reimporting successful financial rows."
     }
 
     fn input_schema(&self) -> serde_json::Value {
@@ -511,6 +550,7 @@ impl AgentTool for CommitActivityImport {
             .collect();
         if !failed.is_empty() {
             let output = CommitActivityImportOutput {
+                financial_rows: Vec::new(),
                 import_run_id: String::new(),
                 summary: ImportActivitiesSummary {
                     total: checked.len() as u32,
@@ -521,6 +561,8 @@ impl AgentTool for CommitActivityImport {
                     success: false,
                     error_message: Some("Validation errors found in activities.".to_string()),
                 },
+                draft: 0,
+                drafts: Vec::new(),
                 failed,
             };
             return Ok(AgentToolResult {
@@ -556,9 +598,52 @@ impl AgentTool for CommitActivityImport {
                 "Some activities failed while being written; see failed.".to_string()
             });
         }
+        let financial_rows = result
+            .activities
+            .iter()
+            .enumerate()
+            .map(|(index, row)| {
+                let duplicate = is_duplicate(row) && !row.force_import;
+                let status = if is_rejected(row) {
+                    "failed"
+                } else if duplicate {
+                    "duplicate_skipped"
+                } else if row.is_draft {
+                    "draft"
+                } else {
+                    "imported"
+                };
+                let id = if matches!(status, "imported" | "draft") {
+                    result
+                        .persisted_rows
+                        .iter()
+                        .find(|saved| saved.index == index)
+                        .map(|saved| saved.activity_id.clone())
+                } else if duplicate {
+                    row.duplicate_of_id.clone()
+                } else {
+                    None
+                };
+                ImportFinancialRowStatus {
+                    index,
+                    line_number: row.line_number,
+                    financial_status: status,
+                    activity_id: id,
+                }
+            })
+            .collect();
+        let drafts: Vec<ImportRowResult> = result
+            .activities
+            .iter()
+            .filter(|row| is_saved_draft(row))
+            .map(to_result)
+            .collect();
         let output = CommitActivityImportOutput {
+            financial_rows,
             import_run_id: result.import_run_id,
             summary,
+            draft: drafts.len(),
+            drafts,
             failed,
         };
         Ok(AgentToolResult {
@@ -587,10 +672,16 @@ fn activity_row_schema() -> serde_json::Value {
             "providerSymbol": { "type": "string", "description": "Provider-native symbol returned during review." },
             "quantity": { "type": "number" },
             "unitPrice": { "type": "number" },
-            "amount": { "type": "number" },
+            "amount": { "type": "number", "description": "Final cash that moved, as the statement booked it. For DIVIDEND and INTEREST, the cash received after withholding tax; for INTEREST on a credit card, the interest charged. For DRIP, DIVIDEND_IN_KIND, and STAKING_REWARD, the value of the shares or tokens received. For SPLIT, the split ratio (2 for a 2-for-1 split)." },
             "fee": { "type": "number" },
+            "tax": { "type": "number", "description": "Tax withheld, such as dividend withholding tax." },
+            "fxRate": { "type": "number", "description": "Rate from the statement converting the activity currency into the account currency. Omit to use the market rate." },
+            "subtype": { "type": "string", "description": "Variation of the activity type, e.g. DRIP for DIVIDEND or STAKING_REWARD for INTEREST." },
             "accountId": { "type": "string" },
-            "comment": { "type": "string" },
+            "comment": { "type": "string", "description": "The user's own note for the row. Leave out text from the statement." },
+            "description": { "type": "string", "description": "The statement's text for the row, such as a bank's transaction description or memo." },
+            "payee": { "type": "string", "maxLength": MAX_PAYEE_NAME_CHARS, "description": "The other party's name, only when the statement gives it on its own, such as a merchant, payee or payer column. Copy it as given; never take it out of the description." },
+            "isExternal": { "type": "boolean", "description": "Mark a transfer or credit as external with true. False follows the core import semantics; an unpaired transfer without an external marker has an unknown boundary." },
             "lineNumber": { "type": "integer", "description": "1-based source row, for duplicate messages." },
             "forceImport": { "type": "boolean", "description": "Import despite a detected duplicate." }
         },
@@ -621,11 +712,60 @@ mod tests {
             unit_price: Some(150.25),
             amount: None,
             fee: None,
+            tax: None,
+            fx_rate: None,
+            subtype: None,
             account_id: Some("acct-1".to_string()),
             comment: None,
+            description: None,
+            payee: None,
+            is_external: None,
             line_number: None,
             force_import: force,
         }
+    }
+
+    #[test]
+    fn a_saved_comment_mapping_is_returned_as_the_description() {
+        let mut saved = std::collections::HashMap::from([
+            ("comment".to_string(), "Memo"),
+            ("date".to_string(), "Date"),
+        ]);
+        with_legacy_comment_as_description(&mut saved);
+        assert_eq!(saved.get("description"), Some(&"Memo"));
+        assert!(!saved.contains_key("comment"));
+
+        let mut both = std::collections::HashMap::from([
+            ("comment".to_string(), "Memo"),
+            ("description".to_string(), "Details"),
+        ]);
+        with_legacy_comment_as_description(&mut both);
+        assert_eq!(both.get("description"), Some(&"Details"));
+    }
+
+    /// An account without a saved mapping gets core's default one.
+    #[test]
+    fn the_default_mapping_keeps_the_note_out_of_the_description() {
+        let mut fields = wealthfolio_core::activities::ImportMappingData::default().field_mappings;
+        with_legacy_comment_as_description(&mut fields);
+        let fields = serde_json::to_value(fields).unwrap();
+        assert_eq!(fields["description"], "description");
+        assert_eq!(fields["notes"], "comment");
+        assert_eq!(fields.get("comment"), None);
+    }
+
+    #[test]
+    fn the_payee_and_the_description_reach_the_import_apart() {
+        let mapped = to_import_rows(&[ActivityImportRow {
+            description: Some("CARD PAYMENT 3021".to_string()),
+            payee: Some("Café Nero".to_string()),
+            ..row(false)
+        }])
+        .unwrap();
+        assert_eq!(mapped[0].description.as_deref(), Some("CARD PAYMENT 3021"));
+        assert_eq!(mapped[0].payee.as_deref(), Some("Café Nero"));
+        assert!(mapped[0].comment.is_none());
+        assert!(activity_row_schema()["properties"]["payee"].is_object());
     }
 
     #[test]
@@ -639,6 +779,62 @@ mod tests {
         assert_eq!(r.line_number, Some(1)); // defaulted from index
         assert!(r.force_import); // "import anyway" preserved
         assert!(!r.is_draft);
+    }
+
+    #[test]
+    fn external_flag_survives_mcp_import_mapping() {
+        for flag in [None, Some(true), Some(false)] {
+            let mut input = serde_json::to_value(row(false)).unwrap();
+            input["activityType"] = json!("TRANSFER_IN");
+            if let Some(flag) = flag {
+                input["isExternal"] = json!(flag);
+            }
+            let parsed: ActivityImportRow = serde_json::from_value(input).unwrap();
+            let mapped = to_import_rows(&[parsed]).unwrap();
+            assert_eq!(mapped[0].is_external, flag);
+            let activity: wealthfolio_core::activities::NewActivity = mapped[0].clone().into();
+            let metadata = activity
+                .metadata
+                .as_deref()
+                .map(|m| serde_json::from_str::<serde_json::Value>(m).unwrap());
+            if flag == Some(true) {
+                assert_eq!(metadata.unwrap()["flow"]["is_external"], true);
+            } else {
+                assert!(metadata.is_none());
+            }
+        }
+        let properties = &PrepareActivityImport.input_schema()["properties"]["activities"]["items"]
+            ["properties"];
+        assert_eq!(properties["isExternal"]["type"], "boolean");
+        assert_eq!(
+            PrepareActivityImport.input_schema(),
+            CommitActivityImport.input_schema()
+        );
+    }
+
+    #[test]
+    fn maps_tax_subtype_and_fx_rate() {
+        let mut input = row(false);
+        input.activity_type = "DIVIDEND".to_string();
+        input.subtype = Some("DRIP".to_string());
+        input.tax = Some(1.5);
+        input.fx_rate = Some(1.35);
+
+        let mapped = to_import_rows(&[input]).unwrap();
+
+        assert_eq!(mapped[0].subtype.as_deref(), Some("DRIP"));
+        assert_eq!(mapped[0].tax, Some(Decimal::new(15, 1)));
+        assert_eq!(mapped[0].fx_rate, Some(Decimal::new(135, 2)));
+
+        for rate in [0.0, -1.2, 9.87e30, 1e-30] {
+            let mut input = row(false);
+            input.fx_rate = Some(rate);
+            let error = to_import_rows(&[input]).unwrap_err();
+            assert!(matches!(error, AgentToolError::InvalidInput(_)));
+            // The error reaches the audit log, which keeps no row values.
+            assert!(!error.to_string().contains("1.2"), "{error}");
+            assert!(!error.to_string().contains("9.87"), "{error}");
+        }
     }
 
     #[test]
@@ -676,7 +872,10 @@ mod tests {
             assert_eq!(mapped[0].instrument_type.as_deref(), Some(kind));
         }
         for symbol in ["BNB", "PEPE", "vendor:BNB-EUR", "crypto:", "1crypto:BNB"] {
-            assert_eq!(split_instrument_prefixed_symbol(symbol), (symbol, None));
+            assert_eq!(
+                split_instrument_prefixed_symbol(symbol),
+                (symbol.to_string(), None)
+            );
         }
     }
 

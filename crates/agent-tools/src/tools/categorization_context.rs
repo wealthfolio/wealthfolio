@@ -17,11 +17,16 @@ use std::sync::Arc;
 use crate::env::AgentEnvironment;
 use crate::scope::AgentScope;
 use crate::tool::{AgentTool, AgentToolAccess, AgentToolError, AgentToolResult};
+use crate::tools::date_bounds::{optional_date_bound, Bound, DATE_BOUND_DESCRIPTION};
 use wealthfolio_core::accounts::account_types;
 use wealthfolio_spending::cash_activities::model::CashFlowBucket;
 use wealthfolio_spending::cash_activities::{
     CashActivity, CashActivitySearchRequest, CashActivityStatusFilter,
 };
+use wealthfolio_spending::categorization_rules::matcher::{
+    compile_rules, match_compiled_for_taxonomy, RuleSubject,
+};
+use wealthfolio_spending::payees::normalize_payee;
 
 const DEFAULT_LIMIT: usize = 100;
 /// Max rows per categorization call; also caps explicit `activityIds`.
@@ -29,6 +34,8 @@ pub const MAX_LIMIT: usize = 100;
 const HISTORY_FETCH_LIMIT: usize = 400;
 const EXAMPLES_PER_CATEGORY: usize = 3;
 const MAX_TOTAL_EXAMPLES: usize = 80;
+/// Most payees listed for the model.
+const MAX_PAYEES: usize = 200;
 /// Max characters of a transaction's notes surfaced to the model.
 pub const MAX_NOTES_LEN: usize = 100;
 
@@ -45,21 +52,27 @@ pub fn truncate_notes(s: &str) -> String {
     }
 }
 
-/// Normalize a notes string to a payee key: lowercase, drop numeric/symbol
-/// tokens, keep the first three tokens.
-pub fn normalize_payee(notes: &str) -> String {
-    notes
-        .to_lowercase()
-        .split_whitespace()
-        .filter(|tok| {
-            !tok.chars()
-                .all(|c| c.is_ascii_digit() || c == '*' || c == '#')
-        })
-        .take(3)
-        .collect::<Vec<_>>()
-        .join(" ")
-        .trim()
-        .to_string()
+/// The payee shown, or without one, the name its source gave. That name is
+/// not the payee, which the user may have cleared or deleted.
+fn payee_texts(row: &CashActivity) -> (Option<String>, Option<String>) {
+    match &row.payee {
+        Some(payee) => (Some(truncate_notes(&payee.name)), None),
+        None => (None, row.imported_payee.as_deref().map(truncate_notes)),
+    }
+}
+
+/// The text a row's history is keyed by: the name its source gave the payee
+/// when there is one, else the description, else the notes.
+fn history_text(row: &CashActivity) -> Option<&str> {
+    let activity = &row.activity;
+    [
+        row.imported_payee.as_deref(),
+        activity.description.as_deref(),
+    ]
+    .into_iter()
+    .flatten()
+    .find(|text| !text.trim().is_empty())
+    .or(activity.notes.as_deref())
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -70,6 +83,13 @@ pub struct CategoryOption {
     pub name: String,
     pub path: String,
     pub color: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PayeeOption {
+    pub id: String,
+    pub name: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -86,6 +106,14 @@ pub struct CategoryExample {
     pub category_id: String,
     pub category_path: String,
     pub notes: String,
+    /// The source's statement text, when the row has one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub payee: Option<String>,
+    /// The name its source gave, when the row has no payee.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub imported_payee: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -96,6 +124,13 @@ pub struct Proposal {
     pub amount: f64,
     pub currency: String,
     pub notes: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub payee: Option<String>,
+    /// The name its source gave, when the row has no payee.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub imported_payee: Option<String>,
     pub taxonomy_id: String,
     pub category_id: String,
     pub category_path: String,
@@ -113,7 +148,17 @@ pub struct UnproposedActivity {
     pub amount: f64,
     pub currency: String,
     pub notes: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub payee: Option<String>,
+    /// The name its source gave, when the row has no payee.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub imported_payee: Option<String>,
     pub reason: String,
+    /// Only this taxonomy is compatible with the current cash-flow bucket.
+    #[serde(default)]
+    pub allowed_taxonomy_id: Option<String>,
 }
 
 /// Filters shared by `list_categorization_context` and
@@ -132,6 +177,7 @@ pub struct CategorizationFilters {
 pub struct CategorizationState {
     pub is_empty: bool,
     pub total: usize,
+    pub protected_splits: usize,
     pub proposals: Vec<Proposal>,
     pub unproposed: Vec<UnproposedActivity>,
     pub taxonomies: Vec<TaxonomySummary>,
@@ -141,19 +187,27 @@ pub struct CategorizationState {
     pub key_lookup: HashMap<(String, String), (String, String, String)>,
 }
 
+/// Rows one categorization call reads: the requested limit, capped at
+/// `MAX_LIMIT`, or `DEFAULT_LIMIT`.
+fn effective_limit(limit: Option<u32>) -> usize {
+    limit
+        .map(|n| (n as usize).min(MAX_LIMIT))
+        .unwrap_or(DEFAULT_LIMIT)
+        .max(1)
+}
+
 /// Shared deterministic pass — fetches activities + taxonomies + history, runs
 /// rules + same-payee match, returns the full state. Used by both
 /// `propose_transaction_categories` (which then merges agent aiProposals) and
 /// `list_categorization_context` (which exposes the agent-facing context only).
 pub async fn compute_categorization_state(
     env: &dyn AgentEnvironment,
-    filters: CategorizationFilters,
+    mut filters: CategorizationFilters,
 ) -> Result<CategorizationState, AgentToolError> {
-    let limit = filters
-        .limit
-        .map(|n| (n as usize).min(MAX_LIMIT))
-        .unwrap_or(DEFAULT_LIMIT)
-        .max(1);
+    filters.start_date =
+        optional_date_bound(env, "startDate", filters.start_date.take(), Bound::Start)?;
+    filters.end_date = optional_date_bound(env, "endDate", filters.end_date.take(), Bound::End)?;
+    let limit = effective_limit(filters.limit);
 
     let status = match filters.status.as_deref() {
         Some("all") => CashActivityStatusFilter::All,
@@ -162,7 +216,7 @@ pub async fn compute_categorization_state(
     };
 
     let cash = env.cash_activity_service();
-    let targets = if let Some(ids) = filters.activity_ids.as_ref() {
+    let mut targets = if let Some(ids) = filters.activity_ids.as_ref() {
         validate_explicit_activity_ids(ids)?;
         let mut targets = cash
             .get_by_activity_ids(ids)
@@ -186,13 +240,18 @@ pub async fn compute_categorization_state(
             .map_err(|e| AgentToolError::ExecutionFailed(e.to_string()))?
             .items
     };
+    let protected_splits = targets.iter().filter(|row| !row.splits.is_empty()).count();
+    targets.retain(|row| row.splits.is_empty());
     if targets.is_empty() {
         return Ok(CategorizationState {
             is_empty: true,
             total: 0,
+            protected_splits,
             proposals: Vec::new(),
             unproposed: Vec::new(),
-            taxonomies: Vec::new(),
+            // Keep the categories so "nothing matched" never reads as
+            // "nothing configured".
+            taxonomies: load_activity_taxonomies(env)?.summaries,
             examples: Vec::new(),
             key_lookup: HashMap::new(),
         });
@@ -209,18 +268,246 @@ pub async fn compute_categorization_state(
         })
     });
 
-    let tax_service = env.taxonomy_service();
-    let all_taxonomies = tax_service
+    let TaxonomyCatalog {
+        summaries: taxonomy_summaries,
+        category_lookup,
+        key_lookup,
+    } = load_activity_taxonomies(env)?;
+
+    let history_request = CashActivitySearchRequest {
+        account_ids: history_account_ids,
+        status: CashActivityStatusFilter::Categorized,
+        limit: HISTORY_FETCH_LIMIT,
+        ..Default::default()
+    };
+    let history_response = cash
+        .search(history_request)
+        .await
+        .map_err(|e| AgentToolError::ExecutionFailed(e.to_string()))?;
+
+    let mut payee_map: HashMap<(String, String), HashMap<(String, String), usize>> = HashMap::new();
+    for item in &history_response.items {
+        let Some(text) = history_text(item) else {
+            continue;
+        };
+        let payee_key = normalize_payee(text);
+        if payee_key.is_empty() {
+            continue;
+        }
+        let key = (payee_key, item.activity.effective_type().to_string());
+        for asg in &item.assignments {
+            payee_map
+                .entry(key.clone())
+                .or_default()
+                .entry((asg.taxonomy_id.clone(), asg.category_id.clone()))
+                .and_modify(|c| *c += 1)
+                .or_insert(1);
+        }
+    }
+
+    let mut per_cat_count: HashMap<String, usize> = HashMap::new();
+    let mut examples = Vec::new();
+    for item in &history_response.items {
+        if examples.len() >= MAX_TOTAL_EXAMPLES {
+            break;
+        }
+        if history_text(item).is_none() {
+            continue;
+        }
+        let notes = item.activity.notes.as_deref().unwrap_or("");
+        for asg in &item.assignments {
+            let count = per_cat_count.entry(asg.category_id.clone()).or_insert(0);
+            if *count >= EXAMPLES_PER_CATEGORY {
+                continue;
+            }
+            let Some((_tax_id, _tax_name, _cat_name, path, _color)) =
+                category_lookup.get(&asg.category_id)
+            else {
+                continue;
+            };
+            let (payee, imported_payee) = payee_texts(item);
+            examples.push(CategoryExample {
+                category_id: asg.category_id.clone(),
+                category_path: path.clone(),
+                notes: truncate_notes(notes),
+                description: item.activity.description.as_deref().map(truncate_notes),
+                payee,
+                imported_payee,
+            });
+            *count += 1;
+            break;
+        }
+    }
+
+    let rules_service = env.categorization_rules_service();
+    let all_rules = rules_service
+        .list()
+        .await
+        .map_err(|e| AgentToolError::ExecutionFailed(e.to_string()))?;
+    let payees = cash
+        .payee_directory()
+        .await
+        .map_err(|e| AgentToolError::ExecutionFailed(e.to_string()))?;
+    let compiled_rules = compile_rules(&all_rules, &payees);
+
+    let total = targets.len();
+    let mut proposals = Vec::new();
+    let mut unproposed = Vec::new();
+    for target in &targets {
+        let Some(expected_taxonomy) = target.cash_flow_bucket.taxonomy_id() else {
+            continue;
+        };
+        let act = &target.activity;
+        let amount = act.amount.and_then(|d| d.to_f64()).unwrap_or(0.0);
+        let date = act.activity_date.format("%Y-%m-%d").to_string();
+        let notes_trimmed = act.notes.as_deref().map(truncate_notes);
+        let description_trimmed = act.description.as_deref().map(truncate_notes);
+        let (payee, imported_payee) = payee_texts(target);
+
+        let subject = RuleSubject::new(
+            act,
+            target.imported_payee.as_deref(),
+            target.payee.as_ref().map(|payee| payee.id.as_str()),
+        );
+        let rule_match =
+            match_compiled_for_taxonomy(&compiled_rules, Some(expected_taxonomy), &subject);
+        if let Some(m) = rule_match {
+            if let (Some(tax_id), Some(cat_id)) =
+                (m.rule.taxonomy_id.clone(), m.rule.category_id.clone())
+            {
+                if let Some((_, _, _, path, _)) = category_lookup
+                    .get(&cat_id)
+                    .filter(|(actual_tax, ..)| tax_id == expected_taxonomy && *actual_tax == tax_id)
+                {
+                    proposals.push(Proposal {
+                        activity_id: act.id.clone(),
+                        activity_date: date.clone(),
+                        amount,
+                        currency: act.currency.clone(),
+                        notes: notes_trimmed.clone(),
+                        description: description_trimmed.clone(),
+                        payee: payee.clone(),
+                        imported_payee: imported_payee.clone(),
+                        taxonomy_id: tax_id,
+                        category_id: cat_id,
+                        category_path: path.clone(),
+                        confidence: 0.95,
+                        source: "rule".to_string(),
+                        explanation: format!("Matched rule \"{}\".", m.rule.name),
+                    });
+                    continue;
+                }
+            }
+        }
+
+        let history_match = history_text(target)
+            .map(normalize_payee)
+            .filter(|k| !k.is_empty())
+            .and_then(|key| {
+                payee_map
+                    .get(&(key, act.effective_type().to_string()))
+                    .cloned()
+            })
+            .and_then(|by_cat| {
+                by_cat
+                    .into_iter()
+                    .max_by_key(|(_, count)| *count)
+                    .map(|((tax_id, cat_id), count)| (tax_id, cat_id, count))
+            });
+
+        if let Some((tax_id, cat_id, count)) = history_match {
+            if let Some((_, _, _, path, _)) = category_lookup
+                .get(&cat_id)
+                .filter(|(actual_tax, ..)| tax_id == expected_taxonomy && *actual_tax == tax_id)
+            {
+                let confidence = if count >= 3 {
+                    0.92
+                } else if count == 2 {
+                    0.82
+                } else {
+                    0.7
+                };
+                proposals.push(Proposal {
+                    activity_id: act.id.clone(),
+                    activity_date: date,
+                    amount,
+                    currency: act.currency.clone(),
+                    notes: notes_trimmed,
+                    description: description_trimmed,
+                    payee,
+                    imported_payee,
+                    taxonomy_id: tax_id,
+                    category_id: cat_id,
+                    category_path: path.clone(),
+                    confidence,
+                    source: "history".to_string(),
+                    explanation: format!("Matched same payee in {} prior transaction(s).", count),
+                });
+                continue;
+            }
+        }
+
+        unproposed.push(UnproposedActivity {
+            activity_id: act.id.clone(),
+            activity_date: date,
+            amount,
+            currency: act.currency.clone(),
+            notes: notes_trimmed,
+            description: description_trimmed,
+            payee,
+            imported_payee,
+            reason: "No rule or history match — needs AI or manual judgement.".to_string(),
+            allowed_taxonomy_id: Some(expected_taxonomy.to_string()),
+        });
+    }
+
+    Ok(CategorizationState {
+        is_empty: false,
+        total,
+        protected_splits,
+        proposals,
+        unproposed,
+        taxonomies: taxonomy_summaries,
+        examples,
+        key_lookup,
+    })
+}
+
+/// Reject explicit `activityIds` lists larger than [`MAX_LIMIT`].
+pub fn validate_explicit_activity_ids(ids: &[String]) -> Result<(), AgentToolError> {
+    if ids.len() > MAX_LIMIT {
+        return Err(AgentToolError::InvalidInput(format!(
+            "activityIds supports at most {MAX_LIMIT} ids"
+        )));
+    }
+    Ok(())
+}
+
+/// category_id -> (taxonomy_id, taxonomy_name, category_name, path, color)
+type CategoryInfo = (String, String, String, String, String);
+
+/// The activity-scope taxonomies and the lookups built from them.
+struct TaxonomyCatalog {
+    summaries: Vec<TaxonomySummary>,
+    category_lookup: HashMap<String, CategoryInfo>,
+    key_lookup: HashMap<(String, String), (String, String, String)>,
+}
+
+fn load_activity_taxonomies(env: &dyn AgentEnvironment) -> Result<TaxonomyCatalog, AgentToolError> {
+    let all_taxonomies = env
+        .taxonomy_service()
         .get_taxonomies_with_categories()
         .map_err(|e| AgentToolError::ExecutionFailed(e.to_string()))?;
     let activity_taxonomies: Vec<_> = all_taxonomies
         .into_iter()
-        .filter(|t| t.taxonomy.scope == "activity")
+        .filter(|t| {
+            t.taxonomy.scope == "activity"
+                && wealthfolio_core::taxonomies::TRANSACTION_CATEGORY_TAXONOMY_IDS
+                    .contains(&t.taxonomy.id.as_str())
+        })
         .collect();
 
-    // category_id -> (taxonomy_id, taxonomy_name, category_name, path, color)
-    let mut category_lookup: HashMap<String, (String, String, String, String, String)> =
-        HashMap::new();
+    let mut category_lookup: HashMap<String, CategoryInfo> = HashMap::new();
     let mut key_lookup: HashMap<(String, String), (String, String, String)> = HashMap::new();
     let mut taxonomy_summaries = Vec::with_capacity(activity_taxonomies.len());
     for entry in &activity_taxonomies {
@@ -260,189 +547,11 @@ pub async fn compute_categorization_state(
             categories: options,
         });
     }
-
-    let history_request = CashActivitySearchRequest {
-        account_ids: history_account_ids,
-        status: CashActivityStatusFilter::Categorized,
-        limit: HISTORY_FETCH_LIMIT,
-        ..Default::default()
-    };
-    let history_response = cash
-        .search(history_request)
-        .await
-        .map_err(|e| AgentToolError::ExecutionFailed(e.to_string()))?;
-
-    let mut payee_map: HashMap<(String, String), HashMap<(String, String), usize>> = HashMap::new();
-    for item in &history_response.items {
-        let Some(notes) = item.activity.notes.as_deref() else {
-            continue;
-        };
-        let payee_key = normalize_payee(notes);
-        if payee_key.is_empty() {
-            continue;
-        }
-        let key = (payee_key, item.activity.effective_type().to_string());
-        for asg in &item.assignments {
-            payee_map
-                .entry(key.clone())
-                .or_default()
-                .entry((asg.taxonomy_id.clone(), asg.category_id.clone()))
-                .and_modify(|c| *c += 1)
-                .or_insert(1);
-        }
-    }
-
-    let mut per_cat_count: HashMap<String, usize> = HashMap::new();
-    let mut examples = Vec::new();
-    for item in &history_response.items {
-        if examples.len() >= MAX_TOTAL_EXAMPLES {
-            break;
-        }
-        let Some(notes) = item.activity.notes.as_deref() else {
-            continue;
-        };
-        for asg in &item.assignments {
-            let count = per_cat_count.entry(asg.category_id.clone()).or_insert(0);
-            if *count >= EXAMPLES_PER_CATEGORY {
-                continue;
-            }
-            let Some((_tax_id, _tax_name, _cat_name, path, _color)) =
-                category_lookup.get(&asg.category_id)
-            else {
-                continue;
-            };
-            examples.push(CategoryExample {
-                category_id: asg.category_id.clone(),
-                category_path: path.clone(),
-                notes: truncate_notes(notes),
-            });
-            *count += 1;
-            break;
-        }
-    }
-
-    let rules_service = env.categorization_rules_service();
-    let all_rules = rules_service
-        .list()
-        .await
-        .map_err(|e| AgentToolError::ExecutionFailed(e.to_string()))?;
-    let compiled_rules =
-        wealthfolio_spending::categorization_rules::matcher::compile_rules(&all_rules);
-
-    let total = targets.len();
-    let mut proposals = Vec::new();
-    let mut unproposed = Vec::new();
-    for target in &targets {
-        let act = &target.activity;
-        let amount = act.amount.and_then(|d| d.to_f64()).unwrap_or(0.0);
-        let date = act.activity_date.format("%Y-%m-%d").to_string();
-        let notes_trimmed = act.notes.as_deref().map(truncate_notes);
-
-        let notes = act.notes.as_deref().unwrap_or("");
-        let notes_upper = notes.to_uppercase();
-        let rule_match = wealthfolio_spending::categorization_rules::matcher::match_compiled(
-            &compiled_rules,
-            &notes_upper,
-            notes,
-            act.effective_type(),
-            &act.account_id,
-            act.amount.map(|d| d.abs()),
-        );
-        if let Some(m) = rule_match {
-            if let (Some(tax_id), Some(cat_id)) =
-                (m.rule.taxonomy_id.clone(), m.rule.category_id.clone())
-            {
-                if let Some((_, _, _, path, _)) = category_lookup.get(&cat_id) {
-                    proposals.push(Proposal {
-                        activity_id: act.id.clone(),
-                        activity_date: date.clone(),
-                        amount,
-                        currency: act.currency.clone(),
-                        notes: notes_trimmed.clone(),
-                        taxonomy_id: tax_id,
-                        category_id: cat_id,
-                        category_path: path.clone(),
-                        confidence: 0.95,
-                        source: "rule".to_string(),
-                        explanation: format!("Matched rule \"{}\".", m.rule.name),
-                    });
-                    continue;
-                }
-            }
-        }
-
-        let history_match = act
-            .notes
-            .as_deref()
-            .map(normalize_payee)
-            .filter(|k| !k.is_empty())
-            .and_then(|key| {
-                payee_map
-                    .get(&(key, act.effective_type().to_string()))
-                    .cloned()
-            })
-            .and_then(|by_cat| {
-                by_cat
-                    .into_iter()
-                    .max_by_key(|(_, count)| *count)
-                    .map(|((tax_id, cat_id), count)| (tax_id, cat_id, count))
-            });
-
-        if let Some((tax_id, cat_id, count)) = history_match {
-            if let Some((_, _, _, path, _)) = category_lookup.get(&cat_id) {
-                let confidence = if count >= 3 {
-                    0.92
-                } else if count == 2 {
-                    0.82
-                } else {
-                    0.7
-                };
-                proposals.push(Proposal {
-                    activity_id: act.id.clone(),
-                    activity_date: date,
-                    amount,
-                    currency: act.currency.clone(),
-                    notes: notes_trimmed,
-                    taxonomy_id: tax_id,
-                    category_id: cat_id,
-                    category_path: path.clone(),
-                    confidence,
-                    source: "history".to_string(),
-                    explanation: format!("Matched same payee in {} prior transaction(s).", count),
-                });
-                continue;
-            }
-        }
-
-        unproposed.push(UnproposedActivity {
-            activity_id: act.id.clone(),
-            activity_date: date,
-            amount,
-            currency: act.currency.clone(),
-            notes: notes_trimmed,
-            reason: "No rule or history match — needs AI or manual judgement.".to_string(),
-        });
-    }
-
-    Ok(CategorizationState {
-        is_empty: false,
-        total,
-        proposals,
-        unproposed,
-        taxonomies: taxonomy_summaries,
-        examples,
+    Ok(TaxonomyCatalog {
+        summaries: taxonomy_summaries,
+        category_lookup,
         key_lookup,
     })
-}
-
-/// Reject explicit `activityIds` lists larger than [`MAX_LIMIT`].
-pub fn validate_explicit_activity_ids(ids: &[String]) -> Result<(), AgentToolError> {
-    if ids.len() > MAX_LIMIT {
-        return Err(AgentToolError::InvalidInput(format!(
-            "activityIds supports at most {MAX_LIMIT} ids"
-        )));
-    }
-    Ok(())
 }
 
 /// Apply account/date/status filters to explicitly-requested targets,
@@ -478,13 +587,16 @@ pub fn retain_explicit_targets(
             }
         }
 
-        let has_category =
-            is_neutral_visible_target(item, account_type_by_id) || !item.assignments.is_empty();
+        let has_category = is_neutral_visible_target(item, account_type_by_id)
+            || !item.assignments.is_empty()
+            || !item.splits.is_empty();
         match status {
             CashActivityStatusFilter::All => true,
             CashActivityStatusFilter::NeedsReview => item.activity.needs_review,
             CashActivityStatusFilter::Uncategorized => !has_category,
             CashActivityStatusFilter::Categorized => has_category,
+            // Not offered by these tools.
+            CashActivityStatusFilter::NoPayee | CashActivityStatusFilter::ToReview => false,
         }
     });
 
@@ -590,6 +702,7 @@ pub struct ContextSummary {
     /// Rows the agent should propose categories for via
     /// `propose_transaction_categories(aiProposals: [...])`.
     pub needs_ai_judgement: usize,
+    pub protected_splits: usize,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -601,6 +714,13 @@ pub struct ListCategorizationContextOutput {
     pub examples: Vec<CategoryExample>,
     /// Rows the agent should infer categories for.
     pub unproposed: Vec<UnproposedActivity>,
+    /// The user's payees by name, at most [`MAX_PAYEES`] of them. None while
+    /// Spending is off.
+    #[serde(default)]
+    pub payees: Vec<PayeeOption>,
+    /// How many payees there are.
+    #[serde(default)]
+    pub payee_count: usize,
     pub summary: ContextSummary,
     /// Instructional state for the chat agent. This is intentionally explicit
     /// because "0 need AI judgement" still requires a proposal widget when
@@ -622,7 +742,9 @@ impl AgentTool for ListCategorizationContext {
         "Prerequisite for `propose_transaction_categories`. Returns the activity-scope \
          taxonomies, recent few-shot examples, and the list of cash transactions that \
          need AI categorization (rows pre-matched by rules or same-payee history \
-         are excluded from `unproposed` but are NOT applied). After receiving this result, \
+         are excluded from `unproposed` but are NOT applied). Also lists the user's \
+         `payees` (at most 200 of `payeeCount`, by name), whose ids rules can set or \
+         match. After receiving this result, \
          call `propose_transaction_categories` with the SAME filters to render the review \
          widget whenever `summary.total > 0`. If `unproposed` is empty / \
          `needsAiJudgement` is 0, call it with `aiProposals: []`; otherwise infer the best \
@@ -652,8 +774,8 @@ impl AgentTool for ListCategorizationContext {
                     "enum": ["uncategorized", "all", "needs_review"],
                     "description": "Default: uncategorized."
                 },
-                "startDate": { "type": "string", "description": "Inclusive ISO 8601 lower bound." },
-                "endDate":   { "type": "string", "description": "Inclusive ISO 8601 upper bound." },
+                "startDate": { "type": "string", "description": DATE_BOUND_DESCRIPTION },
+                "endDate":   { "type": "string", "description": DATE_BOUND_DESCRIPTION },
                 "limit": {
                     "type": "integer",
                     "minimum": 1,
@@ -665,14 +787,15 @@ impl AgentTool for ListCategorizationContext {
     }
 
     fn required_scopes(&self) -> &'static [AgentScope] {
-        // Returns cash-activity rows (ids, amounts, currencies, notes), so it
-        // requires activities:read in addition to classification:read — a
-        // classification-only token must not read transaction data.
-        &[AgentScope::ActivitiesRead, AgentScope::ClassificationRead]
+        &[AgentScope::SpendingRead]
     }
 
     fn access_level(&self) -> AgentToolAccess {
         AgentToolAccess::Read
+    }
+
+    fn sanitize_args_for_audit(&self, _: &serde_json::Value) -> serde_json::Value {
+        serde_json::json!({"categorizationArguments":"[redacted]"})
     }
 
     async fn call(
@@ -681,7 +804,19 @@ impl AgentTool for ListCategorizationContext {
         args: serde_json::Value,
     ) -> Result<AgentToolResult, AgentToolError> {
         debug!("list_categorization_context called");
-        let args: ListCategorizationContextArgs = serde_json::from_value(args)?;
+        let args: ListCategorizationContextArgs = serde_json::from_value(args).map_err(|_| {
+            AgentToolError::InvalidInput(
+                "Invalid categorization arguments; see the input schema".into(),
+            )
+        })?;
+        let same_filters = repeat_filters(&args);
+        // Both a search and an explicit id list read at most `limit` rows; an id
+        // list no longer than the limit is read whole.
+        let limit = effective_limit(args.limit);
+        let may_be_cut_short = args
+            .activity_ids
+            .as_ref()
+            .is_none_or(|ids| ids.len() > limit);
 
         let state = compute_categorization_state(
             env.as_ref(),
@@ -700,13 +835,41 @@ impl AgentTool for ListCategorizationContext {
             total: state.total,
             deterministically_proposed: state.proposals.len(),
             needs_ai_judgement: state.unproposed.len(),
+            protected_splits: state.protected_splits,
         };
-        let next_step = next_step_instruction(&summary);
+        let full_batch = (may_be_cut_short && summary.total + summary.protected_splits >= limit)
+            .then_some(limit);
+        let next_step = next_step_instruction(&summary, full_batch, &same_filters);
+
+        let cash = env.cash_activity_service();
+        let spending = cash
+            .context()
+            .await
+            .map_err(|e| AgentToolError::ExecutionFailed(e.to_string()))?;
+        let directory = if spending.enabled {
+            cash.payee_directory()
+                .await
+                .map_err(|e| AgentToolError::ExecutionFailed(e.to_string()))?
+        } else {
+            Default::default()
+        };
+        let mut payees: Vec<PayeeOption> = directory
+            .shown()
+            .map(|payee| PayeeOption {
+                id: payee.id.clone(),
+                name: payee.name.clone(),
+            })
+            .collect();
+        payees.sort_by(|a, b| (&a.name, &a.id).cmp(&(&b.name, &b.id)));
+        let payee_count = payees.len();
+        payees.truncate(MAX_PAYEES);
 
         let output = ListCategorizationContextOutput {
             taxonomies: state.taxonomies,
             examples: state.examples,
             unproposed: state.unproposed,
+            payees,
+            payee_count,
             summary,
             next_step,
         };
@@ -716,18 +879,65 @@ impl AgentTool for ListCategorizationContext {
     }
 }
 
-fn next_step_instruction(summary: &ContextSummary) -> String {
+/// Names the filter arguments the follow-up `propose_transaction_categories`
+/// call must repeat. Dropping one (such as `status`) proposes a different set
+/// of rows.
+fn repeat_filters(args: &ListCategorizationContextArgs) -> String {
+    let mut filters = serde_json::Map::new();
+    let mut put = |key: &str, value: serde_json::Value| {
+        if !value.is_null() {
+            filters.insert(key.to_string(), value);
+        }
+    };
+    put("activityIds", serde_json::json!(args.activity_ids));
+    put("accountIds", serde_json::json!(args.account_ids));
+    put("status", serde_json::json!(args.status));
+    put("startDate", serde_json::json!(args.start_date));
+    put("endDate", serde_json::json!(args.end_date));
+    put("limit", serde_json::json!(args.limit));
+    if filters.is_empty() {
+        "no filters".to_string()
+    } else {
+        format!("the same filters {}", serde_json::Value::Object(filters))
+    }
+}
+
+/// `full_batch` is the limit when the call filled it, so later matches were
+/// not read.
+fn next_step_instruction(
+    summary: &ContextSummary,
+    full_batch: Option<usize>,
+    same_filters: &str,
+) -> String {
+    // Split rows are left as they are and neutral transfers take no category,
+    // so neither appears in either list.
+    let nothing_to_propose =
+        summary.deterministically_proposed == 0 && summary.needs_ai_judgement == 0;
+    if let Some(limit) = full_batch.filter(|_| nothing_to_propose) {
+        return format!(
+            "None of the first {limit} matching transactions needs a category: {} are split transactions, which keep their split categories, and the rest are transfers, which take none. Later matches were not checked. There is no categorization widget to render. Tell the user only the first {limit} were checked and suggest a narrower date range.",
+            summary.protected_splits
+        );
+    }
+
     if summary.total == 0 {
         return "No matching transactions were found; there is no categorization widget to render."
             .to_string();
     }
 
+    if nothing_to_propose {
+        return "None of the matching transactions takes a category; there is no categorization widget to render."
+            .to_string();
+    }
+
     if summary.needs_ai_judgement == 0 {
-        return "Call propose_transaction_categories with aiProposals: [] and the same filters to render the review widget. Rule/history matches are draft proposals, not applied categories.".to_string();
+        return format!(
+            "Call propose_transaction_categories with aiProposals: [] and {same_filters} to render the review widget. Rule/history matches are draft proposals, not applied categories."
+        );
     }
 
     format!(
-        "Infer categories for the {} unproposed row(s), then call propose_transaction_categories with those aiProposals and the same filters to render the review widget.",
+        "Infer categories for the {} unproposed row(s), then call propose_transaction_categories with those aiProposals and {same_filters} to render the review widget.",
         summary.needs_ai_judgement
     )
 }
@@ -739,27 +949,6 @@ mod tests {
     use rust_decimal::Decimal;
     use wealthfolio_core::activities::{Activity, ActivityStatus};
     use wealthfolio_core::taxonomies::Category;
-
-    // ----- normalize_payee -------------------------------------------------
-
-    #[test]
-    fn normalize_payee_table_driven() {
-        let cases: &[(&str, &str)] = &[
-            ("SQ *MORNING OWL TORONTO #5523", "sq *morning owl"),
-            ("AMAZON.COM*A1B2", "amazon.com*a1b2"),
-            ("COBS BREAD", "cobs bread"),
-            ("", ""),
-            ("   \t  ", ""),
-        ];
-        for (input, expected) in cases {
-            assert_eq!(
-                normalize_payee(input),
-                *expected,
-                "normalize_payee({:?})",
-                input
-            );
-        }
-    }
 
     // ----- truncate_notes --------------------------------------------------
 
@@ -861,6 +1050,7 @@ mod tests {
         };
         CashActivity {
             activity: Activity {
+                description: None,
                 id: id.to_string(),
                 account_id: account_id.to_string(),
                 asset_id: None,
@@ -894,6 +1084,11 @@ mod tests {
             assignments,
             splits: Vec::new(),
             event_id: None,
+            payee: None,
+            imported_payee: None,
+            payee_by_hand: false,
+            payee_link: None,
+            suggested_payee_name: None,
             transfer_link_status: None,
             net_amount: -10.0,
             net_amount_base: None,
@@ -901,6 +1096,19 @@ mod tests {
             cash_balance: None,
             cash_balance_currency: None,
         }
+    }
+
+    #[test]
+    fn history_is_keyed_by_the_imported_payee_then_the_description_then_the_notes() {
+        let mut row = make_cash_activity("row", "acct-1", "2024-06-15T00:00:00Z", false, false);
+        row.activity.notes = Some("Lunch".to_string());
+        assert_eq!(history_text(&row), Some("Lunch"));
+        row.activity.description = Some("CARD 3021".to_string());
+        assert_eq!(history_text(&row), Some("CARD 3021"));
+        row.imported_payee = Some(" ".to_string());
+        assert_eq!(history_text(&row), Some("CARD 3021"));
+        row.imported_payee = Some("Cafe Nero".to_string());
+        assert_eq!(history_text(&row), Some("Cafe Nero"));
     }
 
     #[test]
@@ -961,6 +1169,44 @@ mod tests {
 
         assert_eq!(targets.len(), 1);
         assert_eq!(targets[0].activity.id, "keep");
+    }
+
+    #[test]
+    fn explicit_split_targets_are_already_categorized() {
+        let mut split = make_cash_activity("split", "acct-1", "2024-06-15T00:00:00Z", false, false);
+        let now = chrono::Utc::now().naive_utc();
+        split
+            .splits
+            .push(wealthfolio_spending::activity_splits::ActivitySplit {
+                id: "split-1".to_string(),
+                activity_id: "split".to_string(),
+                taxonomy_id: "spending_categories".to_string(),
+                category_id: "cat_groceries".to_string(),
+                amount: rust_decimal::Decimal::TEN,
+                note: None,
+                sort_order: 0,
+                created_at: now,
+                updated_at: now,
+            });
+        let mut uncategorized = vec![split.clone()];
+        retain_explicit_targets(
+            &mut uncategorized,
+            &CategorizationFilters::default(),
+            CashActivityStatusFilter::Uncategorized,
+            &HashMap::new(),
+        )
+        .unwrap();
+        assert!(uncategorized.is_empty());
+
+        let mut categorized = vec![split];
+        retain_explicit_targets(
+            &mut categorized,
+            &CategorizationFilters::default(),
+            CashActivityStatusFilter::Categorized,
+            &HashMap::new(),
+        )
+        .unwrap();
+        assert_eq!(categorized.len(), 1);
     }
 
     #[test]

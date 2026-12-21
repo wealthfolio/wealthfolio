@@ -1,9 +1,15 @@
+import { isValuationComplete } from "@/lib/valuation";
+import { useIsMobileViewport } from "@/hooks/use-platform";
+import { cn } from "@/lib/utils";
+import type { NumberFormatting } from "@wealthfolio/ui";
 import { getGoalFunding } from "@/adapters";
 import { useAccounts } from "@/hooks/use-accounts";
+import { useBalancePrivacy } from "@/hooks/use-balance-privacy";
+import { useCurrentValuation } from "@/hooks/use-current-account-valuations";
 import { AccountPurpose } from "@/lib/constants";
 import { QueryKeys } from "@/lib/query-keys";
 import type { Account, GoalFundingRule, GoalFundingRuleInput } from "@/lib/types";
-import { Button } from "@wealthfolio/ui";
+import { Button, useNumericDraft, useAmountFormatting, useNumberFormatting } from "@wealthfolio/ui";
 import { Card, CardContent, CardHeader, CardTitle } from "@wealthfolio/ui/components/ui/card";
 import { Icons } from "@wealthfolio/ui/components/ui/icons";
 import {
@@ -22,6 +28,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
 import { Alert, AlertDescription } from "@wealthfolio/ui/components/ui/alert";
+import { computeAccountShares, SHARE_EPSILON, type AccountShares } from "./goal-funding-shares";
 
 const TAX_BUCKET_COLORS: Record<string, string> = {
   taxable: "bg-amber-100 text-amber-800 dark:bg-amber-900/30 dark:text-amber-300",
@@ -29,40 +36,27 @@ const TAX_BUCKET_COLORS: Record<string, string> = {
   tax_free: "bg-green-100 text-green-800 dark:bg-green-900/30 dark:text-green-300",
 };
 
+// The theme's series colours, distinct and readable on the card; a long list
+// of accounts reuses them in order.
 const INDICATOR_COLORS = [
-  "var(--color-blue-400)",
-  "var(--color-orange-400)",
-  "var(--color-green-400)",
-  "var(--color-purple-400)",
-  "var(--color-cyan-400)",
-  "var(--color-red-400)",
-  "var(--color-magenta-400)",
-  "var(--color-yellow-400)",
-  "var(--color-blue-600)",
-  "var(--color-orange-600)",
-  "var(--color-green-600)",
-  "var(--color-purple-600)",
-  "var(--color-cyan-600)",
-  "var(--color-red-600)",
-  "var(--color-magenta-600)",
-  "var(--color-yellow-600)",
+  "var(--series-1)",
+  "var(--series-2)",
+  "var(--series-3)",
+  "var(--series-4)",
+  "var(--series-5)",
+  "var(--series-6)",
+  "var(--series-7)",
+  "var(--series-8)",
 ];
-
-const SHARE_EPSILON = 0.01;
 
 interface OtherGoalFundingRule extends GoalFundingRule {
   goalTitle: string;
 }
 
-interface AccountAllocationRow {
+interface AccountAllocationRow extends AccountShares {
   account: Account;
   thisShare: number;
   otherAllocations: OtherGoalFundingRule[];
-  otherTotal: number;
-  total: number;
-  maxForThisGoal: number;
-  left: number;
-  overBy: number;
 }
 
 interface Props {
@@ -77,35 +71,19 @@ function SharePercentInput({
   label,
   value,
   onChange,
+  onDraftChange,
 }: {
   label: string;
   value: number;
   onChange: (value: number) => void;
+  /** The valid value being typed, or undefined when there is none to preview. */
+  onDraftChange: (value: number | undefined) => void;
 }) {
-  const [draftValue, setDraftValue] = useState(formatShare(value));
-  const [inputFocused, setInputFocused] = useState(false);
-
-  useEffect(() => {
-    if (!inputFocused) {
-      setDraftValue(formatShare(value));
-    }
-  }, [inputFocused, value]);
-
+  const draft = useNumericDraft(value, { acceptPercent: true, maximumFractionDigits: 1 });
   const commitDraftValue = () => {
-    const raw = draftValue.trim();
-    if (!raw) {
-      setDraftValue(formatShare(value));
-      return;
-    }
-
-    const parsed = parseFloat(raw.replace(/,/g, ""));
-    if (Number.isNaN(parsed)) {
-      setDraftValue(formatShare(value));
-      return;
-    }
-
-    onChange(parsed);
-    setDraftValue(formatShare(parsed));
+    const result = draft.commit();
+    onDraftChange(undefined);
+    if (result.status === "valid") onChange(result.value);
   };
 
   return (
@@ -114,30 +92,12 @@ function SharePercentInput({
         type="text"
         inputMode="decimal"
         aria-label={label}
-        value={draftValue}
-        onFocus={() => {
-          setInputFocused(true);
-          setDraftValue(formatShare(value));
+        {...draft.inputProps}
+        onChange={(event) => {
+          const result = draft.setText(event.currentTarget.value);
+          onDraftChange(result.status === "valid" ? result.value : undefined);
         }}
-        onChange={(e) => {
-          const next = e.target.value;
-          if (/^-?\d*([.,]\d*)?$/.test(next)) {
-            setDraftValue(next);
-          }
-        }}
-        onBlur={() => {
-          setInputFocused(false);
-          commitDraftValue();
-        }}
-        onKeyDown={(e) => {
-          if (e.key === "Enter") {
-            e.currentTarget.blur();
-          }
-          if (e.key === "Escape") {
-            setDraftValue(formatShare(value));
-            e.currentTarget.blur();
-          }
-        }}
+        onBlur={commitDraftValue}
         className="text-foreground min-w-0 flex-1 bg-transparent text-end text-sm tabular-nums outline-none"
       />
       <span className="text-muted-foreground text-xs tabular-nums">%</span>
@@ -145,20 +105,24 @@ function SharePercentInput({
   );
 }
 
-function formatShare(value: number): string {
-  if (!Number.isFinite(value)) return "0";
+function formatShare(value: number, numbers: NumberFormatting): string {
+  if (!Number.isFinite(value)) return numbers.formatPercent(0, { digits: 0 });
   const rounded = Math.abs(value) < SHARE_EPSILON ? 0 : value;
-  return Number.isInteger(rounded) ? String(rounded) : rounded.toFixed(1).replace(/\.0$/, "");
+  return numbers.formatDecimal(rounded / 100, { style: "percent", maximumFractionDigits: 1 });
 }
 
-function sumShares(rules: { sharePercent: number }[]): number {
-  return rules.reduce((sum, rule) => sum + rule.sharePercent, 0);
+function clampShare(value: number): number {
+  return Math.max(0, Math.min(100, value));
 }
 
-function allocationLabel(row: AccountAllocationRow, t: TFunction): string {
+function allocationLabel(
+  row: AccountAllocationRow,
+  t: TFunction,
+  numbers: NumberFormatting,
+): string {
   if (row.overBy > SHARE_EPSILON)
-    return t("goals:funding.over", { percent: formatShare(row.overBy) });
-  return t("goals:funding.left", { percent: formatShare(row.left) });
+    return t("goals:funding.over", { percent: formatShare(row.overBy, numbers) });
+  return t("goals:funding.left", { percent: formatShare(row.left, numbers) });
 }
 
 function allocationLabelClass(row: AccountAllocationRow): string {
@@ -175,6 +139,7 @@ export function GoalFundingEditor({
   onEditingChange,
 }: Props) {
   const { t } = useTranslation();
+  const numbers = useNumberFormatting();
   const { accounts } = useAccounts({ accountPurpose: AccountPurpose.GOAL_FUNDING });
   const { goals } = useGoals();
   const { fundingRules } = useGoalDetail(goalId);
@@ -182,8 +147,36 @@ export function GoalFundingEditor({
   const isRetirement = goalType === "retirement";
 
   const activeAccounts = useMemo(() => accounts ?? [], [accounts]);
+  const amountFormatting = useAmountFormatting();
+  const { isBalanceHidden } = useBalancePrivacy();
+  const accountIds = useMemo(() => activeAccounts.map((account) => account.id), [activeAccounts]);
+  // The same current values core computes goal values from, in base currency.
+  const { currentValuation } = useCurrentValuation(
+    { type: "accounts", accountIds },
+    { includeAccounts: true },
+  );
+  const amountForShare = useCallback(
+    (accountId: string, percent: number): string | null => {
+      if (isBalanceHidden) return null;
+      const valuation = currentValuation?.accounts.find((v) => v.accountId === accountId);
+      if (
+        !valuation ||
+        !isValuationComplete(valuation.valueStatus) ||
+        !Number.isFinite(valuation.totalValueBase)
+      )
+        return null;
+      return amountFormatting.formatCompactAmount(
+        (valuation.totalValueBase * percent) / 100,
+        valuation.baseCurrency,
+      );
+    },
+    [amountFormatting, currentValuation, isBalanceHidden],
+  );
 
   const [sharePercents, setSharePercents] = useState<Map<string, number>>(new Map());
+  // Shares still being typed. Save and the overage check use them so the click
+  // that blurs a share input is not dropped on a still-disabled Save button.
+  const [typedShares, setTypedShares] = useState<Map<string, number>>(new Map());
   const [taxBuckets, setTaxBuckets] = useState<Map<string, string>>(new Map());
   const [dirty, setDirty] = useState(false);
   const [internalEditing, setInternalEditing] = useState(false);
@@ -208,6 +201,7 @@ export function GoalFundingEditor({
       if (rule.taxBucket) tbMap.set(rule.accountId, rule.taxBucket);
     }
     setSharePercents(spMap);
+    setTypedShares(new Map());
     setTaxBuckets(tbMap);
     setDirty(false);
   }, [fundingRules]);
@@ -221,6 +215,10 @@ export function GoalFundingEditor({
     [goals],
   );
   const currentGoal = useMemo(() => goals.find((goal) => goal.id === goalId), [goalId, goals]);
+  const retirementGoalIds = useMemo(
+    () => new Set(goals.filter((goal) => goal.goalType === "retirement").map((goal) => goal.id)),
+    [goals],
+  );
   const otherGoals = useMemo(
     () => participatingGoals.filter((goal) => goal.id !== goalId),
     [goalId, participatingGoals],
@@ -242,11 +240,13 @@ export function GoalFundingEditor({
     }));
   });
 
-  const otherShareByAccount = new Map<string, number>();
+  // Only savings goals set shares aside; the retirement plan's shares never block them.
+  const otherReservedByAccount = new Map<string, number>();
   for (const rule of otherFundingRules) {
-    otherShareByAccount.set(
+    if (retirementGoalIds.has(rule.goalId)) continue;
+    otherReservedByAccount.set(
       rule.accountId,
-      (otherShareByAccount.get(rule.accountId) ?? 0) + rule.sharePercent,
+      (otherReservedByAccount.get(rule.accountId) ?? 0) + rule.sharePercent,
     );
   }
 
@@ -254,25 +254,28 @@ export function GoalFundingEditor({
     return activeAccounts
       .map((account) => {
         const otherAllocations = otherFundingRules.filter((rule) => rule.accountId === account.id);
-        const otherTotal = sumShares(otherAllocations);
-        const thisShare = sharePercents.get(account.id) ?? 0;
-        const total = otherTotal + thisShare;
-        const maxForThisGoal = Math.max(0, 100 - otherTotal);
-        const left = Math.max(0, 100 - total);
-        const overBy = Math.max(0, total - 100);
+        const thisShare = typedShares.get(account.id) ?? sharePercents.get(account.id) ?? 0;
         return {
           account,
           thisShare,
           otherAllocations,
-          otherTotal,
-          total,
-          maxForThisGoal,
-          left,
-          overBy,
+          ...computeAccountShares({
+            thisShare,
+            isRetirement,
+            otherRules: otherAllocations,
+            retirementGoalIds,
+          }),
         };
       })
       .filter((row) => sharePercents.has(row.account.id) || row.total > SHARE_EPSILON);
-  }, [activeAccounts, otherFundingRules, sharePercents]);
+  }, [
+    activeAccounts,
+    isRetirement,
+    otherFundingRules,
+    retirementGoalIds,
+    sharePercents,
+    typedShares,
+  ]);
 
   const allocationByAccountId = useMemo(
     () => new Map(allocationRows.map((row) => [row.account.id, row])),
@@ -287,9 +290,14 @@ export function GoalFundingEditor({
     [allocationRows, sharePercents],
   );
   const hasInvalidAllocations = invalidAllocationRows.length > 0;
+  const hasTypedChanges = Array.from(typedShares).some(
+    ([accountId, percent]) => percent !== sharePercents.get(accountId),
+  );
 
   const addAccount = (accountId: string) => {
-    const maxForThisGoal = Math.max(0, 100 - (otherShareByAccount.get(accountId) ?? 0));
+    const maxForThisGoal = isRetirement
+      ? 100
+      : Math.max(0, 100 - (otherReservedByAccount.get(accountId) ?? 0));
     setSharePercents((prev) => new Map(prev).set(accountId, Math.min(100, maxForThisGoal)));
     setDirty(true);
   };
@@ -309,8 +317,17 @@ export function GoalFundingEditor({
   }, []);
 
   const updateSharePercent = useCallback((accountId: string, value: number) => {
-    setSharePercents((prev) => new Map(prev).set(accountId, Math.max(0, Math.min(100, value))));
+    setSharePercents((prev) => new Map(prev).set(accountId, clampShare(value)));
     setDirty(true);
+  }, []);
+
+  const updateTypedShare = useCallback((accountId: string, value: number | undefined) => {
+    setTypedShares((prev) => {
+      const next = new Map(prev);
+      if (value === undefined) next.delete(accountId);
+      else next.set(accountId, clampShare(value));
+      return next;
+    });
   }, []);
 
   const cycleTaxBucket = useCallback((accountId: string) => {
@@ -331,7 +348,8 @@ export function GoalFundingEditor({
     for (const [accountId, percent] of sharePercents) {
       rules.push({
         accountId,
-        sharePercent: percent,
+        // A WebView may deliver the click before the share input's blur commits.
+        sharePercent: typedShares.get(accountId) ?? percent,
         taxBucket: isRetirement ? taxBuckets.get(accountId) : undefined,
       });
     }
@@ -341,6 +359,7 @@ export function GoalFundingEditor({
   }, [
     hasInvalidAllocations,
     sharePercents,
+    typedShares,
     taxBuckets,
     isRetirement,
     saveFundingMutation,
@@ -363,7 +382,7 @@ export function GoalFundingEditor({
     (a) =>
       !sharePercents.has(a.id) &&
       !dcLinkedSet.has(a.id) &&
-      (otherShareByAccount.get(a.id) ?? 0) < 100 - SHARE_EPSILON,
+      (isRetirement || (otherReservedByAccount.get(a.id) ?? 0) < 100 - SHARE_EPSILON),
   );
 
   const allocationGoalColumns = useMemo(() => {
@@ -406,7 +425,11 @@ export function GoalFundingEditor({
                 size="sm"
                 className="h-7 text-xs"
                 onClick={handleSave}
-                disabled={saveFundingMutation.isPending || !dirty || hasInvalidAllocations}
+                disabled={
+                  saveFundingMutation.isPending ||
+                  !(dirty || hasTypedChanges) ||
+                  hasInvalidAllocations
+                }
               >
                 {saveFundingMutation.isPending ? t("goals:funding.saving") : t("common:save")}
               </Button>
@@ -436,23 +459,33 @@ export function GoalFundingEditor({
           {isEditing ? (
             /* ── Edit mode ── */
             <div className="space-y-3">
-              {!isRetirement && (
-                <p className="text-muted-foreground text-2xs">
-                  {t("goals:funding.reserved_share_note")}
-                </p>
-              )}
+              <p className="text-muted-foreground text-2xs">
+                {isRetirement
+                  ? t("goals:funding.retirement_share_note")
+                  : t("goals:funding.reserved_share_note")}
+              </p>
 
               {includedAccounts.length > 0 && (
                 <div className="space-y-1">
                   {includedAccounts.map((a) => {
                     const isDcLinked = dcLinkedSet.has(a.id);
                     const tb = taxBuckets.get(a.id);
-                    const percent = sharePercents.get(a.id) ?? 100;
+                    const committedPercent = sharePercents.get(a.id) ?? 100;
                     const allocation = allocationByAccountId.get(a.id);
+                    // Includes a share still being typed, like the allocation labels.
+                    const percent = allocation?.thisShare ?? committedPercent;
                     const overBy = allocation?.overBy ?? 0;
                     const maxForThisGoal = allocation?.maxForThisGoal ?? 100;
-                    const otherTotal = allocation?.otherTotal ?? 0;
+                    const otherTotal = allocation?.otherReserved ?? 0;
                     const hasOverage = overBy > SHARE_EPSILON;
+                    // The retirement plan counts less than its share when savings goals set
+                    // part of the account aside, and nothing counts a share it leaves unused.
+                    const counted = allocation?.retirementCounted ?? percent;
+                    const countsLess = isRetirement && counted < percent - SHARE_EPSILON;
+                    const unassigned = isRetirement
+                      ? (allocation?.free ?? 0)
+                      : (allocation?.left ?? 0);
+                    const offerMax = isRetirement ? unassigned > SHARE_EPSILON : hasOverage;
 
                     return (
                       <div
@@ -462,9 +495,15 @@ export function GoalFundingEditor({
                         }`}
                       >
                         <div className="flex items-center gap-3">
-                          <span className="min-w-0 flex-1 truncate text-sm font-semibold">
-                            {a.name}
-                          </span>
+                          <div className="min-w-0 flex-1">
+                            <span className="block truncate text-sm font-semibold">{a.name}</span>
+                            {!isDcLinked &&
+                              amountForShare(a.id, isRetirement ? counted : percent) && (
+                                <span className="text-muted-foreground text-2xs block tabular-nums">
+                                  {amountForShare(a.id, isRetirement ? counted : percent)}
+                                </span>
+                              )}
+                          </div>
 
                           {/* Tax bucket pill (retirement only) */}
                           {isRetirement && !isDcLinked && (
@@ -483,11 +522,11 @@ export function GoalFundingEditor({
                             </button>
                           )}
 
-                          {!isDcLinked && allocation && (
+                          {!isDcLinked && allocation && !isRetirement && (
                             <span
                               className={`text-2xs w-16 shrink-0 text-end font-medium tabular-nums ${allocationLabelClass(allocation)}`}
                             >
-                              {allocationLabel(allocation, t)}
+                              {allocationLabel(allocation, t, numbers)}
                             </span>
                           )}
 
@@ -495,8 +534,9 @@ export function GoalFundingEditor({
                           {!isDcLinked && (
                             <SharePercentInput
                               label={a.name}
-                              value={percent}
+                              value={committedPercent}
                               onChange={(value) => updateSharePercent(a.id, value)}
+                              onDraftChange={(value) => updateTypedShare(a.id, value)}
                             />
                           )}
 
@@ -529,25 +569,34 @@ export function GoalFundingEditor({
 
                         {allocation && !isDcLinked && (
                           <div className="mt-2">
-                            {(otherTotal > SHARE_EPSILON || hasOverage) && (
+                            {(otherTotal > SHARE_EPSILON || hasOverage || offerMax) && (
                               <div className="text-muted-foreground text-2xs flex items-center justify-between gap-3">
                                 <span className="truncate">
                                   {otherTotal > SHARE_EPSILON
                                     ? t("goals:funding.used_by_other_goals", {
-                                        percent: formatShare(otherTotal),
+                                        percent: formatShare(otherTotal, numbers),
                                       })
                                     : t("goals:funding.still_unassigned", {
-                                        percent: formatShare(allocation.left),
+                                        percent: formatShare(unassigned, numbers),
                                       })}
                                 </span>
-                                {hasOverage && (
+                                {countsLess && (
+                                  <span className="text-foreground shrink-0 font-medium tabular-nums">
+                                    {t("goals:funding.counting", {
+                                      percent: formatShare(counted, numbers),
+                                    })}
+                                  </span>
+                                )}
+                                {offerMax && (
                                   <button
                                     type="button"
-                                    className="text-destructive shrink-0 font-medium underline underline-offset-2"
+                                    className={`shrink-0 font-medium underline underline-offset-2 ${
+                                      isRetirement ? "text-foreground" : "text-destructive"
+                                    }`}
                                     onClick={() => updateSharePercent(a.id, maxForThisGoal)}
                                   >
                                     {t("goals:funding.use_max", {
-                                      percent: formatShare(maxForThisGoal),
+                                      percent: formatShare(maxForThisGoal, numbers),
                                     })}
                                   </button>
                                 )}
@@ -556,7 +605,7 @@ export function GoalFundingEditor({
                             {hasOverage && (
                               <p className="text-destructive text-2xs mt-1">
                                 {t("goals:funding.overallocated", {
-                                  percent: formatShare(overBy),
+                                  percent: formatShare(overBy, numbers),
                                 })}
                               </p>
                             )}
@@ -571,7 +620,7 @@ export function GoalFundingEditor({
               {/* Available accounts to add */}
               {availableAccounts.length > 0 && (
                 <div className="space-y-1">
-                  <p className="text-muted-foreground text-2xs px-1 uppercase tracking-wider">
+                  <p className="text-muted-foreground text-2xs px-1 tracking-wider uppercase">
                     {t("goals:funding.add_accounts")}
                   </p>
                   {availableAccounts.map((a) => (
@@ -621,6 +670,7 @@ export function GoalFundingEditor({
                 <div className="divide-border divide-y">
                   {includedAccounts.map((a, i) => {
                     const percent = sharePercents.get(a.id) ?? 0;
+                    const counted = allocationByAccountId.get(a.id)?.retirementCounted ?? percent;
                     const tb = taxBuckets.get(a.id);
                     const tbLabel = tb ? t(`goals:funding.tax_bucket.${tb}`) : null;
                     return (
@@ -642,7 +692,21 @@ export function GoalFundingEditor({
                             {tbLabel}
                           </span>
                         )}
-                        <span className="text-sm font-semibold tabular-nums">{percent}%</span>
+                        {isRetirement && counted < percent - SHARE_EPSILON && (
+                          <span className="text-muted-foreground text-2xs shrink-0 tabular-nums">
+                            {t("goals:funding.counting", {
+                              percent: formatShare(counted, numbers),
+                            })}
+                          </span>
+                        )}
+                        {amountForShare(a.id, isRetirement ? counted : percent) && (
+                          <span className="text-muted-foreground shrink-0 text-xs tabular-nums">
+                            {amountForShare(a.id, isRetirement ? counted : percent)}
+                          </span>
+                        )}
+                        <span className="text-sm font-semibold tabular-nums">
+                          {formatShare(percent, numbers)}
+                        </span>
                       </div>
                     );
                   })}
@@ -658,6 +722,7 @@ export function GoalFundingEditor({
         rows={allocationRows}
         goalColumns={allocationGoalColumns}
         currentGoalId={goalId}
+        retirementGoalIds={retirementGoalIds}
       />
     </>
   );
@@ -669,17 +734,27 @@ function AllocationDetailsSheet({
   rows,
   goalColumns,
   currentGoalId,
+  retirementGoalIds,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   rows: AccountAllocationRow[];
   goalColumns: { id: string; title: string }[];
   currentGoalId: string;
+  retirementGoalIds: ReadonlySet<string>;
 }) {
   const { t } = useTranslation();
+  const isMobile = useIsMobileViewport();
+  const numbers = useNumberFormatting();
   return (
     <Sheet open={open} onOpenChange={onOpenChange}>
-      <SheetContent side="inline-end" className="flex h-full w-full flex-col p-0 sm:max-w-3xl">
+      <SheetContent
+        side={isMobile ? "bottom" : "inline-end"}
+        className={cn(
+          "flex h-full flex-col p-0",
+          isMobile ? "mx-1 rounded-t-4xl [--overlay-max-height:90dvh]" : "w-full sm:max-w-3xl",
+        )}
+      >
         <SheetHeader className="border-border border-b px-6 py-5">
           <SheetTitle>{t("goals:funding.allocation_details")}</SheetTitle>
           <SheetDescription>{t("goals:funding.allocation_details_description")}</SheetDescription>
@@ -690,9 +765,9 @@ function AllocationDetailsSheet({
             <p className="text-muted-foreground text-sm">{t("goals:funding.no_active_shares")}</p>
           ) : (
             <div className="overflow-x-auto">
-              <table className="min-w-160 w-full border-separate border-spacing-0 text-sm">
+              <table className="w-full min-w-160 border-separate border-spacing-0 text-sm">
                 <thead>
-                  <tr className="text-muted-foreground text-2xs text-start uppercase tracking-[0.18em]">
+                  <tr className="text-muted-foreground text-2xs text-start tracking-[0.18em] uppercase">
                     <th className="border-border border-b py-2 pe-4 font-medium">
                       {t("common:account")}
                     </th>
@@ -728,18 +803,21 @@ function AllocationDetailsSheet({
                             key={goal.id}
                             className="border-border border-b px-3 py-3 text-end tabular-nums"
                           >
-                            {formatShare(shareForGoal(row, goal.id, currentGoalId))}%
+                            {formatShare(
+                              shareForGoal(row, goal.id, currentGoalId, retirementGoalIds),
+                              numbers,
+                            )}
                           </td>
                         ))}
                         <td className="border-border border-b px-3 py-3 text-end tabular-nums">
-                          {formatShare(row.left)}%
+                          {formatShare(row.free, numbers)}
                         </td>
                         <td
                           className={`border-border border-b py-3 ps-3 text-end font-semibold tabular-nums ${
                             isOver ? "text-destructive" : ""
                           }`}
                         >
-                          {formatShare(row.total)}%
+                          {formatShare(row.total, numbers)}
                         </td>
                       </tr>
                     );
@@ -754,7 +832,14 @@ function AllocationDetailsSheet({
   );
 }
 
-function shareForGoal(row: AccountAllocationRow, goalId: string, currentGoalId: string): number {
+function shareForGoal(
+  row: AccountAllocationRow,
+  goalId: string,
+  currentGoalId: string,
+  retirementGoalIds: ReadonlySet<string>,
+): number {
+  // The retirement plan's column shows what it counts, so each row adds up to 100%.
+  if (retirementGoalIds.has(goalId)) return row.retirementCounted;
   if (goalId === currentGoalId) return row.thisShare;
   return row.otherAllocations
     .filter((allocation) => allocation.goalId === goalId)

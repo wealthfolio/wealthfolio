@@ -80,9 +80,11 @@ pub struct WebProfiles {
     pub(crate) oidc: Option<Arc<crate::oidc::OidcManager>>,
     runtimes: Mutex<HashMap<Uuid, Arc<AppState>>>,
     // Keep slow startup serialized without blocking cached runtime lookups.
-    initialization: Mutex<()>,
+    initialization: Arc<Mutex<()>>,
     mcp: Mutex<HashMap<Uuid, Router>>,
     visited: std::sync::Mutex<std::collections::HashSet<String>>,
+    /// Addon sign-in redirects waiting for their callback (web build only).
+    pub(crate) addon_redirects: wealthfolio_core::addons::redirect_flows::AddonRedirectFlows,
 }
 impl WebProfiles {
     pub async fn open(config: &Config) -> anyhow::Result<Arc<Self>> {
@@ -145,9 +147,10 @@ impl WebProfiles {
             oidc: auth.oidc,
             deletion: Mutex::new(()),
             runtimes: Mutex::new(HashMap::new()),
-            initialization: Mutex::new(()),
+            initialization: Arc::new(Mutex::new(())),
             mcp: Mutex::new(HashMap::new()),
             visited: std::sync::Mutex::new(Default::default()),
+            addon_redirects: Default::default(),
         }))
     }
 
@@ -258,9 +261,10 @@ impl WebProfiles {
             config: config.clone(),
             deletion: Mutex::new(()),
             runtimes: Mutex::new(runtimes),
-            initialization: Mutex::new(()),
+            initialization: Arc::new(Mutex::new(())),
             mcp: Mutex::new(HashMap::new()),
             visited: std::sync::Mutex::new(Default::default()),
+            addon_redirects: Default::default(),
         }))
     }
     fn auto_open(&self, owner: &str) -> Result<Option<wealthfolio_core::profiles::ProfileSession>> {
@@ -294,7 +298,21 @@ impl WebProfiles {
         }
     }
 
-    pub async fn runtime(&self, id: Uuid) -> Result<Arc<AppState>> {
+    /// Clear transient pairing sessions for any protected profile whose idle grant expired.
+    pub(crate) async fn clear_expired_pairing_sessions(&self) {
+        let expired = self.registry.sessions.take_expired_profiles();
+        if expired.is_empty() {
+            return;
+        }
+        let runtimes = self.runtimes.lock().await;
+        for profile_id in expired {
+            if let Some(runtime) = runtimes.get(&profile_id) {
+                runtime.device_sync_runtime.clear_pairing_sessions();
+            }
+        }
+    }
+
+    pub async fn runtime(self: &Arc<Self>, id: Uuid) -> Result<Arc<AppState>> {
         {
             let runtimes = self.runtimes.lock().await;
             self.registry.profile(id).map_err(failure)?;
@@ -302,12 +320,29 @@ impl WebProfiles {
                 return Ok(runtime.clone());
             }
         }
-        let _initialization = self.initialization.lock().await;
+        let initialization = self.initialization.clone().lock_owned().await;
         // A waiting open may have been initialized or marked for deletion.
         let profile = self.registry.profile(id).map_err(failure)?;
         if let Some(runtime) = self.runtimes.lock().await.get(&id) {
             return Ok(runtime.clone());
         }
+        // A disconnected client drops this future. Startup runs in its own task,
+        // keeping the lock, so the next open waits for it instead of finding the
+        // database lock held.
+        let root = self.clone();
+        tokio::spawn(async move {
+            let _initialization = initialization;
+            root.start_runtime(id, profile).await
+        })
+        .await
+        .map_err(|error| startup_failure("runtime_initialization", error.into()))?
+    }
+
+    async fn start_runtime(
+        &self,
+        id: Uuid,
+        profile: wealthfolio_core::profiles::Profile,
+    ) -> Result<Arc<AppState>> {
         let paths = self.registry.paths(&profile);
         if profile.legacy_database.is_some() && !paths.database.is_file() {
             return Err(startup_failure("legacy_database", anyhow::anyhow!("The legacy profile database is missing. Restore its file before opening this profile; existing credentials were preserved.")));
@@ -364,6 +399,14 @@ async fn close_mcp_sessions(
         manager.close_session(&id).await.map_err(failure)?;
     }
     Ok(())
+}
+
+impl WebProfiles {
+    /// Same-origin check of the profile commands, for other routes that a
+    /// cross-site page must not call with the user's cookie.
+    pub(crate) fn allows_profile_origin(&self, headers: &axum::http::HeaderMap) -> bool {
+        allowed_profile_origin(headers, &self.config.cors_allow)
+    }
 }
 
 pub fn router<S: Clone + Send + Sync + 'static>(root: Arc<WebProfiles>) -> Router<S> {
@@ -441,6 +484,7 @@ async fn command(
     if !allowed_profile_origin(&headers, &root.config.cors_allow) {
         return Err(failure("PROFILE_ORIGIN_REJECTED: Preserve the public Host header or configure its exact origin in WF_CORS_ALLOW_ORIGINS. Cross-site profile requests are not allowed."));
     }
+    root.clear_expired_pairing_sessions().await;
     let registry = root.registry.clone();
     let admitted = || {
         registry
@@ -512,6 +556,12 @@ async fn command(
                 .sessions
                 .unlock_revision(&owner.0)
                 .map_err(failure)?;
+            let previous_profile_id = registry
+                .sessions
+                .current(&owner.0)
+                .ok()
+                .flatten()
+                .map(|s| s.profile_id);
             let id = id(&body)?;
             let proof = body
                 .get("proof")
@@ -523,6 +573,11 @@ async fn command(
                     .await
                     .map_err(failure)?
                     .map_err(failure)?;
+            if let Some(prev_id) = previous_profile_id.filter(|prev_id| *prev_id != id) {
+                if let Some(prev_runtime) = root.runtimes.lock().await.get(&prev_id).cloned() {
+                    prev_runtime.device_sync_runtime.clear_pairing_sessions();
+                }
+            }
             root.runtime(id).await?;
             registry.auth_flows.select(&owner.0, id).map_err(failure)?;
             let session = registry
@@ -536,6 +591,13 @@ async fn command(
                 .lock()
                 .map_err(failure)?
                 .insert(owner.0.clone());
+            if let Some(prev) = registry.sessions.current(&owner.0).ok().flatten() {
+                if let Some(prev_runtime) =
+                    root.runtimes.lock().await.get(&prev.profile_id).cloned()
+                {
+                    prev_runtime.device_sync_runtime.clear_pairing_sessions();
+                }
+            }
             registry.auth_flows.cancel(&owner.0).map_err(failure)?;
             registry.sessions.revoke(&owner.0).map_err(failure)?;
             Ok(Json(Value::Null))
@@ -620,25 +682,6 @@ async fn command(
             };
             Ok(Json(result))
         }
-        "get_profile_sync_identity" | "update_profile_sync_identity" => {
-            let session = admitted()?;
-            let runtime = root.runtime(session.profile_id).await?;
-            let _admission = connect_guard(&runtime)
-                .map_err(|error| (StatusCode::SERVICE_UNAVAILABLE, error))?;
-            let profile = registry.profile(session.profile_id).map_err(failure)?;
-            let store = registry.secret_store(&profile);
-            let key = wealthfolio_core::secrets::SYNC_IDENTITY_KEY;
-            if command == "get_profile_sync_identity" {
-                return Ok(Json(json!(store.get_secret(key).map_err(failure)?)));
-            }
-            let identity = body
-                .get("identity")
-                .and_then(Value::as_str)
-                .ok_or_else(|| failure("Use device sync reset to remove enrollment."))?;
-            wealthfolio_core::secrets::update_existing_sync_identity(store.as_ref(), identity)
-                .map_err(failure)?;
-            Ok(Json(Value::Null))
-        }
         _ => Err((StatusCode::NOT_FOUND, "Unknown profile operation".into())),
     }
 }
@@ -665,20 +708,26 @@ pub async fn admit(
         None
     };
     let session = if let Some(selected) = selected {
-        root.registry
-            .sessions
-            .admit(&owner, selected)
-            .map_err(failure)?
+        match root.registry.sessions.admit(&owner, selected) {
+            Ok(session) => session,
+            Err(err) => {
+                root.clear_expired_pairing_sessions().await;
+                return Err(failure(err));
+            }
+        }
     } else {
         let profiles = root.registry.list().map_err(failure)?;
         if profiles.len() != 1 || profiles[0].lock_enabled {
+            root.clear_expired_pairing_sessions().await;
             return Err(failure("PROFILE_LOCKED"));
         }
         match root.registry.sessions.current(&owner).map_err(failure)? {
             Some(session) => session,
-            None => root
-                .auto_open(&owner)?
-                .ok_or_else(|| failure("PROFILE_LOCKED"))?,
+            None => {
+                root.clear_expired_pairing_sessions().await;
+                root.auto_open(&owner)?
+                    .ok_or_else(|| failure("PROFILE_LOCKED"))?
+            }
         }
     };
     let selected = session.scope_id;
@@ -694,10 +743,10 @@ pub async fn admit(
         session,
     });
     let response = next.run(request).await;
-    root.registry
-        .sessions
-        .admit(&owner, selected)
-        .map_err(failure)?;
+    if let Err(err) = root.registry.sessions.admit(&owner, selected) {
+        root.clear_expired_pairing_sessions().await;
+        return Err(failure(err));
+    }
     let (parts, body) = response.into_parts();
     // Recheck each chunk, and wake idle SSE/AI bodies on revocation.
     let stream = futures::stream::unfold(
@@ -722,6 +771,11 @@ pub async fn admit(
 
 pub async fn mcp(State(root): State<Arc<WebProfiles>>, request: Request<Body>) -> Response {
     use tower::ServiceExt;
+    // The PAT lives in the profile's database, so a cold profile starts before
+    // the router verifies it. Skip that work for requests that cannot match.
+    if crate::mcp::auth::bearer_pat(request.headers()).is_none() {
+        return crate::mcp::auth::unauthorized();
+    }
     let id = match request
         .headers()
         .get(wealthfolio_core::profiles::PROFILE_ID_HEADER)
@@ -744,6 +798,15 @@ pub async fn mcp(State(root): State<Arc<WebProfiles>>, request: Request<Body>) -
     } else {
         let state = match root.runtime(id).await {
             Ok(state) => state,
+            // The caller is not authenticated yet: keep startup details in the
+            // server log, which `startup_failure` already wrote.
+            Err((StatusCode::INTERNAL_SERVER_ERROR, _)) => {
+                return (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "PROFILE_STARTUP_FAILED: The profile could not start. See the server log.",
+                )
+                    .into_response()
+            }
             Err(e) => return e.into_response(),
         };
         let router = crate::mcp::router(state, &root.config);
@@ -770,10 +833,18 @@ pub async fn instance_logout(
                 if let Ok(claims) = auth.validate_token(&token) {
                     use sha2::Digest;
                     let owner = if claims.sid.is_empty() {
-                        format!("{:x}", sha2::Sha256::digest(token.as_bytes()))
+                        hex::encode(sha2::Sha256::digest(token.as_bytes()))
                     } else {
                         claims.sid
                     };
+                    if let Some(prev) = root.registry.sessions.current(&owner).ok().flatten() {
+                        if let Some(prev_runtime) =
+                            root.runtimes.lock().await.get(&prev.profile_id).cloned()
+                        {
+                            prev_runtime.device_sync_runtime.clear_pairing_sessions();
+                        }
+                    }
+                    root.clear_expired_pairing_sessions().await;
                     let _ = root.registry.sessions.revoke(&owner);
                     let _ = root.registry.auth_flows.cancel(&owner);
                 }

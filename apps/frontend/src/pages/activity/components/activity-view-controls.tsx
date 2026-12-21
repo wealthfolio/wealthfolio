@@ -3,6 +3,7 @@ import { useTranslation } from "react-i18next";
 import type { DateRange } from "react-day-picker";
 
 import { DateRangeFilter } from "@/features/spending/components/date-range-filter";
+import { useIsCompactTableViewport } from "@/hooks/use-platform";
 import { localizeActivityTypeName } from "@/lib/activity-utils";
 import { ActivityType, ActivityTypeNames, INSTRUMENT_TYPE_OPTIONS } from "@/lib/constants";
 import { debounce } from "@/lib/debounce";
@@ -18,6 +19,56 @@ import {
 import type { ActivityStatusFilter } from "../hooks/use-activity-search";
 
 export type ActivityViewMode = "table" | "datagrid";
+
+/** The list / edit-mode switch, shared by the Investments and Spending tabs. */
+export function ActivityViewModeToggle({
+  value,
+  onChange,
+  testId = "edit-mode-toggle",
+}: {
+  value: ActivityViewMode;
+  onChange: (mode: ActivityViewMode) => void;
+  /** Test id of the edit-mode option; both tabs can be mounted at once. */
+  testId?: string;
+}) {
+  const { t } = useTranslation();
+  return (
+    <AnimatedToggleGroup
+      value={value}
+      rounded="lg"
+      size="sm"
+      onValueChange={(next) => {
+        if (next === "datagrid" || next === "table") {
+          onChange(next);
+        }
+      }}
+      className="shrink-0"
+      items={[
+        {
+          value: "table",
+          label: (
+            <>
+              <Icons.Rows3 className="h-4 w-4" aria-hidden="true" />
+              <span className="sr-only">{t("activity:view_mode")}</span>
+            </>
+          ),
+          title: t("activity:view_mode"),
+        },
+        {
+          value: "datagrid",
+          label: (
+            <>
+              <Icons.Grid3x3 className="h-4 w-4" aria-hidden="true" />
+              <span className="sr-only">{t("activity:edit_mode")}</span>
+            </>
+          ),
+          title: t("activity:edit_mode"),
+          "data-testid": testId,
+        },
+      ]}
+    />
+  );
+}
 
 interface ActivityViewControlsProps {
   accounts: Account[];
@@ -82,6 +133,7 @@ export function ActivityViewControls({
   isFetching,
 }: ActivityViewControlsProps) {
   const { t } = useTranslation();
+  const isCompactTableViewport = useIsCompactTableViewport();
   const [localSearch, setLocalSearch] = useState(searchQuery);
 
   // Create a stable debounced search function
@@ -136,8 +188,12 @@ export function ActivityViewControls({
   );
 
   const instrumentTypeOptions = useMemo(
-    () => INSTRUMENT_TYPE_OPTIONS.map((opt) => ({ value: opt.value, label: opt.label })),
-    [],
+    () =>
+      INSTRUMENT_TYPE_OPTIONS.map((opt) => ({
+        value: opt.value,
+        label: t(`asset:createSecurity.instrumentType.${opt.value.toLowerCase()}`),
+      })),
+    [t],
   );
 
   const statusOptions = useMemo(
@@ -176,10 +232,8 @@ export function ActivityViewControls({
           options={statusOptions}
           selectedValues={new Set(statusFilter === "all" ? [] : [statusFilter])}
           onFilterChange={(values: Set<string>) => {
-            const selected = Array.from(values);
-            onStatusFilterChange(
-              selected.length === 0 ? "all" : (selected[0] as ActivityStatusFilter),
-            );
+            // One status at a time: the newest choice, last in the set, replaces the old one.
+            onStatusFilterChange((Array.from(values).at(-1) ?? "all") as ActivityStatusFilter);
           }}
         />
 
@@ -242,40 +296,10 @@ export function ActivityViewControls({
             )}
           </span>
         )}
-        <AnimatedToggleGroup
-          value={viewMode}
-          rounded="lg"
-          size="sm"
-          onValueChange={(value) => {
-            if (value === "datagrid" || value === "table") {
-              onViewModeChange(value);
-            }
-          }}
-          className="shrink-0"
-          items={[
-            {
-              value: "table",
-              label: (
-                <>
-                  <Icons.Rows3 className="h-4 w-4" aria-hidden="true" />
-                  <span className="sr-only">{t("activity:view_mode")}</span>
-                </>
-              ),
-              title: t("activity:view_mode"),
-            },
-            {
-              value: "datagrid",
-              label: (
-                <>
-                  <Icons.Grid3x3 className="h-4 w-4" aria-hidden="true" />
-                  <span className="sr-only">{t("activity:edit_mode")}</span>
-                </>
-              ),
-              title: t("activity:edit_mode"),
-              "data-testid": "edit-mode-toggle",
-            },
-          ]}
-        />
+        {/* Edit mode needs the grid, which shows only from the compact table width up. */}
+        {!isCompactTableViewport && (
+          <ActivityViewModeToggle value={viewMode} onChange={onViewModeChange} />
+        )}
       </div>
     </div>
   );

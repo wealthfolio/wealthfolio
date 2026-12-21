@@ -1,5 +1,6 @@
 import { useSettings } from "@/hooks/use-settings";
 import { ActivityType } from "@/lib/constants";
+import { invalidTypeError, requiredError } from "@/lib/zod-errors";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { Button } from "@wealthfolio/ui/components/ui/button";
 import { Icons } from "@wealthfolio/ui/components/ui/icons";
@@ -15,6 +16,7 @@ import {
   createValidatedSubmit,
   DatePicker,
   FormSection,
+  DescriptionInput,
   NotesInput,
   QuantityInput,
   SymbolSearch,
@@ -40,19 +42,12 @@ export const createSplitFormSchema = (t?: TFunction) =>
     existingAssetId: z.string().nullable().optional(),
     exchangeMic: z.string().nullable().optional(),
     activityDate: z.date({
-      required_error: msg(t, "activity:form.err_select_date", "Please select a date."),
+      error: requiredError(msg(t, "activity:form.err_select_date", "Please select a date.")),
     }),
     splitRatio: z.coerce
       .number({
-        required_error: msg(
-          t,
-          "activity:form.err_enter_split_ratio",
-          "Please enter a split ratio.",
-        ),
-        invalid_type_error: msg(
-          t,
-          "activity:form.err_split_ratio_number",
-          "Split ratio must be a number.",
+        error: invalidTypeError(
+          msg(t, "activity:form.err_split_ratio_number", "Split ratio must be a number."),
         ),
       })
       .positive({
@@ -63,9 +58,10 @@ export const createSplitFormSchema = (t?: TFunction) =>
         ),
       }),
     comment: z.string().optional().nullable(),
+    description: z.string().optional(),
     // Advanced options
     currency: z
-      .string()
+      .string({ error: msg(t, "activity:form.err_currency_required", "Currency is required.") })
       .min(1, { message: msg(t, "activity:form.err_currency_required", "Currency is required.") }),
     subtype: z.string().optional().nullable(),
     // Only carry an explicit reset; otherwise retain the stored rate on updates.
@@ -191,6 +187,7 @@ export function SplitForm({
           accountCurrency={accountCurrency}
           baseCurrency={baseCurrency}
         >
+          <DescriptionInput />
           <NotesInput
             name="comment"
             label={t("activity:form.label_notes")}

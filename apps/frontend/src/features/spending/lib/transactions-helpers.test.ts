@@ -2,10 +2,10 @@ import { describe, expect, it } from "vitest";
 
 import type { CashActivity } from "../types/cash-activity";
 import {
-  flattenDayGroups,
   getTransactionDisplay,
   getTransferLinkStatus,
   groupRowsByDay,
+  hasPayee,
   netSummary,
   isTransferCashActivity,
   toRowVM,
@@ -41,6 +41,16 @@ describe("spending transaction helpers", () => {
 
     expect(isTransferCashActivity(activity)).toBe(true);
     expect(getTransferLinkStatus(activity)).toBe("unlinked");
+  });
+
+  it("gives no payee to a linked transfer leg, also one into savings", () => {
+    const transfer = (cashFlowBucket: CashActivity["cashFlowBucket"], sourceGroupId?: string) =>
+      cashActivity({ activityType: "TRANSFER_OUT", cashFlowBucket, sourceGroupId });
+
+    expect(hasPayee(transfer("neutral", "group-1"))).toBe(false);
+    expect(hasPayee(transfer("saving", "group-1"))).toBe(false);
+    expect(hasPayee(transfer("saving"))).toBe(true);
+    expect(hasPayee(transfer("spending"))).toBe(true);
   });
 
   it("does not expose transfer link status for non-transfer effective types", () => {
@@ -129,7 +139,7 @@ describe("groupRowsByDay", () => {
 
     // 2026-06-07T02:00Z is still Jun 6 in New York, so all three land together.
     expect(groups.map((g) => g.key)).toEqual(["2026-06-06"]);
-    expect(groups[0].rows.map((r) => r.activity.id)).toEqual(["a", "b", "c"]);
+    expect(groups[0].items.map((r) => r.activity.id)).toEqual(["a", "b", "c"]);
   });
 
   it("nets outflows against income for a single-currency day", () => {
@@ -173,51 +183,6 @@ describe("groupRowsByDay", () => {
     const groups = groupRowsByDay([row({ id: "a", cashFlowBucket: "neutral" })], undefined);
 
     expect(groups[0].net).toBeNull();
-  });
-});
-
-describe("flattenDayGroups", () => {
-  function row(overrides: Partial<CashActivity>) {
-    return toRowVM(cashActivity(overrides), new Map());
-  }
-
-  const groups = groupRowsByDay(
-    [
-      row({ id: "a", activityDate: "2026-06-07T12:00:00.000Z" }),
-      row({ id: "b", activityDate: "2026-06-06T12:00:00.000Z" }),
-      row({ id: "c", activityDate: "2026-06-06T09:00:00.000Z" }),
-    ],
-    "UTC",
-  );
-
-  it("puts each header immediately before its own rows", () => {
-    const items = flattenDayGroups(groups);
-
-    expect(
-      items.map((item) => (item.kind === "header" ? item.group.key : item.row.activity.id)),
-    ).toEqual(["2026-06-07", "a", "2026-06-06", "b", "c"]);
-  });
-
-  it("marks only the trailing group as last", () => {
-    const items = flattenDayGroups(groups);
-
-    // Rows fetched so far can stop mid-day, so only that day's header has to
-    // describe itself as partial.
-    expect(items.filter((item) => item.kind === "header" && item.isLastGroup)).toHaveLength(1);
-    expect(items.at(-3)).toMatchObject({ kind: "header", isLastGroup: true });
-  });
-
-  it("keys headers apart from rows so an id collision cannot merge them", () => {
-    const items = flattenDayGroups(groups);
-    const keys = items.map((item) => item.key);
-
-    expect(new Set(keys).size).toBe(keys.length);
-    expect(keys[0]).toBe("day:2026-06-07");
-    expect(keys[1]).toBe("a");
-  });
-
-  it("returns nothing for no groups", () => {
-    expect(flattenDayGroups([])).toEqual([]);
   });
 });
 
@@ -540,4 +505,28 @@ describe("netSummary", () => {
 
     expect(summary.converted).toEqual({ currency: "USD", amount: -140 });
   });
+});
+
+it("keeps old-taxonomy splits visible for explicit repair after a bucket change", () => {
+  const row = toRowVM(
+    cashActivity({
+      cashFlowBucket: "spending",
+      splits: [
+        {
+          id: "old",
+          activityId: "activity-1",
+          taxonomyId: "income_sources",
+          categoryId: "interest",
+          amount: "100",
+          note: null,
+          sortOrder: 0,
+          createdAt: "2026-01-01T00:00:00Z",
+          updatedAt: "2026-01-01T00:00:00Z",
+        },
+      ],
+    }),
+    new Map(),
+  );
+  expect(row.splitCount).toBe(1);
+  expect(row.category).toBeNull();
 });

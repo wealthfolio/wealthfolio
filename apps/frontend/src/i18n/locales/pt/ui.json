@@ -1,7 +1,9 @@
 {
   "carousel": {
     "previous": "Slide anterior",
-    "next": "Próximo slide"
+    "next": "Próximo slide",
+    "role": "carrossel",
+    "slide": "slide"
   },
   "currency": {
     "selectTitle": "Selecionar moeda",
@@ -14,7 +16,15 @@
     "searchPrompt": "Busque qualquer moeda ou selecione uma das opções populares acima.",
     "useCustom": "Usar \"{{value}}\" como moeda personalizada",
     "noneFound": "Nenhuma moeda encontrada para \"{{query}}\".",
-    "noneFoundShort": "Nenhuma moeda encontrada."
+    "noneFoundShort": "Nenhuma moeda encontrada.",
+    "units": {
+      "GBp": "Pence britânicos",
+      "GBX": "Pence britânicos",
+      "ILA": "Agorot israelenses",
+      "USX": "Centavos americanos",
+      "ZAc": "Centavos sul-africanos",
+      "KWF": "Fils kuwaitianos"
+    }
   },
   "dataGrid": {
     "label": "Grade de dados",
@@ -75,7 +85,13 @@
     "clearSymbol": "Limpar símbolo",
     "currency": "Moeda",
     "searchCurrency": "Buscar moeda...",
-    "noCurrencyFound": "Nenhuma moeda encontrada."
+    "noCurrencyFound": "Nenhuma moeda encontrada.",
+    "copyFailed": "Falha ao copiar para a área de transferência",
+    "cutFailed": "Falha ao recortar para a área de transferência",
+    "pasteFailed": "Falha ao colar. Tente novamente.",
+    "cellsSkipped_one": "{{count}} célula ignorada ao colar por dados inválidos",
+    "cellsSkipped_other": "{{count}} células ignoradas ao colar por dados inválidos",
+    "cellsSkipped_many": "{{count}} células ignoradas ao colar por dados inválidos"
   },
   "dataTable": {
     "noResults": "Sem resultados",
@@ -95,21 +111,36 @@
     "search": "Buscar ...",
     "reset": "Redefinir",
     "columns": "Colunas",
+    "moveColumnUp": "Mover {{column}} para cima",
+    "moveColumnDown": "Mover {{column}} para baixo",
+    "resetColumnOrder": "Redefinir ordem das colunas",
     "sortAsc": "Asc",
     "sortDesc": "Desc",
     "hide": "Ocultar"
   },
   "datePicker": {
+    "invalidDate": "Insira uma data válida.",
     "dateLabel": "Data",
     "pick": "Escolha uma data",
+    "time": "Hora",
+    "done": "Concluído",
     "previousMonth": "Mês anterior",
     "nextMonth": "Próximo mês",
     "chooseMonth": "Escolher mês",
     "chooseYear": "Escolher ano",
+    "chooseDecade": "Escolher década",
     "previousYear": "Ano anterior",
-    "nextYear": "Próximo ano"
+    "nextYear": "Próximo ano",
+    "previousDecade": "Década anterior",
+    "nextDecade": "Próxima década",
+    "previousCentury": "Século anterior",
+    "nextCentury": "Próximo século",
+    "dayPlaceholder": "dd",
+    "monthPlaceholder": "mm",
+    "yearPlaceholder": "aaaa"
   },
   "dateRange": {
+    "reversed": "A data inicial é posterior à data final.",
     "pick": "Escolha um intervalo de datas",
     "notSet": "Não definido",
     "chooseCustom": "Escolha um intervalo de datas personalizado",
@@ -192,10 +223,33 @@
     "typeToSearch": "Digite para buscar"
   },
   "sheet": {
+    "back": "Voltar",
     "close": "Fechar"
   },
   "page": {
     "back": "Voltar"
   },
-  "remove": "Remover {{label}}"
+  "remove": "Remover {{label}}",
+  "actionConfirm": {
+    "pending": "Em andamento…"
+  },
+  "select": {
+    "placeholder": "Selecionar uma opção"
+  },
+  "progress": {
+    "title": "Processando",
+    "message": "Processando…",
+    "description": "Aguarde enquanto processamos sua solicitação. Isso pode levar alguns instantes."
+  },
+  "navigation": {
+    "view": "Visualização {{number}}",
+    "goTo": "Ir para {{name}}"
+  },
+  "quoteImport": {
+    "noFile": "Nenhum arquivo selecionado",
+    "validateFailed": "Falha ao validar CSV",
+    "validateFirst": "Nenhuma cotação para importar. Valide o arquivo primeiro.",
+    "noValid": "Nenhuma cotação válida para importar. Todas apresentam erros de validação.",
+    "importFailed": "Falha ao importar cotações"
+  }
 }

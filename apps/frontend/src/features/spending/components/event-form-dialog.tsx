@@ -1,6 +1,7 @@
+import { getEventTypeLabel } from "@/features/spending/lib/labels";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useQueryClient } from "@tanstack/react-query";
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import { useForm } from "react-hook-form";
 import { useTranslation } from "react-i18next";
 import * as z from "zod";
@@ -38,9 +39,11 @@ import {
   useDateFormatting,
 } from "@wealthfolio/ui";
 
+import { useEffectOnChange } from "@/hooks/use-effect-on-change";
+import { activityTexts } from "@/lib/activity-utils";
 import { QueryKeys } from "@/lib/query-keys";
-import type { Activity } from "@/lib/types";
 import { formatDateISO, parseLocalDate } from "@/lib/utils";
+import { requiredError } from "@/lib/zod-errors";
 
 import { useCashActivities, useSetActivityEvent } from "../hooks/use-cash-activities";
 import {
@@ -48,6 +51,8 @@ import {
   useEventTypes,
   useSpendingEventMutations,
 } from "../hooks/use-spending-events";
+import { hasPayee } from "../lib/transactions-helpers";
+import type { CashActivity } from "../types/cash-activity";
 import type { NewSpendingEvent, SpendingEvent } from "../types/event";
 import type { EventDialogPrefill } from "./event-dialog-provider";
 
@@ -99,8 +104,8 @@ export function EventFormDialog({
           name: z.string().min(1, t("spending:eventForm.nameRequired")),
           description: z.string().optional(),
           eventTypeId: z.string().min(1, t("spending:eventForm.typeRequired")),
-          startDate: z.date({ required_error: t("spending:eventForm.startRequired") }),
-          endDate: z.date({ required_error: t("spending:eventForm.endRequired") }),
+          startDate: z.date({ error: requiredError(t("spending:eventForm.startRequired")) }),
+          endDate: z.date({ error: requiredError(t("spending:eventForm.endRequired")) }),
         })
         .refine((data) => data.startDate <= data.endDate, {
           message: t("spending:eventForm.startBeforeEnd"),
@@ -137,7 +142,7 @@ export function EventFormDialog({
     },
   });
 
-  useEffect(() => {
+  useEffectOnChange(() => {
     if (!open) return;
     setShowCreateType(false);
     setNewTypeName("");
@@ -198,7 +203,7 @@ export function EventFormDialog({
   });
   const activeOverrides = overrides.key === rangeKey ? overrides.map : {};
 
-  const isCandidateSelected = (c: Activity): boolean =>
+  const isCandidateSelected = (c: CashActivity): boolean =>
     Object.prototype.hasOwnProperty.call(activeOverrides, c.id)
       ? activeOverrides[c.id]
       : !c.eventId; // default ON for untagged, OFF for already-tagged
@@ -219,7 +224,7 @@ export function EventFormDialog({
 
   const selectedCandidateIds = useMemo(
     () => candidates.filter(isCandidateSelected).map((c) => c.id),
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    // oxlint-disable-next-line react/exhaustive-deps
     [candidates, activeOverrides],
   );
   // Selected candidates that are currently tagged to another event. Tagging
@@ -227,7 +232,7 @@ export function EventFormDialog({
   // activity row — surface the count so the user is aware before submit.
   const replacedTagCount = useMemo(
     () => candidates.filter((c) => isCandidateSelected(c) && !!c.eventId).length,
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    // oxlint-disable-next-line react/exhaustive-deps
     [candidates, activeOverrides],
   );
 
@@ -373,11 +378,15 @@ export function EventFormDialog({
                                 aria-label={
                                   selectedType
                                     ? t("spending:eventForm.changeEventType", {
-                                        name: selectedType.name,
+                                        name: getEventTypeLabel(
+                                          t,
+                                          selectedType.id,
+                                          selectedType.name,
+                                        ),
                                       })
                                     : t("spending:eventForm.selectEventType")
                                 }
-                                className="border-input bg-input-bg dark:bg-input/30 hover:bg-accent/30 ring-offset-background focus:ring-ring h-input-height flex w-full items-center justify-between rounded-md border px-3 py-2 text-sm transition-colors focus:outline-none focus:ring-2 focus:ring-offset-2"
+                                className="border-input bg-input-bg dark:bg-input/30 hover:bg-accent/30 ring-offset-background focus:ring-ring h-input-height flex w-full items-center justify-between rounded-md border px-3 py-2 text-sm transition-colors focus:ring-2 focus:ring-offset-2 focus:outline-none"
                               />
                             }
                           >
@@ -390,7 +399,9 @@ export function EventFormDialog({
                                     aria-hidden="true"
                                   />
                                 )}
-                                <span className="truncate">{selectedType.name}</span>
+                                <span className="truncate">
+                                  {getEventTypeLabel(t, selectedType.id, selectedType.name)}
+                                </span>
                               </span>
                             ) : (
                               <span className="text-muted-foreground">
@@ -410,26 +421,27 @@ export function EventFormDialog({
                               <CommandEmpty>{t("spending:eventForm.noTypesFound")}</CommandEmpty>
                               {eventTypes.length > 0 && (
                                 <CommandGroup>
-                                  {eventTypes.map((t) => {
-                                    const isSelected = field.value === t.id;
+                                  {eventTypes.map((type) => {
+                                    const label = getEventTypeLabel(t, type.id, type.name);
+                                    const isSelected = field.value === type.id;
                                     return (
                                       <CommandItem
-                                        key={t.id}
-                                        value={t.name}
+                                        key={type.id}
+                                        value={`${type.name} ${label}`}
                                         onSelect={() => {
-                                          field.onChange(t.id);
+                                          field.onChange(type.id);
                                           setTypePopoverOpen(false);
                                         }}
                                         className="flex items-center gap-2"
                                       >
-                                        {t.color && (
+                                        {type.color && (
                                           <span
                                             className="h-2.5 w-2.5 shrink-0 rounded-full"
-                                            style={{ backgroundColor: t.color }}
+                                            style={{ backgroundColor: type.color }}
                                             aria-hidden="true"
                                           />
                                         )}
-                                        <span className="min-w-0 flex-1 truncate">{t.name}</span>
+                                        <span className="min-w-0 flex-1 truncate">{label}</span>
                                         {isSelected && (
                                           <Icons.Check className="text-muted-foreground h-3.5 w-3.5" />
                                         )}
@@ -612,9 +624,9 @@ export function EventFormDialog({
 }
 
 interface SuggestedTransactionsProps {
-  candidates: Activity[];
+  candidates: CashActivity[];
   isFetching: boolean;
-  isSelected: (c: Activity) => boolean;
+  isSelected: (c: CashActivity) => boolean;
   onToggle: (id: string, value: boolean) => void;
   onSelectAll: () => void;
   onClearAll: () => void;
@@ -683,6 +695,8 @@ function SuggestedTransactions({
       <ul className="max-h-52 divide-y overflow-y-auto">
         {candidates.map((c) => {
           const checked = isSelected(c);
+          const payee = hasPayee(c) ? c.payee : null;
+          const texts = activityTexts(c.description, c.notes);
           const amt = c.amount ? Number(c.amount) : 0;
           const date = new Date(c.activityDate);
           const dateLabel = isNaN(date.getTime())
@@ -703,15 +717,15 @@ function SuggestedTransactions({
                 <div className="min-w-0 flex-1">
                   <div className="flex min-w-0 items-center gap-2">
                     <span className="text-foreground min-w-0 truncate text-xs">
-                      {c.notes || c.activityType}
+                      {payee?.name ?? texts.description ?? texts.note ?? c.activityType}
                     </span>
                     {c.eventId && checked && (
-                      <span className="text-2xs border-warning-subtle-border bg-warning-subtle text-warning-subtle-foreground shrink-0 rounded border px-1 py-px uppercase tracking-wide">
+                      <span className="text-2xs border-warning-subtle-border bg-warning-subtle text-warning-subtle-foreground shrink-0 rounded border px-1 py-px tracking-wide uppercase">
                         {t("spending:eventForm.willReplaceTag")}
                       </span>
                     )}
                     {c.eventId && !checked && (
-                      <span className="text-muted-foreground/80 border-muted-foreground/30 text-2xs shrink-0 rounded border px-1 py-px uppercase tracking-wide">
+                      <span className="text-muted-foreground/80 border-muted-foreground/30 text-2xs shrink-0 rounded border px-1 py-px tracking-wide uppercase">
                         {t("spending:eventForm.alreadyTagged")}
                       </span>
                     )}

@@ -16,7 +16,12 @@ pub mod service;
 
 pub use model::{
     AmountBlock, AmountSource, CategoryInsight, CompareMode, DayBucket, DayCategoryBucket,
-    GroupInsight, Headline, HealthStatus, MonthBucket, MonthlyAmount, PaceState, PeriodMeta,
-    SpendingInsight, SpendingInsightRequest, UncategorizedBucket,
+    GroupInsight, Headline, HealthStatus, MonthBucket, MonthlyAmount, PaceState, PayeeInsight,
+    PayeeTotal, PeriodMeta, SpendingInsight, SpendingInsightRequest, TopPayees,
+    UncategorizedBucket,
 };
 pub use service::InsightService;
+
+pub mod traits;
+
+pub use traits::InsightServiceTrait;

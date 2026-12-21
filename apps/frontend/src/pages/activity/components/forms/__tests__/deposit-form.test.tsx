@@ -34,6 +34,7 @@ vi.mock("../fields", () => ({
       <input data-testid={`input-${name}`} name={name} type="number" id={name} />
     </div>
   ),
+  DescriptionInput: () => null,
   NotesInput: ({ name, label }: { name: string; label: string }) => (
     <div>
       <label htmlFor={name}>{label}</label>
@@ -89,8 +90,9 @@ vi.mock("@wealthfolio/ui/components/ui/icons", () => ({
   Icons: {
     Spinner: () => <span data-testid="spinner">Loading...</span>,
     Check: () => <span data-testid="check-icon">Check</span>,
+    ChevronDown: () => null,
+    ChevronUp: () => null,
     Plus: () => <span data-testid="plus-icon">Plus</span>,
-    ChevronDown: () => <span data-testid="chevron-down-icon" />,
   },
 }));
 
@@ -186,18 +188,18 @@ describe("DepositForm", () => {
   });
 
   describe("Default Values", () => {
-    it("renders the contribution year picker and allows choosing a year", async () => {
+    it("shows the translated source when classifying and clearing a deposit", async () => {
       const user = userEvent.setup();
       render(<DepositForm accounts={mockAccounts} onSubmit={mockOnSubmit} />);
 
-      const picker = screen.getByRole("combobox", { name: /contribution year/i });
-      expect(picker).toHaveTextContent("Activity date year");
-
-      await user.click(picker);
-      const nextYear = String(new Date().getFullYear() + 1);
-      await user.click(await screen.findByRole("option", { name: nextYear }));
-
-      expect(picker).toHaveTextContent(nextYear);
+      const source = screen.getByRole("combobox", { name: /contribution source/i });
+      expect(source).toHaveTextContent("Unclassified");
+      await user.click(source);
+      await user.click(await screen.findByRole("option", { name: /Employee/ }));
+      expect(source).toHaveTextContent("Employee");
+      await user.click(source);
+      await user.click(await screen.findByRole("option", { name: /Unclassified/ }));
+      expect(source).toHaveTextContent("Unclassified");
     });
 
     it("auto-selects account when only one account is provided", () => {

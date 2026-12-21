@@ -1,19 +1,10 @@
+import { ContributionSourceField } from "@/components/contribution-source-field";
+import { contributionTypeSchema } from "@/lib/contribution-source";
 import { useSettings } from "@/hooks/use-settings";
+import { invalidTypeError, requiredError } from "@/lib/zod-errors";
+import { cryptoMoneyDecimals } from "@/lib/currency-decimals";
 import { zodResolver } from "@hookform/resolvers/zod";
-import {
-  Button,
-  FormControl,
-  FormDescription,
-  FormField,
-  FormItem,
-  FormLabel,
-  FormMessage,
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@wealthfolio/ui";
+import { Button } from "@wealthfolio/ui/components/ui/button";
 import { Icons } from "@wealthfolio/ui/components/ui/icons";
 import { useMemo } from "react";
 import { useTranslation } from "react-i18next";
@@ -28,6 +19,7 @@ import {
   createValidatedSubmit,
   DatePicker,
   FormSection,
+  DescriptionInput,
   NotesInput,
   type AccountSelectOption,
 } from "./fields";
@@ -45,27 +37,29 @@ export const createDepositFormSchema = (t?: TFunction) =>
       .string()
       .min(1, { message: msg(t, "activity:form.err_select_account", "Please select an account.") }),
     activityDate: z.date({
-      required_error: msg(t, "activity:form.err_select_date", "Please select a date."),
+      error: requiredError(msg(t, "activity:form.err_select_date", "Please select a date.")),
     }),
     amount: z.coerce
       .number({
-        required_error: msg(t, "activity:form.err_enter_amount", "Please enter an amount."),
-        invalid_type_error: msg(t, "activity:form.err_amount_number", "Amount must be a number."),
+        error: invalidTypeError(
+          msg(t, "activity:form.err_amount_number", "Amount must be a number."),
+        ),
       })
       .min(0, {
         message: msg(t, "activity:form.err_amount_non_negative", "Amount must be non-negative."),
       }),
-    contributionYear: z.number().int().min(1900).max(3000).optional(),
-    contributionType: z.enum(["employee", "employer"]).optional(),
-    metadata: z.record(z.string(), z.unknown()).optional(),
+    contributionType: contributionTypeSchema,
     comment: z.string().optional().nullable(),
+    description: z.string().optional(),
     // Advanced options
     currency: z
-      .string()
+      .string({ error: msg(t, "activity:form.err_currency_required", "Currency is required.") })
       .min(1, { message: msg(t, "activity:form.err_currency_required", "Currency is required.") }),
     fxRate: z.coerce
       .number({
-        invalid_type_error: msg(t, "activity:form.err_fxrate_number", "FX Rate must be a number."),
+        error: invalidTypeError(
+          msg(t, "activity:form.err_fxrate_number", "FX Rate must be a number."),
+        ),
       })
       .positive({
         message: msg(t, "activity:form.err_fxrate_positive", "FX Rate must be positive."),
@@ -101,22 +95,6 @@ export function DepositForm({
   const baseCurrency = settings?.baseCurrency;
 
   const schema = useMemo(() => createDepositFormSchema(t), [t]);
-  const contributionYears = useMemo(() => {
-    const currentYear = new Date().getFullYear();
-    const latestYear = Math.max(currentYear + 1, defaultValues?.contributionYear ?? currentYear);
-
-    return Array.from({ length: latestYear - 1900 + 1 }, (_, index) => latestYear - index);
-  }, [defaultValues?.contributionYear]);
-  const contributionYearItems = useMemo(
-    () => [
-      {
-        value: "activity-date-year",
-        label: t("activity:form.option_contribution_year_activity_date"),
-      },
-      ...contributionYears.map((year) => ({ value: year.toString(), label: year.toString() })),
-    ],
-    [contributionYears, t],
-  );
 
   // Compute initial account and currency for defaultValues
   const initialAccountId =
@@ -131,9 +109,6 @@ export function DepositForm({
       accountId: initialAccountId,
       activityDate: new Date(),
       amount: undefined,
-      contributionYear: undefined,
-      contributionType: undefined,
-      metadata: {},
       comment: null,
       fxRate: undefined,
       ...defaultValues,
@@ -153,6 +128,7 @@ export function DepositForm({
     [accounts, accountId],
   );
   const accountCurrency = selectedAccount?.currency;
+  const moneyDecimals = cryptoMoneyDecimals(selectedAccount?.accountType);
 
   const handleSubmit = createValidatedSubmit(form, async (data) => {
     await onSubmit(data);
@@ -164,85 +140,16 @@ export function DepositForm({
         <FormSection title={t("activity:form.section_account")}>
           <AccountSelect name="accountId" accounts={accounts} />
           <DatePicker name="activityDate" label={t("activity:field_date")} />
-          <FormField
-            control={form.control}
-            name="contributionYear"
-            render={({ field }) => (
-              <FormItem>
-                <FormLabel>{t("activity:form.label_contribution_year")}</FormLabel>
-                <FormControl>
-                  <Select
-                    items={contributionYearItems}
-                    value={field.value?.toString() ?? "activity-date-year"}
-                    onValueChange={(value) =>
-                      field.onChange(value === "activity-date-year" ? undefined : Number(value))
-                    }
-                  >
-                    <SelectTrigger
-                      ref={field.ref}
-                      aria-label={t("activity:form.label_contribution_year")}
-                      data-testid="contribution-year-picker"
-                      onBlur={field.onBlur}
-                    >
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value="activity-date-year">
-                        {t("activity:form.option_contribution_year_activity_date")}
-                      </SelectItem>
-                      {contributionYears.map((year) => (
-                        <SelectItem key={year} value={year.toString()}>
-                          {year}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                </FormControl>
-                <FormDescription>{t("activity:form.help_contribution_year")}</FormDescription>
-                <FormMessage />
-              </FormItem>
-            )}
-          />
-          <FormField
-            control={form.control}
-            name="contributionType"
-            render={({ field }) => (
-              <FormItem>
-                <FormLabel>{t("activity:form.label_contribution_type")}</FormLabel>
-                <FormControl>
-                  <Select
-                    value={field.value ?? "unclassified"}
-                    onValueChange={(value) =>
-                      field.onChange(
-                        value === "employee" || value === "employer" ? value : undefined,
-                      )
-                    }
-                  >
-                    <SelectTrigger aria-label={t("activity:form.label_contribution_type")}>
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value="unclassified">
-                        {t("activity:form.option_contribution_type_unclassified")}
-                      </SelectItem>
-                      <SelectItem value="employee">
-                        {t("activity:form.option_contribution_type_employee")}
-                      </SelectItem>
-                      <SelectItem value="employer">
-                        {t("activity:form.option_contribution_type_employer")}
-                      </SelectItem>
-                    </SelectContent>
-                  </Select>
-                </FormControl>
-                <FormDescription>{t("activity:form.help_contribution_type")}</FormDescription>
-                <FormMessage />
-              </FormItem>
-            )}
-          />
         </FormSection>
 
         <FormSection title={t("activity:form.section_amount")}>
-          <AmountInput name="amount" label={t("activity:form.label_amount")} currency={currency} />
+          <AmountInput
+            name="amount"
+            label={t("activity:form.label_amount")}
+            currency={currency}
+            maxDecimalPlaces={moneyDecimals}
+          />
+          <ContributionSourceField />
         </FormSection>
 
         {/* Advanced options (currency, FX rate) and notes, collapsed by default */}
@@ -255,6 +162,7 @@ export function DepositForm({
           baseCurrency={baseCurrency}
           showSubtype={false}
         >
+          <DescriptionInput />
           <NotesInput
             name="comment"
             label={t("activity:form.label_notes")}

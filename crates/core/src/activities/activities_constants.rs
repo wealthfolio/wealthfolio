@@ -3,6 +3,10 @@
 //! Each constant represents one of the supported activity categories.
 //! The descriptions mirror `docs/activity-types.md` for quick reference.
 
+/// Existing broker metadata containing the incoming symbol and its raw type code.
+pub const BROKER_SYMBOL_METADATA_KEY: &str = "symbol";
+pub const BROKER_SYMBOL_TYPE_CODE_KEY: &str = "symbol_type_code";
+
 /// Purchase of a security or other asset. Decreases cash and increases quantity.
 pub const ACTIVITY_TYPE_BUY: &str = "BUY";
 
@@ -268,6 +272,16 @@ pub const ACTIVITY_SUBTYPE_RETURN_OF_CAPITAL: &str = "RETURN_OF_CAPITAL";
 /// without new units (also called phantom or non-cash). It is income and raises
 /// the asset's cost basis by its amount, with no unit or cash effect.
 pub const ACTIVITY_SUBTYPE_NOTIONAL_DISTRIBUTION: &str = "NOTIONAL_DISTRIBUTION";
+
+/// Conversion out: on an ADJUSTMENT, the asset and units that leave in a
+/// conversion (a fund switch or share-class conversion that keeps its cost).
+/// Paired by `source_group_id` with a `CONVERSION_IN` row in the same account
+/// on the same day; the arriving units take over the leaving units' lots.
+pub const ACTIVITY_SUBTYPE_CONVERSION_OUT: &str = "CONVERSION_OUT";
+
+/// Conversion in: on an ADJUSTMENT, the asset and units that arrive in a
+/// conversion, paired with a `CONVERSION_OUT` row.
+pub const ACTIVITY_SUBTYPE_CONVERSION_IN: &str = "CONVERSION_IN";
 
 /// Position-opening trade intent.
 /// Examples: buy-to-open for long options, sell-to-open for short options.

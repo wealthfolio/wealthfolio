@@ -1,12 +1,15 @@
 import { createFormatter } from "@wealthfolio/ui";
+import type { TFunction } from "i18next";
 import { describe, expect, it } from "vitest";
 
-import type { NetWorthHistoryPoint, TaxonomyAllocation } from "@/lib/types";
+import type { CategoryAllocation, NetWorthHistoryPoint, TaxonomyAllocation } from "@/lib/types";
+import { localizeAllocation } from "@/lib/taxonomy-labels";
 import {
   computeMomentum,
   computeVelocity,
   deriveChange,
   formatChangePercent,
+  hadBalanceBefore,
   investmentAllocation,
   isPlainPercent,
   parseHistory,
@@ -16,12 +19,12 @@ import {
 function rawPoint(overrides: Partial<NetWorthHistoryPoint>): NetWorthHistoryPoint {
   return {
     date: "2024-01-01",
-    portfolioValue: "0",
-    alternativeAssetsValue: "0",
-    totalLiabilities: "0",
-    totalAssets: "0",
-    netWorth: "0",
-    netContribution: "0",
+    portfolioValue: 0,
+    alternativeAssetsValue: 0,
+    totalLiabilities: 0,
+    totalAssets: 0,
+    netWorth: 0,
+    netContribution: 0,
     breakdown: {},
     currency: "USD",
     ...overrides,
@@ -43,16 +46,26 @@ function point(overrides: Partial<ParsedHistoryPoint>): ParsedHistoryPoint {
 }
 
 describe("net worth utils", () => {
-  it("parses decimal strings and breakdown values into finite numbers", () => {
+  it("does not derive growth by bridging incomplete history", () => {
+    expect(
+      parseHistory([
+        rawPoint({ netWorth: 100 }),
+        rawPoint({ date: "2024-01-02", valueStatus: "unavailable", netWorth: 100000 }),
+        rawPoint({ date: "2024-01-03", netWorth: 120 }),
+      ]),
+    ).toEqual([]);
+  });
+
+  it("parses history and breakdown values into finite numbers", () => {
     const parsed = parseHistory([
       rawPoint({
-        portfolioValue: "100.25",
-        alternativeAssetsValue: "50",
-        totalLiabilities: "25",
-        totalAssets: "150.25",
-        netWorth: "125.25",
-        netContribution: "80",
-        breakdown: { cash: "10.5", investments: "bad-value" },
+        portfolioValue: 100.25,
+        alternativeAssetsValue: 50,
+        totalLiabilities: 25,
+        totalAssets: 150.25,
+        netWorth: 125.25,
+        netContribution: 80,
+        breakdown: { cash: 10.5, investments: Number.NaN },
       }),
     ]);
 
@@ -128,6 +141,22 @@ describe("net worth utils", () => {
     const dustCleared = deriveChange([0.5, 0], true);
     expect(dustCleared.amount).toBe(0.5);
     expect(formatChangePercent(dustCleared, "New", formatting)).toBe("—");
+  });
+
+  it("does not label a paid-off card that is used again as new", () => {
+    const formatting = createFormatter("en-US");
+    const history = [point({ date: "2025-06-01" }), point({ date: "2026-06-01" })];
+    // The card owed a balance before the range, was paid to zero, and was charged
+    // again: the same 0 -> balance series as a new card, but it is not new.
+    const reused = deriveChange([0, 300], true, hadBalanceBefore(history, "2024-01-10"));
+    expect(reused).toEqual({ amount: -300, percent: null, isNew: false });
+    expect(formatChangePercent(reused, "New", formatting)).toBe("—");
+
+    // A first balance inside the range is still new, as is a row the backend
+    // does not date.
+    expect(deriveChange([0, 300], true, hadBalanceBefore(history, "2025-09-01")).isNew).toBe(true);
+    expect(deriveChange([0, 300], true, hadBalanceBefore(history, undefined)).isNew).toBe(true);
+    expect(hadBalanceBefore([], "2024-01-10")).toBe(false);
   });
 
   it("keeps the plain-percent range in step with the multiple threshold", () => {
@@ -239,6 +268,22 @@ describe("net worth utils", () => {
     ]);
   });
 
+  it("compares explicit years to the complete prior calendar year, including its first day", () => {
+    const momentum = computeMomentum(
+      [
+        point({ date: "2024-01-01", netWorth: 100 }),
+        point({ date: "2024-01-02", netWorth: 225 }),
+        point({ date: "2024-12-31", netWorth: 300 }),
+        point({ date: "2025-01-01", netWorth: 400 }),
+        point({ date: "2025-12-31", netWorth: 700 }),
+      ],
+      "2025-01-01",
+      "2025-12-31",
+      2025,
+    );
+    expect(momentum).toMatchObject({ currentChange: 300, priorChange: 200, beatBy: 100 });
+  });
+
   it("removes cash from investment allocation and rescales the remaining categories", () => {
     const allocation: TaxonomyAllocation = {
       taxonomyId: "asset-class",
@@ -246,11 +291,20 @@ describe("net worth utils", () => {
       color: "#000",
       categories: [
         {
-          categoryId: "cash",
-          categoryName: "Cash",
+          categoryId: "CASH",
+          categoryName: "Renamed by the user",
           color: "#ccc",
           value: 200,
           percentage: 33.33,
+          children: [
+            {
+              categoryId: "CASH_BANK_DEPOSITS",
+              categoryName: "Bank Deposits",
+              color: "#ccc",
+              value: 200,
+              percentage: 33.33,
+            },
+          ],
         },
         {
           categoryId: "stocks",
@@ -278,5 +332,65 @@ describe("net worth utils", () => {
     expect(result?.categories[0].percentage).toBe(75);
     expect(result?.categories[1].percentage).toBe(25);
     expect(investmentAllocation(undefined)).toBeUndefined();
+  });
+
+  it("keeps the translated name of a security classified as Cash itself", () => {
+    const row = { color: "#ccc", value: 100, percentage: 50 };
+    const t = ((key: string, options?: { category?: string }) =>
+      options?.category ? `${key} ${options.category}` : key) as unknown as TFunction;
+    const localized = localizeAllocation(t, {
+      taxonomyId: "asset_classes",
+      taxonomyName: "Asset Classes",
+      color: "#000",
+      categories: [
+        {
+          ...row,
+          categoryId: "CASH",
+          categoryName: "Liquidity",
+          children: [
+            { ...row, categoryId: "CASH_BANK_DEPOSITS", categoryName: "Deposits" },
+            { ...row, categoryId: "CASH__rest", categoryName: "Other Cash", isResidual: true },
+          ],
+        },
+      ],
+    });
+    expect(investmentAllocation(localized)?.categories.map((c) => c.categoryName)).toEqual([
+      "common:allocation_other_in_category Liquidity",
+    ]);
+  });
+
+  it("keeps cash-like securities in the Investments allocation, without the account cash", () => {
+    const category = (categoryId: string, value: number, children?: CategoryAllocation[]) => ({
+      categoryId,
+      categoryName: categoryId === "CASH" ? "Cash" : categoryId,
+      color: "#ccc",
+      value,
+      percentage: 0,
+      children,
+    });
+    const shares = (cash: CategoryAllocation) =>
+      investmentAllocation({
+        taxonomyId: "asset_classes",
+        taxonomyName: "Asset Classes",
+        color: "#000",
+        categories: [cash, category("EQUITY", 100)],
+      })?.categories.map(({ categoryId, percentage }) => [categoryId, percentage]);
+
+    expect(
+      shares(
+        category("CASH", 800, [
+          category("CASH_BANK_DEPOSITS", 500),
+          category("CASH_MONEY_MARKET", 300),
+        ]),
+      ),
+    ).toEqual([
+      ["CASH_MONEY_MARKET", 75],
+      ["EQUITY", 25],
+    ]);
+    // A fund classified as Cash itself leaves the class without children.
+    expect(shares(category("CASH", 300, []))).toEqual([
+      ["CASH", 75],
+      ["EQUITY", 25],
+    ]);
   });
 });

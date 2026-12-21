@@ -6,9 +6,11 @@
 use async_trait::async_trait;
 use chrono::{Duration, NaiveDate, Utc};
 use log::{debug, info, warn};
+use rust_decimal::prelude::ToPrimitive;
 use rust_decimal::Decimal;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
+use wealthfolio_portfolio_engine::{activity_same_instant_rank, is_usable_close};
 
 use crate::portfolio::coordinator::{blocking, ProjectionFreshnessTrait};
 use crate::portfolio::projection::{ActivityIssue, ActivityIssueKind};
@@ -18,17 +20,20 @@ use crate::accounts::{
     account_types, is_liability_account_type, Account, AccountServiceTrait, TrackingMode,
 };
 use crate::activities::{
-    Activity, ActivityServiceTrait, TransferLinkState, TransferPairResolution, ACTIVITY_TYPE_BUY,
+    Activity, ActivityServiceTrait, TransferLinkState, TransferPairResolution,
+    ACTIVITY_SUBTYPE_POSITION_CLOSE, ACTIVITY_SUBTYPE_POSITION_OPEN, ACTIVITY_TYPE_BUY,
     ACTIVITY_TYPE_TRANSFER_IN,
 };
 use crate::assets::{Asset, AssetKind, AssetServiceTrait, QuoteMode};
 use crate::errors::Result;
-use crate::lots::LotRepositoryTrait;
+use crate::fx::FxServiceTrait;
+use crate::lots::{LotDisposal, LotRecord, LotRepositoryTrait};
 use crate::portfolio::economic_events::{ActivityEconomicsResolver, BasisStatus};
-use crate::portfolio::holdings::{HoldingType, HoldingsServiceTrait};
+use crate::portfolio::holdings::{HoldingType, HoldingsServiceTrait, IncompleteHoldingsAccount};
+use crate::portfolio::net_worth::{NetWorthServiceTrait, StaleAssetInfo};
 use crate::portfolio::snapshot::{
     max_snapshot_read_date, min_supported_snapshot_date, validate_snapshot_read_date,
-    AccountStateSnapshot, HoldingsTimeline, Position, SnapshotServiceTrait,
+    AccountStateSnapshot, HoldingsTimeline, SnapshotServiceTrait,
 };
 use crate::portfolio::valuation::{DailyAccountValuation, ValuationServiceTrait};
 use crate::quotes::QuoteServiceTrait;
@@ -38,11 +43,12 @@ use crate::utils::time_utils::{activity_date_in_tz, parse_user_timezone_or_defau
 use super::checks::{
     AccountConfigurationCheck, AssetHoldingInfo, ClassificationCheck, ConsistencyIssueInfo,
     ConsistencyIssueType, DataConsistencyCheck, FxConflictInfo, FxIntegrityCheck, FxPairInfo,
-    InvalidTransferGroupInfo, LegacyMigrationInfo, PriceStalenessCheck, QuoteSyncCheck,
-    QuoteSyncErrorInfo, TransferIntegrityCheck, TransferLegDetail, UnclassifiedAssetInfo,
-    UnconfiguredAccountInfo, ValuationIssueReason,
+    InvalidTransferGroupInfo, LegacyMigrationInfo, OptionExpiryCheck, PriceStalenessCheck,
+    QuoteSyncCheck, QuoteSyncErrorInfo, TransferIntegrityCheck, TransferLegDetail,
+    UnclassifiedAssetInfo, UnconfiguredAccountInfo, ValuationIssueReason,
 };
 use super::errors::HealthError;
+use super::fixes::{find_option_expiries_without_contract, OptionExpiryWithoutContractInfo};
 use super::model::{FixAction, HealthConfig, HealthIssue, HealthStatus, IssueDismissal};
 use super::traits::{HealthContext, HealthDismissalStore, HealthServiceTrait};
 
@@ -50,6 +56,12 @@ use super::traits::{HealthContext, HealthDismissalStore, HealthServiceTrait};
 struct CachedStatus {
     status: HealthStatus,
     cached_at: chrono::DateTime<chrono::Utc>,
+}
+
+#[derive(Default)]
+struct HealthCache {
+    generation: u64,
+    entry: Option<CachedStatus>,
 }
 
 /// Service for running health checks and managing health status.
@@ -61,7 +73,7 @@ pub struct HealthService {
     config: RwLock<HealthConfig>,
 
     /// Cached health status
-    cached_status: RwLock<Option<CachedStatus>>,
+    cache: RwLock<HealthCache>,
 
     /// Individual check implementations
     price_check: PriceStalenessCheck,
@@ -71,8 +83,12 @@ pub struct HealthService {
     consistency_check: DataConsistencyCheck,
     account_config_check: AccountConfigurationCheck,
     transfer_integrity_check: TransferIntegrityCheck,
+    option_expiry_check: OptionExpiryCheck,
     /// Projection freshness (the coordinator), when wired by the host.
     projection_freshness: Option<Arc<dyn ProjectionFreshnessTrait>>,
+    /// Net worth, whose stale valuations are reported when wired by the host.
+    net_worth: Option<Arc<dyn NetWorthServiceTrait>>,
+    fx: Option<Arc<dyn FxServiceTrait>>,
 }
 
 fn is_price_staleness_candidate(
@@ -82,13 +98,33 @@ fn is_price_staleness_candidate(
     !matches!(holding_type, HoldingType::Cash) && !matches!(asset_kind, Some(AssetKind::Fx))
 }
 
+fn fx_pair_info(
+    fx: &dyn FxServiceTrait,
+    from: &str,
+    to: &str,
+    affected_mv: Option<f64>,
+) -> Option<FxPairInfo> {
+    let latest_quote_time = match fx.get_latest_exchange_rate_info(from, to) {
+        // A conversion without dated dependencies is available, not missing.
+        Ok(info) => Some(info.oldest_quote_time?),
+        Err(_) => None,
+    };
+    Some(FxPairInfo {
+        pair_id: format!("{from}:{to}"),
+        from_currency: from.to_string(),
+        to_currency: to.to_string(),
+        affected_mv,
+        latest_quote_time,
+    })
+}
+
 impl HealthService {
     /// Creates a new health service.
     pub fn new(dismissal_store: Arc<dyn HealthDismissalStore>) -> Self {
         Self {
             dismissal_store,
             config: RwLock::new(HealthConfig::default()),
-            cached_status: RwLock::new(None),
+            cache: RwLock::default(),
             price_check: PriceStalenessCheck::new(),
             quote_sync_check: QuoteSyncCheck::new(),
             fx_check: FxIntegrityCheck::new(),
@@ -96,7 +132,10 @@ impl HealthService {
             consistency_check: DataConsistencyCheck::new(),
             account_config_check: AccountConfigurationCheck::new(),
             transfer_integrity_check: TransferIntegrityCheck::new(),
+            option_expiry_check: OptionExpiryCheck::new(),
             projection_freshness: None,
+            net_worth: None,
+            fx: None,
         }
     }
 
@@ -109,6 +148,18 @@ impl HealthService {
         self
     }
 
+    /// Reports manually valued assets that Net worth lists as stale.
+    pub fn with_net_worth(mut self, net_worth: Arc<dyn NetWorthServiceTrait>) -> Self {
+        self.net_worth = Some(net_worth);
+        self
+    }
+
+    /// Checks conversion availability and freshness using the same routes as valuations.
+    pub fn with_fx(mut self, fx: Arc<dyn FxServiceTrait>) -> Self {
+        self.fx = Some(fx);
+        self
+    }
+
     /// Creates a health service with custom configuration.
     pub fn with_config(
         dismissal_store: Arc<dyn HealthDismissalStore>,
@@ -117,7 +168,7 @@ impl HealthService {
         Self {
             dismissal_store,
             config: RwLock::new(config),
-            cached_status: RwLock::new(None),
+            cache: RwLock::default(),
             price_check: PriceStalenessCheck::new(),
             quote_sync_check: QuoteSyncCheck::new(),
             fx_check: FxIntegrityCheck::new(),
@@ -125,7 +176,10 @@ impl HealthService {
             consistency_check: DataConsistencyCheck::new(),
             account_config_check: AccountConfigurationCheck::new(),
             transfer_integrity_check: TransferIntegrityCheck::new(),
+            option_expiry_check: OptionExpiryCheck::new(),
             projection_freshness: None,
+            net_worth: None,
+            fx: None,
         }
     }
 
@@ -151,6 +205,52 @@ impl HealthService {
         client_timezone: Option<&str>,
         invalid_transfer_groups: &[InvalidTransferGroupInfo],
     ) -> Result<HealthStatus> {
+        let generation = self.cache.read().await.generation;
+        self.run_checks_with_stale_valuations(
+            generation,
+            base_currency,
+            Some(total_portfolio_value),
+            holdings,
+            latest_quote_times,
+            quote_sync_errors,
+            fx_pairs,
+            fx_conflicts,
+            unclassified_assets,
+            consistency_issues,
+            legacy_migration_info,
+            unconfigured_accounts,
+            configured_timezone,
+            client_timezone,
+            invalid_transfer_groups,
+            &[],
+            &[],
+        )
+        .await
+    }
+
+    /// Runs all checks, including stale manual valuations, which only a full
+    /// check gathers.
+    #[allow(clippy::too_many_arguments)]
+    async fn run_checks_with_stale_valuations(
+        &self,
+        generation: u64,
+        base_currency: &str,
+        total_portfolio_value: Option<f64>,
+        holdings: &[AssetHoldingInfo],
+        latest_quote_times: &std::collections::HashMap<String, chrono::DateTime<chrono::Utc>>,
+        quote_sync_errors: &[QuoteSyncErrorInfo],
+        fx_pairs: &[FxPairInfo],
+        fx_conflicts: &[FxConflictInfo],
+        unclassified_assets: &[UnclassifiedAssetInfo],
+        consistency_issues: &[ConsistencyIssueInfo],
+        legacy_migration_info: &Option<LegacyMigrationInfo>,
+        unconfigured_accounts: &[UnconfiguredAccountInfo],
+        configured_timezone: Option<&str>,
+        client_timezone: Option<&str>,
+        invalid_transfer_groups: &[InvalidTransferGroupInfo],
+        stale_manual_valuations: &[StaleAssetInfo],
+        option_expiries: &[OptionExpiryWithoutContractInfo],
+    ) -> Result<HealthStatus> {
         let config = self.config.read().await.clone();
         let ctx = HealthContext::new(config, base_currency, total_portfolio_value);
 
@@ -169,6 +269,10 @@ impl HealthService {
         let price_issues = self.price_check.analyze(holdings, latest_quote_times, &ctx);
         debug!("Price staleness check found {} issues", price_issues.len());
         all_issues.extend(price_issues);
+        all_issues.extend(
+            self.price_check
+                .analyze_stale_manual_valuations(stale_manual_valuations),
+        );
 
         // Run quote sync error check
         debug!(
@@ -249,18 +353,28 @@ impl HealthService {
         );
         all_issues.extend(transfer_issues);
 
+        // Option expiries recorded against a stock instead of the contract
+        all_issues.extend(self.option_expiry_check.analyze(
+            option_expiries,
+            effective_timezone(configured_timezone, client_timezone),
+        ));
+
         // Filter out dismissed issues (unless data has changed)
-        let filtered_issues = self.filter_dismissed_issues(all_issues).await?;
+        let (filtered_issues, dismissed_issues) = self.filter_dismissed_issues(all_issues).await?;
 
         // Build status
-        let status = HealthStatus::from_issues(filtered_issues);
+        let mut status = HealthStatus::from_issues(filtered_issues);
+        status.dismissed_issues = dismissed_issues;
 
-        // Cache the result
-        let cached = CachedStatus {
-            status: status.clone(),
-            cached_at: Utc::now(),
-        };
-        *self.cached_status.write().await = Some(cached);
+        {
+            let mut cache = self.cache.write().await;
+            if cache.generation == generation {
+                cache.entry = Some(CachedStatus {
+                    status: status.clone(),
+                    cached_at: Utc::now(),
+                });
+            }
+        }
 
         info!(
             "Health check complete: {} issues found (overall severity: {:?})",
@@ -277,7 +391,7 @@ impl HealthService {
     #[allow(clippy::too_many_arguments)]
     pub async fn run_full_checks(
         &self,
-        base_currency: &str,
+        read_settings: &(dyn Fn() -> (String, Option<String>) + Sync),
         account_service: Arc<dyn AccountServiceTrait>,
         holdings_service: Arc<dyn HoldingsServiceTrait>,
         quote_service: Arc<dyn QuoteServiceTrait>,
@@ -287,75 +401,87 @@ impl HealthService {
         snapshot_service: Arc<dyn SnapshotServiceTrait>,
         activity_service: Arc<dyn ActivityServiceTrait>,
         lot_repository: Arc<dyn LotRepositoryTrait>,
-        configured_timezone: Option<&str>,
         client_timezone: Option<&str>,
     ) -> Result<HealthStatus> {
+        // Capture the generation before any reads whose results could be invalidated.
+        let generation = self.cache.read().await.generation;
+        let (base_currency, configured_timezone) = read_settings();
+        let base_currency = base_currency.as_str();
+        let configured_timezone = configured_timezone.as_deref();
+
         // Gather holdings data from all accounts
         let accounts = account_service.get_active_non_archived_accounts()?;
 
         // Use a map to consolidate holdings by asset_id (same asset in multiple accounts)
         let mut holdings_map: HashMap<String, AssetHoldingInfo> = HashMap::new();
         let mut latest_quote_times: HashMap<String, chrono::DateTime<chrono::Utc>> = HashMap::new();
-        let mut total_portfolio_value = 0.0;
+        // One capture preserves per-account rows and isolates incomplete accounts.
+        let account_ids = accounts
+            .iter()
+            .map(|account| account.id.clone())
+            .collect::<Vec<_>>();
+        let scope = holdings_service
+            .get_holdings_by_account_scope(&account_ids, base_currency)
+            .await?;
+        // Accounts mid-calculation contribute their last holdings to the total.
+        let mut total_portfolio_value = (!scope
+            .incomplete_accounts
+            .iter()
+            .any(IncompleteHoldingsAccount::withholds_holdings))
+        .then_some(0.0);
         // Track FX pairs needed: (from_currency, to_currency) → affected market value
-        let mut fx_pair_mv: HashMap<(String, String), f64> = HashMap::new();
+        let mut fx_pair_mv: HashMap<(String, String), Option<f64>> = HashMap::new();
 
-        for account in &accounts {
-            let holdings = holdings_service
-                .get_holdings(&account.id, base_currency)
-                .await?;
+        // Existing history checks diagnose incomplete accounts below.
+        for holding in scope.holdings {
+            let base_value = holding.market_value.base.and_then(|value| value.to_f64());
+            if base_value.is_none() {
+                total_portfolio_value = None;
+            }
+            // Collect FX pair info before filtering to instrument-only
+            if holding.local_currency != holding.base_currency {
+                let mv = holding
+                    .market_value
+                    .base
+                    .and_then(|value| value.to_f64())
+                    .map(f64::abs);
+                let affected = fx_pair_mv
+                    .entry((
+                        holding.local_currency.clone(),
+                        holding.base_currency.clone(),
+                    ))
+                    .or_insert(Some(0.0));
+                *affected = affected.zip(mv).map(|(total, value)| total + value);
+            }
 
-            for holding in holdings {
-                // Collect FX pair info before filtering to instrument-only
-                if holding.local_currency != holding.base_currency {
-                    let mv = holding
-                        .market_value
-                        .base
-                        .to_string()
-                        .parse::<f64>()
-                        .unwrap_or(0.0)
-                        .abs();
-                    *fx_pair_mv
-                        .entry((
-                            holding.local_currency.clone(),
-                            holding.base_currency.clone(),
-                        ))
-                        .or_default() += mv;
-                }
+            if !is_price_staleness_candidate(&holding.holding_type, holding.asset_kind.as_ref()) {
+                continue;
+            }
 
-                if !is_price_staleness_candidate(&holding.holding_type, holding.asset_kind.as_ref())
-                {
-                    continue;
-                }
+            if let Some(ref instrument) = holding.instrument {
+                let market_value_f64 = base_value.unwrap_or_default();
+                total_portfolio_value = total_portfolio_value
+                    .zip(base_value)
+                    .map(|(total, value)| total + value);
 
-                if let Some(ref instrument) = holding.instrument {
-                    let market_value_f64 = holding
-                        .market_value
-                        .base
-                        .to_string()
-                        .parse::<f64>()
-                        .unwrap_or(0.0);
-                    total_portfolio_value += market_value_f64;
+                // Determine if uses market pricing
+                let uses_market_pricing = instrument.pricing_mode.to_uppercase() == "MARKET";
 
-                    // Determine if uses market pricing
-                    let uses_market_pricing = instrument.pricing_mode.to_uppercase() == "MARKET";
-
-                    // Consolidate by asset_id - if same asset appears in multiple accounts,
-                    // combine market values
-                    holdings_map
-                        .entry(instrument.id.clone())
-                        .and_modify(|existing| {
-                            existing.market_value += market_value_f64;
-                        })
-                        .or_insert(AssetHoldingInfo {
-                            asset_id: instrument.id.clone(),
-                            symbol: instrument.symbol.clone(),
-                            name: instrument.name.clone(),
-                            exchange_mic: instrument.exchange_mic.clone(),
-                            market_value: market_value_f64,
-                            uses_market_pricing,
-                        });
-                }
+                // Consolidate by asset_id - if same asset appears in multiple accounts,
+                // combine market values
+                holdings_map
+                    .entry(instrument.id.clone())
+                    .and_modify(|existing| {
+                        existing.market_value += market_value_f64;
+                    })
+                    .or_insert(AssetHoldingInfo {
+                        asset_id: instrument.id.clone(),
+                        symbol: instrument.symbol.clone(),
+                        name: instrument.name.clone(),
+                        exchange_mic: instrument.exchange_mic.clone(),
+                        market_value: market_value_f64,
+                        uses_market_pricing,
+                    });
             }
         }
 
@@ -387,10 +513,16 @@ impl HealthService {
             asset_service.as_ref(),
             &holding_mv_map,
             &latest_quote_times,
+            self.fx.as_deref(),
         );
 
         // Gather FX pairs from holdings where local_currency != base_currency
-        let fx_pairs: Vec<FxPairInfo> = if fx_pair_mv.is_empty() {
+        let fx_pairs: Vec<FxPairInfo> = if let Some(fx) = self.fx.as_deref() {
+            fx_pair_mv
+                .iter()
+                .filter_map(|((from, to), affected_mv)| fx_pair_info(fx, from, to, *affected_mv))
+                .collect()
+        } else if fx_pair_mv.is_empty() {
             Vec::new()
         } else {
             // Build instrument_key → asset_id map for FX assets only
@@ -473,6 +605,18 @@ impl HealthService {
         let today = user_today(parse_user_timezone_or_default(
             timezone.as_deref().unwrap_or_default(),
         ));
+        let stale_valuations = net_worth_stale_valuations(self.net_worth.as_deref(), today).await;
+        let stale_manual_valuations = if stale_valuations.is_empty() {
+            Vec::new()
+        } else {
+            match asset_service.get_assets() {
+                Ok(assets) => manually_valued(stale_valuations, &assets),
+                Err(error) => {
+                    warn!("Failed to load assets for stale valuations: {}", error);
+                    Vec::new()
+                }
+            }
+        };
         let projection_freshness = self.projection_freshness.clone();
         let handle = tokio::runtime::Handle::current();
         let gather_history = async move {
@@ -511,6 +655,8 @@ impl HealthService {
                         snapshot_source: None,
                         snapshot_min_date: None,
                         snapshot_max_date: None,
+                        end_date: None,
+                        engine_issue: None,
                     }
                 })
                 .collect();
@@ -554,6 +700,8 @@ impl HealthService {
                         snapshot_source: None,
                         snapshot_min_date: None,
                         snapshot_max_date: None,
+                        end_date: None,
+                        engine_issue: None,
                     });
                 }
             }
@@ -624,6 +772,7 @@ impl HealthService {
             .await;
             consistency_issues.extend(missing_lot_disposal_sells);
             let incomplete_basis_trades = gather_incomplete_basis_trade_activities(
+                lot_repository.as_ref(),
                 asset_service.as_ref(),
                 &accounts,
                 &health_activities,
@@ -636,6 +785,22 @@ impl HealthService {
                 &health_activities,
                 effective_timezone,
             ));
+            let option_expiries = match asset_service.get_assets() {
+                Ok(assets) => find_option_expiries_without_contract(
+                    &health_activities,
+                    &snapshot_health_accounts,
+                    &assets,
+                    snapshot_service.as_ref(),
+                    effective_timezone,
+                ),
+                Err(error) => {
+                    warn!(
+                        "Failed to load assets for the option expiry check: {}",
+                        error
+                    );
+                    Vec::new()
+                }
+            };
             if let Some(freshness) = &projection_freshness {
                 match freshness.stale_accounts() {
                     Ok(stale) => consistency_issues.extend(stale.into_iter().map(|stale| {
@@ -663,6 +828,8 @@ impl HealthService {
                             snapshot_source: None,
                             snapshot_min_date: None,
                             snapshot_max_date: None,
+                            end_date: None,
+                            engine_issue: None,
                         }
                     })),
                     Err(error) => warn!("Failed to check projection freshness: {}", error),
@@ -673,6 +840,10 @@ impl HealthService {
                         &accounts,
                         &health_activities,
                         effective_timezone,
+                        &option_expiries
+                            .iter()
+                            .map(|expiry| expiry.activity_id.as_str())
+                            .collect(),
                     )),
                     Err(error) => {
                         warn!("Failed to read the engine's activity issues: {}", error)
@@ -705,13 +876,20 @@ impl HealthService {
                 unconfigured_accounts,
                 invalid_transfer_groups,
                 fx_conflicts,
+                option_expiries,
             ))
         };
-        let (consistency_issues, unconfigured_accounts, invalid_transfer_groups, fx_conflicts) =
-            blocking(move || handle.block_on(gather_history)).await?;
+        let (
+            consistency_issues,
+            unconfigured_accounts,
+            invalid_transfer_groups,
+            fx_conflicts,
+            option_expiries,
+        ) = blocking(move || handle.block_on(gather_history)).await?;
 
         // Run checks with gathered data
-        self.run_checks_with_data(
+        self.run_checks_with_stale_valuations(
+            generation,
             base_currency,
             total_portfolio_value,
             &all_holdings,
@@ -726,18 +904,25 @@ impl HealthService {
             configured_timezone,
             client_timezone,
             &invalid_transfer_groups,
+            &stale_manual_valuations,
+            &option_expiries,
         )
         .await
     }
 
-    /// Filters out issues that have been dismissed (unless their data has changed).
-    async fn filter_dismissed_issues(&self, issues: Vec<HealthIssue>) -> Result<Vec<HealthIssue>> {
+    /// Splits issues into active and dismissed ones. A dismissed issue whose
+    /// data has changed since is active again.
+    async fn filter_dismissed_issues(
+        &self,
+        issues: Vec<HealthIssue>,
+    ) -> Result<(Vec<HealthIssue>, Vec<HealthIssue>)> {
         let dismissals = self.dismissal_store.get_dismissals().await?;
 
         let dismissed_map: std::collections::HashMap<String, &IssueDismissal> =
             dismissals.iter().map(|d| (d.issue_id.clone(), d)).collect();
 
         let mut filtered = Vec::new();
+        let mut dismissed = Vec::new();
 
         for issue in issues {
             if let Some(dismissal) = dismissed_map.get(&issue.id) {
@@ -749,15 +934,49 @@ impl HealthService {
                         warn!("Failed to remove stale dismissal: {}", e);
                     }
                     filtered.push(issue);
+                } else {
+                    dismissed.push(issue);
                 }
-                // Otherwise, skip the dismissed issue
             } else {
                 filtered.push(issue);
             }
         }
 
-        Ok(filtered)
+        Ok((filtered, dismissed))
     }
+}
+
+/// Net worth's stale valuations as of `today`. Without a Net worth service, or
+/// when it fails, there are none to report.
+async fn net_worth_stale_valuations(
+    net_worth: Option<&dyn NetWorthServiceTrait>,
+    today: NaiveDate,
+) -> Vec<StaleAssetInfo> {
+    let Some(net_worth) = net_worth else {
+        return Vec::new();
+    };
+    match net_worth.get_net_worth(today).await {
+        Ok(response) => response.stale_assets,
+        Err(error) => {
+            warn!("Failed to read stale valuations from net worth: {}", error);
+            Vec::new()
+        }
+    }
+}
+
+/// Keeps the stale valuations of manually priced assets. Market-priced assets
+/// are left to the price staleness check, and rows that are not assets (account
+/// cash and investment totals) are dropped.
+fn manually_valued(stale: Vec<StaleAssetInfo>, assets: &[Asset]) -> Vec<StaleAssetInfo> {
+    let manual_asset_ids: HashSet<&str> = assets
+        .iter()
+        .filter(|asset| asset.quote_mode == QuoteMode::Manual)
+        .map(|asset| asset.id.as_str())
+        .collect();
+    stale
+        .into_iter()
+        .filter(|valuation| manual_asset_ids.contains(valuation.asset_id.as_str()))
+        .collect()
 }
 
 /// Investment accounts checked for a negative cash balance or total value.
@@ -822,6 +1041,8 @@ fn gather_invalid_snapshot_date_issues(
                 snapshot_source: Some(snapshot.source),
                 snapshot_min_date: Some(min_date),
                 snapshot_max_date: Some(max_snapshot_read_date(today)),
+                end_date: None,
+                engine_issue: None,
             });
         }
     }
@@ -869,6 +1090,8 @@ fn gather_invalid_activity_date_issues(
                 snapshot_source: Some("ACCOUNT_ACTIVITY".to_string()),
                 snapshot_min_date: Some(min_date),
                 snapshot_max_date: Some(today),
+                end_date: None,
+                engine_issue: None,
             })
         })
         .collect()
@@ -916,6 +1139,7 @@ fn invalid_transfer_groups_from_activities(
             (!legs.is_empty()).then(|| InvalidTransferGroupInfo {
                 group_id: group.group_id.clone(),
                 legs,
+                in_transfer_review: true,
             })
         })
         .collect();
@@ -925,6 +1149,7 @@ fn invalid_transfer_groups_from_activities(
             groups.push(InvalidTransferGroupInfo {
                 group_id: format!("ungrouped:{}", activity.id),
                 legs: vec![transfer_leg_detail(activity, account_names, tz)],
+                in_transfer_review: true,
             });
         }
     }
@@ -935,6 +1160,7 @@ fn invalid_transfer_groups_from_activities(
                 groups.push(InvalidTransferGroupInfo {
                     group_id: format!("conflicting_external_marker:{}", activity.id),
                     legs: vec![transfer_leg_detail(activity, account_names, tz)],
+                    in_transfer_review: false,
                 });
             }
         }
@@ -943,7 +1169,8 @@ fn invalid_transfer_groups_from_activities(
     groups
 }
 
-async fn gather_missing_lot_disposal_sells(
+/// Loads existing lot/disposal evidence for eligible accounts and reports unmatched sales.
+pub(crate) async fn gather_missing_lot_disposal_sells(
     lot_repository: &dyn LotRepositoryTrait,
     asset_service: &dyn AssetServiceTrait,
     accounts: &[Account],
@@ -984,21 +1211,27 @@ async fn gather_missing_lot_disposal_sells(
         .iter()
         .map(|activity| activity.account_id.clone())
         .collect();
-    let mut disposal_activity_ids_by_account: HashMap<String, std::collections::HashSet<String>> =
-        HashMap::new();
+    let mut disposals_by_account = HashMap::new();
+    let mut lots_by_account = HashMap::new();
     for account_id in sell_account_ids {
+        match lot_repository.get_all_lots_for_account(&account_id).await {
+            Ok(lots) => {
+                lots_by_account.insert(account_id.clone(), lots);
+            }
+            Err(e) => {
+                warn!(
+                    "Failed to load lots for account {} during missing lot disposal health check: {}",
+                    account_id, e
+                );
+                continue;
+            }
+        }
         match lot_repository
             .get_lot_disposals_for_account(&account_id)
             .await
         {
             Ok(disposals) => {
-                disposal_activity_ids_by_account.insert(
-                    account_id,
-                    disposals
-                        .into_iter()
-                        .map(|d| d.disposal_activity_id)
-                        .collect(),
-                );
+                disposals_by_account.insert(account_id, disposals);
             }
             Err(e) => {
                 warn!(
@@ -1032,16 +1265,19 @@ async fn gather_missing_lot_disposal_sells(
     missing_lot_disposal_sells_from_data(
         accounts,
         activities,
-        &disposal_activity_ids_by_account,
+        &disposals_by_account,
+        &lots_by_account,
         &assets_by_id,
         timezone,
     )
 }
 
+/// Reports sales lacking disposal evidence, except witnessed direct or pooled short openings.
 fn missing_lot_disposal_sells_from_data(
     accounts: &[Account],
     activities: &[Activity],
-    disposal_activity_ids_by_account: &HashMap<String, std::collections::HashSet<String>>,
+    disposals_by_account: &HashMap<String, Vec<LotDisposal>>,
+    lots_by_account: &HashMap<String, Vec<LotRecord>>,
     assets_by_id: &HashMap<String, Asset>,
     timezone: Option<&str>,
 ) -> Vec<ConsistencyIssueInfo> {
@@ -1059,7 +1295,96 @@ fn missing_lot_disposal_sells_from_data(
         .map(|account| (account.id.clone(), account))
         .collect();
 
+    let short_openings: HashSet<_> = lots_by_account
+        .values()
+        .flatten()
+        .filter(|lot| {
+            lot.original_quantity
+                .parse::<Decimal>()
+                .is_ok_and(|qty| qty < Decimal::ZERO)
+        })
+        .filter_map(|lot| {
+            Some((
+                lot.account_id.as_str(),
+                lot.asset_id.as_str(),
+                lot.open_activity_id.as_deref()?,
+            ))
+        })
+        .collect();
+    let activities_by_id: HashMap<&str, &Activity> = activities
+        .iter()
+        .map(|activity| (activity.id.as_str(), activity))
+        .collect();
+    let disposal_activities: HashSet<_> = disposals_by_account
+        .values()
+        .flatten()
+        .map(|disposal| {
+            (
+                disposal.account_id.as_str(),
+                disposal.disposal_activity_id.as_str(),
+            )
+        })
+        .collect();
     let tz = parse_user_timezone_or_default(timezone.unwrap_or_default());
+    // WAC pools deliberately discard individual opening links. A real negative
+    // pool and its recorded disposal witness openings only up to that activity;
+    // later unmatched sales must still be reported.
+    let pooled_shorts: Vec<_> = lots_by_account
+        .values()
+        .flatten()
+        .filter(|lot| {
+            lot.open_activity_id.is_none()
+                && lot
+                    .cost_basis_method
+                    .eq_ignore_ascii_case(crate::accounts::CostBasisMethod::Wac.as_str())
+                && lot
+                    .original_quantity
+                    .parse::<Decimal>()
+                    .is_ok_and(|qty| qty < Decimal::ZERO)
+        })
+        .filter_map(|lot| {
+            let opened = NaiveDate::parse_from_str(&lot.open_date, "%Y-%m-%d").ok()?;
+            let last_relief = disposals_by_account
+                .get(&lot.account_id)?
+                .iter()
+                .filter(|disposal| {
+                    disposal.lot_id == lot.id
+                        && disposal.account_id == lot.account_id
+                        && disposal.asset_id == lot.asset_id
+                        && disposal
+                            .quantity
+                            .parse::<Decimal>()
+                            .is_ok_and(|qty| qty < Decimal::ZERO)
+                })
+                .filter_map(|disposal| {
+                    activities_by_id
+                        .get(disposal.disposal_activity_id.as_str())
+                        .copied()
+                })
+                .filter(|cover| {
+                    cover.is_posted()
+                        && cover.account_id == lot.account_id
+                        && cover.asset_id.as_deref() == Some(lot.asset_id.as_str())
+                })
+                .max_by_key(|cover| {
+                    (
+                        cover.activity_date,
+                        activity_same_instant_rank(
+                            cover.effective_type(),
+                            cover.subtype.as_deref(),
+                        ),
+                        cover.created_at,
+                        cover.id.as_str(),
+                    )
+                })?;
+            Some((
+                lot.account_id.as_str(),
+                lot.asset_id.as_str(),
+                opened,
+                last_relief,
+            ))
+        })
+        .collect();
     activities
         .iter()
         .filter(|activity| {
@@ -1069,9 +1394,47 @@ fn missing_lot_disposal_sells_from_data(
                 && activity.effective_type().eq_ignore_ascii_case("SELL")
         })
         .filter(|activity| {
-            disposal_activity_ids_by_account
-                .get(&activity.account_id)
-                .is_some_and(|disposal_activity_ids| !disposal_activity_ids.contains(&activity.id))
+            disposals_by_account.contains_key(&activity.account_id)
+                && !disposal_activities
+                    .contains(&(activity.account_id.as_str(), activity.id.as_str()))
+        })
+        // A short-opening sale creates a negative lot instead of a disposal.
+        // Closed lots retain this evidence after the short has been covered.
+        .filter(|activity| {
+            let asset_id = activity.asset_id.as_deref().unwrap_or_default();
+            let direct = short_openings.contains(&(
+                activity.account_id.as_str(),
+                asset_id,
+                activity.id.as_str(),
+            ));
+            let can_open_short = activity.quantity.is_some_and(|qty| !qty.is_zero())
+                && (activity_subtype_is(activity, ACTIVITY_SUBTYPE_POSITION_OPEN)
+                    || (assets_by_id.get(asset_id).is_some_and(Asset::is_option)
+                        && !activity_subtype_is(activity, ACTIVITY_SUBTYPE_POSITION_CLOSE)));
+            let pooled = can_open_short
+                && pooled_shorts.iter().any(|(account, asset, opened, cover)| {
+                    *account == activity.account_id
+                        && *asset == asset_id
+                        && activity_date_in_tz(activity.activity_date, tz) >= *opened
+                        && (
+                            activity.activity_date,
+                            activity_same_instant_rank(
+                                activity.effective_type(),
+                                activity.subtype.as_deref(),
+                            ),
+                            activity.created_at,
+                            activity.id.as_str(),
+                        ) < (
+                            cover.activity_date,
+                            activity_same_instant_rank(
+                                cover.effective_type(),
+                                cover.subtype.as_deref(),
+                            ),
+                            cover.created_at,
+                            cover.id.as_str(),
+                        )
+                });
+            !direct && !pooled
         })
         .filter_map(|activity| {
             let account = eligible_accounts.get(&activity.account_id)?;
@@ -1108,17 +1471,19 @@ fn missing_lot_disposal_sells_from_data(
                 snapshot_source: None,
                 snapshot_min_date: None,
                 snapshot_max_date: None,
+                end_date: None,
+                engine_issue: None,
             })
         })
         .collect()
 }
 
 /// Detects incomplete cost basis at the source for TRANSACTIONS-tracked accounts:
-/// a lot-creating acquisition with a positive quantity but no price. `add_lot` derives
-/// `cost_basis = qty * unit_price + fees` (ignoring `amount`), so a null/zero
-/// `unit_price` produces a zero-cost lot and thus an incomplete basis. Reported
-/// against the exact activity for a precise deep-link.
-async fn gather_incomplete_basis_trade_activities(
+/// a lot-creating acquisition with a positive quantity but no price. Matched
+/// short closures consume existing basis rather than acquiring a new lot.
+/// Reported against the exact activity for a precise deep-link.
+pub(crate) async fn gather_incomplete_basis_trade_activities(
+    lot_repository: &dyn LotRepositoryTrait,
     asset_service: &dyn AssetServiceTrait,
     accounts: &[Account],
     activities: &[Activity],
@@ -1141,7 +1506,7 @@ async fn gather_incomplete_basis_trade_activities(
         return Vec::new();
     }
 
-    let asset_ids: Vec<String> = activities
+    let candidates: Vec<&Activity> = activities
         .iter()
         .filter(|activity| {
             activity.is_posted()
@@ -1153,13 +1518,16 @@ async fn gather_incomplete_basis_trade_activities(
                     .is_some_and(|qty| qty.is_sign_positive() && !qty.is_zero())
                 && activity.unit_price.is_none_or(|price| price.is_zero())
         })
+        .collect();
+    if candidates.is_empty() {
+        return Vec::new();
+    }
+    let asset_ids: Vec<String> = candidates
+        .iter()
         .filter_map(|activity| activity.asset_id.clone())
         .collect::<HashSet<_>>()
         .into_iter()
         .collect();
-    if asset_ids.is_empty() {
-        return Vec::new();
-    }
     let assets_by_id: HashMap<String, Asset> = asset_service
         .get_assets_by_asset_ids(&asset_ids)
         .await
@@ -1174,12 +1542,61 @@ async fn gather_incomplete_basis_trade_activities(
         .map(|asset| (asset.id.clone(), asset))
         .collect();
 
-    incomplete_basis_trade_activities_from_data(accounts, activities, &assets_by_id, timezone)
+    let mut lots_by_account = HashMap::new();
+    let mut disposals_by_account = HashMap::new();
+    let close_account_ids: HashSet<&str> = candidates
+        .iter()
+        .filter(|activity| {
+            is_short_cover_candidate(
+                activity,
+                activity
+                    .asset_id
+                    .as_ref()
+                    .and_then(|id| assets_by_id.get(id)),
+            )
+        })
+        .map(|activity| activity.account_id.as_str())
+        .collect();
+    for account_id in close_account_ids {
+        match lot_repository.get_all_lots_for_account(account_id).await {
+            Ok(lots) => {
+                lots_by_account.insert(account_id.to_string(), lots);
+            }
+            Err(e) => warn!(
+                "Failed to load lots during incomplete basis health check: {}",
+                e
+            ),
+        }
+        match lot_repository
+            .get_lot_disposals_for_account(account_id)
+            .await
+        {
+            Ok(disposals) => {
+                disposals_by_account.insert(account_id.to_string(), disposals);
+            }
+            Err(e) => warn!(
+                "Failed to load disposals during incomplete basis health check: {}",
+                e
+            ),
+        }
+    }
+
+    incomplete_basis_trade_activities_from_data(
+        accounts,
+        activities,
+        &lots_by_account,
+        &disposals_by_account,
+        &assets_by_id,
+        timezone,
+    )
 }
 
+/// Reports unpriced acquisitions while retaining warnings for unmatched or over-sized covers.
 fn incomplete_basis_trade_activities_from_data(
     accounts: &[Account],
     activities: &[Activity],
+    lots_by_account: &HashMap<String, Vec<LotRecord>>,
+    disposals_by_account: &HashMap<String, Vec<LotDisposal>>,
     assets_by_id: &HashMap<String, Asset>,
     timezone: Option<&str>,
 ) -> Vec<ConsistencyIssueInfo> {
@@ -1210,6 +1627,23 @@ fn incomplete_basis_trade_activities_from_data(
                     .quantity
                     .is_some_and(|qty| qty.is_sign_positive() && !qty.is_zero())
                 && activity.unit_price.is_none_or(|price| price.is_zero())
+        })
+        .filter(|activity| {
+            !is_matched_short_closure(
+                activity,
+                activity
+                    .asset_id
+                    .as_ref()
+                    .and_then(|id| assets_by_id.get(id)),
+                lots_by_account
+                    .get(&activity.account_id)
+                    .map(Vec::as_slice)
+                    .unwrap_or_default(),
+                disposals_by_account
+                    .get(&activity.account_id)
+                    .map(Vec::as_slice)
+                    .unwrap_or_default(),
+            )
         })
         .filter_map(|activity| {
             let account = eligible_accounts.get(&activity.account_id)?;
@@ -1245,11 +1679,84 @@ fn incomplete_basis_trade_activities_from_data(
                 snapshot_source: None,
                 snapshot_min_date: None,
                 snapshot_max_date: None,
+                end_date: None,
+                engine_issue: None,
             })
         })
         .collect()
 }
 
+/// Matches an activity to a same-account, same-asset short lot, including closed lots.
+fn is_activity_short_lot(activity: &Activity, lot: &LotRecord) -> bool {
+    lot.account_id == activity.account_id
+        && activity.asset_id.as_deref() == Some(lot.asset_id.as_str())
+        && lot
+            .original_quantity
+            .parse::<Decimal>()
+            .is_ok_and(|qty| qty < Decimal::ZERO)
+}
+
+/// Compares trade intent after applying the existing activity subtype canonicalization.
+fn activity_subtype_is(activity: &Activity, subtype: &str) -> bool {
+    crate::activities::NewActivity::canonicalize_subtype_for_activity(
+        activity.effective_type(),
+        activity.subtype.as_deref(),
+    )
+    .as_deref()
+        == Some(subtype)
+}
+
+/// Selects explicit covers and option BUYs that the engine may implicitly apply to shorts.
+fn is_short_cover_candidate(activity: &Activity, asset: Option<&Asset>) -> bool {
+    activity
+        .effective_type()
+        .eq_ignore_ascii_case(ACTIVITY_TYPE_BUY)
+        && (activity_subtype_is(activity, ACTIVITY_SUBTYPE_POSITION_CLOSE)
+            || asset.is_some_and(Asset::is_option))
+}
+
+/// Requires full signed short-disposal matching and no new lot before exempting a BUY.
+fn is_matched_short_closure(
+    activity: &Activity,
+    asset: Option<&Asset>,
+    lots: &[LotRecord],
+    disposals: &[LotDisposal],
+) -> bool {
+    if !is_short_cover_candidate(activity, asset) {
+        return false;
+    }
+    let Some(quantity) = activity.quantity.filter(|qty| *qty > Decimal::ZERO) else {
+        return false;
+    };
+    // A close must not exempt an acquisition that actually opened a long lot.
+    if lots
+        .iter()
+        .any(|lot| lot.open_activity_id.as_deref() == Some(activity.id.as_str()))
+    {
+        return false;
+    }
+    let covered = disposals
+        .iter()
+        .filter(|disposal| {
+            disposal.disposal_activity_id == activity.id
+                && disposal.account_id == activity.account_id
+                && activity.asset_id.as_deref() == Some(disposal.asset_id.as_str())
+        })
+        .try_fold(Decimal::ZERO, |covered, disposal| {
+            let quantity = disposal.quantity.parse::<Decimal>().ok()?;
+            if quantity >= Decimal::ZERO
+                || !lots
+                    .iter()
+                    .any(|lot| lot.id == disposal.lot_id && is_activity_short_lot(activity, lot))
+            {
+                return None;
+            }
+            covered.checked_add(-quantity)
+        });
+    covered == Some(quantity)
+}
+
+/// Selects BUYs and incoming security transfers whose acquisition price establishes basis.
 fn is_lot_creating_basis_source(activity: &Activity) -> bool {
     let activity_type = activity.effective_type();
     if activity_type.eq_ignore_ascii_case(ACTIVITY_TYPE_BUY) {
@@ -1307,6 +1814,8 @@ fn missing_currency_activities_from_data(
                 snapshot_source: None,
                 snapshot_min_date: None,
                 snapshot_max_date: None,
+                end_date: None,
+                engine_issue: None,
             })
         })
         .collect()
@@ -1321,6 +1830,7 @@ fn engine_activity_issues(
     accounts: &[Account],
     activities: &[Activity],
     timezone: Option<&str>,
+    reported_elsewhere: &HashSet<&str>,
 ) -> Vec<ConsistencyIssueInfo> {
     let account_names: HashMap<&str, &str> = accounts
         .iter()
@@ -1333,6 +1843,9 @@ fn engine_activity_issues(
     let tz = parse_user_timezone_or_default(timezone.unwrap_or_default());
     issues
         .into_iter()
+        // Activities another check already reports with its own fix (the
+        // option expiry check) are left to it. Those it missed stay here.
+        .filter(|issue| !reported_elsewhere.contains(issue.activity_id.as_str()))
         .filter_map(|issue| {
             let activity = by_id.get(issue.activity_id.as_str())?;
             let issue_type = match issue.kind {
@@ -1364,6 +1877,8 @@ fn engine_activity_issues(
                 snapshot_source: None,
                 snapshot_min_date: None,
                 snapshot_max_date: None,
+                end_date: None,
+                engine_issue: Some(issue),
             })
         })
         .collect()
@@ -1410,7 +1925,7 @@ impl SnapshotHistoryView for HoldingsTimeline {
 }
 
 #[allow(clippy::too_many_arguments)]
-async fn gather_valuation_quality_issues(
+pub(crate) async fn gather_valuation_quality_issues(
     valuation_service: &dyn ValuationServiceTrait,
     snapshot_service: &dyn SnapshotServiceTrait,
     asset_service: &dyn AssetServiceTrait,
@@ -1445,7 +1960,7 @@ async fn gather_valuation_quality_issues(
     }
     let mut source_asset_ids: Vec<String> = source_asset_ids.into_iter().collect();
     source_asset_ids.sort();
-    let quote_bounds = match quote_service.get_quote_bounds_for_assets(&source_asset_ids) {
+    let quote_bounds = match usable_quote_bounds(quote_service, &source_asset_ids) {
         Ok(bounds) => Some(bounds),
         Err(error) => {
             warn!(
@@ -1485,6 +2000,43 @@ async fn gather_valuation_quality_issues(
     issues
 }
 
+/// Each asset's quote dates, starting at the first close the engine uses: it
+/// drops a zero, so an asset without a usable close has none. One sparse read
+/// finds the assets whose first close is unusable, and only their histories
+/// are read. The stored dates stay as they are for loans, whose value can be
+/// zero.
+fn usable_quote_bounds(
+    quote_service: &dyn QuoteServiceTrait,
+    asset_ids: &[String],
+) -> Result<HashMap<String, (NaiveDate, NaiveDate)>> {
+    let mut bounds = quote_service.get_quote_bounds_for_assets(asset_ids)?;
+    let first_days: Vec<(String, NaiveDate)> = bounds
+        .iter()
+        .map(|(asset_id, (first_day, _))| (asset_id.clone(), *first_day))
+        .collect();
+    let first_quotes = quote_service
+        .get_sparse_asset_market_facts(&first_days)?
+        .quotes_by_request;
+    for ((asset_id, _), quote) in first_quotes {
+        if is_usable_close(quote.close) {
+            continue;
+        }
+        let first_usable = quote_service
+            .get_historical_quotes(&asset_id)?
+            .iter()
+            .filter(|quote| is_usable_close(quote.close))
+            .map(|quote| quote.timestamp.date_naive())
+            .min();
+        match (first_usable, bounds.get_mut(&asset_id)) {
+            (Some(day), Some((first_day, _))) => *first_day = day,
+            _ => {
+                bounds.remove(&asset_id);
+            }
+        }
+    }
+    Ok(bounds)
+}
+
 /// A held asset that could not be priced across one or more valuation dates.
 #[derive(Debug)]
 struct ValueAssetIssue {
@@ -1497,7 +2049,7 @@ struct ValueAssetIssue {
 }
 
 /// Attributes incomplete generated values to saved holdings whose quote history
-/// starts after the holding became active (or has no quotes at all).
+/// starts after the holding became active (or has no usable quotes at all).
 async fn valuation_value_issues_from_snapshots<S: SnapshotHistoryView>(
     snapshots_by_account: &HashMap<String, S>,
     account_name_map: &HashMap<String, String>,
@@ -1664,6 +2216,8 @@ fn value_asset_consistency_issue(
         snapshot_source: None,
         snapshot_min_date: None,
         snapshot_max_date: None,
+        end_date: Some(issue.last_date),
+        engine_issue: None,
     }
 }
 
@@ -1780,8 +2334,11 @@ struct BasisSourceIssue {
     asset_id: String,
     /// The acquiring activity to fix (transactions-tracked only).
     activity_id: Option<String>,
-    /// Date the incomplete basis is observed.
+    /// Date the incomplete basis is observed. For a holdings snapshot position,
+    /// the first holdings entry of the latest stretch that lacks it.
     observed_date: NaiveDate,
+    /// The last holdings entry of that stretch, when it has more than one.
+    last_observed_date: Option<NaiveDate>,
     reason: ValuationIssueReason,
 }
 
@@ -1835,6 +2392,17 @@ async fn valuation_basis_issues_from_snapshots<S: SnapshotHistoryView>(
 /// position with no cost basis. Transaction-tracked accounts are handled at the
 /// source by [`gather_incomplete_basis_trade_activities`], which points at the
 /// exact acquiring activity that lacks a price.
+///
+/// One issue per holding (account and asset), not one per holdings entry: a
+/// holding with no cost in fifty entries is one thing to fix. The issue covers
+/// the holding's latest stretch of entries that lack a cost and carries that
+/// stretch's first and last entry.
+///
+/// The first entry of the stretch is the issue's identity. Adding another entry
+/// to the same stretch keeps it, so a dismissal holds. Losing the cost again
+/// after an entry that had one starts a new stretch, a new identity, and an
+/// issue the earlier dismissal does not cover. An old stretch still counts
+/// after later entries were given a cost.
 fn basis_source_issues_from_snapshots<S: SnapshotHistoryView>(
     snapshots_by_account: &HashMap<String, S>,
     account_name_map: &HashMap<String, String>,
@@ -1856,9 +2424,11 @@ fn basis_source_issues_from_snapshots<S: SnapshotHistoryView>(
             .get(account_id)
             .cloned()
             .unwrap_or_else(|| account_id.clone());
+        // Each holdings entry with the assets whose position lacks a cost in it.
+        let mut entries: Vec<(NaiveDate, BTreeSet<String>)> = Vec::new();
         snapshots_by_account[account_id].for_each_source_snapshot(
             &mut |snapshot_date, snapshot| {
-                let mut positions: Vec<&Position> = snapshot
+                let lacking_cost = snapshot
                     .positions
                     .values()
                     .filter(|position| !position.is_alternative && !position.quantity.is_zero())
@@ -1868,21 +2438,42 @@ fn basis_source_issues_from_snapshots<S: SnapshotHistoryView>(
                             BasisStatus::Unknown | BasisStatus::PartialUnknown
                         )
                     })
+                    .map(|position| position.asset_id.clone())
                     .collect();
-                positions.sort_by(|a, b| a.asset_id.cmp(&b.asset_id));
-
-                for position in positions {
-                    raws.push(BasisSourceIssue {
-                        account_id: account_id.clone(),
-                        account_name: account_name.clone(),
-                        asset_id: position.asset_id.clone(),
-                        activity_id: None,
-                        observed_date: snapshot_date,
-                        reason: ValuationIssueReason::IncompleteBasisSnapshot,
-                    });
-                }
+                entries.push((snapshot_date, lacking_cost));
             },
         );
+        entries.sort_by_key(|(snapshot_date, _)| *snapshot_date);
+
+        // Asset -> first and last entry of its latest stretch. A stretch ends at
+        // an entry where the holding has a cost or is not held, so the next
+        // entry that lacks one starts a new stretch.
+        let mut latest_stretches: BTreeMap<String, (NaiveDate, NaiveDate)> = BTreeMap::new();
+        let mut previous_lacking_cost: Option<&BTreeSet<String>> = None;
+        for (snapshot_date, lacking_cost) in &entries {
+            for asset_id in lacking_cost {
+                let continues = previous_lacking_cost.is_some_and(|prev| prev.contains(asset_id));
+                match latest_stretches.get_mut(asset_id) {
+                    Some((_, last)) if continues => *last = *snapshot_date,
+                    _ => {
+                        latest_stretches.insert(asset_id.clone(), (*snapshot_date, *snapshot_date));
+                    }
+                }
+            }
+            previous_lacking_cost = Some(lacking_cost);
+        }
+
+        for (asset_id, (first, last)) in latest_stretches {
+            raws.push(BasisSourceIssue {
+                account_id: account_id.clone(),
+                account_name: account_name.clone(),
+                asset_id,
+                activity_id: None,
+                observed_date: first,
+                last_observed_date: (last > first).then_some(last),
+                reason: ValuationIssueReason::IncompleteBasisSnapshot,
+            });
+        }
     }
 
     raws
@@ -1928,6 +2519,8 @@ fn basis_source_consistency_issue(
         snapshot_source: None,
         snapshot_min_date: None,
         snapshot_max_date: None,
+        end_date: raw.last_observed_date,
+        engine_issue: None,
     }
 }
 
@@ -1962,6 +2555,8 @@ fn missing_valuation_issue(
         snapshot_source: None,
         snapshot_min_date: None,
         snapshot_max_date: None,
+        end_date: None,
+        engine_issue: None,
     }
 }
 
@@ -1999,7 +2594,7 @@ impl HealthServiceTrait for HealthService {
         // This method requires external data gathering
         // In practice, the caller should use run_checks_with_data instead
         // Return cached status or empty status
-        if let Some(cached) = self.cached_status.read().await.as_ref() {
+        if let Some(cached) = self.cache.read().await.entry.as_ref() {
             return Ok(cached.status.clone());
         }
         Ok(HealthStatus::healthy())
@@ -2044,8 +2639,8 @@ impl HealthServiceTrait for HealthService {
     }
 
     async fn get_cached_status(&self) -> Option<HealthStatus> {
-        let cache = self.cached_status.read().await;
-        cache.as_ref().map(|c| {
+        let cache = self.cache.read().await;
+        cache.entry.as_ref().map(|c| {
             let mut status = c.status.clone();
             // Mark as stale if older than 5 minutes
             if Utc::now() - c.cached_at > Duration::minutes(5) {
@@ -2098,7 +2693,9 @@ impl HealthServiceTrait for HealthService {
     }
 
     async fn clear_cache(&self) {
-        *self.cached_status.write().await = None;
+        let mut cache = self.cache.write().await;
+        cache.generation = cache.generation.wrapping_add(1);
+        cache.entry = None;
         debug!("Health status cache cleared");
     }
 
@@ -2140,7 +2737,7 @@ impl HealthServiceTrait for HealthService {
 
     async fn run_full_checks(
         &self,
-        base_currency: &str,
+        read_settings: &(dyn Fn() -> (String, Option<String>) + Sync),
         account_service: Arc<dyn AccountServiceTrait>,
         holdings_service: Arc<dyn HoldingsServiceTrait>,
         quote_service: Arc<dyn QuoteServiceTrait>,
@@ -2150,12 +2747,11 @@ impl HealthServiceTrait for HealthService {
         snapshot_service: Arc<dyn SnapshotServiceTrait>,
         activity_service: Arc<dyn ActivityServiceTrait>,
         lot_repository: Arc<dyn LotRepositoryTrait>,
-        configured_timezone: Option<&str>,
         client_timezone: Option<&str>,
     ) -> Result<HealthStatus> {
         HealthService::run_full_checks(
             self,
-            base_currency,
+            read_settings,
             account_service,
             holdings_service,
             quote_service,
@@ -2165,7 +2761,6 @@ impl HealthServiceTrait for HealthService {
             snapshot_service,
             activity_service,
             lot_repository,
-            configured_timezone,
             client_timezone,
         )
         .await
@@ -2185,6 +2780,53 @@ mod tests {
     use rust_decimal_macros::dec;
     use serde_json::json;
     use std::collections::{HashMap, HashSet};
+
+    #[test]
+    fn fx_health_uses_the_selected_route_and_keeps_missing_and_stale_distinct() {
+        use crate::fx::{ExchangeRate, FxService};
+        use crate::test_support::in_memory::InMemoryFxRepository;
+        let now = Utc.with_ymd_and_hms(2026, 11, 17, 18, 0, 0).unwrap();
+        let _clock = crate::utils::clock::freeze(now);
+        let quote = |from: &str, to: &str, hours| ExchangeRate {
+            id: format!("FX:{from}/{to}"),
+            from_currency: from.into(),
+            to_currency: to.into(),
+            rate: Decimal::ONE,
+            source: "YAHOO".into(),
+            timestamp: now - Duration::hours(hours),
+        };
+        let ctx = HealthContext::with_timestamp(HealthConfig::default(), "AED", 100.0, now);
+        for (rates, expected) in [
+            (vec![quote("COP", "USD", 1), quote("USD", "AED", 2)], None),
+            (
+                vec![
+                    quote("EUR", "COP", 1),
+                    quote("EUR", "GBP", 240),
+                    quote("GBP", "AED", 1),
+                ],
+                Some("fx_stale_error"),
+            ),
+            (
+                vec![
+                    quote("COP", "AED", 240),
+                    quote("COP", "USD", 1),
+                    quote("USD", "AED", 1),
+                ],
+                Some("fx_stale_error"),
+            ),
+            (vec![quote("USD", "AED", 1)], Some("fx_missing")),
+        ] {
+            let fx = FxService::new(Arc::new(InMemoryFxRepository::new(rates)));
+            fx.initialize().unwrap();
+            let pair = fx_pair_info(&fx, "COP", "AED", Some(100.0)).unwrap();
+            let issues = FxIntegrityCheck::new().analyze(&[pair], &ctx);
+            assert_eq!(
+                issues.first().and_then(|issue| issue.code.as_deref()),
+                expected
+            );
+            assert!(fx_pair_info(&fx, "GBp", "GBP", Some(100.0)).is_none());
+        }
+    }
 
     /// Mock dismissal store for testing.
     struct MockDismissalStore {
@@ -2239,6 +2881,7 @@ mod tests {
     ) -> Activity {
         let now = Utc.with_ymd_and_hms(2026, 6, 8, 12, 0, 0).unwrap();
         Activity {
+            description: None,
             id: id.to_string(),
             account_id: account_id.to_string(),
             asset_id: None,
@@ -2358,6 +3001,7 @@ mod tests {
     fn sell_activity(id: &str, account_id: &str, asset_id: &str) -> Activity {
         let now = Utc.with_ymd_and_hms(2026, 6, 2, 2, 30, 0).unwrap();
         Activity {
+            description: None,
             id: id.to_string(),
             account_id: account_id.to_string(),
             asset_id: Some(asset_id.to_string()),
@@ -2397,6 +3041,7 @@ mod tests {
     ) -> Activity {
         let now = Utc.with_ymd_and_hms(2026, 6, 1, 2, 30, 0).unwrap();
         Activity {
+            description: None,
             id: id.to_string(),
             account_id: account_id.to_string(),
             asset_id: Some(asset_id.to_string()),
@@ -2458,6 +3103,7 @@ mod tests {
 
     fn valuation_row_on(account_id: &str, date: NaiveDate) -> DailyAccountValuation {
         DailyAccountValuation {
+            account_performance: None,
             id: format!("{}_{}", account_id, date),
             account_id: account_id.to_string(),
             valuation_date: date,
@@ -2589,6 +3235,7 @@ mod tests {
             activity_id: id.to_string(),
             kind,
             message: "reported".to_string(),
+            reason: None,
         };
         let infos = engine_activity_issues(
             vec![
@@ -2598,6 +3245,7 @@ mod tests {
             std::slice::from_ref(&account),
             &[sell],
             None,
+            &HashSet::new(),
         );
         assert_eq!(infos.len(), 1, "the deleted activity's issue is dropped");
         assert_eq!(
@@ -2607,6 +3255,64 @@ mod tests {
         assert_eq!(infos[0].record_id, "sell-1");
         assert_eq!(infos[0].description, account.name);
         assert_eq!(infos[0].account_id.as_deref(), Some("acc-1"));
+        assert_eq!(
+            infos[0].engine_issue.as_ref().map(|i| i.message.as_str()),
+            Some("reported")
+        );
+    }
+
+    #[test]
+    fn engine_activity_issues_leave_stock_expiries_to_the_option_expiry_check() {
+        let account = health_account(
+            "acc-1",
+            account_types::SECURITIES,
+            TrackingMode::Transactions,
+        );
+        let expiry = transfer_activity(
+            "exp-1",
+            "acc-1",
+            "ADJUSTMENT",
+            None,
+            false,
+            ActivityStatus::Posted,
+        );
+        let rejected = || {
+            vec![ActivityIssue {
+                activity_id: "exp-1".to_string(),
+                kind: ActivityIssueKind::Rejected,
+                message: "names a stock".to_string(),
+                reason: Some(
+                    wealthfolio_portfolio_engine::ActivityReason::OptionExpiryNotOption {
+                        asset: "rgld".to_string(),
+                    },
+                ),
+            }]
+        };
+
+        // The option expiry check lists the row, with its fix.
+        let infos = engine_activity_issues(
+            rejected(),
+            std::slice::from_ref(&account),
+            std::slice::from_ref(&expiry),
+            None,
+            &HashSet::from(["exp-1"]),
+        );
+        assert!(infos.is_empty());
+
+        // The check listed nothing (e.g. its assets failed to load): the
+        // rejection still shows, so the row never drops out of Health.
+        let infos = engine_activity_issues(
+            rejected(),
+            std::slice::from_ref(&account),
+            &[expiry],
+            None,
+            &HashSet::new(),
+        );
+        assert_eq!(infos.len(), 1);
+        assert_eq!(
+            infos[0].issue_type,
+            crate::health::checks::ConsistencyIssueType::RejectedActivity
+        );
     }
 
     // Regression for #1388: activities persisted without a currency (pre-fix CSV
@@ -2775,6 +3481,14 @@ mod tests {
             .expect("incomplete value issue");
         let diagnostics = issue.diagnostics.as_ref().expect("diagnostics present");
         assert_eq!(diagnostics[0].code, "MISSING_MARKET_QUOTE");
+        assert_eq!(diagnostics[0].date.as_deref(), Some("2026-06-01"));
+        assert_eq!(
+            diagnostics[0].date_range,
+            Some(crate::health::HealthDateRange::new(
+                "2026-06-01",
+                "2026-06-02"
+            ))
+        );
         assert!(diagnostics[0].actions.iter().any(|a| a.primary));
         assert!(issue
             .affected_items
@@ -2782,6 +3496,7 @@ mod tests {
             .is_some_and(|items| items.iter().any(|i| i.id == "asset_xyz")));
     }
 
+    /// Keeps missing acquisition prices actionable through their originating activity.
     #[test]
     fn incomplete_basis_buy_without_price_is_flagged_and_deep_links_to_activity() {
         // Transaction-tracked acquisitions with no unit price yield zero-cost lots.
@@ -2805,6 +3520,8 @@ mod tests {
         let issues = incomplete_basis_trade_activities_from_data(
             &accounts,
             &activities,
+            &HashMap::new(),
+            &HashMap::new(),
             &assets_by_id,
             None,
         );
@@ -2921,7 +3638,131 @@ mod tests {
         assert_eq!(raws.len(), 1);
         assert_eq!(raws[0].asset_id, "asset_xyz");
         assert_eq!(raws[0].observed_date, first_date);
+        assert!(raws[0].last_observed_date.is_none());
         assert!(raws[0].activity_id.is_none());
+    }
+
+    #[test]
+    fn incomplete_basis_holdings_reports_each_holding_once_with_its_entry_range() {
+        let day = |d| NaiveDate::from_ymd_opt(2026, 6, d).unwrap();
+        // `asset_abc` lacks a cost in three holdings entries, `asset_xyz` in one.
+        let entry = |d, with_xyz: bool| {
+            let mut positions = HashMap::from([(
+                "asset_abc".to_string(),
+                position_with_basis_status("acc_hold", "asset_abc", false),
+            )]);
+            if with_xyz {
+                positions.insert(
+                    "asset_xyz".to_string(),
+                    position_with_basis_status("acc_hold", "asset_xyz", false),
+                );
+            }
+            snapshot_with_positions("acc_hold", day(d), positions)
+        };
+        let snapshots_by_account = HashMap::from([(
+            "acc_hold".to_string(),
+            vec![entry(1, false), entry(8, true), entry(15, false)],
+        )]);
+        let account_names = HashMap::from([("acc_hold".to_string(), "Manual".to_string())]);
+        let account_tracking = HashMap::from([("acc_hold".to_string(), TrackingMode::Holdings)]);
+
+        let raws = basis_source_issues_from_snapshots(
+            &snapshots_by_account,
+            &account_names,
+            &account_tracking,
+        );
+
+        assert_eq!(raws.len(), 2);
+        assert_eq!(raws[0].asset_id, "asset_abc");
+        assert_eq!(raws[0].observed_date, day(1));
+        assert_eq!(raws[0].last_observed_date, Some(day(15)));
+        assert_eq!(raws[1].asset_id, "asset_xyz");
+        assert_eq!(raws[1].observed_date, day(8));
+        assert_eq!(raws[1].last_observed_date, None);
+
+        // The range reaches the issue, and so its diagnostic; the record id
+        // keeps the stretch's first entry, so it stays put as entries are added.
+        let issues: Vec<_> = raws
+            .into_iter()
+            .map(|raw| basis_source_consistency_issue(raw, &HashMap::new()))
+            .collect();
+        assert_eq!(issues[0].record_id, "basis:acc_hold:asset_abc:2026-06-01");
+        assert_eq!(issues[0].activity_date, Some(day(1)));
+        assert_eq!(issues[0].end_date, Some(day(15)));
+        assert_eq!(issues[1].end_date, None);
+    }
+
+    #[test]
+    fn incomplete_basis_holdings_reopens_when_cost_goes_missing_again() {
+        let day = |d| NaiveDate::from_ymd_opt(2026, 6, d).unwrap();
+        let entry = |d, has_cost: bool| {
+            snapshot_with_positions(
+                "acc_hold",
+                day(d),
+                HashMap::from([(
+                    "asset_xyz".to_string(),
+                    position_with_basis_status("acc_hold", "asset_xyz", has_cost),
+                )]),
+            )
+        };
+        // The Health issue a set of holdings entries produces, as dismissals see it.
+        let health_issue = |entries: Vec<AccountStateSnapshot>| {
+            let raws = basis_source_issues_from_snapshots(
+                &HashMap::from([("acc_hold".to_string(), entries)]),
+                &HashMap::from([("acc_hold".to_string(), "Manual".to_string())]),
+                &HashMap::from([("acc_hold".to_string(), TrackingMode::Holdings)]),
+            );
+            assert_eq!(raws.len(), 1, "one issue per holding");
+            let issue =
+                basis_source_consistency_issue(raws.into_iter().next().unwrap(), &HashMap::new());
+            let ctx = HealthContext::new(HealthConfig::default(), "USD", 100_000.0);
+            DataConsistencyCheck::new()
+                .analyze(&[issue], &ctx)
+                .remove(0)
+        };
+        let identity = |issue: &HealthIssue| (issue.id.clone(), issue.data_hash.clone());
+        let range = |issue: &HealthIssue| {
+            let diagnostic = &issue.diagnostics.as_ref().expect("diagnostics")[0];
+            (diagnostic.date.clone(), diagnostic.date_range.clone())
+        };
+
+        // An old entry lacks a cost; a later one has it. This is what gets dismissed.
+        let dismissed = health_issue(vec![entry(1, false), entry(8, true)]);
+        assert_eq!(range(&dismissed), (Some("2026-06-01".to_string()), None));
+
+        // A newer entry lacks a cost again: a new stretch, so the dismissal no
+        // longer covers it and the issue points at the entry that started it.
+        let recurred = health_issue(vec![entry(1, false), entry(8, true), entry(15, false)]);
+        assert_ne!(identity(&recurred), identity(&dismissed));
+        assert_eq!(range(&recurred), (Some("2026-06-15".to_string()), None));
+
+        // The same stretch growing by an entry is still the same issue.
+        let grown = health_issue(vec![
+            entry(1, false),
+            entry(8, true),
+            entry(15, false),
+            entry(22, false),
+        ]);
+        assert_eq!(identity(&grown), identity(&recurred));
+        assert_eq!(
+            range(&grown),
+            (
+                Some("2026-06-15".to_string()),
+                Some(crate::health::HealthDateRange::new(
+                    "2026-06-15",
+                    "2026-06-22"
+                ))
+            )
+        );
+
+        // Once the newer entries are given a cost, the old stretch is what is
+        // left, under the identity that was dismissed.
+        let old_only = health_issue(vec![entry(1, false), entry(8, true), entry(15, true)]);
+        assert_eq!(identity(&old_only), identity(&dismissed));
+
+        // The entries are read in date order whatever order they arrive in.
+        let shuffled = health_issue(vec![entry(15, false), entry(1, false), entry(8, true)]);
+        assert_eq!(identity(&shuffled), identity(&recurred));
     }
 
     #[test]
@@ -2988,6 +3829,7 @@ mod tests {
         assert_eq!(per_asset[0].valuation_days, 1_000);
     }
 
+    /// Excludes non-acquisitions and accounts outside transaction-based basis checks.
     #[test]
     fn incomplete_basis_trade_scan_ignores_non_eligible_activities() {
         // Holdings-tracked accounts are covered by the snapshot check, not the
@@ -3022,6 +3864,8 @@ mod tests {
         let issues = incomplete_basis_trade_activities_from_data(
             &accounts,
             &activities,
+            &HashMap::new(),
+            &HashMap::new(),
             &assets_by_id,
             None,
         );
@@ -3203,8 +4047,457 @@ mod tests {
         assert_eq!(groups[0].group_id, "conflicting_external_marker:paired-out");
         assert_eq!(groups[0].legs.len(), 1);
         assert_eq!(groups[0].legs[0].account_name, "Cash");
+
+        // The Match transfers review lists no linked pair, so the issue opens
+        // the transfers instead of a review with nothing to fix.
+        assert!(!groups[0].in_transfer_review);
+        let ctx = HealthContext::new(HealthConfig::default(), "USD", 100_000.0);
+        let issues = TransferIntegrityCheck::new().analyze(&groups, &ctx);
+        let navigate = issues[0].navigate_action.as_ref().expect("navigate action");
+        assert_eq!(navigate.route, "/activities");
     }
 
+    /// Builds a synthetic short-lot record with a configurable remaining quantity.
+    fn short_lot(remaining: Decimal) -> LotRecord {
+        LotRecord {
+            id: "short-lot".to_string(),
+            account_id: "business".to_string(),
+            asset_id: "aapl".to_string(),
+            open_date: "2026-10-01".to_string(),
+            open_activity_id: Some("short-open".to_string()),
+            original_quantity: "-10".to_string(),
+            remaining_quantity: remaining.to_string(),
+            cost_per_unit: "20".to_string(),
+            original_cost_basis: "-200".to_string(),
+            remaining_cost_basis: (remaining * dec!(20)).to_string(),
+            original_cost_basis_base: "-200".to_string(),
+            remaining_cost_basis_base: (remaining * dec!(20)).to_string(),
+            fee_allocated: "0".to_string(),
+            fee_allocated_base: "0".to_string(),
+            tax_allocated: "0".to_string(),
+            tax_allocated_base: "0".to_string(),
+            currency: "USD".to_string(),
+            base_currency: "USD".to_string(),
+            fx_rate_to_base: "1".to_string(),
+            fx_rate_to_account: Some("1".to_string()),
+            account_currency: Some("USD".to_string()),
+            cost_basis_method: "FIFO".to_string(),
+            split_ratio: "1".to_string(),
+            is_closed: remaining.is_zero(),
+            close_date: remaining.is_zero().then(|| "2026-10-02".to_string()),
+            close_activity_id: remaining.is_zero().then(|| "short-cover".to_string()),
+            created_at: "2026-10-01T10:00:00Z".to_string(),
+            updated_at: "2026-10-02T10:00:00Z".to_string(),
+        }
+    }
+
+    /// Builds a synthetic matched disposal with known same-currency base amounts.
+    fn short_disposal(quantity: Decimal, price: Decimal, fee: Decimal) -> LotDisposal {
+        let proceeds = quantity * price - fee;
+        let cost = quantity * dec!(20);
+        LotDisposal {
+            id: "cover-disposal".to_string(),
+            lot_id: "short-lot".to_string(),
+            account_id: "business".to_string(),
+            asset_id: "aapl".to_string(),
+            disposal_activity_id: "short-cover".to_string(),
+            disposal_date: "2026-10-02".to_string(),
+            quantity: quantity.to_string(),
+            proceeds: proceeds.to_string(),
+            cost_basis: cost.to_string(),
+            realized_pnl: (proceeds - cost).to_string(),
+            proceeds_base: proceeds.to_string(),
+            cost_basis_base: cost.to_string(),
+            realized_pnl_base: (proceeds - cost).to_string(),
+            proceeds_base_known: Some(true),
+            cost_basis_base_known: Some(true),
+            currency: "USD".to_string(),
+            base_currency: "USD".to_string(),
+            fx_rate_to_base: "1".to_string(),
+            cost_basis_method: "FIFO".to_string(),
+            created_at: "2026-10-02T10:00:00Z".to_string(),
+        }
+    }
+
+    /// Keeps valid short openings healthy before, during, and after a cover.
+    #[tokio::test]
+    async fn short_opening_sell_is_not_reported_before_or_after_cover() {
+        use crate::activities::ACTIVITY_SUBTYPE_POSITION_OPEN;
+        use crate::assets::AssetService;
+        use crate::test_support::in_memory::{
+            InMemoryAssetRepository, InMemoryLotRepository, InMemoryQuoteService,
+        };
+
+        let accounts = vec![health_account(
+            "business",
+            account_types::SECURITIES,
+            TrackingMode::Transactions,
+        )];
+        let mut opening = sell_activity("short-open", "business", "aapl");
+        opening.subtype = Some(ACTIVITY_SUBTYPE_POSITION_OPEN.to_string());
+        opening.quantity = Some(dec!(10));
+        opening.unit_price = Some(dec!(20));
+        opening.amount = Some(dec!(200));
+        let assets = vec![health_asset("aapl")];
+        let asset_service = AssetService::new(
+            Arc::new(InMemoryAssetRepository::new(assets.clone())),
+            Arc::new(InMemoryQuoteService::new(vec![], assets)),
+        )
+        .unwrap();
+        let repository = InMemoryLotRepository::new(
+            HashSet::from(["short-open".to_string(), "short-cover".to_string()]),
+            HashSet::from(["aapl".to_string()]),
+        );
+
+        for remaining in [dec!(-10), dec!(-6), dec!(0)] {
+            repository
+                .replace_lots_for_account("business", &[short_lot(remaining)])
+                .await
+                .unwrap();
+            let disposals = if remaining == dec!(-10) {
+                vec![]
+            } else {
+                vec![short_disposal(-dec!(10) - remaining, dec!(15), dec!(0))]
+            };
+            repository
+                .sync_lot_disposals_for_account("business", &[], &disposals, true)
+                .await
+                .unwrap();
+            let issues = gather_missing_lot_disposal_sells(
+                &repository,
+                &asset_service,
+                &accounts,
+                &[opening.clone()],
+                None,
+            )
+            .await;
+            assert!(issues.is_empty(), "short remaining {remaining}");
+        }
+    }
+
+    /// Skips unreadable lot evidence while retaining genuine warnings from other accounts.
+    #[tokio::test]
+    async fn lot_read_failure_does_not_create_short_sale_warnings_or_skip_other_accounts() {
+        use crate::assets::AssetService;
+        use crate::test_support::in_memory::{
+            InMemoryAssetRepository, InMemoryLotRepository, InMemoryQuoteService,
+        };
+        let accounts = vec![
+            health_account(
+                "business",
+                account_types::SECURITIES,
+                TrackingMode::Transactions,
+            ),
+            health_account(
+                "other",
+                account_types::SECURITIES,
+                TrackingMode::Transactions,
+            ),
+        ];
+        let mut opening = sell_activity("short-open", "business", "aapl");
+        opening.subtype = Some(ACTIVITY_SUBTYPE_POSITION_OPEN.to_string());
+        opening.quantity = Some(dec!(10));
+        opening.unit_price = Some(dec!(20));
+        opening.amount = Some(dec!(200));
+        let activities = vec![opening, sell_activity("unmatched-sale", "other", "aapl")];
+        let repository = InMemoryLotRepository::new(
+            HashSet::from(["short-open".to_string(), "unmatched-sale".to_string()]),
+            HashSet::from(["aapl".to_string()]),
+        )
+        .with_failed_lot_reads("business");
+        repository
+            .replace_lots_for_account("business", &[short_lot(dec!(-10))])
+            .await
+            .unwrap();
+        assert!(repository
+            .get_lot_disposals_for_account("business")
+            .await
+            .is_ok());
+        let assets = vec![health_asset("aapl")];
+        let asset_service = AssetService::new(
+            Arc::new(InMemoryAssetRepository::new(assets.clone())),
+            Arc::new(InMemoryQuoteService::new(vec![], assets)),
+        )
+        .unwrap();
+        let issues = gather_missing_lot_disposal_sells(
+            &repository,
+            &asset_service,
+            &accounts,
+            &activities,
+            None,
+        )
+        .await;
+        let ids: Vec<_> = issues
+            .iter()
+            .map(|issue| issue.record_id.as_str())
+            .collect();
+        assert_eq!(ids, ["unmatched-sale"]);
+    }
+
+    /// Rejects missing, malformed, or unrelated lot evidence for short-opening sales.
+    #[test]
+    fn short_opening_sell_with_missing_or_unrelated_lot_is_still_reported() {
+        use crate::activities::ACTIVITY_SUBTYPE_POSITION_OPEN;
+
+        let accounts = vec![health_account(
+            "business",
+            account_types::SECURITIES,
+            TrackingMode::Transactions,
+        )];
+        let mut opening = sell_activity("short-open", "business", "aapl");
+        opening.subtype = Some(ACTIVITY_SUBTYPE_POSITION_OPEN.to_string());
+        let disposals = HashMap::from([("business".to_string(), Vec::new())]);
+        for failure in [
+            "missing",
+            "account",
+            "asset",
+            "activity",
+            "long",
+            "invalid quantity",
+        ] {
+            let mut lot = short_lot(dec!(-10));
+            match failure {
+                "account" => lot.account_id = "other".to_string(),
+                "asset" => lot.asset_id = "other".to_string(),
+                "activity" => lot.open_activity_id = Some("other".to_string()),
+                "long" => lot.original_quantity = "10".to_string(),
+                "invalid quantity" => lot.original_quantity = "invalid".to_string(),
+                _ => {}
+            }
+            let lots = HashMap::from([(
+                "business".to_string(),
+                if failure == "missing" {
+                    vec![]
+                } else {
+                    vec![lot]
+                },
+            )]);
+            let issues = missing_lot_disposal_sells_from_data(
+                &accounts,
+                &[opening.clone()],
+                &disposals,
+                &lots,
+                &HashMap::new(),
+                None,
+            );
+            assert_eq!(issues.len(), 1, "{failure}");
+        }
+    }
+
+    /// Keeps ordinary and explicit long-closing sales visible when their disposals are missing.
+    #[test]
+    fn short_lot_evidence_does_not_hide_unmatched_long_sales() {
+        use crate::activities::ACTIVITY_SUBTYPE_POSITION_OPEN;
+
+        let accounts = vec![health_account(
+            "business",
+            account_types::SECURITIES,
+            TrackingMode::Transactions,
+        )];
+        let mut opening = sell_activity("short-open", "business", "aapl");
+        opening.subtype = Some(ACTIVITY_SUBTYPE_POSITION_OPEN.to_string());
+        let ordinary = sell_activity("ordinary", "business", "aapl");
+        let mut close = sell_activity("long-close", "business", "aapl");
+        close.subtype = Some(ACTIVITY_SUBTYPE_POSITION_CLOSE.to_string());
+        let issues = missing_lot_disposal_sells_from_data(
+            &accounts,
+            &[opening, ordinary, close],
+            &HashMap::from([(
+                "business".to_string(),
+                vec![short_disposal(dec!(-10), dec!(15), dec!(0))],
+            )]),
+            &HashMap::from([("business".to_string(), vec![short_lot(dec!(0))])]),
+            &HashMap::new(),
+            None,
+        );
+        let ids: Vec<_> = issues
+            .iter()
+            .map(|issue| issue.record_id.as_str())
+            .collect();
+        assert_eq!(ids, ["ordinary", "long-close"]);
+    }
+
+    /// Preserves unknown-cost warnings for long acquisitions despite unrelated short evidence.
+    #[test]
+    fn matched_short_disposals_do_not_exempt_unknown_long_acquisition_costs() {
+        use crate::activities::ACTIVITY_SUBTYPE_POSITION_OPEN;
+
+        let accounts = vec![health_account(
+            "business",
+            account_types::SECURITIES,
+            TrackingMode::Transactions,
+        )];
+        for price in [None, Some(dec!(0))] {
+            for subtype in [None, Some(ACTIVITY_SUBTYPE_POSITION_OPEN)] {
+                let mut buy = buy_activity("short-cover", "business", "aapl", price);
+                buy.subtype = subtype.map(str::to_string);
+                buy.quantity = Some(dec!(10));
+                let issues = incomplete_basis_trade_activities_from_data(
+                    &accounts,
+                    &[buy],
+                    &HashMap::from([("business".to_string(), vec![short_lot(dec!(0))])]),
+                    &HashMap::from([(
+                        "business".to_string(),
+                        vec![short_disposal(dec!(-10), dec!(0), dec!(0))],
+                    )]),
+                    &HashMap::new(),
+                    None,
+                );
+                assert_eq!(issues.len(), 1, "price {price:?}, subtype {subtype:?}");
+            }
+        }
+    }
+
+    /// Accepts a cover whose full quantity is matched across multiple short-lot slices.
+    #[test]
+    fn short_cover_can_match_multiple_lot_disposals() {
+        let accounts = vec![health_account(
+            "business",
+            account_types::SECURITIES,
+            TrackingMode::Transactions,
+        )];
+        let mut cover = buy_activity("short-cover", "business", "aapl", Some(dec!(0)));
+        // Use a supported imported alias as well as canonical subtypes in the other tests.
+        cover.subtype = Some("BUY_TO_COVER".to_string());
+        cover.quantity = Some(dec!(10));
+        let first = short_lot(dec!(0));
+        let mut second = first.clone();
+        second.id = "short-lot-2".to_string();
+        let first_disposal = short_disposal(dec!(-4), dec!(0), dec!(0));
+        let mut second_disposal = short_disposal(dec!(-6), dec!(0), dec!(0));
+        second_disposal.id = "cover-disposal-2".to_string();
+        second_disposal.lot_id = second.id.clone();
+        let issues = incomplete_basis_trade_activities_from_data(
+            &accounts,
+            &[cover],
+            &HashMap::from([("business".to_string(), vec![first, second])]),
+            &HashMap::from([(
+                "business".to_string(),
+                vec![first_disposal, second_disposal],
+            )]),
+            &HashMap::new(),
+            None,
+        );
+        assert!(issues.is_empty());
+    }
+
+    /// Accepts matched partial/full zero-price covers with or without closing fees.
+    #[tokio::test]
+    async fn matched_zero_price_short_closures_are_not_incomplete_acquisitions() {
+        use crate::assets::AssetService;
+        use crate::test_support::in_memory::{
+            InMemoryAssetRepository, InMemoryLotRepository, InMemoryQuoteService,
+        };
+
+        let accounts = vec![health_account(
+            "business",
+            account_types::SECURITIES,
+            TrackingMode::Transactions,
+        )];
+        let mut asset = health_asset("aapl");
+        asset.instrument_type = Some(InstrumentType::Option);
+        let assets = vec![asset];
+        let asset_service = AssetService::new(
+            Arc::new(InMemoryAssetRepository::new(assets.clone())),
+            Arc::new(InMemoryQuoteService::new(vec![], assets)),
+        )
+        .unwrap();
+        let repository = InMemoryLotRepository::new(
+            HashSet::from(["short-open".to_string(), "short-cover".to_string()]),
+            HashSet::from(["aapl".to_string()]),
+        );
+        for fee in [dec!(0), dec!(1.25)] {
+            for quantity in [dec!(4), dec!(10)] {
+                let mut cover = buy_activity("short-cover", "business", "aapl", Some(dec!(0)));
+                cover.subtype = Some(ACTIVITY_SUBTYPE_POSITION_CLOSE.to_string());
+                cover.quantity = Some(quantity);
+                cover.fee = Some(fee);
+                cover.amount = Some(fee);
+                repository
+                    .replace_lots_for_account("business", &[short_lot(quantity - dec!(10))])
+                    .await
+                    .unwrap();
+                repository
+                    .sync_lot_disposals_for_account(
+                        "business",
+                        &[],
+                        &[short_disposal(-quantity, dec!(0), fee)],
+                        true,
+                    )
+                    .await
+                    .unwrap();
+                // Only the closing BUY is supplied: account selection must not depend on a SELL.
+                let issues = gather_incomplete_basis_trade_activities(
+                    &repository,
+                    &asset_service,
+                    &accounts,
+                    &[cover],
+                    None,
+                )
+                .await;
+                assert!(issues.is_empty(), "cover {quantity}, fee {fee}");
+            }
+        }
+    }
+
+    /// Retains basis warnings for missing, mismatched, partial, or long-opening cover evidence.
+    #[test]
+    fn zero_price_short_closures_require_matching_lots_and_full_disposals() {
+        let accounts = vec![health_account(
+            "business",
+            account_types::SECURITIES,
+            TrackingMode::Transactions,
+        )];
+        let mut cover = buy_activity("short-cover", "business", "aapl", Some(dec!(0)));
+        cover.subtype = Some(ACTIVITY_SUBTYPE_POSITION_CLOSE.to_string());
+        cover.quantity = Some(dec!(10));
+        for failure in [
+            "missing lot",
+            "missing disposal",
+            "wrong lot",
+            "wrong activity",
+            "wrong account",
+            "wrong asset",
+            "long lot",
+            "positive disposal",
+            "partial disposal",
+            "new long lot",
+        ] {
+            let mut lots = vec![short_lot(dec!(0))];
+            let mut disposals = vec![short_disposal(dec!(-10), dec!(0), dec!(0))];
+            match failure {
+                "missing lot" => lots.clear(),
+                "missing disposal" => disposals.clear(),
+                "wrong lot" => disposals[0].lot_id = "other".to_string(),
+                "wrong activity" => disposals[0].disposal_activity_id = "other".to_string(),
+                "wrong account" => disposals[0].account_id = "other".to_string(),
+                "wrong asset" => disposals[0].asset_id = "other".to_string(),
+                "long lot" => lots[0].original_quantity = "10".to_string(),
+                "positive disposal" => disposals[0].quantity = "10".to_string(),
+                "partial disposal" => disposals[0].quantity = "-4".to_string(),
+                "new long lot" => {
+                    let mut long = short_lot(dec!(1));
+                    long.id = "new-long".to_string();
+                    long.open_activity_id = Some(cover.id.clone());
+                    long.original_quantity = "1".to_string();
+                    lots.push(long);
+                }
+                _ => unreachable!(),
+            }
+            let issues = incomplete_basis_trade_activities_from_data(
+                &accounts,
+                &[cover.clone()],
+                &HashMap::from([("business".to_string(), lots)]),
+                &HashMap::from([("business".to_string(), disposals)]),
+                &HashMap::new(),
+                None,
+            );
+            assert_eq!(issues.len(), 1, "{failure}");
+            assert_eq!(issues[0].activity_id.as_deref(), Some("short-cover"));
+        }
+    }
+
+    /// Accepts an ordinary sale whose activity has a disposal record.
     #[test]
     fn sell_with_matching_lot_disposal_is_not_reported() {
         let accounts = vec![health_account(
@@ -3213,16 +4506,16 @@ mod tests {
             TrackingMode::Transactions,
         )];
         let activities = vec![sell_activity("sell-aapl", "business", "aapl")];
-        let disposals = HashMap::from([(
-            "business".to_string(),
-            HashSet::from(["sell-aapl".to_string()]),
-        )]);
+        let mut disposal = short_disposal(dec!(1), dec!(291.10598755), dec!(0));
+        disposal.disposal_activity_id = "sell-aapl".to_string();
+        let disposals = HashMap::from([("business".to_string(), vec![disposal])]);
         let assets = HashMap::from([("aapl".to_string(), health_asset("aapl"))]);
 
         let issues = missing_lot_disposal_sells_from_data(
             &accounts,
             &activities,
             &disposals,
+            &HashMap::new(),
             &assets,
             Some("America/Toronto"),
         );
@@ -3230,6 +4523,7 @@ mod tests {
         assert!(issues.is_empty());
     }
 
+    /// Preserves an unmatched sale warning and its user-local activity date.
     #[test]
     fn sell_without_lot_disposal_is_reported_with_local_date() {
         let accounts = vec![health_account(
@@ -3238,13 +4532,14 @@ mod tests {
             TrackingMode::Transactions,
         )];
         let activities = vec![sell_activity("sell-aapl", "business", "aapl")];
-        let disposals = HashMap::from([("business".to_string(), HashSet::new())]);
+        let disposals = HashMap::from([("business".to_string(), Vec::new())]);
         let assets = HashMap::from([("aapl".to_string(), health_asset("aapl"))]);
 
         let issues = missing_lot_disposal_sells_from_data(
             &accounts,
             &activities,
             &disposals,
+            &HashMap::new(),
             &assets,
             Some("America/Toronto"),
         );
@@ -3260,6 +4555,61 @@ mod tests {
             Some(chrono::NaiveDate::from_ymd_opt(2026, 6, 1).unwrap())
         );
         assert_eq!(issues[0].proceeds, Some(dec!(291.10598755)));
+    }
+
+    /// A WAC short-opening SELL that shares a timestamp with its BUY_TO_CLOSE
+    /// cover folds before the cover (via `activity_same_instant_rank`) even if
+    /// the cover was inserted first; health checks must agree and not flag it.
+    #[test]
+    fn same_instant_pooled_short_open_after_cover_created_at_is_not_flagged() {
+        let accounts = vec![health_account(
+            "business",
+            account_types::SECURITIES,
+            TrackingMode::Transactions,
+        )];
+        let day = chrono::DateTime::parse_from_rfc3339("2026-06-02T04:00:00Z")
+            .unwrap()
+            .with_timezone(&Utc);
+
+        let mut cover = buy_activity("1000-cover", "business", "aapl", Some(dec!(95)));
+        cover.subtype = Some(ACTIVITY_SUBTYPE_POSITION_CLOSE.to_string());
+        cover.quantity = Some(dec!(20));
+        cover.activity_date = day;
+        cover.created_at = chrono::DateTime::parse_from_rfc3339("2026-06-03T00:00:00.001Z")
+            .unwrap()
+            .with_timezone(&Utc);
+
+        let mut pooled_short_open = sell_activity("2000-short-open", "business", "aapl");
+        pooled_short_open.subtype = Some(ACTIVITY_SUBTYPE_POSITION_OPEN.to_string());
+        pooled_short_open.quantity = Some(dec!(10));
+        pooled_short_open.activity_date = day;
+        pooled_short_open.created_at =
+            chrono::DateTime::parse_from_rfc3339("2026-06-03T00:00:00.002Z")
+                .unwrap()
+                .with_timezone(&Utc);
+
+        // WAC pooled short lot (discarded individual opening link) relieved by `1000-cover`.
+        let mut lot = short_lot(dec!(0));
+        lot.open_activity_id = None;
+        lot.cost_basis_method = crate::accounts::CostBasisMethod::Wac.as_str().to_string();
+        lot.open_date = "2026-06-01".to_string();
+        let mut disposal = short_disposal(dec!(-20), dec!(2000), dec!(100));
+        disposal.disposal_activity_id = cover.id.clone();
+
+        let issues = missing_lot_disposal_sells_from_data(
+            &accounts,
+            &[cover, pooled_short_open],
+            &HashMap::from([("business".to_string(), vec![disposal])]),
+            &HashMap::from([("business".to_string(), vec![lot])]),
+            &HashMap::from([("aapl".to_string(), health_asset("aapl"))]),
+            Some("America/Toronto"),
+        );
+
+        assert!(
+            issues.is_empty(),
+            "expected pooled same-instant short open not to be flagged, got: {:?}",
+            issues
+        );
     }
 
     #[test]
@@ -3340,6 +4690,67 @@ mod tests {
 
         assert_eq!(status.total_count(), 0);
         assert_eq!(status.overall_severity, crate::health::Severity::Info);
+    }
+
+    #[test]
+    fn unknown_portfolio_totals_do_not_escalate_a_priced_subset() {
+        for total in [None, Some(100_000.0)] {
+            let ctx = HealthContext::new(HealthConfig::default(), "USD", total);
+            let mut issues = PriceStalenessCheck::new().analyze(
+                &[AssetHoldingInfo {
+                    asset_id: "priced".into(),
+                    symbol: "PRICED".into(),
+                    name: None,
+                    exchange_mic: None,
+                    market_value: 100_000.0,
+                    uses_market_pricing: true,
+                }],
+                &HashMap::new(),
+                &ctx,
+            );
+            issues.extend(QuoteSyncCheck::new().analyze(
+                &[QuoteSyncErrorInfo {
+                    asset_id: "priced".into(),
+                    symbol: "PRICED".into(),
+                    error_count: 6,
+                    last_error: None,
+                    market_value: 100_000.0,
+                    has_synced_before: true,
+                    turned_off_provider: None,
+                }],
+                &ctx,
+            ));
+            issues.extend(ClassificationCheck::new().analyze(
+                &[UnclassifiedAssetInfo {
+                    asset_id: "priced".into(),
+                    symbol: "PRICED".into(),
+                    name: None,
+                    market_value: 100_000.0,
+                    missing_taxonomy: "asset_class".into(),
+                }],
+                &ctx,
+            ));
+            issues.extend(FxIntegrityCheck::new().analyze(
+                &[FxPairInfo {
+                    pair_id: "CAD:USD".into(),
+                    from_currency: "CAD".into(),
+                    to_currency: "USD".into(),
+                    affected_mv: Some(100_000.0),
+                    latest_quote_time: None,
+                }],
+                &ctx,
+            ));
+            assert_eq!(issues.len(), 4);
+            for issue in issues {
+                assert_eq!(issue.affected_mv_pct, total.map(|_| 1.0));
+                assert_eq!(
+                    issue.severity == crate::health::Severity::Critical,
+                    total.is_some(),
+                    "{}",
+                    issue.title
+                );
+            }
+        }
     }
 
     #[tokio::test]
@@ -3458,7 +4869,9 @@ mod tests {
             .unwrap();
 
         assert_eq!(status.total_count(), 1);
+        assert!(status.dismissed_issues.is_empty());
         let issue = &status.issues[0];
+        let dismissed_id = issue.id.clone();
 
         // Dismiss the issue
         service
@@ -3488,5 +4901,203 @@ mod tests {
             .unwrap();
 
         assert_eq!(status.total_count(), 0);
+        assert!(status.issue_counts.is_empty());
+        assert_eq!(status.overall_severity, crate::health::Severity::Info);
+        // The dismissed issue is still reported, apart, so it can be restored.
+        assert_eq!(status.dismissed_issues.len(), 1);
+        assert_eq!(status.dismissed_issues[0].id, dismissed_id);
+
+        service.restore_issue(&dismissed_id).await.unwrap();
+        let status = service
+            .run_checks_with_data(
+                "USD",
+                100_000.0,
+                &holdings,
+                &quote_times,
+                &[],
+                &[],
+                &[],
+                &[],
+                &[],
+                &None,
+                &[],
+                Some("UTC"),
+                None,
+                &[],
+            )
+            .await
+            .unwrap();
+
+        assert_eq!(status.total_count(), 1);
+        assert!(status.dismissed_issues.is_empty());
+    }
+
+    fn stale(asset_id: &str, days_stale: i64) -> StaleAssetInfo {
+        StaleAssetInfo {
+            asset_id: asset_id.to_string(),
+            name: Some(format!("{asset_id} name")),
+            valuation_date: NaiveDate::from_ymd_opt(2026, 1, 1).unwrap(),
+            days_stale,
+        }
+    }
+
+    fn manual_asset(id: &str, kind: AssetKind) -> Asset {
+        Asset {
+            kind,
+            quote_mode: QuoteMode::Manual,
+            instrument_type: None,
+            instrument_symbol: None,
+            instrument_exchange_mic: None,
+            ..health_asset(id)
+        }
+    }
+
+    /// Net worth that reports the given stale valuations, or fails without any.
+    struct StubNetWorth(Option<Vec<StaleAssetInfo>>);
+
+    #[async_trait]
+    impl NetWorthServiceTrait for StubNetWorth {
+        async fn get_net_worth(
+            &self,
+            date: NaiveDate,
+        ) -> Result<crate::portfolio::net_worth::NetWorthResponse> {
+            let stale_assets = self
+                .0
+                .clone()
+                .ok_or_else(|| crate::errors::Error::Asset("net worth unavailable".to_string()))?;
+            let mut response =
+                crate::portfolio::net_worth::NetWorthResponse::empty(date, "USD".to_string());
+            response.stale_assets = stale_assets;
+            Ok(response)
+        }
+
+        async fn get_net_worth_history(
+            &self,
+            _start_date: NaiveDate,
+            _end_date: NaiveDate,
+        ) -> Result<Vec<crate::portfolio::net_worth::NetWorthHistoryPoint>> {
+            Ok(Vec::new())
+        }
+    }
+
+    #[test]
+    fn stale_valuations_keep_only_manually_priced_assets() {
+        let assets = vec![
+            manual_asset("house", AssetKind::Property),
+            manual_asset("mortgage", AssetKind::Liability),
+            health_asset("aapl"),
+        ];
+        let kept = manually_valued(
+            vec![
+                stale("house", 120),
+                stale("aapl", 95),
+                stale("INVESTMENTS:acc-1", 100),
+                stale("mortgage", 200),
+                stale("deleted-asset", 300),
+            ],
+            &assets,
+        );
+
+        let ids: Vec<&str> = kept.iter().map(|v| v.asset_id.as_str()).collect();
+        assert_eq!(ids, vec!["house", "mortgage"]);
+    }
+
+    #[tokio::test]
+    async fn stale_valuations_need_a_working_net_worth_service() {
+        let today = NaiveDate::from_ymd_opt(2026, 6, 1).unwrap();
+        assert!(net_worth_stale_valuations(None, today).await.is_empty());
+
+        let failing = StubNetWorth(None);
+        assert!(net_worth_stale_valuations(Some(&failing), today)
+            .await
+            .is_empty());
+
+        let working = StubNetWorth(Some(vec![stale("house", 120)]));
+        let found = net_worth_stale_valuations(Some(&working), today).await;
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].asset_id, "house");
+    }
+
+    async fn stale_valuation_issues(
+        service: &HealthService,
+        stale_valuations: &[StaleAssetInfo],
+    ) -> Vec<HealthIssue> {
+        let generation = service.cache.read().await.generation;
+        service
+            .run_checks_with_stale_valuations(
+                generation,
+                "USD",
+                Some(0.0),
+                &[],
+                &HashMap::new(),
+                &[],
+                &[],
+                &[],
+                &[],
+                &[],
+                &None,
+                &[],
+                Some("UTC"),
+                None,
+                &[],
+                stale_valuations,
+                &[],
+            )
+            .await
+            .unwrap()
+            .issues
+            .into_iter()
+            .filter(|issue| issue.code.as_deref() == Some("price_manual_valuation_stale"))
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn stale_valuation_dismissal_holds_until_the_assets_change() {
+        let service = HealthService::new(Arc::new(MockDismissalStore::new()));
+
+        let issues = stale_valuation_issues(&service, &[stale("house", 120)]).await;
+        assert_eq!(issues.len(), 1);
+        let issue = &issues[0];
+        assert_eq!(issue.severity, crate::health::Severity::Warning);
+        assert_eq!(
+            issue.category,
+            crate::health::HealthCategory::PriceStaleness
+        );
+        service
+            .dismiss_issue(&issue.id, &issue.data_hash)
+            .await
+            .unwrap();
+
+        // Another day older is the same set of assets, so it stays dismissed.
+        assert!(stale_valuation_issues(&service, &[stale("house", 121)])
+            .await
+            .is_empty());
+
+        // A newly stale asset brings the issue back.
+        let issues =
+            stale_valuation_issues(&service, &[stale("house", 122), stale("car", 91)]).await;
+        assert_eq!(issues.len(), 1);
+        assert_eq!(issues[0].affected_count, 2);
+    }
+
+    #[tokio::test]
+    async fn stale_valuation_dismissal_ends_with_a_new_value() {
+        let service = HealthService::new(Arc::new(MockDismissalStore::new()));
+        let issues = stale_valuation_issues(&service, &[stale("house", 120)]).await;
+        service
+            .dismiss_issue(&issues[0].id, &issues[0].data_hash)
+            .await
+            .unwrap();
+
+        // The house gets a new value (no issue while it is fresh), and that
+        // value goes stale too. The earlier dismissal must not hide it.
+        assert!(stale_valuation_issues(&service, &[]).await.is_empty());
+        let restaled = StaleAssetInfo {
+            valuation_date: NaiveDate::from_ymd_opt(2026, 5, 1).unwrap(),
+            ..stale("house", 95)
+        };
+        let issues = stale_valuation_issues(&service, &[restaled]).await;
+        assert_eq!(issues.len(), 1);
+        assert_eq!(issues[0].affected_count, 1);
     }
 }

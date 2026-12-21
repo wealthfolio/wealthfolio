@@ -2,8 +2,10 @@ use std::collections::{HashMap, HashSet};
 
 use rust_decimal::prelude::ToPrimitive;
 use rust_decimal::Decimal;
-use wealthfolio_core::accounts::account_types;
-use wealthfolio_core::activities::Activity;
+use wealthfolio_core::accounts::{
+    account_types, is_liability_account_type, AccountRepositoryTrait,
+};
+use wealthfolio_core::activities::{Activity, ActivityRepositoryTrait, TransferPairResolution};
 use wealthfolio_core::portfolio::economic_events::ActivityEconomicsResolver;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -14,6 +16,10 @@ pub(crate) enum SpendingClassification {
     /// Money moved out to investing/savings — its own bucket, parallel to
     /// `Income`. Excluded from `spending_amount`; surfaced via `saving_amount`.
     Saving,
+    /// Money brought back from investing/savings — the mirror of `Saving`, so
+    /// net saving is `saving − from_savings`. Excluded from income and spending;
+    /// surfaced via `savings_withdrawal_amount`.
+    FromSavings,
     InternalTransfer,
     Ignored,
 }
@@ -42,6 +48,22 @@ impl SpendingClassification {
             _ => Decimal::ZERO,
         }
     }
+
+    /// Amount brought back from savings — mirrors `saving_amount`. Non-zero
+    /// only for `FromSavings`, so it never overlaps the other three amounts.
+    pub(crate) fn savings_withdrawal_amount(self, amount: Decimal) -> Decimal {
+        match self {
+            Self::FromSavings => amount,
+            _ => Decimal::ZERO,
+        }
+    }
+}
+
+/// Repository reads include restorable and staged rows. Filter before resolving
+/// transfer groups and selecting periods so these rows cannot affect either.
+pub(crate) fn posted_only(mut activities: Vec<Activity>) -> Vec<Activity> {
+    activities.retain(Activity::is_posted);
+    activities
 }
 
 /// Source-group ids whose transfer has BOTH legs inside the spending-account
@@ -68,27 +90,93 @@ pub(crate) fn within_spending_transfer_groups(acts: &[&Activity]) -> HashSet<Str
         .collect()
 }
 
+/// Neutral groups for totals and category buckets: moves within Spending, plus
+/// linked liability-to-liability balance transfers even across its boundary.
+/// Counterparts are context only; they must not expand the visible account set.
+pub(crate) fn neutral_transfer_groups(
+    acts: &[&Activity],
+    account_types: &HashMap<String, String>,
+    activity_repo: &dyn ActivityRepositoryTrait,
+    account_repo: &dyn AccountRepositoryTrait,
+) -> wealthfolio_core::Result<HashSet<String>> {
+    let mut neutral = within_spending_transfer_groups(acts);
+    let liability_groups: HashSet<String> = acts
+        .iter()
+        .filter(|a| matches!(a.effective_type(), "TRANSFER_IN" | "TRANSFER_OUT"))
+        .filter(|a| {
+            account_types
+                .get(&a.account_id)
+                .is_some_and(|kind| is_liability_account_type(kind))
+        })
+        .filter_map(|a| a.source_group_id.as_ref())
+        .filter(|group| !neutral.contains(*group))
+        .cloned()
+        .collect();
+    if liability_groups.is_empty() {
+        return Ok(neutral);
+    }
+
+    let mut counterparts = activity_repo
+        .get_activities_by_source_group_ids(&liability_groups.into_iter().collect::<Vec<_>>())?;
+    // The group lookup can reintroduce a voided leg from outside Spending.
+    counterparts.retain(Activity::is_posted);
+    let pairs = TransferPairResolution::from_activities(&counterparts);
+    let counterpart_account_ids: HashSet<String> = pairs
+        .pairs()
+        .iter()
+        .flat_map(|pair| [&pair.transfer_in.account_id, &pair.transfer_out.account_id])
+        .cloned()
+        .collect();
+    if counterpart_account_ids.is_empty() {
+        return Ok(neutral);
+    }
+    // No archive filter: archiving the other account does not turn debt into savings.
+    let liability_accounts: HashSet<String> = account_repo
+        .list(
+            None,
+            None,
+            Some(&counterpart_account_ids.into_iter().collect::<Vec<_>>()),
+        )?
+        .into_iter()
+        .filter(|account| is_liability_account_type(&account.account_type))
+        .map(|account| account.id)
+        .collect();
+    for pair in pairs.pairs() {
+        if liability_accounts.contains(&pair.transfer_in.account_id)
+            && liability_accounts.contains(&pair.transfer_out.account_id)
+        {
+            neutral.insert(pair.group_id.clone());
+        }
+    }
+    Ok(neutral)
+}
+
 /// Classify for spending TOTALS, with knowledge of which transfer groups are
-/// fully within the spending set. A linked transfer that *crosses out* of the
-/// spending world (counterpart is a non-spending/investing account → only one
-/// leg in the full spending context) classifies its `TRANSFER_OUT` leg, from a
-/// cash or card account, as `Saving` — its own bucket, like income. The inbound
-/// leg and all within-spending transfers stay neutral. Unlinked transfer-outs
-/// fall through to the plain classifier and can still be Spending.
+/// neutral within or across the spending set. Other linked transfers crossing
+/// the spending boundary (only one leg in the full spending context) classify
+/// their `TRANSFER_OUT` leg, from a
+/// cash or card account, as `Saving` — its own bucket, like income — and its
+/// `TRANSFER_IN` leg, money coming back into a cash or card account, as
+/// `FromSavings`, so a round trip nets to zero saving. Within-spending
+/// transfers and liability-to-liability balance transfers stay neutral. Unlinked
+/// transfers fall through to the plain classifier and can still be Spending or Income.
 pub(crate) fn classify_activity_for_aggregation(
     activity: &Activity,
     account_type: &str,
-    within_spending_groups: &HashSet<String>,
+    neutral_groups: &HashSet<String>,
 ) -> SpendingClassification {
     let activity_type = activity.effective_type();
     if matches!(activity_type, "TRANSFER_IN" | "TRANSFER_OUT") {
         if let Some(group) = activity.source_group_id.as_deref() {
-            if within_spending_groups.contains(group) {
+            if neutral_groups.contains(group) {
                 return SpendingClassification::InternalTransfer;
             }
             return match (account_type, activity_type) {
                 (account_types::CASH | account_types::CREDIT_CARD, "TRANSFER_OUT") => {
                     SpendingClassification::Saving
+                }
+                (account_types::CASH | account_types::CREDIT_CARD, "TRANSFER_IN") => {
+                    SpendingClassification::FromSavings
                 }
                 _ => SpendingClassification::InternalTransfer,
             };
@@ -261,6 +349,7 @@ mod tests {
         source_group_id: Option<&str>,
     ) -> Activity {
         Activity {
+            description: None,
             id: "activity-1".to_string(),
             account_id: "account-1".to_string(),
             asset_id: None,
@@ -473,12 +562,80 @@ mod tests {
         assert_eq!(c.saving_amount(Decimal::new(100, 0)), Decimal::new(100, 0));
         assert_eq!(c.spending_amount(Decimal::new(100, 0)), Decimal::ZERO);
         assert_eq!(c.income_amount(Decimal::new(100, 0)), Decimal::ZERO);
-        // The inbound leg of a cross-boundary transfer stays neutral.
-        let inn = activity("TRANSFER_IN", Some("pair-y"));
-        let within_in = within_spending_transfer_groups(&[&inn]);
         assert_eq!(
-            classify_activity_for_aggregation(&inn, account_types::CASH, &within_in),
-            SpendingClassification::InternalTransfer
+            c.savings_withdrawal_amount(Decimal::new(100, 0)),
+            Decimal::ZERO
+        );
+    }
+
+    #[test]
+    fn cross_boundary_transfer_in_is_from_savings_not_income() {
+        // Investing → spending: only the IN leg is in the spending set, so it is
+        // money brought back from savings. It offsets saving, and is neither
+        // income nor a spending refund.
+        let inn = activity("TRANSFER_IN", Some("pair-y"));
+        let within = within_spending_transfer_groups(&[&inn]);
+        assert!(within.is_empty());
+        for account_type in [account_types::CASH, account_types::CREDIT_CARD] {
+            let c = classify_activity_for_aggregation(&inn, account_type, &within);
+            assert_eq!(c, SpendingClassification::FromSavings, "{account_type}");
+            assert_eq!(
+                c.savings_withdrawal_amount(Decimal::new(100, 0)),
+                Decimal::new(100, 0)
+            );
+            assert_eq!(c.saving_amount(Decimal::new(100, 0)), Decimal::ZERO);
+            assert_eq!(c.income_amount(Decimal::new(100, 0)), Decimal::ZERO);
+            assert_eq!(c.spending_amount(Decimal::new(100, 0)), Decimal::ZERO);
+        }
+    }
+
+    #[test]
+    fn cross_boundary_legs_on_non_spending_accounts_stay_neutral() {
+        // Only cash and card legs move spending totals; a leg on any other
+        // account type that reaches the classifier is neutral either way.
+        for activity_type in ["TRANSFER_IN", "TRANSFER_OUT"] {
+            let leg = activity(activity_type, Some("pair-securities"));
+            let within = within_spending_transfer_groups(&[&leg]);
+            assert_eq!(
+                classify_activity_for_aggregation(&leg, account_types::SECURITIES, &within),
+                SpendingClassification::InternalTransfer,
+                "{activity_type}"
+            );
+        }
+    }
+
+    #[test]
+    fn within_spending_transfer_in_stays_neutral() {
+        let out = activity("TRANSFER_OUT", Some("pair-in"));
+        let inn = activity("TRANSFER_IN", Some("pair-in"));
+        let within = within_spending_transfer_groups(&[&out, &inn]);
+        for account_type in [account_types::CASH, account_types::CREDIT_CARD] {
+            let c = classify_activity_for_aggregation(&inn, account_type, &within);
+            assert_eq!(
+                c,
+                SpendingClassification::InternalTransfer,
+                "{account_type}"
+            );
+            assert_eq!(
+                c.savings_withdrawal_amount(Decimal::new(100, 0)),
+                Decimal::ZERO
+            );
+        }
+    }
+
+    #[test]
+    fn unlinked_transfer_in_is_unchanged_by_from_savings() {
+        // Without a link nothing says where the money came from: a cash
+        // account's transfer in stays income, a card's stays a payment.
+        let inn = activity("TRANSFER_IN", None);
+        let none = HashSet::new();
+        assert_eq!(
+            classify_activity_for_aggregation(&inn, account_types::CASH, &none),
+            SpendingClassification::Income
+        );
+        assert_eq!(
+            classify_activity_for_aggregation(&inn, account_types::CREDIT_CARD, &none),
+            SpendingClassification::Ignored
         );
     }
 
@@ -570,5 +727,45 @@ mod tests {
             ),
             SpendingClassification::InternalTransfer
         );
+        // The plain classifier, which budgets, daily series and events use,
+        // has no transfer context: a linked transfer back in stays neutral.
+        assert_eq!(
+            classify_activity(
+                &activity("TRANSFER_IN", Some("pair-1")),
+                account_types::CASH
+            ),
+            SpendingClassification::InternalTransfer
+        );
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig::with_cases(100))]
+
+        #[test]
+        fn classification_amounts_never_overlap(
+            variant in 0usize..7,
+            minor in 1i64..10_000_000,
+        ) {
+            let classification = [
+                SpendingClassification::Income,
+                SpendingClassification::Expense,
+                SpendingClassification::ExpenseRefund,
+                SpendingClassification::Saving,
+                SpendingClassification::FromSavings,
+                SpendingClassification::InternalTransfer,
+                SpendingClassification::Ignored,
+            ][variant];
+            let amount = Decimal::new(minor, 2);
+            let non_zero = [
+                classification.income_amount(amount),
+                classification.spending_amount(amount),
+                classification.saving_amount(amount),
+                classification.savings_withdrawal_amount(amount),
+            ]
+            .into_iter()
+            .filter(|value| !value.is_zero())
+            .count();
+            prop_assert!(non_zero <= 1, "{classification:?} fills {non_zero} buckets");
+        }
     }
 }

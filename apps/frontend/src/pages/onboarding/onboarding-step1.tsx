@@ -1,3 +1,4 @@
+import { ExternalLink } from "@/components/external-link";
 import { Card } from "@wealthfolio/ui/components/ui/card";
 import { Icons } from "@wealthfolio/ui/components/ui/icons";
 import React from "react";
@@ -12,8 +13,8 @@ export const OnboardingStep1: React.FC = () => {
       </div>
 
       <div className="mx-auto grid gap-5 px-2 md:grid-cols-2 md:gap-6 md:px-4 lg:gap-8">
-        <Card className="border-border/50 from-card to-card/80 hover:border-primary/50 bg-linear-to-br group relative flex flex-col overflow-hidden border-2 p-5 transition-all duration-300 hover:shadow-lg md:p-6">
-          <div className="bg-linear-to-br absolute inset-0 from-green-500/5 to-transparent opacity-0 transition-opacity duration-300 group-hover:opacity-100" />
+        <Card className="border-border/50 from-card to-card/80 hover:border-primary/50 group relative flex flex-col overflow-hidden border-2 bg-linear-to-br p-5 transition-all duration-300 hover:shadow-lg md:p-6">
+          <div className="absolute inset-0 bg-linear-to-br from-green-500/5 to-transparent opacity-0 transition-opacity duration-300 group-hover:opacity-100" />
 
           {/* Header */}
           <div className="relative mb-3 flex items-center gap-3">
@@ -72,8 +73,8 @@ export const OnboardingStep1: React.FC = () => {
           </div>
         </Card>
 
-        <Card className="border-border/50 from-card to-card/80 hover:border-primary/50 bg-linear-to-br group relative flex flex-col overflow-hidden border-2 p-5 transition-all duration-300 hover:shadow-lg md:p-6">
-          <div className="bg-linear-to-br absolute inset-0 from-blue-500/5 to-transparent opacity-0 transition-opacity duration-300 group-hover:opacity-100" />
+        <Card className="border-border/50 from-card to-card/80 hover:border-primary/50 group relative flex flex-col overflow-hidden border-2 bg-linear-to-br p-5 transition-all duration-300 hover:shadow-lg md:p-6">
+          <div className="absolute inset-0 bg-linear-to-br from-blue-500/5 to-transparent opacity-0 transition-opacity duration-300 group-hover:opacity-100" />
 
           {/* Header */}
           <div className="relative mb-3 flex items-center gap-3">
@@ -136,14 +137,14 @@ export const OnboardingStep1: React.FC = () => {
       <div className="text-center">
         <p className="text-muted-foreground text-xs">
           {t("onboarding:steps.chooseMode.footnote")}{" "}
-          <a
-            href="https://wealthfolio.app/docs/concepts/activity-types"
+          <ExternalLink
+            href="https://wealthfolio.app/docs/concepts/tracking-modes/"
             target="_blank"
             rel="noopener noreferrer"
             className="hover:text-foreground underline transition-colors"
           >
             {t("onboarding:steps.chooseMode.learnMore")}
-          </a>
+          </ExternalLink>
         </p>
       </div>
     </div>

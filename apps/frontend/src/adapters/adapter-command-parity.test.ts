@@ -3,7 +3,10 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { beforeEach, afterEach, describe, expect, it, vi } from "vitest";
 
-import { calculateRebalancePlan as calculateTauriRebalancePlan } from "./tauri";
+import {
+  calculateAllocationWorksheet,
+  generateCalculatedAdjustments as generateTauriCalculatedAdjustments,
+} from "./tauri";
 import { COMMANDS, invoke } from "./web/core";
 
 const { platformInvokeMock } = vi.hoisted(() => ({
@@ -120,39 +123,143 @@ function collectNamedReexports(
   return { hasStar, names };
 }
 
-describe("rebalance eligibility transport", () => {
-  it("canonicalizes the Tauri shared request before web transport", async () => {
+describe("calculated worksheet transport", () => {
+  it("previews a position total without assigning an account in either runtime", async () => {
     const mock = stubFetch({});
     platformInvokeMock
       .mockReset()
-      .mockImplementation((command, payload) => invoke(command, payload));
-
-    await calculateTauriRebalancePlan("target-1", 100, { type: "all" }, "cash_flow_only", [
-      "asset-z",
-      "asset-a",
-      "asset-z",
+      .mockImplementation((command: string, payload?: Record<string, unknown>) =>
+        invoke(command, payload),
+      );
+    await calculateAllocationWorksheet(
+      "target-1",
+      { trackedCashToUse: 1000, externalContribution: {} },
+      [
+        {
+          lineId: "position:vti:preview",
+          assetId: "vti",
+          direction: "increase",
+          inputMode: "amount",
+          value: 1000,
+        },
+      ],
+      ["acc-1", "acc-2"],
+      { type: "all" },
+    );
+    const { body } = lastCall(mock);
+    const request = JSON.parse(body as string) as { lines: unknown[] };
+    expect(request.lines).toEqual([
+      {
+        lineId: "position:vti:preview",
+        assetId: "vti",
+        direction: "increase",
+        inputMode: "amount",
+        value: 1000,
+      },
     ]);
+  });
+  it("keeps an empty eligible selection instead of dropping it", async () => {
+    // §4.1: selecting no eligible security is a valid state. Dropping the empty
+    // list would silently turn it into "every recorded security".
+    const mock = stubFetch({});
+    platformInvokeMock
+      .mockReset()
+      .mockImplementation((command: string, payload?: Record<string, unknown>) =>
+        invoke(command, payload),
+      );
+
+    await generateTauriCalculatedAdjustments(
+      "target-1",
+      "rebalance",
+      "current_holding_proportions",
+      { trackedCashToUse: 0, externalContribution: {} },
+      ["acc-1"],
+      { type: "all" },
+      [],
+    );
 
     const { body } = lastCall(mock);
     const parsed = JSON.parse(body as string) as { eligibleAssetIds?: unknown };
-    expect(parsed.eligibleAssetIds).toEqual(["asset-a", "asset-z"]);
+    expect(parsed.eligibleAssetIds).toEqual([]);
   });
 
-  it("omits the allowlist when no restriction is supplied", async () => {
+  it("sends external cash keyed by the account it would arrive in", async () => {
     const mock = stubFetch({});
-    await invoke("calculate_rebalance_plan", {
-      targetId: "target-1",
-      availableCash: 100,
-      filter: { type: "all" },
-      scenarioMode: "cash_flow_only",
-    });
+    platformInvokeMock
+      .mockReset()
+      .mockImplementation((command: string, payload?: Record<string, unknown>) =>
+        invoke(command, payload),
+      );
 
-    const { body } = lastCall(mock);
-    expect(JSON.parse(body as string)).not.toHaveProperty("eligibleAssetIds");
+    await generateTauriCalculatedAdjustments(
+      "target-1",
+      "invest_cash",
+      "current_holding_proportions",
+      { trackedCashToUse: 250, externalContribution: { "acc-1": 1000, "acc-2": 500 } },
+      ["acc-1", "acc-2"],
+      { type: "all" },
+    );
+
+    const parsed = JSON.parse(lastCall(mock).body as string) as {
+      cash: unknown;
+      selectedAccountIds?: unknown;
+      eligibleAssetIds?: unknown;
+    };
+    expect(parsed.cash).toEqual({
+      trackedCashToUse: 250,
+      externalContribution: { "acc-1": 1000, "acc-2": 500 },
+    });
+    expect(parsed.selectedAccountIds).toEqual(["acc-1", "acc-2"]);
+    expect(parsed).not.toHaveProperty("eligibleAssetIds");
   });
 });
 
 describe("adapter command parity", () => {
+  it("routes detailed rule reruns without changing the numeric legacy response", async () => {
+    const summary = { matched: 1, changed: 0, incompatible: 1 };
+    const mock = stubFetch(summary);
+    expect(
+      await invoke("rerun_categorization_rules_detailed", { onlyUncategorized: false }),
+    ).toEqual(summary);
+    expect(lastCall(mock)).toEqual({
+      url: "/api/v1/spending/rules/rerun/detailed",
+      method: "POST",
+      body: JSON.stringify({ onlyUncategorized: false }),
+    });
+
+    stubFetch(1);
+    expect(await invoke("rerun_categorization_rules", { onlyUncategorized: true })).toBe(1);
+  });
+
+  it("reads several payees' matching in one request", async () => {
+    const mock = stubFetch({});
+    await invoke("get_payees_matching", { ids: ["payee/one", "payee-two"] });
+    expect(lastCall(mock)).toEqual({
+      url: "/api/v1/spending/payees/matching",
+      method: "POST",
+      body: JSON.stringify({ ids: ["payee/one", "payee-two"] }),
+    });
+  });
+
+  it("links and unlinks a liability through the server's link-liability route", async () => {
+    const url = "/api/v1/alternative-assets/loan%2Fone/link-liability";
+
+    const link = stubFetch(null);
+    await invoke("link_liability", {
+      liabilityId: "loan/one",
+      request: { targetAssetId: "home" },
+    });
+    expect(lastCall(link)).toEqual({
+      url,
+      method: "POST",
+      body: JSON.stringify({ targetAssetId: "home" }),
+    });
+
+    const unlink = stubFetch(null);
+    await invoke("unlink_liability", { liabilityId: "loan/one" });
+    expect(lastCall(unlink)).toMatchObject({ url, method: "DELETE" });
+  });
+
   it("registers every command reachable from the web adapter", () => {
     const files = [
       ...collectSourceFiles(path.join(frontendSrcDir, "adapters/shared")),
@@ -250,6 +357,25 @@ describe("adapter command parity", () => {
     });
   });
 
+  it("routes realized sales with the scope and both period bounds", async () => {
+    const fetchMock = stubFetch({ currency: "USD", sales: [] });
+
+    await invoke("get_realized_sales", {
+      filter: { type: "portfolio", portfolioId: "retirement" },
+      startDate: "2025-12-08",
+      endDate: "2026-12-08",
+    });
+
+    const { url, method, body } = lastCall(fetchMock);
+    expect(url).toBe("/api/v1/performance/realized-sales");
+    expect(method).toBe("POST");
+    expect(JSON.parse(body as string)).toEqual({
+      filter: { type: "portfolio", portfolioId: "retirement" },
+      startDate: "2025-12-08",
+      endDate: "2026-12-08",
+    });
+  });
+
   it("routes historical exchange-rate batches with the request payload", async () => {
     const response = new Response(JSON.stringify([]), {
       status: 200,
@@ -318,6 +444,31 @@ describe("cloud backup capture transport", () => {
     expect(new Headers(mock.mock.calls[0][1]!.headers).get("Content-Type")).toBe(
       "application/json",
     );
+  });
+});
+
+describe("asset-holdings scope routing", () => {
+  it("keeps legacy asset reads on the existing GET endpoint", async () => {
+    const mock = stubFetch();
+    await invoke("get_asset_holdings", { assetId: "asset/one" });
+    const { url, method } = lastCall(mock);
+    expect(url).toBe("/api/v1/holdings/by-asset?assetId=asset%2Fone");
+    expect(method).toBe("GET");
+  });
+
+  it.each([
+    { type: "all" },
+    { type: "account", accountId: "a" },
+    { type: "accounts", accountIds: ["a", "b"] },
+    { type: "portfolio", portfolioId: "pf" },
+  ])("sends scoped asset reads through one POST request: $type", async (filter) => {
+    const mock = stubFetch();
+    await invoke("get_asset_holdings", { assetId: "cash:USD", filter });
+    expect(mock).toHaveBeenCalledTimes(1);
+    const { url, method, body } = lastCall(mock);
+    expect(url).toBe("/api/v1/holdings/by-asset/query");
+    expect(method).toBe("POST");
+    expect(JSON.parse(body as string)).toEqual({ assetId: "cash:USD", filter });
   });
 });
 
@@ -636,5 +787,40 @@ describe("scope-based routing — performance filters", () => {
       endDate: "2026-01-31",
       profile: "summary",
     });
+  });
+});
+
+describe("agent token permission editing", () => {
+  it("uses PATCH with encoded ID and a scope-only request body", async () => {
+    const mock = stubFetch({ id: "key/1", scopes: ["holdings:read"] });
+    await invoke("update_agent_access_token_scopes", { id: "key/1", scopes: ["holdings:read"] });
+    const { url, method, body } = lastCall(mock);
+    expect(url).toBe("/api/v1/agent-access/tokens/key%2F1");
+    expect(method).toBe("PATCH");
+    expect(JSON.parse(body as string)).toEqual({ scopes: ["holdings:read"] });
+  });
+});
+
+describe("contribution limit details and exclusions", () => {
+  it("fetches details with an encoded limit ID", async () => {
+    const mock = stubFetch({});
+    await invoke("get_contribution_limit_details", { limitId: "limit/1" });
+    expect(lastCall(mock)).toMatchObject({
+      url: "/api/v1/limits/limit%2F1/details",
+      method: "GET",
+    });
+  });
+
+  it.each([true, false])("sends an exclusion update with excluded=%s", async (excluded) => {
+    const mock = stubFetch({});
+    await invoke("set_contribution_activity_excluded", {
+      limitId: "limit/1",
+      activityId: "activity/1",
+      excluded,
+    });
+    const { url, method, body } = lastCall(mock);
+    expect(url).toBe("/api/v1/limits/limit%2F1/activities/activity%2F1");
+    expect(method).toBe("PUT");
+    expect(JSON.parse(body as string)).toEqual({ excluded });
   });
 });

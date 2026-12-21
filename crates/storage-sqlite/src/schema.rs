@@ -51,6 +51,7 @@ diesel::table! {
         needs_review -> Integer,
         created_at -> Text,
         updated_at -> Text,
+        description -> Nullable<Text>,
     }
 }
 
@@ -152,19 +153,6 @@ diesel::table! {
 }
 
 diesel::table! {
-    asset_logos (asset_id) {
-        asset_id -> Text,
-        mime_type -> Text,
-        data -> Text,
-        sha256 -> Text,
-        width -> Integer,
-        height -> Integer,
-        created_at -> Text,
-        updated_at -> Text,
-    }
-}
-
-diesel::table! {
     brokers_sync_state (account_id, provider) {
         account_id -> Text,
         provider -> Text,
@@ -186,11 +174,13 @@ diesel::table! {
         contribution_year -> Integer,
         limit_amount -> Double,
         account_ids -> Nullable<Text>,
-        contribution_type -> Nullable<Text>,
         created_at -> Timestamp,
         updated_at -> Timestamp,
         start_date -> Nullable<Timestamp>,
         end_date -> Nullable<Timestamp>,
+        is_recurring -> Bool,
+        excluded_activity_ids -> Nullable<Text>,
+        contribution_type -> Nullable<Text>,
     }
 }
 
@@ -228,11 +218,34 @@ diesel::table! {
         net_contribution_base -> Text,
         external_inflow_base -> Text,
         external_outflow_base -> Text,
-        external_flow_source -> Text,
+        external_flow_source_base -> Text,
         performance_eligible_value_base -> Text,
-        value_status -> Text,
-        basis_status -> Text,
+        value_status_base -> Text,
+        basis_status_base -> Text,
         calculated_at -> Text,
+        external_inflow -> Nullable<Text>,
+        external_outflow -> Nullable<Text>,
+        external_flow_source -> Nullable<Text>,
+        value_status -> Nullable<Text>,
+        basis_status -> Nullable<Text>,
+        performance_net_contribution -> Nullable<Text>,
+        performance_cost_basis -> Nullable<Text>,
+    }
+}
+
+diesel::table! {
+    entity_images (id) {
+        id -> Text,
+        entity_type -> Text,
+        entity_id -> Text,
+        role -> Text,
+        mime_type -> Text,
+        data -> Text,
+        sha256 -> Text,
+        width -> Integer,
+        height -> Integer,
+        created_at -> Text,
+        updated_at -> Text,
     }
 }
 
@@ -299,6 +312,7 @@ diesel::table! {
         dirty_from -> Nullable<Text>,
         version -> BigInt,
         activity_issues -> Text,
+        failed_version -> Nullable<BigInt>,
     }
 }
 
@@ -317,6 +331,7 @@ diesel::table! {
         cash_total_account_currency -> Text,
         cash_total_base_currency -> Text,
         source -> Text,
+        base_currency -> Nullable<Text>,
     }
 }
 
@@ -362,6 +377,8 @@ diesel::table! {
         fx_rate_to_base -> Text,
         cost_basis_method -> Text,
         created_at -> Text,
+        proceeds_base_known -> Nullable<Bool>,
+        cost_basis_base_known -> Nullable<Bool>,
     }
 }
 
@@ -554,6 +571,18 @@ diesel::table! {
 }
 
 diesel::table! {
+    sync_pending_broker_patches (entity_id) {
+        entity_id -> Text,
+        event_id -> Text,
+        payload -> Text,
+        client_timestamp -> Text,
+        seq -> BigInt,
+        op -> Text,
+        created_at -> Text,
+    }
+}
+
+diesel::table! {
     sync_table_state (table_name) {
         table_name -> Text,
         enabled -> Integer,
@@ -610,6 +639,18 @@ diesel::table! {
     spending_activity_events (activity_id) {
         activity_id -> Text,
         event_id -> Text,
+        created_at -> Text,
+        updated_at -> Text,
+    }
+}
+
+diesel::table! {
+    spending_activity_payees (activity_id) {
+        activity_id -> Text,
+        payee_id -> Nullable<Text>,
+        imported_name -> Nullable<Text>,
+        source -> Text,
+        subscription_id -> Nullable<Text>,
         created_at -> Text,
         updated_at -> Text,
     }
@@ -674,6 +715,30 @@ diesel::table! {
         amount_op -> Nullable<Text>,
         amount_value -> Nullable<Text>,
         amount_value2 -> Nullable<Text>,
+        payee_id -> Nullable<Text>,
+        match_payee_id -> Nullable<Text>,
+    }
+}
+
+diesel::table! {
+    spending_payee_merges (source_id) {
+        source_id -> Text,
+        target_id -> Text,
+        created_at -> Text,
+        updated_at -> Text,
+    }
+}
+
+diesel::table! {
+    spending_payees (id) {
+        id -> Text,
+        name -> Text,
+        normalized_name -> Text,
+        brand_key -> Nullable<Text>,
+        icon -> Nullable<Text>,
+        color -> Nullable<Text>,
+        created_at -> Text,
+        updated_at -> Text,
     }
 }
 
@@ -683,6 +748,22 @@ diesel::table! {
         preset_rule_key -> Text,
         rule_id -> Text,
         deleted_at -> Text,
+    }
+}
+
+diesel::table! {
+    spending_subscriptions (id) {
+        id -> Text,
+        payee_id -> Text,
+        direction -> Text,
+        currency -> Text,
+        cadence -> Text,
+        anchor_date -> Text,
+        expected_amount -> Text,
+        status -> Text,
+        created_at -> Text,
+        updated_at -> Text,
+        varies -> Bool,
     }
 }
 
@@ -864,7 +945,6 @@ diesel::joinable!(activities -> import_runs (import_run_id));
 diesel::joinable!(ai_messages -> ai_threads (thread_id));
 diesel::joinable!(ai_thread_tags -> ai_threads (thread_id));
 diesel::joinable!(asset_taxonomy_assignments -> assets (asset_id));
-diesel::joinable!(asset_logos -> assets (asset_id));
 diesel::joinable!(brokers_sync_state -> accounts (account_id));
 diesel::joinable!(brokers_sync_state -> import_runs (last_run_id));
 diesel::joinable!(goals_allocation -> accounts (account_id));
@@ -885,6 +965,7 @@ diesel::joinable!(activity_taxonomy_assignments -> activities (activity_id));
 diesel::joinable!(activity_taxonomy_assignments -> taxonomies (taxonomy_id));
 diesel::joinable!(spending_activity_events -> activities (activity_id));
 diesel::joinable!(spending_activity_events -> spending_events (event_id));
+diesel::joinable!(spending_activity_payees -> activities (activity_id));
 diesel::joinable!(spending_activity_splits -> activities (activity_id));
 diesel::joinable!(spending_activity_splits -> taxonomies (taxonomy_id));
 diesel::joinable!(spending_events -> spending_event_types (event_type_id));
@@ -910,12 +991,12 @@ diesel::allow_tables_to_appear_in_same_query!(
     ai_threads,
     app_settings,
     asset_taxonomy_assignments,
-    asset_logos,
     assets,
     brokers_sync_state,
     contribution_limits,
     market_data_custom_providers,
     daily_account_valuation,
+    entity_images,
     goal_plans,
     goals,
     goals_allocation,
@@ -936,16 +1017,21 @@ diesel::allow_tables_to_appear_in_same_query!(
     sync_engine_state,
     sync_entity_metadata,
     sync_outbox,
+    sync_pending_broker_patches,
     sync_table_state,
     taxonomies,
     taxonomy_categories,
     activity_taxonomy_assignments,
     spending_activity_events,
+    spending_activity_payees,
     spending_activity_splits,
     spending_event_types,
     spending_events,
     spending_categorization_rules,
+    spending_payee_merges,
+    spending_payees,
     spending_preset_rule_deletions,
+    spending_subscriptions,
     budget_groups,
     budget_group_assignments,
     budget_targets,

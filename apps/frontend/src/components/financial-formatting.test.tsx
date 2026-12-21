@@ -1,5 +1,13 @@
+import { StarRatingDisplay } from "@wealthfolio/ui";
 import { render, screen } from "@testing-library/react";
-import { FormattingProvider, GainAmount, GainPercent } from "@wealthfolio/ui";
+import {
+  AmountDisplay,
+  DirectionProvider,
+  FormattingProvider,
+  GainAmount,
+  GainPercent,
+  stripBidiControls,
+} from "@wealthfolio/ui";
 import { describe, expect, it, vi } from "vitest";
 
 vi.mock("@number-flow/react", async () => {
@@ -17,6 +25,44 @@ vi.mock("@number-flow/react", async () => {
 });
 
 describe("localized financial components", () => {
+  it.each(["ltr", "rtl"] as const)(
+    "keeps four-digit Spanish amounts grouped before and after animation in %s",
+    async (direction) => {
+      const { container } = render(
+        <DirectionProvider direction={direction}>
+          <FormattingProvider locale="ES">
+            <AmountDisplay value={8765.43} currency="EUR" />
+            <GainAmount value={8765.43} currency="EUR" />
+            <GainPercent value={87.6543} animated />
+          </FormattingProvider>
+        </DirectionProvider>,
+      );
+      const expected = "8.765,43\u00a0€+8.765,43\u00a0€+8.765,43\u00a0%";
+      expect(stripBidiControls(container.textContent ?? "")).toBe(expected);
+
+      expect(await screen.findAllByTestId("animated-financial-value")).toHaveLength(2);
+      expect(stripBidiControls(container.textContent ?? "")).toBe(expected);
+    },
+  );
+
+  it("renders unknown money as unavailable and preserves an actual zero", () => {
+    const { rerender } = render(
+      <FormattingProvider locale="US">
+        <AmountDisplay value={null} currency="CAD" />
+        <GainAmount value={null} currency="CAD" />
+      </FormattingProvider>,
+    );
+    expect(screen.getAllByText("—")).toHaveLength(2);
+    expect(document.querySelector(".text-gain, .text-loss")).toBeNull();
+    rerender(
+      <FormattingProvider locale="US">
+        <AmountDisplay value={0} currency="USD" />
+        <GainAmount value={0} currency="USD" />
+      </FormattingProvider>,
+    );
+    expect(screen.queryByText("—")).not.toBeInTheDocument();
+    expect(screen.getAllByText("$0.00")).toHaveLength(2);
+  });
   it("preserves Wealthfolio quote-unit symbols in gain amounts", () => {
     render(
       <FormattingProvider locale="US" uiLocale="en">
@@ -97,11 +143,11 @@ describe("localized financial components", () => {
       );
       const gain = container.firstElementChild?.firstElementChild;
       expect(gain?.textContent?.replace(/[\u00a0\u202f]/g, " ")).toBe(expected);
-      expect(gain).toHaveClass(value > 0 ? "text-success" : "text-destructive");
+      expect(gain).toHaveClass(value > 0 ? "text-gain" : "text-loss");
 
       await screen.findByTestId("animated-financial-value");
       expect(gain?.textContent?.replace(/[\u00a0\u202f]/g, " ")).toBe(expected);
-      expect(gain).toHaveClass(value > 0 ? "text-success" : "text-destructive");
+      expect(gain).toHaveClass(value > 0 ? "text-gain" : "text-loss");
     },
   );
 
@@ -144,6 +190,47 @@ describe("localized financial components", () => {
     expect(gain).toHaveClass("text-foreground");
   });
 
+  it("keeps a gain amount with Arabic-Indic digits as text once animation loads", async () => {
+    render(
+      <FormattingProvider locale="ar-EG" timezone="UTC">
+        <GainAmount value={525.67} currency="USD" displayCurrency={false} />
+        <FormattingProvider locale="US">
+          <GainAmount value={8765.43} currency="USD" />
+        </FormattingProvider>
+      </FormattingProvider>,
+    );
+
+    // Only the US amount animates; the mock would draw both.
+    expect(await screen.findAllByTestId("animated-financial-value")).toHaveLength(1);
+    expect(screen.getByText(/٥٢٥٫٦٧/)).not.toHaveAttribute("data-testid");
+  });
+
+  it("keeps a negative Arabic gain's sign with its digits, away from the currency", async () => {
+    const { container } = render(
+      <FormattingProvider locale="ar-EG" timezone="UTC">
+        <GainAmount value={-525.67} currency="USD" />
+      </FormattingProvider>,
+    );
+
+    // jsdom has no text layout: left to right, the sign lands between digits and currency.
+    const shown = container.querySelector("[dir=rtl]");
+    expect(shown).toHaveTextContent(/٥٢٥٫٦٧/);
+    expect(shown?.querySelector("bdi")).toHaveTextContent(/\$$/);
+  });
+
+  it("keeps a gain amount's sign in front on a right-to-left page", async () => {
+    render(
+      <div dir="rtl">
+        <FormattingProvider locale="US" uiLocale="ar">
+          <GainAmount value={38793.32} currency="USD" />
+        </FormattingProvider>
+      </div>,
+    );
+    const animated = await screen.findByTestId("animated-financial-value");
+    expect(animated.closest("[dir]")).toHaveAttribute("dir", "ltr");
+    expect(animated).toHaveTextContent(/^\+\$38,793\.32$/);
+  });
+
   it("preserves locale percent spacing in the animated fallback", () => {
     const { container } = render(
       <FormattingProvider locale="FR" uiLocale="fr">
@@ -152,4 +239,14 @@ describe("localized financial components", () => {
     );
     expect(container.textContent).toMatch(/^\+12,50[\u00a0\u202f ]%$/);
   });
+});
+
+it("uses the selected region for shared rating values", () => {
+  render(
+    <FormattingProvider locale="ES">
+      <StarRatingDisplay rating={4.5} reviewCount={12000} />
+    </FormattingProvider>,
+  );
+  expect(screen.getByText("4,5")).toBeInTheDocument();
+  expect(screen.getByText(/12\.000 reviews/)).toBeInTheDocument();
 });

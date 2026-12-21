@@ -3,7 +3,6 @@ import {
   DatePickerInput,
   MoneyInput,
   QuantityInput,
-  useAmountFormatting,
   Spinner,
 } from "@wealthfolio/ui";
 import {
@@ -23,7 +22,7 @@ import { Label } from "@wealthfolio/ui/components/ui/label";
 import { ScrollArea } from "@wealthfolio/ui/components/ui/scroll-area";
 import { Skeleton } from "@wealthfolio/ui/components/ui/skeleton";
 import { format, parseISO } from "date-fns";
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Trans, useTranslation } from "react-i18next";
 import { toast } from "sonner";
 
@@ -35,11 +34,11 @@ import {
 } from "@/adapters";
 import { TickerAvatar } from "@/components/ticker-avatar";
 import TickerSearchInput from "@/components/ticker-search";
+import { useEffectOnChange } from "@/hooks/use-effect-on-change";
 import { getAssetIdFromSearchResult } from "@/lib/asset-utils";
 import { HoldingType } from "@/lib/constants";
 import { QueryKeys } from "@/lib/query-keys";
 import { Account, Holding, SymbolSearchResult } from "@/lib/types";
-import { cn } from "@/lib/utils";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 
 interface EditableHolding {
@@ -48,6 +47,10 @@ interface EditableHolding {
   name?: string;
   quantity: string;
   averageCost: string;
+  /** Total cost basis (shares × cost per share). */
+  totalCost: string;
+  /** How to reconcile the two cost fields when the share count changes. */
+  reconcileShares?: CostReconciler;
   currency: string;
   /** Exchange MIC code (e.g., "XNAS", "XTSE") for new holdings from search */
   exchangeMic?: string;
@@ -71,6 +74,48 @@ interface EditableCashBalance {
   amount: string;
 }
 
+type CostMath = (shares: number, value: number) => number;
+
+/** shares × cost-per-share = total cost. */
+const totalCostFrom: CostMath = (shares, averageCost) => shares * averageCost;
+
+/** total cost ÷ shares = cost-per-share. */
+const averageCostFrom: CostMath = (shares, totalCost) => totalCost / shares;
+
+/** 15 sig figs for state and persistence; inputs localize their own display. */
+const CANONICAL_DECIMAL = new Intl.NumberFormat("en-US", {
+  useGrouping: false,
+  maximumSignificantDigits: 15,
+});
+const formatCost = (value: number): string => CANONICAL_DECIMAL.format(value);
+
+/** Total ÷ shares can be far below the money default of 8 decimals; show more. */
+const AVERAGE_COST_DISPLAY_DECIMALS = 15;
+
+/** Blank clears the linked field; without a share count it returns null (leave it). */
+const deriveCostText = (sharesText: string, text: string, derive: CostMath): string | null => {
+  if (text === "") return "";
+  const shares = parseFloat(sharesText);
+  const value = parseFloat(text);
+  if (!Number.isFinite(shares) || shares <= 0 || !Number.isFinite(value)) return null;
+  return formatCost(derive(shares, value));
+};
+
+/** Recomputes the cost field the user did not edit last, from the one held. */
+type CostReconciler = (holding: EditableHolding) => EditableHolding;
+
+/** Cost per share was edited last: keep it and re-derive the total. */
+const recomputeTotalCost: CostReconciler = (holding) => {
+  const totalCost = deriveCostText(holding.quantity, holding.averageCost, totalCostFrom);
+  return totalCost === null ? holding : { ...holding, totalCost };
+};
+
+/** Total cost was edited last: keep it and re-derive the cost per share. */
+const recomputeAverageCost: CostReconciler = (holding) => {
+  const averageCost = deriveCostText(holding.quantity, holding.totalCost, averageCostFrom);
+  return averageCost === null ? holding : { ...holding, averageCost };
+};
+
 interface HoldingsEditModeProps {
   holdings: Holding[];
   account: Account;
@@ -87,7 +132,6 @@ export const HoldingsEditMode = ({
   onClose,
   existingSnapshotDate,
 }: HoldingsEditModeProps) => {
-  const amountFormatting = useAmountFormatting();
   const { t } = useTranslation();
   const queryClient = useQueryClient();
   const [isSaving, setIsSaving] = useState(false);
@@ -126,9 +170,10 @@ export const HoldingsEditMode = ({
       .filter((h) => h.holdingType?.toLowerCase() !== HoldingType.CASH)
       .map((h) => {
         let averageCost = "";
+        let totalCost = "";
         if (h.costBasis?.local && h.quantity > 0) {
-          const avgCostValue = h.costBasis.local / h.quantity;
-          averageCost = avgCostValue.toFixed(8).replace(/\.?0+$/, "");
+          averageCost = formatCost(h.costBasis.local / h.quantity);
+          totalCost = formatCost(h.costBasis.local);
         }
         return {
           assetId: h.instrument?.id ?? h.id,
@@ -136,6 +181,7 @@ export const HoldingsEditMode = ({
           name: h.instrument?.name ?? undefined,
           quantity: String(h.quantity),
           averageCost,
+          totalCost,
           currency: h.localCurrency,
           exchangeMic: h.instrument?.exchangeMic ?? undefined,
           instrumentType: h.instrument?.instrumentType ?? undefined,
@@ -168,7 +214,7 @@ export const HoldingsEditMode = ({
   const [cashBalances, setCashBalances] = useState<EditableCashBalance[]>(initialCashBalances);
 
   // Update editable holdings when snapshot holdings are loaded
-  useEffect(() => {
+  useEffectOnChange(() => {
     if (isEditingExistingSnapshot && snapshotHoldings) {
       setEditableHoldings(convertToEditableHoldings(snapshotHoldings));
       setCashBalances(convertToCashBalances(snapshotHoldings));
@@ -188,6 +234,7 @@ export const HoldingsEditMode = ({
       if (!original) return true;
       if (original.quantity !== holding.quantity) return true;
       if (original.averageCost !== holding.averageCost) return true;
+      if (original.totalCost !== holding.totalCost) return true;
     }
     if (cashBalances.length !== initialCashBalances.length) return true;
     for (const cash of cashBalances) {
@@ -201,16 +248,43 @@ export const HoldingsEditMode = ({
   const handleQuantityChange = useCallback((assetId: string, value: number | undefined) => {
     const quantity = value === undefined ? "" : String(value);
     setEditableHoldings((prev) =>
-      prev.map((h) => (h.assetId === assetId ? { ...h, quantity } : h)),
+      prev.map((h) =>
+        h.assetId === assetId ? (h.reconcileShares ?? recomputeTotalCost)({ ...h, quantity }) : h,
+      ),
     );
   }, []);
 
-  const handleAverageCostChange = useCallback((assetId: string, value: number | undefined) => {
-    const averageCost = value === undefined ? "" : String(value);
-    setEditableHoldings((prev) =>
-      prev.map((h) => (h.assetId === assetId ? { ...h, averageCost } : h)),
-    );
-  }, []);
+  const handleAverageCostChange = useCallback(
+    (assetId: string, value: number | undefined, isUserEdit?: boolean) => {
+      // Ignore echoed updates from the linked total-cost input.
+      if (!isUserEdit) return;
+      const averageCost = value === undefined ? "" : String(value);
+      setEditableHoldings((prev) =>
+        prev.map((h) =>
+          h.assetId === assetId
+            ? recomputeTotalCost({ ...h, averageCost, reconcileShares: recomputeTotalCost })
+            : h,
+        ),
+      );
+    },
+    [],
+  );
+
+  const handleTotalCostChange = useCallback(
+    (assetId: string, value: number | undefined, isUserEdit?: boolean) => {
+      // Ignore echoed updates from the linked average-cost input.
+      if (!isUserEdit) return;
+      const totalCost = value === undefined ? "" : String(value);
+      setEditableHoldings((prev) =>
+        prev.map((h) =>
+          h.assetId === assetId
+            ? recomputeAverageCost({ ...h, totalCost, reconcileShares: recomputeAverageCost })
+            : h,
+        ),
+      );
+    },
+    [],
+  );
 
   const handleCashAmountChange = useCallback((currency: string, value: number | undefined) => {
     const amount = value === undefined ? "" : String(value);
@@ -245,6 +319,7 @@ export const HoldingsEditMode = ({
         name: searchResult.longName || searchResult.shortName,
         quantity: "",
         averageCost: "",
+        totalCost: "",
         currency: searchResult.currency ?? account.currency,
         exchangeMic: canonicalExchangeMic,
         dataSource: searchResult.dataSource,
@@ -407,13 +482,6 @@ export const HoldingsEditMode = ({
     }
   }, [hasChanges, onClose]);
 
-  // Calculate total value for a holding
-  const getTotalValue = (holding: EditableHolding) => {
-    const qty = parseFloat(holding.quantity) || 0;
-    const cost = parseFloat(holding.averageCost) || 0;
-    return qty * cost;
-  };
-
   if (isLoading || (isEditingExistingSnapshot && isLoadingSnapshot)) {
     return (
       <div className="space-y-4 p-4">
@@ -449,11 +517,11 @@ export const HoldingsEditMode = ({
 
               {/* Table Header */}
               <div className="text-muted-foreground grid grid-cols-12 gap-2 border-b pb-2 text-xs font-medium">
-                <div className="col-span-5">{t("holdings:symbol")}</div>
-                <div className="col-span-2 text-end">{t("holdings:shares")}</div>
-                <div className="col-span-2 text-end">{t("holdings:avg_cost")}</div>
-                <div className="col-span-2 text-end">{t("holdings:total")}</div>
-                <div className="col-span-1"></div>
+                <div className="hidden sm:col-span-5 sm:block">{t("holdings:symbol")}</div>
+                <div className="col-span-4 text-end sm:col-span-2">{t("holdings:shares")}</div>
+                <div className="col-span-4 text-end sm:col-span-2">{t("holdings:avg_cost")}</div>
+                <div className="col-span-4 text-end sm:col-span-2">{t("holdings:total")}</div>
+                <div className="hidden sm:col-span-1 sm:block"></div>
               </div>
 
               {/* Holdings Rows */}
@@ -464,82 +532,90 @@ export const HoldingsEditMode = ({
                   </div>
                 ) : (
                   editableHoldings.map((holding) => {
-                    const totalValue = getTotalValue(holding);
                     return (
+                      // The divider sits on the wrapper so the row's hover can reach past its content.
                       <div
                         key={holding.assetId}
-                        className="border-border/50 hover:bg-muted/50 grid grid-cols-12 items-center gap-2 rounded-lg border-b py-2 transition-colors last:border-b-0"
+                        className="border-border/50 border-b last:border-b-0"
                       >
-                        {/* Symbol */}
-                        <div className="col-span-5">
-                          <div className="flex items-center gap-2">
-                            <TickerAvatar
-                              symbol={holding.symbol}
-                              exchangeMic={holding.exchangeMic}
-                              instrumentType={holding.instrumentType}
-                              assetId={holding.assetId}
-                              className="h-7 w-7 shrink-0"
-                            />
-                            <div className="min-w-0">
-                              <div className="truncate text-sm font-medium">{holding.symbol}</div>
-                              {holding.name && (
-                                <div className="text-muted-foreground truncate text-xs">
-                                  {holding.name}
-                                </div>
-                              )}
+                        <div className="hover:bg-muted/50 -mx-2 grid grid-cols-12 items-center gap-2 rounded-lg px-2 py-2 transition-colors">
+                          {/* Symbol: on a phone, above the three fields with Delete */}
+                          <div className="order-first col-span-10 sm:order-none sm:col-span-5">
+                            <div className="flex items-center gap-2">
+                              <TickerAvatar
+                                symbol={holding.symbol}
+                                exchangeMic={holding.exchangeMic}
+                                instrumentType={holding.instrumentType}
+                                assetId={holding.assetId}
+                                className="h-7 w-7 shrink-0"
+                              />
+                              <div className="min-w-0">
+                                <div className="truncate text-sm font-medium">{holding.symbol}</div>
+                                {holding.name && (
+                                  <div className="text-muted-foreground truncate text-xs">
+                                    {holding.name}
+                                  </div>
+                                )}
+                              </div>
                             </div>
                           </div>
-                        </div>
 
-                        {/* Shares */}
-                        <div className="col-span-2">
-                          <QuantityInput
-                            ref={(el) => {
-                              holdingSharesInputRefs.current[holding.assetId] = el;
-                            }}
-                            value={holding.quantity}
-                            onValueChange={(value) => handleQuantityChange(holding.assetId, value)}
-                            placeholder="0"
-                            className="h-8 text-sm"
-                          />
-                        </div>
+                          {/* Shares */}
+                          <div className="col-span-4 sm:col-span-2">
+                            <QuantityInput
+                              ref={(el) => {
+                                holdingSharesInputRefs.current[holding.assetId] = el;
+                              }}
+                              value={holding.quantity}
+                              onValueChange={(value) =>
+                                handleQuantityChange(holding.assetId, value)
+                              }
+                              placeholder="0"
+                              data-testid={`holding-shares-${holding.assetId}`}
+                              className="h-8 text-sm"
+                            />
+                          </div>
 
-                        {/* Avg Cost */}
-                        <div className="col-span-2">
-                          <MoneyInput
-                            aria-label={t("holdings:avg_cost")}
-                            value={holding.averageCost}
-                            onValueChange={(value) =>
-                              handleAverageCostChange(holding.assetId, value)
-                            }
-                            className="h-8 text-sm"
-                          />
-                        </div>
+                          {/* Avg Cost */}
+                          <div className="col-span-4 sm:col-span-2">
+                            <MoneyInput
+                              aria-label={t("holdings:avg_cost")}
+                              value={holding.averageCost}
+                              onValueChange={(value, isUserEdit) =>
+                                handleAverageCostChange(holding.assetId, value, isUserEdit)
+                              }
+                              maxDecimalPlaces={AVERAGE_COST_DISPLAY_DECIMALS}
+                              data-testid={`holding-average-cost-${holding.assetId}`}
+                              className="h-8 text-sm"
+                            />
+                          </div>
 
-                        {/* Total */}
-                        <div className="col-span-2 text-end">
-                          <span
-                            className={cn(
-                              "text-sm font-medium",
-                              totalValue > 0 ? "text-foreground" : "text-muted-foreground",
-                            )}
-                          >
-                            {amountFormatting.formatAmount(totalValue, holding.currency, false)}
-                          </span>
-                        </div>
+                          {/* Total cost */}
+                          <div className="col-span-4 sm:col-span-2">
+                            <MoneyInput
+                              aria-label={t("holdings:total")}
+                              value={holding.totalCost}
+                              onValueChange={(value, isUserEdit) =>
+                                handleTotalCostChange(holding.assetId, value, isUserEdit)
+                              }
+                              data-testid={`holding-total-cost-${holding.assetId}`}
+                              className="h-8 text-sm"
+                            />
+                          </div>
 
-                        {/* Delete */}
-                        <div className="col-span-1 flex justify-end">
-                          <Button
-                            type="button"
-                            variant="ghost"
-                            size="sm"
-                            onClick={() => handleRemoveHolding(holding.assetId)}
-                            aria-label={t("common:remove")}
-                            className="hover:bg-destructive-subtle hover:text-destructive-subtle-foreground h-7 w-7 p-0"
-                          >
-                            <Icons.Trash className="h-3.5 w-3.5" />
-                          </Button>
+                          {/* Delete */}
+                          <div className="order-first col-span-2 flex justify-end sm:order-none sm:col-span-1">
+                            <Button
+                              type="button"
+                              variant="ghost"
+                              size="sm"
+                              onClick={() => handleRemoveHolding(holding.assetId)}
+                              aria-label={t("common:remove")}
+                              className="hover:bg-destructive-subtle hover:text-destructive-subtle-foreground h-7 w-7 p-0"
+                            >
+                              <Icons.Trash className="h-3.5 w-3.5" />
+                            </Button>
+                          </div>
                         </div>
                       </div>
                     );
@@ -619,43 +695,43 @@ export const HoldingsEditMode = ({
                   </div>
                 ) : (
                   cashBalances.map((cash) => (
-                    <div
-                      key={cash.currency}
-                      className="border-border/50 hover:bg-muted/50 grid grid-cols-12 items-center gap-2 rounded-lg border-b py-2 transition-colors last:border-b-0"
-                    >
-                      {/* Currency */}
-                      <div className="col-span-6">
-                        <div className="flex items-center gap-2">
-                          <TickerAvatar symbol={`CASH:${cash.currency}`} className="size-7" />
-                          <span className="text-sm font-medium">{cash.currency}</span>
+                    // The divider sits on the wrapper so the row's hover can reach past its content.
+                    <div key={cash.currency} className="border-border/50 border-b last:border-b-0">
+                      <div className="hover:bg-muted/50 -mx-2 grid grid-cols-12 items-center gap-2 rounded-lg px-2 py-2 transition-colors">
+                        {/* Currency */}
+                        <div className="col-span-6">
+                          <div className="flex items-center gap-2">
+                            <TickerAvatar symbol={`CASH:${cash.currency}`} className="size-7" />
+                            <span className="text-sm font-medium">{cash.currency}</span>
+                          </div>
                         </div>
-                      </div>
 
-                      {/* Amount */}
-                      <div className="col-span-5">
-                        <MoneyInput
-                          aria-label={t("holdings:amount")}
-                          ref={(el) => {
-                            cashAmountInputRefs.current[cash.currency] = el;
-                          }}
-                          value={cash.amount}
-                          onValueChange={(value) => handleCashAmountChange(cash.currency, value)}
-                          className="h-8 text-sm"
-                        />
-                      </div>
+                        {/* Amount */}
+                        <div className="col-span-5">
+                          <MoneyInput
+                            aria-label={t("holdings:amount")}
+                            ref={(el) => {
+                              cashAmountInputRefs.current[cash.currency] = el;
+                            }}
+                            value={cash.amount}
+                            onValueChange={(value) => handleCashAmountChange(cash.currency, value)}
+                            className="h-8 text-sm"
+                          />
+                        </div>
 
-                      {/* Delete */}
-                      <div className="col-span-1 flex justify-end">
-                        <Button
-                          type="button"
-                          variant="ghost"
-                          size="sm"
-                          onClick={() => handleRemoveCashBalance(cash.currency)}
-                          aria-label={t("common:remove")}
-                          className="hover:bg-destructive-subtle hover:text-destructive-subtle-foreground h-7 w-7 p-0"
-                        >
-                          <Icons.Trash className="h-3.5 w-3.5" />
-                        </Button>
+                        {/* Delete */}
+                        <div className="col-span-1 flex justify-end">
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="sm"
+                            onClick={() => handleRemoveCashBalance(cash.currency)}
+                            aria-label={t("common:remove")}
+                            className="hover:bg-destructive-subtle hover:text-destructive-subtle-foreground h-7 w-7 p-0"
+                          >
+                            <Icons.Trash className="h-3.5 w-3.5" />
+                          </Button>
+                        </div>
                       </div>
                     </div>
                   ))

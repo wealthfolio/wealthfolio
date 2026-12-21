@@ -6,9 +6,12 @@ import type { InputHTMLAttributes, ReactNode } from "react";
 import { describe, expect, it, vi } from "vitest";
 import { ActivityMobileFilterSheet } from "./activity-mobile-filter-sheet";
 
+vi.mock("@/features/spending/components/date-range-filter", () => ({
+  DateRangeFilter: () => <div data-testid="date-range-filter" />,
+}));
+
 vi.mock("@wealthfolio/ui", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@wealthfolio/ui")>()),
-  Badge: ({ children }: { children: ReactNode }) => <span>{children}</span>,
   Button: ({
     children,
     onClick,
@@ -18,16 +21,8 @@ vi.mock("@wealthfolio/ui", async (importOriginal) => ({
     onClick?: () => void;
     className?: string;
   }) => <button onClick={onClick}>{children}</button>,
-  Calendar: () => <div data-testid="calendar" />,
-  Icons: {
-    PlusCircle: () => <span data-testid="plus-circle-icon" />,
-  },
   Input: (props: InputHTMLAttributes<HTMLInputElement>) => <input {...props} />,
-  Popover: ({ children }: { children: ReactNode }) => <div>{children}</div>,
-  PopoverContent: ({ children }: { children: ReactNode }) => <div>{children}</div>,
-  PopoverTrigger: ({ children }: { children: ReactNode }) => <>{children}</>,
   ScrollArea: ({ children }: { children: ReactNode }) => <div>{children}</div>,
-  Separator: () => <span data-testid="separator" />,
 }));
 
 vi.mock("@wealthfolio/ui/components/ui/button", () => ({
@@ -65,7 +60,6 @@ function account(id: string, name: string): Account {
     id,
     name,
     accountType: AccountType.SECURITIES,
-    balance: 0,
     currency: "USD",
     isDefault: false,
     isActive: true,
@@ -225,7 +219,7 @@ describe("ActivityMobileFilterSheet", () => {
       />,
     );
 
-    const pending = screen.getByRole("button", { name: "Pending Review" });
+    const pending = screen.getByRole("button", { name: "Needs Review" });
     expect(pending).toHaveAttribute("aria-pressed", "false");
 
     pending.focus();
@@ -253,7 +247,7 @@ describe("ActivityMobileFilterSheet", () => {
       />,
     );
 
-    expect(screen.getByRole("button", { name: "Pending Review" })).toHaveAttribute(
+    expect(screen.getByRole("button", { name: "Needs Review" })).toHaveAttribute(
       "aria-pressed",
       "true",
     );

@@ -1,7 +1,10 @@
 import type { HealthIssue } from "@/lib/types";
-import { render, screen } from "@/test/render";
+import { act, render, screen } from "@/test/render";
 import userEvent from "@testing-library/user-event";
 import React from "react";
+import i18n from "i18next";
+import frHealth from "@/i18n/locales/fr/health.json";
+import arHealth from "@/i18n/locales/ar/health.json";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { describe, expect, it, vi } from "vitest";
 import { IssueDetailSheet } from "./issue-detail-sheet";
@@ -89,6 +92,9 @@ function renderIssueSheet(issue: HealthIssue) {
               onDismiss={noop}
               onFix={noop}
               onRunFixAction={noop}
+              isDismissed={false}
+              onRestore={() => undefined}
+              isRestoring={false}
               isDismissing={false}
               isFixing={false}
             />
@@ -198,6 +204,47 @@ describe("IssueDetailSheet", () => {
     expect(screen.getByText(/Likely missing Transfer In/i)).toBeInTheDocument();
   });
 
+  it("wraps a long evidence row so its whole text can be read", () => {
+    const label = "QDE · Jul 16, 2026 · X4 early expiry → QDE260717C00100000 × 2 contracts";
+    renderIssueSheet({
+      ...baseIssue,
+      category: "DATA_CONSISTENCY",
+      diagnostics: [
+        {
+          ...diagnosticMeta,
+          code: "OPTION_EXPIRY_WITHOUT_CONTRACT",
+          title: "Expiries to link",
+          explanation: "Each row shows the contract the expiry moves to.",
+          evidence: [{ label: "Item", value: label }],
+          actions: [],
+        },
+      ],
+    });
+
+    expect(screen.getByText(label)).not.toHaveClass("truncate");
+  });
+
+  it("breaks a long unbroken evidence value inside its row", () => {
+    const value = "QDE260717C00100000QDE260717C00100000QDE260717C00100000";
+    renderIssueSheet({
+      ...baseIssue,
+      category: "DATA_CONSISTENCY",
+      diagnostics: [
+        {
+          ...diagnosticMeta,
+          code: "OPTION_EXPIRY_WITHOUT_CONTRACT",
+          title: "Expiries to link",
+          explanation: "Each row shows the contract the expiry moves to.",
+          entities: [{ id: "expiry-1", kind: value, label: "Expiry" }],
+          evidence: [],
+          actions: [],
+        },
+      ],
+    });
+
+    expect(screen.getByText(value)).toHaveClass("min-w-0", "break-words");
+  });
+
   it("serializes filtered activity navigation query params", () => {
     renderIssueSheet({
       ...baseIssue,
@@ -299,6 +346,121 @@ describe("IssueDetailSheet", () => {
     ],
   };
 
+  it("fills the primary diagnostic link beside an outline fix button", () => {
+    renderIssueSheet(diagnosticIssue);
+
+    expect(screen.getByRole("link", { name: /Review Transaction/i })).toHaveClass("bg-primary");
+    expect(screen.getByRole("button", { name: /Rebuild History/i })).toHaveAttribute(
+      "variant",
+      "outline",
+    );
+  });
+
+  it("keeps a secondary diagnostic link outlined", () => {
+    renderIssueSheet({
+      ...baseIssue,
+      id: "classification:legacy_migration:hash",
+      category: "CLASSIFICATION",
+      title: "Legacy classification data",
+      message: "Some assets still use legacy classifications.",
+      diagnostics: [
+        {
+          ...diagnosticMeta,
+          domain: "classification",
+          code: "LEGACY_CLASSIFICATION_MIGRATION",
+          title: "Legacy classification data",
+          explanation: "Migrate assets to the taxonomy system.",
+          evidence: [],
+          actions: [
+            {
+              primary: true,
+              kind: "fix",
+              id: "migrate_legacy_classifications",
+              label: "Migrate Classifications",
+              payload: null,
+            },
+            {
+              primary: false,
+              kind: "navigate",
+              route: "/settings/taxonomies",
+              query: { healthContext: "classification" },
+              label: "Review Classifications",
+            },
+          ],
+        },
+      ],
+    });
+
+    expect(screen.getByRole("link", { name: /View Classifications/i })).toHaveClass(
+      "bg-(--button-outline-bg)",
+    );
+  });
+
+  it("shows the date range of a diagnostic that covers several dates", () => {
+    const [diagnostic] = diagnosticIssue.diagnostics ?? [];
+    render(
+      <MemoryRouter>
+        <IssueDetailSheet
+          issue={{
+            ...diagnosticIssue,
+            diagnostics: [
+              {
+                ...diagnostic,
+                code: "INCOMPLETE_BASIS_SNAPSHOT",
+                title: "Missing cost basis",
+                evidence: [
+                  { label: "Asset", value: "FUND — Some Fund", route: "/holdings/asset_fund" },
+                  { label: "Date", value: "2026-06-01" },
+                ],
+                date: "2026-06-01",
+                dateRange: { start: "2026-06-01", end: "2026-06-15" },
+              },
+              {
+                ...diagnostic,
+                fingerprint: "single-date",
+                code: "INCOMPLETE_BASIS_SNAPSHOT",
+                title: "Missing cost basis",
+                evidence: [
+                  { label: "Asset", value: "ONCE — Other Fund", route: "/holdings/asset_once" },
+                  { label: "Date", value: "2026-06-08" },
+                ],
+                date: "2026-06-08",
+              },
+              {
+                ...diagnostic,
+                fingerprint: "span-without-date-row",
+                code: "INCOMPLETE_BASIS_SNAPSHOT",
+                title: "Missing cost basis",
+                evidence: [
+                  { label: "Asset", value: "BARE — No Date Row", route: "/holdings/asset_bare" },
+                ],
+                date: "2026-07-01",
+                dateRange: { start: "2026-07-01", end: "2026-07-20" },
+              },
+            ],
+          }}
+          open={true}
+          onOpenChange={noop}
+          onDismiss={noop}
+          onFix={noop}
+          onRunFixAction={noop}
+          isDismissed={false}
+          onRestore={noop}
+          isRestoring={false}
+          isDismissing={false}
+          isFixing={false}
+        />
+      </MemoryRouter>,
+    );
+
+    expect(screen.getByText("FUND — Some Fund")).toBeInTheDocument();
+    expect(screen.getByText("2026-06-01 – 2026-06-15")).toBeInTheDocument();
+    // A diagnostic with one date keeps showing that date.
+    expect(screen.getByText("2026-06-08")).toBeInTheDocument();
+    // The span does not depend on the evidence carrying a date row.
+    expect(screen.getByText("2026-07-01 – 2026-07-20")).toBeInTheDocument();
+  });
+
   it("renders a compact root cause with one deep-linked row per item, no technical labels", () => {
     render(
       <MemoryRouter>
@@ -309,6 +471,9 @@ describe("IssueDetailSheet", () => {
           onDismiss={noop}
           onFix={noop}
           onRunFixAction={noop}
+          isDismissed={false}
+          onRestore={() => undefined}
+          isRestoring={false}
           isDismissing={false}
           isFixing={false}
         />
@@ -435,6 +600,88 @@ describe("IssueDetailSheet", () => {
     expect(rrspUrl.searchParams.get("healthContext")).toBe("activity");
   });
 
+  it("keeps a one-section issue's action in the footer, below a long list", () => {
+    const legs = Array.from({ length: 41 }, (_, index) => ({
+      label: "Transaction",
+      value: `Transfer In · ${index + 1} USD`,
+      route: `/activities?id=leg-${index}`,
+    }));
+    renderIssueSheet({
+      ...baseIssue,
+      severity: "ERROR",
+      category: "DATA_CONSISTENCY",
+      title: "41 incomplete transfers detected",
+      navigateAction: { route: "/activities/transfers", label: "Match transfers" },
+      diagnostics: [
+        {
+          ...diagnosticMeta,
+          domain: "ledger",
+          code: "INVALID_TRANSFER_GROUP",
+          title: "Transfer needs review",
+          explanation: "This transfer is missing the other side of the move.",
+          evidence: legs,
+          actions: [
+            {
+              primary: true,
+              kind: "navigate",
+              route: "/activities/transfers",
+              label: "Match transfers",
+            },
+          ],
+        },
+      ],
+    });
+
+    const links = screen.getAllByRole("link", { name: /Match transfers/i });
+    expect(links).toHaveLength(1);
+    expect(links[0]).toHaveAttribute("href", "/activities/transfers");
+    expect(screen.getByTestId("scroll-area")).not.toContainElement(links[0]);
+  });
+
+  it("opens a one-asset row whose provider is off at the asset, with settings first", () => {
+    const assetRoute = "/holdings/119551?tab=quotes&healthContext=price";
+    renderIssueSheet({
+      ...baseIssue,
+      severity: "ERROR",
+      category: "PRICE_STALENESS",
+      code: "quote_sync_provider_off",
+      params: { count: 1, symbol: "119551", provider: "AMFI", providerId: "AMFI" },
+      title: "AMFI is turned off for 119551",
+      diagnostics: [
+        {
+          ...diagnosticMeta,
+          domain: "marketData",
+          code: "PREFERRED_PROVIDER_TURNED_OFF",
+          title: "AMFI is turned off",
+          explanation: "Price sync failed.",
+          evidence: [{ label: "119551", value: "1 failure(s)", route: assetRoute }],
+          actions: [
+            {
+              primary: true,
+              kind: "navigate",
+              route: "/settings/market-data",
+              query: { healthContext: "marketData" },
+              label: "Review Market Data",
+            },
+            {
+              primary: false,
+              kind: "fix",
+              id: "retry_sync",
+              label: "Retry Sync",
+              payload: ["119551"],
+            },
+          ],
+        },
+      ],
+    });
+
+    expect(screen.getByRole("link", { name: /119551/ })).toHaveAttribute("href", assetRoute);
+    const settings = screen.getByRole("link", { name: /View Market Data/i });
+    expect(settings).toHaveAttribute("href", "/settings/market-data?healthContext=marketData");
+    const retry = screen.getByRole("button", { name: /Retry Sync/i });
+    expect(settings.compareDocumentPosition(retry) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
   it("runs the primary fix action from the diagnostic action button", async () => {
     const user = userEvent.setup();
     const onRunFixAction = vi.fn();
@@ -470,6 +717,9 @@ describe("IssueDetailSheet", () => {
           onDismiss={noop}
           onFix={noop}
           onRunFixAction={onRunFixAction}
+          isDismissed={false}
+          onRestore={() => undefined}
+          isRestoring={false}
           isDismissing={false}
           isFixing={false}
         />
@@ -495,6 +745,9 @@ describe("IssueDetailSheet", () => {
           onDismiss={noop}
           onFix={noop}
           onRunFixAction={onRunFixAction}
+          isDismissed={false}
+          onRestore={() => undefined}
+          isRestoring={false}
           isDismissing={false}
           isFixing={false}
         />
@@ -512,14 +765,15 @@ describe("IssueDetailSheet", () => {
     renderIssueSheet({
       ...diagnosticIssue,
       title: "3 price dates need review",
-      message:
-        "Some trading days are missing exact market prices. If a date was a market holiday, dismiss this issue.",
+      code: "data_incomplete_valuation_value",
+      params: { count: 3 },
       diagnostics: [
         {
           ...diagnosticMeta,
           fingerprint: "aapl-2026-06-01",
           domain: "marketData",
           code: "MISSING_MARKET_QUOTE",
+          messageKey: "valuation_missing_market_quote",
           title: "No price found",
           explanation:
             "Wealthfolio is missing the exact market price for this holding on the affected date.",
@@ -548,6 +802,7 @@ describe("IssueDetailSheet", () => {
           fingerprint: "aapl-2026-06-02",
           domain: "marketData",
           code: "MISSING_MARKET_QUOTE",
+          messageKey: "valuation_missing_market_quote",
           title: "No price found",
           explanation:
             "Wealthfolio is missing the exact market price for this holding on the affected date.",
@@ -576,6 +831,7 @@ describe("IssueDetailSheet", () => {
           fingerprint: "msft-2026-06-02",
           domain: "marketData",
           code: "MISSING_MARKET_QUOTE",
+          messageKey: "valuation_missing_market_quote",
           title: "No price found",
           explanation:
             "Wealthfolio is missing the exact market price for this holding on the affected date.",
@@ -608,7 +864,13 @@ describe("IssueDetailSheet", () => {
     expect(screen.getByText(/1 missing trading day/i)).toBeInTheDocument();
     expect(screen.getByText("Prices by investment")).toBeInTheDocument();
     expect(screen.getByText(/2 investments/i)).toBeInTheDocument();
-    expect(screen.getAllByText(/holidays or non-trading days/i).length).toBeGreaterThan(0);
+    // Nothing was carried forward to these days: the issue's own explanation.
+    expect(
+      screen.getByText(
+        /a 0 can mean the symbol is wrong or the price is too small for the provider to report/,
+      ),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/carried-forward|holidays/i)).not.toBeInTheDocument();
     expect(screen.queryByText("About this issue")).not.toBeInTheDocument();
     expect(screen.queryByText("No price found")).not.toBeInTheDocument();
 
@@ -678,6 +940,9 @@ describe("IssueDetailSheet", () => {
           onDismiss={noop}
           onFix={noop}
           onRunFixAction={noop}
+          isDismissed={false}
+          onRestore={() => undefined}
+          isRestoring={false}
           isDismissing={false}
           isFixing={false}
         />
@@ -694,5 +959,199 @@ describe("IssueDetailSheet", () => {
     ).toBeInTheDocument();
     expect(screen.getByText("ALT — Private Fund")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /Rebuild History/i })).toBeInTheDocument();
+  });
+
+  it("keeps an asset whose name contains 'date' as its own row", () => {
+    renderIssueSheet({
+      ...baseIssue,
+      id: "manual_valuation:stale:hash",
+      category: "PRICE_STALENESS",
+      code: "price_manual_valuation_stale",
+      params: { count: 2, name: "Updated home", days: 90 },
+      title: "Valuations not updated for 2 assets",
+      message: "Some manually valued assets haven't been updated in over 90 days.",
+      affectedCount: 2,
+      navigateAction: undefined,
+      diagnostics: [
+        {
+          ...diagnosticMeta,
+          domain: "marketData",
+          code: "STALE_MANUAL_VALUATION",
+          title: "Valuation not updated",
+          explanation: "These values were entered by hand.",
+          evidence: [
+            {
+              label: "Updated home",
+              value: "last valued 2026-06-01 · 157 days ago",
+              route: "/holdings/home?tab=history",
+            },
+            {
+              label: "Car",
+              value: "last valued 2026-03-01 · 249 days ago",
+              route: "/holdings/car?tab=history",
+            },
+          ],
+          actions: [],
+        },
+      ],
+    });
+
+    expect(screen.getByText("Updated home")).toBeInTheDocument();
+    expect(screen.getByText("last valued 2026-06-01 · 157 days ago")).toBeInTheDocument();
+    expect(screen.getByText("Car")).toBeInTheDocument();
+  });
+});
+
+// Exercise the same evidence path the health service supplies, in both directions.
+describe("localized engine activity evidence", () => {
+  it.each([
+    ["fr", frHealth, "ltr"],
+    ["ar", arHealth, "rtl"],
+  ] as const)("shows the reason and activity ID in %s", async (language, catalog, direction) => {
+    i18n.addResourceBundle(language, "health", catalog);
+    const previousLanguage = i18n.language;
+    const previousDirection = document.documentElement.dir;
+    document.documentElement.dir = direction;
+    await i18n.changeLanguage(language);
+    try {
+      renderIssueSheet({
+        ...baseIssue,
+        id: "missing_activity_amount:hash",
+        code: "data_missing_activity_amount",
+        params: { count: 1 },
+        title: "Transaction has no amount",
+        message: "Review these transactions",
+        details: "raw English details",
+        diagnostics: [
+          {
+            ...diagnosticMeta,
+            code: "MISSING_ACTIVITY_AMOUNT",
+            messageKey: "issue:data_missing_activity_amount",
+            title: "Transaction has no amount",
+            explanation: "Review these transactions",
+            actions: [],
+            evidence: [
+              {
+                label: "Item",
+                value: "Brokerage — 2025-01-06",
+                route: "/activities?activity=fee-1&healthContext=activity",
+                activityIssue: {
+                  activityId: "fee-1",
+                  kind: "MISSING_AMOUNT",
+                  message: "raw English message",
+                  reason: { code: "MISSING_FINAL_CASH" },
+                },
+              },
+            ],
+          },
+        ],
+      });
+      expect(screen.getByText(catalog.activityReasons.missing_final_cash)).toBeInTheDocument();
+      expect(
+        screen.getByText(
+          (text) =>
+            text.replace(/\p{Bidi_Control}/gu, "") ===
+            catalog.activityReasons.activity_id.replace("{{id}}", "fee-1"),
+        ),
+      ).toBeInTheDocument();
+      expect(screen.queryByText("raw English message")).not.toBeInTheDocument();
+      expect(screen.queryByText("raw English details")).not.toBeInTheDocument();
+      expect(screen.queryByText("Transaction has no amount")).not.toBeInTheDocument();
+      expect(screen.queryByText("Review these transactions")).not.toBeInTheDocument();
+      expect(screen.getByRole("link", { name: /Brokerage/ })).toHaveAttribute(
+        "href",
+        "/activities?activity=fee-1&healthContext=activity",
+      );
+    } finally {
+      document.documentElement.dir = previousDirection;
+      await act(async () => i18n.changeLanguage(previousLanguage));
+    }
+  });
+});
+
+describe("localized ordinary diagnostic sections", () => {
+  const quoteIssue = (messageKey: string, title: string, explanation: string): HealthIssue => ({
+    ...baseIssue,
+    id: "quote_sync:warning:hash",
+    category: "PRICE_STALENESS",
+    code: "quote_sync_warning",
+    params: { count: 1, symbol: "AAPL" },
+    title: "Sync issues for AAPL",
+    message: "Some assets are having trouble syncing prices.",
+    navigateAction: undefined,
+    diagnostics: [
+      {
+        ...diagnosticMeta,
+        code: "QUOTE_SYNC_FAILED",
+        messageKey,
+        title,
+        explanation,
+        evidence: [{ label: "AAPL", value: "2 failures" }],
+        actions: [],
+      },
+    ],
+  });
+
+  it.each([
+    [
+      "invalid_symbol_or_provider",
+      "Problème de symbole ou de fournisseur",
+      frHealth.diagnostics.invalid_symbol_or_provider.explanation,
+    ],
+    [
+      "quote_sync_failed",
+      "Échec de la synchronisation des cours",
+      frHealth.diagnostics.quote_sync_failed.explanation,
+    ],
+  ])("renders French headings and explanations for %s", async (key, title, explanation) => {
+    i18n.addResourceBundle("fr", "health", frHealth);
+    const previous = i18n.language;
+    await i18n.changeLanguage("fr");
+    try {
+      renderIssueSheet(
+        quoteIssue(key, "English diagnostic heading", "English diagnostic explanation"),
+      );
+      expect(screen.getByText(title)).toBeInTheDocument();
+      expect(screen.getByText(explanation)).toBeInTheDocument();
+      expect(screen.queryByText("English diagnostic heading")).not.toBeInTheDocument();
+      expect(screen.queryByText("English diagnostic explanation")).not.toBeInTheDocument();
+    } finally {
+      await act(async () => i18n.changeLanguage(previous));
+    }
+  });
+
+  it("renders backend copy for an unknown key, even when the diagnostic code is known", async () => {
+    i18n.addResourceBundle("fr", "health", frHealth);
+    const previous = i18n.language;
+    await i18n.changeLanguage("fr");
+    try {
+      renderIssueSheet(quoteIssue("future_diagnostic", "Backend heading", "Backend explanation"));
+      expect(screen.getByText("Backend heading")).toBeInTheDocument();
+      expect(screen.getByText("Backend explanation")).toBeInTheDocument();
+    } finally {
+      await act(async () => i18n.changeLanguage(previous));
+    }
+  });
+
+  it("keeps different message keys separate and translates empty evidence rows", async () => {
+    i18n.addResourceBundle("fr", "health", frHealth);
+    const previous = i18n.language;
+    await i18n.changeLanguage("fr");
+    try {
+      const issue = quoteIssue("invalid_symbol_or_provider", "Raw heading", "Raw explanation");
+      const [first] = issue.diagnostics ?? [];
+      renderIssueSheet({
+        ...issue,
+        diagnostics: [
+          { ...first, evidence: [] },
+          { ...first, fingerprint: "second", messageKey: "quote_sync_failed", evidence: [] },
+        ],
+      });
+      expect(screen.getAllByText("Problème de symbole ou de fournisseur")).toHaveLength(2);
+      expect(screen.getAllByText("Échec de la synchronisation des cours")).toHaveLength(2);
+      expect(screen.queryByText("Raw heading")).not.toBeInTheDocument();
+    } finally {
+      await act(async () => i18n.changeLanguage(previous));
+    }
   });
 });

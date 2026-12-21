@@ -54,7 +54,10 @@ Highlights of the API:
   other custom formats, use `currencyLocale(currency)` as the locale.
 - `useNumberFormatting()` — `formatPercent`, `formatQuantity`, `formatDecimal`,
   `decimalSeparator`, `groupSeparator`, and locale-aware `parseNumber` for
-  inputs
+  inputs. `formatPercent` shortens percentages from 100,000% (`+219.6K%`, then
+  `+2.33E15%`); pass `{ full: true }` to write every digit, for example in a
+  tooltip or an accessible name (hosts newer than 3.14.0; older hosts always
+  write every digit)
 - `useDateFormatting()` — `formatDate`, `formatDateTime`, `formatTime`,
   calendar-date and range variants, and locale-aware `parseDate`
 - `useLocalizationSettings()` — the raw `{ locale, uiLocale, timezone }` if you
@@ -122,7 +125,10 @@ Behavior and rules:
   placeholders, and `_one` / `_other` plural suffixes driven by
   `t('holdings', { count })`. `$t()` nesting inside translation values is
   disabled, and language-resolution options (`lng`, `fallbackLng`) are ignored —
-  the host language always wins.
+  the host language always wins. As in the host, a right-to-left language
+  isolates values that contain left-to-right letters, so pass text that leaves
+  the screen (storage, clipboard, files) through `stripBidiControls` from
+  `@wealthfolio/ui` (3.11.0 or newer) first.
 - Components re-render automatically on language changes and on (late)
   `registerTranslations` calls, but registering in `enable()` before the first
   render avoids a flash of untranslated keys.

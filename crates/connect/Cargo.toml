@@ -6,6 +6,7 @@ edition.workspace = true
 [dependencies]
 wealthfolio-http = { workspace = true }
 wealthfolio-core = { workspace = true }
+wealthfolio-spending = { workspace = true }
 tokio = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
@@ -26,3 +27,6 @@ broker = []
 
 [lints]
 workspace = true
+
+[target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
+workspace-hack = { workspace = true }

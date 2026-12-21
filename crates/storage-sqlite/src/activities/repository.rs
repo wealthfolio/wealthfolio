@@ -3,7 +3,7 @@ use diesel::expression_methods::ExpressionMethods;
 use diesel::prelude::*;
 use diesel::r2d2::{ConnectionManager, Pool};
 use diesel::sql_query;
-use diesel::sql_types::{Bool, Integer, Nullable, Text};
+use diesel::sql_types::{Bool, Nullable, Text};
 use diesel::sqlite::Sqlite;
 use diesel::sqlite::SqliteConnection;
 use rust_decimal::Decimal;
@@ -18,10 +18,10 @@ use wealthfolio_core::activities::{
     import_type, is_cash_symbol, stored_type_override, type_override, violates_final_cash_floor,
     Activity, ActivityBulkIdentifierMapping, ActivityBulkMutationResult, ActivityDetails,
     ActivityFinalCashMigrationUpdate, ActivityFinalCashMigrationWriteResult,
-    ActivityRepositoryTrait, ActivitySearchResponse, ActivitySearchResponseMeta, ActivityUpdate,
-    ActivityUpsert, BulkUpsertResult, CashLedgerActivity, ImportMapping, ImportTemplate,
-    IncomeData, NewActivity, Sort, ACTIVITY_TYPE_TRANSFER_IN, ACTIVITY_TYPE_TRANSFER_OUT,
-    INCOME_ACTIVITY_TYPES, TRADING_ACTIVITY_TYPES,
+    ActivityRepositoryTrait, ActivitySearchResponse, ActivitySearchResponseMeta,
+    ActivitySplitEffect, ActivityUpdate, ActivityUpsert, BulkUpsertResult, CashLedgerActivity,
+    ImportMapping, ImportTemplate, IncomeData, NewActivity, Sort, ACTIVITY_TYPE_TRANSFER_IN,
+    ACTIVITY_TYPE_TRANSFER_OUT, INCOME_ACTIVITY_TYPES, TRADING_ACTIVITY_TYPES,
 };
 use wealthfolio_core::assets::{contract_multiplier_from_asset_metadata, InstrumentType};
 use wealthfolio_core::limits::ContributionActivity;
@@ -33,11 +33,13 @@ use super::model::{
 use crate::db::{get_connection, WriteHandle};
 use crate::errors::StorageError;
 use crate::schema::{
-    accounts, activities, assets, import_account_templates, import_runs, import_templates,
-    spending_activity_splits,
+    accounts, activities, activity_taxonomy_assignments, assets, import_account_templates,
+    import_runs, import_templates, spending_activity_splits,
 };
+use crate::spending::activity_assignments::ActivityTaxonomyAssignmentDB;
 use crate::spending::activity_splits::ActivitySplitDB;
 use crate::spending::activity_sync::should_sync_activity_local_id_outbox;
+use crate::spending::payees::{clear_transfer_payee_tx, imported_names, save_imported_name_tx};
 use crate::sync::broker_activity_patch::{
     apply_pending_broker_activity_user_patches_tx, broker_activity_identity,
     broker_activity_user_overlay_changed, broker_activity_user_patch_request,
@@ -47,11 +49,119 @@ use crate::utils::{chunk_for_sqlite, SQLITE_MAX_PARAMS_CHUNK};
 use async_trait::async_trait;
 use diesel::dsl::{max, min, sql};
 use num_traits::Zero;
+use sha2::{Digest, Sha256};
+use wealthfolio_spending::cash_activities::model::CashFlowBucket;
 
 /// Repository for managing activity data in the database
 pub struct ActivityRepository {
     pool: Arc<Pool<ConnectionManager<SqliteConnection>>>,
     writer: WriteHandle,
+}
+
+/// Shared physical deletion and outbox policy. Reviewed callers must name every
+/// row the existing source-group cascade would remove; validate before any write.
+fn delete_activity_rows_tx(
+    tx: &mut crate::db::write_actor::DbWriteTx<'_>,
+    delete_ids: &[String],
+    checked: bool,
+) -> Result<Vec<Activity>> {
+    if checked {
+        let expected: HashSet<&str> = delete_ids.iter().map(String::as_str).collect();
+        if expected.is_empty() || expected.len() != delete_ids.len() {
+            return Err(ActivityError::InvalidData(
+                "Deletion requires distinct activity ids".into(),
+            )
+            .into());
+        }
+        let rows = activities::table
+            .filter(activities::id.eq_any(delete_ids))
+            .select(ActivityDB::as_select())
+            .load::<ActivityDB>(tx.conn())
+            .map_err(StorageError::from)?;
+        if rows.len() != expected.len() {
+            return Err(ActivityError::InvalidData(
+                "Activity changed; prepare deletion again".into(),
+            )
+            .into());
+        }
+        let groups: HashSet<&str> = rows
+            .iter()
+            .filter_map(|row| row.source_group_id.as_deref())
+            .collect();
+        let grouped_ids = activities::table
+            .filter(activities::source_group_id.eq_any(groups))
+            .select(activities::id)
+            .load::<String>(tx.conn())
+            .map_err(StorageError::from)?;
+        if grouped_ids.iter().any(|id| !expected.contains(id.as_str())) {
+            return Err(ActivityError::InvalidData(
+                "Activity group contains unreviewed rows; prepare deletion again or void the activity instead"
+                    .into(),
+            )
+            .into());
+        }
+    }
+    let mut deleted = Vec::new();
+    let delete_id_set: std::collections::HashSet<&str> =
+        delete_ids.iter().map(|s| s.as_str()).collect();
+    let mut already_deleted: std::collections::HashSet<String> = std::collections::HashSet::new();
+
+    for delete_id in delete_ids {
+        if already_deleted.contains(delete_id) {
+            continue;
+        }
+        let activity_db = activities::table
+            .select(ActivityDB::as_select())
+            .find(delete_id)
+            .first::<ActivityDB>(tx.conn())
+            .map_err(StorageError::from)?;
+        if let Some(ref group_id) = activity_db.source_group_id.clone() {
+            let counterpart_ids: Vec<String> = activities::table
+                .filter(activities::source_group_id.eq(group_id))
+                .filter(activities::id.ne(delete_id))
+                .select(activities::id)
+                .load::<String>(tx.conn())
+                .map_err(StorageError::from)?;
+            for cid in counterpart_ids {
+                if already_deleted.contains(&cid) {
+                    continue;
+                }
+                if delete_id_set.contains(cid.as_str()) {
+                    // Explicitly in delete list — main loop will handle it
+                    continue;
+                }
+                let cp_db = activities::table
+                    .select(ActivityDB::as_select())
+                    .find(&cid)
+                    .first::<ActivityDB>(tx.conn())
+                    .map_err(StorageError::from)?;
+                diesel::delete(activities::table.filter(activities::id.eq(&cid)))
+                    .execute(tx.conn())
+                    .map_err(StorageError::from)?;
+                if should_sync_raw_activity_outbox(&cp_db) {
+                    tx.delete::<ActivityDB>(cid.clone());
+                }
+                deleted.push(Activity::from(cp_db));
+                already_deleted.insert(cid);
+            }
+        }
+        diesel::delete(activities::table.filter(activities::id.eq(delete_id)))
+            .execute(tx.conn())
+            .map_err(StorageError::from)?;
+        if should_sync_raw_activity_outbox(&activity_db) {
+            tx.delete::<ActivityDB>(delete_id.clone());
+        }
+        deleted.push(Activity::from(activity_db));
+        already_deleted.insert(delete_id.clone());
+    }
+    Ok(deleted)
+}
+
+fn apply_string_patch(existing: Option<String>, patch: Option<Option<String>>) -> Option<String> {
+    match patch {
+        None => existing,
+        Some(value) => value,
+    }
 }
 
 fn apply_decimal_patch(existing: Option<String>, patch: Option<Option<Decimal>>) -> Option<String> {
@@ -151,7 +261,9 @@ fn queue_activity_update_outbox(
     .is_some()
     {
         if broker_activity_user_overlay_changed(before, after) {
-            if let Some(request) = broker_activity_user_patch_request(after, provider_account_id)? {
+            if let Some(request) =
+                broker_activity_user_patch_request(before, after, provider_account_id)?
+            {
                 tx.queue_outbox(request);
             }
         }
@@ -162,14 +274,204 @@ fn queue_activity_update_outbox(
     Ok(())
 }
 
-fn activity_update_invalidates_spending_splits(before: &ActivityDB, after: &ActivityDB) -> bool {
+pub(crate) fn activity_update_invalidates_spending_splits(
+    before: &ActivityDB,
+    after: &ActivityDB,
+) -> bool {
     before.account_id != after.account_id
         || before.activity_type != after.activity_type
         || type_override(before.activity_type_override.as_deref())
             != type_override(after.activity_type_override.as_deref())
         || before.subtype != after.subtype
-        || before.amount != after.amount
+        || !same_decimal(before.amount.as_deref(), after.amount.as_deref())
         || before.source_group_id != after.source_group_id
+}
+
+/// Whether two stored numbers are the same: "60" and "60.00" are.
+pub(crate) fn same_decimal(before: Option<&str>, after: Option<&str>) -> bool {
+    match (before, after) {
+        (Some(before), Some(after)) => {
+            match (Decimal::from_str(before), Decimal::from_str(after)) {
+                (Ok(before), Ok(after)) => before == after,
+                _ => before == after,
+            }
+        }
+        (before, after) => before == after,
+    }
+}
+
+fn project_activity_update(
+    conn: &mut SqliteConnection,
+    existing: &ActivityDB,
+    update: &ActivityUpdate,
+) -> Result<ActivityDB> {
+    let existing_type = effective_activity_type(existing);
+    let was_transfer = matches!(
+        existing_type,
+        ACTIVITY_TYPE_TRANSFER_IN | ACTIVITY_TYPE_TRANSFER_OUT
+    );
+    if was_transfer
+        && update.activity_type != existing_type
+        && source_group_blocks_transfer_link(conn, existing.source_group_id.as_deref())?
+    {
+        return Err(ActivityError::InvalidData(
+            "Unlink the transfer pair before changing its activity type".into(),
+        )
+        .into());
+    }
+    let asset_patch_supplied = update.asset.is_some();
+    let subtype_patch = update.subtype.clone();
+    let existing_activity_type = existing.activity_type.clone();
+    let existing_activity_type_override = existing.activity_type_override.clone();
+    let provider_account_id = provider_account_id_for_broker_activity(conn, existing)?;
+    let existing = existing.clone();
+    let mut activity_to_update: ActivityDB = update.clone().into();
+    // Preserve fields from existing record that shouldn't be overwritten
+    let ActivityDB {
+        asset_id,
+        created_at,
+        fx_rate,
+        source_system,
+        source_record_id,
+        source_group_id,
+        idempotency_key,
+        import_run_id,
+        activity_type_override,
+        source_type,
+        subtype,
+        settlement_date,
+        metadata,
+        quantity,
+        unit_price,
+        amount,
+        fee,
+        tax,
+        status,
+        needs_review,
+        notes,
+        ..
+    } = existing;
+
+    activity_to_update.created_at = created_at;
+    if !asset_patch_supplied {
+        activity_to_update.asset_id = asset_id;
+    }
+    activity_to_update.notes = apply_string_patch(notes, update.notes.clone());
+    activity_to_update.quantity = apply_decimal_patch(quantity, update.quantity);
+    activity_to_update.unit_price = apply_decimal_patch(unit_price, update.unit_price);
+    activity_to_update.amount = apply_decimal_patch(amount, update.amount);
+    activity_to_update.fee = apply_decimal_patch(fee, update.fee);
+    activity_to_update.tax = apply_decimal_patch(tax, update.tax);
+    if update.status.is_none() {
+        activity_to_update.status = status;
+    }
+    activity_to_update.fx_rate = apply_decimal_patch(fx_rate, update.fx_rate);
+    activity_to_update.needs_review = update.needs_review.map(i32::from).unwrap_or(needs_review);
+    // Preserve source identity fields
+    if activity_to_update.source_system.is_none() {
+        activity_to_update.source_system = source_system;
+    }
+    if activity_to_update.source_record_id.is_none() {
+        activity_to_update.source_record_id = source_record_id;
+    }
+    if activity_to_update.source_group_id.is_none() {
+        activity_to_update.source_group_id = source_group_id;
+    }
+    if activity_to_update.idempotency_key.is_none() {
+        activity_to_update.idempotency_key = idempotency_key;
+    }
+    if activity_to_update.import_run_id.is_none() {
+        activity_to_update.import_run_id = import_run_id;
+    }
+    // Preserve classification fields
+    if type_override(activity_to_update.activity_type_override.as_deref()).is_none() {
+        activity_to_update.activity_type_override = activity_type_override;
+    }
+    if activity_to_update.source_type.is_none() {
+        activity_to_update.source_type = source_type;
+    }
+    activity_to_update.subtype = match subtype_patch {
+        Some(value) if value.trim().is_empty() => None,
+        Some(value) => Some(value),
+        None => subtype,
+    };
+    if activity_to_update.settlement_date.is_none() {
+        activity_to_update.settlement_date = settlement_date;
+    }
+    if activity_to_update.metadata.is_none() {
+        activity_to_update.metadata = metadata;
+    }
+    clear_invalid_source_group_for_external_transfer(conn, &mut activity_to_update)?;
+    preserve_source_classification(
+        &mut activity_to_update,
+        &existing_activity_type,
+        existing_activity_type_override.as_deref(),
+        provider_account_id.as_deref(),
+    );
+    activity_to_update.activity_type_override =
+        stored_type_override(activity_to_update.activity_type_override.as_deref());
+    if was_transfer
+        && matches!(
+            effective_activity_type(&activity_to_update),
+            "DEPOSIT" | "WITHDRAWAL" | "CREDIT"
+        )
+    {
+        activity_to_update.source_group_id = None;
+    }
+    Ok(activity_to_update)
+}
+
+fn split_effect(
+    conn: &mut SqliteConnection,
+    before: &ActivityDB,
+    after: &ActivityDB,
+) -> Result<ActivitySplitEffect> {
+    let splits = spending_activity_splits::table
+        .filter(spending_activity_splits::activity_id.eq(&before.id))
+        .order(spending_activity_splits::id.asc())
+        .select(ActivitySplitDB::as_select())
+        .load::<ActivitySplitDB>(conn)
+        .map_err(StorageError::from)?;
+    let assignments = activity_taxonomy_assignments::table
+        .filter(activity_taxonomy_assignments::activity_id.eq(&before.id))
+        .order(activity_taxonomy_assignments::id.asc())
+        .select(ActivityTaxonomyAssignmentDB::as_select())
+        .load::<ActivityTaxonomyAssignmentDB>(conn)
+        .map_err(StorageError::from)?;
+    let invalidates = activity_update_invalidates_spending_splits(before, after);
+    let hidden = invalidates && !splits.is_empty() && !assignments.is_empty();
+    let state = serde_json::to_vec(&(before, &splits, &assignments))
+        .map_err(|_| ActivityError::InvalidData("Unable to review split effects".into()))?;
+    Ok(ActivitySplitEffect {
+        activity_id: before.id.clone(),
+        removed_splits: if invalidates { splits.len() } else { 0 },
+        has_retained_category_assignment: hidden,
+        fingerprint: hex::encode(Sha256::digest(state)),
+    })
+}
+
+fn validate_split_review(
+    conn: &mut SqliteConnection,
+    before: &ActivityDB,
+    after: &ActivityDB,
+    update: &ActivityUpdate,
+) -> Result<()> {
+    if let Some(review) = &update.split_review {
+        let current = split_effect(conn, before, after)?;
+        if review
+            .iter()
+            .filter(|effect| effect.activity_id == before.id)
+            .count()
+            != 1
+            || !review.contains(&current)
+        {
+            return Err(ActivityError::InvalidData(
+                "Activity or allocations changed; review this edit again".into(),
+            )
+            .into());
+        }
+    }
+    Ok(())
 }
 
 fn clear_spending_splits_for_activity_tx(
@@ -202,11 +504,58 @@ fn clear_spending_splits_for_activity_tx(
     Ok(())
 }
 
-fn preserve_broker_base_type(
+/// A linked transfer is neither spending nor income, so its legs drop those
+/// categories. Savings categories stay: they label a transfer out of Spending.
+fn clear_cash_flow_categories_tx(
+    tx: &mut crate::db::write_actor::DbWriteTx<'_>,
+    activity_id: &str,
+) -> Result<()> {
+    let taxonomies: Vec<&str> = [CashFlowBucket::Spending, CashFlowBucket::Income]
+        .into_iter()
+        .filter_map(CashFlowBucket::taxonomy_id)
+        .collect();
+    let existing_ids = activity_taxonomy_assignments::table
+        .filter(activity_taxonomy_assignments::activity_id.eq(activity_id))
+        .filter(activity_taxonomy_assignments::taxonomy_id.eq_any(taxonomies))
+        .select(activity_taxonomy_assignments::id)
+        .load::<String>(tx.conn())
+        .map_err(StorageError::from)?;
+    if existing_ids.is_empty() {
+        return Ok(());
+    }
+
+    let should_sync = should_sync_activity_local_id_outbox(tx.conn(), activity_id)?;
+    diesel::delete(
+        activity_taxonomy_assignments::table
+            .filter(activity_taxonomy_assignments::id.eq_any(&existing_ids)),
+    )
+    .execute(tx.conn())
+    .map_err(StorageError::from)?;
+
+    if should_sync {
+        for id in existing_ids {
+            tx.delete::<ActivityTaxonomyAssignmentDB>(id);
+        }
+    }
+
+    Ok(())
+}
+
+fn preserve_source_classification(
     activity: &mut ActivityDB,
     existing_activity_type: &str,
+    existing_activity_type_override: Option<&str>,
     provider_account_id: Option<&str>,
 ) {
+    // Echoing the displayed type is not a reclassification. Keep both source
+    // facts intact, including legacy manual rows with a type override.
+    if activity.activity_type
+        == type_override(existing_activity_type_override).unwrap_or(existing_activity_type)
+    {
+        activity.activity_type = existing_activity_type.to_string();
+        activity.activity_type_override = existing_activity_type_override.map(str::to_string);
+        return;
+    }
     if broker_activity_identity(
         activity.source_system.as_deref(),
         provider_account_id,
@@ -214,6 +563,22 @@ fn preserve_broker_base_type(
     )
     .is_none()
     {
+        // Cash reclassification replaces a legacy override. Other edits keep
+        // their existing override semantics.
+        if matches!(
+            (
+                type_override(existing_activity_type_override).unwrap_or(existing_activity_type),
+                activity.activity_type.as_str(),
+            ),
+            ("WITHDRAWAL", ACTIVITY_TYPE_TRANSFER_OUT)
+                | (ACTIVITY_TYPE_TRANSFER_OUT, "WITHDRAWAL")
+                | ("DEPOSIT", ACTIVITY_TYPE_TRANSFER_IN)
+                | (ACTIVITY_TYPE_TRANSFER_IN, "DEPOSIT")
+                | ("CREDIT", ACTIVITY_TYPE_TRANSFER_IN)
+                | (ACTIVITY_TYPE_TRANSFER_IN, "CREDIT")
+        ) {
+            activity.activity_type_override = None;
+        }
         return;
     }
 
@@ -303,10 +668,7 @@ fn source_group_blocks_transfer_link(
     conn: &mut SqliteConnection,
     source_group_id: Option<&str>,
 ) -> Result<bool> {
-    let Some(group_id) = source_group_id
-        .map(str::trim)
-        .filter(|group_id| !group_id.is_empty())
-    else {
+    let Some(group_id) = source_group_id.filter(|group_id| !group_id.trim().is_empty()) else {
         return Ok(false);
     };
 
@@ -412,6 +774,94 @@ fn validate_link_transfer_asset_shape(
     }
 }
 
+fn load_transfer_unlink_pair(
+    conn: &mut SqliteConnection,
+    activity_a_id: &str,
+    activity_b_id: &str,
+) -> Result<(ActivityDB, ActivityDB)> {
+    if activity_a_id == activity_b_id {
+        return Err(
+            ActivityError::InvalidData("Cannot unlink an activity from itself".into()).into(),
+        );
+    }
+    let a = activities::table
+        .select(ActivityDB::as_select())
+        .find(activity_a_id)
+        .first::<ActivityDB>(conn)
+        .map_err(|e| Error::from(ActivityError::NotFound(e.to_string())))?;
+    let b = activities::table
+        .select(ActivityDB::as_select())
+        .find(activity_b_id)
+        .first::<ActivityDB>(conn)
+        .map_err(|e| Error::from(ActivityError::NotFound(e.to_string())))?;
+
+    let (transfer_in, transfer_out) =
+        match (effective_activity_type(&a), effective_activity_type(&b)) {
+            (ACTIVITY_TYPE_TRANSFER_IN, ACTIVITY_TYPE_TRANSFER_OUT) => (a, b),
+            (ACTIVITY_TYPE_TRANSFER_OUT, ACTIVITY_TYPE_TRANSFER_IN) => (b, a),
+            _ => {
+                return Err(Error::from(ActivityError::InvalidData(
+                    "Unlinking requires one TRANSFER_IN and one TRANSFER_OUT activity".to_string(),
+                )));
+            }
+        };
+
+    let Some(in_group_id) = transfer_in.source_group_id.clone() else {
+        return Err(Error::from(ActivityError::InvalidData(
+            "Both activities must already be linked".to_string(),
+        )));
+    };
+    let Some(out_group_id) = transfer_out.source_group_id.clone() else {
+        return Err(Error::from(ActivityError::InvalidData(
+            "Both activities must already be linked".to_string(),
+        )));
+    };
+    if in_group_id != out_group_id {
+        return Err(Error::from(ActivityError::InvalidData(
+            "Selected activities belong to different linked transfers".to_string(),
+        )));
+    }
+
+    Ok((transfer_in, transfer_out))
+}
+
+fn unlink_transfer_pair_tx(
+    tx: &mut crate::db::write_actor::DbWriteTx<'_>,
+    mut transfer_in: ActivityDB,
+    mut transfer_out: ActivityDB,
+) -> Result<(ActivityDB, ActivityDB)> {
+    let now = chrono::Utc::now().to_rfc3339();
+    transfer_in.source_group_id = None;
+    transfer_in.metadata = set_transfer_flow_external(transfer_in.metadata, true);
+    transfer_in.is_user_modified = 1;
+    transfer_in.updated_at = now.clone();
+    transfer_out.source_group_id = None;
+    transfer_out.metadata = set_transfer_flow_external(transfer_out.metadata, true);
+    transfer_out.is_user_modified = 1;
+    transfer_out.updated_at = now;
+
+    let updated_in = diesel::update(activities::table.find(&transfer_in.id))
+        .set((
+            activities::source_group_id.eq(None::<String>),
+            activities::metadata.eq(transfer_in.metadata.clone()),
+            activities::is_user_modified.eq(1),
+            activities::updated_at.eq(&transfer_in.updated_at),
+        ))
+        .get_result::<ActivityDB>(tx.conn())
+        .map_err(StorageError::from)?;
+    let updated_out = diesel::update(activities::table.find(&transfer_out.id))
+        .set((
+            activities::source_group_id.eq(None::<String>),
+            activities::metadata.eq(transfer_out.metadata.clone()),
+            activities::is_user_modified.eq(1),
+            activities::updated_at.eq(&transfer_out.updated_at),
+        ))
+        .get_result::<ActivityDB>(tx.conn())
+        .map_err(StorageError::from)?;
+
+    Ok((updated_in, updated_out))
+}
+
 // Inherent methods for ActivityRepository
 impl ActivityRepository {
     /// Creates a new ActivityRepository instance
@@ -437,6 +887,7 @@ impl ActivityRepository {
         date_to_utc_exclusive: Option<DateTime<Utc>>,
         instrument_type_filter: Option<Vec<String>>,
         activity_id_filter: Option<Vec<String>>,
+        include_archived: bool,
     ) -> Result<ActivitySearchResponse> {
         let mut conn = get_connection(&self.pool)?;
 
@@ -446,8 +897,11 @@ impl ActivityRepository {
             let mut query = activities::table
                 .inner_join(accounts::table.on(activities::account_id.eq(accounts::id)))
                 .left_join(assets::table.on(activities::asset_id.eq(assets::id.nullable())))
-                .filter(accounts::is_archived.eq(false))
                 .into_boxed();
+
+            if !include_archived {
+                query = query.filter(accounts::is_archived.eq(false));
+            }
 
             if let Some(ref activity_ids) = activity_id_filter {
                 query = query.filter(activities::id.eq_any(activity_ids));
@@ -467,7 +921,8 @@ impl ActivityRepository {
                         .or(assets::name.like(pattern.clone()))
                         .or(assets::display_code.like(pattern.clone()))
                         .or(activities::subtype.like(pattern.clone()))
-                        .or(activities::notes.like(pattern)),
+                        .or(activities::notes.like(pattern.clone()))
+                        .or(activities::description.like(pattern)),
                 );
             }
             if let Some(needs_review) = needs_review_filter {
@@ -589,15 +1044,21 @@ impl ActivityRepository {
                 ),
                 assets::metadata.nullable(),
                 assets::quote_ccy.nullable(),
+                activities::description,
             ))
             .limit(page_size)
             .offset(offset)
-            .load::<(ActivityDetailsDB, Option<String>, Option<String>)>(&mut conn)
+            .load::<(
+                ActivityDetailsDB,
+                Option<String>,
+                Option<String>,
+                Option<String>,
+            )>(&mut conn)
             .map_err(StorageError::from)?;
 
         let results: Vec<ActivityDetails> = results_db
             .into_iter()
-            .map(|(db, asset_metadata, asset_quote_ccy)| {
+            .map(|(db, asset_metadata, asset_quote_ccy, description)| {
                 let has_asset = db.asset_id.is_some();
                 let instrument_type = db
                     .instrument_type
@@ -608,6 +1069,8 @@ impl ActivityRepository {
                     .and_then(|value| serde_json::from_str(value).ok());
                 let mut activity = ActivityDetails::from(db);
                 activity.asset_quote_ccy = asset_quote_ccy;
+                activity.description =
+                    wealthfolio_core::activities::stored_description(description);
                 activity.asset_contract_multiplier = has_asset.then(|| {
                     contract_multiplier_from_asset_metadata(
                         instrument_type.as_ref(),
@@ -693,6 +1156,243 @@ fn assert_final_cash_floor(activity_db: &ActivityDB) -> Result<()> {
     Ok(())
 }
 
+fn link_transfer_activities_tx(
+    tx: &mut crate::db::write_actor::DbWriteTx<'_>,
+    activity_a_id: &str,
+    activity_b_id: &str,
+) -> Result<(Activity, Activity)> {
+    use wealthfolio_core::activities::{ACTIVITY_TYPE_TRANSFER_IN, ACTIVITY_TYPE_TRANSFER_OUT};
+
+    if activity_a_id == activity_b_id {
+        return Err(Error::from(ActivityError::InvalidData(
+            "Cannot link an activity to itself".to_string(),
+        )));
+    }
+
+    let a = activities::table
+        .select(ActivityDB::as_select())
+        .find(activity_a_id)
+        .first::<ActivityDB>(tx.conn())
+        .map_err(|e| Error::from(ActivityError::NotFound(e.to_string())))?;
+    let b = activities::table
+        .select(ActivityDB::as_select())
+        .find(activity_b_id)
+        .first::<ActivityDB>(tx.conn())
+        .map_err(|e| Error::from(ActivityError::NotFound(e.to_string())))?;
+
+    let (mut transfer_in, mut transfer_out) =
+        match (effective_activity_type(&a), effective_activity_type(&b)) {
+            (ACTIVITY_TYPE_TRANSFER_IN, ACTIVITY_TYPE_TRANSFER_OUT) => (a, b),
+            (ACTIVITY_TYPE_TRANSFER_OUT, ACTIVITY_TYPE_TRANSFER_IN) => (b, a),
+            _ => {
+                return Err(Error::from(ActivityError::InvalidData(
+                    "Linking requires one TRANSFER_IN and one TRANSFER_OUT activity".to_string(),
+                )));
+            }
+        };
+
+    let in_group_blocks =
+        source_group_blocks_transfer_link(tx.conn(), transfer_in.source_group_id.as_deref())?;
+    // Linking a pair already linked to each other repairs it: it keeps
+    // the group and clears an external marker left on either leg. Both
+    // legs store the same persisted group id, and that group is a valid
+    // pair, so it holds exactly these two.
+    let shared_group = transfer_in
+        .source_group_id
+        .clone()
+        .filter(|group_id| transfer_out.source_group_id.as_deref() == Some(group_id.as_str()));
+    let linked_to_each_other = in_group_blocks && shared_group.is_some();
+    if !linked_to_each_other
+        && (in_group_blocks
+            || source_group_blocks_transfer_link(
+                tx.conn(),
+                transfer_out.source_group_id.as_deref(),
+            )?)
+    {
+        return Err(Error::from(ActivityError::InvalidData(
+            "One or both activities are already linked to another transfer".to_string(),
+        )));
+    }
+    if transfer_in.account_id == transfer_out.account_id
+        && !is_same_account_cash_fx_conversion_db(&transfer_in, &transfer_out)
+    {
+        return Err(Error::from(ActivityError::InvalidData(
+            "Same-account transfer links must be cash FX conversions with different currencies"
+                .to_string(),
+        )));
+    }
+    validate_link_transfer_asset_shape(&transfer_in, &transfer_out)?;
+
+    let group_id = match shared_group {
+        Some(group_id) if linked_to_each_other => group_id,
+        _ => Uuid::new_v4().to_string(),
+    };
+    let now = chrono::Utc::now().to_rfc3339();
+
+    transfer_in.source_group_id = Some(group_id.clone());
+    transfer_in.metadata = set_transfer_flow_external(transfer_in.metadata, false);
+    transfer_in.is_user_modified = 1;
+    transfer_in.updated_at = now.clone();
+    transfer_out.source_group_id = Some(group_id);
+    transfer_out.metadata = set_transfer_flow_external(transfer_out.metadata, false);
+    transfer_out.is_user_modified = 1;
+    transfer_out.updated_at = now;
+
+    let updated_in = diesel::update(activities::table.find(&transfer_in.id))
+        .set((
+            activities::source_group_id.eq(transfer_in.source_group_id.clone()),
+            activities::metadata.eq(transfer_in.metadata.clone()),
+            activities::is_user_modified.eq(transfer_in.is_user_modified),
+            activities::updated_at.eq(&transfer_in.updated_at),
+        ))
+        .get_result::<ActivityDB>(tx.conn())
+        .map_err(StorageError::from)?;
+    let updated_out = diesel::update(activities::table.find(&transfer_out.id))
+        .set((
+            activities::source_group_id.eq(transfer_out.source_group_id.clone()),
+            activities::metadata.eq(transfer_out.metadata.clone()),
+            activities::is_user_modified.eq(transfer_out.is_user_modified),
+            activities::updated_at.eq(&transfer_out.updated_at),
+        ))
+        .get_result::<ActivityDB>(tx.conn())
+        .map_err(StorageError::from)?;
+
+    if should_sync_transfer_pair_raw_outbox(&updated_in, &updated_out) {
+        tx.update(&updated_in)?;
+        tx.update(&updated_out)?;
+    }
+    // Money moved between the user's accounts has no payee or recurring
+    // payment. A pair repaired keeps what was set on it since.
+    if !linked_to_each_other {
+        clear_transfer_payee_tx(tx, &updated_in.id)?;
+        clear_transfer_payee_tx(tx, &updated_out.id)?;
+    }
+
+    Ok((Activity::from(updated_in), Activity::from(updated_out)))
+}
+
+fn bulk_mutate_activities_tx(
+    tx: &mut crate::db::write_actor::DbWriteTx<'_>,
+    creates: Vec<NewActivity>,
+    updates: Vec<ActivityUpdate>,
+    delete_ids: Vec<String>,
+) -> Result<ActivityBulkMutationResult> {
+    let mut unlink_pairs = Vec::new();
+    let mut unlink_ids = HashSet::new();
+    for update in &updates {
+        if let Some(other_id) = &update.unlink_transfer_pair_id {
+            if delete_ids.contains(&update.id)
+                || delete_ids.contains(other_id)
+                || updates.iter().any(|other| other.id == *other_id)
+                || updates.iter().filter(|other| other.id == update.id).count() != 1
+                || unlink_ids.contains(&update.id)
+                || unlink_ids.contains(other_id)
+                || update.split_review.is_none()
+            {
+                return Err(ActivityError::InvalidData(
+                    "Paired unlink requires one edited leg and review of both legs".into(),
+                )
+                .into());
+            }
+            let pair = load_transfer_unlink_pair(tx.conn(), &update.id, other_id)?;
+            let counterpart = if pair.0.id == *other_id {
+                &pair.0
+            } else {
+                &pair.1
+            };
+            validate_split_review(tx.conn(), counterpart, counterpart, update)?;
+            unlink_ids.insert(pair.0.id.clone());
+            unlink_ids.insert(pair.1.id.clone());
+            unlink_pairs.push(pair);
+        }
+    }
+    let mut outcome = ActivityBulkMutationResult {
+        deleted: delete_activity_rows_tx(tx, &delete_ids, false)?,
+        ..Default::default()
+    };
+
+    for update in updates {
+        update.validate()?;
+        let existing_before_update = activities::table
+            .select(ActivityDB::as_select())
+            .find(&update.id)
+            .first::<ActivityDB>(tx.conn())
+            .map_err(StorageError::from)?;
+        let provider_account_id =
+            provider_account_id_for_broker_activity(tx.conn(), &existing_before_update)?;
+        let mut activity_db = project_activity_update(tx.conn(), &existing_before_update, &update)?;
+        validate_split_review(tx.conn(), &existing_before_update, &activity_db, &update)?;
+        activity_db.updated_at = chrono::Utc::now().to_rfc3339();
+        assert_final_cash_floor(&activity_db)?;
+
+        let updated_activity = diesel::update(activities::table.find(&activity_db.id))
+            .set(&activity_db)
+            .get_result::<ActivityDB>(tx.conn())
+            .map_err(StorageError::from)?;
+        if activity_update_invalidates_spending_splits(&existing_before_update, &updated_activity) {
+            clear_spending_splits_for_activity_tx(tx, &updated_activity.id)?;
+        }
+        if !unlink_ids.contains(&updated_activity.id) {
+            queue_activity_update_outbox(
+                tx,
+                &existing_before_update,
+                &updated_activity,
+                provider_account_id.as_deref(),
+            )?;
+        }
+        outcome.updated.push(Activity::from(updated_activity));
+    }
+
+    for (before_in, before_out) in unlink_pairs {
+        let current_in = activities::table
+            .find(&before_in.id)
+            .first::<ActivityDB>(tx.conn())
+            .map_err(StorageError::from)?;
+        let current_out = activities::table
+            .find(&before_out.id)
+            .first::<ActivityDB>(tx.conn())
+            .map_err(StorageError::from)?;
+        let (after_in, after_out) = unlink_transfer_pair_tx(tx, current_in, current_out)?;
+        for (before, after) in [(&before_in, &after_in), (&before_out, &after_out)] {
+            let provider_account_id = provider_account_id_for_broker_activity(tx.conn(), before)?;
+            queue_activity_update_outbox(tx, before, after, provider_account_id.as_deref())?;
+            if let Some(row) = outcome.updated.iter_mut().find(|row| row.id == after.id) {
+                *row = Activity::from(after.clone());
+            } else {
+                outcome.updated.push(Activity::from(after.clone()));
+            }
+        }
+    }
+
+    for mut new_activity in creates {
+        new_activity.validate()?;
+        let temp_id = new_activity.id.clone();
+        let payee = new_activity.payee.take();
+        let mut activity_db: ActivityDB = new_activity.into();
+        // Always generate a new UUID for created activities
+        let generated_id = Uuid::new_v4().to_string();
+        activity_db.id = generated_id.clone();
+        assert_final_cash_floor(&activity_db)?;
+        let inserted_activity = diesel::insert_into(activities::table)
+            .values(&activity_db)
+            .get_result::<ActivityDB>(tx.conn())
+            .map_err(StorageError::from)?;
+        tx.insert(&inserted_activity)?;
+        save_imported_name_tx(tx, &inserted_activity.id, payee)?;
+        outcome
+            .created
+            .push(Activity::from(inserted_activity.clone()));
+        outcome
+            .created_mappings
+            .push(ActivityBulkIdentifierMapping {
+                temp_id: temp_id.filter(|id| !id.is_empty()),
+                activity_id: generated_id,
+            });
+    }
+
+    Ok(outcome)
+}
+
 // Implement the trait for the repository
 #[async_trait]
 impl ActivityRepositoryTrait for ActivityRepository {
@@ -702,7 +1402,7 @@ impl ActivityRepositoryTrait for ActivityRepository {
             .select(ActivityDB::as_select())
             .find(activity_id)
             .first::<ActivityDB>(&mut conn)
-            .map_err(|e| Error::from(ActivityError::NotFound(e.to_string())))?;
+            .map_err(ActivityError::from)?;
         Ok(Activity::from(activity_db))
     }
 
@@ -792,6 +1492,7 @@ impl ActivityRepositoryTrait for ActivityRepository {
             date_to_utc_exclusive,
             instrument_type_filter,
             activity_id_filter,
+            false,
         )
     }
 
@@ -822,11 +1523,38 @@ impl ActivityRepositoryTrait for ActivityRepository {
             date_to_utc_exclusive,
             instrument_type_filter,
             activity_id_filter,
+            false,
         )
     }
 
-    async fn create_activity(&self, new_activity: NewActivity) -> Result<Activity> {
+    fn export_activities(
+        &self,
+        include_archived: bool,
+        date_from_utc: Option<DateTime<Utc>>,
+        date_to_utc_exclusive: Option<DateTime<Utc>>,
+    ) -> Result<ActivitySearchResponse> {
+        self.search_activities_with_utc_bounds(
+            0,
+            i64::MAX,
+            None,
+            None,
+            None,
+            Some(Sort {
+                id: "date".to_string(),
+                desc: true,
+            }),
+            None,
+            date_from_utc,
+            date_to_utc_exclusive,
+            None,
+            None,
+            include_archived,
+        )
+    }
+
+    async fn create_activity(&self, mut new_activity: NewActivity) -> Result<Activity> {
         new_activity.validate()?;
+        let payee = new_activity.payee.take();
         let activity_db_owned: ActivityDB = new_activity.into();
 
         self.writer
@@ -840,123 +1568,75 @@ impl ActivityRepositoryTrait for ActivityRepository {
                     .map_err(StorageError::from)?;
                 let activity = Activity::from(inserted_activity);
                 tx.insert(&activity_to_insert)?;
+                save_imported_name_tx(tx, &activity_to_insert.id, payee)?;
                 Ok(activity)
             })
             .await
     }
 
-    async fn update_activity(&self, activity_update: ActivityUpdate) -> Result<Activity> {
-        activity_update.validate()?;
-        let asset_patch_supplied = activity_update.asset.is_some();
-        let activity_update_owned = activity_update.clone();
-        let activity_db_owned: ActivityDB = activity_update.into();
-        let activity_id_owned = activity_db_owned.id.clone();
+    fn has_spending_splits(&self, activity_id: &str) -> Result<bool> {
+        let mut conn = get_connection(&self.pool)?;
+        diesel::select(diesel::dsl::exists(
+            spending_activity_splits::table
+                .filter(spending_activity_splits::activity_id.eq(activity_id)),
+        ))
+        .get_result(&mut conn)
+        .map_err(StorageError::from)
+        .map_err(Error::from)
+    }
 
+    fn preview_split_effect(&self, update: &ActivityUpdate) -> Result<ActivitySplitEffect> {
+        let mut conn = get_connection(&self.pool)?;
+        conn.transaction::<_, StorageError, _>(|conn| {
+            let before = activities::table
+                .select(ActivityDB::as_select())
+                .find(&update.id)
+                .first::<ActivityDB>(conn)
+                .map_err(StorageError::from)?;
+            let after = project_activity_update(conn, &before, update)?;
+            split_effect(conn, &before, &after).map_err(StorageError::from)
+        })
+        .map_err(Error::from)
+    }
+
+    fn preview_unchanged_split_effect(&self, activity_id: &str) -> Result<ActivitySplitEffect> {
+        let mut conn = get_connection(&self.pool)?;
+        conn.transaction::<_, StorageError, _>(|conn| {
+            let before = activities::table
+                .select(ActivityDB::as_select())
+                .find(activity_id)
+                .first::<ActivityDB>(conn)
+                .map_err(StorageError::from)?;
+            split_effect(conn, &before, &before).map_err(StorageError::from)
+        })
+        .map_err(Error::from)
+    }
+
+    async fn update_activity(&self, activity_update: ActivityUpdate) -> Result<Activity> {
+        if activity_update.unlink_transfer_pair_id.is_some() {
+            return Err(ActivityError::InvalidData(
+                "Paired unlink requires an atomic batch".into(),
+            )
+            .into());
+        }
+        activity_update.validate()?;
         self.writer
             .exec_tx(move |tx| -> Result<Activity> {
-                let mut activity_to_update = activity_db_owned;
-                let subtype_patch = activity_update_owned.subtype.clone();
-                let existing = activities::table
+                let existing_before_update = activities::table
                     .select(ActivityDB::as_select())
-                    .find(&activity_id_owned)
+                    .find(&activity_update.id)
                     .first::<ActivityDB>(tx.conn())
                     .map_err(StorageError::from)?;
-                let existing_activity_type = existing.activity_type.clone();
                 let provider_account_id =
-                    provider_account_id_for_broker_activity(tx.conn(), &existing)?;
-                let existing_before_update = existing.clone();
-
-                // Preserve fields from existing record that shouldn't be overwritten
-                let ActivityDB {
-                    asset_id,
-                    created_at,
-                    fx_rate,
-                    source_system,
-                    source_record_id,
-                    source_group_id,
-                    idempotency_key,
-                    import_run_id,
-                    activity_type_override,
-                    source_type,
-                    subtype,
-                    settlement_date,
-                    metadata,
-                    quantity,
-                    unit_price,
-                    amount,
-                    fee,
-                    tax,
-                    status,
-                    needs_review,
-                    ..
-                } = existing;
-
-                activity_to_update.created_at = created_at;
-                if !asset_patch_supplied {
-                    activity_to_update.asset_id = asset_id;
-                }
-                activity_to_update.quantity =
-                    apply_decimal_patch(quantity, activity_update_owned.quantity);
-                activity_to_update.unit_price =
-                    apply_decimal_patch(unit_price, activity_update_owned.unit_price);
-                activity_to_update.amount =
-                    apply_decimal_patch(amount, activity_update_owned.amount);
-                activity_to_update.fee = apply_decimal_patch(fee, activity_update_owned.fee);
-                activity_to_update.tax = apply_decimal_patch(tax, activity_update_owned.tax);
-                if activity_update_owned.status.is_none() {
-                    activity_to_update.status = status;
-                }
-                activity_to_update.fx_rate =
-                    apply_decimal_patch(fx_rate, activity_update_owned.fx_rate);
-                activity_to_update.needs_review = activity_update_owned
-                    .needs_review
-                    .map(i32::from)
-                    .unwrap_or(needs_review);
-                // Preserve source identity fields
-                if activity_to_update.source_system.is_none() {
-                    activity_to_update.source_system = source_system;
-                }
-                if activity_to_update.source_record_id.is_none() {
-                    activity_to_update.source_record_id = source_record_id;
-                }
-                if activity_to_update.source_group_id.is_none() {
-                    activity_to_update.source_group_id = source_group_id;
-                }
-                if activity_to_update.idempotency_key.is_none() {
-                    activity_to_update.idempotency_key = idempotency_key;
-                }
-                if activity_to_update.import_run_id.is_none() {
-                    activity_to_update.import_run_id = import_run_id;
-                }
-                // Preserve classification fields
-                if type_override(activity_to_update.activity_type_override.as_deref()).is_none() {
-                    activity_to_update.activity_type_override = activity_type_override;
-                }
-                if activity_to_update.source_type.is_none() {
-                    activity_to_update.source_type = source_type;
-                }
-                activity_to_update.subtype = match subtype_patch {
-                    Some(value) if value.trim().is_empty() => None,
-                    Some(value) => Some(value),
-                    None => subtype,
-                };
-                if activity_to_update.settlement_date.is_none() {
-                    activity_to_update.settlement_date = settlement_date;
-                }
-                if activity_to_update.metadata.is_none() {
-                    activity_to_update.metadata = metadata;
-                }
-                clear_invalid_source_group_for_external_transfer(
+                    provider_account_id_for_broker_activity(tx.conn(), &existing_before_update)?;
+                let mut activity_to_update =
+                    project_activity_update(tx.conn(), &existing_before_update, &activity_update)?;
+                validate_split_review(
                     tx.conn(),
-                    &mut activity_to_update,
+                    &existing_before_update,
+                    &activity_to_update,
+                    &activity_update,
                 )?;
-                preserve_broker_base_type(
-                    &mut activity_to_update,
-                    &existing_activity_type,
-                    provider_account_id.as_deref(),
-                );
-                activity_to_update.activity_type_override =
-                    stored_type_override(activity_to_update.activity_type_override.as_deref());
                 activity_to_update.updated_at = chrono::Utc::now().to_rfc3339();
                 assert_final_cash_floor(&activity_to_update)?;
 
@@ -1023,119 +1703,19 @@ impl ActivityRepositoryTrait for ActivityRepository {
             .await
     }
 
+    async fn delete_activities_checked(&self, activity_ids: Vec<String>) -> Result<Vec<Activity>> {
+        self.writer
+            .exec_tx(move |tx| delete_activity_rows_tx(tx, &activity_ids, true))
+            .await
+    }
+
     async fn link_transfer_activities(
         &self,
         activity_a_id: String,
         activity_b_id: String,
     ) -> Result<(Activity, Activity)> {
-        use wealthfolio_core::activities::{ACTIVITY_TYPE_TRANSFER_IN, ACTIVITY_TYPE_TRANSFER_OUT};
-
-        if activity_a_id == activity_b_id {
-            return Err(Error::from(ActivityError::InvalidData(
-                "Cannot link an activity to itself".to_string(),
-            )));
-        }
-
         self.writer
-            .exec_tx(move |tx| -> Result<(Activity, Activity)> {
-                let a = activities::table
-                    .select(ActivityDB::as_select())
-                    .find(&activity_a_id)
-                    .first::<ActivityDB>(tx.conn())
-                    .map_err(|e| Error::from(ActivityError::NotFound(e.to_string())))?;
-                let b = activities::table
-                    .select(ActivityDB::as_select())
-                    .find(&activity_b_id)
-                    .first::<ActivityDB>(tx.conn())
-                    .map_err(|e| Error::from(ActivityError::NotFound(e.to_string())))?;
-
-                let (mut transfer_in, mut transfer_out) =
-                    match (effective_activity_type(&a), effective_activity_type(&b)) {
-                        (ACTIVITY_TYPE_TRANSFER_IN, ACTIVITY_TYPE_TRANSFER_OUT) => (a, b),
-                        (ACTIVITY_TYPE_TRANSFER_OUT, ACTIVITY_TYPE_TRANSFER_IN) => (b, a),
-                        _ => {
-                            return Err(Error::from(ActivityError::InvalidData(
-                                "Linking requires one TRANSFER_IN and one TRANSFER_OUT activity"
-                                    .to_string(),
-                            )));
-                        }
-                    };
-
-                let in_group_blocks = source_group_blocks_transfer_link(
-                    tx.conn(),
-                    transfer_in.source_group_id.as_deref(),
-                )?;
-                // Linking a pair already linked to each other repairs it: it keeps
-                // the group and clears an external marker left on either leg. Both
-                // legs store the same trimmed group id, and that group is a valid
-                // pair, so it holds exactly these two.
-                let shared_group = transfer_in.source_group_id.clone().filter(|group_id| {
-                    group_id.trim() == group_id.as_str()
-                        && transfer_out.source_group_id.as_deref() == Some(group_id.as_str())
-                });
-                let linked_to_each_other = in_group_blocks && shared_group.is_some();
-                if !linked_to_each_other
-                    && (in_group_blocks
-                        || source_group_blocks_transfer_link(
-                            tx.conn(),
-                            transfer_out.source_group_id.as_deref(),
-                        )?)
-                {
-                    return Err(Error::from(ActivityError::InvalidData(
-                        "One or both activities are already linked to another transfer".to_string(),
-                    )));
-                }
-                if transfer_in.account_id == transfer_out.account_id
-                    && !is_same_account_cash_fx_conversion_db(&transfer_in, &transfer_out)
-                {
-                    return Err(Error::from(ActivityError::InvalidData(
-                        "Same-account transfer links must be cash FX conversions with different currencies"
-                            .to_string(),
-                    )));
-                }
-                validate_link_transfer_asset_shape(&transfer_in, &transfer_out)?;
-
-                let group_id = match shared_group {
-                    Some(group_id) if linked_to_each_other => group_id,
-                    _ => Uuid::new_v4().to_string(),
-                };
-                let now = chrono::Utc::now().to_rfc3339();
-
-                transfer_in.source_group_id = Some(group_id.clone());
-                transfer_in.metadata = set_transfer_flow_external(transfer_in.metadata, false);
-                transfer_in.is_user_modified = 1;
-                transfer_in.updated_at = now.clone();
-                transfer_out.source_group_id = Some(group_id);
-                transfer_out.metadata = set_transfer_flow_external(transfer_out.metadata, false);
-                transfer_out.is_user_modified = 1;
-                transfer_out.updated_at = now;
-
-                let updated_in = diesel::update(activities::table.find(&transfer_in.id))
-                    .set((
-                        activities::source_group_id.eq(transfer_in.source_group_id.clone()),
-                        activities::metadata.eq(transfer_in.metadata.clone()),
-                        activities::is_user_modified.eq(transfer_in.is_user_modified),
-                        activities::updated_at.eq(&transfer_in.updated_at),
-                    ))
-                    .get_result::<ActivityDB>(tx.conn())
-                    .map_err(StorageError::from)?;
-                let updated_out = diesel::update(activities::table.find(&transfer_out.id))
-                    .set((
-                        activities::source_group_id.eq(transfer_out.source_group_id.clone()),
-                        activities::metadata.eq(transfer_out.metadata.clone()),
-                        activities::is_user_modified.eq(transfer_out.is_user_modified),
-                        activities::updated_at.eq(&transfer_out.updated_at),
-                    ))
-                    .get_result::<ActivityDB>(tx.conn())
-                    .map_err(StorageError::from)?;
-
-                if should_sync_transfer_pair_raw_outbox(&updated_in, &updated_out) {
-                    tx.update(&updated_in)?;
-                    tx.update(&updated_out)?;
-                }
-
-                Ok((Activity::from(updated_in), Activity::from(updated_out)))
-            })
+            .exec_tx(move |tx| link_transfer_activities_tx(tx, &activity_a_id, &activity_b_id))
             .await
     }
 
@@ -1144,90 +1724,17 @@ impl ActivityRepositoryTrait for ActivityRepository {
         activity_a_id: String,
         activity_b_id: String,
     ) -> Result<(Activity, Activity)> {
-        use wealthfolio_core::activities::{ACTIVITY_TYPE_TRANSFER_IN, ACTIVITY_TYPE_TRANSFER_OUT};
-
-        if activity_a_id == activity_b_id {
-            return Err(Error::from(ActivityError::InvalidData(
-                "Cannot unlink an activity from itself".to_string(),
-            )));
-        }
-
         self.writer
-            .exec_tx(move |tx| -> Result<(Activity, Activity)> {
-                let a = activities::table
-                    .select(ActivityDB::as_select())
-                    .find(&activity_a_id)
-                    .first::<ActivityDB>(tx.conn())
-                    .map_err(|e| Error::from(ActivityError::NotFound(e.to_string())))?;
-                let b = activities::table
-                    .select(ActivityDB::as_select())
-                    .find(&activity_b_id)
-                    .first::<ActivityDB>(tx.conn())
-                    .map_err(|e| Error::from(ActivityError::NotFound(e.to_string())))?;
-
-                let (mut transfer_in, mut transfer_out) =
-                    match (effective_activity_type(&a), effective_activity_type(&b)) {
-                        (ACTIVITY_TYPE_TRANSFER_IN, ACTIVITY_TYPE_TRANSFER_OUT) => (a, b),
-                        (ACTIVITY_TYPE_TRANSFER_OUT, ACTIVITY_TYPE_TRANSFER_IN) => (b, a),
-                        _ => {
-                            return Err(Error::from(ActivityError::InvalidData(
-                                "Unlinking requires one TRANSFER_IN and one TRANSFER_OUT activity"
-                                    .to_string(),
-                            )));
-                        }
-                    };
-
-                let Some(in_group_id) = transfer_in.source_group_id.clone() else {
-                    return Err(Error::from(ActivityError::InvalidData(
-                        "Both activities must already be linked".to_string(),
-                    )));
-                };
-                let Some(out_group_id) = transfer_out.source_group_id.clone() else {
-                    return Err(Error::from(ActivityError::InvalidData(
-                        "Both activities must already be linked".to_string(),
-                    )));
-                };
-                if in_group_id != out_group_id {
-                    return Err(Error::from(ActivityError::InvalidData(
-                        "Selected activities belong to different linked transfers".to_string(),
-                    )));
-                }
-
-                let now = chrono::Utc::now().to_rfc3339();
-                transfer_in.source_group_id = None;
-                transfer_in.metadata = set_transfer_flow_external(transfer_in.metadata, true);
-                transfer_in.is_user_modified = 1;
-                transfer_in.updated_at = now.clone();
-                transfer_out.source_group_id = None;
-                transfer_out.metadata = set_transfer_flow_external(transfer_out.metadata, true);
-                transfer_out.is_user_modified = 1;
-                transfer_out.updated_at = now;
-
-                let updated_in = diesel::update(activities::table.find(&transfer_in.id))
-                    .set((
-                        activities::source_group_id.eq(None::<String>),
-                        activities::metadata.eq(transfer_in.metadata.clone()),
-                        activities::is_user_modified.eq(1),
-                        activities::updated_at.eq(&transfer_in.updated_at),
-                    ))
-                    .get_result::<ActivityDB>(tx.conn())
-                    .map_err(StorageError::from)?;
-                let updated_out = diesel::update(activities::table.find(&transfer_out.id))
-                    .set((
-                        activities::source_group_id.eq(None::<String>),
-                        activities::metadata.eq(transfer_out.metadata.clone()),
-                        activities::is_user_modified.eq(1),
-                        activities::updated_at.eq(&transfer_out.updated_at),
-                    ))
-                    .get_result::<ActivityDB>(tx.conn())
-                    .map_err(StorageError::from)?;
-
+            .exec_tx(move |tx| {
+                let (transfer_in, transfer_out) =
+                    load_transfer_unlink_pair(tx.conn(), &activity_a_id, &activity_b_id)?;
+                let (updated_in, updated_out) =
+                    unlink_transfer_pair_tx(tx, transfer_in, transfer_out)?;
                 if should_sync_transfer_pair_raw_outbox(&updated_in, &updated_out) {
                     tx.update(&updated_in)?;
                     tx.update(&updated_out)?;
                 }
-
-                Ok((Activity::from(updated_in), Activity::from(updated_out)))
+                Ok((updated_in.into(), updated_out.into()))
             })
             .await
     }
@@ -1239,209 +1746,35 @@ impl ActivityRepositoryTrait for ActivityRepository {
         delete_ids: Vec<String>,
     ) -> Result<ActivityBulkMutationResult> {
         self.writer
-            .exec_tx(move |tx| -> Result<ActivityBulkMutationResult> {
-                let mut outcome = ActivityBulkMutationResult::default();
+            .exec_tx(move |tx| bulk_mutate_activities_tx(tx, creates, updates, delete_ids))
+            .await
+    }
 
-                let delete_id_set: std::collections::HashSet<&str> =
-                    delete_ids.iter().map(|s| s.as_str()).collect();
-                let mut already_deleted: std::collections::HashSet<String> =
-                    std::collections::HashSet::new();
-
-                for delete_id in &delete_ids {
-                    if already_deleted.contains(delete_id) {
-                        continue;
-                    }
-                    let activity_db = activities::table
-                        .select(ActivityDB::as_select())
-                        .find(delete_id)
-                        .first::<ActivityDB>(tx.conn())
-                        .map_err(StorageError::from)?;
-                    if let Some(ref group_id) = activity_db.source_group_id.clone() {
-                        let counterpart_ids: Vec<String> = activities::table
-                            .filter(activities::source_group_id.eq(group_id))
-                            .filter(activities::id.ne(delete_id))
-                            .select(activities::id)
-                            .load::<String>(tx.conn())
-                            .map_err(StorageError::from)?;
-                        for cid in counterpart_ids {
-                            if already_deleted.contains(&cid) {
-                                continue;
-                            }
-                            if delete_id_set.contains(cid.as_str()) {
-                                // Explicitly in delete list — main loop will handle it
-                                continue;
-                            }
-                            let cp_db = activities::table
-                                .select(ActivityDB::as_select())
-                                .find(&cid)
-                                .first::<ActivityDB>(tx.conn())
-                                .map_err(StorageError::from)?;
-                            diesel::delete(activities::table.filter(activities::id.eq(&cid)))
-                                .execute(tx.conn())
-                                .map_err(StorageError::from)?;
-                            if should_sync_raw_activity_outbox(&cp_db) {
-                                tx.delete::<ActivityDB>(cid.clone());
-                            }
-                            outcome.deleted.push(Activity::from(cp_db));
-                            already_deleted.insert(cid);
-                        }
-                    }
-                    diesel::delete(activities::table.filter(activities::id.eq(delete_id)))
-                        .execute(tx.conn())
-                        .map_err(StorageError::from)?;
-                    if should_sync_raw_activity_outbox(&activity_db) {
-                        tx.delete::<ActivityDB>(delete_id.clone());
-                    }
-                    outcome.deleted.push(Activity::from(activity_db));
-                    already_deleted.insert(delete_id.clone());
-                }
-
-                for update in updates {
-                    update.validate()?;
-                    let asset_patch_supplied = update.asset.is_some();
-                    let update_owned = update.clone();
-                    let subtype_patch = update_owned.subtype.clone();
-                    let mut activity_db: ActivityDB = update.into();
-                    let existing = activities::table
-                        .select(ActivityDB::as_select())
-                        .find(&activity_db.id)
-                        .first::<ActivityDB>(tx.conn())
-                        .map_err(StorageError::from)?;
-                    let existing_activity_type = existing.activity_type.clone();
-                    let provider_account_id =
-                        provider_account_id_for_broker_activity(tx.conn(), &existing)?;
-                    let existing_before_update = existing.clone();
-
-                    // Preserve fields from existing record
-                    let ActivityDB {
-                        asset_id,
-                        created_at,
-                        source_system,
-                        source_record_id,
-                        source_group_id,
-                        idempotency_key,
-                        import_run_id,
-                        activity_type_override,
-                        source_type,
-                        subtype,
-                        settlement_date,
-                        metadata,
-                        quantity,
-                        unit_price,
-                        amount,
-                        fee,
-                        tax,
-                        fx_rate,
-                        status,
-                        needs_review,
-                        ..
-                    } = existing;
-
-                    activity_db.created_at = created_at;
-                    if !asset_patch_supplied {
-                        activity_db.asset_id = asset_id;
-                    }
-                    activity_db.quantity = apply_decimal_patch(quantity, update_owned.quantity);
-                    activity_db.unit_price =
-                        apply_decimal_patch(unit_price, update_owned.unit_price);
-                    activity_db.amount = apply_decimal_patch(amount, update_owned.amount);
-                    activity_db.fee = apply_decimal_patch(fee, update_owned.fee);
-                    activity_db.tax = apply_decimal_patch(tax, update_owned.tax);
-                    activity_db.fx_rate = apply_decimal_patch(fx_rate, update_owned.fx_rate);
-                    if update_owned.status.is_none() {
-                        activity_db.status = status;
-                    }
-                    activity_db.needs_review = update_owned
-                        .needs_review
-                        .map(i32::from)
-                        .unwrap_or(needs_review);
-                    if activity_db.source_system.is_none() {
-                        activity_db.source_system = source_system;
-                    }
-                    if activity_db.source_record_id.is_none() {
-                        activity_db.source_record_id = source_record_id;
-                    }
-                    if activity_db.source_group_id.is_none() {
-                        activity_db.source_group_id = source_group_id;
-                    }
-                    if activity_db.idempotency_key.is_none() {
-                        activity_db.idempotency_key = idempotency_key;
-                    }
-                    if activity_db.import_run_id.is_none() {
-                        activity_db.import_run_id = import_run_id;
-                    }
-                    if type_override(activity_db.activity_type_override.as_deref()).is_none() {
-                        activity_db.activity_type_override = activity_type_override;
-                    }
-                    if activity_db.source_type.is_none() {
-                        activity_db.source_type = source_type;
-                    }
-                    activity_db.subtype = match subtype_patch {
-                        Some(value) if value.trim().is_empty() => None,
-                        Some(value) => Some(value),
-                        None => subtype,
-                    };
-                    if activity_db.settlement_date.is_none() {
-                        activity_db.settlement_date = settlement_date;
-                    }
-                    if activity_db.metadata.is_none() {
-                        activity_db.metadata = metadata;
-                    }
-                    clear_invalid_source_group_for_external_transfer(tx.conn(), &mut activity_db)?;
-                    preserve_broker_base_type(
-                        &mut activity_db,
-                        &existing_activity_type,
-                        provider_account_id.as_deref(),
-                    );
-                    activity_db.activity_type_override =
-                        stored_type_override(activity_db.activity_type_override.as_deref());
-                    activity_db.updated_at = chrono::Utc::now().to_rfc3339();
-                    assert_final_cash_floor(&activity_db)?;
-
-                    let updated_activity = diesel::update(activities::table.find(&activity_db.id))
-                        .set(&activity_db)
-                        .get_result::<ActivityDB>(tx.conn())
-                        .map_err(StorageError::from)?;
-                    if activity_update_invalidates_spending_splits(
-                        &existing_before_update,
-                        &updated_activity,
-                    ) {
-                        clear_spending_splits_for_activity_tx(tx, &updated_activity.id)?;
-                    }
-                    queue_activity_update_outbox(
-                        tx,
-                        &existing_before_update,
-                        &updated_activity,
-                        provider_account_id.as_deref(),
-                    )?;
-                    outcome.updated.push(Activity::from(updated_activity));
-                }
-
-                for new_activity in creates {
-                    new_activity.validate()?;
-                    let temp_id = new_activity.id.clone();
-                    let mut activity_db: ActivityDB = new_activity.into();
-                    // Always generate a new UUID for created activities
-                    let generated_id = Uuid::new_v4().to_string();
-                    activity_db.id = generated_id.clone();
-                    assert_final_cash_floor(&activity_db)?;
-                    let inserted_activity = diesel::insert_into(activities::table)
-                        .values(&activity_db)
-                        .get_result::<ActivityDB>(tx.conn())
-                        .map_err(StorageError::from)?;
-                    tx.insert(&inserted_activity)?;
-                    outcome
+    async fn mutate_and_link_transfer(
+        &self,
+        creates: Vec<NewActivity>,
+        updates: Vec<ActivityUpdate>,
+        activity_id: String,
+        counterpart_id: Option<String>,
+    ) -> Result<(Activity, Activity)> {
+        self.writer
+            .exec_tx(move |tx| {
+                let persisted = bulk_mutate_activities_tx(tx, creates, updates, Vec::new())?;
+                let counterpart_id = match counterpart_id {
+                    Some(id) => id,
+                    None => persisted
                         .created
-                        .push(Activity::from(inserted_activity.clone()));
-                    outcome
-                        .created_mappings
-                        .push(ActivityBulkIdentifierMapping {
-                            temp_id: temp_id.filter(|id| !id.is_empty()),
-                            activity_id: generated_id,
-                        });
-                }
-
-                Ok(outcome)
+                        .first()
+                        .map(|activity| activity.id.clone())
+                        .ok_or_else(|| {
+                            Error::from(ActivityError::InvalidData(
+                                "New transfer leg was not returned".to_string(),
+                            ))
+                        })?,
+                };
+                clear_cash_flow_categories_tx(tx, &activity_id)?;
+                clear_cash_flow_categories_tx(tx, &counterpart_id)?;
+                link_transfer_activities_tx(tx, &activity_id, &counterpart_id)
             })
             .await
     }
@@ -1524,8 +1857,8 @@ impl ActivityRepositoryTrait for ActivityRepository {
     }
 
     fn get_activities_by_source_group_id(&self, source_group_id: &str) -> Result<Vec<Activity>> {
-        let group_id = source_group_id.trim();
-        if group_id.is_empty() {
+        let group_id = source_group_id;
+        if group_id.trim().is_empty() {
             return Ok(Vec::new());
         }
 
@@ -2101,39 +2434,58 @@ impl ActivityRepositoryTrait for ActivityRepository {
             .await
     }
 
-    async fn create_activities(&self, activities_vec: Vec<NewActivity>) -> Result<usize> {
+    async fn create_activities(&self, activities: Vec<NewActivity>) -> Result<usize> {
+        self.create_activities_returning(activities)
+            .await
+            .map(|rows| rows.len())
+    }
+
+    async fn create_activities_returning(
+        &self,
+        activities_vec: Vec<NewActivity>,
+    ) -> Result<Vec<Activity>> {
         if activities_vec.is_empty() {
-            return Ok(0);
+            return Ok(Vec::new());
         }
         // Validate all activities first
         for new_act in &activities_vec {
             new_act.validate()?;
         }
         // Convert to ActivityDB and assign IDs
-        let activities_db_owned: Vec<ActivityDB> = activities_vec
+        let (activities_db_owned, payees): (Vec<ActivityDB>, Vec<Option<String>>) = activities_vec
             .into_iter() // Consumes activities_vec
-            .map(|new_act| {
+            .map(|mut new_act| {
+                let payee = new_act.payee.take();
                 let mut db: ActivityDB = new_act.into();
                 db.id = Uuid::new_v4().to_string();
-                db
+                (db, payee)
             })
-            .collect();
+            .unzip();
         for activity_db in &activities_db_owned {
             assert_final_cash_floor(activity_db)?;
         }
 
         self.writer
-            .exec_tx(move |tx| -> Result<usize> {
-                let num_inserted = diesel::insert_into(activities::table)
-                    .values(&activities_db_owned)
-                    .execute(tx.conn())
-                    .map_err(StorageError::from)?;
-
-                for activity_db in &activities_db_owned {
+            .exec_tx(move |tx| -> Result<Vec<Activity>> {
+                // One insert per row, as Diesel would run `.values(&vec)` on
+                // SQLite, but without the savepoint it wraps them in: under
+                // it each insert's statement journal is truncated by walking
+                // everything journaled so far, so large imports went
+                // quadratic. The writer's transaction already makes the batch
+                // all or nothing.
+                for (activity_db, payee) in activities_db_owned.iter().zip(payees) {
+                    diesel::insert_into(activities::table)
+                        .values(activity_db)
+                        .execute(tx.conn())
+                        .map_err(StorageError::from)?;
                     tx.insert(activity_db)?;
+                    save_imported_name_tx(tx, &activity_db.id, payee)?;
                 }
 
-                Ok(num_inserted)
+                Ok(activities_db_owned
+                    .into_iter()
+                    .map(Activity::from)
+                    .collect())
             })
             .await
     }
@@ -2243,14 +2595,13 @@ impl ActivityRepositoryTrait for ActivityRepository {
             .await
     }
 
-    /// Fetches contribution-eligible activities. Annual limit queries include activities with an
-    /// explicit contribution year outside their activity-date range.
+    /// Fetches contribution-eligible activities (DEPOSIT, TRANSFER_IN, TRANSFER_OUT, CREDIT)
+    /// for the given accounts within the date range.
     fn get_contribution_activities(
         &self,
         account_ids: &[String],
         start_utc: chrono::DateTime<Utc>,
         end_exclusive_utc: chrono::DateTime<Utc>,
-        contribution_year: Option<i32>,
     ) -> Result<Vec<ContributionActivity>> {
         let mut conn = get_connection(&self.pool)?;
 
@@ -2273,30 +2624,14 @@ impl ActivityRepositoryTrait for ActivityRepository {
             return Ok(Vec::new());
         }
 
-        let mut query = activities::table
-            .into_boxed::<Sqlite>()
+        let results = activities::table
             .filter(activities::account_id.eq_any(eligible_account_ids))
             .filter(activities::status.eq("POSTED"))
-            .filter(sql::<Text>(&effective_type_sql("activities")).eq_any(CONTRIBUTION_TYPES));
-
-        let date_range = activities::activity_date
-            .ge(start_utc.to_rfc3339())
-            .and(activities::activity_date.lt(end_exclusive_utc.to_rfc3339()));
-        if let Some(year) = contribution_year {
-            let attributed_year = sql::<Bool>(
-                "CASE WHEN json_valid(activities.metadata) \
-                 AND json_type(activities.metadata, '$.contribution_year') = 'integer' \
-                 THEN json_extract(activities.metadata, '$.contribution_year') = ",
-            )
-            .bind::<Integer, _>(year)
-            .sql(" ELSE 0 END");
-            query = query.filter(date_range.or(attributed_year));
-        } else {
-            query = query.filter(date_range);
-        }
-
-        let results = query
+            .filter(sql::<Text>(&effective_type_sql("activities")).eq_any(CONTRIBUTION_TYPES))
+            .filter(activities::activity_date.ge(start_utc.to_rfc3339()))
+            .filter(activities::activity_date.lt(end_exclusive_utc.to_rfc3339()))
             .select((
+                activities::id,
                 activities::account_id,
                 sql::<Text>(&effective_type_sql("activities")),
                 activities::activity_date,
@@ -2311,6 +2646,7 @@ impl ActivityRepositoryTrait for ActivityRepository {
                 activities::source_group_id,
             ))
             .load::<(
+                String,
                 String,
                 String,
                 String,
@@ -2331,6 +2667,7 @@ impl ActivityRepositoryTrait for ActivityRepository {
             .into_iter()
             .filter_map(
                 |(
+                    id,
                     account_id,
                     activity_type,
                     activity_date_str,
@@ -2389,6 +2726,7 @@ impl ActivityRepositoryTrait for ActivityRepository {
                     };
 
                     Some(ContributionActivity {
+                        id,
                         account_id,
                         activity_type,
                         activity_instant,
@@ -2430,7 +2768,7 @@ impl ActivityRepositoryTrait for ActivityRepository {
         let effective_type = effective_type_sql("a");
         let query = format!(
             "SELECT a.id as activity_id,
-             strftime('%Y-%m', a.activity_date) as date,
+             CAST(strftime('%s', a.activity_date) AS INTEGER) as activity_timestamp,
              {effective_type} as income_type,
              COALESCE(a.asset_id, 'CASH') as asset_id,
              COALESCE(ast.kind, 'CASH') as asset_kind,
@@ -2461,8 +2799,8 @@ impl ActivityRepositoryTrait for ActivityRepository {
         struct RawIncomeData {
             #[diesel(sql_type = diesel::sql_types::Text)]
             pub activity_id: String,
-            #[diesel(sql_type = diesel::sql_types::Text)]
-            pub date: String,
+            #[diesel(sql_type = diesel::sql_types::BigInt)]
+            pub activity_timestamp: i64,
             #[diesel(sql_type = diesel::sql_types::Text)]
             pub income_type: String,
             #[diesel(sql_type = diesel::sql_types::Text)]
@@ -2519,8 +2857,16 @@ impl ActivityRepositoryTrait for ActivityRepository {
             };
             let fee = Decimal::from_str(&raw.fee).unwrap_or_else(|_| Decimal::zero());
             let tax = Decimal::from_str(&raw.tax).unwrap_or_else(|_| Decimal::zero());
+            let Some(activity_date) = DateTime::from_timestamp(raw.activity_timestamp, 0) else {
+                log::warn!(
+                    "Skipping {} activity {} with invalid date in income report",
+                    raw.income_type,
+                    raw.activity_id
+                );
+                continue;
+            };
             results.push(IncomeData {
-                date: raw.date,
+                activity_date,
                 income_type: raw.income_type,
                 asset_id: raw.asset_id,
                 asset_kind: raw.asset_kind,
@@ -2729,6 +3075,40 @@ impl ActivityRepositoryTrait for ActivityRepository {
         }
 
         Ok(result_map)
+    }
+
+    fn imported_before_description(&self, activity_ids: &[String]) -> Result<HashSet<String>> {
+        if activity_ids.is_empty() {
+            return Ok(HashSet::new());
+        }
+        // A CSV row whose import run was written before runs recorded
+        // `descriptionKeys`. The run travels with the row through sync and
+        // snapshots, so every device answers alike, and no edit changes it.
+        // Imports linked no run before 3.5.3, so a row without one counts too,
+        // even a newer one whose run was deleted with another account.
+        let run_predates_description = diesel::dsl::sql::<diesel::sql_types::Bool>(
+            "(activities.import_run_id IS NULL OR \
+             EXISTS (SELECT 1 FROM import_runs r WHERE r.id = activities.import_run_id \
+             AND COALESCE(json_extract(r.summary, '$.descriptionKeys'), 0) = 0))",
+        );
+        let mut conn = get_connection(&self.pool)?;
+        let mut legacy = HashSet::new();
+        for chunk in chunk_for_sqlite(activity_ids) {
+            let ids = activities::table
+                .filter(activities::id.eq_any(chunk))
+                .filter(activities::source_system.eq("CSV"))
+                .filter(run_predates_description.clone())
+                .select(activities::id)
+                .load::<String>(&mut conn)
+                .map_err(StorageError::from)?;
+            legacy.extend(ids);
+        }
+        Ok(legacy)
+    }
+
+    fn imported_payee_names(&self, activity_ids: &[String]) -> Result<HashMap<String, String>> {
+        let mut conn = get_connection(&self.pool)?;
+        imported_names(&mut conn, activity_ids)
     }
 
     /// Upserts multiple activities (insert or update on conflict by ID or idempotency_key).
@@ -3061,12 +3441,22 @@ impl ActivityRepositoryTrait for ActivityRepository {
                         .execute(tx.conn())
                     {
                         Ok(count) => {
-                            if count > 0 {
+                            // Broker rows never sync as raw rows, so skip the read.
+                            if count > 0 && should_sync_raw_activity_outbox(&activity_db) {
+                                // Sync the row as saved: an update keeps columns the
+                                // upsert does not set, such as the description.
+                                let stored = activities::table
+                                    .find(&activity_db.id)
+                                    .select(ActivityDB::as_select())
+                                    .first::<ActivityDB>(tx.conn())
+                                    .map_err(StorageError::from)?;
                                 if will_update {
-                                    tx.update(&activity_db)?;
+                                    tx.update(&stored)?;
                                 } else {
-                                    tx.insert(&activity_db)?;
+                                    tx.insert(&stored)?;
                                 }
+                            }
+                            if count > 0 {
 
                                 existing_by_id.insert(activity_db.id.clone(), 0);
                                 if let Some(key) = activity_db.idempotency_key.clone() {
@@ -3210,34 +3600,60 @@ impl ActivityRepositoryTrait for ActivityRepository {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::db::{create_pool, get_connection, init, run_migrations, write_actor::spawn_writer};
+    use crate::db::{
+        create_pool, get_connection, init, run_migrations, write_actor::spawn_writer, TestDir,
+    };
     use crate::fx::FxRepository;
     use crate::limits::ContributionLimitRepository;
-    use crate::schema::{spending_activity_splits, sync_outbox};
+    use crate::schema::{spending_activity_payees, spending_activity_splits, sync_outbox};
     use crate::sync::app_sync::AppSyncRepository;
     use rust_decimal::Decimal;
-    use tempfile::tempdir;
     use wealthfolio_core::activities::{import_type, ActivityStatus, ActivityUpsert};
     use wealthfolio_core::fx::FxService;
     use wealthfolio_core::limits::{ContributionLimitService, ContributionLimitServiceTrait};
     use wealthfolio_core::sync::{SyncEntity, SyncOperation};
 
-    fn setup_db() -> (Arc<Pool<ConnectionManager<SqliteConnection>>>, WriteHandle) {
+    fn setup_db() -> (
+        Arc<Pool<ConnectionManager<SqliteConnection>>>,
+        WriteHandle,
+        TestDir,
+    ) {
         std::env::set_var("CONNECT_API_URL", "http://test.local");
-        let app_data = tempdir()
-            .expect("tempdir")
-            .keep()
-            .to_string_lossy()
-            .to_string();
+        let dir = TestDir::new();
+        let app_data = dir.path().to_string_lossy().to_string();
         let db_path = init(&app_data).expect("init db");
         run_migrations(&db_path).expect("migrate db");
         let pool = create_pool(&db_path).expect("create pool");
         let writer = spawn_writer(pool.as_ref().clone()).expect("spawn writer");
-        (pool, writer)
+        (pool, writer, dir)
     }
 
     fn insert_account(conn: &mut SqliteConnection, account_id: &str) {
         insert_account_with_archived(conn, account_id, false);
+    }
+
+    /// Callers tell a missing activity from a failed read by the error kind, so
+    /// only a missing row may be `NotFound`.
+    #[tokio::test]
+    async fn get_activity_reports_a_missing_row_as_not_found_and_other_errors_as_database() {
+        let (pool, writer, _dir) = setup_db();
+        let repo = ActivityRepository::new(pool.clone(), writer);
+
+        let error = repo.get_activity("missing").unwrap_err();
+        assert!(
+            matches!(&error, Error::Activity(ActivityError::NotFound(_))),
+            "expected NotFound, got {error:?}"
+        );
+
+        let mut conn = get_connection(&pool).expect("conn");
+        diesel::sql_query("ALTER TABLE activities RENAME TO activities_unreadable")
+            .execute(&mut conn)
+            .expect("break the table");
+        let error = repo.get_activity("missing").unwrap_err();
+        assert!(
+            matches!(&error, Error::Activity(ActivityError::DatabaseError(_))),
+            "expected DatabaseError, got {error:?}"
+        );
     }
 
     fn insert_account_with_archived(conn: &mut SqliteConnection, account_id: &str, archived: bool) {
@@ -3331,8 +3747,363 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn contribution_limit_preserves_transfers_and_filters_prior_year_sources() {
-        let (pool, writer) = setup_db();
+    async fn contribution_limit_source_filters_deposits_and_exclusions_until_cleared() {
+        use wealthfolio_core::limits::{ContributionType, NewContributionLimit};
+
+        let (pool, writer, _dir) = setup_db();
+        {
+            let mut conn = get_connection(&pool).unwrap();
+            insert_account(&mut conn, "retirement");
+            for (id, kind, metadata) in [
+                (
+                    "employee",
+                    "DEPOSIT",
+                    Some(r#"{"contribution_type":"employee"}"#),
+                ),
+                (
+                    "employer",
+                    "DEPOSIT",
+                    Some(r#"{"contribution_type":"employer"}"#),
+                ),
+                ("untagged", "DEPOSIT", None),
+                ("cleared", "DEPOSIT", Some(r#"{"contribution_type":null}"#)),
+                (
+                    "unknown",
+                    "DEPOSIT",
+                    Some(r#"{"contribution_type":"other"}"#),
+                ),
+                (
+                    "transfer",
+                    "TRANSFER_IN",
+                    Some(r#"{"contribution_type":"employee","flow":{"is_external":true}}"#),
+                ),
+            ] {
+                insert_transfer_activity(&mut conn, id, "retirement", kind, None, metadata);
+            }
+        }
+        let service = ContributionLimitService::new(
+            Arc::new(FxService::new(Arc::new(FxRepository::new(
+                pool.clone(),
+                writer.clone(),
+            )))),
+            Arc::new(ContributionLimitRepository::new(
+                pool.clone(),
+                writer.clone(),
+            )),
+            Arc::new(ActivityRepository::new(pool, writer)),
+        );
+        let mut input = NewContributionLimit {
+            id: None,
+            group_name: "Retirement".into(),
+            contribution_year: 2024,
+            limit_amount: 1000.0,
+            account_ids: Some("retirement".into()),
+            start_date: None,
+            end_date: None,
+            is_recurring: true,
+            contribution_type: Some(ContributionType::Employee),
+        };
+        let id = service
+            .create_contribution_limit(input.clone())
+            .await
+            .unwrap()
+            .id;
+        let details = || service.get_contribution_limit_details(&id, "USD").unwrap();
+        let employee = details();
+        assert_eq!(employee.limit.contribution_type, input.contribution_type);
+        assert_eq!(employee.calculation.total, Decimal::from(100));
+        assert_eq!(employee.activities.len(), 1);
+        assert_eq!(employee.activities[0].id, "employee");
+        for other in ["employer", "untagged", "transfer"] {
+            assert!(service
+                .set_contribution_activity_excluded(&id, other, true)
+                .await
+                .is_err());
+        }
+        service
+            .set_contribution_activity_excluded(&id, "employee", true)
+            .await
+            .unwrap();
+        assert_eq!(details().calculation.total, Decimal::ZERO);
+
+        input.contribution_type = Some(ContributionType::Employer);
+        service
+            .update_contribution_limit(&id, input.clone())
+            .await
+            .unwrap();
+        let employer = details();
+        assert_eq!(employer.activities.len(), 1);
+        assert_eq!(employer.activities[0].id, "employer");
+        assert_eq!(
+            employer.calculation.by_account["retirement"].amount,
+            Decimal::from(100)
+        );
+        assert!(service
+            .set_contribution_activity_excluded(&id, "employee", false)
+            .await
+            .is_err());
+
+        input.contribution_type = None;
+        service.update_contribution_limit(&id, input).await.unwrap();
+        let all = details();
+        assert_eq!(all.limit.contribution_type, None);
+        assert!(all.limit.is_recurring);
+        assert_eq!(all.activities.len(), 6);
+        assert_eq!(all.calculation.total, Decimal::from(500));
+        service
+            .set_contribution_activity_excluded(&id, "employee", false)
+            .await
+            .unwrap();
+        assert_eq!(details().calculation.total, Decimal::from(600));
+    }
+
+    #[tokio::test]
+    async fn contribution_limit_exclusions_are_persisted_scoped_and_do_not_change_activities() {
+        use wealthfolio_core::limits::{
+            ContributionLimitRepositoryTrait, ContributionTreatment, NewContributionLimit,
+        };
+
+        let (pool, writer, _dir) = setup_db();
+        let activity_repository = Arc::new(ActivityRepository::new(pool.clone(), writer.clone()));
+        let limit_repository = Arc::new(ContributionLimitRepository::new(
+            pool.clone(),
+            writer.clone(),
+        ));
+        let fx = Arc::new(FxService::new(Arc::new(FxRepository::new(
+            pool.clone(),
+            writer.clone(),
+        ))));
+        {
+            let mut conn = get_connection(&pool).expect("conn");
+            for id in ["retirement", "source-hidden", "outside"] {
+                insert_account(&mut conn, id);
+            }
+            diesel::update(accounts::table.find("source-hidden"))
+                .set(accounts::is_active.eq(false))
+                .execute(&mut conn)
+                .expect("hide source");
+            diesel::sql_query("INSERT INTO assets
+                (id, kind, name, display_code, is_active, quote_mode, quote_ccy, instrument_type, instrument_symbol, created_at, updated_at)
+                VALUES ('rollover-fund', 'INVESTMENT', 'Fund', 'FUND', 1, 'MARKET', 'USD', 'EQUITY', 'FUND', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)")
+                .execute(&mut conn).expect("insert asset");
+            diesel::sql_query("INSERT INTO activities
+                (id, account_id, activity_type, status, activity_date, asset_id, quantity, unit_price, amount, currency, metadata, source_group_id, source_system, is_user_modified, needs_review, created_at, updated_at) VALUES
+                ('rollover', 'retirement', 'TRANSFER_IN', 'POSTED', '2025-06-15T12:00:00Z', 'rollover-fund', '100', '500', NULL, 'USD', '{\"flow\":{\"is_external\":true}}', NULL, 'MANUAL', 0, 0, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP),
+                ('deposit', 'retirement', 'DEPOSIT', 'POSTED', '2025-07-15T12:00:00Z', NULL, NULL, NULL, '5000', 'USD', NULL, NULL, 'MANUAL', 0, 0, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP),
+                ('internal-out', 'source-hidden', 'TRANSFER_OUT', 'POSTED', '2025-08-15T12:00:00Z', NULL, NULL, NULL, '2000', 'USD', NULL, 'internal-pair', 'MANUAL', 0, 0, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP),
+                ('internal-in', 'retirement', 'TRANSFER_IN', 'POSTED', '2025-08-15T12:00:00Z', NULL, NULL, NULL, '2000', 'USD', NULL, 'internal-pair', 'MANUAL', 0, 0, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP),
+                ('draft', 'retirement', 'DEPOSIT', 'DRAFT', '2025-08-15T12:00:00Z', NULL, NULL, NULL, '700', 'USD', NULL, NULL, 'MANUAL', 0, 1, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP),
+                ('old-year', 'retirement', 'DEPOSIT', 'POSTED', '2024-08-15T12:00:00Z', NULL, NULL, NULL, '900', 'USD', NULL, NULL, 'MANUAL', 0, 0, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP),
+                ('outside', 'outside', 'DEPOSIT', 'POSTED', '2025-08-15T12:00:00Z', NULL, NULL, NULL, '1000', 'USD', NULL, NULL, 'MANUAL', 0, 0, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)")
+                .execute(&mut conn).expect("insert contribution activities");
+        }
+        let input = NewContributionLimit {
+            id: None,
+            group_name: "Retirement".into(),
+            contribution_year: 2025,
+            limit_amount: 24000.0,
+            account_ids: Some("retirement,source-hidden".into()),
+            is_recurring: false,
+            contribution_type: None,
+            start_date: None,
+            end_date: None,
+        };
+        let first = limit_repository
+            .create_contribution_limit(input.clone())
+            .await
+            .expect("first limit");
+        let second = limit_repository
+            .create_contribution_limit(input.clone())
+            .await
+            .expect("second limit");
+        let service = ContributionLimitService::new(
+            fx.clone(),
+            limit_repository.clone(),
+            activity_repository.clone(),
+        );
+        let before = {
+            let mut conn = get_connection(&pool).expect("conn");
+            serde_json::to_value(
+                activities::table
+                    .order(activities::id)
+                    .select(ActivityDB::as_select())
+                    .load::<ActivityDB>(&mut conn)
+                    .expect("activities"),
+            )
+            .expect("activity snapshot")
+        };
+        let details = service
+            .get_contribution_limit_details(&first.id, "USD")
+            .expect("details");
+        assert_eq!(details.calculation.total, Decimal::from(55000));
+        assert_eq!(details.activities.len(), 3);
+        assert_eq!(
+            details
+                .activities
+                .iter()
+                .find(|a| a.id == "internal-in")
+                .expect("internal transfer")
+                .treatment,
+            ContributionTreatment::InternalTransfer
+        );
+        assert_eq!(
+            details
+                .activities
+                .iter()
+                .find(|a| a.id == "rollover")
+                .expect("security transfer")
+                .amount,
+            Some(Decimal::from(50000))
+        );
+        assert!(limit_repository
+            .get_excluded_activity_ids(&first.id)
+            .expect("legacy default")
+            .is_empty());
+
+        service
+            .set_contribution_activity_excluded(&first.id, "rollover", true)
+            .await
+            .expect("exclude rollover");
+        let details = service
+            .get_contribution_limit_details(&first.id, "USD")
+            .expect("updated details");
+        assert_eq!(details.calculation.total, Decimal::from(5000));
+        let excluded = details
+            .activities
+            .iter()
+            .find(|a| a.id == "rollover")
+            .expect("excluded row remains visible");
+        assert_eq!(excluded.treatment, ContributionTreatment::ExcludedByUser);
+        assert_eq!(excluded.counted_amount, Decimal::ZERO);
+        assert!(excluded.can_exclude);
+        assert_eq!(
+            service
+                .calculate_deposits_for_contribution_limit(&first.id, "USD")
+                .expect("progress")
+                .total,
+            details.calculation.total
+        );
+        assert_eq!(
+            service
+                .calculate_deposits_for_contribution_limit(&second.id, "USD")
+                .expect("other limit")
+                .total,
+            Decimal::from(55000)
+        );
+
+        // Ordinary limit edits and recreating the repository preserve the choice.
+        limit_repository
+            .update_contribution_limit(
+                &first.id,
+                NewContributionLimit {
+                    group_name: "Renamed".into(),
+                    ..input
+                },
+            )
+            .await
+            .expect("edit limit");
+        let reloaded = ContributionLimitService::new(
+            fx,
+            Arc::new(ContributionLimitRepository::new(pool.clone(), writer)),
+            activity_repository,
+        );
+        assert_eq!(
+            reloaded
+                .calculate_deposits_for_contribution_limit(&first.id, "USD")
+                .expect("persisted progress")
+                .total,
+            Decimal::from(5000)
+        );
+        let outbox_before = {
+            let mut conn = get_connection(&pool).expect("conn");
+            sync_outbox_count(&mut conn)
+        };
+        for id in [
+            "internal-in",
+            "internal-out",
+            "draft",
+            "old-year",
+            "outside",
+            "missing",
+        ] {
+            assert!(
+                reloaded
+                    .set_contribution_activity_excluded(&first.id, id, true)
+                    .await
+                    .is_err(),
+                "must reject {id}"
+            );
+        }
+        {
+            let mut conn = get_connection(&pool).expect("conn");
+            assert_eq!(sync_outbox_count(&mut conn), outbox_before);
+        }
+
+        reloaded
+            .set_contribution_activity_excluded(&first.id, "deposit", true)
+            .await
+            .expect("exclude cash deposit");
+        assert_eq!(
+            reloaded
+                .calculate_deposits_for_contribution_limit(&first.id, "USD")
+                .expect("both excluded")
+                .total,
+            Decimal::ZERO
+        );
+        reloaded
+            .set_contribution_activity_excluded(&first.id, "rollover", false)
+            .await
+            .expect("restore rollover");
+        reloaded
+            .set_contribution_activity_excluded(&first.id, "deposit", false)
+            .await
+            .expect("restore deposit");
+        assert_eq!(
+            reloaded
+                .calculate_deposits_for_contribution_limit(&first.id, "USD")
+                .expect("restored progress")
+                .total,
+            Decimal::from(55000)
+        );
+        let mut conn = get_connection(&pool).expect("conn");
+        let after = serde_json::to_value(
+            activities::table
+                .order(activities::id)
+                .select(ActivityDB::as_select())
+                .load::<ActivityDB>(&mut conn)
+                .expect("activities unchanged"),
+        )
+        .expect("activity snapshot");
+        assert_eq!(
+            before, after,
+            "exclusions must not rewrite cash, securities, basis, metadata, or broker/user flags"
+        );
+        let payloads = sync_outbox::table
+            .filter(sync_outbox::entity_id.eq(&first.id))
+            .select(sync_outbox::payload)
+            .load::<String>(&mut conn)
+            .expect("limit outbox");
+        assert!(
+            payloads.iter().any(|payload| {
+                let payload: serde_json::Value =
+                    serde_json::from_str(payload).expect("outbox JSON");
+                payload
+                    .get("excluded_activity_ids")
+                    .or_else(|| payload.get("excludedActivityIds"))
+                    .and_then(serde_json::Value::as_str)
+                    .is_some_and(|ids| {
+                        serde_json::from_str::<Vec<String>>(ids)
+                            .expect("exclusions JSON")
+                            .contains(&"rollover".to_string())
+                    })
+            }),
+            "manual choices must use the existing limit sync outbox"
+        );
+    }
+
+    #[tokio::test]
+    async fn contribution_limit_uses_final_amount_and_preserves_transfer_classification() {
+        let (pool, writer, _dir) = setup_db();
         let activity_repository = ActivityRepository::new(pool.clone(), writer.clone());
         let limit_repository = ContributionLimitRepository::new(pool.clone(), writer.clone());
         let fx_service = FxService::new(Arc::new(FxRepository::new(pool.clone(), writer)));
@@ -3370,14 +4141,6 @@ mod tests {
                  ('unflagged-transfer-in', 'second-registered-account', 'TRANSFER_IN', 'POSTED',
                   '2025-08-15T12:00:00Z', '4', '25', NULL, 'USD', NULL, 'MANUAL', 0, 0,
                   CURRENT_TIMESTAMP, CURRENT_TIMESTAMP),
-                 ('prior-year-employee', 'registered-account', 'DEPOSIT', 'POSTED',
-                  '2024-10-09T12:00:00Z', NULL, NULL, '150', 'USD',
-                  '{\"contribution_year\":2025,\"contribution_type\":\"employee\"}',
-                  'MANUAL', 0, 0, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP),
-                 ('prior-year-employer', 'registered-account', 'DEPOSIT', 'POSTED',
-                  '2024-10-09T12:00:00Z', NULL, NULL, '75', 'USD',
-                  '{\"contribution_year\":2025,\"contribution_type\":\"employer\"}',
-                  'MANUAL', 0, 0, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP),
                  ('draft-deposit', 'registered-account', 'DEPOSIT', 'DRAFT',
                   '2025-09-15T12:00:00Z', NULL, NULL, '999', 'USD', NULL, 'MANUAL', 0, 1,
                   CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)",
@@ -3425,18 +4188,10 @@ mod tests {
             diesel::sql_query(
                 "INSERT INTO contribution_limits
                  (id, group_name, contribution_year, limit_amount, account_ids,
-                  contribution_type, created_at, updated_at, start_date, end_date)
+                  created_at, updated_at, start_date, end_date)
                  VALUES
                  ('registered-limit', 'Registered', 2025, 1000,
-                  'registered-account,second-registered-account', NULL,
-                  CURRENT_TIMESTAMP, CURRENT_TIMESTAMP,
-                  '2025-01-01T00:00:00Z', '2025-12-31T23:59:59Z'),
-                 ('employee-limit', 'Employee', 2025, 1000,
-                  'registered-account,second-registered-account', 'employee',
-                  CURRENT_TIMESTAMP, CURRENT_TIMESTAMP,
-                  '2025-01-01T00:00:00Z', '2025-12-31T23:59:59Z'),
-                 ('employer-limit', 'Employer', 2025, 1000,
-                  'registered-account,second-registered-account', 'employer',
+                  'registered-account,second-registered-account',
                   CURRENT_TIMESTAMP, CURRENT_TIMESTAMP,
                   '2025-01-01T00:00:00Z', '2025-12-31T23:59:59Z')",
             )
@@ -3452,23 +4207,15 @@ mod tests {
         let deposits = service
             .calculate_deposits_for_contribution_limit("registered-limit", "USD")
             .expect("calculate deposits");
-        let employee_deposits = service
-            .calculate_deposits_for_contribution_limit("employee-limit", "USD")
-            .expect("calculate employee deposits");
-        let employer_deposits = service
-            .calculate_deposits_for_contribution_limit("employer-limit", "USD")
-            .expect("calculate employer deposits");
 
-        assert_eq!(deposits.total, Decimal::from(575));
+        assert_eq!(deposits.total, Decimal::from(350));
         assert_eq!(
             deposits.by_account["registered-account"].amount,
-            Decimal::from(575)
+            Decimal::from(350)
         );
         assert!(!deposits
             .by_account
             .contains_key("second-registered-account"));
-        assert_eq!(employee_deposits.total, Decimal::from(150));
-        assert_eq!(employer_deposits.total, Decimal::from(75));
     }
 
     fn insert_holdings_snapshot(
@@ -3532,6 +4279,7 @@ mod tests {
         currency: &str,
     ) {
         let activity = ActivityDB {
+            description: None,
             id: id.to_string(),
             account_id: account_id.to_string(),
             asset_id: None,
@@ -3570,7 +4318,7 @@ mod tests {
 
     #[tokio::test]
     async fn cash_ledger_activities_read_as_whole_activities_do() {
-        let (pool, writer) = setup_db();
+        let (pool, writer, _dir) = setup_db();
         let repo = ActivityRepository::new(pool.clone(), writer);
         {
             let mut conn = get_connection(&pool).expect("conn");
@@ -3619,7 +4367,7 @@ mod tests {
 
     #[tokio::test]
     async fn update_broker_activity_queues_user_patch_outbox() {
-        let (pool, writer) = setup_db();
+        let (pool, writer, _dir) = setup_db();
         let repo = ActivityRepository::new(pool.clone(), writer);
 
         {
@@ -3666,6 +4414,9 @@ mod tests {
         }
 
         repo.update_activity(ActivityUpdate {
+            description: Some("Edited description".to_string()),
+            unlink_transfer_pair_id: None,
+            split_review: None,
             id: "broker-local-activity".to_string(),
             account_id: "broker-local-account".to_string(),
             asset: None,
@@ -3680,7 +4431,7 @@ mod tests {
             amount: None,
             status: Some(ActivityStatus::Posted),
             needs_review: Some(false),
-            notes: Some("User note".to_string()),
+            notes: Some(Some("User note".to_string())),
             fx_rate: None,
             metadata: None,
         })
@@ -3725,6 +4476,7 @@ mod tests {
         assert_eq!(payload["provider_account_id"], "provider-account-1");
         assert_eq!(payload["source_record_id"], "broker-record-1");
         assert_eq!(payload["overlay"]["notes"], "User note");
+        assert_eq!(payload["overlay"]["description"], "Edited description");
         assert_eq!(payload["overlay"]["activityTypeOverride"], "SELL");
         assert_eq!(payload["overlay"]["subtype"], "DRIP");
         assert_eq!(payload["overlay"]["needsReview"], false);
@@ -3732,11 +4484,13 @@ mod tests {
         assert!(payload.get("amount").is_none());
         assert!(payload.get("import_run_id").is_none());
         assert!(payload.get("source_group_id").is_none());
+        // The amounts and date were left alone, so the paired device keeps its own.
+        assert!(payload["overlay"].get("economics").is_none());
     }
 
     #[tokio::test]
     async fn search_activities_uses_effective_broker_activity_type() {
-        let (pool, writer) = setup_db();
+        let (pool, writer, _dir) = setup_db();
         let repo = ActivityRepository::new(pool.clone(), writer);
 
         {
@@ -3883,7 +4637,7 @@ mod tests {
 
     #[tokio::test]
     async fn search_activities_orders_same_instant_rows_in_application_order() {
-        let (pool, writer) = setup_db();
+        let (pool, writer, _dir) = setup_db();
         let repo = ActivityRepository::new(pool.clone(), writer);
 
         {
@@ -3950,7 +4704,7 @@ mod tests {
 
     #[tokio::test]
     async fn search_activities_returns_the_asset_contract_multiplier() {
-        let (pool, writer) = setup_db();
+        let (pool, writer, _dir) = setup_db();
         let repo = ActivityRepository::new(pool.clone(), writer);
 
         {
@@ -4013,9 +4767,71 @@ mod tests {
         assert_eq!(multipliers.get("standard-buy"), Some(&Some("100")));
     }
 
+    /// The data export reads archived accounts' rows on request, which the
+    /// activity search never does.
+    #[tokio::test]
+    async fn export_activities_includes_archived_accounts_only_on_request() {
+        let (pool, writer, _dir) = setup_db();
+        let repo = ActivityRepository::new(pool.clone(), writer);
+
+        {
+            let mut conn = get_connection(&pool).expect("conn");
+            insert_account(&mut conn, "open-account");
+            insert_account_with_archived(&mut conn, "closed-account", true);
+            diesel::sql_query(
+                "INSERT INTO activities
+                 (id, account_id, asset_id, activity_type, status, activity_date, quantity,
+                  unit_price, amount, currency, is_user_modified, needs_review, created_at, updated_at)
+                 VALUES
+                 ('open-deposit', 'open-account', NULL, 'DEPOSIT', 'POSTED',
+                  '2026-01-02T00:00:00Z', NULL, NULL, '100', 'CAD', 0, 0, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP),
+                 ('closed-deposit', 'closed-account', NULL, 'DEPOSIT', 'POSTED',
+                  '2026-01-05T00:00:00Z', NULL, NULL, '50', 'CAD', 0, 0, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP),
+                 ('closed-old', 'closed-account', NULL, 'DEPOSIT', 'POSTED',
+                  '2025-06-01T00:00:00Z', NULL, NULL, '10', 'CAD', 0, 0, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)",
+            )
+            .execute(&mut conn)
+            .expect("insert activities");
+        }
+
+        let ids = |response: ActivitySearchResponse| {
+            response
+                .data
+                .into_iter()
+                .map(|activity| activity.id)
+                .collect::<Vec<_>>()
+        };
+
+        let without = repo.export_activities(false, None, None).expect("export");
+        assert_eq!(ids(without), vec!["open-deposit"]);
+
+        let with = repo.export_activities(true, None, None).expect("export");
+        assert_eq!(
+            ids(with),
+            vec!["closed-deposit", "open-deposit", "closed-old"]
+        );
+
+        let ranged = repo
+            .export_activities(
+                true,
+                Some("2026-01-01T00:00:00Z".parse().unwrap()),
+                Some("2026-01-03T00:00:00Z".parse().unwrap()),
+            )
+            .expect("export");
+        assert_eq!(ids(ranged), vec!["open-deposit"]);
+
+        let search = repo
+            .search_activities(0, 10, None, None, None, None, None, None, None, None, None)
+            .expect("search");
+        assert_eq!(
+            search.meta.total_row_count, 1,
+            "search still skips archived rows"
+        );
+    }
+
     #[tokio::test]
     async fn search_activities_returns_the_asset_quote_currency() {
-        let (pool, writer) = setup_db();
+        let (pool, writer, _dir) = setup_db();
         let repo = ActivityRepository::new(pool.clone(), writer);
 
         {
@@ -4072,7 +4888,7 @@ mod tests {
 
     #[tokio::test]
     async fn category_queries_use_effective_broker_activity_type() {
-        let (pool, writer) = setup_db();
+        let (pool, writer, _dir) = setup_db();
         let repo = ActivityRepository::new(pool.clone(), writer);
 
         {
@@ -4125,7 +4941,7 @@ mod tests {
 
     #[tokio::test]
     async fn search_activities_in_utc_range_uses_exact_timestamp_bounds() {
-        let (pool, writer) = setup_db();
+        let (pool, writer, _dir) = setup_db();
         let repo = ActivityRepository::new(pool.clone(), writer);
 
         {
@@ -4185,7 +5001,7 @@ mod tests {
 
     #[tokio::test]
     async fn notes_only_broker_edit_preserves_type_override_and_base_type_clears_it() {
-        let (pool, writer) = setup_db();
+        let (pool, writer, _dir) = setup_db();
         let repo = ActivityRepository::new(pool.clone(), writer);
 
         {
@@ -4207,6 +5023,9 @@ mod tests {
         }
 
         repo.update_activity(ActivityUpdate {
+            description: None,
+            unlink_transfer_pair_id: None,
+            split_review: None,
             id: "broker-activity-with-override".to_string(),
             account_id: "broker-local-account".to_string(),
             asset: None,
@@ -4221,7 +5040,7 @@ mod tests {
             amount: None,
             status: Some(ActivityStatus::Posted),
             needs_review: None,
-            notes: Some("New note".to_string()),
+            notes: Some(Some("New note".to_string())),
             fx_rate: None,
             metadata: None,
         })
@@ -4243,6 +5062,9 @@ mod tests {
         assert_eq!(type_row.2.as_deref(), Some("New note"));
 
         repo.update_activity(ActivityUpdate {
+            description: None,
+            unlink_transfer_pair_id: None,
+            split_review: None,
             id: "broker-activity-with-override".to_string(),
             account_id: "broker-local-account".to_string(),
             asset: None,
@@ -4257,7 +5079,7 @@ mod tests {
             amount: None,
             status: Some(ActivityStatus::Posted),
             needs_review: None,
-            notes: Some("New note".to_string()),
+            notes: Some(Some("New note".to_string())),
             fx_rate: None,
             metadata: None,
         })
@@ -4273,8 +5095,116 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn broker_owned_only_edit_persists_locally_without_outbox() {
-        let (pool, writer) = setup_db();
+    async fn broker_note_edit_keeps_the_paired_devices_own_amounts() {
+        // The paired device edited this amount to 60 before amounts synced, so the
+        // two devices disagree; that edit must survive a note added here.
+        let (receiver_pool, receiver_writer, _receiver_dir) = setup_db();
+        {
+            let mut conn = get_connection(&receiver_pool).expect("receiver conn");
+            insert_broker_account_and_import_run(&mut conn);
+            insert_broker_activity(
+                &mut conn,
+                BrokerActivitySeed {
+                    id: "receiver-activity",
+                    activity_type: "BUY",
+                    activity_type_override: None,
+                    source_system: "SNAPTRADE",
+                    source_record_id: "broker-record-note",
+                    amount: "60",
+                    notes: "Broker note",
+                    subtype: None,
+                },
+            );
+            diesel::update(activities::table.find("receiver-activity"))
+                .set(activities::is_user_modified.eq(1))
+                .execute(&mut conn)
+                .expect("receiver's own edit");
+        }
+
+        let (pool, writer, _dir) = setup_db();
+        {
+            let mut conn = get_connection(&pool).expect("conn");
+            insert_broker_account_and_import_run(&mut conn);
+            insert_broker_activity(
+                &mut conn,
+                BrokerActivitySeed {
+                    id: "sender-activity",
+                    activity_type: "BUY",
+                    activity_type_override: None,
+                    source_system: "SNAPTRADE",
+                    source_record_id: "broker-record-note",
+                    amount: "50",
+                    notes: "Broker note",
+                    subtype: None,
+                },
+            );
+        }
+        // The edit form sends every field back; numbers may come back in another
+        // scale and the date in another format, with the same values.
+        ActivityRepository::new(pool.clone(), writer)
+            .update_activity(ActivityUpdate {
+                unlink_transfer_pair_id: None,
+                split_review: None,
+                id: "sender-activity".to_string(),
+                account_id: "broker-local-account".to_string(),
+                asset: None,
+                activity_type: "BUY".to_string(),
+                subtype: None,
+                activity_date: "2026-01-01T00:00:00.000Z".to_string(),
+                quantity: Some(Some(Decimal::new(10, 0))),
+                unit_price: Some(Some(Decimal::new(500, 2))),
+                currency: "USD".to_string(),
+                fee: Some(Some(Decimal::new(100, 2))),
+                tax: None,
+                amount: Some(Some(Decimal::new(5000, 2))),
+                status: Some(ActivityStatus::Posted),
+                needs_review: None,
+                notes: Some(Some("Lunch with a client".to_string())),
+                description: None,
+                fx_rate: None,
+                metadata: None,
+            })
+            .await
+            .expect("note edit");
+
+        let (entity_id, payload) = {
+            let mut conn = get_connection(&pool).expect("conn");
+            let rows = sync_outbox::table
+                .select((sync_outbox::entity_id, sync_outbox::payload))
+                .load::<(String, String)>(&mut conn)
+                .expect("sync outbox rows");
+            assert_eq!(rows.len(), 1);
+            let payload: serde_json::Value =
+                serde_json::from_str(&rows[0].1).expect("patch payload");
+            assert!(payload["overlay"].get("economics").is_none());
+            (rows[0].0.clone(), payload)
+        };
+
+        AppSyncRepository::new(receiver_pool.clone(), receiver_writer)
+            .apply_remote_event_lww(
+                SyncEntity::BrokerActivityUserPatch,
+                entity_id,
+                SyncOperation::Update,
+                "note-edit-event".to_string(),
+                "2026-02-01T00:00:00Z".to_string(),
+                1,
+                payload,
+            )
+            .await
+            .expect("apply note edit");
+        let mut conn = get_connection(&receiver_pool).expect("receiver conn");
+        let (amount, notes) = activities::table
+            .find("receiver-activity")
+            .select((activities::amount, activities::notes))
+            .first::<(Option<String>, Option<String>)>(&mut conn)
+            .expect("receiver activity");
+        assert_eq!(amount.as_deref(), Some("60"));
+        assert_eq!(notes.as_deref(), Some("Lunch with a client"));
+    }
+
+    #[tokio::test]
+    async fn broker_owned_only_edit_is_sent_to_paired_devices() {
+        let (pool, writer, _dir) = setup_db();
         let repo = ActivityRepository::new(pool.clone(), writer);
 
         {
@@ -4296,6 +5226,9 @@ mod tests {
         }
 
         repo.update_activity(ActivityUpdate {
+            description: None,
+            unlink_transfer_pair_id: None,
+            split_review: None,
             id: "broker-owned-local-edit".to_string(),
             account_id: "broker-local-account".to_string(),
             asset: None,
@@ -4310,7 +5243,7 @@ mod tests {
             amount: Some(Some(Decimal::new(6000, 2))),
             status: Some(ActivityStatus::Posted),
             needs_review: None,
-            notes: Some("Broker note".to_string()),
+            notes: Some(Some("Broker note".to_string())),
             fx_rate: None,
             metadata: None,
         })
@@ -4325,7 +5258,130 @@ mod tests {
             .expect("broker-owned local row");
         assert_eq!(row.0.as_deref(), Some("60.00"));
         assert_eq!(row.1, "2026-01-02T00:00:00+00:00");
-        assert_eq!(sync_outbox_count(&mut conn), 0);
+        let outbox = sync_outbox::table
+            .select((sync_outbox::entity, sync_outbox::payload))
+            .load::<(String, String)>(&mut conn)
+            .expect("sync outbox rows");
+        assert_eq!(outbox.len(), 1);
+        assert_eq!(outbox[0].0, "broker_activity_user_patch");
+        let payload: serde_json::Value = serde_json::from_str(&outbox[0].1).expect("payload");
+        let economics = &payload["overlay"]["economics"];
+        assert_eq!(economics["amount"], "60.00");
+        assert_eq!(economics["activityDate"], "2026-01-02T00:00:00+00:00");
+        assert!(payload.get("account_id").is_none());
+    }
+
+    #[tokio::test]
+    async fn checked_deletion_rejects_a_link_created_after_planning_without_writes() {
+        let (pool, writer, _dir) = setup_db();
+        let repo = ActivityRepository::new(pool.clone(), writer);
+        {
+            let mut conn = get_connection(&pool).expect("conn");
+            insert_account(&mut conn, "acc-out");
+            insert_account(&mut conn, "acc-in");
+            insert_transfer_activity(&mut conn, "out", "acc-out", "TRANSFER_OUT", None, None);
+            insert_transfer_activity(&mut conn, "in", "acc-in", "TRANSFER_IN", None, None);
+        }
+        let reviewed_ids = vec!["out".to_string()];
+        repo.link_transfer_activities("out".into(), "in".into())
+            .await
+            .expect("concurrent link");
+        let before_outbox = {
+            let mut conn = get_connection(&pool).expect("conn");
+            sync_outbox_count(&mut conn)
+        };
+
+        let error = repo
+            .delete_activities_checked(reviewed_ids)
+            .await
+            .expect_err("stale deletion");
+        assert!(error.to_string().contains("prepare deletion again"));
+        assert!(repo.get_activity("out").is_ok());
+        assert!(repo.get_activity("in").is_ok());
+        let mut conn = get_connection(&pool).expect("conn");
+        assert_eq!(sync_outbox_count(&mut conn), before_outbox);
+    }
+
+    #[tokio::test]
+    async fn checked_deletion_returns_all_rows_and_preserves_broker_outbox_policy() {
+        for broker in [false, true] {
+            let (pool, writer, _dir) = setup_db();
+            let repo = ActivityRepository::new(pool.clone(), writer);
+            {
+                let mut conn = get_connection(&pool).expect("conn");
+                insert_account(&mut conn, "acc-out");
+                insert_account(&mut conn, "acc-in");
+                insert_transfer_activity(
+                    &mut conn,
+                    "out",
+                    "acc-out",
+                    "TRANSFER_OUT",
+                    Some("pair"),
+                    None,
+                );
+                insert_transfer_activity(
+                    &mut conn,
+                    "in",
+                    "acc-in",
+                    "TRANSFER_IN",
+                    Some("pair"),
+                    None,
+                );
+                if broker {
+                    diesel::update(activities::table)
+                        .set((
+                            activities::source_system.eq("SNAPTRADE"),
+                            activities::source_record_id.eq("broker-record"),
+                        ))
+                        .execute(&mut conn)
+                        .expect("broker provenance");
+                }
+            }
+            let deleted = repo
+                .delete_activities_checked(vec!["out".into(), "in".into()])
+                .await
+                .expect("reviewed pair");
+            let ids: HashSet<&str> = deleted
+                .iter()
+                .map(|activity| activity.id.as_str())
+                .collect();
+            assert_eq!(ids, HashSet::from(["out", "in"]));
+            assert!(repo.get_activity("out").is_err());
+            assert!(repo.get_activity("in").is_err());
+            let mut conn = get_connection(&pool).expect("conn");
+            assert_eq!(sync_outbox_count(&mut conn), if broker { 0 } else { 2 });
+        }
+    }
+
+    #[tokio::test]
+    async fn checked_deletion_rejects_incomplete_or_missing_groups_atomically() {
+        let (pool, writer, _dir) = setup_db();
+        let repo = ActivityRepository::new(pool.clone(), writer);
+        {
+            let mut conn = get_connection(&pool).expect("conn");
+            insert_account(&mut conn, "acc");
+            for id in ["one", "two", "fee"] {
+                insert_transfer_activity(
+                    &mut conn,
+                    id,
+                    "acc",
+                    "DEPOSIT",
+                    Some("broker-group"),
+                    None,
+                );
+            }
+        }
+        for ids in [vec!["one", "two"], vec!["one", "two", "fee", "missing"]] {
+            assert!(repo
+                .delete_activities_checked(ids.into_iter().map(str::to_string).collect())
+                .await
+                .is_err());
+            for id in ["one", "two", "fee"] {
+                assert!(repo.get_activity(id).is_ok());
+            }
+            let mut conn = get_connection(&pool).expect("conn");
+            assert_eq!(sync_outbox_count(&mut conn), 0);
+        }
     }
 
     fn insert_activity_with_subtype(
@@ -4337,6 +5393,7 @@ mod tests {
         subtype: Option<&str>,
     ) {
         let activity = ActivityDB {
+            description: None,
             id: id.to_string(),
             account_id: account_id.to_string(),
             asset_id: asset_id.map(str::to_string),
@@ -4405,7 +5462,7 @@ mod tests {
 
     #[tokio::test]
     async fn get_activities_by_ids_filters_missing_and_archived_accounts() {
-        let (pool, writer) = setup_db();
+        let (pool, writer, _dir) = setup_db();
         let repo = ActivityRepository::new(pool.clone(), writer);
         let mut conn = get_connection(&pool).expect("conn");
         insert_account(&mut conn, "acc-active");
@@ -4448,7 +5505,7 @@ mod tests {
 
     #[tokio::test]
     async fn split_activities_by_asset_cover_every_account_and_the_effective_type() {
-        let (pool, writer) = setup_db();
+        let (pool, writer, _dir) = setup_db();
         let repo = ActivityRepository::new(pool.clone(), writer);
         let mut conn = get_connection(&pool).expect("conn");
         insert_account(&mut conn, "acc-active");
@@ -4498,7 +5555,7 @@ mod tests {
 
     #[tokio::test]
     async fn get_activities_by_ids_empty_input_returns_empty() {
-        let (pool, writer) = setup_db();
+        let (pool, writer, _dir) = setup_db();
         let repo = ActivityRepository::new(pool, writer);
 
         let activities = repo
@@ -4510,7 +5567,7 @@ mod tests {
 
     #[tokio::test]
     async fn holdings_snapshot_bounds_ignore_zero_quantity_and_archived_accounts() {
-        let (pool, writer) = setup_db();
+        let (pool, writer, _dir) = setup_db();
         let repo = ActivityRepository::new(pool.clone(), writer);
         let mut conn = get_connection(&pool).expect("conn");
         insert_account(&mut conn, "acc-open");
@@ -4571,7 +5628,7 @@ mod tests {
 
     #[tokio::test]
     async fn update_activity_patches_subtype_and_review_independently() {
-        let (pool, writer) = setup_db();
+        let (pool, writer, _dir) = setup_db();
         let repo = ActivityRepository::new(pool.clone(), writer);
         let mut conn = get_connection(&pool).expect("conn");
 
@@ -4593,6 +5650,9 @@ mod tests {
             .expect("flag activity for review");
 
         let mut patch = ActivityUpdate {
+            description: None,
+            unlink_transfer_pair_id: None,
+            split_review: None,
             id: "activity-subtype".to_string(),
             account_id: "acc-subtype".to_string(),
             asset: None,
@@ -4639,8 +5699,65 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn update_activity_patches_notes_in_single_and_bulk_updates() {
+        for bulk in [false, true] {
+            let (pool, writer, _dir) = setup_db();
+            let repo = ActivityRepository::new(pool.clone(), writer);
+            let mut conn = get_connection(&pool).expect("conn");
+            insert_account(&mut conn, "acc-notes");
+            insert_activity_with_subtype(
+                &mut conn,
+                "activity-notes",
+                "acc-notes",
+                "DIVIDEND",
+                None,
+                None,
+            );
+            drop(conn);
+
+            for (comment, expected) in [
+                (Some(serde_json::json!("original")), Some("original")),
+                (None, Some("original")),
+                (Some(serde_json::json!("replacement")), Some("replacement")),
+                (Some(serde_json::Value::Null), None),
+                (Some(serde_json::json!("")), Some("")),
+                (None, Some("")),
+            ] {
+                let mut input = serde_json::json!({
+                    "id": "activity-notes", "accountId": "acc-notes",
+                    "activityType": "DIVIDEND", "activityDate": "2024-01-15",
+                    "currency": "USD"
+                });
+                if let Some(comment) = comment {
+                    input["comment"] = comment;
+                }
+                let patch: ActivityUpdate = serde_json::from_value(input).expect("notes patch");
+                let updated = if bulk {
+                    repo.bulk_mutate_activities(Vec::new(), vec![patch], Vec::new())
+                        .await
+                        .expect("bulk notes update")
+                        .updated
+                        .into_iter()
+                        .next()
+                        .expect("bulk update result")
+                } else {
+                    repo.update_activity(patch).await.expect("notes update")
+                };
+                assert_eq!(updated.notes.as_deref(), expected, "bulk={bulk}");
+                assert_eq!(
+                    repo.get_activity("activity-notes")
+                        .expect("stored activity")
+                        .notes
+                        .as_deref(),
+                    expected
+                );
+            }
+        }
+    }
+
+    #[tokio::test]
     async fn update_activity_preserves_omitted_asset_and_clears_explicit_patch() {
-        let (pool, writer) = setup_db();
+        let (pool, writer, _dir) = setup_db();
         let repo = ActivityRepository::new(pool.clone(), writer);
         let mut conn = get_connection(&pool).expect("conn");
 
@@ -4668,6 +5785,9 @@ mod tests {
         drop(conn);
 
         let omitted_update = || ActivityUpdate {
+            description: None,
+            unlink_transfer_pair_id: None,
+            split_review: None,
             id: "security-adjustment".to_string(),
             account_id: "acc-adjustment".to_string(),
             asset: None,
@@ -4706,6 +5826,9 @@ mod tests {
 
         let updated = repo
             .update_activity(ActivityUpdate {
+                description: None,
+                unlink_transfer_pair_id: None,
+                split_review: None,
                 id: "security-adjustment".to_string(),
                 account_id: "acc-adjustment".to_string(),
                 asset: Some(wealthfolio_core::activities::AssetResolutionInput::default()),
@@ -4735,7 +5858,7 @@ mod tests {
 
     #[tokio::test]
     async fn final_cash_migration_updates_are_local_only() {
-        let (pool, writer) = setup_db();
+        let (pool, writer, _dir) = setup_db();
         let repo = ActivityRepository::new(pool.clone(), writer);
         {
             let mut conn = get_connection(&pool).expect("conn");
@@ -4836,7 +5959,7 @@ mod tests {
 
     #[tokio::test]
     async fn final_cash_migration_reports_amounts_it_cannot_safely_replace() {
-        let (pool, writer) = setup_db();
+        let (pool, writer, _dir) = setup_db();
         let repo = ActivityRepository::new(pool.clone(), writer);
         {
             let mut conn = get_connection(&pool).expect("conn");
@@ -4888,8 +6011,98 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn reviewed_financial_edits_disclose_splits_and_reject_stale_state_atomically() {
+        let (pool, writer, _dir) = setup_db();
+        let repo = ActivityRepository::new(pool.clone(), writer);
+        {
+            let mut conn = get_connection(&pool).expect("conn");
+            insert_account(&mut conn, "review-account");
+            insert_activity_with_subtype(
+                &mut conn,
+                "review-activity",
+                "review-account",
+                "WITHDRAWAL",
+                None,
+                None,
+            );
+            insert_spending_split(&mut conn, "review-split", "review-activity");
+            diesel::sql_query("INSERT INTO activity_taxonomy_assignments (id,activity_id,taxonomy_id,category_id,weight,source,created_at,updated_at) VALUES ('legacy','review-activity','spending_categories','cat_food',10000,'manual','2026-01-01','2026-01-01')").execute(&mut conn).expect("legacy hidden assignment");
+        }
+        let mut update: ActivityUpdate = serde_json::from_value(serde_json::json!({"id":"review-activity","accountId":"review-account","activityType":"WITHDRAWAL","activityDate":"2024-01-15T00:00:00Z","currency":"USD","amount":"125"})).expect("update");
+        let effect = repo.preview_split_effect(&update).expect("pure preview");
+        assert_eq!(effect.removed_splits, 1);
+        assert!(effect.has_retained_category_assignment);
+        let public = serde_json::to_string(&effect).expect("effect");
+        assert!(!public.contains("cat_food"));
+        assert!(!public.contains("125"));
+        update.split_review = Some(vec![effect]);
+        let before = repo.get_activity("review-activity").expect("before");
+        {
+            let mut conn = get_connection(&pool).expect("conn");
+            diesel::update(spending_activity_splits::table.find("review-split"))
+                .set(spending_activity_splits::note.eq("new note with same ID"))
+                .execute(&mut conn)
+                .expect("concurrent split edit");
+        }
+        assert!(repo.update_activity(update.clone()).await.is_err());
+        assert_eq!(
+            repo.get_activity("review-activity")
+                .expect("unchanged")
+                .amount,
+            before.amount
+        );
+        update.split_review = Some(vec![repo
+            .preview_split_effect(&update)
+            .expect("fresh review")]);
+        repo.update_activity(update.clone())
+            .await
+            .expect("reviewed update");
+        {
+            let mut conn = get_connection(&pool).expect("conn");
+            assert_eq!(
+                spending_activity_splits::table
+                    .count()
+                    .get_result::<i64>(&mut conn)
+                    .expect("splits"),
+                0
+            );
+            assert_eq!(
+                activity_taxonomy_assignments::table
+                    .count()
+                    .get_result::<i64>(&mut conn)
+                    .expect("assignment retained"),
+                1
+            );
+        }
+        update.amount = Some(Some(Decimal::new(150, 0)));
+        let empty = repo.preview_split_effect(&update).expect("no splits yet");
+        assert_eq!(empty.removed_splits, 0);
+        update.split_review = Some(vec![empty]);
+        {
+            let mut conn = get_connection(&pool).expect("conn");
+            insert_spending_split(&mut conn, "added-after-review", "review-activity");
+        }
+        assert!(repo
+            .bulk_mutate_activities(Vec::new(), vec![update.clone()], Vec::new())
+            .await
+            .is_err());
+        assert_eq!(
+            repo.get_activity("review-activity")
+                .expect("unchanged after bulk")
+                .amount,
+            Some(Decimal::new(125, 0))
+        );
+        update.split_review = Some(vec![repo
+            .preview_split_effect(&update)
+            .expect("fresh bulk review")]);
+        repo.bulk_mutate_activities(Vec::new(), vec![update], Vec::new())
+            .await
+            .expect("reviewed bulk");
+    }
+
+    #[tokio::test]
     async fn single_and_bulk_amount_updates_clear_spending_splits() {
-        let (pool, writer) = setup_db();
+        let (pool, writer, _dir) = setup_db();
         let repo = ActivityRepository::new(pool.clone(), writer);
         {
             let mut conn = get_connection(&pool).expect("conn");
@@ -4906,6 +6119,9 @@ mod tests {
         }
 
         let mut amount_update = ActivityUpdate {
+            description: None,
+            unlink_transfer_pair_id: None,
+            split_review: None,
             id: "activity-with-splits".to_string(),
             account_id: "acc-splits".to_string(),
             asset: None,
@@ -4956,7 +6172,7 @@ mod tests {
 
     #[tokio::test]
     async fn income_report_treats_explicit_zero_as_final_for_asset_backed_income() {
-        let (pool, writer) = setup_db();
+        let (pool, writer, _dir) = setup_db();
         let repo = ActivityRepository::new(pool.clone(), writer);
         let mut conn = get_connection(&pool).expect("conn");
 
@@ -5138,7 +6354,7 @@ mod tests {
     #[tokio::test]
     async fn income_report_reads_a_blank_override_as_none() {
         // Engine rules §5: a blank override is none wherever the type is read.
-        let (pool, writer) = setup_db();
+        let (pool, writer, _dir) = setup_db();
         let repo = ActivityRepository::new(pool.clone(), writer);
         let mut conn = get_connection(&pool).expect("conn");
         insert_account(&mut conn, "acc-income");
@@ -5165,7 +6381,7 @@ mod tests {
     #[tokio::test]
     async fn income_report_leaves_out_a_dividend_of_capital() {
         // Engine rules R7.4: a return of capital is no income.
-        let (pool, writer) = setup_db();
+        let (pool, writer, _dir) = setup_db();
         let repo = ActivityRepository::new(pool.clone(), writer);
         let mut conn = get_connection(&pool).expect("conn");
         insert_account(&mut conn, "acc-income");
@@ -5217,8 +6433,43 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn income_report_reads_when_each_income_was_received() {
+        // The income page converts each row at the rate on that day.
+        let (pool, writer, _dir) = setup_db();
+        let repo = ActivityRepository::new(pool.clone(), writer);
+        let mut conn = get_connection(&pool).expect("conn");
+        insert_account(&mut conn, "acc-income");
+        for (id, stored) in [
+            ("synced", "2025-05-03T20:15:00+00:00"),
+            ("legacy", "2025-05-02 10:00:00"),
+        ] {
+            insert_activity_with_subtype(&mut conn, id, "acc-income", "DIVIDEND", None, None);
+            diesel::update(activities::table.find(id))
+                .set(activities::activity_date.eq(stored))
+                .execute(&mut conn)
+                .expect("activity date");
+        }
+
+        let rows = repo
+            .get_income_activities_data(Some(&[String::from("acc-income")]))
+            .expect("income data");
+        let instant = |value: &str| {
+            DateTime::parse_from_rfc3339(value)
+                .unwrap()
+                .with_timezone(&Utc)
+        };
+        assert_eq!(
+            rows.iter().map(|row| row.activity_date).collect::<Vec<_>>(),
+            vec![
+                instant("2025-05-02T10:00:00Z"),
+                instant("2025-05-03T20:15:00Z"),
+            ]
+        );
+    }
+
+    #[tokio::test]
     async fn edits_store_type_overrides_as_they_read() {
-        let (pool, writer) = setup_db();
+        let (pool, writer, _dir) = setup_db();
         let repo = ActivityRepository::new(pool.clone(), writer);
         let mut conn = get_connection(&pool).expect("conn");
         insert_account(&mut conn, "acc-override");
@@ -5238,6 +6489,9 @@ mod tests {
             insert_spending_split(&mut conn, &format!("{id}-split"), id);
         }
         let notes_edit = |id: &str| ActivityUpdate {
+            description: None,
+            unlink_transfer_pair_id: None,
+            split_review: None,
             id: id.to_string(),
             account_id: "acc-override".to_string(),
             asset: None,
@@ -5252,7 +6506,7 @@ mod tests {
             amount: None,
             status: None,
             needs_review: None,
-            notes: Some("Edited".to_string()),
+            notes: Some(Some("Edited".to_string())),
             fx_rate: None,
             metadata: None,
         };
@@ -5291,7 +6545,7 @@ mod tests {
     /// UNIQUE(account_id, context_kind, source_system) constraint error on replay.
     #[tokio::test]
     async fn relink_preserves_row_id() {
-        let (pool, writer) = setup_db();
+        let (pool, writer, _dir) = setup_db();
         let repo = ActivityRepository::new(pool.clone(), writer);
         let mut conn = get_connection(&pool).expect("conn");
 
@@ -5411,7 +6665,7 @@ mod tests {
     /// foreign key, so a link that arrives without its template fails on the other device.
     #[tokio::test]
     async fn save_import_mapping_syncs_template_before_link() {
-        let (pool, writer) = setup_db();
+        let (pool, writer, _dir) = setup_db();
         let repo = ActivityRepository::new(pool.clone(), writer.clone());
         let mut conn = get_connection(&pool).expect("conn");
         insert_account(&mut conn, "acc-map");
@@ -5444,7 +6698,7 @@ mod tests {
 
     #[tokio::test]
     async fn saved_import_mapping_arrives_on_another_device() {
-        let (pool_a, writer_a) = setup_db();
+        let (pool_a, writer_a, _dir_a) = setup_db();
         let repo_a = ActivityRepository::new(pool_a.clone(), writer_a.clone());
         insert_account(&mut get_connection(&pool_a).expect("conn"), "acc-map");
         repo_a
@@ -5459,7 +6713,7 @@ mod tests {
         let events = outbox_as_remote_events(&pool_a, &writer_a);
 
         // A pull page applies as one batch.
-        let (pool_b, writer_b) = setup_db();
+        let (pool_b, writer_b, _dir_b) = setup_db();
         insert_account(&mut get_connection(&pool_b).expect("conn"), "acc-map");
         let applied = AppSyncRepository::new(pool_b.clone(), writer_b.clone())
             .apply_remote_events_lww_batch(events.clone())
@@ -5469,7 +6723,7 @@ mod tests {
 
         // When a batch fails, events apply one at a time in pull order, with foreign keys
         // checked per event, so the template has to come before the link.
-        let (pool_c, writer_c) = setup_db();
+        let (pool_c, writer_c, _dir_c) = setup_db();
         insert_account(&mut get_connection(&pool_c).expect("conn"), "acc-map");
         let sync_c = AppSyncRepository::new(pool_c.clone(), writer_c.clone());
         for (entity, entity_id, op, event_id, client_timestamp, seq, payload) in events {
@@ -5503,7 +6757,7 @@ mod tests {
     /// rejected on other devices, which ignore writes to an entity they saw deleted.
     #[tokio::test]
     async fn updating_import_mapping_keeps_template_id() {
-        let (pool_a, writer_a) = setup_db();
+        let (pool_a, writer_a, _dir_a) = setup_db();
         let repo_a = ActivityRepository::new(pool_a.clone(), writer_a.clone());
         let mut conn = get_connection(&pool_a).expect("conn");
         insert_account(&mut conn, "acc-map");
@@ -5556,7 +6810,7 @@ mod tests {
             .expect("count account templates");
         assert_eq!(account_templates, 1);
 
-        let (pool_b, writer_b) = setup_db();
+        let (pool_b, writer_b, _dir_b) = setup_db();
         let mut conn_b = get_connection(&pool_b).expect("conn");
         insert_account(&mut conn_b, "acc-map");
         insert_template(&mut conn_b, "tmpl-shared");
@@ -5576,7 +6830,7 @@ mod tests {
 
     #[tokio::test]
     async fn linking_sourced_transfer_legs_preserves_identity_through_broker_refresh() {
-        let (pool, writer) = setup_db();
+        let (pool, writer, _dir) = setup_db();
         let repo = ActivityRepository::new(pool.clone(), writer);
         let mut conn = get_connection(&pool).expect("conn");
         insert_account(&mut conn, "checking");
@@ -5666,7 +6920,7 @@ mod tests {
 
     #[tokio::test]
     async fn link_transfer_activities_marks_user_modified_and_allows_same_account_cash_fx() {
-        let (pool, writer) = setup_db();
+        let (pool, writer, _dir) = setup_db();
         let repo = ActivityRepository::new(pool.clone(), writer);
         let mut conn = get_connection(&pool).expect("conn");
 
@@ -5784,7 +7038,7 @@ mod tests {
 
     #[tokio::test]
     async fn link_transfer_activities_repairs_orphan_source_group() {
-        let (pool, writer) = setup_db();
+        let (pool, writer, _dir) = setup_db();
         let repo = ActivityRepository::new(pool.clone(), writer);
         let mut conn = get_connection(&pool).expect("conn");
 
@@ -5828,8 +7082,346 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn mutate_and_link_transfer_rolls_back_the_created_leg_when_linking_fails() {
+        let (pool, writer, _dir) = setup_db();
+        let repo = ActivityRepository::new(pool.clone(), writer);
+        let mut conn = get_connection(&pool).expect("conn");
+
+        insert_account(&mut conn, "acc-a");
+        insert_account(&mut conn, "acc-b");
+        insert_account(&mut conn, "acc-c");
+        insert_transfer_activity(
+            &mut conn,
+            "out",
+            "acc-a",
+            "TRANSFER_OUT",
+            Some("group-1"),
+            None,
+        );
+        insert_transfer_activity(
+            &mut conn,
+            "in",
+            "acc-b",
+            "TRANSFER_IN",
+            Some("group-1"),
+            None,
+        );
+
+        let new_leg = NewActivity {
+            payee: None,
+            description: None,
+            id: None,
+            account_id: "acc-c".to_string(),
+            asset: None,
+            activity_type: "TRANSFER_IN".to_string(),
+            subtype: None,
+            activity_date: "2024-01-15T00:00:00Z".to_string(),
+            quantity: None,
+            unit_price: None,
+            currency: "USD".to_string(),
+            fee: None,
+            tax: None,
+            amount: Some(Decimal::new(100, 0)),
+            status: None,
+            notes: None,
+            fx_rate: None,
+            metadata: None,
+            needs_review: None,
+            source_system: None,
+            source_record_id: None,
+            source_group_id: None,
+            idempotency_key: None,
+            import_run_id: None,
+        };
+        let result = repo
+            .mutate_and_link_transfer(vec![new_leg], Vec::new(), "out".to_string(), None)
+            .await;
+
+        assert!(result.is_err(), "the source is already linked");
+        let in_acc_c: i64 = activities::table
+            .filter(activities::account_id.eq("acc-c"))
+            .count()
+            .get_result(&mut conn)
+            .expect("count");
+        assert_eq!(
+            in_acc_c, 0,
+            "the new leg must roll back with the failed link"
+        );
+    }
+
+    #[tokio::test]
+    async fn mutate_and_link_transfer_drops_spending_and_income_categories_only() {
+        let (pool, writer, _dir) = setup_db();
+        let repo = ActivityRepository::new(pool.clone(), writer);
+        let mut conn = get_connection(&pool).expect("conn");
+
+        insert_account(&mut conn, "acc-a");
+        insert_account(&mut conn, "acc-b");
+        insert_transfer_activity(&mut conn, "out", "acc-a", "TRANSFER_OUT", None, None);
+        insert_transfer_activity(&mut conn, "in", "acc-b", "TRANSFER_IN", None, None);
+        for (id, activity_id, taxonomy_id, category_id) in [
+            ("spending", "out", "spending_categories", "cat_food"),
+            ("savings", "out", "savings_categories", "cat_savings"),
+            ("income", "in", "income_sources", "cat_income_employment"),
+        ] {
+            diesel::sql_query(format!(
+                "INSERT INTO activity_taxonomy_assignments (id,activity_id,taxonomy_id,category_id,weight,source,created_at,updated_at) VALUES ('{id}','{activity_id}','{taxonomy_id}','{category_id}',10000,'manual','2026-01-01','2026-01-01')"
+            ))
+            .execute(&mut conn)
+            .expect("assignment");
+        }
+
+        repo.mutate_and_link_transfer(
+            Vec::new(),
+            Vec::new(),
+            "out".to_string(),
+            Some("in".to_string()),
+        )
+        .await
+        .expect("link");
+
+        let remaining: Vec<String> = activity_taxonomy_assignments::table
+            .select(activity_taxonomy_assignments::id)
+            .load(&mut conn)
+            .expect("assignments");
+        assert_eq!(remaining, vec!["savings".to_string()]);
+    }
+
+    fn insert_payee_link(
+        conn: &mut SqliteConnection,
+        activity_id: &str,
+        imported_name: Option<&str>,
+    ) {
+        diesel::insert_into(spending_activity_payees::table)
+            .values((
+                spending_activity_payees::activity_id.eq(activity_id),
+                spending_activity_payees::payee_id.eq("payee-cafe"),
+                spending_activity_payees::imported_name.eq(imported_name),
+                spending_activity_payees::source.eq("manual"),
+                spending_activity_payees::subscription_id.eq("sub-cafe"),
+                spending_activity_payees::created_at.eq("2026-01-01T00:00:00Z"),
+                spending_activity_payees::updated_at.eq("2026-01-01T00:00:00Z"),
+            ))
+            .execute(conn)
+            .expect("insert payee link");
+    }
+
+    /// (payee_id, subscription_id, imported_name)
+    type PayeeLink = (Option<String>, Option<String>, Option<String>);
+
+    /// The payee and recurring payment of each activity, with the name its
+    /// source gave.
+    fn payee_links(conn: &mut SqliteConnection) -> HashMap<String, PayeeLink> {
+        spending_activity_payees::table
+            .select((
+                spending_activity_payees::activity_id,
+                spending_activity_payees::payee_id,
+                spending_activity_payees::subscription_id,
+                spending_activity_payees::imported_name,
+            ))
+            .load::<(String, Option<String>, Option<String>, Option<String>)>(conn)
+            .expect("payee links")
+            .into_iter()
+            .map(|(id, payee, subscription, name)| (id, (payee, subscription, name)))
+            .collect()
+    }
+
+    fn type_update(id: &str, account_id: &str, activity_type: &str) -> ActivityUpdate {
+        ActivityUpdate {
+            description: None,
+            unlink_transfer_pair_id: None,
+            split_review: None,
+            id: id.to_string(),
+            account_id: account_id.to_string(),
+            asset: None,
+            activity_type: activity_type.to_string(),
+            subtype: None,
+            activity_date: "2024-01-15".to_string(),
+            quantity: None,
+            unit_price: None,
+            currency: "USD".to_string(),
+            fee: None,
+            tax: None,
+            amount: Some(Some(Decimal::new(100, 0))),
+            status: None,
+            needs_review: None,
+            notes: None,
+            fx_rate: None,
+            metadata: None,
+        }
+    }
+
+    /// Linking two legs as a transfer between the user's accounts, by matching
+    /// a transaction with its other leg or by linking two transfers, drops
+    /// both legs' payee and recurring payment in the same write. The name the
+    /// source gave stays; a link that held nothing else goes. A transaction
+    /// edited into an unpaired transfer still counts as spending or income,
+    /// so it keeps them.
+    #[tokio::test]
+    async fn linked_transfer_legs_drop_their_payee_and_recurring_payment() {
+        for path in ["single", "bulk", "match", "link"] {
+            let (pool, writer, _dir) = setup_db();
+            let repo = ActivityRepository::new(pool.clone(), writer);
+            let mut conn = get_connection(&pool).expect("conn");
+            insert_account(&mut conn, "acc-a");
+            insert_account(&mut conn, "acc-b");
+            let (out_type, in_type) = match path {
+                "link" => ("TRANSFER_OUT", "TRANSFER_IN"),
+                _ => ("WITHDRAWAL", "DEPOSIT"),
+            };
+            insert_transfer_activity(&mut conn, "out", "acc-a", out_type, None, None);
+            insert_transfer_activity(&mut conn, "in", "acc-b", in_type, None, None);
+            insert_payee_link(&mut conn, "out", Some("CAFE 3021"));
+            insert_payee_link(&mut conn, "in", None);
+
+            let updates = vec![
+                type_update("out", "acc-a", "TRANSFER_OUT"),
+                type_update("in", "acc-b", "TRANSFER_IN"),
+            ];
+            match path {
+                "single" => {
+                    for update in updates {
+                        repo.update_activity(update).await.expect("update");
+                    }
+                }
+                "bulk" => {
+                    repo.bulk_mutate_activities(Vec::new(), updates, Vec::new())
+                        .await
+                        .expect("bulk update");
+                }
+                "match" => {
+                    repo.mutate_and_link_transfer(
+                        Vec::new(),
+                        updates,
+                        "out".to_string(),
+                        Some("in".to_string()),
+                    )
+                    .await
+                    .expect("match");
+                }
+                _ => {
+                    repo.link_transfer_activities("out".to_string(), "in".to_string())
+                        .await
+                        .expect("link");
+                }
+            }
+
+            let links = payee_links(&mut conn);
+            let kept = || {
+                Some((
+                    Some("payee-cafe".to_string()),
+                    Some("sub-cafe".to_string()),
+                    None,
+                ))
+            };
+            if matches!(path, "single" | "bulk") {
+                let with_name =
+                    kept().map(|(payee, sub, _)| (payee, sub, Some("CAFE 3021".into())));
+                assert_eq!(links.get("out").cloned(), with_name, "{path}");
+                assert_eq!(links.get("in").cloned(), kept(), "{path}");
+            } else {
+                assert_eq!(
+                    links.get("out"),
+                    Some(&(None, None, Some("CAFE 3021".to_string()))),
+                    "{path}"
+                );
+                assert_eq!(links.get("in"), None, "{path}");
+            }
+        }
+    }
+
+    /// Linking legs as a transfer pauses an active recurring payment that a
+    /// leg paid, so it stops counting and being late. One already cancelled,
+    /// and one whose payment is not linked, keep their status, as does one
+    /// whose leg is only edited into an unpaired transfer.
+    #[tokio::test]
+    async fn linking_a_transfer_pauses_the_recurring_payment_its_leg_paid() {
+        use crate::schema::spending_subscriptions;
+        for path in ["single", "bulk", "match", "link"] {
+            let (pool, writer, _dir) = setup_db();
+            let repo = ActivityRepository::new(pool.clone(), writer);
+            let mut conn = get_connection(&pool).expect("conn");
+            insert_account(&mut conn, "acc-a");
+            insert_account(&mut conn, "acc-b");
+            let (out_type, in_type) = match path {
+                "link" => ("TRANSFER_OUT", "TRANSFER_IN"),
+                _ => ("WITHDRAWAL", "DEPOSIT"),
+            };
+            insert_transfer_activity(&mut conn, "out", "acc-a", out_type, None, None);
+            insert_transfer_activity(&mut conn, "in", "acc-b", in_type, None, None);
+            insert_transfer_activity(&mut conn, "gym", "acc-a", "WITHDRAWAL", None, None);
+            for (id, status) in [
+                ("sub-cafe", "active"),
+                ("sub-old", "cancelled"),
+                ("sub-gym", "active"),
+            ] {
+                diesel::sql_query(format!(
+                    "INSERT INTO spending_subscriptions (id,payee_id,direction,currency,cadence,anchor_date,expected_amount,status,created_at,updated_at) VALUES ('{id}','payee-cafe','outflow','USD','monthly','2024-01-15','100','{status}','2026-01-01T00:00:00Z','2026-01-01T00:00:00Z')"
+                ))
+                .execute(&mut conn)
+                .expect("subscription");
+            }
+            insert_payee_link(&mut conn, "out", None);
+            for (activity_id, subscription_id) in [("in", "sub-old"), ("gym", "sub-gym")] {
+                diesel::sql_query(format!(
+                    "INSERT INTO spending_activity_payees (activity_id,payee_id,source,subscription_id,created_at,updated_at) VALUES ('{activity_id}','payee-cafe','manual','{subscription_id}','2026-01-01T00:00:00Z','2026-01-01T00:00:00Z')"
+                ))
+                .execute(&mut conn)
+                .expect("payee link");
+            }
+
+            let updates = vec![
+                type_update("out", "acc-a", "TRANSFER_OUT"),
+                type_update("in", "acc-b", "TRANSFER_IN"),
+            ];
+            match path {
+                "single" => {
+                    for update in updates {
+                        repo.update_activity(update).await.expect("update");
+                    }
+                }
+                "bulk" => {
+                    repo.bulk_mutate_activities(Vec::new(), updates, Vec::new())
+                        .await
+                        .expect("bulk update");
+                }
+                "match" => {
+                    repo.mutate_and_link_transfer(
+                        Vec::new(),
+                        updates,
+                        "out".to_string(),
+                        Some("in".to_string()),
+                    )
+                    .await
+                    .expect("match");
+                }
+                _ => {
+                    repo.link_transfer_activities("out".to_string(), "in".to_string())
+                        .await
+                        .expect("link");
+                }
+            }
+
+            let statuses: HashMap<String, String> = spending_subscriptions::table
+                .select((spending_subscriptions::id, spending_subscriptions::status))
+                .load::<(String, String)>(&mut conn)
+                .expect("subscriptions")
+                .into_iter()
+                .collect();
+            let cafe = if matches!(path, "single" | "bulk") {
+                "active"
+            } else {
+                "paused"
+            };
+            assert_eq!(statuses["sub-cafe"], cafe, "{path}");
+            assert_eq!(statuses["sub-old"], "cancelled", "{path}");
+            assert_eq!(statuses["sub-gym"], "active", "{path}");
+        }
+    }
+
+    #[tokio::test]
     async fn link_transfer_activities_repairs_a_pair_already_linked_to_each_other() {
-        let (pool, writer) = setup_db();
+        let (pool, writer, _dir) = setup_db();
         let repo = ActivityRepository::new(pool.clone(), writer);
         let mut conn = get_connection(&pool).expect("conn");
 
@@ -5888,7 +7480,7 @@ mod tests {
 
     #[tokio::test]
     async fn link_transfer_activities_does_not_merge_pairs_whose_groups_differ_by_whitespace() {
-        let (pool, writer) = setup_db();
+        let (pool, writer, _dir) = setup_db();
         let repo = ActivityRepository::new(pool.clone(), writer);
         let mut conn = get_connection(&pool).expect("conn");
 
@@ -5955,7 +7547,7 @@ mod tests {
 
     #[tokio::test]
     async fn update_external_transfer_clears_invalid_source_group() {
-        let (pool, writer) = setup_db();
+        let (pool, writer, _dir) = setup_db();
         let repo = ActivityRepository::new(pool.clone(), writer);
         let mut conn = get_connection(&pool).expect("conn");
 
@@ -5971,6 +7563,9 @@ mod tests {
 
         let updated = repo
             .update_activity(ActivityUpdate {
+                description: None,
+                unlink_transfer_pair_id: None,
+                split_review: None,
                 id: "orphan-in".to_string(),
                 account_id: "acc-a".to_string(),
                 asset: None,
@@ -6009,9 +7604,199 @@ mod tests {
         assert_eq!(stored_group, None);
     }
 
+    /// A card payment changed back to a refund/credit leaves its transfer
+    /// group behind, as a deposit does (#2740).
+    #[tokio::test]
+    async fn transfer_in_reclassified_as_credit_clears_source_group() {
+        let (pool, writer, _dir) = setup_db();
+        let repo = ActivityRepository::new(pool.clone(), writer);
+        let mut conn = get_connection(&pool).expect("conn");
+
+        insert_account(&mut conn, "acc-a");
+        insert_transfer_activity(
+            &mut conn,
+            "orphan-in",
+            "acc-a",
+            "TRANSFER_IN",
+            Some("orphan-group"),
+            Some(r#"{"flow":{"is_external":true}}"#),
+        );
+
+        let updated = repo
+            .update_activity(ActivityUpdate {
+                description: None,
+                unlink_transfer_pair_id: None,
+                split_review: None,
+                id: "orphan-in".to_string(),
+                account_id: "acc-a".to_string(),
+                asset: None,
+                activity_type: "CREDIT".to_string(),
+                subtype: None,
+                activity_date: "2024-01-15T00:00:00Z".to_string(),
+                quantity: None,
+                unit_price: None,
+                currency: "USD".to_string(),
+                fee: None,
+                tax: None,
+                amount: None,
+                status: None,
+                needs_review: None,
+                notes: None,
+                fx_rate: None,
+                metadata: None,
+            })
+            .await
+            .expect("transfer in becomes a credit");
+
+        assert_eq!(updated.activity_type, "CREDIT");
+        assert_eq!(updated.source_group_id, None);
+    }
+
+    #[tokio::test]
+    async fn card_credit_and_bank_withdrawal_convert_into_a_linked_payment() {
+        let (pool, writer, _dir) = setup_db();
+        let repo = ActivityRepository::new(pool.clone(), writer);
+        let mut conn = get_connection(&pool).expect("conn");
+
+        insert_account(&mut conn, "card");
+        insert_account(&mut conn, "bank");
+        insert_transfer_activity(&mut conn, "card-credit", "card", "CREDIT", None, None);
+        insert_transfer_activity(&mut conn, "bank-out", "bank", "WITHDRAWAL", None, None);
+        let internal = Some(r#"{"flow":{"is_external":false}}"#.to_string());
+        let retype = |id: &str, account_id: &str, activity_type: &str| ActivityUpdate {
+            description: None,
+            unlink_transfer_pair_id: None,
+            split_review: None,
+            id: id.to_string(),
+            account_id: account_id.to_string(),
+            asset: None,
+            activity_type: activity_type.to_string(),
+            subtype: Some(String::new()),
+            activity_date: "2024-01-15T00:00:00Z".to_string(),
+            quantity: None,
+            unit_price: None,
+            currency: "USD".to_string(),
+            fee: None,
+            tax: None,
+            amount: None,
+            status: None,
+            needs_review: None,
+            notes: None,
+            fx_rate: None,
+            metadata: internal.clone(),
+        };
+
+        let (transfer_in, transfer_out) = repo
+            .mutate_and_link_transfer(
+                Vec::new(),
+                vec![
+                    retype("card-credit", "card", ACTIVITY_TYPE_TRANSFER_IN),
+                    retype("bank-out", "bank", ACTIVITY_TYPE_TRANSFER_OUT),
+                ],
+                "card-credit".to_string(),
+                Some("bank-out".to_string()),
+            )
+            .await
+            .expect("a card credit pairs as the card's payment");
+
+        assert_eq!(transfer_in.id, "card-credit");
+        assert_eq!(transfer_in.effective_type(), ACTIVITY_TYPE_TRANSFER_IN);
+        assert_eq!(transfer_out.id, "bank-out");
+        assert_eq!(transfer_out.effective_type(), ACTIVITY_TYPE_TRANSFER_OUT);
+        assert!(transfer_in.source_group_id.is_some());
+        assert_eq!(transfer_in.source_group_id, transfer_out.source_group_id);
+    }
+
+    /// #2740: a synced card credit the user changed to the card's payment stays
+    /// a payment when the provider sends the same record again as a credit.
+    #[tokio::test]
+    async fn resync_keeps_a_synced_card_credit_the_user_made_a_payment() {
+        let (pool, writer, _dir) = setup_db();
+        let repo = ActivityRepository::new(pool.clone(), writer);
+        let mut conn = get_connection(&pool).expect("conn");
+        insert_account(&mut conn, "card");
+        drop(conn);
+
+        let synced = |id: &str, notes: &str| ActivityUpsert {
+            id: id.into(),
+            account_id: "card".into(),
+            asset_id: None,
+            activity_type: "CREDIT".into(),
+            subtype: None,
+            activity_date: "2026-01-15T00:00:00Z".into(),
+            quantity: None,
+            unit_price: None,
+            currency: "USD".into(),
+            fee: None,
+            tax: None,
+            amount: Some(Decimal::new(45000, 2)),
+            status: None,
+            notes: Some(notes.into()),
+            fx_rate: None,
+            metadata: None,
+            needs_review: None,
+            source_system: Some("SIMPLEFIN".into()),
+            source_record_id: Some("card-txn-1".into()),
+            source_group_id: None,
+            idempotency_key: Some(format!("key-{id}")),
+            import_run_id: None,
+        };
+        assert_eq!(
+            repo.bulk_upsert(vec![synced("card-credit", "PAYMENT - THANK YOU")])
+                .await
+                .expect("first sync")
+                .created,
+            1
+        );
+
+        repo.update_activity(ActivityUpdate {
+            description: None,
+            unlink_transfer_pair_id: None,
+            split_review: None,
+            id: "card-credit".to_string(),
+            account_id: "card".to_string(),
+            asset: None,
+            activity_type: ACTIVITY_TYPE_TRANSFER_IN.to_string(),
+            subtype: Some(String::new()),
+            activity_date: "2026-01-15T00:00:00Z".to_string(),
+            quantity: None,
+            unit_price: None,
+            currency: "USD".to_string(),
+            fee: None,
+            tax: None,
+            amount: None,
+            status: None,
+            needs_review: None,
+            notes: Some(Some("PAYMENT - THANK YOU".to_string())),
+            fx_rate: None,
+            metadata: Some(r#"{"flow":{"is_external":true}}"#.to_string()),
+        })
+        .await
+        .expect("user changes the credit to a payment");
+
+        // The provider re-sends the record under the same id, then under a new
+        // id and key (matched by its source identity).
+        for refresh in [
+            synced("card-credit", "Provider refresh"),
+            synced("card-credit-reissued", "Provider refresh"),
+        ] {
+            let result = repo.bulk_upsert(vec![refresh]).await.expect("re-sync");
+            assert_eq!(result.skipped, 1, "{result:?}");
+            assert_eq!(result.created, 0, "{result:?}");
+        }
+
+        let activities = repo.get_activities().expect("activities");
+        assert_eq!(activities.len(), 1);
+        let payment = &activities[0];
+        assert_eq!(payment.id, "card-credit");
+        assert_eq!(payment.effective_type(), ACTIVITY_TYPE_TRANSFER_IN);
+        assert_eq!(payment.notes.as_deref(), Some("PAYMENT - THANK YOU"));
+        assert!(payment.is_user_modified);
+    }
+
     #[tokio::test]
     async fn link_transfer_activities_rejects_security_asset_or_quantity_mismatch() {
-        let (pool, writer) = setup_db();
+        let (pool, writer, _dir) = setup_db();
         let repo = ActivityRepository::new(pool.clone(), writer);
         let mut conn = get_connection(&pool).expect("conn");
 
@@ -6085,7 +7870,7 @@ mod tests {
 
     #[tokio::test]
     async fn link_and_unlink_transfer_activities_use_effective_activity_type() {
-        let (pool, writer) = setup_db();
+        let (pool, writer, _dir) = setup_db();
         let repo = ActivityRepository::new(pool.clone(), writer);
         let mut conn = get_connection(&pool).expect("conn");
 
@@ -6125,7 +7910,7 @@ mod tests {
 
     #[tokio::test]
     async fn mixed_broker_manual_transfer_link_is_local_only() {
-        let (pool, writer) = setup_db();
+        let (pool, writer, _dir) = setup_db();
         let repo = ActivityRepository::new(pool.clone(), writer);
         let mut conn = get_connection(&pool).expect("conn");
 
@@ -6172,7 +7957,7 @@ mod tests {
 
     #[tokio::test]
     async fn transfer_scope_query_fetches_touching_rows_and_counterparts() {
-        let (pool, writer) = setup_db();
+        let (pool, writer, _dir) = setup_db();
         let repo = ActivityRepository::new(pool.clone(), writer);
         let mut conn = get_connection(&pool).expect("conn");
 
@@ -6252,7 +8037,7 @@ mod tests {
 
     #[tokio::test]
     async fn unlink_transfer_activities_clears_pair_and_marks_external() {
-        let (pool, writer) = setup_db();
+        let (pool, writer, _dir) = setup_db();
         let repo = ActivityRepository::new(pool.clone(), writer);
         let mut conn = get_connection(&pool).expect("conn");
 
@@ -6335,7 +8120,7 @@ mod tests {
 
     #[tokio::test]
     async fn mixed_broker_manual_transfer_unlink_is_local_only() {
-        let (pool, writer) = setup_db();
+        let (pool, writer, _dir) = setup_db();
         let repo = ActivityRepository::new(pool.clone(), writer);
         let mut conn = get_connection(&pool).expect("conn");
 
@@ -6386,7 +8171,7 @@ mod tests {
 
     #[tokio::test]
     async fn unlink_transfer_activities_rejects_unlinked_or_mismatched_pairs() {
-        let (pool, writer) = setup_db();
+        let (pool, writer, _dir) = setup_db();
         let repo = ActivityRepository::new(pool.clone(), writer);
         let mut conn = get_connection(&pool).expect("conn");
 
@@ -6464,7 +8249,7 @@ mod tests {
 
         // Exercise provider fallback, incoming ID fallback, and generated composite IDs.
         for identity in ["provider", "id", "composite"] {
-            let (pool, writer) = setup_db();
+            let (pool, writer, _dir) = setup_db();
             let repo = ActivityRepository::new(pool.clone(), writer);
             let mut conn = get_connection(&pool).expect("conn");
             insert_account(&mut conn, "acc-sync");
@@ -6578,7 +8363,7 @@ mod tests {
 
     #[tokio::test]
     async fn bulk_upsert_prefers_source_identity_over_idempotency_fallback() {
-        let (pool, writer) = setup_db();
+        let (pool, writer, _dir) = setup_db();
         let repo = ActivityRepository::new(pool.clone(), writer);
         let mut conn = get_connection(&pool).expect("conn");
 
@@ -6688,7 +8473,7 @@ mod tests {
 
     #[tokio::test]
     async fn bulk_upsert_preserves_existing_draft_review_state() {
-        let (pool, writer) = setup_db();
+        let (pool, writer, _dir) = setup_db();
         let repo = ActivityRepository::new(pool.clone(), writer);
         let mut conn = get_connection(&pool).expect("conn");
 
@@ -6752,7 +8537,7 @@ mod tests {
 
     #[tokio::test]
     async fn bulk_upsert_preserves_existing_posted_review_flag() {
-        let (pool, writer) = setup_db();
+        let (pool, writer, _dir) = setup_db();
         let repo = ActivityRepository::new(pool.clone(), writer);
         let mut conn = get_connection(&pool).expect("conn");
 
@@ -6809,7 +8594,7 @@ mod tests {
 
     #[tokio::test]
     async fn bulk_upsert_reports_overwritten_split_asset_ids() {
-        let (pool, writer) = setup_db();
+        let (pool, writer, _dir) = setup_db();
         let repo = ActivityRepository::new(pool.clone(), writer);
 
         {
@@ -6879,7 +8664,7 @@ mod tests {
 
     #[tokio::test]
     async fn bulk_upsert_collapses_duplicate_source_identity_within_same_batch() {
-        let (pool, writer) = setup_db();
+        let (pool, writer, _dir) = setup_db();
         let repo = ActivityRepository::new(pool.clone(), writer);
         let mut conn = get_connection(&pool).expect("conn");
 
@@ -6976,8 +8761,629 @@ mod tests {
         assert_eq!(rows[0].3.as_deref(), Some("txn-1"));
         assert_eq!(rows[0].4.as_deref(), Some("idemp-2"));
     }
+    fn described_deposit(id: &str, description: Option<&str>) -> NewActivity {
+        let mut activity = qa_floor_new_activity("DEPOSIT");
+        activity.id = Some(id.to_string());
+        activity.quantity = None;
+        activity.unit_price = None;
+        activity.amount = Some(Decimal::new(1240, 2));
+        activity.source_system = Some("CSV".to_string());
+        activity.notes = Some("My note".to_string());
+        activity.description = description.map(str::to_string);
+        activity
+    }
+
+    fn stored_description(conn: &mut SqliteConnection, id: &str) -> Option<String> {
+        activities::table
+            .find(id)
+            .select(activities::description)
+            .first::<Option<String>>(conn)
+            .expect("activity description")
+    }
+
+    /// Every create path stores the source's payee name, under the ID the
+    /// activity gets and with Spending never turned on, and sends it after the
+    /// activity. Edits and a source's upsert keep it.
+    #[tokio::test]
+    async fn every_create_path_stores_the_imported_payee_name() {
+        let (pool, writer, _dir) = setup_db();
+        let repo = ActivityRepository::new(pool.clone(), writer);
+        let mut conn = get_connection(&pool).expect("conn");
+        insert_account(&mut conn, "acc-floor");
+        let paid = |id: &str, payee: Option<&str>| NewActivity {
+            payee: payee.map(str::to_string),
+            ..described_deposit(id, None)
+        };
+
+        let single = repo
+            .create_activity(paid("single", Some(" Café  Nero ")))
+            .await
+            .expect("single create")
+            .id;
+        let bulk = repo
+            .bulk_mutate_activities(vec![paid("bulk", Some("TESCO"))], Vec::new(), Vec::new())
+            .await
+            .expect("bulk create")
+            .created
+            .remove(0)
+            .id;
+        let imported = repo
+            .create_activities_returning(vec![
+                paid("import", Some("ACME")),
+                paid("blank", Some("  ")),
+                paid("none", None),
+            ])
+            .await
+            .expect("import create");
+        let import = imported[0].id.clone();
+
+        type Link = (String, Option<String>, Option<String>, String);
+        let links = |conn: &mut SqliteConnection| -> HashMap<String, Link> {
+            spending_activity_payees::table
+                .select((
+                    spending_activity_payees::activity_id,
+                    spending_activity_payees::payee_id,
+                    spending_activity_payees::imported_name,
+                    spending_activity_payees::source,
+                ))
+                .load::<Link>(conn)
+                .expect("payee rows")
+                .into_iter()
+                .map(|row| (row.0.clone(), row))
+                .collect()
+        };
+        let stored = links(&mut conn);
+        assert_eq!(stored.len(), 3, "a blank name and no name store nothing");
+        for (id, name) in [
+            (&single, " Café  Nero "),
+            (&bulk, "TESCO"),
+            (&import, "ACME"),
+        ] {
+            assert_eq!(
+                stored[id],
+                (id.clone(), None, Some(name.to_string()), "import".into())
+            );
+            let sent = sync_outbox::table
+                .filter(sync_outbox::entity_id.eq(id))
+                .order(diesel::dsl::sql::<diesel::sql_types::BigInt>("rowid"))
+                .select((sync_outbox::entity, sync_outbox::payload))
+                .load::<(String, String)>(&mut conn)
+                .expect("outbox");
+            let entities: Vec<&str> = sent.iter().map(|(entity, _)| entity.as_str()).collect();
+            assert_eq!(entities.len(), 2, "{entities:?}");
+            assert!(entities[0].contains("activity") && !entities[0].contains("payee"));
+            assert!(entities[1].contains("spending_activity_payee"));
+            assert!(!sent[0].1.contains("payee"), "not an activity column");
+            assert!(sent[1].1.contains(name));
+        }
+
+        // An edit and a source's upsert know nothing of the name.
+        let mut edit: ActivityUpdate = serde_json::from_value(serde_json::json!({
+            "id": single, "accountId": "acc-floor", "activityType": "DEPOSIT",
+            "activityDate": "2024-03-01T00:00:00Z", "currency": "USD", "amount": "12.40",
+            "comment": "Edited", "description": "Edited text"
+        }))
+        .expect("update");
+        repo.update_activity(edit.clone()).await.expect("edit");
+        edit.id = bulk.clone();
+        repo.bulk_mutate_activities(Vec::new(), vec![edit], Vec::new())
+            .await
+            .expect("bulk edit");
+        repo.bulk_upsert(vec![ActivityUpsert {
+            id: import.clone(),
+            account_id: "acc-floor".to_string(),
+            asset_id: None,
+            activity_type: "DEPOSIT".to_string(),
+            subtype: None,
+            activity_date: "2024-03-01T00:00:00Z".to_string(),
+            quantity: None,
+            unit_price: None,
+            currency: "USD".to_string(),
+            fee: None,
+            tax: None,
+            amount: Some(Decimal::new(1240, 2)),
+            status: None,
+            notes: Some("Provider text".to_string()),
+            fx_rate: None,
+            metadata: None,
+            needs_review: None,
+            source_system: Some("CSV".to_string()),
+            source_record_id: None,
+            source_group_id: None,
+            idempotency_key: None,
+            import_run_id: None,
+        }])
+        .await
+        .expect("upsert");
+        assert_eq!(links(&mut conn), stored);
+        assert_eq!(
+            repo.imported_payee_names(&[bulk.clone(), imported[1].id.clone()])
+                .expect("names"),
+            HashMap::from([(bulk.clone(), "TESCO".to_string())])
+        );
+
+        // A name too long to store creates nothing.
+        let too_long = "é".repeat(wealthfolio_core::activities::MAX_PAYEE_NAME_CHARS + 1);
+        let before: i64 = activities::table
+            .count()
+            .get_result(&mut conn)
+            .expect("count");
+        assert!(repo
+            .create_activities(vec![paid("ok", None), paid("long", Some(&too_long))])
+            .await
+            .is_err());
+        assert!(repo
+            .create_activity(paid("long", Some(&too_long)))
+            .await
+            .is_err());
+        let after: i64 = activities::table
+            .count()
+            .get_result(&mut conn)
+            .expect("count");
+        assert_eq!(after, before);
+    }
+
+    /// The description is stored by every create path. A write that leaves it
+    /// out keeps it: an edit, a bulk edit, or a source's upsert.
+    #[tokio::test]
+    async fn every_create_path_stores_the_description_and_writes_without_one_keep_it() {
+        let (pool, writer, _dir) = setup_db();
+        let repo = ActivityRepository::new(pool.clone(), writer);
+        let mut conn = get_connection(&pool).expect("conn");
+        insert_account(&mut conn, "acc-floor");
+
+        // Each path assigns its own ids.
+        let single = repo
+            .create_activity(described_deposit("single", Some("CARD TESCO 3021")))
+            .await
+            .expect("single create")
+            .id;
+        let bulk = repo
+            .bulk_mutate_activities(
+                vec![described_deposit("bulk", Some("DD BRITISH GAS"))],
+                Vec::new(),
+                Vec::new(),
+            )
+            .await
+            .expect("bulk create")
+            .created
+            .remove(0)
+            .id;
+        let imported = repo
+            .create_activities_returning(vec![
+                described_deposit("import", Some("FPI SALARY ACME")),
+                described_deposit("blank", Some("  ")),
+            ])
+            .await
+            .expect("import create");
+        let (import, blank) = (imported[0].id.clone(), imported[1].id.clone());
+
+        assert_eq!(
+            stored_description(&mut conn, &single).as_deref(),
+            Some("CARD TESCO 3021")
+        );
+        assert_eq!(
+            stored_description(&mut conn, &bulk).as_deref(),
+            Some("DD BRITISH GAS")
+        );
+        assert_eq!(
+            stored_description(&mut conn, &import).as_deref(),
+            Some("FPI SALARY ACME")
+        );
+        assert_eq!(
+            stored_description(&mut conn, &blank),
+            None,
+            "blank means none"
+        );
+
+        let edit = |id: &str| ActivityUpdate {
+            description: None,
+            unlink_transfer_pair_id: None,
+            split_review: None,
+            id: id.to_string(),
+            account_id: "acc-floor".to_string(),
+            asset: None,
+            activity_type: "DEPOSIT".to_string(),
+            subtype: None,
+            activity_date: "2024-03-01T00:00:00Z".to_string(),
+            quantity: None,
+            unit_price: None,
+            currency: "USD".to_string(),
+            fee: None,
+            tax: None,
+            amount: Some(Some(Decimal::new(1240, 2))),
+            status: None,
+            needs_review: None,
+            notes: Some(Some("Edited note".to_string())),
+            fx_rate: None,
+            metadata: None,
+        };
+        let updated = repo.update_activity(edit(&single)).await.expect("edit");
+        assert_eq!(updated.notes.as_deref(), Some("Edited note"));
+        assert_eq!(updated.description.as_deref(), Some("CARD TESCO 3021"));
+        repo.bulk_mutate_activities(Vec::new(), vec![edit(&bulk)], Vec::new())
+            .await
+            .expect("bulk edit");
+        assert_eq!(
+            stored_description(&mut conn, &bulk).as_deref(),
+            Some("DD BRITISH GAS")
+        );
+
+        repo.bulk_upsert(vec![ActivityUpsert {
+            id: import.clone(),
+            account_id: "acc-floor".to_string(),
+            asset_id: None,
+            activity_type: "DEPOSIT".to_string(),
+            subtype: None,
+            activity_date: "2024-03-01T00:00:00Z".to_string(),
+            quantity: None,
+            unit_price: None,
+            currency: "USD".to_string(),
+            fee: None,
+            tax: None,
+            amount: Some(Decimal::new(1240, 2)),
+            status: None,
+            notes: Some("Provider text".to_string()),
+            fx_rate: None,
+            metadata: None,
+            needs_review: None,
+            source_system: Some("CSV".to_string()),
+            source_record_id: None,
+            source_group_id: None,
+            idempotency_key: None,
+            import_run_id: None,
+        }])
+        .await
+        .expect("upsert");
+        assert_eq!(
+            stored_description(&mut conn, &import).as_deref(),
+            Some("FPI SALARY ACME")
+        );
+
+        // Reads carry it, and the edit's sync payload carries the stored text.
+        let found = repo
+            .search_activities(
+                0,
+                10,
+                None,
+                None,
+                None,
+                None,
+                None,
+                None,
+                None,
+                None,
+                Some(vec![single.clone()]),
+            )
+            .expect("search");
+        assert_eq!(
+            found.data[0].description.as_deref(),
+            Some("CARD TESCO 3021")
+        );
+        assert_eq!(found.data[0].comment.as_deref(), Some("Edited note"));
+        // The keyword filter reads the description as well as the note.
+        let by_text = repo
+            .search_activities(
+                0,
+                10,
+                None,
+                None,
+                Some("TESCO".to_string()),
+                None,
+                None,
+                None,
+                None,
+                None,
+                None,
+            )
+            .expect("keyword search");
+        assert_eq!(
+            by_text
+                .data
+                .iter()
+                .map(|row| row.id.as_str())
+                .collect::<Vec<_>>(),
+            [single.as_str()]
+        );
+        let payloads = sync_outbox::table
+            .filter(sync_outbox::entity_id.eq(&single))
+            .select(sync_outbox::payload)
+            .load::<String>(&mut conn)
+            .expect("activity outbox");
+        assert!(payloads.iter().all(|payload| {
+            let payload: serde_json::Value = serde_json::from_str(payload).expect("outbox JSON");
+            payload
+                .get("description")
+                .and_then(serde_json::Value::as_str)
+                == Some("CARD TESCO 3021")
+        }));
+        assert!(!payloads.is_empty());
+    }
+
+    fn insert_csv_import_run(conn: &mut SqliteConnection, id: &str, summary: Option<&str>) {
+        diesel::sql_query(
+            "INSERT INTO import_runs (id, account_id, source_system, run_type, mode, status, \
+             started_at, review_mode, summary, created_at, updated_at) \
+             VALUES (?, 'acc-floor', 'csv', 'IMPORT', 'INCREMENTAL', 'APPLIED', \
+             '2026-01-01T00:00:00Z', 'NEVER', ?, '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')",
+        )
+        .bind::<diesel::sql_types::Text, _>(id)
+        .bind::<diesel::sql_types::Nullable<diesel::sql_types::Text>, _>(summary)
+        .execute(conn)
+        .expect("insert import run");
+    }
+
+    /// The app writes runs through the Connect model. The flag must survive it
+    /// when the run is created, completed, read back and saved again, or each
+    /// new import would pass for one from before descriptions.
+    #[tokio::test]
+    async fn an_import_run_keeps_description_keys_through_the_app_adapter() {
+        use crate::sync::ImportRunRepository;
+        use wealthfolio_connect::CoreImportRunRepositoryAdapter;
+        use wealthfolio_core::activities::{
+            ImportRun, ImportRunMode, ImportRunRepositoryTrait, ImportRunSummary, ImportRunType,
+            ReviewMode,
+        };
+
+        let (pool, writer, _dir) = setup_db();
+        let repo = ActivityRepository::new(pool.clone(), writer.clone());
+        let runs = CoreImportRunRepositoryAdapter::new(Arc::new(ImportRunRepository::new(
+            pool.clone(),
+            writer,
+        )));
+        let mut conn = get_connection(&pool).expect("conn");
+        insert_account(&mut conn, "acc-floor");
+
+        let mut run = ImportRun::new(
+            "acc-floor".to_string(),
+            "CSV".to_string(),
+            ImportRunType::Import,
+            ImportRunMode::Incremental,
+            ReviewMode::Never,
+        );
+        run.summary = Some(ImportRunSummary {
+            description_keys: true,
+            ..ImportRunSummary::default()
+        });
+        let run_id = run.id.clone();
+        runs.create(run.clone()).await.expect("create run");
+        let mut row = described_deposit("x", Some("CARD TESCO 3021"));
+        row.import_run_id = Some(run_id.clone());
+        let ids = vec![repo.create_activity(row).await.expect("create").id];
+        let is_legacy = || {
+            !repo
+                .imported_before_description(&ids)
+                .expect("legacy lookup")
+                .is_empty()
+        };
+        assert!(!is_legacy(), "created");
+
+        run.complete();
+        runs.update(run).await.expect("complete run");
+        assert!(!is_legacy(), "completed");
+        let stored = runs.get_by_id(&run_id).expect("read").expect("run");
+        runs.update(stored).await.expect("save again");
+        assert!(!is_legacy(), "saved again");
+
+        let payloads = sync_outbox::table
+            .filter(sync_outbox::entity_id.eq(&run_id))
+            .select(sync_outbox::payload)
+            .load::<String>(&mut conn)
+            .expect("run outbox");
+        assert!(!payloads.is_empty());
+        assert!(payloads
+            .iter()
+            .all(|payload| payload.contains("descriptionKeys")));
+    }
+
+    /// Only CSV rows whose import run predates `descriptionKeys`, or that have
+    /// no run, as imports stored them before runs were linked, are eligible
+    /// for the notes hint. The run travels with the row, so a device that
+    /// upgraded after the import answers the same way, and edits keep it.
+    #[tokio::test]
+    async fn only_csv_rows_from_runs_without_description_keys_are_legacy() {
+        let (pool, writer, _dir) = setup_db();
+        let repo = ActivityRepository::new(pool.clone(), writer);
+        let mut conn = get_connection(&pool).expect("conn");
+        insert_account(&mut conn, "acc-floor");
+        // An import by an older app, and one by this app on another device,
+        // synced here after this device upgraded.
+        insert_csv_import_run(&mut conn, "run-old", Some(r#"{"fetched":2,"inserted":2}"#));
+        insert_csv_import_run(
+            &mut conn,
+            "run-new",
+            Some(r#"{"fetched":1,"descriptionKeys":true}"#),
+        );
+
+        let mut ids = Vec::new();
+        for (source, run) in [
+            ("CSV", Some("run-old")),
+            ("MANUAL", Some("run-old")),
+            ("CSV", Some("run-new")),
+            ("CSV", None),
+            ("MANUAL", None),
+        ] {
+            let mut row = described_deposit("x", None);
+            row.source_system = Some(source.to_string());
+            row.import_run_id = run.map(str::to_string);
+            ids.push(repo.create_activity(row).await.expect("create").id);
+        }
+        let legacy = repo
+            .imported_before_description(&ids)
+            .expect("legacy lookup");
+        assert_eq!(legacy, HashSet::from([ids[0].clone(), ids[3].clone()]));
+
+        // An edit changes neither answer.
+        let mut edit = ActivityUpdate {
+            description: None,
+            unlink_transfer_pair_id: None,
+            split_review: None,
+            id: ids[0].clone(),
+            account_id: "acc-floor".to_string(),
+            asset: None,
+            activity_type: "DEPOSIT".to_string(),
+            subtype: None,
+            activity_date: "2024-03-01T00:00:00Z".to_string(),
+            quantity: None,
+            unit_price: None,
+            currency: "USD".to_string(),
+            fee: None,
+            tax: None,
+            amount: Some(Some(Decimal::new(1240, 2))),
+            status: None,
+            needs_review: None,
+            notes: Some(Some("Edited".to_string())),
+            fx_rate: None,
+            metadata: None,
+        };
+        repo.update_activity(edit.clone()).await.expect("edit old");
+        edit.id = ids[2].clone();
+        repo.update_activity(edit).await.expect("edit new");
+        assert_eq!(
+            repo.imported_before_description(&ids)
+                .expect("legacy lookup"),
+            HashSet::from([ids[0].clone(), ids[3].clone()])
+        );
+    }
+
+    /// The migration's outbox statement matches the events the app writes: a
+    /// pending create an older app wrote, without the description, gains it.
+    #[tokio::test]
+    async fn the_description_migration_updates_pending_activity_events() {
+        let (pool, writer, _dir) = setup_db();
+        let repo = ActivityRepository::new(pool.clone(), writer);
+        let mut conn = get_connection(&pool).expect("conn");
+        insert_account(&mut conn, "acc-floor");
+        let mut row = described_deposit("x", None);
+        row.notes = Some("CARD TESCO 3021".to_string());
+        let id = repo.create_activity(row).await.expect("create").id;
+        // As the migration's copy leaves an imported row.
+        diesel::update(activities::table.find(&id))
+            .set(activities::description.eq("CARD TESCO 3021"))
+            .execute(&mut conn)
+            .expect("copy");
+        // Apps before the field wrote no description.
+        diesel::sql_query(
+            "UPDATE sync_outbox SET payload = json_remove(payload, '$.description') \
+             WHERE entity_id = ?",
+        )
+        .bind::<diesel::sql_types::Text, _>(&id)
+        .execute(&mut conn)
+        .expect("older app's event");
+
+        const UP: &str =
+            include_str!("../../migrations/2026-11-29-000001_activity_description/up.sql");
+        diesel::sql_query(&UP[UP.find("UPDATE sync_outbox").expect("outbox update")..])
+            .execute(&mut conn)
+            .expect("outbox update");
+
+        let payload: String = sync_outbox::table
+            .filter(sync_outbox::entity_id.eq(&id))
+            .select(sync_outbox::payload)
+            .first(&mut conn)
+            .expect("pending event");
+        let payload: serde_json::Value = serde_json::from_str(&payload).expect("JSON");
+        assert_eq!(payload["description"], "CARD TESCO 3021");
+        assert_eq!(payload["notes"], "CARD TESCO 3021");
+    }
+
+    /// An edit replaces or clears the description, alone or in bulk, and syncs
+    /// what it stored: a cleared one as "", which an older event cannot be
+    /// mistaken for. The stored key is the import's, and stays.
+    #[tokio::test]
+    async fn an_edited_or_cleared_description_is_stored_and_synced_with_its_key_unchanged() {
+        let (pool, writer, _dir) = setup_db();
+        let repo = ActivityRepository::new(pool.clone(), writer);
+        let mut conn = get_connection(&pool).expect("conn");
+        insert_account(&mut conn, "acc-floor");
+        let mut row = described_deposit("edited", Some("CARD TESCO 3021"));
+        row.idempotency_key = Some("import-key".to_string());
+        let id = repo.create_activity(row).await.expect("create").id;
+        let edit = |description: &str| -> ActivityUpdate {
+            serde_json::from_value(serde_json::json!({
+                "id": id,
+                "accountId": "acc-floor",
+                "activityType": "DEPOSIT",
+                "activityDate": "2024-03-01T00:00:00Z",
+                "currency": "USD",
+                "description": description,
+            }))
+            .expect("description-only update")
+        };
+        let last_payload = |conn: &mut SqliteConnection| {
+            let payloads = sync_outbox::table
+                .filter(sync_outbox::entity_id.eq(&id))
+                .select(sync_outbox::payload)
+                .load::<String>(conn)
+                .expect("outbox");
+            payloads
+                .iter()
+                .map(|payload| {
+                    serde_json::from_str::<serde_json::Value>(payload).expect("outbox JSON")
+                })
+                .max_by_key(|payload| payload["updated_at"].as_str().map(str::to_string))
+                .expect("payload")
+        };
+
+        repo.update_activity(edit("Tesco")).await.expect("edit");
+        let assert_stored = |description: &str| {
+            let stored = repo.get_activity(&id).expect("read edited activity");
+            assert_eq!(stored.description.as_deref(), Some(description));
+            assert_eq!(stored.notes.as_deref(), Some("My note"));
+            assert_eq!(stored.idempotency_key.as_deref(), Some("import-key"));
+        };
+        assert_stored("Tesco");
+        assert_eq!(last_payload(&mut conn)["description"], "Tesco");
+
+        let bulk = repo
+            .bulk_mutate_activities(Vec::new(), vec![edit("Tesco Express")], Vec::new())
+            .await
+            .expect("bulk edit");
+        assert!(bulk.errors.is_empty());
+        assert_stored("Tesco Express");
+
+        let cleared = repo
+            .bulk_mutate_activities(Vec::new(), vec![edit("  ")], Vec::new())
+            .await
+            .expect("bulk clear")
+            .updated
+            .remove(0);
+        assert_eq!(cleared.description, None);
+        assert_eq!(cleared.idempotency_key.as_deref(), Some("import-key"));
+        assert_eq!(last_payload(&mut conn)["description"], "");
+        let stored = repo.get_activity(&id).expect("read bulk update");
+        assert_eq!(stored.description, None);
+        assert_eq!(stored.notes.as_deref(), Some("My note"));
+    }
+
+    /// A manual activity without a description still sends the field, so a
+    /// receiver does not take it for an older app's create. Older apps never
+    /// get it: the cloud stops their download before this sync version.
+    #[tokio::test]
+    async fn a_manual_activity_payload_sends_an_empty_description() {
+        let (pool, writer, _dir) = setup_db();
+        let repo = ActivityRepository::new(pool.clone(), writer);
+        let mut conn = get_connection(&pool).expect("conn");
+        insert_account(&mut conn, "acc-floor");
+        let mut manual = described_deposit("manual", None);
+        manual.source_system = None;
+        let manual = repo.create_activity(manual).await.expect("create").id;
+
+        let payloads = sync_outbox::table
+            .filter(sync_outbox::entity_id.eq(&manual))
+            .select(sync_outbox::payload)
+            .load::<String>(&mut conn)
+            .expect("activity outbox");
+        assert_eq!(payloads.len(), 1);
+        let payload: serde_json::Value = serde_json::from_str(&payloads[0]).expect("outbox JSON");
+        assert_eq!(payload.get("description"), Some(&serde_json::Value::Null));
+        assert!(payload.get("notes").is_some());
+    }
+
     fn qa_floor_new_activity(activity_type: &str) -> NewActivity {
         NewActivity {
+            payee: None,
+            description: None,
             id: None,
             account_id: "acc-floor".to_string(),
             asset: None,
@@ -7003,9 +9409,58 @@ mod tests {
         }
     }
 
+    /// Rows go in one insert at a time, inside the writer's transaction only:
+    /// a row the database refuses must still undo the rows before it, and
+    /// their sync records.
+    #[tokio::test]
+    async fn create_activities_keeps_nothing_when_a_later_row_fails() {
+        use crate::schema::activities::dsl::activities;
+        let (pool, writer, _dir) = setup_db();
+        let repo = ActivityRepository::new(pool.clone(), writer);
+        insert_account(&mut get_connection(&pool).expect("conn"), "acc-floor");
+        let deposit = |key: &str| NewActivity {
+            amount: Some(Decimal::new(100, 0)),
+            idempotency_key: Some(key.to_string()),
+            ..qa_floor_new_activity("DEPOSIT")
+        };
+        let outbox_before = sync_outbox_count(&mut get_connection(&pool).expect("conn"));
+
+        repo.create_activities(vec![deposit("a"), deposit("b"), deposit("a")])
+            .await
+            .expect_err("a repeated idempotency key is refused");
+
+        let mut conn = get_connection(&pool).expect("conn");
+        let count: i64 = activities
+            .count()
+            .get_result(&mut conn)
+            .expect("count activities");
+        assert_eq!(count, 0);
+        assert_eq!(sync_outbox_count(&mut conn), outbox_before);
+        drop(conn);
+
+        let created = repo
+            .create_activities_returning(vec![deposit("a"), deposit("b")])
+            .await
+            .expect("distinct keys insert");
+        let mut conn = get_connection(&pool).expect("conn");
+        let stored: Vec<String> = activities
+            .select(crate::schema::activities::id)
+            .order(crate::schema::activities::idempotency_key)
+            .load(&mut conn)
+            .expect("load ids");
+        assert_eq!(
+            stored,
+            created.iter().map(|a| a.id.clone()).collect::<Vec<_>>()
+        );
+        assert_eq!(
+            sync_outbox_count(&mut conn) - outbox_before,
+            created.len() as i64
+        );
+    }
+
     #[tokio::test]
     async fn create_refuses_cost_adjustments_without_an_asset() {
-        let (pool, writer) = setup_db();
+        let (pool, writer, _dir) = setup_db();
         let repo = ActivityRepository::new(pool.clone(), writer);
         insert_account(&mut get_connection(&pool).expect("conn"), "acc-floor");
         for subtype in [
@@ -7040,7 +9495,7 @@ mod tests {
     /// cash silently (the CSV-import bypass class, PR #1571).
     #[tokio::test]
     async fn create_refuses_posted_cash_row_without_amount_or_flag() {
-        let (pool, writer) = setup_db();
+        let (pool, writer, _dir) = setup_db();
         let repo = ActivityRepository::new(pool.clone(), writer);
         {
             let mut conn = get_connection(&pool).expect("conn");
@@ -7073,7 +9528,7 @@ mod tests {
 
     #[tokio::test]
     async fn create_allows_flagged_missing_amount_and_security_transfers() {
-        let (pool, writer) = setup_db();
+        let (pool, writer, _dir) = setup_db();
         let repo = ActivityRepository::new(pool.clone(), writer);
         {
             let mut conn = get_connection(&pool).expect("conn");

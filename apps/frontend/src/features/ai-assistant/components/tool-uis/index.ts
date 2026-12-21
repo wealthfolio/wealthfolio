@@ -20,9 +20,26 @@ import { HoldingsToolUI } from "./holdings-tool-ui";
 import { ImportCsvToolUI } from "./import-csv-tool-ui";
 import { IncomeToolUI } from "./income-tool-ui";
 import { ListCategorizationContextToolUI } from "./list-categorization-context-tool-ui";
+import { ListPayeesToolUI, RecurringPaymentsToolUI } from "./payees-recurring-tool-uis";
 import { PerformanceToolUI } from "./performance-tool-ui";
 import { RecordActivityToolUI } from "./record-activity-tool-ui";
 import { RecordActivitiesToolUI } from "./record-activities-tool-ui";
+import {
+  SpendingBudgetToolUI,
+  SpendingEventsToolUI,
+  SpendingTransactionsToolUI,
+} from "./spending-detail-tool-uis";
+import {
+  ListSpendingEventsToolUI,
+  SpendingContextToolUI,
+  SpendingInsightToolUI,
+  SpendingReportToolUI,
+} from "./spending-summary-tool-uis";
+import {
+  PayeeChangeToolUI,
+  RecurringChangeToolUI,
+  TransactionPayeesToolUI,
+} from "./spending-review-tool-uis";
 import { ValuationToolUI } from "./valuation-tool-ui";
 
 /**
@@ -47,6 +64,18 @@ export const toolUIs = {
   record_activity: RecordActivityToolUI,
   record_activities: RecordActivitiesToolUI,
   search_activities: ActivitiesToolUI,
+  get_spending_context: SpendingContextToolUI,
+  list_spending_events: ListSpendingEventsToolUI,
+  get_spending_insight: SpendingInsightToolUI,
+  get_spending_report: SpendingReportToolUI,
+  search_spending_transactions: SpendingTransactionsToolUI,
+  get_budget: SpendingBudgetToolUI,
+  get_event_spending_summaries: SpendingEventsToolUI,
+  list_payees: ListPayeesToolUI,
+  get_recurring_payments: RecurringPaymentsToolUI,
+  prepare_payee_change: PayeeChangeToolUI,
+  prepare_transaction_payees: TransactionPayeesToolUI,
+  prepare_recurring_payment_change: RecurringChangeToolUI,
 } as const;
 
 export type ToolUIName = keyof typeof toolUIs;
@@ -70,6 +99,18 @@ export {
   RecordActivityToolUI,
   RecordActivitiesToolUI,
   ValuationToolUI,
+  ListSpendingEventsToolUI,
+  SpendingBudgetToolUI,
+  SpendingContextToolUI,
+  SpendingEventsToolUI,
+  SpendingInsightToolUI,
+  SpendingReportToolUI,
+  SpendingTransactionsToolUI,
+  ListPayeesToolUI,
+  RecurringPaymentsToolUI,
+  PayeeChangeToolUI,
+  TransactionPayeesToolUI,
+  RecurringChangeToolUI,
 };
 
 // Re-export shared components

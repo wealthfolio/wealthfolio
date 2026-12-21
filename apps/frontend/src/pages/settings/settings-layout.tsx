@@ -1,4 +1,3 @@
-import { ApplicationShell } from "@wealthfolio/ui";
 import { Icons } from "@wealthfolio/ui/components/ui/icons";
 import { Separator } from "@wealthfolio/ui/components/ui/separator";
 import { useMemo } from "react";
@@ -6,6 +5,8 @@ import { useTranslation } from "react-i18next";
 import { Outlet, useLocation, useNavigate } from "react-router-dom";
 import { useIsCompactTableViewport, usePlatform } from "@/hooks/use-platform";
 import { SidebarNav } from "./sidebar-nav";
+import { cardSurfaceClassName } from "@wealthfolio/ui/components/ui/card";
+import { cn } from "@/lib/utils";
 
 export default function SettingsLayout() {
   const { t } = useTranslation();
@@ -157,21 +158,21 @@ export default function SettingsLayout() {
 
   if (isCompact && isMainSettingsPage) {
     return (
-      <ApplicationShell className="settings-root app-shell h-screen overflow-x-hidden">
+      <div className="settings-root h-screen w-full overflow-x-hidden">
         {/* Mobile Settings List View (carded list with dividers) */}
         <div className="scan-hide-target w-full max-w-full overflow-x-hidden">
           <div className="bg-background/95 supports-backdrop-filter:bg-background/60 pt-safe sticky top-0 z-10 border-b backdrop-blur">
-            <div className="min-h-15 flex items-center justify-center px-4">
+            <div className="flex min-h-15 items-center justify-center px-4">
               <h1 className="text-lg font-semibold">{t("settings:title")}</h1>
             </div>
           </div>
           <div className="space-y-6 p-3 pb-[var(--mobile-nav-total-offset)]">
             {sections.map((section) => (
               <div key={section.title} className="space-y-3">
-                <div className="text-muted-foreground px-2 text-xs font-semibold uppercase tracking-widest">
+                <div className="text-muted-foreground px-2 text-xs font-semibold tracking-widest uppercase">
                   {section.title}
                 </div>
-                <div className="divide-border bg-card divide-y overflow-hidden rounded-2xl border shadow-sm">
+                <div className={cn(cardSurfaceClassName, "divide-border divide-y overflow-hidden")}>
                   {section.items.map((item) => (
                     <button
                       key={item.href}
@@ -200,14 +201,17 @@ export default function SettingsLayout() {
             ))}
           </div>
         </div>
-      </ApplicationShell>
+      </div>
     );
   }
 
   return (
-    <ApplicationShell className="settings-root app-shell h-screen overflow-x-hidden">
+    <div className="settings-root h-screen w-full overflow-x-hidden">
       <div className="scan-hide-target pt-safe w-full max-w-full overflow-x-hidden scroll-smooth lg:flex lg:justify-start lg:pt-0">
-        <div className="flex w-full max-w-full flex-col p-2 pb-[var(--mobile-nav-total-offset)] lg:max-w-6xl lg:px-2 lg:py-8">
+        {/* At exactly 1024px the global `.flex { overflow-x: hidden }` rule still applies and
+            would make this padded box the sidebar's sticky container, pinning the sidebar
+            32px lower than its height cap allows. */}
+        <div className="flex w-full max-w-full flex-col p-2 pb-[var(--mobile-nav-total-offset)] lg:max-w-6xl lg:!overflow-visible lg:px-2 lg:py-8">
           <div className="hidden lg:block">
             <div className="space-y-0.5">
               <h2 className="text-2xl font-bold tracking-tight">{t("settings:title")}</h2>
@@ -215,11 +219,15 @@ export default function SettingsLayout() {
             <Separator className="my-6" />
           </div>
           <div className="lg:flex lg:gap-10">
-            <aside className="hidden w-60 shrink-0 lg:sticky lg:top-24 lg:flex lg:flex-col lg:self-start">
+            {/* Uncapped, the sidebar makes the page scroll past short content, taking a
+                self-scrolling table's header out of view (Securities). Fit it below its
+                sticky offset and let it scroll instead, with a thin scrollbar where
+                platforms always draw one. */}
+            <aside className="hidden w-60 shrink-0 lg:sticky lg:top-24 lg:flex lg:max-h-[calc(100dvh-6rem)] lg:scrollbar-thin lg:flex-col lg:self-start lg:overflow-y-auto">
               <div className="space-y-6">
                 {sections.map((section) => (
                   <div key={section.title} className="space-y-2">
-                    <div className="text-muted-foreground ps-2 text-sm font-light uppercase tracking-widest">
+                    <div className="text-muted-foreground ps-2 text-sm font-light tracking-widest uppercase">
                       {section.title}
                     </div>
                     <SidebarNav items={section.items} />
@@ -233,6 +241,6 @@ export default function SettingsLayout() {
           </div>
         </div>
       </div>
-    </ApplicationShell>
+    </div>
   );
 }

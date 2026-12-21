@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router-dom";
 
@@ -36,6 +37,8 @@ interface OverviewCardProps {
   showDistribution?: boolean;
   /** Visual shape of chips. */
   chipShape?: "pill" | "tag";
+  /** Shown under the chips, or under the empty state, once loaded. */
+  footer?: ReactNode;
 }
 
 export function OverviewCard({
@@ -54,6 +57,7 @@ export function OverviewCard({
   maxVisible = 7,
   showDistribution = false,
   chipShape = "pill",
+  footer,
 }: OverviewCardProps) {
   const { t } = useTranslation();
   const resolvedManageLabel = manageLabel ?? t("settings:spending.overview.manage");
@@ -144,7 +148,7 @@ export function OverviewCard({
                 ) : (
                   <span
                     key={chip.id}
-                    className="bg-muted/60 text-foreground max-w-50 inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-xs"
+                    className="bg-muted/60 text-foreground inline-flex max-w-50 items-center gap-1.5 rounded-full px-2.5 py-0.5 text-xs"
                   >
                     <span
                       className="h-2 w-2 shrink-0 rounded-full"
@@ -162,6 +166,7 @@ export function OverviewCard({
             </div>
           </div>
         )}
+        {!isLoading && !isError && footer}
       </CardContent>
     </Card>
   );

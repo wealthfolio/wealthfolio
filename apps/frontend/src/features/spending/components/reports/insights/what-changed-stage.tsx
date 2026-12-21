@@ -36,8 +36,9 @@ import type {
 import { CategoryIcon } from "../../category-chips";
 import { formatPercentValue } from "./format";
 import { badgeVariants } from "@wealthfolio/ui";
+import { Card } from "@wealthfolio/ui/components/ui/card";
 
-const CARD_CLASS = "border-border/60 bg-card/40 rounded-2xl border p-5 backdrop-blur-xl";
+const CARD_CLASS = "p-5";
 const LABEL_CLASS = "text-muted-foreground/70 text-2xs font-semibold uppercase tracking-[0.12em]";
 
 const SPARK_MARGIN = { top: 2, right: 0, left: 0, bottom: 0 };
@@ -180,16 +181,16 @@ const HeadlineCard: FC<HeadlineCardProps> = ({ headline, currency, isLoading }) 
   const { isBalanceHidden } = useBalancePrivacy();
   if (isLoading) {
     return (
-      <div className={CARD_CLASS}>
+      <Card className={CARD_CLASS}>
         <Skeleton className="h-3 w-32" />
         <Skeleton className="mt-3 h-16 w-full" />
         <Skeleton className="mt-4 h-4 w-2/3" />
-      </div>
+      </Card>
     );
   }
 
   return (
-    <div className={CARD_CLASS}>
+    <Card className={CARD_CLASS}>
       {headline.metaLabel && <div className={LABEL_CLASS}>{headline.metaLabel}</div>}
       <p
         className={cn(
@@ -206,7 +207,7 @@ const HeadlineCard: FC<HeadlineCardProps> = ({ headline, currency, isLoading }) 
           isBalanceHidden={isBalanceHidden}
         />
       )}
-    </div>
+    </Card>
   );
 };
 
@@ -579,7 +580,8 @@ interface PillModel {
 function describePill(
   d: ChangeDescriptor,
   t: TFunction,
-  formatting: Pick<FormattingApi, "formatPercent">,
+  formatting: Pick<FormattingApi, "formatPercent" | "formatCompactAmount">,
+  currency: string,
 ): PillModel | null {
   switch (d.kind) {
     case "no_activity":
@@ -607,18 +609,14 @@ function describePill(
       }
       // valid but pct suppressed → label with dollar delta
       if (d.absDelta > 0) {
-        return { label: `${arrow} ${formatCompactDelta(d.absDelta)}`, tone };
+        return {
+          label: `${arrow} ${formatting.formatCompactAmount(d.absDelta, currency, false)}`,
+          tone,
+        };
       }
       return null;
     }
   }
-}
-
-/** Compact $-delta for pills (one decimal, K/M suffix), currency-agnostic. */
-function formatCompactDelta(amount: number): string {
-  if (amount >= 1_000_000) return `${(amount / 1_000_000).toFixed(1)}M`;
-  if (amount >= 1_000) return `${(amount / 1_000).toFixed(1)}K`;
-  return amount.toFixed(0);
 }
 
 const SparklineRow = memo(function SparklineRow({
@@ -640,10 +638,12 @@ const SparklineRow = memo(function SparklineRow({
   const tintBg = row.color ? `${row.color}14` : "var(--muted)";
   const gradId = `wc-spark-${row.id.replace(/[^a-z0-9]/gi, "_")}`;
   const pill =
-    showPill && row.descriptor ? describePill(row.descriptor, t, numberFormatting) : null;
+    showPill && row.descriptor
+      ? describePill(row.descriptor, t, { ...numberFormatting, ...formatting }, currency)
+      : null;
   const clickable = !!onCategoryClick;
   return (
-    <div
+    <Card
       role={clickable ? "button" : undefined}
       tabIndex={clickable ? 0 : undefined}
       onClick={clickable ? () => onCategoryClick?.(row.id) : undefined}
@@ -658,8 +658,8 @@ const SparklineRow = memo(function SparklineRow({
           : undefined
       }
       className={cn(
-        "border-border/60 bg-card/50 flex flex-col gap-1.5 rounded-xl border px-4 pb-4 pt-3",
-        clickable && "hover:border-border/90 hover:bg-card/70 cursor-pointer transition-colors",
+        "flex flex-col gap-1.5 px-4 pb-4 pt-3",
+        clickable && "hover:bg-muted/40 cursor-pointer transition-colors",
       )}
       style={{ backgroundImage: `linear-gradient(to bottom, ${tintBg}, transparent 70%)` }}
     >
@@ -715,7 +715,7 @@ const SparklineRow = memo(function SparklineRow({
       <div className="text-muted-foreground/80 text-xs tabular-nums">
         {isBalanceHidden ? "••••" : formatting.formatCompactAmount(row.total, currency)}
       </div>
-    </div>
+    </Card>
   );
 });
 
@@ -742,10 +742,10 @@ function ComparisonTable({
   const hidePct = periodState.kind === "no_prior_period";
 
   return (
-    <div className="border-border/60 bg-card/40 overflow-x-auto rounded-2xl border backdrop-blur-xl">
+    <Card className="overflow-x-auto">
       <table className="w-full text-sm">
         <thead>
-          <tr className="border-border/40 text-muted-foreground/70 text-2xs border-b font-semibold uppercase tracking-[0.12em]">
+          <tr className="border-border/40 text-muted-foreground/70 text-2xs border-b font-semibold tracking-[0.12em] uppercase">
             <th className="px-3 py-3 text-start md:px-4">{t("spending:filters.category")}</th>
             <th className="px-2 py-3 text-end md:px-3">{labels.current}</th>
             <th className="px-2 py-3 text-end md:px-3">{labels.prior}</th>
@@ -772,7 +772,7 @@ function ComparisonTable({
           ))}
         </tbody>
       </table>
-    </div>
+    </Card>
   );
 }
 

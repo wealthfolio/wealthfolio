@@ -1,4 +1,4 @@
-use crate::activities::IncomeData;
+use crate::activities::{IncomeData, ACTIVITY_TYPE_DIVIDEND};
 use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeSet, HashMap};
@@ -10,7 +10,10 @@ pub struct IncomeByAsset {
     pub kind: String,
     pub symbol: String,
     pub name: String,
+    /// Income of every type.
     pub income: Decimal,
+    /// The part of `income` that is dividends.
+    pub dividend_income: Decimal,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -64,25 +67,31 @@ impl IncomeSummary {
         }
     }
 
-    pub fn add_income(&mut self, data: &IncomeData, converted_amount: Decimal) {
+    /// Counts converted income toward `month` (`YYYY-MM`).
+    pub fn add_income(&mut self, data: &IncomeData, month: &str, converted_amount: Decimal) {
         *self
             .by_month
-            .entry(data.date.to_string())
+            .entry(month.to_string())
             .or_insert_with(|| Decimal::ZERO) += &converted_amount;
         *self
             .by_type
             .entry(data.income_type.clone())
             .or_insert_with(|| Decimal::ZERO) += &converted_amount;
-        self.by_asset
+        let asset = self
+            .by_asset
             .entry(data.asset_id.clone())
-            .and_modify(|entry| entry.income += converted_amount)
             .or_insert_with(|| IncomeByAsset {
                 asset_id: data.asset_id.clone(),
                 kind: data.asset_kind.clone(),
                 symbol: data.symbol.clone(),
                 name: data.symbol_name.clone(),
-                income: converted_amount,
+                income: Decimal::ZERO,
+                dividend_income: Decimal::ZERO,
             });
+        asset.income += converted_amount;
+        if data.income_type == ACTIVITY_TYPE_DIVIDEND {
+            asset.dividend_income += converted_amount;
+        }
         *self
             .by_currency
             .entry(data.currency.clone())
@@ -96,13 +105,13 @@ impl IncomeSummary {
             .and_modify(|entry| {
                 *entry
                     .by_month
-                    .entry(data.date.clone())
+                    .entry(month.to_string())
                     .or_insert(Decimal::ZERO) += converted_amount;
                 entry.total += converted_amount;
             })
             .or_insert_with(|| {
                 let mut by_month = HashMap::new();
-                by_month.insert(data.date.clone(), converted_amount);
+                by_month.insert(month.to_string(), converted_amount);
                 IncomeByAccount {
                     account_id: data.account_id.clone(),
                     account_name: data.account_name.clone(),

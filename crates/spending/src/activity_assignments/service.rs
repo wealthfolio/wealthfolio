@@ -1,5 +1,7 @@
 use std::sync::Arc;
 
+use crate::activity_splits::ActivitySplit;
+
 use anyhow::Result;
 
 use super::model::{ActivityTaxonomyAssignment, NewActivityTaxonomyAssignment};
@@ -41,24 +43,7 @@ impl ActivityTaxonomyAssignmentService {
                 activity_id: activity_id.to_string(),
                 taxonomy_id: taxonomy_id.to_string(),
                 category_id: category_id.to_string(),
-            }])
-            .await?;
-        assigned
-            .pop()
-            .ok_or_else(|| anyhow::anyhow!("assignment write returned no row"))
-    }
-
-    pub async fn assign_single_clearing_splits(
-        &self,
-        activity_id: &str,
-        taxonomy_id: &str,
-        category_id: &str,
-    ) -> Result<ActivityTaxonomyAssignment> {
-        let mut assigned = self
-            .assign_many_single_select_clearing_splits(&[BulkCategoryAssignment {
-                activity_id: activity_id.to_string(),
-                taxonomy_id: taxonomy_id.to_string(),
-                category_id: category_id.to_string(),
+                expected_splits: None,
             }])
             .await?;
         assigned
@@ -90,18 +75,18 @@ impl ActivityTaxonomyAssignmentService {
         if items.is_empty() {
             return Ok(Vec::new());
         }
-        let news: Vec<NewActivityTaxonomyAssignment> = items
-            .iter()
-            .map(|item| NewActivityTaxonomyAssignment {
-                id: None,
-                activity_id: item.activity_id.clone(),
-                taxonomy_id: item.taxonomy_id.clone(),
-                category_id: item.category_id.clone(),
-                weight: 10_000,
-                source: "manual".to_string(),
-            })
-            .collect();
-        self.repo.assign_many_single_select(news).await
+        self.repo.assign_many_single_select(by_hand(items)).await
+    }
+
+    /// The user's choice for rows that still have neither a category nor
+    /// splits. The rule writer leaves the others as they are. Returns how many
+    /// it set.
+    pub async fn assign_uncategorized(&self, items: &[BulkCategoryAssignment]) -> Result<usize> {
+        let result = self
+            .repo
+            .assign_rules_detailed(by_hand(items), true)
+            .await?;
+        Ok(result.changed)
     }
 
     pub async fn assign_many_single_select_clearing_splits(
@@ -111,19 +96,18 @@ impl ActivityTaxonomyAssignmentService {
         if items.is_empty() {
             return Ok(Vec::new());
         }
-        let news: Vec<NewActivityTaxonomyAssignment> = items
-            .iter()
-            .map(|item| NewActivityTaxonomyAssignment {
-                id: None,
-                activity_id: item.activity_id.clone(),
-                taxonomy_id: item.taxonomy_id.clone(),
-                category_id: item.category_id.clone(),
-                weight: 10_000,
-                source: "manual".to_string(),
-            })
-            .collect();
         self.repo
-            .assign_many_single_select_clearing_splits(news)
+            .assign_many_single_select_clearing_splits(
+                by_hand(items),
+                items
+                    .iter()
+                    .filter_map(|item| {
+                        item.expected_splits
+                            .as_ref()
+                            .map(|splits| (item.activity_id.clone(), splits.clone()))
+                    })
+                    .collect(),
+            )
             .await
     }
 
@@ -141,18 +125,36 @@ impl ActivityTaxonomyAssignmentService {
         self.repo.assign_many_single_select(items).await
     }
 
-    pub async fn bulk_apply_rule_assignments(
+    pub async fn apply_rules_detailed(
         &self,
         items: Vec<NewActivityTaxonomyAssignment>,
         only_uncategorized: bool,
-    ) -> Result<Vec<ActivityTaxonomyAssignment>> {
-        if items.is_empty() {
-            return Ok(Vec::new());
-        }
+    ) -> Result<super::RuleAssignmentResult> {
         self.repo
-            .assign_rule_many_single_select(items, only_uncategorized)
+            .assign_rules_detailed(items, only_uncategorized)
             .await
     }
+    pub async fn preview_rules(
+        &self,
+        items: Vec<NewActivityTaxonomyAssignment>,
+        only_uncategorized: bool,
+    ) -> Result<super::RuleAssignmentResult> {
+        self.repo.preview_rules(items, only_uncategorized).await
+    }
+}
+
+fn by_hand(items: &[BulkCategoryAssignment]) -> Vec<NewActivityTaxonomyAssignment> {
+    items
+        .iter()
+        .map(|item| NewActivityTaxonomyAssignment {
+            id: None,
+            activity_id: item.activity_id.clone(),
+            taxonomy_id: item.taxonomy_id.clone(),
+            category_id: item.category_id.clone(),
+            weight: 10_000,
+            source: "manual".to_string(),
+        })
+        .collect()
 }
 
 /// Lightweight input for the bulk-assign service method. Doesn't carry weight
@@ -163,4 +165,8 @@ pub struct BulkCategoryAssignment {
     pub activity_id: String,
     pub taxonomy_id: String,
     pub category_id: String,
+    /// Present only after explicitly reviewing replacement of these split lines.
+    /// Compared in the writer transaction, including content and timestamps.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expected_splits: Option<Vec<ActivitySplit>>,
 }

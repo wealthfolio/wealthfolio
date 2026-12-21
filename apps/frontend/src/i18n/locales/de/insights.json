@@ -30,19 +30,20 @@
       "unit_types": "Arten",
       "unit_currencies": "Währungen",
       "unit_groups": "Gruppen",
-      "other_units": "Weitere {{unit}}",
+      "other_units_one": "{{count}} weiteres Element",
+      "other_units_other": "{{count}} weitere Elemente",
       "breakdown": "Aufschlüsselung",
-      "top_units": "Top {{unit}}",
+      "top_units": "Top {{count}} Elemente",
       "show_less": "Weniger anzeigen",
       "show_all": "Alle anzeigen"
     },
     "rails": {
       "target_allocation": "Zielaufteilung",
       "details": "Details",
-      "suggested_moves": "Vorgeschlagene Maßnahmen",
-      "all_in_range": "Alle Kategorien innerhalb des Zielbereichs — keine Neuausrichtung erforderlich",
-      "add": "Hinzufügen",
-      "trim": "Reduzieren",
+      "target_differences": "Abweichungen vom Ziel",
+      "all_in_range": "Alle Kategorien liegen in ihrem Zielbereich.",
+      "below_target_by": "{{amount}} unter dem Ziel",
+      "above_target_by": "{{amount}} über dem Ziel",
       "inside_target_range": "Innerhalb des Zielbereichs",
       "outside_range": "{{count}} außerhalb des Bereichs · größte Abweichung {{gap}}",
       "tolerance": "Toleranz {{tolerance}}",
@@ -71,6 +72,8 @@
   },
   "networth": {
     "attention": {
+      "missing_fx": "Wechselkurs fehlt:",
+      "review_valuation": "Bewertungsprobleme prüfen",
       "title": "Handlungsbedarf",
       "update_value": "Wert aktualisieren",
       "update_balance": "Restschuld aktualisieren",
@@ -79,7 +82,6 @@
       "link_explanation": "Das Verknüpfen einer vorhandenen Immobilie ändert dein Nettovermögen nicht."
     },
     "failed_to_load": "Nettovermögen konnte nicht geladen werden",
-    "stale_valuations_tooltip": "Veraltete Bewertungen (90+ Tage):",
     "days_ago": "vor {{count}} T",
     "no_history_data": "Keine Verlaufsdaten verfügbar",
     "breakdown": "Aufschlüsselung",
@@ -105,7 +107,8 @@
     "category_sheet": {
       "over_period": "über {{period}}",
       "trend_period": "Trend · {{period}}",
-      "items": "Positionen"
+      "items": "Positionen",
+      "view_details": "Details anzeigen"
     },
     "trend": {
       "not_enough_history": "Nicht genügend Verlauf"
@@ -133,7 +136,18 @@
       "per_month": "/Mon."
     },
     "days_ago_one": "vor {{count}} T",
-    "days_ago_other": "vor {{count}} T"
+    "days_ago_other": "vor {{count}} T",
+    "flow": {
+      "show": "Fluss anzeigen",
+      "hide": "Fluss ausblenden",
+      "debts_label": "Schulden",
+      "other_holdings_one": "{{count}} kleinere Position",
+      "other_holdings_other": "{{count}} kleinere Positionen",
+      "other_accounts_one": "{{count}} kleineres Konto",
+      "other_accounts_other": "{{count}} kleinere Konten",
+      "unattributed": "Sonstiges",
+      "node_aria": "{{name}} — {{amount}}"
+    }
   },
   "highlights": {
     "movers": "Größte Kursbewegungen",
@@ -146,7 +160,13 @@
     "portfolio_share": "Anteil am Portfoliowert einschließlich Barbestand",
     "largest": "Größte Position",
     "top_five": "Die fünf größten Positionen",
-    "concentration_unavailable": "Die Konzentration erfordert positive Positionswerte und ein Portfolio ohne Short-Positionen."
+    "concentration_unavailable": "Die Konzentration erfordert positive Positionswerte und ein Portfolio ohne Short-Positionen.",
+    "holdings": "Positionen",
+    "holdings_count_one": "{{count}} Position",
+    "holdings_count_other": "{{count}} Positionen",
+    "other_holdings_one": "{{count}} weitere Position",
+    "other_holdings_other": "{{count}} weitere Positionen",
+    "holdings_unavailable": "Das Positionsdiagramm erfordert positive Positionswerte und ein Portfolio ohne Short-Positionen."
   },
   "customize": {
     "edit": "Anpassen",

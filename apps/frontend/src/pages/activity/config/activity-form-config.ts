@@ -1,3 +1,4 @@
+import { contributionMetadata, depositContributionType } from "@/lib/contribution-source";
 import { getTransferRate } from "../hooks/use-internal-transfer-currencies";
 import type { ComponentType } from "react";
 import {
@@ -7,7 +8,8 @@ import {
   METADATA_CONTRACT_MULTIPLIER,
   QuoteMode,
 } from "@/lib/constants";
-import { isCashSymbol, isSecuritiesTransfer } from "@/lib/activity-utils";
+import { editableNote, isCashSymbol, isSecuritiesTransfer } from "@/lib/activity-utils";
+import { chargeLineDefaults, chargeLinesMetadata } from "@/lib/activity-charges";
 import { parseOccSymbol } from "@/lib/occ-symbol";
 import type { ActivityDetails } from "@/lib/types";
 import { BuyForm, type BuyFormValues } from "../components/forms/buy-form";
@@ -16,6 +18,7 @@ import { DepositForm, type DepositFormValues } from "../components/forms/deposit
 import { WithdrawalForm, type WithdrawalFormValues } from "../components/forms/withdrawal-form";
 import { DividendForm, type DividendFormValues } from "../components/forms/dividend-form";
 import { TransferForm, type TransferFormValues } from "../components/forms/transfer-form";
+import { ConversionForm, type ConversionFormValues } from "../components/forms/conversion-form";
 import { SplitForm, type SplitFormValues } from "../components/forms/split-form";
 import { FeeForm, type FeeFormValues } from "../components/forms/fee-form";
 import { InterestForm, type InterestFormValues } from "../components/forms/interest-form";
@@ -24,6 +27,7 @@ import { CreditForm, type CreditFormValues } from "../components/forms/credit-fo
 import { AdjustmentForm, type AdjustmentFormValues } from "../components/forms/adjustment-form";
 import type { AccountSelectOption } from "../components/forms/fields";
 import type { NewActivityFormValues } from "../components/forms/schemas";
+import { conversionFirstDate, isLeavingConversionRow } from "../utils/conversion-counterpart";
 
 // Picker activity types (TRANSFER_IN/OUT merged into TRANSFER)
 export type PickerActivityType =
@@ -33,6 +37,7 @@ export type PickerActivityType =
   | typeof ActivityType.WITHDRAWAL
   | typeof ActivityType.DIVIDEND
   | "TRANSFER"
+  | "CONVERSION"
   | typeof ActivityType.SPLIT
   | typeof ActivityType.FEE
   | typeof ActivityType.INTEREST
@@ -48,6 +53,7 @@ export type ActivityFormValues =
   | WithdrawalFormValues
   | DividendFormValues
   | TransferFormValues
+  | ConversionFormValues
   | SplitFormValues
   | FeeFormValues
   | InterestFormValues
@@ -63,6 +69,7 @@ export interface ActivityFormComponentProps<T> {
   onCancel?: () => void;
   isLoading?: boolean;
   isEditing?: boolean;
+  originalActivity?: Partial<ActivityDetails>;
 }
 
 // Config for each activity type
@@ -83,6 +90,12 @@ function absNum(value: string | number | null | undefined): number | undefined {
   return Number.isFinite(n) ? Math.abs(n) : undefined;
 }
 
+// Metadata keys a form writes, merged over the stored blob by core; no key, no patch.
+function metadataPatch(...parts: (Record<string, unknown> | false | undefined)[]) {
+  const metadata: Record<string, unknown> = Object.assign({}, ...parts.filter(Boolean));
+  return Object.keys(metadata).length > 0 ? { metadata } : {};
+}
+
 // Base defaults shared by most forms
 function getBaseDefaults(
   activity: Partial<ActivityDetails> | undefined,
@@ -91,7 +104,8 @@ function getBaseDefaults(
   return {
     accountId: activity?.accountId ?? (accounts.length === 1 ? accounts[0].value : ""),
     activityDate: activity?.date ? new Date(activity.date) : new Date(),
-    comment: activity?.comment ?? null,
+    comment: editableNote(activity?.comment, activity) ?? null,
+    description: activity?.description ?? undefined,
   };
 }
 
@@ -132,11 +146,14 @@ export const ACTIVITY_FORM_CONFIG: Record<
       const base = {
         ...getBaseDefaults(activity, accounts),
         assetId: activity?.assetSymbol ?? activity?.assetId ?? "",
+        symbolInstrumentType: activity?.instrumentType ?? undefined,
+        symbolQuoteCcy: activity?.assetQuoteCcy ?? activity?.currency ?? undefined,
         quantity: absNum(activity?.quantity),
         unitPrice: absNum(activity?.unitPrice),
         amount: absNum(activity?.amount),
-        fee: absNum(activity?.fee) ?? 0,
-        tax: absNum(activity?.tax) ?? 0,
+        fee: absNum(activity?.fee) || undefined,
+        tax: absNum(activity?.tax) || undefined,
+        ...chargeLineDefaults(activity, ["fee", "tax"]),
         subtype: activity?.subtype ?? null,
         quoteMode:
           activity?.assetQuoteMode === QuoteMode.MANUAL ? QuoteMode.MANUAL : QuoteMode.MARKET,
@@ -153,8 +170,6 @@ export const ACTIVITY_FORM_CONFIG: Record<
           ...base,
           assetType: "option" as const,
           assetKind: InstrumentType.OPTION,
-          symbolInstrumentType: InstrumentType.OPTION,
-          symbolQuoteCcy: activity?.assetQuoteCcy ?? activity?.currency ?? undefined,
           underlyingSymbol: parsed?.underlying ?? "",
           strikePrice: parsed?.strikePrice,
           expirationDate: parsed?.expiration,
@@ -170,8 +185,6 @@ export const ACTIVITY_FORM_CONFIG: Record<
           ...base,
           assetType: "bond" as const,
           assetKind: InstrumentType.BOND,
-          symbolInstrumentType: InstrumentType.BOND,
-          symbolQuoteCcy: activity?.currency ?? undefined,
         };
       }
 
@@ -193,6 +206,7 @@ export const ACTIVITY_FORM_CONFIG: Record<
         tax: d.tax,
         subtype: d.subtype ?? undefined,
         comment: d.comment,
+        description: d.description,
         quoteMode: d.quoteMode,
         exchangeMic: d.exchangeMic ?? undefined,
         symbolQuoteCcy: d.symbolQuoteCcy ?? undefined,
@@ -213,11 +227,14 @@ export const ACTIVITY_FORM_CONFIG: Record<
         // multiplier, and this metadata exists solely to seed a brand-new
         // option asset at creation. Sending the default would write an
         // override the asset never asked for.
-        ...(d.symbolInstrumentType === InstrumentType.OPTION &&
-          d.contractMultiplier != null &&
-          d.contractMultiplier !== 100 && {
-            metadata: { [METADATA_CONTRACT_MULTIPLIER]: d.contractMultiplier },
-          }),
+        ...metadataPatch(
+          d.symbolInstrumentType === InstrumentType.OPTION &&
+            d.contractMultiplier != null &&
+            d.contractMultiplier !== 100 && {
+              [METADATA_CONTRACT_MULTIPLIER]: d.contractMultiplier,
+            },
+          chargeLinesMetadata(d),
+        ),
       };
     },
   },
@@ -229,11 +246,19 @@ export const ACTIVITY_FORM_CONFIG: Record<
       const base = {
         ...getBaseDefaults(activity, accounts),
         assetId: activity?.assetSymbol ?? activity?.assetId ?? "",
+        ...selectedExistingAsset(
+          activity?.assetSymbol,
+          activity?.assetId,
+          activity?.instrumentType,
+        ),
+        symbolInstrumentType: activity?.instrumentType ?? undefined,
+        symbolQuoteCcy: activity?.assetQuoteCcy ?? activity?.currency ?? undefined,
         quantity: absNum(activity?.quantity),
         unitPrice: absNum(activity?.unitPrice),
         amount: absNum(activity?.amount),
-        fee: absNum(activity?.fee) ?? 0,
-        tax: absNum(activity?.tax) ?? 0,
+        fee: absNum(activity?.fee) || undefined,
+        tax: absNum(activity?.tax) || undefined,
+        ...chargeLineDefaults(activity, ["fee", "tax"]),
         subtype: activity?.subtype ?? null,
         quoteMode:
           activity?.assetQuoteMode === QuoteMode.MANUAL ? QuoteMode.MANUAL : QuoteMode.MARKET,
@@ -250,8 +275,6 @@ export const ACTIVITY_FORM_CONFIG: Record<
           ...base,
           assetType: "option" as const,
           assetKind: InstrumentType.OPTION,
-          symbolInstrumentType: InstrumentType.OPTION,
-          symbolQuoteCcy: activity?.assetQuoteCcy ?? activity?.currency ?? undefined,
           underlyingSymbol: parsed?.underlying ?? "",
           strikePrice: parsed?.strikePrice,
           expirationDate: parsed?.expiration,
@@ -267,8 +290,6 @@ export const ACTIVITY_FORM_CONFIG: Record<
           ...base,
           assetType: "bond" as const,
           assetKind: InstrumentType.BOND,
-          symbolInstrumentType: InstrumentType.BOND,
-          symbolQuoteCcy: activity?.currency ?? undefined,
         };
       }
 
@@ -290,6 +311,7 @@ export const ACTIVITY_FORM_CONFIG: Record<
         tax: d.tax,
         subtype: d.subtype ?? undefined,
         comment: d.comment,
+        description: d.description,
         quoteMode: d.quoteMode,
         exchangeMic: d.exchangeMic ?? undefined,
         symbolQuoteCcy: d.symbolQuoteCcy ?? undefined,
@@ -310,11 +332,14 @@ export const ACTIVITY_FORM_CONFIG: Record<
         // multiplier, and this metadata exists solely to seed a brand-new
         // option asset at creation. Sending the default would write an
         // override the asset never asked for.
-        ...(d.symbolInstrumentType === InstrumentType.OPTION &&
-          d.contractMultiplier != null &&
-          d.contractMultiplier !== 100 && {
-            metadata: { [METADATA_CONTRACT_MULTIPLIER]: d.contractMultiplier },
-          }),
+        ...metadataPatch(
+          d.symbolInstrumentType === InstrumentType.OPTION &&
+            d.contractMultiplier != null &&
+            d.contractMultiplier !== 100 && {
+              [METADATA_CONTRACT_MULTIPLIER]: d.contractMultiplier,
+            },
+          chargeLinesMetadata(d),
+        ),
       };
     },
   },
@@ -324,42 +349,23 @@ export const ACTIVITY_FORM_CONFIG: Record<
     activityType: ActivityType.DEPOSIT,
     getDefaults: (activity, accounts) => ({
       ...getBaseDefaults(activity, accounts),
+      contributionType: depositContributionType(activity?.metadata),
       amount: absNum(activity?.amount),
-      contributionYear:
-        typeof activity?.metadata?.contribution_year === "number"
-          ? activity.metadata.contribution_year
-          : undefined,
-      contributionType:
-        activity?.metadata?.contribution_type === "employee" ||
-        activity?.metadata?.contribution_type === "employer"
-          ? activity.metadata.contribution_type
-          : undefined,
-      metadata: activity?.metadata ?? {},
       // Advanced options
       currency: activity?.currency,
       fxRate: activity?.fxRate == null ? undefined : Number(activity.fxRate),
     }),
     toPayload: (data) => {
       const d = data as DepositFormValues;
-      const metadata = { ...(d.metadata ?? {}) };
-      if (d.contributionYear == null) {
-        delete metadata.contribution_year;
-      } else {
-        metadata.contribution_year = d.contributionYear;
-      }
-      if (d.contributionType == null) {
-        delete metadata.contribution_type;
-      } else {
-        metadata.contribution_type = d.contributionType;
-      }
       return {
+        ...metadataPatch(contributionMetadata(d.contributionType)),
         accountId: d.accountId,
         activityDate: d.activityDate,
         amount: d.amount,
         comment: d.comment,
+        description: d.description,
         currency: d.currency,
         fxRate: d.fxRate,
-        metadata,
       };
     },
   },
@@ -381,6 +387,7 @@ export const ACTIVITY_FORM_CONFIG: Record<
         activityDate: d.activityDate,
         amount: d.amount,
         comment: d.comment,
+        description: d.description,
         currency: d.currency,
         fxRate: d.fxRate,
       };
@@ -394,7 +401,8 @@ export const ACTIVITY_FORM_CONFIG: Record<
       ...getBaseDefaults(activity, accounts),
       symbol: activity?.assetSymbol ?? activity?.assetId ?? "",
       amount: absNum(activity?.amount),
-      tax: absNum(activity?.tax) ?? 0,
+      tax: absNum(activity?.tax) || undefined,
+      ...chargeLineDefaults(activity, ["tax"]),
       unitPrice: absNum(activity?.unitPrice),
       quantity: absNum(activity?.quantity),
       // Advanced options
@@ -417,6 +425,7 @@ export const ACTIVITY_FORM_CONFIG: Record<
         unitPrice: isAssetBackedDividend ? d.unitPrice : null,
         quantity: isAssetBackedDividend ? d.quantity : null,
         comment: d.comment,
+        description: d.description,
         subtype: d.subtype ?? null,
         currency: d.currency,
         fxRate: d.fxRate,
@@ -432,6 +441,7 @@ export const ACTIVITY_FORM_CONFIG: Record<
               providerSymbol: d.assetMetadata.providerSymbol ?? undefined,
             }
           : undefined,
+        ...metadataPatch(chargeLinesMetadata(d)),
       };
     },
   },
@@ -490,7 +500,8 @@ export const ACTIVITY_FORM_CONFIG: Record<
         assetId: transferIsSecurity ? (activity?.assetSymbol ?? activity?.assetId ?? null) : null,
         quantity: transferIsSecurity ? (absNum(activity?.quantity) ?? null) : null,
         unitPrice: transferIsSecurity ? (absNum(activity?.unitPrice) ?? null) : null,
-        comment: activity?.comment ?? null,
+        comment: editableNote(activity?.comment, activity) ?? null,
+        description: activity?.description ?? undefined,
         // Advanced options
         currency: activity?.currency,
         transferRate: getTransferRate(sourceAmount, destinationAmount),
@@ -521,6 +532,7 @@ export const ACTIVITY_FORM_CONFIG: Record<
         quantity: d.quantity ?? undefined,
         unitPrice: d.unitPrice ?? undefined,
         comment: d.comment ?? undefined,
+        description: d.description,
         subtype: d.subtype ?? null,
         currency: d.currency,
         fxRate: d.fxRate,
@@ -564,6 +576,7 @@ export const ACTIVITY_FORM_CONFIG: Record<
         amount: d.splitRatio,
         fxRate: d.fxRate,
         comment: d.comment,
+        description: d.description,
         subtype: d.subtype ?? null,
         currency: d.currency,
         exchangeMic: d.exchangeMic ?? undefined,
@@ -593,6 +606,8 @@ export const ACTIVITY_FORM_CONFIG: Record<
       amount: absNum(activity?.fee) || absNum(activity?.amount),
       // Advanced options
       currency: activity?.currency,
+      // Seed only a valid rate: a legacy 0 stays out of the form, so saving leaves it untouched.
+      fxRate: Number(activity?.fxRate) > 0 ? Number(activity?.fxRate) : undefined,
       subtype: activity?.subtype ?? null,
     }),
     toPayload: (data) => {
@@ -606,6 +621,7 @@ export const ACTIVITY_FORM_CONFIG: Record<
         // the backend's charge precedence (fee → amount) books the edited amount.
         fee: 0,
         comment: d.comment,
+        description: d.description,
         subtype: d.subtype,
         currency: d.currency,
       };
@@ -619,7 +635,8 @@ export const ACTIVITY_FORM_CONFIG: Record<
       ...getBaseDefaults(activity, accounts),
       symbol: activity?.assetSymbol ?? activity?.assetId ?? null,
       amount: absNum(activity?.amount),
-      tax: absNum(activity?.tax) ?? 0,
+      tax: absNum(activity?.tax) || undefined,
+      ...chargeLineDefaults(activity, ["tax"]),
       unitPrice: absNum(activity?.unitPrice),
       quantity: absNum(activity?.quantity),
       // Advanced options
@@ -641,6 +658,7 @@ export const ACTIVITY_FORM_CONFIG: Record<
         unitPrice: isStakingReward ? d.unitPrice : null,
         quantity: isStakingReward ? d.quantity : null,
         comment: d.comment,
+        description: d.description,
         subtype: d.subtype,
         currency: d.currency,
         fxRate: d.fxRate,
@@ -656,6 +674,7 @@ export const ACTIVITY_FORM_CONFIG: Record<
               providerSymbol: d.assetMetadata.providerSymbol ?? undefined,
             }
           : undefined,
+        ...metadataPatch(chargeLinesMetadata(d)),
       };
     },
   },
@@ -677,9 +696,68 @@ export const ACTIVITY_FORM_CONFIG: Record<
         activityDate: d.activityDate,
         amount: d.amount,
         comment: d.comment,
+        description: d.description,
         currency: d.currency,
         fxRate: d.fxRate,
         subtype: d.subtype,
+      };
+    },
+  },
+
+  CONVERSION: {
+    component: ConversionForm as ComponentType<ActivityFormComponentProps<ActivityFormValues>>,
+    activityType: ActivityType.ADJUSTMENT,
+    getDefaults: (activity, accounts) => {
+      if (!activity?.id) {
+        return {
+          ...getBaseDefaults(activity, accounts),
+          fromAssetId: "",
+          toAssetId: "",
+        };
+      }
+      // The edited row is one side; attachConversionCounterpart added the
+      // other row's asset and units.
+      const own = {
+        assetId: activity.assetSymbol ?? activity.assetId ?? "",
+        existingAssetId: activity.assetId ?? null,
+        quantity: absNum(activity.quantity),
+        currency: activity.currency ?? null,
+      };
+      const other = {
+        assetId: activity.counterpartAssetSymbol ?? activity.counterpartAssetId ?? "",
+        existingAssetId: activity.counterpartAssetId ?? null,
+        quantity: absNum(activity.counterpartQuantity),
+        currency: activity.counterpartCurrency ?? null,
+      };
+      const leaving = isLeavingConversionRow(activity);
+      const [from, to] = leaving ? [own, other] : [other, own];
+      // The form shows when the pair folds: at its first row.
+      const base = getBaseDefaults(activity, accounts);
+      return {
+        ...base,
+        activityDate: conversionFirstDate(activity) ?? base.activityDate,
+        fromAssetId: from.assetId,
+        fromExistingAssetId: from.existingAssetId,
+        fromQuantity: from.quantity,
+        fromCurrency: from.currency,
+        toAssetId: to.assetId,
+        toExistingAssetId: to.existingAssetId,
+        toQuantity: to.quantity,
+        toCurrency: to.currency,
+      };
+    },
+    // Both rows are saved together by useActivityForm; this payload is the
+    // leaving row's, for the config's shape.
+    toPayload: (data) => {
+      const d = data as ConversionFormValues;
+      return {
+        accountId: d.accountId,
+        activityDate: d.activityDate,
+        assetId: d.fromAssetId,
+        quantity: d.fromQuantity,
+        subtype: ACTIVITY_SUBTYPES.CONVERSION_OUT,
+        comment: d.comment,
+        description: d.description,
       };
     },
   },
@@ -718,6 +796,7 @@ export const ACTIVITY_FORM_CONFIG: Record<
         quantity: isSecurity ? (d.quantity ?? null) : null,
         unitPrice: isSecurity ? (d.unitPrice ?? null) : null,
         comment: d.comment,
+        description: d.description,
         currency: d.currency,
         fxRate: d.fxRate,
         subtype: d.subtype ?? null,
@@ -750,6 +829,8 @@ export const ACTIVITY_FORM_CONFIG: Record<
       amount: absNum(activity?.tax) || absNum(activity?.fee) || absNum(activity?.amount),
       // Advanced options
       currency: activity?.currency,
+      // Seed only a valid rate: a legacy 0 stays out of the form, so saving leaves it untouched.
+      fxRate: Number(activity?.fxRate) > 0 ? Number(activity?.fxRate) : undefined,
       subtype: activity?.subtype ?? null,
     }),
     toPayload: (data) => {
@@ -764,6 +845,7 @@ export const ACTIVITY_FORM_CONFIG: Record<
         fee: 0,
         tax: 0,
         comment: d.comment,
+        description: d.description,
         subtype: d.subtype,
         currency: d.currency,
       };

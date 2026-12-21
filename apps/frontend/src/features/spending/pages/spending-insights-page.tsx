@@ -1,7 +1,8 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import { Navigate, useNavigate, useSearchParams } from "react-router-dom";
+import { Navigate, useSearchParams } from "react-router-dom";
 
+import { useIsMobileViewport } from "@/hooks";
 import { useAccounts } from "@/hooks/use-accounts";
 import { useBalancePrivacy } from "@/hooks/use-balance-privacy";
 import { useTaxonomy } from "@/hooks/use-taxonomies";
@@ -9,29 +10,38 @@ import type { DateRange } from "@/lib/types";
 import { formatDateISO } from "@/lib/utils";
 import { useSettingsContext } from "@/lib/settings-provider";
 
-import {
-  Page,
-  PageContent,
-  PageHeader,
-  useAmountFormatting,
-  useDateFormatting,
-  useIsMobile,
-} from "@wealthfolio/ui";
+import { useAmountFormatting, useDateFormatting } from "@wealthfolio/ui";
 import { usePersistentState } from "@/hooks/use-persistent-state";
 
 import { CategoryTransactionsSheet } from "../components/reports/category-transactions-sheet";
 import { HeatmapCellSheet } from "../components/reports/heatmap-cell-sheet";
+import { localizeReportCategories } from "../components/reports/report-localization";
 import { StageNav, type InsightsStage } from "../components/reports/insights/stage-nav";
+import { RecurringStage } from "../components/reports/insights/recurring-stage";
+import {
+  PayeeInsightSheet,
+  type PayeeFlow,
+} from "../components/reports/insights/payee-insight-sheet";
+import { TopPayeesCard } from "../components/reports/insights/top-payees-card";
 import { WhatChangedStage } from "../components/reports/insights/what-changed-stage";
 import { WhenWhereStage } from "../components/reports/insights/when-where-stage";
 import { WhereIAmStage } from "../components/reports/insights/where-i-am-stage";
 import { SpendingPeriodSelector } from "../components/spending-period-toggle";
+import { PeriodNavigation } from "../components/period-navigation";
 import { useCashActivities } from "../hooks/use-cash-activities";
+import { usePayeeSuggestions } from "../hooks/use-payees";
 import { useEventSpendingSummaries } from "../hooks/use-spending-events";
 import { useSpendingInsight } from "../hooks/use-spending-insight";
 import { useSpendingSettings } from "../hooks/use-spending-settings";
+import {
+  parseCalendarYear,
+  SPENDING_YEAR_PARAM,
+  yearLabel,
+  yearReportsRange,
+} from "../lib/year-period";
 import { getActivitySpendingAmount, getVisibleSpendingAmount } from "../lib/constants";
 import { insightToReportProjection, UNCATEGORIZED_CATEGORY_ID } from "../lib/insight-projection";
+import type { PayeeInsight } from "../types/insight";
 import {
   addMonthsToMonthKey,
   currentMonthKey,
@@ -42,10 +52,18 @@ import {
   SPENDING_MONTH_STORAGE_KEY,
 } from "../lib/month-period";
 import {
+  DASHBOARD_INTERVAL_STORAGE_KEY,
+  DASHBOARD_PERIOD_STORAGE_KEY,
+  portfolioPresetForSpendingPeriod,
+  rangePick,
+  spendingViewForPick,
+  stepDashboardPeriod,
+  type DashboardPeriodPick,
+} from "../lib/dashboard-period-sync";
+import {
   INSIGHTS_PERIOD_STORAGE_KEY,
-  INSIGHTS_PERIOD_UPDATED_AT_STORAGE_KEY,
   normalizeReportsPeriod,
-  periodPreferenceTimestamp,
+  SPENDING_INTERVAL_STORAGE_KEY,
 } from "../lib/period-preferences";
 import {
   SPENDING_RANGE_FROM_PARAM,
@@ -67,7 +85,9 @@ import {
   calendarMonthsBetweenInclusive,
   createZonedDayHourFormatter,
   daysInCalendarMonth,
+  formatZonedDateKey,
   getZonedDateParts,
+  localDateParts,
   zonedCalendarDateBoundaryToDate,
 } from "../lib/timezone";
 
@@ -136,15 +156,20 @@ function previousMonthMatchingRange(range: ReportsRange, timezone?: string | nul
  * Owns period + comparison + stage state at the top; each stage receives the
  * data it needs. Data hooks run unconditionally so switching stages is instant.
  */
-const VALID_STAGES: InsightsStage[] = ["where", "changed", "when"];
+const VALID_STAGES: InsightsStage[] = ["where", "changed", "when", "recurring"];
 
-export default function SpendingInsightsPage() {
+interface SpendingInsightsPageProps {
+  onToolbarActionsChange?: (actions: ReactNode | null) => void;
+}
+
+export default function SpendingInsightsPage({
+  onToolbarActionsChange,
+}: SpendingInsightsPageProps) {
   const dateFormatting = useDateFormatting();
 
   const { t } = useTranslation();
-  const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
-  const isMobile = useIsMobile();
+  const isMobile = useIsMobileViewport();
   const { settings } = useSettingsContext();
   const baseCurrency = settings?.baseCurrency ?? "USD";
   const appTimezone = settings?.timezone ?? undefined;
@@ -154,47 +179,66 @@ export default function SpendingInsightsPage() {
     INSIGHTS_PERIOD_STORAGE_KEY,
     DEFAULT_REPORTS_PERIOD,
   );
-  const [, setPeriodUpdatedAt] = usePersistentState<string>(
-    INSIGHTS_PERIOD_UPDATED_AT_STORAGE_KEY,
-    "0",
-  );
   const [persistedMonth, setPersistedMonth] = usePersistentState<string | null>(
     SPENDING_MONTH_STORAGE_KEY,
     null,
   );
-  const period = normalizeReportsPeriod(persistedPeriod) ?? DEFAULT_REPORTS_PERIOD;
-  const [stage, setStage] = usePersistentState<InsightsStage>(STAGE_STORAGE_KEY, "where");
+  const [sharedPick, setSharedPick] = usePersistentState<DashboardPeriodPick | null>(
+    DASHBOARD_PERIOD_STORAGE_KEY,
+    null,
+  );
+  const [, setPortfolioPreset] = usePersistentState<string>(DASHBOARD_INTERVAL_STORAGE_KEY, "3M");
+  // Kept in step so the Spending tab falls back to the same preset.
+  const [, setSpendingInterval] = usePersistentState<string>(SPENDING_INTERVAL_STORAGE_KEY, "MTD");
+  const todayISO = formatZonedDateKey(new Date(), appTimezone);
+  // A link that names a period opens on it; it is applied once below and then
+  // removed from the URL. Otherwise follow the period last picked on the
+  // dashboard tabs or here, then the persisted preference.
+  const urlPeriod = normalizeReportsPeriod(searchParams.get("period"));
   const urlMonth = parseMonthKey(searchParams.get(SPENDING_MONTH_PARAM))
     ? searchParams.get(SPENDING_MONTH_PARAM)
     : null;
-  const customRange = useMemo(() => spendingRangeFromParams(searchParams), [searchParams]);
-  const customMonth = customRange
+  const urlRange = useMemo(() => spendingRangeFromParams(searchParams), [searchParams]);
+  const urlYear = parseCalendarYear(searchParams.get(SPENDING_YEAR_PARAM), todayISO);
+  const hasUrlPeriod = !!urlPeriod || !!urlMonth || !!urlRange || urlYear !== null;
+  const sharedView = useMemo(
+    () => (!hasUrlPeriod && sharedPick ? spendingViewForPick(sharedPick, todayISO) : null),
+    [hasUrlPeriod, sharedPick, todayISO],
+  );
+  const rangePreset = sharedView?.kind === "range" ? sharedView.preset : undefined;
+  const presetWindow = sharedView?.kind === "range" ? sharedView.presetWindow : undefined;
+  const period =
+    urlPeriod ??
+    (sharedView?.kind === "period"
+      ? sharedView.code
+      : (normalizeReportsPeriod(rangePreset?.code) ??
+        normalizeReportsPeriod(persistedPeriod) ??
+        DEFAULT_REPORTS_PERIOD));
+  const [stage, setStage] = usePersistentState<InsightsStage>(STAGE_STORAGE_KEY, "where");
+  const customRange = urlRange ?? (sharedView?.kind === "range" ? sharedView.range : undefined);
+  const customYear = customRange
     ? null
-    : (urlMonth ??
-      (!searchParams.has("period") && parseMonthKey(persistedMonth) ? persistedMonth : null));
-
-  // ─── URL ↔ state sync ─────────────────────────────────────────────────────
-  // ?stage=where|changed|when and ?period=MTD|LAST_MONTH|3M|6M|YTD|1Y drive the page
-  // when present, otherwise fall back to the persisted localStorage values.
-  // Linking from the dashboard (`/spending/insights?stage=where`) and reload-
-  // ability of the current view both rely on this.
-  useEffect(() => {
-    const urlStage = searchParams.get("stage");
-    if (urlStage && VALID_STAGES.includes(urlStage as InsightsStage) && urlStage !== stage) {
-      setStage(urlStage as InsightsStage);
-    }
-    const urlPeriod = normalizeReportsPeriod(searchParams.get("period"));
-    if (urlPeriod && urlPeriod !== period) {
-      setPersistedPeriod(urlPeriod);
-    }
-    if (urlMonth && urlMonth !== persistedMonth) {
-      setPersistedMonth(urlMonth);
-    }
-    // Eslint disable: we intentionally run only on URL change, not on every
-    // state change — the inverse direction (state → URL) is handled by the
-    // wrapped setters below.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [searchParams]);
+    : (urlYear ?? (sharedView?.kind === "year" ? sharedView.year : null));
+  const customMonth =
+    customRange || customYear !== null
+      ? null
+      : (urlMonth ??
+        (hasUrlPeriod
+          ? null
+          : sharedView
+            ? sharedView.kind === "month"
+              ? sharedView.monthKey
+              : null
+            : parseMonthKey(persistedMonth)
+              ? persistedMonth
+              : null));
+  const sharePeriod = useCallback(
+    (code: ReportsPeriod) => {
+      setSharedPick({ kind: "spending", code });
+      setPortfolioPreset(portfolioPresetForSpendingPeriod(code));
+    },
+    [setSharedPick, setPortfolioPreset],
+  );
 
   const setStageAndUrl = useCallback(
     (next: InsightsStage) => {
@@ -211,71 +255,91 @@ export default function SpendingInsightsPage() {
     [setStage, setSearchParams],
   );
 
-  const setPeriodAndUrl = useCallback(
+  // Picks live in the shared period and the persisted preference, never in the
+  // URL, so back/forward cannot bring back an older period.
+  const selectPeriod = useCallback(
     (next: ReportsPeriod) => {
       setPersistedPeriod(next);
-      setPeriodUpdatedAt(periodPreferenceTimestamp());
+      setSpendingInterval(next);
+      sharePeriod(next);
       setPersistedMonth(null);
-      setSearchParams(
-        (prev) => {
-          const p = new URLSearchParams(prev);
-          p.set("period", next);
-          p.delete(SPENDING_MONTH_PARAM);
-          p.delete(SPENDING_RANGE_FROM_PARAM);
-          p.delete(SPENDING_RANGE_TO_PARAM);
-          return p;
-        },
-        { replace: true },
-      );
     },
-    [setPersistedPeriod, setPeriodUpdatedAt, setPersistedMonth, setSearchParams],
+    [setPersistedPeriod, setSpendingInterval, sharePeriod, setPersistedMonth],
   );
 
-  const setCustomMonthAndUrl = useCallback(
+  const selectCustomMonth = useCallback(
     (next: string | null) => {
       setPersistedMonth(next);
-      setPeriodUpdatedAt(periodPreferenceTimestamp());
-      setSearchParams(
-        (prev) => {
-          const p = new URLSearchParams(prev);
-          p.set("period", period);
-          p.delete(SPENDING_RANGE_FROM_PARAM);
-          p.delete(SPENDING_RANGE_TO_PARAM);
-          if (next) p.set(SPENDING_MONTH_PARAM, next);
-          else p.delete(SPENDING_MONTH_PARAM);
-          return p;
-        },
-        { replace: true },
-      );
+      if (next) setSharedPick({ kind: "month", monthKey: next });
+      else sharePeriod(period);
     },
-    [period, setPersistedMonth, setPeriodUpdatedAt, setSearchParams],
+    [setPersistedMonth, setSharedPick, sharePeriod, period],
   );
 
-  const setCustomRangeAndUrl = (next: DateRange | undefined) => {
-    if (next && (!next.from || !next.to)) return;
-    setPersistedMonth(null);
-    setPeriodUpdatedAt(periodPreferenceTimestamp());
+  const selectCustomRange = useCallback(
+    (next: DateRange | undefined) => {
+      if (next && (!next.from || !next.to)) return;
+      setPersistedMonth(null);
+      if (next?.from && next.to) setSharedPick(rangePick({ from: next.from, to: next.to }));
+      else if (presetWindow) setSharedPick(presetWindow.preset);
+      else sharePeriod(period);
+    },
+    [setPersistedMonth, setSharedPick, sharePeriod, period, presetWindow],
+  );
+
+  const selectCustomYear = useCallback(
+    (year: number | null) => {
+      if (year !== null && parseCalendarYear(year, todayISO) === null) return;
+      setPersistedMonth(null);
+      if (year !== null) setSharedPick({ kind: "year", year });
+      else sharePeriod(period);
+    },
+    [todayISO, setPersistedMonth, setSharedPick, sharePeriod, period],
+  );
+
+  // ?stage=where|changed|when drives the page when present. A period named in
+  // the URL (?period=, ?spendingMonth=, ?spendingYear=, ?spendingFrom=&spendingTo=) is applied
+  // once like a pick and then dropped from the URL.
+  useEffect(() => {
+    const urlStage = searchParams.get("stage");
+    if (urlStage && VALID_STAGES.includes(urlStage as InsightsStage) && urlStage !== stage) {
+      setStage(urlStage as InsightsStage);
+    }
+    if (!hasUrlPeriod && !searchParams.has(SPENDING_YEAR_PARAM)) return;
+    if (urlRange || urlMonth || urlYear !== null) {
+      setPersistedPeriod(period);
+      setSpendingInterval(period);
+      if (urlRange) selectCustomRange(urlRange);
+      else if (urlYear !== null) selectCustomYear(urlYear);
+      else selectCustomMonth(urlMonth);
+    } else if (hasUrlPeriod) {
+      selectPeriod(period);
+    }
     setSearchParams(
       (prev) => {
         const p = new URLSearchParams(prev);
-        p.set("period", period);
-        p.delete(SPENDING_MONTH_PARAM);
-        if (next?.from && next.to) {
-          p.set(SPENDING_RANGE_FROM_PARAM, formatDateISO(next.from));
-          p.set(SPENDING_RANGE_TO_PARAM, formatDateISO(next.to));
-        } else {
-          p.delete(SPENDING_RANGE_FROM_PARAM);
-          p.delete(SPENDING_RANGE_TO_PARAM);
+        for (const param of [
+          "period",
+          SPENDING_MONTH_PARAM,
+          SPENDING_YEAR_PARAM,
+          SPENDING_RANGE_FROM_PARAM,
+          SPENDING_RANGE_TO_PARAM,
+        ]) {
+          p.delete(param);
         }
         return p;
       },
       { replace: true },
     );
-  };
+    // Runs only when the URL changes; the setters read the state it produced.
+    // oxlint-disable-next-line react/exhaustive-deps
+  }, [searchParams]);
 
   const selectionKey = customRange
     ? `${formatDateISO(customRange.from)}:${formatDateISO(customRange.to)}`
-    : (customMonth ?? period);
+    : customYear !== null
+      ? `year:${customYear}`
+      : (customMonth ?? period);
   const [offsetBinding, setOffsetBinding] = useState({ selectionKey, offset: 0 });
   const eventsWindowOffset = offsetBinding.selectionKey === selectionKey ? offsetBinding.offset : 0;
   const setEventsWindowOffset = (next: number) =>
@@ -289,33 +353,59 @@ export default function SpendingInsightsPage() {
     () =>
       customRange
         ? spendingRangeToReportsRange(customRange, appTimezone)
-        : (monthRange ?? periodToReportsRange(period, appTimezone)),
-    [customRange, monthRange, period, appTimezone],
+        : customYear !== null
+          ? yearReportsRange(customYear, appTimezone)
+          : (monthRange ?? periodToReportsRange(period, appTimezone)),
+    [customRange, customYear, monthRange, period, appTimezone],
   );
   const whatChangedWindow = useMemo(() => {
-    if (customRange || customMonth || period !== "MTD") return null;
+    if (customRange || customMonth || customYear !== null || period !== "MTD") return null;
     const current = monthToDateRange(appTimezone);
     return {
       current,
       prior: previousMonthMatchingRange(current, appTimezone),
     };
-  }, [customRange, customMonth, period, appTimezone]);
+  }, [customRange, customMonth, customYear, period, appTimezone]);
   const eventsRange = useMemo(
-    () => shiftRangeBack(range, period, eventsWindowOffset, appTimezone, !!customRange),
-    [range, period, eventsWindowOffset, appTimezone, customRange],
+    () =>
+      customYear !== null
+        ? yearReportsRange(customYear - eventsWindowOffset, appTimezone)
+        : shiftRangeBack(range, period, eventsWindowOffset, appTimezone, !!customRange),
+    [range, period, eventsWindowOffset, appTimezone, customRange, customYear],
   );
   const taxonomy = useTaxonomy(SPENDING_TAXONOMY);
   const incomeTaxonomy = useTaxonomy(INCOME_TAXONOMY);
   const savingsTaxonomy = useTaxonomy(SAVINGS_TAXONOMY);
+  const displaySpendingCategories = useMemo(
+    () => localizeReportCategories(t, taxonomy.data?.categories ?? EMPTY_TAXONOMY),
+    [taxonomy.data?.categories, t],
+  );
   const { accounts = [] } = useAccounts({ filterActive: false });
 
   // ─── Single reconciled source of truth for the "Where I am" stage ─────────
   // One server call returns budgets + actuals + uncategorized + prior, all
   // computed against the same window — the math is reconciled by construction.
-  const customPriorRange = useMemo(
-    () => (customRange ? comparisonRange(range, "prior", appTimezone) : null),
-    [customRange, range, appTimezone],
-  );
+  const customPriorRange = useMemo(() => {
+    if (customRange && presetWindow?.alignment === "calendar") {
+      const prior = stepDashboardPeriod({ ...rangePick(customRange), presetWindow }, -1, todayISO);
+      const view = prior ? spendingViewForPick(prior, todayISO) : null;
+      if (view?.kind === "range") return spendingRangeToReportsRange(view.range, appTimezone);
+    }
+    if (customRange || customYear !== null) {
+      return comparisonRange(range, "prior", appTimezone, customYear);
+    }
+    // Named calendar months compare in full, including day 1 when their lengths
+    // differ. Keep arbitrary ranges on their existing equal-day comparison.
+    if (customMonth || period === "MTD" || period === "LAST_MONTH") {
+      return previousMonthMatchingRange(range, appTimezone);
+    }
+    // A DST transition can make seven calendar days differ in elapsed seconds.
+    return period === "1W" ? comparisonRange(range, "prior", appTimezone) : null;
+  }, [customRange, presetWindow, todayISO, customYear, customMonth, period, range, appTimezone]);
+  // Read only where they are offered: finding them reads every transaction.
+  const { data: payeeSuggestions } = usePayeeSuggestions(stage === "when");
+  // A payee's insights open in a sheet from its row in Top payees.
+  const [openPayee, setOpenPayee] = useState<{ row: PayeeInsight; flow: PayeeFlow }>();
   const insightRequest = useMemo(
     () => ({
       startDate: range.start.toISOString(),
@@ -377,7 +467,7 @@ export default function SpendingInsightsPage() {
   // other's aggregate would divide a partial-month total by a full month.
   const categorySheetInsight = stage === "changed" ? whatChangedInsight : insight;
   const taxonomyCategoriesForWhereIAm = useMemo(() => {
-    const base = taxonomy.data?.categories ?? [];
+    const base = taxonomy.data?.categories ?? EMPTY_TAXONOMY;
     if (!insight || insight.uncategorized.txnCount === 0) return base;
     // Synthetic top-level row so the breakdown table renders an
     // "Uncategorized" line. Matches the colors/shape of a regular category.
@@ -399,10 +489,14 @@ export default function SpendingInsightsPage() {
       },
     ];
   }, [insight, taxonomy.data?.categories, t]);
+  const displayComparisonCategories = useMemo(
+    () => localizeReportCategories(t, taxonomyCategoriesForWhereIAm),
+    [taxonomyCategoriesForWhereIAm, t],
+  );
 
   // Custom selections also scope the weekday × hour heatmap.
   const heatmapRequest = useMemo(() => {
-    if (customRange)
+    if (customRange || customYear !== null)
       return { startDate: range.start.toISOString(), endDate: range.end.toISOString() };
     const end = getZonedDateParts(new Date(), appTimezone);
     const start = addCalendarDays(end, -HEATMAP_WEEKS * 7);
@@ -410,8 +504,9 @@ export default function SpendingInsightsPage() {
       startDate: zonedCalendarDateBoundaryToDate(start, "start", appTimezone).toISOString(),
       endDate: zonedCalendarDateBoundaryToDate(end, "end", appTimezone).toISOString(),
     };
-  }, [appTimezone, customRange, range]);
-  const { data: heatmapActivities = [] } = useCashActivities(heatmapRequest);
+  }, [appTimezone, customRange, customYear, range]);
+  const { data: windowActivities } = useCashActivities(heatmapRequest);
+  const heatmapActivities = useMemo(() => windowActivities ?? [], [windowActivities]);
   const {
     data: heatmapInsight,
     isError: heatmapInsightErrored,
@@ -504,6 +599,119 @@ export default function SpendingInsightsPage() {
     () => addMonthsToMonthKey(currentMonthKey(appTimezone), -1),
     [appTimezone],
   );
+  const periodDescription = customRange
+    ? presetWindow
+      ? dateFormatting.formatCalendarDateRange(
+          localDateParts(customRange.from),
+          localDateParts(customRange.to),
+          {
+            month: "short",
+            day: "numeric",
+            year: "numeric",
+          },
+        )
+      : `${dateFormatting.formatCalendarDate(localDateParts(customRange.from), {
+          month: "short",
+          day: "numeric",
+          year: "numeric",
+        })} – ${dateFormatting.formatCalendarDate(localDateParts(customRange.to), {
+          month: "short",
+          day: "numeric",
+          year: "numeric",
+        })}`
+    : customYear !== null
+      ? yearLabel(customYear, dateFormatting)
+      : customMonth
+        ? monthLabel(customMonth, dateFormatting)
+        : t(
+            `spending:tabContent.${
+              {
+                "1W": "interval1W",
+                MTD: "intervalMtd",
+                LAST_MONTH: "intervalLastMonth",
+                "3M": "interval3M",
+                "6M": "interval6M",
+                YTD: "intervalYtd",
+                "1Y": "interval1Y",
+              }[period]
+            }`,
+          );
+  const navigationPick: DashboardPeriodPick =
+    customYear !== null
+      ? { kind: "year", year: customYear }
+      : customMonth
+        ? { kind: "month", monthKey: customMonth }
+        : customRange
+          ? presetWindow
+            ? { ...rangePick(customRange), presetWindow }
+            : (rangePreset ?? rangePick(customRange))
+          : { kind: "spending", code: period };
+  const periodNavigation = {
+    label: periodDescription,
+    previousDisabled: !stepDashboardPeriod(navigationPick, -1, todayISO, "calendar"),
+    nextDisabled: !stepDashboardPeriod(navigationPick, 1, todayISO, "calendar"),
+    onStep: (direction: -1 | 1) => {
+      const next = stepDashboardPeriod(navigationPick, direction, todayISO, "calendar");
+      if (!next) return;
+      if (navigationPick.kind === "spending" && next.kind !== "spending") {
+        const visiblePreset = navigationPick.code === "LAST_MONTH" ? "MTD" : navigationPick.code;
+        setPersistedPeriod(visiblePreset);
+        setSpendingInterval(visiblePreset);
+        setPortfolioPreset(portfolioPresetForSpendingPeriod(visiblePreset));
+      }
+      if (next.kind === "month") selectCustomMonth(next.monthKey);
+      else if (next.kind === "year") selectCustomYear(next.year);
+      else if (next.kind === "spending") selectPeriod(next.code);
+      else {
+        setPersistedMonth(null);
+        setSharedPick(next);
+      }
+    },
+  };
+
+  const periodToggle = useMemo(
+    () => (
+      <SpendingPeriodSelector
+        value={
+          customMonth || customYear !== null
+            ? null
+            : customRange
+              ? normalizeReportsPeriod(rangePreset?.code)
+              : period
+        }
+        onValueChange={selectPeriod}
+        customMonth={customMonth}
+        customRange={customRange}
+        customYear={customYear}
+        maxYear={Number(todayISO.slice(0, 4)) - 1}
+        onCustomYearChange={selectCustomYear}
+        onCustomRangeChange={selectCustomRange}
+        maxMonth={maxPickerMonth}
+        onCustomMonthChange={selectCustomMonth}
+        appearance="header"
+      />
+    ),
+    [
+      customMonth,
+      customRange,
+      customYear,
+      rangePreset,
+      selectCustomYear,
+      todayISO,
+      period,
+      selectPeriod,
+      selectCustomRange,
+      maxPickerMonth,
+      selectCustomMonth,
+    ],
+  );
+
+  // Payments that repeat have no period to pick.
+  const showPeriod = stage !== "recurring";
+  useEffect(() => {
+    onToolbarActionsChange?.(isMobile || !showPeriod ? null : <>{periodToggle}</>);
+    return () => onToolbarActionsChange?.(null);
+  }, [isMobile, onToolbarActionsChange, periodToggle, showPeriod]);
 
   // Gate the entire page when tracking is disabled — mirrors spending-budget-page.
   // Without this, disabling tracking from ModuleCard leaves Insights live and
@@ -512,60 +720,39 @@ export default function SpendingInsightsPage() {
     return <Navigate to="/dashboard?tab=spending" replace />;
   }
 
-  const periodToggle = (
-    <SpendingPeriodSelector
-      value={customMonth || customRange ? null : period}
-      onValueChange={setPeriodAndUrl}
-      customMonth={customMonth}
-      customRange={customRange}
-      onCustomRangeChange={setCustomRangeAndUrl}
-      maxMonth={maxPickerMonth}
-      onCustomMonthChange={setCustomMonthAndUrl}
-      className="w-[calc(100vw-6rem)] max-w-[calc(100vw-6rem)] sm:w-full sm:max-w-screen-md md:max-w-2xl"
-    />
-  );
-
   return (
-    <Page>
-      <PageHeader
-        heading={isMobile ? undefined : t("spending:insightsPage.heading")}
-        onBack={() => {
-          if (window.history.length > 1) navigate(-1);
-          else navigate("/dashboard?tab=spending");
-        }}
-        actions={periodToggle}
-      />
-      <PageContent className="space-y-5">
-        {(customRange || customMonth) && (
-          <p className="text-muted-foreground text-sm" data-testid="spending-selected-range">
-            {customRange ? (
-              <>
-                {dateFormatting.formatCalendarDate(
-                  {
-                    year: customRange.from.getFullYear(),
-                    month: customRange.from.getMonth() + 1,
-                    day: customRange.from.getDate(),
-                  },
-                  { month: "short", day: "numeric", year: "numeric" },
-                )}
-                {" – "}
-                {dateFormatting.formatCalendarDate(
-                  {
-                    year: customRange.to.getFullYear(),
-                    month: customRange.to.getMonth() + 1,
-                    day: customRange.to.getDate(),
-                  },
-                  { month: "short", day: "numeric", year: "numeric" },
-                )}
-              </>
-            ) : customMonth ? (
-              monthLabel(customMonth, dateFormatting)
-            ) : null}
-          </p>
+    <>
+      <div className="space-y-5">
+        {showPeriod && (isMobile || !onToolbarActionsChange) && (
+          <div className="flex flex-wrap items-center justify-end gap-2">{periodToggle}</div>
         )}
-        <StageNav stage={stage} onStageChange={setStageAndUrl} />
+        <StageNav
+          stage={stage}
+          onStageChange={setStageAndUrl}
+          actions={
+            showPeriod && (
+              <div
+                className="text-muted-foreground flex max-w-full min-w-0 items-center gap-1 text-xs"
+                data-testid="spending-period-header"
+              >
+                <p
+                  className="min-w-0 truncate"
+                  title={periodDescription}
+                  data-testid={
+                    customRange || customMonth || customYear !== null
+                      ? "spending-selected-range"
+                      : undefined
+                  }
+                >
+                  {periodDescription}
+                </p>
+                <PeriodNavigation navigation={periodNavigation} />
+              </div>
+            )
+          }
+        />
 
-        {insight?.foreignCurrencies && insight.foreignCurrencies.length > 0 && (
+        {showPeriod && insight?.foreignCurrencies && insight.foreignCurrencies.length > 0 && (
           <ForeignCurrencyBanner
             currency={insight.currency}
             foreign={insight.foreignCurrencies}
@@ -574,27 +761,28 @@ export default function SpendingInsightsPage() {
           />
         )}
 
-        {(insightErrored ||
-          (stage === "changed" && mtdComparisonErrored) ||
-          (stage === "when" && heatmapInsightErrored)) && (
-          <div className="border-warning-subtle-border bg-warning-subtle text-warning-subtle-foreground flex items-center justify-between gap-2 rounded-md border px-3 py-1.5 text-xs">
-            <span>
-              <span className="font-semibold">{t("spending:insightsPage.loadError")}</span>{" "}
-              {t("spending:insightsPage.showingZeros")}
-            </span>
-            <button
-              type="button"
-              onClick={() => {
-                if (insightErrored) void refetchInsight();
-                if (mtdComparisonErrored) void refetchMtdComparison();
-                if (heatmapInsightErrored) void refetchHeatmapInsight();
-              }}
-              className="text-foreground hover:underline"
-            >
-              {t("common:retry")}
-            </button>
-          </div>
-        )}
+        {showPeriod &&
+          (insightErrored ||
+            (stage === "changed" && mtdComparisonErrored) ||
+            (stage === "when" && heatmapInsightErrored)) && (
+            <div className="border-warning-subtle-border bg-warning-subtle text-warning-subtle-foreground flex items-center justify-between gap-2 rounded-md border px-3 py-1.5 text-xs">
+              <span>
+                <span className="font-semibold">{t("spending:insightsPage.loadError")}</span>{" "}
+                {t("spending:insightsPage.showingZeros")}
+              </span>
+              <button
+                type="button"
+                onClick={() => {
+                  if (insightErrored) void refetchInsight();
+                  if (mtdComparisonErrored) void refetchMtdComparison();
+                  if (heatmapInsightErrored) void refetchHeatmapInsight();
+                }}
+                className="text-foreground hover:underline"
+              >
+                {t("common:retry")}
+              </button>
+            </div>
+          )}
 
         {stage === "where" && (
           <WhereIAmStage
@@ -614,6 +802,16 @@ export default function SpendingInsightsPage() {
             onCategoryClick={handleCategoryClick}
           />
         )}
+        {stage === "when" && openPayee && (
+          <PayeeInsightSheet
+            key={`${openPayee.flow}:${openPayee.row.payee.id}`}
+            row={openPayee.row}
+            flow={openPayee.flow}
+            range={range}
+            timezone={appTimezone}
+            onClose={() => setOpenPayee(undefined)}
+          />
+        )}
 
         {stage === "changed" && (
           <WhatChangedStage
@@ -623,7 +821,7 @@ export default function SpendingInsightsPage() {
             currentReport={whatChangedProjection?.currentReport}
             priorReport={whatChangedProjection?.priorReport}
             months={whatChangedProjection?.months ?? []}
-            taxonomyCategories={taxonomyCategoriesForWhereIAm}
+            taxonomyCategories={displayComparisonCategories}
             currency={whatChangedInsight?.currency ?? insight?.currency ?? baseCurrency}
             isLoading={isWhatChangedLoading}
             onCategoryClick={handleCategoryClick}
@@ -639,16 +837,18 @@ export default function SpendingInsightsPage() {
                     to: formatDateISO(customRange.to),
                     days: range.days,
                   }
-                : undefined
+                : customYear !== null
+                  ? { from: `${customYear}-01-01`, to: `${customYear}-12-31`, days: range.days }
+                  : undefined
             }
-            customRange={!!customRange}
+            customRange={!!customRange || customYear !== null}
             heatmapActivities={heatmapActivities}
             accountTypeById={accountTypeById}
             dailySpendByDate={heatmapDailySpendByDate}
             events={events}
             eventsErrored={eventsErrored}
             onRetryEvents={() => refetchEvents()}
-            taxonomyCategories={taxonomyCategories}
+            taxonomyCategories={displaySpendingCategories}
             currency={heatmapInsight?.currency ?? baseCurrency}
             timezone={appTimezone}
             rangeStart={eventsRange.start}
@@ -657,9 +857,23 @@ export default function SpendingInsightsPage() {
             onPrevWindow={() => setEventsWindowOffset(eventsWindowOffset + 1)}
             onNextWindow={() => setEventsWindowOffset(eventsWindowOffset - 1)}
             onHeatmapCellClick={handleHeatmapCellClick}
+            payees={
+              <TopPayeesCard
+                spending={insight?.spendingPayees}
+                income={insight?.incomePayees}
+                currency={insight?.currency ?? baseCurrency}
+                range={range}
+                timezone={appTimezone}
+                suggestions={payeeSuggestions}
+                onOpenPayee={(row, flow) => setOpenPayee({ row, flow })}
+              />
+            }
           />
         )}
-      </PageContent>
+
+        {/* Payments that repeat are about now, not the period. */}
+        {stage === "recurring" && <RecurringStage />}
+      </div>
 
       <CategoryTransactionsSheet
         open={!!activeCategory}
@@ -690,14 +904,14 @@ export default function SpendingInsightsPage() {
         timezone={appTimezone}
         currency={baseCurrency}
       />
-    </Page>
+    </>
   );
 }
 
 /** Shift the events window back by `offset` periods. Calendar-aligned for the
  *  month-based periods; YTD pages back by a full year so each click lands on
  *  the prior year's window. */
-const MONTHS_PER_PERIOD: Record<ReportsPeriod, number> = {
+const MONTHS_PER_PERIOD: Record<Exclude<ReportsPeriod, "1W">, number> = {
   MTD: 1,
   LAST_MONTH: 1,
   "3M": 3,
@@ -714,7 +928,7 @@ function shiftRangeBack(
   customRange = false,
 ): ReportsRange {
   if (offset === 0) return range;
-  if (customRange) {
+  if (customRange || period === "1W") {
     const start = addCalendarDays(getZonedDateParts(range.start, timezone), -range.days * offset);
     const end = addCalendarDays(getZonedDateParts(range.end, timezone), -range.days * offset);
     return {
@@ -762,7 +976,9 @@ function ForeignCurrencyBanner({
     const v = nativeTotals[ccy];
     if (v == null) return ccy;
     // Intl rejects malformed codes → fall back to bare magnitude + code.
-    if (!/^[A-Za-z]{3}$/.test(ccy)) return `${Math.abs(v).toFixed(0)} ${ccy}`;
+    if (!/^[A-Za-z]{3}$/.test(ccy)) {
+      return `${amountFormatting.formatDecimalAmount(Math.abs(v), ccy, { maximumFractionDigits: 0 })} ${ccy}`;
+    }
     return amountFormatting.formatRoundedAmount(Math.abs(v), ccy);
   };
   const asOfDate = dateFormatting.formatDate(asOf, {

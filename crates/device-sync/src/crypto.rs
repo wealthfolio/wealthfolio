@@ -8,15 +8,16 @@
 
 use base64::{engine::general_purpose::STANDARD as BASE64, Engine};
 use chacha20poly1305::{
-    aead::{Aead, KeyInit},
+    aead::{Aead, KeyInit, Payload},
     XChaCha20Poly1305, XNonce,
 };
 use hkdf::Hkdf;
 use hmac::{Hmac, Mac};
-use rand::{rngs::OsRng, RngCore};
-use serde::{Deserialize, Serialize};
+use rand::{rand_core::UnwrapErr, rngs::SysRng, Rng};
 use sha2::{Digest, Sha256};
+use std::fmt;
 use x25519_dalek::{PublicKey, StaticSecret};
+use zeroize::Zeroizing;
 
 /// Key sizes
 const ROOT_KEY_SIZE: usize = 32;
@@ -29,16 +30,18 @@ const SAS_INFO: &[u8] = b"wealthfolio-sas";
 
 /// Generate a cryptographically secure root key (32 bytes)
 pub fn generate_root_key() -> String {
-    let mut key = [0u8; ROOT_KEY_SIZE];
-    OsRng.fill_bytes(&mut key);
-    BASE64.encode(key)
+    let mut key = Zeroizing::new([0u8; ROOT_KEY_SIZE]);
+    UnwrapErr(SysRng).fill_bytes(key.as_mut());
+    BASE64.encode(key.as_slice())
 }
 
 /// Derive a Data Encryption Key from the root key using HKDF
 pub fn derive_dek(root_key_b64: &str, version: u32) -> Result<String, String> {
-    let root_key = BASE64
-        .decode(root_key_b64)
-        .map_err(|e| format!("Invalid root key: {}", e))?;
+    let root_key = Zeroizing::new(
+        BASE64
+            .decode(root_key_b64)
+            .map_err(|e| format!("Invalid root key: {}", e))?,
+    );
 
     if root_key.len() != ROOT_KEY_SIZE {
         return Err(format!(
@@ -52,29 +55,37 @@ pub fn derive_dek(root_key_b64: &str, version: u32) -> Result<String, String> {
     let salt = format!("v{}", version);
 
     let hk = Hkdf::<Sha256>::new(Some(salt.as_bytes()), &root_key);
-    let mut dek = [0u8; ROOT_KEY_SIZE];
-    hk.expand(DEK_INFO, &mut dek)
+    let mut dek = Zeroizing::new([0u8; ROOT_KEY_SIZE]);
+    hk.expand(DEK_INFO, dek.as_mut())
         .map_err(|e| format!("HKDF expansion failed: {}", e))?;
 
-    Ok(BASE64.encode(dek))
+    Ok(BASE64.encode(dek.as_slice()))
 }
 
-/// Ephemeral key pair for ECDH
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+/// Ephemeral key pair for ECDH (secret key is zeroized on drop and redacted from Debug).
+#[derive(Clone)]
 pub struct EphemeralKeyPair {
-    pub public_key: String, // Base64-encoded public key
-    pub secret_key: String, // Base64-encoded secret key (for storage)
+    pub public_key: String,            // Base64-encoded public key
+    pub secret_key: Zeroizing<String>, // Base64-encoded secret key (never exposed over IPC/HTTP)
+}
+
+impl fmt::Debug for EphemeralKeyPair {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("EphemeralKeyPair")
+            .field("public_key", &self.public_key)
+            .field("secret_key", &"[REDACTED]")
+            .finish()
+    }
 }
 
 /// Generate an ephemeral X25519 key pair for pairing
 pub fn generate_ephemeral_keypair() -> EphemeralKeyPair {
-    let secret = StaticSecret::random_from_rng(OsRng);
+    let secret = StaticSecret::random_from_rng(&mut UnwrapErr(SysRng));
     let public = PublicKey::from(&secret);
 
     EphemeralKeyPair {
         public_key: BASE64.encode(public.as_bytes()),
-        secret_key: BASE64.encode(secret.as_bytes()),
+        secret_key: Zeroizing::new(BASE64.encode(secret.as_bytes())),
     }
 }
 
@@ -83,11 +94,17 @@ pub fn compute_shared_secret(
     our_secret_b64: &str,
     their_public_b64: &str,
 ) -> Result<String, String> {
-    let our_secret_bytes: [u8; 32] = BASE64
-        .decode(our_secret_b64)
-        .map_err(|e| format!("Invalid secret key: {}", e))?
-        .try_into()
-        .map_err(|_| "Secret key must be 32 bytes")?;
+    let our_secret_vec = Zeroizing::new(
+        BASE64
+            .decode(our_secret_b64)
+            .map_err(|e| format!("Invalid secret key: {}", e))?,
+    );
+    let our_secret_bytes: Zeroizing<[u8; 32]> = Zeroizing::new(
+        our_secret_vec
+            .as_slice()
+            .try_into()
+            .map_err(|_| "Secret key must be 32 bytes")?,
+    );
 
     let their_public_bytes: [u8; 32] = BASE64
         .decode(their_public_b64)
@@ -95,7 +112,7 @@ pub fn compute_shared_secret(
         .try_into()
         .map_err(|_| "Public key must be 32 bytes")?;
 
-    let our_secret = StaticSecret::from(our_secret_bytes);
+    let our_secret = StaticSecret::from(*our_secret_bytes);
     let their_public = PublicKey::from(their_public_bytes);
 
     let shared_secret = our_secret.diffie_hellman(&their_public);
@@ -105,20 +122,22 @@ pub fn compute_shared_secret(
 
 /// Derive a session key from shared secret using HKDF
 pub fn derive_session_key(shared_secret_b64: &str, context: &str) -> Result<String, String> {
-    let shared_secret = BASE64
-        .decode(shared_secret_b64)
-        .map_err(|e| format!("Invalid shared secret: {}", e))?;
+    let shared_secret = Zeroizing::new(
+        BASE64
+            .decode(shared_secret_b64)
+            .map_err(|e| format!("Invalid shared secret: {}", e))?,
+    );
 
     // Use context as additional info
     // Lossless: SESSION_INFO is ASCII.
     let info = format!("{}-{}", String::from_utf8_lossy(SESSION_INFO), context);
 
     let hk = Hkdf::<Sha256>::new(None, &shared_secret);
-    let mut session_key = [0u8; ROOT_KEY_SIZE];
-    hk.expand(info.as_bytes(), &mut session_key)
+    let mut session_key = Zeroizing::new([0u8; ROOT_KEY_SIZE]);
+    hk.expand(info.as_bytes(), session_key.as_mut())
         .map_err(|e| format!("HKDF expansion failed: {}", e))?;
 
-    Ok(BASE64.encode(session_key))
+    Ok(BASE64.encode(session_key.as_slice()))
 }
 
 /// Encrypt data using XChaCha20-Poly1305
@@ -128,26 +147,53 @@ pub fn encrypt(key_b64: &str, plaintext: &str) -> Result<String, String> {
 
 /// Encrypt binary data, returning the nonce followed by authenticated ciphertext.
 pub fn encrypt_bytes(key_b64: &str, plaintext: &[u8]) -> Result<Vec<u8>, String> {
-    let key_bytes: [u8; 32] = BASE64
-        .decode(key_b64)
-        .map_err(|e| format!("Invalid key: {}", e))?
-        .try_into()
-        .map_err(|_| "Key must be 32 bytes")?;
+    encrypt_bytes_with_aad(key_b64, plaintext, &[])
+}
 
-    let cipher = XChaCha20Poly1305::new_from_slice(&key_bytes)
+/// Encrypt binary data with Additional Authenticated Data (AAD), returning the
+/// 24-byte nonce followed by authenticated ciphertext.
+pub fn encrypt_bytes_with_aad(
+    key_b64: &str,
+    plaintext: &[u8],
+    aad: &[u8],
+) -> Result<Vec<u8>, String> {
+    let mut nonce_bytes = [0u8; NONCE_SIZE];
+    UnwrapErr(SysRng).fill_bytes(&mut nonce_bytes);
+    encrypt_bytes_with_nonce_and_aad(key_b64, nonce_bytes, plaintext, aad)
+}
+
+pub(crate) fn encrypt_bytes_with_nonce_and_aad(
+    key_b64: &str,
+    nonce_bytes: [u8; NONCE_SIZE],
+    plaintext: &[u8],
+    aad: &[u8],
+) -> Result<Vec<u8>, String> {
+    let key_vec = Zeroizing::new(
+        BASE64
+            .decode(key_b64)
+            .map_err(|e| format!("Invalid key: {}", e))?,
+    );
+    let key_bytes: Zeroizing<[u8; 32]> = Zeroizing::new(
+        key_vec
+            .as_slice()
+            .try_into()
+            .map_err(|_| "Key must be 32 bytes")?,
+    );
+
+    let cipher = XChaCha20Poly1305::new_from_slice(&*key_bytes)
         .map_err(|e| format!("Failed to create cipher: {}", e))?;
 
-    // Generate random nonce
-    let mut nonce_bytes = [0u8; NONCE_SIZE];
-    OsRng.fill_bytes(&mut nonce_bytes);
-    let nonce = XNonce::from_slice(&nonce_bytes);
-
-    // Encrypt
+    let nonce = &XNonce::from(nonce_bytes);
     let ciphertext = cipher
-        .encrypt(nonce, plaintext)
+        .encrypt(
+            nonce,
+            Payload {
+                msg: plaintext,
+                aad,
+            },
+        )
         .map_err(|e| format!("Encryption failed: {}", e))?;
 
-    // Prepend nonce to ciphertext
     let mut result = Vec::with_capacity(NONCE_SIZE + ciphertext.len());
     result.extend_from_slice(&nonce_bytes);
     result.extend_from_slice(&ciphertext);
@@ -166,11 +212,22 @@ pub fn decrypt(key_b64: &str, ciphertext_b64: &str) -> Result<String, String> {
 
 /// Decrypt a binary nonce and authenticated ciphertext.
 pub fn decrypt_bytes(key_b64: &str, data: &[u8]) -> Result<Vec<u8>, String> {
-    let key_bytes: [u8; 32] = BASE64
-        .decode(key_b64)
-        .map_err(|e| format!("Invalid key: {}", e))?
-        .try_into()
-        .map_err(|_| "Key must be 32 bytes")?;
+    decrypt_bytes_with_aad(key_b64, data, &[])
+}
+
+/// Decrypt a binary nonce and authenticated ciphertext with Additional Authenticated Data (AAD).
+pub fn decrypt_bytes_with_aad(key_b64: &str, data: &[u8], aad: &[u8]) -> Result<Vec<u8>, String> {
+    let key_vec = Zeroizing::new(
+        BASE64
+            .decode(key_b64)
+            .map_err(|e| format!("Invalid key: {}", e))?,
+    );
+    let key_bytes: Zeroizing<[u8; 32]> = Zeroizing::new(
+        key_vec
+            .as_slice()
+            .try_into()
+            .map_err(|_| "Key must be 32 bytes")?,
+    );
 
     if data.len() < NONCE_SIZE {
         return Err("Ciphertext too short".to_string());
@@ -178,13 +235,19 @@ pub fn decrypt_bytes(key_b64: &str, data: &[u8]) -> Result<Vec<u8>, String> {
 
     // Extract nonce and ciphertext
     let (nonce_bytes, ciphertext) = data.split_at(NONCE_SIZE);
-    let nonce = XNonce::from_slice(nonce_bytes);
+    let nonce = &XNonce::try_from(nonce_bytes).map_err(|_| "Invalid nonce length")?;
 
-    let cipher = XChaCha20Poly1305::new_from_slice(&key_bytes)
+    let cipher = XChaCha20Poly1305::new_from_slice(&*key_bytes)
         .map_err(|e| format!("Failed to create cipher: {}", e))?;
 
     let plaintext = cipher
-        .decrypt(nonce, ciphertext)
+        .decrypt(
+            nonce,
+            Payload {
+                msg: ciphertext,
+                aad,
+            },
+        )
         .map_err(|_| "Decryption failed - invalid key or corrupted data")?;
 
     Ok(plaintext)
@@ -194,7 +257,7 @@ pub fn decrypt_bytes(key_b64: &str, data: &[u8]) -> Result<Vec<u8>, String> {
 pub fn generate_pairing_code() -> String {
     const CHARSET: &[u8] = b"ABCDEFGHJKLMNPQRSTUVWXYZ23456789"; // Removed ambiguous chars
     let mut code = String::with_capacity(6);
-    let mut rng = OsRng;
+    let mut rng = UnwrapErr(SysRng);
 
     for _ in 0..6 {
         let idx = (rng.next_u32() as usize) % CHARSET.len();
@@ -236,11 +299,13 @@ pub fn hash_sha256(data: &str) -> String {
 /// Compute HMAC-SHA256 over `data` using a base64-encoded `key`.
 /// Returns hex-encoded MAC (64 characters).
 pub fn hmac_sha256(key_b64: &str, data: &str) -> Result<String, String> {
-    let key_bytes = BASE64
-        .decode(key_b64)
-        .map_err(|e| format!("Invalid HMAC key: {}", e))?;
+    let key_bytes = Zeroizing::new(
+        BASE64
+            .decode(key_b64)
+            .map_err(|e| format!("Invalid HMAC key: {}", e))?,
+    );
 
-    let mut mac = <Hmac<Sha256> as Mac>::new_from_slice(&key_bytes)
+    let mut mac = <Hmac<Sha256> as KeyInit>::new_from_slice(&key_bytes)
         .map_err(|e| format!("HMAC key error: {}", e))?;
     mac.update(data.as_bytes());
     let result = mac.finalize().into_bytes();
@@ -250,9 +315,11 @@ pub fn hmac_sha256(key_b64: &str, data: &str) -> Result<String, String> {
 /// Compute Short Authentication String (SAS) from shared secret
 /// Returns a 6-digit numeric string for human verification
 pub fn compute_sas(shared_secret_b64: &str) -> Result<String, String> {
-    let shared_secret = BASE64
-        .decode(shared_secret_b64)
-        .map_err(|e| format!("Invalid shared secret: {}", e))?;
+    let shared_secret = Zeroizing::new(
+        BASE64
+            .decode(shared_secret_b64)
+            .map_err(|e| format!("Invalid shared secret: {}", e))?,
+    );
 
     let hk = Hkdf::<Sha256>::new(None, &shared_secret);
     let mut sas_bytes = [0u8; 4]; // 4 bytes = 32 bits
@@ -267,7 +334,8 @@ pub fn compute_sas(shared_secret_b64: &str) -> Result<String, String> {
 /// Compute SHA-256 checksum of data, returned as `sha256:<hex>`.
 pub fn sha256_checksum(data: &[u8]) -> String {
     let digest = Sha256::digest(data);
-    format!("sha256:{:x}", digest)
+    let hex: String = digest.iter().map(|b| format!("{:02x}", b)).collect();
+    format!("sha256:{hex}")
 }
 
 /// Generate a UUID v4 device ID
@@ -278,6 +346,13 @@ pub fn generate_device_id() -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cipher_wipes_its_key_on_drop() {
+        // chacha20poly1305 0.11 wipes keys only with its `zeroize` feature.
+        fn wipes_on_drop<T: zeroize::ZeroizeOnDrop>() {}
+        wipes_on_drop::<XChaCha20Poly1305>();
+    }
 
     #[test]
     fn test_root_key_generation() {
@@ -377,5 +452,98 @@ mod tests {
         let hash_mixed = hash_pairing_code("AbC 1-2-3");
         assert_eq!(hash, hash_lower);
         assert_eq!(hash, hash_mixed);
+    }
+
+    // Golden vectors: today's outputs for fixed synthetic inputs. Paired devices and the
+    // cloud keep values derived and sealed here, so a dependency upgrade must reproduce them
+    // exactly. If one fails, the upgrade broke compatibility: do not regenerate the values.
+    const GOLDEN_ROOT_KEY: &str = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=";
+    const GOLDEN_ALICE_SECRET: &str = "ICEiIyQlJicoKSorLC0uLzAxMjM0NTY3ODk6Ozw9Pj8=";
+    const GOLDEN_ALICE_PUBLIC: &str = "NYBy1jZYgNGu6jKa35EhODhR7SGijjt16WXQ0s0WYlQ=";
+    const GOLDEN_BOB_SECRET: &str = "QEFCQ0RFRkdISUpLTE1OT1BRUlNUVVZXWFlaW1xdXl8=";
+    const GOLDEN_BOB_PUBLIC: &str = "eaYx7t4b+cmPEgMs3q3Q56B5OY/HhriMyEbsia+FpRo=";
+    const GOLDEN_SHARED_SECRET: &str = "BMME+xyoPO514gY0QjHzN5fgfZkp22cJlLfG++sdwlU=";
+
+    #[test]
+    fn golden_dek_derivation() {
+        assert_eq!(
+            derive_dek(GOLDEN_ROOT_KEY, 1).unwrap(),
+            "5H9rpCWYKEZRfvuSViePYCMz4a/TuiS8JPAtK38oFxE="
+        );
+        assert_eq!(
+            derive_dek(GOLDEN_ROOT_KEY, 2).unwrap(),
+            "dB6po+MrKAMZYw89KjqluOXSFPSGtg/+kKeGBTfPSSc="
+        );
+    }
+
+    #[test]
+    fn golden_pairing_key_agreement() {
+        // The public key a device publishes for its secret, as generate_ephemeral_keypair does.
+        for (secret, public) in [
+            (GOLDEN_ALICE_SECRET, GOLDEN_ALICE_PUBLIC),
+            (GOLDEN_BOB_SECRET, GOLDEN_BOB_PUBLIC),
+        ] {
+            let secret: [u8; 32] = BASE64.decode(secret).unwrap().try_into().unwrap();
+            let derived = PublicKey::from(&StaticSecret::from(secret));
+            assert_eq!(BASE64.encode(derived.as_bytes()), public);
+        }
+        assert_eq!(
+            compute_shared_secret(GOLDEN_ALICE_SECRET, GOLDEN_BOB_PUBLIC).unwrap(),
+            GOLDEN_SHARED_SECRET
+        );
+        assert_eq!(
+            compute_shared_secret(GOLDEN_BOB_SECRET, GOLDEN_ALICE_PUBLIC).unwrap(),
+            GOLDEN_SHARED_SECRET
+        );
+
+        let session_key = derive_session_key(GOLDEN_SHARED_SECRET, "pairing").unwrap();
+        assert_eq!(session_key, "W8AFDuNzN8QcVtZJL+CJtbht158/64xTJXoTLIyJ3l8=");
+        assert_eq!(compute_sas(GOLDEN_SHARED_SECRET).unwrap(), "848939");
+        assert_eq!(
+            hmac_sha256(&session_key, "golden-session:device-a:1").unwrap(),
+            "82736e0ea63a94913b0638774d3de12e429b0f202f1a42b86d0d49906fa67ec1"
+        );
+    }
+
+    #[test]
+    fn golden_hashes() {
+        assert_eq!(
+            hash_pairing_code("ab-c234"),
+            "8c640c4e71f90160b2b3615af86739e6b15ddc877ae79e18aada753565f756c4"
+        );
+        assert_eq!(
+            hash_sha256("golden-challenge:golden-nonce"),
+            "78b2f1ca25dd17b2e577f446d3aefb85a6414c495ae3c4b23926c3bade3d549c"
+        );
+        assert_eq!(
+            sha256_checksum(b"wealthfolio golden snapshot"),
+            "sha256:b182e6b6a85156113a135bc602aa17fdd4c005070eaa8f766660f678581e5d2a"
+        );
+    }
+
+    #[test]
+    fn golden_ciphertexts_decrypt() {
+        // A sync event payload sealed under the version 1 DEK.
+        let dek = derive_dek(GOLDEN_ROOT_KEY, 1).unwrap();
+        assert_eq!(
+            decrypt(
+                &dek,
+                "KS4NeQy5BqoSCA7scHkeDKBMtzLZ2qpzrvG1DK9ZucYgrQ5c/tkLDLtXydGMCSGKN50diZepNDj0WUMY4PONTDatbK+/KfXCL/DzAxUOxt1vnHbuecfmfZfUPQ=="
+            )
+            .unwrap(),
+            r#"{"entity":"account","op":"update","synthetic":true}"#
+        );
+
+        // A device key envelope: the root key sealed under its "envelope" session key.
+        let envelope_key = derive_session_key(GOLDEN_ROOT_KEY, "envelope").unwrap();
+        assert_eq!(envelope_key, "49Mo+qfp4vtIGnQ47vcRy/kRb1uSqc5Vq9snuQZmjGQ=");
+        assert_eq!(
+            decrypt(
+                &envelope_key,
+                "HBPbVW/BfnQgXWmXP8FO3BFJOtw0buanTMuCi8bmscNFddvUu72HmVn0HasXkGhab72Z/wJQmXCHmrsLM2ekm+cnczEWKGy4WR/WLLaP6Ou9hWJ2"
+            )
+            .unwrap(),
+            GOLDEN_ROOT_KEY
+        );
     }
 }

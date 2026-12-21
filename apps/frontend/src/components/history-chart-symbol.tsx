@@ -1,6 +1,14 @@
 import { TimePeriod } from "@/lib/types";
 import { formatDate } from "@/lib/utils";
-import { useAmountFormatting, useDateFormatting, useNumberFormatting } from "@wealthfolio/ui";
+import {
+  useAmountFormatting,
+  useDateFormatting,
+  useNumberFormatting,
+  HistoryChartMarkerShape,
+  type HistoryChartMarkerTone,
+  type HistoryChartMarkerVariant,
+  type RechartsMarkerShapeProps,
+} from "@wealthfolio/ui";
 import type { TFunction } from "i18next";
 import { useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -15,12 +23,6 @@ import {
   YAxis,
 } from "recharts";
 import type { MouseHandlerDataParam } from "recharts/types/synchronisation/types";
-import {
-  HistoryChartMarkerShape,
-  type HistoryChartMarkerTone,
-  type HistoryChartMarkerVariant,
-  type RechartsMarkerShapeProps,
-} from "./history-chart-marker";
 
 type SymbolActivityMarkerVariant = Exclude<HistoryChartMarkerVariant, "snapshot">;
 
@@ -96,7 +98,7 @@ export default function HistoryChart({
   };
 
   return (
-    <div className="relative flex h-full flex-col" data-no-swipe-drag>
+    <div className="relative flex h-full flex-col">
       <div className="grow">
         <ResponsiveContainer width="100%" height="100%" minHeight={height}>
           <AreaChart
@@ -123,26 +125,26 @@ export default function HistoryChart({
           >
             <defs>
               <linearGradient id="colorUv" x1="0" y1="0" x2="0" y2="1">
-                <stop offset="5%" stopColor="var(--success)" stopOpacity={0.2} />
-                <stop offset="95%" stopColor="var(--success)" stopOpacity={0.1} />
+                <stop offset="5%" stopColor="var(--gain)" stopOpacity={0.2} />
+                <stop offset="95%" stopColor="var(--gain)" stopOpacity={0.1} />
               </linearGradient>
             </defs>
             <Tooltip
               content={(props) => <SymbolToolTip {...(props as unknown as SymbolTooltipProps)} />}
-              wrapperStyle={{ pointerEvents: "none" }}
+              // Callers overlay IntervalSelector (z-30) on the chart's bottom edge.
+              wrapperStyle={{ pointerEvents: "none", zIndex: 40 }}
             />
             {interval !== "ALL" && interval !== "1Y" ? (
               <YAxis hide={true} type="number" domain={["auto", "auto"]} />
             ) : null}
             <XAxis hide dataKey="timestamp" type="category" />
             <Area
-              isAnimationActive={true}
               animationDuration={300}
               animationEasing="ease-out"
               connectNulls={true}
               type="monotone"
               dataKey="totalValue"
-              stroke="var(--success)"
+              stroke="var(--gain)"
               fillOpacity={1}
               fill="url(#colorUv)"
             />

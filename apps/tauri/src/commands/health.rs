@@ -8,7 +8,10 @@ use crate::events::{
 };
 use log::{debug, error, info, warn};
 use tauri::AppHandle;
-use wealthfolio_core::health::{FixAction, HealthConfig, HealthServiceTrait, HealthStatus};
+use wealthfolio_core::health::{
+    match_option_expiry_contracts, FixAction, HealthConfig, HealthServiceTrait, HealthStatus,
+    MatchOptionExpiryContractsPayload, MATCH_OPTION_EXPIRY_CONTRACTS_FIX,
+};
 use wealthfolio_core::quotes::{MarketSyncMode, SyncMode};
 
 /// Get current health status (cached or fresh check).
@@ -30,8 +33,7 @@ pub async fn get_health_status(
     }
 
     // Run fresh checks
-    let base_currency = context.get_base_currency();
-    run_health_checks_internal(&context, &base_currency, client_timezone.as_deref()).await
+    run_health_checks_internal(&context, client_timezone.as_deref()).await
 }
 
 /// Run health checks and return fresh status.
@@ -42,21 +44,18 @@ pub async fn run_health_checks(
 ) -> Result<HealthStatus, String> {
     let context = state.context()?;
     debug!("Running health checks...");
-    let base_currency = context.get_base_currency();
-    run_health_checks_internal(&context, &base_currency, client_timezone.as_deref()).await
+    run_health_checks_internal(&context, client_timezone.as_deref()).await
 }
 
 /// Internal function to run health checks.
 async fn run_health_checks_internal(
     state: &Arc<ServiceContext>,
-    base_currency: &str,
     client_timezone: Option<&str>,
 ) -> Result<HealthStatus, String> {
-    let configured_timezone = state.get_timezone();
     state
         .health_service()
         .run_full_checks(
-            base_currency,
+            &|| (state.get_base_currency(), Some(state.get_timezone())),
             state.account_service(),
             state.holdings_service(),
             state.quote_service(),
@@ -66,7 +65,6 @@ async fn run_health_checks_internal(
             state.snapshot_service(),
             state.activity_service(),
             state.lots_repository.clone(),
-            Some(configured_timezone.as_str()),
             client_timezone,
         )
         .await
@@ -196,6 +194,27 @@ pub async fn execute_health_fix(
         // Clear health cache so next check reflects the sync results
         context.health_service().clear_cache().await;
 
+        return Ok(());
+    }
+
+    // Move option expiries recorded against a stock onto their contracts.
+    // The activity updates emit domain events, which recalculate the accounts.
+    if action.id == MATCH_OPTION_EXPIRY_CONTRACTS_FIX {
+        let payload: MatchOptionExpiryContractsPayload =
+            serde_json::from_value(action.payload.clone())
+                .map_err(|e| format!("Invalid payload for {}: {}", action.id, e))?;
+        let moved = match_option_expiry_contracts(
+            context.activity_service(),
+            context.account_service(),
+            context.asset_service(),
+            context.snapshot_service(),
+            payload,
+            Some(context.get_timezone()).filter(|tz| !tz.trim().is_empty()),
+        )
+        .await
+        .map_err(|e| e.to_string())?;
+        info!("Linked {} option expiries to their contracts", moved);
+        context.health_service().clear_cache().await;
         return Ok(());
     }
 

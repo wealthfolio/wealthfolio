@@ -1,3 +1,4 @@
+import i18n from "i18next";
 import type { AddonManifest, Permission, SidebarItemConfig } from "@wealthfolio/addon-sdk";
 import type { AddonAsset, AddonFile } from "@/adapters/types";
 import {
@@ -9,6 +10,8 @@ import {
   removeAddonRoute,
 } from "@/addons/addons-runtime-context";
 import { loadAddonAsset, logger } from "@/adapters";
+import { generateId, generateSecureUuid } from "@/lib/id";
+import { BackendError } from "@/lib/backend-error";
 import { toast } from "sonner";
 import { collectAddonThemeSnapshot, type AddonThemeSnapshot } from "./addon-sandbox-theme";
 import {
@@ -17,6 +20,8 @@ import {
   type AddonLocalizationSnapshot,
 } from "./addon-sandbox-localization";
 import { createPermissionGuard, type PermissionGuard } from "../type-bridge";
+import { cancelAddonExternalUrlConfirmation } from "../addon-external-url-confirm";
+import { cancelAddonRedirectFlow } from "../addon-redirect-flow";
 import {
   ADDON_SANDBOX_RUNTIME_PROTOCOL_VERSION,
   loadAddonSandboxRuntimeAssets,
@@ -126,7 +131,7 @@ interface SandboxMessage {
 }
 
 function createNonce() {
-  return crypto.randomUUID?.() ?? `${Date.now().toString(36)}-${Math.random().toString(36)}`;
+  return generateSecureUuid();
 }
 
 function createAddonLoadCancelledError(addonId: string, reason = "was unloaded before it loaded") {
@@ -168,7 +173,7 @@ function createSandboxBootstrapParams(
 }
 
 function makeRequestId() {
-  return crypto.randomUUID?.() ?? Math.random().toString(36).slice(2);
+  return generateId();
 }
 
 function formatUnknownError(error: unknown) {
@@ -227,7 +232,7 @@ function notifyPermissionDenialOnce(addonId: string, method: string | undefined,
     return;
   }
   notifiedPermissionDenials.add(key);
-  toast.error("Add-on permission denied", {
+  toast.error(i18n.t("common:notifications.add_on_permission_denied"), {
     description: `'${addonId}' tried to use '${method ?? "an API"}' without permission. Updating the add-on may fix this.`,
     duration: 15000,
   });
@@ -292,7 +297,7 @@ function notifyClassifiedAddonErrorOnce(addonId: string, rawMessage: string | un
     return;
   }
   notifiedRuntimeErrors.add(key);
-  toast.error(`Add-on '${addonId}' error`, {
+  toast.error(i18n.t("common:notifications.addon_error", { addonId }), {
     description: hint,
     duration: 15000,
   });
@@ -353,6 +358,8 @@ export const ALLOWED_API_METHODS = new Set([
   "assets.updateProfile",
   "assets.updateQuoteMode",
   "alternativeAssets.getAll",
+  "allocationTargets.getAll",
+  "allocationTargets.getDrift",
   "quotes.update",
   "quotes.getHistory",
   "performance.calculateHistory",
@@ -363,6 +370,14 @@ export const ALLOWED_API_METHODS = new Set([
   "exchangeRates.add",
   "exchangeRates.getRatesForDates",
   "spending.isEnabled",
+  "spending.getContext",
+  "spending.getBudget",
+  "spending.getEvents",
+  "spending.getEventTypes",
+  "spending.assignCategory",
+  "spending.unassignCategory",
+  "spending.setEvent",
+  "spending.upsertBudgetTarget",
   "spending.searchCashActivities",
   "spending.getReport",
   "spending.getCategories",
@@ -393,9 +408,13 @@ export const ALLOWED_API_METHODS = new Set([
   "snapshots.importSnapshots",
   "snapshots.delete",
   "navigation.navigate",
+  "navigation.openExternal",
+  "navigation.getRedirectUri",
+  "navigation.startRedirectFlow",
   "query.invalidateQueries",
   "query.refetchQueries",
   "network.request",
+  "network.getApprovedHosts",
   "secrets.set",
   "secrets.get",
   "secrets.delete",
@@ -476,11 +495,11 @@ export class AddonIframeManager {
     if (input.isCurrent?.() === false) {
       throw createAddonLoadCancelledError(input.addonId, "load was superseded by a reload");
     }
+    const nonce = createNonce();
     this.ensureListener();
     this.ensureThemeObserver();
     this.ensureLocalizationListener();
 
-    const nonce = createNonce();
     const initialTheme = collectAddonThemeSnapshot();
     const initialLocalization = collectAddonLocalizationSnapshot();
     const sandboxBootstrapParams = createSandboxBootstrapParams(
@@ -518,7 +537,10 @@ export class AddonIframeManager {
     const loadPromise = new Promise<AddonRuntimeHandle>((resolve, reject) => {
       runtime = {
         addonId: input.addonId,
-        api: createAddonHostAPI(input.addonId, input.permissions),
+        api: createAddonHostAPI(input.addonId, input.permissions, {
+          addonName: input.manifest.name,
+          approvedNetworkHosts: input.manifest.network?.approvedHosts,
+        }),
         assets: new Map((input.assets ?? []).map((asset) => [asset.id, asset])),
         assetLoads: new Map(),
         code: input.code,
@@ -710,6 +732,8 @@ export class AddonIframeManager {
 
   private async stopRuntime(runtime: Runtime) {
     this.clearLoadTimeout(runtime);
+    cancelAddonExternalUrlConfirmation(runtime.addonId);
+    cancelAddonRedirectFlow(runtime.addonId);
     runtime.activeRouteRequestId = undefined;
     clearPendingRouteRender(runtime);
     const cancellation = createAddonLoadCancelledError(runtime.addonId);
@@ -770,6 +794,8 @@ export class AddonIframeManager {
 
   private async resetRuntimeForReload(runtime: Runtime) {
     runtime.isLoaded = false;
+    cancelAddonExternalUrlConfirmation(runtime.addonId);
+    cancelAddonRedirectFlow(runtime.addonId);
     runtime.lastRenderedRouteKey = undefined;
     runtime.activeRouteRequestId = undefined;
     clearPendingRouteRender(runtime);
@@ -1083,6 +1109,17 @@ export class AddonIframeManager {
     if (!message.requestId || !message.method) {
       return;
     }
+    // External pages open from the addon's UI, never on their own at launch,
+    // which also keeps the user's confirmation out of the load deadline. Once
+    // stopping begins, a new request could outlive the runtime, as stopRuntime
+    // has already declined the pending one.
+    if (
+      (message.method === "navigation.openExternal" ||
+        message.method === "navigation.startRedirectFlow") &&
+      (!runtime.isLoaded || runtime.stopPromise !== undefined)
+    ) {
+      throw new Error("Addons can open external URLs only while they are running");
+    }
     const method = getMethod(runtime.api, message.method, ALLOWED_API_METHODS);
     const result = await method(...(message.args ?? []));
     this.respond(runtime, message.requestId, true, result);
@@ -1202,6 +1239,7 @@ export class AddonIframeManager {
   ) {
     this.post(runtime, "rpcResponse", {
       error: formatUnknownError(error),
+      errorCode: error instanceof BackendError ? error.errorCode : undefined,
       ok,
       requestId,
       result,
@@ -1228,7 +1266,7 @@ export class AddonIframeManager {
 
     this.themeObserver = new MutationObserver(this.scheduleThemeBroadcast);
     this.themeObserver.observe(document.documentElement, {
-      attributeFilter: ["class", "style"],
+      attributeFilter: ["class", "style", "data-theme", "data-text-size", "data-gain-colors"],
       attributes: true,
     });
     this.themeObserver.observe(document.body, {

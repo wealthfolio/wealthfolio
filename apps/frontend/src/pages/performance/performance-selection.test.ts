@@ -5,7 +5,6 @@ import {
   ALL_PORTFOLIO_ITEM,
   migratePerformanceSelectedItemId,
   migratePerformanceSelectedItems,
-  trackedItemForScope,
   prunePerformanceSelectedItems,
 } from "./performance-selection";
 
@@ -39,76 +38,6 @@ describe("performance selection migration", () => {
   });
 });
 
-describe("trackedItemForScope", () => {
-  const accounts = [
-    { id: "acc-1", name: "Brokerage" },
-    { id: "acc-2", name: "TFSA" },
-  ];
-  const portfolios = [{ id: "p-1", name: "Retirement" }];
-
-  it("maps the all scope onto the shared all-portfolio item", () => {
-    expect(trackedItemForScope({ type: "all" }, accounts, portfolios)).toBe(ALL_PORTFOLIO_ITEM);
-  });
-
-  it("maps an account scope onto an item keyed by account id", () => {
-    expect(
-      trackedItemForScope({ type: "account", accountId: "acc-1" }, accounts, portfolios),
-    ).toEqual({
-      id: "acc-1",
-      type: "account",
-      name: "Brokerage",
-      accountScope: { type: "account", accountId: "acc-1" },
-    });
-  });
-
-  it("maps a portfolio scope onto an item keyed by portfolio id", () => {
-    expect(
-      trackedItemForScope({ type: "portfolio", portfolioId: "p-1" }, accounts, portfolios),
-    ).toEqual({
-      id: "p-1",
-      type: "account",
-      name: "Retirement",
-      accountScope: { type: "portfolio", portfolioId: "p-1" },
-    });
-  });
-
-  it("maps a multi-account scope onto one aggregated item with an order-insensitive id", () => {
-    const forward = trackedItemForScope(
-      { type: "accounts", accountIds: ["acc-1", "acc-2"] },
-      accounts,
-      portfolios,
-    );
-    const reversed = trackedItemForScope(
-      { type: "accounts", accountIds: ["acc-2", "acc-1"] },
-      accounts,
-      portfolios,
-    );
-
-    expect(forward?.id).toBe("accounts:acc-1,acc-2");
-    expect(reversed?.id).toBe(forward?.id);
-    expect(forward?.name).toBe("Brokerage + TFSA");
-  });
-
-  it("returns null when the scope cannot be named", () => {
-    expect(
-      trackedItemForScope({ type: "account", accountId: "missing" }, accounts, portfolios),
-    ).toBeNull();
-    expect(
-      trackedItemForScope({ type: "portfolio", portfolioId: "missing" }, accounts, portfolios),
-    ).toBeNull();
-    expect(
-      trackedItemForScope(
-        { type: "accounts", accountIds: ["acc-1", "missing"] },
-        accounts,
-        portfolios,
-      ),
-    ).toBeNull();
-    expect(
-      trackedItemForScope({ type: "accounts", accountIds: [] }, accounts, portfolios),
-    ).toBeNull();
-  });
-});
-
 describe("prunePerformanceSelectedItems", () => {
   const known = new Set(["a", "hidden", "archived"]);
 
@@ -117,19 +46,18 @@ describe("prunePerformanceSelectedItems", () => {
       ALL_PORTFOLIO_ITEM,
       { id: "a", type: "account" as const, name: "Legacy account" },
       { id: "symbol", type: "symbol" as const, name: "Benchmark" },
-      trackedItemForScope(
-        { type: "portfolio", portfolioId: "p" },
-        [],
-        [{ id: "p", name: "Portfolio" }],
-      )!,
-      trackedItemForScope(
-        { type: "accounts", accountIds: ["hidden", "archived"] },
-        [
-          { id: "hidden", name: "Hidden" },
-          { id: "archived", name: "Archived" },
-        ],
-        [],
-      )!,
+      {
+        id: "p",
+        type: "account" as const,
+        name: "Portfolio",
+        accountScope: { type: "portfolio" as const, portfolioId: "p" },
+      },
+      {
+        id: "accounts:archived,hidden",
+        type: "account" as const,
+        name: "Hidden + Archived",
+        accountScope: { type: "accounts" as const, accountIds: ["hidden", "archived"] },
+      },
     ];
     expect(prunePerformanceSelectedItems(items, known)).toBe(items);
     const empty: typeof items = [];
@@ -137,14 +65,12 @@ describe("prunePerformanceSelectedItems", () => {
   });
 
   it("drops the entire scope if any member was deleted and falls back when nothing remains", () => {
-    const item = trackedItemForScope(
-      { type: "accounts", accountIds: ["a", "deleted"] },
-      [
-        { id: "a", name: "A" },
-        { id: "deleted", name: "Deleted" },
-      ],
-      [],
-    )!;
+    const item: TrackedItem = {
+      id: "accounts:a,deleted",
+      type: "account",
+      name: "A + Deleted",
+      accountScope: { type: "accounts", accountIds: ["a", "deleted"] },
+    };
     expect(prunePerformanceSelectedItems([item], known)).toEqual([ALL_PORTFOLIO_ITEM]);
     const benchmark = { id: "symbol", type: "symbol" as const, name: "Benchmark" };
     expect(prunePerformanceSelectedItems([item, benchmark], known)).toEqual([benchmark]);

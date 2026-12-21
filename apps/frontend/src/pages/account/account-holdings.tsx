@@ -2,6 +2,7 @@ import { useShowConnectAccountLink } from "@/features/wealthfolio-connect/hooks/
 import { connectPagePath } from "@/features/wealthfolio-connect/lib/connect-url";
 import { useAccounts } from "@/hooks/use-accounts";
 import { useHoldingsWithClosedProbe } from "@/hooks/use-holdings";
+import { HoldingsScopeNotice } from "@/components/holdings-scope-notice";
 import { useIsMobileViewport } from "@/hooks/use-platform";
 import { AccountType, isLiabilityAccountType } from "@/lib/constants";
 import { canAddHoldings } from "@/lib/activity-restrictions";
@@ -33,10 +34,7 @@ import {
   getEffectiveHoldingsVisibility,
   type HoldingsVisibilityFilter,
 } from "@/pages/holdings/components/holdings-visibility";
-import {
-  getHoldingTypeFilterOption,
-  getHoldingTypeTranslationKey,
-} from "@/pages/holdings/components/holdings-type-filter";
+import { getHoldingTypeFilterOption } from "@/pages/holdings/components/holdings-type-filter";
 
 interface AccountHoldingsProps {
   accountId: string;
@@ -85,16 +83,17 @@ const AccountHoldings = ({
   );
 
   const includeClosed = effectiveVisibilityFilters.includes("closed");
-  const { holdings, isLoading, hasHiddenClosedPositions } = useHoldingsWithClosedProbe(
-    {
-      type: "account",
-      accountId,
-    },
-    {
-      includeClosed,
-      probeClosedWhenEmpty: showClosedPositions,
-    },
-  );
+  const { holdings, isLoading, isComplete, incompleteAccounts, isError, hasHiddenClosedPositions } =
+    useHoldingsWithClosedProbe(
+      {
+        type: "account",
+        accountId,
+      },
+      {
+        includeClosed,
+        probeClosedWhenEmpty: showClosedPositions,
+      },
+    );
 
   // Check if user can directly edit holdings (manual HOLDINGS-mode accounts only)
   const canEditHoldingsDirectly = useMemo(() => {
@@ -124,15 +123,10 @@ const AccountHoldings = ({
     const seen = new Set<string>();
     const options: { value: string; label: string }[] = [];
     for (const h of holdings ?? []) {
-      const option = getHoldingTypeFilterOption(h, t("holdings:cash"));
+      const option = getHoldingTypeFilterOption(h, t);
       if (option && !seen.has(option.value)) {
         seen.add(option.value);
-        options.push({
-          value: option.value,
-          label: t(getHoldingTypeTranslationKey(option.value), {
-            defaultValue: option.fallbackLabel,
-          }),
-        });
+        options.push(option);
       }
     }
     return options;
@@ -143,8 +137,18 @@ const AccountHoldings = ({
     return null;
   }
 
+  if (!isComplete && holdings.length === 0) {
+    return (
+      <HoldingsScopeNotice
+        isComplete={isComplete}
+        isError={isError}
+        incompleteAccounts={incompleteAccounts}
+      />
+    );
+  }
+
   // Show empty state when there are no holdings
-  if (holdings.length === 0 && !hasHiddenClosedPositions) {
+  if (isComplete && holdings.length === 0 && !hasHiddenClosedPositions) {
     if (!showEmptyState) {
       return null;
     }
@@ -306,9 +310,9 @@ const AccountHoldings = ({
           isLoading={isLoading}
           selectedTypes={selectedTypes}
           setSelectedTypes={setSelectedTypes}
-          accountFilter={{ type: "account", accountId: selectedAccount?.id ?? "" }}
+          accountFilter={{ type: "account", accountId }}
           onAccountScopeChange={() => undefined}
-          accounts={[]}
+          accounts={accounts}
           portfolios={[]}
           showAccountScope={false}
           typeOptions={typeOptions}
@@ -320,6 +324,8 @@ const AccountHoldings = ({
       ) : (
         <HoldingsTable
           holdings={filteredHoldings ?? []}
+          accountFilter={{ type: "account", accountId }}
+          accounts={accounts}
           isLoading={isLoading}
           visibilityFilters={effectiveVisibilityFilters}
           setVisibilityFilters={handleVisibilityFiltersChange}

@@ -44,6 +44,7 @@ import { useCallback, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 import { Alert, AlertDescription, AlertTitle } from "@wealthfolio/ui/components/ui/alert";
+import { Card } from "@wealthfolio/ui/components/ui/card";
 
 interface AccountSnapshotHistoryProps {
   account: Account;
@@ -269,9 +270,9 @@ export function AccountSnapshotHistory({
           ))}
         </div>
       ) : (
-        <div className="rounded-md border">
+        <Card className="overflow-clip">
           <Table>
-            <TableHeader className="bg-muted/50">
+            <TableHeader>
               <TableRow>
                 <TableHead>{t("common:date")}</TableHead>
                 <TableHead>{t("account:snapshot.header_source")}</TableHead>
@@ -339,12 +340,18 @@ export function AccountSnapshotHistory({
               ))}
             </TableBody>
           </Table>
-        </div>
+        </Card>
       )}
 
       {editingDate && (
         <Sheet open={!!editingDate} onOpenChange={() => handleEditClose()}>
-          <SheetContent side="inline-end" className="flex h-full w-full flex-col p-0 sm:max-w-2xl">
+          <SheetContent
+            side={isMobile ? "bottom" : "inline-end"}
+            className={cn(
+              "flex h-full flex-col p-0",
+              isMobile ? "mx-1 rounded-t-4xl [--overlay-max-height:90dvh]" : "w-full sm:max-w-2xl",
+            )}
+          >
             <SheetHeader className="border-b px-6 py-4">
               <SheetTitle>{t("account:snapshot.update_title")}</SheetTitle>
             </SheetHeader>

@@ -3,8 +3,9 @@
 use crate::accounts::AccountDB;
 use crate::activities::{ActivityDB, ImportAccountTemplateDB, ImportTemplateDB};
 use crate::ai_chat::{AiMessageDB, AiThreadDB, AiThreadTagDB};
-use crate::assets::{AssetDB, AssetLogoDB};
+use crate::assets::AssetDB;
 use crate::custom_provider::CustomProviderDB;
+use crate::entity_images::EntityImageDB;
 use crate::goals::{GoalDB, GoalPlanDB, GoalsAllocationDB};
 use crate::limits::ContributionLimitDB;
 use crate::market_data::QuoteDB;
@@ -26,7 +27,9 @@ use crate::sync::{
 use crate::taxonomies::AssetTaxonomyAssignmentDB;
 use uuid::Uuid;
 use wealthfolio_core::portfolio::snapshot::SnapshotSource;
-use wealthfolio_core::settings::INSIGHTS_OVERVIEW_LAYOUT_KEY;
+use wealthfolio_core::settings::{
+    ACCOUNT_ORDER_KEY, GAIN_COLORS_KEY, INSIGHTS_OVERVIEW_LAYOUT_KEY,
+};
 use wealthfolio_core::sync::SyncEntity;
 use wealthfolio_core::sync::SyncOperation;
 use wealthfolio_spending::settings::{
@@ -65,15 +68,11 @@ impl SyncOutboxModel for AssetDB {
     }
 }
 
-impl SyncOutboxModel for AssetLogoDB {
-    const ENTITY: SyncEntity = SyncEntity::AssetLogo;
+impl SyncOutboxModel for EntityImageDB {
+    const ENTITY: SyncEntity = SyncEntity::EntityImage;
 
     fn sync_entity_id(&self) -> &str {
-        &self.asset_id
-    }
-
-    fn delete_payload(entity_id: &str) -> serde_json::Value {
-        serde_json::json!({ "asset_id": entity_id })
+        &self.id
     }
 }
 
@@ -309,7 +308,12 @@ impl SyncOutboxModel for AppSettingDB {
 }
 
 pub(crate) fn is_syncable_app_preference_key(key: &str) -> bool {
-    key == INSIGHTS_OVERVIEW_LAYOUT_KEY
+    [
+        INSIGHTS_OVERVIEW_LAYOUT_KEY,
+        GAIN_COLORS_KEY,
+        ACCOUNT_ORDER_KEY,
+    ]
+    .contains(&key)
 }
 
 impl SyncOutboxModel for AppPreferenceDB<'_> {

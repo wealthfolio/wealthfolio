@@ -765,6 +765,7 @@ impl Scenario {
                     cash_total_account_currency: cash_in_account_currency,
                     cash_total_base_currency: Decimal::ZERO,
                     calculated_at: stamp_utc.naive_utc(),
+                    base_currency: None,
                     source: parse_enum::<SnapshotSource>(&spec.source, "source"),
                 }
             })
@@ -806,6 +807,7 @@ impl FactLookup<'_> {
             .clone()
             .unwrap_or_else(|| self.account_currency[spec.account.as_str()].to_string());
         Activity {
+            description: None,
             id: spec.id.clone(),
             account_id: spec.account.clone(),
             asset_id: spec.asset.clone(),

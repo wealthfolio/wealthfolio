@@ -58,6 +58,7 @@ pub enum RestoreErrorCode {
     SnapshotWaitTimedOut,
     SnapshotUnavailable,
     SnapshotSchemaNewer,
+    SnapshotSchemaOlder,
     SnapshotInvalid,
     TransferFailed,
     BackupFailed,
@@ -502,6 +503,7 @@ impl DeviceSyncRuntimeState {
     /// there, and after a restart the committed bootstrap state decides what
     /// happens next.
     pub async fn clear_restore(&self) {
+        self.clear_pairing_sessions();
         let Some(entry) = self
             .restore
             .lock()
@@ -932,23 +934,19 @@ impl DeviceSyncRuntimeState {
 
 async fn open_session<P: RestorePorts>(ports: &P) -> Result<Session, Failure> {
     let not_ready = |message: String| {
+        if message.contains("SUBSCRIPTION_") || message.contains("PLAN_UPGRADE_REQUIRED") {
+            return failure(
+                RestoreErrorCode::SubscriptionRequired,
+                RestoreRetry::Transfer,
+                message,
+            );
+        }
         failure(
             RestoreErrorCode::DeviceNotReady,
             RestoreRetry::Transfer,
             message,
         )
     };
-    match ports.is_sync_allowed().await {
-        Ok(true) => {}
-        Ok(false) => {
-            return Err(failure(
-                RestoreErrorCode::SubscriptionRequired,
-                RestoreRetry::Transfer,
-                "Device sync requires an active subscription.",
-            ))
-        }
-        Err(error) => return Err(not_ready(error)),
-    }
     let identity = ports
         .get_sync_identity()
         .ok_or_else(|| not_ready("No sync identity configured.".to_string()))?;
@@ -977,6 +975,20 @@ async fn open_session<P: RestorePorts>(ports: &P) -> Result<Session, Failure> {
 }
 
 fn transfer_failed(error: TransportError) -> Failure {
+    if error.is_subscription_blocked() {
+        return failure(
+            RestoreErrorCode::SubscriptionRequired,
+            RestoreRetry::Transfer,
+            error.message,
+        );
+    }
+    if error.is_device_not_ready() || error.is_key_version_mismatch() {
+        return failure(
+            RestoreErrorCode::DeviceNotReady,
+            RestoreRetry::Transfer,
+            error.message,
+        );
+    }
     failure(
         RestoreErrorCode::TransferFailed,
         RestoreRetry::Transfer,
@@ -1000,11 +1012,20 @@ async fn find_snapshot<P: RestorePorts>(
         },
         None => None,
     };
-    let action = ports
+    let action = match ports
         .get_reconcile_ready_state(&session.token, device_id)
         .await
-        .ok()
-        .map(|reconcile| reconcile.action);
+    {
+        Ok(reconcile) => Some(reconcile.action),
+        Err(error)
+            if error.is_subscription_blocked()
+                || error.is_device_not_ready()
+                || error.is_key_version_mismatch() =>
+        {
+            return Err(transfer_failed(error));
+        }
+        Err(_) => None,
+    };
     let reconcile_requires_snapshot = matches!(
         action.as_deref(),
         Some("WAIT_SNAPSHOT") | Some("BOOTSTRAP_SNAPSHOT")
@@ -1042,21 +1063,34 @@ async fn find_snapshot<P: RestorePorts>(
             return Ok(Selection::Wait);
         }
     }
-    if latest.schema_version > SNAPSHOT_SCHEMA_VERSION {
-        return Err(schema_newer(latest.schema_version));
-    }
+    check_schema_version(latest.schema_version)?;
     Ok(Selection::Snapshot(latest))
 }
 
-fn schema_newer(schema_version: i32) -> Failure {
-    failure(
-        RestoreErrorCode::SnapshotSchemaNewer,
-        RestoreRetry::NewAttempt,
-        format!(
-            "Snapshot schema version {} is newer than local version {}. Update the app.",
-            schema_version, SNAPSHOT_SCHEMA_VERSION
-        ),
-    )
+/// A snapshot is restored only at this app's own schema version. A newer one
+/// may hold data this app cannot keep. An older one lacks tables and columns
+/// this app has, and restoring it would clear them (restore skips a table the
+/// snapshot lacks, then clears the parents it does restore).
+fn check_schema_version(schema_version: i32) -> Result<(), Failure> {
+    match schema_version.cmp(&SNAPSHOT_SCHEMA_VERSION) {
+        std::cmp::Ordering::Equal => Ok(()),
+        std::cmp::Ordering::Greater => Err(failure(
+            RestoreErrorCode::SnapshotSchemaNewer,
+            RestoreRetry::NewAttempt,
+            format!(
+                "Snapshot schema version {} is newer than local version {}. Update the app.",
+                schema_version, SNAPSHOT_SCHEMA_VERSION
+            ),
+        )),
+        std::cmp::Ordering::Less => Err(failure(
+            RestoreErrorCode::SnapshotSchemaOlder,
+            RestoreRetry::NewAttempt,
+            format!(
+                "Snapshot schema version {} is older than local version {}. Update the other device, then unpair this one and pair it again.",
+                schema_version, SNAPSHOT_SCHEMA_VERSION
+            ),
+        )),
+    }
 }
 
 async fn satisfies_freshness_gate<P: RestorePorts>(
@@ -1120,9 +1154,7 @@ async fn download_snapshot<P: RestorePorts>(
             format!("Snapshot {snapshot_id} failed its checksum."),
         ));
     }
-    if headers.schema_version > SNAPSHOT_SCHEMA_VERSION {
-        return Err(schema_newer(headers.schema_version));
-    }
+    check_schema_version(headers.schema_version)?;
 
     // Inspect a validated private image before asking for replacement consent.
     let image = decode_snapshot_image(&blob, &session.identity).map_err(|message| {

@@ -13,7 +13,6 @@ import type {
   ActivityCreate,
   ActivityDetails,
   ActivityImport,
-  ActivitySearchResponse,
   ActivityUpdate,
   Asset,
   CheckHoldingsImportResult,
@@ -30,12 +29,10 @@ import type {
   ImportActivitiesResult,
   ImportHoldingsCsvResult,
   ImportMappingData,
-  IncomeSummary,
   InternalTransferPairRequest,
   InternalTransferPairResponse,
   MarketDataProviderInfo,
   NewContributionLimit,
-  PerformanceResult,
   Quote,
   SnapshotInfo,
   SymbolSearchResult,
@@ -46,11 +43,22 @@ import type {
   UpdateAssetProfile,
 } from "@/lib/types";
 import type { HoldingInput } from "@/adapters";
-import type { AlternativeAssetHolding } from "@/lib/types";
+import type {
+  AccountScope,
+  AllocationTarget,
+  AllocationTargetWeight,
+  AlternativeAssetHolding,
+  DriftReport,
+  TaxonomyCategory,
+  TaxonomyWithCategories,
+} from "@/lib/types";
 import type {
   CashActivitySearchRequest,
   CashActivitySearchResponse,
 } from "@/features/spending/types/cash-activity";
+import type { BudgetSnapshot, NewBudgetTarget } from "@/features/spending/types/budget";
+import type { SpendingEvent, EventType } from "@/features/spending/types/event";
+import type { SpendingContext } from "@/features/spending/adapters/settings";
 import type { MonthlyReport, ReportRequest } from "@/features/spending/types/report";
 import type {
   CategorizationRule as InternalCategorizationRule,
@@ -61,7 +69,10 @@ import {
   TAXONOMY_ID_TO_SPEND_CATEGORY_KIND,
 } from "../adapters/shared/spending";
 import type {
+  ActivityUpdate as SDKActivityUpdate,
   ActivityType,
+  AllocationDrift as SDKAllocationDrift,
+  AllocationTarget as SDKAllocationTarget,
   CategorizationRule as SDKCategorizationRule,
   CategorizationRuleInput,
   Goal as SDKGoal,
@@ -70,6 +81,8 @@ import type {
   NetworkRequest as SDKNetworkRequest,
   NetworkResponse as SDKNetworkResponse,
   Permission,
+  RedirectFlowOptions,
+  RedirectFlowResult,
   SpendCategory,
   SpendCategoryKind,
 } from "@wealthfolio/addon-sdk";
@@ -84,7 +97,8 @@ import { deriveRuleId } from "./spending-rule-key";
  */
 function toSDKCategorizationRule(rule: InternalCategorizationRule): SDKCategorizationRule | null {
   const kind = rule.taxonomyId ? TAXONOMY_ID_TO_SPEND_CATEGORY_KIND[rule.taxonomyId] : undefined;
-  if (!kind || !rule.categoryId) return null;
+  // The SDK knows rules that match text only.
+  if (!kind || !rule.categoryId || rule.matchType === "payee") return null;
   return {
     id: rule.id,
     name: rule.name,
@@ -101,15 +115,89 @@ function toSDKCategorizationRule(rule: InternalCategorizationRule): SDKCategoriz
 }
 
 /**
+ * Converts an internal allocation target and its weights to the addon-facing
+ * shape. `categories` is keyed by `${taxonomyId}:${categoryId}` (category ids
+ * are only unique within a taxonomy); only the categories the target weights
+ * reach the addon.
+ */
+function toSDKAllocationTarget(
+  target: AllocationTarget,
+  weights: AllocationTargetWeight[],
+  categories: Map<string, TaxonomyCategory>,
+): SDKAllocationTarget {
+  return {
+    id: target.id,
+    name: target.name,
+    scopeType: target.scopeType,
+    scopeId: target.scopeId ?? null,
+    taxonomyId: target.taxonomyId,
+    driftBandBps: target.driftBandBps,
+    bandType: target.bandType,
+    relativeFactorBps: target.relativeFactorBps,
+    allowSells: target.allowSells,
+    wholeSharesOnly: target.wholeSharesOnly,
+    minTradeAmount: target.minTradeAmount,
+    maxTurnoverBps: target.maxTurnoverBps ?? null,
+    weights: weights.map((weight) => {
+      const category = categories.get(`${weight.taxonomyId}:${weight.categoryId}`);
+      return {
+        categoryId: weight.categoryId,
+        categoryKey: category?.key ?? weight.categoryId,
+        categoryName: category?.name ?? weight.categoryId,
+        targetBps: weight.targetBps,
+      };
+    }),
+    createdAt: target.createdAt,
+    updatedAt: target.updatedAt,
+  };
+}
+
+function toSDKAllocationDrift(report: DriftReport): SDKAllocationDrift {
+  return {
+    targetId: report.targetId,
+    scopeType: report.scopeType,
+    scopeId: report.scopeId ?? null,
+    baseCurrency: report.baseCurrency,
+    totalValue: report.totalValue,
+    maxDriftBps: report.maxDriftBps,
+    outOfBandCount: report.outOfBandCount,
+    deployableCash: report.deployableCash,
+    rows: report.rows.map((row) => ({
+      categoryId: row.categoryId,
+      categoryName: row.categoryName,
+      currentBps: row.currentBps,
+      targetBps: row.targetBps,
+      driftBps: row.driftBps,
+      currentValue: row.currentValue,
+      targetValue: row.targetValue,
+      valueDelta: row.valueDelta,
+      effectiveBandBps: row.effectiveBandBps,
+      status: row.status,
+      isCash: row.isCash,
+    })),
+  };
+}
+
+/**
  * Internal HostAPI interface that matches the actual command function signatures
  * This allows us to maintain type safety internally while providing a clean SDK interface
  */
 export interface InternalHostAPI {
   // Core data access
-  getHoldings(accountId: string): Promise<Holding[]>;
+  getHoldings: SDKHostAPI["portfolio"]["getHoldings"];
   getActivities(accountId?: string): Promise<ActivityDetails[]>;
   getAccounts(): Promise<Account[]>;
   getAlternativeHoldings(): Promise<AlternativeAssetHolding[]>;
+
+  // Allocation targets (read-only)
+  listAllocationTargets(): Promise<AllocationTarget[]>;
+  listAllocationTargetWeights(targetId: string): Promise<AllocationTargetWeight[]>;
+  getAllocationTargetDrift(
+    targetId: string,
+    filter: AccountScope,
+    options?: { includeHoldings?: boolean },
+  ): Promise<DriftReport>;
+  getTaxonomy(id: string): Promise<TaxonomyWithCategories | null>;
 
   // Exchange rates
   getExchangeRates(): Promise<ExchangeRate[]>;
@@ -119,6 +207,19 @@ export interface InternalHostAPI {
 
   // Spend categorization
   isSpendingEnabled(): Promise<boolean>;
+  getSpendingContext(): Promise<SpendingContext>;
+  getBudgetReadonly(periodKey?: string): Promise<BudgetSnapshot>;
+  upsertBudgetTarget(target: NewBudgetTarget, periodKey?: string): Promise<BudgetSnapshot>;
+  listSpendingEvents(): Promise<SpendingEvent[]>;
+  listSpendingEventTypes(): Promise<EventType[]>;
+  assignSpendingCategory(
+    activityId: string,
+    taxonomyId: string,
+    categoryId: string,
+  ): Promise<unknown>;
+  unassignSpendingCategory(activityId: string, taxonomyId: string): Promise<void>;
+  setSpendingEvent(activityId: string, eventId: string | null): Promise<unknown>;
+
   searchCashActivities(request: CashActivitySearchRequest): Promise<CashActivitySearchResponse>;
   getSpendingReport(request: ReportRequest): Promise<MonthlyReport>;
   getSpendCategories(kind?: SpendCategoryKind): Promise<SpendCategory[]>;
@@ -172,25 +273,11 @@ export interface InternalHostAPI {
   // Portfolio
   updatePortfolio(): Promise<void>;
   recalculatePortfolio(): Promise<void>;
-  getIncomeSummary(accountId?: string): Promise<IncomeSummary[]>;
-  getHistoricalValuations(
-    accountId?: string,
-    startDate?: string,
-    endDate?: string,
-  ): Promise<AccountValuation[]>;
+  getIncomeSummary: SDKHostAPI["portfolio"]["getIncomeSummary"];
+  getHistoricalValuations: SDKHostAPI["portfolio"]["getHistoricalValuations"];
   getLatestValuations(accountIds: string[]): Promise<AccountValuation[]>;
-  calculatePerformanceHistory(
-    itemType: "account" | "symbol",
-    itemId: string,
-    startDate?: string,
-    endDate?: string,
-  ): Promise<PerformanceResult>;
-  calculatePerformanceSummary(args: {
-    itemType: "account" | "symbol";
-    itemId: string;
-    startDate?: string | null;
-    endDate?: string | null;
-  }): Promise<PerformanceResult>;
+  calculatePerformanceHistory: SDKHostAPI["performance"]["calculateHistory"];
+  calculatePerformanceSummary: SDKHostAPI["performance"]["calculateSummary"];
   calculateAccountsSimplePerformance(accountIds: string[]): Promise<SimplePerformanceResult[]>;
   getHolding(accountId: string, assetId: string): Promise<Holding | null>;
 
@@ -204,13 +291,7 @@ export interface InternalHostAPI {
   updateAccount(account: unknown): Promise<Account>;
 
   // Activity management
-  searchActivities(
-    page: number,
-    pageSize: number,
-    filters: { accountIds?: string | string[]; activityTypes?: string | string[]; symbol?: string },
-    searchKeyword: string,
-    sort?: { id: string; desc?: boolean },
-  ): Promise<ActivitySearchResponse>;
+  searchActivities: SDKHostAPI["activities"]["search"];
   createActivity(activity: ActivityCreate): Promise<Activity>;
   updateActivity(activity: ActivityUpdate): Promise<Activity>;
   saveActivities(request: ActivityBulkMutationRequest): Promise<ActivityBulkMutationResult>;
@@ -276,6 +357,9 @@ export interface InternalHostAPI {
 
   // Navigation functions
   navigateToRoute(route: string): Promise<void>;
+  openExternalUrl(url: string): Promise<void>;
+  getAddonRedirectUri(): Promise<string>;
+  startAddonRedirectFlow(options: RedirectFlowOptions): Promise<RedirectFlowResult>;
 
   // Query functions
   getQueryClient(): unknown;
@@ -284,6 +368,7 @@ export interface InternalHostAPI {
 
   // Network functions
   addonNetworkRequest(request: SDKNetworkRequest): Promise<SDKNetworkResponse>;
+  getAddonApprovedHosts(): Promise<string[]>;
 
   // Toast functions
   toastSuccess(message: string): void;
@@ -334,6 +419,66 @@ export function createPermissionGuard(
       }
     },
   };
+}
+
+// Native update controls are not addon capabilities. Keep this projection
+// explicit when the native DTO grows; `notes` is a legacy alias for `comment`.
+const ADDON_ACTIVITY_UPDATE_FIELDS = new Set<string>([
+  "id",
+  "accountId",
+  "activityType",
+  "subtype",
+  "activityDate",
+  "sourceGroupId",
+  "asset",
+  "symbol",
+  "quantity",
+  "unitPrice",
+  "amount",
+  "currency",
+  "fee",
+  "tax",
+  "status",
+  "needsReview",
+  "comment",
+  "description",
+  "notes",
+  "fxRate",
+  "metadata",
+] satisfies (keyof SDKActivityUpdate | "notes")[]);
+
+function addonActivityUpdate(input: ActivityUpdate): ActivityUpdate {
+  return Object.fromEntries(
+    Object.entries(input).filter(([key]) => ADDON_ACTIVITY_UPDATE_FIELDS.has(key)),
+  ) as unknown as ActivityUpdate;
+}
+
+// An addon's import rows reach the host with their source record ID behind
+// `addon:<id>:` and their metadata under `addons[<id>]`. ID matching is scoped
+// to the addon, and its metadata can't set the keys Wealthfolio reads.
+// Returned rows remove the host namespace; IDs are trimmed and blanks omitted.
+function addonImportRows(addonId: string) {
+  const prefix = `addon:${addonId}:`;
+  const toHost = ({ sourceRecordId, metadata, ...row }: ActivityImport): ActivityImport => {
+    const id = sourceRecordId?.trim();
+    return {
+      ...row,
+      ...(id ? { sourceRecordId: `${prefix}${id}` } : {}),
+      ...(metadata == null ? {} : { metadata: { addons: { [addonId]: metadata } } }),
+    };
+  };
+  const fromHost = ({ sourceRecordId, metadata, ...row }: ActivityImport): ActivityImport => {
+    const addons = metadata?.addons as Record<string, unknown> | undefined;
+    const own = addons?.[addonId] as Record<string, unknown> | undefined;
+    return {
+      ...row,
+      ...(sourceRecordId?.startsWith(prefix)
+        ? { sourceRecordId: sourceRecordId.slice(prefix.length) }
+        : {}),
+      ...(own == null ? {} : { metadata: own }),
+    };
+  };
+  return { toHost, fromHost };
 }
 
 function guardNamespace<T extends Record<string, unknown>>(
@@ -391,6 +536,13 @@ export function createSDKHostAPIBridge(
     trace: (message: string) => internalAPI.logTrace(`[${prefix}] ${message}`),
     debug: (message: string) => internalAPI.logDebug(`[${prefix}] ${message}`),
   });
+  const importRows = addonImportRows(addonId || "unknown-addon");
+
+  // Account ids need the accounts permission, so the settings one leaves them out.
+  const withoutAccountOrder = <T extends Partial<Settings>>({
+    accountOrder: _accountOrder,
+    ...settings
+  }: T) => settings;
 
   const toSDKGoal = (goal: Goal): SDKGoal => {
     const targetAmount = goal.targetAmount ?? goal.summaryTargetAmount ?? 0;
@@ -498,14 +650,29 @@ export function createSDKHostAPIBridge(
       getAll: internalAPI.getActivities,
       search: internalAPI.searchActivities,
       create: internalAPI.createActivity,
-      update: internalAPI.updateActivity,
-      saveMany: (input: ActivityUpdate[] | ActivityBulkMutationRequest) =>
-        Array.isArray(input)
-          ? internalAPI.saveActivities({ updates: input })
-          : internalAPI.saveActivities(input),
-      import: (activities: ActivityImport[]) => internalAPI.importActivities({ activities }),
-      checkImport: (activities: ActivityImport[]) =>
-        internalAPI.checkActivitiesImport({ activities }),
+      update: (input: ActivityUpdate) => internalAPI.updateActivity(addonActivityUpdate(input)),
+      saveMany: (input: ActivityUpdate[] | ActivityBulkMutationRequest) => {
+        const request = Array.isArray(input) ? { updates: input } : input;
+        return internalAPI.saveActivities({
+          ...(request.creates === undefined ? {} : { creates: request.creates }),
+          ...(request.updates === undefined
+            ? {}
+            : { updates: request.updates.map(addonActivityUpdate) }),
+          ...(request.deleteIds === undefined ? {} : { deleteIds: request.deleteIds }),
+        });
+      },
+      import: async (activities: ActivityImport[]) => {
+        const result = await internalAPI.importActivities({
+          activities: activities.map(importRows.toHost),
+        });
+        return { ...result, activities: result.activities.map(importRows.fromHost) };
+      },
+      checkImport: async (activities: ActivityImport[]) =>
+        (
+          await internalAPI.checkActivitiesImport({
+            activities: activities.map(importRows.toHost),
+          })
+        ).map(importRows.fromHost),
       getImportMapping: internalAPI.getAccountImportMapping,
       saveImportMapping: internalAPI.saveAccountImportMapping,
       getTransferPair: internalAPI.getTransferPairForActivity,
@@ -544,6 +711,46 @@ export function createSDKHostAPIBridge(
     "alternative-assets",
     guard,
   );
+  const listLiveAllocationTargets = async (): Promise<AllocationTarget[]> =>
+    (await internalAPI.listAllocationTargets()).filter((target) => !target.archivedAt);
+  const allocationTargets = guardNamespace(
+    {
+      getAll: async (): Promise<SDKAllocationTarget[]> => {
+        const targets = await listLiveAllocationTargets();
+        const taxonomyIds = [...new Set(targets.map((target) => target.taxonomyId))];
+        const taxonomies = await Promise.all(taxonomyIds.map((id) => internalAPI.getTaxonomy(id)));
+        const categories = new Map<string, TaxonomyCategory>();
+        for (const taxonomy of taxonomies) {
+          for (const category of taxonomy?.categories ?? []) {
+            categories.set(`${category.taxonomyId}:${category.id}`, category);
+          }
+        }
+        return Promise.all(
+          targets.map(async (target) =>
+            toSDKAllocationTarget(
+              target,
+              await internalAPI.listAllocationTargetWeights(target.id),
+              categories,
+            ),
+          ),
+        );
+      },
+      getDrift: async (targetId: string): Promise<SDKAllocationDrift | null> => {
+        const targets = await listLiveAllocationTargets();
+        if (!targets.some((target) => target.id === targetId)) return null;
+        // Drift always covers the target's own scope; the web runtime still
+        // requires a well-formed filter, which it then ignores.
+        const report = await internalAPI.getAllocationTargetDrift(
+          targetId,
+          { type: "all" },
+          { includeHoldings: false },
+        );
+        return toSDKAllocationDrift(report);
+      },
+    },
+    "allocation-targets",
+    guard,
+  );
   const quotes = guardNamespace(
     {
       update: internalAPI.updateQuote,
@@ -574,6 +781,10 @@ export function createSDKHostAPIBridge(
   const spendingCategorization = guardNamespace(
     {
       isEnabled: internalAPI.isSpendingEnabled,
+      getContext: internalAPI.getSpendingContext,
+      getBudget: internalAPI.getBudgetReadonly,
+      getEvents: internalAPI.listSpendingEvents,
+      getEventTypes: internalAPI.listSpendingEventTypes,
       getReport: internalAPI.getSpendingReport,
       getCategories: internalAPI.getSpendCategories,
       getRules: async (): Promise<SDKCategorizationRule[]> => {
@@ -624,11 +835,38 @@ export function createSDKHostAPIBridge(
   const spendingActivities = guardNamespace(
     {
       searchCashActivities: internalAPI.searchCashActivities,
+      assignCategory: async (
+        activityId: string,
+        kind: keyof typeof SPEND_CATEGORY_KIND_TO_TAXONOMY_ID,
+        categoryId: string,
+      ): Promise<void> => {
+        const taxonomy = SPEND_CATEGORY_KIND_TO_TAXONOMY_ID[kind];
+        if (!taxonomy) throw new Error("Unsupported Spending category kind");
+        await internalAPI.assignSpendingCategory(activityId, taxonomy, categoryId);
+      },
+      unassignCategory: async (
+        activityId: string,
+        kind: keyof typeof SPEND_CATEGORY_KIND_TO_TAXONOMY_ID,
+      ): Promise<void> => {
+        const taxonomy = SPEND_CATEGORY_KIND_TO_TAXONOMY_ID[kind];
+        if (!taxonomy) throw new Error("Unsupported Spending category kind");
+        await internalAPI.unassignSpendingCategory(activityId, taxonomy);
+      },
+      setEvent: async (activityId: string, eventId: string | null): Promise<void> => {
+        if (eventId === undefined)
+          throw new Error("eventId is required; pass null explicitly to untag");
+        await internalAPI.setSpendingEvent(activityId, eventId);
+      },
     },
     "activities",
     guard,
   );
-  const spending = { ...spendingCategorization, ...spendingActivities };
+  const spendingBudgets = guardNamespace(
+    { upsertBudgetTarget: internalAPI.upsertBudgetTarget },
+    "budgets",
+    guard,
+  );
+  const spending = { ...spendingCategorization, ...spendingActivities, ...spendingBudgets };
   const contributionLimits = guardNamespace(
     {
       getAll: internalAPI.getContributionLimit,
@@ -654,8 +892,9 @@ export function createSDKHostAPIBridge(
   );
   const settings = guardNamespace(
     {
-      get: internalAPI.getSettings,
-      update: internalAPI.updateSettings,
+      get: async () => withoutAccountOrder(await internalAPI.getSettings()),
+      update: async (update: Partial<Settings>) =>
+        withoutAccountOrder(await internalAPI.updateSettings(withoutAccountOrder(update))),
       backupDatabase: internalAPI.backupDatabase,
     },
     "settings",
@@ -716,6 +955,7 @@ export function createSDKHostAPIBridge(
     market: market as unknown as SDKApiWithoutSecrets["market"],
     assets: assets as unknown as SDKApiWithoutSecrets["assets"],
     alternativeAssets: alternativeAssets as unknown as SDKApiWithoutSecrets["alternativeAssets"],
+    allocationTargets: allocationTargets as unknown as SDKApiWithoutSecrets["allocationTargets"],
     quotes: quotes as unknown as SDKApiWithoutSecrets["quotes"],
     performance: performance as unknown as SDKApiWithoutSecrets["performance"],
     exchangeRates: exchangeRates as unknown as SDKApiWithoutSecrets["exchangeRates"],
@@ -734,6 +974,18 @@ export function createSDKHostAPIBridge(
       navigate: async (route: string) => {
         return internalAPI.navigateToRoute(route);
       },
+      openExternal: async (url: string) => {
+        guard?.assertCanUse("external-links", "openExternal");
+        return internalAPI.openExternalUrl(url);
+      },
+      // The address reveals nothing beyond the addon id, so it needs no permission.
+      getRedirectUri: async () => {
+        return internalAPI.getAddonRedirectUri();
+      },
+      startRedirectFlow: async (options: RedirectFlowOptions) => {
+        guard?.assertCanUse("external-links", "startRedirectFlow");
+        return internalAPI.startAddonRedirectFlow(options);
+      },
     },
 
     query: {
@@ -750,6 +1002,10 @@ export function createSDKHostAPIBridge(
 
     network: {
       request: requestNetwork,
+      // An addon reads only its own approvals, so this needs no permission.
+      getApprovedHosts: async () => {
+        return internalAPI.getAddonApprovedHosts();
+      },
     } as unknown as SDKApiWithoutSecrets["network"],
 
     toast: {

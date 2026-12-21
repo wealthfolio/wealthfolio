@@ -23,7 +23,10 @@
 //! - A patch that changes neither the amount nor the economics never changes
 //!   review state. A currency-only edit is deliberately not an economics
 //!   change: it is a label correction on real data, and re-deriving from
-//!   qty x price would replace an already-correct total.
+//!   qty x price would replace an already-correct total. The same holds for
+//!   a listing correction - another exchange or crypto quote currency for
+//!   the same symbol and instrument type: the row moves to that asset and
+//!   keeps its total.
 //! - `unit_price`, `amount`, `fee`, and `tax` are all denominated in the
 //!   activity currency. The asset quote currency belongs to market valuation,
 //!   not transaction arithmetic; only the resolved asset multiplier affects
@@ -36,19 +39,21 @@
 use chrono::{DateTime, NaiveDate, TimeZone, Utc};
 use chrono_tz::Tz;
 use log::debug;
-use rust_decimal::Decimal;
+use rust_decimal::{Decimal, RoundingStrategy};
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, RwLock};
 
-use crate::accounts::{account_types, Account, AccountServiceTrait};
+use crate::accounts::{account_types, is_liability_account_type, Account, AccountServiceTrait};
 use crate::activities::activities_constants::{
     classify_import_activity, is_cash_symbol, is_garbage_symbol, is_securities_transfer,
     requires_final_cash_amount, requires_symbol, ImportSymbolDisposition,
+    ACTIVITY_SUBTYPE_CONVERSION_IN, ACTIVITY_SUBTYPE_CONVERSION_OUT,
     ACTIVITY_SUBTYPE_NOTIONAL_DISTRIBUTION, ACTIVITY_SUBTYPE_OPTION_EXPIRY,
     ACTIVITY_SUBTYPE_RETURN_OF_CAPITAL, ACTIVITY_TYPE_ADJUSTMENT, ACTIVITY_TYPE_BUY,
-    ACTIVITY_TYPE_CREDIT, ACTIVITY_TYPE_FEE, ACTIVITY_TYPE_INTEREST, ACTIVITY_TYPE_SELL,
-    ACTIVITY_TYPE_SPLIT, ACTIVITY_TYPE_TAX, ACTIVITY_TYPE_TRANSFER_IN, ACTIVITY_TYPE_TRANSFER_OUT,
-    ACTIVITY_TYPE_WITHDRAWAL, PRICE_BEARING_ACTIVITY_TYPES,
+    ACTIVITY_TYPE_CREDIT, ACTIVITY_TYPE_DEPOSIT, ACTIVITY_TYPE_FEE, ACTIVITY_TYPE_INTEREST,
+    ACTIVITY_TYPE_SELL, ACTIVITY_TYPE_SPLIT, ACTIVITY_TYPE_TAX, ACTIVITY_TYPE_TRANSFER_IN,
+    ACTIVITY_TYPE_TRANSFER_OUT, ACTIVITY_TYPE_WITHDRAWAL, BROKER_SYMBOL_METADATA_KEY,
+    BROKER_SYMBOL_TYPE_CODE_KEY, PRICE_BEARING_ACTIVITY_TYPES,
 };
 use crate::activities::activities_errors::ActivityError;
 use crate::activities::activities_model::*;
@@ -56,11 +61,18 @@ use crate::activities::cash_balances::{
     running_cash_balances, shows_cash_balance, shows_running_cash_balance, ActivityCashBalance,
     CashLedgerActivity,
 };
-use crate::activities::csv_parser::{self, ParseConfig, ParsedCsvResult};
-use crate::activities::idempotency::{compute_activity_idempotency_key, compute_idempotency_key};
+use crate::activities::charges::{
+    check_import_charges, normalize_charges, without_charges, CHARGES_METADATA_KEY,
+};
+use crate::activities::csv_parser::{self, ParseConfig, ParsedStatement};
+use crate::activities::idempotency::{
+    compute_activity_idempotency_key, compute_idempotency_key,
+    compute_source_record_idempotency_key, idempotency_activity_type, idempotency_text,
+    IdempotencyText,
+};
 use crate::activities::{
-    ActivityRepositoryTrait, ActivityServiceTrait, TransferLinkState, TransferPair,
-    TransferPairResolution,
+    is_conversion_row, ActivityRepositoryTrait, ActivityServiceTrait, ConversionPair,
+    ConversionPairResolution, TransferLinkState, TransferPair, TransferPairResolution,
 };
 use crate::activities::{
     ImportRun, ImportRunMode, ImportRunRepositoryTrait, ImportRunSummary, ImportRunType, ReviewMode,
@@ -69,13 +81,14 @@ use crate::assets::loan::LOAN_PAYMENT_TAG_KEY;
 use crate::assets::{
     canonicalize_market_identity, normalize_quote_ccy_code, parse_crypto_pair_symbol,
     parse_symbol_with_known_exchange, resolve_bond_aliases, resolve_import_quote_ccy_precedence,
-    resolve_quote_ccy_precedence, AssetKind, AssetResolutionInput as ImportAssetResolutionInput,
-    AssetServiceTrait, AssetSpec, InstrumentType, QuoteCcyResolutionSource, QuoteMode,
+    resolve_quote_ccy_precedence, Asset, AssetKind,
+    AssetResolutionInput as ImportAssetResolutionInput, AssetServiceTrait, AssetSpec,
+    InstrumentType, QuoteCcyResolutionSource, QuoteMode,
 };
 use crate::errors::{DatabaseError, Error};
 use crate::events::{DomainEvent, DomainEventSink, NoOpDomainEventSink};
 use crate::fx::currency::{
-    currency_minor_unit, get_normalization_rule, normalize_amount, resolve_currency,
+    currency_fraction_digits, get_normalization_rule, normalize_amount, resolve_currency,
 };
 use crate::fx::FxServiceTrait;
 use crate::portfolio::economic_events::{ActivityCashInputs, ActivityEconomicsResolver};
@@ -93,7 +106,55 @@ type QuoteCcyCache = HashMap<(String, Option<String>, Option<String>), Option<St
 /// Cache key: (symbol, activity currency, ISIN) → symbol resolution result
 type SymbolResolutionKey = (String, String, Option<String>);
 use uuid::Uuid;
-use wealthfolio_market_data::mic_to_currency;
+use wealthfolio_market_data::{canonicalize_exchange_mic, mic_to_currency};
+
+/// The stored assets, read once for a batch of activities and looked up for
+/// each row, so a page of broker activities doesn't list the table per row.
+struct StoredAssetIndex {
+    assets: Vec<Asset>,
+    by_instrument_key: HashMap<String, usize>,
+    by_symbol: HashMap<String, Vec<usize>>,
+}
+
+impl StoredAssetIndex {
+    fn new(assets: Vec<Asset>) -> Self {
+        let mut by_instrument_key = HashMap::new();
+        let mut by_symbol: HashMap<String, Vec<usize>> = HashMap::new();
+        for (idx, asset) in assets.iter().enumerate() {
+            if let Some(key) = &asset.instrument_key {
+                by_instrument_key.entry(key.clone()).or_insert(idx);
+            }
+            if let Some(symbol) = &asset.instrument_symbol {
+                by_symbol
+                    .entry(symbol.trim().to_uppercase())
+                    .or_default()
+                    .push(idx);
+            }
+        }
+        Self {
+            assets,
+            by_instrument_key,
+            by_symbol,
+        }
+    }
+
+    /// The first stored asset with this instrument key.
+    fn with_instrument_key(&self, key: &str) -> Option<&Asset> {
+        self.by_instrument_key
+            .get(key)
+            .and_then(|idx| self.assets.get(*idx))
+    }
+
+    /// Stored assets whose symbol is `symbol`, ignoring case and surrounding
+    /// spaces, in stored order.
+    fn with_symbol(&self, symbol: &str) -> impl Iterator<Item = &Asset> {
+        self.by_symbol
+            .get(&symbol.trim().to_uppercase())
+            .into_iter()
+            .flatten()
+            .filter_map(|idx| self.assets.get(*idx))
+    }
+}
 
 /// A complete trade is identified by quantity and unit price. Its final cash
 /// amount is derived accounting data and may legitimately change when charges
@@ -125,12 +186,6 @@ fn import_asset_resolution_key(activity: &ActivityImport, activity_currency: &st
         normalize_import_resolution_key_part(activity.provider_symbol.as_deref()),
     ]
     .join("::")
-}
-
-/// Resolved symbol information from a market data provider or asset DB lookup.
-#[derive(Debug, Default)]
-struct ResolvedSymbolInfo {
-    exchange_mic: Option<String>,
 }
 
 /// What an update makes of a transfer leg when it turns it into a securities
@@ -182,6 +237,15 @@ struct InternalPairValues {
     destination_currency: String,
 }
 
+/// What converting a deposit or withdrawal writes: rows to retype and, when the
+/// other side is new, the leg to create.
+struct ConversionPlan {
+    source: Activity,
+    counterpart: Option<Activity>,
+    updates: Vec<ActivityUpdate>,
+    creates: Vec<NewActivity>,
+}
+
 /// Service for managing activities
 pub struct ActivityService {
     activity_repository: Arc<dyn ActivityRepositoryTrait>,
@@ -208,10 +272,18 @@ struct UpdateTradeFacts {
     unit_multiplier: Decimal,
     /// Multiplier of the row's current asset, for judging the stored amount.
     existing_unit_multiplier: Decimal,
+    /// The effective asset is crypto, so a derived total stays exact.
+    is_crypto: bool,
+    /// The row's current asset is crypto, for judging the stored amount.
+    existing_is_crypto: bool,
+    /// Quote currency of the effective asset, which fills a blank activity
+    /// currency when the update is prepared.
+    quote_ccy: Option<String>,
     /// The patch swaps the instrument - by a different resolved id, or by a
     /// bare symbol that names something other than the current asset. An
     /// economics change even though `get_symbol_id()` may be empty (bare
-    /// symbols resolve later, in prepare).
+    /// symbols resolve later, in prepare). Another listing of the same
+    /// symbol and instrument type is not a swap.
     replaces_asset: bool,
 }
 
@@ -227,6 +299,110 @@ impl PreparationMode {
     fn preserves_incomplete_final_cash(self) -> bool {
         matches!(self, Self::ImportApply | Self::Sync)
     }
+}
+
+/// How closely two transfers that match line up in time, for the one-to-one
+/// test behind a certain match. Ordered loosest first.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum TransferMatchTiming {
+    SameDay,
+    SameInstant,
+}
+
+/// Most pairs one `link_transfer_pairs` call links, so one call cannot force
+/// unbounded writes.
+const MAX_TRANSFER_PAIR_LINKS: usize = 500;
+
+/// What a transfer scan reads; see `ActivityService::load_transfer_scan`.
+struct TransferScan {
+    every_activity: Vec<Activity>,
+    transfer_resolution: TransferPairResolution,
+    active_account_ids: HashSet<String>,
+    open_account_ids: HashSet<String>,
+}
+
+impl TransferScan {
+    /// Posted transfers in active accounts with no linked other side, with
+    /// their link states, newest first.
+    fn unlinked_transfers(&self) -> impl Iterator<Item = (&Activity, TransferLinkState)> {
+        let mut transfers: Vec<(&Activity, TransferLinkState)> = self
+            .every_activity
+            .iter()
+            .filter(|activity| {
+                activity.is_posted() && self.active_account_ids.contains(&activity.account_id)
+            })
+            .filter_map(|activity| {
+                let state = self.transfer_resolution.link_state(activity)?;
+                state.is_unlinked().then_some((activity, state))
+            })
+            .collect();
+        transfers.sort_by(|(left, _), (right, _)| {
+            right
+                .activity_date
+                .cmp(&left.activity_date)
+                .then_with(|| left.id.cmp(&right.id))
+        });
+        transfers.into_iter()
+    }
+
+    /// Activities in non-archived accounts, where candidates come from.
+    fn open_activities(&self) -> impl Iterator<Item = &Activity> {
+        self.every_activity
+            .iter()
+            .filter(|activity| self.open_account_ids.contains(&activity.account_id))
+    }
+}
+
+/// Posted activities not in a transfer pair, ordered by calendar day, so a
+/// match search reads only its date window. Build it once per scan: scanning
+/// every activity for each source made a review cost sources × activities.
+struct TransferCandidatePool<'a> {
+    by_day: Vec<(NaiveDate, &'a Activity)>,
+}
+
+impl<'a> TransferCandidatePool<'a> {
+    fn new(
+        activities: impl IntoIterator<Item = &'a Activity>,
+        transfer_resolution: &TransferPairResolution,
+    ) -> Self {
+        let mut by_day: Vec<(NaiveDate, &'a Activity)> = activities
+            .into_iter()
+            .filter(|activity| {
+                activity.is_posted()
+                    && transfer_resolution
+                        .pair_for_activity(&activity.id)
+                        .is_none()
+            })
+            .map(|activity| (activity.activity_date.date_naive(), activity))
+            .collect();
+        by_day.sort_by_key(|(day, _)| *day);
+        Self { by_day }
+    }
+
+    /// Activities at most `window_days` calendar days before or after `day`.
+    fn within_days(
+        &self,
+        day: NaiveDate,
+        window_days: i64,
+    ) -> impl Iterator<Item = &'a Activity> + '_ {
+        let window = chrono::Days::new(u64::try_from(window_days).unwrap_or(0));
+        let first = day.checked_sub_days(window).unwrap_or(NaiveDate::MIN);
+        let last = day.checked_add_days(window).unwrap_or(NaiveDate::MAX);
+        let start = self.by_day.partition_point(|(other, _)| *other < first);
+        let end = self.by_day.partition_point(|(other, _)| *other <= last);
+        self.by_day[start..end]
+            .iter()
+            .map(|(_, activity)| *activity)
+    }
+}
+
+/// A file row with an import key, as the check and the import both see it:
+/// its position in the file and the asset it resolved to, if any.
+struct KeyedImportRow<'a> {
+    position: usize,
+    activity: &'a ActivityImport,
+    asset_id: Option<&'a str>,
+    key: &'a str,
 }
 
 impl ActivityService {
@@ -268,6 +444,101 @@ impl ActivityService {
         }
     }
 
+    /// Decimal places a derived total is rounded to. Brokers settle stock,
+    /// fund, option and bond trades in the currency's minor unit, so a derived
+    /// total that keeps sub-unit digits drifts from the statement. Crypto
+    /// exchanges settle at their own precision (Kraken keeps USD to 4 places,
+    /// Binance USDT to 8), so a derived crypto total stays exact.
+    fn derived_cash_scale(currency: &str, is_crypto: bool) -> Option<u32> {
+        (!is_crypto).then(|| Self::currency_cash_scale(currency))
+    }
+
+    /// Decimal places of one minor unit in `currency`'s own units. A
+    /// minor-unit quote such as GBp (pence) is itself one minor unit of its
+    /// major currency, so it counts in whole units: an edit derives and checks
+    /// its total before the currency is normalized, and this keeps both equal
+    /// to a create's, which works in GBP.
+    fn currency_cash_scale(currency: &str) -> u32 {
+        let digits = currency_fraction_digits(currency);
+        match get_normalization_rule(currency) {
+            Some(rule) => digits.saturating_sub(rule.factor.scale()),
+            None => digits,
+        }
+    }
+
+    /// Half a minor unit of `currency`: how far a total may sit from the
+    /// calculation and still be consistent with it.
+    fn half_minor_unit(currency: &str) -> Decimal {
+        Decimal::new(5, Self::currency_cash_scale(currency) + 1)
+    }
+
+    /// Rounds a derived value half away from zero. A non-zero value that would
+    /// round to zero stays exact: a zero trade total means units received for
+    /// free.
+    fn round_derived_cash(value: Decimal, scale: Option<u32>) -> Decimal {
+        let Some(scale) = scale else {
+            return value;
+        };
+        let rounded = value.round_dp_with_strategy(scale, RoundingStrategy::MidpointAwayFromZero);
+        if rounded.is_zero() && !value.is_zero() {
+            value
+        } else {
+            rounded
+        }
+    }
+
+    /// Final cash magnitude of a BUY or SELL from a trade value (`gross`) and
+    /// its charges. Readers take a SELL's direction from the exact value
+    /// (`ActivityEconomicsResolver`, `isProvenNegativeSell`), so a `gross`
+    /// that would turn proceeds into a debit, or a debit into proceeds, gives
+    /// way to `exact_gross`.
+    fn trade_final_cash(
+        activity_type: &str,
+        exact_gross: Decimal,
+        gross: Decimal,
+        fee: Option<Decimal>,
+        tax: Option<Decimal>,
+    ) -> Option<Decimal> {
+        let exact = ActivityEconomicsResolver::trade_cash_effect_from_gross(
+            activity_type,
+            exact_gross,
+            fee,
+            tax,
+        )?;
+        let cash = ActivityEconomicsResolver::trade_cash_effect_from_gross(
+            activity_type,
+            gross,
+            fee,
+            tax,
+        )?;
+        let flips_direction =
+            !cash.is_zero() && cash.is_sign_negative() != exact.is_sign_negative();
+        Some(if flips_direction { exact } else { cash }.abs())
+    }
+
+    /// Units received for free, such as a bonus or demerger allotment: a BUY
+    /// of some units at a zero price with no charges. Its total is zero, not
+    /// missing.
+    fn is_free_buy(
+        activity_type: &str,
+        quantity: Option<Decimal>,
+        unit_price: Option<Decimal>,
+        fee: Option<Decimal>,
+        tax: Option<Decimal>,
+    ) -> bool {
+        activity_type == ACTIVITY_TYPE_BUY
+            && quantity.is_some_and(|quantity| !quantity.is_zero())
+            && unit_price.is_some_and(|price| price.is_zero())
+            && fee.unwrap_or_default().is_zero()
+            && tax.unwrap_or_default().is_zero()
+    }
+
+    /// Final cash for a row that carries none. A trade rounds its value
+    /// (quantity × price) to `cash_scale` before adding charges as entered,
+    /// the way a statement builds it; a recognized income composite rounds
+    /// its value the same way.
+    // Same shape as `activity_cash_inputs`: a list of the row's economics.
+    #[allow(clippy::too_many_arguments)]
     fn calculated_missing_final_amount(
         activity_type: &str,
         subtype: Option<&str>,
@@ -276,6 +547,7 @@ impl ActivityService {
         fee: Option<Decimal>,
         tax: Option<Decimal>,
         unit_multiplier: Decimal,
+        cash_scale: Option<u32>,
     ) -> Option<Decimal> {
         // Derivation only - the currency-scaled tolerance is never consulted.
         let inputs = Self::activity_cash_inputs(
@@ -289,7 +561,17 @@ impl ActivityService {
             unit_multiplier,
         );
         if Self::is_trade_type(activity_type) {
-            ActivityEconomicsResolver::calculate_trade_final_cash(inputs)
+            if Self::is_free_buy(activity_type, quantity, unit_price, fee, tax) {
+                return Some(Decimal::ZERO);
+            }
+            let gross = ActivityEconomicsResolver::derived_positive_gross(inputs)?;
+            Self::trade_final_cash(
+                activity_type,
+                gross,
+                Self::round_derived_cash(gross, cash_scale),
+                fee,
+                tax,
+            )
         } else if matches!(activity_type, ACTIVITY_TYPE_FEE | ACTIVITY_TYPE_TAX) {
             ActivityEconomicsResolver::calculate_standalone_charge_amount(inputs)
         } else {
@@ -300,12 +582,15 @@ impl ActivityService {
                 unit_price,
                 unit_multiplier,
             )
+            .map(|value| Self::round_derived_cash(value, cash_scale))
         }
     }
 
-    /// Canonicalizes a supplied trade total and reports whether it needs
-    /// review. `amount` is passed separately from `inputs` so the caller's
-    /// "an explicit amount exists" guarantee is carried by the type.
+    /// Settles a supplied trade total and reports whether it needs review.
+    /// The supplied total is the cash that moved, so it is stored as given;
+    /// the calculation only decides whether it needs review. `amount` is
+    /// passed separately from `inputs` so the caller's "an explicit amount
+    /// exists" guarantee is carried by the type.
     /// `allow_gross_conversion` is false when the caller honors an explicit
     /// attestation: an attested total is the user's number and must never be
     /// rewritten, even when it happens to equal the derived gross (fee
@@ -317,20 +602,28 @@ impl ActivityService {
         allow_gross_conversion: bool,
     ) -> (Decimal, bool) {
         if let Some(expected) = ActivityEconomicsResolver::calculate_trade_final_cash(inputs) {
-            // Half a minor unit: absorbs genuine rounding artifacts while a
-            // deliberate one-cent difference stays the user's value and flags.
-            let tolerance = currency_minor_unit(currency) / Decimal::TWO;
+            // Half a minor unit: a statement rounds the trade this calculation
+            // prices exactly, so a total that close is consistent and stays
+            // as given. A deliberate one-cent difference stays too, and flags.
+            let tolerance = Self::half_minor_unit(currency);
             if (amount.abs() - expected).abs() <= tolerance {
-                return (expected, false);
+                return (amount.abs(), false);
             }
             // A total matching the derived gross is the pre-fee number from a
-            // gross-reporting source; convert it to final exactly like the
-            // migration does instead of storing it short by the charges.
-            if allow_gross_conversion
-                && ActivityEconomicsResolver::derived_positive_gross(inputs)
-                    .is_some_and(|gross| (amount.abs() - gross).abs() <= tolerance)
-            {
-                return (expected, false);
+            // gross-reporting source; add the charges to that number instead
+            // of storing it short by the charges.
+            let matching_gross = ActivityEconomicsResolver::derived_positive_gross(inputs)
+                .filter(|gross| (amount.abs() - gross).abs() <= tolerance);
+            if let Some(exact_gross) = matching_gross.filter(|_| allow_gross_conversion) {
+                if let Some(final_cash) = Self::trade_final_cash(
+                    inputs.activity_type,
+                    exact_gross,
+                    amount.abs(),
+                    inputs.fee,
+                    inputs.tax,
+                ) {
+                    return (final_cash, false);
+                }
             }
             return (amount.abs(), true);
         }
@@ -349,11 +642,13 @@ impl ActivityService {
     ///
     /// All monetary inputs are denominated in `activity.currency`; the asset
     /// quote currency is deliberately irrelevant here. The resolved asset is
-    /// consulted only for its contract multiplier.
+    /// consulted only for its contract multiplier and, through `cash_scale`
+    /// (see `derived_cash_scale`), for whether a derived total is rounded.
     fn ensure_new_activity_final_amount(
         activity: &mut NewActivity,
         resolved_asset_id: Option<&str>,
         unit_multiplier: Decimal,
+        cash_scale: Option<u32>,
         honor_explicit_review_clear: bool,
     ) {
         if activity.activity_type == ACTIVITY_TYPE_SPLIT {
@@ -404,6 +699,7 @@ impl ActivityService {
                     activity.fee,
                     activity.tax,
                     unit_multiplier,
+                    cash_scale,
                 )
                 .filter(|value| !value.is_zero())
                 {
@@ -421,15 +717,13 @@ impl ActivityService {
             activity.fee,
             activity.tax,
             unit_multiplier,
+            cash_scale,
         );
     }
 
-    /// Asset facts an update patch needs, fetched at most twice (existing
-    /// asset plus a replacement, when one is named). A replacement asset that
-    /// carries a symbol but no resolved id does not exist yet, so the
-    /// multiplier must come from the patch's instrument facts - falling back
-    /// to the existing asset would price an option or bond edit at the old
-    /// asset's scale.
+    /// Asset facts an update patch needs before preparation. An unresolved
+    /// replacement uses the patch's instrument facts rather than the old
+    /// asset's multiplier.
     fn update_trade_facts(
         &self,
         activity: &ActivityUpdate,
@@ -446,12 +740,98 @@ impl ActivityService {
             .as_ref()
             .map(|asset| asset.contract_multiplier())
             .unwrap_or(Decimal::ONE);
+        let is_crypto_asset = |asset: Option<&crate::assets::Asset>| {
+            asset.is_some_and(|asset| asset.instrument_type == Some(InstrumentType::Crypto))
+        };
+        let existing_is_crypto = is_crypto_asset(existing_asset.as_ref());
 
-        if let Some(asset_id) = activity.get_symbol_id() {
+        let submitted_instrument_type = Self::parse_instrument_type(activity.get_instrument_type())
+            .or_else(|| {
+                activity.get_symbol_code().and_then(|symbol| {
+                    self.infer_asset_kind(symbol, activity.get_exchange_mic(), activity.get_kind())
+                        .1
+                })
+            });
+        let (normalized_symbol, exchange_mic) = Self::submitted_lookup_identity(
+            activity.get_symbol_code(),
+            activity.get_exchange_mic().map(str::to_string),
+            submitted_instrument_type.as_ref(),
+        );
+        let mut quote_ccy = Self::submitted_quote_ccy(
+            activity.get_symbol_code(),
+            submitted_instrument_type.as_ref(),
+            Self::normalize_quote_ccy(activity.get_quote_ccy()).as_deref(),
+        );
+        if submitted_instrument_type == Some(InstrumentType::Fx) {
+            quote_ccy = canonicalize_market_identity(
+                submitted_instrument_type.clone(),
+                activity.get_symbol_code(),
+                None,
+                quote_ccy.as_deref(),
+            )
+            .quote_ccy;
+        }
+        // The row's asset is resolved the way prepare resolves it, so a patch
+        // that moves the row to another asset uses that asset's multiplier.
+        // A listing correction alone preserves the stored total.
+        let resolved_asset_id = match activity.get_symbol_id() {
+            Some(asset_id)
+                if Some(asset_id) != existing.asset_id.as_deref() || existing_asset.is_none() =>
+            {
+                Some(asset_id.to_string())
+            }
+            submitted_id => {
+                // The stored id (the grid sends it next to a newly picked
+                // symbol) is kept only while the submitted identity still
+                // names it.
+                let stored_asset_id = submitted_id
+                    .and(existing_asset.as_ref())
+                    .filter(|asset| {
+                        Self::asset_matches_submitted_identity(
+                            asset,
+                            normalized_symbol.as_deref(),
+                            exchange_mic.as_deref(),
+                            submitted_instrument_type.as_ref(),
+                            quote_ccy.as_deref(),
+                        )
+                    })
+                    .map(|asset| asset.id.clone());
+                // An accepted id keeps its pair currency when only the
+                // activity currency changes, as preparation does.
+                if matches!(
+                    submitted_instrument_type.as_ref(),
+                    Some(InstrumentType::Crypto | InstrumentType::Fx)
+                ) {
+                    quote_ccy = quote_ccy
+                        .or_else(|| {
+                            stored_asset_id
+                                .as_ref()
+                                .and(existing_asset.as_ref())
+                                .map(|asset| asset.quote_ccy.clone())
+                        })
+                        .or_else(|| Some(self.update_activity_currency(activity)));
+                }
+                normalized_symbol
+                    .as_deref()
+                    .and_then(|symbol| {
+                        self.find_existing_asset_id(
+                            symbol,
+                            exchange_mic.as_deref(),
+                            submitted_instrument_type.as_ref(),
+                            quote_ccy.as_deref(),
+                        )
+                    })
+                    .or(stored_asset_id)
+            }
+        };
+        if let Some(asset_id) = resolved_asset_id.as_deref() {
             if Some(asset_id) == existing.asset_id.as_deref() {
                 return UpdateTradeFacts {
                     unit_multiplier: existing_unit_multiplier,
                     existing_unit_multiplier,
+                    is_crypto: existing_is_crypto,
+                    existing_is_crypto,
+                    quote_ccy: existing_asset.as_ref().map(|asset| asset.quote_ccy.clone()),
                     replaces_asset: false,
                 };
             }
@@ -462,7 +842,20 @@ impl ActivityService {
                     .map(|asset| asset.contract_multiplier())
                     .unwrap_or(Decimal::ONE),
                 existing_unit_multiplier,
-                replaces_asset: true,
+                is_crypto: is_crypto_asset(asset.as_ref()),
+                existing_is_crypto,
+                quote_ccy: asset.as_ref().map(|asset| asset.quote_ccy.clone()),
+                replaces_asset: !asset.as_ref().is_some_and(|asset| {
+                    Self::names_same_instrument(
+                        existing_asset.as_ref(),
+                        asset
+                            .instrument_symbol
+                            .as_deref()
+                            .or(asset.display_code.as_deref()),
+                        asset.instrument_type.as_ref(),
+                        asset.instrument_exchange_mic.as_deref(),
+                    )
+                }),
             };
         }
         let patch_symbol = activity
@@ -470,37 +863,130 @@ impl ActivityService {
             .map(str::trim)
             .filter(|symbol| !symbol.is_empty());
         if let Some(symbol) = patch_symbol {
-            // A bare symbol resolves (or is created) later, in prepare;
-            // whether it replaces the instrument is decided here by name so
-            // the swap counts as an economics change even without an id.
-            let names_current_asset = existing_asset.as_ref().is_some_and(|asset| {
-                asset
-                    .display_code
-                    .as_deref()
-                    .is_some_and(|code| code.eq_ignore_ascii_case(symbol))
-                    || asset
-                        .instrument_symbol
-                        .as_deref()
-                        .is_some_and(|code| code.eq_ignore_ascii_case(symbol))
+            // No existing asset matches the submitted identity, so prepare
+            // creates one: price it from the patch's instrument facts.
+            let option_metadata = Self::custom_option_multiplier(activity.metadata.as_deref())
+                .and_then(|multiplier| {
+                    crate::assets::build_option_metadata(
+                        normalized_symbol.as_deref().unwrap_or(symbol),
+                        multiplier,
+                    )
+                });
+            let unit_multiplier = crate::assets::contract_multiplier_from_asset_metadata(
+                submitted_instrument_type.as_ref(),
+                option_metadata.as_ref(),
+            );
+            // A blank currency is filled from the replacement asset when
+            // the update is prepared; find an existing asset's quote
+            // currency with the same local lookup the save uses.
+            let quote_ccy = quote_ccy.or_else(|| {
+                if !activity.currency.trim().is_empty() {
+                    return None;
+                }
+                let (base_symbol, suffix_mic) =
+                    parse_symbol_with_known_exchange(symbol, activity.get_exchange_mic());
+                let exchange_mic = activity.get_exchange_mic().or(suffix_mic);
+                self.asset_service.existing_quote_ccy_by_symbol(
+                    base_symbol,
+                    exchange_mic,
+                    submitted_instrument_type.as_ref(),
+                )
             });
-            if !names_current_asset {
-                let instrument_type = activity.get_instrument_type().unwrap_or_default();
-                let unit_multiplier = crate::assets::instrument_default_multiplier(
-                    instrument_type.eq_ignore_ascii_case("OPTION"),
-                    false,
-                );
-                return UpdateTradeFacts {
-                    unit_multiplier,
-                    existing_unit_multiplier,
-                    replaces_asset: true,
-                };
-            }
+            return UpdateTradeFacts {
+                unit_multiplier,
+                existing_unit_multiplier,
+                is_crypto: submitted_instrument_type == Some(InstrumentType::Crypto),
+                existing_is_crypto,
+                quote_ccy,
+                replaces_asset: !Self::names_same_instrument(
+                    existing_asset.as_ref(),
+                    normalized_symbol.as_deref(),
+                    submitted_instrument_type.as_ref(),
+                    exchange_mic.as_deref(),
+                ),
+            };
         }
         UpdateTradeFacts {
             unit_multiplier: existing_unit_multiplier,
             existing_unit_multiplier,
+            is_crypto: existing_is_crypto,
+            existing_is_crypto,
+            quote_ccy: existing_asset.as_ref().map(|asset| asset.quote_ccy.clone()),
             replaces_asset: false,
         }
+    }
+
+    /// Whether a symbol and instrument type name the stored asset's
+    /// instrument on any listing, so moving to that asset - another exchange
+    /// or crypto quote currency - is a correction, not a different trade.
+    fn names_same_instrument(
+        existing_asset: Option<&crate::assets::Asset>,
+        symbol: Option<&str>,
+        instrument_type: Option<&InstrumentType>,
+        exchange_mic: Option<&str>,
+    ) -> bool {
+        existing_asset.is_some_and(|existing| {
+            if existing.instrument_type.is_none()
+                || existing.instrument_type.as_ref() != instrument_type
+            {
+                return false;
+            }
+            let normalize_symbol = |symbol: Option<&str>, mic: Option<&str>| {
+                let (symbol, mic) = Self::submitted_lookup_identity(
+                    symbol,
+                    mic.map(str::to_string),
+                    instrument_type,
+                );
+                canonicalize_market_identity(
+                    instrument_type.cloned(),
+                    symbol.as_deref(),
+                    mic.as_deref(),
+                    None,
+                )
+                .instrument_symbol
+            };
+            normalize_symbol(
+                existing
+                    .instrument_symbol
+                    .as_deref()
+                    .or(existing.display_code.as_deref()),
+                existing.instrument_exchange_mic.as_deref(),
+            )
+            .zip(normalize_symbol(symbol, exchange_mic))
+            .is_some_and(|(stored, submitted)| stored == submitted)
+        })
+    }
+
+    /// The activity currency prepare resolves for an update: the submitted
+    /// one, else the account's, else the base currency.
+    fn update_activity_currency(&self, activity: &ActivityUpdate) -> String {
+        if !activity.currency.trim().is_empty() {
+            return activity.currency.clone();
+        }
+        let account_currency = self
+            .account_service
+            .get_account(&activity.account_id)
+            .map(|account| account.currency)
+            .unwrap_or_default();
+        let base_ccy = self.account_service.get_base_currency().unwrap_or_default();
+        resolve_currency(&[&account_currency, &base_ccy])
+    }
+
+    /// The currency an update's cash is in. A blank currency is filled from
+    /// the asset when the update is prepared, so a total is derived and
+    /// checked in that currency, as a create does.
+    fn update_cash_currency(
+        activity: &ActivityUpdate,
+        existing: &Activity,
+        facts: &UpdateTradeFacts,
+    ) -> String {
+        if !activity.currency.trim().is_empty() {
+            return activity.currency.clone();
+        }
+        facts
+            .quote_ccy
+            .clone()
+            .unwrap_or_else(|| existing.currency.clone())
     }
 
     fn missing_final_cash_error(activity_type: &str) -> crate::errors::Error {
@@ -553,6 +1039,117 @@ impl ActivityService {
                 existing.metadata.as_ref(),
                 patch,
             ));
+        }
+
+        let type_change = (existing.effective_type(), activity.activity_type.as_str());
+        let is_card = |account_id: &str| -> Result<bool> {
+            Ok(is_liability_account_type(
+                &self.account_service.get_account(account_id)?.account_type,
+            ))
+        };
+        // A credit card's payment, which it cannot hold as a deposit. Elsewhere
+        // a credit is income or a refund whose subtype the edit sets, so a
+        // payment moved to a bank as a refund keeps that subtype. Its transfer
+        // flags are still cleared.
+        let (card_payment_change, lands_on_card) = if matches!(
+            type_change,
+            (ACTIVITY_TYPE_CREDIT, ACTIVITY_TYPE_TRANSFER_IN)
+                | (ACTIVITY_TYPE_TRANSFER_IN, ACTIVITY_TYPE_CREDIT)
+        ) {
+            let lands_on_card = is_card(&activity.account_id)?;
+            let left_card = if activity.account_id == existing.account_id {
+                lands_on_card
+            } else {
+                is_card(&existing.account_id)?
+            };
+            (left_card || lands_on_card, lands_on_card)
+        } else {
+            (false, false)
+        };
+        let cash_reclassification = card_payment_change
+            || matches!(
+                type_change,
+                (ACTIVITY_TYPE_WITHDRAWAL, ACTIVITY_TYPE_TRANSFER_OUT)
+                    | (ACTIVITY_TYPE_TRANSFER_OUT, ACTIVITY_TYPE_WITHDRAWAL)
+                    | (ACTIVITY_TYPE_DEPOSIT, ACTIVITY_TYPE_TRANSFER_IN)
+                    | (ACTIVITY_TYPE_TRANSFER_IN, ACTIVITY_TYPE_DEPOSIT)
+            );
+        if cash_reclassification {
+            if Self::non_cash_transfer_asset_key(existing).is_some() {
+                return Err(Self::invalid_activity_data(
+                    "Only cash activities can be reclassified as deposits or withdrawals",
+                ));
+            }
+            if self.is_in_transfer_pair(existing)? {
+                return Err(Self::invalid_activity_data(
+                    "Unlink the transfer pair before changing its activity type",
+                ));
+            }
+            let mut metadata = activity
+                .metadata
+                .as_deref()
+                .and_then(|value| serde_json::from_str::<serde_json::Value>(value).ok())
+                .or_else(|| existing.metadata.clone())
+                .unwrap_or_else(|| serde_json::json!({}));
+            // Preserve other flow facts when reclassification sends a boundary-only patch.
+            if let (Some(stored_flow), Some(flow)) = (
+                existing
+                    .metadata
+                    .as_ref()
+                    .and_then(|value| value.get("flow"))
+                    .and_then(serde_json::Value::as_object),
+                metadata
+                    .get_mut("flow")
+                    .and_then(serde_json::Value::as_object_mut),
+            ) {
+                for (key, value) in stored_flow {
+                    flow.entry(key.clone()).or_insert_with(|| value.clone());
+                }
+            }
+            let becomes_transfer = matches!(
+                activity.activity_type.as_str(),
+                ACTIVITY_TYPE_TRANSFER_IN | ACTIVITY_TYPE_TRANSFER_OUT
+            );
+            if becomes_transfer && !metadata.is_object() {
+                metadata = serde_json::json!({});
+            }
+            if let Some(object) = metadata.as_object_mut() {
+                if becomes_transfer {
+                    let flow = object
+                        .entry("flow")
+                        .or_insert_with(|| serde_json::json!({}));
+                    if !flow.is_object() {
+                        *flow = serde_json::json!({});
+                    }
+                    if let Some(flow) = flow.as_object_mut() {
+                        // The pair-conversion action supplies false. A simple
+                        // reclassification has no counterpart and defaults external.
+                        if flow
+                            .get("is_external")
+                            .and_then(|value| value.as_bool())
+                            .is_none()
+                        {
+                            flow.insert("is_external".into(), serde_json::json!(true));
+                        }
+                    }
+                } else {
+                    object.remove("transfer");
+                    if let Some(flow) = object.get_mut("flow").and_then(|flow| flow.as_object_mut())
+                    {
+                        flow.remove("is_external");
+                        if flow.is_empty() {
+                            object.remove("flow");
+                        }
+                    }
+                }
+            }
+            activity.metadata = Some(metadata.to_string());
+            let bank_credit = card_payment_change
+                && !lands_on_card
+                && activity.activity_type == ACTIVITY_TYPE_CREDIT;
+            if !bank_credit {
+                activity.subtype = Some(String::new());
+            }
         }
 
         if activity
@@ -625,6 +1222,8 @@ impl ActivityService {
         } else if Self::is_trade_type(&activity.activity_type) {
             let trade_facts = self.update_trade_facts(activity, existing);
             let unit_multiplier = trade_facts.unit_multiplier;
+            let cash_currency = Self::update_cash_currency(activity, existing, &trade_facts);
+            let cash_scale = Self::derived_cash_scale(&cash_currency, trade_facts.is_crypto);
             // The activity currency is deliberately absent from this list: a
             // currency-only edit is a label correction on real data, and
             // treating it as an economics change would re-derive a total
@@ -640,8 +1239,11 @@ impl ActivityService {
             let amount_patch_changed =
                 Self::decimal_patch_changes(activity.amount, existing.amount);
             let explicit_clear = matches!(activity.amount, Some(None));
+            // A stored row without a total (a draft an import could not
+            // price) gets the calculated one when the patch leaves it out.
+            let missing_total = activity.amount.is_none() && existing_amount.is_none();
             let should_recalculate =
-                explicit_amount.is_none() && (economics_changed || explicit_clear);
+                explicit_amount.is_none() && (economics_changed || explicit_clear || missing_total);
             if should_recalculate {
                 if let Some(calculated) = Self::calculated_missing_final_amount(
                     &activity.activity_type,
@@ -651,6 +1253,7 @@ impl ActivityService {
                     fee,
                     tax,
                     unit_multiplier,
+                    cash_scale,
                 ) {
                     // An economics-only patch that never mentioned the
                     // amount may be replacing a deliberate custom total;
@@ -667,10 +1270,13 @@ impl ActivityService {
                                 existing.fee,
                                 existing.tax,
                                 trade_facts.existing_unit_multiplier,
+                                Self::derived_cash_scale(
+                                    &existing.currency,
+                                    trade_facts.existing_is_crypto,
+                                ),
                             )
                             .is_none_or(|expected| {
-                                (stored - expected).abs()
-                                    > currency_minor_unit(&activity.currency) / Decimal::TWO
+                                (stored - expected).abs() > Self::half_minor_unit(&cash_currency)
                             })
                         });
                     if replaces_custom_total && activity.needs_review != Some(false) {
@@ -684,7 +1290,7 @@ impl ActivityService {
             if let Some(current_amount) = explicit_amount.or(amount) {
                 let inputs = Self::activity_cash_inputs(
                     &activity.activity_type,
-                    &activity.currency,
+                    &cash_currency,
                     quantity,
                     unit_price,
                     Some(current_amount),
@@ -693,7 +1299,7 @@ impl ActivityService {
                     unit_multiplier,
                 );
                 let (canonical, needs_review) = Self::mark_trade_amount_confidence(
-                    &activity.currency,
+                    &cash_currency,
                     current_amount,
                     inputs,
                     activity.needs_review != Some(false),
@@ -717,7 +1323,7 @@ impl ActivityService {
             // Non-trades read the asset facts only to fill a missing
             // composite amount; a patch that keeps its amount skips the
             // asset fetch entirely.
-            let unit_multiplier = self.update_trade_facts(activity, existing).unit_multiplier;
+            let trade_facts = self.update_trade_facts(activity, existing);
             if let Some(calculated) = Self::calculated_missing_final_amount(
                 &activity.activity_type,
                 effective_subtype,
@@ -725,7 +1331,11 @@ impl ActivityService {
                 unit_price,
                 fee,
                 tax,
-                unit_multiplier,
+                trade_facts.unit_multiplier,
+                Self::derived_cash_scale(
+                    &Self::update_cash_currency(activity, existing, &trade_facts),
+                    trade_facts.is_crypto,
+                ),
             ) {
                 activity.amount = Some(Some(calculated));
                 amount = Some(calculated);
@@ -853,9 +1463,19 @@ impl ActivityService {
             &activity.activity_type,
             activity.subtype.as_deref(),
         );
+        Self::trim_source_group_id(&mut activity);
         Self::drop_cash_symbol_asset(&mut activity);
         Self::normalize_new_activity_economic_signs(&mut activity);
         activity
+    }
+
+    /// Stores a group id trimmed, as the engine and the pair lookups read it.
+    fn trim_source_group_id(activity: &mut NewActivity) {
+        activity.source_group_id = activity
+            .source_group_id
+            .take()
+            .map(|group| group.trim().to_string())
+            .filter(|group| !group.is_empty());
     }
 
     fn prepare_incomplete_sync_asset_income_for_review(activity: &mut NewActivity) {
@@ -944,6 +1564,8 @@ impl ActivityService {
                     ACTIVITY_SUBTYPE_OPTION_EXPIRY,
                     ACTIVITY_SUBTYPE_RETURN_OF_CAPITAL,
                     ACTIVITY_SUBTYPE_NOTIONAL_DISTRIBUTION,
+                    ACTIVITY_SUBTYPE_CONVERSION_OUT,
+                    ACTIVITY_SUBTYPE_CONVERSION_IN,
                 ]
                 .iter()
                 .any(|known| subtype.eq_ignore_ascii_case(known))
@@ -1041,15 +1663,10 @@ impl ActivityService {
     }
 
     fn duplicate_activity_error(existing_activity_id: Option<&str>) -> crate::errors::Error {
-        let message = if let Some(activity_id) = existing_activity_id {
-            format!(
-                "Duplicate activity detected. A matching activity already exists (id: {}).",
-                activity_id
-            )
-        } else {
-            "Duplicate activity detected. A matching activity already exists.".to_string()
-        };
-        ActivityError::InvalidData(message).into()
+        ActivityError::Duplicate {
+            existing_activity_id: existing_activity_id.map(str::to_string),
+        }
+        .into()
     }
 
     fn map_duplicate_idempotency_violation(err: crate::errors::Error) -> crate::errors::Error {
@@ -1366,23 +1983,62 @@ impl ActivityService {
         let activity_date = activity_date.trim();
         let timezone = self.configured_timezone();
         if let Ok(day) = NaiveDate::parse_from_str(activity_date, "%Y-%m-%d") {
-            validate_activity_date_in_timezone(activity_date, timezone)?;
-            let instant = calendar_day_instant(day, timezone);
-            // At or east of UTC that is UTC midnight: keep the date as given.
-            return Ok(if instant.time() == chrono::NaiveTime::MIN {
-                activity_date.to_string()
-            } else {
-                instant.with_timezone(&timezone).to_rfc3339()
-            });
+            return Self::normalize_calendar_day(day, activity_date, timezone);
         }
         Self::validate_activity_timestamp(activity_date, timezone)
     }
 
-    /// Validates a synced activity date and keeps a bare date as received.
-    /// Broker dates follow the broker's own day convention, and a re-sync
-    /// upserts rows already stored that way.
-    fn validate_synced_activity_date(&self, activity_date: &str) -> Result<String> {
-        Self::validate_activity_timestamp(activity_date, self.configured_timezone())
+    /// Validates a synced broker activity date and places date-only broker dates
+    /// (`YYYY-MM-DD`, or exact UTC midnight such as `2026-11-25T00:00:00Z` when
+    /// `treat_utc_midnight_as_date_only` is true) on their calendar day in the
+    /// configured timezone via [`calendar_day_instant`].
+    ///
+    /// Day-precision broker feeds (e.g. Schwab read-only, Edward Jones, Chase,
+    /// Citi) emit calendar dates padded to UTC midnight (`T00:00:00Z`), which
+    /// falls on the previous evening west of UTC (e.g. 7pm EST / 8pm EDT).
+    /// `calendar_day_instant` keeps the same UTC calendar date (`%Y-%m-%d`), so
+    /// idempotency keys and broker quote dates remain unchanged, while landing on
+    /// the broker's trade date in the configured timezone. Real intraday
+    /// timestamps, non-UTC offsets, and 24/7 crypto UTC-midnight timestamps keep
+    /// their exact instant.
+    fn validate_synced_activity_date(
+        &self,
+        activity_date: &str,
+        treat_utc_midnight_as_date_only: bool,
+    ) -> Result<String> {
+        let activity_date = activity_date.trim();
+        let timezone = self.configured_timezone();
+        if let Some(day) = Self::date_only_utc_day(activity_date, treat_utc_midnight_as_date_only) {
+            return Self::normalize_calendar_day(day, activity_date, timezone);
+        }
+        Self::validate_activity_timestamp(activity_date, timezone)
+    }
+
+    fn date_only_utc_day(
+        activity_date: &str,
+        treat_utc_midnight_as_date_only: bool,
+    ) -> Option<NaiveDate> {
+        if let Ok(day) = NaiveDate::parse_from_str(activity_date, "%Y-%m-%d") {
+            return Some(day);
+        }
+        if !treat_utc_midnight_as_date_only {
+            return None;
+        }
+        let dt = DateTime::parse_from_rfc3339(activity_date).ok()?;
+        (dt.offset().local_minus_utc() == 0 && dt.time() == chrono::NaiveTime::MIN)
+            .then(|| dt.date_naive())
+    }
+
+    fn normalize_calendar_day(day: NaiveDate, original: &str, timezone: Tz) -> Result<String> {
+        let day_str = day.format("%Y-%m-%d").to_string();
+        validate_activity_date_in_timezone(&day_str, timezone)?;
+        let instant = calendar_day_instant(day, timezone);
+        // At or east of UTC that is UTC midnight: keep the date as given.
+        Ok(if instant.time() == chrono::NaiveTime::MIN {
+            original.to_string()
+        } else {
+            instant.with_timezone(&timezone).to_rfc3339()
+        })
     }
 
     fn validate_activity_timestamp(activity_date: &str, timezone: Tz) -> Result<String> {
@@ -1406,6 +2062,18 @@ impl ActivityService {
 
     fn invalid_activity_data(message: impl Into<String>) -> Error {
         ActivityError::InvalidData(message.into()).into()
+    }
+
+    /// Refuses an alternative asset kind: alternative assets count toward net
+    /// worth on their own, so an account never holds one. A custom asset an
+    /// account holds is an investment.
+    fn refuse_alternative_kind(kind: Option<&AssetKind>) -> Result<()> {
+        match kind {
+            Some(kind) if kind.is_alternative() => Err(Error::Validation(
+                crate::errors::ValidationError::AlternativeAssetNotInAccount,
+            )),
+            _ => Ok(()),
+        }
     }
 
     fn internal_transfer_metadata() -> Option<String> {
@@ -1521,6 +2189,210 @@ impl ActivityService {
         }
     }
 
+    /// The transfer leg a cash flow becomes when converted into a transfer:
+    /// money leaving the account becomes TRANSFER_OUT, money arriving TRANSFER_IN.
+    fn cash_flow_transfer_type(activity: &Activity) -> Option<&'static str> {
+        if Self::non_cash_transfer_asset_key(activity).is_some() {
+            return None;
+        }
+        match activity.effective_type() {
+            ACTIVITY_TYPE_WITHDRAWAL | ACTIVITY_TYPE_TRANSFER_OUT => {
+                Some(ACTIVITY_TYPE_TRANSFER_OUT)
+            }
+            ACTIVITY_TYPE_DEPOSIT | ACTIVITY_TYPE_TRANSFER_IN => Some(ACTIVITY_TYPE_TRANSFER_IN),
+            _ => None,
+        }
+    }
+
+    /// The transfer `activity` becomes when converted: a cash flow's, or a
+    /// payment for a credit card's refund or credit. A card holds no deposits,
+    /// so a payment towards it can only have been saved as a credit.
+    fn conversion_transfer_type(&self, activity: &Activity) -> Result<Option<&'static str>> {
+        if let Some(transfer_type) = Self::cash_flow_transfer_type(activity) {
+            return Ok(Some(transfer_type));
+        }
+        if activity.effective_type() != ACTIVITY_TYPE_CREDIT
+            || Self::non_cash_transfer_asset_key(activity).is_some()
+        {
+            return Ok(None);
+        }
+        let account = self.account_service.get_account(&activity.account_id)?;
+        Ok(is_liability_account_type(&account.account_type).then_some(ACTIVITY_TYPE_TRANSFER_IN))
+    }
+
+    fn is_in_transfer_pair(&self, activity: &Activity) -> Result<bool> {
+        let Some(group_id) = activity
+            .source_group_id
+            .as_deref()
+            .filter(|value| !value.trim().is_empty())
+        else {
+            return Ok(false);
+        };
+        let group = self
+            .activity_repository
+            .get_activities_by_source_group_id(group_id)?;
+        Ok(TransferPairResolution::from_activities(&group)
+            .pair_for_activity(&activity.id)
+            .is_some())
+    }
+
+    /// Changes only the type, keeping every other stored field. Broker-synced
+    /// rows keep their base type and store the change as a type override.
+    /// Validates a conversion request and lists the rows it retypes and creates.
+    fn plan_conversion(&self, request: &ConvertToTransferRequest) -> Result<ConversionPlan> {
+        let source = self
+            .activity_repository
+            .get_activity(&request.activity_id)?;
+        let source_type = self.conversion_transfer_type(&source)?.ok_or_else(|| {
+            Self::invalid_activity_data(
+                "Only cash deposits, withdrawals, transfers and card credits can become a transfer",
+            )
+        })?;
+        if source.status == ActivityStatus::Void {
+            return Err(Self::invalid_activity_data(
+                "A voided activity cannot become a transfer",
+            ));
+        }
+        if self.is_in_transfer_pair(&source)? {
+            return Err(Self::invalid_activity_data(
+                "Activity is already linked to a transfer",
+            ));
+        }
+        let counterpart_type = match source_type {
+            ACTIVITY_TYPE_TRANSFER_OUT => ACTIVITY_TYPE_TRANSFER_IN,
+            _ => ACTIVITY_TYPE_TRANSFER_OUT,
+        };
+
+        let mut updates = Vec::new();
+        let mut creates = Vec::new();
+        if source.effective_type() != source_type {
+            updates.push(Self::transfer_retype_update(&source, source_type));
+        }
+
+        let counterpart = match (
+            request.counterpart_activity_id.as_deref(),
+            request.counterpart_account_id.as_deref(),
+        ) {
+            (Some(counterpart_id), None) => {
+                let counterpart = self.activity_repository.get_activity(counterpart_id)?;
+                if Self::cash_flow_transfer_type(&counterpart) != Some(counterpart_type) {
+                    return Err(Self::invalid_activity_data(
+                        "The other side must be a cash flow in the opposite direction",
+                    ));
+                }
+                if !counterpart.is_posted() {
+                    return Err(Self::invalid_activity_data(
+                        "The other side must be a posted activity",
+                    ));
+                }
+                if counterpart.account_id == source.account_id {
+                    return Err(Self::invalid_activity_data(
+                        "The other side must be in a different account",
+                    ));
+                }
+                if self.is_in_transfer_pair(&counterpart)? {
+                    return Err(Self::invalid_activity_data(
+                        "The other side is already linked to a transfer",
+                    ));
+                }
+                if counterpart.effective_type() != counterpart_type {
+                    updates.push(Self::transfer_retype_update(&counterpart, counterpart_type));
+                }
+                Some(counterpart)
+            }
+            (None, Some(account_id)) => {
+                if account_id == source.account_id {
+                    return Err(Self::invalid_activity_data(
+                        "The other side must be in a different account",
+                    ));
+                }
+                let account = self.account_service.get_account(account_id)?;
+                let source_amount = source
+                    .amount
+                    .map(|amount| amount.abs())
+                    .filter(|amount| !amount.is_zero())
+                    .ok_or_else(|| Self::invalid_activity_data("Activity has no amount"))?;
+                let amount = if account.currency.eq_ignore_ascii_case(&source.currency) {
+                    source_amount
+                } else {
+                    request
+                        .counterpart_amount
+                        .filter(|amount| amount.is_sign_positive() && !amount.is_zero())
+                        .ok_or_else(|| {
+                            Self::invalid_activity_data(
+                                "Amount in the other account's currency is required",
+                            )
+                        })?
+                };
+                creates.push(NewActivity {
+                    payee: None,
+                    description: source.description.clone(),
+                    id: None,
+                    account_id: account.id.clone(),
+                    asset: None,
+                    activity_type: counterpart_type.to_string(),
+                    subtype: None,
+                    activity_date: source.activity_date.to_rfc3339(),
+                    quantity: None,
+                    unit_price: None,
+                    currency: account.currency.clone(),
+                    fee: None,
+                    tax: None,
+                    amount: Some(amount),
+                    status: None,
+                    notes: source.notes.clone(),
+                    fx_rate: None,
+                    metadata: Self::internal_transfer_metadata(),
+                    needs_review: None,
+                    source_system: Some("MANUAL".to_string()),
+                    source_record_id: None,
+                    source_group_id: None,
+                    idempotency_key: None,
+                    import_run_id: None,
+                });
+                None
+            }
+            _ => {
+                return Err(Self::invalid_activity_data(
+                    "Choose either an existing activity or an account for the other side",
+                ));
+            }
+        };
+
+        Ok(ConversionPlan {
+            source,
+            counterpart,
+            updates,
+            creates,
+        })
+    }
+
+    fn transfer_retype_update(activity: &Activity, activity_type: &str) -> ActivityUpdate {
+        ActivityUpdate {
+            unlink_transfer_pair_id: None,
+            split_review: None,
+            id: activity.id.clone(),
+            account_id: activity.account_id.clone(),
+            asset: None,
+            activity_type: activity_type.to_string(),
+            // Deposit and withdrawal subtypes do not apply to transfers.
+            subtype: Some(String::new()),
+            activity_date: activity.activity_date.to_rfc3339(),
+            quantity: None,
+            unit_price: None,
+            currency: activity.currency.clone(),
+            fee: None,
+            tax: None,
+            amount: None,
+            status: None,
+            needs_review: None,
+            notes: None,
+            description: None,
+            fx_rate: None,
+            metadata: Self::internal_transfer_metadata(),
+        }
+    }
+
     fn non_cash_transfer_asset_key(activity: &Activity) -> Option<String> {
         activity
             .asset_id
@@ -1557,51 +2429,153 @@ impl ActivityService {
             .abs()
     }
 
+    /// Score and starting confidence by day gap. Only `rate_transfer_candidates`
+    /// raises a candidate to "high", once the match is certain.
     fn transfer_candidate_score(day_diff: i64) -> (i32, String) {
         let score = (100 - (day_diff as i32 * 10)).max(1);
-        let confidence = if day_diff == 0 {
-            "high"
-        } else if day_diff <= 3 {
-            "medium"
-        } else {
-            "low"
-        };
+        let confidence = if day_diff <= 3 { "medium" } else { "low" };
         (score, confidence.to_string())
     }
 
-    /// Counterparts `source` could be linked with, best first: posted transfers
-    /// of the opposite direction, not already in a pair, within `window_days`.
-    fn transfer_match_candidates<'a>(
+    /// Both booked at the same sub-second instant, as brokers that book both
+    /// legs of an internal transfer at once do (Wealthsimple, to the
+    /// millisecond). A whole-second time may be a date entered without one.
+    fn same_transfer_instant(left: &Activity, right: &Activity) -> bool {
+        left.activity_date == right.activity_date
+            && left.activity_date.timestamp_subsec_nanos() != 0
+    }
+
+    /// How closely `candidate` lines up with `source` when the two could be a
+    /// certain pair: two transfers matching with no warning (so on the same
+    /// day), not a same-account conversion. `None` when they cannot be.
+    fn certain_match_timing(
         source: &Activity,
-        opposite_type: &str,
-        activities: impl IntoIterator<Item = &'a Activity>,
-        transfer_resolution: &TransferPairResolution,
+        candidate: &TransferMatchCandidate,
+    ) -> Option<TransferMatchTiming> {
+        let is_transfer = |activity: &Activity| {
+            matches!(
+                activity.effective_type(),
+                ACTIVITY_TYPE_TRANSFER_IN | ACTIVITY_TYPE_TRANSFER_OUT
+            )
+        };
+        if !is_transfer(source)
+            || !is_transfer(&candidate.activity)
+            || candidate.match_kind == "cash_fx_conversion"
+            || !candidate.warning_codes.is_empty()
+        {
+            return None;
+        }
+        Some(
+            if Self::same_transfer_instant(source, &candidate.activity) {
+                TransferMatchTiming::SameInstant
+            } else {
+                TransferMatchTiming::SameDay
+            },
+        )
+    }
+
+    /// Whether a transfer other than `source`, of its type, matches
+    /// `candidate` at least as closely as `level`.
+    fn has_rival_transfer_source(
+        source: &Activity,
+        candidate: &Activity,
+        level: TransferMatchTiming,
+        population: &[&Activity],
+    ) -> bool {
+        let day = candidate.activity_date.date_naive();
+        population.iter().any(|other| {
+            other.id != source.id
+                && other.effective_type() == source.effective_type()
+                && other.activity_date.date_naive() == day
+                && Self::build_transfer_match_candidate(candidate, other, 0)
+                    .and_then(|rival| Self::certain_match_timing(candidate, &rival))
+                    .is_some_and(|timing| timing >= level)
+        })
+    }
+
+    /// Raises a candidate to "high" when the match is certain: one-to-one in
+    /// both directions at the same sub-second instant, or else on the same
+    /// day, and neither side marked external, since the marker may be the
+    /// user's. A same-day match that is not one-to-one gets a warning.
+    fn rate_transfer_candidates(
+        source: &Activity,
+        candidates: &mut [TransferMatchCandidate],
+        population: &[&Activity],
+    ) {
+        let timings: Vec<Option<TransferMatchTiming>> = candidates
+            .iter()
+            .map(|candidate| Self::certain_match_timing(source, candidate))
+            .collect();
+        for (candidate, timing) in candidates.iter_mut().zip(&timings) {
+            let Some(timing) = *timing else {
+                continue;
+            };
+            let one_to_one = |level: TransferMatchTiming| {
+                timings
+                    .iter()
+                    .filter(|other| other.is_some_and(|other| other >= level))
+                    .count()
+                    == 1
+                    && !Self::has_rival_transfer_source(
+                        source,
+                        &candidate.activity,
+                        level,
+                        population,
+                    )
+            };
+            let certain = (timing == TransferMatchTiming::SameInstant
+                && one_to_one(TransferMatchTiming::SameInstant))
+                || one_to_one(TransferMatchTiming::SameDay);
+            if !certain {
+                let warning = TransferMatchWarning::AnotherMatch;
+                candidate.warnings.push(warning.text());
+                candidate.warning_codes.push(warning);
+            } else if !source.is_external_transfer() && !candidate.activity.is_external_transfer() {
+                candidate.confidence = "high".to_string();
+            }
+        }
+    }
+
+    /// Counterparts `source` could be linked with, best first: posted
+    /// activities of `counterpart_types`, not already in a pair, within
+    /// `window_days`.
+    fn transfer_match_candidates(
+        source: &Activity,
+        counterpart_types: &[&str],
+        pool: &TransferCandidatePool<'_>,
         window_days: i64,
         limit: usize,
     ) -> Vec<TransferMatchCandidate> {
-        let mut candidates: Vec<TransferMatchCandidate> = activities
-            .into_iter()
+        // Candidates, and the transfers that could rival `source` for one. A
+        // rival falls on a candidate's day, so it is in the window too.
+        let population: Vec<&Activity> = pool
+            .within_days(source.activity_date.date_naive(), window_days)
+            .filter(|activity| {
+                let activity_type = activity.effective_type();
+                counterpart_types.contains(&activity_type)
+                    || activity_type == source.effective_type()
+            })
+            .collect();
+        let mut candidates: Vec<TransferMatchCandidate> = population
+            .iter()
             .filter(|candidate| {
-                candidate.id != source.id
-                    && candidate.is_posted()
-                    && transfer_resolution
-                        .pair_for_activity(&candidate.id)
-                        .is_none()
-                    && candidate.effective_type() == opposite_type
+                candidate.id != source.id && counterpart_types.contains(&candidate.effective_type())
             })
             .filter_map(|candidate| {
                 let day_diff = Self::transfer_date_diff_days(source, candidate);
-                if day_diff > window_days {
-                    return None;
-                }
                 Self::build_transfer_match_candidate(source, candidate, day_diff)
             })
             .collect();
+        Self::rate_transfer_candidates(source, &mut candidates, &population);
 
+        let time_gap = |candidate: &TransferMatchCandidate| {
+            (candidate.activity.activity_date - source.activity_date).abs()
+        };
         candidates.sort_by(|left, right| {
-            right
-                .score
-                .cmp(&left.score)
+            (right.confidence == "high")
+                .cmp(&(left.confidence == "high"))
+                .then_with(|| right.score.cmp(&left.score))
+                .then_with(|| time_gap(left).cmp(&time_gap(right)))
                 .then_with(|| {
                     left.activity
                         .activity_date
@@ -1613,22 +2587,35 @@ impl ActivityService {
         candidates
     }
 
-    /// The scan behind `find_unlinked_transfers`. A pair can cross into an
-    /// archived account, so pairs are resolved over every account. Transfers
-    /// come from the active accounts the Health Center checks, and candidates
-    /// from the non-archived accounts the Link Transfer dialog offers.
-    fn scan_unlinked_transfers(
+    /// Every activity, the pairs they resolve to, and the accounts a scan
+    /// reads: transfers come from the active accounts the Health Center
+    /// checks, candidates from the non-archived accounts the Link Transfer
+    /// dialog offers. A pair can cross into an archived account, so pairs are
+    /// resolved over every account.
+    fn load_transfer_scan(
         activity_repository: &dyn ActivityRepositoryTrait,
         account_service: &dyn AccountServiceTrait,
-        request: UnlinkedTransfersRequest,
-    ) -> Result<UnlinkedTransfers> {
+    ) -> Result<TransferScan> {
         let every_activity = activity_repository.get_activities_including_archived_accounts()?;
         let transfer_resolution = TransferPairResolution::from_activities(&every_activity);
         let account_ids = |accounts: Vec<Account>| -> HashSet<String> {
             accounts.into_iter().map(|account| account.id).collect()
         };
-        let active_account_ids = account_ids(account_service.get_active_non_archived_accounts()?);
-        let open_account_ids = account_ids(account_service.get_non_archived_accounts()?);
+        Ok(TransferScan {
+            every_activity,
+            transfer_resolution,
+            active_account_ids: account_ids(account_service.get_active_non_archived_accounts()?),
+            open_account_ids: account_ids(account_service.get_non_archived_accounts()?),
+        })
+    }
+
+    /// The scan behind `find_unlinked_transfers`.
+    fn scan_unlinked_transfers(
+        activity_repository: &dyn ActivityRepositoryTrait,
+        account_service: &dyn AccountServiceTrait,
+        request: UnlinkedTransfersRequest,
+    ) -> Result<UnlinkedTransfers> {
+        let scan = Self::load_transfer_scan(activity_repository, account_service)?;
         let window_days = request.window_days.unwrap_or(7).clamp(0, 90);
         let candidate_limit = request.candidate_limit.unwrap_or(3).clamp(1, 25);
         let limit = request.limit.unwrap_or(25).clamp(1, 100);
@@ -1651,25 +2638,16 @@ impl ActivityService {
                 && request.start_date.is_none_or(|start| date >= start)
                 && request.end_date.is_none_or(|end| date <= end)
         };
-        let mut sources: Vec<(&Activity, TransferLinkState, &'static str)> = every_activity
-            .iter()
-            .filter(|activity| {
-                activity.is_posted() && active_account_ids.contains(&activity.account_id)
-            })
-            .filter_map(|activity| {
-                let state = transfer_resolution.link_state(activity)?;
+        let sources: Vec<(&Activity, TransferLinkState, &'static str)> = scan
+            .unlinked_transfers()
+            .filter_map(|(activity, state)| {
                 let opposite_type = Self::opposite_transfer_type(activity.effective_type())?;
                 in_scope(activity, state).then_some((activity, state, opposite_type))
             })
             .collect();
-        sources.sort_by(|(left, _, _), (right, _, _)| {
-            right
-                .activity_date
-                .cmp(&left.activity_date)
-                .then_with(|| left.id.cmp(&right.id))
-        });
 
         let total = sources.len();
+        let pool = TransferCandidatePool::new(scan.open_activities(), &scan.transfer_resolution);
         let transfers = sources
             .into_iter()
             .skip(request.offset.unwrap_or(0))
@@ -1679,18 +2657,15 @@ impl ActivityService {
                 link_state,
                 candidates: Self::transfer_match_candidates(
                     source,
-                    opposite_type,
-                    every_activity
-                        .iter()
-                        .filter(|candidate| open_account_ids.contains(&candidate.account_id)),
-                    &transfer_resolution,
+                    &[opposite_type],
+                    &pool,
                     window_days,
                     candidate_limit,
                 ),
             })
             .collect();
         let linked = request.activity_id.as_deref().and_then(|id| {
-            let pair = transfer_resolution.pair_for_activity(id)?;
+            let pair = scan.transfer_resolution.pair_for_activity(id)?;
             let (activity, counterpart) = if pair.transfer_in.id == id {
                 (&pair.transfer_in, &pair.transfer_out)
             } else {
@@ -1698,7 +2673,7 @@ impl ActivityService {
             };
             Some(LinkedTransfer {
                 counterpart_id: counterpart.id.clone(),
-                link_state: transfer_resolution.link_state(activity)?,
+                link_state: scan.transfer_resolution.link_state(activity)?,
             })
         });
         Ok(UnlinkedTransfers {
@@ -1706,6 +2681,165 @@ impl ActivityService {
             total,
             linked,
         })
+    }
+
+    /// The review behind `review_transfer_matches`, over the transfers the
+    /// Health Center reports. A cash transfer's candidates include the
+    /// opposite deposit or withdrawal, which converting would make its other
+    /// side.
+    fn build_transfer_match_review(
+        activity_repository: &dyn ActivityRepositoryTrait,
+        account_service: &dyn AccountServiceTrait,
+    ) -> Result<TransferMatchReview> {
+        const WINDOW_DAYS: i64 = 7;
+        const CANDIDATES_SHOWN: usize = 3;
+
+        let scan = Self::load_transfer_scan(activity_repository, account_service)?;
+        // Only a cash deposit or withdrawal can be converted.
+        let pool = TransferCandidatePool::new(
+            scan.open_activities().filter(|candidate| {
+                !matches!(
+                    candidate.effective_type(),
+                    ACTIVITY_TYPE_DEPOSIT | ACTIVITY_TYPE_WITHDRAWAL
+                ) || Self::cash_flow_transfer_type(candidate).is_some()
+            }),
+            &scan.transfer_resolution,
+        );
+        let rows: Vec<(&Activity, TransferLinkState, Vec<TransferMatchCandidate>)> = scan
+            .unlinked_transfers()
+            .filter(|(_, state)| {
+                matches!(
+                    state,
+                    TransferLinkState::NeedsCounterpart | TransferLinkState::BrokenLink
+                )
+            })
+            .filter_map(|(source, state)| {
+                let opposite_transfer = Self::opposite_transfer_type(source.effective_type())?;
+                let opposite_cash_flow = if opposite_transfer == ACTIVITY_TYPE_TRANSFER_IN {
+                    ACTIVITY_TYPE_DEPOSIT
+                } else {
+                    ACTIVITY_TYPE_WITHDRAWAL
+                };
+                let candidates = Self::transfer_match_candidates(
+                    source,
+                    &[opposite_transfer, opposite_cash_flow],
+                    &pool,
+                    WINDOW_DAYS,
+                    // All of them: rows drop the legs of certain pairs
+                    // before keeping CANDIDATES_SHOWN.
+                    usize::MAX,
+                );
+                Some((source, state, candidates))
+            })
+            .collect();
+
+        let mut review = TransferMatchReview::default();
+        let mut covered: HashSet<&str> = HashSet::new();
+        for (source, link_state, candidates) in &rows {
+            let Some(certain) = candidates
+                .iter()
+                .find(|candidate| candidate.confidence == "high")
+            else {
+                continue;
+            };
+            // The other side reaches the same pair from its own row.
+            if covered.contains(source.id.as_str()) {
+                continue;
+            }
+            covered.insert(&source.id);
+            covered.insert(&certain.activity.id);
+            review.certain.push(UnlinkedTransfer {
+                activity: (*source).clone(),
+                link_state: *link_state,
+                candidates: vec![certain.clone()],
+            });
+        }
+
+        let is_open =
+            |candidate: &&TransferMatchCandidate| !covered.contains(candidate.activity.id.as_str());
+        let row_index: HashMap<&str, usize> = rows
+            .iter()
+            .enumerate()
+            .map(|(index, (source, _, _))| (source.id.as_str(), index))
+            .collect();
+        let mut shown: HashSet<&str> = HashSet::new();
+        for (source, link_state, candidates) in &rows {
+            if covered.contains(source.id.as_str()) || shown.contains(source.id.as_str()) {
+                continue;
+            }
+            let candidates: Vec<TransferMatchCandidate> = candidates
+                .iter()
+                .filter(is_open)
+                .take(CANDIDATES_SHOWN)
+                .cloned()
+                .collect();
+            // Two transfers that are each other's best candidate share a row.
+            if let Some((best_source, _, best_candidates)) = candidates
+                .first()
+                .and_then(|best| row_index.get(best.activity.id.as_str()))
+                .map(|index| &rows[*index])
+            {
+                if best_candidates
+                    .iter()
+                    .find(is_open)
+                    .is_some_and(|candidate| candidate.activity.id == source.id)
+                {
+                    shown.insert(&best_source.id);
+                }
+            }
+            shown.insert(&source.id);
+            review.needs_review.push(UnlinkedTransfer {
+                activity: (*source).clone(),
+                link_state: *link_state,
+                candidates,
+            });
+        }
+
+        // A card payment a sync saved as the card's refund or credit: the same
+        // amount left another, non-card account within the window. Never
+        // certain, since a real refund can match a withdrawal by chance. Only a
+        // withdrawal: a one-sided transfer has its own row, so offering it here
+        // too would show one leg twice.
+        // Any open card, active or not, so no card's charge is offered as the
+        // bank side. Only an active card's credits are listed.
+        let card_account_ids: HashSet<String> = account_service
+            .get_non_archived_accounts()?
+            .into_iter()
+            .filter(|account| is_liability_account_type(&account.account_type))
+            .map(|account| account.id)
+            .collect();
+        let card_credits = scan.every_activity.iter().filter(|activity| {
+            activity.is_posted()
+                && card_account_ids.contains(&activity.account_id)
+                && scan.active_account_ids.contains(&activity.account_id)
+                && activity.effective_type() == ACTIVITY_TYPE_CREDIT
+                && Self::non_cash_transfer_asset_key(activity).is_none()
+        });
+        for source in card_credits {
+            let candidates: Vec<TransferMatchCandidate> = Self::transfer_match_candidates(
+                source,
+                &[ACTIVITY_TYPE_WITHDRAWAL],
+                &pool,
+                WINDOW_DAYS,
+                usize::MAX,
+            )
+            .into_iter()
+            .filter(|candidate| {
+                !card_account_ids.contains(&candidate.activity.account_id)
+                    && !covered.contains(candidate.activity.id.as_str())
+            })
+            .take(CANDIDATES_SHOWN)
+            .collect();
+            if candidates.is_empty() {
+                continue;
+            }
+            review.needs_review.push(UnlinkedTransfer {
+                activity: source.clone(),
+                link_state: TransferLinkState::NeedsCounterpart,
+                candidates,
+            });
+        }
+        Ok(review)
     }
 
     fn build_transfer_match_candidate(
@@ -1718,6 +2852,16 @@ impl ActivityService {
         let (score, confidence) = Self::transfer_candidate_score(day_diff);
         let mut reasons = Vec::new();
         let mut warnings = Vec::new();
+        let date_signal = |reasons: &mut Vec<TransferMatchReason>,
+                           warnings: &mut Vec<TransferMatchWarning>| {
+            if day_diff != 0 {
+                warnings.push(TransferMatchWarning::DatesDiffer { days: day_diff });
+            } else if Self::same_transfer_instant(source, candidate) {
+                reasons.push(TransferMatchReason::SameTime);
+            } else {
+                reasons.push(TransferMatchReason::SameDate);
+            }
+        };
         let is_same_account_cash_fx =
             crate::activities::is_same_account_cash_fx_conversion(source, candidate)
                 || crate::activities::is_same_account_cash_fx_conversion(candidate, source);
@@ -1726,7 +2870,7 @@ impl ActivityService {
             return None;
         }
 
-        if source_is_security || candidate_is_security {
+        let match_kind = if source_is_security || candidate_is_security {
             let source_asset = Self::non_cash_transfer_asset_key(source)?;
             let candidate_asset = Self::non_cash_transfer_asset_key(candidate)?;
             if source_asset != candidate_asset {
@@ -1735,13 +2879,13 @@ impl ActivityService {
             if !Self::decimals_match(source.quantity, candidate.quantity) {
                 return None;
             }
-            reasons.push("Same asset".to_string());
-            reasons.push("Same quantity".to_string());
+            reasons.push(TransferMatchReason::SameAsset);
+            reasons.push(TransferMatchReason::SameQuantity);
             if source.currency != candidate.currency {
-                warnings.push(format!(
-                    "Currencies differ ({} vs {}).",
-                    source.currency, candidate.currency
-                ));
+                warnings.push(TransferMatchWarning::CurrenciesDiffer {
+                    source: source.currency.clone(),
+                    candidate: candidate.currency.clone(),
+                });
             }
             if let (Some(source_price), Some(candidate_price)) =
                 (source.unit_price, candidate.unit_price)
@@ -1750,70 +2894,69 @@ impl ActivityService {
                 if !max.is_zero()
                     && (source_price.abs() - candidate_price.abs()).abs() / max > Decimal::new(1, 2)
                 {
-                    warnings.push("Prices differ by more than 1%.".to_string());
+                    warnings.push(TransferMatchWarning::PricesDiffer);
                 }
             }
-
-            if day_diff == 0 {
-                reasons.push("Same date".to_string());
-            } else {
-                warnings.push(format!("Dates differ by {} day(s).", day_diff));
-            }
-
-            return Some(TransferMatchCandidate {
-                activity: candidate.clone(),
-                match_kind: "security".to_string(),
-                confidence,
-                score,
-                reasons,
-                warnings,
-            });
-        }
-
-        if is_same_account_cash_fx {
-            reasons.push("Same account".to_string());
-            reasons.push("Cash FX conversion".to_string());
-            if day_diff == 0 {
-                reasons.push("Same date".to_string());
-            } else {
-                warnings.push(format!("Dates differ by {} day(s).", day_diff));
-            }
-
-            return Some(TransferMatchCandidate {
-                activity: candidate.clone(),
-                match_kind: "cash_fx_conversion".to_string(),
-                confidence,
-                score,
-                reasons,
-                warnings,
-            });
-        }
-
-        if !source.currency.eq_ignore_ascii_case(&candidate.currency) {
-            return None;
-        }
-        if !Self::decimals_match(
-            Self::transfer_abs_value(source),
-            Self::transfer_abs_value(candidate),
-        ) {
-            return None;
-        }
-        reasons.push("Same amount".to_string());
-        reasons.push("Same currency".to_string());
-        if day_diff == 0 {
-            reasons.push("Same date".to_string());
+            date_signal(&mut reasons, &mut warnings);
+            "security"
+        } else if is_same_account_cash_fx {
+            reasons.push(TransferMatchReason::SameAccount);
+            reasons.push(TransferMatchReason::CashFxConversion);
+            date_signal(&mut reasons, &mut warnings);
+            "cash_fx_conversion"
         } else {
-            warnings.push(format!("Dates differ by {} day(s).", day_diff));
-        }
+            if !source.currency.eq_ignore_ascii_case(&candidate.currency) {
+                return None;
+            }
+            if !Self::decimals_match(
+                Self::transfer_abs_value(source),
+                Self::transfer_abs_value(candidate),
+            ) {
+                return None;
+            }
+            reasons.push(TransferMatchReason::SameAmount);
+            reasons.push(TransferMatchReason::SameCurrency);
+            date_signal(&mut reasons, &mut warnings);
+            "cash"
+        };
 
         Some(TransferMatchCandidate {
             activity: candidate.clone(),
-            match_kind: "cash".to_string(),
+            match_kind: match_kind.to_string(),
             confidence,
             score,
-            reasons,
-            warnings,
+            reasons: reasons
+                .iter()
+                .map(|reason| reason.text().to_string())
+                .collect(),
+            warnings: warnings.iter().map(TransferMatchWarning::text).collect(),
+            reason_codes: reasons,
+            warning_codes: warnings,
         })
+    }
+
+    /// Links one pair of the batch. Only posted transfers count in
+    /// calculations: a pending, draft or void side would hide its posted
+    /// other side as an internal transfer.
+    async fn link_posted_transfer_pair(
+        &self,
+        pair: TransferPairLinkRequest,
+    ) -> Result<(Activity, Activity)> {
+        let ids = [
+            pair.activity_a_id.trim().to_string(),
+            pair.activity_b_id.trim().to_string(),
+        ];
+        for id in &ids {
+            if !self.activity_repository.get_activity(id)?.is_posted() {
+                return Err(Self::invalid_activity_data(format!(
+                    "Activity {id} is not posted; only posted transfers can be linked"
+                )));
+            }
+        }
+        let [activity_a_id, activity_b_id] = ids;
+        self.activity_repository
+            .link_transfer_activities(activity_a_id, activity_b_id)
+            .await
     }
 
     fn load_internal_transfer_pair_for_activity(
@@ -1824,8 +2967,7 @@ impl ActivityService {
         let Some(group_id) = activity
             .source_group_id
             .as_deref()
-            .map(str::trim)
-            .filter(|value| !value.is_empty())
+            .filter(|value| !value.trim().is_empty())
         else {
             return Ok(None);
         };
@@ -1849,6 +2991,390 @@ impl ActivityService {
         } else {
             Ok(None)
         }
+    }
+
+    /// The conversion `activity_id` is a row of (rules R7.5), with its rows
+    /// as stored.
+    fn load_conversion_pair_for_activity(
+        &self,
+        activity_id: &str,
+    ) -> Result<Option<ConversionPair>> {
+        let activity = self.activity_repository.get_activity(activity_id)?;
+        let Some(group_id) = activity
+            .source_group_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+        else {
+            return Ok(None);
+        };
+        if !is_conversion_row(&activity) {
+            return Ok(None);
+        }
+        let group_activities = self
+            .activity_repository
+            .get_activities_by_source_group_id(group_id)?;
+        Ok(
+            ConversionPairResolution::from_activities(
+                &group_activities,
+                self.configured_timezone(),
+            )
+            .pair_for_activity(activity_id)
+            .cloned(),
+        )
+    }
+
+    /// The other row's update when `existing` is a row of a conversion: the
+    /// rows stay one conversion, so an edit keeps this row's type and
+    /// subtype, and the other row follows its account, day, lifecycle,
+    /// review state and notes. Its own asset and units stay as they are.
+    fn conversion_counterpart_update(
+        update: &ActivityUpdate,
+        existing: &Activity,
+        pair: &ConversionPair,
+        timezone: Tz,
+    ) -> Result<Option<ActivityUpdate>> {
+        let Some(counterpart) = pair.counterpart(&existing.id) else {
+            return Ok(None);
+        };
+        let keeps_subtype = match update.subtype.as_deref().map(str::trim) {
+            None => true,
+            Some(subtype) => {
+                NewActivity::canonicalize_subtype(Some(subtype))
+                    == NewActivity::canonicalize_subtype(existing.subtype.as_deref())
+            }
+        };
+        if !update
+            .activity_type
+            .eq_ignore_ascii_case(ACTIVITY_TYPE_ADJUSTMENT)
+            || !keeps_subtype
+        {
+            return Err(Self::invalid_activity_data(
+                "A conversion row keeps its type and subtype; delete the conversion to record something else",
+            ));
+        }
+        let status_transition = update
+            .status
+            .clone()
+            .filter(|status| *status != existing.status);
+        // A voided counterpart counts toward nothing, so it leaves the review
+        // queue even when the primary was not in it.
+        let review_transition = update
+            .needs_review
+            .filter(|review| *review != existing.needs_review)
+            .or_else(|| {
+                (status_transition == Some(ActivityStatus::Void) && counterpart.needs_review)
+                    .then_some(false)
+            });
+        let counterpart_status = status_transition.or_else(|| {
+            (review_transition == Some(false) && counterpart.status == ActivityStatus::Draft)
+                .then_some(ActivityStatus::Posted)
+        });
+        // The pair folds at its first row: the other row moves only when the
+        // edit moves this one, so an edit of anything else keeps its place.
+        let moved = Self::prospective_activity_date(&update.activity_date, timezone)
+            != existing.activity_date;
+        let counterpart_date = if moved {
+            update.activity_date.clone()
+        } else {
+            counterpart.activity_date.to_rfc3339()
+        };
+        Ok(Some(ActivityUpdate {
+            unlink_transfer_pair_id: None,
+            split_review: update.split_review.clone(),
+            id: counterpart.id.clone(),
+            account_id: update.account_id.clone(),
+            asset: Self::activity_asset_input(counterpart),
+            activity_type: counterpart.effective_type().to_string(),
+            subtype: None,
+            activity_date: counterpart_date,
+            quantity: None,
+            unit_price: None,
+            currency: counterpart.currency.clone(),
+            fee: None,
+            tax: None,
+            amount: None,
+            status: counterpart_status,
+            needs_review: review_transition,
+            notes: update.notes.clone(),
+            // Each row keeps its own source's text.
+            description: None,
+            fx_rate: None,
+            metadata: None,
+        }))
+    }
+
+    /// Rejects writes that break a conversion (rules R7.5): after the writes,
+    /// with the stored rows of their groups, a conversion that was paired
+    /// stays paired, a created conversion row pairs, and a conversion's group
+    /// holds its two rows only. A row already unpaired may still be edited, so
+    /// broken data can be repaired.
+    fn check_conversion_writes(
+        &self,
+        creates: &[NewActivity],
+        updates: &[ActivityUpdate],
+        deletes: &[String],
+    ) -> Result<()> {
+        let timezone = self.configured_timezone();
+        let mut written: Vec<Activity> = Vec::new();
+        let mut created_conversions: Vec<String> = Vec::new();
+        for (index, create) in creates.iter().enumerate() {
+            let row = Self::prospective_new_activity(create, index, timezone);
+            if is_conversion_row(&row) {
+                created_conversions.push(row.id.clone());
+            }
+            written.push(row);
+        }
+        for update in updates {
+            // Loaded as the update paths load it, archived accounts included.
+            let existing = self.activity_repository.get_activity(&update.id)?;
+            let row = Self::prospective_updated_activity(&existing, update, timezone);
+            // A row an edit makes a conversion row pairs, as a created one.
+            if is_conversion_row(&row) && !is_conversion_row(&existing) {
+                created_conversions.push(row.id.clone());
+            }
+            written.push(row);
+        }
+        let group = |row: &Activity| {
+            row.source_group_id
+                .as_deref()
+                .map(str::trim)
+                .filter(|group| !group.is_empty())
+                .map(str::to_string)
+        };
+        if written
+            .iter()
+            .any(|row| created_conversions.contains(&row.id) && group(row).is_none())
+        {
+            return Err(Self::invalid_activity_data(
+                "A conversion is written as a pair: a conversion row must be linked to its other row by a group",
+            ));
+        }
+        let groups: Vec<String> = written
+            .iter()
+            .filter_map(group)
+            .collect::<HashSet<_>>()
+            .into_iter()
+            .collect();
+        if groups.is_empty() {
+            return Ok(());
+        }
+        let stored = self
+            .activity_repository
+            .get_activities_by_source_group_ids(&groups)?;
+        if created_conversions.is_empty() && !stored.iter().any(is_conversion_row) {
+            return Ok(());
+        }
+        let before = ConversionPairResolution::from_activities(&stored, timezone);
+        let mut after_rows: HashMap<String, Activity> = stored
+            .iter()
+            .map(|row| (row.id.clone(), row.clone()))
+            .collect();
+        for row in &written {
+            after_rows.insert(row.id.clone(), row.clone());
+        }
+        for delete in deletes {
+            after_rows.remove(delete);
+        }
+        let after_rows: Vec<Activity> = after_rows.into_values().collect();
+        // Deleting a row deletes its whole group, so a conversion's group holds
+        // its two rows only, whatever their status: checked for the groups of
+        // created rows and of rows an edit makes conversion rows.
+        let joined_groups = written
+            .iter()
+            .enumerate()
+            .filter(|(index, row)| *index < creates.len() || created_conversions.contains(&row.id))
+            .filter_map(|(_, row)| group(row));
+        for created_group in joined_groups {
+            let members: Vec<&Activity> = after_rows
+                .iter()
+                .filter(|row| group(row).as_deref() == Some(created_group.as_str()))
+                .collect();
+            if members.len() > 2 && members.iter().any(|row| is_conversion_row(row)) {
+                return Err(Self::invalid_activity_data(
+                    "A conversion is written as a pair: its group holds its two rows only",
+                ));
+            }
+        }
+        let after = ConversionPairResolution::from_activities(&after_rows, timezone);
+        let must_pair = before
+            .pairs()
+            .iter()
+            .flat_map(|pair| [&pair.leaving.id, &pair.arriving.id])
+            .chain(created_conversions.iter())
+            .filter(|id| !deletes.contains(id));
+        for id in must_pair {
+            if after.pair_for_activity(id).is_none() {
+                let reason = after
+                    .invalid_reason(id)
+                    .unwrap_or("its other row is missing");
+                return Err(Self::invalid_activity_data(format!(
+                    "A conversion is written as a pair: {reason}"
+                )));
+            }
+        }
+        Ok(())
+    }
+
+    /// The import's conversion check (rules R7.5), one conversion at a time:
+    /// each refused row's offset in `rows`, with why. A conversion row without
+    /// a group is a conversion of its own. Errors other than a refusal pass.
+    fn refused_conversion_imports(&self, rows: &[NewActivity]) -> Result<Vec<(usize, String)>> {
+        let is_refusal =
+            |err: &Error| matches!(err, Error::Activity(ActivityError::InvalidData(_)));
+        match self.check_conversion_writes(rows, &[], &[]) {
+            Ok(()) => return Ok(Vec::new()),
+            Err(err) if !is_refusal(&err) => return Err(err),
+            Err(_) => {}
+        }
+        let timezone = self.configured_timezone();
+        let mut conversions: std::collections::BTreeMap<String, Vec<usize>> =
+            std::collections::BTreeMap::new();
+        for (offset, row) in rows.iter().enumerate() {
+            if !is_conversion_row(&Self::prospective_new_activity(row, offset, timezone)) {
+                continue;
+            }
+            let key = row
+                .source_group_id
+                .as_deref()
+                .map(str::trim)
+                .filter(|group| !group.is_empty())
+                .map(|group| format!("group:{group}"))
+                .unwrap_or_else(|| format!("row:{offset}"));
+            conversions.entry(key).or_default().push(offset);
+        }
+        let mut refused = Vec::new();
+        for offsets in conversions.values() {
+            let conversion: Vec<NewActivity> =
+                offsets.iter().map(|&offset| rows[offset].clone()).collect();
+            match self.check_conversion_writes(&conversion, &[], &[]) {
+                Ok(()) => {}
+                Err(err) if is_refusal(&err) => {
+                    let message = err.to_string();
+                    refused.extend(offsets.iter().map(|&offset| (offset, message.clone())));
+                }
+                Err(err) => return Err(err),
+            }
+        }
+        if refused.is_empty() {
+            // Refused only together: every conversion row carries the refusal.
+            if let Err(err) = self.check_conversion_writes(rows, &[], &[]) {
+                let message = err.to_string();
+                refused.extend(
+                    conversions
+                        .values()
+                        .flatten()
+                        .map(|&offset| (offset, message.clone())),
+                );
+                if refused.is_empty() {
+                    return Err(err);
+                }
+            }
+        }
+        refused.sort_by_key(|(offset, _)| *offset);
+        Ok(refused)
+    }
+
+    /// A prepared create as the row it will store, for the conversion check.
+    fn prospective_new_activity(create: &NewActivity, index: usize, timezone: Tz) -> Activity {
+        let activity_date = Self::prospective_activity_date(&create.activity_date, timezone);
+        Activity {
+            description: None,
+            id: create
+                .id
+                .clone()
+                .unwrap_or_else(|| format!("new-activity-{index}")),
+            account_id: create.account_id.clone(),
+            // An import may name an asset it has not resolved yet: its symbol
+            // and exchange stand for it, as one ticker on two exchanges is two
+            // assets.
+            asset_id: create.asset.as_ref().and_then(|asset| {
+                asset.id.clone().or_else(|| {
+                    let symbol = asset.symbol.as_deref()?;
+                    Some(match asset.exchange_mic.as_deref().map(str::trim) {
+                        Some(mic) if !mic.is_empty() => {
+                            format!("{symbol}@{}", canonicalize_exchange_mic(mic))
+                        }
+                        _ => symbol.to_string(),
+                    })
+                })
+            }),
+            activity_type: create.activity_type.clone(),
+            activity_type_override: None,
+            source_type: None,
+            subtype: create.subtype.clone(),
+            status: create.status.clone().unwrap_or_default(),
+            activity_date,
+            settlement_date: None,
+            quantity: create.quantity,
+            unit_price: create.unit_price,
+            amount: create.amount,
+            fee: create.fee,
+            tax: create.tax,
+            currency: create.currency.clone(),
+            fx_rate: create.fx_rate,
+            notes: None,
+            metadata: None,
+            source_system: create.source_system.clone(),
+            source_record_id: create.source_record_id.clone(),
+            source_group_id: create.source_group_id.clone(),
+            idempotency_key: None,
+            import_run_id: None,
+            is_user_modified: false,
+            needs_review: false,
+            created_at: activity_date,
+            updated_at: activity_date,
+        }
+    }
+
+    /// A prepared update over its stored row, for the conversion check: an
+    /// omitted field keeps the stored value.
+    fn prospective_updated_activity(
+        existing: &Activity,
+        update: &ActivityUpdate,
+        timezone: Tz,
+    ) -> Activity {
+        let mut row = existing.clone();
+        row.account_id = update.account_id.clone();
+        if let Some(asset) = &update.asset {
+            row.asset_id = asset.id.clone();
+        }
+        if !update
+            .activity_type
+            .eq_ignore_ascii_case(existing.effective_type())
+        {
+            row.activity_type = update.activity_type.clone();
+            row.activity_type_override = None;
+        }
+        match update.subtype.as_deref().map(str::trim) {
+            Some("") => row.subtype = None,
+            Some(subtype) => row.subtype = Some(subtype.to_string()),
+            None => {}
+        }
+        row.activity_date = Self::prospective_activity_date(&update.activity_date, timezone);
+        if let Some(quantity) = update.quantity {
+            row.quantity = quantity;
+        }
+        if let Some(fee) = update.fee {
+            row.fee = fee;
+        }
+        if let Some(tax) = update.tax {
+            row.tax = tax;
+        }
+        if let Some(status) = &update.status {
+            row.status = status.clone();
+        }
+        row
+    }
+
+    fn prospective_activity_date(activity_date: &str, timezone: Tz) -> DateTime<Utc> {
+        let activity_date = activity_date.trim();
+        if let Ok(day) = NaiveDate::parse_from_str(activity_date, "%Y-%m-%d") {
+            return calendar_day_instant(day, timezone);
+        }
+        DateTime::parse_from_rfc3339(activity_date)
+            .map(|instant| instant.with_timezone(&Utc))
+            .unwrap_or_else(|_| Utc::now())
     }
 
     fn require_internal_transfer_pair_for_activity(
@@ -1962,6 +3488,8 @@ impl ActivityService {
 
         vec![
             NewActivity {
+                payee: None,
+                description: request.description.clone(),
                 id: None,
                 account_id: request.from_account_id.clone(),
                 asset: None,
@@ -1986,6 +3514,8 @@ impl ActivityService {
                 import_run_id: None,
             },
             NewActivity {
+                payee: None,
+                description: request.description.clone(),
                 id: None,
                 account_id: request.to_account_id.clone(),
                 asset: None,
@@ -2041,6 +3571,8 @@ impl ActivityService {
         };
         let mut updates = vec![
             ActivityUpdate {
+                unlink_transfer_pair_id: None,
+                split_review: request.split_review.clone(),
                 id: pair.transfer_out.id.clone(),
                 account_id: request.from_account_id.clone(),
                 asset: None,
@@ -2055,7 +3587,8 @@ impl ActivityService {
                 amount: Some(Some(values.source_amount)),
                 status: None,
                 needs_review: None,
-                notes: request.notes.clone(),
+                notes: Some(request.notes.clone()),
+                description: None,
                 fx_rate: valuation_rate_patch(
                     &pair.transfer_out,
                     &request.from_account_id,
@@ -2064,6 +3597,8 @@ impl ActivityService {
                 metadata: metadata.clone(),
             },
             ActivityUpdate {
+                unlink_transfer_pair_id: None,
+                split_review: request.split_review.clone(),
                 id: pair.transfer_in.id.clone(),
                 account_id: request.to_account_id.clone(),
                 asset: None,
@@ -2078,7 +3613,8 @@ impl ActivityService {
                 amount: Some(Some(values.destination_amount)),
                 status: None,
                 needs_review: None,
-                notes: request.notes.clone(),
+                notes: Some(request.notes.clone()),
+                description: None,
                 fx_rate: valuation_rate_patch(
                     &pair.transfer_in,
                     &request.to_account_id,
@@ -2087,6 +3623,12 @@ impl ActivityService {
                 metadata,
             },
         ];
+        // Each leg keeps its own source's text: only the edited one is patched.
+        for update in &mut updates {
+            if request.edited_activity_id.as_deref() == Some(update.id.as_str()) {
+                update.description = request.description.clone();
+            }
+        }
         // A sourced form edits the selected record's details. Older callers
         // without a selection preserve both records. FX dates remain shared.
         if Self::transfer_pair_has_source_records(pair) {
@@ -2100,11 +3642,45 @@ impl ActivityService {
                     if request.from_account_id != request.to_account_id {
                         update.activity_date = leg.activity_date.to_rfc3339();
                     }
-                    update.notes = leg.notes.clone();
+                    update.notes = None;
                 }
             }
         }
         Ok(updates)
+    }
+
+    fn build_internal_pair_update_inputs(
+        &self,
+        request: &InternalTransferPairRequest,
+        pair_values: &InternalPairValues,
+    ) -> Result<(TransferPair, Vec<ActivityUpdate>)> {
+        let transfer_out_id = request
+            .transfer_out_id
+            .clone()
+            .ok_or_else(|| Self::invalid_activity_data("Transfer out id is required"))?;
+        let transfer_in_id = request
+            .transfer_in_id
+            .clone()
+            .ok_or_else(|| Self::invalid_activity_data("Transfer in id is required"))?;
+
+        let pair = self.require_internal_transfer_pair_for_activity(&transfer_out_id)?;
+        if pair.transfer_in.id != transfer_in_id {
+            return Err(Self::invalid_activity_data(
+                "Transfer legs do not belong to the same pair",
+            ));
+        }
+        if !Self::is_cash_transfer_pair(&pair) {
+            return Err(Self::invalid_activity_data(
+                "Pair save currently supports internal cash transfers only",
+            ));
+        }
+
+        let mut updates = self.build_internal_pair_updates(request, &pair, pair_values)?;
+        for update in &mut updates {
+            let existing = self.activity_repository.get_activity(&update.id)?;
+            self.hydrate_and_validate_update_against_existing(update, &existing)?;
+        }
+        Ok((pair, updates))
     }
 
     fn validate_internal_cash_pair_currency_update(
@@ -2112,6 +3688,9 @@ impl ActivityService {
         existing: &Activity,
         pair: &TransferPair,
     ) -> Result<()> {
+        if update.unlink_transfer_pair_id.is_some() {
+            return Ok(());
+        }
         if Self::is_cash_transfer_pair(pair)
             && (update.account_id != existing.account_id
                 || (!update.currency.is_empty() && update.currency != existing.currency)
@@ -2143,6 +3722,17 @@ impl ActivityService {
             return Ok(None);
         };
 
+        if let Some(counterpart_id) = &update.unlink_transfer_pair_id {
+            if counterpart_id != &counterpart.id {
+                return Err(Self::invalid_activity_data(
+                    "Transfer pair changed; refresh before editing",
+                ));
+            }
+            // Unlinking changes only link metadata on this leg. It must never
+            // enter financial preparation or projection (including type overrides).
+            return Ok(None);
+        }
+
         // Lifecycle fields are pair-level actions, but only deliberate
         // transitions travel: the grid echoes the primary's current status on
         // every save, and an ordinary edit must not disturb the counterpart's
@@ -2151,9 +3741,15 @@ impl ActivityService {
             .status
             .clone()
             .filter(|status| *status != existing.status);
+        // A voided counterpart counts toward nothing, so it leaves the review
+        // queue even when the primary was not in it.
         let review_transition = update
             .needs_review
-            .filter(|review| *review != existing.needs_review);
+            .filter(|review| *review != existing.needs_review)
+            .or_else(|| {
+                (status_transition == Some(ActivityStatus::Void) && counterpart.needs_review)
+                    .then_some(false)
+            });
         // Approving a pair must also post a Draft counterpart, or its
         // lifecycle guard would reject clearing the review flag alone.
         let counterpart_status = status_transition.or_else(|| {
@@ -2162,10 +3758,12 @@ impl ActivityService {
         });
 
         let mut counterpart_update = ActivityUpdate {
+            unlink_transfer_pair_id: None,
+            split_review: update.split_review.clone(),
             id: counterpart.id.clone(),
             account_id: counterpart.account_id.clone(),
             asset: Self::activity_asset_input(counterpart),
-            activity_type: counterpart.activity_type.clone(),
+            activity_type: counterpart.effective_type().to_string(),
             subtype: None,
             activity_date: update.activity_date.clone(),
             quantity: None,
@@ -2177,6 +3775,8 @@ impl ActivityService {
             status: counterpart_status,
             needs_review: review_transition,
             notes: update.notes.clone(),
+            // Each row keeps its own source's text.
+            description: None,
             fx_rate: None,
             metadata: None,
         };
@@ -2185,7 +3785,8 @@ impl ActivityService {
             if !Self::transfer_pair_shares_date(pair) {
                 counterpart_update.activity_date = counterpart.activity_date.to_rfc3339();
             }
-            counterpart_update.notes = counterpart.notes.clone();
+            // Omit notes so a newer edit to the untouched record survives.
+            counterpart_update.notes = None;
         }
 
         let Some(Some(amount)) = update.amount else {
@@ -2290,8 +3891,14 @@ impl ActivityService {
         activity: &ActivityImport,
         default_account_id: &str,
     ) -> Option<String> {
-        let date = Self::parse_import_date_for_idempotency(&activity.date)?;
         let account_id = activity.account_id.as_deref().unwrap_or(default_account_id);
+        if let Some(source_record_id) = activity.source_record_id() {
+            return Some(compute_source_record_idempotency_key(
+                account_id,
+                source_record_id,
+            ));
+        }
+        let date = Self::parse_import_date_for_idempotency(&activity.date)?;
 
         // Use UUID when the asset already exists in the DB (set during validation).
         // Falls back to symbol@mic for new assets, matching the apply-step convention.
@@ -2337,7 +3944,11 @@ impl ActivityService {
 
         Some(compute_idempotency_key(
             account_id,
-            &activity.activity_type,
+            &idempotency_activity_type(
+                &activity.activity_type,
+                activity.subtype.as_deref(),
+                activity.source_group_id.as_deref(),
+            ),
             &date,
             asset_id.as_deref(),
             quantity,
@@ -2348,7 +3959,11 @@ impl ActivityService {
             fee,
             currency,
             None,
-            activity.comment.as_deref(),
+            idempotency_text(
+                activity.payee.as_deref(),
+                activity.description.as_deref(),
+                activity.comment.as_deref(),
+            ),
         ))
     }
 
@@ -2358,6 +3973,7 @@ impl ActivityService {
         existing: &mut HashMap<String, String>,
     ) -> Result<()> {
         let mut keys_by_legacy_key: HashMap<String, HashSet<String>> = HashMap::new();
+        // A row with a source record ID is keyed by it, not by its values.
         for activity in activities {
             if !matches!(
                 activity.activity_type.as_str(),
@@ -2365,6 +3981,7 @@ impl ActivityService {
             ) || activity.amount.is_none()
                 || activity.quantity.is_none()
                 || activity.unit_price.is_none()
+                || activity.source_record_id().is_some()
             {
                 continue;
             }
@@ -2396,6 +4013,9 @@ impl ActivityService {
         let candidates =
             self.check_existing_duplicates(keys_by_legacy_key.keys().cloned().collect())?;
         let candidate_ids: Vec<String> = candidates.into_values().collect();
+        let payees = self
+            .activity_repository
+            .imported_payee_names(&candidate_ids)?;
         for stored in self
             .activity_repository
             .get_activities_by_ids(&candidate_ids)?
@@ -2410,12 +4030,441 @@ impl ActivityService {
             // The amount-less key is only a lookup hint, not proof of a duplicate.
             // Require the current stored fields, including final cash, to match.
             // This also avoids matching an edited row using its stale legacy key.
-            let current_key = compute_activity_idempotency_key(&stored);
+            let current_key = compute_activity_idempotency_key(
+                &stored,
+                payees.get(&stored.id).map(String::as_str),
+            );
             if requested_keys.contains(&current_key) {
                 existing.insert(current_key, stored.id);
             }
         }
         Ok(())
+    }
+
+    /// An import key names the asset by ID when the row carries one and by
+    /// symbol@mic otherwise. A trade imported symbol-only keeps the symbol key
+    /// after its asset is created, but the check step fills in the asset ID
+    /// once the asset exists, and the CSV import sends it. For each row whose
+    /// asset is known, also look up the key in the other form. Returns the
+    /// matches by row position, since symbol-only rows for different assets
+    /// can share a key.
+    fn find_other_asset_form_duplicates<'a>(
+        &self,
+        activities: impl Iterator<Item = (usize, &'a ActivityImport, Option<&'a str>)>,
+        existing: &HashMap<String, String>,
+    ) -> Result<HashMap<usize, String>> {
+        let mut rows_by_other_key: HashMap<String, Vec<(usize, &'a str)>> = HashMap::new();
+        for (position, activity, asset_id) in activities {
+            // A row with a source record ID is keyed by it, not by its asset.
+            if activity.source_record_id().is_some() {
+                continue;
+            }
+            let Some(asset_id) = asset_id.filter(|id| !id.trim().is_empty()) else {
+                continue;
+            };
+            let Some(account_id) = activity.account_id.as_deref() else {
+                continue;
+            };
+            let Some(key) = Self::build_import_idempotency_key(activity, account_id) else {
+                continue;
+            };
+            if existing.contains_key(&key) {
+                continue;
+            }
+            let mut other = activity.clone();
+            if activity.asset_id.is_some() {
+                // Fill a missing symbol or MIC from the asset, as the check
+                // step does.
+                if other.symbol.trim().is_empty() || other.exchange_mic.is_none() {
+                    self.hydrate_import_activity_from_asset_id(&mut other);
+                }
+                if other.symbol.trim().is_empty() {
+                    continue;
+                }
+                other.asset_id = None;
+            } else {
+                other.asset_id = Some(asset_id.to_string());
+            }
+            if let Some(other_key) = Self::build_import_idempotency_key(&other, account_id) {
+                rows_by_other_key
+                    .entry(other_key)
+                    .or_default()
+                    .push((position, asset_id));
+            }
+        }
+        if rows_by_other_key.is_empty() {
+            return Ok(HashMap::new());
+        }
+
+        let candidates =
+            self.check_existing_duplicates(rows_by_other_key.keys().cloned().collect())?;
+        let candidate_ids: Vec<String> = candidates.values().cloned().collect();
+        let stored_asset_ids: HashMap<String, Option<String>> = self
+            .activity_repository
+            .get_activities_by_ids(&candidate_ids)?
+            .into_iter()
+            .map(|stored| (stored.id, stored.asset_id))
+            .collect();
+        let mut duplicates = HashMap::new();
+        for (other_key, stored_id) in candidates {
+            let stored_asset_id = stored_asset_ids.get(&stored_id).and_then(Option::as_deref);
+            // A symbol key does not pin the asset, so require the stored row to
+            // hold the same one.
+            for (position, asset_id) in rows_by_other_key.get(&other_key).into_iter().flatten() {
+                if stored_asset_id == Some(*asset_id) {
+                    duplicates
+                        .entry(*position)
+                        .or_insert_with(|| stored_id.clone());
+                }
+            }
+        }
+        Ok(duplicates)
+    }
+
+    /// The stored activities that rows match other than by their exact key,
+    /// by row position. `existing` holds the exact-key matches and gains the
+    /// trades keyed before their cash was derived. The variants that read the
+    /// row's own values come first. The two text hints follow, each on rows
+    /// still unmatched and stored rows not yet taken: an import stored before
+    /// descriptions, then, weakest, an activity stored before its source sent
+    /// payees. Rows in `batch_copies` keep their match in the file. `rows`
+    /// must be in file order.
+    fn find_inexact_duplicates<'a>(
+        &self,
+        rows: &[KeyedImportRow<'a>],
+        existing: &mut HashMap<String, String>,
+        batch_copies: &HashMap<usize, usize>,
+    ) -> Result<HashMap<usize, String>> {
+        let as_tuple = |row: &KeyedImportRow<'a>| -> (usize, &'a ActivityImport, Option<&'a str>) {
+            (row.position, row.activity, row.asset_id)
+        };
+        self.add_legacy_import_duplicates(rows.iter().map(|row| row.activity), existing)?;
+        let existing = &*existing;
+        let mut duplicates =
+            self.find_other_asset_form_duplicates(rows.iter().map(as_tuple), existing)?;
+        // A row with a source record ID also matches by its values an
+        // activity imported before its source sent IDs.
+        duplicates
+            .extend(self.find_duplicates_imported_without_source_ids(rows.iter().map(as_tuple))?);
+        // The check and the import take a row's exact match first, so a row
+        // that has one takes no other stored row from the rows after it.
+        let matched_exactly: HashSet<usize> = rows
+            .iter()
+            .filter(|row| existing.contains_key(row.key))
+            .map(|row| row.position)
+            .collect();
+        duplicates.retain(|position, _| !matched_exactly.contains(position));
+
+        let unmatched = |duplicates: &HashMap<usize, String>| {
+            rows.iter()
+                .filter(|row| {
+                    !existing.contains_key(row.key)
+                        && !duplicates.contains_key(&row.position)
+                        && !batch_copies.contains_key(&row.position)
+                })
+                .map(as_tuple)
+                .collect::<Vec<_>>()
+        };
+        let claimed = |duplicates: &HashMap<usize, String>| -> HashSet<String> {
+            existing
+                .values()
+                .chain(duplicates.values())
+                .cloned()
+                .collect()
+        };
+        let before_descriptions = self.find_legacy_text_key_duplicates(
+            unmatched(&duplicates).into_iter(),
+            &claimed(&duplicates),
+        )?;
+        duplicates.extend(before_descriptions);
+        let before_payees = self.find_duplicates_stored_before_payees(
+            unmatched(&duplicates).into_iter(),
+            &claimed(&duplicates),
+        )?;
+        duplicates.extend(before_payees);
+        Ok(duplicates)
+    }
+
+    /// Rows sent with a payee that match, by the key they would have without
+    /// it, an activity stored before its source sent payees, by row position.
+    /// Such an activity keyed its description or notes alone, as the row's
+    /// exact key would without its payee, so any source counts, as it does
+    /// for exact keys, and the key is read in every form an exact key takes.
+    /// Stored rows in `claimed` are skipped, and each stored row absorbs at
+    /// most one row, the first in file order.
+    fn find_duplicates_stored_before_payees<'a>(
+        &self,
+        rows: impl Iterator<Item = (usize, &'a ActivityImport, Option<&'a str>)>,
+        claimed: &HashSet<String>,
+    ) -> Result<HashMap<usize, String>> {
+        let mut without_payees = Vec::new();
+        for (position, activity, asset_id) in rows {
+            let sent_payee = matches!(
+                idempotency_text(
+                    activity.payee.as_deref(),
+                    activity.description.as_deref(),
+                    activity.comment.as_deref(),
+                ),
+                IdempotencyText::Payee { .. }
+            );
+            if !sent_payee {
+                continue;
+            }
+            // Such a row may also predate the source's record IDs, so it was
+            // keyed by its values; a row stored with an ID matched exactly.
+            let mut without_payee = activity.clone();
+            without_payee.payee = None;
+            without_payee.source_record_id = None;
+            without_payees.push((position, without_payee, asset_id));
+        }
+        let found = self.find_duplicates_by_values(&without_payees)?;
+        let mut positions: Vec<usize> = found.keys().copied().collect();
+        positions.sort_unstable();
+        let mut taken = claimed.clone();
+        let mut duplicates = HashMap::new();
+        for position in positions {
+            let stored_id = &found[&position];
+            if taken.insert(stored_id.clone()) {
+                duplicates.insert(position, stored_id.clone());
+            }
+        }
+        Ok(duplicates)
+    }
+
+    /// Rows that match, through another of their texts, a CSV import stored
+    /// before activities had a description, by row position.
+    ///
+    /// Before that change an import hashed the one text column its mapping
+    /// picked: the first of a payee, description or notes column in the file,
+    /// or one named exactly "comment". The same file imported now keys on its
+    /// payee and description, so without this every such row would import
+    /// again as a duplicate. Each text the row does not key on by itself is
+    /// tried as a lookup hint: its payee, its description and its notes. A
+    /// mapped column with a blank cell (sent as "") is tried as no text, as
+    /// the old key hashed it:
+    ///
+    /// - only stored rows that `imported_before_description` names are
+    ///   eligible, so a row imported since is never matched this way;
+    /// - a hint counts only when the stored row still holds the row's values;
+    ///   the stored key it was found by already proves the imported text, so
+    ///   a note or description edited since does not hide it;
+    /// - stored rows in `claimed`, which exact keys and the other variants
+    ///   already matched, are skipped, and each stored row absorbs at most one
+    ///   row, the first in file order (`rows` must be in file order);
+    /// - each hint is also tried without its source record ID, in the other
+    ///   asset form and, for trades, without final cash, as those variants are;
+    /// - a row without an amount (a file with no amount column) was keyed
+    ///   without one, while its stored row holds the cash derived at import,
+    ///   so its current values are compared without the amount.
+    fn find_legacy_text_key_duplicates<'a>(
+        &self,
+        rows: impl Iterator<Item = (usize, &'a ActivityImport, Option<&'a str>)>,
+        claimed: &HashSet<String>,
+    ) -> Result<HashMap<usize, String>> {
+        struct Hint {
+            position: usize,
+            current_key: String,
+            lookup_keys: Vec<String>,
+            without_amount: bool,
+        }
+        let mut hints = Vec::new();
+        for (position, activity, asset_id) in rows {
+            let Some(account_id) = activity.account_id.as_deref() else {
+                continue;
+            };
+            let columns = [
+                activity.payee.as_deref(),
+                activity.description.as_deref(),
+                activity.comment.as_deref(),
+            ];
+            let single = match idempotency_text(columns[0], columns[1], columns[2]) {
+                IdempotencyText::Single(text) => Some(text.unwrap_or_default().trim()),
+                IdempotencyText::Payee { .. } => None,
+            };
+            let texts: Vec<&str> = columns
+                .into_iter()
+                .flatten()
+                .map(str::trim)
+                .filter(|text| Some(*text) != single)
+                .collect();
+            if texts.is_empty() {
+                continue;
+            }
+            let asset_id = asset_id.filter(|id| !id.trim().is_empty());
+            // The row as an import before the change keyed it: by one text,
+            // and by its values, since those imports sent no source IDs.
+            let mut values = activity.clone();
+            values.payee = None;
+            values.description = None;
+            values.comment = None;
+            values.source_record_id = None;
+            let mut forms = vec![values.clone()];
+            if let Some(asset_id) = asset_id {
+                let mut by_id = values.clone();
+                by_id.asset_id = Some(asset_id.to_string());
+                let mut by_symbol = values.clone();
+                if by_symbol.symbol.trim().is_empty() || by_symbol.exchange_mic.is_none() {
+                    by_symbol.asset_id = Some(asset_id.to_string());
+                    self.hydrate_import_activity_from_asset_id(&mut by_symbol);
+                }
+                by_symbol.asset_id = None;
+                forms.push(by_id);
+                if !by_symbol.symbol.trim().is_empty() {
+                    forms.push(by_symbol);
+                }
+            }
+            // A stored row's current key names its asset by ID. The stored key
+            // already proves the text it was imported with, so only values
+            // are compared: the user may have edited the description since.
+            let mut current = values;
+            if let Some(asset_id) = asset_id {
+                current.asset_id = Some(asset_id.to_string());
+            }
+            let Some(current_key) = Self::build_import_idempotency_key(&current, account_id) else {
+                continue;
+            };
+            let is_trade_with_cash = matches!(
+                activity.activity_type.as_str(),
+                ACTIVITY_TYPE_BUY | ACTIVITY_TYPE_SELL
+            ) && activity.amount.is_some()
+                && activity.quantity.is_some()
+                && activity.unit_price.is_some();
+            let mut lookup_keys = Vec::new();
+            for text in texts {
+                for form in &forms {
+                    let mut form = form.clone();
+                    form.comment = Some(text.to_string());
+                    lookup_keys.extend(Self::build_import_idempotency_key(&form, account_id));
+                    if is_trade_with_cash {
+                        form.amount = None;
+                        lookup_keys.extend(Self::build_import_idempotency_key(&form, account_id));
+                    }
+                }
+            }
+            lookup_keys.dedup();
+            hints.push(Hint {
+                position,
+                current_key,
+                lookup_keys,
+                without_amount: activity.amount.is_none(),
+            });
+        }
+        if hints.is_empty() {
+            return Ok(HashMap::new());
+        }
+
+        let all_keys: Vec<String> = hints
+            .iter()
+            .flat_map(|hint| hint.lookup_keys.iter().cloned())
+            .collect::<HashSet<_>>()
+            .into_iter()
+            .collect();
+        let candidates = self.check_existing_duplicates(all_keys)?;
+        let candidate_ids: Vec<String> = candidates
+            .values()
+            .filter(|id| !claimed.contains(*id))
+            .cloned()
+            .collect::<HashSet<_>>()
+            .into_iter()
+            .collect();
+        if candidate_ids.is_empty() {
+            return Ok(HashMap::new());
+        }
+        let eligible = self
+            .activity_repository
+            .imported_before_description(&candidate_ids)?;
+        let stored_rows: HashMap<String, Activity> = self
+            .activity_repository
+            .get_activities_by_ids(&candidate_ids)?
+            .into_iter()
+            .filter(|stored| eligible.contains(&stored.id))
+            .map(|stored| (stored.id.clone(), stored))
+            .collect();
+        let current_key = |stored: &Activity, without_amount: bool| {
+            let mut stored = stored.clone();
+            stored.notes = None;
+            stored.description = None;
+            if without_amount {
+                stored.amount = None;
+            }
+            compute_activity_idempotency_key(&stored, None)
+        };
+
+        hints.sort_by_key(|hint| hint.position);
+        let mut taken: HashSet<String> = HashSet::new();
+        let mut duplicates = HashMap::new();
+        for hint in hints {
+            let found = hint.lookup_keys.iter().find_map(|key| {
+                let stored_id = candidates.get(key)?;
+                let stored = stored_rows.get(stored_id)?;
+                (!taken.contains(stored_id)
+                    && current_key(stored, hint.without_amount) == hint.current_key)
+                    .then(|| stored_id.clone())
+            });
+            if let Some(stored_id) = found {
+                taken.insert(stored_id.clone());
+                duplicates.insert(hint.position, stored_id);
+            }
+        }
+        Ok(duplicates)
+    }
+
+    /// The stored activities that rows with a source record ID match by their
+    /// values, by row position. An activity imported before its source sent
+    /// IDs has no ID and is keyed by its values, so a row matches it the way
+    /// the row without its ID would. An activity imported with an ID is keyed
+    /// by the ID, so this never matches it.
+    fn find_duplicates_imported_without_source_ids<'a>(
+        &self,
+        activities: impl Iterator<Item = (usize, &'a ActivityImport, Option<&'a str>)>,
+    ) -> Result<HashMap<usize, String>> {
+        let rows: Vec<(usize, ActivityImport, Option<&str>)> = activities
+            .filter(|(_, activity, _)| activity.source_record_id().is_some())
+            .map(|(position, activity, asset_id)| {
+                let mut row = activity.clone();
+                row.source_record_id = None;
+                (position, row, asset_id)
+            })
+            .collect();
+        self.find_duplicates_by_values(&rows)
+    }
+
+    /// The stored activities that rows match by their keys in every form an
+    /// exact key takes, by row position: as built, in the other asset form,
+    /// and, for trades, keyed before their cash was derived. The variants
+    /// check the stored row before they count.
+    fn find_duplicates_by_values(
+        &self,
+        rows: &[(usize, ActivityImport, Option<&str>)],
+    ) -> Result<HashMap<usize, String>> {
+        let keys: Vec<(usize, String)> = rows
+            .iter()
+            .filter_map(|(position, row, _)| {
+                let account_id = row.account_id.as_deref()?;
+                Some((
+                    *position,
+                    Self::build_import_idempotency_key(row, account_id)?,
+                ))
+            })
+            .collect();
+        if keys.is_empty() {
+            return Ok(HashMap::new());
+        }
+
+        let unique_keys: HashSet<String> = keys.iter().map(|(_, key)| key.clone()).collect();
+        let mut existing = self.check_existing_duplicates(unique_keys.into_iter().collect())?;
+        self.add_legacy_import_duplicates(rows.iter().map(|(_, row, _)| row), &mut existing)?;
+        let mut duplicates = self.find_other_asset_form_duplicates(
+            rows.iter()
+                .map(|(position, row, asset_id)| (*position, row, *asset_id)),
+            &existing,
+        )?;
+        for (position, key) in keys {
+            if let Some(existing_id) = existing.get(&key) {
+                duplicates.insert(position, existing_id.clone());
+            }
+        }
+        Ok(duplicates)
     }
 
     fn add_activity_warning(activity: &mut ActivityImport, key: &str, message: &str) {
@@ -2424,6 +4473,72 @@ impl ActivityService {
         if !entry.iter().any(|m| m == message) {
             entry.push(message.to_string());
         }
+    }
+
+    /// The import's conversion check (rules R7.5), run by the import check on
+    /// the rows the import would insert: valid rows that are not duplicates,
+    /// unless forced. Their conversions are checked with the stored rows of
+    /// their groups, so a conversion the import would refuse, including a
+    /// conversion row whose other row is neither inserted nor stored, is
+    /// flagged on its rows here instead of failing the whole import.
+    fn flag_refused_conversion_imports(&self, rows: &mut [ActivityImport]) -> Result<()> {
+        let inserted: Vec<usize> = rows
+            .iter()
+            .enumerate()
+            .filter(|(_, row)| {
+                row.is_valid
+                    && row.errors.as_ref().is_none_or(HashMap::is_empty)
+                    && !Self::import_skips_as_duplicate(row)
+            })
+            .map(|(index, _)| index)
+            .collect();
+        let creates: Vec<NewActivity> = inserted
+            .iter()
+            .map(|&index| {
+                let mut create = NewActivity::from(rows[index].clone());
+                create.subtype = NewActivity::canonicalize_subtype_for_activity(
+                    &create.activity_type,
+                    create.subtype.as_deref(),
+                );
+                Self::normalize_new_activity_economic_signs(&mut create);
+                create
+            })
+            .collect();
+        let mut refused_keys = HashMap::new();
+        for (offset, message) in self.refused_conversion_imports(&creates)? {
+            let row = &mut rows[inserted[offset]];
+            if let Some(key) = Self::build_import_idempotency_key(
+                row,
+                row.account_id.as_deref().unwrap_or_default(),
+            ) {
+                refused_keys.insert(key, message.clone());
+            }
+            Self::add_activity_error(row, "general", &message);
+        }
+        // Removing a refused row makes its batch copies insertable on import.
+        for row in rows.iter_mut().filter(|row| {
+            row.is_valid
+                && row.errors.as_ref().is_none_or(HashMap::is_empty)
+                && row.duplicate_of_line_number.is_some()
+                && row.duplicate_of_id.is_none()
+        }) {
+            if let Some(message) = Self::build_import_idempotency_key(
+                row,
+                row.account_id.as_deref().unwrap_or_default(),
+            )
+            .and_then(|key| refused_keys.get(&key))
+            {
+                Self::add_activity_error(row, "general", message);
+            }
+        }
+        Ok(())
+    }
+
+    /// Whether the import skips a checked row as a duplicate: one stored or
+    /// earlier in the batch, and not forced.
+    fn import_skips_as_duplicate(row: &ActivityImport) -> bool {
+        !row.force_import
+            && (row.duplicate_of_id.is_some() || row.duplicate_of_line_number.is_some())
     }
 
     fn add_activity_error(activity: &mut ActivityImport, key: &str, message: &str) {
@@ -2490,6 +4605,7 @@ impl ActivityService {
             quote_mode: asset.quote_mode,
             quote_ccy: asset.quote_ccy.clone(),
             instrument_type: asset.instrument_type.clone(),
+            instrument_type_label: None,
             instrument_symbol: asset.instrument_symbol.clone(),
             instrument_exchange_mic: asset.instrument_exchange_mic.clone(),
             provider_config: asset.provider_config.clone(),
@@ -2503,11 +4619,11 @@ impl ActivityService {
     /// Resolves (symbol, currency, optional ISIN) keys to exchange MICs in batch.
     /// AssetService owns import asset resolution, including local DB matching and
     /// provider fallback; ActivityService only consumes the exchange result.
-    /// Returns a `ResolvedSymbolInfo` for each resolution key.
+    /// Returns the resolver's output for each resolution key.
     async fn resolve_symbols_batch(
         &self,
         resolution_keys: HashSet<SymbolResolutionKey>,
-    ) -> HashMap<SymbolResolutionKey, ResolvedSymbolInfo> {
+    ) -> HashMap<SymbolResolutionKey, crate::assets::AssetResolutionOutput> {
         if resolution_keys.is_empty() {
             return HashMap::new();
         }
@@ -2535,6 +4651,7 @@ impl ActivityService {
                     asset_id: None,
                     provider_id: None,
                     provider_symbol: None,
+                    name: None,
                 }
             })
             .collect();
@@ -2549,39 +4666,44 @@ impl ActivityService {
 
         outputs
             .into_iter()
-            .filter_map(|output| {
-                key_by_input.remove(&output.key).map(|key| {
-                    (
-                        key,
-                        ResolvedSymbolInfo {
-                            exchange_mic: output.exchange_mic,
-                        },
-                    )
-                })
-            })
+            .filter_map(|output| key_by_input.remove(&output.key).map(|key| (key, output)))
             .collect()
     }
 
-    /// Convenience wrapper: resolves symbols using a single currency for all.
-    /// Used by callers where per-activity currency isn't available (broker sync, prepare).
-    /// Returns only exchange MIC (name not needed for those callers).
-    async fn resolve_symbols_batch_single_currency(
-        &self,
-        symbols: HashSet<String>,
-        currency: &str,
-    ) -> HashMap<String, Option<String>> {
-        let pairs: HashSet<(String, String)> = symbols
-            .into_iter()
-            .map(|s| (s, currency.to_string()))
+    /// Upper-case tickers broker sync doesn't search a listing for: an equity
+    /// has no exchange and no asset of that ticker is on a listing, however the
+    /// asset is priced. The user cleared the exchange or none was ever known,
+    /// and a search can file a private fund such as Fidelity's `OAA1` under an
+    /// unrelated company's listing.
+    fn tickers_kept_without_exchange(assets: &[Asset]) -> HashSet<String> {
+        let ticker = |asset: &Asset| {
+            asset
+                .instrument_symbol
+                .as_deref()
+                .map(|symbol| symbol.trim().to_uppercase())
+                .filter(|symbol| !symbol.is_empty())
+        };
+        let has_exchange = |asset: &Asset| {
+            asset
+                .instrument_exchange_mic
+                .as_deref()
+                .is_some_and(|mic| !mic.trim().is_empty())
+        };
+        let equities: Vec<&Asset> = assets
+            .iter()
+            .filter(|asset| asset.instrument_type == Some(InstrumentType::Equity))
             .collect();
-        let resolution_keys: HashSet<SymbolResolutionKey> = pairs
-            .into_iter()
-            .map(|(symbol, currency)| (symbol, currency, None))
+        let listed: HashSet<String> = equities
+            .iter()
+            .copied()
+            .filter(|asset| has_exchange(asset))
+            .filter_map(ticker)
             .collect();
-        self.resolve_symbols_batch(resolution_keys)
-            .await
+        equities
             .into_iter()
-            .map(|((sym, _, _), info)| (sym, info.exchange_mic))
+            .filter(|asset| !has_exchange(asset))
+            .filter_map(ticker)
+            .filter(|symbol| !listed.contains(symbol))
             .collect()
     }
 
@@ -2658,8 +4780,8 @@ impl ActivityService {
     }
 
     /// Parses CSV content with the given configuration.
-    pub fn parse_csv(&self, content: &[u8], config: &ParseConfig) -> Result<ParsedCsvResult> {
-        csv_parser::parse_csv(content, config)
+    pub fn parse_statement(&self, content: &[u8], config: &ParseConfig) -> Result<ParsedStatement> {
+        csv_parser::parse_statement(content, config)
     }
 }
 
@@ -2669,8 +4791,8 @@ impl ActivityService {
     const METADATA_CONTRACT_MULTIPLIER: &'static str = "contract_multiplier";
 
     /// The creation-time multiplier seed an activity may carry. Read ONLY when
-    /// this row creates its asset; the asset owns the multiplier from then on,
-    /// so nothing downstream consults this.
+    /// this row creates its asset or prices an unresolved replacement; an
+    /// existing asset's own multiplier takes precedence.
     fn custom_option_multiplier(activity_metadata: Option<&str>) -> Option<Decimal> {
         activity_metadata
             .and_then(|m| serde_json::from_str::<serde_json::Value>(m).ok())
@@ -2697,6 +4819,62 @@ impl ActivityService {
         };
         merged.extend(patch_map);
         serde_json::Value::Object(merged).to_string()
+    }
+
+    /// Whether a metadata patch changes or explicitly clears the stored lines.
+    fn sends_new_charges(patch: &str, existing: Option<&serde_json::Value>) -> bool {
+        let Ok(serde_json::Value::Object(patch_map)) = serde_json::from_str(patch) else {
+            return false;
+        };
+        let Some(sent) = patch_map.get(CHARGES_METADATA_KEY) else {
+            return false;
+        };
+        let stored = existing
+            .and_then(|metadata| metadata.get(CHARGES_METADATA_KEY))
+            .unwrap_or(&serde_json::Value::Null);
+        sent.is_null() || sent.as_array().is_some_and(Vec::is_empty) || sent != stored
+    }
+
+    /// Keeps an update's fee and tax lines consistent with its totals. Lines
+    /// it sends must add up to the totals it leaves (checked and converted
+    /// from a minor unit like the totals). An update that changes a total
+    /// without sending lines drops the stored ones instead of leaving them
+    /// stale.
+    fn reconcile_update_charges(
+        activity: &mut ActivityUpdate,
+        existing: &Activity,
+        charges_sent: bool,
+    ) -> Result<()> {
+        let currency = activity.currency.trim().to_string();
+        let stored_total = |patch: Option<Option<Decimal>>, existing: Option<Decimal>| match patch {
+            Some(value) => value.map(|value| normalize_amount(value.abs(), &currency).0),
+            None => existing,
+        };
+        let fee = stored_total(activity.fee, existing.fee);
+        let tax = stored_total(activity.tax, existing.tax);
+
+        if charges_sent {
+            activity.metadata = normalize_charges(activity.metadata.take(), &currency, fee, tax)?;
+            return Ok(());
+        }
+
+        let unchanged = |total: Option<Decimal>, existing: Option<Decimal>| {
+            total.unwrap_or(Decimal::ZERO) == existing.unwrap_or(Decimal::ZERO)
+        };
+        if unchanged(fee, existing.fee) && unchanged(tax, existing.tax) {
+            return Ok(());
+        }
+        let metadata = match activity.metadata.as_deref() {
+            Some(merged) => without_charges(merged),
+            None => existing
+                .metadata
+                .as_ref()
+                .and_then(|stored| without_charges(&stored.to_string())),
+        };
+        if metadata.is_some() {
+            activity.metadata = metadata;
+        }
+        Ok(())
     }
 
     /// New activities never start as loan payments; linking tags them afterwards.
@@ -2774,12 +4952,7 @@ impl ActivityService {
         }
 
         // 5. Common crypto symbols heuristic (no MIC, bare symbol like BTC, ETH)
-        let common_crypto = [
-            "BTC", "ETH", "XRP", "LTC", "BCH", "ADA", "DOT", "LINK", "XLM", "DOGE", "UNI", "SOL",
-            "AVAX", "MATIC", "ATOM", "ALGO", "VET", "FIL", "TRX", "ETC", "XMR", "AAVE", "MKR",
-            "COMP", "SNX", "YFI", "SUSHI", "CRV",
-        ];
-        if common_crypto.contains(&upper_symbol.as_str()) {
+        if crate::fx::is_crypto_currency(&upper_symbol) {
             return (AssetKind::Investment, Some(InstrumentType::Crypto));
         }
 
@@ -2865,6 +5038,63 @@ impl ActivityService {
         }
     }
 
+    /// The symbol and MIC a submitted asset is looked up by, from the payload
+    /// and a venue suffix only (no live lookup for user save paths): a crypto
+    /// pair keeps its base, an OCC symbol is normalized, and crypto and FX
+    /// take no MIC.
+    fn submitted_lookup_identity(
+        symbol: Option<&str>,
+        exchange_mic: Option<String>,
+        instrument_type: Option<&InstrumentType>,
+    ) -> (Option<String>, Option<String>) {
+        // A supplied MIC decides whether a trailing `.X` is a venue or part of the
+        // ticker: `ZAAA.F` on Cboe Canada is a hedged unit class, not a Frankfurt
+        // listing. See `parse_symbol_with_known_exchange`.
+        let (base_symbol, suffix_mic) = symbol
+            .map(|sym| parse_symbol_with_known_exchange(sym, exchange_mic.as_deref()))
+            .unwrap_or(("", None));
+        let exchange_mic = if matches!(
+            instrument_type,
+            Some(InstrumentType::Crypto | InstrumentType::Fx)
+        ) {
+            None
+        } else {
+            exchange_mic.or_else(|| suffix_mic.map(|mic| mic.to_string()))
+        };
+        let normalized_symbol = if base_symbol.is_empty() {
+            None
+        } else if instrument_type == Some(&InstrumentType::Crypto) {
+            Some(
+                parse_crypto_pair_symbol(base_symbol)
+                    .map(|(base, _)| base)
+                    .unwrap_or_else(|| base_symbol.to_string()),
+            )
+        } else if instrument_type == Some(&InstrumentType::Option) {
+            Some(
+                crate::utils::occ_symbol::normalize_option_symbol(base_symbol)
+                    .unwrap_or_else(|| base_symbol.to_string()),
+            )
+        } else {
+            Some(base_symbol.to_string())
+        };
+        (normalized_symbol, exchange_mic)
+    }
+
+    /// The quote currency a submitted asset names: a crypto pair's own quote
+    /// (`BTC-EUR`) wins, as it does when the asset is created; otherwise the
+    /// submitted quote currency.
+    fn submitted_quote_ccy(
+        symbol: Option<&str>,
+        instrument_type: Option<&InstrumentType>,
+        quote_ccy_input: Option<&str>,
+    ) -> Option<String> {
+        symbol
+            .filter(|_| instrument_type == Some(&InstrumentType::Crypto))
+            .and_then(parse_crypto_pair_symbol)
+            .map(|(_, quote)| quote)
+            .or_else(|| quote_ccy_input.map(str::to_string))
+    }
+
     fn resolved_submitted_asset_id(
         &self,
         submitted_asset_id: Option<&str>,
@@ -2916,7 +5146,18 @@ impl ActivityService {
         instrument_type: Option<&InstrumentType>,
         quote_ccy: Option<&str>,
     ) -> Option<String> {
-        let assets = self.asset_service.get_assets().unwrap_or_default();
+        let stored = StoredAssetIndex::new(self.asset_service.get_assets().unwrap_or_default());
+        Self::find_stored_asset_id(&stored, symbol, exchange_mic, instrument_type, quote_ccy)
+    }
+
+    /// `find_existing_asset_id` over assets already read.
+    fn find_stored_asset_id(
+        stored: &StoredAssetIndex,
+        symbol: &str,
+        exchange_mic: Option<&str>,
+        instrument_type: Option<&InstrumentType>,
+        quote_ccy: Option<&str>,
+    ) -> Option<String> {
         let upper_symbol = symbol.to_uppercase();
         let expected_key = instrument_type.and_then(|itype| match itype {
             InstrumentType::Crypto | InstrumentType::Fx => quote_ccy.and_then(|ccy| {
@@ -2972,18 +5213,15 @@ impl ActivityService {
 
         if let Some(ref key) = expected_key {
             // Pass 1: exact instrument key match
-            for asset in &assets {
-                if asset.instrument_key.as_deref() == Some(key) {
-                    return Some(asset.id.clone());
-                }
+            if let Some(asset) = stored.with_instrument_key(key) {
+                return Some(asset.id.clone());
             }
             // Pass 2: fallback for legacy misclassified options
-            if let Some(ref fallback) = fallback_equity_key {
-                for asset in &assets {
-                    if asset.instrument_key.as_deref() == Some(fallback.as_str()) {
-                        return Some(asset.id.clone());
-                    }
-                }
+            if let Some(asset) = fallback_equity_key
+                .as_deref()
+                .and_then(|fallback| stored.with_instrument_key(fallback))
+            {
+                return Some(asset.id.clone());
             }
         }
 
@@ -2995,12 +5233,15 @@ impl ActivityService {
                 InstrumentType::Bond,
                 quote_ccy.unwrap_or("USD").to_string(),
             )];
-            if let Some(id) = resolve_bond_aliases(&specs, &assets)[0].asset_id.clone() {
+            if let Some(id) = resolve_bond_aliases(&specs, &stored.assets)[0]
+                .asset_id
+                .clone()
+            {
                 return Some(id);
             }
         }
 
-        for asset in &assets {
+        for asset in stored.with_symbol(symbol) {
             if let (Some(ref a_symbol), Some(ref a_type)) =
                 (&asset.instrument_symbol, &asset.instrument_type)
             {
@@ -3035,6 +5276,7 @@ impl ActivityService {
     async fn prepare_new_activity(&self, mut activity: NewActivity) -> Result<NewActivity> {
         activity.activity_date =
             self.validate_and_normalize_activity_date(&activity.activity_date)?;
+        Self::trim_source_group_id(&mut activity);
         activity.metadata = Self::without_loan_payment_tag(activity.metadata.take());
         activity.subtype = NewActivity::canonicalize_subtype_for_activity(
             &activity.activity_type,
@@ -3092,8 +5334,14 @@ impl ActivityService {
             .as_ref()
             .map(Self::kind_from_instrument_type)
             .or_else(|| inferred.as_ref().map(|(kind, _)| kind.clone()));
+        // Refused before any asset is created for the activity.
+        Self::refuse_alternative_kind(effective_kind.as_ref())?;
 
-        // Normalize symbol + MIC using payload/suffix only (no live lookup for user save paths).
+        let quote_ccy_input = Self::submitted_quote_ccy(
+            symbol.as_deref(),
+            effective_instrument_type.as_ref(),
+            quote_ccy_input.as_deref(),
+        );
         let is_crypto = effective_instrument_type.as_ref() == Some(&InstrumentType::Crypto);
         let is_option = effective_instrument_type.as_ref() == Some(&InstrumentType::Option);
         let is_non_security_instrument = matches!(
@@ -3184,14 +5432,7 @@ impl ActivityService {
         // Use pair quote for crypto/FX; otherwise resolve from payload and existing data:
         // explicit input -> existing asset -> MIC fallback -> activity/account.
         let mut quote_ccy_for_asset = quote_ccy_input.clone();
-        let asset_currency = if is_crypto {
-            symbol
-                .as_deref()
-                .and_then(parse_crypto_pair_symbol)
-                .map(|(_, quote)| quote)
-                .or_else(|| quote_ccy_input.clone())
-                .unwrap_or_else(|| currency.clone())
-        } else if is_non_security_instrument {
+        let asset_currency = if is_non_security_instrument {
             quote_ccy_input.clone().unwrap_or(currency.clone())
         } else {
             let existing_asset_quote_ccy = self
@@ -3266,6 +5507,7 @@ impl ActivityService {
                     instrument_exchange_mic: exchange_mic.clone(),
                     instrument_symbol: Some(normalized_symbol.clone()),
                     instrument_type: effective_instrument_type.clone(),
+                    instrument_type_label: None,
                     display_code: Some(normalized_symbol.clone()),
                     requested_quote_ccy: quote_ccy_for_asset.clone(),
                     provider_config: None,
@@ -3314,6 +5556,7 @@ impl ActivityService {
         // Facts the final-amount boundary needs from the resolved asset,
         // captured while it is in scope so it is fetched exactly once.
         let mut resolved_asset_multiplier: Option<Decimal> = None;
+        let mut resolved_asset_is_crypto = false;
 
         // Process asset if asset_id is resolved
         if let Some(ref asset_id) = resolved_asset_id {
@@ -3324,6 +5567,7 @@ impl ActivityService {
                 instrument_exchange_mic: exchange_mic.clone(),
                 instrument_symbol: canonical_symbol.clone(),
                 instrument_type: effective_instrument_type.clone(),
+                instrument_type_label: None,
                 display_code: canonical_symbol,
                 requested_quote_ccy: quote_ccy_for_asset.clone(),
                 provider_config: None,
@@ -3343,6 +5587,9 @@ impl ActivityService {
                     )
                     .await?
             };
+            // An existing alternative asset, picked by ID or matched by symbol,
+            // is refused before the activity writes anything to it.
+            Self::refuse_alternative_kind(Some(&asset.kind))?;
 
             // Update asset quote mode if specified (for existing assets that need mode change)
             if let Some(ref mode) = quote_mode {
@@ -3357,6 +5604,7 @@ impl ActivityService {
             }
 
             resolved_asset_multiplier = Some(asset.contract_multiplier());
+            resolved_asset_is_crypto = asset.instrument_type == Some(InstrumentType::Crypto);
 
             // Create a quote from the activity price as a fallback, but only
             // for MANUAL-mode assets. For MARKET-mode assets the unit price is
@@ -3417,6 +5665,7 @@ impl ActivityService {
         activity.fee = activity.fee.map(|v| v.abs());
 
         // Normalize minor currency units (e.g., GBp -> GBP) and convert amounts
+        let charges_currency = activity.currency.clone();
         if get_normalization_rule(&activity.currency).is_some() {
             let input_currency = activity.currency.clone();
             let mut normalized_currency = activity.currency.clone();
@@ -3444,16 +5693,24 @@ impl ActivityService {
             }
             activity.currency = normalized_currency;
         }
+        activity.metadata = normalize_charges(
+            activity.metadata.take(),
+            &charges_currency,
+            activity.fee,
+            activity.tax,
+        )?;
 
         // The asset owns the contract multiplier. Activity metadata only
         // seeds a brand-new asset (see the ensure/create branch above), and
         // that seed is already reflected here because the asset is resolved
         // or created before these facts are read.
         let unit_multiplier = resolved_asset_multiplier.unwrap_or(Decimal::ONE);
+        let cash_scale = Self::derived_cash_scale(&activity.currency, resolved_asset_is_crypto);
         Self::ensure_new_activity_final_amount(
             &mut activity,
             resolved_asset_id.as_deref(),
             unit_multiplier,
+            cash_scale,
             true,
         );
         Self::validate_new_activity_final_amount(&activity, resolved_asset_id.as_deref())?;
@@ -3467,6 +5724,9 @@ impl ActivityService {
             .filter(|value| !value.is_empty())
             .map(str::to_string);
 
+        // An activity sent with a payee also matches, by the keys it would
+        // have without it, one stored before its source sent payees.
+        let mut keys_without_payee = Vec::new();
         if let Some(key) = explicit_idempotency_key {
             activity.idempotency_key = Some(key);
         } else if let Ok(date) = DateTime::parse_from_rfc3339(&activity.activity_date)
@@ -3476,27 +5736,58 @@ impl ActivityService {
                     .map(|d| Utc.from_utc_datetime(&d.and_hms_opt(0, 0, 0).unwrap_or_default()))
             })
         {
-            let key = compute_idempotency_key(
-                &activity.account_id,
-                &activity.activity_type,
-                &date,
-                activity.get_symbol_id(),
-                activity.quantity,
-                activity.unit_price,
-                activity.amount,
-                activity.fee,
-                &activity.currency,
-                activity.source_record_id.as_deref(),
+            let key_for = |source_record_id: Option<&str>, text| {
+                compute_idempotency_key(
+                    &activity.account_id,
+                    &idempotency_activity_type(
+                        &activity.activity_type,
+                        activity.subtype.as_deref(),
+                        activity.source_group_id.as_deref(),
+                    ),
+                    &date,
+                    activity.get_symbol_id(),
+                    activity.quantity,
+                    activity.unit_price,
+                    activity.amount,
+                    activity.fee,
+                    &activity.currency,
+                    source_record_id,
+                    text,
+                )
+            };
+            let text = idempotency_text(
+                activity.payee.as_deref(),
+                activity.description.as_deref(),
                 activity.notes.as_deref(),
             );
+            if matches!(text, IdempotencyText::Payee { .. }) {
+                let without_payee = || {
+                    idempotency_text(
+                        None,
+                        activity.description.as_deref(),
+                        activity.notes.as_deref(),
+                    )
+                };
+                // Such an activity was keyed with its record ID, or, from
+                // before the source sent record IDs, by its values alone.
+                if activity.source_record_id.is_some() {
+                    keys_without_payee.push(key_for(
+                        activity.source_record_id.as_deref(),
+                        without_payee(),
+                    ));
+                }
+                keys_without_payee.push(key_for(None, without_payee()));
+            }
+            let key = key_for(activity.source_record_id.as_deref(), text);
             activity.idempotency_key = Some(key);
         }
 
         if let Some(key) = activity.idempotency_key.as_ref() {
-            let existing = self
-                .activity_repository
-                .check_existing_duplicates(std::slice::from_ref(key))?;
-            if let Some(existing_activity_id) = existing.get(key) {
+            let keys: Vec<String> = std::iter::once(key.clone())
+                .chain(keys_without_payee)
+                .collect();
+            let existing = self.activity_repository.check_existing_duplicates(&keys)?;
+            if let Some(existing_activity_id) = keys.iter().find_map(|key| existing.get(key)) {
                 return Err(Self::duplicate_activity_error(Some(existing_activity_id)));
             }
         }
@@ -3547,7 +5838,13 @@ impl ActivityService {
 
     /// Stores values unsigned (the type sets the direction) and converts
     /// minor-unit currencies such as GBp to their major unit.
-    fn normalize_update_values(activity: &mut ActivityUpdate) {
+    fn normalize_update_values(activity: &mut ActivityUpdate, existing: &Activity) -> Result<()> {
+        // Whole-blob writers echo stored lines; only different or cleared lines count as sent.
+        let charges_sent = activity
+            .metadata
+            .as_deref()
+            .is_some_and(|patch| Self::sends_new_charges(patch, existing.metadata.as_ref()));
+        Self::reconcile_update_charges(activity, existing, charges_sent)?;
         activity.quantity = activity.quantity.map(|v| v.map(|d| d.abs()));
         activity.unit_price = activity.unit_price.map(|v| v.map(|d| d.abs()));
         activity.amount = activity.amount.map(|v| v.map(|d| d.abs()));
@@ -3581,6 +5878,7 @@ impl ActivityService {
             }
             activity.currency = normalized_currency;
         }
+        Ok(())
     }
 
     /// What `prepare_update_activity` makes of `activity`, without its writes
@@ -3615,7 +5913,7 @@ impl ActivityService {
                 None => self.resolve_activity_currency("", None, &account_currency),
             };
         }
-        Self::normalize_update_values(&mut activity);
+        Self::normalize_update_values(&mut activity, &existing)?;
         activity.validate()?;
         let activity_date = Self::parse_activity_timestamp_utc(&activity.activity_date)
             .ok_or_else(|| Self::invalid_activity_data("Invalid activity date"))?;
@@ -3630,6 +5928,7 @@ impl ActivityService {
     async fn prepare_update_activity(
         &self,
         mut activity: ActivityUpdate,
+        existing: &Activity,
     ) -> Result<ActivityUpdate> {
         let account_currency = self.validate_update_request(&mut activity)?;
         let currency = resolve_currency(&[&activity.currency, &account_currency]);
@@ -3667,42 +5966,23 @@ impl ActivityService {
             .as_ref()
             .map(Self::kind_from_instrument_type)
             .or_else(|| inferred.as_ref().map(|(kind, _)| kind.clone()));
+        // Refused before any asset is created for the activity.
+        Self::refuse_alternative_kind(effective_kind.as_ref())?;
 
-        // Normalize symbol + MIC using payload/suffix only (no live lookup for user save paths).
-        let is_crypto = effective_instrument_type.as_ref() == Some(&InstrumentType::Crypto);
+        let quote_ccy_input = Self::submitted_quote_ccy(
+            symbol.as_deref(),
+            effective_instrument_type.as_ref(),
+            quote_ccy_input.as_deref(),
+        );
         let is_non_security_instrument = matches!(
             effective_instrument_type.as_ref(),
             Some(InstrumentType::Crypto | InstrumentType::Fx)
         );
-        // A supplied MIC decides whether a trailing `.X` is a venue or part of the
-        // ticker: `ZAAA.F` on Cboe Canada is a hedged unit class, not a Frankfurt
-        // listing. See `parse_symbol_with_known_exchange`.
-        let (base_symbol, suffix_mic) = symbol
-            .as_deref()
-            .map(|sym| parse_symbol_with_known_exchange(sym, exchange_mic.as_deref()))
-            .unwrap_or(("", None));
-        let exchange_mic = if is_non_security_instrument {
-            None
-        } else {
-            exchange_mic.or_else(|| suffix_mic.map(|mic| mic.to_string()))
-        };
-        let is_option = effective_instrument_type.as_ref() == Some(&InstrumentType::Option);
-        let normalized_symbol_for_lookup = if base_symbol.is_empty() {
-            None
-        } else if is_crypto {
-            Some(
-                parse_crypto_pair_symbol(base_symbol)
-                    .map(|(base, _)| base)
-                    .unwrap_or_else(|| base_symbol.to_string()),
-            )
-        } else if is_option {
-            Some(
-                crate::utils::occ_symbol::normalize_option_symbol(base_symbol)
-                    .unwrap_or_else(|| base_symbol.to_string()),
-            )
-        } else {
-            Some(base_symbol.to_string())
-        };
+        let (normalized_symbol_for_lookup, exchange_mic) = Self::submitted_lookup_identity(
+            symbol.as_deref(),
+            exchange_mic,
+            effective_instrument_type.as_ref(),
+        );
         let submitted_asset_id = self.resolved_submitted_asset_id(
             activity.get_symbol_id(),
             normalized_symbol_for_lookup.as_deref(),
@@ -3754,15 +6034,11 @@ impl ActivityService {
 
         let quote_lookup_symbol = normalized_symbol_for_lookup.clone().unwrap_or_default();
         let mut quote_ccy_for_asset = quote_ccy_input.clone();
-        let asset_currency = if is_crypto {
-            symbol
-                .as_deref()
-                .and_then(parse_crypto_pair_symbol)
-                .map(|(_, quote)| quote)
-                .or_else(|| quote_ccy_input.clone())
+        let asset_currency = if is_non_security_instrument {
+            quote_ccy_input
+                .clone()
+                .or_else(|| self.existing_asset_quote_ccy_by_id(submitted_asset_id.as_deref()))
                 .unwrap_or_else(|| currency.clone())
-        } else if is_non_security_instrument {
-            quote_ccy_input.clone().unwrap_or(currency.clone())
         } else {
             let existing_asset_quote_ccy = self
                 .existing_asset_quote_ccy_by_id(submitted_asset_id.as_deref())
@@ -3828,6 +6104,7 @@ impl ActivityService {
                     instrument_exchange_mic: exchange_mic.clone(),
                     instrument_symbol: Some(normalized_symbol.clone()),
                     instrument_type: effective_instrument_type.clone(),
+                    instrument_type_label: None,
                     display_code: Some(normalized_symbol.clone()),
                     requested_quote_ccy: quote_ccy_for_asset.clone(),
                     provider_config: None,
@@ -3881,6 +6158,7 @@ impl ActivityService {
                 instrument_exchange_mic: exchange_mic.clone(),
                 instrument_symbol: canonical_symbol.clone(),
                 instrument_type: effective_instrument_type.clone(),
+                instrument_type_label: None,
                 display_code: canonical_symbol,
                 requested_quote_ccy: quote_ccy_for_asset.clone(),
                 provider_config: None,
@@ -3900,6 +6178,9 @@ impl ActivityService {
                     )
                     .await?
             };
+            // An existing alternative asset, picked by ID or matched by symbol,
+            // is refused before the activity writes anything to it.
+            Self::refuse_alternative_kind(Some(&asset.kind))?;
 
             // Update asset quote mode if specified
             if let Some(ref mode) = quote_mode {
@@ -3962,7 +6243,7 @@ impl ActivityService {
             }
         }
 
-        Self::normalize_update_values(&mut activity);
+        Self::normalize_update_values(&mut activity, existing)?;
 
         Ok(activity)
     }
@@ -3973,6 +6254,7 @@ impl ActivityService {
         &self,
         activity: &NewActivity,
         account: &Account,
+        stored: &StoredAssetIndex,
         symbol_mic_cache: &HashMap<String, Option<String>>,
         mode: PreparationMode,
         quote_ccy_cache: &mut QuoteCcyCache,
@@ -4029,6 +6311,7 @@ impl ActivityService {
                             instrument_symbol: None,
                             instrument_exchange_mic: None,
                             instrument_type: None,
+                            broker_instrument_subtype: None,
                             quote_ccy: currency,
                             requested_quote_ccy: quote_ccy_input.clone(),
                             kind: AssetKind::Investment,
@@ -4133,7 +6416,11 @@ impl ActivityService {
                 _ => None,
             });
 
-        // Crypto/FX assets don't have exchange MICs — clear any that leaked from frontend/suffix
+        let quote_ccy_input = Self::submitted_quote_ccy(
+            Some(base_symbol),
+            instrument_type.as_ref(),
+            quote_ccy_input.as_deref(),
+        );
         let is_crypto = instrument_type.as_ref() == Some(&InstrumentType::Crypto);
         let is_non_security = matches!(
             instrument_type.as_ref(),
@@ -4179,25 +6466,25 @@ impl ActivityService {
         // For crypto, use the quote currency from the pair if available
         let mut quote_ccy_for_asset = quote_ccy_input.clone();
         let asset_currency = if is_crypto {
-            parse_crypto_pair_symbol(base_symbol)
-                .map(|(_, quote)| quote)
-                .or_else(|| quote_ccy_input.clone())
-                .unwrap_or_else(|| currency.clone())
+            quote_ccy_input.clone().unwrap_or_else(|| currency.clone())
         } else {
             let existing_asset_quote_ccy = self
                 .existing_asset_quote_ccy_by_id(submitted_asset_id.as_deref())
                 .or_else(|| {
-                    self.asset_service.existing_quote_ccy_by_symbol(
+                    crate::assets::existing_quote_ccy_among(
+                        stored.with_symbol(&normalized_symbol),
                         normalized_symbol.as_str(),
                         exchange_mic.as_deref(),
                         instrument_type.as_ref(),
                     )
                 });
+            // Options take the broker's currency: a provider quote for each
+            // contract is slow, and fails once the contract has expired.
             let allow_provider_lookup = allow_live_resolution
                 && quote_mode != Some(QuoteMode::Manual)
                 && !matches!(
                     instrument_type.as_ref(),
-                    Some(InstrumentType::Crypto | InstrumentType::Fx)
+                    Some(InstrumentType::Crypto | InstrumentType::Fx | InstrumentType::Option)
                 );
             let has_deterministic_precedence = normalize_quote_ccy_code(quote_ccy_input.as_deref())
                 .is_some()
@@ -4221,10 +6508,15 @@ impl ActivityService {
                 Some(currency.as_str()),
             )
             .unwrap_or_else(|| (currency.clone(), QuoteCcyResolutionSource::TerminalFallback));
-            if matches!(
-                resolution_source,
-                QuoteCcyResolutionSource::ExplicitInput | QuoteCcyResolutionSource::ProviderQuote
-            ) {
+            // Sync settles an option's currency here, so `ensure_assets` has
+            // nothing to ask a provider about. Other fallbacks stay open for it.
+            if (mode.is_sync() && is_option)
+                || matches!(
+                    resolution_source,
+                    QuoteCcyResolutionSource::ExplicitInput
+                        | QuoteCcyResolutionSource::ProviderQuote
+                )
+            {
                 quote_ccy_for_asset = Some(resolved_quote_ccy.clone());
             }
             resolved_quote_ccy
@@ -4252,7 +6544,8 @@ impl ActivityService {
         let existing_id = if instrument_type == Some(InstrumentType::Bond) {
             submitted_asset_id
         } else {
-            self.find_existing_asset_id(
+            Self::find_stored_asset_id(
+                stored,
                 &asset_symbol,
                 asset_exchange_mic.as_deref(),
                 instrument_type.as_ref(),
@@ -4268,12 +6561,32 @@ impl ActivityService {
             None
         };
 
+        let broker_instrument_subtype = if mode.is_sync()
+            && existing_id.is_none()
+            && instrument_type == Some(InstrumentType::Equity)
+        {
+            activity
+                .metadata
+                .as_deref()
+                .and_then(|metadata| serde_json::from_str::<serde_json::Value>(metadata).ok())
+                .and_then(|metadata| {
+                    crate::assets::BrokerInstrumentSubtype::from_snaptrade_code(
+                        metadata
+                            .get(BROKER_SYMBOL_METADATA_KEY)?
+                            .get(BROKER_SYMBOL_TYPE_CODE_KEY)?
+                            .as_str()?,
+                    )
+                })
+        } else {
+            None
+        };
         let spec = AssetSpec {
             id: existing_id,
             display_code: Some(asset_symbol.clone()),
             instrument_symbol: Some(asset_symbol),
             instrument_exchange_mic: asset_exchange_mic,
             instrument_type,
+            broker_instrument_subtype,
             quote_ccy: asset_currency,
             requested_quote_ccy: quote_ccy_for_asset,
             kind,
@@ -4358,6 +6671,7 @@ impl ActivityService {
             asset_id: activity.asset_id.clone(),
             provider_id: None,
             provider_symbol: None,
+            name: None,
         }
         .reviewed_metadata_is_sufficient()
     }
@@ -4437,6 +6751,7 @@ impl ActivityService {
                     asset_id: a.asset_id.clone(),
                     provider_id: a.provider_id.clone(),
                     provider_symbol: a.provider_symbol.clone(),
+                    name: None,
                 })
             })
             .collect();
@@ -4456,6 +6771,9 @@ impl ActivityService {
         let mut activities_with_status: Vec<ActivityImport> = Vec::new();
 
         for mut activity in activities {
+            // Recomputed below: a marker from an earlier check may be stale.
+            activity.duplicate_of_id = None;
+            activity.duplicate_of_line_number = None;
             activity.id = Some(Uuid::new_v4().to_string());
             if activity.account_name.is_none() {
                 activity.account_name = Some(account.name.clone());
@@ -4485,7 +6803,6 @@ impl ActivityService {
             }
             self.hydrate_import_activity_from_asset_id(&mut activity);
             Self::normalize_import_activity_subtype(&mut activity);
-
             let symbol = activity.symbol.trim().to_string();
 
             if let Err((field, message)) =
@@ -4686,12 +7003,18 @@ impl ActivityService {
                     )
                 });
 
-            // Equity without MIC must either match an existing asset or be manual-quoted.
-            // Check AFTER find_existing_asset_id so custom assets (e.g. delisted TWTR)
-            // with no MIC are still matched.
+            // Equity without MIC must match an existing asset, be manual-quoted or be
+            // resolved by its provider without an exchange. Check AFTER
+            // find_existing_asset_id so custom assets (e.g. delisted TWTR) with no MIC
+            // are still matched.
             let is_equity = effective_kind == AssetKind::Investment
                 && effective_instrument_type.as_ref() == Some(&InstrumentType::Equity);
-            if is_equity && resolved_mic.is_none() && !is_manual_quote && existing_id.is_none() {
+            if is_equity
+                && resolved_mic.is_none()
+                && !is_manual_quote
+                && existing_id.is_none()
+                && !asset_resolution.is_some_and(|output| output.resolves_without_exchange)
+            {
                 activity.is_valid = false;
                 let mut errors = std::collections::HashMap::new();
                 errors.insert(
@@ -4705,9 +7028,28 @@ impl ActivityService {
                 activities_with_status.push(activity);
                 continue;
             }
+            let existing_asset = existing_id
+                .as_deref()
+                .and_then(|id| self.asset_service.get_asset_by_id(id).ok());
+            // Alternative assets count toward net worth on their own, so a row
+            // can't put one in an account; review shows why before import.
+            if effective_kind.is_alternative()
+                || existing_asset
+                    .as_ref()
+                    .is_some_and(|asset| asset.kind.is_alternative())
+            {
+                activity.is_valid = false;
+                Self::add_activity_error(
+                    &mut activity,
+                    "symbol",
+                    crate::assets::ALTERNATIVE_ASSET_NOT_IN_ACCOUNT,
+                );
+                activities_with_status.push(activity);
+                continue;
+            }
             if let Some(ref id) = existing_id {
                 activity.asset_id = Some(id.clone());
-                if let Ok(asset) = self.asset_service.get_asset_by_id(id) {
+                if let Some(asset) = existing_asset {
                     activity.symbol_name = asset.name;
                     asset_currency = Some(asset.quote_ccy.clone());
                     if activity.quote_mode.is_none() {
@@ -4839,6 +7181,23 @@ impl ActivityService {
             activities_with_status.push(activity);
         }
 
+        for activity in activities_with_status
+            .iter_mut()
+            .filter(|activity| activity.is_valid)
+        {
+            if let Err(error) = check_import_charges(
+                activity.charges.as_deref(),
+                &activity.currency,
+                activity.fee,
+                activity.tax,
+            ) {
+                Self::add_activity_error(activity, "charges", &error.to_string());
+            }
+            if let Err(error) = validate_payee_length(activity.payee.as_deref()) {
+                Self::add_activity_error(activity, "payee", &error.to_string());
+            }
+        }
+
         let mut keys: Vec<Option<String>> = Vec::with_capacity(activities_with_status.len());
         let mut first_index_by_key: HashMap<String, usize> = HashMap::new();
         let mut batch_dup_sources: HashMap<usize, usize> = HashMap::new();
@@ -4874,20 +7233,29 @@ impl ActivityService {
             self.check_existing_duplicates(unique_keys)
                 .unwrap_or_default()
         };
-        self.add_legacy_import_duplicates(
-            activities_with_status
+        let inexact_duplicates = {
+            let rows: Vec<KeyedImportRow> = activities_with_status
                 .iter()
                 .zip(&keys)
-                .filter_map(|(activity, key)| key.as_ref().map(|_| activity)),
-            &mut existing,
-        )?;
+                .enumerate()
+                .filter_map(|(position, (activity, key))| {
+                    Some(KeyedImportRow {
+                        position,
+                        activity,
+                        asset_id: activity.asset_id.as_deref(),
+                        key: key.as_deref()?,
+                    })
+                })
+                .collect();
+            self.find_inexact_duplicates(&rows, &mut existing, &batch_dup_sources)?
+        };
 
         for (idx, maybe_key) in keys.iter().enumerate() {
             let Some(key) = maybe_key else {
                 continue;
             };
 
-            if let Some(existing_id) = existing.get(key) {
+            if let Some(existing_id) = existing.get(key).or_else(|| inexact_duplicates.get(&idx)) {
                 let activity = &mut activities_with_status[idx];
                 Self::add_activity_warning(
                     activity,
@@ -5058,6 +7426,19 @@ impl ActivityServiceTrait for ActivityService {
         )
     }
 
+    fn export_activities(
+        &self,
+        include_archived: bool,
+        date_from_utc: Option<DateTime<Utc>>,
+        date_to_utc_exclusive: Option<DateTime<Utc>>,
+    ) -> Result<ActivitySearchResponse> {
+        self.activity_repository.export_activities(
+            include_archived,
+            date_from_utc,
+            date_to_utc_exclusive,
+        )
+    }
+
     /// Balances come from each account's whole history, not the page: a row's
     /// balance depends on every earlier row of its account, loaded or not.
     async fn attach_cash_balances(&self, response: &mut ActivitySearchResponse) -> Result<()> {
@@ -5180,6 +7561,7 @@ impl ActivityServiceTrait for ActivityService {
     /// Creates a new activity
     async fn create_activity(&self, activity: NewActivity) -> Result<Activity> {
         let prepared = self.prepare_new_activity(activity).await?;
+        self.check_conversion_writes(std::slice::from_ref(&prepared), &[], &[])?;
         let created = self
             .activity_repository
             .create_activity(prepared)
@@ -5209,32 +7591,59 @@ impl ActivityServiceTrait for ActivityService {
         self.hydrate_and_validate_update_against_existing(&mut activity, &existing)?;
 
         let pair = self.load_internal_transfer_pair_for_activity(&activity.id)?;
-        let counterpart_update = match pair.as_ref() {
-            Some(pair) => {
+        let conversion = match pair {
+            Some(_) => None,
+            None => self.load_conversion_pair_for_activity(&activity.id)?,
+        };
+        let counterpart_update = match (pair.as_ref(), conversion.as_ref()) {
+            (Some(pair), _) => {
                 Self::validate_internal_cash_pair_currency_update(&activity, &existing, pair)?;
                 self.build_counterpart_update(&activity, &existing, pair)?
             }
-            None => None,
+            (None, Some(conversion)) => Self::conversion_counterpart_update(
+                &activity,
+                &existing,
+                conversion,
+                self.configured_timezone(),
+            )?,
+            (None, None) => None,
         };
 
-        let prepared = self.prepare_update_activity(activity).await?;
+        if activity.unlink_transfer_pair_id.is_some() && pair.is_none() {
+            return Err(Self::invalid_activity_data(
+                "Transfer pair changed; refresh before editing",
+            ));
+        }
+        let prepared = self.prepare_update_activity(activity, &existing).await?;
 
-        if let Some(mut counterpart_update) = counterpart_update {
-            let counterpart_existing = self
-                .activity_repository
-                .get_activity(&counterpart_update.id)?;
-            self.hydrate_and_validate_update_against_existing(
-                &mut counterpart_update,
-                &counterpart_existing,
-            )?;
-            let prepared_counterpart = self.prepare_update_activity(counterpart_update).await?;
+        let counterpart_id = match (pair.as_ref(), conversion.as_ref()) {
+            (Some(pair), _) => Some(if existing.id == pair.transfer_in.id {
+                pair.transfer_out.id.clone()
+            } else {
+                pair.transfer_in.id.clone()
+            }),
+            (None, Some(conversion)) => conversion
+                .counterpart(&existing.id)
+                .map(|row| row.id.clone()),
+            (None, None) => None,
+        };
+        if let Some(counterpart_id) = counterpart_id {
+            let counterpart_existing = self.activity_repository.get_activity(&counterpart_id)?;
+            let mut updates = vec![prepared.clone()];
+            if let Some(mut counterpart_update) = counterpart_update {
+                self.hydrate_and_validate_update_against_existing(
+                    &mut counterpart_update,
+                    &counterpart_existing,
+                )?;
+                updates.push(
+                    self.prepare_update_activity(counterpart_update, &counterpart_existing)
+                        .await?,
+                );
+            }
+            self.check_conversion_writes(&[], &updates, &[])?;
             let persisted = self
                 .activity_repository
-                .bulk_mutate_activities(
-                    Vec::new(),
-                    vec![prepared.clone(), prepared_counterpart],
-                    Vec::new(),
-                )
+                .bulk_mutate_activities(Vec::new(), updates, Vec::new())
                 .await?;
 
             let mut account_ids_set: HashSet<String> = HashSet::new();
@@ -5265,9 +7674,7 @@ impl ActivityServiceTrait for ActivityService {
                 .updated
                 .into_iter()
                 .find(|updated| updated.id == prepared.id)
-                .ok_or_else(|| {
-                    Self::invalid_activity_data("Updated transfer leg was not returned")
-                })?;
+                .ok_or_else(|| Self::invalid_activity_data("Updated pair row was not returned"))?;
             let earliest_activity_at_utc = Self::earliest_activity_at_utc(
                 [&existing, &counterpart_existing]
                     .into_iter()
@@ -5283,6 +7690,7 @@ impl ActivityServiceTrait for ActivityService {
             return Ok(updated);
         }
 
+        self.check_conversion_writes(&[], std::slice::from_ref(&prepared), &[])?;
         let updated = self.activity_repository.update_activity(prepared).await?;
 
         // Emit domain event after successful update
@@ -5341,9 +7749,22 @@ impl ActivityServiceTrait for ActivityService {
         self.hydrate_and_validate_update_against_existing(&mut activity, &existing)?;
 
         let pair = self.load_internal_transfer_pair_for_activity(&activity.id)?;
+        if activity.unlink_transfer_pair_id.is_some() && pair.is_none() {
+            return Err(Self::invalid_activity_data(
+                "Transfer pair changed; refresh before editing",
+            ));
+        }
         let counterpart_update = match pair.as_ref() {
             Some(pair) => self.build_counterpart_update(&activity, &existing, pair)?,
-            None => None,
+            None => match self.load_conversion_pair_for_activity(&activity.id)? {
+                Some(conversion) => Self::conversion_counterpart_update(
+                    &activity,
+                    &existing,
+                    &conversion,
+                    self.configured_timezone(),
+                )?,
+                None => None,
+            },
         };
         let activity = self.preview_prepared_update(activity, existing)?;
         let linked = match counterpart_update {
@@ -5359,14 +7780,161 @@ impl ActivityServiceTrait for ActivityService {
             }
             None => None,
         };
+        // A preview refuses what the save would: an edit that breaks a
+        // conversion (rules R7.5).
+        let mut updates = vec![activity.update.clone()];
+        updates.extend(linked.as_ref().map(|linked| linked.update.clone()));
+        self.check_conversion_writes(&[], &updates, &[])?;
 
         Ok(ActivityUpdatePreview { activity, linked })
     }
 
+    fn review_activity_split_effects(
+        &self,
+        mut activity: ActivityUpdate,
+    ) -> Result<Vec<ActivitySplitEffect>> {
+        let existing = self.activity_repository.get_activity(&activity.id)?;
+        let pair = self.load_internal_transfer_pair_for_activity(&activity.id)?;
+        let counterpart = match pair.as_ref() {
+            Some(pair) => self.build_counterpart_update(&activity, &existing, pair)?,
+            None => match self.load_conversion_pair_for_activity(&activity.id)? {
+                Some(conversion) => Self::conversion_counterpart_update(
+                    &activity,
+                    &existing,
+                    &conversion,
+                    self.configured_timezone(),
+                )?,
+                None => None,
+            },
+        };
+        let unlink_effect = match activity.unlink_transfer_pair_id.as_deref() {
+            Some(counterpart_id) => {
+                if pair.is_none() {
+                    return Err(Self::invalid_activity_data(
+                        "Transfer pair changed; refresh before editing",
+                    ));
+                }
+                Some(
+                    self.activity_repository
+                        .preview_unchanged_split_effect(counterpart_id)?,
+                )
+            }
+            None => None,
+        };
+        // With no allocations on either leg, only capture state. Resolving a
+        // new symbol or deriving its multiplier belongs to the existing write;
+        // it cannot remove splits that are absent at this snapshot.
+        let mut ids = vec![activity.id.as_str()];
+        if let Some(counterpart) = &counterpart {
+            ids.push(&counterpart.id);
+        }
+        let mut any_splits = false;
+        for id in ids {
+            any_splits |= self.activity_repository.has_spending_splits(id)?;
+        }
+        if !any_splits {
+            let mut effects = vec![self.activity_repository.preview_split_effect(&activity)?];
+            if let Some(counterpart) = counterpart {
+                effects.push(
+                    self.activity_repository
+                        .preview_split_effect(&counterpart)?,
+                );
+            }
+            effects.extend(unlink_effect);
+            return Ok(effects);
+        }
+        // Account/type changes already invalidate splits in the financial
+        // writer, independently of a new symbol's resolution or multiplier.
+        // Capture that effect directly and leave asset creation to the write.
+        if activity
+            .get_symbol_id()
+            .is_none_or(|id| id.trim().is_empty())
+            && activity
+                .get_symbol_code()
+                .is_some_and(|s| !s.trim().is_empty())
+            && (activity.account_id != existing.account_id
+                || !activity
+                    .activity_type
+                    .trim()
+                    .eq_ignore_ascii_case(effective_activity_type(
+                        &existing.activity_type,
+                        existing.activity_type_override.as_deref(),
+                    )))
+        {
+            let effect = self.activity_repository.preview_split_effect(&activity)?;
+            if effect.removed_splits > 0 {
+                let mut effects = vec![effect];
+                if let Some(mut counterpart) = counterpart {
+                    let stored = self.activity_repository.get_activity(&counterpart.id)?;
+                    self.hydrate_and_validate_update_against_existing(&mut counterpart, &stored)?;
+                    let preview = self.preview_prepared_update(counterpart, stored)?;
+                    effects.push(
+                        self.activity_repository
+                            .preview_split_effect(&preview.update)?,
+                    );
+                }
+                effects.extend(unlink_effect);
+                return Ok(effects);
+            }
+        }
+        // Stored IDs can be priced locally and must retain their own multiplier.
+        // Symbol-only native inputs still avoid adding provider calls to review.
+        if activity
+            .get_symbol_code()
+            .is_some_and(|symbol| !symbol.trim().is_empty())
+        {
+            activity.asset = match activity.get_symbol_id().filter(|id| !id.trim().is_empty()) {
+                Some(id) => Some(AssetResolutionInput {
+                    id: Some(id.to_string()),
+                    ..Default::default()
+                }),
+                None => Self::activity_asset_input(&existing),
+            };
+        }
+        let preview = self.preview_activity_update(activity)?;
+        let mut effects = vec![self
+            .activity_repository
+            .preview_split_effect(&preview.activity.update)?];
+        if let Some(linked) = preview.linked {
+            effects.push(
+                self.activity_repository
+                    .preview_split_effect(&linked.update)?,
+            );
+        }
+        effects.extend(unlink_effect);
+        Ok(effects)
+    }
+
+    async fn review_internal_transfer_pair_split_effects(
+        &self,
+        request: InternalTransferPairRequest,
+    ) -> Result<Vec<ActivitySplitEffect>> {
+        let values = self.validate_internal_pair_request(&request)?;
+        let (_, updates) = self.build_internal_pair_update_inputs(&request, &values)?;
+        updates
+            .into_iter()
+            .map(|update| {
+                let existing = self.activity_repository.get_activity(&update.id)?;
+                // Cash pair inputs have no asset. This existing pure path shares
+                // save normalization without registering proposed FX currencies.
+                let preview = self.preview_prepared_update(update, existing)?;
+                self.activity_repository
+                    .preview_split_effect(&preview.update)
+            })
+            .collect()
+    }
+
     /// Deletes an activity
     async fn delete_activity(&self, activity_id: String) -> Result<Activity> {
-        if let Some(pair) = self.load_internal_transfer_pair_for_activity(&activity_id)? {
-            let delete_ids = vec![pair.transfer_out.id.clone(), pair.transfer_in.id.clone()];
+        // A transfer pair or a conversion (rules R7.5) is deleted whole.
+        let pair_ids = match self.load_internal_transfer_pair_for_activity(&activity_id)? {
+            Some(pair) => Some([pair.transfer_out.id, pair.transfer_in.id]),
+            None => self
+                .load_conversion_pair_for_activity(&activity_id)?
+                .map(|pair| [pair.leaving.id, pair.arriving.id]),
+        };
+        if let Some(pair_ids) = pair_ids {
+            let delete_ids = pair_ids.to_vec();
             let persisted = self
                 .activity_repository
                 .bulk_mutate_activities(Vec::new(), Vec::new(), delete_ids)
@@ -5377,9 +7945,7 @@ impl ActivityServiceTrait for ActivityService {
                 .iter()
                 .find(|activity| activity.id == activity_id)
                 .cloned()
-                .ok_or_else(|| {
-                    Self::invalid_activity_data("Deleted transfer leg was not returned")
-                })?;
+                .ok_or_else(|| Self::invalid_activity_data("Deleted pair row was not returned"))?;
 
             let mut account_ids_set: HashSet<String> = HashSet::new();
             let mut asset_ids_set: HashSet<String> = HashSet::new();
@@ -5422,13 +7988,60 @@ impl ActivityServiceTrait for ActivityService {
         Ok(deleted)
     }
 
+    fn get_activity_deletion_ids(&self, activity_id: &str) -> Result<Vec<String>> {
+        let activity = self.activity_repository.get_activity(activity_id)?;
+        match activity.source_group_id {
+            Some(group_id) => Ok(self
+                .activity_repository
+                .get_activities_by_source_group_ids(&[group_id])?
+                .into_iter()
+                .map(|activity| activity.id)
+                .collect()),
+            None => Ok(vec![activity.id]),
+        }
+    }
+
+    async fn delete_activities_checked(&self, activity_ids: Vec<String>) -> Result<Vec<Activity>> {
+        let deleted = self
+            .activity_repository
+            .delete_activities_checked(activity_ids)
+            .await?;
+        let mut account_ids = HashSet::new();
+        let mut asset_ids = HashSet::new();
+        let mut currencies = HashSet::new();
+        for activity in &deleted {
+            Self::add_activity_to_event_sets(
+                activity,
+                &mut account_ids,
+                &mut asset_ids,
+                &mut currencies,
+            );
+        }
+        self.emit_activities_changed(
+            account_ids.into_iter().collect(),
+            asset_ids.into_iter().collect(),
+            currencies.into_iter().collect(),
+            Self::earliest_activity_at_utc(deleted.iter()),
+        );
+        self.emit_asset_split_activities_changed(deleted.iter());
+        Ok(deleted)
+    }
+
     fn get_transfer_pair_for_activity(
         &self,
         activity_id: String,
     ) -> Result<Option<InternalTransferPairResponse>> {
+        if let Some(pair) = self.load_internal_transfer_pair_for_activity(&activity_id)? {
+            return Ok(Some(Self::transfer_pair_response(pair)));
+        }
+        // A conversion is a pair too (rules R7.5): its leaving row is the
+        // outgoing side, its arriving row the incoming one.
         Ok(self
-            .load_internal_transfer_pair_for_activity(&activity_id)?
-            .map(Self::transfer_pair_response))
+            .load_conversion_pair_for_activity(&activity_id)?
+            .map(|pair| InternalTransferPairResponse {
+                transfer_out: pair.leaving,
+                transfer_in: pair.arriving,
+            }))
     }
 
     fn find_transfer_match_candidates(
@@ -5438,10 +8051,34 @@ impl ActivityServiceTrait for ActivityService {
         let source = self
             .activity_repository
             .get_activity(&request.activity_id)?;
-        let Some(opposite_type) = Self::opposite_transfer_type(source.effective_type()) else {
-            return Err(Self::invalid_activity_data(
-                "Transfer match candidates require a transfer activity",
-            ));
+        // A deposit or withdrawal can be converted into a transfer, so its
+        // candidates include both plain cash flows and transfers. So can a
+        // card's credit, which a payment towards the card is saved as.
+        let is_cash = Self::cash_flow_transfer_type(&source).is_some();
+        let with_cash_flows = is_cash && request.include_cash_flows;
+        let counterpart_types: &[&str] = match source.effective_type() {
+            ACTIVITY_TYPE_TRANSFER_IN if with_cash_flows => {
+                &[ACTIVITY_TYPE_TRANSFER_OUT, ACTIVITY_TYPE_WITHDRAWAL]
+            }
+            ACTIVITY_TYPE_TRANSFER_IN => &[ACTIVITY_TYPE_TRANSFER_OUT],
+            ACTIVITY_TYPE_TRANSFER_OUT if with_cash_flows => {
+                &[ACTIVITY_TYPE_TRANSFER_IN, ACTIVITY_TYPE_DEPOSIT]
+            }
+            ACTIVITY_TYPE_TRANSFER_OUT => &[ACTIVITY_TYPE_TRANSFER_IN],
+            ACTIVITY_TYPE_WITHDRAWAL if is_cash => {
+                &[ACTIVITY_TYPE_DEPOSIT, ACTIVITY_TYPE_TRANSFER_IN]
+            }
+            ACTIVITY_TYPE_DEPOSIT if is_cash => {
+                &[ACTIVITY_TYPE_WITHDRAWAL, ACTIVITY_TYPE_TRANSFER_OUT]
+            }
+            ACTIVITY_TYPE_CREDIT if self.conversion_transfer_type(&source)?.is_some() => {
+                &[ACTIVITY_TYPE_WITHDRAWAL, ACTIVITY_TYPE_TRANSFER_OUT]
+            }
+            _ => {
+                return Err(Self::invalid_activity_data(
+                    "Transfer match candidates require a transfer, deposit or withdrawal",
+                ));
+            }
         };
         let all_activities = self.activity_repository.get_activities()?;
         let transfer_resolution = TransferPairResolution::from_activities(&all_activities);
@@ -5449,11 +8086,17 @@ impl ActivityServiceTrait for ActivityService {
             return Ok(Vec::new());
         }
 
+        // Only a cash deposit or withdrawal can be converted.
+        let convertible = all_activities.iter().filter(|candidate| {
+            !matches!(
+                candidate.effective_type(),
+                ACTIVITY_TYPE_DEPOSIT | ACTIVITY_TYPE_WITHDRAWAL
+            ) || Self::cash_flow_transfer_type(candidate).is_some()
+        });
         Ok(Self::transfer_match_candidates(
             &source,
-            opposite_type,
-            &all_activities,
-            &transfer_resolution,
+            counterpart_types,
+            &TransferCandidatePool::new(convertible, &transfer_resolution),
             request.window_days.unwrap_or(7).clamp(0, 90),
             request.limit.unwrap_or(25).clamp(1, 100),
         ))
@@ -5470,6 +8113,18 @@ impl ActivityServiceTrait for ActivityService {
                 activity_repository.as_ref(),
                 account_service.as_ref(),
                 request,
+            )
+        })
+        .await
+    }
+
+    async fn review_transfer_matches(&self) -> Result<TransferMatchReview> {
+        let activity_repository = Arc::clone(&self.activity_repository);
+        let account_service = Arc::clone(&self.account_service);
+        crate::portfolio::coordinator::blocking(move || {
+            Self::build_transfer_match_review(
+                activity_repository.as_ref(),
+                account_service.as_ref(),
             )
         })
         .await
@@ -5493,25 +8148,15 @@ impl ActivityServiceTrait for ActivityService {
         let mut old_activities: Vec<Activity> = Vec::new();
 
         let persisted = if is_update {
-            let transfer_out_id = request
-                .transfer_out_id
-                .clone()
-                .ok_or_else(|| Self::invalid_activity_data("Transfer out id is required"))?;
-            let transfer_in_id = request
-                .transfer_in_id
-                .clone()
-                .ok_or_else(|| Self::invalid_activity_data("Transfer in id is required"))?;
-
-            let pair = self.require_internal_transfer_pair_for_activity(&transfer_out_id)?;
-            if pair.transfer_in.id != transfer_in_id {
-                return Err(Self::invalid_activity_data(
-                    "Transfer legs do not belong to the same pair",
-                ));
-            }
-            if !Self::is_cash_transfer_pair(&pair) {
-                return Err(Self::invalid_activity_data(
-                    "Pair save currently supports internal cash transfers only",
-                ));
+            let (pair, updates) = self.build_internal_pair_update_inputs(&request, &pair_values)?;
+            let mut prepared_updates = Vec::new();
+            for update in updates {
+                let existing = if update.id == pair.transfer_out.id {
+                    &pair.transfer_out
+                } else {
+                    &pair.transfer_in
+                };
+                prepared_updates.push(self.prepare_update_activity(update, existing).await?);
             }
 
             for activity in [&pair.transfer_out, &pair.transfer_in] {
@@ -5524,15 +8169,6 @@ impl ActivityServiceTrait for ActivityService {
                 old_activities.push(activity.clone());
             }
 
-            let mut updates = self.build_internal_pair_updates(&request, &pair, &pair_values)?;
-            for update in &mut updates {
-                let existing = self.activity_repository.get_activity(&update.id)?;
-                self.hydrate_and_validate_update_against_existing(update, &existing)?;
-            }
-            let mut prepared_updates = Vec::new();
-            for update in updates {
-                prepared_updates.push(self.prepare_update_activity(update).await?);
-            }
             self.activity_repository
                 .bulk_mutate_activities(Vec::new(), prepared_updates, Vec::new())
                 .await?
@@ -5542,6 +8178,8 @@ impl ActivityServiceTrait for ActivityService {
             for create in creates {
                 prepared_creates.push(self.prepare_new_activity(create).await?);
             }
+            // A caller-supplied group must not join a conversion's (rules R7.5).
+            self.check_conversion_writes(&prepared_creates, &[], &[])?;
             self.activity_repository
                 .bulk_mutate_activities(prepared_creates, Vec::new(), Vec::new())
                 .await
@@ -5552,14 +8190,14 @@ impl ActivityServiceTrait for ActivityService {
             .created
             .iter()
             .chain(persisted.updated.iter())
-            .find(|activity| activity.activity_type == ACTIVITY_TYPE_TRANSFER_OUT)
+            .find(|activity| activity.effective_type() == ACTIVITY_TYPE_TRANSFER_OUT)
             .cloned()
             .ok_or_else(|| Self::invalid_activity_data("Transfer out leg was not returned"))?;
         let transfer_in = persisted
             .created
             .iter()
             .chain(persisted.updated.iter())
-            .find(|activity| activity.activity_type == ACTIVITY_TYPE_TRANSFER_IN)
+            .find(|activity| activity.effective_type() == ACTIVITY_TYPE_TRANSFER_IN)
             .cloned()
             .ok_or_else(|| Self::invalid_activity_data("Transfer in leg was not returned"))?;
 
@@ -5584,6 +8222,80 @@ impl ActivityServiceTrait for ActivityService {
                     .chain(std::iter::once(&transfer_out))
                     .chain(std::iter::once(&transfer_in)),
             ),
+        );
+
+        Ok(InternalTransferPairResponse {
+            transfer_out,
+            transfer_in,
+        })
+    }
+
+    async fn review_convert_to_transfer_split_effects(
+        &self,
+        request: ConvertToTransferRequest,
+    ) -> Result<Vec<ActivitySplitEffect>> {
+        self.plan_conversion(&request)?
+            .updates
+            .into_iter()
+            .map(|mut update| {
+                let existing = self.activity_repository.get_activity(&update.id)?;
+                self.hydrate_and_validate_update_against_existing(&mut update, &existing)?;
+                let preview = self.preview_prepared_update(update, existing)?;
+                self.activity_repository
+                    .preview_split_effect(&preview.update)
+            })
+            .collect()
+    }
+
+    async fn convert_to_internal_transfer(
+        &self,
+        request: ConvertToTransferRequest,
+    ) -> Result<InternalTransferPairResponse> {
+        let ConversionPlan {
+            source,
+            counterpart,
+            updates,
+            creates,
+        } = self.plan_conversion(&request)?;
+
+        let mut prepared_updates = Vec::new();
+        for mut update in updates {
+            update.split_review = request.split_review.clone();
+            let existing = self.activity_repository.get_activity(&update.id)?;
+            self.hydrate_and_validate_update_against_existing(&mut update, &existing)?;
+            prepared_updates.push(self.prepare_update_activity(update, &existing).await?);
+        }
+        let mut prepared_creates = Vec::new();
+        for create in creates {
+            prepared_creates.push(self.prepare_new_activity(create).await?);
+        }
+        let (transfer_in, transfer_out) = self
+            .activity_repository
+            .mutate_and_link_transfer(
+                prepared_creates,
+                prepared_updates,
+                source.id.clone(),
+                counterpart.map(|counterpart| counterpart.id),
+            )
+            .await
+            .map_err(Self::map_duplicate_idempotency_violation)?;
+
+        let mut account_ids: HashSet<String> = HashSet::new();
+        let mut asset_ids: HashSet<String> = HashSet::new();
+        let mut currencies: HashSet<String> = HashSet::new();
+        for activity in [&transfer_in, &transfer_out] {
+            Self::add_activity_to_event_sets(
+                activity,
+                &mut account_ids,
+                &mut asset_ids,
+                &mut currencies,
+            );
+        }
+        self.emit_activities_changed(
+            account_ids.into_iter().collect(),
+            asset_ids.into_iter().collect(),
+            currencies.into_iter().collect(),
+            Some(transfer_in.activity_date.min(transfer_out.activity_date)),
         );
 
         Ok(InternalTransferPairResponse {
@@ -5621,6 +8333,56 @@ impl ActivityServiceTrait for ActivityService {
         );
 
         Ok((transfer_in, transfer_out))
+    }
+
+    async fn link_transfer_pairs(
+        &self,
+        pairs: Vec<TransferPairLinkRequest>,
+    ) -> Result<LinkTransferPairsResult> {
+        if pairs.len() > MAX_TRANSFER_PAIR_LINKS {
+            return Err(Self::invalid_activity_data(format!(
+                "Link at most {MAX_TRANSFER_PAIR_LINKS} pairs at once, got {}",
+                pairs.len()
+            )));
+        }
+        let mut result = LinkTransferPairsResult::default();
+        let mut linked_activities: Vec<Activity> = Vec::new();
+        for (index, pair) in pairs.into_iter().enumerate() {
+            match self.link_posted_transfer_pair(pair).await {
+                Ok((transfer_in, transfer_out)) => {
+                    result.linked.push(LinkedTransferPair {
+                        transfer_in_id: transfer_in.id.clone(),
+                        transfer_out_id: transfer_out.id.clone(),
+                    });
+                    linked_activities.extend([transfer_in, transfer_out]);
+                }
+                Err(error) => result.errors.push(TransferPairLinkError {
+                    index,
+                    message: error.to_string(),
+                }),
+            }
+        }
+
+        if !linked_activities.is_empty() {
+            let mut account_ids: HashSet<String> = HashSet::new();
+            let mut asset_ids: HashSet<String> = HashSet::new();
+            let mut currencies: HashSet<String> = HashSet::new();
+            for activity in &linked_activities {
+                Self::add_activity_to_event_sets(
+                    activity,
+                    &mut account_ids,
+                    &mut asset_ids,
+                    &mut currencies,
+                );
+            }
+            self.emit_activities_changed(
+                account_ids.into_iter().collect(),
+                asset_ids.into_iter().collect(),
+                currencies.into_iter().collect(),
+                Self::earliest_activity_at_utc(&linked_activities),
+            );
+        }
+        Ok(result)
     }
 
     async fn unlink_transfer_activities(
@@ -5732,6 +8494,31 @@ impl ActivityServiceTrait for ActivityService {
                                 }
                             }
                         }
+                    } else if let Some(conversion) =
+                        self.load_conversion_pair_for_activity(&update_request.id)?
+                    {
+                        let counterpart_explicit = conversion
+                            .counterpart(&existing.id)
+                            .is_some_and(|row| explicit_update_ids.contains(&row.id));
+                        match Self::conversion_counterpart_update(
+                            &update_request,
+                            &existing,
+                            &conversion,
+                            self.configured_timezone(),
+                        ) {
+                            Ok(Some(counterpart_update)) if !counterpart_explicit => {
+                                update_requests.push(counterpart_update);
+                            }
+                            Ok(_) => {}
+                            Err(err) => {
+                                errors.push(ActivityBulkMutationError {
+                                    id: Some(update_request.id.clone()),
+                                    action: "update".to_string(),
+                                    message: err.to_string(),
+                                });
+                                continue;
+                            }
+                        }
                     }
                 }
                 Err(_) => {
@@ -5747,6 +8534,12 @@ impl ActivityServiceTrait for ActivityService {
             if self.activity_repository.get_activity(&delete_id).is_ok() {
                 if let Some(pair) = self.load_internal_transfer_pair_for_activity(&delete_id)? {
                     for pair_delete_id in [pair.transfer_out.id, pair.transfer_in.id] {
+                        if valid_delete_ids_seen.insert(pair_delete_id.clone()) {
+                            delete_requests.push(pair_delete_id);
+                        }
+                    }
+                } else if let Some(pair) = self.load_conversion_pair_for_activity(&delete_id)? {
+                    for pair_delete_id in [pair.leaving.id, pair.arriving.id] {
                         if valid_delete_ids_seen.insert(pair_delete_id.clone()) {
                             delete_requests.push(pair_delete_id);
                         }
@@ -5860,7 +8653,7 @@ impl ActivityServiceTrait for ActivityService {
             let mut update_request = update_request;
             let target_id = update_request.id.clone();
             // Get the existing activity to capture old account_id and asset_id
-            match self.activity_repository.get_activity(&target_id) {
+            let existing = match self.activity_repository.get_activity(&target_id) {
                 Ok(existing) => {
                     old_account_ids.insert(existing.account_id.clone());
                     if let Some(ref asset_id) = existing.asset_id {
@@ -5880,12 +8673,21 @@ impl ActivityServiceTrait for ActivityService {
                         });
                         continue;
                     }
+                    existing
                 }
-                Err(_) => {
-                    // Activity doesn't exist - will fail during prepare_update_activity
+                Err(err) => {
+                    errors.push(ActivityBulkMutationError {
+                        id: Some(target_id),
+                        action: "update".to_string(),
+                        message: err.to_string(),
+                    });
+                    continue;
                 }
-            }
-            match self.prepare_update_activity(update_request).await {
+            };
+            match self
+                .prepare_update_activity(update_request, &existing)
+                .await
+            {
                 Ok(prepared) => prepared_updates.push(prepared),
                 Err(err) => {
                     errors.push(ActivityBulkMutationError {
@@ -5918,6 +8720,20 @@ impl ActivityServiceTrait for ActivityService {
                         message: err.to_string(),
                     });
                 }
+            }
+        }
+
+        if errors.is_empty() {
+            if let Err(err) = self.check_conversion_writes(
+                &prepared_creates,
+                &prepared_updates,
+                &valid_delete_ids,
+            ) {
+                errors.push(ActivityBulkMutationError {
+                    id: None,
+                    action: "save".to_string(),
+                    message: err.to_string(),
+                });
             }
         }
 
@@ -6073,7 +8889,9 @@ impl ActivityServiceTrait for ActivityService {
             }
         }
 
-        Ok(ordered.into_iter().flatten().collect())
+        let mut checked: Vec<ActivityImport> = ordered.into_iter().flatten().collect();
+        self.flag_refused_conversion_imports(&mut checked)?;
+        Ok(checked)
     }
 
     async fn preview_import_assets(
@@ -6115,6 +8933,7 @@ impl ActivityServiceTrait for ActivityService {
                     asset_id: None,
                     provider_id: candidate.provider_id.clone(),
                     provider_symbol: candidate.provider_symbol.clone(),
+                    name: candidate.name.clone(),
                 }
             })
             .collect();
@@ -6169,7 +8988,11 @@ impl ActivityServiceTrait for ActivityService {
                     .as_deref()
                     .map(|m| m.eq_ignore_ascii_case("MANUAL"))
                     .unwrap_or(false);
-                if is_equity && resolved.exchange_mic.is_none() && !is_manual {
+                if is_equity
+                    && resolved.exchange_mic.is_none()
+                    && !is_manual
+                    && !resolved.resolves_without_exchange
+                {
                     let mut errors = HashMap::new();
                     errors.insert(
                         "symbol".to_string(),
@@ -6242,6 +9065,7 @@ impl ActivityServiceTrait for ActivityService {
 
         if valid.is_empty() {
             return Ok(ImportActivitiesResult {
+                persisted_rows: Vec::new(),
                 activities: ordered.into_iter().flatten().collect(),
                 import_run_id: String::new(),
                 summary: ImportActivitiesSummary {
@@ -6326,6 +9150,12 @@ impl ActivityServiceTrait for ActivityService {
                 has_validation_errors = true;
                 continue;
             }
+            if let Err(error) = validate_payee_length(activity.payee.as_deref()) {
+                Self::add_activity_error(activity, "payee", &error.to_string());
+                activity.is_valid = false;
+                has_validation_errors = true;
+                continue;
+            }
             if let ImportSymbolDisposition::NeedsReview(message) = &symbol_disposition {
                 Self::add_activity_error(activity, "symbol", message);
                 activity.is_valid = false;
@@ -6394,6 +9224,7 @@ impl ActivityServiceTrait for ActivityService {
                 ordered[idx] = Some(activity);
             }
             return Ok(ImportActivitiesResult {
+                persisted_rows: Vec::new(),
                 activities: ordered.into_iter().flatten().collect(),
                 import_run_id: String::new(),
                 summary: ImportActivitiesSummary {
@@ -6467,17 +9298,30 @@ impl ActivityServiceTrait for ActivityService {
         } else {
             self.check_existing_duplicates(first_index_by_key.keys().cloned().collect())?
         };
-        self.add_legacy_import_duplicates(
-            source_slice
+        // Pass the asset step 4.5 resolved, so a symbol-only row is also
+        // looked up under its asset ID.
+        let inexact_duplicates = {
+            let rows: Vec<KeyedImportRow> = source_slice
                 .iter()
+                .zip(new_activities.iter())
                 .enumerate()
                 .filter(|(position, _)| !policy_failed_positions.contains(position))
-                .map(|(_, activity)| activity),
-            &mut existing_duplicates,
-        )?;
+                .filter_map(|(position, (activity, prepared))| {
+                    Some(KeyedImportRow {
+                        position,
+                        activity,
+                        asset_id: prepared.get_symbol_id(),
+                        key: prepared.idempotency_key.as_deref()?,
+                    })
+                })
+                .collect();
+            self.find_inexact_duplicates(&rows, &mut existing_duplicates, &batch_dup_sources)?
+        };
 
         let mut duplicate_count = 0u32;
         let mut insertable_positions: Vec<usize> = Vec::with_capacity(new_activities.len());
+        // The keys the rows to insert keep, so no two keep the same one.
+        let mut insertable_keys = HashSet::new();
 
         for (position, activity) in new_activities.iter_mut().enumerate() {
             if policy_failed_positions.contains(&position) {
@@ -6494,11 +9338,20 @@ impl ActivityServiceTrait for ActivityService {
                 .get(position)
                 .is_some_and(|(_, imp)| imp.force_import);
 
-            if let Some(existing_id) = existing_duplicates.get(&key) {
+            if let Some(existing_id) = existing_duplicates
+                .get(&key)
+                .or_else(|| inexact_duplicates.get(&position))
+            {
                 if is_force_import {
                     // User explicitly chose to import despite DB duplicate.
-                    // Clear key so the unique constraint is not violated.
-                    activity.idempotency_key = None;
+                    // Clear key so the unique constraint is not violated. A
+                    // key that only matched another form of the row, such as
+                    // its values without the record ID or the payee, is free
+                    // and stays, so the row is found by it next time instead
+                    // of taking that stored row from the row it belongs to.
+                    if existing_duplicates.contains_key(&key) || !insertable_keys.insert(key) {
+                        activity.idempotency_key = None;
+                    }
                     insertable_positions.push(position);
                 } else {
                     if let Some((_, import_activity)) = import_activities_indexed.get_mut(position)
@@ -6518,7 +9371,10 @@ impl ActivityServiceTrait for ActivityService {
             if let Some(first_idx) = batch_dup_sources.get(&position).copied() {
                 if is_force_import {
                     // User explicitly chose to import despite batch duplicate.
-                    activity.idempotency_key = None;
+                    // The key stays when no stored row or earlier row keeps it.
+                    if existing_duplicates.contains_key(&key) || !insertable_keys.insert(key) {
+                        activity.idempotency_key = None;
+                    }
                     insertable_positions.push(position);
                 } else {
                     let duplicate_line_number = import_activities_indexed
@@ -6543,12 +9399,16 @@ impl ActivityServiceTrait for ActivityService {
             }
 
             // Not a duplicate — force_import is a no-op, key is preserved.
+            insertable_keys.insert(key);
             insertable_positions.push(position);
         }
 
         let mut insertable_sources: Vec<(usize, ActivityImport)> =
             Vec::with_capacity(insertable_positions.len());
         let mut insertable_new_activities: Vec<NewActivity> =
+            Vec::with_capacity(insertable_positions.len());
+        // Where each insertable row sits in `import_activities_indexed`.
+        let mut insertable_new_positions: Vec<usize> =
             Vec::with_capacity(insertable_positions.len());
 
         for position in insertable_positions {
@@ -6557,6 +9417,7 @@ impl ActivityServiceTrait for ActivityService {
             }
             if let Some(new_activity) = new_activities.get(position).cloned() {
                 insertable_new_activities.push(new_activity);
+                insertable_new_positions.push(position);
             }
         }
 
@@ -6567,6 +9428,42 @@ impl ActivityServiceTrait for ActivityService {
         // Link only rows that will be inserted so a duplicate-skipped leg cannot
         // leave its counterpart with an orphan source_group_id.
         self.link_imported_transfer_pairs(&insertable_source_slice, &mut insertable_new_activities);
+        // A conversion's two rows are imported together (rules R7.5). A
+        // refusal fails the import as validation errors do, on the rows of
+        // the conversion it concerns.
+        let refused = self.refused_conversion_imports(&insertable_new_activities)?;
+        if !refused.is_empty() {
+            for (offset, message) in &refused {
+                if let Some((_, import_activity)) = insertable_new_positions
+                    .get(*offset)
+                    .and_then(|&position| import_activities_indexed.get_mut(position))
+                {
+                    Self::add_activity_error(import_activity, "general", message);
+                }
+            }
+            let error_message = refused.first().map(|(_, message)| message.clone());
+            let skipped = import_activities_indexed
+                .iter()
+                .filter(|(_, a)| !a.is_valid)
+                .count() as u32;
+            for (idx, activity) in import_activities_indexed {
+                ordered[idx] = Some(activity);
+            }
+            return Ok(ImportActivitiesResult {
+                persisted_rows: Vec::new(),
+                activities: ordered.into_iter().flatten().collect(),
+                import_run_id: String::new(),
+                summary: ImportActivitiesSummary {
+                    total: total as u32,
+                    imported: 0,
+                    skipped,
+                    duplicates: duplicate_count,
+                    assets_created: assets_created_count,
+                    success: false,
+                    error_message,
+                },
+            });
+        }
 
         // ── 6. Ensure FX pairs (one batch call) ──────────────────────────────
         let mut fx_pairs: HashSet<(String, String)> = HashSet::new();
@@ -6603,13 +9500,19 @@ impl ActivityServiceTrait for ActivityService {
             .unwrap_or("")
             .to_string();
 
-        let import_run = ImportRun::new(
+        let mut import_run = ImportRun::new(
             first_account_id,
             "csv".to_string(),
             ImportRunType::Import,
             ImportRunMode::Incremental,
             ReviewMode::Never,
         );
+        // Recorded before any row is stored, so its rows are never taken for
+        // imports keyed by their notes.
+        import_run.summary = Some(ImportRunSummary {
+            description_keys: true,
+            ..ImportRunSummary::default()
+        });
         let import_run_id = import_run.id.clone();
 
         let import_run_created = if let Some(ref repo) = self.import_run_repository {
@@ -6660,15 +9563,20 @@ impl ActivityServiceTrait for ActivityService {
             .collect();
 
         // ── 9. Insert all non-duplicate activities in one transaction ────────
-        let inserted_count = if insertable_new_activities.is_empty() {
-            0
+        let persisted_sources = insertable_sources
+            .iter()
+            .map(|(index, _)| *index)
+            .collect::<Vec<_>>();
+        let persisted = if insertable_new_activities.is_empty() {
+            Vec::new()
         } else {
             match self
                 .activity_repository
-                .create_activities(insertable_new_activities)
+                .create_activities_returning(insertable_new_activities)
                 .await
+                .map_err(Self::map_duplicate_idempotency_violation)
             {
-                Ok(n) => n as u32,
+                Ok(rows) => rows,
                 Err(e) => {
                     if let Some(ref repo) = self.import_run_repository {
                         let mut failed_run = import_run.clone();
@@ -6681,6 +9589,16 @@ impl ActivityServiceTrait for ActivityService {
                 }
             }
         };
+
+        let inserted_count = persisted.len() as u32;
+        let persisted_rows = persisted_sources
+            .into_iter()
+            .zip(persisted)
+            .map(|(index, row)| crate::activities::ImportedActivityIdentity {
+                index,
+                activity_id: row.id,
+            })
+            .collect();
 
         // ── 10. Finalize ImportRun ────────────────────────────────────────────
         if let Some(ref repo) = self.import_run_repository {
@@ -6695,6 +9613,7 @@ impl ActivityServiceTrait for ActivityService {
                 errors: policy_failed_positions.len() as u32,
                 removed: 0,
                 assets_created: assets_created_count,
+                description_keys: true,
             });
             if let Err(e) = repo.update(completed_run).await {
                 warn!("Failed to update import run with success status: {}", e);
@@ -6712,6 +9631,7 @@ impl ActivityServiceTrait for ActivityService {
         }
 
         Ok(ImportActivitiesResult {
+            persisted_rows,
             activities: ordered.into_iter().flatten().collect(),
             import_run_id,
             summary: ImportActivitiesSummary {
@@ -6742,20 +9662,32 @@ impl ActivityServiceTrait for ActivityService {
         account_id: String,
         context_kind: String,
     ) -> Result<ImportMappingData> {
-        let context_kind = normalize_context_kind_value(&context_kind).to_string();
-        let mapping = self
-            .activity_repository
-            .get_import_mapping(&account_id, &context_kind)?;
+        let saved = self.get_saved_import_mapping(account_id.clone(), context_kind.clone())?;
+        Ok(saved.unwrap_or_else(|| ImportMappingData {
+            account_id,
+            context_kind: normalize_context_kind_value(&context_kind).to_string(),
+            ..Default::default()
+        }))
+    }
 
-        let mut result = match mapping {
-            Some(m) => m.to_mapping_data().map_err(|e| {
-                ActivityError::InvalidData(format!("Failed to parse mapping data: {}", e))
-            })?,
-            None => ImportMappingData::default(),
+    fn get_saved_import_mapping(
+        &self,
+        account_id: String,
+        context_kind: String,
+    ) -> Result<Option<ImportMappingData>> {
+        let context_kind = normalize_context_kind_value(&context_kind).to_string();
+        let Some(mapping) = self
+            .activity_repository
+            .get_import_mapping(&account_id, &context_kind)?
+        else {
+            return Ok(None);
         };
+        let mut result = mapping.to_mapping_data().map_err(|e| {
+            ActivityError::InvalidData(format!("Failed to parse mapping data: {}", e))
+        })?;
         result.account_id = account_id;
         result.context_kind = context_kind;
-        Ok(result)
+        Ok(Some(result))
     }
 
     fn list_import_templates(&self) -> Result<Vec<ImportTemplateData>> {
@@ -6951,12 +9883,12 @@ impl ActivityServiceTrait for ActivityService {
             .check_existing_duplicates(&idempotency_keys)
     }
 
-    fn parse_csv(
+    fn parse_statement(
         &self,
         content: &[u8],
         config: &csv_parser::ParseConfig,
-    ) -> Result<csv_parser::ParsedCsvResult> {
-        csv_parser::parse_csv(content, config)
+    ) -> Result<csv_parser::ParsedStatement> {
+        csv_parser::parse_statement(content, config)
     }
 
     /// Upserts multiple activities (insert or update on conflict).
@@ -7199,12 +10131,19 @@ impl ActivityService {
             return Ok(PrepareActivitiesResult::default());
         }
 
-        let activities: Vec<NewActivity> = activities
+        let is_crypto_account = account
+            .account_type
+            .eq_ignore_ascii_case(account_types::CRYPTOCURRENCY);
+        let mut activities: Vec<NewActivity> = activities
             .into_iter()
             .map(|activity| {
                 let mut activity = Self::normalize_activity_for_preparation(activity);
                 let date = if mode.is_sync() {
-                    self.validate_synced_activity_date(&activity.activity_date)
+                    // Normalize bare dates and non-UTC offsets before
+                    // `activity.validate()`, while deferring crypto-dependent
+                    // UTC-midnight date-only rewriting until after
+                    // `ensure_assets` resolves ID-only rows.
+                    self.validate_synced_activity_date(&activity.activity_date, false)
                 } else {
                     self.validate_and_normalize_activity_date(&activity.activity_date)
                 };
@@ -7219,30 +10158,55 @@ impl ActivityService {
         let base_ccy = self.account_service.get_base_currency().unwrap_or_default();
         let account_currency = resolve_currency(&[&account.currency, &base_ccy]);
 
+        // Only rows with a symbol look up stored assets. A failed read must not
+        // look like an empty portfolio to sync: it would search for, and could
+        // create, assets the user already holds.
+        let needs_stored_assets = activities
+            .iter()
+            .any(|activity| activity.get_symbol_code().is_some_and(|s| !s.is_empty()));
+        let stored_assets = StoredAssetIndex::new(if !needs_stored_assets {
+            Vec::new()
+        } else if mode.allows_live_resolution() {
+            self.asset_service.get_assets()?
+        } else {
+            self.asset_service.get_assets().unwrap_or_default()
+        });
+
         // 1. Batch resolve symbols → MICs when live resolution is enabled.
-        let symbol_mic_cache = if mode.allows_live_resolution() {
-            let symbols_to_resolve: HashSet<String> = activities
+        // Options are never searched: OCC symbols carry no venue.
+        let symbol_mic_cache: HashMap<String, Option<String>> = if mode.allows_live_resolution() {
+            let kept_without_exchange = Self::tickers_kept_without_exchange(&stored_assets.assets);
+            let symbols_to_resolve: HashSet<SymbolResolutionKey> = activities
                 .iter()
                 .filter_map(|a| {
                     let symbol = a.get_symbol_code()?;
                     let has_mic = a.get_exchange_mic().is_some();
                     let instrument_type_input =
                         Self::parse_instrument_type(a.get_instrument_type());
-                    let is_non_security_instrument = matches!(
+                    let takes_no_exchange = matches!(
                         instrument_type_input,
-                        Some(InstrumentType::Crypto | InstrumentType::Fx)
+                        Some(InstrumentType::Crypto | InstrumentType::Fx | InstrumentType::Option)
+                    ) || crate::utils::occ_symbol::looks_like_occ_symbol(
+                        &symbol.trim().to_uppercase(),
                     );
                     let is_cash = symbol.starts_with("CASH:");
-                    if !has_mic && !is_cash && !is_non_security_instrument {
-                        Some(symbol.to_string())
+                    if !has_mic
+                        && !is_cash
+                        && !takes_no_exchange
+                        && !kept_without_exchange.contains(&symbol.trim().to_uppercase())
+                    {
+                        Some((symbol.to_string(), account_currency.clone(), None))
                     } else {
                         None
                     }
                 })
                 .collect();
 
-            self.resolve_symbols_batch_single_currency(symbols_to_resolve, &account_currency)
+            self.resolve_symbols_batch(symbols_to_resolve)
                 .await
+                .into_iter()
+                .map(|((symbol, _, _), output)| (symbol, output.exchange_mic))
+                .collect()
         } else {
             HashMap::new()
         };
@@ -7290,12 +10254,29 @@ impl ActivityService {
                 .build_asset_spec(
                     activity,
                     account,
+                    &stored_assets,
                     &symbol_mic_cache,
                     mode,
                     &mut quote_ccy_cache,
                 )
                 .await
             {
+                Ok(Some(spec)) if spec.kind.is_alternative() => {
+                    // Refused before ensure_assets could create it in the account.
+                    if mode.is_sync() {
+                        warn!(
+                            "Broker sync activity at index {} names an alternative asset and will be imported for review",
+                            idx
+                        );
+                        sync_review_indices.insert(idx);
+                    } else {
+                        result.errors.push((
+                            idx,
+                            crate::assets::ALTERNATIVE_ASSET_NOT_IN_ACCOUNT.to_string(),
+                        ));
+                    }
+                    activity_asset_map.push(None);
+                }
                 Ok(Some(spec)) => {
                     // Use spec.id if available, or instrument_key for mapping
                     let map_key = spec.id.clone().or_else(|| spec.instrument_key());
@@ -7329,7 +10310,13 @@ impl ActivityService {
                     .id
                     .clone()
                     .unwrap_or_else(|| spec.instrument_key().unwrap_or_default());
-                map.entry(key).or_insert(spec);
+                map.entry(key)
+                    .and_modify(|existing: &mut AssetSpec| {
+                        existing.broker_instrument_subtype = existing
+                            .broker_instrument_subtype
+                            .or(spec.broker_instrument_subtype);
+                    })
+                    .or_insert(spec);
                 map
             })
             .into_values()
@@ -7355,6 +10342,52 @@ impl ActivityService {
                     );
                     *entry = None;
                 }
+            }
+        }
+
+        // Now that assets are resolved (including ID-only rows), normalize
+        // date-only UTC-midnight broker timestamps while keeping exact instants
+        // for 24/7 crypto accounts and resolved crypto instruments.
+        if mode.is_sync() {
+            for (idx, activity) in activities.iter_mut().enumerate() {
+                let is_crypto = is_crypto_account
+                    || Self::parse_instrument_type(activity.get_instrument_type())
+                        == Some(InstrumentType::Crypto)
+                    || activity_asset_map
+                        .get(idx)
+                        .and_then(|id| id.as_ref())
+                        .and_then(|asset_id| ensure_result.assets.get(asset_id))
+                        .is_some_and(|asset| asset.instrument_type == Some(InstrumentType::Crypto));
+                if let Ok(date) =
+                    self.validate_synced_activity_date(&activity.activity_date, !is_crypto)
+                {
+                    activity.activity_date = date;
+                }
+            }
+        }
+
+        // An existing alternative asset matched by ID or symbol: alternative
+        // assets count toward net worth on their own, never in an account.
+        for (idx, entry) in activity_asset_map.iter_mut().enumerate() {
+            let alternative = entry
+                .as_ref()
+                .and_then(|asset_id| ensure_result.assets.get(asset_id))
+                .is_some_and(|asset| asset.kind.is_alternative());
+            if !alternative {
+                continue;
+            }
+            *entry = None;
+            if mode.is_sync() {
+                warn!(
+                    "Broker sync activity at index {} matched an alternative asset and will be imported for review",
+                    idx
+                );
+                sync_review_indices.insert(idx);
+            } else {
+                result.errors.push((
+                    idx,
+                    crate::assets::ALTERNATIVE_ASSET_NOT_IN_ACCOUNT.to_string(),
+                ));
             }
         }
 
@@ -7428,6 +10461,38 @@ impl ActivityService {
                     );
                     sync_review_indices.insert(idx);
                 } else {
+                    result.errors.push((idx, e.to_string()));
+                    continue;
+                }
+            }
+
+            // Fee and tax lines must add up to the totals as stored: unsigned
+            // and in the major unit (GBp lines become GBP like the totals).
+            let stored_fee = activity
+                .fee
+                .map(|fee| normalize_amount(fee.abs(), &activity_currency).0);
+            let stored_tax = activity
+                .tax
+                .map(|tax| normalize_amount(tax.abs(), &activity_currency).0);
+            let activity_metadata = activity.metadata.take();
+            match normalize_charges(
+                activity_metadata.clone(),
+                &activity_currency,
+                stored_fee,
+                stored_tax,
+            ) {
+                Ok(metadata) => activity.metadata = metadata,
+                Err(_) if mode.is_sync() => {
+                    warn!(
+                        "Broker sync activity at index {} has invalid fee and tax lines; dropping them",
+                        idx
+                    );
+                    activity.metadata = activity_metadata
+                        .as_deref()
+                        .and_then(without_charges)
+                        .or(activity_metadata);
+                }
+                Err(e) => {
                     result.errors.push((idx, e.to_string()));
                     continue;
                 }
@@ -7558,12 +10623,33 @@ impl ActivityService {
             let unit_multiplier = prepared_asset
                 .map(|asset| asset.contract_multiplier())
                 .unwrap_or(Decimal::ONE);
+            let cash_scale = Self::derived_cash_scale(
+                &activity.currency,
+                prepared_asset
+                    .is_some_and(|asset| asset.instrument_type == Some(InstrumentType::Crypto)),
+            );
+            // A broker that reports no price sends zero (#1546), so a synced
+            // zero-price BUY without a total is a missing price, not a free
+            // allotment: leave it without a total so it waits for review.
+            let synced_price_missing = mode.is_sync()
+                && activity.amount.is_none()
+                && Self::is_free_buy(
+                    &activity.activity_type,
+                    activity.quantity,
+                    activity.unit_price,
+                    activity.fee,
+                    activity.tax,
+                );
             Self::ensure_new_activity_final_amount(
                 &mut activity,
                 resolved_asset_id.as_deref(),
                 unit_multiplier,
+                cash_scale,
                 matches!(mode, PreparationMode::Save),
             );
+            if synced_price_missing {
+                activity.amount = None;
+            }
             if let Err(error) =
                 Self::validate_new_activity_final_amount(&activity, resolved_asset_id.as_deref())
             {
@@ -7598,7 +10684,11 @@ impl ActivityService {
             {
                 let key = compute_idempotency_key(
                     &activity.account_id,
-                    &activity.activity_type,
+                    &idempotency_activity_type(
+                        &activity.activity_type,
+                        activity.subtype.as_deref(),
+                        activity.source_group_id.as_deref(),
+                    ),
                     &date,
                     activity.get_symbol_id(),
                     activity.quantity,
@@ -7607,7 +10697,11 @@ impl ActivityService {
                     activity.fee,
                     &activity.currency,
                     activity.source_record_id.as_deref(),
-                    activity.notes.as_deref(),
+                    idempotency_text(
+                        activity.payee.as_deref(),
+                        activity.description.as_deref(),
+                        activity.notes.as_deref(),
+                    ),
                 );
                 activity.idempotency_key = Some(key);
             }
@@ -7709,7 +10803,12 @@ impl ActivityService {
 
         fn has_fx_import_provenance(activity: &ActivityImport) -> bool {
             activity.subtype.as_deref().is_some_and(is_fx_import_label)
+                || activity
+                    .description
+                    .as_deref()
+                    .is_some_and(is_fx_import_label)
                 || activity.comment.as_deref().is_some_and(is_fx_import_label)
+                || activity.payee.as_deref().is_some_and(is_fx_import_label)
         }
 
         fn is_explicit_internal_fx_import(activity: &ActivityImport) -> bool {
@@ -7850,7 +10949,6 @@ impl ActivityService {
             {
                 continue;
             }
-
             if let Some(key) = transfer_match_key(activity) {
                 if activity_type == ACTIVITY_TYPE_TRANSFER_IN {
                     transfer_in.entry(key).or_default().push(idx);
@@ -7953,6 +11051,8 @@ mod reviewed_import_metadata_tests {
         quote_mode: Option<&str>,
     ) -> ActivityImport {
         ActivityImport {
+            payee: None,
+            description: None,
             id: None,
             date: "2026-01-01".to_string(),
             symbol: symbol.to_string(),
@@ -7986,6 +11086,10 @@ mod reviewed_import_metadata_tests {
             isin: None,
             force_import: false,
             is_external: None,
+            source_group_id: None,
+            charges: None,
+            source_record_id: None,
+            metadata: None,
         }
     }
 
@@ -8009,5 +11113,30 @@ mod reviewed_import_metadata_tests {
             import_with_metadata("MYCO", Some("EQUITY"), Some("USD"), None, Some("MANUAL"));
 
         assert!(ActivityService::reviewed_import_asset_metadata_is_sufficient(&activity));
+    }
+}
+
+#[cfg(test)]
+mod duplicate_idempotency_violation_tests {
+    use super::ActivityService;
+    use crate::errors::{DatabaseError, Error};
+
+    #[test]
+    fn a_unique_violation_on_the_idempotency_key_is_a_public_duplicate_refusal() {
+        for error in [
+            DatabaseError::UniqueViolation(
+                "UNIQUE constraint failed: activities.idempotency_key".into(),
+            ),
+            DatabaseError::Internal("UNIQUE constraint failed: activities.idempotency_key".into()),
+        ] {
+            let mapped = ActivityService::map_duplicate_idempotency_violation(Error::from(error));
+            assert_eq!(mapped.public_error().error_code, "DUPLICATE_ACTIVITY");
+        }
+
+        // Other unique violations keep their generic conflict code.
+        let other = ActivityService::map_duplicate_idempotency_violation(Error::from(
+            DatabaseError::UniqueViolation("UNIQUE constraint failed: assets.id".into()),
+        ));
+        assert_eq!(other.public_error().error_code, "conflict");
     }
 }

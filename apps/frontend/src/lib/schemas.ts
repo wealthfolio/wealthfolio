@@ -1,3 +1,5 @@
+import { contributionTypeSchema } from "@/lib/contribution-source";
+import type { TFunction } from "i18next";
 import * as z from "zod";
 import {
   AccountType,
@@ -5,6 +7,8 @@ import {
   ActivityType,
   activityTypeSchema,
   quoteModeSchema,
+  MIN_CONTRIBUTION_YEAR,
+  MAX_CONTRIBUTION_YEAR,
 } from "./constants";
 import { tryParseDate } from "./utils";
 import {
@@ -15,6 +19,10 @@ import {
   isFeeActivity,
   isSplitActivity,
 } from "./activity-utils";
+import { invalidTypeError, requiredError } from "./zod-errors";
+
+/** An ISO 8601 UTC date-time string, with or without seconds. */
+export const isoDateTimeSchema = z.union([z.iso.datetime(), z.iso.datetime({ precision: -1 })]);
 
 /**
  * Configuration for CSV parsing (delimiter, date format, etc.)
@@ -85,34 +93,50 @@ export const trackingModeSchema = z.enum(["TRANSACTIONS", "HOLDINGS", "NOT_SET"]
 
 export const newAccountSchema = z
   .object({
-    id: z.string().uuid().optional(),
+    id: z.guid().optional(),
     name: z
       .string()
       .min(2, {
-        message: "Name must be at least 2 characters.",
+        message: "common:validation.accountNameMin",
       })
       .max(50, {
-        message: "Name must not be longer than 50 characters.",
+        message: "common:validation.accountNameMax",
       }),
-    group: z.string().optional(),
+    group: z
+      .string()
+      .nullable()
+      .transform((value) => (value === "" ? null : value))
+      .optional(),
+    // Blank clears the stored number; left out, the stored number stays.
+    accountNumber: z
+      .string()
+      .trim()
+      .max(64, {
+        message: "common:validation.accountNumberMax",
+      })
+      .optional(),
     isDefault: z.boolean().optional(),
     isActive: z.boolean().optional(),
     isArchived: z.boolean().optional().default(false),
+    // The linked institution; null clears it. A synced account's is never sent.
+    platformId: z.string().nullable().optional(),
     accountType: accountTypeSchema,
-    currency: z.string({ required_error: "Please select a currency." }),
+    currency: z.string({
+      error: requiredError("common:validation.accountCurrency"),
+    }),
     trackingMode: trackingModeSchema.optional().default("NOT_SET"),
     meta: z.string().nullable().optional(),
   })
   .refine(
     (data) => data.accountType !== AccountType.CREDIT_CARD || data.trackingMode !== "HOLDINGS",
     {
-      message: "Credit card accounts cannot use holdings tracking mode.",
+      message: "common:validation.creditCardTracking",
       path: ["trackingMode"],
     },
   );
 
 export const newGoalSchema = z.object({
-  id: z.string().uuid().optional(),
+  id: z.guid().optional(),
   goalType: z.enum([
     "retirement",
     "education",
@@ -124,10 +148,7 @@ export const newGoalSchema = z.object({
   title: z.string(),
   description: z.string().optional(),
   targetAmount: z.coerce
-    .number({
-      required_error: "Please enter a valid target amount.",
-      invalid_type_error: "Target amount must be a positive number.",
-    })
+    .number({ error: invalidTypeError("Target amount must be a positive number.") })
     .min(0, { message: "Target amount must be a positive number." }),
   coverImageKey: z.string().optional(),
   currency: z.string().optional(),
@@ -159,9 +180,16 @@ const decimalLikeSchema = z.union([
   }),
 ]);
 
+/** One labelled part of an activity's fee or tax, in the activity's currency. */
+export const activityChargeSchema = z.object({
+  category: z.enum(["fee", "tax"]),
+  label: z.string(),
+  amount: decimalLikeSchema,
+});
+
 export const importActivitySchema = z
   .object({
-    id: z.string().uuid().optional(),
+    id: z.guid().optional(),
     accountId: z.string().min(1, { message: "Please select an account." }),
     currency: z.string().optional(),
     activityType: activityTypeSchema,
@@ -179,7 +207,9 @@ export const importActivitySchema = z
       .refine(
         (val) => {
           if (!val || val.trim() === "") return true;
-          return /^(?=.{1,100}$)(CASH:[A-Z]{3}|[A-Z0-9_]+([.-][A-Z0-9_]+){0,2})$/.test(val.trim());
+          return /^(?=.{1,100}$)(CASH:[A-Z]{3}|[A-Z0-9_]+([.-][A-Z0-9_]+){0,2}(=[A-Z])?)$/.test(
+            val.trim(),
+          );
         },
         { message: "Invalid symbol format" },
       ),
@@ -212,13 +242,26 @@ export const importActivitySchema = z
     isValid: z.boolean().default(false),
     lineNumber: z.number().optional(),
     isDraft: z.boolean(),
+    /** The user's note, stored as the activity's notes. */
     comment: z.string().optional(),
+    /** The source's statement text, stored as the activity's description. */
+    description: z.string().optional(),
+    /** The other party's name as the source gives it. */
+    payee: z.string().optional(),
     fxRate: decimalLikeSchema.nullable().optional(),
     subtype: z.string().optional(),
     forceImport: z.boolean().default(false),
     /** Whether a transfer or credit crosses the tracked-account boundary.
      * Persisted as `metadata.flow.is_external` on the activity. */
     isExternal: z.boolean().optional(),
+    /** Labelled lines that add up to `fee` and `tax` (commission, stamp
+     * duty, ...). Stored in the activity's `metadata.charges`. */
+    charges: z.array(activityChargeSchema).optional(),
+    /** The source's own ID for the row. A row with one is a duplicate of an
+     * activity imported with the same ID into the same account. */
+    sourceRecordId: z.string().optional(),
+    /** Details the source keeps with the row, stored in the activity's metadata. */
+    metadata: z.record(z.string(), z.unknown()).optional(),
   })
   .refine(
     (data) => {
@@ -376,18 +419,41 @@ export const importActivitySchema = z
     },
   );
 
-export const newContributionLimitSchema = z.object({
-  id: z.string().optional(),
-  groupName: z.string().min(1, "Group name is required"),
-  contributionYear: z.number().int().min(1900, "Invalid year"),
-  limitAmount: z.coerce
-    .number({
-      required_error: "Please enter a valid limit amount.",
-      invalid_type_error: "Limit amount must be a positive number.",
-    })
-    .min(0, { message: "Price must be a non-negative number." }),
-  accountIds: z.string().nullable().optional(),
-  contributionType: z.enum(["employee", "employer"]).nullable().optional(),
-  startDate: z.union([z.date(), z.string().datetime(), z.null()]).optional(),
-  endDate: z.union([z.date(), z.string().datetime(), z.null()]).optional(),
-});
+// `t` is optional so the exported static schema keeps English messages (tests).
+export const createContributionLimitSchema = (t?: TFunction) => {
+  const msg = (key: string, en: string) => (t ? t(key) : en);
+  const invalidYear = msg("settings:limits_form_year_invalid", "Invalid year");
+  return z.object({
+    id: z.string().optional(),
+    groupName: z
+      .string()
+      .min(1, msg("settings:limits_form_group_name_required", "Group name is required")),
+    contributionYear: z
+      .number({ error: invalidYear })
+      .int({ message: invalidYear })
+      .min(MIN_CONTRIBUTION_YEAR, { message: invalidYear })
+      .max(MAX_CONTRIBUTION_YEAR, { message: invalidYear }),
+    limitAmount: z.coerce
+      .number({
+        error: invalidTypeError(
+          msg(
+            "settings:limits_form_limit_amount_number",
+            "Limit amount must be a positive number.",
+          ),
+        ),
+      })
+      .min(0, {
+        message: msg(
+          "settings:limits_form_limit_amount_non_negative",
+          "Limit amount must be non-negative.",
+        ),
+      }),
+    accountIds: z.string().nullable().optional(),
+    contributionType: contributionTypeSchema,
+    startDate: z.union([z.date(), isoDateTimeSchema, z.null()]).optional(),
+    endDate: z.union([z.date(), isoDateTimeSchema, z.null()]).optional(),
+    isRecurring: z.boolean().optional(),
+  });
+};
+
+export const newContributionLimitSchema = createContributionLimitSchema();

@@ -30,19 +30,20 @@
       "unit_types": "種別",
       "unit_currencies": "通貨",
       "unit_groups": "グループ",
-      "other_units": "その他の{{unit}}",
+      "other_units_one": "その他 {{count}} 項目",
+      "other_units_other": "その他 {{count}} 項目",
       "breakdown": "内訳",
-      "top_units": "上位の{{unit}}",
+      "top_units": "上位 {{count}} 項目",
       "show_less": "折りたたむ",
       "show_all": "すべて表示"
     },
     "rails": {
       "target_allocation": "目標資産配分",
       "details": "詳細",
-      "suggested_moves": "推奨アクション",
-      "all_in_range": "すべてのカテゴリが目標範囲内です — リバランスは不要です",
-      "add": "買い増し",
-      "trim": "削減",
+      "target_differences": "目標との差",
+      "all_in_range": "すべてのカテゴリが目標範囲内です。",
+      "below_target_by": "目標を{{amount}}下回る",
+      "above_target_by": "目標を{{amount}}上回る",
       "inside_target_range": "目標範囲内",
       "outside_range": "{{count}}件が範囲外 · 最大乖離 {{gap}}",
       "tolerance": "許容幅 {{tolerance}}",
@@ -70,6 +71,8 @@
   },
   "networth": {
     "attention": {
+      "missing_fx": "為替レートなし：",
+      "review_valuation": "評価の問題を確認",
       "title": "確認が必要な項目",
       "update_value": "評価額を更新",
       "update_balance": "残高を更新",
@@ -78,7 +81,6 @@
       "link_explanation": "既存の不動産への関連付けでは純資産額は変わりません。"
     },
     "failed_to_load": "純資産の読み込みに失敗しました",
-    "stale_valuations_tooltip": "評価額が古い資産(90日以上):",
     "days_ago": "{{count}}日前",
     "no_history_data": "履歴データがありません",
     "breakdown": "内訳",
@@ -104,7 +106,8 @@
     "category_sheet": {
       "over_period": "{{period}}の推移",
       "trend_period": "推移 · {{period}}",
-      "items": "項目"
+      "items": "項目",
+      "view_details": "詳細を表示"
     },
     "trend": {
       "not_enough_history": "履歴が不足しています"
@@ -131,7 +134,16 @@
       "debt_added": "新規負債",
       "per_month": "/月"
     },
-    "days_ago_other": "{{count}}日前"
+    "days_ago_other": "{{count}}日前",
+    "flow": {
+      "show": "フローを表示",
+      "hide": "フローを隠す",
+      "debts_label": "負債",
+      "other_holdings_other": "その他 {{count}} 件の保有",
+      "other_accounts_other": "その他 {{count}} 口座",
+      "unattributed": "その他",
+      "node_aria": "{{name}} — {{amount}}"
+    }
   },
   "highlights": {
     "movers": "値動き上位",
@@ -144,7 +156,13 @@
     "portfolio_share": "現金を含むポートフォリオ評価額に占める割合",
     "largest": "最大の保有銘柄",
     "top_five": "上位5銘柄",
-    "concentration_unavailable": "集中度を表示するには、保有銘柄の評価額が正で、空売りポジションがない必要があります。"
+    "concentration_unavailable": "集中度を表示するには、保有銘柄の評価額が正で、空売りポジションがない必要があります。",
+    "holdings": "保有銘柄",
+    "holdings_count_one": "{{count}} 銘柄",
+    "holdings_count_other": "{{count}} 銘柄",
+    "other_holdings_one": "その他 {{count}} 銘柄",
+    "other_holdings_other": "その他 {{count}} 銘柄",
+    "holdings_unavailable": "保有銘柄チャートには、正の評価額と空売りポジションのないポートフォリオが必要です。"
   },
   "customize": {
     "edit": "カスタマイズ",

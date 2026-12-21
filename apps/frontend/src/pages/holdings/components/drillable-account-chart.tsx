@@ -16,12 +16,19 @@ import {
   Empty,
   EmptyHeader,
   EmptyDescription,
+  Icons,
+  Tooltip,
+  TooltipContent,
+  TooltipProvider,
+  TooltipTrigger,
 } from "@wealthfolio/ui";
-import { useMemo, useState } from "react";
+import { useId, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { Link } from "react-router-dom";
 
 interface DrillableAccountChartProps {
   isLoading?: boolean;
+  isUnavailable?: boolean;
   accountIds?: string[];
   accountValuations?: AccountValueSource[];
   onAccountClick?: (accountId: string, accountName: string) => void;
@@ -34,11 +41,13 @@ interface DrillableAccountChartProps {
  */
 export function DrillableAccountChart({
   isLoading: isLoadingProp,
+  isUnavailable,
   accountIds,
   accountValuations,
   onAccountClick,
 }: DrillableAccountChartProps) {
   const { t } = useTranslation();
+  const unavailableHintId = useId();
   const { settings } = useSettingsContext();
   const baseCurrency = settings?.baseCurrency ?? "USD";
   const [activeIndex, setActiveIndex] = useState(0);
@@ -132,6 +141,12 @@ export function DrillableAccountChart({
       .sort((a, b) => b.value - a.value);
   }, [path, accountsWithValues]);
 
+  // The drilled group can vanish while the chart stays mounted (account scope changed,
+  // account regrouped) — return to the groups instead of showing an empty level.
+  if (!isAtRoot && !isLoading && drilledData.length === 0) {
+    navigateTo(0);
+  }
+
   const data = isAtRoot ? groupedData : drilledData;
 
   // The selection points at an account/group, not at a position — reset it when the set
@@ -177,10 +192,10 @@ export function DrillableAccountChart({
   if (isLoading) {
     return (
       <Card className="overflow-hidden backdrop-blur-sm">
-        <CardHeader className="px-5 pb-1 pt-5">
-          <Skeleton className="w-30 h-4" />
+        <CardHeader className="px-5 pt-5 pb-1">
+          <Skeleton className="h-4 w-30" />
         </CardHeader>
-        <CardContent className="px-5 pb-5 pt-0">
+        <CardContent className="px-5 pt-0 pb-5">
           <div className="flex h-40 items-center justify-center">
             <Skeleton className="h-30 w-30 rounded-full" />
           </div>
@@ -191,9 +206,9 @@ export function DrillableAccountChart({
 
   return (
     <Card className="overflow-hidden backdrop-blur-sm">
-      <CardHeader className="px-5 pb-1 pt-5">
+      <CardHeader className="px-5 pt-5 pb-1">
         {isAtRoot ? (
-          <CardTitle className="text-muted-foreground text-xs font-semibold uppercase tracking-[0.18em]">
+          <CardTitle className="text-muted-foreground text-xs font-semibold tracking-[0.18em] uppercase">
             {t("holdings:accounts")}
           </CardTitle>
         ) : (
@@ -204,8 +219,8 @@ export function DrillableAccountChart({
           />
         )}
       </CardHeader>
-      <CardContent className="px-5 pb-5 pt-0">
-        {data.length > 0 ? (
+      <CardContent className="px-5 pt-0 pb-5">
+        {!isUnavailable && data.length > 0 ? (
           <DonutChart
             data={data}
             activeIndex={activeIndex}
@@ -216,7 +231,33 @@ export function DrillableAccountChart({
         ) : (
           <Empty>
             <EmptyHeader>
-              <EmptyDescription>{t("holdings:no_account_data")}</EmptyDescription>
+              <EmptyDescription className="flex items-center justify-center">
+                {t(isUnavailable ? "performance:not_available" : "holdings:no_account_data")}
+                {isUnavailable && (
+                  <TooltipProvider>
+                    <Tooltip>
+                      <TooltipTrigger
+                        render={
+                          <Link
+                            to="/health"
+                            aria-label={t("common:component.open_health_center_for", {
+                              label: t("holdings:account_allocation"),
+                            })}
+                            aria-describedby={unavailableHintId}
+                            className="text-muted-foreground hover:text-foreground focus-visible:outline-ring inline-flex size-8 items-center justify-center rounded-full focus-visible:outline-2"
+                          />
+                        }
+                      >
+                        <Icons.Info className="size-3.5" aria-hidden="true" />
+                      </TooltipTrigger>
+                      <TooltipContent id={unavailableHintId} role="tooltip">
+                        <p>{t("common:valuation_incomplete")}</p>
+                        <p>{t("common:notifications.review_the_details_in_the_health_center")}</p>
+                      </TooltipContent>
+                    </Tooltip>
+                  </TooltipProvider>
+                )}
+              </EmptyDescription>
             </EmptyHeader>
           </Empty>
         )}

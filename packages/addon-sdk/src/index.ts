@@ -4,7 +4,7 @@
  * TypeScript SDK for building Wealthfolio addons with enhanced functionality,
  * type safety, and comprehensive permission management.
  *
- * @version 3.9.0
+ * @version 3.14.0
  * @author Wealthfolio Team
  * @license MIT
  */
@@ -28,6 +28,7 @@ export type {
 
 // Host API interface
 export type {
+  AccountScope,
   ActivitySearchFilters,
   ActivitySort,
   HostAPI,
@@ -35,6 +36,9 @@ export type {
   NetworkAPI,
   NetworkRequest,
   NetworkResponse,
+  PerformanceQuery,
+  RedirectFlowOptions,
+  RedirectFlowResult,
   SnapshotsAPI,
   StorageAPI,
   ToastAPI,
@@ -46,8 +50,9 @@ export type {
 export type { QueryClient } from '@tanstack/react-query';
 export { QueryKeys } from './query-keys';
 
-// Comprehensive data types
-export type * from './data-types';
+// Comprehensive data types, plus their runtime constants (ActivityType,
+// ACTIVITY_SUBTYPES, AccountType, …) and helpers.
+export * from './data-types';
 
 // Manifest and metadata types
 export type {

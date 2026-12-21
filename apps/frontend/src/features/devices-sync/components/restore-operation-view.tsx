@@ -5,7 +5,7 @@
 // =========================================================================
 
 import { useProfile } from "@/features/profiles/profile-context";
-import { Icons, Spinner } from "@wealthfolio/ui";
+import { Icons, Spinner, useDateFormatting } from "@wealthfolio/ui";
 import { Button } from "@wealthfolio/ui/components/ui/button";
 import { Checkbox } from "@wealthfolio/ui/components/ui/checkbox";
 import { useId, useState, type ReactNode } from "react";
@@ -28,6 +28,8 @@ interface RestoreOperationViewProps {
   /** Closes a finished, failed or cancelled restore. */
   onClose: () => void;
   onDone?: () => void;
+  /** Local changes waiting to be sent before overwriting this profile. */
+  waitingToSend?: number;
 }
 
 export function RestoreOperationView({
@@ -35,8 +37,10 @@ export function RestoreOperationView({
   controller,
   onClose,
   onDone,
+  waitingToSend = 0,
 }: RestoreOperationViewProps) {
-  const { t, i18n } = useTranslation();
+  const { t } = useTranslation();
+  const dates = useDateFormatting();
   const backupId = useId();
   const profileName = useProfile()?.profile?.name;
   // Backing up first is the safe default for a destructive replacement.
@@ -80,7 +84,7 @@ export function RestoreOperationView({
   const copiedAt = operation.snapshot ? new Date(operation.snapshot.createdAt) : null;
   const copiedAtLabel =
     copiedAt && !Number.isNaN(copiedAt.getTime())
-      ? copiedAt.toLocaleString(i18n.resolvedLanguage, { dateStyle: "medium", timeStyle: "short" })
+      ? dates.formatDateTime(copiedAt, { dateStyle: "medium", timeStyle: "short" })
       : null;
   const header = (() => {
     switch (phase) {
@@ -223,24 +227,36 @@ export function RestoreOperationView({
       actions={actions}
     >
       {phase === "awaiting_consent" ? (
-        <label
-          htmlFor={backupId}
-          className="bg-muted/50 hover:bg-muted flex cursor-pointer items-center gap-3 rounded-xl p-4 text-sm transition-colors"
-        >
-          <Checkbox
-            id={backupId}
-            checked={backup}
-            disabled={busy}
-            onCheckedChange={(checked) => setBackup(checked === true)}
-          />
-          {t("sync:restore.consent.backupLabel")}
-        </label>
+        <div className="space-y-3">
+          {waitingToSend > 0 && (
+            <Alert className="border-warning/40 bg-warning-subtle/40 rounded-xl p-3 text-start text-xs">
+              <AlertDescription className="leading-relaxed">
+                {t("sync:restore.consent.unsentChangesWarning", { count: waitingToSend })}
+              </AlertDescription>
+            </Alert>
+          )}
+          <label
+            htmlFor={backupId}
+            className="bg-muted/50 hover:bg-muted flex cursor-pointer items-center gap-3 rounded-xl p-4 text-sm transition-colors"
+          >
+            <Checkbox
+              id={backupId}
+              checked={backup}
+              disabled={busy}
+              onCheckedChange={(checked) => setBackup(checked === true)}
+            />
+            {t("sync:restore.consent.backupLabel")}
+          </label>
+        </div>
       ) : details ? (
         <StepDetails details={details} />
       ) : phase === "failed" ? (
         <Alert variant="destructive" className="rounded-xl p-3 text-center">
           <AlertDescription className="leading-relaxed">
-            {t(`sync:restore.retryHint.${operation.error?.retry ?? "transfer"}`)}
+            {/* Starting again finds the same copy: only pairing uploads a new one. */}
+            {operation.error?.code === "SNAPSHOT_SCHEMA_OLDER"
+              ? t("sync:restore.retryHint.schema_older")
+              : t(`sync:restore.retryHint.${operation.error?.retry ?? "transfer"}`)}
           </AlertDescription>
         </Alert>
       ) : null}

@@ -1,6 +1,6 @@
 use super::delete_account_references;
 use crate::accounts::AccountRepository;
-use crate::db::{write_actor::spawn_writer, DbAccess};
+use crate::db::{write_actor::spawn_writer, DbAccess, TestDir};
 use crate::sync::app_sync::AppSyncRepository;
 use diesel::Connection as _;
 use wealthfolio_core::accounts::AccountRepositoryTrait;
@@ -16,8 +16,8 @@ fn apply_repair(conn: &rusqlite::Connection) {
         .unwrap();
 }
 
-fn fixture() -> (tempfile::TempDir, DbAccess, rusqlite::Connection) {
-    let dir = tempfile::tempdir().unwrap();
+fn fixture() -> (TestDir, DbAccess, rusqlite::Connection) {
+    let dir = TestDir::new();
     let access = DbAccess::plaintext(dir.path().join("test.db").to_str().unwrap());
     access.run_migrations().unwrap();
     let conn = access.connect_rusqlite().unwrap();
@@ -71,7 +71,7 @@ fn seed_portfolio(conn: &rusqlite::Connection) {
             cost_basis, net_contribution, cash_balance_base, investment_market_value_base,
             total_value_base, cost_basis_base, net_contribution_base, external_inflow_base,
             external_outflow_base, performance_eligible_value_base, calculated_at,
-            external_flow_source, value_status, basis_status
+            external_flow_source_base, value_status_base, basis_status_base
          ) SELECT id, id, '2026-09-01', 'USD', 'CAD', '1.3', '1', '2', '3',
             '4', '5', '6', '7', '8', '9', '10', '11', '12', '13',
             '2026-09-01T12:00:00Z', 'ACTIVITY', 'PARTIAL', 'COMPLETE'

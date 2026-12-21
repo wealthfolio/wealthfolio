@@ -1,6 +1,10 @@
 import * as React from "react";
 import { useTranslation } from "react-i18next";
-import { isSameDay, startOfYear, subDays, subMonths, subYears } from "date-fns";
+import { isSameDay } from "date-fns/isSameDay";
+import { startOfYear } from "date-fns/startOfYear";
+import { subDays } from "date-fns/subDays";
+import { subMonths } from "date-fns/subMonths";
+import { subYears } from "date-fns/subYears";
 import { DateRange as DayPickerDateRange } from "react-day-picker";
 import { useDateFormatting } from "../formatting-provider";
 import { useIsMobile } from "../../hooks/use-mobile";
@@ -79,15 +83,38 @@ interface DateRangeSelectorProps {
   value: DateRange | undefined;
   onChange: (range: DateRange | undefined) => void;
   hiddenRanges?: readonly DateRangePresetLabel[];
+  /**
+   * Earliest date represented by the ALL preset (e.g. the selected account's
+   * first data point). Only affects what the calendar displays and anchors to;
+   * the stored ALL value keeps its sentinel start so consumers can still
+   * detect all-time ranges.
+   */
+  allTimeFrom?: Date;
+  /** Whether a range starting on the legacy sentinel represents All Time. */
+  useAllTimeSentinel?: boolean;
+  renderCustomPicker?: (selection: {
+    range: DateRange | undefined;
+    isAllTime: boolean;
+    isCustomRange: boolean;
+  }) => React.ReactNode;
 }
 
-export function DateRangeSelector({ value, onChange, hiddenRanges = [], asOf = new Date() }: DateRangeSelectorProps) {
+export function DateRangeSelector({
+  value,
+  onChange,
+  hiddenRanges = [],
+  asOf = new Date(),
+  allTimeFrom,
+  useAllTimeSentinel = true,
+  renderCustomPicker,
+}: DateRangeSelectorProps) {
   const { t } = useTranslation();
   const formatting = useDateFormatting();
   const isMobile = useIsMobile();
   const [isCustomPickerOpen, setIsCustomPickerOpen] = React.useState(false);
   const [draftRange, setDraftRange] = React.useState<DateRange | undefined>(value);
   const visibleRanges = ranges.filter((range) => !hiddenRanges.includes(range.label));
+  const allTimeRange = visibleRanges.find((range) => range.label === "ALL")?.getValue(asOf);
 
   // Helper function to compare dates ignoring time
   const compareDates = (date1: Date | undefined, date2: Date | undefined) => {
@@ -95,13 +122,29 @@ export function DateRangeSelector({ value, onChange, hiddenRanges = [], asOf = n
     return isSameDay(date1, date2);
   };
 
+  const isAllTimeRange = (range: DateRange | undefined) => {
+    if (!allTimeRange) return false;
+    if (!range) return true;
+    if (!useAllTimeSentinel) return false;
+    const from = range.from;
+    // Match the local and ISO/UTC sentinel constructors used by callers.
+    return (
+      !!from &&
+      (compareDates(from, allTimeRange.from) ||
+        (from.getUTCFullYear() === allTimeRange.from.getFullYear() &&
+          from.getUTCMonth() === allTimeRange.from.getMonth() &&
+          from.getUTCDate() === allTimeRange.from.getDate()))
+    );
+  };
+
   // Check if current range matches any predefined range and get the selected label
   const getSelectedRange = () => {
-    if (!value && visibleRanges.some((range) => range.label === "ALL")) {
+    if (isAllTimeRange(value)) {
       return "ALL";
     }
 
     const selected = visibleRanges.find((range) => {
+      if (range.label === "ALL") return false;
       const predefinedRange = range.getValue(asOf);
       return compareDates(value?.from, predefinedRange.from) && compareDates(value?.to, predefinedRange.to);
     });
@@ -111,7 +154,12 @@ export function DateRangeSelector({ value, onChange, hiddenRanges = [], asOf = n
   const selectedLabel = getSelectedRange();
   const isCustomRange = !selectedLabel;
   const isDraftRangeComplete = !draftRange || (!!draftRange.from && !!draftRange.to);
-  const allTimeRange = visibleRanges.find((range) => range.label === "ALL")?.getValue(asOf);
+  // Keep the sentinel in selections and drafts. Only the calendar and its date
+  // labels use the loaded start; without history, open at asOf instead of 1970.
+  const displayRange = (range: DateRange | undefined) =>
+    isAllTimeRange(range) ? { from: allTimeFrom, to: asOf } : range;
+  const calendarRange = displayRange(value);
+  const draftCalendarRange = displayRange(draftRange);
   const appliedDraftRange = draftRange ?? allTimeRange;
 
   const handleCustomPickerOpenChange = (open: boolean) => {
@@ -151,14 +199,17 @@ export function DateRangeSelector({ value, onChange, hiddenRanges = [], asOf = n
   );
 
   return (
-    <div className="flex items-center space-x-1">
+    // data-no-swipe-drag: on a swipe page, a sideways drag scrolls the presets instead of
+    // switching the page's view.
+    <div className="flex items-center space-x-1" data-no-swipe-drag>
       <AnimatedToggleGroup
         items={visibleRanges.map((range) => ({
           value: range.label,
           label: range.label,
           title: t("ui:dateRange.presets." + range.label, range.name),
         }))}
-        value={selectedLabel}
+        // Null keeps the group controlled, so a custom range highlights no preset.
+        value={selectedLabel ?? null}
         onValueChange={(newValue) => {
           if (!newValue) {
             return;
@@ -168,14 +219,16 @@ export function DateRangeSelector({ value, onChange, hiddenRanges = [], asOf = n
             onChange(selectedRange.getValue(asOf));
           }
         }}
-        size="sm"
+        size={isMobile ? "compact" : "sm"}
         variant="secondary"
       />
 
-      {isMobile ? (
+      {renderCustomPicker ? (
+        renderCustomPicker({ range: calendarRange, isAllTime: selectedLabel === "ALL", isCustomRange })
+      ) : isMobile ? (
         <Sheet open={isCustomPickerOpen} onOpenChange={handleCustomPickerOpenChange}>
           <SheetTrigger render={triggerButton} />
-          <SheetContent side="bottom" className="rounded-t-4xl mx-1 flex max-h-[85vh] flex-col p-0">
+          <SheetContent side="bottom" className="mx-1 flex flex-col rounded-t-4xl p-0 [--overlay-max-height:85vh]">
             <SheetHeader className="border-border border-b px-6 py-4">
               <SheetTitle>{t("ui:dateRange.customRange", "Custom range")}</SheetTitle>
             </SheetHeader>
@@ -185,22 +238,25 @@ export function DateRangeSelector({ value, onChange, hiddenRanges = [], asOf = n
                 <div className="border-border/70 bg-muted/30 rounded-lg border px-3 py-2">
                   <div className="text-muted-foreground text-xs font-medium">{t("ui:dateRange.start", "Start")}</div>
                   <div className="text-foreground mt-1 truncate text-sm font-medium">
-                    {formatRangeDate(draftRange?.from)}
+                    {formatRangeDate(draftCalendarRange?.from)}
                   </div>
                 </div>
                 <div className="border-border/70 bg-muted/30 rounded-lg border px-3 py-2">
                   <div className="text-muted-foreground text-xs font-medium">{t("ui:dateRange.end", "End")}</div>
                   <div className="text-foreground mt-1 truncate text-sm font-medium">
-                    {formatRangeDate(draftRange?.to)}
+                    {formatRangeDate(draftCalendarRange?.to)}
                   </div>
                 </div>
               </div>
 
               <div className="mt-5 flex justify-center">
                 <Calendar
+                  // defaultMonth is read on mount. Refresh an untouched ALL
+                  // calendar when its history loads, while preserving edits.
+                  key={isAllTimeRange(draftRange) ? allTimeFrom?.getTime() : undefined}
                   mode="range"
-                  defaultMonth={draftRange?.from}
-                  selected={draftRange as DayPickerDateRange | undefined}
+                  defaultMonth={draftCalendarRange?.from ?? asOf}
+                  selected={draftCalendarRange as DayPickerDateRange | undefined}
                   onSelect={(selectedRange: DayPickerDateRange | undefined) => {
                     setDraftRange(selectedRange as DateRange | undefined);
                   }}
@@ -210,7 +266,7 @@ export function DateRangeSelector({ value, onChange, hiddenRanges = [], asOf = n
               </div>
             </div>
 
-            <SheetFooter className="border-border flex-row gap-2 border-t px-6 py-4 pb-[calc(env(safe-area-inset-bottom,0px)+1rem)]">
+            <SheetFooter className="border-border flex-row gap-2 border-t px-6 py-4 pb-4">
               <Button
                 type="button"
                 variant="ghost"
@@ -239,9 +295,10 @@ export function DateRangeSelector({ value, onChange, hiddenRanges = [], asOf = n
             align="end"
           >
             <Calendar
+              key={isAllTimeRange(value) ? allTimeFrom?.getTime() : undefined}
               mode="range"
-              defaultMonth={value?.from}
-              selected={value as DayPickerDateRange | undefined}
+              defaultMonth={calendarRange?.from ?? asOf}
+              selected={calendarRange as DayPickerDateRange | undefined}
               onSelect={(selectedRange: DayPickerDateRange | undefined) => {
                 onChange(selectedRange as DateRange | undefined);
               }}

@@ -123,6 +123,33 @@ describe("correcting original loan terms", () => {
     }
   });
 
+  it("explains a zero payment with its own message", () => {
+    const result = assetDetailsSchema.safeParse({ ...defaults(), paymentAmount: 0 });
+    expect(result.success).toBe(false);
+    if (!result.success) {
+      const messages = result.error.issues
+        .filter((issue) => issue.path[0] === "paymentAmount")
+        .map((issue) => issue.message);
+      expect(messages[0]).toBe("asset:loanActions.validation.payment_positive");
+    }
+  });
+
+  it("explains a term over 100 years with its own message", () => {
+    for (const [field, value] of [
+      ["amortizationYears", 101],
+      ["amortizationMonths", 1201],
+    ] as const) {
+      const result = assetDetailsSchema.safeParse({ ...defaults(), [field]: value });
+      expect(result.success).toBe(false);
+      if (!result.success) {
+        const messages = result.error.issues
+          .filter((issue) => issue.path[0] === field)
+          .map((issue) => issue.message);
+        expect(messages[0]).toBe("asset:loanActions.validation.term_too_long");
+      }
+    }
+  });
+
   it("sends renewal maturity with the schedule, and none once cleared", () => {
     const values = assetDetailsSchema.parse({
       ...defaults(),
@@ -231,4 +258,42 @@ it("lists an unavailable linked balance without an amount, but keeps a recorded 
     toLinkedLiability({ ...holding, loan: { ...holding.loan!, balanceSource: "recorded" } }),
   ).toEqual({ id: "loan", name: "Manual loan", balance: "0" });
   expect(toLinkedLiability({ ...holding, loan: undefined }).balance).toBe("0");
+});
+
+it("sends a cleared description or address so the saved one is removed", () => {
+  for (const kind of [
+    AlternativeAssetKind.VEHICLE,
+    AlternativeAssetKind.COLLECTIBLE,
+    AlternativeAssetKind.PRECIOUS_METAL,
+    AlternativeAssetKind.OTHER,
+  ]) {
+    const saved = { description: "Old" };
+    const values = getDefaultDetailsFormValues(kind, "Asset", saved);
+    expect(
+      formValuesToMetadata({ ...values, description: "" } as typeof values, saved),
+    ).toHaveProperty("description", "");
+  }
+  const savedProperty = { address: "1 Main St" };
+  const property = getDefaultDetailsFormValues(
+    AlternativeAssetKind.PROPERTY,
+    "Home",
+    savedProperty,
+  );
+  expect(
+    formValuesToMetadata({ ...property, address: "" } as typeof property, savedProperty),
+  ).toHaveProperty("address", "");
+});
+
+it("leaves out a description or address that was already blank", () => {
+  for (const kind of [
+    AlternativeAssetKind.VEHICLE,
+    AlternativeAssetKind.COLLECTIBLE,
+    AlternativeAssetKind.PRECIOUS_METAL,
+    AlternativeAssetKind.OTHER,
+  ]) {
+    const values = getDefaultDetailsFormValues(kind, "Asset", {});
+    expect(formValuesToMetadata(values, {})).not.toHaveProperty("description");
+  }
+  const property = getDefaultDetailsFormValues(AlternativeAssetKind.PROPERTY, "Home", {});
+  expect(formValuesToMetadata(property, {})).not.toHaveProperty("address");
 });

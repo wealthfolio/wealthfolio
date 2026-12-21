@@ -16,11 +16,13 @@ use crate::db::{get_connection, DbPool, WriteHandle};
 use crate::errors::StorageError;
 use crate::schema::{spending_categorization_rules, spending_preset_rule_deletions};
 use crate::spending::deterministic_ids::{preset_categorization_rule_id, preset_rule_deletion_id};
+use crate::spending::payees::{load_directory, require_payee};
 use crate::sync::OutboxWriteRequest;
 use wealthfolio_core::sync::{SyncEntity, SyncOperation};
 use wealthfolio_spending::categorization_rules::{
-    CategorizationRule, CategorizationRulesRepositoryTrait, NewCategorizationRule,
-    PresetImportCounts, RuleAmountOp, RuleMatchType, UpdateCategorizationRule,
+    validate_rule_payees, CategorizationRule, CategorizationRulesRepositoryTrait,
+    NewCategorizationRule, PresetImportCounts, RuleAmountOp, RuleMatchType,
+    UpdateCategorizationRule,
 };
 
 #[derive(Queryable, Identifiable, Selectable, Serialize, Deserialize, Debug, Clone)]
@@ -50,6 +52,10 @@ pub struct CategorizationRuleDB {
     pub amount_value: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub amount_value2: Option<String>,
+    // In every payload, null included: left out while null, a cleared payee
+    // would stay on a device that rejected the clear as older.
+    pub payee_id: Option<String>,
+    pub match_payee_id: Option<String>,
 }
 
 #[derive(Insertable, AsChangeset, Serialize, Deserialize, Debug, Clone)]
@@ -74,6 +80,8 @@ pub struct NewCategorizationRuleDB {
     pub amount_op: Option<String>,
     pub amount_value: Option<String>,
     pub amount_value2: Option<String>,
+    pub payee_id: Option<String>,
+    pub match_payee_id: Option<String>,
 }
 
 #[derive(Queryable, Selectable, Insertable, Serialize, Deserialize, Debug, Clone)]
@@ -138,6 +146,67 @@ fn upsert_preset_rule_deletion(
     Ok(row)
 }
 
+fn invalid(message: impl ToString) -> wealthfolio_core::Error {
+    wealthfolio_core::errors::ValidationError::InvalidInput(message.to_string()).into()
+}
+
+/// Checks that the payee a write chooses exists, and stores the one it is
+/// shown as. One the rule already names is left as it is, also when this
+/// device does not have it, so an unrelated edit of the rule still works.
+fn check_chosen_payee(
+    conn: &mut diesel::sqlite::SqliteConnection,
+    stored: &Option<String>,
+    chosen: &mut Option<String>,
+) -> wealthfolio_core::Result<()> {
+    if let Some(id) = chosen.as_mut().filter(|id| stored.as_ref() != Some(id)) {
+        *id = require_payee(&load_directory(conn)?, id)?;
+    }
+    Ok(())
+}
+
+/// Checks an edited rule as it will be stored.
+fn check_edited_rule(
+    conn: &mut diesel::sqlite::SqliteConnection,
+    before: &CategorizationRuleDB,
+    rule: &mut CategorizationRuleDB,
+    new_pattern: Option<&str>,
+) -> wealthfolio_core::Result<()> {
+    let match_type = RuleMatchType::parse(&rule.match_type);
+    validate_rule_payees(
+        match_type,
+        rule.payee_id.as_deref(),
+        rule.match_payee_id.as_deref(),
+        rule.category_id.as_deref(),
+    )
+    .map_err(invalid)?;
+    if match_type == RuleMatchType::Payee {
+        rule.pattern.clear();
+    } else if RuleMatchType::parse(&before.match_type) == RuleMatchType::Payee
+        && new_pattern.is_none_or(|pattern| pattern.trim().is_empty())
+    {
+        // Its stored pattern is empty and would match every transaction.
+        return Err(invalid("Enter the text this rule matches"));
+    }
+    check_chosen_payee(conn, &before.payee_id, &mut rule.payee_id)?;
+    check_chosen_payee(conn, &before.match_payee_id, &mut rule.match_payee_id)
+}
+
+/// Inserts a new rule. The payees it names must exist.
+fn insert_rule(
+    tx: &mut crate::db::write_actor::DbWriteTx<'_>,
+    mut row: NewCategorizationRuleDB,
+) -> wealthfolio_core::Result<CategorizationRuleDB> {
+    check_chosen_payee(tx.conn(), &None, &mut row.payee_id)?;
+    check_chosen_payee(tx.conn(), &None, &mut row.match_payee_id)?;
+    let inserted = diesel::insert_into(spending_categorization_rules::table)
+        .values(&row)
+        .returning(CategorizationRuleDB::as_returning())
+        .get_result(tx.conn())
+        .map_err(StorageError::from)?;
+    tx.insert(&inserted)?;
+    Ok(inserted)
+}
+
 fn parse_db_decimal(value: &Option<String>, rule_id: &str, column: &str) -> Option<Decimal> {
     value.as_deref().and_then(|s| match Decimal::from_str(s) {
         Ok(d) => Some(d),
@@ -177,6 +246,8 @@ impl From<CategorizationRuleDB> for CategorizationRule {
             priority: db.priority,
             is_global: db.is_global != 0,
             account_id: db.account_id,
+            payee_id: db.payee_id,
+            match_payee_id: db.match_payee_id,
             preset_id: db.preset_id,
             preset_rule_key: db.preset_rule_key,
             preset_version: db.preset_version,
@@ -196,6 +267,175 @@ impl CategorizationRulesRepository {
     pub fn new(pool: Arc<DbPool>, writer: WriteHandle) -> Self {
         Self { pool, writer }
     }
+    async fn update_with_expectation(
+        &self,
+        id: &str,
+        patch: UpdateCategorizationRule,
+        expected: Option<CategorizationRule>,
+    ) -> Result<CategorizationRule> {
+        let id = id.to_string();
+        let amount_fields_changed = patch.amount_op.is_some()
+            || patch.amount_value.is_some()
+            || patch.amount_value2.is_some();
+        self.writer
+            .exec_tx(move |tx| {
+                let mut existing: CategorizationRuleDB = spending_categorization_rules::table
+                    .find(&id)
+                    .first::<CategorizationRuleDB>(tx.conn())
+                    .map_err(StorageError::from)?;
+                if expected
+                    .as_ref()
+                    .is_some_and(|expected| expected != &CategorizationRule::from(existing.clone()))
+                {
+                    return Err(wealthfolio_core::errors::ValidationError::InvalidInput(
+                        "Rule changed since review".into(),
+                    )
+                    .into());
+                }
+                let before = existing.clone();
+                if let Some(v) = patch.name {
+                    existing.name = v;
+                }
+                if let Some(v) = &patch.pattern {
+                    existing.pattern = v.clone();
+                }
+                if let Some(v) = patch.match_type {
+                    existing.match_type = v.as_str().to_string();
+                }
+                if let Some(v) = patch.taxonomy_id {
+                    existing.taxonomy_id = v;
+                }
+                if let Some(v) = patch.category_id {
+                    existing.category_id = v;
+                }
+                if let Some(v) = patch.activity_type {
+                    existing.activity_type = v;
+                }
+                if let Some(v) = patch.amount_op {
+                    existing.amount_op = v.map(|op| op.as_str().to_string());
+                }
+                if let Some(v) = patch.amount_value {
+                    existing.amount_value = v.map(|d| d.to_string());
+                }
+                if let Some(v) = patch.amount_value2 {
+                    existing.amount_value2 = v.map(|d| d.to_string());
+                }
+                if let Some(v) = patch.priority {
+                    existing.priority = v;
+                }
+                if let Some(v) = patch.is_global {
+                    existing.is_global = if v { 1 } else { 0 };
+                }
+                if let Some(v) = patch.account_id {
+                    existing.account_id = v;
+                }
+                if let Some(v) = patch.payee_id {
+                    existing.payee_id = v;
+                }
+                if let Some(v) = patch.match_payee_id {
+                    existing.match_payee_id = v;
+                }
+                check_edited_rule(tx.conn(), &before, &mut existing, patch.pattern.as_deref())?;
+                // If this rule came from a preset, mark it as user-modified so
+                // future preset updates can ask before overwriting.
+                if existing.preset_id.is_some() {
+                    existing.preset_modified = 1;
+                }
+                existing.updated_at = chrono::Utc::now().to_rfc3339();
+
+                diesel::update(spending_categorization_rules::table.find(&id))
+                    .set((
+                        spending_categorization_rules::name.eq(&existing.name),
+                        spending_categorization_rules::pattern.eq(&existing.pattern),
+                        spending_categorization_rules::match_type.eq(&existing.match_type),
+                        spending_categorization_rules::taxonomy_id.eq(&existing.taxonomy_id),
+                        spending_categorization_rules::category_id.eq(&existing.category_id),
+                        spending_categorization_rules::activity_type.eq(&existing.activity_type),
+                        spending_categorization_rules::amount_op.eq(&existing.amount_op),
+                        spending_categorization_rules::amount_value.eq(&existing.amount_value),
+                        spending_categorization_rules::amount_value2.eq(&existing.amount_value2),
+                        spending_categorization_rules::priority.eq(existing.priority),
+                        spending_categorization_rules::is_global.eq(existing.is_global),
+                        spending_categorization_rules::account_id.eq(&existing.account_id),
+                        spending_categorization_rules::payee_id.eq(&existing.payee_id),
+                        spending_categorization_rules::match_payee_id.eq(&existing.match_payee_id),
+                        spending_categorization_rules::preset_modified.eq(existing.preset_modified),
+                        spending_categorization_rules::updated_at.eq(&existing.updated_at),
+                    ))
+                    .execute(tx.conn())
+                    .map_err(StorageError::from)?;
+
+                if amount_fields_changed {
+                    tx.queue_outbox(outbox_request_with_explicit_amount_fields(
+                        &existing,
+                        SyncOperation::Update,
+                    )?);
+                } else {
+                    tx.update(&existing)?;
+                }
+                Ok(existing)
+            })
+            .await
+            .map(CategorizationRule::from)
+            .map_err(|e| anyhow::anyhow!(e))
+    }
+
+    async fn delete_with_expectation(
+        &self,
+        id: &str,
+        expected: Option<CategorizationRule>,
+    ) -> Result<()> {
+        let id = id.to_string();
+        self.writer
+            .exec_tx(move |tx| {
+                let existing = spending_categorization_rules::table
+                    .find(&id)
+                    .first::<CategorizationRuleDB>(tx.conn())
+                    .optional()
+                    .map_err(StorageError::from)?;
+                if expected.as_ref().is_some_and(|expected| {
+                    existing.clone().map(CategorizationRule::from).as_ref() != Some(expected)
+                }) {
+                    return Err(wealthfolio_core::errors::ValidationError::InvalidInput(
+                        "Rule changed since review".into(),
+                    )
+                    .into());
+                }
+                if let Some(existing) = existing {
+                    if let (Some(preset_id), Some(rule_key)) = (
+                        existing.preset_id.as_deref(),
+                        existing.preset_rule_key.as_deref(),
+                    ) {
+                        let now = chrono::Utc::now().to_rfc3339();
+                        let deletion = upsert_preset_rule_deletion(
+                            tx.conn(),
+                            preset_id,
+                            rule_key,
+                            &existing.id,
+                            &now,
+                        )?;
+                        tx.update(&deletion)?;
+                    }
+                    diesel::delete(spending_categorization_rules::table.find(&id))
+                        .execute(tx.conn())
+                        .map_err(StorageError::from)?;
+                    tx.queue_outbox(OutboxWriteRequest::new(
+                        SyncEntity::SpendingCategorizationRule,
+                        id.clone(),
+                        SyncOperation::Delete,
+                        serde_json::json!({
+                            "id": id,
+                            "presetId": existing.preset_id,
+                            "presetRuleKey": existing.preset_rule_key,
+                            "presetDeleteKind": "rule",
+                        }),
+                    ));
+                }
+                Ok(())
+            })
+            .await
+            .map_err(|e| anyhow::anyhow!(e))
+    }
 }
 
 fn new_rule_db(new_rule: NewCategorizationRule, now: &str) -> NewCategorizationRuleDB {
@@ -213,10 +453,17 @@ fn new_rule_db(new_rule: NewCategorizationRule, now: &str) -> NewCategorizationR
         priority,
         is_global,
         account_id,
+        payee_id,
+        match_payee_id,
         preset_id,
         preset_rule_key,
         preset_version,
     } = new_rule;
+    // A rule that matches a payee does not use its pattern.
+    let pattern = match match_type {
+        RuleMatchType::Payee => String::new(),
+        _ => pattern,
+    };
     let id = id.unwrap_or_else(
         || match (preset_id.as_deref(), preset_rule_key.as_deref()) {
             (Some(preset_id), Some(rule_key)) if !preset_id.is_empty() && !rule_key.is_empty() => {
@@ -246,6 +493,8 @@ fn new_rule_db(new_rule: NewCategorizationRule, now: &str) -> NewCategorizationR
         amount_op: amount_op.map(|op| op.as_str().to_string()),
         amount_value: amount_value.map(|d| d.to_string()),
         amount_value2: amount_value2.map(|d| d.to_string()),
+        payee_id,
+        match_payee_id,
     }
 }
 
@@ -302,15 +551,7 @@ impl CategorizationRulesRepositoryTrait for CategorizationRulesRepository {
         let now = chrono::Utc::now().to_rfc3339();
         let row = new_rule_db(new_rule, &now);
         self.writer
-            .exec_tx(move |tx| {
-                let inserted = diesel::insert_into(spending_categorization_rules::table)
-                    .values(&row)
-                    .returning(CategorizationRuleDB::as_returning())
-                    .get_result(tx.conn())
-                    .map_err(StorageError::from)?;
-                tx.insert(&inserted)?;
-                Ok(inserted)
-            })
+            .exec_tx(move |tx| insert_rule(tx, row))
             .await
             .map(CategorizationRule::from)
             .map_err(|e| anyhow::anyhow!(e))
@@ -321,92 +562,15 @@ impl CategorizationRulesRepositoryTrait for CategorizationRulesRepository {
         id: &str,
         patch: UpdateCategorizationRule,
     ) -> Result<CategorizationRule> {
-        let id = id.to_string();
-        let amount_fields_changed = patch.amount_op.is_some()
-            || patch.amount_value.is_some()
-            || patch.amount_value2.is_some();
-        self.writer
-            .exec_tx(move |tx| {
-                let mut existing: CategorizationRuleDB = spending_categorization_rules::table
-                    .find(&id)
-                    .first::<CategorizationRuleDB>(tx.conn())
-                    .map_err(StorageError::from)?;
-                if let Some(v) = patch.name {
-                    existing.name = v;
-                }
-                if let Some(v) = patch.pattern {
-                    existing.pattern = v;
-                }
-                if let Some(v) = patch.match_type {
-                    existing.match_type = v.as_str().to_string();
-                }
-                if let Some(v) = patch.taxonomy_id {
-                    existing.taxonomy_id = v;
-                }
-                if let Some(v) = patch.category_id {
-                    existing.category_id = v;
-                }
-                if let Some(v) = patch.activity_type {
-                    existing.activity_type = v;
-                }
-                if let Some(v) = patch.amount_op {
-                    existing.amount_op = v.map(|op| op.as_str().to_string());
-                }
-                if let Some(v) = patch.amount_value {
-                    existing.amount_value = v.map(|d| d.to_string());
-                }
-                if let Some(v) = patch.amount_value2 {
-                    existing.amount_value2 = v.map(|d| d.to_string());
-                }
-                if let Some(v) = patch.priority {
-                    existing.priority = v;
-                }
-                if let Some(v) = patch.is_global {
-                    existing.is_global = if v { 1 } else { 0 };
-                }
-                if let Some(v) = patch.account_id {
-                    existing.account_id = v;
-                }
-                // If this rule came from a preset, mark it as user-modified so
-                // future preset updates can ask before overwriting.
-                if existing.preset_id.is_some() {
-                    existing.preset_modified = 1;
-                }
-                existing.updated_at = chrono::Utc::now().to_rfc3339();
-
-                diesel::update(spending_categorization_rules::table.find(&id))
-                    .set((
-                        spending_categorization_rules::name.eq(&existing.name),
-                        spending_categorization_rules::pattern.eq(&existing.pattern),
-                        spending_categorization_rules::match_type.eq(&existing.match_type),
-                        spending_categorization_rules::taxonomy_id.eq(&existing.taxonomy_id),
-                        spending_categorization_rules::category_id.eq(&existing.category_id),
-                        spending_categorization_rules::activity_type.eq(&existing.activity_type),
-                        spending_categorization_rules::amount_op.eq(&existing.amount_op),
-                        spending_categorization_rules::amount_value.eq(&existing.amount_value),
-                        spending_categorization_rules::amount_value2.eq(&existing.amount_value2),
-                        spending_categorization_rules::priority.eq(existing.priority),
-                        spending_categorization_rules::is_global.eq(existing.is_global),
-                        spending_categorization_rules::account_id.eq(&existing.account_id),
-                        spending_categorization_rules::preset_modified.eq(existing.preset_modified),
-                        spending_categorization_rules::updated_at.eq(&existing.updated_at),
-                    ))
-                    .execute(tx.conn())
-                    .map_err(StorageError::from)?;
-
-                if amount_fields_changed {
-                    tx.queue_outbox(outbox_request_with_explicit_amount_fields(
-                        &existing,
-                        SyncOperation::Update,
-                    )?);
-                } else {
-                    tx.update(&existing)?;
-                }
-                Ok(existing)
-            })
+        self.update_with_expectation(id, patch, None).await
+    }
+    async fn update_reviewed(
+        &self,
+        expected: CategorizationRule,
+        patch: UpdateCategorizationRule,
+    ) -> Result<CategorizationRule> {
+        self.update_with_expectation(&expected.id.clone(), patch, Some(expected))
             .await
-            .map(CategorizationRule::from)
-            .map_err(|e| anyhow::anyhow!(e))
     }
 
     async fn upsert(&self, new_rule: NewCategorizationRule) -> Result<CategorizationRule> {
@@ -424,15 +588,11 @@ impl CategorizationRulesRepositoryTrait for CategorizationRulesRepository {
                     .map_err(StorageError::from)?;
 
                 match existing {
-                    None => {
-                        let row = new_rule_db(new_rule, &now);
-                        let inserted = diesel::insert_into(spending_categorization_rules::table)
-                            .values(&row)
-                            .returning(CategorizationRuleDB::as_returning())
-                            .get_result(tx.conn())
-                            .map_err(StorageError::from)?;
-                        tx.insert(&inserted)?;
-                        Ok(inserted)
+                    None => insert_rule(tx, new_rule_db(new_rule, &now)),
+                    Some(existing)
+                        if RuleMatchType::parse(&existing.match_type) == RuleMatchType::Payee =>
+                    {
+                        Err(invalid("Edit a rule that matches a payee in Wealthfolio"))
                     }
                     Some(mut existing) => {
                         let previous_amount_fields = (
@@ -675,48 +835,11 @@ impl CategorizationRulesRepositoryTrait for CategorizationRulesRepository {
     }
 
     async fn delete(&self, id: &str) -> Result<()> {
-        let id = id.to_string();
-        self.writer
-            .exec_tx(move |tx| {
-                let existing = spending_categorization_rules::table
-                    .find(&id)
-                    .first::<CategorizationRuleDB>(tx.conn())
-                    .optional()
-                    .map_err(StorageError::from)?;
-                if let Some(existing) = existing {
-                    if let (Some(preset_id), Some(rule_key)) = (
-                        existing.preset_id.as_deref(),
-                        existing.preset_rule_key.as_deref(),
-                    ) {
-                        let now = chrono::Utc::now().to_rfc3339();
-                        let deletion = upsert_preset_rule_deletion(
-                            tx.conn(),
-                            preset_id,
-                            rule_key,
-                            &existing.id,
-                            &now,
-                        )?;
-                        tx.update(&deletion)?;
-                    }
-                    diesel::delete(spending_categorization_rules::table.find(&id))
-                        .execute(tx.conn())
-                        .map_err(StorageError::from)?;
-                    tx.queue_outbox(OutboxWriteRequest::new(
-                        SyncEntity::SpendingCategorizationRule,
-                        id.clone(),
-                        SyncOperation::Delete,
-                        serde_json::json!({
-                            "id": id,
-                            "presetId": existing.preset_id,
-                            "presetRuleKey": existing.preset_rule_key,
-                            "presetDeleteKind": "rule",
-                        }),
-                    ));
-                }
-                Ok(())
-            })
+        self.delete_with_expectation(id, None).await
+    }
+    async fn delete_reviewed(&self, expected: CategorizationRule) -> Result<()> {
+        self.delete_with_expectation(&expected.id.clone(), Some(expected))
             .await
-            .map_err(|e| anyhow::anyhow!(e))
     }
 
     async fn remove_preset(&self, preset_id: &str) -> Result<(usize, usize)> {
@@ -803,21 +926,19 @@ impl CategorizationRulesRepositoryTrait for CategorizationRulesRepository {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::db::{create_pool, get_connection, init, run_migrations, write_actor::spawn_writer};
+    use crate::db::{
+        create_pool, get_connection, init, run_migrations, write_actor::spawn_writer, TestDir,
+    };
     use crate::schema::{spending_preset_rule_deletions, sync_outbox};
-    use tempfile::tempdir;
 
-    fn setup_repo() -> CategorizationRulesRepository {
-        let app_data = tempdir()
-            .expect("tempdir")
-            .keep()
-            .to_string_lossy()
-            .to_string();
+    fn setup_repo() -> (CategorizationRulesRepository, TestDir) {
+        let dir = TestDir::new();
+        let app_data = dir.path().to_string_lossy().to_string();
         let db_path = init(&app_data).expect("init db");
         run_migrations(&db_path).expect("migrate db");
         let pool = create_pool(&db_path).expect("create pool");
         let writer = spawn_writer(pool.as_ref().clone()).expect("writer");
-        CategorizationRulesRepository::new(pool, writer)
+        (CategorizationRulesRepository::new(pool, writer), dir)
     }
 
     fn preset_rule() -> NewCategorizationRule {
@@ -835,6 +956,8 @@ mod tests {
             priority: 0,
             is_global: true,
             account_id: None,
+            payee_id: None,
+            match_payee_id: None,
             preset_id: Some("ca".to_string()),
             preset_rule_key: Some("groceries".to_string()),
             preset_version: Some("1".to_string()),
@@ -868,7 +991,7 @@ mod tests {
 
     #[tokio::test]
     async fn preset_rule_deletion_lifecycle_writes_sync_outbox() {
-        let repo = setup_repo();
+        let (repo, _dir) = setup_repo();
         repo.create(preset_rule()).await.expect("create rule");
         repo.delete("rule-ca-groceries").await.expect("delete rule");
 
@@ -909,7 +1032,7 @@ mod tests {
     async fn amount_condition_round_trips_and_updates() {
         use wealthfolio_spending::categorization_rules::RuleAmountOp;
 
-        let repo = setup_repo();
+        let (repo, _dir) = setup_repo();
         let mut new_rule = preset_rule();
         new_rule.id = Some("rule-amount".to_string());
         new_rule.preset_id = None;
@@ -992,7 +1115,7 @@ mod tests {
 
     #[tokio::test]
     async fn rule_without_amount_condition_omits_amount_fields_from_outbox() {
-        let repo = setup_repo();
+        let (repo, _dir) = setup_repo();
         let created = repo.create(preset_rule()).await.expect("create rule");
         assert_eq!(created.amount_op, None);
         assert_eq!(created.amount_value, None);
@@ -1019,7 +1142,7 @@ mod tests {
 
     #[tokio::test]
     async fn upsert_creates_then_updates_the_same_row_without_duplicating() {
-        let repo = setup_repo();
+        let (repo, _dir) = setup_repo();
         let rule_id = "addon:test-addon:abc123".to_string();
         let new_rule = |name: &str| NewCategorizationRule {
             id: Some(rule_id.clone()),
@@ -1035,6 +1158,8 @@ mod tests {
             priority: 0,
             is_global: true,
             account_id: None,
+            payee_id: None,
+            match_payee_id: None,
             preset_id: None,
             preset_rule_key: None,
             preset_version: None,
@@ -1059,6 +1184,69 @@ mod tests {
 
         let all = repo.list().await.expect("list rules");
         assert_eq!(all.iter().filter(|r| r.id == rule_id).count(), 1);
+    }
+
+    /// An add-on saves its rules through `upsert`. Once the user changed such a
+    /// rule to match a payee, the add-on saving it again must not undo that.
+    #[tokio::test]
+    async fn upsert_leaves_a_rule_the_user_changed_to_match_a_payee() {
+        use crate::spending::payees::PayeeRepository;
+        use wealthfolio_spending::payees::{NewPayee, PayeeRepositoryTrait};
+
+        let (repo, _dir) = setup_repo();
+        let payee = PayeeRepository::new(repo.pool.clone(), repo.writer.clone())
+            .find_or_create(NewPayee {
+                name: "Coffee Club".to_string(),
+                icon: None,
+                color: None,
+            })
+            .await
+            .expect("create payee");
+        let rule_id = "addon:test-addon:coffee".to_string();
+        let text_rule = NewCategorizationRule {
+            id: Some(rule_id.clone()),
+            name: "Coffee".to_string(),
+            pattern: "COFFEE".to_string(),
+            match_type: RuleMatchType::Contains,
+            taxonomy_id: None,
+            category_id: None,
+            activity_type: Some("WITHDRAWAL".to_string()),
+            amount_op: None,
+            amount_value: None,
+            amount_value2: None,
+            priority: 0,
+            is_global: true,
+            account_id: None,
+            payee_id: None,
+            match_payee_id: None,
+            preset_id: None,
+            preset_rule_key: None,
+            preset_version: None,
+        };
+        let stored = repo
+            .create(NewCategorizationRule {
+                pattern: String::new(),
+                match_type: RuleMatchType::Payee,
+                match_payee_id: Some(payee.id.clone()),
+                ..text_rule.clone()
+            })
+            .await
+            .expect("create payee rule");
+
+        let err = repo
+            .upsert(text_rule)
+            .await
+            .expect_err("an add-on cannot replace a payee rule");
+
+        // The guard's own message: without the guard, the table's CHECK would
+        // still refuse the write, with another error.
+        assert!(
+            err.to_string()
+                .contains("Edit a rule that matches a payee in Wealthfolio"),
+            "unexpected error: {err}"
+        );
+        let after = repo.get(&rule_id).await.expect("get").expect("rule kept");
+        assert_eq!(after, stored);
     }
 
     #[test]

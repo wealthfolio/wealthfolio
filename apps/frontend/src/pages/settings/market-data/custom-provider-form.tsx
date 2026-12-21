@@ -30,6 +30,7 @@ import type {
 } from "@/lib/types/custom-provider";
 import { cn } from "@/lib/utils";
 
+import { CustomProviderCredential } from "./custom-provider-credential";
 import { SourceConfigPanel } from "./source-config-panel";
 import { LivePreviewPane } from "./live-preview-pane";
 import { CustomProviderUsageChips } from "./custom-provider-usage-chips";
@@ -49,6 +50,7 @@ const DOCS_URL = "https://wealthfolio.app/docs/guide/custom-providers/";
 // Real required-field checking is done in the `superRefine` below, gated by
 // `latestEnabled` / `historicalEnabled`.
 const sourceSchema = z.object({
+  publicOnly: z.boolean().optional(),
   format: z.enum(["json", "html", "html_table", "csv"]).default("json"),
   url: z.string().default(""),
   pricePath: z.string().default(""),
@@ -80,7 +82,11 @@ function makeFormSchema(t: TFunction) {
         .min(1, t("settings:market_data_page.validation_code_required"))
         .regex(/^[a-z0-9-]+$/, t("settings:market_data_page.validation_code_format")),
       description: z.string().optional(),
-      priority: z.coerce.number().int().min(1).default(50),
+      priority: z.coerce
+        .number()
+        .int(t("settings:market_data_page.validation_priority_min"))
+        .min(1, t("settings:market_data_page.validation_priority_min"))
+        .default(50),
       useAsFallback: z.boolean().default(false),
       latestEnabled: z.boolean(),
       latestSource: sourceSchema,
@@ -135,6 +141,7 @@ function sourceDefaults(
 ): SourceFormValues {
   return source
     ? {
+        publicOnly: source.publicOnly,
         format: source.format ?? "json",
         url: source.url,
         pricePath: source.pricePath,
@@ -264,7 +271,7 @@ export function CustomProviderForm({
       }}
     >
       <DialogContent
-        className="max-w-350 flex h-[92vh] w-[98vw] flex-col overflow-hidden p-0 [--input-height:2.25rem]"
+        className="flex h-[92vh] w-[98%] max-w-350 flex-col overflow-hidden p-0 [--input-height:2.25rem]"
         showCloseButton={false}
       >
         {open && (
@@ -296,8 +303,8 @@ function CustomProviderFormContent({
 }) {
   const { t } = useTranslation();
   const isEditing = !!provider;
-  const { mutate: createProvider, isPending: isCreating } = useCreateCustomProvider();
-  const { mutate: updateProvider, isPending: isUpdating } = useUpdateCustomProvider();
+  const { mutateAsync: createProvider, isPending: isCreating } = useCreateCustomProvider();
+  const { mutateAsync: updateProvider, isPending: isUpdating } = useUpdateCustomProvider();
   const { settings } = useSettingsContext();
   const isSaving = isCreating || isUpdating;
 
@@ -315,7 +322,7 @@ function CustomProviderFormContent({
   const formSchema = useMemo(() => makeFormSchema(t), [t]);
 
   const form = useForm<FormValues>({
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    // oxlint-disable-next-line typescript/no-explicit-any
     resolver: zodResolver(formSchema) as any,
     defaultValues: {
       name: provider?.name ?? "",
@@ -458,12 +465,13 @@ function CustomProviderFormContent({
   ]);
 
   const handleSave = useCallback(
-    (values: FormValues) => {
+    async (values: FormValues) => {
       const mapSource = (
         src: SourceFormValues,
         kind: "latest" | "historical",
       ): NewCustomProviderSource => ({
         kind,
+        publicOnly: src.publicOnly,
         format: src.format,
         url: src.url,
         pricePath: src.pricePath,
@@ -488,9 +496,9 @@ function CustomProviderFormContent({
       if (values.latestEnabled) sources.push(mapSource(values.latestSource, "latest"));
       if (values.historicalEnabled) sources.push(mapSource(values.historicalSource, "historical"));
 
-      if (isEditing && provider) {
-        updateProvider(
-          {
+      try {
+        if (isEditing && provider) {
+          await updateProvider({
             providerId: provider.id,
             payload: {
               name: values.name,
@@ -499,21 +507,20 @@ function CustomProviderFormContent({
               useAsFallback: values.useAsFallback,
               sources,
             },
-          },
-          { onSuccess: () => onOpenChange(false) },
-        );
-      } else {
-        createProvider(
-          {
+          });
+        } else {
+          await createProvider({
             code: values.code,
             name: values.name,
             description: values.description || undefined,
             priority: values.priority,
             useAsFallback: values.useAsFallback,
             sources,
-          },
-          { onSuccess: () => onOpenChange(false) },
-        );
+          });
+        }
+        onOpenChange(false);
+      } catch {
+        // The mutation reports the error; the form stays open to try again.
       }
     },
     [isEditing, provider, createProvider, updateProvider, onOpenChange],
@@ -586,7 +593,7 @@ function CustomProviderFormContent({
           <div className="min-h-0 space-y-3 overflow-y-auto border-e p-4">
             {/* Provider Mode */}
             <div>
-              <div className="text-muted-foreground text-2xs mb-2 font-medium uppercase tracking-wide">
+              <div className="text-muted-foreground text-2xs mb-2 font-medium tracking-wide uppercase">
                 {t("settings:market_data_page.provider_mode")}
               </div>
               <div className="grid gap-2 sm:grid-cols-3">
@@ -637,6 +644,13 @@ function CustomProviderFormContent({
               )}
             </div>
 
+            <CustomProviderCredential
+              key={activePrefix}
+              headers={
+                provider?.sources.find((source) => `${source.kind}Source` === activePrefix)?.headers
+              }
+            />
+
             {/* Step 1 + 2 */}
             <SourceConfigPanel
               key={activePrefix}
@@ -663,10 +677,10 @@ function CustomProviderFormContent({
                   name="name"
                   render={({ field }) => (
                     <FormItem>
-                      <FormLabel className="text-muted-foreground text-2xs font-medium uppercase tracking-wide">
+                      <FormLabel className="text-muted-foreground text-2xs font-medium tracking-wide uppercase">
                         {t("settings:market_data_page.provider_name")}
                         {!nameManuallyEdited && !isEditing && form.getValues("name") && (
-                          <span className="text-muted-foreground ms-1 font-normal normal-case tracking-normal">
+                          <span className="text-muted-foreground ms-1 font-normal tracking-normal normal-case">
                             {t("settings:market_data_page.provider_name_from_url")}
                           </span>
                         )}
@@ -687,9 +701,9 @@ function CustomProviderFormContent({
                   name="code"
                   render={({ field }) => (
                     <FormItem>
-                      <FormLabel className="text-muted-foreground text-2xs font-medium uppercase tracking-wide">
+                      <FormLabel className="text-muted-foreground text-2xs font-medium tracking-wide uppercase">
                         {t("settings:market_data_page.code")}{" "}
-                        <span className="font-normal normal-case tracking-normal">
+                        <span className="font-normal tracking-normal normal-case">
                           {t("settings:market_data_page.code_auto")}
                         </span>
                       </FormLabel>
@@ -715,9 +729,9 @@ function CustomProviderFormContent({
                 name="description"
                 render={({ field }) => (
                   <FormItem className="mt-3">
-                    <FormLabel className="text-muted-foreground text-2xs font-medium uppercase tracking-wide">
+                    <FormLabel className="text-muted-foreground text-2xs font-medium tracking-wide uppercase">
                       {t("common:description")}{" "}
-                      <span className="font-normal normal-case tracking-normal">
+                      <span className="font-normal tracking-normal normal-case">
                         {t("settings:market_data_page.description_optional")}
                       </span>
                     </FormLabel>
@@ -779,7 +793,7 @@ function CustomProviderFormContent({
                       control={form.control}
                       name="priority"
                       render={({ field }) => (
-                        <FormItem className="flex items-center gap-2 space-y-0">
+                        <FormItem className="flex items-center gap-2">
                           <FormLabel className="text-muted-foreground text-xs font-normal">
                             {t("settings:market_data_page.usage_fallback_order")}
                           </FormLabel>
@@ -799,7 +813,7 @@ function CustomProviderFormContent({
 
               {isEditing && (
                 <div className="mt-3 space-y-2 border-t pt-3">
-                  <div className="text-muted-foreground text-2xs font-medium uppercase tracking-wide">
+                  <div className="text-muted-foreground text-2xs font-medium tracking-wide uppercase">
                     {t("settings:market_data_page.usage_used_by")}
                   </div>
                   {usageCount(usage) === 0 ? (

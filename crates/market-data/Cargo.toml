@@ -6,16 +6,17 @@ edition = "2021"
 [dependencies]
 async-trait = "0.1"
 chrono = { version = "0.4", features = ["serde"] }
+chrono-tz = "0.10"
 log = "0.4"
 num-traits = "0.2"
 reqwest = { workspace = true }
 wealthfolio-http = { workspace = true }
 rust_decimal = { version = "1", features = ["serde"] }
 serde = { version = "1", features = ["derive", "rc"] }
-serde_json = "1"
+serde_json = { version = "1", features = ["raw_value"] }
 thiserror = "2"
 time = "0.3"
-tokio = { version = "1", features = ["sync", "time"] }
+tokio = { version = "1", features = ["macros", "sync", "time"] }
 tracing = "0.1"
 urlencoding = "2"
 yahoo_finance_api = "5.0.0"
@@ -23,7 +24,10 @@ lazy_static = "1.4"
 
 [dev-dependencies]
 rust_decimal_macros = "1"
-tokio = { version = "1", features = ["rt-multi-thread", "macros"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "io-util"] }
 
 [lints]
 workspace = true
+
+[target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
+workspace-hack = { workspace = true }

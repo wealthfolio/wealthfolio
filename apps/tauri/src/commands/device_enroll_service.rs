@@ -3,6 +3,7 @@
 //! Tauri command wrappers for the DeviceEnrollService.
 //! These commands delegate to the shared service in the context.
 
+use crate::context::ServiceContext;
 use crate::profiles::ConnectAccess;
 use std::sync::Arc;
 
@@ -66,30 +67,44 @@ pub async fn enable_device_sync(context: ConnectAccess) -> Result<EnableSyncResu
     Ok(result)
 }
 
+/// Shared local cleanup reused by both `clear_device_sync_data` and `reset_team_sync`.
+pub(crate) async fn clear_local_sync_state(
+    context: &Arc<ServiceContext>,
+    guard: wealthfolio_device_sync::EnrollmentClearGuard<'_>,
+) -> Result<(), String> {
+    let cleared = context
+        .device_enroll_service()
+        .clear_sync_data_with_guard(guard)
+        .await
+        .map_err(|e| e.message)?;
+    if !cleared {
+        return Ok(());
+    }
+    // A restore or pairing prepared for the old identity must never complete later.
+    context.device_sync_runtime().clear_restore().await;
+    ensure_background_engine_stopped(Arc::clone(context)).await?;
+    let _ = context
+        .app_sync_repository()
+        .reset_local_sync_session()
+        .await;
+    clear_min_snapshot_created_at_from_store(context);
+    let _ = context
+        .app_sync_repository()
+        .clear_all_min_snapshot_created_at()
+        .await;
+    Ok(())
+}
+
 /// Clear all device sync data and return to FRESH state.
 /// Use for troubleshooting or when user wants to reset sync.
 #[tauri::command]
 pub async fn clear_device_sync_data(context: ConnectAccess) -> Result<(), String> {
     let context = context.context()?;
-    // A restore prepared for the old identity must never be approved later.
-    context.device_sync_runtime().clear_restore().await;
-    ensure_background_engine_stopped(Arc::clone(&context)).await?;
-    let result = context
-        .device_enroll_service()
-        .clear_sync_data()
-        .map_err(|e| e.message);
-    if result.is_ok() {
-        let _ = context
-            .app_sync_repository()
-            .reset_local_sync_session()
-            .await;
-        clear_min_snapshot_created_at_from_store(&context);
-        let _ = context
-            .app_sync_repository()
-            .clear_all_min_snapshot_created_at()
-            .await;
-    }
-    result
+    clear_local_sync_state(
+        &context,
+        wealthfolio_device_sync::EnrollmentClearGuard::Unconditional,
+    )
+    .await
 }
 
 /// Reinitialize device sync - resets server data and enables sync in one operation.

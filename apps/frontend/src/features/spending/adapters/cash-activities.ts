@@ -107,7 +107,22 @@ export interface BulkCategoryAssignment {
   activityId: string;
   taxonomyId: string;
   categoryId: string;
+  /** Explicitly reviewed split state; omit to preserve splits. */
+  expectedSplits?: ActivitySplit[];
 }
+
+/**
+ * Sets a category by hand on the transactions that still have neither one nor
+ * splits. Returns how many it set.
+ */
+export const assignUncategorized = async (items: BulkCategoryAssignment[]): Promise<number> => {
+  try {
+    return await invoke<number>("assign_uncategorized", { items });
+  } catch (error) {
+    logger.error("Error assigning uncategorized transactions.");
+    throw error;
+  }
+};
 
 /** Atomic batch — all rows committed in a single DB transaction. */
 export const bulkAssignCategories = async (

@@ -126,7 +126,12 @@ impl ValuationRepositoryTrait for ValuationRepository {
 
         let mut query = daily_account_valuation::table
             .filter(account_id.eq(input_account_id))
-            .select((valuation_date, cash_balance, account_currency, value_status))
+            .select((
+                valuation_date,
+                cash_balance,
+                account_currency,
+                value_status_base,
+            ))
             .order(valuation_date.asc())
             .into_boxed();
         if let Some(start_date_val) = start_date_opt {
@@ -277,8 +282,9 @@ impl ValuationRepositoryTrait for ValuationRepository {
                     total_value, cost_basis, net_contribution, cash_balance_base, \
                     investment_market_value_base, total_value_base, cost_basis_base, \
                     net_contribution_base, external_inflow_base, external_outflow_base, \
-                    external_flow_source, performance_eligible_value_base, value_status, \
-                    basis_status, calculated_at, \
+                    external_flow_source_base, performance_eligible_value_base, value_status_base, \
+                    basis_status_base, calculated_at, external_inflow, external_outflow, \
+                    external_flow_source, value_status, basis_status, performance_net_contribution, performance_cost_basis, \
                     ROW_NUMBER() OVER (PARTITION BY account_id ORDER BY valuation_date DESC) as rn \
                 FROM {} \
                 WHERE account_id IN ({}) \
@@ -289,8 +295,9 @@ impl ValuationRepositoryTrait for ValuationRepository {
                 total_value, cost_basis, net_contribution, cash_balance_base, \
                 investment_market_value_base, total_value_base, cost_basis_base, \
                 net_contribution_base, external_inflow_base, external_outflow_base, \
-                external_flow_source, performance_eligible_value_base, value_status, \
-                basis_status, calculated_at \
+                external_flow_source_base, performance_eligible_value_base, value_status_base, \
+                basis_status_base, calculated_at, external_inflow, external_outflow, \
+                external_flow_source, value_status, basis_status, performance_net_contribution, performance_cost_basis \
             FROM RankedValuations \
             WHERE rn = 1",
             "daily_account_valuation", // Use direct table name string
@@ -421,12 +428,11 @@ impl ValuationRepositoryTrait for ValuationRepository {
 mod tests {
     use chrono::Utc;
     use rust_decimal::Decimal;
-    use tempfile::tempdir;
     use wealthfolio_core::portfolio::economic_events::BasisStatus;
     use wealthfolio_core::portfolio::valuation::{ExternalFlowSource, ValuationStatus};
 
     use super::*;
-    use crate::db::{create_pool, run_migrations, write_actor::spawn_writer};
+    use crate::db::{create_pool, run_migrations, write_actor::spawn_writer, TestDir};
 
     fn date(day: u32) -> NaiveDate {
         NaiveDate::from_ymd_opt(2025, 1, day).expect("valid test date")
@@ -434,6 +440,7 @@ mod tests {
 
     fn valuation(account: &str, day: u32, cash: i64, total: i64) -> DailyAccountValuation {
         DailyAccountValuation {
+            account_performance: None,
             id: format!("{account}_{}", date(day)),
             account_id: account.to_string(),
             valuation_date: date(day),
@@ -465,7 +472,7 @@ mod tests {
     #[tokio::test]
     async fn daily_cash_balances_read_as_whole_valuations_do() {
         std::env::set_var("CONNECT_API_URL", "http://test.local");
-        let dir = tempdir().unwrap();
+        let dir = TestDir::new();
         let db_path = dir.path().join("test.db").to_string_lossy().to_string();
         run_migrations(&db_path).unwrap();
         let pool = create_pool(&db_path).unwrap();
@@ -520,7 +527,7 @@ mod tests {
     #[tokio::test]
     async fn negative_balance_reports_the_first_day_cash_or_value_is_negative() {
         std::env::set_var("CONNECT_API_URL", "http://test.local");
-        let dir = tempdir().unwrap();
+        let dir = TestDir::new();
         let db_path = dir.path().join("test.db").to_string_lossy().to_string();
         run_migrations(&db_path).unwrap();
         let pool = create_pool(&db_path).unwrap();

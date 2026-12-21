@@ -1,4 +1,5 @@
 import { useSettingsContext } from "@/lib/settings-provider";
+import { generateId } from "@/lib/id";
 import { formatZonedDateKey } from "@/features/spending/lib/timezone";
 import { parseLocalDate } from "@/lib/utils";
 import { GoalFundingEditor } from "@/features/goals/components/goal-funding-editor";
@@ -21,7 +22,7 @@ import {
   CardHeader,
   CardTitle,
   Input,
-  useAmountFormatting,
+  useNumericDraft,
   useNumberFormatting,
 } from "@wealthfolio/ui";
 import { Icons } from "@wealthfolio/ui/components/ui/icons";
@@ -55,6 +56,7 @@ import type {
   RetirementPlan,
   TaxProfile,
 } from "../types";
+import { usePrivateAmountFormatting } from "../hooks/use-private-amount-formatting";
 
 const DEFAULT_INFLATION_SLIDER_MAX = 0.06;
 const DEFAULT_FEE_SLIDER_MAX = 0.03;
@@ -123,12 +125,12 @@ function SidebarMonthlyRow({
   amount: number;
   currency: string;
 }) {
-  const formatting = useAmountFormatting();
+  const formatting = usePrivateAmountFormatting();
   const { t } = useTranslation();
   return (
     <div className="flex items-center justify-between gap-3 py-3 first:pt-1 last:pb-1">
       <div className="min-w-0">
-        <div className="text-foreground text-sm font-semibold leading-tight">{label}</div>
+        <div className="text-foreground text-sm leading-tight font-semibold">{label}</div>
         {meta && <div className="text-muted-foreground mt-0.5 text-xs leading-tight">{meta}</div>}
       </div>
       <div className="whitespace-nowrap tabular-nums">
@@ -143,11 +145,11 @@ function SidebarMonthlyRow({
 
 /** Sidebar totals row: uppercase tracked label on the left, amount + /mo on the right. */
 function SidebarTotalRow({ amount, currency }: { amount: number; currency: string }) {
-  const formatting = useAmountFormatting();
+  const formatting = usePrivateAmountFormatting();
   const { t } = useTranslation();
   return (
     <div className="flex items-center justify-between gap-3 py-3">
-      <span className="text-muted-foreground text-xs uppercase tracking-[0.15em]">
+      <span className="text-muted-foreground text-xs tracking-[0.15em] uppercase">
         {t("common:total")}
       </span>
       <div className="whitespace-nowrap tabular-nums">
@@ -278,35 +280,25 @@ function PercentOverrideInput({
   max: number;
   onChange: (value: number | undefined) => void;
 }) {
-  const formatDraft = useCallback(
-    (next?: number) => (next === undefined ? "" : (next * 100).toFixed(1)),
-    [],
-  );
-  const [draft, setDraft] = useState<string | null>(null);
-  const displayValue = draft ?? formatDraft(value);
+  const draft = useNumericDraft(value === undefined ? undefined : value * 100, {
+    acceptPercent: true,
+    minimumFractionDigits: 1,
+    maximumFractionDigits: 1,
+  });
 
   return (
     <div className="bg-muted/70 flex h-8 w-full items-center gap-1 rounded-md border px-2.5">
       <input
         type="text"
         inputMode="decimal"
-        value={displayValue}
+        {...draft.inputProps}
         placeholder={placeholder}
-        onFocus={() => setDraft(formatDraft(value))}
-        onBlur={() => {
-          setDraft(null);
-        }}
-        onChange={(e) => {
-          const raw = e.target.value.replace(/,/g, "");
-          setDraft(raw);
-          if (!raw.trim()) {
-            onChange(undefined);
-            return;
-          }
-          const parsed = parseFloat(raw);
-          if (!Number.isNaN(parsed)) {
-            onChange(Math.min(max * 100, Math.max(0, parsed)) / 100);
-          }
+        onBlur={draft.reset}
+        onChange={(event) => {
+          const result = draft.setText(event.currentTarget.value);
+          if (result.status === "empty") onChange(undefined);
+          if (result.status === "valid")
+            onChange(Math.min(max * 100, Math.max(0, result.value)) / 100);
         }}
         className="text-foreground min-w-0 flex-1 bg-transparent text-end text-sm tabular-nums outline-none placeholder:text-start placeholder:text-xs"
       />
@@ -354,7 +346,7 @@ function SidebarCard({
       <CardHeader className="flex-row items-start justify-between pb-4">
         <div className="min-w-0">
           {kicker && (
-            <div className="text-muted-foreground mb-1 text-xs font-medium uppercase tracking-[0.15em]">
+            <div className="text-muted-foreground mb-1 text-xs font-medium tracking-[0.15em] uppercase">
               {kicker}
             </div>
           )}
@@ -411,8 +403,14 @@ export function SidebarConfigurator({
   const { settings } = useSettingsContext();
   const todayISO = formatZonedDateKey(new Date(), settings?.timezone);
   const today = useMemo(() => parseLocalDate(todayISO), [todayISO]);
-  const amountFormatting = useAmountFormatting();
+  const amountFormatting = usePrivateAmountFormatting();
   const numberFormatting = useNumberFormatting();
+  const formatRate = (value: number, digits = 1) =>
+    numberFormatting.formatDecimal(value * 100, {
+      minimumFractionDigits: digits,
+      maximumFractionDigits: digits,
+      useGrouping: false,
+    });
 
   const { t } = useTranslation();
   const [draft, setDraft] = useState<RetirementPlan>(() => structuredClone(plan));
@@ -422,6 +420,11 @@ export function SidebarConfigurator({
   const [expandedExpenseId, setExpandedExpenseId] = useState<string | null>(null);
   const [expandedIncomeId, setExpandedIncomeId] = useState<string | null>(null);
   const moneyPrefix = amountFormatting.formatCurrencySymbol(currency);
+  // Savings goals plan their own monthly amounts; say so where the retirement
+  // contribution is entered, so the same money isn't counted twice.
+  const goalsMonthly = retirementOverview?.savingsGoalsMonthlyContribution ?? 0;
+  const goalsMonthlyAmount =
+    goalsMonthly > 0 ? amountFormatting.formatAmount(goalsMonthly, currency) : null;
 
   const update = useCallback((updater: (d: RetirementPlan) => RetirementPlan) => {
     setDraft((prev) => updater(prev));
@@ -503,7 +506,7 @@ export function SidebarConfigurator({
   };
 
   const addStream = (preset?: Partial<RetirementIncomeStream>) => {
-    const id = crypto.randomUUID?.() ?? `stream-${Date.now()}`;
+    const id = generateId();
     update((d) => ({
       ...d,
       incomeStreams: [
@@ -615,7 +618,20 @@ export function SidebarConfigurator({
             >
               {draft.personal.planningHorizonAge}
             </ConfigRow>
-            <ConfigRow label={t("goals:sidebar.plan.monthly_contribution_until_retirement")}>
+            <ConfigRow
+              label={
+                <>
+                  {t("goals:sidebar.plan.monthly_contribution_until_retirement")}
+                  {goalsMonthlyAmount && (
+                    <span className="text-muted-foreground mt-0.5 block text-xs">
+                      {t("goals:sidebar.plan.savings_goals_contribution", {
+                        amount: goalsMonthlyAmount,
+                      })}
+                    </span>
+                  )}
+                </>
+              }
+            >
               {amountFormatting.formatAmount(draft.investment.monthlyContribution, currency)}
             </ConfigRow>
           </div>
@@ -626,7 +642,7 @@ export function SidebarConfigurator({
               <div className="flex items-start justify-between gap-3">
                 <div>
                   <p className="text-sm font-semibold">{t("goals:sidebar.plan.plan_type")}</p>
-                  <p className="text-muted-foreground max-w-65 mt-1 text-xs leading-snug">
+                  <p className="text-muted-foreground mt-1 max-w-65 text-xs leading-snug">
                     {t("goals:sidebar.plan.plan_type_help")}
                   </p>
                 </div>
@@ -654,7 +670,7 @@ export function SidebarConfigurator({
             <div className="py-4 first:pt-1 last:pb-1">
               <div className="flex items-start justify-between gap-3">
                 <div className="min-w-0">
-                  <div className="text-foreground text-sm font-semibold leading-tight">
+                  <div className="text-foreground text-sm leading-tight font-semibold">
                     {t("goals:sidebar.plan.birth_month")}
                   </div>
                   <div className="text-muted-foreground mt-1 max-w-60 text-xs leading-tight">
@@ -727,7 +743,14 @@ export function SidebarConfigurator({
             />
             <LeverRow
               label={t("goals:sidebar.plan.monthly_contribution")}
-              hint={t("goals:sidebar.plan.monthly_contribution_hint")}
+              hint={
+                goalsMonthlyAmount
+                  ? `${t("goals:sidebar.plan.monthly_contribution_hint")} ${t(
+                      "goals:sidebar.plan.savings_goals_contribution_hint",
+                      { amount: goalsMonthlyAmount },
+                    )}`
+                  : t("goals:sidebar.plan.monthly_contribution_hint")
+              }
               kind="money"
               value={draft.investment.monthlyContribution}
               onChange={(v) => setInvestment("monthlyContribution", v)}
@@ -753,7 +776,7 @@ export function SidebarConfigurator({
               inputMax={MAX_RETIREMENT_RETURN}
               step={0.001}
               suffix="%"
-              format={(v) => (v * 100).toFixed(1)}
+              format={formatRate}
               warning={highReturnWarning(draft.investment.preRetirementAnnualReturn, t)}
             />
             <LeverRow
@@ -771,7 +794,7 @@ export function SidebarConfigurator({
               inputMax={MAX_RETIREMENT_RETURN}
               step={0.001}
               suffix="%"
-              format={(v) => (v * 100).toFixed(1)}
+              format={formatRate}
               warning={highReturnWarning(draft.investment.retirementAnnualReturn, t)}
             />
             <LeverRow
@@ -789,7 +812,7 @@ export function SidebarConfigurator({
               inputMax={MAX_RETIREMENT_FEE}
               step={0.0005}
               suffix="%"
-              format={(v) => (v * 100).toFixed(2)}
+              format={(v) => formatRate(v, 2)}
               warning={highFeeWarning(draft.investment.annualInvestmentFeeRate, t)}
             />
             <LeverRow
@@ -807,7 +830,7 @@ export function SidebarConfigurator({
               inputMax={MAX_RETIREMENT_INFLATION}
               step={0.001}
               suffix="%"
-              format={(v) => (v * 100).toFixed(1)}
+              format={formatRate}
               warning={highInflationWarning(draft.investment.inflationRate, t)}
             />
           </div>
@@ -854,10 +877,7 @@ export function SidebarConfigurator({
                       : t("goals:sidebar.spending.flexible"),
                     it.inflationRate !== undefined
                       ? t("goals:sidebar.spending.inflation_meta", {
-                          pct: numberFormatting.formatDecimal(it.inflationRate * 100, {
-                            minimumFractionDigits: 1,
-                            maximumFractionDigits: 1,
-                          }),
+                          pct: numberFormatting.formatPercent(it.inflationRate, { digits: 1 }),
                         })
                       : undefined,
                   ]
@@ -882,10 +902,7 @@ export function SidebarConfigurator({
                   : t("goals:sidebar.spending.flexible"),
                 item.inflationRate !== undefined
                   ? t("goals:sidebar.spending.inflation_meta", {
-                      pct: numberFormatting.formatDecimal(item.inflationRate * 100, {
-                        minimumFractionDigits: 1,
-                        maximumFractionDigits: 1,
-                      }),
+                      pct: numberFormatting.formatPercent(item.inflationRate, { digits: 1 }),
                     })
                   : undefined,
               ].join(" · ");
@@ -937,7 +954,7 @@ export function SidebarConfigurator({
                   </div>
 
                   {expanded && (
-                    <div className="space-y-4 border-t px-3 pb-3 pt-3">
+                    <div className="space-y-4 border-t px-3 pt-3 pb-3">
                       <Input
                         value={item.label}
                         onChange={(e) => updateExpenseItem(item.id, { label: e.target.value })}
@@ -1139,10 +1156,7 @@ export function SidebarConfigurator({
               const growthMeta =
                 s.annualGrowthRate !== undefined
                   ? t("goals:sidebar.income.growth_meta", {
-                      pct: numberFormatting.formatDecimal(s.annualGrowthRate * 100, {
-                        minimumFractionDigits: 1,
-                        maximumFractionDigits: 1,
-                      }),
+                      pct: numberFormatting.formatPercent(s.annualGrowthRate, { digits: 1 }),
                     })
                   : s.adjustForInflation
                     ? t("goals:sidebar.income.inflation_indexed")
@@ -1205,7 +1219,7 @@ export function SidebarConfigurator({
                   </div>
 
                   {expanded && (
-                    <div className="space-y-4 border-t px-3 pb-3 pt-3">
+                    <div className="space-y-4 border-t px-3 pt-3 pb-3">
                       <Input
                         value={s.label}
                         onChange={(e) => updateStream(s.id, { label: e.target.value })}
@@ -1283,6 +1297,7 @@ export function SidebarConfigurator({
                             />
                             <LeverRow
                               label={t("goals:sidebar.income.fund_return_before_payout")}
+                              hint={t("goals:sidebar.income.fund_return_hint")}
                               value={s.accumulationReturn ?? planAccumulationReturn(draft)}
                               onChange={(v) => updateStream(s.id, { accumulationReturn: v })}
                               min={MIN_RETIREMENT_RETURN}
@@ -1295,7 +1310,7 @@ export function SidebarConfigurator({
                               inputMax={MAX_RETIREMENT_RETURN}
                               step={0.001}
                               suffix="%"
-                              format={(v) => (v * 100).toFixed(1)}
+                              format={formatRate}
                               warning={highReturnWarning(
                                 s.accumulationReturn ?? planAccumulationReturn(draft),
                                 t,
@@ -1315,7 +1330,7 @@ export function SidebarConfigurator({
                               inputMax={MAX_RETIREMENT_DC_PAYOUT_RATE}
                               step={0.001}
                               suffix="%"
-                              format={(v) => (v * 100).toFixed(1)}
+                              format={formatRate}
                             />
                             <div className="grid gap-2 px-1 py-3 sm:grid-cols-[1fr_auto] sm:items-center sm:gap-3">
                               <div className="min-w-0">
@@ -1340,6 +1355,7 @@ export function SidebarConfigurator({
                             {s.payoutMode === "drawdown" && (
                               <LeverRow
                                 label={t("goals:sidebar.income.fund_return_during_payout")}
+                                hint={t("goals:sidebar.income.fund_return_hint")}
                                 value={payoutPhaseReturn(s, draft)}
                                 onChange={(v) => updateStream(s.id, { postPayoutReturn: v })}
                                 min={MIN_RETIREMENT_RETURN}
@@ -1352,7 +1368,7 @@ export function SidebarConfigurator({
                                 inputMax={MAX_RETIREMENT_RETURN}
                                 step={0.001}
                                 suffix="%"
-                                format={(v) => (v * 100).toFixed(1)}
+                                format={formatRate}
                                 warning={highReturnWarning(payoutPhaseReturn(s, draft), t)}
                               />
                             )}
@@ -1376,9 +1392,9 @@ export function SidebarConfigurator({
                                   ? "goals:sidebar.income.drawdown_note"
                                   : "goals:sidebar.income.payout_estimate_note",
                                 {
-                                  pct: numberFormatting.formatDecimal(
-                                    (s.payoutRate ?? DEFAULT_DC_PAYOUT_ESTIMATE_RATE) * 100,
-                                    { minimumFractionDigits: 1, maximumFractionDigits: 1 },
+                                  pct: numberFormatting.formatPercent(
+                                    s.payoutRate ?? DEFAULT_DC_PAYOUT_ESTIMATE_RATE,
+                                    { digits: 1 },
                                   ),
                                 },
                               )}
@@ -1527,6 +1543,7 @@ export function SidebarConfigurator({
           <div className="divide-border -my-1 divide-y">
             <LeverRow
               label={t("goals:sidebar.assumptions.return_before_retirement")}
+              hint={t("goals:sidebar.plan.return_before_hint")}
               value={draft.investment.preRetirementAnnualReturn}
               onChange={(v) => setInvestment("preRetirementAnnualReturn", v)}
               min={0}
@@ -1539,11 +1556,12 @@ export function SidebarConfigurator({
               inputMax={MAX_RETIREMENT_RETURN}
               step={0.001}
               suffix="%"
-              format={(v) => (v * 100).toFixed(1)}
+              format={formatRate}
               warning={highReturnWarning(draft.investment.preRetirementAnnualReturn, t)}
             />
             <LeverRow
               label={t("goals:sidebar.assumptions.return_during_retirement")}
+              hint={t("goals:sidebar.plan.return_during_hint")}
               value={draft.investment.retirementAnnualReturn}
               onChange={(v) => setInvestment("retirementAnnualReturn", v)}
               min={0}
@@ -1556,7 +1574,7 @@ export function SidebarConfigurator({
               inputMax={MAX_RETIREMENT_RETURN}
               step={0.001}
               suffix="%"
-              format={(v) => (v * 100).toFixed(1)}
+              format={formatRate}
               warning={highReturnWarning(draft.investment.retirementAnnualReturn, t)}
             />
             <LeverRow
@@ -1573,7 +1591,7 @@ export function SidebarConfigurator({
               inputMax={MAX_RETIREMENT_FEE}
               step={0.0005}
               suffix="%"
-              format={(v) => (v * 100).toFixed(2)}
+              format={(v) => formatRate(v, 2)}
               warning={highFeeWarning(draft.investment.annualInvestmentFeeRate, t)}
             />
             <LeverRow
@@ -1594,7 +1612,7 @@ export function SidebarConfigurator({
               inputMax={MAX_RETIREMENT_VOLATILITY}
               step={0.005}
               suffix="%"
-              format={(v) => (v * 100).toFixed(1)}
+              format={formatRate}
               warning={highVolatilityWarning(draft.investment.annualVolatility, t)}
             />
             <LeverRow
@@ -1611,7 +1629,7 @@ export function SidebarConfigurator({
               inputMax={MAX_RETIREMENT_INFLATION}
               step={0.001}
               suffix="%"
-              format={(v) => (v * 100).toFixed(1)}
+              format={formatRate}
               warning={highInflationWarning(draft.investment.inflationRate, t)}
             />
             <LeverRow
@@ -1628,7 +1646,7 @@ export function SidebarConfigurator({
               inputMax={MAX_RETIREMENT_CONTRIBUTION_GROWTH}
               step={0.001}
               suffix="%"
-              format={(v) => (v * 100).toFixed(1)}
+              format={formatRate}
               warning={highContributionGrowthWarning(draft.investment.contributionGrowthRate, t)}
             />
           </div>
@@ -1709,7 +1727,7 @@ export function SidebarConfigurator({
 
             {taxBucketBalances && taxBucketTotal > 0 && (
               <div className="border-t pt-3">
-                <p className="text-muted-foreground text-2xs mb-1.5 flex items-center gap-1 uppercase tracking-wider">
+                <p className="text-muted-foreground text-2xs mb-1.5 flex items-center gap-1 tracking-wider uppercase">
                   {t("goals:sidebar.taxes.account_buckets")}
                   <Tooltip>
                     <TooltipTrigger
@@ -1790,7 +1808,7 @@ export function SidebarConfigurator({
               max={0.6}
               step={0.005}
               suffix="%"
-              format={(v) => (v * 100).toFixed(1)}
+              format={formatRate}
             />
             <LeverRow
               label={
@@ -1804,7 +1822,7 @@ export function SidebarConfigurator({
               max={0.6}
               step={0.005}
               suffix="%"
-              format={(v) => (v * 100).toFixed(1)}
+              format={formatRate}
             />
             <LeverRow
               label={
@@ -1818,7 +1836,7 @@ export function SidebarConfigurator({
               max={0.3}
               step={0.005}
               suffix="%"
-              format={(v) => (v * 100).toFixed(1)}
+              format={formatRate}
             />
             <LeverRow
               label={
@@ -1833,7 +1851,7 @@ export function SidebarConfigurator({
               max={0.3}
               step={0.005}
               suffix="%"
-              format={(v) => (v * 100).toFixed(1)}
+              format={formatRate}
             />
             <LeverRow
               label={

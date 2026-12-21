@@ -17,7 +17,7 @@
           "priceBased": "基于价格的业绩",
           "fastSetup": "快速轻量的设置"
         },
-        "limit": "限制：不支持基于交易的 TWR/IRR。",
+        "limit": "限制：收益率基于您的快照计算，因此没有资金加权收益率（MWR）。",
         "note": "注意：需要维护持仓/仓位。"
       },
       "transactions": {
@@ -59,24 +59,7 @@
   },
   "appearance": {
     "subtitle": "自定义您的体验",
-    "themeLabel": "主题",
-    "fontLabel": "字体",
-    "themeLight": "浅色",
-    "themeDark": "深色",
-    "themeSystem": "跟随系统",
-    "themeLightPreviewAlt": "浅色主题预览",
-    "themeDarkPreviewAlt": "深色主题预览",
-    "themeSystemPreviewAlt": "系统主题预览",
-    "fontSample": "清晰地投资。",
-    "fonts": {
-      "monoLabel": "等宽",
-      "monoDescription": "技术感与精确",
-      "sansLabel": "无衬线",
-      "sansDescription": "简洁而现代",
-      "serifLabel": "衬线",
-      "serifDescription": "经典而优雅"
-    },
-    "navigationLabel": "导航"
+    "changeLater": "您可以随时在设置中更改。"
   },
   "connect": {
     "optional": "可选",

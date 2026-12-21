@@ -1,5 +1,7 @@
+import { useIsMobileViewport } from "@/hooks/use-platform";
 import type {
   DiagnosticAction,
+  EngineActivityIssue,
   FixAction,
   HealthCategory,
   HealthDiagnostic,
@@ -20,18 +22,28 @@ import {
   type FormattingApi,
   buttonVariants,
   Spinner,
+  useNumberFormatting,
 } from "@wealthfolio/ui";
 import { cn } from "@wealthfolio/ui/lib/utils";
 import type { TFunction } from "i18next";
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router-dom";
-import { translateIssueText } from "../translate-issue";
+import {
+  translateActivityReason,
+  translateDiagnosticText,
+  translateHealthAction,
+  translateIssueText,
+} from "../translate-issue";
 
 interface IssueDetailSheetProps {
   issue: HealthIssue | null;
   open: boolean;
   onOpenChange: (open: boolean) => void;
   onDismiss: () => void;
+  /** The issue is dismissed: the sheet offers Restore instead of Dismiss. */
+  isDismissed: boolean;
+  onRestore: () => void;
+  isRestoring: boolean;
   onFix: () => void;
   /** Runs a specific fix action from a diagnostic's "How to fix" list. */
   onRunFixAction: (action: FixAction) => void;
@@ -156,12 +168,12 @@ function isFallbackDiagnosticIssue(issue: HealthIssue, diagnostics: HealthDiagno
 
 interface DiagnosticGroup {
   key: string;
-  title: string;
-  explanation: string;
+  diagnostic: HealthDiagnostic;
   diagnostics: HealthDiagnostic[];
 }
 
 interface DiagnosticEvidenceRow {
+  activityIssue?: EngineActivityIssue;
   key: string;
   label: string;
   value: string;
@@ -193,7 +205,13 @@ const GENERIC_EVIDENCE_LABELS = new Set([
 function groupDiagnostics(diagnostics: HealthDiagnostic[]): DiagnosticGroup[] {
   const groups = new Map<string, DiagnosticGroup>();
   diagnostics.forEach((diagnostic) => {
-    const key = `${diagnostic.code}:${diagnostic.title}:${diagnostic.explanation}`;
+    const key = JSON.stringify([
+      diagnostic.code,
+      diagnostic.title,
+      diagnostic.explanation,
+      diagnostic.messageKey,
+      Object.entries(diagnostic.params ?? {}).sort(([a], [b]) => a.localeCompare(b)),
+    ]);
     const existing = groups.get(key);
     if (existing) {
       existing.diagnostics.push(diagnostic);
@@ -201,8 +219,7 @@ function groupDiagnostics(diagnostics: HealthDiagnostic[]): DiagnosticGroup[] {
     }
     groups.set(key, {
       key,
-      title: diagnostic.title,
-      explanation: diagnostic.explanation,
+      diagnostic,
       diagnostics: [diagnostic],
     });
   });
@@ -256,8 +273,12 @@ function isPriceDateDiagnostic(diagnostic: HealthDiagnostic): boolean {
   );
 }
 
+// The date labels the backend sends. Other labels can be user-entered asset names,
+// which may contain the word "date", so match exactly.
+const DATE_EVIDENCE_LABELS = new Set(["Date", "Trade date"]);
+
 function isDateEvidence(label: string): boolean {
-  return /date/i.test(label);
+  return DATE_EVIDENCE_LABELS.has(label);
 }
 
 function getEvidenceDisplay(row: HealthDiagnostic["evidence"][number]): {
@@ -270,19 +291,24 @@ function getEvidenceDisplay(row: HealthDiagnostic["evidence"][number]): {
   return { label: row.label, value: row.value };
 }
 
-function buildDiagnosticRows(diagnostic: HealthDiagnostic): DiagnosticEvidenceRow[] {
+function buildDiagnosticRows(diagnostic: HealthDiagnostic, t: TFunction): DiagnosticEvidenceRow[] {
   const dateRow = diagnostic.evidence.find((row) => isDateEvidence(row.label));
   const objectRows = diagnostic.evidence.filter((row) => !isDateEvidence(row.label));
   const sourceRows = objectRows.length > 0 ? objectRows : diagnostic.evidence;
+  // A diagnostic covering several dates (a holding with no cost basis in
+  // several holdings entries) shows the span, not only its first date.
+  // It does not depend on the evidence carrying a date row.
+  const range = diagnostic.dateRange;
+  const span = range && range.start !== range.end ? `${range.start} – ${range.end}` : undefined;
 
   if (sourceRows.length === 0) {
     const entity = diagnostic.entities[0];
     return [
       {
         key: `${diagnostic.fingerprint}:diagnostic`,
-        label: entity?.label ?? diagnostic.title,
+        label: entity?.label ?? translateDiagnosticText(t, diagnostic, "title"),
         value: entity?.kind ?? "",
-        detail: diagnostic.date,
+        detail: span ?? diagnostic.date,
         route: entity?.route,
       },
     ];
@@ -294,8 +320,9 @@ function buildDiagnosticRows(diagnostic: HealthDiagnostic): DiagnosticEvidenceRo
       key: `${diagnostic.fingerprint}:${index}:${row.label}:${row.value}`,
       label: display.label,
       value: display.value,
-      detail: dateRow && dateRow !== row ? dateRow.value : undefined,
+      detail: span ?? (dateRow && dateRow !== row ? dateRow.value : undefined),
       route: row.route,
+      activityIssue: row.activityIssue,
     };
   });
 }
@@ -353,13 +380,19 @@ function summarizePriceDates(
   });
 }
 
-function buildPriceAssetGroups(diagnostics: HealthDiagnostic[]): PriceDiagnosticAssetGroup[] {
+function buildPriceAssetGroups(
+  diagnostics: HealthDiagnostic[],
+  t: TFunction,
+): PriceDiagnosticAssetGroup[] {
   const groups = new Map<string, PriceDiagnosticAssetGroup>();
 
   diagnostics.forEach((diagnostic) => {
     const assetEvidence = diagnostic.evidence.find((row) => !isDateEvidence(row.label));
     const dateEvidence = diagnostic.evidence.find((row) => isDateEvidence(row.label));
-    const label = assetEvidence?.value ?? diagnostic.entities[0]?.label ?? diagnostic.title;
+    const label =
+      assetEvidence?.value ??
+      diagnostic.entities[0]?.label ??
+      translateDiagnosticText(t, diagnostic, "title");
     const route = assetEvidence?.route ?? diagnostic.entities[0]?.route;
     const key = diagnostic.entities.find((entity) => entity.kind === "asset")?.id ?? route ?? label;
     const date = diagnostic.date ?? dateEvidence?.value;
@@ -408,6 +441,9 @@ export function IssueDetailSheet({
   open,
   onOpenChange,
   onDismiss,
+  isDismissed,
+  onRestore,
+  isRestoring,
   onFix,
   onRunFixAction,
   isDismissing,
@@ -416,6 +452,8 @@ export function IssueDetailSheet({
   const dateFormatting = useDateFormatting();
 
   const { t } = useTranslation();
+  const isMobile = useIsMobileViewport();
+  const numbers = useNumberFormatting();
 
   if (!issue) return null;
 
@@ -427,7 +465,56 @@ export function IssueDetailSheet({
   const diagnosticGroups = groupDiagnostics(diagnostics);
   const isGroupedPrice = isGroupedPriceIssue(diagnosticGroups);
   const hasDiagnosticActions = diagnostics.some((diagnostic) => diagnostic.actions.length > 0);
-  const shouldRenderDetails = !hasDiagnostics || isFallbackDiagnosticIssue(issue, diagnostics);
+  const hasActivityEvidence = diagnostics.some((diagnostic) =>
+    diagnostic.evidence.some((evidence) => evidence.activityIssue),
+  );
+  const hasFallbackDiagnostic = isFallbackDiagnosticIssue(issue, diagnostics);
+  const shouldRenderDetails = !hasActivityEvidence && (!hasDiagnostics || hasFallbackDiagnostic);
+  // With one section, its actions sit in the footer, where a long list of
+  // affected items cannot push them out of view.
+  const footerActionEntries =
+    diagnosticGroups.length === 1 && !isGroupedPrice
+      ? getDiagnosticActionEntries(
+          diagnosticGroups[0].diagnostics,
+          diagnosticGroups[0].diagnostics.length === 1,
+        )
+      : [];
+  const renderDiagnosticAction = ({ key, action }: DiagnosticActionEntry, inFooter: boolean) =>
+    action.kind === "navigate" ? (
+      <Link
+        to={buildDiagnosticRoute(action)}
+        key={key}
+        className={cn(
+          buttonVariants({
+            variant: action.primary ? "default" : "outline",
+            size: inFooter ? "default" : "sm",
+          }),
+          inFooter && "w-full",
+        )}
+      >
+        <Icons.ArrowRight className="me-2 h-4 w-4 rtl:rotate-180" />
+        {translateHealthAction(t, action)}
+      </Link>
+    ) : (
+      <Button
+        key={key}
+        type="button"
+        variant={action.primary ? "default" : "outline"}
+        size={inFooter ? "default" : "sm"}
+        className={inFooter ? "w-full" : undefined}
+        disabled={isFixing}
+        onClick={() =>
+          onRunFixAction({
+            id: action.id,
+            label: action.label,
+            payload: action.payload,
+          })
+        }
+      >
+        {isFixing ? <Spinner className="me-2 h-4 w-4" /> : <Icons.Wand2 className="me-2 h-4 w-4" />}
+        {translateHealthAction(t, action)}
+      </Button>
+    );
   const detailItems =
     issue.details
       ?.split(/\n\s*\n/)
@@ -436,7 +523,15 @@ export function IssueDetailSheet({
 
   return (
     <Sheet open={open} onOpenChange={onOpenChange}>
-      <SheetContent side="inline-end" className="flex w-full flex-col sm:max-w-xl lg:max-w-2xl">
+      <SheetContent
+        side={isMobile ? "bottom" : "inline-end"}
+        className={cn(
+          "flex flex-col",
+          isMobile
+            ? "mx-1 h-full rounded-t-4xl [--overlay-max-height:90dvh]"
+            : "w-full sm:max-w-xl lg:max-w-2xl",
+        )}
+      >
         <SheetHeader className="shrink-0 space-y-3 pb-6">
           <div className="flex items-center gap-2 text-xs">
             <span className={cn("font-medium", severityConfig.color)}>
@@ -451,17 +546,16 @@ export function IssueDetailSheet({
             {translateIssueText(t, issue, "title")}
           </SheetTitle>
           <p className="text-muted-foreground text-sm leading-relaxed">
-            {isGroupedPrice
-              ? t("health:sheet.groupedPriceMessage")
-              : translateIssueText(t, issue, "message")}
+            {translateIssueText(t, issue, "message")}
           </p>
         </SheetHeader>
 
-        <ScrollArea className="min-h-0 flex-1">
-          <div className="space-y-6 pe-4">
+        {/* The content fits the sheet, so long evidence rows wrap instead of widening it. */}
+        <ScrollArea className="min-h-0 flex-1 [&_[data-slot=scroll-area-content]]:w-full [&_[data-slot=scroll-area-content]]:min-w-0!">
+          <div className={cn("space-y-6", !isMobile && "pe-4")}>
             {!hasDiagnostics && issue.affectedItems && issue.affectedItems.length > 0 && (
               <div className="space-y-3">
-                <h4 className="text-muted-foreground text-xs font-medium uppercase tracking-wide">
+                <h4 className="text-muted-foreground text-xs font-medium tracking-wide uppercase">
                   {t("health:detail.affectedItems", { count: issue.affectedItems.length })}
                 </h4>
                 <div className="rounded-md border p-1">
@@ -503,7 +597,7 @@ export function IssueDetailSheet({
               !issue.affectedItems &&
               !isGroupedPrice && (
                 <div className="space-y-3">
-                  <h4 className="text-muted-foreground text-xs font-medium uppercase tracking-wide">
+                  <h4 className="text-muted-foreground text-xs font-medium tracking-wide uppercase">
                     {t("health:detail.impact")}
                   </h4>
                   <div className="grid grid-cols-2 gap-4">
@@ -518,7 +612,7 @@ export function IssueDetailSheet({
                     {issue.affectedMvPct != null && issue.affectedMvPct > 0 && (
                       <div>
                         <p className="text-2xl font-semibold tabular-nums">
-                          {(issue.affectedMvPct * 100).toFixed(1)}%
+                          {numbers.formatPercent(issue.affectedMvPct, { digits: 1 })}
                         </p>
                         <p className="text-muted-foreground text-xs">
                           {t("health:detail.portfolioImpact")}
@@ -535,11 +629,15 @@ export function IssueDetailSheet({
                   const shouldGroupByAsset =
                     group.diagnostics.length > 1 && group.diagnostics.every(isPriceDateDiagnostic);
                   const priceAssetGroups = shouldGroupByAsset
-                    ? buildPriceAssetGroups(group.diagnostics)
+                    ? buildPriceAssetGroups(group.diagnostics, t)
                     : [];
-                  const actionEntries = shouldGroupByAsset
-                    ? []
-                    : getDiagnosticActionEntries(group.diagnostics, group.diagnostics.length === 1);
+                  const actionEntries =
+                    shouldGroupByAsset || footerActionEntries.length > 0
+                      ? []
+                      : getDiagnosticActionEntries(
+                          group.diagnostics,
+                          group.diagnostics.length === 1,
+                        );
 
                   return (
                     <div key={group.key} className="space-y-3">
@@ -548,7 +646,9 @@ export function IssueDetailSheet({
                           <p className="text-sm font-medium">
                             {shouldGroupByAsset
                               ? t("health:sheet.pricesByInvestment")
-                              : group.title}
+                              : hasActivityEvidence && hasFallbackDiagnostic
+                                ? translateIssueText(t, issue, "title")
+                                : translateDiagnosticText(t, group.diagnostic, "title")}
                           </p>
                           {shouldGroupByAsset && (
                             <p className="text-muted-foreground text-xs">
@@ -562,7 +662,9 @@ export function IssueDetailSheet({
                         </div>
                         {!shouldGroupByAsset && (
                           <p className="text-muted-foreground text-xs leading-relaxed">
-                            {group.explanation}
+                            {hasActivityEvidence && hasFallbackDiagnostic
+                              ? translateIssueText(t, issue, "message")
+                              : translateDiagnosticText(t, group.diagnostic, "explanation")}
                           </p>
                         )}
                         {shouldGroupByAsset && (
@@ -603,24 +705,50 @@ export function IssueDetailSheet({
                             })
                           : group.diagnostics.flatMap((diagnostic) => {
                               const action = getPrimaryDiagnosticAction(diagnostic);
-                              const rows = buildDiagnosticRows(diagnostic);
+                              const rows = buildDiagnosticRows(diagnostic, t);
                               return rows.map((evidenceRow) => {
+                                // An asset row whose provider is off still opens the
+                                // asset; Market data settings stay in the footer.
                                 const rowRoute =
-                                  action?.kind === "navigate" && rows.length === 1
+                                  action?.kind === "navigate" &&
+                                  rows.length === 1 &&
+                                  diagnostic.code !== "PREFERRED_PROVIDER_TURNED_OFF"
                                     ? buildDiagnosticRoute(action)
                                     : evidenceRow.route;
                                 const row = (
                                   <div className="flex items-center justify-between gap-3 px-3 py-2">
                                     <div className="min-w-0">
-                                      <p className="truncate text-sm">{evidenceRow.label}</p>
+                                      <p className="text-sm break-words whitespace-normal">
+                                        {evidenceRow.label}
+                                      </p>
                                       <div className="text-muted-foreground mt-0.5 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5 text-xs">
-                                        {evidenceRow.value && <span>{evidenceRow.value}</span>}
+                                        {evidenceRow.activityIssue ? (
+                                          <span className="break-all">
+                                            {t("health:activityReasons.activity_id", {
+                                              id: evidenceRow.activityIssue.activityId,
+                                            })}
+                                          </span>
+                                        ) : (
+                                          evidenceRow.value && (
+                                            <span className="min-w-0 break-words">
+                                              {evidenceRow.value}
+                                            </span>
+                                          )
+                                        )}
                                         {evidenceRow.detail && (
                                           <span className="font-mono tabular-nums">
                                             {evidenceRow.detail}
                                           </span>
                                         )}
                                       </div>
+                                      {evidenceRow.activityIssue && (
+                                        <p className="text-muted-foreground mt-1 text-sm break-words whitespace-normal">
+                                          {translateActivityReason(t, evidenceRow.activityIssue, {
+                                            ...dateFormatting,
+                                            ...numbers,
+                                          })}
+                                        </p>
+                                      )}
                                     </div>
                                     {rowRoute && (
                                       <Icons.ChevronRight className="text-muted-foreground h-4 w-4 shrink-0 rtl:rotate-180" />
@@ -645,40 +773,7 @@ export function IssueDetailSheet({
 
                       {actionEntries.length > 0 && (
                         <div className="flex flex-wrap gap-2">
-                          {actionEntries.map(({ key, action }) =>
-                            action.kind === "navigate" ? (
-                              <Link
-                                to={buildDiagnosticRoute(action)}
-                                key={key}
-                                className={buttonVariants({ variant: "outline", size: "sm" })}
-                              >
-                                <Icons.ArrowRight className="me-2 h-4 w-4 rtl:rotate-180" />
-                                {action.label}
-                              </Link>
-                            ) : (
-                              <Button
-                                key={key}
-                                type="button"
-                                variant={action.primary ? "default" : "outline"}
-                                size="sm"
-                                disabled={isFixing}
-                                onClick={() =>
-                                  onRunFixAction({
-                                    id: action.id,
-                                    label: action.label,
-                                    payload: action.payload,
-                                  })
-                                }
-                              >
-                                {isFixing ? (
-                                  <Spinner className="me-2 h-4 w-4" />
-                                ) : (
-                                  <Icons.Wand2 className="me-2 h-4 w-4" />
-                                )}
-                                {action.label}
-                              </Button>
-                            ),
-                          )}
+                          {actionEntries.map((entry) => renderDiagnosticAction(entry, false))}
                         </div>
                       )}
                     </div>
@@ -689,7 +784,7 @@ export function IssueDetailSheet({
 
             {shouldRenderDetails && detailItems.length > 0 && (
               <div className="space-y-2">
-                <h4 className="text-muted-foreground text-xs font-medium uppercase tracking-wide">
+                <h4 className="text-muted-foreground text-xs font-medium tracking-wide uppercase">
                   {t("health:detail.details")}
                 </h4>
                 <div className="space-y-2">
@@ -751,7 +846,7 @@ export function IssueDetailSheet({
 
             {!isGroupedPrice && (
               <div className="space-y-2 border-t pt-6">
-                <h4 className="text-muted-foreground text-xs font-medium uppercase tracking-wide">
+                <h4 className="text-muted-foreground text-xs font-medium tracking-wide uppercase">
                   {t("health:detail.aboutThisIssue")}
                 </h4>
                 <p className="text-muted-foreground text-sm">
@@ -763,6 +858,8 @@ export function IssueDetailSheet({
         </ScrollArea>
 
         <div className="shrink-0 space-y-2 border-t pt-4">
+          {footerActionEntries.map((entry) => renderDiagnosticAction(entry, true))}
+
           {issue.fixAction && !hasDiagnosticActions && (
             <Button onClick={onFix} disabled={isFixing} className="w-full">
               {isFixing ? (
@@ -770,7 +867,7 @@ export function IssueDetailSheet({
               ) : (
                 <Icons.Wand2 className="me-2 h-4 w-4" />
               )}
-              {issue.fixAction.label}
+              {translateHealthAction(t, issue.fixAction)}
             </Button>
           )}
 
@@ -780,25 +877,46 @@ export function IssueDetailSheet({
               className={cn(buttonVariants({ variant: "outline" }), "w-full")}
             >
               <Icons.ArrowRight className="me-2 h-4 w-4 rtl:rotate-180" />
-              {issue.navigateAction.label}
+              {translateHealthAction(t, issue.navigateAction)}
             </Link>
           )}
 
-          <ActionConfirm
-            confirmTitle={t("health:detail.dismissConfirm.title")}
-            confirmMessage={t("health:detail.dismissConfirm.message")}
-            confirmButtonText={t("health:detail.dismiss")}
-            confirmButtonVariant="default"
-            handleConfirm={onDismiss}
-            isPending={isDismissing}
-            pendingText={t("health:detail.dismissConfirm.pendingText")}
-            button={
-              <Button variant="ghost" className="text-muted-foreground w-full">
-                <Icons.EyeOff className="me-2 h-4 w-4" />
-                {t("health:detail.dismiss")}
+          {isDismissed ? (
+            <>
+              <p className="text-muted-foreground text-center text-xs">
+                {t("health:dismissed.note")}
+              </p>
+              <Button
+                variant="ghost"
+                className="text-muted-foreground w-full"
+                onClick={onRestore}
+                disabled={isRestoring}
+              >
+                {isRestoring ? (
+                  <Spinner className="me-2 h-4 w-4" />
+                ) : (
+                  <Icons.Undo className="me-2 h-4 w-4" />
+                )}
+                {t("health:actions.restore")}
               </Button>
-            }
-          />
+            </>
+          ) : (
+            <ActionConfirm
+              confirmTitle={t("health:detail.dismissConfirm.title")}
+              confirmMessage={t("health:detail.dismissConfirm.message")}
+              confirmButtonText={t("health:detail.dismiss")}
+              confirmButtonVariant="default"
+              handleConfirm={onDismiss}
+              isPending={isDismissing}
+              pendingText={t("health:detail.dismissConfirm.pendingText")}
+              button={
+                <Button variant="ghost" className="text-muted-foreground w-full">
+                  <Icons.EyeOff className="me-2 h-4 w-4" />
+                  {t("health:detail.dismiss")}
+                </Button>
+              }
+            />
+          )}
         </div>
       </SheetContent>
     </Sheet>

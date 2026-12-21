@@ -5,6 +5,7 @@ import { Link } from "react-router-dom";
 
 import { useBalancePrivacy } from "@/hooks/use-balance-privacy";
 import type { TaxonomyCategory } from "@/lib/types";
+import { getCategoryLabel } from "@/lib/taxonomy-labels";
 import { cn } from "@/lib/utils";
 import {
   DropdownMenu,
@@ -38,13 +39,14 @@ import {
 } from "./format";
 import { MoneyFlowSection } from "./money-flow-section";
 import { badgeVariants } from "@wealthfolio/ui";
+import { Card } from "@wealthfolio/ui/components/ui/card";
 
 // ─── shared chrome ────────────────────────────────────────────────────────
 
+// Padding and the soft diagonal sheen these cards keep over the theme's card surface.
 const CARD_CLASS =
-  "border-border/60 bg-card/40 bg-gradient-to-br from-white/[0.07] via-transparent to-black/[0.04] dark:from-white/[0.025] dark:to-black/[0.06] rounded-2xl border p-5 backdrop-blur-xl";
+  "bg-linear-to-br from-white/[0.07] via-transparent to-black/[0.04] p-5 dark:from-white/[0.025] dark:to-black/[0.06]";
 const LABEL_CLASS = "text-muted-foreground/70 text-2xs font-semibold uppercase tracking-[0.12em]";
-const SAVINGS_GROUP_KEY = "savings";
 const SPENDING_TAXONOMY = "spending_categories";
 
 // ═════════════════════════════════════════════════════════════════════════
@@ -202,13 +204,13 @@ const PaceCard: FC<PaceCardProps> = ({
 
   if (isLoading) {
     return (
-      <div className={CARD_CLASS}>
+      <Card className={CARD_CLASS}>
         <Skeleton className="h-2 w-full" />
         <Skeleton className="mt-4 h-3 w-32" />
         <Skeleton className="mt-3 h-20 w-full" />
         <Skeleton className="mt-6 h-2 w-full" />
         <Skeleton className="mt-2 h-3 w-2/3" />
-      </div>
+      </Card>
     );
   }
 
@@ -228,9 +230,9 @@ const PaceCard: FC<PaceCardProps> = ({
 
   if (target <= 0) {
     return (
-      <div className={CARD_CLASS}>
+      <Card className={CARD_CLASS}>
         <div className={LABEL_CLASS}>{t("spending:whereIAm.noBudgetSet")}</div>
-        <p className="text-foreground mt-3 text-lg font-semibold leading-snug tracking-tight">
+        <p className="text-foreground mt-3 text-lg leading-snug font-semibold tracking-tight">
           {t("spending:whereIAm.noBudgetTitle")}
         </p>
         <p className="text-muted-foreground/80 mt-2 text-sm">
@@ -242,12 +244,12 @@ const PaceCard: FC<PaceCardProps> = ({
         >
           {t("spending:whereIAm.createBudget")}
         </Link>
-      </div>
+      </Card>
     );
   }
 
   return (
-    <div className={CARD_CLASS}>
+    <Card className={CARD_CLASS}>
       {/* Row 1 — label + context (matches the other two cards' top row) */}
       <div className="flex items-baseline justify-between gap-2">
         <div className="inline-flex items-center gap-1.5">
@@ -285,7 +287,7 @@ const PaceCard: FC<PaceCardProps> = ({
           })}
         />
       </div>
-    </div>
+    </Card>
   );
 };
 
@@ -581,20 +583,20 @@ const SpentThisPeriodCard: FC<SpentThisPeriodCardProps> = ({
 
   if (isLoading) {
     return (
-      <div className={CARD_CLASS}>
+      <Card className={CARD_CLASS}>
         <Skeleton className="h-3 w-24" />
         <Skeleton className="mt-3 h-7 w-32" />
         <Skeleton className="mt-4 h-1.5 w-full rounded-full" />
         <Skeleton className="mt-3 h-3 w-3/4" />
-      </div>
+      </Card>
     );
   }
 
   return (
-    <div className={CARD_CLASS}>
+    <Card className={CARD_CLASS}>
       <div className={LABEL_CLASS}>{periodLabel}</div>
       <div className="mt-2 flex flex-wrap items-baseline justify-between gap-2">
-        <div className="text-foreground text-lg font-semibold tabular-nums tracking-tight md:text-xl">
+        <div className="text-foreground text-lg font-semibold tracking-tight tabular-nums md:text-xl">
           <PrivacyAmount value={spent} currency={currency} />
         </div>
         {deltaPct != null && (
@@ -662,7 +664,7 @@ const SpentThisPeriodCard: FC<SpentThisPeriodCardProps> = ({
           {t("spending:hierarchy.noCategorizedSpending")}
         </div>
       )}
-    </div>
+    </Card>
   );
 };
 
@@ -698,7 +700,7 @@ function buildShareSegments(
   const sorted = positiveEntries
     .map(([id, e]) => ({
       id,
-      name: e.name,
+      name: getCategoryLabel(t, SPENDING_TAXONOMY, id, e.name),
       color: e.color ?? "#9CA3AF",
       amount: e.amount,
       share: (e.amount / positiveTotal) * 100,
@@ -738,7 +740,9 @@ const NetCashflowCard: FC<NetCashflowCardProps> = ({ months, currency, isLoading
     for (const m of months) {
       income += m.report?.current.income ?? 0;
       spent += m.report?.current.outflow ?? 0;
-      saved += m.report?.current.saved ?? 0;
+      // Net saving: money brought back from savings offsets what went in. A
+      // negative net hides the bar, and Net carries the difference.
+      saved += (m.report?.current.saved ?? 0) - (m.report?.current.fromSavings ?? 0);
     }
     const net = income - spent - saved;
     const surplusRate = income > 0 ? net / income : 0;
@@ -747,12 +751,12 @@ const NetCashflowCard: FC<NetCashflowCardProps> = ({ months, currency, isLoading
 
   if (isLoading) {
     return (
-      <div className={CARD_CLASS}>
+      <Card className={CARD_CLASS}>
         <Skeleton className="h-3 w-24" />
         <Skeleton className="mt-3 h-7 w-32" />
         <Skeleton className="mt-4 h-1.5 w-full rounded-full" />
         <Skeleton className="mt-2 h-1.5 w-full rounded-full" />
-      </div>
+      </Card>
     );
   }
 
@@ -763,7 +767,7 @@ const NetCashflowCard: FC<NetCashflowCardProps> = ({ months, currency, isLoading
   const netToneClass = totals.net >= 0 ? "text-success" : "text-destructive";
 
   return (
-    <div className={CARD_CLASS}>
+    <Card className={CARD_CLASS}>
       <div className="flex items-baseline justify-between">
         <div className={LABEL_CLASS}>{t("spending:whereIAm.netCashflow")}</div>
       </div>
@@ -808,7 +812,7 @@ const NetCashflowCard: FC<NetCashflowCardProps> = ({ months, currency, isLoading
 
       <div className="mt-4 space-y-2">
         <div className="text-2xs flex items-center gap-2">
-          <span className="text-muted-foreground w-12 shrink-0">
+          <span className="text-muted-foreground w-16 shrink-0">
             {t("spending:cashFlow.income")}
           </span>
           <div className="bg-foreground/5 h-1.5 flex-1 overflow-hidden rounded-full">
@@ -827,7 +831,7 @@ const NetCashflowCard: FC<NetCashflowCardProps> = ({ months, currency, isLoading
           </p>
         )}
         <div className="text-2xs flex items-center gap-2">
-          <span className="text-muted-foreground w-12 shrink-0">
+          <span className="text-muted-foreground w-16 shrink-0">
             {t("spending:whereIAm.spent")}
           </span>
           <div className="bg-foreground/5 h-1.5 flex-1 overflow-hidden rounded-full">
@@ -842,8 +846,8 @@ const NetCashflowCard: FC<NetCashflowCardProps> = ({ months, currency, isLoading
         </div>
         {totals.saved > 0 && (
           <div className="text-2xs flex items-center gap-2">
-            <span className="text-muted-foreground w-12 shrink-0">
-              {t("spending:whereIAm.saved")}
+            <span className="text-muted-foreground w-16 shrink-0">
+              {t("spending:cashFlow.netSaved")}
             </span>
             <div className="bg-foreground/5 h-1.5 flex-1 overflow-hidden rounded-full">
               <div
@@ -857,7 +861,7 @@ const NetCashflowCard: FC<NetCashflowCardProps> = ({ months, currency, isLoading
           </div>
         )}
       </div>
-    </div>
+    </Card>
   );
 };
 
@@ -904,10 +908,8 @@ function BreakdownCanvas({
 
   // Memoize these so downstream `counts`/`filteredBreakdown` memos stay valid
   // — otherwise a fresh array on every render busts memoization.
-  const groupRows = useMemo(
-    () => budget?.computed.groupRows.filter((row) => row.group.key !== SAVINGS_GROUP_KEY) ?? [],
-    [budget],
-  );
+  // The insight lists only groups that hold spending, whatever their name.
+  const groupRows = useMemo(() => budget?.computed.groupRows ?? [], [budget]);
   const budgetRows = useMemo(() => groupRows.flatMap((row) => row.categories), [groupRows]);
   const breakdown = useMemo(
     () =>
@@ -966,10 +968,14 @@ function BreakdownCanvas({
 
   const filterChips = useMemo<{ id: BreakdownFilter; label: string; count: number }[]>(
     () => [
-      { id: "all", label: t("spending:whereIAm.filterAll"), count: counts.all },
-      { id: "over", label: t("spending:whereIAm.filterOver"), count: counts.over },
-      { id: "movers", label: t("spending:whereIAm.filterMovers"), count: counts.movers },
-      { id: "no_budget", label: t("spending:whereIAm.filterNoBudget"), count: counts.noBudget },
+      { id: "all" as const, label: t("spending:whereIAm.filterAll"), count: counts.all },
+      { id: "over" as const, label: t("spending:whereIAm.filterOver"), count: counts.over },
+      { id: "movers" as const, label: t("spending:whereIAm.filterMovers"), count: counts.movers },
+      {
+        id: "no_budget" as const,
+        label: t("spending:whereIAm.filterNoBudget"),
+        count: counts.noBudget,
+      },
     ],
     [counts, t],
   );
@@ -990,7 +996,7 @@ function BreakdownCanvas({
           <DropdownMenu>
             <DropdownMenuTrigger
               aria-label={t("spending:whereIAm.sortByLabel", { label: t(SORT_LABEL_KEYS[sort]) })}
-              className="bg-secondary text-foreground hover:bg-secondary/80 inline-flex h-7 items-center gap-1.5 rounded-md px-2.5 text-xs font-medium tabular-nums focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--ring)]"
+              className="bg-secondary text-foreground hover:bg-secondary/80 inline-flex h-7 items-center gap-1.5 rounded-md px-2.5 text-xs font-medium tabular-nums focus-visible:ring-1 focus-visible:ring-[var(--ring)] focus-visible:outline-none"
             >
               {t(SORT_LABEL_KEYS[sort])}
               <Icons.ChevronDown className="size-3 opacity-60" />
@@ -1013,7 +1019,7 @@ function BreakdownCanvas({
 
       <div
         data-no-swipe-drag
-        className="-mx-2 mb-3 flex touch-pan-x gap-2 overflow-x-auto overscroll-x-contain px-2 pb-1 md:mx-0 md:flex-wrap md:overflow-visible md:px-0 md:pb-0 [&::-webkit-scrollbar]:hidden"
+        className="scrollbar-hide -mx-2 mb-3 flex touch-pan-x gap-2 overflow-x-auto overscroll-x-contain px-2 pb-1 md:mx-0 md:flex-wrap md:overflow-visible md:px-0 md:pb-0"
       >
         {filterChips.map((chip) => {
           const active = filter === chip.id;
@@ -1043,7 +1049,7 @@ function BreakdownCanvas({
         })}
       </div>
 
-      <div className="md:border-border/60 md:bg-card/40 md:overflow-hidden md:rounded-2xl md:border md:backdrop-blur-xl">
+      <div className="md:bg-card md:text-card-foreground md:overflow-hidden md:rounded-(--card-radius) md:border md:border-(color:--card-border) md:shadow-(--card-shadow)">
         <CategoryHierarchyTable
           breakdown={filteredBreakdown}
           priorBreakdown={priorBreakdown}
@@ -1115,8 +1121,8 @@ function BreakdownCanvas({
  * toward the subcategory above it, since the table has two levels.
  *
  * Only categories the top-level rows list are kept: those leave out one whose
- * spending netted to exactly zero (a float sum here can miss that) and any in
- * the savings group.
+ * spending netted to exactly zero (a float sum here can miss that) and any
+ * excluded one.
  *
  * `null` while a category isn't in the taxonomy yet (still loading): its row
  * couldn't be placed under its parent, so the top-level rows stand in.
@@ -1170,7 +1176,8 @@ function computeFilterCounts({
   const allocMap = new Map(budgetRows.map((a) => [a.categoryId, a.target || 0]));
   const totals = rollUpToTopLevel(breakdown, meta);
   const priorTotals = rollUpToTopLevel(priorBreakdown, meta);
-  const all = totals.size;
+  // Every listed category, also one whose refunds exceed its purchases.
+  const all = countTopLevel(breakdown, taxonomyCategories);
   let over = 0;
   let movers = 0;
   let noBudget = 0;

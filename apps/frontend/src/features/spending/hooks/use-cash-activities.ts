@@ -1,3 +1,4 @@
+import i18n from "i18next";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 
@@ -38,12 +39,13 @@ export function useCashActivities(filter?: CashActivityFilter) {
   });
 }
 
-export function useUncategorizedCount(startDate?: string, endDate?: string) {
+/** How many transactions of a period need the user. */
+export function useToReviewCount(startDate?: string, endDate?: string) {
   return useQuery<number, Error>({
-    queryKey: [QueryKeys.SPENDING_TRANSACTIONS, "uncategorized-count", startDate, endDate],
+    queryKey: [QueryKeys.SPENDING_TRANSACTIONS, "to-review-count", startDate, endDate],
     queryFn: async () => {
       const res = await searchCashActivities({
-        status: "uncategorized",
+        status: "to_review",
         startDate,
         endDate,
         limit: 1,
@@ -92,7 +94,7 @@ export function useAssignActivityCategory() {
       });
       invalidateSpendingCaches(queryClient);
     },
-    onError: () => toast.error("Failed to set category."),
+    onError: () => toast.error(i18n.t("common:notifications.failed_to_set_category")),
   });
 }
 
@@ -103,7 +105,7 @@ export function useBulkAssignCategories() {
     onSuccess: () => {
       invalidateSpendingCaches(queryClient);
     },
-    onError: () => toast.error("Failed to apply categories."),
+    onError: () => toast.error(i18n.t("ai:categorization.failedApply")),
   });
 }
 
@@ -118,7 +120,7 @@ export function useUnassignActivityCategory() {
       });
       invalidateSpendingCaches(queryClient);
     },
-    onError: () => toast.error("Failed to clear category."),
+    onError: () => toast.error(i18n.t("common:notifications.failed_to_clear_category")),
   });
 }
 
@@ -135,7 +137,7 @@ export function useReplaceActivitySplits() {
       });
       invalidateSpendingCaches(queryClient);
     },
-    onError: () => toast.error("Failed to save split."),
+    onError: () => toast.error(i18n.t("common:notifications.failed_to_save_split")),
   });
 }
 
@@ -149,7 +151,7 @@ export function useClearActivitySplits() {
       });
       invalidateSpendingCaches(queryClient);
     },
-    onError: () => toast.error("Failed to clear split."),
+    onError: () => toast.error(i18n.t("common:notifications.failed_to_clear_split")),
   });
 }
 
@@ -161,6 +163,6 @@ export function useSetActivityEvent() {
     onSuccess: () => {
       invalidateSpendingCaches(queryClient);
     },
-    onError: () => toast.error("Failed to set event."),
+    onError: () => toast.error(i18n.t("common:notifications.failed_to_set_event")),
   });
 }

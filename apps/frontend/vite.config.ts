@@ -1,5 +1,6 @@
 import tailwindcss from "@tailwindcss/vite";
 import react from "@vitejs/plugin-react";
+import fs from "node:fs";
 import path from "path";
 import { defineConfig } from "vitest/config";
 
@@ -27,10 +28,69 @@ const serverProxy = enableProxy
 // TAURI_DEV_HOST is only set for mobile/network dev, so we can't rely on it
 const buildTarget = process.env.BUILD_TARGET || "tauri";
 
+// Modules that are imported both statically and with import(), on purpose:
+// addons-core breaks its import cycle with addons-loader, i18n.ts loads every
+// catalog lazily while a few English catalogs are needed synchronously, and the
+// Tauri adapter imports these Tauri APIs statically. Rolldown warns
+// (INEFFECTIVE_DYNAMIC_IMPORT) that such an import() can't split the module out;
+// the warning stays on for other module paths.
+const intendedMixedImports = [
+  "/@tauri-apps/api/core.js",
+  "/@tauri-apps/api/event.js",
+  "/@tauri-apps/plugin-dialog/dist-js/index.js",
+  "/@tauri-apps/plugin-fs/dist-js/index.js",
+  "/src/addons/addons-loader.ts",
+  "/src/i18n/locales/en/activity.json",
+  "/src/i18n/locales/en/settings.json",
+  "/src/i18n/locales/en/spending.json",
+  "/src/i18n/locales/en/taxonomies.json",
+];
+
+// Classify pure .ts/.js test files (without DOM usage) into fast (shared module
+// cache) vs isolated Node projects. All .tsx tests, @vitest-environment jsdom
+// tests, and any newly created files during `test:watch` fall through to the
+// wildcard `dom` project (jsdom + isolate: true).
+interface NodeTests {
+  nodeFast: string[];
+  nodeIsolated: string[];
+}
+
+const ISOLATION_TRIGGER_RE =
+  /\bvi\.(mock|doMock|unmock|hoisted|stubGlobal|stubEnv|resetModules|useFakeTimers)\b|\bi18n\.(init|changeLanguage)\(|\binstallFakeAddonDom\b|@vitest-isolate|Object\.defineProperty\(\s*(?:window|globalThis|navigator|document)/;
+
+function classifyNodeTests(srcDir: string): NodeTests {
+  const result: NodeTests = { nodeFast: [], nodeIsolated: [] };
+  const stack = [srcDir];
+  while (stack.length > 0) {
+    const dir = stack.pop()!;
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      const fullPath = path.join(dir, entry.name);
+      if (entry.isDirectory()) {
+        stack.push(fullPath);
+      } else if (/\.(test|spec)\.(js|mjs|cjs|ts|mts|cts)$/.test(entry.name)) {
+        const content = fs.readFileSync(fullPath, "utf8");
+        if (content.slice(0, 256).includes("@vitest-environment jsdom")) {
+          continue;
+        }
+        const rel = path.relative(import.meta.dirname, fullPath).replaceAll(path.sep, "/");
+        (ISOLATION_TRIGGER_RE.test(content) ? result.nodeIsolated : result.nodeFast).push(rel);
+      }
+    }
+  }
+  result.nodeFast.sort();
+  result.nodeIsolated.sort();
+  return result;
+}
+
+const isVitest = Boolean(process.env.VITEST);
+const nodeTests = isVitest
+  ? classifyNodeTests(path.resolve(import.meta.dirname, "src"))
+  : { nodeFast: [], nodeIsolated: [] };
+
 // https://vitejs.dev/config/
 export default defineConfig({
   envDir: "../..",
-  plugins: [react(), tailwindcss()],
+  plugins: isVitest ? [react()] : [react(), tailwindcss()],
   publicDir: "public",
   optimizeDeps: {
     include: ["lucide-react", "recharts", "@tauri-apps/plugin-barcode-scanner"],
@@ -40,19 +100,19 @@ export default defineConfig({
   },
   resolve: {
     alias: {
-      "@wealthfolio/addon-sdk": path.resolve(__dirname, "../../packages/addon-sdk/src"),
-      "@wealthfolio/ui": path.resolve(__dirname, "../../packages/ui/src"),
+      "@wealthfolio/addon-sdk": path.resolve(import.meta.dirname, "../../packages/addon-sdk/src"),
+      "@wealthfolio/ui": path.resolve(import.meta.dirname, "../../packages/ui/src"),
       // Conditional adapter alias based on build target
       "@/adapters": path.resolve(
-        __dirname,
+        import.meta.dirname,
         buildTarget === "tauri" ? "./src/adapters/tauri" : "./src/adapters/web",
       ),
       // Platform-specific core module for shared adapters
       "#platform": path.resolve(
-        __dirname,
+        import.meta.dirname,
         buildTarget === "tauri" ? "./src/adapters/tauri/core" : "./src/adapters/web/core",
       ),
-      "@": path.resolve(__dirname, "./src"),
+      "@": path.resolve(import.meta.dirname, "./src"),
     },
     extensions: [".js", ".ts", ".jsx", ".tsx", ".json"],
   },
@@ -100,21 +160,94 @@ export default defineConfig({
     // stale hashed bundles then accumulate and Tauri embeds the ENTIRE dist
     // tree into release builds (tauri.conf.json frontendDist).
     emptyOutDir: true,
-    rollupOptions: {
+    rolldownOptions: {
       input: {
-        main: path.resolve(__dirname, "index.html"),
-        "addon-sandbox": path.resolve(__dirname, "addon-sandbox.html"),
+        main: path.resolve(import.meta.dirname, "index.html"),
+        "addon-sandbox": path.resolve(import.meta.dirname, "addon-sandbox.html"),
+      },
+      onwarn(warning, warn) {
+        const id = warning.code === "INEFFECTIVE_DYNAMIC_IMPORT" ? warning.id : undefined;
+        if (id && intendedMixedImports.some((suffix) => id.endsWith(suffix))) return;
+        warn(warning);
       },
     },
     // don't minify for debug builds
-    minify: !process.env.TAURI_DEBUG ? "esbuild" : false,
+    minify: !process.env.TAURI_DEBUG ? "oxc" : false,
     // produce sourcemaps for debug builds
     sourcemap: !!process.env.TAURI_DEBUG,
   },
   test: {
     globals: true,
-    environment: "jsdom",
-    setupFiles: "./src/test/setup.ts",
-    include: ["src/**/*.{test,spec}.{js,mjs,cjs,ts,mts,cts,jsx,tsx}"],
+    // Vitest 5 clears mock calls before every test by default; keep Vitest 4's
+    // behaviour so tests that count calls made in beforeAll or at module load hold.
+    clearMocks: false,
+    deps: {
+      optimizer: {
+        client: {
+          enabled: true,
+          // Pre-bundle heavy third-party packages that tests never vi.mock().
+          // Packages mocked by tests (react-router-dom, recharts, react-i18next,
+          // @tanstack/react-query, sonner) stay out of the optimizer so partial
+          // mocks do not trigger CJS default-export errors.
+          include: [
+            "@testing-library/react",
+            "@testing-library/user-event",
+            "@testing-library/jest-dom",
+            "@base-ui/react",
+            "react-aria-components",
+            "@tanstack/react-table",
+            "lucide-react",
+            "@phosphor-icons/react",
+            "motion",
+            "date-fns",
+            "i18next",
+            "react-hook-form",
+            "zod",
+            "cmdk",
+            "react-day-picker",
+          ],
+        },
+      },
+    },
+    projects: [
+      {
+        extends: true,
+        test: {
+          name: "node-fast",
+          environment: "node",
+          isolate: false,
+          setupFiles: "./src/test/setup-i18n.ts",
+          include: nodeTests.nodeFast,
+        },
+      },
+      {
+        extends: true,
+        test: {
+          name: "node-isolated",
+          environment: "node",
+          isolate: true,
+          setupFiles: "./src/test/setup-i18n.ts",
+          include: nodeTests.nodeIsolated,
+        },
+      },
+      {
+        extends: true,
+        test: {
+          name: "dom",
+          environment: "jsdom",
+          isolate: true,
+          setupFiles: "./src/test/setup.ts",
+          // Wildcard include keeps newly created/renamed test files discoverable
+          // during `pnpm test:watch` without requiring a Vitest restart.
+          include: ["src/**/*.{test,spec}.{js,mjs,cjs,ts,mts,cts,jsx,tsx}"],
+          exclude: [
+            "**/node_modules/**",
+            "**/.git/**",
+            ...nodeTests.nodeFast,
+            ...nodeTests.nodeIsolated,
+          ],
+        },
+      },
+    ],
   },
 } as unknown as import("vitest/config").UserConfigExport);

@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { ActivityType } from "@/lib/constants";
 import type { ActivityDetails, CashBalanceScope } from "@/lib/types";
-import { flattenActivityDayGroups, groupActivitiesByDay } from "./activity-day-groups";
+import { groupActivitiesByDay } from "./activity-day-groups";
 
 function activity(
   id: string,
@@ -14,15 +14,15 @@ function activity(
     activityType: ActivityType.BUY,
     // The grouping reads the displayed date through the caller; this field
     // carries it so the tests can say which day each row shows.
-    date: shownDate as unknown as Date,
+    date: shownDate,
     quantity: "1",
     unitPrice: "10",
     amount: null,
     fee: "0",
     currency: "USD",
     needsReview: false,
-    createdAt: new Date("2026-04-02T15:00:00Z"),
-    updatedAt: new Date("2026-04-02T15:00:00Z"),
+    createdAt: "2026-04-02T15:00:00Z",
+    updatedAt: "2026-04-02T15:00:00Z",
     assetId: "AAPL",
     assetSymbol: "AAPL",
     accountId: "account-1",
@@ -88,38 +88,5 @@ describe("groupActivitiesByDay", () => {
     const [day] = group([activity("a", "Oct 14, 2026"), activity("b", "Oct 14, 2026")]);
 
     expect(day.cashBalance).toBeNull();
-  });
-});
-
-describe("flattenActivityDayGroups", () => {
-  it("puts each header before its own rows and marks only the last day", () => {
-    const items = flattenActivityDayGroups(
-      group([
-        activity("a", "Oct 14, 2026"),
-        activity("b", "Oct 14, 2026"),
-        activity("c", "Oct 9, 2026"),
-      ]),
-      (item) => item.id,
-    );
-
-    expect(
-      items.map((item) =>
-        item.kind === "header" ? `${item.key}${item.isLastGroup ? " (last)" : ""}` : item.key,
-      ),
-    ).toEqual(["day:Oct 14, 2026", "a", "b", "day:Oct 9, 2026 (last)", "c"]);
-  });
-
-  it("keeps header keys unique when a date recurs", () => {
-    const items = flattenActivityDayGroups(
-      group([
-        activity("a", "Oct 14, 2026"),
-        activity("b", "Oct 9, 2026"),
-        activity("c", "Oct 14, 2026"),
-      ]),
-      (item) => item.id,
-    );
-    const keys = items.map((item) => item.key);
-
-    expect(new Set(keys).size).toBe(keys.length);
   });
 });

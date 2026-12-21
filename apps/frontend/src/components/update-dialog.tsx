@@ -1,4 +1,11 @@
-import { useDateFormatting, type FormattingApi, Spinner } from "@wealthfolio/ui";
+import type { NumberFormatting } from "@wealthfolio/ui";
+import {
+  useDateFormatting,
+  type FormattingApi,
+  Spinner,
+  useNumberFormatting,
+} from "@wealthfolio/ui";
+import type { TFunction } from "i18next";
 import { useCallback, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -21,6 +28,7 @@ import {
 import { Progress } from "@wealthfolio/ui/components/ui/progress";
 import { toast } from "@wealthfolio/ui/components/ui/use-toast";
 import { usePersistentState } from "@/hooks/use-persistent-state";
+import type { ExternalUpdateSource } from "@/lib/types";
 
 interface DismissedUpdate {
   version: string;
@@ -29,10 +37,11 @@ interface DismissedUpdate {
 
 const SNOOZE_DURATION_MS = 3 * 24 * 60 * 60 * 1000; // 3 days
 
-function formatBytes(bytes: number): string {
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(0)} KB`;
-  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+function formatBytes(bytes: number, numbers: NumberFormatting): string {
+  if (bytes < 1024) return `${numbers.formatDecimal(bytes)} B`;
+  if (bytes < 1024 * 1024)
+    return `${numbers.formatDecimal(bytes / 1024, { maximumFractionDigits: 0 })} KB`;
+  return `${numbers.formatDecimal(bytes / (1024 * 1024), { minimumFractionDigits: 1, maximumFractionDigits: 1 })} MB`;
 }
 
 function isDismissed(dismissed: DismissedUpdate | null, version: string): boolean {
@@ -60,9 +69,21 @@ function formatReleaseDate(
   });
 }
 
+function externalUpdateMessage(source: ExternalUpdateSource, t: TFunction): string {
+  switch (source.kind) {
+    case "packager":
+      return source.explanation;
+    case "flatpak":
+      return t("common:component.update_external_flatpak");
+    case "packageManager":
+      return t("common:component.update_external_package_manager");
+  }
+}
+
 export function UpdateDialog() {
   const formatting = useDateFormatting();
   const { t } = useTranslation();
+  const numbers = useNumberFormatting();
   const { data: updateInfo } = useCheckUpdateOnStartup();
   const clearUpdate = useClearUpdate();
   const [isOpen, setIsOpen] = useState(false);
@@ -161,7 +182,7 @@ export function UpdateDialog() {
         {/* Scrollable content area */}
         <div className="flex-1 overflow-y-auto">
           {/* Header */}
-          <div className="relative px-6 pb-4 pt-6">
+          <div className="relative px-6 pt-6 pb-4">
             <button
               onClick={handleDismiss}
               className="bg-secondary/50 text-muted-foreground hover:bg-secondary hover:text-foreground absolute end-4 top-4 rounded-full p-2 transition-all duration-200 hover:scale-105"
@@ -180,14 +201,14 @@ export function UpdateDialog() {
 
             {/* Title */}
             <div className="mb-3 space-y-3">
-              <h2 className="text-foreground text-balance text-2xl font-bold">
+              <h2 className="text-foreground text-2xl font-bold text-balance">
                 {t("common:component.new_update_available")}
               </h2>
             </div>
 
             {/* Description */}
             {updateInfo.notes && (
-              <p className="text-muted-foreground text-pretty text-sm leading-relaxed">
+              <p className="text-muted-foreground text-sm leading-relaxed text-pretty">
                 {updateInfo.notes}
               </p>
             )}
@@ -204,7 +225,10 @@ export function UpdateDialog() {
                         <img
                           src={screenshotUrl}
                           alt={t("common:component.screenshot_alt", { number: index + 1 })}
-                          className="object-cover"
+                          // Sized to the frame: at ≤1024px the global max-width: 100vw
+                          // otherwise sizes it to the window and the frame crops it.
+                          // Contain, so a slide that isn't 16:9 is never cropped either.
+                          className="h-full w-full object-contain"
                         />
                       </div>
                     </CarouselItem>
@@ -223,6 +247,12 @@ export function UpdateDialog() {
 
         {/* Footer actions */}
         <div className="border-border bg-secondary/30 flex shrink-0 flex-col gap-3 border-t px-6 py-4">
+          {/* Something else installs updates here, so say how instead of offering to. */}
+          {updateInfo.externalUpdateSource && (
+            <p className="text-muted-foreground text-sm text-pretty">
+              {externalUpdateMessage(updateInfo.externalUpdateSource, t)}
+            </p>
+          )}
           {isPending ? (
             // Download / install progress
             <div className="flex flex-col gap-2">
@@ -234,8 +264,8 @@ export function UpdateDialog() {
                     </span>
                     <span className="text-muted-foreground tabular-nums">
                       {progress.total
-                        ? `${formatBytes(progress.downloaded)} / ${formatBytes(progress.total)}`
-                        : formatBytes(progress.downloaded)}
+                        ? `${formatBytes(progress.downloaded, numbers)} / ${formatBytes(progress.total, numbers)}`
+                        : formatBytes(progress.downloaded, numbers)}
                     </span>
                   </div>
                   <Progress
@@ -282,7 +312,7 @@ export function UpdateDialog() {
                     <Button onClick={handleOpenStore} disabled={!updateInfo.storeUrl}>
                       {t("common:component.open_app_store")}
                     </Button>
-                  ) : (
+                  ) : updateInfo.externalUpdateSource ? null : (
                     <Button onClick={handleInstall}>
                       <Icons.Download className="me-2 h-4 w-4" />
                       {t("common:component.update_now")}

@@ -19,6 +19,7 @@ const RESERVED_CODES: &[&str] = &[
     "openfigi",
     "us_treasury_calc",
     "boerse_frankfurt",
+    "amfi",
     "custom_scraper",
     "manual",
     "broker",
@@ -55,9 +56,7 @@ impl CustomProviderService {
             .into());
         }
         if RESERVED_CODES.contains(&code.as_str()) {
-            return Err(
-                ValidationError::InvalidInput(format!("Code '{}' is reserved", code)).into(),
-            );
+            return Err(ValidationError::CustomProviderCodeReserved.into());
         }
 
         for src in &payload.sources {
@@ -67,6 +66,7 @@ impl CustomProviderService {
         let normalized = NewCustomProvider {
             code,
             name: payload.name,
+            enabled: payload.enabled,
             description: payload.description,
             priority: payload.priority,
             use_as_fallback: payload.use_as_fallback,
@@ -112,13 +112,7 @@ impl CustomProviderService {
         }
         let asset_count = self.repo.get_asset_count_for_provider(provider_id)?;
         if asset_count > 0 {
-            return Err(ValidationError::InvalidInput(format!(
-                "Cannot delete '{}': {} asset(s) still use it as their market data provider \
-                 or in a symbol mapping. Change their provider or remove the mapping first, \
-                 then try again.",
-                provider_id, asset_count
-            ))
-            .into());
+            return Err(ValidationError::CustomProviderInUse.into());
         }
         self.repo.delete(provider_id).await?;
         info!("Deleted custom provider: {}", provider_id);
@@ -127,6 +121,40 @@ impl CustomProviderService {
 
     /// Test a source configuration by fetching and extracting a price.
     pub async fn test_source(&self, payload: TestSourceRequest) -> Result<TestSourceResult> {
+        let public_only = payload.public_only
+            || payload.headers.as_deref().is_some_and(|headers| {
+                headers.contains(&format!(
+                    "{SECRET_REFERENCE_PREFIX}{CUSTOM_PROVIDER_SECRET_PREFIX}"
+                ))
+            });
+        self.test_source_with_policy(payload, public_only, false)
+            .await
+    }
+
+    /// Test an agent-supplied source without saved credentials or private hosts.
+    pub async fn test_public_source(
+        &self,
+        payload: TestSourceRequest,
+        latest_csv: bool,
+    ) -> Result<TestSourceResult> {
+        super::validate_public_source_url(&payload.url)?;
+        if payload.headers.is_some() || payload.body.is_some() || payload.method != HttpMethod::Get
+        {
+            return Err(ValidationError::InvalidInput(
+                "Public feed tests use GET without custom headers or a body".into(),
+            )
+            .into());
+        }
+        self.test_source_with_policy(payload, true, latest_csv)
+            .await
+    }
+
+    async fn test_source_with_policy(
+        &self,
+        payload: TestSourceRequest,
+        public_only: bool,
+        latest_csv: bool,
+    ) -> Result<TestSourceResult> {
         let currency = payload.currency.as_deref().unwrap_or("usd");
         let tctx = TemplateContext {
             symbol: &payload.symbol,
@@ -137,13 +165,6 @@ impl CustomProviderService {
             to: payload.to.as_deref(),
         };
 
-        let client = wealthfolio_http::client_builder()
-            .timeout(std::time::Duration::from_secs(15))
-            .redirect(reqwest::redirect::Policy::limited(5))
-            .user_agent(CUSTOM_PROVIDER_USER_AGENT)
-            .build()
-            .map_err(|e| crate::Error::Unexpected(format!("HTTP client error: {}", e)))?;
-
         let request = prepare_custom_provider_request(
             &payload.method,
             &payload.format,
@@ -152,7 +173,7 @@ impl CustomProviderService {
             payload.body.as_deref(),
             &tctx,
             |value| {
-                if let Some(key) = value.strip_prefix("__SECRET__") {
+                if let Some(key) = value.strip_prefix(SECRET_REFERENCE_PREFIX) {
                     self.secret_store
                         .get_secret(key)
                         .ok()
@@ -174,15 +195,26 @@ impl CustomProviderService {
 
         validate_url(&request.url).map_err(|e| crate::Error::Unexpected(e.to_string()))?;
 
+        let client = if public_only {
+            super::public_source::client(&request.url).await?
+        } else {
+            wealthfolio_http::client_builder()
+                .timeout(std::time::Duration::from_secs(15))
+                .redirect(reqwest::redirect::Policy::limited(5))
+                .user_agent(CUSTOM_PROVIDER_USER_AGENT)
+                .build()
+                .map_err(|e| crate::Error::Unexpected(format!("HTTP client error: {}", e)))?
+        };
         let response = match request.request_builder(&client).send().await {
             Ok(resp) => resp,
-            Err(e) => {
+            Err(_) => {
                 return Ok(TestSourceResult {
                     success: false,
                     price: None,
                     currency: None,
                     date: None,
-                    error: Some(format!("HTTP request failed: {}", e)),
+                    error: Some(crate::errors::PublicError::provider_unavailable().message),
+                    error_code: Some(crate::errors::PublicError::provider_unavailable().error_code),
                     raw_response: None,
                     detected_elements: None,
                     detected_tables: None,
@@ -211,16 +243,17 @@ impl CustomProviderService {
                 });
             }
         }
-        let body_bytes = match response.bytes().await {
+        let body_bytes = match read_response_body(response).await {
             Ok(b) => b,
-            Err(e) => {
+            Err(_) => {
                 return Ok(TestSourceResult {
                     success: false,
                     status_code: Some(status.as_u16()),
                     price: None,
                     currency: None,
                     date: None,
-                    error: Some(format!("Failed to read response body: {}", e)),
+                    error: Some(crate::errors::PublicError::provider_unavailable().message),
+                    error_code: Some(crate::errors::PublicError::provider_unavailable().error_code),
                     raw_response: None,
                     detected_elements: None,
                     detected_tables: None,
@@ -275,8 +308,9 @@ impl CustomProviderService {
 
         match payload.format.as_str() {
             "json" => {
+                let locale = payload.locale.as_deref();
                 let price_path = expand_path(&payload.price_path)?;
-                let price = extract_json_value(&body, &price_path);
+                let price = extract_json_value(&body, &price_path, locale);
                 let currency = payload
                     .currency_path
                     .as_ref()
@@ -294,28 +328,28 @@ impl CustomProviderService {
                     .as_ref()
                     .map(|op| expand_path(op))
                     .transpose()?
-                    .and_then(|op| extract_json_value(&body, &op))
+                    .and_then(|op| extract_json_value(&body, &op, locale))
                     .map(|v| apply_test_factor_invert(v, &payload));
                 let high = payload
                     .high_path
                     .as_ref()
                     .map(|hp| expand_path(hp))
                     .transpose()?
-                    .and_then(|hp| extract_json_value(&body, &hp))
+                    .and_then(|hp| extract_json_value(&body, &hp, locale))
                     .map(|v| apply_test_factor_invert(v, &payload));
                 let low = payload
                     .low_path
                     .as_ref()
                     .map(|lp| expand_path(lp))
                     .transpose()?
-                    .and_then(|lp| extract_json_value(&body, &lp))
+                    .and_then(|lp| extract_json_value(&body, &lp, locale))
                     .map(|v| apply_test_factor_invert(v, &payload));
                 let volume = payload
                     .volume_path
                     .as_ref()
                     .map(|vp| expand_path(vp))
                     .transpose()?
-                    .and_then(|vp| extract_json_value(&body, &vp));
+                    .and_then(|vp| extract_json_value(&body, &vp, locale));
 
                 match price {
                     Some(p) => {
@@ -331,6 +365,7 @@ impl CustomProviderService {
                             currency,
                             date,
                             error: None,
+                            error_code: None,
                             raw_response: Some(body),
                             detected_elements: None,
                             detected_tables: None,
@@ -457,6 +492,7 @@ impl CustomProviderService {
                             currency: None,
                             date,
                             error: None,
+                            error_code: None,
                             raw_response: None,
                             detected_elements: None,
                             detected_tables: Some(tables),
@@ -480,53 +516,12 @@ impl CustomProviderService {
                     }),
                 }
             }
-            "csv" => match parse_csv_test(&body, &payload.price_path, payload.locale.as_deref()) {
-                Some(p) => {
-                    let p = apply_test_factor_invert(p, &payload);
-                    let date = payload
-                        .date_path
-                        .as_ref()
-                        .filter(|dp| !dp.is_empty())
-                        .and_then(|dp| extract_csv_string(&body, dp));
-                    let open = payload
-                        .open_path
-                        .as_ref()
-                        .filter(|p| !p.is_empty())
-                        .and_then(|p| parse_csv_test(&body, p, payload.locale.as_deref()))
-                        .map(|v| apply_test_factor_invert(v, &payload));
-                    let high = payload
-                        .high_path
-                        .as_ref()
-                        .filter(|p| !p.is_empty())
-                        .and_then(|p| parse_csv_test(&body, p, payload.locale.as_deref()))
-                        .map(|v| apply_test_factor_invert(v, &payload));
-                    let low = payload
-                        .low_path
-                        .as_ref()
-                        .filter(|p| !p.is_empty())
-                        .and_then(|p| parse_csv_test(&body, p, payload.locale.as_deref()))
-                        .map(|v| apply_test_factor_invert(v, &payload));
-                    let volume = payload
-                        .volume_path
-                        .as_ref()
-                        .filter(|p| !p.is_empty())
-                        .and_then(|p| parse_csv_test(&body, p, payload.locale.as_deref()));
-                    Ok(TestSourceResult {
-                        success: true,
-                        status_code: Some(status.as_u16()),
-                        price: Some(p),
-                        open,
-                        high,
-                        low,
-                        volume,
-                        currency: None,
-                        date,
-                        error: None,
-                        raw_response: Some(body),
-                        detected_elements: None,
-                        detected_tables: None,
-                    })
-                }
+            "csv" => match extract_csv_test_result(&body, &payload, latest_csv) {
+                Some(result) => Ok(TestSourceResult {
+                    status_code: Some(status.as_u16()),
+                    raw_response: Some(body),
+                    ..result
+                }),
                 None => Ok(TestSourceResult {
                     success: false,
                     status_code: Some(status.as_u16()),
@@ -591,7 +586,7 @@ fn apply_test_factor_invert(mut value: f64, payload: &TestSourceRequest) -> f64 
 }
 
 /// Extract a numeric value from JSON using a JSONPath expression.
-fn extract_json_value(body: &str, path: &str) -> Option<f64> {
+fn extract_json_value(body: &str, path: &str, locale: Option<&str>) -> Option<f64> {
     use jsonpath_rust::JsonPathQuery;
     let json: serde_json::Value = serde_json::from_str(body).ok()?;
     let result = json.path(path).ok()?;
@@ -602,7 +597,7 @@ fn extract_json_value(body: &str, path: &str) -> Option<f64> {
     };
     match first {
         serde_json::Value::Number(n) => n.as_f64(),
-        serde_json::Value::String(s) => parse_number_string(s, None),
+        serde_json::Value::String(s) => parse_number_string(s, locale),
         _ => None,
     }
 }
@@ -1230,35 +1225,42 @@ fn extract_table_string(body: &str, path: &str) -> Option<String> {
 
 // ─── CSV parsing ─────────────────────────────────────────────────────────────
 
-/// Extract a price from CSV data for test_source. Uses last row.
-fn parse_csv_test(body: &str, price_col: &str, locale: Option<&str>) -> Option<f64> {
+fn extract_csv_test_result(
+    body: &str,
+    payload: &TestSourceRequest,
+    latest: bool,
+) -> Option<TestSourceResult> {
     let records = parse_csv_records(body)?;
-    if records.is_empty() {
-        return None;
-    }
-    let (headers, data_rows) = (&records[0], &records[1..]);
-    let last_row = data_rows.last()?;
-
-    let col_idx = resolve_csv_column(headers, price_col)?;
-    let val = last_row.get(col_idx)?;
-    parse_number_string(val, locale)
-}
-
-/// Extract a raw string cell (e.g. a date) from CSV for test_source. Uses last row.
-fn extract_csv_string(body: &str, col: &str) -> Option<String> {
-    let records = parse_csv_records(body)?;
-    if records.is_empty() {
-        return None;
-    }
-    let (headers, data_rows) = (&records[0], &records[1..]);
-    let last_row = data_rows.last()?;
-    let col_idx = resolve_csv_column(headers, col)?;
-    let val = last_row.get(col_idx)?.trim().to_string();
-    if val.is_empty() {
-        None
+    let (headers, rows) = records.split_first()?;
+    let price_col = resolve_csv_column(headers, &payload.price_path)?;
+    let locale = payload.locale.as_deref();
+    let parse_price = |row: &[String]| parse_number_string(row.get(price_col)?, locale);
+    // The latest scraper uses the first price it can parse.
+    let (row, price) = if latest {
+        rows.iter().find_map(|row| Some((row, parse_price(row)?)))?
     } else {
-        Some(val)
-    }
+        let row = rows.last()?;
+        (row, parse_price(row)?)
+    };
+
+    let cell = |path: Option<&str>| {
+        let col = resolve_csv_column(headers, path.filter(|path| !path.is_empty())?)?;
+        Some(row.get(col)?.trim())
+    };
+    let number = |path| parse_number_string(cell(path)?, locale);
+    let adjusted = |path| number(path).map(|value| apply_test_factor_invert(value, payload));
+    Some(TestSourceResult {
+        success: true,
+        price: Some(apply_test_factor_invert(price, payload)),
+        date: cell(payload.date_path.as_deref())
+            .filter(|value| !value.is_empty())
+            .map(str::to_owned),
+        open: adjusted(payload.open_path.as_deref()),
+        high: adjusted(payload.high_path.as_deref()),
+        low: adjusted(payload.low_path.as_deref()),
+        volume: number(payload.volume_path.as_deref()),
+        ..Default::default()
+    })
 }
 
 /// Parse CSV body into rows, auto-detecting delimiter (; vs ,).
@@ -1319,6 +1321,39 @@ pub fn detect_html_locale(body: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn latest_csv_preview_uses_first_row_with_a_price() {
+        let payload: TestSourceRequest = serde_json::from_value(serde_json::json!({
+            "format": "csv",
+            "url": "https://example.com/prices.csv",
+            "symbol": "TEST",
+            "pricePath": "close",
+            "datePath": "date",
+            "openPath": "open",
+            "highPath": "high",
+            "lowPath": "low",
+            "volumePath": "volume",
+            "factor": 2.0,
+        }))
+        .unwrap();
+        let body = "date,close,open,high,low,volume\n\
+                    2025-04-03,,28,32,25,300\n\
+                    2025-04-02,20,18,22,15,200\n\
+                    2025-04-01,10,8,12,5,100";
+
+        let latest = extract_csv_test_result(body, &payload, true).unwrap();
+        assert_eq!(latest.price, Some(40.0));
+        assert_eq!(latest.date.as_deref(), Some("2025-04-02"));
+        assert_eq!(latest.open, Some(36.0));
+        assert_eq!(latest.high, Some(44.0));
+        assert_eq!(latest.low, Some(30.0));
+        assert_eq!(latest.volume, Some(200.0));
+
+        let historical = extract_csv_test_result(body, &payload, false).unwrap();
+        assert_eq!(historical.price, Some(20.0));
+        assert_eq!(historical.date.as_deref(), Some("2025-04-01"));
+    }
 
     #[test]
     fn detected_html_selectors_extract_the_detected_element() {
@@ -1385,11 +1420,24 @@ mod tests {
     }
 
     #[test]
+    fn extracts_json_price_strings_with_the_configured_locale() {
+        let body = r#"{"price":"4.832"}"#;
+        assert_eq!(
+            extract_json_value(body, "$.price", Some("de-DE")),
+            Some(4832.0)
+        );
+        assert_eq!(
+            extract_json_value(body, "$.price", Some("en-US")),
+            Some(4.832)
+        );
+    }
+
+    #[test]
     fn extracts_json_values_from_unicode_keys() {
         let body = r#"[{"净值日期":"2026-07-11","单位净值":1.4018}]"#;
 
         assert_eq!(
-            extract_json_value(body, r#"$[*]["单位净值"]"#),
+            extract_json_value(body, r#"$[*]["单位净值"]"#, None),
             Some(1.4018)
         );
         assert_eq!(
@@ -1489,5 +1537,228 @@ mod tests {
         );
         // Byte 2 falls inside '中'
         assert_eq!(detect_html_locale(r#"<html lang="中文"></html>"#), None);
+    }
+
+    // A quote page with the markup real sites send: unclosed <li>, <p>, <th>
+    // and <td>, a table without <tbody>, misnested tags, entities and
+    // responsive duplicates. Pins what the HTML parser decides, so a scraper
+    // upgrade can't silently change the selectors, labels and values users
+    // saved.
+    const QUOTE_PAGE: &str = include_str!("quote_page_fixture.html");
+
+    #[test]
+    fn quote_page_detection_is_pinned() {
+        let detected = detect_html_elements(QUOTE_PAGE, Some("de-DE"));
+        let summary: Vec<(&str, &str, &str)> = detected
+            .iter()
+            .map(|e| (e.selector.as_str(), e.text.as_str(), e.label.as_str()))
+            .collect();
+        let row = "04.11.202604.11.";
+        assert_eq!(
+            summary,
+            [
+                ("#last-price", "123,45\u{a0}€", "Letzter Kurs"),
+                ("div.quote > span.change.positive", "+1,25\u{a0}%", ""),
+                ("div:nth-of-type(2) > span:nth-of-type(2)", "123,40", "Geld"),
+                ("span:nth-of-type(4)", "123,50", "Brief"),
+                ("p > b", "1.234.567", "Volumen"),
+                ("p > time", "04.11.2026 17:35", "Stand:"),
+                ("td > span.desktop", "125,10", "Tageshoch"),
+                ("td > span.mobile", "125,1", "Tageshoch"),
+                (
+                    "tr:nth-of-type(3) > td:nth-of-type(2)",
+                    "122,80",
+                    "Tagestief"
+                ),
+                ("b > i", "140,00", ""),
+                ("td > span.d-full", "04.11.2026", row),
+                ("td > span.d-short", "04.11.", row),
+                ("tr:nth-of-type(1) > td:nth-of-type(2)", "122,00 €", row),
+                ("tr:nth-of-type(1) > td:nth-of-type(3)", "125,10 €", row),
+                ("tr:nth-of-type(1) > td:nth-of-type(4)", "122,80 €", row),
+                ("tr:nth-of-type(1) > td:nth-of-type(5)", "123,45 €", row),
+                ("tr:nth-of-type(1) > td:nth-of-type(6)", "1.234.567", row),
+                (
+                    "table.history.quotes > tbody > tr:nth-of-type(2) > td:nth-of-type(1)",
+                    "03.11.2026",
+                    ""
+                ),
+                (
+                    "table.history.quotes > tbody > tr:nth-of-type(2) > td:nth-of-type(2)",
+                    "121,10 €",
+                    "03.11.2026"
+                ),
+                (
+                    "tr:nth-of-type(2) > td:nth-of-type(3)",
+                    "122,50 €",
+                    "03.11.2026"
+                ),
+                (
+                    "tr:nth-of-type(2) > td:nth-of-type(4)",
+                    "120,90 €",
+                    "03.11.2026"
+                ),
+                (
+                    "tr:nth-of-type(2) > td:nth-of-type(5)",
+                    "122,20 €",
+                    "03.11.2026"
+                ),
+                (
+                    "tr:nth-of-type(2) > td:nth-of-type(6)",
+                    "987.654",
+                    "03.11.2026"
+                ),
+                (
+                    "table.history.quotes > tbody > tr:nth-of-type(4) > td:nth-of-type(1)",
+                    "31.10.2026",
+                    ""
+                ),
+                (
+                    "table.history.quotes > tbody > tr:nth-of-type(4) > td:nth-of-type(2)",
+                    "119,00\u{a0}€",
+                    "31.10.2026"
+                ),
+                (
+                    "tr:nth-of-type(4) > td:nth-of-type(3)",
+                    "121,40\u{a0}€",
+                    "31.10.2026"
+                ),
+                (
+                    "tr:nth-of-type(4) > td:nth-of-type(4)",
+                    "118,75\u{a0}€",
+                    "31.10.2026"
+                ),
+                (
+                    "tr:nth-of-type(4) > td:nth-of-type(5)",
+                    "121,00\u{a0}€",
+                    "31.10.2026"
+                ),
+                ("#price\\:last", "99,90", ""),
+            ]
+        );
+        for element in &detected {
+            assert_eq!(
+                extract_html_value(QUOTE_PAGE, &element.selector, Some("de-DE")),
+                Some(element.value),
+                "{}",
+                element.selector
+            );
+        }
+
+        // The preview snippets show the repaired markup.
+        assert_eq!(detected[9].html_context, "<td><b><i>140,00</i></b>\n</td>");
+        assert_eq!(
+            detected[6].html_context,
+            "<tr><td>Tageshoch</td><td><span class=\"desktop\">125,10</span><span class=\"mobile\">125,1</span>\n  </td></tr>"
+        );
+
+        assert_eq!(detect_html_locale(QUOTE_PAGE), Some("de".to_string()));
+    }
+
+    #[test]
+    fn quote_page_authored_selectors_extract_pinned_values() {
+        let value = |selector: &str| extract_html_value(QUOTE_PAGE, selector, Some("de-DE"));
+        assert_eq!(value("#last-price"), Some(123.45));
+        assert_eq!(value(r#"span[data-field="bid"]"#), Some(123.4));
+        assert_eq!(
+            value("div.quote:nth-of-type(2) > span.value:last-child"),
+            Some(123.5)
+        );
+        assert_eq!(value("p > b"), Some(1_234_567.0));
+        assert_eq!(
+            value("table.key-figures tr:nth-child(4) td:last-child"),
+            Some(140.0)
+        );
+        assert_eq!(value("#price\\:last"), Some(99.9));
+        assert_eq!(value("main#content .change.positive"), Some(1.25));
+        assert_eq!(value("footer"), None);
+    }
+
+    #[test]
+    fn quote_page_tables_are_pinned() {
+        let tables = detect_html_tables(QUOTE_PAGE);
+        let columns = |index: usize| -> Vec<(String, Option<String>)> {
+            tables[index]
+                .columns
+                .iter()
+                .map(|c| (c.header.clone(), c.role.clone()))
+                .collect()
+        };
+        let col = |header: &str, role: Option<&str>| (header.to_string(), role.map(str::to_string));
+        assert_eq!(tables.len(), 2);
+
+        assert_eq!(columns(0), [col("Kennzahl", None), col("Wert", None)]);
+        assert_eq!(tables[0].row_count, 3);
+        assert_eq!(
+            tables[0].sample_rows,
+            [
+                ["Tageshoch", "125,10"],
+                ["Tagestief", "122,80"],
+                ["52W-Hoch", "140,00"]
+            ]
+        );
+
+        assert_eq!(
+            columns(1),
+            [
+                col("Datum", Some("date")),
+                col("Eröffnung", Some("open")),
+                col("Hoch", Some("high")),
+                col("Tief", Some("low")),
+                col("Schluss", Some("close")),
+                col("Volumen", Some("volume")),
+            ]
+        );
+        assert_eq!(tables[1].row_count, 4);
+        let history_rows: Vec<Vec<&str>> = vec![
+            vec![
+                "04.11.2026",
+                "122,00 €",
+                "125,10 €",
+                "122,80 €",
+                "123,45 €",
+                "1.234.567",
+            ],
+            vec![
+                "03.11.2026",
+                "121,10 €",
+                "122,50 €",
+                "120,90 €",
+                "122,20 €",
+                "987.654",
+            ],
+            vec!["Dividende 2,50 €"],
+            vec![
+                "31.10.2026",
+                "119,00\u{a0}€",
+                "121,40\u{a0}€",
+                "118,75\u{a0}€",
+                "121,00\u{a0}€",
+                "-",
+            ],
+        ];
+        assert_eq!(tables[1].sample_rows, history_rows);
+        assert_eq!(
+            extract_table_data_rows(QUOTE_PAGE, 1),
+            Some(
+                history_rows
+                    .iter()
+                    .map(|row| row.iter().map(|cell| cell.to_string()).collect())
+                    .collect()
+            )
+        );
+
+        assert_eq!(
+            extract_table_value(QUOTE_PAGE, "0:1", Some("de-DE")),
+            Some(125.1)
+        );
+        assert_eq!(
+            extract_table_value(QUOTE_PAGE, "1:4", Some("de-DE")),
+            Some(123.45)
+        );
+        assert_eq!(
+            extract_table_string(QUOTE_PAGE, "1:0"),
+            Some("04.11.2026".to_string())
+        );
     }
 }

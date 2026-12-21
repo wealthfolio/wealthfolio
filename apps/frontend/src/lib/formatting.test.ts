@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 import {
   createAmountFormatting,
   createFormatter,
@@ -14,8 +15,8 @@ import {
   parseLocalizedNumber,
   resolveFormattingLocale,
 } from "@wealthfolio/ui";
-import { format } from "date-fns";
-import { zhTW } from "date-fns/locale";
+import { format } from "date-fns/format";
+import { zhTW } from "date-fns/locale/zh-TW";
 import { describe, expect, it, vi } from "vitest";
 import { formatOptionSubtitle } from "./occ-symbol";
 
@@ -156,6 +157,66 @@ describe("locale formatting", () => {
     expect(parseLocalizedDecimalString("1234.56", "de-DE")).toBe("1234.56");
     expect(parseLocalizedDecimalString("١٬٢٣٤٫٥٦", "ar-EG")).toBe("1234.56");
     expect(parseLocalizedDecimalString("1,23", "en-US")).toBeUndefined();
+  });
+
+  it.each(["en-US", "en-IN", "de-CH"])(
+    "rejects a leading zero group in %s instead of reading 0,125 as 125",
+    (locale) => {
+      for (const value of ["0,125", "00,125", "-0,125", "01,234", "0,125.5"]) {
+        expect(parseLocalizedNumber(value, locale)).toBeUndefined();
+        expect(parseLocalizedDecimalString(value, locale)).toBeUndefined();
+      }
+      expect(parseLocalizedNumber("0.125", locale)).toBe(0.125);
+      expect(parseLocalizedNumber("1,234.5", locale)).toBe(1234.5);
+      expect(parseLocalizedDecimalString("1,234.5", locale)).toBe("1234.5");
+    },
+  );
+
+  it("keeps reading 0,125 as a decimal comma in de-DE", () => {
+    expect(parseLocalizedNumber("0,125", "de-DE")).toBe(0.125);
+    expect(parseLocalizedDecimalString("0,125", "de-DE")).toBe("0.125");
+    expect(parseLocalizedNumber("001,234.56", "de-DE")).toBeUndefined();
+  });
+
+  it.each(["ar-EG", "fa-IR"])("checks Latin-digit grouping in the %s system locale", (locale) => {
+    for (const value of ["0,125", "+0,125", "USD +0,125", "001,234.56", "+001,234.56"]) {
+      expect(parseLocalizedNumber(value, locale)).toBeUndefined();
+      expect(parseLocalizedDecimalString(value, locale)).toBeUndefined();
+    }
+    for (const value of ["1,234.56", "+1,234.56"]) {
+      expect(parseLocalizedNumber(value, locale)).toBe(1234.56);
+      expect(parseLocalizedDecimalString(value, locale)).toBe("1234.56");
+    }
+    expect(parseLocalizedNumber("+0.125", locale)).toBe(0.125);
+    expect(parseLocalizedDecimalString("+0.125", locale)).toBe("0.125");
+    expect(parseLocalizedNumber("+.5", locale)).toBe(0.5);
+    expect(parseLocalizedDecimalString("+.5", locale)).toBe(".5");
+    const native = new Intl.NumberFormat(locale).format(1234.56);
+    expect(parseLocalizedNumber(native, locale)).toBe(1234.56);
+    expect(parseLocalizedDecimalString(native, locale)).toBe("1234.56");
+  });
+
+  it.each(["de-DE", "de-AT", "fr-FR"])(
+    "keeps the keyboard's decimal mark exact for Arabic digits in %s",
+    (locale) => {
+      expect(parseLocalizedNumber("٠,١٢٥", locale)).toBe(0.125);
+      expect(parseLocalizedDecimalString("٠,١٢٥", locale)).toBe("0.125");
+      expect(parseLocalizedNumber("١,٥", locale)).toBe(1.5);
+      expect(parseLocalizedDecimalString("١,٥", locale)).toBe("1.5");
+    },
+  );
+
+  it("keeps Arabic-digit grouping in Latin-digit locales", () => {
+    expect(parseLocalizedNumber("€ ١.٢٣٤,٥٦", "de-DE")).toBe(1234.56);
+    expect(parseLocalizedDecimalString("€ ١.٢٣٤,٥٦", "de-DE")).toBe("1234.56");
+    expect(parseLocalizedNumber("١,٢٣٤.٥٦", "en-US")).toBeUndefined();
+    expect(parseLocalizedDecimalString("١,٢٣٤.٥٦", "en-US")).toBeUndefined();
+    for (const locale of ["en-US", "fa-IR"]) {
+      for (const value of ["+.٥", "+.١٢٥"]) {
+        expect(parseLocalizedNumber(value, locale)).toBeUndefined();
+        expect(parseLocalizedDecimalString(value, locale)).toBeUndefined();
+      }
+    }
   });
 
   it.each([
@@ -341,6 +402,41 @@ describe("locale formatting", () => {
     expect(us.formatPercent(0, { signDisplay: "exceptZero" })).toBe("0.00%");
   });
 
+  it("shortens percentages from 100,000% and writes every digit on request", () => {
+    const us = createFormatter("en-US");
+    const signed = { signDisplay: "exceptZero" } as const;
+
+    expect(us.formatPercent(51.1492, signed)).toBe("+5,114.92%");
+    expect(us.formatPercent(999.99)).toBe("99,999.00%");
+    expect(us.formatPercent(1000)).toBe("100K%");
+    expect(us.formatPercent(2196, signed)).toBe("+219.6K%");
+    expect(us.formatPercent(-4_826_808.2, signed)).toBe("-482.68M%");
+    expect(us.formatPercent(9e12)).toBe("900T%");
+    expect(us.formatPercent(1e13)).toBe("1E15%");
+    expect(us.formatPercent(2.33e13, signed)).toBe("+2.33E15%");
+    // Axis ticks ask for no decimals; a rounded 3M% would name the wrong gridline.
+    expect(us.formatPercent(25_000, { digits: 0 })).toBe("2.5M%");
+
+    expect(us.formatPercent(2196, { ...signed, full: true })).toBe("+219,600.00%");
+    expect(us.formatPercent(2.33e13, { full: true })).toBe("2,330,000,000,000,000.00%");
+    expect(us.formatPercent(0.125, { full: true })).toBe("12.50%");
+  });
+
+  it("shortens percentages with each language's own units", () => {
+    const plain = (locale: string, value: number) =>
+      createFormatter(locale)
+        .formatPercent(value, { signDisplay: "exceptZero" })
+        .replace(/[\u00a0\u202f]/g, " ")
+        .replace(/[\u200e\u200f\u061c]/g, "");
+
+    // German has no short form for thousands.
+    expect(plain("de-DE", 2196)).toBe("+219.600 %");
+    expect(plain("de-DE", 4_826_808)).toBe("+482,68 Mio. %");
+    expect(plain("de-DE", 2.33e13)).toBe("+2,33E15 %");
+    expect(plain("ja-JP", 4_826_808)).toBe("+4.83億%");
+    expect(plain("ar", 4_826_808)).toMatch(/^\+482\.68 مليون[%٪]$/);
+  });
+
   it("uses each currency's standard minor units for amounts", () => {
     const ja = createFormatter("ja-JP");
     const ko = createFormatter("ko-KR");
@@ -485,6 +581,16 @@ describe("de-CH formatting", () => {
     expect(parseLocalizedNumber(grouped, "de-CH")).toBe(1234.56);
     expect(parseLocalizedNumber("1234.56", "de-CH")).toBe(1234.56);
     expect(parseLocalizedDecimalString(grouped, "de-CH")).toBe("1234.56");
+  });
+
+  it("accepts either apostrophe as the Swiss group separator", () => {
+    // Engines disagree on ' and ’, and text copied from elsewhere may use the other one.
+    for (const grouped of ["1'234.56", "1’234.56"]) {
+      expect(parseLocalizedNumber(grouped, "de-CH")).toBe(1234.56);
+      expect(parseLocalizedDecimalString(grouped, "de-CH")).toBe("1234.56");
+    }
+    expect(parseLocalizedNumber("1’23.5", "de-CH")).toBeUndefined();
+    expect(parseLocalizedNumber("1’234.56", "en-US")).toBeUndefined();
   });
 
   it("uses German calendar text with a Monday week start", () => {

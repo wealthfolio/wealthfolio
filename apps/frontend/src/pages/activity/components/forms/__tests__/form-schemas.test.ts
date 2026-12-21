@@ -159,7 +159,7 @@ describe("Form Schemas Validation", () => {
         {
           activityType: ActivityType.ADJUSTMENT,
           accountId: "acc-123",
-          date: new Date(),
+          date: new Date().toISOString(),
           amount: "0",
           currency: "USD",
           subtype: "CASH_SWEEP",
@@ -170,7 +170,7 @@ describe("Form Schemas Validation", () => {
         {
           activityType: ActivityType.ADJUSTMENT,
           accountId: "acc-123",
-          date: new Date(),
+          date: new Date().toISOString(),
           assetId: "asset-option",
           assetSymbol: "AAPL260116C00200000",
           instrumentType: "OPTION",
@@ -203,7 +203,7 @@ describe("Form Schemas Validation", () => {
         {
           activityType: ActivityType.ADJUSTMENT,
           accountId: "acc-123",
-          date: new Date(),
+          date: new Date().toISOString(),
           assetId: "opaque-cash-asset-id",
           assetSymbol: "$CASH-USD",
           amount: "10",
@@ -261,7 +261,7 @@ describe("Form Schemas Validation", () => {
         {
           activityType: ActivityType.CREDIT,
           accountId: "acc-123",
-          date: new Date(),
+          date: new Date().toISOString(),
           amount: "25",
           currency: "USD",
           subtype: ACTIVITY_SUBTYPES.REBATE,
@@ -286,7 +286,7 @@ describe("Form Schemas Validation", () => {
         {
           activityType,
           accountId: "acc-123",
-          date: new Date(),
+          date: new Date().toISOString(),
           assetSymbol: "AAPL7 260116C00200000",
           instrumentType: "OPTION",
           assetContractMultiplier: "10",
@@ -299,6 +299,83 @@ describe("Form Schemas Validation", () => {
 
       expect(defaults.contractMultiplier).toBe(10);
     }
+  });
+
+  describe("fee and tax lines", () => {
+    const base = { accountId: "acc-123", activityDate: new Date(), currency: "USD" };
+    const trade = { ...base, assetId: "AAPL", quantity: 10, unitPrice: 150.5, fee: 5, tax: 2 };
+    const income = { ...base, symbol: "AAPL", amount: 25.5, tax: 2 };
+    const lines = {
+      feeLines: [{ label: "Commission", amount: 5 }],
+      taxLines: [{ label: "Stamp duty", amount: 2 }],
+      hadChargeLines: true,
+    };
+
+    it.each([
+      ["buy", buyFormSchema, trade],
+      ["sell", sellFormSchema, trade],
+      ["dividend", dividendFormSchema, income],
+      ["interest", interestFormSchema, income],
+      ["phone", newActivitySchema, { ...trade, activityType: ActivityType.BUY }],
+    ] as const)("keeps the %s form's lines for its payload", (_name, schema, values) => {
+      const supportedLines = "symbol" in values ? { ...lines, feeLines: [] } : lines;
+      const result = schema.safeParse({ ...values, ...supportedLines });
+      expect(result.success).toBe(true);
+      expect(result.data).toMatchObject(supportedLines);
+    });
+
+    it("asks for each line's label and amount", () => {
+      const result = buyFormSchema.safeParse({
+        ...trade,
+        feeLines: [{ label: " ", amount: 5 }, { label: "Exchange fee" }],
+      });
+      expect(result.success).toBe(false);
+      expect(result.error?.issues.map((issue) => [issue.path.join("."), issue.message])).toEqual([
+        ["feeLines.0.label", "Enter a label."],
+        ["feeLines.1.amount", "Enter an amount."],
+      ]);
+    });
+
+    it.each([null, ""])("does not coerce an empty line amount (%s) to zero", (amount) => {
+      expect(
+        buyFormSchema.safeParse({
+          ...trade,
+          feeLines: [{ label: "Commission", amount }],
+        }).success,
+      ).toBe(false);
+    });
+
+    it.each([
+      [buyFormSchema, trade],
+      [sellFormSchema, trade],
+      [newActivitySchema, { ...trade, activityType: ActivityType.BUY }],
+      [newActivitySchema, { ...trade, activityType: ActivityType.INTEREST, amount: 25 }],
+    ])("requires a breakdown for the other nonzero total", (schema, values) => {
+      const result = schema.safeParse({ ...values, feeLines: lines.feeLines });
+      expect(result.success).toBe(false);
+      expect(result.error?.issues).toEqual(
+        expect.arrayContaining([expect.objectContaining({ path: ["tax"] })]),
+      );
+    });
+
+    it.each([buyFormSchema, sellFormSchema])(
+      "rejects a line sum that loses precision",
+      (schema) => {
+        const result = schema.safeParse({
+          ...trade,
+          fee: 9007199254740992,
+          tax: 0,
+          feeLines: [
+            { label: "a", amount: 9007199254740991 },
+            { label: "b", amount: 2 },
+          ],
+        });
+        expect(result.success).toBe(false);
+        expect(result.error?.issues).toEqual(
+          expect.arrayContaining([expect.objectContaining({ path: ["fee"] })]),
+        );
+      },
+    );
   });
 
   describe("buyFormSchema", () => {
@@ -1363,7 +1440,7 @@ describe("Form Schemas Validation", () => {
         {
           activityType: ActivityType.TRANSFER_IN,
           accountId: "acc-123",
-          date: new Date(),
+          date: new Date().toISOString(),
           amount: "1000",
           currency: "USD",
           assetId: "CASH:USD",
@@ -1382,7 +1459,7 @@ describe("Form Schemas Validation", () => {
           id: "transfer-in-1",
           activityType: ActivityType.TRANSFER_IN,
           accountId: "acc-123",
-          date: new Date(),
+          date: new Date().toISOString(),
           amount: "1000",
           currency: "USD",
         },
@@ -1400,7 +1477,7 @@ describe("Form Schemas Validation", () => {
           id: "transfer-in-1",
           activityType: ActivityType.TRANSFER_IN,
           accountId: "acc-123",
-          date: new Date(),
+          date: new Date().toISOString(),
           amount: "1000",
           currency: "USD",
           metadata: { flow: { is_external: true } },
@@ -1582,7 +1659,7 @@ describe("Form Schemas Validation", () => {
         {
           activityType: ActivityType.FEE,
           accountId: "acc-123",
-          date: new Date(),
+          date: new Date().toISOString(),
           fee: "10",
           amount: "0",
           currency: "USD",
@@ -1598,7 +1675,7 @@ describe("Form Schemas Validation", () => {
         {
           activityType: ActivityType.FEE,
           accountId: "acc-123",
-          date: new Date(),
+          date: new Date().toISOString(),
           fee: "0",
           amount: "25",
           currency: "USD",
@@ -1627,7 +1704,7 @@ describe("Form Schemas Validation", () => {
         {
           activityType: ActivityType.TAX,
           accountId: "acc-123",
-          date: new Date(),
+          date: new Date().toISOString(),
           tax: "15",
           fee: "0",
           amount: "0",
@@ -1644,7 +1721,7 @@ describe("Form Schemas Validation", () => {
         {
           activityType: ActivityType.TAX,
           accountId: "acc-123",
-          date: new Date(),
+          date: new Date().toISOString(),
           tax: "0",
           fee: "10",
           amount: "25",
@@ -1658,7 +1735,7 @@ describe("Form Schemas Validation", () => {
         {
           activityType: ActivityType.TAX,
           accountId: "acc-123",
-          date: new Date(),
+          date: new Date().toISOString(),
           tax: "0",
           fee: "0",
           amount: "25",
@@ -1701,6 +1778,28 @@ describe("Form Schemas Validation", () => {
     });
   });
 
+  describe("newActivitySchema empty charges", () => {
+    it("saves an empty fee or tax as 0", () => {
+      const charges = { DEPOSIT: ["fee"], DIVIDEND: ["fee", "tax"], INTEREST: ["fee", "tax"] };
+      for (const [activityType, fields] of Object.entries(charges)) {
+        const result = newActivitySchema.safeParse({
+          accountId: "acc-123",
+          activityType,
+          activityDate: new Date(),
+          amount: 10,
+          currency: "USD",
+          fee: undefined,
+          tax: undefined,
+        });
+
+        expect(result.success).toBe(true);
+        for (const field of fields) {
+          expect(result.data).toHaveProperty(field, 0);
+        }
+      }
+    });
+  });
+
   describe("newActivitySchema extended mobile edit types", () => {
     it("accepts explicit zero cash and income amounts", () => {
       for (const activityType of ["DEPOSIT", "WITHDRAWAL", "DIVIDEND", "INTEREST", "CREDIT"]) {
@@ -1709,6 +1808,20 @@ describe("Form Schemas Validation", () => {
           activityType,
           activityDate: new Date(),
           amount: 0,
+          currency: "USD",
+        });
+
+        expect(result.success).toBe(true);
+      }
+    });
+
+    it("accepts activity date strings with or without seconds", () => {
+      for (const activityDate of ["2024-03-04T12:00Z", "2024-03-04T12:00:00.000Z"]) {
+        const result = newActivitySchema.safeParse({
+          accountId: "acc-123",
+          activityType: "DEPOSIT",
+          activityDate,
+          amount: 10,
           currency: "USD",
         });
 

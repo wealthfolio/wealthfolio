@@ -1,9 +1,11 @@
 import { formatZonedDateKey } from "@/features/spending/lib/timezone";
 import { parseLocalDate } from "@/lib/utils";
 import { useBalancePrivacy } from "@/hooks/use-balance-privacy";
+import { useEntityImage } from "@/lib/entity-image-registry";
 import { useSettingsContext } from "@/lib/settings-provider";
 import type { Goal } from "@/lib/types";
 import {
+  Badge,
   Card,
   cn,
   useAmountFormatting,
@@ -11,6 +13,7 @@ import {
   useDateFormatting,
   useNumberFormatting,
 } from "@wealthfolio/ui";
+import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router-dom";
 
@@ -30,6 +33,43 @@ function defaultQuote(goalType: string, t: TFn): string {
 
 function coverImageSrc(goalType: string): string {
   return `/goals/${goalType}.png`;
+}
+
+/**
+ * A goal's cover: its uploaded cover, else the bundled cover it was created
+ * with, else its type's default. Hidden when every candidate fails to load.
+ */
+export function GoalCoverImage({
+  goal,
+  src,
+  className,
+  style,
+}: {
+  goal: Pick<Goal, "id" | "goalType" | "coverImageKey">;
+  /** Shown first, e.g. a cover not yet saved. */
+  src?: string;
+  className?: string;
+  style?: React.CSSProperties;
+}) {
+  const uploaded = useEntityImage({ entityType: "goal", entityId: goal.id, role: "cover" }).dataUri;
+  const candidates = [
+    src,
+    uploaded,
+    goal.coverImageKey ? coverImageSrc(goal.coverImageKey) : undefined,
+    coverImageSrc(goal.goalType),
+  ].filter((url, index, all): url is string => !!url && all.indexOf(url) === index);
+  const [failed, setFailed] = useState<string[]>([]);
+  const current = candidates.find((url) => !failed.includes(url));
+  if (!current) return null;
+  return (
+    <img
+      src={current}
+      alt=""
+      className={className}
+      style={style}
+      onError={() => setFailed((previous) => [...previous, current])}
+    />
+  );
 }
 
 function formatTimeLeft(t: TFn, targetDate?: string, timezone?: string): string {
@@ -60,7 +100,7 @@ function formatTargetDate(
     day: "numeric",
     year: "numeric",
   });
-  return formatted === "-" ? null : formatted.toUpperCase();
+  return formatted === "-" ? null : formatted;
 }
 
 export function ProgressBar({ progress, fillClass }: { progress: number; fillClass: string }) {
@@ -86,53 +126,52 @@ export function GoalCard({ goal }: { goal: Goal }) {
   const { settings } = useSettingsContext();
 
   const currency = settings?.baseCurrency ?? goal.currency ?? "USD";
+  const hasCurrentValue = goal.summaryCurrentValue != null;
   const current = goal.summaryCurrentValue ?? 0;
   const target = goal.summaryTargetAmount ?? goal.targetAmount ?? 0;
   const progress = goal.summaryProgress ?? 0;
   const rawQuote = goal.description?.trim() || defaultQuote(goal.goalType, t) || "";
   const quote = rawQuote.length > 58 ? `${rawQuote.slice(0, 55).trimEnd()}…` : rawQuote;
-  const coverImage = coverImageSrc(goal.coverImageKey ?? goal.goalType);
 
   const isOnTrack = goal.statusHealth === "on_track";
   const isAtRisk = goal.statusHealth === "at_risk";
   const isOffTrack = goal.statusHealth === "off_track";
   const isAchieved = goal.statusLifecycle === "achieved";
 
-  // Three health states drive the accent color:
+  // Health drives the accent color:
   //   positive  → success (green)
+  //   at risk   → warning (orange)
   //   negative  → destructive (red)
   //   unknown   → neutral (muted) — e.g. "not_applicable" from the backend
   //               (no target set, no projection yet, brand-new goal)
   const isPositive = isOnTrack || isAchieved;
-  const isNegative = isOffTrack || isAtRisk;
+  const isNegative = isOffTrack;
   const accentClass = isPositive
     ? "text-success"
-    : isNegative
-      ? "text-destructive"
-      : "text-muted-foreground";
+    : isAtRisk
+      ? "text-warning"
+      : isNegative
+        ? "text-destructive"
+        : "text-muted-foreground";
   const progressBarClass = isPositive
     ? "bg-success"
-    : isNegative
-      ? "bg-destructive"
-      : "bg-muted-foreground/50";
+    : isAtRisk
+      ? "bg-warning"
+      : isNegative
+        ? "bg-destructive"
+        : "bg-muted-foreground/50";
 
-  // Only render the status pill for attention-worthy states.
-  let pill: { label: string; className: string } | null = null;
+  // Only render the status badge for attention-worthy states.
+  let pill: {
+    label: string;
+    variant: "success-subtle" | "destructive-subtle" | "warning-subtle";
+  } | null = null;
   if (isAchieved) {
-    pill = {
-      label: t("goals:card.achieved"),
-      className: "bg-success-subtle text-success-subtle-foreground",
-    };
+    pill = { label: t("goals:card.achieved"), variant: "success-subtle" };
   } else if (isOffTrack) {
-    pill = {
-      label: t("goals:card.off_track"),
-      className: "bg-destructive-subtle text-destructive-subtle-foreground",
-    };
+    pill = { label: t("goals:card.off_track"), variant: "destructive-subtle" };
   } else if (isAtRisk) {
-    pill = {
-      label: t("goals:card.at_risk"),
-      className: "bg-destructive-subtle text-destructive-subtle-foreground",
-    };
+    pill = { label: t("goals:card.at_risk"), variant: "warning-subtle" };
   }
 
   const deadline = goal.targetDate ?? goal.projectedCompletionDate;
@@ -142,7 +181,11 @@ export function GoalCard({ goal }: { goal: Goal }) {
   const remaining = Math.max(0, target - current);
   const hasRemaining = target > 0 && remaining > 0;
 
-  const currentDisplay = isBalanceHidden ? "••••" : formatting.formatAmount(current, currency);
+  const currentDisplay = isBalanceHidden
+    ? "••••"
+    : hasCurrentValue
+      ? formatting.formatAmount(current, currency)
+      : "N/A";
   const targetDisplay = isBalanceHidden
     ? "••••"
     : target > 0
@@ -150,25 +193,25 @@ export function GoalCard({ goal }: { goal: Goal }) {
       : "—";
   const remainingDisplay = isBalanceHidden
     ? "••••"
-    : hasRemaining
-      ? formatting.formatCompactAmount(remaining, currency)
-      : "—";
+    : !hasCurrentValue
+      ? "N/A"
+      : hasRemaining
+        ? formatting.formatCompactAmount(remaining, currency)
+        : "—";
 
-  const progressPct = numberFormatting.formatPercent(progress, { digits: 1 });
+  const progressPct = hasCurrentValue
+    ? numberFormatting.formatPercent(progress, { digits: 1 })
+    : "N/A";
 
   return (
     <Link to={`/goals/${goal.id}`} className="group block">
       <Card className="overflow-hidden p-0 transition-shadow hover:shadow-md">
         {/* Top cover image panel */}
-        <div className="bg-secondary/50 h-39 relative overflow-hidden">
-          <img
-            src={coverImage}
-            alt=""
+        <div className="bg-secondary/50 relative h-24 overflow-hidden">
+          <GoalCoverImage
+            goal={goal}
             className="h-full w-full object-cover transition-all duration-500 group-hover:scale-[1.06] dark:brightness-[0.78] dark:contrast-[1.08] dark:saturate-[0.9]"
             style={{ objectPosition: "70% 50%" }}
-            onError={(e) => {
-              e.currentTarget.style.display = "none";
-            }}
           />
 
           {/* Dark-mode blend: softens bright image bg against the dark card */}
@@ -177,22 +220,17 @@ export function GoalCard({ goal }: { goal: Goal }) {
           {/* Bottom gradient — quote legibility in both themes */}
           <div className="pointer-events-none absolute inset-x-0 bottom-0 h-1/2 bg-gradient-to-t from-black/70 via-black/20 via-60% to-transparent" />
 
-          {/* Top-left status pill — only for attention-worthy states */}
+          {/* Top-left status badge — only for attention-worthy states */}
           {pill && (
-            <div
-              className={cn(
-                "text-2xs absolute start-3 top-3 inline-flex h-5 items-center px-2 font-medium leading-none tracking-[0.14em] shadow-sm",
-                pill.className,
-              )}
-            >
+            <Badge variant={pill.variant} className="absolute start-3 top-3">
               {pill.label}
-            </div>
+            </Badge>
           )}
 
           {/* Bottom-left italic quote */}
           {quote && (
-            <div className="absolute bottom-2.5 end-3 start-3">
-              <span className="text-2xs line-clamp-1 block font-serif italic text-white/95 drop-shadow-[0_1px_2px_rgba(0,0,0,0.7)]">
+            <div className="absolute start-3 end-3 bottom-2.5">
+              <span className="line-clamp-1 block text-xs text-white/95 italic drop-shadow-[0_1px_2px_rgba(0,0,0,0.7)]">
                 &ldquo;{quote}&rdquo;
               </span>
             </div>
@@ -200,47 +238,49 @@ export function GoalCard({ goal }: { goal: Goal }) {
         </div>
 
         {/* Bottom panel */}
-        <div className="px-4 pb-0 pt-3">
+        <div className="px-4 pt-3 pb-0">
           {/* Title + % */}
           <div className="flex items-start justify-between gap-3">
             <div className="min-w-0 flex-1">
-              <h3 className="truncate font-serif text-xl leading-tight">{goal.title}</h3>
-              <p className="text-muted-foreground text-2xs mt-0.5 tracking-[0.15em]">
+              <h3 className="truncate text-base leading-tight font-semibold">{goal.title}</h3>
+              <p className="text-muted-foreground mt-0.5 text-sm">
                 {targetDateStr ? `${targetDateStr} · ${timeLeftStr}` : timeLeftStr}
               </p>
             </div>
             <div className="text-end">
-              <div className={cn("font-serif text-xl leading-none", accentClass)}>
+              <div
+                className={cn("text-base font-semibold tabular-nums leading-tight", accentClass)}
+              >
                 {progressPct}
               </div>
-              <div className="text-muted-foreground text-2xs mt-0.5 tracking-[0.15em]">
-                {t("goals:card.complete")}
-              </div>
+              <div className="text-muted-foreground mt-0.5 text-sm">{t("goals:card.complete")}</div>
             </div>
           </div>
 
           {/* Amounts row: saved · remaining */}
           <div className="mt-2.5 flex items-end justify-between gap-3">
             <div>
-              <div className="font-serif text-sm font-semibold tabular-nums">{currentDisplay}</div>
-              <div className="text-muted-foreground text-2xs mt-0.5">
+              <div className="text-sm font-semibold tabular-nums">{currentDisplay}</div>
+              <div className="text-muted-foreground mt-0.5 text-xs">
                 {t("goals:card.saved_of")} <span className="tabular-nums">{targetDisplay}</span>
               </div>
             </div>
             <div className="text-end">
-              <div className="font-serif text-sm font-semibold tabular-nums">
-                {remainingDisplay}
-              </div>
-              <div className="text-muted-foreground text-2xs mt-0.5">
-                {hasRemaining ? t("goals:card.remaining") : t("goals:card.target_met")}
+              <div className="text-sm font-semibold tabular-nums">{remainingDisplay}</div>
+              <div className="text-muted-foreground mt-0.5 text-xs">
+                {!hasCurrentValue || hasRemaining
+                  ? t("goals:card.remaining")
+                  : t("goals:card.target_met")}
               </div>
             </div>
           </div>
 
           {/* Progress bar */}
-          <div className="-mx-4 mt-2.5">
-            <ProgressBar progress={progress} fillClass={progressBarClass} />
-          </div>
+          {hasCurrentValue && (
+            <div className="-mx-4 mt-2.5">
+              <ProgressBar progress={progress} fillClass={progressBarClass} />
+            </div>
+          )}
         </div>
       </Card>
     </Link>

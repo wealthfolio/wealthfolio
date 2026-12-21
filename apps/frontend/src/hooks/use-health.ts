@@ -1,3 +1,4 @@
+import i18n from "i18next";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { FixAction, HealthConfig, HealthStatus } from "@/lib/types";
 import {
@@ -12,6 +13,7 @@ import {
 import { QueryKeys } from "@/lib/query-keys";
 import { useAuth } from "@/context/auth-context";
 import { toast } from "@wealthfolio/ui/components/ui/use-toast";
+import { useCallback } from "react";
 
 /**
  * Hook for fetching health status.
@@ -30,7 +32,7 @@ export function useHealthStatus() {
 /**
  * Hook for running health checks.
  */
-export function useRunHealthChecks(options?: { navigate?: (path: string) => void }) {
+export function useRunHealthChecks() {
   const queryClient = useQueryClient();
 
   return useMutation({
@@ -39,20 +41,38 @@ export function useRunHealthChecks(options?: { navigate?: (path: string) => void
       queryClient.setQueryData([QueryKeys.HEALTH_STATUS], data);
       const issueCount = data.issues?.length ?? 0;
       if (issueCount === 0) {
-        toast.success("All checks passed", { description: "No issues found." });
+        toast.success(i18n.t("common:notifications.all_checks_passed"), {
+          description: i18n.t("common:notifications.no_issues_found"),
+        });
       } else {
-        toast.error(`${issueCount} issue${issueCount > 1 ? "s" : ""} found`, {
-          description: "Review the details in the Health Center.",
-          action: options?.navigate
-            ? { label: "View", onClick: () => options.navigate!("/health") }
-            : undefined,
+        toast.error(i18n.t("common:notifications.issues_found", { count: issueCount }), {
+          description: i18n.t("common:notifications.review_the_details_in_the_health_center"),
         });
       }
     },
     onError: (error: Error) => {
-      toast.error("Health check failed", { description: error.message });
+      toast.error(i18n.t("common:notifications.health_check_failed"), {
+        description: error.message,
+      });
     },
   });
+}
+
+/**
+ * Starts a fresh check into the status query, without a toast: the Data health
+ * page, opened alongside, shows the result or the failure.
+ */
+export function useRefreshHealthStatus() {
+  const queryClient = useQueryClient();
+  return useCallback(
+    () =>
+      queryClient.prefetchQuery({
+        queryKey: [QueryKeys.HEALTH_STATUS],
+        queryFn: runHealthChecks,
+        staleTime: 0,
+      }),
+    [queryClient],
+  );
 }
 
 /**
@@ -64,12 +84,27 @@ export function useDismissHealthIssue() {
   return useMutation({
     mutationFn: ({ issueId, dataHash }: { issueId: string; dataHash: string }) =>
       dismissHealthIssue(issueId, dataHash),
-    onSuccess: () => {
+    onSuccess: (_data, { issueId }) => {
       queryClient.invalidateQueries({ queryKey: [QueryKeys.HEALTH_STATUS] });
-      toast.success("Issue dismissed");
+      toast.success(i18n.t("common:notifications.issue_dismissed"), {
+        action: {
+          label: i18n.t("health:actions.undo"),
+          onClick: () => {
+            restoreHealthIssue(issueId).then(
+              () => queryClient.invalidateQueries({ queryKey: [QueryKeys.HEALTH_STATUS] }),
+              (error: Error) =>
+                toast.error(i18n.t("common:notifications.failed_to_restore_issue"), {
+                  description: error.message,
+                }),
+            );
+          },
+        },
+      });
     },
     onError: (error: Error) => {
-      toast.error("Failed to dismiss issue", { description: error.message });
+      toast.error(i18n.t("common:notifications.failed_to_dismiss_issue"), {
+        description: error.message,
+      });
     },
   });
 }
@@ -84,10 +119,12 @@ export function useRestoreHealthIssue() {
     mutationFn: restoreHealthIssue,
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: [QueryKeys.HEALTH_STATUS] });
-      toast.success("Issue restored");
+      toast.success(i18n.t("common:notifications.issue_restored"));
     },
     onError: (error: Error) => {
-      toast.error("Failed to restore issue", { description: error.message });
+      toast.error(i18n.t("common:notifications.failed_to_restore_issue"), {
+        description: error.message,
+      });
     },
   });
 }
@@ -117,23 +154,27 @@ export function useExecuteHealthFix() {
       // Invalidate holdings so related pages refresh
       queryClient.invalidateQueries({ queryKey: [QueryKeys.HOLDINGS] });
       queryClient.invalidateQueries({ queryKey: [QueryKeys.PORTFOLIO_ALLOCATIONS] });
+      // This fix edits transactions: refresh everything, as activity edits do
+      if (actionId === "match_option_expiry_contracts") {
+        queryClient.invalidateQueries();
+      }
       // Skip toast for sync actions — global event listeners handle feedback
       if (actionId === "rebuild_account_history") {
-        toast.success("History rebuild started", {
-          description: "Health will refresh after recalculation finishes.",
+        toast.success(i18n.t("common:notifications.history_rebuild_started"), {
+          description: i18n.t("common:notifications.health_refresh_after_recalculation"),
         });
       } else if (actionId !== "sync_prices" && actionId !== "retry_sync") {
-        toast.success("Fix applied successfully");
+        toast.success(i18n.t("common:notifications.fix_applied_successfully"));
       }
     },
     onError: (error: Error, action) => {
       if (action.id === "sync_prices" || action.id === "retry_sync") {
-        toast.error("Market Data Sync Failed", {
+        toast.error(i18n.t("common:globalEvents.marketSyncFailed"), {
           id: "market-sync-error",
-          description: `${error.message}. Please try again later.`,
+          description: i18n.t("common:globalEvents.errorTryAgainLater", { error: error.message }),
         });
       } else {
-        toast.error("Fix failed", { description: error.message });
+        toast.error(i18n.t("common:notifications.fix_failed"), { description: error.message });
       }
     },
   });
@@ -163,10 +204,12 @@ export function useUpdateHealthConfig() {
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: [QueryKeys.HEALTH_CONFIG] });
       queryClient.invalidateQueries({ queryKey: [QueryKeys.HEALTH_STATUS] });
-      toast.success("Configuration updated");
+      toast.success(i18n.t("common:notifications.configuration_updated"));
     },
     onError: (error: Error) => {
-      toast.error("Failed to update configuration", { description: error.message });
+      toast.error(i18n.t("common:notifications.failed_to_update_configuration"), {
+        description: error.message,
+      });
     },
   });
 }

@@ -21,10 +21,10 @@ import {
   Icons,
   useDateFormatting,
   useNumberFormatting,
+  HistoryChartActiveDot,
 } from "@wealthfolio/ui";
 import { Badge } from "@wealthfolio/ui/components/ui/badge";
 import { Card, CardContent, CardHeader, CardTitle } from "@wealthfolio/ui/components/ui/card";
-import { HistoryChartActiveDot } from "@/components/history-chart-marker";
 import { useBalancePrivacy } from "@/hooks/use-balance-privacy";
 import type { LoanCalculation } from "@/adapters/shared/alternative-assets";
 import type { Quote } from "@/lib/types";
@@ -165,7 +165,10 @@ export function LoanTimeline({
       <AmountDisplay value={event.amount} currency={currency} />
     ) : event.type === "renewal" && event.annualRate != null ? (
       <>
-        {`${formatting.formatDecimal(event.annualRate, { maximumFractionDigits: 2 })}%`}
+        {formatting.formatDecimal(event.annualRate / 100, {
+          style: "percent",
+          maximumFractionDigits: 2,
+        })}
         {event.paymentAmount != null && (
           <>
             {" · "}
@@ -179,7 +182,7 @@ export function LoanTimeline({
     return date && balanceOnDate != null ? (
       <div
         role="tooltip"
-        className="bg-popover pointer-events-none grid min-w-44 max-w-64 grid-cols-1 gap-1.5 rounded-md border p-2 shadow-md"
+        className="bg-popover pointer-events-none grid max-w-64 min-w-44 grid-cols-1 gap-1.5 rounded-md border p-2 shadow-md"
       >
         <p className="text-muted-foreground text-xs">{dateLabel(date)}</p>
         <p className="text-xs font-semibold">
@@ -226,7 +229,11 @@ export function LoanTimeline({
   );
 
   return (
-    <Card className={cn("flex flex-col", className)} role="region" aria-label={title}>
+    <Card
+      className={cn("flex flex-col overflow-hidden", className)}
+      role="region"
+      aria-label={title}
+    >
       <CardHeader className="flex flex-row items-center justify-between space-y-0">
         <CardTitle className="text-md">
           <HoverCard>
@@ -436,7 +443,7 @@ export function LoanTimeline({
             </div>
           )}
         </div>
-        <div className="pointer-events-none absolute bottom-2 end-0 start-0 flex justify-center">
+        <div className="pointer-events-none absolute start-0 end-0 bottom-2 flex justify-center">
           <AnimatedToggleGroup
             items={LOAN_RANGES.map((code) => ({
               value: code,

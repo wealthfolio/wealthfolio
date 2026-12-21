@@ -1,5 +1,13 @@
+import { getCategoryLabel } from "@/lib/taxonomy-labels";
 import { useMemo, useState } from "react";
-import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@wealthfolio/ui";
+import {
+  Card,
+  CardContent,
+  CardHeader,
+  CardTitle,
+  CardDescription,
+  useNumberFormatting,
+} from "@wealthfolio/ui";
 import { useTranslation } from "react-i18next";
 import { cn } from "@/lib/utils";
 import type { DriftReport, DriftRow } from "@/lib/types";
@@ -13,27 +21,25 @@ import { hasVisibleAllocation } from "./drift-row-utils";
 
 interface CurrentVsTargetCardProps {
   report: DriftReport;
+  taxonomyId: string;
   taxonomyLabel: string;
   targetLabel: string;
 }
 
 function driftColor(row: DriftRow): string {
   if (row.status === "in_band") return "text-muted-foreground";
-  if (row.status === "overweight" || row.status === "not_targeted") return "text-destructive";
-  return "text-info";
-}
-
-function formatTargetBps(bps: number): string {
-  const pct = bps / 100;
-  return Number.isInteger(pct) ? pct.toFixed(0) : pct.toFixed(1);
+  if (row.status === "overweight" || row.status === "not_targeted") return "text-allocation-over";
+  return "text-allocation-under";
 }
 
 export function CurrentVsTargetCard({
   report,
+  taxonomyId,
   taxonomyLabel,
   targetLabel,
 }: CurrentVsTargetCardProps) {
   const { t } = useTranslation();
+  const numbers = useNumberFormatting();
   const [hoveredId, setHoveredId] = useState<string | null>(null);
   const visibleRows = report.rows.filter(hasVisibleAllocation);
   const colorByCategory = useMemo(() => buildAllocationTargetColorMap(report.rows), [report.rows]);
@@ -52,6 +58,7 @@ export function CurrentVsTargetCard({
         <div className="grid items-center gap-6 pt-3 xl:grid-cols-[17.5rem_minmax(0,1fr)] xl:pt-5">
           <div className="mx-auto shrink-0">
             <AllocationDonut
+              taxonomyId={taxonomyId}
               rows={visibleRows}
               colorByCategory={colorByCategory}
               totalValue={report.totalValue}
@@ -64,7 +71,7 @@ export function CurrentVsTargetCard({
 
           <div className="min-w-0">
             {/* Column headers */}
-            <div className="text-muted-foreground text-2xs hidden grid-cols-[minmax(7.5rem,1fr)_minmax(10rem,1.25fr)_3.5rem_3.5rem_5rem] gap-x-3 px-2 pb-2 font-medium uppercase tracking-wider md:grid">
+            <div className="text-muted-foreground text-2xs hidden grid-cols-[minmax(7.5rem,1fr)_minmax(10rem,1.25fr)_3.5rem_3.5rem_5rem] gap-x-3 px-2 pb-2 font-medium tracking-wider uppercase md:grid">
               <span>{t("allocation:vsTarget.category")}</span>
               <span>{t("allocation:vsTarget.currentAllocation")}</span>
               <span className="text-end">{t("allocation:vsTarget.current")}</span>
@@ -83,7 +90,11 @@ export function CurrentVsTargetCard({
                   <div
                     key={row.categoryId}
                     className="grid cursor-default grid-cols-[minmax(0,1fr)_5.25rem] items-center gap-x-3 gap-y-2 rounded-sm px-2 py-3 transition-colors md:grid-cols-[minmax(7.5rem,1fr)_minmax(10rem,1.25fr)_3.5rem_3.5rem_5rem]"
-                    style={{ backgroundColor: isHovered ? `${rowColor}22` : undefined }}
+                    style={{
+                      backgroundColor: isHovered
+                        ? `color-mix(in oklab, ${rowColor} 13%, transparent)`
+                        : undefined,
+                    }}
                     onMouseEnter={() => setHoveredId(row.categoryId)}
                     onMouseLeave={() => setHoveredId(null)}
                   >
@@ -93,7 +104,7 @@ export function CurrentVsTargetCard({
                         style={{ background: rowColor }}
                       />
                       <span className="text-foreground truncate text-xs font-semibold">
-                        {row.categoryName}
+                        {getCategoryLabel(t, taxonomyId, row.categoryId, row.categoryName)}
                       </span>
                     </div>
 
@@ -114,10 +125,12 @@ export function CurrentVsTargetCard({
                     </div>
 
                     <span className="text-foreground hidden text-end text-xs font-semibold tabular-nums md:block">
-                      {current.toFixed(1)}%
+                      {numbers.formatPercent(current / 100, { digits: 1 })}
                     </span>
                     <span className="text-muted-foreground hidden text-end text-xs font-medium tabular-nums md:block">
-                      {formatTargetBps(row.targetBps)}%
+                      {numbers.formatPercent(row.targetBps / 10000, {
+                        digits: Number.isInteger(row.targetBps / 100) ? 0 : 1,
+                      })}
                     </span>
                     <span
                       className={cn(
@@ -125,17 +138,23 @@ export function CurrentVsTargetCard({
                         driftColor(row),
                       )}
                     >
-                      {formatPp(row.driftBps)}
+                      {formatPp(row.driftBps, numbers)}
                     </span>
 
                     <div className="text-muted-foreground text-2xs col-span-2 flex justify-between tabular-nums md:hidden">
                       <span>
                         {t("allocation:vsTarget.current")}{" "}
-                        <span className="text-foreground">{current.toFixed(1)}%</span>
+                        <span className="text-foreground">
+                          {numbers.formatPercent(current / 100, { digits: 1 })}
+                        </span>
                       </span>
                       <span>
                         {t("allocation:vsTarget.target")}{" "}
-                        <span className="text-foreground">{formatTargetBps(row.targetBps)}%</span>
+                        <span className="text-foreground">
+                          {numbers.formatPercent(row.targetBps / 10000, {
+                            digits: Number.isInteger(row.targetBps / 100) ? 0 : 1,
+                          })}
+                        </span>
                       </span>
                     </div>
                   </div>

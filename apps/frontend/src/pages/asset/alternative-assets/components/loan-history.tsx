@@ -18,7 +18,8 @@ import {
 import type { AlternativeAssetHolding, Quote } from "@/lib/types";
 import type { LoanCalculation } from "@/adapters/shared/alternative-assets";
 import { cn } from "@/lib/utils";
-import { canRenewLoan } from "../lib/loan-events";
+import { canRenewLoan, readActiveLoanProjection } from "../lib/loan-events";
+import { loanBalanceUserNote } from "../lib/loan-balance";
 import {
   buildLoanLedger,
   collapsePaymentRuns,
@@ -210,11 +211,14 @@ function LoanLedger({ holding, calculation, quotes, actions, onEditDetails }: Lo
                 : "asset:loanOverview.event_balance_correction",
           ),
           detail:
-            entry.adjustment != null && entry.adjustment !== 0
-              ? t("asset:loanInterest.adjustment", { amount: moneyText(entry.adjustment) })
-              : entry.quote.notes && !entry.quote.notes.startsWith("loan_")
-                ? entry.quote.notes
+            [
+              entry.adjustment != null && entry.adjustment !== 0
+                ? t("asset:loanInterest.adjustment", { amount: moneyText(entry.adjustment) })
                 : undefined,
+              loanBalanceUserNote(entry.quote.notes),
+            ]
+              .filter(Boolean)
+              .join(" · ") || undefined,
         };
       case "event": {
         const { event } = entry;
@@ -334,6 +338,11 @@ function LoanLedger({ holding, calculation, quotes, actions, onEditDetails }: Lo
               <DropdownMenuItem onClick={actions.extraPayment}>
                 {t("asset:loanActions.extra_repayment")}
               </DropdownMenuItem>
+              {readActiveLoanProjection(metadata) && (
+                <DropdownMenuItem onClick={actions.changeRate}>
+                  {t("asset:loanActions.change_rate")}
+                </DropdownMenuItem>
+              )}
               {canRenewLoan(metadata) && (
                 <DropdownMenuItem onClick={actions.renew}>
                   {t(
@@ -458,6 +467,7 @@ function LoanLedger({ holding, calculation, quotes, actions, onEditDetails }: Lo
                     );
                   const { icon, label, badge, detail, amount } = describe(item);
                   const onEdit = edit(item);
+                  const isBalance = item.kind === "balance";
                   const identity =
                     "index" in item
                       ? item.index
@@ -472,6 +482,8 @@ function LoanLedger({ holding, calculation, quotes, actions, onEditDetails }: Lo
                       className={cn(
                         ROW_GRID,
                         "border-t py-2.5",
+                        isBalance &&
+                          "grid-cols-[4.5rem_minmax(0,1fr)_2rem] gap-x-2 sm:grid-cols-[5.5rem_minmax(0,1fr)_max-content_2rem]",
                         item.kind !== "payment" && "bg-muted/20",
                       )}
                     >
@@ -497,7 +509,7 @@ function LoanLedger({ holding, calculation, quotes, actions, onEditDetails }: Lo
                           </span>
                         )}
                       </span>
-                      <span className="text-end tabular-nums">{amount}</span>
+                      {!isBalance && <span className="text-end tabular-nums">{amount}</span>}
                       <span className="hidden text-end tabular-nums sm:block">
                         {item.balance != null && money(item.balance)}
                       </span>

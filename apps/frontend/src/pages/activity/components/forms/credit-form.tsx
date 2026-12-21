@@ -1,5 +1,7 @@
 import { useSettings } from "@/hooks/use-settings";
 import { ActivityType } from "@/lib/constants";
+import { cryptoMoneyDecimals } from "@/lib/currency-decimals";
+import { invalidTypeError, requiredError } from "@/lib/zod-errors";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { Button } from "@wealthfolio/ui/components/ui/button";
 import { Icons } from "@wealthfolio/ui/components/ui/icons";
@@ -16,6 +18,7 @@ import {
   createValidatedSubmit,
   DatePicker,
   FormSection,
+  DescriptionInput,
   NotesInput,
   type AccountSelectOption,
 } from "./fields";
@@ -30,23 +33,27 @@ export const createCreditFormSchema = (t?: TFunction) =>
       .string()
       .min(1, { message: msg(t, "activity:form.err_select_account", "Please select an account.") }),
     activityDate: z.date({
-      required_error: msg(t, "activity:form.err_select_date", "Please select a date."),
+      error: requiredError(msg(t, "activity:form.err_select_date", "Please select a date.")),
     }),
     amount: z.coerce
       .number({
-        required_error: msg(t, "activity:form.err_enter_amount", "Please enter an amount."),
-        invalid_type_error: msg(t, "activity:form.err_amount_number", "Amount must be a number."),
+        error: invalidTypeError(
+          msg(t, "activity:form.err_amount_number", "Amount must be a number."),
+        ),
       })
       .min(0, {
         message: msg(t, "activity:form.err_amount_non_negative", "Amount must be non-negative."),
       }),
     comment: z.string().optional().nullable(),
+    description: z.string().optional(),
     currency: z
-      .string()
+      .string({ error: msg(t, "activity:form.err_currency_required", "Currency is required.") })
       .min(1, { message: msg(t, "activity:form.err_currency_required", "Currency is required.") }),
     fxRate: z.coerce
       .number({
-        invalid_type_error: msg(t, "activity:form.err_fxrate_number", "FX Rate must be a number."),
+        error: invalidTypeError(
+          msg(t, "activity:form.err_fxrate_number", "FX Rate must be a number."),
+        ),
       })
       .positive({
         message: msg(t, "activity:form.err_fxrate_positive", "FX Rate must be positive."),
@@ -111,6 +118,7 @@ export function CreditForm({
     [accounts, accountId],
   );
   const accountCurrency = selectedAccount?.currency;
+  const moneyDecimals = cryptoMoneyDecimals(selectedAccount?.accountType);
 
   const handleSubmit = createValidatedSubmit(form, async (data) => {
     await onSubmit(data);
@@ -125,7 +133,12 @@ export function CreditForm({
         </FormSection>
 
         <FormSection title={t("activity:form.section_amount")}>
-          <AmountInput name="amount" label={t("activity:form.label_amount")} currency={currency} />
+          <AmountInput
+            name="amount"
+            label={t("activity:form.label_amount")}
+            currency={currency}
+            maxDecimalPlaces={moneyDecimals}
+          />
         </FormSection>
 
         <AdvancedOptionsSection
@@ -138,6 +151,7 @@ export function CreditForm({
           accountCurrency={accountCurrency}
           baseCurrency={baseCurrency}
         >
+          <DescriptionInput />
           <NotesInput
             name="comment"
             label={t("activity:form.label_notes")}

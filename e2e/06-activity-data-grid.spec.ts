@@ -1,10 +1,17 @@
-import { expect, Page, test } from "@playwright/test";
-import { BASE_URL, gotoActivities, loginIfNeeded } from "./helpers";
+import { expect, Page, test } from "./fixtures";
+import { createAccount, deposit, uniqueName } from "./api";
+import { BASE_URL, loginIfNeeded } from "./helpers";
 
 test.describe.configure({ mode: "serial" });
 
+const ACCOUNT_NAME = uniqueName("Data Grid");
+const ACCOUNT_CURRENCY = "USD";
+const SEEDED_ROWS = 5;
+
 test.describe("Activity Data Grid Inline Editing", () => {
   let page: Page;
+  // The grid is scoped to this spec's account, so it edits and deletes only its own rows.
+  let activitiesUrl: string;
 
   test.beforeAll(async ({ browser }) => {
     page = await browser.newPage();
@@ -14,14 +21,21 @@ test.describe("Activity Data Grid Inline Editing", () => {
     await page.close();
   });
 
-  test("1. Setup: login and navigate to activities", async () => {
+  test("1. Setup: login and seed activities", async () => {
     test.setTimeout(180000);
     await loginIfNeeded(page);
-    await gotoActivities(page);
+    const account = await createAccount(page, { name: ACCOUNT_NAME, currency: ACCOUNT_CURRENCY });
+    for (let daysAgo = 1; daysAgo <= SEEDED_ROWS; daysAgo++) {
+      const date = new Date();
+      date.setDate(date.getDate() - daysAgo);
+      await deposit(page, account.id, 100 * daysAgo, ACCOUNT_CURRENCY, date.toISOString());
+    }
+    activitiesUrl = `${BASE_URL}/activities?account=${account.id}`;
   });
 
   test("2. Grid loads: switch to edit mode, verify rows", async () => {
-    await gotoActivities(page);
+    await page.goto(activitiesUrl, { waitUntil: "domcontentloaded" });
+    await expect(page.getByTestId("add-activities-button")).toBeVisible({ timeout: 10000 });
     await page.waitForTimeout(1000);
 
     // Switch to data grid (Edit mode)
@@ -34,17 +48,16 @@ test.describe("Activity Data Grid Inline Editing", () => {
     const gridEl = page.locator('[data-slot="grid"]');
     await expect(gridEl).toBeVisible({ timeout: 10000 });
 
-    // At least 5 data rows (from spec 02 which created 19 activities)
+    // Exactly the rows this spec seeded in its own account
     const dataRows = page.locator('[data-slot="grid-row"]');
-    const rowCount = await dataRows.count();
-    expect(rowCount).toBeGreaterThanOrEqual(5);
+    await expect(dataRows).toHaveCount(SEEDED_ROWS, { timeout: 10000 });
 
     // Save/Cancel buttons should NOT be visible initially (no unsaved changes)
     await expect(page.getByRole("button", { name: "Save changes" })).not.toBeVisible();
   });
 
   test("3. Inline edit comment: dirty state and Save appears", async () => {
-    await page.goto(`${BASE_URL}/activities`, { waitUntil: "domcontentloaded" });
+    await page.goto(activitiesUrl, { waitUntil: "domcontentloaded" });
     await page.waitForTimeout(1000);
 
     // Switch to edit mode
@@ -73,7 +86,7 @@ test.describe("Activity Data Grid Inline Editing", () => {
   });
 
   test("4. Save edits: pending changes clear after save", async () => {
-    await page.goto(`${BASE_URL}/activities`, { waitUntil: "domcontentloaded" });
+    await page.goto(activitiesUrl, { waitUntil: "domcontentloaded" });
     await page.waitForTimeout(1000);
 
     // Switch to edit mode
@@ -104,7 +117,7 @@ test.describe("Activity Data Grid Inline Editing", () => {
   });
 
   test("5. Discard changes: Cancel reverts edits", async () => {
-    await page.goto(`${BASE_URL}/activities`, { waitUntil: "domcontentloaded" });
+    await page.goto(activitiesUrl, { waitUntil: "domcontentloaded" });
     await page.waitForTimeout(1000);
 
     // Switch to edit mode
@@ -136,7 +149,7 @@ test.describe("Activity Data Grid Inline Editing", () => {
   });
 
   test("6. Delete row: select row and delete", async () => {
-    await page.goto(`${BASE_URL}/activities`, { waitUntil: "domcontentloaded" });
+    await page.goto(activitiesUrl, { waitUntil: "domcontentloaded" });
     await page.waitForTimeout(1000);
 
     // Switch to edit mode
@@ -144,8 +157,7 @@ test.describe("Activity Data Grid Inline Editing", () => {
     await page.waitForTimeout(1000);
 
     const dataRows = page.locator('[data-slot="grid-row"]');
-    const initialCount = await dataRows.count();
-    expect(initialCount).toBeGreaterThan(0);
+    await expect(dataRows).toHaveCount(SEEDED_ROWS, { timeout: 10000 });
 
     // Select the first row via its "Select row" checkbox
     const firstRowCheckbox = dataRows.first().getByRole("checkbox", { name: "Select row" });
@@ -167,5 +179,69 @@ test.describe("Activity Data Grid Inline Editing", () => {
     await saveBtn.click();
 
     await expect(page.getByText(/pending change/i)).not.toBeVisible({ timeout: 10000 });
+    await expect(dataRows).toHaveCount(SEEDED_ROWS - 1, { timeout: 10000 });
+  });
+
+  // The grid shows from 1024px, where the small-screen layout rules still apply. The
+  // view and edit options show from the same width, and the chosen mode outlasts a resize.
+  test("7. At 1024px, cells sit under their headers and the grid scrolls sideways", async () => {
+    const viewport = page.viewportSize();
+    const options = [
+      page.getByTitle("View mode", { exact: true }),
+      page.getByTitle("Edit mode", { exact: true }),
+    ];
+    try {
+      for (const url of [activitiesUrl, `${activitiesUrl}&dir=rtl`]) {
+        await page.setViewportSize({ width: 1023, height: 768 });
+        await page.goto(url, { waitUntil: "domcontentloaded" });
+        await expect(page.locator("html")).toHaveAttribute(
+          "dir",
+          url.includes("dir=rtl") ? "rtl" : "ltr",
+        );
+        const grid = page.locator('[data-slot="grid"]');
+        await expect(page.getByPlaceholder("Search...")).toBeVisible({ timeout: 10000 });
+        for (const option of options) await expect(option, url).toBeHidden();
+
+        await page.setViewportSize({ width: 1024, height: 768 });
+        for (const option of options) await expect(option, url).toBeVisible({ timeout: 10000 });
+        if (!(await grid.isVisible())) await page.getByTestId("edit-mode-toggle").click();
+        await expect(page.locator('[data-slot="grid-row"]')).toHaveCount(SEEDED_ROWS - 1, {
+          timeout: 10000,
+        });
+
+        const layout = await grid.evaluate((el) => {
+          const edges = (cells: Element[]) =>
+            cells.map((cell) => Math.round(cell.getBoundingClientRect().left));
+          const headers = edges([...el.querySelectorAll('[role="columnheader"]')]);
+          const rows = [...el.querySelectorAll('[data-slot="grid-row"]')].map((row) =>
+            edges([...row.querySelectorAll('[role="gridcell"]')]),
+          );
+          return { headers, rows };
+        });
+        for (const row of layout.rows) expect(row, url).toEqual(layout.headers);
+
+        // A wheel turned sideways over the grid moves it: right to left scrolls negative.
+        const box = await grid.boundingBox();
+        expect(box, url).not.toBeNull();
+        await page.mouse.move(box!.x + box!.width / 2, box!.y + box!.height / 2);
+        await page.mouse.wheel(url.includes("dir=rtl") ? -400 : 400, 0);
+        await expect
+          .poll(() => grid.evaluate((el) => Math.abs(el.scrollLeft)), { message: url })
+          .toBeGreaterThan(0);
+
+        // Below 1024 the list replaces the grid and neither option shows; back at 1024
+        // the grid returns without choosing Edit again.
+        await page.setViewportSize({ width: 1023, height: 768 });
+        await expect(grid, url).toBeHidden();
+        for (const option of options) await expect(option, url).toBeHidden();
+        await page.setViewportSize({ width: 1024, height: 768 });
+        for (const option of options) await expect(option, url).toBeVisible({ timeout: 10000 });
+        await expect(page.locator('[data-slot="grid-row"]')).toHaveCount(SEEDED_ROWS - 1, {
+          timeout: 10000,
+        });
+      }
+    } finally {
+      if (viewport) await page.setViewportSize(viewport);
+    }
   });
 });

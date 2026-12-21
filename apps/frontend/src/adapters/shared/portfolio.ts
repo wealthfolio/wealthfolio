@@ -2,6 +2,7 @@
 import type {
   AccountScope,
   Holding,
+  HoldingsListResponse,
   AllocationHoldings,
   IncomeSummary,
   AccountValuation,
@@ -11,6 +12,7 @@ import type {
   PerformanceSummaryScope,
   PerformanceResult,
   PortfolioAllocations,
+  RealizedSales,
   SimplePerformanceResult,
   HoldingsSnapshotInput,
   ImportHoldingsCsvResult,
@@ -36,8 +38,8 @@ export const getHoldings = async (filter: AccountScope): Promise<Holding[]> => {
 export const getHoldingsList = async (
   filter: AccountScope,
   options: { includeClosed?: boolean } = {},
-): Promise<Holding[]> => {
-  return invoke<Holding[]>("get_holdings_list", {
+): Promise<HoldingsListResponse> => {
+  return invoke<HoldingsListResponse>("get_holdings_list", {
     filter,
     ...(options.includeClosed ? { includeClosed: true } : {}),
   });
@@ -90,12 +92,14 @@ export const calculatePerformanceHistory = async (
   endDate: string | undefined,
   trackingMode?: "HOLDINGS" | "TRANSACTIONS",
   filter?: AccountScope,
+  reportingCurrency?: "account",
 ): Promise<PerformanceResult> => {
   const args: Record<string, unknown> = { itemType, itemId };
   if (startDate) args.startDate = startDate;
   if (endDate) args.endDate = endDate;
   if (trackingMode) args.trackingMode = trackingMode;
   if (filter) args.filter = filter;
+  if (reportingCurrency) args.reportingCurrency = reportingCurrency;
   const response = await invoke<PerformanceResult>("calculate_performance_history", args);
 
   if (typeof response === "string" || !response || Object.keys(response).length === 0) {
@@ -108,6 +112,7 @@ export const calculatePerformanceHistory = async (
 };
 
 interface CalculatePerformanceSummaryArgs {
+  reportingCurrency?: "account";
   itemType: "account" | "symbol";
   itemId: string;
   startDate?: string | null;
@@ -125,6 +130,7 @@ export const calculatePerformanceSummary = async ({
   trackingMode,
   filter,
   profile,
+  reportingCurrency,
 }: CalculatePerformanceSummaryArgs): Promise<PerformanceResult> => {
   const args: Record<string, unknown> = {
     itemType,
@@ -142,6 +148,7 @@ export const calculatePerformanceSummary = async ({
   if (filter) {
     args.filter = filter;
   }
+  if (reportingCurrency) args.reportingCurrency = reportingCurrency;
   if (profile) {
     args.profile = profile;
   }
@@ -149,18 +156,21 @@ export const calculatePerformanceSummary = async ({
   const response = await invoke<PerformanceResult>("calculate_performance_summary", args);
 
   if (!response || typeof response !== "object" || !response.scope?.id) {
-    logger.error(
-      `Invalid data received from calculate_performance_summary. Response: ${JSON.stringify(response)}`,
-    );
+    // The response can hold portfolio values; keep them out of the log.
+    logger.error("Invalid data received from calculate_performance_summary: missing scope id.");
     throw new Error("Received invalid performance summary data from backend.");
   }
 
   return response;
 };
 
-export const performanceSummaryScopeKey = (accountIds: string[]): string => {
+export const performanceSummaryScopeKey = (
+  accountIds: string[],
+  reportingCurrency?: PerformanceSummaryScope["reportingCurrency"],
+): string => {
   const sortedAccountIds = [...new Set(accountIds)].sort();
-  return `accounts:${sortedAccountIds.join(",")}`;
+  const key = `accounts:${sortedAccountIds.join(",")}`;
+  return reportingCurrency === "account" ? `${key}|account` : key;
 };
 
 export const calculatePerformanceSummaries = async (
@@ -180,6 +190,15 @@ export const calculatePerformanceSummaries = async (
   return invoke<PerformanceSummaryMap>("get_performance_summaries", args);
 };
 
+/** The sales in a scope after `startDate` up to and including `endDate`. */
+export const getRealizedSales = async (
+  filter: AccountScope,
+  startDate?: string | null,
+  endDate?: string | null,
+): Promise<RealizedSales> => {
+  return invoke<RealizedSales>("get_realized_sales", { filter, startDate, endDate });
+};
+
 export const calculateAccountsSimplePerformance = async (
   accountIds: string[],
 ): Promise<SimplePerformanceResult[]> => {
@@ -192,8 +211,25 @@ export const getHolding = async (accountId: string, assetId: string): Promise<Ho
   return invoke<Holding | null>("get_holding", { accountId, assetId });
 };
 
+/**
+ * Every account's current holdings of an asset, for actions that record
+ * activities (option expiry). Rejects while any account is calculating: its
+ * last holdings may not reflect a recent trade.
+ */
 export const getAssetHoldings = async (assetId: string): Promise<Holding[]> => {
-  return invoke<Holding[]>("get_asset_holdings", { assetId });
+  const scope = await getAssetHoldingsScope(assetId);
+  if (scope.incompleteAccounts.length > 0) throw new Error("Holdings scope is incomplete");
+  return scope.holdings;
+};
+
+export const getAssetHoldingsScope = async (
+  assetId: string,
+  filter?: AccountScope,
+): Promise<HoldingsListResponse> => {
+  return invoke<HoldingsListResponse>("get_asset_holdings", {
+    assetId,
+    ...(filter ? { filter } : {}),
+  });
 };
 
 export const getAssetLots = async (

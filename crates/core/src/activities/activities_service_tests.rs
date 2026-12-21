@@ -3,12 +3,15 @@ pub(crate) mod tests {
     use crate::accounts::{Account, AccountServiceTrait, AccountUpdate, NewAccount};
     use crate::activities::activities_model::*;
     use crate::activities::{
-        ActivityRepositoryTrait, ActivityService, ActivityServiceTrait, ImportRun,
-        ImportRunRepositoryTrait, ImportRunStatus, TransferLinkState, ACTIVITY_TYPE_ADJUSTMENT,
+        ActivityCharge, ActivityChargeCategory, ActivityRepositoryTrait, ActivityService,
+        ActivityServiceTrait, ImportRun, ImportRunRepositoryTrait, ImportRunStatus,
+        TransferLinkState, TransferPairResolution, ACTIVITY_TYPE_ADJUSTMENT, ACTIVITY_TYPE_CREDIT,
+        ACTIVITY_TYPE_DEPOSIT, ACTIVITY_TYPE_TRANSFER_IN, ACTIVITY_TYPE_TRANSFER_OUT,
+        ACTIVITY_TYPE_WITHDRAWAL,
     };
     use crate::assets::{
-        normalize_quote_ccy_code, parse_crypto_pair_symbol, parse_symbol_with_exchange_suffix,
-        resolve_import_quote_ccy_precedence, Asset, AssetKind,
+        canonicalize_market_identity, normalize_quote_ccy_code, parse_crypto_pair_symbol,
+        parse_symbol_with_exchange_suffix, resolve_import_quote_ccy_precedence, Asset, AssetKind,
         AssetResolutionInput as ImportAssetResolutionInput, AssetResolutionOutput,
         AssetServiceTrait, InstrumentType, NewAsset, ProviderProfile, QuoteCcyResolutionSource,
         QuoteMode, UpdateAssetProfile,
@@ -104,11 +107,25 @@ pub(crate) mod tests {
         }
 
         fn get_non_archived_accounts(&self) -> Result<Vec<Account>> {
-            Ok(self.accounts.lock().unwrap().clone())
+            Ok(self
+                .accounts
+                .lock()
+                .unwrap()
+                .iter()
+                .filter(|account| !account.is_archived)
+                .cloned()
+                .collect())
         }
 
         fn get_active_non_archived_accounts(&self) -> Result<Vec<Account>> {
-            Ok(self.accounts.lock().unwrap().clone())
+            Ok(self
+                .accounts
+                .lock()
+                .unwrap()
+                .iter()
+                .filter(|account| account.is_active && !account.is_archived)
+                .cloned()
+                .collect())
         }
 
         fn get_base_currency(&self) -> Option<String> {
@@ -121,7 +138,9 @@ pub(crate) mod tests {
     struct MockAssetService {
         assets: Arc<Mutex<Vec<Asset>>>,
         get_asset_by_id_error: Arc<Mutex<Option<String>>>,
+        get_assets_error: Arc<Mutex<Option<String>>>,
         resolve_import_asset_input_batches: Arc<Mutex<Vec<Vec<ImportAssetResolutionInput>>>>,
+        ensure_asset_input_batches: Arc<Mutex<Vec<Vec<crate::assets::AssetSpec>>>>,
     }
 
     impl MockAssetService {
@@ -129,7 +148,9 @@ pub(crate) mod tests {
             Self {
                 assets: Arc::new(Mutex::new(Vec::new())),
                 get_asset_by_id_error: Arc::new(Mutex::new(None)),
+                get_assets_error: Arc::new(Mutex::new(None)),
                 resolve_import_asset_input_batches: Arc::new(Mutex::new(Vec::new())),
+                ensure_asset_input_batches: Arc::new(Mutex::new(Vec::new())),
             }
         }
 
@@ -152,6 +173,9 @@ pub(crate) mod tests {
     #[async_trait]
     impl AssetServiceTrait for MockAssetService {
         fn get_assets(&self) -> Result<Vec<Asset>> {
+            if let Some(message) = self.get_assets_error.lock().unwrap().clone() {
+                return Err(Error::Unexpected(message));
+            }
             Ok(self.assets.lock().unwrap().clone())
         }
 
@@ -208,10 +232,37 @@ pub(crate) mod tests {
             }
             // Mirror the real service: a missing asset is created minimally,
             // with the kind the activity resolved.
-            let mut created =
-                create_test_asset(asset_id, context_currency.as_deref().unwrap_or("USD"));
-            if let Some(kind) = metadata.and_then(|metadata| metadata.kind) {
-                created.kind = kind;
+            let requested_quote_ccy = metadata.as_ref().and_then(|metadata| {
+                normalize_quote_ccy_code(metadata.requested_quote_ccy.as_deref())
+            });
+            let mut created = create_test_asset(
+                asset_id,
+                requested_quote_ccy
+                    .as_deref()
+                    .or(context_currency.as_deref())
+                    .unwrap_or("USD"),
+            );
+            if let Some(metadata) = metadata {
+                if let Some(kind) = metadata.kind {
+                    created.kind = kind;
+                }
+                let canonical = canonicalize_market_identity(
+                    metadata.instrument_type.clone(),
+                    metadata
+                        .instrument_symbol
+                        .as_deref()
+                        .or(metadata.display_code.as_deref()),
+                    metadata.instrument_exchange_mic.as_deref(),
+                    Some(&created.quote_ccy),
+                );
+                created.instrument_type = metadata.instrument_type;
+                created.instrument_symbol = canonical.instrument_symbol;
+                created.instrument_exchange_mic = canonical
+                    .instrument_exchange_mic
+                    .or(metadata.instrument_exchange_mic);
+                created.display_code = canonical.display_code.or(metadata.display_code);
+                created.quote_ccy = canonical.quote_ccy.unwrap_or(created.quote_ccy);
+                created.metadata = metadata.asset_metadata;
             }
             self.assets.lock().unwrap().push(created.clone());
             Ok(created)
@@ -243,6 +294,10 @@ pub(crate) mod tests {
             mut specs: Vec<crate::assets::AssetSpec>,
             _activity_repository: &dyn crate::activities::ActivityRepositoryTrait,
         ) -> Result<crate::assets::EnsureAssetsResult> {
+            self.ensure_asset_input_batches
+                .lock()
+                .unwrap()
+                .push(specs.clone());
             let mut result = crate::assets::EnsureAssetsResult::default();
             let mut assets = self.assets.lock().unwrap();
 
@@ -286,10 +341,16 @@ pub(crate) mod tests {
                     .clone()
                     .or_else(|| spec.instrument_symbol.clone())
                     .unwrap_or_else(|| "CREATED".to_string());
+                // Preserve existing test IDs; distinct assets still need unique IDs.
+                let mut id = format!("created-{}", symbol);
+                if assets.iter().any(|asset| asset.id == id) {
+                    id = uuid::Uuid::new_v4().to_string();
+                }
                 let created = Asset {
-                    id: format!("created-{}", symbol),
+                    id,
                     display_code: Some(symbol.clone()),
                     instrument_symbol: spec.instrument_symbol.clone(),
+                    instrument_exchange_mic: spec.instrument_exchange_mic.clone(),
                     quote_ccy: spec.quote_ccy.clone(),
                     kind: spec.kind,
                     instrument_type: spec.instrument_type,
@@ -338,6 +399,24 @@ pub(crate) mod tests {
                             "Berkshire Hathaway Inc.".to_string(),
                             "BRK-B".to_string(),
                         ))
+                    } else if source_symbol.eq_ignore_ascii_case("OAA1") {
+                        // The only listings a search finds are German ones of an
+                        // unrelated company, as Yahoo returns for this ticker.
+                        Some((
+                            "OAA1".to_string(),
+                            "XSTU".to_string(),
+                            "EUR".to_string(),
+                            "Power Metals Corp.".to_string(),
+                            "OAA1.SG".to_string(),
+                        ))
+                    } else if source_symbol.eq_ignore_ascii_case("ENB") {
+                        Some((
+                            "ENB".to_string(),
+                            "XNYS".to_string(),
+                            "USD".to_string(),
+                            "Enbridge Inc.".to_string(),
+                            "ENB".to_string(),
+                        ))
                     } else if source_symbol.eq_ignore_ascii_case("VOD.L") {
                         Some((
                             "VOD".to_string(),
@@ -354,6 +433,20 @@ pub(crate) mod tests {
                             .as_ref()
                             .map(|(_, mic, _, _, _)| mic.clone());
                     }
+                    // AMFI's scheme 120505 resolves as the real resolver does: no
+                    // exchange, and identified by AMFI's own scheme code.
+                    let provider_id = if source_symbol == "120505" {
+                        Some("AMFI".to_string())
+                    } else {
+                        provider_resolution.as_ref().map(|_| "YAHOO".to_string())
+                    };
+                    let provider_symbol = if source_symbol == "120505" {
+                        Some(source_symbol.clone())
+                    } else {
+                        provider_resolution
+                            .as_ref()
+                            .map(|(_, _, _, _, symbol)| symbol.clone())
+                    };
 
                     let mut instrument_type = input.instrument_type.clone().or_else(|| {
                         if parse_crypto_pair_symbol(base_symbol).is_some()
@@ -467,21 +560,30 @@ pub(crate) mod tests {
                         .as_deref()
                         .and_then(wealthfolio_market_data::mic_to_currency)
                         .map(str::to_string);
+                    // As in the real resolver, the activity's currency names the
+                    // listing only when the row also names a venue.
+                    let has_market_hint = input.exchange_mic.is_some() || suffix_mic.is_some();
                     let activity_quote_ccy = input
                         .activity_currency
                         .clone()
-                        .filter(|currency| !currency.trim().is_empty());
+                        .filter(|currency| has_market_hint && !currency.trim().is_empty());
+                    // The last resort is still the activity's currency.
+                    let terminal_currency = input
+                        .activity_currency
+                        .clone()
+                        .filter(|currency| !currency.trim().is_empty())
+                        .unwrap_or_else(|| input.account_currency.clone());
                     let (quote_ccy, quote_ccy_source) = resolve_import_quote_ccy_precedence(
                         explicit_quote_ccy.as_deref().or(pair_quote.as_deref()),
                         existing_quote_ccy.as_deref(),
                         activity_quote_ccy.as_deref(),
                         provider_quote_ccy.as_deref(),
                         mic_quote_ccy.as_deref(),
-                        Some(input.account_currency.as_str()),
+                        Some(terminal_currency.as_str()),
                     )
                     .unwrap_or_else(|| {
                         (
-                            input.account_currency.clone(),
+                            terminal_currency.clone(),
                             QuoteCcyResolutionSource::TerminalFallback,
                         )
                     });
@@ -525,17 +627,18 @@ pub(crate) mod tests {
                         quote_mode,
                         quote_ccy: quote_ccy.clone(),
                         instrument_type: instrument_type.clone(),
+                        instrument_type_label: None,
                         instrument_symbol: Some(canonical_symbol.clone()),
                         instrument_exchange_mic: exchange_mic.clone(),
                         provider_config: None,
-                        provider_id: provider_resolution.as_ref().map(|_| "YAHOO".to_string()),
-                        provider_symbol: provider_resolution
-                            .as_ref()
-                            .map(|(_, _, _, _, symbol)| symbol.clone()),
+                        provider_id: provider_id.clone(),
+                        provider_symbol: provider_symbol.clone(),
                         notes: None,
                         metadata: None,
                     });
 
+                    let resolves_without_exchange =
+                        source_symbol == "120505" && existing_asset_id.is_none();
                     AssetResolutionOutput {
                         key: input.key,
                         source_symbol,
@@ -545,12 +648,11 @@ pub(crate) mod tests {
                         quote_ccy_source: Some(quote_ccy_source),
                         instrument_type,
                         kind: Some(kind),
-                        provider_id: provider_resolution.as_ref().map(|_| "YAHOO".to_string()),
-                        provider_symbol: provider_resolution
-                            .as_ref()
-                            .map(|(_, _, _, _, symbol)| symbol.clone()),
+                        provider_id: provider_id.clone(),
+                        provider_symbol: provider_symbol.clone(),
                         provider_config: None,
                         review_symbol,
+                        resolves_without_exchange,
                         existing_asset_id,
                         name,
                         draft,
@@ -1321,17 +1423,64 @@ pub(crate) mod tests {
     #[derive(Clone, Default)]
     pub(crate) struct MockActivityRepository {
         activities: Arc<Mutex<Vec<Activity>>>,
+        /// Accounts whose rows `get_activities` leaves out, as storage does.
+        archived_accounts: Arc<Mutex<HashSet<String>>>,
+        /// Writes fail as SQLite does when another writer stored the same
+        /// idempotency key after the service's duplicate check.
+        idempotency_conflict_on_write: Arc<std::sync::atomic::AtomicBool>,
+        /// When this "device" applied the description migration, as storage
+        /// reads it from Diesel's migration table.
+        description_migrated_at: Arc<Mutex<Option<DateTime<Utc>>>>,
+        /// The payee names the stored rows' sources gave, by activity.
+        imported_payees: Arc<Mutex<HashMap<String, String>>>,
+        /// User edits committed after the service read a row and before its next write.
+        notes_before_update: Arc<Mutex<HashMap<String, String>>>,
     }
 
     impl MockActivityRepository {
         fn new() -> Self {
-            Self {
-                activities: Arc::new(Mutex::new(Vec::new())),
+            Self::default()
+        }
+
+        fn apply_description_migration(&self) {
+            // Rows stored so far come strictly before this point.
+            std::thread::sleep(std::time::Duration::from_millis(2));
+            *self.description_migrated_at.lock().unwrap() = Some(Utc::now());
+            std::thread::sleep(std::time::Duration::from_millis(2));
+            // The migration copies the notes of CSV rows into the description.
+            for row in self.activities.lock().unwrap().iter_mut() {
+                if row.source_system.as_deref() == Some("CSV") && row.description.is_none() {
+                    row.description = row.notes.clone();
+                }
             }
         }
 
         fn add_activity(&self, activity: Activity) {
             self.activities.lock().unwrap().push(activity);
+        }
+
+        fn fail_writes_with_idempotency_conflict(&self) {
+            self.idempotency_conflict_on_write
+                .store(true, std::sync::atomic::Ordering::SeqCst);
+        }
+
+        fn idempotency_conflict(&self) -> Result<()> {
+            if self
+                .idempotency_conflict_on_write
+                .load(std::sync::atomic::Ordering::SeqCst)
+            {
+                return Err(Error::Database(DatabaseError::UniqueViolation(
+                    "UNIQUE constraint failed: activities.idempotency_key".to_string(),
+                )));
+            }
+            Ok(())
+        }
+
+        fn archive_account(&self, account_id: &str) {
+            self.archived_accounts
+                .lock()
+                .unwrap()
+                .insert(account_id.to_string());
         }
     }
 
@@ -1392,6 +1541,41 @@ pub(crate) mod tests {
 
     #[async_trait]
     impl ActivityRepositoryTrait for MockActivityRepository {
+        fn imported_payee_names(&self, activity_ids: &[String]) -> Result<HashMap<String, String>> {
+            let names = self.imported_payees.lock().unwrap();
+            Ok(activity_ids
+                .iter()
+                .filter_map(|id| Some((id.clone(), names.get(id)?.clone())))
+                .collect())
+        }
+
+        fn imported_before_description(&self, activity_ids: &[String]) -> Result<HashSet<String>> {
+            let Some(migrated_at) = *self.description_migrated_at.lock().unwrap() else {
+                return Ok(HashSet::new());
+            };
+            Ok(self
+                .activities
+                .lock()
+                .unwrap()
+                .iter()
+                .filter(|row| {
+                    activity_ids.contains(&row.id)
+                        && row.source_system.as_deref() == Some("CSV")
+                        && row.created_at < migrated_at
+                })
+                .map(|row| row.id.clone())
+                .collect())
+        }
+
+        fn preview_split_effect(&self, update: &ActivityUpdate) -> Result<ActivitySplitEffect> {
+            self.get_activity(&update.id)?;
+            Ok(ActivitySplitEffect {
+                activity_id: update.id.clone(),
+                removed_splits: 0,
+                has_retained_category_assignment: false,
+                fingerprint: "mock-review".into(),
+            })
+        }
         fn get_activity(&self, activity_id: &str) -> Result<Activity> {
             let activities = self.activities.lock().unwrap();
             activities
@@ -1402,7 +1586,15 @@ pub(crate) mod tests {
         }
 
         fn get_activities(&self) -> Result<Vec<Activity>> {
-            Ok(self.activities.lock().unwrap().clone())
+            let archived = self.archived_accounts.lock().unwrap();
+            Ok(self
+                .activities
+                .lock()
+                .unwrap()
+                .iter()
+                .filter(|a| !archived.contains(&a.account_id))
+                .cloned()
+                .collect())
         }
 
         fn get_activities_including_archived_accounts(&self) -> Result<Vec<Activity>> {
@@ -1444,7 +1636,6 @@ pub(crate) mod tests {
             _account_ids: &[String],
             _start_date: chrono::DateTime<chrono::Utc>,
             _end_date: chrono::DateTime<chrono::Utc>,
-            _contribution_year: Option<i32>,
         ) -> Result<Vec<crate::limits::ContributionActivity>> {
             unimplemented!()
         }
@@ -1479,6 +1670,7 @@ pub(crate) mod tests {
                 format!("test-id-{}", self.activities.lock().unwrap().len() + 1)
             });
             let activity = Activity {
+                description: crate::activities::stored_description(new_activity.description),
                 id: generated_id,
                 account_id: new_activity.account_id,
                 asset_id,
@@ -1519,6 +1711,14 @@ pub(crate) mod tests {
                 .iter_mut()
                 .find(|activity| activity.id == activity_update.id)
                 .ok_or_else(|| Error::Unexpected("Activity not found".to_string()))?;
+            if let Some(note) = self
+                .notes_before_update
+                .lock()
+                .unwrap()
+                .remove(&existing.id)
+            {
+                existing.notes = Some(note);
+            }
             let asset_id_patch = activity_update.asset.as_ref().map(|asset| asset.id.clone());
 
             existing.account_id = activity_update.account_id;
@@ -1544,7 +1744,12 @@ pub(crate) mod tests {
                 .unwrap_or(existing.needs_review);
             existing.currency = activity_update.currency;
             existing.fx_rate = activity_update.fx_rate.unwrap_or(existing.fx_rate);
-            existing.notes = activity_update.notes;
+            if let Some(notes) = activity_update.notes {
+                existing.notes = notes;
+            }
+            if let Some(description) = activity_update.description {
+                existing.description = crate::activities::stored_description(Some(description));
+            }
             // Mirror the storage repository: a patch without metadata keeps
             // the stored blob; a supplied blob replaces it.
             existing.metadata = match activity_update.metadata {
@@ -1567,10 +1772,23 @@ pub(crate) mod tests {
 
         async fn link_transfer_activities(
             &self,
-            _activity_a_id: String,
-            _activity_b_id: String,
+            activity_a_id: String,
+            activity_b_id: String,
         ) -> Result<(Activity, Activity)> {
-            unimplemented!()
+            let mut activities = self.activities.lock().unwrap();
+            let mut linked = Vec::new();
+            for activity in activities
+                .iter_mut()
+                .filter(|activity| activity.id == activity_a_id || activity.id == activity_b_id)
+            {
+                activity.source_group_id = Some(format!("link-{activity_a_id}-{activity_b_id}"));
+                linked.push(activity.clone());
+            }
+            linked.sort_by_key(|activity| activity.effective_type() != ACTIVITY_TYPE_TRANSFER_IN);
+            match <[Activity; 2]>::try_from(linked) {
+                Ok([transfer_in, transfer_out]) => Ok((transfer_in, transfer_out)),
+                Err(_) => Err(Error::Unexpected("both activities must exist".to_string())),
+            }
         }
 
         async fn unlink_transfer_activities(
@@ -1628,6 +1846,38 @@ pub(crate) mod tests {
             Ok((transfer_in, transfer_out))
         }
 
+        async fn mutate_and_link_transfer(
+            &self,
+            creates: Vec<NewActivity>,
+            updates: Vec<ActivityUpdate>,
+            activity_id: String,
+            counterpart_id: Option<String>,
+        ) -> Result<(Activity, Activity)> {
+            self.idempotency_conflict()?;
+            // Restore the snapshot on failure, like the SQLite transaction.
+            let snapshot = self.activities.lock().unwrap().clone();
+            let result = async {
+                let persisted = self
+                    .bulk_mutate_activities(creates, updates, Vec::new())
+                    .await?;
+                let counterpart_id = counterpart_id
+                    .or_else(|| {
+                        persisted
+                            .created
+                            .first()
+                            .map(|activity| activity.id.clone())
+                    })
+                    .ok_or_else(|| Error::Unexpected("New transfer leg was not returned".into()))?;
+                self.link_transfer_activities(activity_id, counterpart_id)
+                    .await
+            }
+            .await;
+            if result.is_err() {
+                *self.activities.lock().unwrap() = snapshot;
+            }
+            result
+        }
+
         async fn bulk_mutate_activities(
             &self,
             creates: Vec<NewActivity>,
@@ -1658,9 +1908,18 @@ pub(crate) mod tests {
             })
         }
 
-        async fn create_activities(&self, _activities: Vec<NewActivity>) -> Result<usize> {
+        async fn create_activities(&self, activities: Vec<NewActivity>) -> Result<usize> {
+            self.create_activities_returning(activities)
+                .await
+                .map(|rows| rows.len())
+        }
+        async fn create_activities_returning(
+            &self,
+            _activities: Vec<NewActivity>,
+        ) -> Result<Vec<Activity>> {
+            self.idempotency_conflict()?;
             let mut stored = self.activities.lock().unwrap();
-            let mut count = 0usize;
+            let mut created = Vec::new();
             for new_activity in _activities {
                 let asset_id = new_activity.get_symbol_id().map(|s| s.to_string());
                 let metadata = new_activity
@@ -1668,8 +1927,11 @@ pub(crate) mod tests {
                     .as_deref()
                     .and_then(|metadata| serde_json::from_str(metadata).ok());
                 let activity_date = parse_test_activity_datetime(&new_activity.activity_date);
-                stored.push(Activity {
-                    id: new_activity.id.unwrap_or_else(|| "test-id".to_string()),
+                let row = Activity {
+                    description: crate::activities::stored_description(new_activity.description),
+                    id: new_activity
+                        .id
+                        .unwrap_or_else(|| format!("test-id-{}", stored.len() + 1)),
                     account_id: new_activity.account_id,
                     asset_id,
                     activity_type: new_activity.activity_type,
@@ -1690,8 +1952,8 @@ pub(crate) mod tests {
                     fx_rate: new_activity.fx_rate,
                     notes: new_activity.notes,
                     metadata,
-                    source_system: None,
-                    source_record_id: None,
+                    source_system: new_activity.source_system,
+                    source_record_id: new_activity.source_record_id,
                     source_group_id: new_activity.source_group_id,
                     idempotency_key: new_activity.idempotency_key,
                     import_run_id: new_activity.import_run_id,
@@ -1699,10 +1961,11 @@ pub(crate) mod tests {
                     needs_review: new_activity.needs_review.unwrap_or(false),
                     created_at: Utc::now(),
                     updated_at: Utc::now(),
-                });
-                count += 1;
+                };
+                stored.push(row.clone());
+                created.push(row);
             }
-            Ok(count)
+            Ok(created)
         }
 
         fn get_first_activity_date(
@@ -1908,6 +2171,7 @@ pub(crate) mod tests {
 
     fn create_stored_activity(id: &str, account_id: &str, asset_id: Option<&str>) -> Activity {
         Activity {
+            description: None,
             id: id.to_string(),
             account_id: account_id.to_string(),
             asset_id: asset_id.map(|s| s.to_string()),
@@ -1953,6 +2217,7 @@ pub(crate) mod tests {
 
     fn create_transfer_activity(seed: TransferActivitySeed<'_>) -> Activity {
         Activity {
+            description: None,
             id: seed.id.to_string(),
             account_id: seed.account_id.to_string(),
             asset_id: seed.asset_id.map(str::to_string),
@@ -2034,6 +2299,9 @@ pub(crate) mod tests {
         currency: &str,
     ) -> ActivityUpdate {
         ActivityUpdate {
+            description: None,
+            unlink_transfer_pair_id: None,
+            split_review: None,
             id: id.to_string(),
             account_id: account_id.to_string(),
             asset,
@@ -2083,6 +2351,8 @@ pub(crate) mod tests {
 
         let created = activity_service
             .create_activity(NewActivity {
+                payee: None,
+                description: None,
                 id: Some("transfer-1".to_string()),
                 account_id: "acc-1".to_string(),
                 asset: Some(AssetResolutionInput {
@@ -2118,6 +2388,173 @@ pub(crate) mod tests {
             quote_service.updated_quotes().is_empty(),
             "transfer unit_price is book basis and must not be written as a quote"
         );
+    }
+
+    #[tokio::test]
+    async fn test_option_expiry_fix_moves_a_stock_expiry_onto_its_contract() {
+        // #2655: the broker sent the expiry with only the underlying stock and
+        // no units. The fix moves it onto the one contract held that day.
+        use crate::health::fixes::option_expiry::tests::held;
+        use crate::health::fixes::{
+            match_option_expiry_contracts, MatchOptionExpiryContractsPayload,
+        };
+
+        let account_service = Arc::new(MockAccountService::new());
+        let asset_service = Arc::new(MockAssetService::new());
+        let activity_repository = Arc::new(MockActivityRepository::new());
+        account_service.add_account(create_test_account("fhsa", "USD"));
+        asset_service.add_asset(create_test_asset_with_instrument(
+            "rgld",
+            "RGLD",
+            Some("XNAS"),
+            Some(InstrumentType::Equity),
+            "USD",
+        ));
+        asset_service.add_asset(create_test_asset_with_instrument(
+            "rgld-c195",
+            "RGLD260717C00195000",
+            None,
+            Some(InstrumentType::Option),
+            "USD",
+        ));
+        let at: DateTime<Utc> = "2026-07-17T21:30:00Z".parse().unwrap();
+        let mut expiry = create_stored_activity("exp", "fhsa", Some("rgld"));
+        expiry.activity_type = "ADJUSTMENT".to_string();
+        expiry.subtype = Some("OPTION_EXPIRY".to_string());
+        expiry.activity_date = at;
+        expiry.quantity = Some(dec!(0));
+        expiry.unit_price = Some(dec!(0));
+        expiry.amount = Some(dec!(0));
+        expiry.notes = Some("Option expired: RGLD".to_string());
+        expiry.needs_review = true;
+        activity_repository.add_activity(expiry);
+        let mut buy = create_stored_activity("buy", "fhsa", Some("rgld-c195"));
+        buy.activity_date = "2026-07-13T14:17:00Z".parse().unwrap();
+        buy.quantity = Some(dec!(2));
+        buy.unit_price = Some(dec!(2.5));
+        buy.amount = Some(dec!(500));
+        activity_repository.add_activity(buy);
+        // The engine over the stored rows, with the facts the coordinator gives it.
+        let project = || {
+            use crate::portfolio::coordinator::{raw_activity, raw_asset};
+            use wealthfolio_portfolio_engine::model::{Currency, Policy, RawAccount, RawFacts};
+            let raw = RawFacts {
+                policy: Policy::new(
+                    Currency::parse("USD").unwrap(),
+                    chrono_tz::UTC,
+                    NaiveDate::from_ymd_opt(2026, 7, 31).unwrap(),
+                ),
+                accounts: vec![RawAccount {
+                    id: "fhsa".to_string(),
+                    currency: "USD".to_string(),
+                    account_type: "SECURITIES".to_string(),
+                    tracking_mode: "TRANSACTIONS".to_string(),
+                    is_archived: false,
+                    cost_basis_method: None,
+                }],
+                assets: asset_service
+                    .get_assets()
+                    .unwrap()
+                    .iter()
+                    .map(raw_asset)
+                    .collect(),
+                activities: activity_repository
+                    .get_activities()
+                    .unwrap()
+                    .iter()
+                    .map(raw_activity)
+                    .collect(),
+                quotes: Vec::new(),
+                fx_rates: Vec::new(),
+                observed_snapshots: Vec::new(),
+            };
+            wealthfolio_portfolio_engine::Engine::new(raw)
+                .unwrap()
+                .project()
+                .unwrap()
+        };
+        let before = project();
+        assert!(before
+            .rejected_activities()
+            .iter()
+            .any(|id| id.as_str() == "exp"));
+        assert!(
+            before.disposals.is_empty(),
+            "the stock-keyed expiry closes nothing"
+        );
+        let activity_service = Arc::new(ActivityService::new(
+            activity_repository.clone(),
+            account_service.clone(),
+            asset_service.clone(),
+            Arc::new(MockFxService::new()),
+            Arc::new(MockQuoteService),
+        ));
+        let snapshots = Arc::new(held(&[("fhsa", "2026-07-17", &[("rgld-c195", 2)])]));
+        // The check's timezone travels in the payload; none is configured.
+        let payload = |ids: &[&str]| MatchOptionExpiryContractsPayload {
+            activity_ids: ids.iter().map(|id| id.to_string()).collect(),
+            timezone: Some("America/Toronto".to_string()),
+        };
+
+        activity_repository
+            .notes_before_update
+            .lock()
+            .unwrap()
+            .insert("exp".into(), "Reviewed expiry".into());
+        let moved = match_option_expiry_contracts(
+            activity_service.clone(),
+            account_service.clone(),
+            asset_service.clone(),
+            snapshots.clone(),
+            payload(&["exp"]),
+            None,
+        )
+        .await
+        .expect("the expiry has one matching contract");
+
+        assert_eq!(moved, 1);
+        let stored = activity_repository.get_activity("exp").unwrap();
+        assert_eq!(stored.asset_id.as_deref(), Some("rgld-c195"));
+        assert_eq!(stored.quantity, Some(dec!(2)));
+        assert_eq!(stored.subtype.as_deref(), Some("OPTION_EXPIRY"));
+        assert_eq!(stored.activity_date, at);
+        assert_eq!(stored.notes.as_deref(), Some("Reviewed expiry"));
+        assert!(!stored.needs_review);
+
+        // The engine now closes the contracts at zero proceeds: the premium
+        // paid is the realized loss.
+        let after = project();
+        assert!(after.rejected_activities().is_empty());
+        let realized: Decimal = after
+            .disposals
+            .iter()
+            .filter(|disposal| disposal.asset.as_str() == "rgld-c195")
+            .map(|disposal| {
+                assert_eq!(disposal.proceeds, Decimal::ZERO);
+                disposal.realized_pnl
+            })
+            .sum();
+        assert_eq!(realized, dec!(-500));
+        let account = &after.final_state.accounts
+            [&wealthfolio_portfolio_engine::model::AccountId::new("fhsa")];
+        let contract = account
+            .positions
+            .get(&wealthfolio_portfolio_engine::model::AssetId::new(
+                "rgld-c195",
+            ));
+        assert!(contract.is_none_or(|position| position.quantity.is_zero()));
+
+        // Applying again finds nothing left to move.
+        let again = match_option_expiry_contracts(
+            activity_service,
+            account_service,
+            asset_service,
+            snapshots,
+            payload(&["exp"]),
+            None,
+        )
+        .await;
+        assert!(again.is_err());
     }
 
     #[tokio::test]
@@ -2161,6 +2598,9 @@ pub(crate) mod tests {
 
         let updated = activity_service
             .update_activity(ActivityUpdate {
+                description: None,
+                unlink_transfer_pair_id: None,
+                split_review: None,
                 id: "activity-1".to_string(),
                 account_id: "acc-cad".to_string(),
                 asset: Some(AssetResolutionInput {
@@ -2219,6 +2659,9 @@ pub(crate) mod tests {
 
         let updated = activity_service
             .update_activity(ActivityUpdate {
+                description: None,
+                unlink_transfer_pair_id: None,
+                split_review: None,
                 id: "activity-recalc".to_string(),
                 account_id: "acc-usd".to_string(),
                 asset: Some(AssetResolutionInput {
@@ -2290,6 +2733,9 @@ pub(crate) mod tests {
 
         let updated = activity_service
             .update_activity(ActivityUpdate {
+                description: None,
+                unlink_transfer_pair_id: None,
+                split_review: None,
                 id: "activity-1".to_string(),
                 account_id: "acc-cad".to_string(),
                 asset: Some(AssetResolutionInput {
@@ -2351,6 +2797,9 @@ pub(crate) mod tests {
 
         let updated = activity_service
             .update_activity(ActivityUpdate {
+                description: None,
+                unlink_transfer_pair_id: None,
+                split_review: None,
                 id: "activity-mini".to_string(),
                 account_id: "acc-usd".to_string(),
                 asset: Some(AssetResolutionInput {
@@ -2412,6 +2861,8 @@ pub(crate) mod tests {
 
         let created = activity_service
             .create_activity(NewActivity {
+                payee: None,
+                description: None,
                 id: None,
                 account_id: "acc-cad".to_string(),
                 asset: Some(AssetResolutionInput {
@@ -2471,6 +2922,8 @@ pub(crate) mod tests {
 
         let created = activity_service
             .create_activity(NewActivity {
+                payee: None,
+                description: None,
                 id: None,
                 account_id: "acc-usd".to_string(),
                 asset: Some(AssetResolutionInput {
@@ -2537,6 +2990,9 @@ pub(crate) mod tests {
 
         let updated = activity_service
             .update_activity(ActivityUpdate {
+                description: None,
+                unlink_transfer_pair_id: None,
+                split_review: None,
                 id: "activity-swap".to_string(),
                 account_id: "acc-usd".to_string(),
                 asset: Some(AssetResolutionInput {
@@ -2596,6 +3052,9 @@ pub(crate) mod tests {
 
         let updated = activity_service
             .update_activity(ActivityUpdate {
+                description: None,
+                unlink_transfer_pair_id: None,
+                split_review: None,
                 id: "activity-tag".to_string(),
                 account_id: "acc-usd".to_string(),
                 asset: Some(AssetResolutionInput {
@@ -2658,6 +3117,9 @@ pub(crate) mod tests {
 
         let updated = activity_service
             .update_activity(ActivityUpdate {
+                description: None,
+                unlink_transfer_pair_id: None,
+                split_review: None,
                 id: "activity-meta".to_string(),
                 account_id: "acc-usd".to_string(),
                 asset: Some(AssetResolutionInput {
@@ -2723,6 +3185,8 @@ pub(crate) mod tests {
 
         let created = activity_service
             .create_activity(NewActivity {
+                payee: None,
+                description: None,
                 id: None,
                 account_id: "acc-cad".to_string(),
                 asset: Some(AssetResolutionInput {
@@ -2781,6 +3245,8 @@ pub(crate) mod tests {
 
         let created = activity_service
             .create_activity(NewActivity {
+                payee: None,
+                description: None,
                 id: None,
                 account_id: "acc-cad".to_string(),
                 asset: Some(AssetResolutionInput {
@@ -2845,6 +3311,9 @@ pub(crate) mod tests {
 
         let updated = activity_service
             .update_activity(ActivityUpdate {
+                description: None,
+                unlink_transfer_pair_id: None,
+                split_review: None,
                 id: "activity-1".to_string(),
                 account_id: "acc-usd".to_string(),
                 asset: Some(AssetResolutionInput {
@@ -3012,6 +3481,9 @@ pub(crate) mod tests {
         );
 
         let update = ActivityUpdate {
+            description: None,
+            unlink_transfer_pair_id: None,
+            split_review: None,
             id: "deposit-draft".to_string(),
             account_id: "acc-usd".to_string(),
             asset: None,
@@ -3059,6 +3531,9 @@ pub(crate) mod tests {
 
         let approved = activity_service
             .update_activity(ActivityUpdate {
+                description: None,
+                unlink_transfer_pair_id: None,
+                split_review: None,
                 id: "deposit-draft".to_string(),
                 account_id: "acc-usd".to_string(),
                 asset: None,
@@ -3111,6 +3586,9 @@ pub(crate) mod tests {
 
         let approved = activity_service
             .update_activity(ActivityUpdate {
+                description: None,
+                unlink_transfer_pair_id: None,
+                split_review: None,
                 id: "buy-custom".to_string(),
                 account_id: "acc-usd".to_string(),
                 asset: Some(AssetResolutionInput {
@@ -3162,6 +3640,9 @@ pub(crate) mod tests {
 
         let updated = activity_service
             .update_activity(ActivityUpdate {
+                description: None,
+                unlink_transfer_pair_id: None,
+                split_review: None,
                 id: "buy-edited".to_string(),
                 account_id: "acc-usd".to_string(),
                 asset: Some(AssetResolutionInput {
@@ -3209,6 +3690,8 @@ pub(crate) mod tests {
         );
 
         let mut new_activity = NewActivity {
+            payee: None,
+            description: None,
             id: Some("buy-attested".to_string()),
             account_id: "acc-usd".to_string(),
             asset: Some(AssetResolutionInput {
@@ -3275,6 +3758,8 @@ pub(crate) mod tests {
         );
 
         let mut new_activity = NewActivity {
+            payee: None,
+            description: None,
             id: Some("buy-gross-attested".to_string()),
             account_id: "acc-usd".to_string(),
             asset: Some(AssetResolutionInput {
@@ -3342,6 +3827,8 @@ pub(crate) mod tests {
         let result = activity_service
             .prepare_activities_for_sync(
                 vec![NewActivity {
+                    payee: None,
+                    description: None,
                     id: Some("sync-buy".to_string()),
                     account_id: "acc-usd".to_string(),
                     asset: Some(AssetResolutionInput {
@@ -3409,6 +3896,8 @@ pub(crate) mod tests {
             let activities = [("XTSE", "CAD"), ("XNYS", "USD")]
                 .into_iter()
                 .map(|(mic, currency)| NewActivity {
+                    payee: None,
+                    description: None,
                     id: Some(format!("buy-{mic}")),
                     account_id: account.id.clone(),
                     asset: Some(AssetResolutionInput {
@@ -3499,6 +3988,8 @@ pub(crate) mod tests {
                 Arc::new(MockQuoteService),
             );
             let activity = NewActivity {
+                payee: None,
+                description: None,
                 id: Some("bond-buy".to_string()),
                 account_id: "acc-usd".to_string(),
                 asset: Some(AssetResolutionInput {
@@ -3565,6 +4056,587 @@ pub(crate) mod tests {
         }
     }
 
+    /// Every prepared row links to `asset_id`, so a test can't pass with the
+    /// asset created but the activities left unlinked.
+    fn assert_linked_to(result: &PrepareActivitiesResult, asset_id: &str) {
+        assert!(!result.prepared.is_empty());
+        for prepared in &result.prepared {
+            assert_eq!(prepared.activity.get_symbol_id(), Some(asset_id));
+        }
+    }
+
+    fn broker_buy(account_id: &str, symbol: &str, currency: &str) -> NewActivity {
+        NewActivity {
+            payee: None,
+            description: None,
+            id: None,
+            account_id: account_id.to_string(),
+            asset: Some(AssetResolutionInput {
+                symbol: Some(symbol.to_string()),
+                ..Default::default()
+            }),
+            activity_type: "BUY".to_string(),
+            subtype: None,
+            activity_date: "2026-11-02".to_string(),
+            quantity: Some(dec!(10)),
+            unit_price: Some(dec!(25)),
+            amount: Some(dec!(250)),
+            currency: currency.to_string(),
+            fee: None,
+            tax: None,
+            status: Some(ActivityStatus::Posted),
+            notes: None,
+            fx_rate: None,
+            metadata: None,
+            needs_review: None,
+            source_system: Some("SNAPTRADE".to_string()),
+            source_record_id: None,
+            source_group_id: None,
+            idempotency_key: None,
+            import_run_id: None,
+        }
+    }
+
+    fn broker_sync_service(
+        account: &Account,
+        assets: Vec<Asset>,
+    ) -> (ActivityService, Arc<MockAssetService>) {
+        let account_service = Arc::new(MockAccountService::new());
+        account_service.add_account(account.clone());
+        let asset_service = Arc::new(MockAssetService::new());
+        for asset in assets {
+            asset_service.add_asset(asset);
+        }
+        let service = ActivityService::new(
+            Arc::new(MockActivityRepository::new()),
+            account_service,
+            asset_service.clone(),
+            Arc::new(MockFxService::new()),
+            Arc::new(MockQuoteService),
+        );
+        (service, asset_service)
+    }
+
+    fn oaa1_without_an_exchange(quote_ccy: &str) -> Asset {
+        let mut asset = create_test_asset_with_instrument(
+            "oaa1",
+            "OAA1",
+            None,
+            Some(InstrumentType::Equity),
+            quote_ccy,
+        );
+        asset.instrument_key = Some("EQUITY:OAA1".to_string());
+        asset.quote_mode = QuoteMode::Market;
+        asset
+    }
+
+    /// A ticker sync sees for the first time takes the listing the search found.
+    #[tokio::test]
+    async fn sync_files_a_new_ticker_on_the_searched_listing() {
+        let account = create_test_account("acc-usd", "USD");
+        let (service, asset_service) = broker_sync_service(&account, Vec::new());
+
+        let result = service
+            .prepare_activities_for_sync(vec![broker_buy(&account.id, "OAA1", "USD")], &account)
+            .await
+            .expect("sync preparation");
+
+        assert!(result.errors.is_empty(), "{:?}", result.errors);
+        let assets = asset_service.get_assets().unwrap();
+        assert_eq!(assets.len(), 1);
+        assert_linked_to(&result, &assets[0].id);
+        assert_eq!(
+            assets[0].instrument_key.as_deref(),
+            Some("EQUITY:OAA1@XSTU")
+        );
+    }
+
+    #[tokio::test]
+    async fn broker_activity_sync_passes_explicit_subtypes_to_new_asset_creation() {
+        use crate::activities::{BROKER_SYMBOL_METADATA_KEY, BROKER_SYMBOL_TYPE_CODE_KEY};
+        use crate::assets::BrokerInstrumentSubtype;
+
+        let account = create_test_account("acc-usd", "USD");
+        let (service, asset_service) = broker_sync_service(&account, Vec::new());
+        let cases = [
+            ("TSTETF", Some("et"), Some(BrokerInstrumentSubtype::Etf)),
+            (
+                "TSTCS",
+                Some("cs"),
+                Some(BrokerInstrumentSubtype::CommonStock),
+            ),
+            (
+                "TSTADR",
+                Some("ad"),
+                Some(BrokerInstrumentSubtype::DepositaryReceipt),
+            ),
+            (
+                "TSTCEF",
+                Some("cef"),
+                Some(BrokerInstrumentSubtype::ClosedEndFund),
+            ),
+            (
+                "TSTPF",
+                Some("ps"),
+                Some(BrokerInstrumentSubtype::PreferredStock),
+            ),
+            ("TSTUNKNOWN", Some("other"), None),
+            ("TSTUNTYPED", None, None),
+        ];
+        let mut activities = vec![broker_buy(&account.id, "TSTETF", "USD")];
+        activities.extend(cases.iter().map(|(ticker, code, _)| {
+            let mut activity = broker_buy(&account.id, ticker, "USD");
+            activity.metadata = code.map(|code| {
+                json!({ (BROKER_SYMBOL_METADATA_KEY): { (BROKER_SYMBOL_TYPE_CODE_KEY): code } })
+                    .to_string()
+            });
+            activity
+        }));
+
+        let result = service
+            .prepare_activities_for_sync(activities, &account)
+            .await
+            .unwrap();
+        assert!(result.errors.is_empty(), "{:?}", result.errors);
+        let batches = asset_service.ensure_asset_input_batches.lock().unwrap();
+        let specs = &batches[0];
+        assert_eq!(specs.len(), cases.len());
+        for (ticker, _, expected) in cases {
+            let spec = specs
+                .iter()
+                .find(|spec| spec.instrument_symbol.as_deref() == Some(ticker))
+                .unwrap();
+            assert_eq!(
+                spec.instrument_type,
+                Some(InstrumentType::Equity),
+                "{ticker}"
+            );
+            assert_eq!(spec.broker_instrument_subtype, expected, "{ticker}");
+        }
+    }
+
+    /// Once a ticker is held without an exchange, sync doesn't search for one,
+    /// whatever currency the asset or the activity is in. Clearing `OAA1` and
+    /// leaving it priced in EUR must not bring back the Stuttgart listing.
+    #[tokio::test]
+    async fn sync_keeps_a_ticker_held_without_an_exchange_off_every_listing() {
+        for (asset_ccy, activity_ccy, symbol) in [
+            ("USD", "USD", "OAA1"),
+            ("EUR", "USD", "OAA1"),
+            ("USD", "EUR", "OAA1"),
+            ("USD", "USD", "oaa1"),
+        ] {
+            let account = create_test_account("acc-fidelity", "USD");
+            let (service, asset_service) =
+                broker_sync_service(&account, vec![oaa1_without_an_exchange(asset_ccy)]);
+
+            let result = service
+                .prepare_activities_for_sync(
+                    vec![broker_buy(&account.id, symbol, activity_ccy)],
+                    &account,
+                )
+                .await
+                .expect("sync preparation");
+
+            let case = format!("{symbol} in {activity_ccy}, asset in {asset_ccy}");
+            assert!(result.errors.is_empty(), "{case}: {:?}", result.errors);
+            let assets = asset_service.get_assets().unwrap();
+            assert_eq!(assets.len(), 1, "{case}: {assets:?}");
+            assert_linked_to(&result, "oaa1");
+            assert_eq!(assets[0].instrument_exchange_mic, None, "{case}");
+            assert!(
+                asset_service
+                    .resolve_import_asset_input_batches
+                    .lock()
+                    .unwrap()
+                    .is_empty(),
+                "{case}: searched for a listing"
+            );
+        }
+    }
+
+    /// A failed read must not look like an empty portfolio: the search would
+    /// run for a ticker kept without an exchange and could file it on a listing.
+    #[tokio::test]
+    async fn sync_stops_when_the_asset_list_cannot_be_read() {
+        let account = create_test_account("acc-fidelity", "USD");
+        let (service, asset_service) =
+            broker_sync_service(&account, vec![oaa1_without_an_exchange("EUR")]);
+        *asset_service.get_assets_error.lock().unwrap() = Some("database is locked".to_string());
+
+        let result = service
+            .prepare_activities_for_sync(vec![broker_buy(&account.id, "OAA1", "USD")], &account)
+            .await;
+
+        assert!(result.is_err());
+        assert!(asset_service
+            .resolve_import_asset_input_batches
+            .lock()
+            .unwrap()
+            .is_empty());
+    }
+
+    /// A blank exchange is no exchange.
+    #[tokio::test]
+    async fn sync_treats_a_blank_exchange_as_no_exchange() {
+        let account = create_test_account("acc-fidelity", "USD");
+        let mut asset = oaa1_without_an_exchange("USD");
+        asset.instrument_exchange_mic = Some("  ".to_string());
+        let (service, asset_service) = broker_sync_service(&account, vec![asset]);
+
+        service
+            .prepare_activities_for_sync(vec![broker_buy(&account.id, "OAA1", "USD")], &account)
+            .await
+            .expect("sync preparation");
+
+        assert!(asset_service
+            .resolve_import_asset_input_batches
+            .lock()
+            .unwrap()
+            .is_empty());
+    }
+
+    /// A bare asset next to a listed one must not take over the listed holding:
+    /// its activities stay on the listing and keep their market price.
+    #[tokio::test]
+    async fn sync_keeps_activities_on_a_listing_that_has_a_bare_twin() {
+        let account = create_test_account("acc-eur", "EUR");
+        let mut listed = create_test_asset_with_instrument(
+            "oaa1-xstu",
+            "OAA1",
+            Some("XSTU"),
+            Some(InstrumentType::Equity),
+            "EUR",
+        );
+        listed.instrument_key = Some("EQUITY:OAA1@XSTU".to_string());
+        listed.quote_mode = QuoteMode::Market;
+        let (service, asset_service) =
+            broker_sync_service(&account, vec![listed, oaa1_without_an_exchange("EUR")]);
+
+        let result = service
+            .prepare_activities_for_sync(vec![broker_buy(&account.id, "OAA1", "EUR")], &account)
+            .await
+            .expect("sync preparation");
+
+        assert!(result.errors.is_empty(), "{:?}", result.errors);
+        assert_linked_to(&result, "oaa1-xstu");
+        assert_eq!(asset_service.get_assets().unwrap().len(), 2);
+    }
+
+    /// Turning automatic updates off doesn't bring the search back. `OAA1` was
+    /// filed on Stuttgart in EUR, set to manual pricing, then cleared: the next
+    /// sync must not add a second asset on that listing.
+    #[tokio::test]
+    async fn sync_keeps_a_manually_priced_ticker_held_without_an_exchange_off_every_listing() {
+        let account = create_test_account("acc-fidelity", "USD");
+        let mut manual = oaa1_without_an_exchange("EUR");
+        manual.quote_mode = QuoteMode::Manual;
+        let (service, asset_service) = broker_sync_service(&account, vec![manual]);
+
+        let result = service
+            .prepare_activities_for_sync(vec![broker_buy(&account.id, "OAA1", "USD")], &account)
+            .await
+            .expect("sync preparation");
+
+        assert!(result.errors.is_empty(), "{:?}", result.errors);
+        let assets = asset_service.get_assets().unwrap();
+        assert_eq!(assets.len(), 1, "{assets:?}");
+        assert_linked_to(&result, "oaa1");
+        assert_eq!(assets[0].instrument_exchange_mic, None);
+        assert!(
+            asset_service
+                .resolve_import_asset_input_batches
+                .lock()
+                .unwrap()
+                .is_empty(),
+            "searched for a listing"
+        );
+    }
+
+    /// An exchange the broker sends is a fact, not a guess.
+    #[tokio::test]
+    async fn sync_uses_an_exchange_the_broker_sends_for_a_ticker_held_without_one() {
+        let account = create_test_account("acc-fidelity", "USD");
+        let (service, asset_service) =
+            broker_sync_service(&account, vec![oaa1_without_an_exchange("USD")]);
+        let mut buy = broker_buy(&account.id, "OAA1", "USD");
+        buy.asset.as_mut().unwrap().exchange_mic = Some("XNAS".to_string());
+
+        let result = service
+            .prepare_activities_for_sync(vec![buy], &account)
+            .await
+            .expect("sync preparation");
+
+        assert!(result.errors.is_empty(), "{:?}", result.errors);
+        let assets = asset_service.get_assets().unwrap();
+        assert!(
+            assets
+                .iter()
+                .any(|asset| asset.instrument_key.as_deref() == Some("EQUITY:OAA1@XNAS")),
+            "{assets:?}"
+        );
+    }
+
+    /// Only a security held without an exchange settles the ticker: a crypto
+    /// asset that happens to share the code says nothing about the listing.
+    #[tokio::test]
+    async fn sync_still_searches_when_only_another_kind_of_asset_shares_the_ticker() {
+        let account = create_test_account("acc-usd", "USD");
+        let mut crypto = create_test_asset_with_instrument(
+            "oaa1-crypto",
+            "OAA1",
+            None,
+            Some(InstrumentType::Crypto),
+            "USD",
+        );
+        crypto.instrument_key = Some("CRYPTO:OAA1/USD".to_string());
+        let (service, asset_service) = broker_sync_service(&account, vec![crypto]);
+
+        let result = service
+            .prepare_activities_for_sync(vec![broker_buy(&account.id, "OAA1", "USD")], &account)
+            .await
+            .expect("sync preparation");
+
+        assert!(result.errors.is_empty(), "{:?}", result.errors);
+        let assets = asset_service.get_assets().unwrap();
+        assert!(
+            assets
+                .iter()
+                .any(|asset| asset.instrument_key.as_deref() == Some("EQUITY:OAA1@XSTU")),
+            "{assets:?}"
+        );
+    }
+
+    /// One venue decision per symbol: activities of one ticker in different
+    /// currencies land on one asset.
+    #[tokio::test]
+    async fn sync_files_a_ticker_traded_in_two_currencies_on_one_asset() {
+        let account = create_test_account("acc-cad", "CAD");
+        let (service, asset_service) = broker_sync_service(&account, Vec::new());
+
+        let result = service
+            .prepare_activities_for_sync(
+                vec![
+                    broker_buy(&account.id, "OAA1", "USD"),
+                    broker_buy(&account.id, "OAA1", "CAD"),
+                ],
+                &account,
+            )
+            .await
+            .expect("sync preparation");
+
+        assert!(result.errors.is_empty(), "{:?}", result.errors);
+        let assets = asset_service.get_assets().unwrap();
+        assert_eq!(assets.len(), 1, "{assets:?}");
+        assert_linked_to(&result, &assets[0].id);
+        assert_eq!(
+            assets[0].instrument_key.as_deref(),
+            Some("EQUITY:OAA1@XSTU")
+        );
+    }
+
+    /// An asset already filed under the searched listing keeps its activities,
+    /// so a holding is not split across two assets; the user moves it by
+    /// clearing the asset's exchange.
+    #[tokio::test]
+    async fn sync_keeps_using_an_asset_already_on_the_searched_listing() {
+        let account = create_test_account("acc-fidelity", "USD");
+        let mut existing = create_test_asset_with_instrument(
+            "oaa1-xstu",
+            "OAA1",
+            Some("XSTU"),
+            Some(InstrumentType::Equity),
+            "EUR",
+        );
+        existing.instrument_key = Some("EQUITY:OAA1@XSTU".to_string());
+        let (service, asset_service) = broker_sync_service(&account, vec![existing]);
+
+        let result = service
+            .prepare_activities_for_sync(vec![broker_buy(&account.id, "OAA1", "USD")], &account)
+            .await
+            .expect("sync preparation");
+
+        assert!(result.errors.is_empty(), "{:?}", result.errors);
+        assert_eq!(
+            result.prepared[0].activity.get_symbol_id(),
+            Some("oaa1-xstu")
+        );
+        assert_eq!(asset_service.get_assets().unwrap().len(), 1);
+    }
+
+    /// A ticker whose only stored listing is in another currency is searched,
+    /// not filed on that listing: a USD `ENB` trade belongs on the NYSE
+    /// listing, not the Toronto one the portfolio already holds.
+    #[tokio::test]
+    async fn sync_searches_a_ticker_whose_only_listing_is_in_another_currency() {
+        let account = create_test_account("acc-usd", "USD");
+        let mut toronto = create_test_asset_with_instrument(
+            "enb-xtse",
+            "ENB",
+            Some("XTSE"),
+            Some(InstrumentType::Equity),
+            "CAD",
+        );
+        toronto.instrument_key = Some("EQUITY:ENB@XTSE".to_string());
+        let (service, asset_service) = broker_sync_service(&account, vec![toronto]);
+
+        let result = service
+            .prepare_activities_for_sync(vec![broker_buy(&account.id, "ENB", "USD")], &account)
+            .await
+            .expect("sync preparation");
+
+        assert!(result.errors.is_empty(), "{:?}", result.errors);
+        let assets = asset_service.get_assets().unwrap();
+        let linked = result.prepared[0].activity.get_symbol_id().unwrap();
+        let linked = assets.iter().find(|asset| asset.id == linked).unwrap();
+        assert_eq!(linked.instrument_key.as_deref(), Some("EQUITY:ENB@XNYS"));
+    }
+
+    /// Sync never searches for an option contract, and asks no provider the
+    /// currency of one or of a ticker it already holds. An option takes the
+    /// broker's currency and the spec carries it, so creating the asset asks
+    /// nothing either; a held ticker links to its asset, which keeps its own.
+    #[tokio::test]
+    async fn sync_asks_no_provider_about_options_or_stored_tickers() {
+        let account = create_test_account("acc-usd", "USD");
+        let account_service = Arc::new(MockAccountService::new());
+        account_service.add_account(account.clone());
+        let asset_service = Arc::new(MockAssetService::new());
+        let mut listed = create_test_asset_with_instrument(
+            "oaa1-xstu",
+            "OAA1",
+            Some("XSTU"),
+            Some(InstrumentType::Equity),
+            "EUR",
+        );
+        listed.instrument_key = Some("EQUITY:OAA1@XSTU".to_string());
+        asset_service.add_asset(listed);
+        // Its quote lookup panics, so any provider call fails the test.
+        let service = ActivityService::new(
+            Arc::new(MockActivityRepository::new()),
+            account_service,
+            asset_service.clone(),
+            Arc::new(MockFxService::new()),
+            Arc::new(RecordingQuoteService::default()),
+        );
+        let mut option_buy = broker_buy(&account.id, "AAPL260116C00200000", "USD");
+        option_buy.asset.as_mut().unwrap().instrument_type = Some("OPTION".to_string());
+        option_buy.amount = Some(dec!(25000));
+        // An OCC ticker is an option even when the broker names no type.
+        let mut untyped_option_buy = broker_buy(&account.id, "MSFT260116P00300000", "USD");
+        untyped_option_buy.amount = Some(dec!(1500));
+
+        let result = service
+            .prepare_activities_for_sync(
+                vec![
+                    option_buy,
+                    untyped_option_buy,
+                    broker_buy(&account.id, "OAA1", "USD"),
+                ],
+                &account,
+            )
+            .await
+            .expect("sync preparation");
+
+        assert!(result.errors.is_empty(), "{:?}", result.errors);
+        // `OAA1` is stored in EUR and traded from a USD account, so its listing
+        // is searched as before; no option contract is.
+        let searched: Vec<String> = asset_service
+            .resolve_import_asset_input_batches
+            .lock()
+            .unwrap()
+            .iter()
+            .flatten()
+            .map(|input| input.source_symbol.clone())
+            .collect();
+        assert_eq!(searched, vec!["OAA1".to_string()]);
+        let batches = asset_service.ensure_asset_input_batches.lock().unwrap();
+        let spec_for = |symbol: &str| {
+            batches[0]
+                .iter()
+                .find(|spec| spec.instrument_symbol.as_deref() == Some(symbol))
+                .unwrap()
+        };
+        for contract in ["AAPL260116C00200000", "MSFT260116P00300000"] {
+            let option = spec_for(contract);
+            assert_eq!(option.instrument_exchange_mic, None, "{contract}");
+            assert_eq!(
+                option.requested_quote_ccy.as_deref(),
+                Some("USD"),
+                "{contract}"
+            );
+        }
+        let stored = spec_for("OAA1");
+        assert_eq!(stored.id.as_deref(), Some("oaa1-xstu"));
+    }
+
+    /// A currency sync only guessed, here from a London listing when the
+    /// provider gave none, stays open so creating the asset can still ask the
+    /// provider for the real one.
+    #[tokio::test]
+    async fn sync_leaves_a_guessed_currency_for_asset_creation_to_settle() {
+        let account = create_test_account("acc-usd", "USD");
+        let (service, asset_service) = broker_sync_service(&account, Vec::new());
+        let mut buy = broker_buy(&account.id, "CSPX", "USD");
+        buy.asset.as_mut().unwrap().exchange_mic = Some("XLON".to_string());
+
+        let result = service
+            .prepare_activities_for_sync(vec![buy], &account)
+            .await
+            .expect("sync preparation");
+
+        assert!(result.errors.is_empty(), "{:?}", result.errors);
+        let batches = asset_service.ensure_asset_input_batches.lock().unwrap();
+        let spec = &batches[0][0];
+        assert_eq!(spec.instrument_symbol.as_deref(), Some("CSPX"));
+        assert_eq!(spec.requested_quote_ccy, None);
+    }
+
+    /// A save goes on when the asset list can't be read, as it always has;
+    /// only sync, which searches by what it holds, refuses to.
+    #[tokio::test]
+    async fn save_goes_on_when_the_asset_list_cannot_be_read() {
+        let account = create_test_account("acc-usd", "USD");
+        let (service, asset_service) = broker_sync_service(&account, Vec::new());
+        *asset_service.get_assets_error.lock().unwrap() = Some("database is locked".to_string());
+        let mut buy = broker_buy(&account.id, "AAPL", "USD");
+        let asset = buy.asset.as_mut().unwrap();
+        asset.exchange_mic = Some("XNAS".to_string());
+        asset.quote_ccy = Some("USD".to_string());
+
+        let result = service
+            .prepare_activities_for_save(vec![buy], &account)
+            .await
+            .expect("save preparation");
+
+        assert!(result.errors.is_empty(), "{:?}", result.errors);
+        assert_eq!(result.prepared.len(), 1);
+    }
+
+    /// Cash needs no asset, so a cash-only page doesn't read the asset list.
+    #[tokio::test]
+    async fn sync_reads_no_assets_for_a_cash_page() {
+        let account = create_test_account("acc-usd", "USD");
+        let (service, asset_service) = broker_sync_service(&account, Vec::new());
+        *asset_service.get_assets_error.lock().unwrap() = Some("database is locked".to_string());
+
+        let result = service
+            .prepare_activities_for_sync(
+                vec![create_test_cash_create(
+                    "cash-1",
+                    &account.id,
+                    "DEPOSIT",
+                    "USD",
+                )],
+                &account,
+            )
+            .await
+            .expect("sync preparation");
+
+        assert!(result.errors.is_empty(), "{:?}", result.errors);
+        assert_eq!(result.prepared.len(), 1);
+    }
+
     #[tokio::test]
     async fn sync_prepare_mixed_bond_identifiers_in_one_batch_links_both_activities() {
         let account_service = Arc::new(MockAccountService::new());
@@ -3580,6 +4652,8 @@ pub(crate) mod tests {
         );
         let isin = crate::utils::cusip::cusip_to_isin("135087D27", "CA");
         let make_activity = |symbol: &str| NewActivity {
+            payee: None,
+            description: None,
             id: None,
             account_id: account.id.clone(),
             asset: Some(AssetResolutionInput {
@@ -3653,6 +4727,8 @@ pub(crate) mod tests {
 
         let created = activity_service
             .create_activity(NewActivity {
+                payee: None,
+                description: None,
                 id: Some("bond-buy".to_string()),
                 account_id: "acc-bonds".to_string(),
                 asset: Some(AssetResolutionInput {
@@ -3705,6 +4781,8 @@ pub(crate) mod tests {
         let result = activity_service
             .prepare_activities_for_sync(
                 vec![NewActivity {
+                    payee: None,
+                    description: None,
                     id: Some("sync-mini-buy".to_string()),
                     account_id: "acc-cad".to_string(),
                     asset: Some(AssetResolutionInput {
@@ -3774,6 +4852,8 @@ pub(crate) mod tests {
         let result = activity_service
             .prepare_activities_for_sync(
                 vec![NewActivity {
+                    payee: None,
+                    description: None,
                     id: Some("sync-gross-buy".to_string()),
                     account_id: "acc-usd".to_string(),
                     asset: Some(AssetResolutionInput {
@@ -3862,6 +4942,9 @@ pub(crate) mod tests {
 
         let updated = activity_service
             .update_activity(ActivityUpdate {
+                description: None,
+                unlink_transfer_pair_id: None,
+                split_review: None,
                 id: "buy-custom-econ".to_string(),
                 account_id: "acc-usd".to_string(),
                 asset: Some(AssetResolutionInput {
@@ -3914,6 +4997,9 @@ pub(crate) mod tests {
 
         let updated = activity_service
             .update_activity(ActivityUpdate {
+                description: None,
+                unlink_transfer_pair_id: None,
+                split_review: None,
                 id: "buy-calc-econ".to_string(),
                 account_id: "acc-usd".to_string(),
                 asset: Some(AssetResolutionInput {
@@ -3968,6 +5054,9 @@ pub(crate) mod tests {
 
         let updated = activity_service
             .update_activity(ActivityUpdate {
+                description: None,
+                unlink_transfer_pair_id: None,
+                split_review: None,
                 id: "buy-fee-waived".to_string(),
                 account_id: "acc-usd".to_string(),
                 asset: Some(AssetResolutionInput {
@@ -4022,6 +5111,9 @@ pub(crate) mod tests {
 
         let updated = activity_service
             .update_activity(ActivityUpdate {
+                description: None,
+                unlink_transfer_pair_id: None,
+                split_review: None,
                 id: "buy-reviewed".to_string(),
                 account_id: "acc-usd".to_string(),
                 asset: Some(AssetResolutionInput {
@@ -4039,7 +5131,7 @@ pub(crate) mod tests {
                 amount: Some(Some(dec!(25))),
                 status: None,
                 needs_review: None,
-                notes: Some("corrected note".to_string()),
+                notes: Some(Some("corrected note".to_string())),
                 fx_rate: None,
                 metadata: None,
             })
@@ -4048,6 +5140,832 @@ pub(crate) mod tests {
 
         assert!(!updated.needs_review);
         assert_eq!(updated.amount, Some(dec!(25)));
+    }
+
+    /// A service with one account ("acc-final") and the given assets, for
+    /// final-total tests.
+    fn final_total_service(
+        account_currency: &str,
+        assets: Vec<Asset>,
+        existing: Option<Activity>,
+    ) -> ActivityService {
+        let account_service = Arc::new(MockAccountService::new());
+        let asset_service = Arc::new(MockAssetService::new());
+        let activity_repository = Arc::new(MockActivityRepository::new());
+        account_service.add_account(create_test_account("acc-final", account_currency));
+        for asset in assets {
+            asset_service.add_asset(asset);
+        }
+        if let Some(existing) = existing {
+            activity_repository.add_activity(existing);
+        }
+        ActivityService::new(
+            activity_repository,
+            account_service,
+            asset_service,
+            Arc::new(MockFxService::new()),
+            Arc::new(MockQuoteService),
+        )
+    }
+
+    /// A BUY of a fund priced to six decimals: 2,282 × 22.526204 is
+    /// 51,404.797528, which the broker's statement books as 51,404.80.
+    fn statement_buy(id: &str, amount: Option<Decimal>, fee: Decimal) -> NewActivity {
+        NewActivity {
+            payee: None,
+            description: None,
+            id: Some(id.to_string()),
+            account_id: "acc-final".to_string(),
+            asset: Some(AssetResolutionInput {
+                id: Some("FUND".to_string()),
+                ..Default::default()
+            }),
+            activity_type: "BUY".to_string(),
+            subtype: None,
+            activity_date: "2024-01-15".to_string(),
+            quantity: Some(dec!(2282)),
+            unit_price: Some(dec!(22.526204)),
+            currency: "USD".to_string(),
+            fee: Some(fee),
+            tax: None,
+            amount,
+            status: None,
+            notes: None,
+            fx_rate: None,
+            metadata: None,
+            needs_review: None,
+            source_system: None,
+            source_record_id: None,
+            source_group_id: None,
+            idempotency_key: Some(format!("{id}-key")),
+            import_run_id: None,
+        }
+    }
+
+    #[tokio::test]
+    async fn supplied_total_within_half_a_cent_is_stored_as_given() {
+        // The statement's 51,404.80 is the cash that moved. Replacing it with
+        // the exact 51,404.797528 left accounts cents off after enough trades
+        // (#889), whether the total was typed (attested) or imported.
+        let activity_service =
+            final_total_service("USD", vec![create_test_asset("FUND", "USD")], None);
+
+        let mut typed = statement_buy("buy-typed", Some(dec!(51404.80)), dec!(0));
+        typed.needs_review = Some(false);
+        let created = activity_service
+            .create_activity(typed)
+            .await
+            .expect("typed total should be created");
+        assert_eq!(created.amount, Some(dec!(51404.80)));
+        assert!(!created.needs_review);
+
+        let created = activity_service
+            .create_activity(statement_buy("buy-imported", Some(dec!(51404.80)), dec!(0)))
+            .await
+            .expect("imported total should be created");
+        assert_eq!(created.amount, Some(dec!(51404.80)));
+        assert!(!created.needs_review);
+    }
+
+    #[tokio::test]
+    async fn gross_matching_total_adds_charges_to_the_supplied_gross() {
+        // A source that reports the pre-fee 51,404.80 gets the 9.99 fee added
+        // to that number, not to the exact 51,404.797528.
+        let activity_service =
+            final_total_service("USD", vec![create_test_asset("FUND", "USD")], None);
+
+        let created = activity_service
+            .create_activity(statement_buy("buy-gross", Some(dec!(51404.80)), dec!(9.99)))
+            .await
+            .expect("gross total should be created");
+
+        assert_eq!(created.amount, Some(dec!(51414.79)));
+        assert!(!created.needs_review);
+    }
+
+    #[tokio::test]
+    async fn editing_to_a_supplied_total_within_half_a_cent_stores_it_as_given() {
+        let mut existing = create_stored_activity("buy-edit", "acc-final", Some("FUND"));
+        existing.quantity = Some(dec!(2282));
+        existing.unit_price = Some(dec!(22.526204));
+        existing.fee = Some(dec!(0));
+        existing.amount = Some(dec!(51404.797528));
+        existing.needs_review = false;
+        let activity_service = final_total_service(
+            "USD",
+            vec![create_test_asset("FUND", "USD")],
+            Some(existing),
+        );
+
+        let updated = activity_service
+            .update_activity(ActivityUpdate {
+                description: None,
+                unlink_transfer_pair_id: None,
+                split_review: None,
+                id: "buy-edit".to_string(),
+                account_id: "acc-final".to_string(),
+                asset: Some(AssetResolutionInput {
+                    id: Some("FUND".to_string()),
+                    ..Default::default()
+                }),
+                activity_type: "BUY".to_string(),
+                subtype: None,
+                activity_date: "2024-01-15".to_string(),
+                quantity: Some(Some(dec!(2282))),
+                unit_price: Some(Some(dec!(22.526204))),
+                currency: "USD".to_string(),
+                fee: Some(Some(dec!(0))),
+                tax: None,
+                amount: Some(Some(dec!(51404.80))),
+                status: None,
+                needs_review: Some(false),
+                notes: None,
+                fx_rate: None,
+                metadata: None,
+            })
+            .await
+            .expect("edit with a statement total should succeed");
+
+        assert_eq!(updated.amount, Some(dec!(51404.80)));
+        assert!(!updated.needs_review);
+    }
+
+    #[tokio::test]
+    async fn calculated_total_rounds_the_trade_value_to_the_currency_unit() {
+        // (currency, quantity, price, fee, final total). The trade value is
+        // rounded half away from zero, then charges are added as entered.
+        let cases = [
+            ("USD", dec!(2282), dec!(22.526204), dec!(0), dec!(51404.80)),
+            (
+                "USD",
+                dec!(2282),
+                dec!(22.526204),
+                dec!(1.0034),
+                dec!(51405.8034),
+            ),
+            ("USD", dec!(1), dec!(10.005), dec!(0), dec!(10.01)),
+            ("JPY", dec!(3), dec!(1234.5678), dec!(0), dec!(3704)),
+            ("KWD", dec!(7), dec!(1.23456), dec!(0), dec!(8.642)),
+        ];
+        for (currency, quantity, price, fee, expected) in cases {
+            let activity_service =
+                final_total_service(currency, vec![create_test_asset("FUND", currency)], None);
+            let mut buy = statement_buy("buy-calculated", None, fee);
+            buy.currency = currency.to_string();
+            buy.quantity = Some(quantity);
+            buy.unit_price = Some(price);
+
+            let created = activity_service
+                .create_activity(buy)
+                .await
+                .expect("calculated total should be created");
+
+            assert_eq!(
+                created.amount,
+                Some(expected),
+                "{currency} {quantity} × {price} + {fee}"
+            );
+            assert!(!created.needs_review);
+        }
+    }
+
+    #[tokio::test]
+    async fn calculated_crypto_total_stays_exact() {
+        // Exchanges settle crypto trades past the cent (Binance USDT to 8
+        // places, Kraken USD to 4), so the derived total is not rounded.
+        let crypto = create_test_asset_with_instrument(
+            "FUND",
+            "BTC",
+            None,
+            Some(InstrumentType::Crypto),
+            "USD",
+        );
+        let activity_service = final_total_service("USD", vec![crypto], None);
+        let mut buy = statement_buy("buy-crypto", None, dec!(0));
+        buy.quantity = Some(dec!(0.00123));
+        buy.unit_price = Some(dec!(61234.56));
+
+        let created = activity_service
+            .create_activity(buy)
+            .await
+            .expect("crypto trade should be created");
+
+        assert_eq!(created.amount, Some(dec!(75.3185088)));
+    }
+
+    #[tokio::test]
+    async fn calculated_total_never_rounds_to_zero() {
+        // A zero total on a buy means units received for free, so a value
+        // smaller than half a cent stays exact instead.
+        let activity_service =
+            final_total_service("USD", vec![create_test_asset("FUND", "USD")], None);
+        let mut buy = statement_buy("buy-tiny", None, dec!(0));
+        buy.quantity = Some(dec!(0.001));
+        buy.unit_price = Some(dec!(4));
+
+        let created = activity_service
+            .create_activity(buy)
+            .await
+            .expect("tiny trade should be created");
+
+        assert_eq!(created.amount, Some(dec!(0.004)));
+    }
+
+    /// A bonus or demerger allotment: three units at no cost.
+    fn free_buy(id: &str) -> NewActivity {
+        let mut buy = statement_buy(id, None, dec!(0));
+        buy.quantity = Some(dec!(3));
+        buy.unit_price = Some(dec!(0));
+        buy
+    }
+
+    /// #2406: a zero-price BUY with no charges was saved as a draft without a
+    /// total, so its units never counted. Units received for free cost zero.
+    #[tokio::test]
+    async fn free_buy_import_posts_with_zero_total() {
+        let activity_service =
+            final_total_service("USD", vec![create_test_asset("FUND", "USD")], None);
+        let account = create_test_account("acc-final", "USD");
+
+        let result = activity_service
+            .prepare_activities_for_import(vec![free_buy("free-import")], &account)
+            .await
+            .expect("import preparation should succeed");
+
+        assert!(result.errors.is_empty());
+        let prepared = &result.prepared[0].activity;
+        assert_eq!(prepared.amount, Some(dec!(0)));
+        assert_ne!(prepared.status, Some(ActivityStatus::Draft));
+        assert_ne!(prepared.needs_review, Some(true));
+    }
+
+    #[tokio::test]
+    async fn free_buy_save_posts_with_zero_total() {
+        let activity_service =
+            final_total_service("USD", vec![create_test_asset("FUND", "USD")], None);
+
+        let created = activity_service
+            .create_activity(free_buy("free-save"))
+            .await
+            .expect("a free allotment should save");
+
+        assert_eq!(created.amount, Some(dec!(0)));
+        assert_eq!(created.status, ActivityStatus::Posted);
+    }
+
+    /// A zero price with a charge, or from a broker sync that sends zero for a
+    /// price it does not report (#1546), is still a missing price for review.
+    #[tokio::test]
+    async fn zero_price_buy_with_charges_or_from_sync_stays_for_review() {
+        let activity_service =
+            final_total_service("USD", vec![create_test_asset("FUND", "USD")], None);
+        let account = create_test_account("acc-final", "USD");
+        let mut with_fee = free_buy("free-with-fee");
+        with_fee.fee = Some(dec!(1));
+
+        let imported = activity_service
+            .prepare_activities_for_import(vec![with_fee], &account)
+            .await
+            .expect("import preparation should succeed");
+        let synced = activity_service
+            .prepare_activities_for_sync(vec![free_buy("free-sync")], &account)
+            .await
+            .expect("sync preparation should succeed");
+
+        for result in [imported, synced] {
+            let prepared = &result.prepared[0].activity;
+            assert_eq!(prepared.amount, None);
+            assert_eq!(prepared.status, Some(ActivityStatus::Draft));
+            assert_eq!(prepared.needs_review, Some(true));
+        }
+    }
+
+    /// The service over one stored BUY of FUND, and the update that edits it.
+    fn free_buy_edit(stored: Activity) -> (ActivityService, ActivityUpdate) {
+        let update = ActivityUpdate {
+            description: None,
+            unlink_transfer_pair_id: None,
+            split_review: None,
+            id: stored.id.clone(),
+            account_id: "acc-final".to_string(),
+            asset: Some(AssetResolutionInput {
+                id: Some("FUND".to_string()),
+                ..Default::default()
+            }),
+            activity_type: "BUY".to_string(),
+            subtype: None,
+            activity_date: "2024-01-15".to_string(),
+            quantity: Some(Some(dec!(3))),
+            unit_price: Some(Some(dec!(0))),
+            currency: "USD".to_string(),
+            fee: Some(Some(dec!(0))),
+            tax: None,
+            amount: None,
+            status: None,
+            needs_review: None,
+            notes: None,
+            fx_rate: None,
+            metadata: None,
+        };
+        let service =
+            final_total_service("USD", vec![create_test_asset("FUND", "USD")], Some(stored));
+        (service, update)
+    }
+
+    /// Editing a paid BUY down to a zero price recalculates its total to zero
+    /// instead of keeping the old one.
+    #[tokio::test]
+    async fn free_buy_edit_recalculates_zero_total() {
+        let mut stored = create_stored_activity("paid-buy", "acc-final", Some("FUND"));
+        stored.quantity = Some(dec!(3));
+        stored.unit_price = Some(dec!(10));
+        stored.amount = Some(dec!(30));
+        let (service, update) = free_buy_edit(stored);
+
+        let updated = service
+            .update_activity(update)
+            .await
+            .expect("the edit should save");
+
+        assert_eq!(updated.amount, Some(dec!(0)));
+        assert_eq!(updated.status, ActivityStatus::Posted);
+    }
+
+    /// A free allotment an older import left as a draft without a total posts
+    /// when the user approves it, with the calculated zero total.
+    #[tokio::test]
+    async fn approving_a_free_buy_draft_posts_it_with_zero_total() {
+        let mut stored = create_stored_activity("free-draft", "acc-final", Some("FUND"));
+        stored.quantity = Some(dec!(3));
+        stored.unit_price = Some(dec!(0));
+        stored.amount = None;
+        stored.status = ActivityStatus::Draft;
+        stored.needs_review = true;
+        let (service, mut update) = free_buy_edit(stored);
+        update.status = Some(ActivityStatus::Posted);
+        update.needs_review = Some(false);
+
+        let updated = service
+            .update_activity(update)
+            .await
+            .expect("approving the draft should save");
+
+        assert_eq!(updated.amount, Some(dec!(0)));
+        assert_eq!(updated.status, ActivityStatus::Posted);
+        assert!(!updated.needs_review);
+    }
+
+    #[tokio::test]
+    async fn reinvested_dividend_rounds_its_calculated_value() {
+        let activity_service =
+            final_total_service("USD", vec![create_test_asset("FUND", "USD")], None);
+        let mut drip = statement_buy("drip-calculated", None, dec!(0));
+        drip.activity_type = "DIVIDEND".to_string();
+        drip.subtype = Some("DRIP".to_string());
+        drip.fee = None;
+        drip.quantity = Some(dec!(0.5));
+        drip.unit_price = Some(dec!(40.12345));
+
+        let created = activity_service
+            .create_activity(drip)
+            .await
+            .expect("reinvested dividend should be created");
+
+        assert_eq!(created.amount, Some(dec!(20.06)));
+    }
+
+    #[tokio::test]
+    async fn economics_edit_rounds_the_recalculated_total_without_flagging() {
+        // A total saved unrounded before this change is the app's own
+        // calculation, not a custom one: an edit that changes the quantity
+        // recalculates it, rounded, without asking for review.
+        let mut existing = create_stored_activity("buy-legacy", "acc-final", Some("FUND"));
+        existing.quantity = Some(dec!(2282));
+        existing.unit_price = Some(dec!(22.526204));
+        existing.fee = Some(dec!(0));
+        existing.amount = Some(dec!(51404.797528));
+        existing.needs_review = false;
+        let activity_service = final_total_service(
+            "USD",
+            vec![create_test_asset("FUND", "USD")],
+            Some(existing),
+        );
+
+        let updated = activity_service
+            .update_activity(ActivityUpdate {
+                description: None,
+                unlink_transfer_pair_id: None,
+                split_review: None,
+                id: "buy-legacy".to_string(),
+                account_id: "acc-final".to_string(),
+                asset: Some(AssetResolutionInput {
+                    id: Some("FUND".to_string()),
+                    ..Default::default()
+                }),
+                activity_type: "BUY".to_string(),
+                subtype: None,
+                activity_date: "2024-01-15".to_string(),
+                quantity: Some(Some(dec!(2283))),
+                unit_price: Some(Some(dec!(22.526204))),
+                currency: "USD".to_string(),
+                fee: Some(Some(dec!(0))),
+                tax: None,
+                amount: None,
+                status: None,
+                needs_review: None,
+                notes: None,
+                fx_rate: None,
+                metadata: None,
+            })
+            .await
+            .expect("quantity edit should succeed");
+
+        // 2,283 × 22.526204 = 51,427.323732
+        assert_eq!(updated.amount, Some(dec!(51427.32)));
+        assert!(!updated.needs_review);
+    }
+
+    #[tokio::test]
+    async fn imported_trades_without_a_total_round_unless_crypto() {
+        let account_service = Arc::new(MockAccountService::new());
+        let asset_service = Arc::new(MockAssetService::new());
+        let activity_repository = Arc::new(MockActivityRepository::new());
+        account_service.add_account(create_test_account("acc-final", "USD"));
+        asset_service.add_asset(create_test_asset_with_instrument(
+            "asset-fund",
+            "FUND",
+            None,
+            Some(InstrumentType::Equity),
+            "USD",
+        ));
+        asset_service.add_asset(create_test_asset_with_instrument(
+            "asset-btc",
+            "BTC",
+            None,
+            Some(InstrumentType::Crypto),
+            "USD",
+        ));
+        let activity_service = ActivityService::new(
+            activity_repository.clone(),
+            account_service,
+            asset_service,
+            Arc::new(MockFxService::new()),
+            Arc::new(MockQuoteService),
+        );
+        let row = |line: i32, asset_id: &str, symbol: &str, quantity, unit_price| ActivityImport {
+            payee: None,
+            description: None,
+            id: None,
+            date: "2026-07-15".to_string(),
+            symbol: symbol.to_string(),
+            activity_type: "BUY".to_string(),
+            quantity: Some(quantity),
+            unit_price: Some(unit_price),
+            currency: "USD".to_string(),
+            fee: Some(dec!(0)),
+            tax: None,
+            amount: None,
+            comment: None,
+            account_id: Some("acc-final".to_string()),
+            account_name: None,
+            symbol_name: None,
+            exchange_mic: None,
+            quote_ccy: None,
+            instrument_type: None,
+            quote_mode: None,
+            provider_id: None,
+            provider_symbol: None,
+            errors: None,
+            warnings: None,
+            duplicate_of_id: None,
+            duplicate_of_line_number: None,
+            is_draft: false,
+            is_valid: true,
+            line_number: Some(line),
+            fx_rate: None,
+            subtype: None,
+            asset_id: Some(asset_id.to_string()),
+            isin: None,
+            force_import: false,
+            is_external: None,
+            source_group_id: None,
+            charges: None,
+            source_record_id: None,
+            metadata: None,
+        };
+
+        let result = activity_service
+            .import_activities(vec![
+                row(1, "asset-fund", "FUND", dec!(2282), dec!(22.526204)),
+                row(2, "asset-btc", "BTC", dec!(0.00123), dec!(61234.56)),
+            ])
+            .await
+            .expect("import should succeed");
+        assert_eq!(result.summary.imported, 2);
+
+        let stored = activity_repository
+            .get_activities()
+            .expect("imported activities should be stored");
+        let amount_of = |asset_id: &str| {
+            stored
+                .iter()
+                .find(|activity| activity.asset_id.as_deref() == Some(asset_id))
+                .and_then(|activity| activity.amount)
+        };
+        assert_eq!(amount_of("asset-fund"), Some(dec!(51404.80)));
+        assert_eq!(amount_of("asset-btc"), Some(dec!(75.3185088)));
+    }
+
+    #[tokio::test]
+    async fn sell_rounding_never_flips_its_direction() {
+        // (price, fee, stored total, booked cash). Rounding 10.004 to 10.00
+        // would turn 0.003 of proceeds into a 0.001 debit, and 10.006 to 10.01
+        // a 0.003 debit into proceeds. Readers take the direction from the
+        // exact value, so the exact value is kept whenever rounding would
+        // flip it.
+        let cases = [
+            (dec!(10.004), dec!(10.001), dec!(0.003), dec!(0.003)),
+            (dec!(10.006), dec!(10.009), dec!(0.003), dec!(-0.003)),
+            (dec!(10.006), dec!(5), dec!(5.01), dec!(5.01)),
+        ];
+        for (price, fee, stored, booked) in cases {
+            let activity_service =
+                final_total_service("USD", vec![create_test_asset("FUND", "USD")], None);
+            let mut sell = statement_buy("sell-near-zero", None, fee);
+            sell.activity_type = "SELL".to_string();
+            sell.quantity = Some(dec!(1));
+            sell.unit_price = Some(price);
+
+            let created = activity_service
+                .create_activity(sell)
+                .await
+                .expect("sell should be created");
+
+            assert_eq!(created.amount, Some(stored), "{price} - {fee}");
+            let cash = crate::portfolio::economic_events::ActivityEconomicsResolver::resolve_cash(
+                &created,
+                Decimal::ONE,
+            );
+            assert_eq!(cash.signed_cash_effect, Some(booked), "{price} - {fee}");
+        }
+    }
+
+    #[tokio::test]
+    async fn gross_conversion_never_flips_a_sell() {
+        // (price, fee, supplied pre-fee total, stored total, booked cash). An
+        // import's rounded pre-fee 10.00 for an exact 10.004 would turn 0.003
+        // of proceeds into a 0.001 debit; 10.01 for 10.006 would turn a 0.003
+        // debit into proceeds. The exact value is kept instead.
+        let cases = [
+            (
+                dec!(10.004),
+                dec!(10.001),
+                dec!(10.00),
+                dec!(0.003),
+                dec!(0.003),
+            ),
+            (
+                dec!(10.006),
+                dec!(10.009),
+                dec!(10.01),
+                dec!(0.003),
+                dec!(-0.003),
+            ),
+        ];
+        for (price, fee, supplied, stored, booked) in cases {
+            let activity_service =
+                final_total_service("USD", vec![create_test_asset("FUND", "USD")], None);
+            let mut sell = statement_buy("sell-gross", Some(supplied), fee);
+            sell.activity_type = "SELL".to_string();
+            sell.quantity = Some(dec!(1));
+            sell.unit_price = Some(price);
+
+            let created = activity_service
+                .create_activity(sell)
+                .await
+                .expect("imported sell should be created");
+
+            assert_eq!(created.amount, Some(stored), "{supplied} - {fee}");
+            let cash = crate::portfolio::economic_events::ActivityEconomicsResolver::resolve_cash(
+                &created,
+                Decimal::ONE,
+            );
+            assert_eq!(cash.signed_cash_effect, Some(booked), "{supplied} - {fee}");
+        }
+    }
+
+    #[tokio::test]
+    async fn blank_currency_rounds_in_the_assets_currency_on_create_and_edit() {
+        // A blank activity currency is filled from the asset (JPY here), so
+        // 3 × 1,234.5678 rounds to whole yen on both paths, and the edit is
+        // not flagged for review.
+        let activity_service =
+            final_total_service("JPY", vec![create_test_asset("FUND", "JPY")], None);
+        let mut buy = statement_buy("buy-blank-currency", None, dec!(0));
+        buy.currency = String::new();
+        buy.quantity = Some(dec!(3));
+        buy.unit_price = Some(dec!(1234.5678));
+
+        let created = activity_service
+            .create_activity(buy)
+            .await
+            .expect("trade with a blank currency should be created");
+        assert_eq!(created.currency, "JPY");
+        assert_eq!(created.amount, Some(dec!(3704)));
+
+        let updated = activity_service
+            .update_activity(ActivityUpdate {
+                description: None,
+                unlink_transfer_pair_id: None,
+                split_review: None,
+                id: created.id.clone(),
+                account_id: "acc-final".to_string(),
+                asset: Some(AssetResolutionInput {
+                    id: Some("FUND".to_string()),
+                    ..Default::default()
+                }),
+                activity_type: "BUY".to_string(),
+                subtype: None,
+                activity_date: "2024-01-15".to_string(),
+                quantity: Some(Some(dec!(3))),
+                unit_price: Some(Some(dec!(1234.5678))),
+                currency: String::new(),
+                fee: Some(Some(dec!(0))),
+                tax: None,
+                amount: Some(None),
+                status: None,
+                needs_review: None,
+                notes: None,
+                fx_rate: None,
+                metadata: None,
+            })
+            .await
+            .expect("edit with a blank currency should succeed");
+
+        assert_eq!(updated.currency, "JPY");
+        assert_eq!(updated.amount, Some(dec!(3704)));
+        assert!(!updated.needs_review);
+    }
+
+    #[tokio::test]
+    async fn blank_currency_edit_to_a_bare_symbol_rounds_in_that_assets_currency() {
+        // The patch names an existing JPY asset by symbol with no quote
+        // currency and a blank activity currency. The save fills JPY in from
+        // that asset, so the total rounds to whole yen, not the old row's
+        // cents.
+        let mut existing = create_stored_activity("buy-to-jpy", "acc-final", Some("FUND"));
+        existing.quantity = Some(dec!(10));
+        existing.unit_price = Some(dec!(20));
+        existing.fee = Some(dec!(0));
+        existing.amount = Some(dec!(200));
+        let activity_service = final_total_service(
+            "USD",
+            vec![
+                create_test_asset("FUND", "USD"),
+                create_test_asset_with_instrument(
+                    "asset-jfund",
+                    "JFUND",
+                    None,
+                    Some(InstrumentType::Equity),
+                    "JPY",
+                ),
+            ],
+            Some(existing),
+        );
+
+        let updated = activity_service
+            .update_activity(ActivityUpdate {
+                description: None,
+                unlink_transfer_pair_id: None,
+                split_review: None,
+                id: "buy-to-jpy".to_string(),
+                account_id: "acc-final".to_string(),
+                asset: Some(AssetResolutionInput {
+                    symbol: Some("JFUND".to_string()),
+                    ..Default::default()
+                }),
+                activity_type: "BUY".to_string(),
+                subtype: None,
+                activity_date: "2024-01-15".to_string(),
+                quantity: Some(Some(dec!(3))),
+                unit_price: Some(Some(dec!(1234.5678))),
+                currency: String::new(),
+                fee: Some(Some(dec!(0))),
+                tax: None,
+                amount: Some(None),
+                status: None,
+                needs_review: None,
+                notes: None,
+                fx_rate: None,
+                metadata: None,
+            })
+            .await
+            .expect("edit to a JPY asset should succeed");
+
+        assert_eq!(updated.currency, "JPY");
+        assert_eq!(updated.amount, Some(dec!(3704)));
+    }
+
+    #[tokio::test]
+    async fn pence_totals_round_the_same_on_create_and_edit() {
+        // 3 × 1,234.5678 GBp is £37.037034. A create normalizes to GBP before
+        // deriving; an edit derives in pence first. Both store £37.04, and
+        // the edit's whole-pence total is not flagged for review.
+        let activity_service =
+            final_total_service("GBP", vec![create_test_asset("FUND", "GBP")], None);
+        let mut buy = statement_buy("buy-pence", None, dec!(0));
+        buy.currency = "GBp".to_string();
+        buy.quantity = Some(dec!(3));
+        buy.unit_price = Some(dec!(1234.5678));
+
+        let created = activity_service
+            .create_activity(buy)
+            .await
+            .expect("pence trade should be created");
+        assert_eq!(created.currency, "GBP");
+        assert_eq!(created.amount, Some(dec!(37.04)));
+
+        let updated = activity_service
+            .update_activity(ActivityUpdate {
+                description: None,
+                unlink_transfer_pair_id: None,
+                split_review: None,
+                id: created.id.clone(),
+                account_id: "acc-final".to_string(),
+                asset: Some(AssetResolutionInput {
+                    id: Some("FUND".to_string()),
+                    ..Default::default()
+                }),
+                activity_type: "BUY".to_string(),
+                subtype: None,
+                activity_date: "2024-01-15".to_string(),
+                quantity: Some(Some(dec!(3))),
+                unit_price: Some(Some(dec!(1234.5678))),
+                currency: "GBp".to_string(),
+                fee: Some(Some(dec!(0))),
+                tax: None,
+                amount: Some(None),
+                status: None,
+                needs_review: None,
+                notes: None,
+                fx_rate: None,
+                metadata: None,
+            })
+            .await
+            .expect("pence edit should succeed");
+
+        assert_eq!(updated.currency, "GBP");
+        assert_eq!(updated.amount, Some(dec!(37.04)));
+        assert!(!updated.needs_review);
+    }
+
+    #[tokio::test]
+    async fn editing_to_a_bare_crypto_symbol_keeps_the_total_exact() {
+        // The patch names BTC-USD with no instrument type; the save path
+        // infers crypto from the pair, so the recalculated total must not be
+        // rounded to cents first.
+        let mut existing = create_stored_activity("buy-to-crypto", "acc-final", Some("FUND"));
+        existing.quantity = Some(dec!(10));
+        existing.unit_price = Some(dec!(20));
+        existing.fee = Some(dec!(0));
+        existing.amount = Some(dec!(200));
+        let activity_service = final_total_service(
+            "USD",
+            vec![create_test_asset("FUND", "USD")],
+            Some(existing),
+        );
+
+        let updated = activity_service
+            .update_activity(ActivityUpdate {
+                description: None,
+                unlink_transfer_pair_id: None,
+                split_review: None,
+                id: "buy-to-crypto".to_string(),
+                account_id: "acc-final".to_string(),
+                asset: Some(AssetResolutionInput {
+                    symbol: Some("BTC-USD".to_string()),
+                    quote_ccy: Some("USD".to_string()),
+                    ..Default::default()
+                }),
+                activity_type: "BUY".to_string(),
+                subtype: None,
+                activity_date: "2024-01-15".to_string(),
+                quantity: Some(Some(dec!(0.00123))),
+                unit_price: Some(Some(dec!(61234.56))),
+                currency: "USD".to_string(),
+                fee: Some(Some(dec!(0))),
+                tax: None,
+                amount: Some(None),
+                status: None,
+                needs_review: None,
+                notes: None,
+                fx_rate: None,
+                metadata: None,
+            })
+            .await
+            .expect("edit to a crypto pair should succeed");
+
+        assert_eq!(updated.amount, Some(dec!(75.3185088)));
     }
 
     #[tokio::test]
@@ -4076,6 +5994,9 @@ pub(crate) mod tests {
 
         let updated = activity_service
             .update_activity(ActivityUpdate {
+                description: None,
+                unlink_transfer_pair_id: None,
+                split_review: None,
                 id: "buy-to-option".to_string(),
                 account_id: "acc-usd".to_string(),
                 asset: Some(AssetResolutionInput {
@@ -4107,6 +6028,818 @@ pub(crate) mod tests {
         assert!(!updated.needs_review);
     }
 
+    /// Saves a grid edit of a stored BUY of 1 at 10: the grid sends the row's
+    /// stored asset id next to the symbol in the cell.
+    async fn save_grid_symbol_edit(
+        stored_asset: Asset,
+        stored_amount: Decimal,
+        asset: AssetResolutionInput,
+    ) -> Activity {
+        let account_service = Arc::new(MockAccountService::new());
+        let asset_service = Arc::new(MockAssetService::new());
+        let activity_repository = Arc::new(MockActivityRepository::new());
+        account_service.add_account(create_test_account("acc-usd", "USD"));
+        let mut existing =
+            create_stored_activity("grid-row", "acc-usd", Some(stored_asset.id.as_str()));
+        asset_service.add_asset(stored_asset);
+        existing.quantity = Some(dec!(1));
+        existing.unit_price = Some(dec!(10));
+        existing.fee = Some(dec!(0));
+        existing.amount = Some(stored_amount);
+        activity_repository.add_activity(existing);
+        let activity_service = ActivityService::new(
+            activity_repository,
+            account_service,
+            asset_service,
+            Arc::new(MockFxService::new()),
+            Arc::new(MockQuoteService),
+        );
+
+        let result = activity_service
+            .bulk_mutate_activities(ActivityBulkMutationRequest {
+                creates: vec![],
+                updates: vec![ActivityUpdate {
+                    description: None,
+                    unlink_transfer_pair_id: None,
+                    split_review: None,
+                    id: "grid-row".to_string(),
+                    account_id: "acc-usd".to_string(),
+                    asset: Some(asset),
+                    activity_type: "BUY".to_string(),
+                    subtype: None,
+                    activity_date: "2024-01-15".to_string(),
+                    quantity: Some(Some(dec!(1))),
+                    unit_price: Some(Some(dec!(10))),
+                    currency: "USD".to_string(),
+                    fee: Some(Some(dec!(0))),
+                    tax: None,
+                    amount: None,
+                    status: None,
+                    needs_review: None,
+                    notes: None,
+                    fx_rate: None,
+                    metadata: None,
+                }],
+                delete_ids: vec![],
+            })
+            .await
+            .expect("bulk mutation reports row errors");
+        assert!(result.errors.is_empty(), "{:?}", result.errors);
+        result.updated.into_iter().next().expect("updated row")
+    }
+
+    #[tokio::test]
+    async fn grid_edit_to_unheld_option_with_stored_id_uses_option_multiplier() {
+        let updated = save_grid_symbol_edit(
+            create_test_asset_with_instrument(
+                "asset-aapl",
+                "AAPL",
+                Some("XNAS"),
+                Some(InstrumentType::Equity),
+                "USD",
+            ),
+            dec!(10),
+            AssetResolutionInput {
+                id: Some("asset-aapl".to_string()),
+                symbol: Some("AAPL260619C00150000".to_string()),
+                instrument_type: Some("OPTION".to_string()),
+                quote_ccy: Some("USD".to_string()),
+                ..Default::default()
+            },
+        )
+        .await;
+
+        assert_ne!(updated.asset_id.as_deref(), Some("asset-aapl"));
+        assert_eq!(updated.amount, Some(dec!(1000)));
+    }
+
+    #[tokio::test]
+    async fn grid_edit_from_option_to_unheld_equity_with_stored_id_drops_multiplier() {
+        let updated = save_grid_symbol_edit(
+            create_test_asset_with_instrument(
+                "asset-opt",
+                "AAPL260619C00150000",
+                None,
+                Some(InstrumentType::Option),
+                "USD",
+            ),
+            dec!(1000),
+            AssetResolutionInput {
+                id: Some("asset-opt".to_string()),
+                symbol: Some("AAPL".to_string()),
+                exchange_mic: Some("XNAS".to_string()),
+                name: Some("Apple Inc.".to_string()),
+                instrument_type: Some("EQUITY".to_string()),
+                quote_ccy: Some("USD".to_string()),
+                ..Default::default()
+            },
+        )
+        .await;
+
+        assert_ne!(updated.asset_id.as_deref(), Some("asset-opt"));
+        assert_eq!(updated.amount, Some(dec!(10)));
+    }
+
+    #[tokio::test]
+    async fn grid_edit_naming_stored_asset_by_pair_keeps_custom_total() {
+        // `BTC-USD` is how the stored `BTC` asset is looked up, so the row keeps
+        // its asset and its custom total.
+        let updated = save_grid_symbol_edit(
+            create_test_asset_with_instrument(
+                "asset-btc",
+                "BTC",
+                None,
+                Some(InstrumentType::Crypto),
+                "USD",
+            ),
+            dec!(12),
+            AssetResolutionInput {
+                id: Some("asset-btc".to_string()),
+                symbol: Some("BTC-USD".to_string()),
+                instrument_type: Some("CRYPTO".to_string()),
+                quote_ccy: Some("USD".to_string()),
+                ..Default::default()
+            },
+        )
+        .await;
+
+        assert_eq!(updated.asset_id.as_deref(), Some("asset-btc"));
+        assert_eq!(updated.amount, Some(dec!(12)));
+        assert!(!updated.needs_review);
+    }
+
+    #[tokio::test]
+    async fn grid_edit_bare_crypto_pair_change_moves_asset_and_keeps_custom_total() {
+        let updated = save_grid_symbol_edit(
+            create_test_asset_with_instrument(
+                "asset-btc",
+                "BTC",
+                None,
+                Some(InstrumentType::Crypto),
+                "USD",
+            ),
+            dec!(12),
+            AssetResolutionInput {
+                symbol: Some("BTC-EUR".to_string()),
+                instrument_type: Some("CRYPTO".to_string()),
+                ..Default::default()
+            },
+        )
+        .await;
+
+        assert_ne!(updated.asset_id.as_deref(), Some("asset-btc"));
+        assert_eq!(updated.amount, Some(dec!(12)));
+        assert!(!updated.needs_review);
+    }
+
+    #[tokio::test]
+    async fn grid_edit_between_options_uses_inferred_or_normalized_type() {
+        for instrument_type in [None, Some(" OPTION ")] {
+            let updated = save_grid_symbol_edit(
+                create_test_asset_with_instrument(
+                    "asset-opt",
+                    "AAPL260619C00150000",
+                    None,
+                    Some(InstrumentType::Option),
+                    "USD",
+                ),
+                dec!(1000),
+                AssetResolutionInput {
+                    id: Some("asset-opt".to_string()),
+                    symbol: Some("AAPL260619C00160000".to_string()),
+                    instrument_type: instrument_type.map(str::to_string),
+                    quote_ccy: Some("USD".to_string()),
+                    ..Default::default()
+                },
+            )
+            .await;
+
+            assert_ne!(updated.asset_id.as_deref(), Some("asset-opt"));
+            assert_eq!(updated.amount, Some(dec!(1000)));
+            assert!(!updated.needs_review);
+        }
+    }
+
+    #[tokio::test]
+    async fn grid_edit_bond_alias_keeps_custom_total() {
+        let updated = save_grid_symbol_edit(
+            create_test_asset_with_instrument(
+                "asset-bond",
+                "US037833EZ91",
+                None,
+                Some(InstrumentType::Bond),
+                "USD",
+            ),
+            dec!(12),
+            AssetResolutionInput {
+                id: Some("asset-bond".to_string()),
+                symbol: Some("037833EZ9".to_string()),
+                instrument_type: Some("BOND".to_string()),
+                quote_ccy: Some("USD".to_string()),
+                ..Default::default()
+            },
+        )
+        .await;
+
+        assert_eq!(updated.asset_id.as_deref(), Some("asset-bond"));
+        assert_eq!(updated.amount, Some(dec!(12)));
+        assert!(!updated.needs_review);
+    }
+
+    #[tokio::test]
+    async fn grid_edit_legacy_option_alias_keeps_custom_total() {
+        let mut stored_asset = create_test_asset_with_instrument(
+            "legacy-option",
+            "AAPL260619C00150000",
+            None,
+            Some(InstrumentType::Equity),
+            "USD",
+        );
+        stored_asset.instrument_key = Some("EQUITY:AAPL260619C00150000".to_string());
+        let updated = save_grid_symbol_edit(
+            stored_asset,
+            dec!(12),
+            AssetResolutionInput {
+                id: Some("legacy-option".to_string()),
+                symbol: Some("AAPL  260619C00150000".to_string()),
+                instrument_type: Some("OPTION".to_string()),
+                quote_ccy: Some("USD".to_string()),
+                ..Default::default()
+            },
+        )
+        .await;
+
+        assert_eq!(updated.asset_id.as_deref(), Some("legacy-option"));
+        assert_eq!(updated.amount, Some(dec!(12)));
+        assert!(!updated.needs_review);
+    }
+
+    #[tokio::test]
+    async fn grid_edit_resending_stored_listing_keeps_custom_total() {
+        let updated = save_grid_symbol_edit(
+            create_test_asset_with_instrument(
+                "asset-shop",
+                "SHOP",
+                Some("XNYS"),
+                Some(InstrumentType::Equity),
+                "USD",
+            ),
+            dec!(12),
+            AssetResolutionInput {
+                id: Some("asset-shop".to_string()),
+                symbol: Some("SHOP".to_string()),
+                exchange_mic: Some("XNYS".to_string()),
+                instrument_type: Some("EQUITY".to_string()),
+                quote_ccy: Some("USD".to_string()),
+                ..Default::default()
+            },
+        )
+        .await;
+
+        assert_eq!(updated.asset_id.as_deref(), Some("asset-shop"));
+        assert_eq!(updated.amount, Some(dec!(12)));
+        assert!(!updated.needs_review);
+    }
+
+    #[tokio::test]
+    async fn grid_edit_exchange_change_to_unheld_listing_keeps_custom_total() {
+        // Search returns `SHOP.TO` as `SHOP` on XTSE: the same instrument on
+        // another listing. The row moves to that listing's asset and keeps
+        // its custom total, as a currency-only correction does.
+        let updated = save_grid_symbol_edit(
+            create_test_asset_with_instrument(
+                "asset-shop",
+                "SHOP",
+                Some("XNYS"),
+                Some(InstrumentType::Equity),
+                "USD",
+            ),
+            dec!(12),
+            AssetResolutionInput {
+                id: Some("asset-shop".to_string()),
+                symbol: Some("SHOP".to_string()),
+                exchange_mic: Some("XTSE".to_string()),
+                instrument_type: Some("EQUITY".to_string()),
+                quote_ccy: Some("CAD".to_string()),
+                quote_mode: Some("MARKET".to_string()),
+                ..Default::default()
+            },
+        )
+        .await;
+
+        assert_ne!(updated.asset_id.as_deref(), Some("asset-shop"));
+        assert_eq!(updated.amount, Some(dec!(12)));
+        assert!(!updated.needs_review);
+    }
+
+    #[tokio::test]
+    async fn grid_edit_listing_with_display_code_only_keeps_custom_total() {
+        let mut stored_asset = create_test_asset_with_instrument(
+            "asset-shop",
+            "SHOP",
+            Some("XNYS"),
+            Some(InstrumentType::Equity),
+            "USD",
+        );
+        stored_asset.instrument_symbol = None;
+        let updated = save_grid_symbol_edit(
+            stored_asset,
+            dec!(12),
+            AssetResolutionInput {
+                id: Some("asset-shop".to_string()),
+                symbol: Some("SHOP".to_string()),
+                exchange_mic: Some("XTSE".to_string()),
+                instrument_type: Some("EQUITY".to_string()),
+                quote_ccy: Some("CAD".to_string()),
+                ..Default::default()
+            },
+        )
+        .await;
+
+        assert_ne!(updated.asset_id.as_deref(), Some("asset-shop"));
+        assert_eq!(updated.amount, Some(dec!(12)));
+        assert!(!updated.needs_review);
+    }
+
+    #[tokio::test]
+    async fn grid_edit_padded_option_symbol_keeps_custom_total() {
+        let updated = save_grid_symbol_edit(
+            create_test_asset_with_instrument(
+                "asset-opt",
+                "AAPL  260619C00150000",
+                None,
+                Some(InstrumentType::Option),
+                "USD",
+            ),
+            dec!(12),
+            AssetResolutionInput {
+                id: Some("asset-opt".to_string()),
+                symbol: Some("AAPL  260619C00150000".to_string()),
+                instrument_type: Some("OPTION".to_string()),
+                quote_ccy: Some("USD".to_string()),
+                ..Default::default()
+            },
+        )
+        .await;
+
+        assert_eq!(updated.amount, Some(dec!(12)));
+        assert!(!updated.needs_review);
+    }
+
+    #[tokio::test]
+    async fn listing_correction_with_trade_edit_uses_resolved_multiplier() {
+        for resolution in ["picked", "picked-display", "found", "new"] {
+            for edit in ["listing", "quantity", "price"] {
+                let symbol = "AAPL260619C00150000";
+                let stored_asset = create_test_asset_with_instrument(
+                    "stored-option",
+                    symbol,
+                    Some("XNAS"),
+                    Some(InstrumentType::Option),
+                    "USD",
+                );
+                let mut assets = vec![stored_asset];
+                if resolution != "new" {
+                    let mut replacement = create_test_asset_with_instrument(
+                        "replacement-option",
+                        symbol,
+                        Some("XNYS"),
+                        Some(InstrumentType::Option),
+                        "USD",
+                    );
+                    replacement.metadata = crate::assets::build_option_metadata(symbol, dec!(10));
+                    if resolution == "picked-display" {
+                        replacement.instrument_symbol = None;
+                    }
+                    assets.push(replacement);
+                }
+                let mut existing =
+                    create_stored_activity("listing-edit", "acc-final", Some("stored-option"));
+                existing.quantity = Some(dec!(1));
+                existing.unit_price = Some(dec!(10));
+                existing.fee = Some(dec!(0));
+                existing.amount = Some(dec!(1200));
+                let service = final_total_service("USD", assets, Some(existing));
+                let mut update = create_test_activity_update(
+                    "listing-edit",
+                    "acc-final",
+                    Some(AssetResolutionInput {
+                        id: match resolution {
+                            "picked" | "picked-display" => Some("replacement-option".to_string()),
+                            "found" => Some("stored-option".to_string()),
+                            _ => None,
+                        },
+                        symbol: Some(symbol.to_string()),
+                        exchange_mic: Some("XNYS".to_string()),
+                        instrument_type: Some("OPTION".to_string()),
+                        quote_ccy: Some("USD".to_string()),
+                        ..Default::default()
+                    }),
+                    "USD",
+                );
+                update.quantity = Some(Some(if edit == "quantity" { dec!(2) } else { dec!(1) }));
+                update.unit_price = Some(Some(if edit == "price" { dec!(20) } else { dec!(10) }));
+                update.amount = None;
+                update.metadata = Some(r#"{"contract_multiplier": 10}"#.to_string());
+
+                let updated = service.update_activity(update).await.expect("listing edit");
+                assert_ne!(updated.asset_id.as_deref(), Some("stored-option"));
+                assert_eq!(
+                    updated.amount,
+                    Some(if edit == "listing" {
+                        dec!(1200)
+                    } else {
+                        dec!(200)
+                    }),
+                    "{resolution} / {edit}"
+                );
+                assert_eq!(
+                    updated.needs_review,
+                    edit != "listing",
+                    "{resolution} / {edit}"
+                );
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn raw_fx_pair_correction_keeps_custom_total() {
+        for symbol in ["EUR/GBP", "EURGBP=X"] {
+            let updated = save_grid_symbol_edit(
+                create_test_asset_with_instrument(
+                    "asset-eur",
+                    "EUR",
+                    None,
+                    Some(InstrumentType::Fx),
+                    "USD",
+                ),
+                dec!(12),
+                AssetResolutionInput {
+                    id: Some("asset-eur".to_string()),
+                    symbol: Some(symbol.to_string()),
+                    instrument_type: Some("FX".to_string()),
+                    ..Default::default()
+                },
+            )
+            .await;
+
+            assert_ne!(updated.asset_id.as_deref(), Some("asset-eur"));
+            assert_eq!(updated.amount, Some(dec!(12)), "{symbol}");
+            assert!(!updated.needs_review, "{symbol}");
+        }
+    }
+
+    #[tokio::test]
+    async fn grid_edit_crypto_quote_change_keeps_custom_total() {
+        let updated = save_grid_symbol_edit(
+            create_test_asset_with_instrument(
+                "asset-btc",
+                "BTC",
+                None,
+                Some(InstrumentType::Crypto),
+                "USD",
+            ),
+            dec!(12),
+            AssetResolutionInput {
+                id: Some("asset-btc".to_string()),
+                symbol: Some("BTC".to_string()),
+                instrument_type: Some("CRYPTO".to_string()),
+                quote_ccy: Some("EUR".to_string()),
+                ..Default::default()
+            },
+        )
+        .await;
+
+        assert_ne!(updated.asset_id.as_deref(), Some("asset-btc"));
+        assert_eq!(updated.amount, Some(dec!(12)));
+        assert!(!updated.needs_review);
+    }
+
+    #[tokio::test]
+    async fn currency_only_edit_resending_pair_identity_keeps_asset_and_custom_total() {
+        for (instrument_type, symbol) in
+            [(InstrumentType::Crypto, "BTC"), (InstrumentType::Fx, "EUR")]
+        {
+            let assets = ["USD", "EUR"]
+                .into_iter()
+                .map(|currency| {
+                    create_test_asset_with_instrument(
+                        &format!("pair-{currency}"),
+                        symbol,
+                        None,
+                        Some(instrument_type.clone()),
+                        currency,
+                    )
+                })
+                .collect();
+            let mut existing =
+                create_stored_activity("currency-edit", "acc-final", Some("pair-USD"));
+            existing.quantity = Some(dec!(1));
+            existing.unit_price = Some(dec!(10));
+            existing.fee = Some(dec!(0));
+            existing.amount = Some(dec!(12));
+            let service = final_total_service("USD", assets, Some(existing));
+            let mut update = create_test_activity_update(
+                "currency-edit",
+                "acc-final",
+                Some(AssetResolutionInput {
+                    id: Some("pair-USD".to_string()),
+                    symbol: Some(symbol.to_string()),
+                    instrument_type: Some(instrument_type.as_db_str().to_string()),
+                    ..Default::default()
+                }),
+                "EUR",
+            );
+            update.unit_price = Some(Some(dec!(10)));
+            update.amount = None;
+
+            let updated = service
+                .update_activity(update)
+                .await
+                .expect("currency edit");
+
+            assert_eq!(updated.asset_id.as_deref(), Some("pair-USD"));
+            assert_eq!(updated.currency, "EUR");
+            assert_eq!(updated.amount, Some(dec!(12)));
+            assert!(!updated.needs_review);
+        }
+    }
+
+    #[tokio::test]
+    async fn unresolved_fx_replacement_with_blank_currencies_respects_pair_or_account_currency() {
+        for (symbol, currency, amount) in [
+            ("EUR/USD", "USD", dec!(10.12)),
+            ("EURUSD=X", "USD", dec!(10.12)),
+            ("EUR", "JPY", dec!(10)),
+        ] {
+            let asset = create_test_asset_with_instrument(
+                "aapl",
+                "AAPL",
+                Some("XNAS"),
+                Some(InstrumentType::Equity),
+                "USD",
+            );
+            let mut existing = create_stored_activity("fx-edit", "acc-final", Some("aapl"));
+            existing.quantity = Some(dec!(1));
+            existing.unit_price = Some(dec!(10.1234));
+            existing.fee = Some(dec!(0));
+            existing.amount = Some(dec!(12));
+            let service = final_total_service("JPY", vec![asset], Some(existing));
+            let mut update = create_test_activity_update(
+                "fx-edit",
+                "acc-final",
+                Some(AssetResolutionInput {
+                    symbol: Some(symbol.to_string()),
+                    instrument_type: Some("FX".to_string()),
+                    ..Default::default()
+                }),
+                "",
+            );
+            update.unit_price = Some(Some(dec!(10.1234)));
+            update.amount = None;
+
+            let updated = service
+                .update_activity(update)
+                .await
+                .expect("FX replacement");
+
+            assert_ne!(updated.asset_id.as_deref(), Some("aapl"), "{symbol}");
+            assert_eq!(updated.currency, currency, "{symbol}");
+            assert_eq!(updated.amount, Some(amount), "{symbol}");
+            assert!(updated.needs_review, "{symbol}");
+        }
+    }
+
+    #[tokio::test]
+    async fn conflicting_crypto_quote_field_uses_pair_quote_on_create_update_and_import() {
+        for surface in ["create", "update", "import"] {
+            let account = create_test_account("acc-final", "USD");
+            let account_service = Arc::new(MockAccountService::new());
+            account_service.add_account(account.clone());
+            let asset_service = Arc::new(MockAssetService::new());
+            asset_service.add_asset(create_test_asset_with_instrument(
+                "btc-usd",
+                "BTC",
+                None,
+                Some(InstrumentType::Crypto),
+                "USD",
+            ));
+            let repository = Arc::new(MockActivityRepository::new());
+            let mut existing = create_stored_activity("stored-btc", "acc-final", Some("btc-usd"));
+            existing.quantity = Some(dec!(1));
+            existing.unit_price = Some(dec!(10));
+            existing.fee = Some(dec!(0));
+            existing.amount = Some(dec!(12));
+            repository.add_activity(existing);
+            let service = ActivityService::new(
+                repository,
+                account_service,
+                asset_service.clone(),
+                Arc::new(MockFxService::new()),
+                Arc::new(MockQuoteService),
+            );
+            let mut activity = statement_buy("pair-quote", None, dec!(0));
+            activity.asset = Some(AssetResolutionInput {
+                id: Some("btc-usd".to_string()),
+                symbol: Some("BTC-EUR".to_string()),
+                instrument_type: Some("CRYPTO".to_string()),
+                quote_ccy: Some("USD".to_string()),
+                ..Default::default()
+            });
+            activity.quantity = Some(dec!(1));
+            activity.unit_price = Some(dec!(10));
+            activity.currency = "EUR".to_string();
+
+            let asset_id = match surface {
+                "create" => {
+                    service
+                        .create_activity(activity)
+                        .await
+                        .expect("create pair")
+                        .asset_id
+                }
+                "update" => {
+                    let mut update = create_test_activity_update(
+                        "stored-btc",
+                        "acc-final",
+                        activity.asset,
+                        "EUR",
+                    );
+                    update.unit_price = Some(Some(dec!(10)));
+                    update.amount = None;
+                    let updated = service.update_activity(update).await.expect("update pair");
+                    assert_eq!(updated.amount, Some(dec!(12)));
+                    assert!(!updated.needs_review);
+                    updated.asset_id
+                }
+                _ => {
+                    let result = service
+                        .prepare_activities_for_import(vec![activity], &account)
+                        .await
+                        .expect("prepare pair import");
+                    assert!(result.errors.is_empty(), "{:?}", result.errors);
+                    let batches = asset_service.ensure_asset_input_batches.lock().unwrap();
+                    let spec = &batches[0][0];
+                    assert_eq!(spec.quote_ccy, "EUR");
+                    assert_eq!(spec.requested_quote_ccy.as_deref(), Some("EUR"));
+                    result.prepared[0].resolved_asset_id.clone()
+                }
+            };
+            assert_ne!(asset_id.as_deref(), Some("btc-usd"), "{surface}");
+            let asset = asset_service
+                .get_asset_by_id(asset_id.as_deref().expect("resolved asset"))
+                .expect("pair asset");
+            assert_eq!(asset.quote_ccy, "EUR", "{surface}");
+        }
+    }
+
+    #[tokio::test]
+    async fn grid_paste_of_other_crypto_pair_over_stored_id_moves_to_that_pair() {
+        // Pasting `BTC-EUR` over a saved BTC/USD row: the pair names its quote
+        // currency even when no quote currency field is sent. The row moves to
+        // BTC/EUR and, as a listing correction, keeps its custom total.
+        for instrument_type in [None, Some("CRYPTO".to_string())] {
+            let updated = save_grid_symbol_edit(
+                create_test_asset_with_instrument(
+                    "asset-btc",
+                    "BTC",
+                    None,
+                    Some(InstrumentType::Crypto),
+                    "USD",
+                ),
+                dec!(12),
+                AssetResolutionInput {
+                    id: Some("asset-btc".to_string()),
+                    symbol: Some("BTC-EUR".to_string()),
+                    instrument_type: instrument_type.clone(),
+                    ..Default::default()
+                },
+            )
+            .await;
+
+            assert_ne!(
+                updated.asset_id.as_deref(),
+                Some("asset-btc"),
+                "{instrument_type:?}"
+            );
+            assert_eq!(updated.amount, Some(dec!(12)), "{instrument_type:?}");
+            assert!(!updated.needs_review, "{instrument_type:?}");
+        }
+    }
+
+    #[tokio::test]
+    async fn type_only_change_to_option_uses_option_multiplier() {
+        let updated = save_grid_symbol_edit(
+            create_test_asset_with_instrument(
+                "asset-aapl",
+                "AAPL",
+                Some("XNAS"),
+                Some(InstrumentType::Equity),
+                "USD",
+            ),
+            dec!(10),
+            AssetResolutionInput {
+                id: Some("asset-aapl".to_string()),
+                symbol: Some("AAPL".to_string()),
+                instrument_type: Some("OPTION".to_string()),
+                quote_ccy: Some("USD".to_string()),
+                ..Default::default()
+            },
+        )
+        .await;
+
+        assert_ne!(updated.asset_id.as_deref(), Some("asset-aapl"));
+        assert_eq!(updated.amount, Some(dec!(1000)));
+    }
+
+    #[tokio::test]
+    async fn type_only_change_from_option_drops_option_multiplier() {
+        let updated = save_grid_symbol_edit(
+            create_test_asset_with_instrument(
+                "asset-opt",
+                "AAPL260619C00150000",
+                None,
+                Some(InstrumentType::Option),
+                "USD",
+            ),
+            dec!(1000),
+            AssetResolutionInput {
+                id: Some("asset-opt".to_string()),
+                symbol: Some("AAPL260619C00150000".to_string()),
+                instrument_type: Some("EQUITY".to_string()),
+                quote_ccy: Some("USD".to_string()),
+                ..Default::default()
+            },
+        )
+        .await;
+
+        assert_ne!(updated.asset_id.as_deref(), Some("asset-opt"));
+        assert_eq!(updated.amount, Some(dec!(10)));
+    }
+
+    #[tokio::test]
+    async fn grid_edit_option_replacement_uses_existing_multiplier_before_creation_seed() {
+        for (include_id, replacement_multiplier, expected_amount) in [
+            (true, None, dec!(100)),
+            (true, Some(dec!(20)), dec!(200)),
+            (false, None, dec!(100)),
+            (false, Some(dec!(100)), dec!(1000)),
+        ] {
+            let mut stored_asset = create_test_asset_with_instrument(
+                "stored-option",
+                "AAPL260619C00150000",
+                None,
+                Some(InstrumentType::Option),
+                "USD",
+            );
+            stored_asset.metadata =
+                crate::assets::build_option_metadata("AAPL260619C00150000", dec!(50));
+            let mut assets = vec![stored_asset];
+            if let Some(multiplier) = replacement_multiplier {
+                let mut replacement = create_test_asset_with_instrument(
+                    "replacement-option",
+                    "AAPL260619C00160000",
+                    None,
+                    Some(InstrumentType::Option),
+                    "USD",
+                );
+                replacement.metadata =
+                    crate::assets::build_option_metadata("AAPL260619C00160000", multiplier);
+                assets.push(replacement);
+            }
+            let mut existing =
+                create_stored_activity("mini-option-row", "acc-final", Some("stored-option"));
+            existing.quantity = Some(dec!(1));
+            existing.unit_price = Some(dec!(10));
+            existing.fee = Some(dec!(0));
+            existing.amount = Some(dec!(500));
+            let service = final_total_service("USD", assets, Some(existing));
+            let mut update = create_test_activity_update(
+                "mini-option-row",
+                "acc-final",
+                Some(AssetResolutionInput {
+                    id: include_id.then(|| "stored-option".to_string()),
+                    symbol: Some("AAPL260619C00160000".to_string()),
+                    instrument_type: Some("OPTION".to_string()),
+                    quote_ccy: Some("USD".to_string()),
+                    ..Default::default()
+                }),
+                "USD",
+            );
+            update.unit_price = Some(Some(dec!(10)));
+            update.amount = None;
+            update.metadata = Some(r#"{"contract_multiplier": 10}"#.to_string());
+
+            let updated = service.update_activity(update).await.expect("option edit");
+            assert_ne!(updated.asset_id.as_deref(), Some("stored-option"));
+            assert_eq!(updated.amount, Some(expected_amount));
+            if replacement_multiplier.is_some() {
+                assert_eq!(updated.asset_id.as_deref(), Some("replacement-option"));
+            }
+            assert!(!updated.needs_review);
+        }
+    }
+
     #[tokio::test]
     async fn test_create_split_rejects_missing_amount_ratio() {
         let account_service = Arc::new(MockAccountService::new());
@@ -4126,6 +6859,8 @@ pub(crate) mod tests {
         );
 
         let new_activity = NewActivity {
+            payee: None,
+            description: None,
             id: Some("split-1".to_string()),
             account_id: "acc-1".to_string(),
             asset: Some(AssetResolutionInput {
@@ -4183,6 +6918,8 @@ pub(crate) mod tests {
         .with_event_sink(event_sink.clone());
 
         let new_activity = NewActivity {
+            payee: None,
+            description: None,
             id: Some("split-1".to_string()),
             account_id: "acc-1".to_string(),
             asset: Some(AssetResolutionInput {
@@ -4304,7 +7041,7 @@ pub(crate) mod tests {
         update.quantity = None;
         update.unit_price = None;
         update.amount = None;
-        update.notes = Some("Updated note".to_string());
+        update.notes = Some(Some("Updated note".to_string()));
 
         let result = activity_service.update_activity(update).await;
 
@@ -4334,6 +7071,8 @@ pub(crate) mod tests {
         );
 
         let new_activity = NewActivity {
+            payee: None,
+            description: None,
             id: Some("activity-1".to_string()),
             account_id: "card-1".to_string(),
             asset: None,
@@ -4404,6 +7143,148 @@ pub(crate) mod tests {
         assert!(err
             .to_string()
             .contains("DEPOSIT activities are not supported for credit card accounts"));
+    }
+
+    /// A card holds no deposits, so a payment saved as a refund/credit is
+    /// reclassified straight to TRANSFER_IN and back, with the same transfer
+    /// metadata handling as a deposit (#2740).
+    #[tokio::test]
+    async fn credit_card_refund_and_payment_reclassify_both_ways() {
+        let account_service = Arc::new(MockAccountService::new());
+        let mut account = create_test_account("card-1", "USD");
+        account.account_type = "CREDIT_CARD".to_string();
+        account_service.add_account(account);
+        let activity_service = ActivityService::new(
+            Arc::new(MockActivityRepository::new()),
+            account_service,
+            Arc::new(MockAssetService::new()),
+            Arc::new(MockFxService::new()),
+            Arc::new(MockQuoteService),
+        );
+        activity_service
+            .create_activity(NewActivity {
+                subtype: Some("REFUND".to_string()),
+                ..create_test_cash_create("card-payment", "card-1", "CREDIT", "USD")
+            })
+            .await
+            .expect("credit cards accept CREDIT");
+
+        let mut update = create_test_activity_update("card-payment", "card-1", None, "USD");
+        update.activity_type = "TRANSFER_IN".to_string();
+        update.quantity = None;
+        update.unit_price = None;
+        update.fee = None;
+        update.amount = None;
+        let payment = activity_service
+            .update_activity(update.clone())
+            .await
+            .expect("a card refund becomes a payment");
+        assert_eq!(payment.activity_type, "TRANSFER_IN");
+        assert_eq!(payment.subtype, None);
+        assert_eq!(payment.amount, Some(dec!(100)));
+        assert_eq!(
+            payment
+                .metadata
+                .as_ref()
+                .and_then(|m| m.pointer("/flow/is_external")),
+            Some(&json!(true))
+        );
+
+        update.activity_type = "CREDIT".to_string();
+        let refund = activity_service
+            .update_activity(update)
+            .await
+            .expect("a card payment becomes a refund again");
+        assert_eq!(refund.activity_type, "CREDIT");
+        assert_eq!(refund.amount, Some(dec!(100)));
+        assert!(refund
+            .metadata
+            .as_ref()
+            .and_then(|m| m.pointer("/flow/is_external"))
+            .is_none());
+    }
+
+    /// A card's payment moved to a bank as a refund is the bank's refund: it
+    /// keeps the subtype the edit sends, and loses its transfer flags.
+    #[tokio::test]
+    async fn card_payment_moved_to_a_bank_as_a_refund_keeps_its_subtype() {
+        let account_service = Arc::new(MockAccountService::new());
+        let mut card = create_test_account("card-1", "USD");
+        card.account_type = "CREDIT_CARD".to_string();
+        account_service.add_account(card);
+        account_service.add_account(create_test_account("bank-1", "USD"));
+        let activity_service = ActivityService::new(
+            Arc::new(MockActivityRepository::new()),
+            account_service,
+            Arc::new(MockAssetService::new()),
+            Arc::new(MockFxService::new()),
+            Arc::new(MockQuoteService),
+        );
+        activity_service
+            .create_activity(NewActivity {
+                metadata: Some(json!({"flow": {"is_external": true}}).to_string()),
+                ..create_test_cash_create("card-payment", "card-1", "TRANSFER_IN", "USD")
+            })
+            .await
+            .expect("cards accept a payment");
+
+        let mut update = create_test_activity_update("card-payment", "bank-1", None, "USD");
+        update.activity_type = "CREDIT".to_string();
+        update.subtype = Some("REIMBURSEMENT".to_string());
+        update.quantity = None;
+        update.unit_price = None;
+        update.fee = None;
+        update.amount = None;
+        let refund = activity_service
+            .update_activity(update)
+            .await
+            .expect("the payment becomes the bank's refund");
+        assert_eq!(refund.account_id, "bank-1");
+        assert_eq!(refund.activity_type, "CREDIT");
+        assert_eq!(refund.subtype.as_deref(), Some("REIMBURSEMENT"));
+        assert!(refund
+            .metadata
+            .as_ref()
+            .and_then(|m| m.pointer("/flow/is_external"))
+            .is_none());
+    }
+
+    /// On a bank a credit is income or a refund: turning a one-sided transfer
+    /// into one keeps the subtype the edit sends, unlike a card's payment.
+    #[tokio::test]
+    async fn bank_transfer_in_becoming_a_credit_keeps_its_subtype() {
+        let account_service = Arc::new(MockAccountService::new());
+        account_service.add_account(create_test_account("bank-1", "USD"));
+        let activity_service = ActivityService::new(
+            Arc::new(MockActivityRepository::new()),
+            account_service,
+            Arc::new(MockAssetService::new()),
+            Arc::new(MockFxService::new()),
+            Arc::new(MockQuoteService),
+        );
+        activity_service
+            .create_activity(create_test_cash_create(
+                "bank-in",
+                "bank-1",
+                "TRANSFER_IN",
+                "USD",
+            ))
+            .await
+            .expect("banks accept TRANSFER_IN");
+
+        let mut update = create_test_activity_update("bank-in", "bank-1", None, "USD");
+        update.activity_type = "CREDIT".to_string();
+        update.subtype = Some("REIMBURSEMENT".to_string());
+        update.quantity = None;
+        update.unit_price = None;
+        update.fee = None;
+        update.amount = None;
+        let credit = activity_service
+            .update_activity(update)
+            .await
+            .expect("a bank transfer becomes a credit");
+        assert_eq!(credit.activity_type, "CREDIT");
+        assert_eq!(credit.subtype.as_deref(), Some("REIMBURSEMENT"));
     }
 
     /// A security transfer on a card account: TRANSFER_IN/OUT with an asset.
@@ -4499,6 +7380,8 @@ pub(crate) mod tests {
         quantity: Option<Decimal>,
     ) -> ActivityImport {
         ActivityImport {
+            payee: None,
+            description: None,
             id: None,
             date: "2024-01-15".to_string(),
             symbol: symbol.to_string(),
@@ -4536,6 +7419,10 @@ pub(crate) mod tests {
             isin: None,
             force_import: false,
             is_external: None,
+            source_group_id: None,
+            charges: None,
+            source_record_id: None,
+            metadata: None,
         }
     }
 
@@ -4762,6 +7649,8 @@ pub(crate) mod tests {
         currency: &str,
     ) -> NewActivity {
         NewActivity {
+            payee: None,
+            description: None,
             id: Some(id.to_string()),
             account_id: account_id.to_string(),
             asset: None,
@@ -5032,6 +7921,8 @@ pub(crate) mod tests {
         let result = activity_service
             .prepare_activities_for_sync(
                 vec![NewActivity {
+                    payee: None,
+                    description: None,
                     id: Some("card-buy".to_string()),
                     account_id: "card-1".to_string(),
                     asset: Some(AssetResolutionInput {
@@ -5107,6 +7998,8 @@ pub(crate) mod tests {
 
         // Create activity with USD currency (same as account) but for EUR asset
         let new_activity = NewActivity {
+            payee: None,
+            description: None,
             id: Some("activity-1".to_string()),
             account_id: "acc-1".to_string(),
             asset: Some(AssetResolutionInput {
@@ -5181,6 +8074,8 @@ pub(crate) mod tests {
 
         // Create activity with EUR currency (different from account USD)
         let new_activity = NewActivity {
+            payee: None,
+            description: None,
             id: Some("activity-1".to_string()),
             account_id: "acc-1".to_string(),
             asset: Some(AssetResolutionInput {
@@ -5246,6 +8141,8 @@ pub(crate) mod tests {
         );
 
         let duplicate_activity = NewActivity {
+            payee: None,
+            description: None,
             id: None,
             account_id: "acc-1".to_string(),
             asset: Some(AssetResolutionInput {
@@ -5287,6 +8184,8 @@ pub(crate) mod tests {
             "error should clearly explain duplicate detection: {}",
             err
         );
+        // Clients get a specific refusal, not the generic internal error.
+        assert_eq!(err.public_error().error_code, "DUPLICATE_ACTIVITY");
     }
 
     #[tokio::test]
@@ -5309,6 +8208,8 @@ pub(crate) mod tests {
         );
 
         let taxable_activity = NewActivity {
+            payee: None,
+            description: None,
             id: None,
             account_id: "acc-1".to_string(),
             asset: Some(AssetResolutionInput {
@@ -5386,6 +8287,8 @@ pub(crate) mod tests {
         );
 
         let trade = NewActivity {
+            payee: None,
+            description: None,
             id: None,
             account_id: "acc-1".to_string(),
             asset: Some(AssetResolutionInput {
@@ -5457,6 +8360,8 @@ pub(crate) mod tests {
         );
 
         let provider_activity_one = NewActivity {
+            payee: None,
+            description: None,
             id: None,
             account_id: "acc-1".to_string(),
             asset: Some(AssetResolutionInput {
@@ -5518,6 +8423,8 @@ pub(crate) mod tests {
 
         let request = ActivityBulkMutationRequest {
             creates: vec![NewActivity {
+                payee: None,
+                description: None,
                 id: Some("temp-1".to_string()),
                 account_id: "acc-1".to_string(),
                 asset: Some(AssetResolutionInput {
@@ -6248,6 +9155,8 @@ pub(crate) mod tests {
 
         // Create activity with USD currency (same as account and asset)
         let new_activity = NewActivity {
+            payee: None,
+            description: None,
             id: Some("activity-1".to_string()),
             account_id: "acc-1".to_string(),
             asset: Some(AssetResolutionInput {
@@ -6325,6 +9234,8 @@ pub(crate) mod tests {
         );
 
         let new_activity = NewActivity {
+            payee: None,
+            description: None,
             id: Some("activity-1".to_string()),
             account_id: "acc-1".to_string(),
             asset: Some(AssetResolutionInput {
@@ -6394,6 +9305,8 @@ pub(crate) mod tests {
         );
 
         let new_activity = NewActivity {
+            payee: None,
+            description: None,
             id: Some("activity-1".to_string()),
             account_id: "acc-1".to_string(),
             asset: Some(AssetResolutionInput {
@@ -6452,6 +9365,8 @@ pub(crate) mod tests {
         );
 
         let new_activity = NewActivity {
+            payee: None,
+            description: None,
             id: Some("activity-missing-quote".to_string()),
             account_id: "acc-1".to_string(),
             asset: Some(AssetResolutionInput {
@@ -6510,6 +9425,8 @@ pub(crate) mod tests {
         );
 
         let new_activity = NewActivity {
+            payee: None,
+            description: None,
             id: Some("staking-reward-1".to_string()),
             account_id: "acc-1".to_string(),
             asset: None,
@@ -6570,6 +9487,8 @@ pub(crate) mod tests {
 
         let activity = activity_service
             .create_activity(NewActivity {
+                payee: None,
+                description: None,
                 id: Some("staking-reward-lowercase".to_string()),
                 account_id: "acc-1".to_string(),
                 asset: Some(AssetResolutionInput {
@@ -6629,6 +9548,8 @@ pub(crate) mod tests {
 
         let activity = activity_service
             .create_activity(NewActivity {
+                payee: None,
+                description: None,
                 id: Some("staking-reward-negative".to_string()),
                 account_id: "acc-1".to_string(),
                 asset: Some(AssetResolutionInput {
@@ -6685,6 +9606,8 @@ pub(crate) mod tests {
         let result = activity_service
             .prepare_activities_for_sync(
                 vec![NewActivity {
+                    payee: None,
+                    description: None,
                     id: Some("option-buy".to_string()),
                     account_id: "acc-1".to_string(),
                     asset: Some(AssetResolutionInput {
@@ -6746,6 +9669,8 @@ pub(crate) mod tests {
         let result = activity_service
             .prepare_activities_for_import(
                 vec![NewActivity {
+                    payee: None,
+                    description: None,
                     id: Some("gbp-tax-import".to_string()),
                     account_id: "acc-1".to_string(),
                     asset: Some(AssetResolutionInput {
@@ -6811,6 +9736,8 @@ pub(crate) mod tests {
         let result = activity_service
             .prepare_activities_for_sync(
                 vec![NewActivity {
+                    payee: None,
+                    description: None,
                     id: Some("staking-cash-only".to_string()),
                     account_id: "acc-1".to_string(),
                     asset: None,
@@ -6878,6 +9805,8 @@ pub(crate) mod tests {
         let result = activity_service
             .prepare_activities_for_sync(
                 vec![NewActivity {
+                    payee: None,
+                    description: None,
                     id: Some("activity-staking-sol".to_string()),
                     account_id: "acc-1".to_string(),
                     asset: Some(AssetResolutionInput {
@@ -6942,6 +9871,8 @@ pub(crate) mod tests {
         let result = activity_service
             .prepare_activities_for_sync(
                 vec![NewActivity {
+                    payee: None,
+                    description: None,
                     id: Some("staking-invalid-symbol".to_string()),
                     account_id: "acc-1".to_string(),
                     asset: Some(AssetResolutionInput {
@@ -7004,6 +9935,8 @@ pub(crate) mod tests {
         let result = activity_service
             .prepare_activities_for_sync(
                 vec![NewActivity {
+                    payee: None,
+                    description: None,
                     id: Some("interest-drip-label".to_string()),
                     account_id: "acc-1".to_string(),
                     asset: None,
@@ -7060,6 +9993,8 @@ pub(crate) mod tests {
         let result = activity_service
             .prepare_activities_for_sync(
                 vec![NewActivity {
+                    payee: None,
+                    description: None,
                     id: Some("credit-staking-label".to_string()),
                     account_id: "acc-1".to_string(),
                     asset: None,
@@ -7119,6 +10054,8 @@ pub(crate) mod tests {
 
         let request = ActivityBulkMutationRequest {
             creates: vec![NewActivity {
+                payee: None,
+                description: None,
                 id: Some("temp-1".to_string()),
                 account_id: "acc-1".to_string(),
                 asset: Some(AssetResolutionInput {
@@ -7198,6 +10135,8 @@ pub(crate) mod tests {
         );
 
         let new_activity = NewActivity {
+            payee: None,
+            description: None,
             id: Some("activity-1".to_string()),
             account_id: "acc-1".to_string(),
             asset: Some(AssetResolutionInput {
@@ -7373,6 +10312,8 @@ pub(crate) mod tests {
         );
 
         let new_activity = NewActivity {
+            payee: None,
+            description: None,
             id: Some("activity-missing-asset".to_string()),
             account_id: "acc-1".to_string(),
             asset: Some(AssetResolutionInput {
@@ -7438,6 +10379,8 @@ pub(crate) mod tests {
         );
 
         let new_activity = NewActivity {
+            payee: None,
+            description: None,
             id: Some("activity-aapl".to_string()),
             account_id: "acc-1".to_string(),
             asset: Some(AssetResolutionInput {
@@ -7478,6 +10421,69 @@ pub(crate) mod tests {
         assert_eq!(asset_service.get_assets().unwrap().len(), 1);
     }
 
+    #[tokio::test]
+    async fn test_create_crypto_pair_with_other_pair_id_drops_the_id() {
+        // A `BTC-EUR` row carrying the id of a stored BTC/USD asset names
+        // another pair: the id is not kept.
+        let account_service = Arc::new(MockAccountService::new());
+        let asset_service = Arc::new(MockAssetService::new());
+        account_service.add_account(create_test_account("acc-1", "USD"));
+        asset_service.add_asset(create_test_asset_with_instrument(
+            "asset-btc",
+            "BTC",
+            None,
+            Some(InstrumentType::Crypto),
+            "USD",
+        ));
+        let activity_service = ActivityService::new(
+            Arc::new(MockActivityRepository::new()),
+            account_service,
+            asset_service.clone(),
+            Arc::new(MockFxService::new()),
+            Arc::new(MockQuoteService),
+        );
+
+        let created = activity_service
+            .create_activity(NewActivity {
+                payee: None,
+                description: None,
+                id: Some("activity-btc-eur".to_string()),
+                account_id: "acc-1".to_string(),
+                asset: Some(AssetResolutionInput {
+                    id: Some("asset-btc".to_string()),
+                    symbol: Some("BTC-EUR".to_string()),
+                    ..Default::default()
+                }),
+                activity_type: "BUY".to_string(),
+                subtype: None,
+                activity_date: "2024-01-15".to_string(),
+                quantity: Some(dec!(1)),
+                unit_price: Some(dec!(10)),
+                currency: "EUR".to_string(),
+                fee: Some(dec!(0)),
+                tax: None,
+                amount: None,
+                status: None,
+                notes: None,
+                fx_rate: None,
+                metadata: None,
+                needs_review: None,
+                source_system: None,
+                source_record_id: None,
+                source_group_id: None,
+                idempotency_key: None,
+                import_run_id: None,
+            })
+            .await
+            .expect("create BTC-EUR activity");
+
+        assert_ne!(created.asset_id.as_deref(), Some("asset-btc"));
+        let asset = asset_service
+            .get_asset_by_id(created.asset_id.as_deref().expect("asset id"))
+            .expect("created asset");
+        assert_eq!(asset.quote_ccy, "EUR");
+    }
+
     /// The save path is where a synced activity's asset identity is really decided,
     /// so the share-class rule has to hold here and not only in canonicalization.
     /// `ZAAA.F` on Cboe Canada is BMO's currency-hedged unit class and `.F` is
@@ -7516,6 +10522,8 @@ pub(crate) mod tests {
         );
 
         let new_activity = NewActivity {
+            payee: None,
+            description: None,
             id: Some("activity-zaaa".to_string()),
             account_id: "acc-1".to_string(),
             asset: Some(AssetResolutionInput {
@@ -7589,6 +10597,8 @@ pub(crate) mod tests {
         );
 
         let new_activity = NewActivity {
+            payee: None,
+            description: None,
             id: Some("activity-shop".to_string()),
             account_id: "acc-1".to_string(),
             asset: Some(AssetResolutionInput {
@@ -7649,6 +10659,8 @@ pub(crate) mod tests {
         );
 
         let new_activity = NewActivity {
+            payee: None,
+            description: None,
             id: Some("activity-transient".to_string()),
             account_id: "acc-1".to_string(),
             asset: Some(AssetResolutionInput {
@@ -7713,6 +10725,8 @@ pub(crate) mod tests {
         );
 
         let new_activity = NewActivity {
+            payee: None,
+            description: None,
             id: Some("activity-1".to_string()),
             account_id: "acc-1".to_string(),
             asset: None,
@@ -7765,6 +10779,8 @@ pub(crate) mod tests {
 
         let created = activity_service
             .create_activity(NewActivity {
+                payee: None,
+                description: None,
                 id: Some("cash-adjustment".to_string()),
                 account_id: "acc-1".to_string(),
                 asset: None,
@@ -7810,6 +10826,8 @@ pub(crate) mod tests {
 
         let error = activity_service
             .create_activity(NewActivity {
+                payee: None,
+                description: None,
                 id: Some("option-expiry".to_string()),
                 account_id: "acc-1".to_string(),
                 asset: None,
@@ -7854,6 +10872,8 @@ pub(crate) mod tests {
 
             let error = activity_service
                 .create_activity(NewActivity {
+                    payee: None,
+                    description: None,
                     id: Some("cost-adjustment".to_string()),
                     account_id: "acc-1".to_string(),
                     asset: None,
@@ -7908,6 +10928,8 @@ pub(crate) mod tests {
         );
 
         let new_activity = NewActivity {
+            payee: None,
+            description: None,
             id: Some("activity-1".to_string()),
             account_id: "acc-1".to_string(),
             asset: None,
@@ -8000,6 +11022,8 @@ pub(crate) mod tests {
         );
 
         let new_activity = NewActivity {
+            payee: None,
+            description: None,
             id: Some("activity-1".to_string()),
             account_id: "acc-1".to_string(),
             asset: None, // No asset info
@@ -8062,6 +11086,8 @@ pub(crate) mod tests {
         );
 
         let new_activity = NewActivity {
+            payee: None,
+            description: None,
             id: Some("activity-1".to_string()),
             account_id: "acc-1".to_string(),
             asset: Some(AssetResolutionInput {
@@ -8131,6 +11157,8 @@ pub(crate) mod tests {
         );
 
         let new_activity = NewActivity {
+            payee: None,
+            description: None,
             id: Some("activity-1".to_string()),
             account_id: "acc-1".to_string(),
             asset: Some(AssetResolutionInput {
@@ -8201,6 +11229,8 @@ pub(crate) mod tests {
         );
 
         let new_activity = NewActivity {
+            payee: None,
+            description: None,
             id: Some("activity-1".to_string()),
             account_id: "acc-1".to_string(),
             asset: Some(AssetResolutionInput {
@@ -8259,6 +11289,8 @@ pub(crate) mod tests {
 
         let created = activity_service
             .create_activity(NewActivity {
+                payee: None,
+                description: None,
                 id: Some("activity-1".to_string()),
                 account_id: "acc-1".to_string(),
                 asset: Some(AssetResolutionInput {
@@ -8328,6 +11360,8 @@ pub(crate) mod tests {
 
         // ETH would be inferred as crypto, but exchange_mic forces security
         let new_activity = NewActivity {
+            payee: None,
+            description: None,
             id: Some("activity-1".to_string()),
             account_id: "acc-1".to_string(),
             asset: Some(AssetResolutionInput {
@@ -8399,6 +11433,8 @@ pub(crate) mod tests {
             );
 
             let new_activity = NewActivity {
+                payee: None,
+                description: None,
                 id: Some(format!("activity-{}", activity_type)),
                 account_id: "acc-1".to_string(),
                 asset: None,
@@ -8469,6 +11505,8 @@ pub(crate) mod tests {
         // Create bulk mutation request
         let request = ActivityBulkMutationRequest {
             creates: vec![NewActivity {
+                payee: None,
+                description: None,
                 id: Some("activity-1".to_string()),
                 account_id: "acc-1".to_string(),
                 asset: Some(AssetResolutionInput {
@@ -8546,6 +11584,8 @@ pub(crate) mod tests {
         );
 
         let import = ActivityImport {
+            payee: None,
+            description: None,
             id: None,
             date: "2024-01-15".to_string(),
             symbol: "AZN".to_string(),
@@ -8579,6 +11619,10 @@ pub(crate) mod tests {
             isin: None,
             force_import: false,
             is_external: None,
+            source_group_id: None,
+            charges: None,
+            source_record_id: None,
+            metadata: None,
         };
 
         let result = activity_service
@@ -8622,6 +11666,8 @@ pub(crate) mod tests {
         );
 
         let import = ActivityImport {
+            payee: None,
+            description: None,
             id: None,
             date: "2026-06-30".to_string(),
             symbol: "KWEB".to_string(),
@@ -8655,6 +11701,10 @@ pub(crate) mod tests {
             isin: None,
             force_import: false,
             is_external: None,
+            source_group_id: None,
+            charges: None,
+            source_record_id: None,
+            metadata: None,
         };
 
         let result = activity_service
@@ -8697,6 +11747,8 @@ pub(crate) mod tests {
         );
 
         let import = ActivityImport {
+            payee: None,
+            description: None,
             id: None,
             date: "2026-06-30".to_string(),
             symbol: "KWEB".to_string(),
@@ -8730,6 +11782,10 @@ pub(crate) mod tests {
             isin: None,
             force_import: false,
             is_external: None,
+            source_group_id: None,
+            charges: None,
+            source_record_id: None,
+            metadata: None,
         };
 
         let result = activity_service
@@ -8763,6 +11819,8 @@ pub(crate) mod tests {
         );
 
         let import = ActivityImport {
+            payee: None,
+            description: None,
             id: None,
             date: "2026-06-30".to_string(),
             symbol: "VOD.L".to_string(),
@@ -8796,6 +11854,10 @@ pub(crate) mod tests {
             isin: None,
             force_import: false,
             is_external: None,
+            source_group_id: None,
+            charges: None,
+            source_record_id: None,
+            metadata: None,
         };
 
         let result = activity_service
@@ -8836,6 +11898,8 @@ pub(crate) mod tests {
         );
 
         let import = ActivityImport {
+            payee: None,
+            description: None,
             id: None,
             date: "2026-06-30".to_string(),
             symbol: "VOD.L".to_string(),
@@ -8869,6 +11933,10 @@ pub(crate) mod tests {
             isin: None,
             force_import: false,
             is_external: None,
+            source_group_id: None,
+            charges: None,
+            source_record_id: None,
+            metadata: None,
         };
 
         let result = activity_service
@@ -8909,6 +11977,8 @@ pub(crate) mod tests {
         );
 
         let import = ActivityImport {
+            payee: None,
+            description: None,
             id: None,
             date: "2026-06-30".to_string(),
             symbol: "VOD.L".to_string(),
@@ -8942,6 +12012,10 @@ pub(crate) mod tests {
             isin: None,
             force_import: false,
             is_external: None,
+            source_group_id: None,
+            charges: None,
+            source_record_id: None,
+            metadata: None,
         };
 
         let result = activity_service
@@ -8992,6 +12066,8 @@ pub(crate) mod tests {
 
         let checked = activity_service
             .check_activities_import(vec![ActivityImport {
+                payee: None,
+                description: None,
                 id: None,
                 date: "2026-07-15".to_string(),
                 symbol: "ZFL".to_string(),
@@ -9025,6 +12101,10 @@ pub(crate) mod tests {
                 isin: None,
                 force_import: false,
                 is_external: None,
+                source_group_id: None,
+                charges: None,
+                source_record_id: None,
+                metadata: None,
             }])
             .await
             .expect("import check should succeed");
@@ -9092,6 +12172,8 @@ pub(crate) mod tests {
         );
 
         let import = ActivityImport {
+            payee: None,
+            description: None,
             id: None,
             date: "2024-01-15".to_string(),
             symbol: "ZFL".to_string(),
@@ -9125,6 +12207,10 @@ pub(crate) mod tests {
             isin: None,
             force_import: false,
             is_external: None,
+            source_group_id: None,
+            charges: None,
+            source_record_id: None,
+            metadata: None,
         };
 
         let result = activity_service
@@ -9188,6 +12274,8 @@ pub(crate) mod tests {
 
         let imports = vec![
             ActivityImport {
+                payee: None,
+                description: None,
                 id: None,
                 date: "2024-01-15".to_string(),
                 symbol: "SHOP".to_string(),
@@ -9221,8 +12309,14 @@ pub(crate) mod tests {
                 isin: Some("ca82509l1076".to_string()),
                 force_import: false,
                 is_external: None,
+                source_group_id: None,
+                charges: None,
+                source_record_id: None,
+                metadata: None,
             },
             ActivityImport {
+                payee: None,
+                description: None,
                 id: None,
                 date: "2024-01-15".to_string(),
                 symbol: "SHOP".to_string(),
@@ -9256,6 +12350,10 @@ pub(crate) mod tests {
                 isin: Some("CA82509L1077".to_string()),
                 force_import: false,
                 is_external: None,
+                source_group_id: None,
+                charges: None,
+                source_record_id: None,
+                metadata: None,
             },
         ];
 
@@ -9306,6 +12404,8 @@ pub(crate) mod tests {
         );
 
         let nyse = ActivityImport {
+            payee: None,
+            description: None,
             id: None,
             date: "2024-01-15".to_string(),
             symbol: "SHOP".to_string(),
@@ -9339,6 +12439,10 @@ pub(crate) mod tests {
             isin: None,
             force_import: false,
             is_external: None,
+            source_group_id: None,
+            charges: None,
+            source_record_id: None,
+            metadata: None,
         };
         let mut tsx = nyse.clone();
         tsx.exchange_mic = Some("XTSE".to_string());
@@ -9376,6 +12480,8 @@ pub(crate) mod tests {
         );
 
         let first = ActivityImport {
+            payee: None,
+            description: None,
             id: None,
             date: "2024-01-15".to_string(),
             symbol: "XAU".to_string(),
@@ -9409,6 +12515,10 @@ pub(crate) mod tests {
             isin: None,
             force_import: false,
             is_external: None,
+            source_group_id: None,
+            charges: None,
+            source_record_id: None,
+            metadata: None,
         };
         let mut second = first.clone();
         second.provider_symbol = Some("XAU-OZ".to_string());
@@ -9485,6 +12595,7 @@ pub(crate) mod tests {
                     isin: Some("ca82509l1076".to_string()),
                     provider_id: None,
                     provider_symbol: None,
+                    name: None,
                 },
                 ImportAssetCandidate {
                     key: "shop-2".to_string(),
@@ -9498,6 +12609,7 @@ pub(crate) mod tests {
                     isin: Some("CA82509L1077".to_string()),
                     provider_id: None,
                     provider_symbol: None,
+                    name: None,
                 },
             ])
             .await
@@ -9542,6 +12654,7 @@ pub(crate) mod tests {
                 isin: None,
                 provider_id: None,
                 provider_symbol: None,
+                name: None,
             }])
             .await
             .expect("preview should succeed");
@@ -9591,6 +12704,7 @@ pub(crate) mod tests {
                 isin: None,
                 provider_id: Some("METAL_PRICE_API".to_string()),
                 provider_symbol: Some("XAU-1KG".to_string()),
+                name: None,
             }])
             .await
             .expect("preview should succeed");
@@ -9624,6 +12738,8 @@ pub(crate) mod tests {
         );
 
         let import = ActivityImport {
+            payee: None,
+            description: None,
             id: None,
             date: "2024-01-15".to_string(),
             symbol: "AZN".to_string(),
@@ -9657,6 +12773,10 @@ pub(crate) mod tests {
             isin: None,
             force_import: false,
             is_external: None,
+            source_group_id: None,
+            charges: None,
+            source_record_id: None,
+            metadata: None,
         };
 
         let result = activity_service
@@ -9698,6 +12818,8 @@ pub(crate) mod tests {
         );
 
         let import = ActivityImport {
+            payee: None,
+            description: None,
             id: None,
             date: "2024-01-15".to_string(),
             symbol: "MSF.DE".to_string(),
@@ -9731,6 +12853,10 @@ pub(crate) mod tests {
             isin: None,
             force_import: false,
             is_external: None,
+            source_group_id: None,
+            charges: None,
+            source_record_id: None,
+            metadata: None,
         };
 
         let result = activity_service
@@ -9765,6 +12891,8 @@ pub(crate) mod tests {
         );
 
         let import = ActivityImport {
+            payee: None,
+            description: None,
             id: None,
             date: "2024-01-15".to_string(),
             symbol: "VOD.L".to_string(),
@@ -9798,6 +12926,10 @@ pub(crate) mod tests {
             isin: None,
             force_import: false,
             is_external: None,
+            source_group_id: None,
+            charges: None,
+            source_record_id: None,
+            metadata: None,
         };
 
         let result = activity_service
@@ -9839,6 +12971,8 @@ pub(crate) mod tests {
         );
 
         let import = ActivityImport {
+            payee: None,
+            description: None,
             id: None,
             date: "2024-01-15".to_string(),
             symbol: "BRK.B".to_string(),
@@ -9872,6 +13006,10 @@ pub(crate) mod tests {
             isin: None,
             force_import: false,
             is_external: None,
+            source_group_id: None,
+            charges: None,
+            source_record_id: None,
+            metadata: None,
         };
 
         let result = activity_service
@@ -9910,6 +13048,8 @@ pub(crate) mod tests {
         );
 
         let import = ActivityImport {
+            payee: None,
+            description: None,
             id: None,
             date: "2024-01-15".to_string(),
             symbol: "AZN".to_string(),
@@ -9943,6 +13083,10 @@ pub(crate) mod tests {
             isin: None,
             force_import: false,
             is_external: None,
+            source_group_id: None,
+            charges: None,
+            source_record_id: None,
+            metadata: None,
         };
 
         let result = activity_service
@@ -9978,6 +13122,8 @@ pub(crate) mod tests {
 
         // ".XC" suffix resolves to Cboe UK MIC and provider quote currency.
         let import = ActivityImport {
+            payee: None,
+            description: None,
             id: None,
             date: "2024-01-15".to_string(),
             symbol: "VWRPL.XC".to_string(),
@@ -10011,6 +13157,10 @@ pub(crate) mod tests {
             isin: None,
             force_import: false,
             is_external: None,
+            source_group_id: None,
+            charges: None,
+            source_record_id: None,
+            metadata: None,
         };
 
         let result = activity_service
@@ -10052,6 +13202,8 @@ pub(crate) mod tests {
         );
 
         let import = ActivityImport {
+            payee: None,
+            description: None,
             id: None,
             date: "2024-01-15".to_string(),
             symbol: "CUSTOM".to_string(),
@@ -10085,6 +13237,10 @@ pub(crate) mod tests {
             isin: None,
             force_import: false,
             is_external: None,
+            source_group_id: None,
+            charges: None,
+            source_record_id: None,
+            metadata: None,
         };
 
         let result = activity_service
@@ -10098,6 +13254,158 @@ pub(crate) mod tests {
         assert!(checked.errors.is_none());
         assert_eq!(checked.exchange_mic, None);
         assert_eq!(checked.quote_mode.as_deref(), Some("MANUAL"));
+    }
+
+    fn no_exchange_service() -> ActivityService {
+        let account_service = Arc::new(MockAccountService::new());
+        account_service.add_account(create_test_account("acc-1", "INR"));
+        ActivityService::new(
+            Arc::new(MockActivityRepository::new()),
+            account_service,
+            Arc::new(MockAssetService::new()),
+            Arc::new(MockFxService::new()),
+            Arc::new(MockQuoteService),
+        )
+    }
+
+    fn no_exchange_fund_import(symbol: &str, provider_id: Option<&str>) -> ActivityImport {
+        ActivityImport {
+            payee: None,
+            description: None,
+            id: None,
+            date: "2026-10-01".to_string(),
+            symbol: symbol.to_string(),
+            activity_type: "BUY".to_string(),
+            quantity: Some(dec!(10)),
+            unit_price: Some(dec!(130)),
+            currency: "INR".to_string(),
+            fee: None,
+            tax: None,
+            amount: Some(dec!(1300)),
+            comment: None,
+            account_id: Some("acc-1".to_string()),
+            account_name: None,
+            symbol_name: None,
+            exchange_mic: None,
+            quote_ccy: Some("INR".to_string()),
+            instrument_type: Some("MUTUALFUND".to_string()),
+            errors: None,
+            warnings: None,
+            duplicate_of_id: None,
+            duplicate_of_line_number: None,
+            is_draft: false,
+            is_valid: true,
+            line_number: Some(1),
+            fx_rate: None,
+            subtype: None,
+            quote_mode: None,
+            provider_id: provider_id.map(str::to_string),
+            provider_symbol: provider_id.map(|_| symbol.to_string()),
+            asset_id: None,
+            isin: None,
+            force_import: false,
+            is_external: None,
+            source_group_id: None,
+            charges: None,
+            source_record_id: None,
+            metadata: None,
+        }
+    }
+
+    fn no_exchange_fund_candidate(symbol: &str, provider_id: Option<&str>) -> ImportAssetCandidate {
+        ImportAssetCandidate {
+            key: symbol.to_string(),
+            account_id: "acc-1".to_string(),
+            symbol: symbol.to_string(),
+            currency: Some("INR".to_string()),
+            instrument_type: Some("MUTUALFUND".to_string()),
+            quote_ccy: Some("INR".to_string()),
+            quote_mode: None,
+            exchange_mic: None,
+            isin: None,
+            provider_id: provider_id.map(str::to_string),
+            provider_symbol: provider_id.map(|_| symbol.to_string()),
+            name: None,
+        }
+    }
+
+    /// #2461: AMFI prices a fund by scheme code, without an exchange. A new
+    /// fund the resolver reports as needing no exchange passes the check.
+    #[tokio::test]
+    async fn test_check_import_accepts_new_amfi_fund_without_exchange() {
+        let service = no_exchange_service();
+        for (symbol, provider_id) in [("120505", None), ("120505", Some("AMFI"))] {
+            let result = service
+                .check_activities_import(vec![no_exchange_fund_import(symbol, provider_id)])
+                .await
+                .expect("import check should succeed");
+
+            let checked = &result[0];
+            assert!(
+                checked.is_valid,
+                "{symbol} {provider_id:?}: {:?}",
+                checked.errors
+            );
+            assert!(checked.errors.is_none(), "{symbol} {provider_id:?}");
+            assert_eq!(checked.exchange_mic, None);
+            assert!(checked
+                .provider_id
+                .as_deref()
+                .is_some_and(|id| id.eq_ignore_ascii_case("AMFI")));
+        }
+    }
+
+    #[tokio::test]
+    async fn test_check_import_rejects_new_equity_without_exchange_or_amfi() {
+        let service = no_exchange_service();
+        for (symbol, provider_id) in [
+            ("UNLISTED", None),
+            ("UNLISTED", Some("YAHOO")),
+            ("UNLISTED", Some("METAL_PRICE_API")),
+            ("UNLISTED", Some("custom-scraper")),
+            // Naming AMFI isn't enough; the resolver must resolve it without an exchange.
+            ("UNLISTED", Some("AMFI")),
+        ] {
+            let result = service
+                .check_activities_import(vec![no_exchange_fund_import(symbol, provider_id)])
+                .await
+                .expect("import check should succeed");
+
+            let checked = &result[0];
+            assert!(!checked.is_valid, "{provider_id:?}");
+            assert!(checked
+                .errors
+                .as_ref()
+                .is_some_and(|errors| errors.contains_key("symbol")));
+        }
+    }
+
+    #[tokio::test]
+    async fn test_preview_import_assets_accepts_new_amfi_fund_without_exchange() {
+        let service = no_exchange_service();
+        let preview = service
+            .preview_import_assets(vec![no_exchange_fund_candidate("120505", None)])
+            .await
+            .expect("preview should succeed");
+
+        assert_eq!(
+            preview[0].status,
+            ImportAssetPreviewStatus::AutoResolvedNewAsset
+        );
+        assert_eq!(preview[0].resolution_source, "provider_resolution");
+        assert!(preview[0].errors.is_none());
+    }
+
+    #[tokio::test]
+    async fn test_preview_import_assets_flags_new_equity_without_exchange_or_amfi() {
+        let service = no_exchange_service();
+        let preview = service
+            .preview_import_assets(vec![no_exchange_fund_candidate("UNLISTED", None)])
+            .await
+            .expect("preview should succeed");
+
+        assert_eq!(preview[0].status, ImportAssetPreviewStatus::NeedsFixing);
+        assert_eq!(preview[0].resolution_source, "missing_exchange");
     }
 
     #[tokio::test]
@@ -10134,6 +13442,8 @@ pub(crate) mod tests {
 
         // Import activity for earlier created manual asset without `quote_mode` set
         let import = ActivityImport {
+            payee: None,
+            description: None,
             id: None,
             date: "2024-01-15".to_string(),
             symbol: "CUSTOM".to_string(),
@@ -10167,6 +13477,10 @@ pub(crate) mod tests {
             isin: None,
             force_import: false,
             is_external: None,
+            source_group_id: None,
+            charges: None,
+            source_record_id: None,
+            metadata: None,
         };
 
         let result = activity_service
@@ -10206,6 +13520,8 @@ pub(crate) mod tests {
         );
 
         let import = ActivityImport {
+            payee: None,
+            description: None,
             id: None,
             date: "2024-01-15".to_string(),
             symbol: "BTC-USD".to_string(),
@@ -10239,6 +13555,10 @@ pub(crate) mod tests {
             isin: None,
             force_import: false,
             is_external: None,
+            source_group_id: None,
+            charges: None,
+            source_record_id: None,
+            metadata: None,
         };
 
         let result = activity_service
@@ -10274,6 +13594,8 @@ pub(crate) mod tests {
         );
 
         let unresolved = ActivityImport {
+            payee: None,
+            description: None,
             id: None,
             date: "2024-01-15".to_string(),
             symbol: "VWRPL.XC".to_string(),
@@ -10307,6 +13629,10 @@ pub(crate) mod tests {
             isin: None,
             force_import: false,
             is_external: None,
+            source_group_id: None,
+            charges: None,
+            source_record_id: None,
+            metadata: None,
         };
 
         let result = activity_service
@@ -10393,6 +13719,8 @@ pub(crate) mod tests {
         );
 
         let drip = ActivityImport {
+            payee: None,
+            description: None,
             id: None,
             date: "2024-01-15".to_string(),
             symbol: String::new(),
@@ -10426,6 +13754,10 @@ pub(crate) mod tests {
             isin: None,
             force_import: false,
             is_external: None,
+            source_group_id: None,
+            charges: None,
+            source_record_id: None,
+            metadata: None,
         };
 
         let result = activity_service
@@ -10463,6 +13795,8 @@ pub(crate) mod tests {
         );
 
         let dividend_in_kind = ActivityImport {
+            payee: None,
+            description: None,
             id: None,
             date: "2024-01-15".to_string(),
             symbol: String::new(),
@@ -10496,6 +13830,10 @@ pub(crate) mod tests {
             isin: None,
             force_import: false,
             is_external: None,
+            source_group_id: None,
+            charges: None,
+            source_record_id: None,
+            metadata: None,
         };
 
         let result = activity_service
@@ -10533,6 +13871,8 @@ pub(crate) mod tests {
         );
 
         let staking_reward = ActivityImport {
+            payee: None,
+            description: None,
             id: None,
             date: "2024-01-15".to_string(),
             symbol: "ETH".to_string(),
@@ -10566,6 +13906,10 @@ pub(crate) mod tests {
             isin: None,
             force_import: false,
             is_external: None,
+            source_group_id: None,
+            charges: None,
+            source_record_id: None,
+            metadata: None,
         };
 
         let result = activity_service
@@ -10603,6 +13947,8 @@ pub(crate) mod tests {
         );
 
         let mismatched_subtype = ActivityImport {
+            payee: None,
+            description: None,
             id: None,
             date: "2024-01-15".to_string(),
             symbol: "AAPL".to_string(),
@@ -10636,6 +13982,10 @@ pub(crate) mod tests {
             isin: None,
             force_import: false,
             is_external: None,
+            source_group_id: None,
+            charges: None,
+            source_record_id: None,
+            metadata: None,
         };
 
         let result = activity_service
@@ -10670,6 +14020,8 @@ pub(crate) mod tests {
         );
 
         let option_buy = ActivityImport {
+            payee: None,
+            description: None,
             id: None,
             date: "2024-01-15".to_string(),
             symbol: "AAPL251219C00200000".to_string(),
@@ -10703,6 +14055,10 @@ pub(crate) mod tests {
             isin: None,
             force_import: false,
             is_external: None,
+            source_group_id: None,
+            charges: None,
+            source_record_id: None,
+            metadata: None,
         };
 
         let result = activity_service
@@ -10738,6 +14094,8 @@ pub(crate) mod tests {
         );
 
         let cash_dividend = ActivityImport {
+            payee: None,
+            description: None,
             id: None,
             date: "2024-01-15".to_string(),
             symbol: String::new(),
@@ -10771,6 +14129,10 @@ pub(crate) mod tests {
             isin: None,
             force_import: false,
             is_external: None,
+            source_group_id: None,
+            charges: None,
+            source_record_id: None,
+            metadata: None,
         };
 
         let result = activity_service
@@ -10808,6 +14170,8 @@ pub(crate) mod tests {
         );
 
         let cash_dividend = ActivityImport {
+            payee: None,
+            description: None,
             id: None,
             date: "2024-01-15".to_string(),
             symbol: String::new(),
@@ -10841,6 +14205,10 @@ pub(crate) mod tests {
             isin: None,
             force_import: false,
             is_external: None,
+            source_group_id: None,
+            charges: None,
+            source_record_id: None,
+            metadata: None,
         };
 
         let result = activity_service
@@ -10887,6 +14255,8 @@ pub(crate) mod tests {
         );
 
         let resolved = ActivityImport {
+            payee: None,
+            description: None,
             id: None,
             date: "2024-01-15".to_string(),
             symbol: "VWRPL".to_string(),
@@ -10920,6 +14290,10 @@ pub(crate) mod tests {
             isin: None,
             force_import: false,
             is_external: None,
+            source_group_id: None,
+            charges: None,
+            source_record_id: None,
+            metadata: None,
         };
 
         let result = activity_service
@@ -10961,6 +14335,8 @@ pub(crate) mod tests {
         );
 
         let manual_row = ActivityImport {
+            payee: None,
+            description: None,
             id: None,
             date: "2024-01-15".to_string(),
             symbol: "VWRPL".to_string(),
@@ -10994,6 +14370,10 @@ pub(crate) mod tests {
             isin: None,
             force_import: false,
             is_external: None,
+            source_group_id: None,
+            charges: None,
+            source_record_id: None,
+            metadata: None,
         };
 
         let result = activity_service
@@ -11044,6 +14424,8 @@ pub(crate) mod tests {
         );
 
         let invalid_date_row = ActivityImport {
+            payee: None,
+            description: None,
             id: None,
             date: "1969-12-31".to_string(),
             symbol: "VWRPL".to_string(),
@@ -11077,6 +14459,10 @@ pub(crate) mod tests {
             isin: None,
             force_import: false,
             is_external: None,
+            source_group_id: None,
+            charges: None,
+            source_record_id: None,
+            metadata: None,
         };
 
         let result = activity_service
@@ -11119,6 +14505,8 @@ pub(crate) mod tests {
         );
 
         let cash_row = ActivityImport {
+            payee: None,
+            description: None,
             id: None,
             date: "2024-01-15".to_string(),
             symbol: String::new(),
@@ -11152,6 +14540,10 @@ pub(crate) mod tests {
             isin: None,
             force_import: false,
             is_external: None,
+            source_group_id: None,
+            charges: None,
+            source_record_id: None,
+            metadata: None,
         };
 
         let result = activity_service
@@ -11190,6 +14582,8 @@ pub(crate) mod tests {
         );
 
         let activity = ActivityImport {
+            payee: None,
+            description: None,
             id: None,
             date: "2026-01-07".to_string(),
             symbol: String::new(),
@@ -11223,6 +14617,10 @@ pub(crate) mod tests {
             isin: None,
             force_import: false,
             is_external: None,
+            source_group_id: None,
+            charges: None,
+            source_record_id: None,
+            metadata: None,
         };
 
         let result = activity_service
@@ -11244,6 +14642,15 @@ pub(crate) mod tests {
             .expect("import run lookup should succeed")
             .expect("import run should be stored");
         assert_eq!(import_run.status, ImportRunStatus::Applied);
+        // Its rows are keyed by their description: never taken for imports
+        // keyed by their notes, on this device or any other.
+        assert!(import_run.summary.expect("run summary").description_keys);
+        let run_json =
+            serde_json::to_value(&import_run_repository.runs.lock().unwrap()[0]).expect("run JSON");
+        assert_eq!(
+            run_json["summary"]["descriptionKeys"],
+            serde_json::json!(true)
+        );
     }
 
     #[tokio::test]
@@ -11269,6 +14676,8 @@ pub(crate) mod tests {
         );
 
         let transfer_out = ActivityImport {
+            payee: None,
+            description: None,
             id: None,
             date: "2025-12-31".to_string(),
             symbol: String::new(),
@@ -11302,9 +14711,15 @@ pub(crate) mod tests {
             isin: None,
             force_import: false,
             is_external: Some(true),
+            source_group_id: None,
+            charges: None,
+            source_record_id: None,
+            metadata: None,
         };
 
         let transfer_in = ActivityImport {
+            payee: None,
+            description: None,
             id: None,
             date: "2025-12-31T23:30:00-05:00".to_string(),
             symbol: String::new(),
@@ -11338,6 +14753,10 @@ pub(crate) mod tests {
             isin: None,
             force_import: false,
             is_external: Some(true),
+            source_group_id: None,
+            charges: None,
+            source_record_id: None,
+            metadata: None,
         };
 
         let result = activity_service
@@ -11412,6 +14831,8 @@ pub(crate) mod tests {
         );
 
         let transfer_out = ActivityImport {
+            payee: None,
+            description: None,
             id: None,
             date: "2025-12-31".to_string(),
             symbol: String::new(),
@@ -11445,9 +14866,15 @@ pub(crate) mod tests {
             isin: None,
             force_import: false,
             is_external: Some(true),
+            source_group_id: None,
+            charges: None,
+            source_record_id: None,
+            metadata: None,
         };
 
         let transfer_in = ActivityImport {
+            payee: None,
+            description: None,
             id: None,
             date: "2025-12-31".to_string(),
             symbol: String::new(),
@@ -11481,6 +14908,10 @@ pub(crate) mod tests {
             isin: None,
             force_import: false,
             is_external: Some(true),
+            source_group_id: None,
+            charges: None,
+            source_record_id: None,
+            metadata: None,
         };
 
         let result = activity_service
@@ -11534,6 +14965,8 @@ pub(crate) mod tests {
         );
 
         let transfer_in = ActivityImport {
+            payee: None,
+            description: None,
             id: None,
             date: "2026-01-07".to_string(),
             symbol: String::new(),
@@ -11567,9 +15000,15 @@ pub(crate) mod tests {
             isin: None,
             force_import: false,
             is_external: Some(false),
+            source_group_id: None,
+            charges: None,
+            source_record_id: None,
+            metadata: None,
         };
 
         let transfer_out = ActivityImport {
+            payee: None,
+            description: None,
             id: None,
             date: "2026-01-07".to_string(),
             symbol: String::new(),
@@ -11603,6 +15042,10 @@ pub(crate) mod tests {
             isin: None,
             force_import: false,
             is_external: Some(false),
+            source_group_id: None,
+            charges: None,
+            source_record_id: None,
+            metadata: None,
         };
 
         let result = activity_service
@@ -11692,6 +15135,8 @@ pub(crate) mod tests {
         );
 
         let cash_transfer = |activity_type: &str, currency: &str, amount: Decimal| ActivityImport {
+            payee: None,
+            description: None,
             id: None,
             date: "2026-01-07".to_string(),
             symbol: String::new(),
@@ -11725,6 +15170,10 @@ pub(crate) mod tests {
             isin: None,
             force_import: false,
             is_external: Some(false),
+            source_group_id: None,
+            charges: None,
+            source_record_id: None,
+            metadata: None,
         };
 
         let result = activity_service
@@ -11785,6 +15234,7 @@ pub(crate) mod tests {
             .lock()
             .unwrap()
             .push(Activity {
+                description: None,
                 id: "existing-transfer-in".to_string(),
                 account_id: "acc-1".to_string(),
                 asset_id: None,
@@ -11825,6 +15275,8 @@ pub(crate) mod tests {
         );
 
         let transfer_out = ActivityImport {
+            payee: None,
+            description: None,
             id: None,
             date: "2025-12-31".to_string(),
             symbol: String::new(),
@@ -11858,9 +15310,15 @@ pub(crate) mod tests {
             isin: None,
             force_import: false,
             is_external: Some(true),
+            source_group_id: None,
+            charges: None,
+            source_record_id: None,
+            metadata: None,
         };
 
         let transfer_in_duplicate = ActivityImport {
+            payee: None,
+            description: None,
             id: None,
             date: "2025-12-31".to_string(),
             symbol: String::new(),
@@ -11894,6 +15352,10 @@ pub(crate) mod tests {
             isin: None,
             force_import: false,
             is_external: Some(true),
+            source_group_id: None,
+            charges: None,
+            source_record_id: None,
+            metadata: None,
         };
 
         let result = activity_service
@@ -12010,6 +15472,7 @@ pub(crate) mod tests {
                 activity_id: "source-out".to_string(),
                 window_days: Some(7),
                 limit: Some(25),
+                include_cash_flows: false,
             })
             .expect("candidate search should succeed");
 
@@ -12083,6 +15546,7 @@ pub(crate) mod tests {
                 activity_id: "source-out".to_string(),
                 window_days: Some(7),
                 limit: Some(25),
+                include_cash_flows: false,
             })
             .expect("candidate search should succeed");
 
@@ -12257,6 +15721,7 @@ pub(crate) mod tests {
                     activity_id: transfer.activity.id.clone(),
                     window_days: Some(7),
                     limit: Some(3),
+                    include_cash_flows: false,
                 })
                 .expect("candidates");
             let ids = |candidates: &[TransferMatchCandidate]| {
@@ -12358,6 +15823,731 @@ pub(crate) mod tests {
         }
     }
 
+    /// A posted cash leg with no external marker, as broker syncs leave them.
+    fn review_leg(
+        id: &str,
+        account_id: &str,
+        activity_type: &str,
+        date: &str,
+        amount: Decimal,
+    ) -> Activity {
+        let mut leg =
+            create_cash_transfer_activity(id, account_id, activity_type, date, amount, "USD");
+        leg.metadata = None;
+        leg
+    }
+
+    fn review_service(
+        activities: Vec<Activity>,
+    ) -> (
+        ActivityService,
+        Arc<MockActivityRepository>,
+        Arc<MockDomainEventSink>,
+    ) {
+        let account_service = Arc::new(MockAccountService::new());
+        for id in ["acc-a", "acc-b", "acc-c"] {
+            account_service.add_account(create_test_account(id, "USD"));
+        }
+        let activity_repository = Arc::new(MockActivityRepository::new());
+        for activity in activities {
+            activity_repository.add_activity(activity);
+        }
+        let event_sink = Arc::new(MockDomainEventSink::new());
+        let service = ActivityService::new(
+            activity_repository.clone(),
+            account_service,
+            Arc::new(MockAssetService::new()),
+            Arc::new(MockFxService::new()),
+            Arc::new(MockQuoteService),
+        )
+        .with_event_sink(event_sink.clone());
+        (service, activity_repository, event_sink)
+    }
+
+    /// Each certain pair's two ids, sorted, in review order.
+    fn certain_pairs(review: &TransferMatchReview) -> Vec<[String; 2]> {
+        review
+            .certain
+            .iter()
+            .map(|row| {
+                assert_eq!(row.candidates.len(), 1, "{}", row.activity.id);
+                assert_eq!(row.candidates[0].confidence, "high");
+                let mut pair = [
+                    row.activity.id.clone(),
+                    row.candidates[0].activity.id.clone(),
+                ];
+                pair.sort();
+                pair
+            })
+            .collect()
+    }
+
+    /// Each row needing a look, with its candidates' ids.
+    fn review_rows(review: &TransferMatchReview) -> Vec<(&str, Vec<&str>)> {
+        review
+            .needs_review
+            .iter()
+            .map(|row| {
+                (
+                    row.activity.id.as_str(),
+                    row.candidates
+                        .iter()
+                        .map(|candidate| candidate.activity.id.as_str())
+                        .collect(),
+                )
+            })
+            .collect()
+    }
+
+    fn pair(left: &str, right: &str) -> [String; 2] {
+        let mut pair = [left.to_string(), right.to_string()];
+        pair.sort();
+        pair
+    }
+
+    /// A sync can save a card payment's card side as a refund or credit. The
+    /// review suggests it when the same amount left a non-card account, but
+    /// never as certain: a real refund can match a withdrawal by chance.
+    #[tokio::test]
+    async fn review_suggests_a_card_credit_matching_a_bank_withdrawal() {
+        let mut second_card = create_test_account("card-2", "USD");
+        second_card.account_type = crate::accounts::account_types::CREDIT_CARD.to_string();
+        let mut inactive_card = create_test_account("card-3", "USD");
+        inactive_card.account_type = crate::accounts::account_types::CREDIT_CARD.to_string();
+        inactive_card.is_active = false;
+        let mut card = create_test_account("card", "USD");
+        card.account_type = crate::accounts::account_types::CREDIT_CARD.to_string();
+        let (service, _) = convert_test_service_with_accounts(
+            vec![
+                review_leg(
+                    "card-credit",
+                    "card",
+                    "CREDIT",
+                    "2024-03-01T12:00:00Z",
+                    dec!(450),
+                ),
+                review_leg(
+                    "bank-out",
+                    "bank",
+                    "WITHDRAWAL",
+                    "2024-03-02T12:00:00Z",
+                    dec!(450),
+                ),
+                // Another card's charge is spending, not the payment's other side.
+                review_leg(
+                    "card-2-charge",
+                    "card-2",
+                    "WITHDRAWAL",
+                    "2024-03-01T12:00:00Z",
+                    dec!(450),
+                ),
+                // So is an inactive card's.
+                review_leg(
+                    "card-3-charge",
+                    "card-3",
+                    "WITHDRAWAL",
+                    "2024-03-01T12:00:00Z",
+                    dec!(450),
+                ),
+                // A refund with nothing matching stays a refund.
+                review_leg(
+                    "lone-refund",
+                    "card",
+                    "CREDIT",
+                    "2024-03-05T12:00:00Z",
+                    dec!(80),
+                ),
+                // A bank's credit is income or a refund, never a card payment.
+                review_leg(
+                    "bank-credit",
+                    "bank",
+                    "CREDIT",
+                    "2024-03-01T12:00:00Z",
+                    dec!(450),
+                ),
+            ],
+            vec![
+                card,
+                second_card,
+                inactive_card,
+                create_test_account("bank", "USD"),
+            ],
+        );
+
+        let review = service.review_transfer_matches().await.expect("review");
+
+        assert!(review.certain.is_empty());
+        assert_eq!(
+            review_rows(&review),
+            vec![("card-credit", vec!["bank-out"])]
+        );
+    }
+
+    /// Legs that certain pairs take are dropped before the review keeps a
+    /// row's candidates, so a match behind many of them still shows.
+    #[tokio::test]
+    async fn review_keeps_a_match_behind_many_certain_pairs() {
+        let mut legs = Vec::new();
+        for k in 0..25 {
+            let date = format!("2024-03-01T15:00:00.{:03}Z", k + 1);
+            legs.push(review_leg(
+                &format!("pair-out-{k}"),
+                "acc-a",
+                "TRANSFER_OUT",
+                &date,
+                dec!(500),
+            ));
+            legs.push(review_leg(
+                &format!("pair-in-{k}"),
+                "acc-b",
+                "TRANSFER_IN",
+                &date,
+                dec!(500),
+            ));
+        }
+        legs.push(review_leg(
+            "lone-out",
+            "acc-a",
+            "TRANSFER_OUT",
+            "2024-03-01T08:00:00Z",
+            dec!(500),
+        ));
+        legs.push(review_leg(
+            "lone-in",
+            "acc-c",
+            "TRANSFER_IN",
+            "2024-03-02T10:00:00Z",
+            dec!(500),
+        ));
+        let (service, _, _) = review_service(legs);
+
+        let review = service.review_transfer_matches().await.expect("review");
+
+        assert_eq!(review.certain.len(), 25);
+        let rows: Vec<(&str, Vec<&str>)> = review
+            .needs_review
+            .iter()
+            .map(|row| {
+                (
+                    row.activity.id.as_str(),
+                    row.candidates
+                        .iter()
+                        .map(|candidate| candidate.activity.id.as_str())
+                        .collect(),
+                )
+            })
+            .collect();
+        assert_eq!(rows, vec![("lone-in", vec!["lone-out"])]);
+    }
+
+    /// The review reads each transfer's 7-day window by calendar day: a leg
+    /// late on the seventh day is a candidate, one early on the eighth is not.
+    #[tokio::test]
+    async fn review_candidates_cover_seven_calendar_days_either_side() {
+        let (service, _, _) = review_service(vec![
+            review_leg(
+                "out",
+                "acc-a",
+                "TRANSFER_OUT",
+                "2024-03-10T12:00:00Z",
+                dec!(500),
+            ),
+            review_leg(
+                "in-day-7",
+                "acc-b",
+                "TRANSFER_IN",
+                "2024-03-17T23:59:59Z",
+                dec!(500),
+            ),
+            review_leg(
+                "in-day-8",
+                "acc-c",
+                "TRANSFER_IN",
+                "2024-03-02T00:00:00Z",
+                dec!(500),
+            ),
+        ]);
+
+        let review = service.review_transfer_matches().await.expect("review");
+
+        assert!(review.certain.is_empty());
+        let rows: Vec<(&str, Vec<&str>)> = review
+            .needs_review
+            .iter()
+            .map(|row| {
+                (
+                    row.activity.id.as_str(),
+                    row.candidates
+                        .iter()
+                        .map(|candidate| candidate.activity.id.as_str())
+                        .collect(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            rows,
+            vec![("in-day-7", vec!["out"]), ("in-day-8", Vec::new())]
+        );
+    }
+
+    /// Wealthsimple books both legs of an internal transfer at the same
+    /// millisecond, which tells two identical same-day transfers apart.
+    #[tokio::test]
+    async fn review_pairs_identical_same_day_transfers_by_sub_second_time() {
+        let (service, _, _) = review_service(vec![
+            review_leg(
+                "out-1",
+                "acc-a",
+                "TRANSFER_OUT",
+                "2024-03-01T14:05:09.123Z",
+                dec!(500),
+            ),
+            review_leg(
+                "in-1",
+                "acc-b",
+                "TRANSFER_IN",
+                "2024-03-01T14:05:09.123Z",
+                dec!(500),
+            ),
+            review_leg(
+                "out-2",
+                "acc-a",
+                "TRANSFER_OUT",
+                "2024-03-01T16:30:00.456Z",
+                dec!(500),
+            ),
+            review_leg(
+                "in-2",
+                "acc-c",
+                "TRANSFER_IN",
+                "2024-03-01T16:30:00.456Z",
+                dec!(500),
+            ),
+        ]);
+
+        let review = service.review_transfer_matches().await.expect("review");
+
+        assert_eq!(
+            certain_pairs(&review),
+            vec![pair("in-2", "out-2"), pair("in-1", "out-1")]
+        );
+        assert!(review.needs_review.is_empty());
+        let candidate = &review.certain[0].candidates[0];
+        assert!(candidate
+            .reason_codes
+            .contains(&TransferMatchReason::SameTime));
+        assert!(candidate.reasons.contains(&"Same time".to_string()));
+        assert!(candidate.warning_codes.is_empty());
+    }
+
+    /// Whole-second times may be dates entered without a time, so identical
+    /// ones are no evidence: two identical same-day transfers stay ambiguous.
+    #[tokio::test]
+    async fn review_keeps_identical_transfers_without_sub_second_time_for_a_look() {
+        let (service, _, _) = review_service(vec![
+            review_leg(
+                "out-1",
+                "acc-a",
+                "TRANSFER_OUT",
+                "2024-03-01T00:00:00Z",
+                dec!(500),
+            ),
+            review_leg(
+                "in-1",
+                "acc-b",
+                "TRANSFER_IN",
+                "2024-03-01T00:00:00Z",
+                dec!(500),
+            ),
+            review_leg(
+                "out-2",
+                "acc-a",
+                "TRANSFER_OUT",
+                "2024-03-01T00:00:00Z",
+                dec!(500),
+            ),
+            review_leg(
+                "in-2",
+                "acc-c",
+                "TRANSFER_IN",
+                "2024-03-01T00:00:00Z",
+                dec!(500),
+            ),
+        ]);
+
+        let review = service.review_transfer_matches().await.expect("review");
+
+        assert!(review.certain.is_empty());
+        // in-1 and out-1 are each other's best candidate and share a row.
+        assert_eq!(
+            review_rows(&review),
+            vec![
+                ("in-1", vec!["out-1", "out-2"]),
+                ("in-2", vec!["out-1", "out-2"]),
+                ("out-2", vec!["in-1", "in-2"]),
+            ]
+        );
+        for candidate in review.needs_review.iter().flat_map(|row| &row.candidates) {
+            assert_eq!(candidate.confidence, "medium");
+            assert_eq!(
+                candidate.warning_codes,
+                vec![TransferMatchWarning::AnotherMatch]
+            );
+        }
+    }
+
+    /// A same-day match is certain only when it is one-to-one in both
+    /// directions; the Link Transfer dialog's candidates carry the same rating.
+    #[tokio::test]
+    async fn review_links_same_day_matches_only_when_one_to_one_both_ways() {
+        let (service, _, _) = review_service(vec![
+            review_leg(
+                "out-1",
+                "acc-a",
+                "TRANSFER_OUT",
+                "2024-03-01T00:00:00Z",
+                dec!(500),
+            ),
+            review_leg(
+                "in-1",
+                "acc-b",
+                "TRANSFER_IN",
+                "2024-03-01T00:00:00Z",
+                dec!(500),
+            ),
+            // out-2 has two same-day matches; each of them has only out-2.
+            review_leg(
+                "out-2",
+                "acc-a",
+                "TRANSFER_OUT",
+                "2024-03-05T00:00:00Z",
+                dec!(700),
+            ),
+            review_leg(
+                "in-2",
+                "acc-b",
+                "TRANSFER_IN",
+                "2024-03-05T00:00:00Z",
+                dec!(700),
+            ),
+            review_leg(
+                "in-3",
+                "acc-c",
+                "TRANSFER_IN",
+                "2024-03-05T00:00:00Z",
+                dec!(700),
+            ),
+        ]);
+
+        let review = service.review_transfer_matches().await.expect("review");
+
+        assert_eq!(certain_pairs(&review), vec![pair("in-1", "out-1")]);
+        assert_eq!(
+            review_rows(&review),
+            vec![("in-2", vec!["out-2"]), ("in-3", vec!["out-2"]),]
+        );
+        assert!(review
+            .needs_review
+            .iter()
+            .flat_map(|row| &row.candidates)
+            .all(|candidate| candidate.confidence == "medium"
+                && candidate
+                    .warning_codes
+                    .contains(&TransferMatchWarning::AnotherMatch)));
+
+        let dialog = |activity_id: &str| {
+            service
+                .find_transfer_match_candidates(TransferMatchCandidateRequest {
+                    activity_id: activity_id.to_string(),
+                    window_days: Some(7),
+                    limit: Some(25),
+                    include_cash_flows: false,
+                })
+                .expect("candidates")
+                .into_iter()
+                .map(|candidate| (candidate.activity.id, candidate.confidence))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            dialog("out-1"),
+            vec![("in-1".to_string(), "high".to_string())]
+        );
+        assert_eq!(
+            dialog("in-2"),
+            vec![("out-2".to_string(), "medium".to_string())]
+        );
+    }
+
+    /// An exact sub-second match is certain even when another transfer
+    /// matches on the day; that other one keeps its row, without the legs of
+    /// the certain pair as candidates.
+    #[tokio::test]
+    async fn review_prefers_a_sub_second_match_over_a_same_day_rival() {
+        let (service, _, _) = review_service(vec![
+            review_leg(
+                "out-1",
+                "acc-a",
+                "TRANSFER_OUT",
+                "2024-03-01T10:00:00.250Z",
+                dec!(500),
+            ),
+            review_leg(
+                "in-1",
+                "acc-b",
+                "TRANSFER_IN",
+                "2024-03-01T10:00:00.250Z",
+                dec!(500),
+            ),
+            review_leg(
+                "in-2",
+                "acc-c",
+                "TRANSFER_IN",
+                "2024-03-01T18:00:00Z",
+                dec!(500),
+            ),
+        ]);
+
+        let review = service.review_transfer_matches().await.expect("review");
+
+        assert_eq!(certain_pairs(&review), vec![pair("in-1", "out-1")]);
+        assert_eq!(review_rows(&review), vec![("in-2", vec![])]);
+    }
+
+    /// Converting a deposit or withdrawal needs a look, and a leg marked
+    /// external may be the user's call, so neither is ever certain. A
+    /// deposit and a withdrawal with no transfer leg are not reviewed.
+    #[tokio::test]
+    async fn review_never_links_look_alikes_or_external_legs_together() {
+        let mut deposit = review_leg(
+            "dep-1",
+            "acc-b",
+            "DEPOSIT",
+            "2024-04-01T00:00:00Z",
+            dec!(300),
+        );
+        deposit.source_system = Some("CSV".to_string());
+        let (service, _, _) = review_service(vec![
+            review_leg(
+                "out-1",
+                "acc-a",
+                "TRANSFER_OUT",
+                "2024-04-01T00:00:00Z",
+                dec!(300),
+            ),
+            deposit,
+            review_leg(
+                "out-2",
+                "acc-a",
+                "TRANSFER_OUT",
+                "2024-04-02T00:00:00Z",
+                dec!(400),
+            ),
+            // The fixture marks the leg external.
+            create_cash_transfer_activity(
+                "in-ext",
+                "acc-b",
+                "TRANSFER_IN",
+                "2024-04-02T00:00:00Z",
+                dec!(400),
+                "USD",
+            ),
+            review_leg(
+                "wd-1",
+                "acc-a",
+                "WITHDRAWAL",
+                "2024-04-03T00:00:00Z",
+                dec!(900),
+            ),
+            review_leg(
+                "dep-2",
+                "acc-b",
+                "DEPOSIT",
+                "2024-04-03T00:00:00Z",
+                dec!(900),
+            ),
+        ]);
+
+        let review = service.review_transfer_matches().await.expect("review");
+
+        assert!(review.certain.is_empty());
+        assert_eq!(
+            review_rows(&review),
+            vec![("out-2", vec!["in-ext"]), ("out-1", vec!["dep-1"])]
+        );
+        for candidate in review.needs_review.iter().flat_map(|row| &row.candidates) {
+            assert_eq!(candidate.confidence, "medium");
+            assert!(candidate.warning_codes.is_empty());
+        }
+    }
+
+    #[tokio::test]
+    async fn review_shares_one_row_for_transfers_that_are_each_others_best_match() {
+        let (service, _, _) = review_service(vec![
+            review_leg(
+                "out-1",
+                "acc-a",
+                "TRANSFER_OUT",
+                "2024-05-01T00:00:00Z",
+                dec!(250),
+            ),
+            review_leg(
+                "in-1",
+                "acc-b",
+                "TRANSFER_IN",
+                "2024-05-03T00:00:00Z",
+                dec!(250),
+            ),
+        ]);
+
+        let review = service.review_transfer_matches().await.expect("review");
+
+        assert!(review.certain.is_empty());
+        assert_eq!(review_rows(&review), vec![("in-1", vec!["out-1"])]);
+        assert_eq!(
+            review.needs_review[0].candidates[0].warning_codes,
+            vec![TransferMatchWarning::DatesDiffer { days: 2 }]
+        );
+    }
+
+    #[tokio::test]
+    async fn link_transfer_pairs_links_each_pair_and_emits_one_event() {
+        let mut draft = review_leg(
+            "in-3",
+            "acc-b",
+            "TRANSFER_IN",
+            "2024-03-03T00:00:00Z",
+            dec!(9),
+        );
+        draft.status = ActivityStatus::Draft;
+        let (service, repository, event_sink) = review_service(vec![
+            review_leg(
+                "out-1",
+                "acc-a",
+                "TRANSFER_OUT",
+                "2024-03-01T00:00:00Z",
+                dec!(500),
+            ),
+            review_leg(
+                "in-1",
+                "acc-b",
+                "TRANSFER_IN",
+                "2024-03-01T00:00:00Z",
+                dec!(500),
+            ),
+            review_leg(
+                "out-2",
+                "acc-a",
+                "TRANSFER_OUT",
+                "2024-02-01T00:00:00Z",
+                dec!(70),
+            ),
+            review_leg(
+                "in-2",
+                "acc-c",
+                "TRANSFER_IN",
+                "2024-02-02T00:00:00Z",
+                dec!(70),
+            ),
+            review_leg(
+                "out-3",
+                "acc-a",
+                "TRANSFER_OUT",
+                "2024-03-03T00:00:00Z",
+                dec!(9),
+            ),
+            draft,
+        ]);
+        let request = |a: &str, b: &str| TransferPairLinkRequest {
+            activity_a_id: a.to_string(),
+            activity_b_id: b.to_string(),
+        };
+
+        let result = service
+            .link_transfer_pairs(vec![
+                request("out-1", "in-1"),
+                request("out-3", "in-3"),
+                request("in-2", " out-2 "),
+                request("missing", "in-1"),
+            ])
+            .await
+            .expect("batch");
+
+        assert_eq!(
+            result
+                .linked
+                .iter()
+                .map(|pair| (pair.transfer_out_id.as_str(), pair.transfer_in_id.as_str()))
+                .collect::<Vec<_>>(),
+            vec![("out-1", "in-1"), ("out-2", "in-2")]
+        );
+        assert_eq!(
+            result
+                .errors
+                .iter()
+                .map(|error| error.index)
+                .collect::<Vec<_>>(),
+            vec![1, 3]
+        );
+        assert!(result.errors[0].message.contains("not posted"));
+
+        let stored = repository.get_activities().expect("activities");
+        let resolution = TransferPairResolution::from_activities(&stored);
+        for id in ["out-1", "in-1", "out-2", "in-2"] {
+            let activity = stored.iter().find(|activity| activity.id == id).unwrap();
+            assert_eq!(
+                resolution.link_state(activity),
+                Some(TransferLinkState::Linked),
+                "{id}"
+            );
+        }
+        for id in ["out-3", "in-3"] {
+            assert!(resolution.pair_for_activity(id).is_none(), "{id}");
+        }
+
+        let events = event_sink.events();
+        assert_eq!(events.len(), 1);
+        match &events[0] {
+            DomainEvent::ActivitiesChanged {
+                account_ids,
+                currencies,
+                earliest_activity_at_utc,
+                ..
+            } => {
+                let mut account_ids = account_ids.clone();
+                account_ids.sort();
+                assert_eq!(account_ids, vec!["acc-a", "acc-b", "acc-c"]);
+                assert_eq!(currencies, &vec!["USD".to_string()]);
+                assert_eq!(
+                    *earliest_activity_at_utc,
+                    Some(parse_test_activity_datetime("2024-02-01T00:00:00Z"))
+                );
+            }
+            event => panic!("expected ActivitiesChanged event, got {event:?}"),
+        }
+    }
+
+    #[tokio::test]
+    async fn link_transfer_pairs_rejects_oversized_batches_and_skips_the_event_without_links() {
+        let (service, _, event_sink) = review_service(Vec::new());
+        let request = |index: usize| TransferPairLinkRequest {
+            activity_a_id: format!("out-{index}"),
+            activity_b_id: format!("in-{index}"),
+        };
+
+        let oversized = service
+            .link_transfer_pairs((0..501).map(request).collect())
+            .await;
+        assert!(oversized.is_err());
+
+        let result = service
+            .link_transfer_pairs(vec![request(0)])
+            .await
+            .expect("batch");
+        assert!(result.linked.is_empty());
+        assert_eq!(result.errors.len(), 1);
+        assert!(event_sink.events().is_empty());
+    }
+
     #[test]
     fn find_transfer_match_candidates_matches_security_by_asset_and_quantity() {
         let account_service = Arc::new(MockAccountService::new());
@@ -12424,6 +16614,7 @@ pub(crate) mod tests {
                 activity_id: "security-out".to_string(),
                 window_days: Some(7),
                 limit: Some(25),
+                include_cash_flows: false,
             })
             .expect("candidate search should succeed");
 
@@ -12461,6 +16652,7 @@ pub(crate) mod tests {
             .with_timezone(&Utc);
         activity_repository.activities.lock().unwrap().extend([
             Activity {
+                description: None,
                 id: "transfer-in".to_string(),
                 account_id: "acc-in".to_string(),
                 asset_id: Some("asset-in".to_string()),
@@ -12491,6 +16683,7 @@ pub(crate) mod tests {
                 updated_at: earlier,
             },
             Activity {
+                description: None,
                 id: "transfer-out".to_string(),
                 account_id: "acc-out".to_string(),
                 asset_id: Some("asset-out".to_string()),
@@ -12589,6 +16782,8 @@ pub(crate) mod tests {
 
         let result = activity_service
             .save_internal_transfer_pair(InternalTransferPairRequest {
+                description: None,
+                split_review: None,
                 edited_activity_id: None,
                 transfer_out_id: None,
                 transfer_in_id: None,
@@ -12630,6 +16825,469 @@ pub(crate) mod tests {
         );
     }
 
+    fn convert_test_service(
+        activities: Vec<Activity>,
+        accounts: &[(&str, &str)],
+    ) -> (ActivityService, Arc<MockActivityRepository>) {
+        convert_test_service_with_accounts(
+            activities,
+            accounts
+                .iter()
+                .map(|(id, currency)| create_test_account(id, currency))
+                .collect(),
+        )
+    }
+
+    fn convert_test_service_with_accounts(
+        activities: Vec<Activity>,
+        accounts: Vec<Account>,
+    ) -> (ActivityService, Arc<MockActivityRepository>) {
+        let account_service = Arc::new(MockAccountService::new());
+        for account in accounts {
+            account_service.add_account(account);
+        }
+        let activity_repository = Arc::new(MockActivityRepository::new());
+        for activity in activities {
+            activity_repository.add_activity(activity);
+        }
+        let service = ActivityService::new(
+            activity_repository.clone(),
+            account_service,
+            Arc::new(MockAssetService::new()),
+            Arc::new(MockFxService::new()),
+            Arc::new(MockQuoteService),
+        );
+        (service, activity_repository)
+    }
+
+    #[tokio::test]
+    async fn convert_to_internal_transfer_reports_a_racing_duplicate_leg() {
+        let withdrawal = create_cash_transfer_activity(
+            "withdrawal",
+            "acc-join",
+            ACTIVITY_TYPE_WITHDRAWAL,
+            "2026-10-23T00:00:00Z",
+            dec!(500),
+            "CAD",
+        );
+        let (service, repository) = convert_test_service(
+            vec![withdrawal],
+            &[("acc-join", "CAD"), ("acc-cibc", "CAD")],
+        );
+        repository.fail_writes_with_idempotency_conflict();
+
+        let err = service
+            .convert_to_internal_transfer(ConvertToTransferRequest {
+                activity_id: "withdrawal".to_string(),
+                counterpart_activity_id: None,
+                counterpart_account_id: Some("acc-cibc".to_string()),
+                counterpart_amount: None,
+                split_review: None,
+            })
+            .await
+            .expect_err("a leg stored meanwhile is a duplicate");
+
+        assert_eq!(err.public_error().error_code, "DUPLICATE_ACTIVITY");
+    }
+
+    #[tokio::test]
+    async fn convert_to_internal_transfer_creates_the_other_leg() {
+        let mut withdrawal = create_cash_transfer_activity(
+            "withdrawal",
+            "acc-join",
+            ACTIVITY_TYPE_WITHDRAWAL,
+            "2026-10-23T00:00:00Z",
+            dec!(500),
+            "CAD",
+        );
+        withdrawal.notes = Some("e-Transfer: Me CIBC".to_string());
+        withdrawal.description = Some("INTERAC E-TRF 1042".to_string());
+        let (service, _) = convert_test_service(
+            vec![withdrawal],
+            &[("acc-join", "CAD"), ("acc-cibc", "CAD")],
+        );
+
+        let pair = service
+            .convert_to_internal_transfer(ConvertToTransferRequest {
+                activity_id: "withdrawal".to_string(),
+                counterpart_activity_id: None,
+                counterpart_account_id: Some("acc-cibc".to_string()),
+                counterpart_amount: None,
+                split_review: None,
+            })
+            .await
+            .expect("conversion should succeed");
+
+        assert_eq!(pair.transfer_out.id, "withdrawal");
+        assert_eq!(
+            pair.transfer_out.effective_type(),
+            ACTIVITY_TYPE_TRANSFER_OUT
+        );
+        assert_eq!(
+            pair.transfer_out.notes.as_deref(),
+            Some("e-Transfer: Me CIBC")
+        );
+        // The new side starts with the same texts.
+        for leg in [&pair.transfer_out, &pair.transfer_in] {
+            assert_eq!(leg.description.as_deref(), Some("INTERAC E-TRF 1042"));
+        }
+        assert_eq!(pair.transfer_in.account_id, "acc-cibc");
+        assert_eq!(pair.transfer_in.effective_type(), ACTIVITY_TYPE_TRANSFER_IN);
+        assert_eq!(pair.transfer_in.amount, Some(dec!(500)));
+        assert_eq!(pair.transfer_in.currency, "CAD");
+        assert_eq!(
+            pair.transfer_in.activity_date,
+            pair.transfer_out.activity_date
+        );
+        assert!(pair.transfer_in.source_group_id.is_some());
+        assert_eq!(
+            pair.transfer_in.source_group_id,
+            pair.transfer_out.source_group_id
+        );
+        assert_eq!(
+            pair.transfer_out
+                .metadata
+                .as_ref()
+                .and_then(|metadata| metadata.pointer("/flow/is_external"))
+                .and_then(|value| value.as_bool()),
+            Some(false)
+        );
+    }
+
+    #[tokio::test]
+    async fn convert_to_internal_transfer_retypes_an_existing_deposit() {
+        let (service, repository) = convert_test_service(
+            vec![
+                create_cash_transfer_activity(
+                    "withdrawal",
+                    "acc-join",
+                    ACTIVITY_TYPE_WITHDRAWAL,
+                    "2026-10-23T00:00:00Z",
+                    dec!(500),
+                    "CAD",
+                ),
+                create_cash_transfer_activity(
+                    "deposit",
+                    "acc-cibc",
+                    ACTIVITY_TYPE_DEPOSIT,
+                    "2026-10-24T00:00:00Z",
+                    dec!(500),
+                    "CAD",
+                ),
+            ],
+            &[("acc-join", "CAD"), ("acc-cibc", "CAD")],
+        );
+
+        let candidates = service
+            .find_transfer_match_candidates(TransferMatchCandidateRequest {
+                activity_id: "withdrawal".to_string(),
+                window_days: None,
+                limit: None,
+                include_cash_flows: false,
+            })
+            .expect("a withdrawal has candidates");
+        assert_eq!(candidates.len(), 1);
+        assert_eq!(candidates[0].activity.id, "deposit");
+        repository
+            .notes_before_update
+            .lock()
+            .unwrap()
+            .insert("deposit".into(), "Confirmed deposit".into());
+
+        let pair = service
+            .convert_to_internal_transfer(ConvertToTransferRequest {
+                activity_id: "withdrawal".to_string(),
+                counterpart_activity_id: Some("deposit".to_string()),
+                counterpart_account_id: None,
+                counterpart_amount: None,
+                split_review: None,
+            })
+            .await
+            .expect("conversion should succeed");
+
+        assert_eq!(pair.transfer_in.id, "deposit");
+        assert_eq!(pair.transfer_in.notes.as_deref(), Some("Confirmed deposit"));
+        assert_eq!(pair.transfer_in.effective_type(), ACTIVITY_TYPE_TRANSFER_IN);
+        // The deposit keeps its own posting date.
+        assert_eq!(
+            pair.transfer_in.activity_date,
+            parse_test_activity_datetime("2026-10-24T00:00:00Z")
+        );
+        assert_eq!(repository.activities.lock().unwrap().len(), 2);
+    }
+
+    fn card_and_bank_accounts() -> Vec<Account> {
+        let mut card = create_test_account("card", "CAD");
+        card.account_type = crate::accounts::account_types::CREDIT_CARD.to_string();
+        vec![card, create_test_account("bank", "CAD")]
+    }
+
+    #[tokio::test]
+    async fn convert_to_internal_transfer_turns_a_card_credit_into_its_payment() {
+        let mut card_credit = create_cash_transfer_activity(
+            "card-credit",
+            "card",
+            ACTIVITY_TYPE_CREDIT,
+            "2026-11-01T00:00:00Z",
+            dec!(450),
+            "CAD",
+        );
+        card_credit.subtype = Some("REFUND".to_string());
+        let (service, _) = convert_test_service_with_accounts(
+            vec![
+                card_credit,
+                create_cash_transfer_activity(
+                    "bank-withdrawal",
+                    "bank",
+                    ACTIVITY_TYPE_WITHDRAWAL,
+                    "2026-11-01T00:00:00Z",
+                    dec!(450),
+                    "CAD",
+                ),
+                create_cash_transfer_activity(
+                    "bank-credit",
+                    "bank",
+                    ACTIVITY_TYPE_CREDIT,
+                    "2026-11-01T00:00:00Z",
+                    dec!(450),
+                    "CAD",
+                ),
+            ],
+            card_and_bank_accounts(),
+        );
+
+        let candidates = service
+            .find_transfer_match_candidates(TransferMatchCandidateRequest {
+                activity_id: "card-credit".to_string(),
+                window_days: None,
+                limit: None,
+                include_cash_flows: false,
+            })
+            .expect("a card credit has candidates");
+        assert_eq!(candidates.len(), 1);
+        assert_eq!(candidates[0].activity.id, "bank-withdrawal");
+
+        let pair = service
+            .convert_to_internal_transfer(ConvertToTransferRequest {
+                activity_id: "card-credit".to_string(),
+                counterpart_activity_id: Some("bank-withdrawal".to_string()),
+                counterpart_account_id: None,
+                counterpart_amount: None,
+                split_review: None,
+            })
+            .await
+            .expect("a card credit becomes the card's payment");
+        assert_eq!(pair.transfer_in.id, "card-credit");
+        assert_eq!(pair.transfer_in.effective_type(), ACTIVITY_TYPE_TRANSFER_IN);
+        assert_eq!(pair.transfer_out.id, "bank-withdrawal");
+        assert_eq!(
+            pair.transfer_out.effective_type(),
+            ACTIVITY_TYPE_TRANSFER_OUT
+        );
+
+        // A bank account's credit is income or a refund, never a payment.
+        assert!(service
+            .find_transfer_match_candidates(TransferMatchCandidateRequest {
+                activity_id: "bank-credit".to_string(),
+                window_days: None,
+                limit: None,
+                include_cash_flows: false,
+            })
+            .is_err());
+        assert!(service
+            .convert_to_internal_transfer(ConvertToTransferRequest {
+                activity_id: "bank-credit".to_string(),
+                counterpart_activity_id: None,
+                counterpart_account_id: Some("card".to_string()),
+                counterpart_amount: None,
+                split_review: None,
+            })
+            .await
+            .is_err());
+    }
+
+    #[tokio::test]
+    async fn cash_transfer_candidates_include_cash_flows_only_when_asked() {
+        let (service, _) = convert_test_service_with_accounts(
+            vec![
+                create_cash_transfer_activity(
+                    "card-payment",
+                    "card",
+                    ACTIVITY_TYPE_TRANSFER_IN,
+                    "2026-11-01T00:00:00Z",
+                    dec!(450),
+                    "CAD",
+                ),
+                create_cash_transfer_activity(
+                    "bank-withdrawal",
+                    "bank",
+                    ACTIVITY_TYPE_WITHDRAWAL,
+                    "2026-11-01T00:00:00Z",
+                    dec!(450),
+                    "CAD",
+                ),
+                // A withdrawal carrying a security cannot be converted.
+                Activity {
+                    asset_id: Some("AAPL".to_string()),
+                    ..create_cash_transfer_activity(
+                        "bank-share-withdrawal",
+                        "bank",
+                        ACTIVITY_TYPE_WITHDRAWAL,
+                        "2026-11-01T00:00:00Z",
+                        dec!(450),
+                        "CAD",
+                    )
+                },
+            ],
+            card_and_bank_accounts(),
+        );
+        let candidates = |include_cash_flows| {
+            service
+                .find_transfer_match_candidates(TransferMatchCandidateRequest {
+                    activity_id: "card-payment".to_string(),
+                    window_days: None,
+                    limit: None,
+                    include_cash_flows,
+                })
+                .expect("a transfer has candidates")
+        };
+        assert!(candidates(false).is_empty());
+        let with_cash_flows = candidates(true);
+        assert_eq!(with_cash_flows.len(), 1);
+        assert_eq!(with_cash_flows[0].activity.id, "bank-withdrawal");
+
+        let pair = service
+            .convert_to_internal_transfer(ConvertToTransferRequest {
+                activity_id: "card-payment".to_string(),
+                counterpart_activity_id: Some("bank-withdrawal".to_string()),
+                counterpart_account_id: None,
+                counterpart_amount: None,
+                split_review: None,
+            })
+            .await
+            .expect("the payment pairs with the bank's withdrawal");
+        assert_eq!(pair.transfer_in.id, "card-payment");
+        assert_eq!(pair.transfer_out.id, "bank-withdrawal");
+        assert_eq!(
+            pair.transfer_out.effective_type(),
+            ACTIVITY_TYPE_TRANSFER_OUT
+        );
+    }
+
+    #[tokio::test]
+    async fn convert_to_internal_transfer_rejects_invalid_other_sides() {
+        let mut linked = create_cash_transfer_activity(
+            "linked-in",
+            "acc-cibc",
+            ACTIVITY_TYPE_TRANSFER_IN,
+            "2026-10-23T00:00:00Z",
+            dec!(500),
+            "CAD",
+        );
+        linked.source_group_id = Some("group-1".to_string());
+        let mut linked_out = create_cash_transfer_activity(
+            "linked-out",
+            "acc-usd",
+            ACTIVITY_TYPE_TRANSFER_OUT,
+            "2026-10-23T00:00:00Z",
+            dec!(500),
+            "CAD",
+        );
+        linked_out.source_group_id = Some("group-1".to_string());
+        let mut draft_deposit = create_cash_transfer_activity(
+            "draft-deposit",
+            "acc-cibc",
+            ACTIVITY_TYPE_DEPOSIT,
+            "2026-10-23T00:00:00Z",
+            dec!(500),
+            "CAD",
+        );
+        draft_deposit.status = crate::activities::ActivityStatus::Draft;
+        let mut void_withdrawal = create_cash_transfer_activity(
+            "void-withdrawal",
+            "acc-join",
+            ACTIVITY_TYPE_WITHDRAWAL,
+            "2026-10-23T00:00:00Z",
+            dec!(500),
+            "CAD",
+        );
+        void_withdrawal.status = crate::activities::ActivityStatus::Void;
+        let (service, repository) = convert_test_service(
+            vec![
+                create_cash_transfer_activity(
+                    "withdrawal",
+                    "acc-join",
+                    ACTIVITY_TYPE_WITHDRAWAL,
+                    "2026-10-23T00:00:00Z",
+                    dec!(500),
+                    "CAD",
+                ),
+                create_cash_transfer_activity(
+                    "other-withdrawal",
+                    "acc-cibc",
+                    ACTIVITY_TYPE_WITHDRAWAL,
+                    "2026-10-23T00:00:00Z",
+                    dec!(500),
+                    "CAD",
+                ),
+                linked,
+                linked_out,
+                draft_deposit,
+                void_withdrawal,
+            ],
+            &[("acc-join", "CAD"), ("acc-cibc", "CAD"), ("acc-usd", "USD")],
+        );
+        let convert = |counterpart_activity_id: Option<&str>,
+                       counterpart_account_id: Option<&str>| {
+            service.convert_to_internal_transfer(ConvertToTransferRequest {
+                activity_id: "withdrawal".to_string(),
+                counterpart_activity_id: counterpart_activity_id.map(str::to_string),
+                counterpart_account_id: counterpart_account_id.map(str::to_string),
+                counterpart_amount: None,
+                split_review: None,
+            })
+        };
+
+        assert!(
+            convert(None, Some("acc-join")).await.is_err(),
+            "same account"
+        );
+        assert!(
+            convert(None, Some("acc-usd")).await.is_err(),
+            "a different currency needs the other side's amount"
+        );
+        assert!(
+            convert(Some("other-withdrawal"), None).await.is_err(),
+            "same direction"
+        );
+        assert!(
+            convert(Some("linked-in"), None).await.is_err(),
+            "already linked"
+        );
+        assert!(convert(None, None).await.is_err(), "no other side");
+        assert!(
+            convert(Some("draft-deposit"), None).await.is_err(),
+            "other side not posted"
+        );
+        assert!(
+            service
+                .convert_to_internal_transfer(ConvertToTransferRequest {
+                    activity_id: "void-withdrawal".to_string(),
+                    counterpart_activity_id: None,
+                    counterpart_account_id: Some("acc-cibc".to_string()),
+                    counterpart_amount: None,
+                    split_review: None,
+                })
+                .await
+                .is_err(),
+            "voided source"
+        );
+        let activities = repository.activities.lock().unwrap();
+        assert_eq!(activities.len(), 6);
+        assert!(activities.iter().any(|activity| activity.id == "withdrawal"
+            && activity.activity_type == ACTIVITY_TYPE_WITHDRAWAL));
+    }
+
     #[tokio::test]
     async fn save_internal_transfer_pair_same_currency_uses_source_amount() {
         let account_service = Arc::new(MockAccountService::new());
@@ -12650,6 +17308,8 @@ pub(crate) mod tests {
 
         let result = activity_service
             .save_internal_transfer_pair(InternalTransferPairRequest {
+                description: None,
+                split_review: None,
                 edited_activity_id: None,
                 transfer_out_id: None,
                 transfer_in_id: None,
@@ -12695,6 +17355,8 @@ pub(crate) mod tests {
 
         let created = activity_service
             .save_internal_transfer_pair(InternalTransferPairRequest {
+                description: None,
+                split_review: None,
                 edited_activity_id: None,
                 transfer_out_id: None,
                 transfer_in_id: None,
@@ -12731,6 +17393,8 @@ pub(crate) mod tests {
 
         let updated = activity_service
             .save_internal_transfer_pair(InternalTransferPairRequest {
+                description: None,
+                split_review: None,
                 edited_activity_id: None,
                 transfer_out_id: Some(created.transfer_out.id.clone()),
                 transfer_in_id: Some(created.transfer_in.id.clone()),
@@ -12784,6 +17448,8 @@ pub(crate) mod tests {
             Arc::new(MockQuoteService),
         );
         let request = InternalTransferPairRequest {
+            description: None,
+            split_review: None,
             edited_activity_id: None,
             transfer_out_id: None,
             transfer_in_id: None,
@@ -13119,6 +17785,7 @@ pub(crate) mod tests {
         let (_, _, request) = independent_transfer_fixture();
         let created = service
             .save_internal_transfer_pair(InternalTransferPairRequest {
+                split_review: None,
                 destination_currency: "HKD".into(),
                 destination_amount: Some(dec!(780)),
                 ..request
@@ -13164,6 +17831,7 @@ pub(crate) mod tests {
         // A single leg is still not converted on its own.
         let created = service
             .save_internal_transfer_pair(InternalTransferPairRequest {
+                split_review: None,
                 activity_date: "2026-06-04T20:20:00Z".into(),
                 ..independent_transfer_fixture().2
             })
@@ -13258,6 +17926,7 @@ pub(crate) mod tests {
         let (service, repository, request) = independent_transfer_fixture();
         let created = service
             .save_internal_transfer_pair(InternalTransferPairRequest {
+                split_review: None,
                 to_account_id: "other".into(),
                 source_amount: Some(dec!(1000)),
                 destination_amount: Some(dec!(920)),
@@ -13282,7 +17951,7 @@ pub(crate) mod tests {
         outgoing.unit_price = None;
         outgoing.fee = None;
         outgoing.amount = None;
-        outgoing.notes = Some("notes only".into());
+        outgoing.notes = Some(Some("notes only".into()));
         service.update_activity(outgoing.clone()).await.unwrap();
         let incoming = repository.get_activity(&created.transfer_in.id).unwrap();
         assert_eq!(incoming.amount, Some(dec!(920)));
@@ -13576,6 +18245,9 @@ pub(crate) mod tests {
             .bulk_mutate_activities(ActivityBulkMutationRequest {
                 creates: vec![],
                 updates: vec![ActivityUpdate {
+                    description: None,
+                    unlink_transfer_pair_id: None,
+                    split_review: None,
                     id: "cash-activity".to_string(),
                     account_id: "acc-usd".to_string(),
                     asset: None,
@@ -13635,7 +18307,9 @@ pub(crate) mod tests {
         stored.currency = "EUR".to_string();
         stored.source_system = Some("MANUAL".to_string());
         stored.amount = None;
-        stored.idempotency_key = Some(crate::activities::compute_activity_idempotency_key(&stored));
+        stored.idempotency_key = Some(crate::activities::compute_activity_idempotency_key(
+            &stored, None,
+        ));
         // The final-cash migration fills a legacy NULL amount without rewriting its key.
         stored.amount = Some(dec!(105));
         let activity_repository = Arc::new(MockActivityRepository::new());
@@ -13649,6 +18323,8 @@ pub(crate) mod tests {
             Arc::new(MockQuoteService),
         );
         let import = ActivityImport {
+            payee: None,
+            description: None,
             id: None,
             date: "2024-01-15T06:11:20+00:00".to_string(),
             symbol: "CUSTOM".to_string(),
@@ -13682,6 +18358,10 @@ pub(crate) mod tests {
             isin: None,
             force_import: false,
             is_external: None,
+            source_group_id: None,
+            charges: None,
+            source_record_id: None,
+            metadata: None,
         };
         (activity_service, activity_repository, import)
     }
@@ -13802,7 +18482,7 @@ pub(crate) mod tests {
                 stored[0].tax = import.tax;
                 stored[0].amount = None;
                 stored[0].idempotency_key = Some(
-                    crate::activities::compute_activity_idempotency_key(&stored[0]),
+                    crate::activities::compute_activity_idempotency_key(&stored[0], None),
                 );
                 stored[0].amount = Some(final_cash);
             }
@@ -13827,6 +18507,70 @@ pub(crate) mod tests {
         assert_eq!(result.summary.imported, 1);
         assert_eq!(result.summary.duplicates, 0);
         assert_eq!(repository.get_activities().unwrap().len(), 2);
+    }
+
+    #[tokio::test]
+    async fn test_import_reports_a_racing_duplicate_as_duplicate() {
+        let account_service = Arc::new(MockAccountService::new());
+        account_service.add_account(create_test_account("acc-1", "GBP"));
+        let activity_repository = Arc::new(MockActivityRepository::new());
+        activity_repository.fail_writes_with_idempotency_conflict();
+        let activity_service = ActivityService::new(
+            activity_repository.clone(),
+            account_service,
+            Arc::new(MockAssetService::new()),
+            Arc::new(MockFxService::new()),
+            Arc::new(MockQuoteService),
+        );
+
+        let row = ActivityImport {
+            payee: None,
+            description: None,
+            id: None,
+            date: "2024-01-15".to_string(),
+            symbol: "VWRL".to_string(),
+            activity_type: "BUY".to_string(),
+            quantity: Some(dec!(1)),
+            unit_price: Some(dec!(100)),
+            currency: "GBP".to_string(),
+            fee: Some(dec!(0)),
+            tax: None,
+            amount: Some(dec!(100)),
+            comment: None,
+            account_id: Some("acc-1".to_string()),
+            account_name: None,
+            symbol_name: Some("Vanguard FTSE All-World".to_string()),
+            exchange_mic: Some("XLON".to_string()),
+            quote_ccy: Some("GBP".to_string()),
+            instrument_type: Some("EQUITY".to_string()),
+            quote_mode: Some("MARKET".to_string()),
+            provider_id: None,
+            provider_symbol: None,
+            errors: None,
+            warnings: None,
+            duplicate_of_id: None,
+            duplicate_of_line_number: None,
+            is_draft: false,
+            is_valid: true,
+            line_number: Some(1),
+            fx_rate: None,
+            subtype: None,
+            asset_id: None,
+            isin: None,
+            force_import: false,
+            is_external: None,
+            source_group_id: None,
+            charges: None,
+            source_record_id: None,
+            metadata: None,
+        };
+
+        let err = activity_service
+            .import_activities(vec![row])
+            .await
+            .expect_err("a row stored meanwhile is a duplicate");
+
+        assert_eq!(err.public_error().error_code, "DUPLICATE_ACTIVITY");
     }
 
     #[tokio::test]
@@ -13860,6 +18604,7 @@ pub(crate) mod tests {
             .lock()
             .unwrap()
             .push(Activity {
+                description: None,
                 id: "existing-dup".to_string(),
                 account_id: "acc-1".to_string(),
                 asset_id: None,
@@ -13900,6 +18645,8 @@ pub(crate) mod tests {
         );
 
         let duplicate = ActivityImport {
+            payee: None,
+            description: None,
             id: None,
             date: "2024-01-15".to_string(),
             symbol: "VWRL".to_string(),
@@ -13933,6 +18680,10 @@ pub(crate) mod tests {
             isin: None,
             force_import: false,
             is_external: None,
+            source_group_id: None,
+            charges: None,
+            source_record_id: None,
+            metadata: None,
         };
 
         let result = activity_service
@@ -13975,6 +18726,8 @@ pub(crate) mod tests {
         );
 
         let import = ActivityImport {
+            payee: None,
+            description: None,
             id: None,
             date: "2024-01-15".to_string(),
             symbol: "VWRL".to_string(),
@@ -14008,6 +18761,10 @@ pub(crate) mod tests {
             isin: None,
             force_import: false,
             is_external: None,
+            source_group_id: None,
+            charges: None,
+            source_record_id: None,
+            metadata: None,
         };
 
         let result = activity_service
@@ -14074,6 +18831,7 @@ pub(crate) mod tests {
             .lock()
             .unwrap()
             .push(Activity {
+                description: None,
                 id: "existing-dup".to_string(),
                 account_id: "acc-1".to_string(),
                 asset_id: None,
@@ -14114,6 +18872,8 @@ pub(crate) mod tests {
         );
 
         let forced = ActivityImport {
+            payee: None,
+            description: None,
             id: None,
             date: "2024-01-15".to_string(),
             symbol: "VWRL".to_string(),
@@ -14147,6 +18907,10 @@ pub(crate) mod tests {
             isin: None,
             force_import: true,
             is_external: None,
+            source_group_id: None,
+            charges: None,
+            source_record_id: None,
+            metadata: None,
         };
 
         let result = activity_service
@@ -14206,6 +18970,8 @@ pub(crate) mod tests {
         );
 
         let base = ActivityImport {
+            payee: None,
+            description: None,
             id: None,
             date: "2024-01-15".to_string(),
             symbol: "VWRL".to_string(),
@@ -14239,6 +19005,10 @@ pub(crate) mod tests {
             isin: None,
             force_import: false,
             is_external: None,
+            source_group_id: None,
+            charges: None,
+            source_record_id: None,
+            metadata: None,
         };
 
         // First row: normal import. Second row: identical but force_import=true.
@@ -14249,6 +19019,7 @@ pub(crate) mod tests {
                     line_number: Some(2),
                     force_import: true,
                     is_external: None,
+                    source_group_id: None,
                     ..base
                 },
             ])
@@ -14304,6 +19075,8 @@ pub(crate) mod tests {
         );
 
         let import = ActivityImport {
+            payee: None,
+            description: None,
             id: None,
             date: "2024-01-15".to_string(),
             symbol: "VWRL".to_string(),
@@ -14337,6 +19110,10 @@ pub(crate) mod tests {
             isin: None,
             force_import: true, // flag set but no duplicate exists
             is_external: None,
+            source_group_id: None,
+            charges: None,
+            source_record_id: None,
+            metadata: None,
         };
 
         let result = activity_service
@@ -14394,6 +19171,8 @@ pub(crate) mod tests {
 
         // User submits activity in GBp (pence) - 14082 pence per share
         let new_activity = NewActivity {
+            payee: None,
+            description: None,
             id: Some("activity-1".to_string()),
             account_id: "acc-1".to_string(),
             asset: Some(AssetResolutionInput {
@@ -14486,6 +19265,8 @@ pub(crate) mod tests {
         );
 
         let new_activity = NewActivity {
+            payee: None,
+            description: None,
             id: Some("activity-1".to_string()),
             account_id: "acc-1".to_string(),
             asset: Some(AssetResolutionInput {
@@ -14550,6 +19331,8 @@ pub(crate) mod tests {
         );
 
         let new_activity = NewActivity {
+            payee: None,
+            description: None,
             id: Some("activity-1".to_string()),
             account_id: "acc-1".to_string(),
             asset: Some(AssetResolutionInput {
@@ -14614,6 +19397,8 @@ pub(crate) mod tests {
         );
 
         let new_activity = NewActivity {
+            payee: None,
+            description: None,
             id: Some("activity-1".to_string()),
             account_id: "acc-1".to_string(),
             asset: Some(AssetResolutionInput {
@@ -14683,6 +19468,8 @@ pub(crate) mod tests {
         );
 
         let import = ActivityImport {
+            payee: None,
+            description: None,
             id: None,
             date: "2024-06-01".to_string(),
             symbol: "US912828ZT58".to_string(),
@@ -14716,6 +19503,10 @@ pub(crate) mod tests {
             isin: None,
             force_import: false,
             is_external: None,
+            source_group_id: None,
+            charges: None,
+            source_record_id: None,
+            metadata: None,
         };
 
         let result = activity_service
@@ -14752,6 +19543,8 @@ pub(crate) mod tests {
         );
 
         let resolved = ActivityImport {
+            payee: None,
+            description: None,
             id: None,
             date: "2024-06-01".to_string(),
             symbol: "US912828ZT58".to_string(),
@@ -14785,6 +19578,10 @@ pub(crate) mod tests {
             isin: None,
             force_import: false,
             is_external: None,
+            source_group_id: None,
+            charges: None,
+            source_record_id: None,
+            metadata: None,
         };
 
         let result = activity_service
@@ -14821,6 +19618,8 @@ pub(crate) mod tests {
 
         for alias in &["FIXEDINCOME", "FIXED_INCOME", "DEBT"] {
             let resolved = ActivityImport {
+                payee: None,
+                description: None,
                 id: None,
                 date: "2024-06-01".to_string(),
                 symbol: "US912828ZT58".to_string(),
@@ -14854,6 +19653,10 @@ pub(crate) mod tests {
                 isin: None,
                 force_import: false,
                 is_external: None,
+                source_group_id: None,
+                charges: None,
+                source_record_id: None,
+                metadata: None,
             };
 
             let result = activity_service
@@ -14902,6 +19705,8 @@ pub(crate) mod tests {
 
         // Import with explicit BOND instrument_type; name/ccy should be enriched from asset
         let import = ActivityImport {
+            payee: None,
+            description: None,
             id: None,
             date: "2024-06-01".to_string(),
             symbol: "US912828ZT58".to_string(),
@@ -14935,6 +19740,10 @@ pub(crate) mod tests {
             isin: None,
             force_import: false,
             is_external: None,
+            source_group_id: None,
+            charges: None,
+            source_record_id: None,
+            metadata: None,
         };
 
         let result = activity_service
@@ -14984,6 +19793,8 @@ pub(crate) mod tests {
 
         // AAPL Sep 18, 2026 $200 Call (OCC format)
         let import = ActivityImport {
+            payee: None,
+            description: None,
             id: None,
             date: "2026-03-01".to_string(),
             symbol: "AAPL260918C00200000".to_string(),
@@ -15017,6 +19828,10 @@ pub(crate) mod tests {
             isin: None,
             force_import: false,
             is_external: None,
+            source_group_id: None,
+            charges: None,
+            source_record_id: None,
+            metadata: None,
         };
 
         let result = activity_service
@@ -15054,6 +19869,8 @@ pub(crate) mod tests {
 
         // SPY June 19, 2026 $580 Put (OCC format)
         let resolved = ActivityImport {
+            payee: None,
+            description: None,
             id: None,
             date: "2026-03-01".to_string(),
             symbol: "SPY260619P00580000".to_string(),
@@ -15087,6 +19904,10 @@ pub(crate) mod tests {
             isin: None,
             force_import: false,
             is_external: None,
+            source_group_id: None,
+            charges: None,
+            source_record_id: None,
+            metadata: None,
         };
 
         let result = activity_service
@@ -15133,6 +19954,8 @@ pub(crate) mod tests {
         );
 
         let import = ActivityImport {
+            payee: None,
+            description: None,
             id: None,
             date: "2026-04-01".to_string(),
             symbol: "AAPL260918C00200000".to_string(),
@@ -15166,6 +19989,10 @@ pub(crate) mod tests {
             isin: None,
             force_import: false,
             is_external: None,
+            source_group_id: None,
+            charges: None,
+            source_record_id: None,
+            metadata: None,
         };
 
         let result = activity_service
@@ -15220,6 +20047,8 @@ pub(crate) mod tests {
 
         // OCC symbol with no explicit kind input — should be inferred as OPTION
         let new_activity = NewActivity {
+            payee: None,
+            description: None,
             id: Some("activity-occ-1".to_string()),
             account_id: "acc-1".to_string(),
             asset: Some(AssetResolutionInput {
@@ -15289,6 +20118,7 @@ pub(crate) mod tests {
 
         activity_repository.activities.lock().unwrap().extend([
             Activity {
+                description: None,
                 id: "transfer-out".to_string(),
                 account_id: "acc-out".to_string(),
                 asset_id: None,
@@ -15319,6 +20149,7 @@ pub(crate) mod tests {
                 updated_at: date_original,
             },
             Activity {
+                description: None,
                 id: "transfer-in".to_string(),
                 account_id: "acc-in".to_string(),
                 asset_id: None,
@@ -15351,6 +20182,9 @@ pub(crate) mod tests {
         ]);
 
         let update = crate::activities::ActivityUpdate {
+            description: None,
+            unlink_transfer_pair_id: None,
+            split_review: None,
             id: "transfer-out".to_string(),
             account_id: "acc-out".to_string(),
             asset: None,
@@ -15365,7 +20199,7 @@ pub(crate) mod tests {
             amount: Some(Some(dec!(750))),
             status: Some(ActivityStatus::Posted),
             needs_review: Some(false),
-            notes: Some("moved funds".to_string()),
+            notes: Some(Some("moved funds".to_string())),
             fx_rate: None,
             metadata: None,
         };
@@ -15438,6 +20272,9 @@ pub(crate) mod tests {
 
         let updated = activity_service
             .update_activity(ActivityUpdate {
+                description: None,
+                unlink_transfer_pair_id: None,
+                split_review: None,
                 id: "deposit-1".to_string(),
                 account_id: "acc-1".to_string(),
                 asset: None,
@@ -15452,7 +20289,7 @@ pub(crate) mod tests {
                 amount: Some(Some(dec!(150))),
                 status: None,
                 needs_review: None,
-                notes: Some("corrected".to_string()),
+                notes: Some(Some("corrected".to_string())),
                 fx_rate: None,
                 metadata: None,
             })
@@ -15505,6 +20342,9 @@ pub(crate) mod tests {
 
         activity_service
             .update_activity(crate::activities::ActivityUpdate {
+                description: None,
+                unlink_transfer_pair_id: None,
+                split_review: None,
                 id: "transfer-out".to_string(),
                 account_id: "acc-out".to_string(),
                 asset: None,
@@ -15519,7 +20359,7 @@ pub(crate) mod tests {
                 amount: Some(Some(dec!(600))),
                 status: Some(ActivityStatus::Posted),
                 needs_review: None,
-                notes: Some("just a note".to_string()),
+                notes: Some(Some("just a note".to_string())),
                 fx_rate: None,
                 metadata: None,
             })
@@ -15574,6 +20414,9 @@ pub(crate) mod tests {
 
         activity_service
             .update_activity(crate::activities::ActivityUpdate {
+                description: None,
+                unlink_transfer_pair_id: None,
+                split_review: None,
                 id: "transfer-out".to_string(),
                 account_id: "acc-out".to_string(),
                 asset: None,
@@ -15605,6 +20448,79 @@ pub(crate) mod tests {
     }
 
     #[tokio::test]
+    async fn voiding_unflagged_leg_clears_flagged_counterpart_review() {
+        // A voided activity counts toward nothing, so it leaves the review
+        // queue, even when only the counterpart was waiting for review.
+        let account_service = Arc::new(MockAccountService::new());
+        let activity_repository = Arc::new(MockActivityRepository::new());
+        account_service.add_account(create_test_account("acc-out", "USD"));
+        account_service.add_account(create_test_account("acc-in", "USD"));
+        let activity_service = ActivityService::new(
+            activity_repository.clone(),
+            account_service,
+            Arc::new(MockAssetService::new()),
+            Arc::new(MockFxService::new()),
+            Arc::new(MockQuoteService),
+        );
+
+        let date = DateTime::parse_from_rfc3339("2024-01-15T00:00:00Z")
+            .unwrap()
+            .with_timezone(&Utc);
+        let mut transfer_out = create_stored_activity("transfer-out", "acc-out", None);
+        transfer_out.activity_type = "TRANSFER_OUT".to_string();
+        transfer_out.quantity = None;
+        transfer_out.unit_price = None;
+        transfer_out.amount = Some(dec!(500));
+        transfer_out.source_group_id = Some("grp-void".to_string());
+        transfer_out.activity_date = date;
+        transfer_out.metadata = Some(json!({ "flow": { "is_external": false } }));
+        let mut transfer_in = transfer_out.clone();
+        transfer_in.id = "transfer-in".to_string();
+        transfer_in.account_id = "acc-in".to_string();
+        transfer_in.activity_type = "TRANSFER_IN".to_string();
+        transfer_in.needs_review = true;
+        activity_repository
+            .activities
+            .lock()
+            .unwrap()
+            .extend([transfer_out, transfer_in]);
+
+        activity_service
+            .update_activity(crate::activities::ActivityUpdate {
+                description: None,
+                unlink_transfer_pair_id: None,
+                split_review: None,
+                id: "transfer-out".to_string(),
+                account_id: "acc-out".to_string(),
+                asset: None,
+                activity_type: "TRANSFER_OUT".to_string(),
+                subtype: None,
+                activity_date: date.to_rfc3339(),
+                quantity: None,
+                unit_price: None,
+                currency: "USD".to_string(),
+                fee: None,
+                tax: None,
+                amount: None,
+                status: Some(ActivityStatus::Void),
+                needs_review: Some(false),
+                notes: None,
+                fx_rate: None,
+                metadata: None,
+            })
+            .await
+            .expect("voiding one leg voids the pair");
+
+        let stored = activity_repository.activities.lock().unwrap().clone();
+        let counterpart = stored
+            .iter()
+            .find(|a| a.id == "transfer-in")
+            .expect("counterpart exists");
+        assert_eq!(counterpart.status, ActivityStatus::Void);
+        assert!(!counterpart.needs_review);
+    }
+
+    #[tokio::test]
     async fn test_delete_activity_cascades_transfer_pair() {
         let account_service = Arc::new(MockAccountService::new());
         let asset_service = Arc::new(MockAssetService::new());
@@ -15627,6 +20543,7 @@ pub(crate) mod tests {
 
         activity_repository.activities.lock().unwrap().extend([
             Activity {
+                description: None,
                 id: "transfer-out".to_string(),
                 account_id: "acc-out".to_string(),
                 asset_id: None,
@@ -15657,6 +20574,7 @@ pub(crate) mod tests {
                 updated_at: date,
             },
             Activity {
+                description: None,
                 id: "transfer-in".to_string(),
                 account_id: "acc-in".to_string(),
                 asset_id: None,
@@ -15724,6 +20642,8 @@ pub(crate) mod tests {
 
     fn qa_import_row(account_id: &str, activity_type: &str, currency: &str) -> ActivityImport {
         ActivityImport {
+            payee: None,
+            description: None,
             id: None,
             date: "2024-02-01".to_string(),
             symbol: String::new(),
@@ -15757,6 +20677,10 @@ pub(crate) mod tests {
             isin: None,
             force_import: false,
             is_external: None,
+            source_group_id: None,
+            charges: None,
+            source_record_id: None,
+            metadata: None,
         }
     }
 
@@ -15964,6 +20888,450 @@ pub(crate) mod tests {
         assert!(stored[0].asset_id.is_some());
         assert_eq!(stored[0].amount, Some(dec!(101)));
         assert!(!stored[0].needs_review);
+    }
+
+    fn qa_msft_buy_row() -> ActivityImport {
+        let mut row = qa_import_row("qa-acc", "BUY", "USD");
+        row.date = "2024-05-02".to_string();
+        row.symbol = "MSFT".to_string();
+        row.exchange_mic = Some("XNAS".to_string());
+        row.quote_ccy = Some("USD".to_string());
+        row.instrument_type = Some("EQUITY".to_string());
+        row.quantity = Some(dec!(2));
+        row.unit_price = Some(dec!(400));
+        row.amount = Some(dec!(800));
+        row
+    }
+
+    // A symbol-only import keys its row by symbol@mic, and checking the same row
+    // once the asset exists keys it by asset ID. Each must find the other.
+    #[tokio::test]
+    async fn reimport_finds_trade_whose_asset_the_first_import_created() {
+        let (service, repository, _) = qa_import_service("USD", Vec::new());
+        let row = qa_msft_buy_row();
+
+        let first = service
+            .import_activities(vec![row.clone()])
+            .await
+            .expect("first import");
+        assert_eq!(first.summary.imported, 1);
+        assert_eq!(first.summary.assets_created, 1);
+        let stored_id = repository.get_activities().expect("stored")[0].id.clone();
+
+        let checked = service
+            .check_activities_import(vec![row.clone()])
+            .await
+            .expect("check");
+        assert!(checked[0].asset_id.is_some());
+        assert_eq!(
+            checked[0].duplicate_of_id.as_deref(),
+            Some(stored_id.as_str())
+        );
+
+        for rows in [checked, vec![row]] {
+            let result = service.import_activities(rows).await.expect("re-import");
+            assert_eq!(result.summary.imported, 0);
+            assert_eq!(result.summary.duplicates, 1);
+            assert_eq!(
+                result.activities[0].duplicate_of_id.as_deref(),
+                Some(stored_id.as_str())
+            );
+        }
+        assert_eq!(repository.get_activities().expect("stored").len(), 1);
+    }
+
+    #[tokio::test]
+    async fn symbol_only_import_finds_trade_stored_under_its_asset_id() {
+        let mut asset = create_test_asset_with_instrument(
+            "qa-msft",
+            "MSFT",
+            Some("XNAS"),
+            Some(InstrumentType::Equity),
+            "USD",
+        );
+        asset.instrument_key = Some("EQUITY:MSFT@XNAS".to_string());
+        let (service, repository, _) = qa_import_service("USD", vec![asset]);
+        let row = qa_msft_buy_row();
+        let mut with_asset_id = row.clone();
+        with_asset_id.asset_id = Some("qa-msft".to_string());
+
+        let first = service
+            .import_activities(vec![with_asset_id])
+            .await
+            .expect("first import");
+        assert_eq!(first.summary.imported, 1);
+        let stored_id = repository.get_activities().expect("stored")[0].id.clone();
+
+        let checked = service
+            .check_activities_import(vec![row.clone()])
+            .await
+            .expect("check");
+        assert_eq!(
+            checked[0].duplicate_of_id.as_deref(),
+            Some(stored_id.as_str())
+        );
+
+        let result = service
+            .import_activities(vec![row])
+            .await
+            .expect("re-import");
+        assert_eq!(result.summary.imported, 0);
+        assert_eq!(result.summary.duplicates, 1);
+        assert_eq!(
+            result.activities[0].duplicate_of_id.as_deref(),
+            Some(stored_id.as_str())
+        );
+        assert_eq!(repository.get_activities().expect("stored").len(), 1);
+    }
+
+    #[tokio::test]
+    async fn symbol_key_of_a_trade_in_another_asset_is_not_a_duplicate() {
+        let (service, repository, _) = qa_import_service("USD", Vec::new());
+        let row = qa_msft_buy_row();
+        service
+            .import_activities(vec![row.clone()])
+            .await
+            .expect("first import");
+        repository.activities.lock().unwrap()[0].asset_id = Some("qa-other".to_string());
+
+        let checked = service
+            .check_activities_import(vec![row])
+            .await
+            .expect("check");
+        assert!(checked[0].asset_id.is_some());
+        assert!(checked[0].duplicate_of_id.is_none());
+
+        let result = service.import_activities(checked).await.expect("re-import");
+        assert_eq!(result.summary.imported, 1);
+        assert_eq!(result.summary.duplicates, 0);
+    }
+
+    // Edits keep a trade's import key, so re-importing the row it came from is
+    // still a duplicate. The other key form must agree with the exact key.
+    #[tokio::test]
+    async fn edited_trade_stays_a_duplicate_in_both_key_forms() {
+        let (service, repository, _) = qa_import_service("USD", Vec::new());
+        let row = qa_msft_buy_row();
+        service.import_activities(vec![row.clone()]).await.unwrap();
+        repository.activities.lock().unwrap()[0].quantity = Some(dec!(3));
+
+        let checked = service
+            .check_activities_import(vec![row.clone()])
+            .await
+            .unwrap();
+        assert!(checked[0].duplicate_of_id.is_some());
+        for rows in [vec![row], checked] {
+            let result = service.import_activities(rows).await.unwrap();
+            assert_eq!(result.summary.imported, 0);
+            assert_eq!(result.summary.duplicates, 1);
+        }
+        assert_eq!(repository.get_activities().unwrap().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn asset_id_row_finds_trade_stored_under_its_symbol_key() {
+        for symbol in ["", "MSFT"] {
+            let (service, repository, _) = qa_import_service("USD", Vec::new());
+            let mut row = qa_msft_buy_row();
+            service.import_activities(vec![row.clone()]).await.unwrap();
+            row.asset_id = repository.get_activities().unwrap()[0].asset_id.clone();
+            row.symbol = symbol.to_string();
+            row.exchange_mic = None;
+            let checked = service
+                .check_activities_import(vec![row.clone()])
+                .await
+                .unwrap();
+            assert!(checked[0].duplicate_of_id.is_some());
+            for rows in [vec![row], checked] {
+                let result = service.import_activities(rows).await.unwrap();
+                assert_eq!(result.summary.imported, 0, "{symbol:?}");
+                assert_eq!(result.summary.duplicates, 1, "{symbol:?}");
+            }
+            assert_eq!(repository.get_activities().unwrap().len(), 1);
+        }
+    }
+
+    #[tokio::test]
+    async fn reimport_finds_trade_with_derived_gross_or_minor_unit_total() {
+        for amount in [None, Some(dec!(800)), Some(dec!(803))] {
+            for currency in ["USD", "GBp"] {
+                let (service, repository, _) = qa_import_service("USD", Vec::new());
+                let mut row = qa_msft_buy_row();
+                row.currency = currency.to_string();
+                row.amount = amount;
+                row.fee = Some(dec!(2));
+                row.tax = Some(dec!(1));
+                service.import_activities(vec![row.clone()]).await.unwrap();
+                let checked = service.check_activities_import(vec![row]).await.unwrap();
+                assert!(
+                    checked[0].duplicate_of_id.is_some(),
+                    "{amount:?} {currency}"
+                );
+                let result = service.import_activities(checked).await.unwrap();
+                assert_eq!(result.summary.imported, 0, "{amount:?} {currency}");
+                assert_eq!(result.summary.duplicates, 1, "{amount:?} {currency}");
+                assert_eq!(repository.get_activities().unwrap().len(), 1);
+            }
+        }
+    }
+
+    /// A row forced over a match in the other asset form keeps its own key,
+    /// which no stored row holds, so each form finds its own row next time.
+    #[tokio::test]
+    async fn force_import_overrides_an_other_form_duplicate() {
+        let (service, repository, _) = qa_import_service("USD", Vec::new());
+        let by_symbol = qa_msft_buy_row();
+        service
+            .import_activities(vec![by_symbol.clone()])
+            .await
+            .unwrap();
+        let mut row = by_symbol.clone();
+        row.asset_id = repository.get_activities().unwrap()[0].asset_id.clone();
+        let mut forced = row.clone();
+        forced.force_import = true;
+        let mut fresh = row.clone();
+        fresh.date = "2024-05-03".to_string();
+        let result = service
+            .import_activities(vec![row.clone(), forced, fresh.clone(), fresh])
+            .await
+            .unwrap();
+        assert_eq!(result.summary.imported, 2);
+        assert_eq!(result.summary.duplicates, 2);
+        let stored = repository.get_activities().unwrap();
+        assert_eq!(stored.len(), 3);
+        assert!(stored.iter().all(|row| row.idempotency_key.is_some()));
+
+        let mut asset_form = row;
+        asset_form.line_number = Some(2);
+        let result = service
+            .import_activities(vec![by_symbol, asset_form])
+            .await
+            .unwrap();
+        assert_eq!(result.summary.imported, 0);
+        assert_eq!(repository.get_activities().unwrap().len(), 3);
+    }
+
+    fn qa_msft_buy_row_with_source_id(source_record_id: &str) -> ActivityImport {
+        let mut row = qa_msft_buy_row();
+        row.source_record_id = Some(source_record_id.to_string());
+        row
+    }
+
+    fn rename_stored_activities(repository: &MockActivityRepository, ids: &[&str]) {
+        let mut stored = repository.activities.lock().unwrap();
+        assert_eq!(stored.len(), ids.len());
+        for (activity, id) in stored.iter_mut().zip(ids) {
+            activity.id = id.to_string();
+        }
+    }
+
+    // Two transactions with the same values import as two activities when
+    // their source gives them different IDs, and a later import of each
+    // matches it by ID, even with other values or comment.
+    #[tokio::test]
+    async fn rows_with_source_record_ids_match_by_id_not_values() {
+        let (service, repository, _) = qa_import_service("USD", Vec::new());
+        let mut rows = vec![
+            qa_msft_buy_row_with_source_id("folio-1/7"),
+            qa_msft_buy_row_with_source_id("folio-2/7"),
+        ];
+        rows[1].line_number = Some(2);
+
+        let checked = service.check_activities_import(rows.clone()).await.unwrap();
+        assert!(checked
+            .iter()
+            .all(|row| row.duplicate_of_id.is_none() && row.duplicate_of_line_number.is_none()));
+        let first = service.import_activities(rows.clone()).await.unwrap();
+        assert_eq!(first.summary.imported, 2);
+        rename_stored_activities(&repository, &["stored-1", "stored-2"]);
+        let stored = repository.get_activities().unwrap();
+        assert_eq!(stored[0].source_record_id.as_deref(), Some("folio-1/7"));
+        assert_eq!(stored[1].source_record_id.as_deref(), Some("folio-2/7"));
+        assert!(stored
+            .iter()
+            .all(|activity| activity.source_system.as_deref() == Some("CSV")));
+
+        let mut again = vec![rows[1].clone(), rows[0].clone()];
+        again[0].source_record_id = Some(" folio-2/7 ".to_string());
+        again[1].comment = Some("Reworded".to_string());
+        again[1].quantity = Some(dec!(3));
+        again[1].amount = Some(dec!(1200));
+        let checked = service
+            .check_activities_import(again.clone())
+            .await
+            .unwrap();
+        assert_eq!(checked[0].duplicate_of_id.as_deref(), Some("stored-2"));
+        assert_eq!(checked[1].duplicate_of_id.as_deref(), Some("stored-1"));
+        for rows in [again, checked] {
+            let result = service.import_activities(rows).await.unwrap();
+            assert_eq!(result.summary.imported, 0);
+            assert_eq!(result.summary.duplicates, 2);
+        }
+        assert_eq!(repository.get_activities().unwrap().len(), 2);
+    }
+
+    #[tokio::test]
+    async fn a_repeated_source_record_id_is_a_duplicate_within_the_batch() {
+        let (service, repository, _) = qa_import_service("USD", Vec::new());
+        let first = qa_msft_buy_row_with_source_id("r-1");
+        let mut repeat = qa_msft_buy_row_with_source_id("r-1");
+        repeat.line_number = Some(2);
+        repeat.date = "2024-05-03".to_string();
+
+        let checked = service
+            .check_activities_import(vec![first.clone(), repeat.clone()])
+            .await
+            .unwrap();
+        assert!(checked[0].duplicate_of_line_number.is_none());
+        assert_eq!(checked[1].duplicate_of_line_number, Some(1));
+        let result = service
+            .import_activities(vec![first, repeat])
+            .await
+            .unwrap();
+        assert_eq!(result.summary.imported, 1);
+        assert_eq!(result.summary.duplicates, 1);
+        assert_eq!(repository.get_activities().unwrap().len(), 1);
+    }
+
+    // An activity imported before its source sent IDs has none and is keyed
+    // by its values. The same row with an ID finds it by those values, also
+    // under the other asset key form; a forced copy keeps its ID's key and is
+    // found by it from then on.
+    #[tokio::test]
+    async fn a_row_with_a_source_record_id_finds_its_import_without_one() {
+        let (service, repository, _) = qa_import_service("USD", Vec::new());
+        service
+            .import_activities(vec![qa_msft_buy_row()])
+            .await
+            .unwrap();
+        rename_stored_activities(&repository, &["imported-without-id"]);
+
+        let row = qa_msft_buy_row_with_source_id("r-1");
+        let checked = service
+            .check_activities_import(vec![row.clone()])
+            .await
+            .unwrap();
+        assert!(checked[0].asset_id.is_some());
+        assert_eq!(
+            checked[0].duplicate_of_id.as_deref(),
+            Some("imported-without-id")
+        );
+        for rows in [vec![row.clone()], checked.clone()] {
+            let result = service.import_activities(rows).await.unwrap();
+            assert_eq!(result.summary.imported, 0);
+            assert_eq!(result.summary.duplicates, 1);
+            assert_eq!(
+                result.activities[0].duplicate_of_id.as_deref(),
+                Some("imported-without-id")
+            );
+        }
+
+        let mut forced = checked[0].clone();
+        forced.force_import = true;
+        let result = service.import_activities(vec![forced]).await.unwrap();
+        assert_eq!(result.summary.imported, 1);
+        rename_stored_activities(&repository, &["imported-without-id", "forced"]);
+        let checked = service.check_activities_import(vec![row]).await.unwrap();
+        assert_eq!(checked[0].duplicate_of_id.as_deref(), Some("forced"));
+    }
+
+    #[tokio::test]
+    async fn forced_source_record_copies_keep_only_a_free_key() {
+        for first_forced in [false, true] {
+            for same_values in [false, true] {
+                let (service, repository, _) = qa_import_service("USD", Vec::new());
+                service
+                    .import_activities(vec![qa_msft_buy_row()])
+                    .await
+                    .unwrap();
+                rename_stored_activities(&repository, &["legacy"]);
+
+                let mut first = qa_msft_buy_row_with_source_id("r-1");
+                first.force_import = first_forced;
+                let mut forced = first.clone();
+                forced.force_import = true;
+                forced.line_number = Some(2);
+                if !same_values {
+                    forced.comment = Some("Reworded".to_string());
+                }
+                let mut another_forced = forced.clone();
+                another_forced.line_number = Some(3);
+                let checked = service
+                    .check_activities_import(vec![first, forced, another_forced])
+                    .await
+                    .unwrap();
+                let result = service.import_activities(checked).await.unwrap();
+                assert_eq!(result.summary.imported, if first_forced { 3 } else { 2 });
+                let stored = repository.get_activities().unwrap();
+                let key = crate::activities::compute_source_record_idempotency_key("qa-acc", "r-1");
+                assert_eq!(
+                    stored
+                        .iter()
+                        .filter(|row| row.idempotency_key.as_deref() == Some(&key))
+                        .count(),
+                    1,
+                    "first_forced={first_forced}, same_values={same_values}"
+                );
+                assert_eq!(stored[1].idempotency_key.as_deref(), Some(key.as_str()));
+
+                let mut again = qa_msft_buy_row_with_source_id("r-1");
+                again.comment = Some("Changed again".to_string());
+                let result = service
+                    .import_activities(vec![again.clone()])
+                    .await
+                    .unwrap();
+                assert_eq!(result.summary.imported, 0);
+                assert_eq!(result.summary.duplicates, 1);
+
+                again.force_import = true;
+                let result = service
+                    .import_activities(vec![again.clone(), again])
+                    .await
+                    .unwrap();
+                assert_eq!(result.summary.imported, 2);
+                let stored = repository.get_activities().unwrap();
+                assert!(stored[stored.len() - 2..]
+                    .iter()
+                    .all(|row| row.idempotency_key.is_none()));
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn symbol_only_rows_for_different_assets_keep_their_own_matches() {
+        let assets = ["USD", "EUR"]
+            .into_iter()
+            .map(|currency| {
+                let mut asset = create_test_asset_with_instrument(
+                    &format!("btc-{currency}"),
+                    "BTC",
+                    None,
+                    Some(InstrumentType::Crypto),
+                    currency,
+                );
+                asset.instrument_key = Some(format!("CRYPTO:BTC/{currency}"));
+                asset
+            })
+            .collect();
+        let (service, repository, _) = qa_import_service("USD", assets);
+        let mut usd = qa_msft_buy_row();
+        usd.symbol = "BTC".to_string();
+        usd.exchange_mic = None;
+        usd.instrument_type = Some("CRYPTO".to_string());
+        let mut eur = usd.clone();
+        eur.quote_ccy = Some("EUR".to_string());
+        let mut stored = eur.clone();
+        stored.asset_id = Some("btc-EUR".to_string());
+        service.import_activities(vec![stored]).await.unwrap();
+
+        let result = service.import_activities(vec![usd, eur]).await.unwrap();
+        assert_eq!(result.summary.imported, 1);
+        assert_eq!(result.summary.duplicates, 1);
+        assert!(repository
+            .get_activities()
+            .unwrap()
+            .iter()
+            .any(|row| row.asset_id.as_deref() == Some("btc-USD")));
     }
 
     #[tokio::test]
@@ -16266,16 +21634,212 @@ pub(crate) mod tests {
         }
     }
 
-    /// Broker dates follow the broker's own day convention, and a re-sync
-    /// upserts rows already stored, so sync keeps a bare date as received.
+    /// Day-precision broker feeds (bare YYYY-MM-DD or exact UTC midnight such
+    /// as Schwab's `T00:00:00Z`) land on the broker's calendar day in the
+    /// configured timezone, while real intraday timestamps and non-UTC offsets
+    /// keep their exact instant.
     #[tokio::test]
-    async fn sync_keeps_a_bare_broker_date() {
-        let result = dated_service("America/Toronto")
-            .prepare_activities_for_sync(vec![dated_deposit("2026-04-01")], &bank_account())
+    async fn sync_places_date_only_broker_dates_on_their_day_and_keeps_intraday_timestamps() {
+        for (timezone, received, expected) in [
+            // Bare calendar dates west of UTC move to local midnight.
+            ("America/Toronto", "2026-04-01", "2026-04-01T00:00:00-04:00"),
+            // Schwab-style UTC midnight timestamps west of UTC (DST and standard time).
+            (
+                "America/New_York",
+                "2026-07-15T00:00:00Z",
+                "2026-07-15T00:00:00-04:00",
+            ),
+            (
+                "America/New_York",
+                "2026-11-25T00:00:00Z",
+                "2026-11-25T00:00:00-05:00",
+            ),
+            (
+                "America/New_York",
+                "2026-11-25T00:00:00+00:00",
+                "2026-11-25T00:00:00-05:00",
+            ),
+            (
+                "America/Los_Angeles",
+                "2026-11-25T00:00:00Z",
+                "2026-11-25T00:00:00-08:00",
+            ),
+            (
+                "America/New_York",
+                "2026-11-25T00:00:00.000Z",
+                "2026-11-25T00:00:00-05:00",
+            ),
+            // DST spring-forward skipping midnight, extreme west/east offsets,
+            // and minimum supported date boundary.
+            (
+                "America/Santiago",
+                "2024-09-08T00:00:00Z",
+                "2024-09-08T01:00:00-03:00",
+            ),
+            (
+                "Pacific/Honolulu",
+                "2026-11-25T00:00:00Z",
+                "2026-11-25T00:00:00-10:00",
+            ),
+            (
+                "Pacific/Kiritimati",
+                "2026-11-25T00:00:00Z",
+                "2026-11-25T00:00:00Z",
+            ),
+            (
+                "America/New_York",
+                "1970-01-01T00:00:00Z",
+                "1970-01-01T00:00:00-05:00",
+            ),
+            (
+                "UTC",
+                "1969-12-31T23:30:00-01:00",
+                "1970-01-01T00:30:00+00:00",
+            ),
+            // At or east of UTC, UTC midnight already falls on the same calendar day.
+            ("UTC", "2026-11-25T00:00:00Z", "2026-11-25T00:00:00Z"),
+            (
+                "Europe/Paris",
+                "2026-11-25T00:00:00Z",
+                "2026-11-25T00:00:00Z",
+            ),
+            ("UTC", "2026-04-01", "2026-04-01"),
+            // Real intraday timestamps, broker-local midnights, subsecond timestamps,
+            // and explicit non-UTC offsets keep their exact instant.
+            (
+                "America/New_York",
+                "2026-11-25T05:00:00Z",
+                "2026-11-25T05:00:00Z",
+            ),
+            (
+                "America/New_York",
+                "2026-11-25T14:32:10Z",
+                "2026-11-25T14:32:10Z",
+            ),
+            (
+                "America/New_York",
+                "2026-11-25T00:00:00.123Z",
+                "2026-11-25T00:00:00.123Z",
+            ),
+            (
+                "America/New_York",
+                "2026-11-25T00:00:00-05:00",
+                "2026-11-25T00:00:00-05:00",
+            ),
+        ] {
+            let result = dated_service(timezone)
+                .prepare_activities_for_sync(vec![dated_deposit(received)], &bank_account())
+                .await
+                .unwrap_or_else(|error| panic!("{timezone} {received:?}: {error}"));
+            assert!(
+                result.errors.is_empty(),
+                "{timezone} {received:?}: {:?}",
+                result.errors
+            );
+            assert_eq!(
+                result.prepared[0].activity.activity_date, expected,
+                "{timezone} {received:?}"
+            );
+            assert_ne!(
+                result.prepared[0].activity.needs_review,
+                Some(true),
+                "{timezone} {received:?} must not be held for review"
+            );
+        }
+    }
+
+    /// Manual entries with an explicit UTC midnight timestamp (e.g. a user in
+    /// Eastern Time selecting 7:00 PM EST / 8:00 PM EDT) keep their instant.
+    #[tokio::test]
+    async fn manual_create_keeps_explicit_utc_midnight_timestamp() {
+        let created = dated_service("America/New_York")
+            .create_activity(dated_deposit("2026-11-25T00:00:00Z"))
             .await
-            .expect("sync preparation");
-        assert!(result.errors.is_empty(), "{:?}", result.errors);
-        assert_eq!(result.prepared[0].activity.activity_date, "2026-04-01");
+            .expect("manual create");
+        assert_eq!(created.activity_date, instant("2026-11-25T00:00:00Z"));
+    }
+
+    /// 24/7 crypto accounts can execute legitimately at 00:00:00Z (e.g.
+    /// scheduled recurring buys), so sync keeps explicit UTC midnight instants
+    /// on crypto accounts while still normalizing bare YYYY-MM-DD dates.
+    #[tokio::test]
+    async fn sync_keeps_utc_midnight_on_crypto_accounts_but_normalizes_bare_dates() {
+        let mut crypto_account = bank_account();
+        crypto_account.account_type = crate::accounts::account_types::CRYPTOCURRENCY.to_string();
+
+        let service = dated_service("America/New_York");
+        let utc_midnight = service
+            .prepare_activities_for_sync(
+                vec![dated_deposit("2026-11-25T00:00:00Z")],
+                &crypto_account,
+            )
+            .await
+            .expect("crypto sync");
+        assert!(utc_midnight.errors.is_empty());
+        assert_eq!(
+            utc_midnight.prepared[0].activity.activity_date,
+            "2026-11-25T00:00:00Z"
+        );
+
+        let bare_date = service
+            .prepare_activities_for_sync(vec![dated_deposit("2026-11-25")], &crypto_account)
+            .await
+            .expect("crypto bare date sync");
+        assert!(bare_date.errors.is_empty());
+        assert_eq!(
+            bare_date.prepared[0].activity.activity_date,
+            "2026-11-25T00:00:00-05:00"
+        );
+    }
+
+    /// An ID-only synced row referencing an existing crypto asset inside a
+    /// non-crypto (SECURITIES) account omits `instrument_type` on the input,
+    /// so crypto detection must consult the resolved asset after `ensure_assets`.
+    #[tokio::test]
+    async fn sync_keeps_utc_midnight_for_id_only_crypto_asset_in_securities_account() {
+        let mut securities_account = bank_account();
+        securities_account.id = "sec-1".to_string();
+        securities_account.account_type = crate::accounts::account_types::SECURITIES.to_string();
+
+        let account_service = Arc::new(MockAccountService::new());
+        account_service.add_account(securities_account.clone());
+
+        let asset_service = Arc::new(MockAssetService::new());
+        let mut btc = create_test_asset("btc-asset-id", "USD");
+        btc.instrument_type = Some(InstrumentType::Crypto);
+        btc.instrument_symbol = Some("BTC".to_string());
+        asset_service.assets.lock().unwrap().push(btc);
+
+        let service = ActivityService::new(
+            Arc::new(MockActivityRepository::new()),
+            account_service,
+            asset_service,
+            Arc::new(MockFxService::new()),
+            Arc::new(MockQuoteService),
+        )
+        .with_timezone(Arc::new(std::sync::RwLock::new(
+            "America/New_York".to_string(),
+        )));
+
+        let mut activity = create_test_cash_create("btc-buy", "sec-1", "BUY", "USD");
+        activity.activity_date = "2026-11-25T00:00:00Z".to_string();
+        activity.asset = Some(AssetResolutionInput {
+            id: Some("btc-asset-id".to_string()),
+            ..Default::default()
+        });
+        activity.quantity = Some(dec!(0.5));
+        activity.unit_price = Some(dec!(90000));
+        activity.amount = Some(dec!(45000));
+
+        let prepared = service
+            .prepare_activities_for_sync(vec![activity], &securities_account)
+            .await
+            .expect("id-only crypto sync");
+        assert!(prepared.errors.is_empty(), "{:?}", prepared.errors);
+        assert_eq!(
+            prepared.prepared[0].activity.activity_date,
+            "2026-11-25T00:00:00Z"
+        );
     }
 
     #[tokio::test]
@@ -16453,6 +22017,46 @@ pub(crate) mod tests {
     }
 
     #[tokio::test]
+    async fn sourced_transfer_counterpart_patch_preserves_a_newer_note() {
+        for primary_id in ["pair-out", "pair-in"] {
+            let repository = Arc::new(MockActivityRepository::new());
+            seed_sourced_cash_transfer_pair(&repository);
+            let service = preview_test_service(repository.clone(), Arc::new(MockFxService::new()));
+            let primary = repository.get_activity(primary_id).unwrap();
+            let mut update = create_test_activity_update(
+                primary_id,
+                &primary.account_id,
+                None,
+                &primary.currency,
+            );
+            update.activity_type = primary.activity_type.clone();
+            update.activity_date = primary.activity_date.to_rfc3339();
+            update.quantity = None;
+            update.unit_price = None;
+            update.notes = Some(Some("Edited note".into()));
+            update.amount = Some(Some(dec!(125)));
+            let preview = service.preview_activity_update(update.clone()).unwrap();
+            assert_eq!(preview.activity.update.notes, update.notes);
+            let counterpart_patch = preview.linked.unwrap().update;
+            assert!(
+                serde_json::to_value(&counterpart_patch)
+                    .unwrap()
+                    .get("notes")
+                    .is_none(),
+                "the untouched imported leg must omit notes"
+            );
+
+            // Another edit lands after the service has built the counterpart patch.
+            let mut newer_edit = counterpart_patch.clone();
+            newer_edit.notes = Some(Some("Newer note".into()));
+            repository.update_activity(newer_edit).await.unwrap();
+            let saved = repository.update_activity(counterpart_patch).await.unwrap();
+            assert_eq!(saved.notes.as_deref(), Some("Newer note"));
+            assert_eq!(saved.amount, Some(dec!(125)));
+        }
+    }
+
+    #[tokio::test]
     async fn sourced_transfer_leg_edits_preserve_counterpart_details_in_preview_and_commit() {
         for bulk in [false, true] {
             for primary_id in ["pair-out", "pair-in"] {
@@ -16470,6 +22074,9 @@ pub(crate) mod tests {
                 // A grid save echoes the edited leg's date and notes, even
                 // when the deliberate changes are amount and approval only.
                 let mut update = ActivityUpdate {
+                    description: None,
+                    unlink_transfer_pair_id: None,
+                    split_review: None,
                     id: primary.id.clone(),
                     account_id: primary.account_id.clone(),
                     asset: None,
@@ -16484,20 +22091,20 @@ pub(crate) mod tests {
                     amount: Some(Some(dec!(125))),
                     status: None,
                     needs_review: Some(false),
-                    notes: primary.notes.clone(),
+                    notes: None,
                     fx_rate: None,
                     metadata: None,
                 };
                 // Explicit date/note corrections also belong to one record.
                 if bulk {
                     update.activity_date = "2026-01-19T00:00:00Z".into();
-                    update.notes = None;
+                    update.notes = Some(None);
                 }
                 let before = stored_snapshot(&repository);
                 let preview = service.preview_activity_update(update.clone()).unwrap();
                 let linked = preview.linked.unwrap();
                 assert_eq!(linked.activity_date, counterpart.activity_date);
-                assert_eq!(linked.update.notes, counterpart.notes);
+                assert_eq!(linked.update.notes, None);
                 assert_eq!(linked.update.amount, Some(Some(dec!(125))));
                 assert_eq!(linked.update.needs_review, Some(false));
                 assert_eq!(
@@ -16521,7 +22128,13 @@ pub(crate) mod tests {
                 }
                 let edited = repository.get_activity(primary_id).unwrap();
                 assert_eq!(edited.activity_date, utc(&update.activity_date));
-                assert_eq!(edited.notes, update.notes);
+                assert_eq!(
+                    edited.notes,
+                    update
+                        .notes
+                        .clone()
+                        .unwrap_or_else(|| primary.notes.clone())
+                );
                 let stored = repository.get_activity(counterpart_id).unwrap();
                 assert_eq!(stored.activity_date, counterpart.activity_date);
                 assert_eq!(stored.notes, counterpart.notes);
@@ -16588,6 +22201,9 @@ pub(crate) mod tests {
                     let counterpart = repository.get_activity(counterpart_id).unwrap();
                     let before = stored_snapshot(&repository);
                     let preview = service.preview_activity_update(ActivityUpdate {
+                        description: None,
+                        unlink_transfer_pair_id: None,
+                        split_review: None,
                         id: primary.id.clone(),
                         account_id: primary.account_id.clone(),
                         asset: None,
@@ -16602,20 +22218,20 @@ pub(crate) mod tests {
                         amount: Some(Some(dec!(125))),
                         status: None,
                         needs_review: Some(false),
-                        notes: edited_notes.clone(),
+                        notes: Some(edited_notes.clone()),
                         fx_rate: None,
                         metadata: None,
                     }).unwrap();
                     let linked = preview.linked.unwrap();
                     proptest::prop_assert_eq!(preview.activity.activity_date, utc("2026-01-22T00:00:00Z"));
-                    proptest::prop_assert_eq!(&preview.activity.update.notes, &edited_notes);
+                    proptest::prop_assert_eq!(&preview.activity.update.notes, &Some(edited_notes.clone()));
                     let (expected_date, expected_notes) = if sourced {
-                        (counterpart.activity_date, &counterpart.notes)
+                        (counterpart.activity_date, None)
                     } else {
-                        (utc("2026-01-22T00:00:00Z"), &edited_notes)
+                        (utc("2026-01-22T00:00:00Z"), Some(edited_notes.clone()))
                     };
                     proptest::prop_assert_eq!(linked.activity_date, expected_date);
-                    proptest::prop_assert_eq!(&linked.update.notes, expected_notes);
+                    proptest::prop_assert_eq!(&linked.update.notes, &expected_notes);
                     proptest::prop_assert_eq!(linked.update.amount, Some(Some(dec!(125))));
                     proptest::prop_assert_eq!(linked.update.needs_review, Some(false));
                     proptest::prop_assert_eq!(stored_snapshot(&repository), before);
@@ -16639,6 +22255,8 @@ pub(crate) mod tests {
                 let before = stored_snapshot(&repository);
                 let result = service
                     .save_internal_transfer_pair(InternalTransferPairRequest {
+                        description: None,
+                        split_review: None,
                         edited_activity_id: None,
                         transfer_out_id: Some("pair-out".into()),
                         transfer_in_id: Some("pair-in".into()),
@@ -16669,6 +22287,8 @@ pub(crate) mod tests {
         let before = repository.get_activities().unwrap();
         let saved = service
             .save_internal_transfer_pair(InternalTransferPairRequest {
+                description: None,
+                split_review: None,
                 edited_activity_id: None,
                 transfer_out_id: Some("pair-out".into()),
                 transfer_in_id: Some("pair-in".into()),
@@ -16757,6 +22377,8 @@ pub(crate) mod tests {
                         let before = repository.get_activities().unwrap();
                         let result = service
                             .save_internal_transfer_pair(InternalTransferPairRequest {
+                                description: None,
+                                split_review: None,
                                 edited_activity_id: Some(selected.into()),
                                 transfer_out_id: Some("pair-out".into()),
                                 transfer_in_id: Some("pair-in".into()),
@@ -16854,6 +22476,8 @@ pub(crate) mod tests {
                 let before = repository.get_activities().unwrap();
                 let saved = service
                     .save_internal_transfer_pair(InternalTransferPairRequest {
+                        description: None,
+                        split_review: None,
                         edited_activity_id: Some(selected.into()),
                         transfer_out_id: Some("pair-out".into()),
                         transfer_in_id: Some("pair-in".into()),
@@ -16905,6 +22529,8 @@ pub(crate) mod tests {
         seed_sourced_cash_transfer_pair(&repository);
         let service = preview_test_service(repository.clone(), Arc::new(MockFxService::new()));
         let mut request = InternalTransferPairRequest {
+            description: None,
+            split_review: None,
             edited_activity_id: Some("unrelated-record".into()),
             transfer_out_id: Some("pair-out".into()),
             transfer_in_id: Some("pair-in".into()),
@@ -16963,14 +22589,14 @@ pub(crate) mod tests {
                 update.amount = None;
                 update.activity_type = primary.activity_type.clone();
                 update.activity_date = "2026-01-19T00:00:00Z".into();
-                update.notes = Some("Corrected description".into());
+                update.notes = Some(Some("Corrected description".into()));
                 let before = stored_snapshot(&repository);
                 let preview = service.preview_activity_update(update.clone()).unwrap();
                 assert_eq!(
                     preview.linked.as_ref().unwrap().activity_date,
                     utc(&update.activity_date)
                 );
-                assert_eq!(preview.linked.unwrap().update.notes, counterpart.notes);
+                assert_eq!(preview.linked.unwrap().update.notes, None);
                 assert_eq!(stored_snapshot(&repository), before);
                 if bulk {
                     let saved = service
@@ -16987,7 +22613,7 @@ pub(crate) mod tests {
                 }
                 assert_eq!(
                     repository.get_activity(selected).unwrap().notes,
-                    update.notes
+                    update.notes.flatten()
                 );
                 let saved = repository.get_activity(counterpart_id).unwrap();
                 assert_eq!(saved.activity_date, utc(&update.activity_date));
@@ -17005,6 +22631,9 @@ pub(crate) mod tests {
         let before = stored_snapshot(&activity_repository);
 
         let update = ActivityUpdate {
+            description: None,
+            unlink_transfer_pair_id: None,
+            split_review: None,
             id: "pair-out".to_string(),
             account_id: "acc-a".to_string(),
             asset: None,
@@ -17019,7 +22648,7 @@ pub(crate) mod tests {
             amount: Some(Some(dec!(150))),
             status: None,
             needs_review: None,
-            notes: Some("rent".to_string()),
+            notes: Some(Some("rent".to_string())),
             fx_rate: None,
             metadata: None,
         };
@@ -17032,7 +22661,14 @@ pub(crate) mod tests {
         assert_eq!(linked.update.account_id, "acc-b");
         assert_eq!(linked.activity_date, utc("2024-02-01T00:00:00Z"));
         assert_eq!(linked.update.amount, Some(Some(dec!(150))));
-        assert_eq!(linked.update.notes.as_deref(), Some("rent"));
+        assert_eq!(
+            linked
+                .update
+                .notes
+                .as_ref()
+                .and_then(|notes| notes.as_deref()),
+            Some("rent")
+        );
         assert_eq!(stored_snapshot(&activity_repository), before);
     }
 
@@ -17127,6 +22763,7 @@ pub(crate) mod tests {
 
     fn page_row(id: &str, account_id: &str) -> ActivityDetails {
         ActivityDetails {
+            description: None,
             id: id.to_string(),
             account_id: account_id.to_string(),
             asset_id: String::new(),
@@ -17282,6 +22919,7 @@ pub(crate) mod tests {
     fn day_valuation(account_id: &str, day: &str, cash: Decimal) -> DailyAccountValuation {
         let valuation_date: NaiveDate = day.parse().unwrap();
         DailyAccountValuation {
+            account_performance: None,
             id: format!("{account_id}_{valuation_date}"),
             account_id: account_id.to_string(),
             valuation_date,
@@ -17553,5 +23191,4148 @@ pub(crate) mod tests {
         assert_eq!(json["cashBalance"], "70");
         assert_eq!(json["cashBalanceCurrency"], "USD");
         assert_eq!(json["cashBalanceScope"], "DAY");
+    }
+    #[tokio::test]
+    async fn internal_pair_preview_does_not_register_new_fx_or_emit_events() {
+        let repository = Arc::new(MockActivityRepository::new());
+        seed_cash_fx_pair(&repository);
+        let fx = Arc::new(MockFxService::new());
+        let events = Arc::new(MockDomainEventSink::new());
+        let service =
+            preview_test_service(repository.clone(), fx.clone()).with_event_sink(events.clone());
+        let request = InternalTransferPairRequest {
+            description: None,
+            split_review: None,
+            edited_activity_id: Some("pair-out".into()),
+            transfer_out_id: Some("pair-out".into()),
+            transfer_in_id: Some("pair-in".into()),
+            source_group_id: None,
+            from_account_id: "acc-a".into(),
+            to_account_id: "acc-a".into(),
+            activity_date: "2026-01-19T00:00:00Z".into(),
+            source_amount: Some(dec!(100)),
+            destination_amount: Some(dec!(14000)),
+            source_currency: "USD".into(),
+            destination_currency: "JPY".into(),
+            fx_rate: None,
+            notes: None,
+            transfer_mode: Some("cash".into()),
+        };
+        let before = stored_snapshot(&repository);
+        let effects = service
+            .review_internal_transfer_pair_split_effects(request.clone())
+            .await
+            .unwrap();
+        assert_eq!(effects.len(), 2);
+        assert!(
+            fx.get_registered_pairs().is_empty(),
+            "Preview must not register FX assets or start their quote sync"
+        );
+        assert!(events.events().is_empty());
+        assert_eq!(stored_snapshot(&repository), before);
+        service.save_internal_transfer_pair(request).await.unwrap();
+        assert!(
+            fx.get_registered_pairs()
+                .contains(&("JPY".into(), "USD".into())),
+            "Commit must retain its existing FX registration"
+        );
+        assert!(events
+            .events()
+            .iter()
+            .any(|event| matches!(event, DomainEvent::ActivitiesChanged { .. })));
+    }
+
+    fn conversion_fixture() -> (ActivityService, Arc<MockActivityRepository>) {
+        let accounts = Arc::new(MockAccountService::new());
+        accounts.add_account(create_test_account("acc-1", "USD"));
+        accounts.add_account(create_test_account("acc-2", "USD"));
+        let assets = Arc::new(MockAssetService::new());
+        for id in ["fund-a", "fund-b", "fund-c"] {
+            assets.add_asset(create_test_asset(id, "USD"));
+        }
+        let repository = Arc::new(MockActivityRepository::new());
+        let service = ActivityService::new(
+            repository.clone(),
+            accounts,
+            assets,
+            Arc::new(MockFxService::new()),
+            Arc::new(MockQuoteService),
+        );
+        (service, repository)
+    }
+
+    fn conversion_row(id: &str, subtype: &str, asset: &str, quantity: Decimal) -> NewActivity {
+        NewActivity {
+            payee: None,
+            description: None,
+            id: Some(id.into()),
+            account_id: "acc-1".into(),
+            asset: Some(AssetResolutionInput {
+                id: Some(asset.into()),
+                ..Default::default()
+            }),
+            activity_type: "ADJUSTMENT".into(),
+            subtype: Some(subtype.into()),
+            activity_date: "2026-02-03".into(),
+            quantity: Some(quantity),
+            unit_price: None,
+            currency: "USD".into(),
+            fee: None,
+            tax: None,
+            amount: None,
+            status: None,
+            notes: None,
+            fx_rate: None,
+            metadata: None,
+            needs_review: None,
+            source_system: None,
+            source_record_id: None,
+            source_group_id: Some("conv-1".into()),
+            idempotency_key: None,
+            import_run_id: None,
+        }
+    }
+
+    async fn create_conversion(service: &ActivityService) {
+        let created = service
+            .bulk_mutate_activities(ActivityBulkMutationRequest {
+                creates: vec![
+                    conversion_row("out", "CONVERSION_OUT", "fund-a", dec!(25)),
+                    conversion_row("in", "CONVERSION_IN", "fund-b", dec!(40)),
+                ],
+                updates: vec![],
+                delete_ids: vec![],
+            })
+            .await
+            .unwrap();
+        assert!(created.errors.is_empty(), "{:?}", created.errors);
+    }
+
+    fn conversion_update(id: &str, account_id: &str) -> ActivityUpdate {
+        let mut update = create_test_activity_update(id, account_id, None, "USD");
+        update.activity_type = "ADJUSTMENT".into();
+        update.activity_date = "2026-02-03".into();
+        update.quantity = None;
+        update.unit_price = None;
+        update.fee = None;
+        update.amount = None;
+        update
+    }
+
+    #[tokio::test]
+    async fn a_conversion_is_written_as_a_pair_and_looked_up_from_either_row() {
+        let (service, repository) = conversion_fixture();
+        let lone = service
+            .create_activity(conversion_row("out", "CONVERSION_OUT", "fund-a", dec!(25)))
+            .await
+            .unwrap_err();
+        assert!(lone.to_string().contains("written as a pair"), "{lone}");
+
+        let one_asset = service
+            .bulk_mutate_activities(ActivityBulkMutationRequest {
+                creates: vec![
+                    conversion_row("out", "CONVERSION_OUT", "fund-a", dec!(25)),
+                    conversion_row("in", "CONVERSION_IN", "fund-a", dec!(40)),
+                ],
+                updates: vec![],
+                delete_ids: vec![],
+            })
+            .await
+            .unwrap();
+        assert!(!one_asset.errors.is_empty());
+        assert!(repository.get_activities().unwrap().is_empty());
+
+        create_conversion(&service).await;
+        assert_eq!(repository.get_activities().unwrap().len(), 2);
+        for id in ["out", "in"] {
+            let pair = service
+                .get_transfer_pair_for_activity(id.into())
+                .unwrap()
+                .expect("the conversion is a pair");
+            assert_eq!(pair.transfer_out.id, "out");
+            assert_eq!(pair.transfer_in.id, "in");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_conversion_row_edit_moves_the_other_row_and_keeps_the_pair() {
+        let (service, repository) = conversion_fixture();
+        create_conversion(&service).await;
+
+        let mut edit = conversion_update("out", "acc-2");
+        edit.activity_date = "2026-02-05".into();
+        edit.quantity = Some(Some(dec!(20)));
+        edit.notes = Some(Some("switch".into()));
+        service.update_activity(edit).await.unwrap();
+        let leaving = repository.get_activity("out").unwrap();
+        let arriving = repository.get_activity("in").unwrap();
+        assert_eq!(leaving.quantity, Some(dec!(20)));
+        assert_eq!(arriving.quantity, Some(dec!(40)));
+        assert_eq!(arriving.account_id, "acc-2");
+        assert_eq!(arriving.activity_date, leaving.activity_date);
+        assert_eq!(arriving.notes.as_deref(), Some("switch"));
+
+        let mut retype = conversion_update("in", "acc-2");
+        retype.activity_type = "BUY".into();
+        retype.quantity = Some(Some(dec!(1)));
+        retype.unit_price = Some(Some(dec!(10)));
+        retype.amount = Some(Some(dec!(10)));
+        let error = service.update_activity(retype).await.unwrap_err();
+        assert!(error.to_string().contains("keeps its type"), "{error}");
+
+        let mut one_asset = conversion_update("in", "acc-2");
+        one_asset.activity_date = "2026-02-05".into();
+        one_asset.asset = Some(AssetResolutionInput {
+            id: Some("fund-a".into()),
+            ..Default::default()
+        });
+        let error = service.update_activity(one_asset).await.unwrap_err();
+        assert!(error.to_string().contains("written as a pair"), "{error}");
+        assert_eq!(
+            repository.get_activity("in").unwrap().asset_id.as_deref(),
+            Some("fund-b")
+        );
+    }
+
+    #[tokio::test]
+    async fn deleting_either_conversion_row_deletes_both() {
+        let (service, repository) = conversion_fixture();
+        create_conversion(&service).await;
+        service.delete_activity("in".into()).await.unwrap();
+        assert!(repository.get_activities().unwrap().is_empty());
+
+        create_conversion(&service).await;
+        let deleted = service
+            .bulk_mutate_activities(ActivityBulkMutationRequest {
+                creates: vec![],
+                updates: vec![],
+                delete_ids: vec!["out".into()],
+            })
+            .await
+            .unwrap();
+        assert!(deleted.errors.is_empty(), "{:?}", deleted.errors);
+        assert!(repository.get_activities().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_row_added_to_a_conversion_group_is_refused() {
+        let (service, repository) = conversion_fixture();
+        create_conversion(&service).await;
+        let mut extra = conversion_row("extra", "", "fund-a", dec!(1));
+        extra.activity_type = "BUY".into();
+        extra.subtype = None;
+        extra.unit_price = Some(dec!(10));
+        extra.amount = Some(dec!(10));
+        let error = service.create_activity(extra).await.unwrap_err();
+        assert!(error.to_string().contains("written as a pair"), "{error}");
+        assert_eq!(repository.get_activities().unwrap().len(), 2);
+    }
+
+    #[tokio::test]
+    async fn a_padded_conversion_group_is_the_same_group() {
+        let (service, repository) = conversion_fixture();
+        create_conversion(&service).await;
+
+        // The engine trims group ids: " conv-1 " would join the stored pair.
+        let padded = |id: &str, subtype: &str, asset: &str| {
+            let mut row = conversion_row(id, subtype, asset, dec!(1));
+            row.source_group_id = Some(" conv-1 ".into());
+            row
+        };
+        let joined = service
+            .bulk_mutate_activities(ActivityBulkMutationRequest {
+                creates: vec![
+                    padded("out-2", "CONVERSION_OUT", "fund-a"),
+                    padded("in-2", "CONVERSION_IN", "fund-b"),
+                ],
+                updates: vec![],
+                delete_ids: vec![],
+            })
+            .await
+            .unwrap();
+        assert!(!joined.errors.is_empty());
+        assert_eq!(repository.get_activities().unwrap().len(), 2);
+
+        // A new pair's group is stored trimmed, so the lookup finds it.
+        let mut leaving = padded("out-3", "CONVERSION_OUT", "fund-a");
+        leaving.source_group_id = Some(" conv-3 ".into());
+        let mut arriving = padded("in-3", "CONVERSION_IN", "fund-b");
+        arriving.source_group_id = Some("conv-3".into());
+        let created = service
+            .bulk_mutate_activities(ActivityBulkMutationRequest {
+                creates: vec![leaving, arriving],
+                updates: vec![],
+                delete_ids: vec![],
+            })
+            .await
+            .unwrap();
+        assert!(created.errors.is_empty(), "{:?}", created.errors);
+        let stored = repository.get_activity("out-3").unwrap();
+        assert_eq!(stored.source_group_id.as_deref(), Some("conv-3"));
+        let pair = service
+            .get_transfer_pair_for_activity("out-3".into())
+            .unwrap()
+            .expect("the padded pair is a pair");
+        assert_eq!(pair.transfer_in.id, "in-3");
+    }
+
+    #[tokio::test]
+    async fn a_conversion_group_holds_its_pair_only() {
+        let (service, repository) = conversion_fixture();
+        create_conversion(&service).await;
+
+        // A draft pair would pair on its own, but deleting it would delete the
+        // posted pair too: storage deletes a row's whole group.
+        let draft = |id: &str, subtype: &str, asset: &str| {
+            let mut row = conversion_row(id, subtype, asset, dec!(1));
+            row.status = Some(ActivityStatus::Draft);
+            row
+        };
+        let joined = service
+            .bulk_mutate_activities(ActivityBulkMutationRequest {
+                creates: vec![
+                    draft("out-2", "CONVERSION_OUT", "fund-a"),
+                    draft("in-2", "CONVERSION_IN", "fund-b"),
+                ],
+                updates: vec![],
+                delete_ids: vec![],
+            })
+            .await
+            .unwrap();
+        assert!(!joined.errors.is_empty());
+
+        let mut stray = conversion_row("stray", "", "fund-a", dec!(1));
+        stray.activity_type = "BUY".into();
+        stray.subtype = None;
+        stray.unit_price = Some(dec!(10));
+        stray.amount = Some(dec!(10));
+        stray.status = Some(ActivityStatus::Draft);
+        let error = service.create_activity(stray).await.unwrap_err();
+        assert!(error.to_string().contains("written as a pair"), "{error}");
+        assert_eq!(repository.get_activities().unwrap().len(), 2);
+    }
+
+    /// fund-b arrives by one conversion and leaves by the next, on one day and
+    /// with the same units: its two rows differ only by direction, which their
+    /// keys must carry (storage keeps keys unique).
+    #[tokio::test]
+    async fn a_chain_of_conversions_on_one_day_keeps_its_rows_apart() {
+        let (service, repository) = conversion_fixture();
+        let row = |id: &str, subtype: &str, asset: &str, quantity, group: &str| {
+            let mut row = conversion_row(id, subtype, asset, quantity);
+            row.source_group_id = Some(group.into());
+            row
+        };
+        let created = service
+            .bulk_mutate_activities(ActivityBulkMutationRequest {
+                creates: vec![
+                    row("ab-out", "CONVERSION_OUT", "fund-a", dec!(25), "g-ab"),
+                    row("ab-in", "CONVERSION_IN", "fund-b", dec!(40), "g-ab"),
+                    row("bc-out", "CONVERSION_OUT", "fund-b", dec!(40), "g-bc"),
+                    row("bc-in", "CONVERSION_IN", "fund-c", dec!(10), "g-bc"),
+                ],
+                updates: vec![],
+                delete_ids: vec![],
+            })
+            .await
+            .unwrap();
+        assert!(created.errors.is_empty(), "{:?}", created.errors);
+        let key = |id: &str| repository.get_activity(id).unwrap().idempotency_key;
+        assert!(key("ab-in").is_some());
+        assert_ne!(key("ab-in"), key("bc-out"));
+    }
+
+    /// A transfer pair saved with a group of its own cannot join a
+    /// conversion's: deleting either would then delete all four rows.
+    #[tokio::test]
+    async fn a_transfer_pair_cannot_join_a_conversion_group() {
+        let (service, repository) = conversion_fixture();
+        create_conversion(&service).await;
+        let error = service
+            .save_internal_transfer_pair(InternalTransferPairRequest {
+                description: None,
+                split_review: None,
+                edited_activity_id: None,
+                transfer_out_id: None,
+                transfer_in_id: None,
+                source_group_id: Some("conv-1".to_string()),
+                from_account_id: "acc-1".to_string(),
+                to_account_id: "acc-2".to_string(),
+                activity_date: "2026-02-03T20:00:00Z".to_string(),
+                source_amount: Some(dec!(100)),
+                destination_amount: Some(dec!(100)),
+                source_currency: "USD".to_string(),
+                destination_currency: "USD".to_string(),
+                fx_rate: None,
+                notes: None,
+                transfer_mode: Some("cash".to_string()),
+            })
+            .await
+            .unwrap_err();
+        assert!(error.to_string().contains("written as a pair"), "{error}");
+        assert_eq!(repository.get_activities().unwrap().len(), 2);
+    }
+
+    /// A preview refuses what the save refuses.
+    #[tokio::test]
+    async fn an_update_preview_refuses_an_edit_that_breaks_a_conversion() {
+        let (service, _) = conversion_fixture();
+        create_conversion(&service).await;
+        let mut fee = conversion_update("out", "acc-1");
+        fee.fee = Some(Some(dec!(1)));
+        let error = service.preview_activity_update(fee).unwrap_err();
+        assert!(error.to_string().contains("written as a pair"), "{error}");
+    }
+
+    /// One fund converted into two others the same day, by the same units:
+    /// the two leaving rows differ only by their conversion.
+    #[tokio::test]
+    async fn one_fund_converted_into_two_on_one_day_keeps_its_rows_apart() {
+        let (service, repository) = conversion_fixture();
+        for (group, to) in [("g-ab", "fund-b"), ("g-ac", "fund-c")] {
+            let mut leaving =
+                conversion_row(&format!("{group}-out"), "CONVERSION_OUT", "fund-a", dec!(5));
+            leaving.source_group_id = Some(group.into());
+            let mut arriving = conversion_row(&format!("{group}-in"), "CONVERSION_IN", to, dec!(5));
+            arriving.source_group_id = Some(group.into());
+            let created = service
+                .bulk_mutate_activities(ActivityBulkMutationRequest {
+                    creates: vec![leaving, arriving],
+                    updates: vec![],
+                    delete_ids: vec![],
+                })
+                .await
+                .unwrap();
+            assert!(created.errors.is_empty(), "{:?}", created.errors);
+        }
+        let key = |id: &str| repository.get_activity(id).unwrap().idempotency_key;
+        assert_ne!(key("g-ab-out"), key("g-ac-out"));
+    }
+
+    /// An imported row other than a conversion row brings no group: it cannot
+    /// join a pair already stored.
+    #[test]
+    fn an_imported_row_brings_a_group_only_for_a_conversion() {
+        let row = |activity_type: &str, subtype: Option<&str>| -> ActivityImport {
+            serde_json::from_value(json!({
+                "date": "2026-02-03", "symbol": "fund-a", "activityType": activity_type,
+                "subtype": subtype, "quantity": "1", "currency": "USD", "accountId": "acc-1",
+                "sourceGroupId": " g-1 ", "isDraft": false, "isValid": true
+            }))
+            .unwrap()
+        };
+        let group = |import: ActivityImport| NewActivity::from(import).source_group_id;
+        assert_eq!(
+            group(row("ADJUSTMENT", Some("CONVERSION_OUT"))).as_deref(),
+            Some("g-1")
+        );
+        assert_eq!(group(row("TRANSFER_IN", None)), None);
+        assert_eq!(group(row("ADJUSTMENT", Some("RETURN_OF_CAPITAL"))), None);
+        assert_eq!(group(row("TRANSFER_OUT", Some("CONVERSION_OUT"))), None);
+    }
+
+    /// The import check flags a conversion row whose other row is not in the
+    /// batch, on its row, and leaves a whole pair alone.
+    #[tokio::test]
+    async fn the_import_check_flags_a_conversion_row_without_its_pair() {
+        let (service, _) = conversion_fixture();
+        let row = |subtype: &str, asset: &str, group: Option<&str>| -> ActivityImport {
+            serde_json::from_value(json!({
+                "date": "2026-02-03", "symbol": asset, "assetId": asset, "quoteCcy": "USD",
+                "activityType": "ADJUSTMENT", "subtype": subtype, "quantity": "5",
+                "currency": "USD", "accountId": "acc-1", "sourceGroupId": group,
+                "isDraft": false, "isValid": true
+            }))
+            .unwrap()
+        };
+        let checked = service
+            .check_activities_import(vec![
+                row("CONVERSION_OUT", "fund-a", None),
+                row("CONVERSION_IN", "fund-b", Some("g-lone")),
+                row("CONVERSION_OUT", "fund-a", Some("g-ab")),
+                row("CONVERSION_IN", "fund-b", Some("g-ab")),
+                row("CONVERSION_OUT", "fund-a", None),
+            ])
+            .await
+            .unwrap();
+        let flagged = |row: &ActivityImport| {
+            row.errors.as_ref().is_some_and(|errors| {
+                errors
+                    .values()
+                    .flatten()
+                    .any(|message| message.contains("written as a pair"))
+            })
+        };
+        assert!(flagged(&checked[0]) && !checked[0].is_valid);
+        assert!(flagged(&checked[1]));
+        assert!(!flagged(&checked[2]), "{:?}", checked[2].errors);
+        assert!(!flagged(&checked[3]), "{:?}", checked[3].errors);
+        assert!(flagged(&checked[4]) && !checked[4].is_valid);
+    }
+
+    /// A conversion row of an import, for the import check (issue #2452).
+    fn conversion_import(subtype: &str, asset: &str, account: &str, group: &str) -> ActivityImport {
+        serde_json::from_value(json!({
+            "date": "2026-02-03", "symbol": asset, "assetId": asset, "quoteCcy": "USD",
+            "activityType": "ADJUSTMENT", "subtype": subtype, "quantity": "5",
+            "currency": "USD", "accountId": account, "sourceGroupId": group,
+            "isDraft": false, "isValid": true
+        }))
+        .unwrap()
+    }
+
+    fn refused_as_pair(row: &ActivityImport) -> bool {
+        row.errors.as_ref().is_some_and(|errors| {
+            errors
+                .values()
+                .flatten()
+                .any(|message| message.contains("written as a pair"))
+        })
+    }
+
+    fn flagged_conversion(row: &ActivityImport) -> bool {
+        row.errors.as_ref().is_some_and(|errors| {
+            errors
+                .values()
+                .flatten()
+                .any(|message| message.contains("conversion"))
+        })
+    }
+
+    /// The import check refuses what the import refuses: a conversion whose
+    /// group already has rows, in another account too, is flagged on its rows,
+    /// and the rest of the file then imports.
+    #[tokio::test]
+    async fn the_import_check_flags_a_conversion_joining_a_stored_group() {
+        for repeated in [false, true] {
+            let (service, repository) = conversion_fixture();
+            // Stores "out" and "in" in acc-1, group "conv-1".
+            create_conversion(&service).await;
+            let mut rows = vec![
+                conversion_import("CONVERSION_OUT", "fund-a", "acc-2", "conv-1"),
+                conversion_import("CONVERSION_IN", "fund-b", "acc-2", "conv-1"),
+            ];
+            if repeated {
+                rows.extend_from_within(..);
+            }
+            let refused_count = rows.len();
+            rows.extend([
+                conversion_import("CONVERSION_OUT", "fund-a", "acc-2", "g-new"),
+                conversion_import("CONVERSION_IN", "fund-c", "acc-2", "g-new"),
+            ]);
+            let checked = service.check_activities_import(rows).await.unwrap();
+            assert!(
+                checked[..refused_count]
+                    .iter()
+                    .all(|row| refused_as_pair(row) && !row.is_valid),
+                "{checked:?}"
+            );
+            assert!(
+                checked[refused_count..]
+                    .iter()
+                    .all(|row| row.is_valid && !flagged_conversion(row)),
+                "{checked:?}"
+            );
+
+            let kept: Vec<ActivityImport> =
+                checked.into_iter().filter(|row| row.is_valid).collect();
+            let result = service.import_activities(kept).await.unwrap();
+            assert!(result.summary.success, "{:?}", result.activities);
+            assert_eq!(result.summary.imported, 2);
+            assert_eq!(repository.get_activities().unwrap().len(), 4);
+        }
+    }
+
+    /// Unresolved listings keep their exchange identity without creating assets
+    /// during the check, including when the other asset is already resolved.
+    #[tokio::test]
+    async fn the_import_check_tells_new_assets_apart_by_exchange() {
+        for (leaving_mic, arriving_mic, resolved_leaving) in [
+            (Some("XNYS"), Some("XNAS"), false),
+            (Some(" xnys "), Some("xnas"), false),
+            (None, Some("XNAS"), false),
+            (Some("XNYS"), None, false),
+            (Some("XNYS"), Some("XNAS"), true),
+        ] {
+            let accounts = Arc::new(MockAccountService::new());
+            accounts.add_account(create_test_account("acc-1", "USD"));
+            let assets = Arc::new(MockAssetService::new());
+            if resolved_leaving {
+                assets.add_asset(create_test_asset_with_instrument(
+                    "existing-acme",
+                    "ACME",
+                    leaving_mic,
+                    Some(InstrumentType::Equity),
+                    "USD",
+                ));
+            }
+            let repository = Arc::new(MockActivityRepository::new());
+            let fx = Arc::new(MockFxService::new());
+            let service = ActivityService::new(
+                repository.clone(),
+                accounts,
+                assets.clone(),
+                fx.clone(),
+                Arc::new(MockQuoteService),
+            );
+            let mut rows: Vec<ActivityImport> = [
+                ("CONVERSION_OUT", leaving_mic),
+                ("CONVERSION_IN", arriving_mic),
+            ]
+            .into_iter()
+            .map(|(subtype, mic)| {
+                let mut row = conversion_import(subtype, "ACME", "acc-1", "g-venues");
+                row.asset_id = None;
+                row.exchange_mic = mic.map(str::to_string);
+                row.instrument_type = Some("EQUITY".into());
+                row.quote_mode = Some("MANUAL".into());
+                row
+            })
+            .collect();
+            if resolved_leaving {
+                rows[0].asset_id = Some("existing-acme".into());
+            }
+
+            let checked = service.check_activities_import(rows).await.unwrap();
+            assert!(
+                checked
+                    .iter()
+                    .all(|row| row.is_valid && !flagged_conversion(row)),
+                "{checked:?}"
+            );
+            assert_eq!(
+                assets.get_assets().unwrap().len(),
+                usize::from(resolved_leaving)
+            );
+            assert!(repository.get_activities().unwrap().is_empty());
+            assert!(fx.get_registered_pairs().is_empty());
+
+            let result = service.import_activities(checked).await.unwrap();
+            assert!(result.summary.success, "{:?}", result.activities);
+            assert_eq!(result.summary.imported, 2);
+            assert_eq!(
+                result.summary.assets_created,
+                if resolved_leaving { 1 } else { 2 }
+            );
+            let stored = repository.get_activities().unwrap();
+            assert_ne!(stored[0].asset_id, stored[1].asset_id);
+        }
+    }
+
+    /// Equivalent MIC spellings and an absent or blank MIC still name one listing.
+    #[tokio::test]
+    async fn the_import_check_keeps_equivalent_exchange_names_together() {
+        let accounts = Arc::new(MockAccountService::new());
+        accounts.add_account(create_test_account("acc-1", "USD"));
+        let assets = Arc::new(MockAssetService::new());
+        let repository = Arc::new(MockActivityRepository::new());
+        let fx = Arc::new(MockFxService::new());
+        let service = ActivityService::new(
+            repository.clone(),
+            accounts,
+            assets.clone(),
+            fx.clone(),
+            Arc::new(MockQuoteService),
+        );
+        for (leaving_mic, arriving_mic) in [
+            (Some("XNYS"), Some("XNYS")),
+            (Some("XNYS"), Some(" xnys ")),
+            (Some("CXE"), Some("BCXE")),
+            (None, None),
+            (None, Some("")),
+            (None, Some(" \t ")),
+            (Some(""), Some(" \t ")),
+        ] {
+            let rows = [
+                ("CONVERSION_OUT", leaving_mic),
+                ("CONVERSION_IN", arriving_mic),
+            ]
+            .into_iter()
+            .map(|(subtype, mic)| {
+                let mut row = conversion_import(subtype, "ACME", "acc-1", "g-one-venue");
+                row.asset_id = None;
+                row.exchange_mic = mic.map(str::to_string);
+                row.instrument_type = Some("EQUITY".into());
+                row.quote_mode = Some("MANUAL".into());
+                row
+            })
+            .collect();
+            let checked = service.check_activities_import(rows).await.unwrap();
+            assert!(checked.iter().all(refused_as_pair), "{checked:?}");
+        }
+        assert!(assets.get_assets().unwrap().is_empty());
+        assert!(repository.get_activities().unwrap().is_empty());
+        assert!(fx.get_registered_pairs().is_empty());
+    }
+
+    /// A stored draft is a row of its group too.
+    #[tokio::test]
+    async fn the_import_check_counts_a_stored_draft_in_a_conversion_group() {
+        let (service, _) = conversion_fixture();
+        let draft = |id: &str, subtype: &str, asset: &str| {
+            let mut row = conversion_row(id, subtype, asset, dec!(5));
+            row.source_group_id = Some("g-draft".into());
+            row.status = Some(ActivityStatus::Draft);
+            row
+        };
+        let created = service
+            .bulk_mutate_activities(ActivityBulkMutationRequest {
+                creates: vec![
+                    draft("out", "CONVERSION_OUT", "fund-a"),
+                    draft("in", "CONVERSION_IN", "fund-b"),
+                ],
+                updates: vec![],
+                delete_ids: vec![],
+            })
+            .await
+            .unwrap();
+        assert!(created.errors.is_empty(), "{:?}", created.errors);
+
+        let checked = service
+            .check_activities_import(vec![
+                conversion_import("CONVERSION_OUT", "fund-a", "acc-2", "g-draft"),
+                conversion_import("CONVERSION_IN", "fund-b", "acc-2", "g-draft"),
+            ])
+            .await
+            .unwrap();
+        assert!(checked.iter().all(refused_as_pair), "{checked:?}");
+    }
+
+    /// Re-imported rows are duplicates the import skips, so their stored
+    /// group is no refusal; forced, they would join it and are refused.
+    #[tokio::test]
+    async fn the_import_check_follows_the_import_on_a_reimported_conversion() {
+        let (service, repository) = conversion_fixture();
+        let rows = vec![
+            conversion_import("CONVERSION_OUT", "fund-a", "acc-1", "g-1"),
+            conversion_import("CONVERSION_IN", "fund-b", "acc-1", "g-1"),
+        ];
+        let first = service.import_activities(rows.clone()).await.unwrap();
+        assert_eq!(first.summary.imported, 2, "{:?}", first.activities);
+
+        let checked = service.check_activities_import(rows.clone()).await.unwrap();
+        assert!(
+            checked
+                .iter()
+                .all(|row| row.is_valid && row.duplicate_of_id.is_some()),
+            "{checked:?}"
+        );
+
+        let forced: Vec<ActivityImport> = rows
+            .into_iter()
+            .map(|mut row| {
+                row.force_import = true;
+                row
+            })
+            .collect();
+        let checked = service
+            .check_activities_import(forced.clone())
+            .await
+            .unwrap();
+        assert!(checked.iter().all(refused_as_pair), "{checked:?}");
+        let result = service.import_activities(forced).await.unwrap();
+        assert!(!result.summary.success);
+        assert_eq!(repository.get_activities().unwrap().len(), 2);
+    }
+
+    /// A conversion repeated in one file imports once: the check leaves the
+    /// repeat to the import's duplicate rule rather than flagging the group.
+    #[tokio::test]
+    async fn the_import_check_leaves_a_conversion_repeated_in_the_file() {
+        let (service, repository) = conversion_fixture();
+        let pair = [
+            conversion_import("CONVERSION_OUT", "fund-a", "acc-1", "g-1"),
+            conversion_import("CONVERSION_IN", "fund-b", "acc-1", "g-1"),
+        ];
+        let rows: Vec<ActivityImport> = pair.iter().chain(pair.iter()).cloned().collect();
+        let checked = service.check_activities_import(rows).await.unwrap();
+        assert!(
+            !checked.iter().any(flagged_conversion),
+            "{:?}",
+            checked.iter().map(|row| &row.errors).collect::<Vec<_>>()
+        );
+        assert!(checked[2].duplicate_of_line_number.is_some());
+
+        let result = service.import_activities(checked).await.unwrap();
+        assert!(result.summary.success, "{:?}", result.activities);
+        assert_eq!(result.summary.imported, 2);
+        assert_eq!(result.summary.duplicates, 2);
+        assert_eq!(repository.get_activities().unwrap().len(), 2);
+    }
+
+    /// A file can repair a stored lone row with just its missing counterpart,
+    /// or with both rows: the stored one is skipped as a duplicate.
+    #[tokio::test]
+    async fn the_import_check_allows_a_new_row_to_repair_a_stored_conversion() {
+        for include_duplicate in [true, false] {
+            let (service, repository) = conversion_fixture();
+            let mut stored = create_stored_activity("legacy-out", "acc-1", Some("fund-a"));
+            stored.activity_type = "ADJUSTMENT".into();
+            stored.subtype = Some("CONVERSION_OUT".into());
+            stored.source_group_id = Some("g-repair".into());
+            stored.activity_date = parse_test_activity_datetime("2026-02-03");
+            stored.quantity = Some(dec!(5));
+            stored.unit_price = None;
+            stored.amount = None;
+            stored.idempotency_key = Some(crate::activities::compute_activity_idempotency_key(
+                &stored, None,
+            ));
+            repository.add_activity(stored);
+
+            let mut rows = vec![conversion_import(
+                "CONVERSION_IN",
+                "fund-b",
+                "acc-1",
+                "g-repair",
+            )];
+            if include_duplicate {
+                rows.insert(
+                    0,
+                    conversion_import("CONVERSION_OUT", "fund-a", "acc-1", "g-repair"),
+                );
+            }
+            let checked = service.check_activities_import(rows).await.unwrap();
+            if include_duplicate {
+                assert_eq!(checked[0].duplicate_of_id.as_deref(), Some("legacy-out"));
+            }
+            assert!(
+                checked
+                    .iter()
+                    .all(|row| row.is_valid && !flagged_conversion(row)),
+                "{checked:?}"
+            );
+            let result = service.import_activities(checked).await.unwrap();
+            assert!(result.summary.success, "{:?}", result.activities);
+            assert_eq!(result.summary.imported, 1);
+            assert_eq!(result.summary.duplicates, u32::from(include_duplicate));
+            assert_eq!(repository.get_activities().unwrap().len(), 2);
+        }
+    }
+
+    /// A duplicate marker left by an earlier check is recomputed, not trusted.
+    #[tokio::test]
+    async fn the_import_check_recomputes_stale_conversion_duplicate_markers() {
+        for stored_marker in [false, true] {
+            let (service, repository) = conversion_fixture();
+            let mut row = conversion_import("CONVERSION_OUT", "fund-a", "acc-1", "g-lone");
+            if stored_marker {
+                row.duplicate_of_id = Some("no-longer-a-duplicate".into());
+            } else {
+                row.duplicate_of_line_number = Some(1);
+            }
+            let checked = service
+                .check_activities_import(vec![row.clone()])
+                .await
+                .unwrap();
+            assert!(refused_as_pair(&checked[0]), "{checked:?}");
+            assert!(checked[0].duplicate_of_id.is_none());
+            assert!(checked[0].duplicate_of_line_number.is_none());
+
+            let result = service.import_activities(vec![row]).await.unwrap();
+            assert!(!result.summary.success);
+            assert!(refused_as_pair(&result.activities[0]));
+            assert!(repository.get_activities().unwrap().is_empty());
+        }
+    }
+
+    /// Rows the caller leaves out for other errors are not rows of a
+    /// conversion: their other row is flagged, and a pair they would have
+    /// joined is not.
+    #[tokio::test]
+    async fn the_import_check_pairs_only_conversion_rows_without_other_errors() {
+        for invalid_case in ["missing-account", "unknown-account", "row-error"] {
+            let (service, _) = conversion_fixture();
+            let invalidate = |mut row: ActivityImport| {
+                match invalid_case {
+                    "missing-account" => row.account_id = None,
+                    "unknown-account" => row.account_id = Some("not-an-account".into()),
+                    _ => {
+                        row.is_valid = false;
+                        row.errors = Some(HashMap::from([(
+                            "quantity".into(),
+                            vec!["Unresolved quantity from the review step".into()],
+                        )]));
+                    }
+                }
+                row
+            };
+            let checked = service
+                .check_activities_import(vec![
+                    conversion_import("CONVERSION_OUT", "fund-a", "acc-1", "g-broken"),
+                    invalidate(conversion_import(
+                        "CONVERSION_IN",
+                        "fund-b",
+                        "acc-1",
+                        "g-broken",
+                    )),
+                    conversion_import("CONVERSION_OUT", "fund-a", "acc-1", "g-whole"),
+                    conversion_import("CONVERSION_IN", "fund-b", "acc-1", "g-whole"),
+                    invalidate(conversion_import(
+                        "CONVERSION_OUT",
+                        "fund-c",
+                        "acc-1",
+                        "g-whole",
+                    )),
+                ])
+                .await
+                .unwrap();
+            assert!(refused_as_pair(&checked[0]), "{invalid_case}: {checked:?}");
+            for index in [1, 4] {
+                assert!(checked[index]
+                    .errors
+                    .as_ref()
+                    .is_some_and(|errors| !errors.is_empty()));
+                assert!(
+                    !flagged_conversion(&checked[index]),
+                    "{invalid_case}: {checked:?}"
+                );
+            }
+            for index in [2, 3] {
+                assert!(checked[index].is_valid, "{invalid_case}: {checked:?}");
+                assert!(
+                    !flagged_conversion(&checked[index]),
+                    "{invalid_case}: {checked:?}"
+                );
+            }
+        }
+    }
+
+    /// An imported conversion the write check refuses fails the import as a
+    /// validation error does, on its own rows; another conversion in the
+    /// file is not blamed.
+    #[tokio::test]
+    async fn an_import_refused_by_the_conversion_check_reports_its_rows() {
+        let (service, repository) = conversion_fixture();
+        create_conversion(&service).await;
+        let row = |subtype: &str, asset: &str, group: &str| -> ActivityImport {
+            serde_json::from_value(json!({
+                "date": "2026-02-04", "symbol": asset, "assetId": asset, "quoteCcy": "USD",
+                "activityType": "ADJUSTMENT", "subtype": subtype, "quantity": "5",
+                "currency": "USD", "accountId": "acc-1", "sourceGroupId": group,
+                "isDraft": false, "isValid": true
+            }))
+            .unwrap()
+        };
+        // "conv-1" is the stored conversion's group: these two would join it.
+        let result = service
+            .import_activities(vec![
+                row("CONVERSION_OUT", "fund-a", "g-ok"),
+                row("CONVERSION_IN", "fund-c", "g-ok"),
+                row("CONVERSION_OUT", "fund-b", "conv-1"),
+                row("CONVERSION_IN", "fund-c", "conv-1"),
+            ])
+            .await
+            .expect("a refusal is a result, not an error");
+        assert!(!result.summary.success);
+        assert_eq!(result.summary.imported, 0);
+        let refused = |row: &ActivityImport| {
+            row.errors.as_ref().is_some_and(|errors| {
+                errors
+                    .values()
+                    .flatten()
+                    .any(|message| message.contains("written as a pair"))
+            })
+        };
+        let flags: Vec<bool> = result.activities.iter().map(refused).collect();
+        assert_eq!(flags, vec![false, false, true, true]);
+        assert_eq!(repository.get_activities().unwrap().len(), 2);
+    }
+
+    /// The same chain imported: no row reads as another's duplicate, and a
+    /// second import of the file finds all four already there.
+    #[tokio::test]
+    async fn a_chain_of_conversions_imports_once() {
+        let (service, repository) = conversion_fixture();
+        let row = |subtype: &str, asset: &str, quantity: &str, group: &str| -> ActivityImport {
+            serde_json::from_value(json!({
+                "date": "2026-02-03", "symbol": asset, "assetId": asset, "quoteCcy": "USD",
+                "activityType": "ADJUSTMENT", "subtype": subtype, "quantity": quantity,
+                "currency": "USD", "accountId": "acc-1", "sourceGroupId": group,
+                "isDraft": false, "isValid": true
+            }))
+            .unwrap()
+        };
+        let rows = vec![
+            row("CONVERSION_OUT", "fund-a", "25", "g-ab"),
+            row("CONVERSION_IN", "fund-b", "40", "g-ab"),
+            row("CONVERSION_OUT", "fund-b", "40", "g-bc"),
+            row("CONVERSION_IN", "fund-c", "10", "g-bc"),
+        ];
+
+        let first = service.import_activities(rows.clone()).await.unwrap();
+        assert_eq!(first.summary.imported, 4, "{:?}", first.activities);
+        assert_eq!(repository.get_activities().unwrap().len(), 4);
+
+        let again = service.import_activities(rows).await.unwrap();
+        assert_eq!(again.summary.imported, 0, "{:?}", again.activities);
+        assert_eq!(repository.get_activities().unwrap().len(), 4);
+    }
+
+    #[tokio::test]
+    async fn an_edit_that_keeps_the_time_keeps_the_conversion_in_place() {
+        let (service, repository) = conversion_fixture();
+        let mut leaving = conversion_row("out", "CONVERSION_OUT", "fund-a", dec!(25));
+        leaving.activity_date = "2026-02-03T10:00:00Z".into();
+        let mut arriving = conversion_row("in", "CONVERSION_IN", "fund-b", dec!(40));
+        arriving.activity_date = "2026-02-03T12:00:00Z".into();
+        let created = service
+            .bulk_mutate_activities(ActivityBulkMutationRequest {
+                creates: vec![leaving, arriving],
+                updates: vec![],
+                delete_ids: vec![],
+            })
+            .await
+            .unwrap();
+        assert!(created.errors.is_empty(), "{:?}", created.errors);
+        let at = |id: &str| {
+            repository
+                .get_activity(id)
+                .unwrap()
+                .activity_date
+                .to_rfc3339()
+        };
+
+        // A sale at 11:00 would read the conversion as folded at 10:00.
+        let mut notes = conversion_update("in", "acc-1");
+        notes.activity_date = "2026-02-03T12:00:00Z".into();
+        notes.notes = Some(Some("switch".into()));
+        service.update_activity(notes).await.unwrap();
+        assert_eq!(at("out"), "2026-02-03T10:00:00+00:00");
+        assert_eq!(at("in"), "2026-02-03T12:00:00+00:00");
+        assert_eq!(
+            repository.get_activity("out").unwrap().notes.as_deref(),
+            Some("switch")
+        );
+
+        // Moving a row moves the other with it.
+        let mut moved = conversion_update("in", "acc-1");
+        moved.activity_date = "2026-02-03T09:00:00Z".into();
+        service.update_activity(moved).await.unwrap();
+        assert_eq!(at("out"), "2026-02-03T09:00:00+00:00");
+        assert_eq!(at("in"), "2026-02-03T09:00:00+00:00");
+    }
+
+    #[tokio::test]
+    async fn an_edit_cannot_make_a_conversion_in_a_larger_group() {
+        let (service, repository) = conversion_fixture();
+        for (id, asset) in [("adj-a", "fund-a"), ("adj-b", "fund-b")] {
+            let mut row = conversion_row(id, "", asset, dec!(5));
+            row.subtype = None;
+            row.source_group_id = Some("g-x".into());
+            service.create_activity(row).await.unwrap();
+        }
+        let mut stray = conversion_row("stray", "", "fund-a", dec!(1));
+        stray.activity_type = "BUY".into();
+        stray.subtype = None;
+        stray.unit_price = Some(dec!(10));
+        stray.amount = Some(dec!(10));
+        stray.status = Some(ActivityStatus::Draft);
+        stray.source_group_id = Some("g-x".into());
+        service.create_activity(stray).await.unwrap();
+
+        // The two posted rows would pair, but the draft shares their group.
+        let to_conversion = |id: &str, subtype: &str| {
+            let mut update = conversion_update(id, "acc-1");
+            update.subtype = Some(subtype.into());
+            update
+        };
+        let result = service
+            .bulk_mutate_activities(ActivityBulkMutationRequest {
+                creates: vec![],
+                updates: vec![
+                    to_conversion("adj-a", "CONVERSION_OUT"),
+                    to_conversion("adj-b", "CONVERSION_IN"),
+                ],
+                delete_ids: vec![],
+            })
+            .await
+            .unwrap();
+        assert!(!result.errors.is_empty());
+        assert_eq!(repository.get_activity("adj-a").unwrap().subtype, None);
+    }
+
+    #[tokio::test]
+    async fn a_conversion_row_with_a_padded_type_must_pair() {
+        let (service, repository) = conversion_fixture();
+        let mut lone = conversion_row("out", "CONVERSION_OUT", "fund-a", dec!(25));
+        lone.activity_type = " ADJUSTMENT ".into();
+        lone.source_group_id = None;
+        let error = service.create_activity(lone).await.unwrap_err();
+        assert!(error.to_string().contains("written as a pair"), "{error}");
+        assert!(repository.get_activities().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn an_archived_account_conversion_edit_is_checked() {
+        let (service, repository) = conversion_fixture();
+        create_conversion(&service).await;
+        repository.archive_account("acc-1");
+
+        let one_asset = || {
+            let mut update = conversion_update("in", "acc-1");
+            update.asset = Some(AssetResolutionInput {
+                id: Some("fund-a".into()),
+                ..Default::default()
+            });
+            update
+        };
+        let error = service.update_activity(one_asset()).await.unwrap_err();
+        assert!(error.to_string().contains("written as a pair"), "{error}");
+
+        let bulk = service
+            .bulk_mutate_activities(ActivityBulkMutationRequest {
+                creates: vec![],
+                updates: vec![one_asset()],
+                delete_ids: vec![],
+            })
+            .await
+            .unwrap();
+        assert!(!bulk.errors.is_empty());
+        assert_eq!(
+            repository.get_activity("in").unwrap().asset_id.as_deref(),
+            Some("fund-b")
+        );
+    }
+
+    #[tokio::test]
+    async fn an_edit_that_makes_a_conversion_row_must_pair() {
+        let (service, repository) = conversion_fixture();
+        let mut adjustment = conversion_row("adj", "", "fund-a", dec!(5));
+        adjustment.subtype = None;
+        adjustment.source_group_id = None;
+        service.create_activity(adjustment).await.unwrap();
+
+        let to_conversion = || {
+            let mut update = conversion_update("adj", "acc-1");
+            update.subtype = Some("CONVERSION_OUT".into());
+            update
+        };
+        let error = service.update_activity(to_conversion()).await.unwrap_err();
+        assert!(error.to_string().contains("written as a pair"), "{error}");
+
+        let bulk = service
+            .bulk_mutate_activities(ActivityBulkMutationRequest {
+                creates: vec![],
+                updates: vec![to_conversion()],
+                delete_ids: vec![],
+            })
+            .await
+            .unwrap();
+        assert!(!bulk.errors.is_empty());
+        assert_eq!(repository.get_activity("adj").unwrap().subtype, None);
+    }
+
+    // --- Fee and tax lines (metadata.charges) ---
+
+    fn charges_import_row(
+        currency: &str,
+        fee: Decimal,
+        tax: Decimal,
+        charges: serde_json::Value,
+    ) -> NewActivity {
+        NewActivity {
+            payee: None,
+            description: None,
+            id: Some("charges-import".to_string()),
+            account_id: "acc-1".to_string(),
+            asset: Some(AssetResolutionInput {
+                id: Some("SEC:AZN:XLON".to_string()),
+                ..Default::default()
+            }),
+            activity_type: "BUY".to_string(),
+            subtype: None,
+            activity_date: "2024-01-15".to_string(),
+            quantity: Some(dec!(10)),
+            unit_price: Some(dec!(14082)),
+            currency: currency.to_string(),
+            fee: Some(fee),
+            tax: Some(tax),
+            amount: None,
+            status: None,
+            notes: None,
+            fx_rate: None,
+            metadata: Some(json!({ "charges": charges }).to_string()),
+            needs_review: None,
+            source_system: None,
+            source_record_id: None,
+            source_group_id: None,
+            idempotency_key: None,
+            import_run_id: None,
+        }
+    }
+
+    async fn prepare_charges_import(row: NewActivity) -> PrepareActivitiesResult {
+        let account_service = Arc::new(MockAccountService::new());
+        let asset_service = Arc::new(MockAssetService::new());
+        let account = create_test_account("acc-1", "GBP");
+        account_service.add_account(account.clone());
+        asset_service.add_asset(create_test_asset("SEC:AZN:XLON", "GBp"));
+        let activity_service = ActivityService::new(
+            Arc::new(MockActivityRepository::new()),
+            account_service,
+            asset_service,
+            Arc::new(MockFxService::new()),
+            Arc::new(MockQuoteService),
+        );
+        activity_service
+            .prepare_activities_for_import(vec![row], &account)
+            .await
+            .expect("import preparation should run")
+    }
+
+    fn stored_charges(metadata: Option<&str>) -> serde_json::Value {
+        let metadata: serde_json::Value =
+            serde_json::from_str(metadata.expect("metadata should be stored"))
+                .expect("metadata should be JSON");
+        metadata["charges"].clone()
+    }
+
+    #[tokio::test]
+    async fn test_import_converts_pence_charge_lines_with_the_totals() {
+        let result = prepare_charges_import(charges_import_row(
+            "GBp",
+            dec!(999),
+            dec!(150),
+            json!([
+                { "category": "fee", "label": " Commission ", "amount": 800 },
+                { "category": "fee", "label": "Exchange fee", "amount": "199" },
+                { "category": "tax", "label": "Stamp duty", "amount": 150 },
+            ]),
+        ))
+        .await;
+
+        assert!(result.errors.is_empty(), "{:?}", result.errors);
+        let prepared = &result.prepared[0].activity;
+        assert_eq!(prepared.fee, Some(dec!(9.99)));
+        assert_eq!(prepared.tax, Some(dec!(1.50)));
+        let charges = stored_charges(prepared.metadata.as_deref());
+        assert_eq!(
+            charges,
+            json!([
+                { "category": "fee", "label": "Commission", "amount": "8.00" },
+                { "category": "fee", "label": "Exchange fee", "amount": "1.99" },
+                { "category": "tax", "label": "Stamp duty", "amount": "1.50" },
+            ])
+        );
+    }
+
+    #[tokio::test]
+    async fn test_sync_charge_lines_preserve_totals_and_other_metadata() {
+        let valid = json!([
+            {"category": "fee", "label": "Commission", "amount": "500"},
+            {"category": "tax", "label": "Tax", "amount": "200"},
+        ]);
+        let invalid = json!([{"category": "fee", "label": "Wrong", "amount": "600"}]);
+        for charges in [Some(valid.clone()), Some(invalid), None] {
+            let (service, _) = service_with_stored_charges("GBp");
+            let mut row = charges_import_row("GBp", dec!(-500), dec!(-200), json!([]));
+            row.account_id = "acc-usd".into();
+            row.asset = Some(AssetResolutionInput {
+                id: Some("asset-1".into()),
+                ..Default::default()
+            });
+            let mut metadata = json!({"other": "preserved"});
+            if let Some(lines) = &charges {
+                metadata["charges"] = lines.clone();
+            }
+            row.metadata = Some(metadata.to_string());
+            let result = service
+                .prepare_activities_for_sync(vec![row], &create_test_account("acc-usd", "USD"))
+                .await
+                .unwrap();
+            assert!(result.errors.is_empty(), "{:?}", result.errors);
+            assert_eq!(result.prepared.len(), 1);
+            let prepared = &result.prepared[0].activity;
+            assert_eq!(prepared.currency, "GBP");
+            assert_eq!(prepared.fee, Some(dec!(5)));
+            assert_eq!(prepared.tax, Some(dec!(2)));
+            let metadata: serde_json::Value =
+                serde_json::from_str(prepared.metadata.as_deref().unwrap()).unwrap();
+            assert_eq!(metadata["other"], "preserved");
+            if charges.as_ref() == Some(&valid) {
+                assert_eq!(metadata["charges"][0]["amount"], "5.00");
+                assert_eq!(metadata["charges"][1]["amount"], "2.00");
+            } else {
+                assert!(metadata.get("charges").is_none());
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn test_import_rejects_charge_lines_that_miss_a_total() {
+        // The lines cover the fee but say nothing about the tax.
+        let result = prepare_charges_import(charges_import_row(
+            "GBP",
+            dec!(5),
+            dec!(2),
+            json!([{ "category": "fee", "label": "Commission", "amount": 5 }]),
+        ))
+        .await;
+
+        assert!(result.prepared.is_empty());
+        assert_eq!(result.errors.len(), 1);
+        assert!(
+            result.errors[0]
+                .1
+                .contains("Tax lines must add up to the tax total"),
+            "{:?}",
+            result.errors
+        );
+    }
+
+    #[tokio::test]
+    async fn test_import_rejects_unlabelled_charge_lines() {
+        let result = prepare_charges_import(charges_import_row(
+            "GBP",
+            dec!(5),
+            dec!(0),
+            json!([{ "category": "fee", "label": "  ", "amount": 5 }]),
+        ))
+        .await;
+
+        assert!(result.prepared.is_empty());
+        assert!(
+            result.errors[0].1.contains("needs a label"),
+            "{:?}",
+            result.errors
+        );
+    }
+
+    fn service_with_stored_charges(
+        currency: &str,
+    ) -> (ActivityService, Arc<MockActivityRepository>) {
+        let account_service = Arc::new(MockAccountService::new());
+        let asset_service = Arc::new(MockAssetService::new());
+        let activity_repository = Arc::new(MockActivityRepository::new());
+        account_service.add_account(create_test_account("acc-usd", "USD"));
+        asset_service.add_asset(create_test_asset("asset-1", currency));
+        let mut existing = create_stored_activity("activity-charges", "acc-usd", Some("asset-1"));
+        existing.currency = crate::fx::currency::normalize_currency_code(currency).to_string();
+        existing.amount = Some(dec!(107));
+        existing.fee = Some(dec!(5));
+        existing.tax = Some(dec!(2));
+        existing.metadata = Some(json!({
+            "contract_multiplier": 1,
+            "charges": [
+                { "category": "fee", "label": "Commission", "amount": "5" },
+                { "category": "tax", "label": "Stamp duty", "amount": "2" },
+            ],
+        }));
+        activity_repository.add_activity(existing);
+        let service = ActivityService::new(
+            activity_repository.clone(),
+            account_service,
+            asset_service,
+            Arc::new(MockFxService::new()),
+            Arc::new(MockQuoteService),
+        );
+        (service, activity_repository)
+    }
+
+    fn charges_update(
+        fee: Option<Option<Decimal>>,
+        metadata: Option<serde_json::Value>,
+    ) -> ActivityUpdate {
+        ActivityUpdate {
+            description: None,
+            unlink_transfer_pair_id: None,
+            split_review: None,
+            id: "activity-charges".to_string(),
+            account_id: "acc-usd".to_string(),
+            asset: Some(AssetResolutionInput {
+                id: Some("asset-1".to_string()),
+                ..Default::default()
+            }),
+            activity_type: "BUY".to_string(),
+            subtype: None,
+            activity_date: "2024-01-15".to_string(),
+            quantity: None,
+            unit_price: None,
+            currency: "USD".to_string(),
+            fee,
+            tax: None,
+            amount: None,
+            status: None,
+            needs_review: None,
+            notes: None,
+            fx_rate: None,
+            metadata: metadata.map(|metadata| metadata.to_string()),
+        }
+    }
+
+    #[tokio::test]
+    async fn test_update_keeps_charge_lines_when_totals_are_unchanged() {
+        let (service, _) = service_with_stored_charges("USD");
+        let updated = service
+            .update_activity(charges_update(Some(Some(dec!(5))), None))
+            .await
+            .expect("update should succeed");
+
+        let metadata = updated.metadata.expect("metadata should be stored");
+        assert_eq!(metadata["charges"][0]["label"], "Commission");
+    }
+
+    #[tokio::test]
+    async fn test_update_drops_charge_lines_when_a_total_changes_without_them() {
+        let (service, _) = service_with_stored_charges("USD");
+        let updated = service
+            .update_activity(charges_update(Some(Some(dec!(6))), None))
+            .await
+            .expect("update should succeed");
+
+        let metadata = updated.metadata.expect("metadata should be stored");
+        assert!(metadata.get("charges").is_none(), "{metadata}");
+        assert_eq!(metadata["contract_multiplier"], 1, "other keys survive");
+    }
+
+    #[tokio::test]
+    async fn test_update_resending_the_stored_lines_with_a_new_total_drops_them() {
+        // The activity grid sends the whole stored blob back with its edit.
+        let (service, repository) = service_with_stored_charges("USD");
+        let stored = repository
+            .get_activity("activity-charges")
+            .unwrap()
+            .metadata;
+        let updated = service
+            .update_activity(charges_update(Some(Some(dec!(6))), stored))
+            .await
+            .expect("update should succeed");
+
+        let metadata = updated.metadata.expect("metadata should be stored");
+        assert!(metadata.get("charges").is_none(), "{metadata}");
+    }
+
+    #[tokio::test]
+    async fn test_update_stores_new_charge_lines_that_add_up() {
+        let (service, _) = service_with_stored_charges("USD");
+        let updated = service
+            .update_activity(charges_update(
+                Some(Some(dec!(6))),
+                Some(json!({ "charges": [
+                    { "category": "fee", "label": "Commission", "amount": 4 },
+                    { "category": "fee", "label": "Exchange fee", "amount": 2 },
+                    { "category": "tax", "label": "Stamp duty", "amount": 2 },
+                ] })),
+            ))
+            .await
+            .expect("update should succeed");
+
+        let metadata = updated.metadata.expect("metadata should be stored");
+        assert_eq!(metadata["charges"][1]["label"], "Exchange fee");
+        assert_eq!(metadata["charges"][1]["amount"], "2");
+        assert_eq!(metadata["contract_multiplier"], 1);
+    }
+
+    #[tokio::test]
+    async fn test_update_rejects_new_charge_lines_that_miss_the_stored_tax() {
+        // The update leaves the stored tax of 2 in place.
+        let (service, repository) = service_with_stored_charges("USD");
+        let error = service
+            .update_activity(charges_update(
+                None,
+                Some(json!({ "charges": [
+                    { "category": "fee", "label": "Commission", "amount": 5 },
+                ] })),
+            ))
+            .await
+            .expect_err("lines must add up to the totals");
+
+        assert!(
+            error
+                .to_string()
+                .contains("Tax lines must add up to the tax total"),
+            "{error}"
+        );
+        let stored = repository.get_activity("activity-charges").unwrap();
+        assert_eq!(
+            stored.metadata.unwrap()["charges"][1]["label"],
+            "Stamp duty"
+        );
+    }
+
+    #[tokio::test]
+    async fn test_update_with_null_charges_removes_them() {
+        let (service, _) = service_with_stored_charges("USD");
+        let updated = service
+            .update_activity(charges_update(None, Some(json!({ "charges": null }))))
+            .await
+            .expect("update should succeed");
+
+        let metadata = updated.metadata.expect("metadata should be stored");
+        assert!(metadata.get("charges").is_none(), "{metadata}");
+    }
+
+    #[tokio::test]
+    async fn test_update_reconciles_lines_after_resolving_minor_currency() {
+        for (minor, major, multiplier) in [
+            ("GBp", "GBP", dec!(100)),
+            ("ZAc", "ZAR", dec!(100)),
+            ("ILA", "ILS", dec!(100)),
+            ("USX", "USD", dec!(100)),
+            ("KWF", "KWD", dec!(1000)),
+        ] {
+            for fee in [dec!(5), dec!(5) * multiplier] {
+                let (service, repository) = service_with_stored_charges(minor);
+                let mut update = charges_update(Some(Some(fee)), None);
+                update.currency.clear();
+                let preview = service.preview_activity_update(update.clone()).unwrap();
+                let expected_fee = fee / multiplier;
+                assert_eq!(preview.activity.update.fee, Some(Some(expected_fee)));
+                let drops_lines = expected_fee != dec!(5);
+                if drops_lines {
+                    assert!(stored_charges(preview.activity.update.metadata.as_deref()).is_null());
+                } else {
+                    assert!(preview.activity.update.metadata.is_none());
+                }
+                assert!(repository
+                    .get_activity("activity-charges")
+                    .unwrap()
+                    .metadata
+                    .unwrap()
+                    .get("charges")
+                    .is_some());
+                let saved = service.update_activity(update).await.unwrap();
+                assert_eq!(saved.currency, major);
+                assert_eq!(saved.fee, Some(expected_fee));
+                assert_eq!(
+                    saved.metadata.unwrap().get("charges").is_none(),
+                    drops_lines
+                );
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn test_update_converts_new_minor_lines_with_omitted_fee() {
+        for (minor, multiplier) in [
+            ("GBp", dec!(100)),
+            ("ZAc", dec!(100)),
+            ("ILA", dec!(100)),
+            ("USX", dec!(100)),
+            ("KWF", dec!(1000)),
+        ] {
+            for currency in ["", minor] {
+                let (service, _) = service_with_stored_charges(minor);
+                let mut update = charges_update(
+                    None,
+                    Some(json!({ "charges": [
+                    { "category": "fee", "label": "New fee", "amount": (dec!(5) * multiplier).to_string() },
+                    { "category": "tax", "label": "New tax", "amount": (dec!(2) * multiplier).to_string() },
+                ] })),
+                );
+                update.currency = currency.to_string();
+                let preview = service.preview_activity_update(update.clone()).unwrap();
+                let expected = stored_charges(preview.activity.update.metadata.as_deref());
+                assert_eq!(
+                    expected[0]["amount"]
+                        .as_str()
+                        .unwrap()
+                        .parse::<Decimal>()
+                        .unwrap(),
+                    dec!(5)
+                );
+                let saved = service.update_activity(update).await.unwrap();
+                assert_eq!(saved.fee, Some(dec!(5)));
+                assert_eq!(saved.tax, Some(dec!(2)));
+                assert_eq!(saved.metadata.unwrap()["charges"], expected);
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn test_update_clears_empty_charge_lists_without_currency_or_existing_lines() {
+        for clear in [serde_json::Value::Null, json!([])] {
+            for had_lines in [false, true] {
+                let (service, repository) = service_with_stored_charges("USD");
+                if !had_lines {
+                    repository.activities.lock().unwrap()[0].metadata =
+                        Some(json!({"other": true}));
+                }
+                let mut update = charges_update(None, Some(json!({"charges": clear})));
+                update.currency.clear();
+                let preview = service.preview_activity_update(update.clone()).unwrap();
+                assert!(stored_charges(preview.activity.update.metadata.as_deref()).is_null());
+                let saved = service.update_activity(update).await.unwrap();
+                assert!(saved.metadata.unwrap().get("charges").is_none());
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn test_bulk_charge_validation_is_atomic_and_normalizes_create_and_update() {
+        let (service, repository) = service_with_stored_charges("GBp");
+        let mut create = charges_import_row(
+            "GBp",
+            dec!(500),
+            dec!(200),
+            json!([
+                {"category": "fee", "label": "Commission", "amount": "500"},
+                {"category": "tax", "label": "Tax", "amount": "200"},
+            ]),
+        );
+        create.account_id = "acc-usd".into();
+        create.asset = Some(AssetResolutionInput {
+            id: Some("asset-1".into()),
+            ..Default::default()
+        });
+        let invalid = charges_update(
+            None,
+            Some(json!({"charges": [
+                {"category": "fee", "label": "Wrong", "amount": "6"},
+            ]})),
+        );
+        let before = stored_snapshot(&repository);
+        let rejected = service
+            .bulk_mutate_activities(ActivityBulkMutationRequest {
+                creates: vec![create.clone()],
+                updates: vec![invalid],
+                delete_ids: vec![],
+            })
+            .await
+            .unwrap();
+        assert_eq!(rejected.errors.len(), 1);
+        assert_eq!(stored_snapshot(&repository), before);
+        let mut update = charges_update(Some(Some(dec!(6))), None);
+        update.currency.clear();
+        let saved = service
+            .bulk_mutate_activities(ActivityBulkMutationRequest {
+                creates: vec![create],
+                updates: vec![update],
+                delete_ids: vec![],
+            })
+            .await
+            .unwrap();
+        assert!(saved.errors.is_empty(), "{:?}", saved.errors);
+        assert_eq!(saved.created[0].fee, Some(dec!(5)));
+        assert_eq!(
+            saved.created[0].metadata.as_ref().unwrap()["charges"][0]["amount"],
+            "5.00"
+        );
+        assert_eq!(saved.updated[0].fee, Some(dec!(0.06)));
+        assert!(saved.updated[0]
+            .metadata
+            .as_ref()
+            .unwrap()
+            .get("charges")
+            .is_none());
+    }
+
+    #[tokio::test]
+    async fn test_transfer_pair_charge_edits_preserve_counterpart_lines_in_preview_and_save() {
+        for bulk in [false, true] {
+            let repository = Arc::new(MockActivityRepository::new());
+            seed_internal_cash_transfer_pair(&repository, "charged-pair");
+            for activity in repository.activities.lock().unwrap().iter_mut() {
+                activity.fee = Some(dec!(5));
+                activity.metadata.as_mut().unwrap()["charges"] = json!([
+                    {"category": "fee", "label": activity.id.clone(), "amount": "5"},
+                ]);
+            }
+            let service = preview_test_service(repository.clone(), Arc::new(MockFxService::new()));
+            let mut update = create_test_activity_update("pair-out", "acc-a", None, "USD");
+            update.activity_type = "TRANSFER_OUT".into();
+            update.quantity = None;
+            update.unit_price = None;
+            update.fee = Some(Some(dec!(6)));
+            update.tax = None;
+            update.amount = Some(Some(dec!(150)));
+            let before = stored_snapshot(&repository);
+            let preview = service.preview_activity_update(update.clone()).unwrap();
+            assert!(stored_charges(preview.activity.update.metadata.as_deref()).is_null());
+            let linked = preview.linked.unwrap();
+            assert!(linked.update.metadata.is_none());
+            assert_eq!(
+                linked.existing.metadata.unwrap()["charges"][0]["label"],
+                "pair-in"
+            );
+            assert_eq!(stored_snapshot(&repository), before);
+            if bulk {
+                let saved = service
+                    .bulk_mutate_activities(ActivityBulkMutationRequest {
+                        creates: vec![],
+                        updates: vec![update],
+                        delete_ids: vec![],
+                    })
+                    .await
+                    .unwrap();
+                assert!(saved.errors.is_empty(), "{:?}", saved.errors);
+                assert_eq!(saved.updated.len(), 2);
+            } else {
+                service.update_activity(update).await.unwrap();
+            }
+            let primary = repository.get_activity("pair-out").unwrap();
+            let counterpart = repository.get_activity("pair-in").unwrap();
+            assert!(primary.metadata.unwrap().get("charges").is_none());
+            assert_eq!(
+                counterpart.metadata.unwrap()["charges"][0]["label"],
+                "pair-in"
+            );
+            assert_eq!(counterpart.fee, Some(dec!(5)));
+            assert_eq!(counterpart.amount, Some(dec!(150)));
+        }
+    }
+
+    #[tokio::test]
+    async fn test_import_check_and_apply_agree_on_minor_charge_precision() {
+        for minor in ["GBp", "ZAc", "ILA", "USX", "KWF"] {
+            for inferred in [false, true] {
+                for fee in [dec!(1), dec!(0.0000000000000000000000000001)] {
+                    let (service, _) = service_with_stored_charges(minor);
+                    let mut row = create_test_card_import("WITHDRAWAL", "", None);
+                    row.account_id = Some("acc-usd".to_string());
+                    row.currency = minor.to_string();
+                    if inferred {
+                        row.activity_type = "BUY".to_string();
+                        row.asset_id = Some("asset-1".to_string());
+                        row.quantity = Some(dec!(1));
+                        row.unit_price = Some(dec!(100));
+                        row.currency.clear();
+                    }
+                    row.fee = Some(fee);
+                    row.charges = Some(vec![ActivityCharge {
+                        category: ActivityChargeCategory::Fee,
+                        label: "Commission".to_string(),
+                        amount: fee,
+                    }]);
+                    let checked = service
+                        .check_activities_import(vec![row])
+                        .await
+                        .unwrap()
+                        .remove(0);
+                    assert_eq!(checked.currency, minor);
+                    let valid = fee == dec!(1);
+                    assert_eq!(
+                        checked.is_valid, valid,
+                        "{minor}, inferred={inferred}: {:?}",
+                        checked.errors
+                    );
+                    if !valid {
+                        assert!(checked.errors.as_ref().unwrap().contains_key("charges"));
+                    }
+                    let applied = service
+                        .prepare_activities_for_import(
+                            vec![checked.into()],
+                            &create_test_account("acc-usd", "USD"),
+                        )
+                        .await
+                        .unwrap();
+                    assert_eq!(
+                        applied.errors.is_empty(),
+                        valid,
+                        "{minor}: {:?}",
+                        applied.errors
+                    );
+                }
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn test_import_check_flags_charge_lines_that_miss_a_total() {
+        let account_service = Arc::new(MockAccountService::new());
+        account_service.add_account(create_test_account("acc-usd", "USD"));
+        let service = ActivityService::new(
+            Arc::new(MockActivityRepository::new()),
+            account_service,
+            Arc::new(MockAssetService::new()),
+            Arc::new(MockFxService::new()),
+            Arc::new(MockQuoteService),
+        );
+        let row = |fee: Decimal| {
+            let mut row = create_test_card_import("WITHDRAWAL", "", None);
+            row.account_id = Some("acc-usd".to_string());
+            row.fee = Some(fee);
+            row.charges = Some(vec![ActivityCharge {
+                category: ActivityChargeCategory::Fee,
+                label: "Wire fee".to_string(),
+                amount: dec!(1.5),
+            }]);
+            row
+        };
+
+        let result = service
+            .check_activities_import(vec![row(dec!(1.5)), row(dec!(2))])
+            .await
+            .expect("import check should succeed");
+
+        assert!(result[0].is_valid, "{:?}", result[0].errors);
+        assert!(!result[1].is_valid);
+        assert!(
+            result[1]
+                .errors
+                .as_ref()
+                .and_then(|errors| errors.get("charges"))
+                .is_some_and(
+                    |messages| messages[0].contains("Fee lines must add up to the fee total")
+                )
+        );
+    }
+
+    #[tokio::test]
+    async fn test_create_converts_pence_charge_lines_and_rejects_a_mismatch() {
+        let account_service = Arc::new(MockAccountService::new());
+        let asset_service = Arc::new(MockAssetService::new());
+        account_service.add_account(create_test_account("acc-1", "GBP"));
+        asset_service.add_asset(create_test_asset("SEC:AZN:XLON", "GBp"));
+        let activity_service = ActivityService::new(
+            Arc::new(MockActivityRepository::new()),
+            account_service,
+            asset_service,
+            Arc::new(MockFxService::new()),
+            Arc::new(MockQuoteService),
+        );
+        let row = |id: &str, fee: Decimal| {
+            let mut row = charges_import_row(
+                "GBp",
+                fee,
+                dec!(704),
+                json!([
+                    { "category": "fee", "label": "Commission", "amount": 999 },
+                    { "category": "tax", "label": "Stamp duty", "amount": 704 },
+                ]),
+            );
+            row.id = Some(id.to_string());
+            row
+        };
+
+        let created = activity_service
+            .create_activity(row("charges-create", dec!(999)))
+            .await
+            .expect("lines that add up should be stored");
+        assert_eq!(created.fee, Some(dec!(9.99)));
+        assert_eq!(
+            created.metadata.expect("metadata should be stored")["charges"],
+            json!([
+                { "category": "fee", "label": "Commission", "amount": "9.99" },
+                { "category": "tax", "label": "Stamp duty", "amount": "7.04" },
+            ])
+        );
+
+        let error = activity_service
+            .create_activity(row("charges-mismatch", dec!(1000)))
+            .await
+            .expect_err("lines must add up to the fee");
+        assert!(
+            error
+                .to_string()
+                .contains("Fee lines must add up to the fee total"),
+            "{error}"
+        );
+    }
+
+    // ── Alternative assets count toward net worth, never in an account ──────
+
+    fn alternative_assets_service() -> (
+        ActivityService,
+        Arc<MockAssetService>,
+        Arc<MockActivityRepository>,
+        Arc<RecordingQuoteService>,
+    ) {
+        let account_service = Arc::new(MockAccountService::new());
+        let asset_service = Arc::new(MockAssetService::new());
+        let activity_repository = Arc::new(MockActivityRepository::new());
+        account_service.add_account(create_test_account("acc-1", "USD"));
+        let mut barn = create_test_asset("barn", "USD");
+        barn.kind = AssetKind::Property;
+        barn.display_code = Some("BARN".to_string());
+        barn.name = Some("Old Barn".to_string());
+        asset_service.add_asset(barn);
+        let quote_service = Arc::new(RecordingQuoteService::default());
+        let service = ActivityService::new(
+            activity_repository.clone(),
+            account_service,
+            asset_service.clone(),
+            Arc::new(MockFxService::new()),
+            quote_service.clone(),
+        );
+        (service, asset_service, activity_repository, quote_service)
+    }
+
+    fn transfer_in(asset: AssetResolutionInput) -> NewActivity {
+        NewActivity {
+            payee: None,
+            description: None,
+            id: None,
+            account_id: "acc-1".to_string(),
+            asset: Some(asset),
+            activity_type: "TRANSFER_IN".to_string(),
+            subtype: None,
+            activity_date: "2026-10-02".to_string(),
+            quantity: Some(dec!(1)),
+            unit_price: Some(dec!(400000)),
+            currency: "USD".to_string(),
+            fee: None,
+            tax: None,
+            amount: None,
+            status: None,
+            notes: None,
+            fx_rate: None,
+            metadata: None,
+            needs_review: None,
+            source_system: None,
+            source_record_id: None,
+            source_group_id: None,
+            idempotency_key: None,
+            import_run_id: None,
+        }
+    }
+
+    fn manual_asset(symbol: &str, kind: &str) -> AssetResolutionInput {
+        AssetResolutionInput {
+            symbol: Some(symbol.to_string()),
+            kind: Some(kind.to_string()),
+            name: Some(symbol.to_string()),
+            quote_mode: Some("MANUAL".to_string()),
+            quote_ccy: Some("USD".to_string()),
+            ..Default::default()
+        }
+    }
+
+    #[tokio::test]
+    async fn an_account_refuses_alternative_assets_and_takes_custom_investments() {
+        let (service, asset_service, activity_repository, quote_service) =
+            alternative_assets_service();
+
+        // An existing property, picked by ID, and a new asset named as one.
+        for asset in [
+            AssetResolutionInput {
+                id: Some("barn".to_string()),
+                ..Default::default()
+            },
+            manual_asset("COTTAGE", "PROPERTY"),
+        ] {
+            let refused = service
+                .create_activity(transfer_in(asset))
+                .await
+                .expect_err("an alternative asset is refused");
+            assert!(
+                refused
+                    .to_string()
+                    .contains(crate::assets::ALTERNATIVE_ASSET_NOT_IN_ACCOUNT),
+                "{refused}"
+            );
+        }
+        assert!(activity_repository.get_activities().unwrap().is_empty());
+        assert!(quote_service.updated_quotes().is_empty(), "nothing priced");
+        assert!(
+            asset_service
+                .assets
+                .lock()
+                .unwrap()
+                .iter()
+                .all(|asset| asset.display_code.as_deref() != Some("COTTAGE")),
+            "no property created"
+        );
+
+        // A custom asset an account holds is an investment.
+        let created = service
+            .create_activity(transfer_in(manual_asset("PRIVCO", "OTHER")))
+            .await
+            .expect("a custom investment is taken");
+        let asset_id = created.asset_id.expect("linked asset");
+        let kind = asset_service
+            .assets
+            .lock()
+            .unwrap()
+            .iter()
+            .find(|asset| asset.id == asset_id)
+            .map(|asset| asset.kind.clone());
+        assert_eq!(kind, Some(AssetKind::Investment));
+    }
+
+    #[tokio::test]
+    async fn an_activity_that_holds_an_alternative_asset_cannot_be_saved_again() {
+        let (service, _, activity_repository, _) = alternative_assets_service();
+        activity_repository.add_activity(create_stored_activity("old", "acc-1", Some("barn")));
+
+        let refused = service
+            .update_activity(create_test_activity_update(
+                "old",
+                "acc-1",
+                Some(AssetResolutionInput {
+                    id: Some("barn".to_string()),
+                    ..Default::default()
+                }),
+                "USD",
+            ))
+            .await
+            .expect_err("saving it again is refused");
+        assert!(
+            refused
+                .to_string()
+                .contains(crate::assets::ALTERNATIVE_ASSET_NOT_IN_ACCOUNT),
+            "{refused}"
+        );
+    }
+
+    fn alternative_import_row(asset_id: Option<&str>, symbol: &str) -> ActivityImport {
+        ActivityImport {
+            payee: None,
+            description: None,
+            id: None,
+            date: "2026-10-02".to_string(),
+            symbol: symbol.to_string(),
+            activity_type: "BUY".to_string(),
+            quantity: Some(dec!(1)),
+            unit_price: Some(dec!(400000)),
+            currency: "USD".to_string(),
+            fee: Some(dec!(0)),
+            tax: None,
+            amount: Some(dec!(400000)),
+            comment: None,
+            account_id: Some("acc-1".to_string()),
+            account_name: None,
+            symbol_name: None,
+            exchange_mic: None,
+            quote_ccy: Some("USD".to_string()),
+            instrument_type: Some("EQUITY".to_string()),
+            quote_mode: Some("MANUAL".to_string()),
+            provider_id: None,
+            provider_symbol: None,
+            errors: None,
+            warnings: None,
+            duplicate_of_id: None,
+            duplicate_of_line_number: None,
+            is_draft: false,
+            is_valid: true,
+            line_number: Some(1),
+            fx_rate: None,
+            subtype: None,
+            asset_id: asset_id.map(str::to_string),
+            isin: None,
+            force_import: false,
+            is_external: None,
+            source_group_id: None,
+            charges: None,
+            source_record_id: None,
+            metadata: None,
+        }
+    }
+
+    #[tokio::test]
+    async fn import_review_and_import_refuse_an_alternative_asset() {
+        let (service, _, activity_repository, _) = alternative_assets_service();
+
+        let reviewed = service
+            .check_activities_import(vec![alternative_import_row(Some("barn"), "BARN")])
+            .await
+            .expect("review runs");
+        assert!(!reviewed[0].is_valid);
+        let errors = reviewed[0].errors.clone().unwrap_or_default();
+        assert_eq!(
+            errors.get("symbol").map(Vec::as_slice),
+            Some([crate::assets::ALTERNATIVE_ASSET_NOT_IN_ACCOUNT.to_string()].as_slice())
+        );
+
+        // A row that names the property by ID alone links it at import.
+        let imported = service
+            .import_activities(vec![alternative_import_row(Some("barn"), "")])
+            .await;
+        match imported {
+            Ok(result) => assert_eq!(result.summary.imported, 0),
+            Err(error) => assert!(
+                error
+                    .to_string()
+                    .contains(crate::assets::ALTERNATIVE_ASSET_NOT_IN_ACCOUNT),
+                "{error}"
+            ),
+        }
+        assert!(activity_repository.get_activities().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn broker_sync_keeps_alternative_asset_rows_as_unlinked_drafts() {
+        let (service, asset_service, _, quote_service) = alternative_assets_service();
+        // An older property an activity created with a listing.
+        let mut shed = create_test_asset_with_instrument(
+            "shed",
+            "SHED",
+            None,
+            Some(InstrumentType::Equity),
+            "USD",
+        );
+        shed.kind = AssetKind::Property;
+        shed.instrument_key = Some("EQUITY:SHED".to_string());
+        asset_service.add_asset(shed);
+        let synced = |asset: AssetResolutionInput| NewActivity {
+            source_system: Some("SNAPTRADE".to_string()),
+            ..transfer_in(asset)
+        };
+
+        let result = service
+            .prepare_activities_for_sync(
+                vec![
+                    synced(manual_asset("COTTAGE", "PROPERTY")),
+                    synced(AssetResolutionInput {
+                        id: Some("barn".to_string()),
+                        ..Default::default()
+                    }),
+                    synced(AssetResolutionInput {
+                        symbol: Some("SHED".to_string()),
+                        instrument_type: Some("EQUITY".to_string()),
+                        quote_ccy: Some("USD".to_string()),
+                        ..Default::default()
+                    }),
+                ],
+                &create_test_account("acc-1", "USD"),
+            )
+            .await
+            .expect("sync preparation runs");
+
+        assert!(result.errors.is_empty(), "{:?}", result.errors);
+        assert_eq!(result.prepared.len(), 3);
+        for prepared in &result.prepared {
+            assert_eq!(prepared.resolved_asset_id, None);
+            assert_eq!(prepared.activity.status, Some(ActivityStatus::Draft));
+            assert_eq!(prepared.activity.needs_review, Some(true));
+        }
+        assert!(
+            asset_service
+                .get_assets()
+                .unwrap()
+                .iter()
+                .all(|asset| asset.display_code.as_deref() != Some("COTTAGE")),
+            "no property created"
+        );
+        assert!(quote_service.updated_quotes().is_empty(), "nothing priced");
+    }
+
+    /// The rows review sends for an OFX fixture, every account assigned to
+    /// `qa-acc`, dated in `timezone`. Correction rows are left out, as review
+    /// blocks them.
+    fn ofx_import_rows(fixture: &str, timezone: &str) -> Vec<ActivityImport> {
+        use crate::activities::ofx_reader::read_ofx;
+        use crate::activities::statement_import::to_activity_import;
+        use wealthfolio_statement_import::ofx::OfxImporter;
+        use wealthfolio_statement_import::{Diagnostic, StatementImporter, StatementInput};
+
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../statement-import/tests/fixtures/ofx")
+            .join(fixture);
+        let document = read_ofx(&std::fs::read(path).unwrap()).unwrap();
+        let interpretation = OfxImporter.interpret(&StatementInput::Ofx(&document));
+        let corrections: HashSet<usize> = interpretation
+            .diagnostics
+            .iter()
+            .filter_map(|d| match d {
+                Diagnostic::Correction { source_row, .. } => Some(*source_row),
+                _ => None,
+            })
+            .collect();
+        let tz: chrono_tz::Tz = timezone.parse().unwrap();
+        interpretation
+            .rows
+            .into_iter()
+            .filter(|row| !corrections.contains(&row.source_row))
+            .map(|row| {
+                let (mut activity, invalid) = to_activity_import(row, Some(tz));
+                assert!(invalid.is_empty());
+                activity.account_id = Some("qa-acc".to_string());
+                activity.is_draft = false;
+                activity.is_valid = true;
+                activity
+            })
+            .collect()
+    }
+
+    /// Lot 3 acceptance: the same statement imported twice (as SGML, then as
+    /// XML) and an overlapping later statement import each transaction once,
+    /// matched by its transaction id, west and east of UTC.
+    #[tokio::test]
+    async fn ofx_statements_import_each_transaction_once() {
+        for timezone in ["America/Toronto", "Europe/Berlin"] {
+            let (service, repository, _) = qa_import_service("USD", Vec::new());
+
+            let january = ofx_import_rows("bank-statement-sgml.ofx", timezone);
+            let first = service.import_activities(january).await.unwrap();
+            assert_eq!(first.summary.imported, 3, "{timezone}");
+
+            let again = ofx_import_rows("bank-statement-xml.ofx", timezone);
+            let checked = service
+                .check_activities_import(again.clone())
+                .await
+                .unwrap();
+            assert!(checked.iter().all(|row| row.duplicate_of_id.is_some()));
+            let result = service.import_activities(again).await.unwrap();
+            assert_eq!(result.summary.imported, 0, "{timezone}");
+            assert_eq!(result.summary.duplicates, 3, "{timezone}");
+
+            let later = ofx_import_rows("bank-statement-later.qfx", timezone);
+            let checked = service
+                .check_activities_import(later.clone())
+                .await
+                .unwrap();
+            let duplicates: Vec<bool> = checked
+                .iter()
+                .map(|row| row.duplicate_of_id.is_some())
+                .collect();
+            assert_eq!(duplicates, vec![true, false, false], "{timezone}");
+            let result = service.import_activities(later).await.unwrap();
+            assert_eq!(result.summary.imported, 2, "{timezone}");
+            assert_eq!(result.summary.duplicates, 1, "{timezone}");
+
+            let stored = repository.get_activities().unwrap();
+            assert_eq!(stored.len(), 5, "{timezone}");
+            assert!(stored.iter().all(|activity| activity
+                .source_record_id
+                .as_deref()
+                .is_some_and(|id| id.starts_with("ofx:bank:021000021:000123456789:"))));
+        }
+    }
+
+    /// Lot 3 acceptance: two accounts at one bank that reuse a transaction id
+    /// import both transactions, even into one account.
+    #[tokio::test]
+    async fn ofx_accounts_reusing_a_transaction_id_dont_collide() {
+        let (service, repository, _) = qa_import_service("CAD", Vec::new());
+        let rows: Vec<ActivityImport> = ofx_import_rows("several-accounts.ofx", "UTC")
+            .into_iter()
+            .filter(|row| {
+                row.source_record_id
+                    .as_deref()
+                    .is_some_and(|id| id.ends_with(":1001"))
+            })
+            .collect();
+        assert_eq!(rows.len(), 2);
+
+        let checked = service.check_activities_import(rows.clone()).await.unwrap();
+        assert!(checked
+            .iter()
+            .all(|row| row.duplicate_of_id.is_none() && row.duplicate_of_line_number.is_none()));
+        let result = service.import_activities(rows).await.unwrap();
+        assert_eq!(result.summary.imported, 2);
+        assert_eq!(repository.get_activities().unwrap().len(), 2);
+    }
+
+    /// Lot 2 acceptance tests: Wealthsimple exports read by the importer
+    /// through `interpret_statement`, then imported as the wizard does.
+    mod wealthsimple_import {
+        use super::*;
+        use crate::activities::{interpret_statement, InterpretStatementRequest};
+
+        const FIXTURES: &str = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../statement-import/src/wealthsimple/fixtures/"
+        );
+
+        fn fixture(name: &str) -> String {
+            std::fs::read_to_string(format!("{FIXTURES}{name}")).expect("fixture exists")
+        }
+
+        /// The statement's account references, as the user maps them.
+        fn account_for(reference: Option<&str>) -> Option<String> {
+            match reference {
+                Some("WK0000001CAD") => Some("tfsa".to_string()),
+                Some("WK0000002CAD") => Some("rrsp".to_string()),
+                Some("WK0000003CAD") => Some("crypto".to_string()),
+                Some("Wealthsimple credit card") => Some("card".to_string()),
+                other => panic!("unmapped account {other:?}"),
+            }
+        }
+
+        /// What asset review settles for each of the fixtures' securities.
+        fn reviewed_asset(symbol: &str) -> (&'static str, Option<&'static str>, &'static str) {
+            match symbol {
+                "VFV" => ("asset-vfv", Some("XTSE"), "CAD"),
+                "ZWC" => ("asset-zwc", Some("XTSE"), "CAD"),
+                "AAPL" => ("asset-aapl", Some("XNAS"), "USD"),
+                "ETH" => ("asset-eth", None, "USD"),
+                "SOL" => ("asset-sol", None, "USD"),
+                other => panic!("no asset for {other}"),
+            }
+        }
+
+        /// Interprets a file with the importer, in the user's timezone, and
+        /// builds the rows the wizard sends once review is done.
+        fn interpret(content: &str, timezone: &str) -> Vec<ActivityImport> {
+            let request: InterpretStatementRequest = serde_json::from_value(json!({
+                "parseConfig": {},
+                "importer": "wealthsimple",
+                "timezone": timezone,
+            }))
+            .expect("request deserializes");
+            let statement =
+                interpret_statement(content.as_bytes(), request).expect("statement interprets");
+            assert!(
+                statement.diagnostics.is_empty(),
+                "{:?}",
+                statement.diagnostics
+            );
+            statement
+                .activities
+                .into_iter()
+                .map(|row| {
+                    let asset = row.symbol.as_deref().map(reviewed_asset);
+                    ActivityImport {
+                        id: None,
+                        date: row.date,
+                        symbol: row.symbol.unwrap_or_default(),
+                        activity_type: row.activity_type.expect("every row has a type"),
+                        quantity: row.quantity,
+                        unit_price: row.unit_price,
+                        currency: row.currency.unwrap_or_default(),
+                        fee: row.fee,
+                        tax: row.tax,
+                        amount: row.amount,
+                        comment: row.comment,
+                        description: row.description,
+                        payee: row.payee,
+                        account_id: account_for(row.account_id.as_deref()),
+                        account_name: None,
+                        symbol_name: row.symbol_name,
+                        exchange_mic: asset.and_then(|(_, mic, _)| mic.map(str::to_string)),
+                        quote_ccy: asset.map(|(_, _, ccy)| ccy.to_string()),
+                        // The importer's type where it gives one.
+                        instrument_type: row
+                            .instrument_type
+                            .or_else(|| asset.map(|_| "EQUITY".to_string())),
+                        quote_mode: row.quote_mode,
+                        provider_id: row.provider_id,
+                        provider_symbol: row.provider_symbol,
+                        errors: None,
+                        warnings: None,
+                        duplicate_of_id: None,
+                        duplicate_of_line_number: None,
+                        is_draft: false,
+                        is_valid: true,
+                        line_number: row.line_number,
+                        fx_rate: row.fx_rate,
+                        subtype: row.subtype,
+                        asset_id: asset.map(|(id, _, _)| id.to_string()),
+                        isin: row.isin,
+                        force_import: false,
+                        is_external: row.is_external,
+                        source_group_id: None,
+                        charges: None,
+                        source_record_id: None,
+                        metadata: None,
+                    }
+                })
+                .collect()
+        }
+
+        /// The same statement with its rows in another order or left out:
+        /// the header stays, the rows are picked by index.
+        fn rearranged(content: &str, pick: impl Fn(&[&str]) -> Vec<String>) -> String {
+            let mut lines = content.lines().filter(|line| !line.trim().is_empty());
+            let header = lines.next().expect("header");
+            let rows: Vec<&str> = lines.collect();
+            let mut out = vec![header.to_string()];
+            out.extend(pick(&rows));
+            out.join("\n") + "\n"
+        }
+
+        struct Harness {
+            service: ActivityService,
+            repository: Arc<MockActivityRepository>,
+        }
+
+        fn harness() -> Harness {
+            let account_service = Arc::new(MockAccountService::new());
+            account_service.add_account(create_test_account("tfsa", "CAD"));
+            account_service.add_account(create_test_account("rrsp", "CAD"));
+            account_service.add_account(create_test_account("crypto", "CAD"));
+            account_service.add_account(Account {
+                account_type: crate::accounts::account_types::CREDIT_CARD.to_string(),
+                tracking_mode: crate::accounts::TrackingMode::Transactions,
+                ..create_test_account("card", "CAD")
+            });
+            let asset_service = Arc::new(MockAssetService::new());
+            for (id, symbol, mic, currency) in [
+                ("asset-vfv", "VFV", "XTSE", "CAD"),
+                ("asset-zwc", "ZWC", "XTSE", "CAD"),
+                ("asset-aapl", "AAPL", "XNAS", "USD"),
+            ] {
+                asset_service.add_asset(create_test_asset_with_instrument(
+                    id,
+                    symbol,
+                    Some(mic),
+                    Some(InstrumentType::Equity),
+                    currency,
+                ));
+            }
+            for (id, symbol) in [("asset-eth", "ETH"), ("asset-sol", "SOL")] {
+                asset_service.add_asset(create_test_asset_with_instrument(
+                    id,
+                    symbol,
+                    None,
+                    Some(InstrumentType::Crypto),
+                    "USD",
+                ));
+            }
+            let repository = Arc::new(MockActivityRepository::new());
+            let service = ActivityService::new(
+                repository.clone(),
+                account_service,
+                asset_service,
+                Arc::new(MockFxService::new()),
+                Arc::new(MockQuoteService),
+            );
+            Harness {
+                service,
+                repository,
+            }
+        }
+
+        impl Harness {
+            async fn import(&self, rows: Vec<ActivityImport>) -> ImportActivitiesSummary {
+                let result = self
+                    .service
+                    .import_activities(rows)
+                    .await
+                    .expect("import runs");
+                let errors: Vec<_> = result
+                    .activities
+                    .iter()
+                    .filter_map(|activity| activity.errors.as_ref())
+                    .collect();
+                assert!(errors.is_empty(), "rows in error: {errors:?}");
+                result.summary
+            }
+
+            fn stored(&self) -> Vec<Activity> {
+                self.repository.get_activities().expect("stored")
+            }
+        }
+
+        /// Importer, importer again, then reordered, subset and overlapping
+        /// statements: nothing already imported comes in again. Date-only rows
+        /// are keyed by the user's local midnight, so the run is repeated west
+        /// and east of UTC, where a UTC-only run would pass trivially.
+        async fn reimports_nothing_already_imported(timezone: &str) {
+            let january = fixture("activities-january.csv");
+            let overlap = fixture("activities-overlap.csv");
+            let harness = harness();
+
+            let first = harness.import(interpret(&january, timezone)).await;
+            assert!(first.success, "{first:?}");
+            assert_eq!(first.imported, 16, "{timezone}: every row of the statement");
+
+            let again = harness.import(interpret(&january, timezone)).await;
+            assert_eq!((again.imported, again.duplicates), (0, 16), "{timezone}");
+
+            let reordered = rearranged(&january, |rows| {
+                rows.iter().rev().map(|row| row.to_string()).collect()
+            });
+            let reordered = harness.import(interpret(&reordered, timezone)).await;
+            assert_eq!(
+                (reordered.imported, reordered.duplicates),
+                (0, 16),
+                "{timezone}"
+            );
+
+            let subset = rearranged(&january, |rows| {
+                rows.iter().step_by(3).map(|row| row.to_string()).collect()
+            });
+            let subset = harness.import(interpret(&subset, timezone)).await;
+            assert_eq!((subset.imported, subset.duplicates), (0, 6), "{timezone}");
+
+            let later = harness.import(interpret(&overlap, timezone)).await;
+            assert_eq!(
+                (later.imported, later.duplicates),
+                (5, 6),
+                "{timezone}: only February's rows are new"
+            );
+            assert_eq!(harness.stored().len(), 21, "{timezone}");
+        }
+
+        /// The credit card export: purchases, a refund and a payment import
+        /// into the card account, and importing the file again adds nothing.
+        /// The pending charge stays out, so it isn't sent.
+        #[tokio::test]
+        async fn credit_card_rows_import_once() {
+            let card = rearranged(&fixture("credit-card.csv"), |rows| {
+                rows.iter()
+                    .filter(|row| !row.contains("Pending"))
+                    .map(|row| row.to_string())
+                    .collect()
+            });
+            let harness = harness();
+            let first = harness.import(interpret(&card, "America/Toronto")).await;
+            // Two equal purchases at one shop on one day share the duplicate
+            // key, so review shows the second as a duplicate of the first.
+            assert_eq!((first.imported, first.duplicates), (4, 1), "{first:?}");
+            let mut types: Vec<_> = harness
+                .stored()
+                .into_iter()
+                .map(|activity| (activity.account_id, activity.activity_type))
+                .collect();
+            types.sort();
+            assert_eq!(
+                types,
+                [
+                    ("card", "CREDIT"),
+                    ("card", "TRANSFER_IN"),
+                    ("card", "WITHDRAWAL"),
+                    ("card", "WITHDRAWAL"),
+                ]
+                .map(|(account, kind)| (account.to_string(), kind.to_string()))
+            );
+
+            let again = harness.import(interpret(&card, "America/Toronto")).await;
+            assert_eq!((again.imported, again.duplicates), (0, 5), "{again:?}");
+        }
+
+        #[tokio::test]
+        async fn reimport_and_overlap_toronto() {
+            reimports_nothing_already_imported("America/Toronto").await;
+        }
+
+        #[tokio::test]
+        async fn reimport_and_overlap_berlin() {
+            reimports_nothing_already_imported("Europe/Berlin").await;
+        }
+
+        /// The crypto account's rows: a staking reward is income paid in the
+        /// coin, and coins sent to or received from a wallet elsewhere are
+        /// external transfers, which core links to nothing.
+        #[tokio::test]
+        async fn crypto_rows_import_as_staking_income_and_external_transfers() {
+            // Its units correction stays in review, so it isn't sent.
+            let crypto = rearranged(&fixture("edge-cases.csv"), |rows| {
+                rows.iter()
+                    .filter(|row| row.contains("WK0000003CAD") && !row.contains("ANOMALY"))
+                    .map(|row| row.to_string())
+                    .collect()
+            });
+            let harness = harness();
+            let result = harness
+                .service
+                .import_activities(interpret(&crypto, "America/Toronto"))
+                .await
+                .expect("import runs");
+            assert_eq!(result.summary.imported, 4, "{:?}", result.summary);
+            // The mock repository doesn't store subtypes; the import result
+            // shows what core validated.
+            let reward = result
+                .activities
+                .iter()
+                .find(|activity| {
+                    activity.activity_type == crate::activities::ACTIVITY_TYPE_INTEREST
+                })
+                .expect("staking reward");
+            assert_eq!(reward.errors, None);
+            assert_eq!(reward.subtype.as_deref(), Some("STAKING_REWARD"));
+
+            let stored = harness.stored();
+            let reward = stored
+                .iter()
+                .find(|activity| {
+                    activity.activity_type == crate::activities::ACTIVITY_TYPE_INTEREST
+                })
+                .expect("staking reward stored");
+            assert_eq!(reward.asset_id.as_deref(), Some("asset-eth"));
+            assert_eq!(reward.quantity, Some(dec!(0.0012)));
+
+            let transfers: Vec<&Activity> = stored
+                .iter()
+                .filter(|activity| {
+                    activity.activity_type == ACTIVITY_TYPE_TRANSFER_IN
+                        || activity.activity_type == ACTIVITY_TYPE_TRANSFER_OUT
+                })
+                .collect();
+            assert_eq!(transfers.len(), 2);
+            for transfer in transfers {
+                assert!(transfer.is_external_transfer(), "{transfer:?}");
+                assert_eq!(transfer.source_group_id, None);
+                assert_eq!(transfer.asset_id.as_deref(), Some("asset-sol"));
+            }
+        }
+
+        fn fx_metadata(activity: &Activity) -> Option<&serde_json::Value> {
+            activity
+                .metadata
+                .as_ref()
+                .and_then(|metadata| metadata.get("fx"))
+        }
+
+        #[tokio::test]
+        async fn one_conversion_links_its_legs_with_fx_metadata() {
+            let harness = harness();
+            harness
+                .import(interpret(
+                    &fixture("activities-january.csv"),
+                    "America/Toronto",
+                ))
+                .await;
+            let legs: Vec<Activity> = harness
+                .stored()
+                .into_iter()
+                .filter(|activity| {
+                    activity.activity_type == ACTIVITY_TYPE_TRANSFER_IN
+                        || activity.activity_type == ACTIVITY_TYPE_TRANSFER_OUT
+                })
+                .collect();
+            assert_eq!(legs.len(), 2);
+            let group = legs[0].source_group_id.clone();
+            assert!(group.is_some(), "the legs are linked");
+            assert_eq!(legs[1].source_group_id, group);
+            for leg in &legs {
+                let fx = fx_metadata(leg).expect("linked legs carry metadata.fx");
+                assert_eq!(fx["sourceCurrency"], "CAD");
+                assert_eq!(fx["destinationCurrency"], "USD");
+                assert_eq!(fx["sourceAmount"], "137.50");
+                assert_eq!(fx["destinationAmount"], "100.00");
+            }
+        }
+
+        /// Two conversions at one timestamp and a third later that day:
+        /// every leg links and each currency's cash is right. Which leg pairs
+        /// with which isn't asserted: grouping waits on a decision.
+        #[tokio::test]
+        async fn same_day_conversions_link_every_leg_and_keep_cash_right() {
+            let harness = harness();
+            let summary = harness
+                .import(interpret(&fixture("fx-conversions.csv"), "Europe/Berlin"))
+                .await;
+            assert_eq!(summary.imported, 6);
+            let legs = harness.stored();
+            assert!(legs
+                .iter()
+                .all(|leg| leg.source_group_id.is_some() && fx_metadata(leg).is_some()));
+
+            let mut groups: HashMap<String, Vec<&Activity>> = HashMap::new();
+            for leg in &legs {
+                groups
+                    .entry(leg.source_group_id.clone().unwrap_or_default())
+                    .or_default()
+                    .push(leg);
+            }
+            assert_eq!(groups.len(), 3);
+            for pair in groups.values() {
+                let currencies: HashSet<&str> =
+                    pair.iter().map(|leg| leg.currency.as_str()).collect();
+                assert_eq!(pair.len(), 2);
+                assert_eq!(
+                    currencies.len(),
+                    2,
+                    "a pair converts between two currencies"
+                );
+            }
+
+            let mut cash: HashMap<&str, Decimal> = HashMap::new();
+            for leg in &legs {
+                let amount = leg.amount.unwrap_or_default();
+                let signed = if leg.activity_type == ACTIVITY_TYPE_TRANSFER_IN {
+                    amount
+                } else {
+                    -amount
+                };
+                *cash.entry(leg.currency.as_str()).or_default() += signed;
+            }
+            assert_eq!(cash.get("CAD").copied(), Some(dec!(-179.15)));
+            assert_eq!(cash.get("USD").copied(), Some(dec!(130.00)));
+        }
+    }
+
+    /// Schwab brokerage histories read by the importer through
+    /// `interpret_statement`, then imported as the wizard does.
+    mod schwab_import {
+        use super::*;
+        use crate::activities::{interpret_statement, InterpretStatementRequest};
+
+        const FIXTURES: &str = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../statement-import/src/schwab/fixtures/"
+        );
+
+        fn fixture(name: &str) -> String {
+            std::fs::read_to_string(format!("{FIXTURES}{name}")).expect("fixture exists")
+        }
+
+        fn asset_for(symbol: &str) -> &'static str {
+            match symbol {
+                "SMPL" => "asset-smpl",
+                "EXMP" => "asset-exmp",
+                other => panic!("no asset for {other}"),
+            }
+        }
+
+        /// Interprets a history in the user's timezone and builds the rows
+        /// the wizard sends: every row has a type, the account is the one the
+        /// file was uploaded to, and review settled each security.
+        fn interpret(content: &str, timezone: &str) -> Vec<ActivityImport> {
+            let request: InterpretStatementRequest = serde_json::from_value(json!({
+                "parseConfig": {},
+                "importer": "schwab",
+                "timezone": timezone,
+            }))
+            .expect("request deserializes");
+            let statement =
+                interpret_statement(content.as_bytes(), request).expect("statement interprets");
+            assert!(
+                statement.diagnostics.is_empty(),
+                "{:?}",
+                statement.diagnostics
+            );
+            statement
+                .activities
+                .into_iter()
+                .map(|row| {
+                    let asset = row.symbol.as_deref().map(asset_for);
+                    ActivityImport {
+                        id: None,
+                        date: row.date,
+                        symbol: row.symbol.unwrap_or_default(),
+                        activity_type: row.activity_type.expect("every row has a type"),
+                        quantity: row.quantity,
+                        unit_price: row.unit_price,
+                        currency: row.currency.unwrap_or_default(),
+                        fee: row.fee,
+                        tax: row.tax,
+                        amount: row.amount,
+                        comment: row.comment,
+                        description: row.description,
+                        payee: row.payee,
+                        account_id: Some("schwab".to_string()),
+                        account_name: None,
+                        symbol_name: row.symbol_name,
+                        exchange_mic: asset.map(|_| "XNYS".to_string()),
+                        quote_ccy: asset.map(|_| "USD".to_string()),
+                        instrument_type: row
+                            .instrument_type
+                            .or_else(|| asset.map(|_| "EQUITY".to_string())),
+                        quote_mode: row.quote_mode,
+                        provider_id: row.provider_id,
+                        provider_symbol: row.provider_symbol,
+                        errors: None,
+                        warnings: None,
+                        duplicate_of_id: None,
+                        duplicate_of_line_number: None,
+                        is_draft: false,
+                        is_valid: true,
+                        line_number: row.line_number,
+                        fx_rate: row.fx_rate,
+                        subtype: row.subtype,
+                        asset_id: asset.map(str::to_string),
+                        isin: row.isin,
+                        force_import: false,
+                        is_external: row.is_external,
+                        source_group_id: None,
+                        charges: None,
+                        source_record_id: None,
+                        metadata: None,
+                    }
+                })
+                .collect()
+        }
+
+        struct Harness {
+            service: ActivityService,
+            repository: Arc<MockActivityRepository>,
+        }
+
+        fn harness() -> Harness {
+            let account_service = Arc::new(MockAccountService::new());
+            account_service.add_account(create_test_account("schwab", "USD"));
+            let asset_service = Arc::new(MockAssetService::new());
+            for (id, symbol) in [("asset-smpl", "SMPL"), ("asset-exmp", "EXMP")] {
+                asset_service.add_asset(create_test_asset_with_instrument(
+                    id,
+                    symbol,
+                    Some("XNYS"),
+                    Some(InstrumentType::Equity),
+                    "USD",
+                ));
+            }
+            let repository = Arc::new(MockActivityRepository::new());
+            let service = ActivityService::new(
+                repository.clone(),
+                account_service,
+                asset_service,
+                Arc::new(MockFxService::new()),
+                Arc::new(MockQuoteService),
+            );
+            Harness {
+                service,
+                repository,
+            }
+        }
+
+        impl Harness {
+            async fn import(&self, rows: Vec<ActivityImport>) -> ImportActivitiesSummary {
+                let result = self
+                    .service
+                    .import_activities(rows)
+                    .await
+                    .expect("import runs");
+                let errors: Vec<_> = result
+                    .activities
+                    .iter()
+                    .filter_map(|activity| activity.errors.as_ref())
+                    .collect();
+                assert!(errors.is_empty(), "rows in error: {errors:?}");
+                result.summary
+            }
+        }
+
+        /// Importer, the same file again, then a later file that overlaps it:
+        /// nothing already imported comes in again. Date-only rows are keyed
+        /// by the user's local midnight, so the run is repeated west and east
+        /// of UTC, where a UTC-only run would pass trivially.
+        async fn reimports_nothing_already_imported(timezone: &str) {
+            let earlier = fixture("history-overlap-a.csv");
+            let later = fixture("history-overlap-b.csv");
+            let harness = harness();
+
+            // Two identical buys on one day share a duplicate key, so review
+            // flags the second; the user keeps it, as the wizard allows.
+            let first = harness.import(interpret(&earlier, timezone)).await;
+            assert_eq!((first.imported, first.duplicates), (6, 1), "{timezone}");
+            let harness = self::harness();
+            let mut rows = interpret(&earlier, timezone);
+            rows[1].force_import = true;
+            let first = harness.import(rows).await;
+            assert_eq!(
+                (first.imported, first.duplicates),
+                (7, 0),
+                "{timezone}: every row, the kept buy included"
+            );
+
+            let again = harness.import(interpret(&earlier, timezone)).await;
+            assert_eq!((again.imported, again.duplicates), (0, 7), "{timezone}");
+
+            let overlap = harness.import(interpret(&later, timezone)).await;
+            assert_eq!(
+                (overlap.imported, overlap.duplicates),
+                (2, 4),
+                "{timezone}: only March's rows are new"
+            );
+            assert_eq!(
+                harness.repository.get_activities().expect("stored").len(),
+                9,
+                "{timezone}"
+            );
+        }
+
+        #[tokio::test]
+        async fn reimport_and_overlap_toronto() {
+            reimports_nothing_already_imported("America/Toronto").await;
+        }
+
+        #[tokio::test]
+        async fn reimport_and_overlap_berlin() {
+            reimports_nothing_already_imported("Europe/Berlin").await;
+        }
+    }
+
+    // ── The source's statement text (activities.description) ──────────────
+
+    fn statement_row(
+        line: i32,
+        description: Option<&str>,
+        comment: Option<&str>,
+    ) -> ActivityImport {
+        ActivityImport {
+            payee: None,
+            description: description.map(str::to_string),
+            id: None,
+            date: "2024-03-02".to_string(),
+            symbol: String::new(),
+            activity_type: "WITHDRAWAL".to_string(),
+            quantity: None,
+            unit_price: None,
+            currency: "GBP".to_string(),
+            fee: None,
+            tax: None,
+            amount: Some(dec!(12.40)),
+            comment: comment.map(str::to_string),
+            account_id: Some("acc-1".to_string()),
+            account_name: None,
+            symbol_name: None,
+            exchange_mic: None,
+            quote_ccy: None,
+            instrument_type: None,
+            quote_mode: None,
+            provider_id: None,
+            provider_symbol: None,
+            errors: None,
+            warnings: None,
+            duplicate_of_id: None,
+            duplicate_of_line_number: None,
+            is_draft: false,
+            is_valid: true,
+            line_number: Some(line),
+            fx_rate: None,
+            subtype: None,
+            asset_id: None,
+            isin: None,
+            force_import: false,
+            is_external: Some(true),
+            source_group_id: None,
+            charges: None,
+            source_record_id: None,
+            metadata: None,
+        }
+    }
+
+    fn statement_service() -> (ActivityService, Arc<MockActivityRepository>) {
+        let account_service = Arc::new(MockAccountService::new());
+        account_service.add_account(create_test_account("acc-1", "GBP"));
+        let activity_repository = Arc::new(MockActivityRepository::new());
+        let service = ActivityService::new(
+            activity_repository.clone(),
+            account_service,
+            Arc::new(MockAssetService::new()),
+            Arc::new(MockFxService::new()),
+            Arc::new(MockQuoteService),
+        );
+        (service, activity_repository)
+    }
+
+    fn stored_rows(repository: &MockActivityRepository) -> Vec<Activity> {
+        repository.activities.lock().unwrap().clone()
+    }
+
+    /// A row stored before its source sent payees is still found when the
+    /// source sends the same row again with a payee: on create, in the import
+    /// check and on import.
+    #[tokio::test]
+    async fn a_row_sent_again_with_a_payee_is_a_duplicate() {
+        let (service, repository) = statement_service();
+        let notes = "BEAN CAFE ANYTOWN IL REF-0001";
+        let row = |payee: Option<&str>, description: Option<&str>| NewActivity {
+            payee: payee.map(str::to_string),
+            description: description.map(str::to_string),
+            id: None,
+            account_id: "acc-1".to_string(),
+            asset: None,
+            activity_type: "WITHDRAWAL".to_string(),
+            subtype: None,
+            activity_date: "2024-03-02".to_string(),
+            quantity: None,
+            unit_price: None,
+            currency: "GBP".to_string(),
+            fee: None,
+            tax: None,
+            amount: Some(dec!(12.34)),
+            status: None,
+            notes: Some(notes.to_string()),
+            fx_rate: None,
+            metadata: None,
+            needs_review: None,
+            source_system: None,
+            source_record_id: None,
+            source_group_id: None,
+            idempotency_key: None,
+            import_run_id: None,
+        };
+        service
+            .create_activity(row(None, None))
+            .await
+            .expect("first create");
+
+        for (payee, description) in [
+            (None, None),
+            (None, Some(notes)),
+            (Some("Bean Cafe"), None),
+            (Some("Bean Cafe"), Some(notes)),
+        ] {
+            assert!(
+                service
+                    .create_activity(row(payee, description))
+                    .await
+                    .is_err(),
+                "{payee:?} {description:?}"
+            );
+        }
+        assert_eq!(stored_rows(&repository).len(), 1);
+
+        // A source that starts sending record IDs with its payees.
+        let mut with_record_id = row(Some("Bean Cafe"), None);
+        with_record_id.source_record_id = Some("statement-ref-1".to_string());
+        assert!(service.create_activity(with_record_id).await.is_err());
+        assert_eq!(stored_rows(&repository).len(), 1);
+
+        let mut with_payee = statement_row(1, None, Some(notes));
+        with_payee.amount = Some(dec!(12.34));
+        with_payee.payee = Some("Bean Cafe".to_string());
+        let checked = service
+            .check_activities_import(vec![with_payee.clone()])
+            .await
+            .expect("check");
+        assert!(checked[0].duplicate_of_id.is_some());
+        let result = service
+            .import_activities(vec![with_payee])
+            .await
+            .expect("import");
+        assert_eq!(result.summary.imported, 0);
+        assert_eq!(stored_rows(&repository).len(), 1);
+
+        // Another amount is another activity.
+        let mut other = row(Some("Bean Cafe"), None);
+        other.amount = Some(dec!(12.35));
+        service.create_activity(other).await.expect("other amount");
+
+        // A source that sent record IDs before it sent payees.
+        let mut by_id = row(None, None);
+        by_id.amount = Some(dec!(20));
+        by_id.source_record_id = Some("statement-ref-2".to_string());
+        service
+            .create_activity(by_id.clone())
+            .await
+            .expect("with record ID");
+        by_id.payee = Some("Bean Cafe".to_string());
+        assert!(service.create_activity(by_id).await.is_err());
+    }
+
+    #[tokio::test]
+    async fn a_description_only_import_stores_the_text_as_the_description() {
+        let (service, repository) = statement_service();
+
+        let result = service
+            .import_activities(vec![statement_row(1, Some("CARD TESCO STORES 3021"), None)])
+            .await
+            .expect("import");
+
+        assert_eq!(result.summary.imported, 1);
+        let stored = stored_rows(&repository);
+        assert_eq!(stored.len(), 1);
+        assert_eq!(
+            stored[0].description.as_deref(),
+            Some("CARD TESCO STORES 3021")
+        );
+        assert_eq!(
+            stored[0].notes, None,
+            "the description is not copied into notes"
+        );
+        assert_eq!(stored[0].source_system.as_deref(), Some("CSV"));
+    }
+
+    #[tokio::test]
+    async fn a_notes_column_fills_notes_apart_from_the_description() {
+        let (service, repository) = statement_service();
+
+        service
+            .import_activities(vec![statement_row(
+                1,
+                Some("CARD TESCO STORES 3021"),
+                Some("Weekly shop"),
+            )])
+            .await
+            .expect("import");
+
+        let stored = stored_rows(&repository);
+        assert_eq!(
+            stored[0].description.as_deref(),
+            Some("CARD TESCO STORES 3021")
+        );
+        assert_eq!(stored[0].notes.as_deref(), Some("Weekly shop"));
+    }
+
+    #[tokio::test]
+    async fn a_blank_description_is_stored_as_none() {
+        let (service, repository) = statement_service();
+
+        service
+            .import_activities(vec![statement_row(1, Some("   "), Some("Weekly shop"))])
+            .await
+            .expect("import");
+
+        assert_eq!(stored_rows(&repository)[0].description, None);
+    }
+
+    /// Before the description had its own field, CSV imports sent the
+    /// statement text as the comment and hashed it into the key. The same
+    /// text sent as the description must hash to the same key, so a statement
+    /// imported before the change is a duplicate when imported again.
+    #[tokio::test]
+    async fn reimporting_a_statement_imported_before_the_change_finds_duplicates() {
+        let (service, repository) = statement_service();
+        // The import as it ran before: the statement text arrived as the comment.
+        service
+            .import_activities(vec![
+                statement_row(1, None, Some("CARD TESCO STORES 3021")),
+                statement_row(2, None, Some("DD  BRITISH   GAS")),
+            ])
+            .await
+            .expect("first import");
+        let before = stored_rows(&repository);
+        assert_eq!(before.len(), 2);
+        assert!(before.iter().all(|row| row.description.is_none()));
+
+        // The same file now maps that column to the description.
+        let rows = vec![
+            statement_row(1, Some("CARD TESCO STORES 3021"), None),
+            // Whitespace is normalized before hashing, as before.
+            statement_row(2, Some("DD BRITISH GAS"), None),
+        ];
+        let checked = service
+            .check_activities_import(rows.clone())
+            .await
+            .expect("check");
+        for row in &checked {
+            assert!(
+                row.duplicate_of_id.is_some(),
+                "line {:?} should be a duplicate",
+                row.line_number
+            );
+        }
+        let result = service
+            .import_activities(rows)
+            .await
+            .expect("second import");
+        assert_eq!(result.summary.imported, 0);
+        assert_eq!(stored_rows(&repository).len(), 2, "nothing imported twice");
+
+        // After the migration copies the notes into the description, the
+        // stored row's own key is unchanged.
+        for mut row in before {
+            let key = row.idempotency_key.clone();
+            row.description = row.notes.clone();
+            assert_eq!(
+                Some(crate::activities::compute_activity_idempotency_key(
+                    &row, None
+                )),
+                key
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn a_description_row_keeps_its_key_when_the_note_differs() {
+        let (service, repository) = statement_service();
+        service
+            .import_activities(vec![statement_row(1, Some("CARD TESCO STORES 3021"), None)])
+            .await
+            .expect("first import");
+        let mut stored = stored_rows(&repository).remove(0);
+        let key = stored.idempotency_key.clone();
+        stored.notes = Some("Weekly shop".to_string());
+
+        assert_eq!(
+            Some(crate::activities::compute_activity_idempotency_key(
+                &stored, None
+            )),
+            key
+        );
+    }
+
+    fn description_edit(stored: &Activity, description: &str) -> ActivityUpdate {
+        serde_json::from_value(serde_json::json!({
+            "id": stored.id,
+            "accountId": stored.account_id,
+            "activityType": stored.activity_type,
+            "activityDate": stored.activity_date.to_rfc3339(),
+            "currency": stored.currency,
+            "description": description,
+        }))
+        .expect("update")
+    }
+
+    /// The user's description wins over the bank file's: importing the file
+    /// again finds the row by its stored key, adds nothing and keeps the edit.
+    #[tokio::test]
+    async fn reimporting_a_bank_file_after_a_description_edit_changes_nothing() {
+        for edited in ["Tesco", ""] {
+            let (service, repository) = statement_service();
+            let rows = vec![statement_row(1, Some("CARD TESCO STORES 3021"), None)];
+            service
+                .import_activities(rows.clone())
+                .await
+                .expect("first import");
+            let before = stored_rows(&repository).remove(0);
+            service
+                .update_activity(description_edit(&before, edited))
+                .await
+                .expect("edit description");
+
+            reimport_finds_no_new_rows(&service, rows).await;
+            let stored = stored_rows(&repository);
+            assert_eq!(stored.len(), 1);
+            assert_eq!(stored[0].description.as_deref().unwrap_or_default(), edited);
+            assert_eq!(stored[0].idempotency_key, before.idempotency_key);
+        }
+    }
+
+    /// Omitting the description keeps it; null and blank clear it. A null is
+    /// never produced by serializing an update that leaves it out.
+    #[test]
+    fn a_description_patch_tells_omitted_from_cleared() {
+        let parse = |patch: serde_json::Value| {
+            let mut update = serde_json::json!({
+                "id": "a", "accountId": "acc-1", "activityType": "DEPOSIT",
+                "activityDate": "2024-03-02", "currency": "GBP",
+            });
+            for (key, value) in patch.as_object().unwrap() {
+                update[key] = value.clone();
+            }
+            serde_json::from_value::<ActivityUpdate>(update).expect("update")
+        };
+        let omitted = parse(serde_json::json!({}));
+        assert_eq!(omitted.description, None);
+        assert!(serde_json::to_value(&omitted)
+            .unwrap()
+            .get("description")
+            .is_none());
+        for cleared in [serde_json::json!(null), serde_json::json!("")] {
+            let update = parse(serde_json::json!({ "description": cleared }));
+            assert_eq!(update.description.as_deref(), Some(""));
+        }
+    }
+
+    /// A linked transfer's legs may each hold their own bank's text: a new
+    /// pair starts with the form's on both, and an edit reaches one leg only.
+    #[tokio::test]
+    async fn a_description_edit_of_one_transfer_leg_leaves_the_other() {
+        let (service, repository) = statement_service();
+        let mut request: InternalTransferPairRequest = serde_json::from_value(serde_json::json!({
+            "fromAccountId": "acc-1", "toAccountId": "acc-1",
+            "activityDate": "2026-06-03T20:20:00Z",
+            "sourceAmount": "100", "destinationAmount": "120",
+            "sourceCurrency": "GBP", "destinationCurrency": "EUR",
+            "description": "Exchange",
+        }))
+        .expect("request");
+        let pair = service
+            .save_internal_transfer_pair(request.clone())
+            .await
+            .expect("create pair");
+        let texts = || {
+            [&pair.transfer_out.id, &pair.transfer_in.id].map(|id| {
+                stored_rows(&repository)
+                    .into_iter()
+                    .find(|row| &row.id == id)
+                    .expect("leg")
+                    .description
+                    .unwrap_or_default()
+            })
+        };
+        assert_eq!(texts(), ["Exchange", "Exchange"]);
+
+        request.transfer_out_id = Some(pair.transfer_out.id.clone());
+        request.transfer_in_id = Some(pair.transfer_in.id.clone());
+        request.edited_activity_id = Some(pair.transfer_in.id.clone());
+        request.description = Some("FX IN".to_string());
+        service
+            .save_internal_transfer_pair(request)
+            .await
+            .expect("edit pair");
+        assert_eq!(texts(), ["Exchange", "FX IN"]);
+
+        service
+            .update_activity(description_edit(&pair.transfer_out, "FX OUT"))
+            .await
+            .expect("edit one leg");
+        assert_eq!(texts(), ["FX OUT", "FX IN"]);
+    }
+
+    /// A payee name too long to store is an error on its row in the check, and
+    /// an import that still sends the row stores nothing. The limit counts
+    /// characters, not bytes, without the spaces around the name.
+    #[tokio::test]
+    async fn an_import_rejects_a_payee_name_that_is_too_long() {
+        let (service, repository, _) = qa_import_service("USD", Vec::new());
+        let row = |payee: String| ActivityImport {
+            payee: Some(payee),
+            amount: Some(dec!(12.40)),
+            ..qa_import_row("qa-acc", "WITHDRAWAL", "USD")
+        };
+        let rows = || {
+            vec![
+                row(format!("  {}  ", "é".repeat(MAX_PAYEE_NAME_CHARS))),
+                row("é".repeat(MAX_PAYEE_NAME_CHARS + 1)),
+            ]
+        };
+        let has_payee_error = |row: &ActivityImport| {
+            row.errors
+                .as_ref()
+                .is_some_and(|errors| errors.contains_key("payee"))
+        };
+
+        let checked = service.check_activities_import(rows()).await.unwrap();
+        assert!(checked[0].is_valid && !has_payee_error(&checked[0]));
+        assert!(!checked[1].is_valid && has_payee_error(&checked[1]));
+
+        let result = service.import_activities(rows()).await.unwrap();
+        assert!(!result.summary.success);
+        assert!(has_payee_error(&result.activities[1]));
+        assert!(repository.get_activities().unwrap().is_empty());
+    }
+
+    // ── Imports keyed by their notes before descriptions existed ──────────
+
+    /// Imports a file the way the app did before descriptions: the mapper
+    /// sent the first text column it picked as the comment.
+    async fn import_before_description(
+        service: &ActivityService,
+        repository: &MockActivityRepository,
+        rows: Vec<ActivityImport>,
+    ) {
+        let result = service.import_activities(rows).await.expect("old import");
+        assert!(result.summary.success);
+        repository.apply_description_migration();
+    }
+
+    async fn reimport_finds_no_new_rows(service: &ActivityService, rows: Vec<ActivityImport>) {
+        let checked = service
+            .check_activities_import(rows.clone())
+            .await
+            .expect("check");
+        for row in &checked {
+            assert!(
+                row.duplicate_of_id.is_some(),
+                "line {:?} should match its earlier import",
+                row.line_number
+            );
+        }
+        let result = service.import_activities(rows).await.expect("re-import");
+        assert_eq!(result.summary.imported, 0);
+    }
+
+    /// A file with its notes column before its description column: the old
+    /// mapper picked the notes column and hashed it. Imported again now, the
+    /// rows key on the description, and match through their notes.
+    #[tokio::test]
+    async fn a_notes_column_before_the_description_column_is_not_imported_twice() {
+        let (service, repository) = statement_service();
+        // Old mapping: Notes was the comment, Description was not mapped.
+        import_before_description(
+            &service,
+            &repository,
+            vec![
+                statement_row(1, None, Some("Weekly shop")),
+                statement_row(2, None, Some("Gas bill")),
+            ],
+        )
+        .await;
+
+        let mut gas = statement_row(2, Some("DD BRITISH GAS"), Some("Gas bill"));
+        gas.amount = Some(dec!(12.40));
+        reimport_finds_no_new_rows(
+            &service,
+            vec![
+                statement_row(1, Some("CARD TESCO STORES 3021"), Some("Weekly shop")),
+                gas,
+            ],
+        )
+        .await;
+        assert_eq!(stored_rows(&repository).len(), 2);
+    }
+
+    /// The same file is still found after the migration's copy of the note is
+    /// edited or cleared: the stored key proves the imported text.
+    #[tokio::test]
+    async fn the_notes_hint_survives_a_description_edit() {
+        for edited in [Some("Tesco"), None] {
+            let (service, repository) = statement_service();
+            import_before_description(
+                &service,
+                &repository,
+                vec![statement_row(1, None, Some("Weekly shop"))],
+            )
+            .await;
+            {
+                let mut stored = repository.activities.lock().unwrap();
+                stored[0].description = edited.map(str::to_string);
+                stored[0].notes = Some("Edited note".to_string());
+            }
+
+            reimport_finds_no_new_rows(
+                &service,
+                vec![statement_row(
+                    1,
+                    Some("CARD TESCO STORES 3021"),
+                    Some("Weekly shop"),
+                )],
+            )
+            .await;
+            assert_eq!(stored_rows(&repository).len(), 1);
+        }
+    }
+
+    /// A column named exactly "Comment" was reserved for the comment field
+    /// whatever its place; now it is the notes and Description the text.
+    #[tokio::test]
+    async fn a_column_named_comment_is_not_imported_twice() {
+        let (service, repository) = statement_service();
+        import_before_description(
+            &service,
+            &repository,
+            vec![statement_row(1, None, Some("reimbursable"))],
+        )
+        .await;
+
+        reimport_finds_no_new_rows(
+            &service,
+            vec![statement_row(
+                1,
+                Some("FPI ACME LTD SALARY"),
+                Some("reimbursable"),
+            )],
+        )
+        .await;
+    }
+
+    /// A file whose only text column is "comment", as the app's own older
+    /// exports were: the text is now read as the note, and keeps its key.
+    #[tokio::test]
+    async fn a_file_with_only_a_comment_column_is_not_imported_twice() {
+        let (service, repository) = statement_service();
+        let rows = vec![statement_row(1, None, Some("CARD TESCO STORES 3021"))];
+        import_before_description(&service, &repository, rows.clone()).await;
+
+        reimport_finds_no_new_rows(&service, rows).await;
+        assert_eq!(stored_rows(&repository).len(), 1);
+    }
+
+    /// One stored row absorbs one incoming row, the first in file order; a
+    /// second row on the same day with the same amount and notes imports.
+    #[tokio::test]
+    async fn a_legacy_row_absorbs_only_the_first_matching_row() {
+        let (service, repository) = statement_service();
+        import_before_description(
+            &service,
+            &repository,
+            vec![statement_row(1, None, Some("Coffee"))],
+        )
+        .await;
+        let stored_id = stored_rows(&repository)[0].id.clone();
+
+        let rows = vec![
+            statement_row(1, Some("CARD PRET 1001"), Some("Coffee")),
+            statement_row(2, Some("CARD PRET 1002"), Some("Coffee")),
+        ];
+        let checked = service
+            .check_activities_import(rows.clone())
+            .await
+            .expect("check");
+        assert_eq!(
+            checked[0].duplicate_of_id.as_deref(),
+            Some(stored_id.as_str())
+        );
+        assert_eq!(checked[1].duplicate_of_id, None);
+        assert_eq!(checked[1].duplicate_of_line_number, None);
+
+        let result = service.import_activities(rows).await.expect("re-import");
+        assert_eq!(result.summary.imported, 1);
+        let stored = stored_rows(&repository);
+        assert_eq!(stored.len(), 2);
+        assert_eq!(stored[1].description.as_deref(), Some("CARD PRET 1002"));
+    }
+
+    /// An exact match reserves its stored row before any hint is tried, even
+    /// when the hinted row comes first in the file.
+    #[tokio::test]
+    async fn an_exact_match_reserves_its_row_before_a_hint() {
+        let (service, repository) = statement_service();
+        import_before_description(
+            &service,
+            &repository,
+            vec![statement_row(1, None, Some("Coffee"))],
+        )
+        .await;
+        let stored_id = stored_rows(&repository)[0].id.clone();
+
+        let rows = vec![
+            // Would match through its notes.
+            statement_row(1, Some("CARD PRET 1001"), Some("Coffee")),
+            // Matches exactly: its description is the old key's text.
+            statement_row(2, Some("Coffee"), None),
+        ];
+        let checked = service
+            .check_activities_import(rows.clone())
+            .await
+            .expect("check");
+        assert_eq!(checked[0].duplicate_of_id, None);
+        assert_eq!(
+            checked[1].duplicate_of_id.as_deref(),
+            Some(stored_id.as_str())
+        );
+        let result = service.import_activities(rows).await.expect("re-import");
+        assert_eq!(result.summary.imported, 1);
+    }
+
+    /// A row imported since descriptions exist is never matched through
+    /// notes, even when another row's notes equal its description.
+    #[tokio::test]
+    async fn a_row_imported_after_the_change_is_never_treated_as_legacy() {
+        let (service, repository) = statement_service();
+        repository.apply_description_migration();
+        service
+            .import_activities(vec![statement_row(1, Some("Coffee"), None)])
+            .await
+            .expect("new import");
+
+        let rows = vec![statement_row(1, Some("CARD PRET 1001"), Some("Coffee"))];
+        let checked = service
+            .check_activities_import(rows.clone())
+            .await
+            .expect("check");
+        assert_eq!(checked[0].duplicate_of_id, None);
+        let result = service
+            .import_activities(rows)
+            .await
+            .expect("second import");
+        assert_eq!(result.summary.imported, 1);
+    }
+
+    /// A manual activity with the same values and note is not an import, so
+    /// it is never matched through notes.
+    #[tokio::test]
+    async fn a_manual_activity_is_never_treated_as_legacy() {
+        let (service, repository) = statement_service();
+        import_before_description(
+            &service,
+            &repository,
+            vec![statement_row(1, None, Some("Coffee"))],
+        )
+        .await;
+        for row in repository.activities.lock().unwrap().iter_mut() {
+            row.source_system = Some("MANUAL".to_string());
+        }
+
+        let rows = vec![statement_row(1, Some("CARD PRET 1001"), Some("Coffee"))];
+        let checked = service.check_activities_import(rows).await.expect("check");
+        assert_eq!(checked[0].duplicate_of_id, None);
+    }
+
+    /// The notes hint composes with the other variants: an old trade keyed
+    /// with its note and without final cash is found, also by a row that
+    /// now carries a source ID its earlier import did not have, and only
+    /// while the stored row still holds the same values.
+    #[tokio::test]
+    async fn the_notes_hint_composes_with_final_cash_and_source_id_variants() {
+        for (with_source_id, edited) in [(false, false), (true, false), (false, true)] {
+            let (service, repository, mut import) = legacy_trade_import_fixture("BUY");
+            {
+                let mut stored = repository.activities.lock().unwrap();
+                stored[0].source_system = Some("CSV".to_string());
+                stored[0].notes = Some("Old note".to_string());
+                stored[0].amount = None;
+                stored[0].idempotency_key = Some(
+                    crate::activities::compute_activity_idempotency_key(&stored[0], None),
+                );
+                stored[0].amount = Some(dec!(105));
+                if edited {
+                    stored[0].unit_price = Some(dec!(16));
+                }
+            }
+            repository.apply_description_migration();
+            import.description = Some("BOUGHT 7 CUSTOM @ 15".to_string());
+            import.comment = Some("Old note".to_string());
+            if with_source_id {
+                import.source_record_id = Some("statement-ref-1".to_string());
+            }
+
+            let checked = service
+                .check_activities_import(vec![import.clone()])
+                .await
+                .unwrap();
+            let expected = (!edited).then_some("legacy-trade");
+            assert_eq!(
+                checked[0].duplicate_of_id.as_deref(),
+                expected,
+                "source id {with_source_id}, edited {edited}"
+            );
+            let result = service.import_activities(vec![import]).await.unwrap();
+            assert_eq!(result.summary.imported, u32::from(edited));
+        }
+    }
+
+    /// A blank cell in a mapped notes column: the old import keyed the row
+    /// with no text at all.
+    #[tokio::test]
+    async fn a_blank_note_before_the_description_is_not_imported_twice() {
+        let (service, repository) = statement_service();
+        import_before_description(
+            &service,
+            &repository,
+            vec![statement_row(1, None, Some(""))],
+        )
+        .await;
+
+        reimport_finds_no_new_rows(
+            &service,
+            vec![statement_row(1, Some("CARD TESCO STORES 3021"), Some(""))],
+        )
+        .await;
+    }
+
+    /// A trade file without an amount column: the old key had no cash, while
+    /// the stored trade holds the cash derived at import. It is found while
+    /// the stored values are unchanged, and not once its price was edited.
+    #[tokio::test]
+    async fn the_notes_hint_finds_an_old_trade_imported_without_an_amount() {
+        for edited in [false, true] {
+            let (service, repository, mut import) = legacy_trade_import_fixture("BUY");
+            {
+                let mut stored = repository.activities.lock().unwrap();
+                stored[0].source_system = Some("CSV".to_string());
+                stored[0].notes = Some("Old note".to_string());
+                stored[0].amount = None;
+                stored[0].idempotency_key = Some(
+                    crate::activities::compute_activity_idempotency_key(&stored[0], None),
+                );
+                stored[0].amount = Some(dec!(105));
+                if edited {
+                    stored[0].unit_price = Some(dec!(16));
+                }
+            }
+            repository.apply_description_migration();
+            import.amount = None;
+            import.description = Some("BOUGHT 7 CUSTOM @ 15".to_string());
+            import.comment = Some("Old note".to_string());
+
+            let checked = service
+                .check_activities_import(vec![import.clone()])
+                .await
+                .unwrap();
+            assert_eq!(
+                checked[0].duplicate_of_id.as_deref(),
+                (!edited).then_some("legacy-trade"),
+                "edited {edited}"
+            );
+            let result = service.import_activities(vec![import]).await.unwrap();
+            assert_eq!(
+                result.summary.imported,
+                u32::from(edited),
+                "edited {edited}"
+            );
+        }
+    }
+
+    /// Wealthfolio's export carries the description and the current note in
+    /// their own columns. After the user edits the note, importing the export
+    /// again finds every row and changes no text. An edited description has
+    /// no such guarantee: the export then carries text the stored key does
+    /// not hash, so its row may import again, as with edited notes before.
+    #[tokio::test]
+    async fn reimporting_an_export_after_a_note_edit_adds_no_duplicate() {
+        let (service, repository) = statement_service();
+        service
+            .import_activities(vec![statement_row(1, Some("CARD TESCO STORES 3021"), None)])
+            .await
+            .expect("first import");
+        repository.activities.lock().unwrap()[0].notes = Some("Weekly shop".to_string());
+
+        // The export's description and comment columns, mapped back.
+        reimport_finds_no_new_rows(
+            &service,
+            vec![statement_row(
+                1,
+                Some("CARD TESCO STORES 3021"),
+                Some("Weekly shop"),
+            )],
+        )
+        .await;
+        let stored = stored_rows(&repository);
+        assert_eq!(stored.len(), 1);
+        assert_eq!(
+            stored[0].description.as_deref(),
+            Some("CARD TESCO STORES 3021")
+        );
+        assert_eq!(stored[0].notes.as_deref(), Some("Weekly shop"));
+    }
+
+    /// A file with Description before Notes: the old mapper hashed the
+    /// description column, blank on this row, while the row now keys on its
+    /// note. It matches through a key with no text.
+    #[tokio::test]
+    async fn a_blank_description_before_a_note_is_not_imported_twice() {
+        let (service, repository) = statement_service();
+        import_before_description(
+            &service,
+            &repository,
+            vec![statement_row(1, None, Some(""))],
+        )
+        .await;
+
+        reimport_finds_no_new_rows(
+            &service,
+            vec![statement_row(1, Some(""), Some("Weekly shop"))],
+        )
+        .await;
+        let stored = stored_rows(&repository);
+        assert_eq!(stored.len(), 1);
+    }
+
+    /// An old trade keyed by its symbol, before its asset existed: the hint
+    /// finds it under the symbol key when the row resolves to the asset the
+    /// stored trade holds, and not when the stored trade holds another.
+    #[tokio::test]
+    async fn the_notes_hint_finds_a_symbol_keyed_trade_of_the_same_asset_only() {
+        for stored_asset in ["asset-custom", "asset-other"] {
+            let (service, repository, mut import) = legacy_trade_import_fixture("BUY");
+            {
+                let mut stored = repository.activities.lock().unwrap();
+                stored[0].source_system = Some("CSV".to_string());
+                stored[0].notes = Some("Old note".to_string());
+                stored[0].asset_id = Some(stored_asset.to_string());
+                stored[0].idempotency_key = Some(crate::activities::compute_idempotency_key(
+                    "acc-1",
+                    &crate::activities::idempotency_activity_type("BUY", None, None),
+                    &stored[0].activity_date,
+                    Some("CUSTOM"),
+                    Some(dec!(7)),
+                    Some(dec!(15)),
+                    Some(dec!(105)),
+                    None,
+                    "EUR",
+                    None,
+                    Some("Old note"),
+                ));
+            }
+            repository.apply_description_migration();
+            import.description = Some("BOUGHT 7 CUSTOM @ 15".to_string());
+            import.comment = Some("Old note".to_string());
+
+            let checked = service
+                .check_activities_import(vec![import.clone()])
+                .await
+                .unwrap();
+            let same_asset = stored_asset == "asset-custom";
+            assert_eq!(
+                checked[0].duplicate_of_id.as_deref(),
+                same_asset.then_some("legacy-trade"),
+                "stored asset {stored_asset}"
+            );
+            let result = service.import_activities(vec![import]).await.unwrap();
+            assert_eq!(result.summary.imported, u32::from(!same_asset));
+        }
+    }
+
+    // ── The source's payee name in duplicate keys ─────────────────────────
+
+    fn payee_row(
+        line: i32,
+        payee: Option<&str>,
+        description: Option<&str>,
+        comment: Option<&str>,
+    ) -> ActivityImport {
+        ActivityImport {
+            payee: payee.map(str::to_string),
+            ..statement_row(line, description, comment)
+        }
+    }
+
+    /// Two rows of one day, amount and description with different payees are
+    /// two transactions, in the check as in the import, and a later import
+    /// finds both, also after the user edits a note or a description.
+    #[tokio::test]
+    async fn rows_that_differ_only_by_payee_import_once_each() {
+        let (service, repository) = statement_service();
+        let rows = || {
+            vec![
+                payee_row(1, Some("Cafe Nero"), Some("CARD PAYMENT"), None),
+                payee_row(2, Some("Tesco"), Some("CARD PAYMENT"), None),
+                payee_row(3, None, Some("CARD PAYMENT"), None),
+                payee_row(4, Some("Tesco"), None, None),
+            ]
+        };
+        let checked = service.check_activities_import(rows()).await.unwrap();
+        assert!(checked
+            .iter()
+            .all(|row| row.duplicate_of_id.is_none() && row.duplicate_of_line_number.is_none()));
+        let result = service.import_activities(rows()).await.unwrap();
+        assert_eq!(result.summary.imported, 4);
+
+        for row in repository.activities.lock().unwrap().iter_mut() {
+            row.notes = Some("A note".to_string());
+            row.description = Some("Edited".to_string());
+        }
+        reimport_finds_no_new_rows(&service, rows()).await;
+        assert_eq!(stored_rows(&repository).len(), 4);
+    }
+
+    /// Importing Wealthfolio's own export after a note edit finds the row:
+    /// with a payee name, the note is not part of the key. After a description
+    /// edit the export carries text the stored key does not hash, so the row
+    /// imports again.
+    #[tokio::test]
+    async fn an_export_of_a_payee_row_is_found_after_a_note_edit_only() {
+        for (payee, description) in [
+            (Some("Cafe Nero"), None),
+            (Some("Cafe Nero"), Some("CARD 3021")),
+        ] {
+            let (service, _repository) = statement_service();
+            let import = |description, comment| vec![payee_row(1, payee, description, comment)];
+            service
+                .import_activities(import(description, None))
+                .await
+                .unwrap();
+            reimport_finds_no_new_rows(&service, import(description, Some("Lunch"))).await;
+
+            let edited = import(Some("My own text"), Some("Lunch"));
+            let checked = service
+                .check_activities_import(edited.clone())
+                .await
+                .unwrap();
+            assert_eq!(checked[0].duplicate_of_id, None);
+            let result = service.import_activities(edited).await.unwrap();
+            assert_eq!(result.summary.imported, 1);
+        }
+    }
+
+    /// An import before descriptions hashed one column of the file: its payee
+    /// column, its description column, its notes column, or a blank cell of
+    /// one of them. The same file with all its columns finds each of them.
+    #[tokio::test]
+    async fn a_file_with_a_payee_column_is_not_imported_twice() {
+        let (payee, description, note) = ("Cafe Nero", "CARD 3021", "Lunch");
+        for (hashed, row) in [
+            (payee, (Some(payee), Some(description), Some(note))),
+            (payee, (Some(payee), None, None)),
+            (description, (Some(payee), Some(description), Some(note))),
+            (note, (Some(payee), Some(description), Some(note))),
+            // A blank cell of the column it hashed.
+            ("", (Some(""), Some(description), None)),
+            ("", (Some(payee), Some(""), None)),
+            ("", (Some(payee), Some(description), Some(""))),
+            ("", (Some(""), Some(""), Some(note))),
+        ] {
+            let (service, repository) = statement_service();
+            import_before_description(
+                &service,
+                &repository,
+                vec![statement_row(1, None, Some(hashed))],
+            )
+            .await;
+            // Edits since do not hide it.
+            repository.activities.lock().unwrap()[0].description = Some("Edited".to_string());
+            let (payee, description, comment) = row;
+            reimport_finds_no_new_rows(&service, vec![payee_row(1, payee, description, comment)])
+                .await;
+            assert_eq!(stored_rows(&repository).len(), 1, "{hashed:?} {row:?}");
+        }
+    }
+
+    /// An old import kept one of two rows that shared a day, an amount and a
+    /// description. The first takes it; the one with the other payee imports.
+    #[tokio::test]
+    async fn a_legacy_row_absorbs_one_of_two_rows_that_differ_by_payee() {
+        let (service, repository) = statement_service();
+        import_before_description(
+            &service,
+            &repository,
+            vec![statement_row(1, None, Some("CARD PAYMENT"))],
+        )
+        .await;
+        let stored_id = stored_rows(&repository)[0].id.clone();
+        let rows = vec![
+            payee_row(1, Some("Cafe Nero"), Some("CARD PAYMENT"), None),
+            payee_row(2, Some("Tesco"), Some("CARD PAYMENT"), None),
+        ];
+        let checked = service.check_activities_import(rows.clone()).await.unwrap();
+        assert_eq!(checked[0].duplicate_of_id, Some(stored_id));
+        assert_eq!(checked[1].duplicate_of_id, None);
+        let result = service.import_activities(rows).await.unwrap();
+        assert_eq!(result.summary.imported, 1);
+    }
+
+    /// A row stored before its source sent payees is found when the source
+    /// sends it again with one. Each stored row takes one row of the file, so
+    /// a second payee's row with the same text and values still imports.
+    #[tokio::test]
+    async fn a_payee_row_matches_a_row_stored_before_its_source_sent_payees() {
+        let (service, repository) = statement_service();
+        repository.apply_description_migration();
+        service
+            .import_activities(vec![statement_row(1, Some("CARD PAYMENT"), None)])
+            .await
+            .unwrap();
+        let result = service
+            .import_activities(vec![
+                payee_row(1, Some("Tesco"), Some("CARD PAYMENT"), None),
+                payee_row(2, Some("Shell"), Some("CARD PAYMENT"), None),
+            ])
+            .await
+            .unwrap();
+        assert_eq!(result.summary.imported, 1);
+        assert_eq!(stored_rows(&repository).len(), 2);
+    }
+
+    /// A source that starts sending payees and record IDs at once still finds
+    /// the rows it sent before, keyed by their text and values alone.
+    #[tokio::test]
+    async fn a_row_sent_with_a_payee_and_a_record_id_matches_one_stored_without_both() {
+        let (service, repository) = statement_service();
+        repository.apply_description_migration();
+        service
+            .import_activities(vec![statement_row(1, Some("CARD PAYMENT"), None)])
+            .await
+            .unwrap();
+        let stored_id = stored_rows(&repository)[0].id.clone();
+        let mut row = payee_row(1, Some("Tesco"), Some("CARD PAYMENT"), None);
+        row.source_record_id = Some("statement-ref-1".to_string());
+
+        let checked = service
+            .check_activities_import(vec![row.clone()])
+            .await
+            .unwrap();
+        assert_eq!(checked[0].duplicate_of_id, Some(stored_id));
+        let result = service.import_activities(vec![row]).await.unwrap();
+        assert_eq!(result.summary.imported, 0);
+    }
+
+    /// An import stored before descriptions is found by both text hints: the
+    /// file's own notes, and a payee row's key without its payee. The weaker
+    /// payee hint runs last, so the first row in the file keeps the match, in
+    /// the check as in the import.
+    #[tokio::test]
+    async fn the_payee_hint_does_not_take_a_row_an_earlier_line_matches() {
+        let (service, repository) = statement_service();
+        import_before_description(
+            &service,
+            &repository,
+            vec![statement_row(1, None, Some("Weekly shop"))],
+        )
+        .await;
+        let stored_id = stored_rows(&repository)[0].id.clone();
+        let rows = vec![
+            statement_row(1, Some("CARD TESCO STORES 3021"), Some("Weekly shop")),
+            payee_row(2, Some("Tesco"), Some("Weekly shop"), None),
+        ];
+
+        let checked = service.check_activities_import(rows.clone()).await.unwrap();
+        assert_eq!(checked[0].duplicate_of_id, Some(stored_id.clone()));
+        assert_eq!(checked[1].duplicate_of_id, None);
+        let result = service.import_activities(rows).await.unwrap();
+        assert_eq!(result.summary.imported, 1);
+        assert_eq!(result.activities[0].duplicate_of_id, Some(stored_id));
+        assert_eq!(result.activities[1].duplicate_of_id, None);
+    }
+
+    /// The payee hint composes with the symbol key, missing final cash and
+    /// source ID variants, and still requires the stored values.
+    #[tokio::test]
+    async fn the_payee_hint_composes_with_the_other_variants() {
+        for (by_symbol, with_source_id, edited) in [
+            (false, false, false),
+            (true, false, false),
+            (false, true, false),
+            (true, true, false),
+            (false, false, true),
+        ] {
+            let (service, repository, mut import) = legacy_trade_import_fixture("BUY");
+            {
+                let mut stored = repository.activities.lock().unwrap();
+                let row = &mut stored[0];
+                row.source_system = Some("CSV".to_string());
+                row.notes = Some("Broker Ltd".to_string());
+                row.idempotency_key = Some(crate::activities::compute_idempotency_key(
+                    "acc-1",
+                    "BUY",
+                    &row.activity_date,
+                    Some(if by_symbol { "CUSTOM" } else { "asset-custom" }),
+                    Some(dec!(7)),
+                    Some(dec!(15)),
+                    None,
+                    None,
+                    "EUR",
+                    None,
+                    Some("Broker Ltd"),
+                ));
+                if edited {
+                    row.amount = Some(dec!(106));
+                }
+            }
+            repository.apply_description_migration();
+            import.payee = Some("Broker Ltd".to_string());
+            import.description = Some("BOUGHT 7 CUSTOM @ 15".to_string());
+            if with_source_id {
+                import.source_record_id = Some("statement-ref-1".to_string());
+            }
+
+            let case = format!("symbol {by_symbol}, source id {with_source_id}, edited {edited}");
+            let checked = service
+                .check_activities_import(vec![import.clone()])
+                .await
+                .unwrap();
+            assert_eq!(
+                checked[0].duplicate_of_id.as_deref(),
+                (!edited).then_some("legacy-trade"),
+                "{case}"
+            );
+            let result = service.import_activities(vec![import]).await.unwrap();
+            assert_eq!(result.summary.imported, u32::from(edited), "{case}");
+        }
+    }
+
+    /// A trade stored before its source sent payees, keyed by its description
+    /// before its cash was derived or by its symbol, is found by the payee
+    /// hint in that form too, once the stored asset and values agree.
+    #[tokio::test]
+    async fn the_payee_hint_reads_every_form_of_the_key() {
+        for (by_symbol, other_asset, edited) in [
+            (false, false, false),
+            (true, false, false),
+            (true, true, false),
+            (false, false, true),
+        ] {
+            let (service, repository, mut import) = legacy_trade_import_fixture("BUY");
+            {
+                let mut stored = repository.activities.lock().unwrap();
+                let row = &mut stored[0];
+                row.description = Some("BOUGHT 7 CUSTOM @ 15".to_string());
+                row.idempotency_key = Some(crate::activities::compute_idempotency_key(
+                    "acc-1",
+                    "BUY",
+                    &row.activity_date,
+                    Some(if by_symbol { "CUSTOM" } else { "asset-custom" }),
+                    Some(dec!(7)),
+                    Some(dec!(15)),
+                    // A symbol key from before the cash was derived is not
+                    // read for exact keys either.
+                    by_symbol.then_some(dec!(105)),
+                    None,
+                    "EUR",
+                    None,
+                    Some("BOUGHT 7 CUSTOM @ 15"),
+                ));
+                if other_asset {
+                    row.asset_id = Some("asset-other".to_string());
+                }
+                if edited {
+                    row.amount = Some(dec!(106));
+                }
+            }
+            import.payee = Some("Broker Ltd".to_string());
+            import.description = Some("BOUGHT 7 CUSTOM @ 15".to_string());
+
+            let case = format!("symbol {by_symbol}, other asset {other_asset}, edited {edited}");
+            let duplicate = !other_asset && !edited;
+            let checked = service
+                .check_activities_import(vec![import.clone()])
+                .await
+                .unwrap();
+            assert_eq!(
+                checked[0].duplicate_of_id.as_deref(),
+                duplicate.then_some("legacy-trade"),
+                "{case}"
+            );
+            let result = service.import_activities(vec![import]).await.unwrap();
+            assert_eq!(result.summary.imported, u32::from(!duplicate), "{case}");
+        }
+    }
+
+    /// A row that matches its own record ID does not also take, by its values,
+    /// the activity stored without one that a later payee row belongs to.
+    #[tokio::test]
+    async fn a_row_matched_by_its_record_id_leaves_its_values_match_free() {
+        let (service, repository) = statement_service();
+        let mut by_id = statement_row(1, Some("CARD PAYMENT"), None);
+        by_id.source_record_id = Some("statement-ref-1".to_string());
+        service
+            .import_activities(vec![by_id.clone()])
+            .await
+            .unwrap();
+        service
+            .import_activities(vec![statement_row(1, Some("CARD PAYMENT"), None)])
+            .await
+            .unwrap();
+        let stored = stored_rows(&repository);
+        assert_eq!(stored.len(), 2);
+        let without_id = stored
+            .iter()
+            .find(|row| row.source_record_id.is_none())
+            .unwrap()
+            .id
+            .clone();
+        let rows = vec![
+            by_id,
+            payee_row(2, Some("Tesco"), Some("CARD PAYMENT"), None),
+        ];
+
+        let checked = service.check_activities_import(rows.clone()).await.unwrap();
+        assert_eq!(checked[1].duplicate_of_id, Some(without_id));
+        let result = service.import_activities(rows).await.unwrap();
+        assert_eq!(result.summary.imported, 0);
+        assert_eq!(stored_rows(&repository).len(), 2);
+    }
+
+    /// A payee row imported over its match keeps its own key, so the next
+    /// import of both rows finds each one and adds nothing.
+    #[tokio::test]
+    async fn a_forced_payee_row_keeps_its_own_key() {
+        for second_copy in [false, true] {
+            let (service, repository) = statement_service();
+            repository.apply_description_migration();
+            service
+                .import_activities(vec![statement_row(1, Some("CARD PAYMENT"), None)])
+                .await
+                .unwrap();
+            let mut forced = payee_row(2, Some("Tesco"), Some("CARD PAYMENT"), None);
+            forced.force_import = true;
+            // Or a second copy of the row forced, after the first matched.
+            let rows = if second_copy {
+                vec![
+                    payee_row(1, Some("Tesco"), Some("CARD PAYMENT"), None),
+                    forced,
+                ]
+            } else {
+                vec![forced]
+            };
+            let result = service.import_activities(rows).await.unwrap();
+            assert_eq!(result.summary.imported, 1, "second copy {second_copy}");
+            assert!(stored_rows(&repository)
+                .iter()
+                .all(|row| row.idempotency_key.is_some()));
+
+            reimport_finds_no_new_rows(
+                &service,
+                vec![
+                    statement_row(1, Some("CARD PAYMENT"), None),
+                    payee_row(2, Some("Tesco"), Some("CARD PAYMENT"), None),
+                ],
+            )
+            .await;
+            assert_eq!(stored_rows(&repository).len(), 2);
+        }
+    }
+
+    /// A trade keyed with a payee name before its cash was derived is compared
+    /// with the name its source gave, which the activity does not hold.
+    #[tokio::test]
+    async fn a_trade_keyed_without_cash_matches_on_its_stored_payee_name() {
+        for (payee, duplicate) in [("Broker Ltd", true), ("Another Ltd", false)] {
+            let (service, repository, mut import) = legacy_trade_import_fixture("BUY");
+            {
+                let mut stored = repository.activities.lock().unwrap();
+                stored[0].amount = None;
+                stored[0].idempotency_key = Some(
+                    crate::activities::compute_activity_idempotency_key(&stored[0], Some(payee)),
+                );
+                stored[0].amount = Some(dec!(105));
+            }
+            repository
+                .imported_payees
+                .lock()
+                .unwrap()
+                .insert("legacy-trade".to_string(), payee.to_string());
+            import.payee = Some("Broker Ltd".to_string());
+            let checked = service
+                .check_activities_import(vec![import.clone()])
+                .await
+                .unwrap();
+            assert_eq!(checked[0].duplicate_of_id.is_some(), duplicate, "{payee}");
+            let result = service.import_activities(vec![import]).await.unwrap();
+            assert_eq!(result.summary.imported, u32::from(!duplicate), "{payee}");
+        }
+    }
+
+    /// A conversion whose label is in the payee column, which used to be the
+    /// comment, still links its two rows.
+    #[tokio::test]
+    async fn an_fx_label_in_the_payee_column_links_the_two_rows() {
+        let (service, repository) = statement_service();
+        let leg = |line, activity_type: &str, currency: &str, amount| ActivityImport {
+            activity_type: activity_type.to_string(),
+            currency: currency.to_string(),
+            amount: Some(amount),
+            is_external: Some(false),
+            ..payee_row(line, Some("Currency Exchange"), None, None)
+        };
+        let result = service
+            .import_activities(vec![
+                leg(1, "TRANSFER_IN", "EUR", dec!(11.60)),
+                leg(2, "TRANSFER_OUT", "GBP", dec!(10)),
+            ])
+            .await
+            .unwrap();
+        assert_eq!(result.summary.imported, 2);
+        let stored = stored_rows(&repository);
+        assert!(stored[0].source_group_id.is_some());
+        assert_eq!(stored[0].source_group_id, stored[1].source_group_id);
     }
 }

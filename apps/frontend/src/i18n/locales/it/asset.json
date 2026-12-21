@@ -12,7 +12,6 @@
     "more": "Altro"
   },
   "securities": {
-    "heading": "Titoli",
     "subtitle": "Esplora e gestisci i titoli disponibili nel tuo portafoglio.",
     "add_security": "Aggiungi titolo",
     "delete_title": "Elimina titolo",
@@ -64,12 +63,12 @@
       "symbol_required": "Il simbolo è obbligatorio",
       "symbol_max": "Il simbolo deve avere massimo 100 caratteri",
       "name_required": "Il nome è obbligatorio",
-      "name_max": "Il nome deve avere massimo 100 caratteri",
+      "name_max": "Il nome deve avere massimo 200 caratteri",
       "instrument_type_required": "Il tipo di strumento è obbligatorio",
       "currency_required": "La valuta è obbligatoria"
     },
     "instrumentType": {
-      "equity": "Azionario (Azioni, ETF, Fondo)",
+      "equity": "Azionario (azioni, ETF, fondo)",
       "crypto": "Criptovaluta",
       "bond": "Obbligazione",
       "option": "Opzione",
@@ -211,12 +210,12 @@
     "health": {
       "add_price_for_date": "Aggiungi un prezzo per il {{date}}",
       "manual_prices_need_review": "I prezzi manuali richiedono revisione",
-      "carrying_forward_add_date": "Wealthfolio sta riportando l'ultimo prezzo. Aggiungi questa data solo se richiede un valore proprio.",
-      "review_missing_dates": "Rivedi le date mancanti. Aggiungi i prezzi che richiedono un valore proprio; i prezzi riportati vengono comunque usati tra una voce e l'altra.",
+      "no_usable_price_add": "Non c'è un prezzo precedente da usare. Aggiungi un prezzo superiore a 0 per questa data o per una precedente.",
+      "review_missing_dates": "Aggiungi i prezzi o i valori mancanti. Non ne serve uno per ogni giorno.",
       "price_missing_for_date": "Prezzo mancante per il {{date}}",
       "price_history_needs_review": "Lo storico dei prezzi richiede revisione",
-      "carrying_forward_refetch": "Wealthfolio sta riportando l'ultimo prezzo disponibile. Recupera nuovamente i prezzi se si trattava di un giorno di negoziazione.",
-      "refetch_history": "Recupera nuovamente lo storico dal provider per ripristinare i prezzi mancanti o obsoleti. I prezzi riportati vengono usati finché non sono disponibili prezzi esatti.",
+      "no_usable_price_refetch": "Non c'è un prezzo precedente da usare e i prezzi pari a 0 non contano. Controlla il simbolo e recupera nuovamente i prezzi. Se non basta, attiva l'interruttore \"Manuale\" per aggiungere un prezzo.",
+      "refetch_history": "Recupera nuovamente i prezzi per aggiungere quelli mancanti e aggiornare quelli vecchi.",
       "cost_basis_needs_review": "Il costo di carico richiede revisione",
       "cost_basis_description": "Aggiorna quanto hai pagato per questa posizione così che Wealthfolio possa calcolare il guadagno/la perdita.",
       "transactions_need_review": "Le transazioni richiedono revisione",
@@ -235,6 +234,8 @@
     }
   },
   "editSheet": {
+    "moex_symbol_placeholder": "ad es. SBER, AFLT",
+    "moex_symbol_hint": "Usa un codice titolo MOEX senza prefisso o suffisso. Imposta la borsa su Moscow Exchange (MISX).",
     "identity_conflict": "Un altro asset ha già questa identità. Le modifiche non sono state salvate. Usa l’asset esistente o scegli un’altra borsa.",
     "general": "Generale",
     "classification": "Classificazione",
@@ -268,6 +269,7 @@
     "select_type": "Seleziona tipo",
     "exchange": "Borsa",
     "select_exchange": "Seleziona borsa",
+    "no_exchange": "Nessuna borsa",
     "search_exchanges": "Cerca borse...",
     "contract_multiplier": "Moltiplicatore del contratto",
     "contract_multiplier_hint": "Ogni contratto rappresenta questo numero di unità sottostanti. Lascia vuoto per usare il valore standard {{default}}.",
@@ -308,7 +310,7 @@
     "data_provider_sheet_description": "Seleziona il provider di dati per questa associazione di simbolo",
     "invalid_mappings_warning": "Alcune associazioni di simbolo non sono state convalidate. I prezzi potrebbero non aggiornarsi per queste voci.",
     "instrumentType": {
-      "equity": "Azionario (Azioni, ETF, Fondo)",
+      "equity": "Azionario (azioni, ETF, fondo)",
       "crypto": "Criptovaluta",
       "bond": "Obbligazione",
       "option": "Opzione",
@@ -701,6 +703,18 @@
       "precious_metal": "Metallo prezioso",
       "liability": "Passività",
       "other": "Altro"
+    },
+    "validation": {
+      "name_is_required": "Il nome è obbligatorio",
+      "quantity_must_be_greater_than_0": "La quantità deve essere maggiore di 0",
+      "purchase_price_must_be_greater_than_0": "Il prezzo di acquisto deve essere maggiore di 0",
+      "notes_must_be_less_than_1000_characters": "Le note devono contenere meno di 1000 caratteri",
+      "address_must_be_less_than_200_characters": "L'indirizzo deve contenere meno di 200 caratteri",
+      "interest_rate_must_be_100_or_less": "Il tasso di interesse deve essere pari o inferiore a 100",
+      "name_must_be_less_than_100_characters": "Il nome deve contenere meno di 100 caratteri",
+      "interest_rate_must_be_0_or_greater": "Il tasso di interesse deve essere 0 o superiore",
+      "description_must_be_less_than_200_characters": "La descrizione deve contenere meno di 200 caratteri",
+      "original_amount_must_be_greater_than_0": "L'importo originale deve essere maggiore di 0"
     }
   },
   "updateValuation": {
@@ -715,7 +729,12 @@
     "notes_placeholder": "Aggiungi contesto su questa valutazione (es. fonte della perizia, condizioni di mercato)",
     "cancel": "Annulla",
     "update_value": "Aggiorna valore",
-    "na": "N/D"
+    "na": "N/D",
+    "validation": {
+      "number": "Il valore deve essere un numero.",
+      "non_negative": "Il valore non può essere negativo",
+      "notes": "Le note non devono superare 500 caratteri"
+    }
   },
   "valueHistory": {
     "date": "Data",
@@ -750,33 +769,40 @@
     "to_delete_other": "{{count}} da eliminare"
   },
   "logo": {
-    "change": "Cambia logo",
-    "title": "Logo dell'asset",
-    "badge_default": "Predefinito",
-    "badge_custom": "Personalizzato",
-    "updated_at": "Aggiornato il {{date}}",
-    "dropzone_cta": "Scegli un'immagine",
-    "dropzone_or_drop": "o trascinala qui",
-    "dropzone_hint": "PNG, JPEG, WebP o SVG · ridimensionata a PNG 256×256",
-    "processing": "Preparazione dell'immagine…",
     "preview_title": "Anteprima",
     "preview_new": "Nuovo logo",
     "preview_current": "Logo attuale",
     "preview_card": "Scheda posizione",
     "preview_table": "Tabella posizioni",
-    "preview_list": "Elenco attività",
-    "preview_meta": "{{width}}×{{height}} · {{size}} (da {{original}})",
-    "choose_different": "Scegli un'altra immagine",
-    "save": "Salva logo",
-    "reset": "Ripristina predefinito",
-    "saved": "Logo salvato.",
-    "reset_done": "Logo ripristinato al predefinito.",
-    "error_unsupported_type": "File non supportato. Usa un'immagine PNG, JPEG, WebP o SVG.",
-    "error_too_large_input": "Il file è troppo grande. Scegli un'immagine inferiore a 10 MB.",
-    "error_decode_failed": "Impossibile leggere il file come immagine.",
-    "error_encode_failed": "Impossibile convertire l'immagine in PNG.",
-    "error_too_large_output": "L'immagine è troppo dettagliata per rientrare in 150 KB. Prova con un'immagine più semplice o più piccola.",
-    "error_save_failed": "Impossibile salvare il logo."
+    "preview_list": "Elenco attività"
+  },
+  "loanExport": {
+    "action": "Esporta piano di ammortamento",
+    "title": "Piano di ammortamento",
+    "date": "Data",
+    "status": "Stato",
+    "status_past": "Passato",
+    "status_projected": "Previsto",
+    "confirmed": "Saldo confermato",
+    "scheduled_payment": "Rata programmata",
+    "opening_balance": "Saldo iniziale",
+    "payment": "Pagamento",
+    "principal": "Capitale",
+    "interest": "Interessi",
+    "extra_payment": "Rimborso aggiuntivo",
+    "balance_adjustment": "Rettifica del saldo",
+    "balance": "Saldo finale",
+    "loan": "Prestito",
+    "exported_on": "Esportato il",
+    "currency": "Valuta",
+    "annual_rate": "Tasso di interesse (%)",
+    "payment_amount": "Rata regolare",
+    "payoff_date": "Data di estinzione stimata",
+    "interest_to_date": "Interessi finora",
+    "projected_interest": "Interessi previsti",
+    "note_label": "Nota",
+    "note": "Le righe successive alla data di esportazione sono previsioni basate su tasso, pagamenti e saldi registrati. Cambiano quando registri nuovi pagamenti, saldi o variazioni del tasso.",
+    "failed": "Impossibile esportare il piano di ammortamento."
   },
   "loanActions": {
     "payment_frequency": "Frequenza dei pagamenti",
@@ -800,6 +826,9 @@
     "recalculate_current_balance": "Saldo attuale",
     "recalculate_new_rate": "Nuovo tasso annuo (%)",
     "recalculate_confirm": "Ricalcola",
+    "change_rate": "Modifica tasso di interesse",
+    "change_rate_description": "Registra il nuovo tasso comunicato dal tuo finanziatore. I saldi e i pagamenti precedenti restano invariati.",
+    "rate_in_effect": "Tasso in questa data: {{rate}}",
     "automatic_schedule": "Stima il saldo dai pagamenti",
     "automatic_schedule_description": "Usa il tasso di interesse e il piano dei pagamenti. I saldi degli estratti conto che inserisci hanno la priorità. Disattiva per aggiornare il saldo manualmente.",
     "original_terms": "Condizioni originali",
@@ -823,7 +852,9 @@
       "amount_exceeds_balance": "Il rimborso non può superare il saldo corrente.",
       "closure_date_invalid": "La data di chiusura deve essere compresa tra l'erogazione e oggi.",
       "required": "Obbligatorio",
-      "first_payment_after_origination": "Il primo pagamento deve essere successivo alla data di erogazione."
+      "first_payment_after_origination": "Il primo pagamento deve essere successivo alla data di erogazione.",
+      "payment_positive": "Il pagamento deve essere maggiore di 0.",
+      "term_too_long": "La durata non può superare 100 anni."
     },
     "accelerated_biweekly": "Ogni due settimane accelerato",
     "first_payment_date": "Data del primo pagamento",
@@ -1020,5 +1051,25 @@
     "payment_invalid": "Inserisci una rata maggiore di zero.",
     "payment_unavailable": "Non è possibile calcolare una rata con queste condizioni. Controlla importo, tasso e ammortamento.",
     "fields_read_only": "Le condizioni del prestito si possono modificare solo nei dettagli del prestito."
+  },
+  "notifications": {
+    "profile_updated": "Profilo dello strumento aggiornato.",
+    "quote_mode_updated": "Modalità di quotazione dello strumento aggiornata.",
+    "profile_failed": "Impossibile aggiornare il profilo dello strumento.",
+    "quote_mode_failed": "Impossibile aggiornare la modalità di quotazione.",
+    "quote_added": "Quotazione aggiunta.",
+    "quote_updated": "Quotazione aggiornata.",
+    "quote_deleted": "Quotazione eliminata.",
+    "quote_save_failed": "Impossibile salvare la quotazione.",
+    "quote_delete_failed": "Impossibile eliminare la quotazione."
+  },
+  "noQuote": {
+    "manual": "La modalità di quotazione è manuale",
+    "inactive": "Lo strumento non è attivo",
+    "matured": "L’obbligazione è giunta a scadenza",
+    "expired": "L’opzione è scaduta",
+    "paused": "Sincronizzazione sospesa dopo errori ripetuti",
+    "pending": "Nessuna quotazione del fornitore è stata ancora sincronizzata",
+    "no_data": "Nessun dato ancora disponibile dal fornitore"
   }
 }

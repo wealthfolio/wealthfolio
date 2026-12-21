@@ -1,5 +1,5 @@
 import {
-  useAssistantState,
+  useAuiState,
   type ToolCallMessagePartComponent,
   type ToolCallMessagePartProps,
 } from "@assistant-ui/react";
@@ -83,11 +83,11 @@ export const ToolFallback: ToolCallMessagePartComponent = ({
       {/* Expandable debug details */}
       {expanded && (
         <div className="text-muted-foreground ms-5.5 mt-1.5 space-y-1.5 text-xs">
-          <pre className="bg-muted/50 max-h-40 overflow-auto whitespace-pre-wrap rounded p-2">
+          <pre className="bg-muted/50 max-h-40 overflow-auto rounded p-2 whitespace-pre-wrap">
             {argsText}
           </pre>
           {!isCancelled && resultData !== undefined && (
-            <pre className="bg-muted/50 max-h-40 overflow-auto whitespace-pre-wrap rounded p-2">
+            <pre className="bg-muted/50 max-h-40 overflow-auto rounded p-2 whitespace-pre-wrap">
               {typeof resultData === "string" ? resultData : JSON.stringify(resultData, null, 2)}
             </pre>
           )}
@@ -106,7 +106,7 @@ const TOOLS_SHOWING_THEIR_ERRORS = new Set(["import_csv"]);
  * which says the tool was not used.
  */
 export function ToolCallPart(props: ToolCallMessagePartProps) {
-  const Card = useAssistantState(({ tools }) => tools.tools[props.toolName]?.[0]);
+  const Card = useAuiState(({ tools }) => tools.toolUIs[props.toolName]?.[0]?.render);
   const notRun =
     resultError(props.result) !== undefined && !TOOLS_SHOWING_THEIR_ERRORS.has(props.toolName);
   const Render = Card && !notRun ? Card : ToolFallback;

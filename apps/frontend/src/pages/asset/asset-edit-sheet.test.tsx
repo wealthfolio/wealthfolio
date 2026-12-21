@@ -1,5 +1,5 @@
 import { fireEvent, render, screen, waitFor } from "@/test/render";
-import type { ReactNode } from "react";
+import { Activity, useState, type ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { Asset } from "@/lib/types";
@@ -33,6 +33,7 @@ vi.mock("@tanstack/react-query", async (importOriginal) => ({
   useQuery: () => ({ data: [], isLoading: false }),
 }));
 
+vi.mock("@/components/asset-logo/asset-logo-dialog", () => ({ AssetLogoDialog: () => null }));
 vi.mock("@/hooks/use-custom-providers", () => ({ useCustomProviders: () => ({ data: [] }) }));
 vi.mock("@/hooks/use-market-data-providers", () => ({
   useMarketDataProviders: () => ({ data: [] }),
@@ -265,7 +266,7 @@ describe("AssetEditSheet automatic updates", () => {
     const { unmount } = render(
       <AssetEditSheet asset={buildAsset()} open onOpenChange={vi.fn()} defaultTab="market-data" />,
     );
-    expect(screen.getByRole("button", { name: "Automatic Updates" })).toHaveAccessibleDescription(
+    expect(screen.getByRole("button", { name: "Automatic updates" })).toHaveAccessibleDescription(
       "Prices sync automatically from market data providers.",
     );
     unmount();
@@ -278,8 +279,133 @@ describe("AssetEditSheet automatic updates", () => {
         defaultTab="market-data"
       />,
     );
-    expect(screen.getByRole("button", { name: "Automatic Updates" })).toHaveAccessibleDescription(
+    expect(screen.getByRole("button", { name: "Automatic updates" })).toHaveAccessibleDescription(
       "Automatic syncing is off. You manage prices manually.",
     );
+  });
+});
+
+describe("AssetEditSheet on a screen kept out of sight", () => {
+  beforeEach(() => mutateAsync.mockReset());
+
+  it("keeps an unsaved edit when the screen is shown again", () => {
+    const asset = buildAsset();
+    const view = (hidden: boolean) => (
+      <Activity mode={hidden ? "hidden" : "visible"}>
+        <AssetEditSheet asset={asset} open onOpenChange={vi.fn()} />
+      </Activity>
+    );
+    const { rerender } = render(view(false));
+    setInputValue(screen.getByTestId("asset-contract-multiplier"), "25");
+
+    rerender(view(true));
+    rerender(view(false));
+    expect(screen.getByTestId("asset-contract-multiplier")).toHaveValue("25");
+  });
+});
+
+describe("AssetEditSheet unfinished edits", () => {
+  beforeEach(() => {
+    mutateAsync.mockReset();
+    mutateAsync.mockResolvedValue(undefined);
+  });
+
+  it("closes a pristine editor without prompting or saving", () => {
+    const onOpenChange = vi.fn();
+    render(<AssetEditSheet asset={buildAsset()} open onOpenChange={onOpenChange} />);
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(onOpenChange).toHaveBeenCalledWith(false);
+    expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+    expect(mutateAsync).not.toHaveBeenCalled();
+  });
+
+  it("keeps a dirty draft until the user explicitly discards it", async () => {
+    const onOpenChange = vi.fn();
+    render(<AssetEditSheet asset={buildAsset()} open onOpenChange={onOpenChange} />);
+    const name = screen.getByRole("textbox", { name: "Name" });
+    setInputValue(name, "Unfinished name");
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(await screen.findByRole("alertdialog")).toBeInTheDocument();
+    expect(onOpenChange).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Keep Editing" }));
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument());
+    expect(name).toHaveValue("Unfinished name");
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Discard" }));
+    expect(onOpenChange).toHaveBeenCalledWith(false);
+    expect(mutateAsync).not.toHaveBeenCalled();
+  });
+
+  it("clears discarded edits even when the parent keeps the same asset object", async () => {
+    const asset = buildAsset();
+    function Harness() {
+      const [open, setOpen] = useState(true);
+      return (
+        <>
+          <button onClick={() => setOpen(true)}>Reopen editor</button>
+          <AssetEditSheet asset={asset} open={open} onOpenChange={setOpen} />
+        </>
+      );
+    }
+    render(<Harness />);
+    setInputValue(screen.getByRole("textbox", { name: "Name" }), "Discard this draft");
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Discard" }));
+    fireEvent.click(screen.getByRole("button", { name: "Reopen editor" }));
+    expect(screen.getByRole("textbox", { name: "Name" })).toHaveValue("Test Asset");
+    expect(mutateAsync).not.toHaveBeenCalled();
+  });
+});
+
+function exchangeTrigger(): HTMLElement {
+  return screen.getByRole("combobox", { name: "Exchange" });
+}
+
+describe("AssetEditSheet exchange", () => {
+  beforeEach(() => {
+    mutateAsync.mockReset();
+    mutateAsync.mockResolvedValue(undefined);
+  });
+
+  it("clears a stored exchange with the No exchange option", async () => {
+    renderSheet(buildAsset({ instrumentExchangeMic: "XSTU" }));
+
+    const exchange = exchangeTrigger();
+    expect(exchange).toHaveTextContent("XSTU");
+    fireEvent.click(exchange);
+    fireEvent.click(await screen.findByRole("option", { name: "No exchange" }));
+    expect(exchange).toHaveTextContent("No exchange");
+    fireEvent.click(screen.getByRole("button", { name: /save changes/i }));
+
+    await waitFor(() => expect(mutateAsync).toHaveBeenCalled());
+    expect(mutateAsync.mock.calls.at(-1)![0]).toMatchObject({ instrumentExchangeMic: null });
+  });
+
+  it("shows No exchange for an asset without one", () => {
+    renderSheet(buildAsset());
+    expect(exchangeTrigger()).toHaveTextContent("No exchange");
+  });
+
+  it("keeps a stored exchange on an unrelated save", async () => {
+    renderSheet(buildAsset({ instrumentExchangeMic: "XSTU" }));
+    setInputValue(screen.getByRole("textbox", { name: /^name$/i }), "Renamed");
+    fireEvent.click(screen.getByRole("button", { name: /save changes/i }));
+
+    await waitFor(() => expect(mutateAsync).toHaveBeenCalled());
+    expect(mutateAsync.mock.calls.at(-1)![0]).toMatchObject({
+      name: "Renamed",
+      instrumentExchangeMic: "XSTU",
+    });
+  });
+
+  it("leaves the exchange out when an asset without one is saved untouched", async () => {
+    renderSheet(buildAsset());
+    setInputValue(screen.getByRole("textbox", { name: /^name$/i }), "Renamed");
+    fireEvent.click(screen.getByRole("button", { name: /save changes/i }));
+
+    await waitFor(() => expect(mutateAsync).toHaveBeenCalled());
+    const payload = mutateAsync.mock.calls.at(-1)![0];
+    expect(payload).toMatchObject({ name: "Renamed" });
+    expect(payload.instrumentExchangeMic).toBeUndefined();
   });
 });

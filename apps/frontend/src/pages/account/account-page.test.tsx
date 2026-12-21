@@ -1,14 +1,19 @@
 import { cloneElement } from "react";
-import { getHoldingsList } from "@/adapters";
+import { getHoldingsList, searchActivities } from "@/adapters";
+import type { ActionPaletteGroup } from "@/components/action-palette";
 import { useAccounts } from "@/hooks/use-accounts";
 import { useRecalculatePortfolioMutation } from "@/hooks/use-calculate-portfolio";
 import { useCurrentValuation } from "@/hooks/use-current-account-valuations";
 import { useIsMobileViewport } from "@/hooks/use-platform";
 import { useValuationHistory } from "@/hooks/use-valuation-history";
+import { BackendError } from "@/lib/backend-error";
+import { QueryKeys } from "@/lib/query-keys";
 import { useSettingsContext } from "@/lib/settings-provider";
+import { ActivityType } from "@/lib/constants";
 import type {
   Account,
   AccountValuation,
+  ActivityDetails,
   CurrentAccountValuation,
   Holding,
   PerformanceResult,
@@ -22,7 +27,10 @@ import { useCalculatePerformanceHistory } from "@/pages/performance/hooks/use-pe
 import { useQuery } from "@tanstack/react-query";
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import AccountMetrics from "./account-metrics";
 import AccountPage from "./account-page";
+
+const navigate = vi.hoisted(() => vi.fn());
 
 vi.mock("@/adapters", () => ({
   getContributionLimit: vi.fn(),
@@ -32,7 +40,35 @@ vi.mock("@/adapters", () => ({
 }));
 
 vi.mock("@/components/action-palette", () => ({
-  ActionPalette: () => <div>action-palette</div>,
+  ActionPalette: ({ groups }: { groups: ActionPaletteGroup[] }) =>
+    groups
+      .flatMap(({ items }) => items)
+      .map(({ label, onClick }) => (
+        <button key={label} onClick={onClick}>
+          {label}
+        </button>
+      )),
+}));
+
+vi.mock("@/pages/settings/accounts/components/account-edit-modal", () => ({
+  AccountEditModal: ({
+    account,
+    open,
+    onClose,
+    onSaved,
+  }: {
+    account?: Account;
+    open?: boolean;
+    onClose?: () => void;
+    onSaved?: (account: Account) => void;
+  }) =>
+    open && (
+      <>
+        <button onClick={onClose}>{`editing:${account?.id}`}</button>
+        <button onClick={() => onSaved?.({ ...account!, isArchived: true })}>archive</button>
+        <button onClick={() => onSaved?.(account!)}>save</button>
+      </>
+    ),
 }));
 
 vi.mock("@/components/history-chart", () => ({
@@ -54,6 +90,8 @@ vi.mock("@/hooks/use-calculate-portfolio", () => ({
 vi.mock("@/hooks/use-current-account-valuations", () => ({
   useCurrentValuation: vi.fn(),
 }));
+
+vi.mock("@/hooks/use-institutions", () => ({ useBrokerLogos: () => new Map() }));
 
 vi.mock("@/hooks/use-platform", () => ({
   useIsMobileViewport: vi.fn(),
@@ -138,7 +176,7 @@ vi.mock("@/pages/dashboard/portfolio-update-trigger", () => ({
     lastCalculatedAt?: string;
     notices?: string[];
   }) => (
-    <div>
+    <div data-testid="account-update-trigger">
       <div data-testid="account-as-of">{lastCalculatedAt ?? ""}</div>
       <div data-testid="account-notices">{JSON.stringify(notices ?? [])}</div>
       {children}
@@ -148,6 +186,13 @@ vi.mock("@/pages/dashboard/portfolio-update-trigger", () => ({
 
 vi.mock("@/pages/holdings/components/holdings-edit-mode", () => ({
   HoldingsEditMode: () => <div>holdings-edit-mode</div>,
+}));
+
+// The popover has its own tests; here only the result the page hands it.
+vi.mock("@/components/return-percent", () => ({
+  ReturnPercent: ({ result }: { result: PerformanceResult | null }) => (
+    <span>{result ? `return-percent:${result.returns.twr.period}` : "return-percent:none"}</span>
+  ),
 }));
 
 vi.mock("@/pages/performance/hooks/use-performance-data", () => ({
@@ -185,7 +230,9 @@ vi.mock("@wealthfolio/ui", async () => {
     CardContent: Passthrough,
     CardHeader: Passthrough,
     CardTitle: Passthrough,
-    GainAmount: ({ value }: { value: number }) => <span>{`gain-amount:${value}`}</span>,
+    GainAmount: ({ value, currency }: { value: number; currency: string }) => (
+      <span data-currency={currency}>{`gain-amount:${value}`}</span>
+    ),
     GainPercent: ({ value }: { value: number }) => <span>{`gain-percent:${value}`}</span>,
     Icons: {
       Activity: Icon,
@@ -204,10 +251,23 @@ vi.mock("@wealthfolio/ui", async () => {
       Pencil: Icon,
       Plus: Icon,
     },
-    IntervalSelector: () => <div>interval-selector</div>,
+    IntervalSelector: ({ onIntervalSelect }: { onIntervalSelect: (code: "ALL") => void }) => (
+      <button onClick={() => onIntervalSelect("ALL")}>All time</button>
+    ),
     Page: Passthrough,
     PageContent: Passthrough,
-    PageHeader: ({ children }: { children?: React.ReactNode }) => <header>{children}</header>,
+    PageHeader: ({
+      children,
+      actions,
+    }: {
+      children?: React.ReactNode;
+      actions?: React.ReactNode;
+    }) => (
+      <header>
+        {children}
+        {actions}
+      </header>
+    ),
     PrivacyAmount: ({ value, currency }: { value: number; currency: string }) => (
       <span>{`value:${currency}:${value}`}</span>
     ),
@@ -282,7 +342,7 @@ vi.mock("react-router-dom", async () => {
         {children}
       </a>
     ),
-    useNavigate: () => vi.fn(),
+    useNavigate: () => navigate,
     useParams: () => ({ id: "account-1" }),
     useSearchParams: () => {
       const [params, setParams] = react.useState(() => new URLSearchParams());
@@ -305,7 +365,7 @@ vi.mock("./account-holdings", () => ({
 }));
 
 vi.mock("./account-metrics", () => ({
-  default: () => <div>account-metrics</div>,
+  default: vi.fn(() => <div>account-metrics</div>),
 }));
 
 vi.mock("./account-snapshot-history", () => ({
@@ -354,7 +414,7 @@ describe("AccountPage", () => {
       const queryKey = (options as { queryKey?: unknown[] })?.queryKey;
       if (Array.isArray(queryKey) && queryKey[0] === "holdings") {
         return {
-          data: [createCashHolding()],
+          data: { holdings: [createCashHolding()], incompleteAccounts: [] },
           isLoading: false,
           error: null,
         } as ReturnType<typeof useQuery>;
@@ -367,7 +427,10 @@ describe("AccountPage", () => {
       } as ReturnType<typeof useQuery>;
     });
 
-    vi.mocked(getHoldingsList).mockResolvedValue([createCashHolding()]);
+    vi.mocked(getHoldingsList).mockResolvedValue({
+      holdings: [createCashHolding()],
+      incompleteAccounts: [],
+    });
   });
 
   it("displays live current account valuation instead of stale historical valuation", () => {
@@ -391,6 +454,182 @@ describe("AccountPage", () => {
     expect(screen.getByText("value:USD:125")).toBeInTheDocument();
     expect(screen.queryByText("value:USD:100")).not.toBeInTheDocument();
   });
+
+  it("never displays a cached gain in another currency during recalculation", () => {
+    mockAccountPage([createAccount()]);
+    mockUseCalculatePerformanceHistory.mockReturnValue({
+      data: [
+        {
+          ...createPerformanceResult(),
+          scope: { id: "account-1", currency: "EUR" },
+          summary: { amount: 42, amountStatus: "complete" },
+        },
+      ],
+      isRecalculating: true,
+    } as unknown as ReturnType<typeof useCalculatePerformanceHistory>);
+    render(<AccountPage />);
+    expect(screen.queryByText("gain-amount:42")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "All time" }));
+    expect(screen.queryByText("gain-amount:42")).not.toBeInTheDocument();
+  });
+
+  it.each([
+    ["ACCOUNT_PERFORMANCE_PENDING", "USD", true],
+    ["ACCOUNT_PERFORMANCE_PENDING", "EUR", false],
+    ["internal_error", "USD", false],
+  ] as const)("filters cached lifetime summaries on %s in %s", (code, currency, keep) => {
+    mockAccountPage([createAccount()]);
+    const data = { ...createPerformanceResult(), scope: { id: "account-1", currency } };
+    const original = mockUseQuery.getMockImplementation()!;
+    mockUseQuery.mockImplementation((options) =>
+      options.queryKey[0] === QueryKeys.PERFORMANCE_SUMMARY
+        ? ({ data, error: new BackendError(code) } as unknown as ReturnType<typeof useQuery>)
+        : original(options),
+    );
+    render(<AccountPage />);
+    const metrics = vi.mocked(AccountMetrics).mock.calls.at(-1)![0];
+    expect(metrics.allTimePerformance).toBe(keep ? data : null);
+    expect(metrics.isRecalculating).toBe(code === "ACCOUNT_PERFORMANCE_PENDING");
+  });
+
+  it("loads a separate lifetime summary only for a bounded transaction account", () => {
+    mockAccountPage([createAccount()]);
+    const summaryEnabled = () =>
+      mockUseQuery.mock.calls
+        .map(([query]) => query)
+        .filter((query) => query.queryKey[0] === QueryKeys.PERFORMANCE_SUMMARY)
+        .at(-1)?.enabled;
+    const { unmount } = render(<AccountPage />);
+    expect(summaryEnabled()).toBe(true);
+    fireEvent.click(screen.getByRole("button", { name: "All time" }));
+    expect(summaryEnabled()).toBe(false);
+    unmount();
+
+    mockAccountPage([{ ...createAccount(), trackingMode: "HOLDINGS" }]);
+    render(<AccountPage />);
+    expect(summaryEnabled()).toBe(false);
+  });
+
+  it.each(["USD", "CAD"])(
+    "keeps USD gain in a %s portfolio when switching to ALL after a share transfer",
+    (currency) => {
+      mockUseSettingsContext.mockReturnValue({
+        settings: { ...createSettings(), baseCurrency: currency },
+      } as ReturnType<typeof useSettingsContext>);
+      const fxRateToBase = currency === "USD" ? 1 : 1.25;
+      const totalValueBase = 1320 * fxRateToBase;
+      const gain = 60;
+      mockUseValuationHistory.mockReturnValue({
+        valuationHistory: [
+          createHistoricalValuation({
+            totalValue: 1320,
+            netContribution: 1000,
+            baseCurrency: currency,
+            fxRateToBase,
+            totalValueBase,
+          }),
+        ],
+        isLoading: false,
+      } as ReturnType<typeof useValuationHistory>);
+      mockUseCurrentValuation.mockReturnValue({
+        isLoading: false,
+        isFetching: false,
+        error: null,
+        currentValuation: {
+          summary: { ...createCurrentSummary({ totalValueBase }), baseCurrency: currency },
+          accounts: [
+            createCurrentAccountValuation({
+              totalValue: 1320,
+              baseCurrency: currency,
+              fxRateToBase,
+              totalValueBase,
+            }),
+          ],
+        },
+      } as ReturnType<typeof useCurrentValuation>);
+      mockUseCalculatePerformanceHistory.mockReturnValue({
+        data: [
+          {
+            ...createPerformanceResult(),
+            scope: { id: "account-1", currency: "USD" },
+            summary: {
+              amount: gain,
+              amountStatus: "complete",
+              basis: "marketValue",
+              quality: "ok",
+              basisStatus: "complete",
+              reasons: [],
+            },
+            returns: { twr: { period: 60 / 1260 }, moneyWeighted: {}, returnOnCost: {} },
+          },
+        ],
+      } as unknown as ReturnType<typeof useCalculatePerformanceHistory>);
+
+      render(<AccountPage />);
+      expect(screen.getByText(`gain-amount:${gain}`)).toBeInTheDocument();
+      fireEvent.click(screen.getByRole("button", { name: "All time" }));
+      expect(screen.getByText(`return-percent:${60 / 1260}`)).toBeInTheDocument();
+      expect(screen.getByText(`gain-amount:${gain}`)).toHaveAttribute("data-currency", "USD");
+      expect(mockUseCalculatePerformanceHistory).toHaveBeenLastCalledWith(
+        expect.objectContaining({ reportingCurrency: "account" }),
+      );
+    },
+  );
+
+  it.each(["complete", "unavailable", "partialUnpriced"] as const)(
+    "uses account-currency completeness for ALL returns (%s)",
+    (accountValueStatus) => {
+      mockUseValuationHistory.mockReturnValue({
+        valuationHistory: [createHistoricalValuation({ totalValue: 100, netContribution: 100 })],
+        isLoading: false,
+        error: null,
+      } as unknown as ReturnType<typeof useValuationHistory>);
+      mockUseCurrentValuation.mockReturnValue({
+        currentValuation: {
+          summary: createCurrentSummary({ totalValueBase: 0 }),
+          accounts: [
+            createCurrentAccountValuation({
+              totalValue: 125,
+              totalValueBase: 0,
+              accountValueStatus,
+              valueStatus: "unavailable",
+            }),
+          ],
+        },
+        isLoading: false,
+        isFetching: false,
+        error: null,
+      } as unknown as ReturnType<typeof useCurrentValuation>);
+      mockUseCalculatePerformanceHistory.mockReturnValue({
+        data: [
+          {
+            ...createPerformanceResult(),
+            summary: {
+              amount: 60,
+              amountStatus: "complete",
+              basis: "marketValue",
+              basisStatus: "complete",
+              quality: "ok",
+              reasons: [],
+            },
+            returns: { twr: { period: 0.25 }, moneyWeighted: { period: 0.25 }, returnOnCost: {} },
+          },
+        ],
+        isLoading: false,
+        hasErrors: false,
+        errorMessages: [],
+      } as unknown as ReturnType<typeof useCalculatePerformanceHistory>);
+      render(<AccountPage />);
+      fireEvent.click(screen.getByRole("button", { name: "All time" }));
+      expect(Boolean(screen.queryByText("gain-amount:60"))).toBe(accountValueStatus === "complete");
+      const accountReturn = screen.getByText(
+        accountValueStatus === "complete" ? "return-percent:0.25" : "return-percent:none",
+      );
+      // The return opens its own popover: it is not part of the value's update
+      // card, which opens on hover.
+      expect(screen.getByTestId("account-update-trigger").contains(accountReturn)).toBe(false);
+    },
+  );
 
   it("does not use stale historical timestamp when live current valuation has no source data", () => {
     mockUseValuationHistory.mockReturnValue({
@@ -569,6 +808,29 @@ describe("AccountPage", () => {
     expect(screen.queryByText("Old Broker (USD)")).not.toBeInTheDocument();
   });
 
+  it.each(["TRANSACTIONS", "HOLDINGS"] as const)(
+    "edits the account from the menu in %s mode",
+    (trackingMode) => {
+      mockAccountPage([{ ...createAccount(), trackingMode }]);
+      render(<AccountPage />);
+
+      fireEvent.click(screen.getByRole("button", { name: /Edit Account|edit_account/ }));
+      fireEvent.click(screen.getByText("editing:account-1"));
+      expect(screen.queryByText("editing:account-1")).not.toBeInTheDocument();
+    },
+  );
+
+  it("goes back once the account is archived, and stays after any other edit", () => {
+    mockAccountPage([createAccount()]);
+    render(<AccountPage />);
+
+    fireEvent.click(screen.getByRole("button", { name: /Edit Account|edit_account/ }));
+    fireEvent.click(screen.getByText("save"));
+    expect(navigate).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByText("archive"));
+    expect(navigate).toHaveBeenCalledWith(-1);
+  });
+
   it("loads activity markers for a hidden account", () => {
     mockAccountPage([{ ...createAccount(), isActive: false }]);
 
@@ -579,9 +841,30 @@ describe("AccountPage", () => {
 
     const markerQuery = mockUseQuery.mock.calls
       .map(([options]) => options as { queryKey: unknown[]; enabled?: boolean })
-      .filter((options) => options.queryKey[1] === "markerDates")
+      .filter((options) => options.queryKey[1] === "markerTypes")
       .at(-1);
     expect(markerQuery?.enabled).toBe(true);
+  });
+
+  it("marks an activity on its day in the configured time zone", async () => {
+    mockAccountPage([createAccount()]);
+    // 03:00 UTC on Dec 1 is still Nov 30 in Chicago, the settings' zone.
+    vi.mocked(searchActivities).mockResolvedValue({
+      data: [createActivity("2026-12-01T03:00:00+00:00")],
+      meta: { totalRowCount: 1 },
+    });
+
+    render(<AccountPage />);
+
+    const markerQuery = mockUseQuery.mock.calls
+      .map(
+        ([options]) =>
+          options as { queryKey: unknown[]; queryFn: () => Promise<Map<string, Set<string>>> },
+      )
+      .filter((options) => options.queryKey[1] === "markerTypes")
+      .at(-1);
+    const markers = await markerQuery?.queryFn();
+    expect([...(markers?.keys() ?? [])]).toEqual(["2026-11-30"]);
   });
 
   it("defaults to the snapshots tab for holdings-mode accounts without a holdings tab", () => {
@@ -675,7 +958,6 @@ function createAccount(): Account {
     name: "Brokerage",
     accountType: AccountType.SECURITIES,
     group: "Investments",
-    balance: 0,
     currency: "USD",
     isDefault: false,
     isActive: true,
@@ -683,6 +965,27 @@ function createAccount(): Account {
     trackingMode: "TRANSACTIONS",
     createdAt: new Date("2026-01-01T00:00:00Z"),
     updatedAt: new Date("2026-01-01T00:00:00Z"),
+  };
+}
+
+function createActivity(date: string): ActivityDetails {
+  return {
+    id: "activity-1",
+    activityType: ActivityType.DEPOSIT,
+    date,
+    quantity: "0",
+    unitPrice: "0",
+    amount: "100",
+    fee: "0",
+    currency: "USD",
+    needsReview: false,
+    createdAt: date,
+    assetId: "",
+    updatedAt: date,
+    accountId: "account-1",
+    accountName: "Brokerage",
+    accountCurrency: "USD",
+    assetSymbol: "",
   };
 }
 
@@ -773,8 +1076,7 @@ function createCurrentSummary(overrides: {
 function createPerformanceResult(): PerformanceResult {
   return {
     scope: { id: "account-1", currency: "USD" },
-    mode: "valueReturn",
-    returns: { valueReturn: null },
+    returns: { twr: {}, moneyWeighted: {}, returnOnCost: {} },
     attribution: {
       contributions: 0,
       distributions: 0,
@@ -788,7 +1090,6 @@ function createPerformanceResult(): PerformanceResult {
     },
     risk: {},
     dataQuality: { status: "ok", warnings: [] },
-    series: [],
     period: { startDate: null, endDate: null },
   };
 }

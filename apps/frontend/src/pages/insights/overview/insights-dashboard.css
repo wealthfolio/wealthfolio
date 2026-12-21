@@ -11,6 +11,21 @@ body:has(.insights-dashboard .react-grid-item:is(.resizing, .react-draggable-dra
   user-select: none;
 }
 
+/* The grid places items with translate(x) from the left edge but leaves `left` unset, so in a
+   right-to-left page each absolute item started at the right edge and the second column
+   overflowed. The grid keeps its physical layout, like the charts; card content still follows
+   the page direction. */
+.insights-dashboard .react-grid-item {
+  left: 0;
+}
+
+/* Width and measured heights settle right after mount; animating them slid every card on each
+   visit. Motion is kept for editing, where it follows drags and resizes. */
+.insights-dashboard .react-grid-layout,
+.insights-dashboard .react-grid-item:not(.insights-widget-editing) {
+  transition: none;
+}
+
 .insights-widget-content > * {
   min-height: inherit;
 }
@@ -63,7 +78,11 @@ body:has(.insights-dashboard .react-grid-item:is(.resizing, .react-draggable-dra
   color: var(--foreground);
 }
 
-/* Adjacent summary widgets retain the original continuous strip. */
+/* Adjacent summary widgets retain the original continuous strip: the clip keeps
+   one's shadow off the next. */
+.insights-dashboard :is([data-summary-left], [data-summary-right]) .insights-widget-content > * {
+  clip-path: inset(-3rem var(--summary-clip-right, -3rem) -3rem var(--summary-clip-left, -3rem));
+}
 .insights-dashboard [data-summary-right] .insights-widget-content {
   margin-right: -16px;
 }
@@ -71,8 +90,11 @@ body:has(.insights-dashboard .react-grid-item:is(.resizing, .react-draggable-dra
   border-top-right-radius: 0;
   border-bottom-right-radius: 0;
   border-right-width: 0;
+  --summary-clip-right: 0px;
 }
 .insights-dashboard [data-summary-left] .insights-widget-content > * {
   border-top-left-radius: 0;
   border-bottom-left-radius: 0;
+  border-left-color: var(--border);
+  --summary-clip-left: 0px;
 }

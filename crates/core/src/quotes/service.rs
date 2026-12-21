@@ -9,7 +9,7 @@
 
 use async_trait::async_trait;
 use chrono::{Duration, NaiveDate, TimeZone, Utc};
-use log::{debug, info};
+use log::{debug, info, warn};
 use std::collections::hash_map::Entry;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -73,6 +73,13 @@ pub struct ProviderInfo {
     pub unique_errors: Vec<String>,
     /// Provider type: "builtin" or "custom"
     pub provider_type: Option<String>,
+}
+
+/// A built-in market data provider that is turned off in settings.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TurnedOffProvider {
+    pub id: String,
+    pub name: String,
 }
 
 #[derive(Debug, Clone)]
@@ -150,6 +157,7 @@ fn instrument_key_from_search_result(result: &SymbolSearchResult) -> Option<Stri
         instrument_symbol: canonical.instrument_symbol,
         instrument_exchange_mic: canonical.instrument_exchange_mic,
         instrument_type: Some(instrument_type),
+        broker_instrument_subtype: None,
         quote_ccy: canonical.quote_ccy.unwrap_or_default(),
         requested_quote_ccy: None,
         kind: AssetKind::Investment,
@@ -177,6 +185,52 @@ fn local_search_identity(query: &str) -> Option<(String, Option<&'static str>)> 
     }
 
     Some((canonical_symbol.to_string(), suffix_mic))
+}
+
+/// Whether `result` is the instrument `query` names, not just one whose symbol
+/// or name contains it: the local search matches substrings and ranks existing
+/// assets first, so the top result for "A" can be any holding with an "A" in
+/// its name. Accepts what the search marked exact, the shown symbol, the
+/// canonical symbol (on the query's exchange when it carries a suffix such as
+/// `VOD.L`), the provider symbol, or a provider result for a query that is a
+/// valid ISIN (an identifier lookup).
+pub fn search_result_matches_query(result: &SymbolSearchResult, query: &str) -> bool {
+    let query = query.trim();
+    if query.is_empty() {
+        return false;
+    }
+    if result.exact_match {
+        return true;
+    }
+    if result.symbol.trim().eq_ignore_ascii_case(query)
+        || result
+            .provider_symbol
+            .as_deref()
+            .is_some_and(|symbol| symbol.trim().eq_ignore_ascii_case(query))
+    {
+        return true;
+    }
+
+    if crate::utils::isin::parse_isin(query).is_ok() {
+        // A local asset that only mentions the ISIN in its name is not it.
+        return !result.is_existing;
+    }
+
+    let Some((canonical_symbol, exchange_mic)) = local_search_identity(query) else {
+        return false;
+    };
+    let result_symbol = result.canonical_symbol.as_deref().unwrap_or(&result.symbol);
+    if !result_symbol.trim().eq_ignore_ascii_case(&canonical_symbol) {
+        return false;
+    }
+    match exchange_mic {
+        Some(expected) => result
+            .canonical_exchange_mic
+            .as_deref()
+            .or(result.exchange_mic.as_deref())
+            .is_some_and(|mic| mic.eq_ignore_ascii_case(expected)),
+        None => true,
+    }
 }
 
 fn asset_matches_local_search_identity(
@@ -232,6 +286,16 @@ fn asset_search_display_symbol(asset: &Asset) -> String {
         Some(suffix) => format!("{instrument_symbol}{suffix}"),
         None => stored_display,
     }
+}
+
+/// Historical errors may contain credentials. Keep the stored value internal,
+/// including when Health consumes the returned states.
+fn mask_sync_error(mut state: QuoteSyncState) -> QuoteSyncState {
+    state.last_error = state
+        .last_error
+        .as_ref()
+        .map(|_| crate::errors::PublicError::provider_unavailable().message);
+    state
 }
 
 fn extract_provider_id_from_sync_error(error: &str) -> Option<&'static str> {
@@ -351,6 +415,8 @@ pub struct SparseAssetMarketFacts {
 /// Unified trait for all quote operations.
 #[async_trait]
 pub trait QuoteServiceTrait: Send + Sync {
+    /// Replace an asset's provider quotes with a fresh fetch, keeping MANUAL
+    /// and BROKER rows. Emits one `PriceHistoryChanged` when it succeeds.
     async fn reset_provider_history(
         &self,
         _asset_id: &str,
@@ -360,6 +426,8 @@ pub trait QuoteServiceTrait: Send + Sync {
         ))
     }
 
+    /// Reset every eligible asset; emits one `PriceHistoryChanged` when any
+    /// asset was replaced.
     async fn reset_all_provider_history(&self) -> Result<super::ResetAllProviderHistoryResult> {
         Err(Error::Repository(
             "Provider history reset is not supported".into(),
@@ -418,6 +486,28 @@ pub trait QuoteServiceTrait: Send + Sync {
 
     /// Get all historical quotes for a symbol.
     fn get_historical_quotes(&self, symbol: &str) -> Result<Vec<Quote>>;
+    /// Prices the user entered or imported for an asset (source `MANUAL`),
+    /// whatever the asset's current pricing mode.
+    fn get_manual_quotes(&self, asset_id: &str) -> Result<Vec<Quote>> {
+        let mut quotes = self.get_historical_quotes(asset_id)?;
+        quotes.retain(|quote| quote.data_source == DATA_SOURCE_MANUAL);
+        Ok(quotes)
+    }
+
+    /// Every stored quote of one asset, one row per source and day, with the
+    /// currency each row was stored with, newest day first. Unlike the other
+    /// reads it keeps rows that lose the per-day source choice.
+    fn get_stored_quotes(
+        &self,
+        asset_id: &str,
+        start: Option<NaiveDate>,
+        end: Option<NaiveDate>,
+    ) -> Result<Vec<Quote>> {
+        let _ = (asset_id, start, end);
+        Err(Error::Repository(
+            "Reading every quote source is not supported".into(),
+        ))
+    }
 
     /// Get all historical quotes grouped by symbol.
     fn get_all_historical_quotes(&self) -> Result<HashMap<String, Vec<(NaiveDate, Quote)>>>;
@@ -535,6 +625,36 @@ pub trait QuoteServiceTrait: Send + Sync {
         Ok(ResolvedQuote::default())
     }
 
+    /// Resolve the latest quote for an asset as a sync would fetch it: with
+    /// its whole provider configuration (preferred provider, custom provider
+    /// and every per-provider symbol). When the asset prefers a provider and
+    /// another one answered, the result carries no currency or price. Only
+    /// enabled providers are asked.
+    async fn resolve_asset_quote(&self, asset: &Asset) -> Result<ResolvedQuote> {
+        let provider = asset_resolution_provider_id(asset);
+        let provider_symbol = provider.as_deref().and_then(|provider| {
+            asset
+                .provider_overrides()
+                .and_then(|overrides| overrides.get(provider))
+                .and_then(|o| o.get("symbol").or_else(|| o.get("isin")))
+                .and_then(|symbol| symbol.as_str())
+                .map(str::to_string)
+        });
+        self.resolve_symbol_quote(
+            asset
+                .instrument_symbol
+                .as_deref()
+                .or(asset.display_code.as_deref())
+                .unwrap_or_default(),
+            asset.instrument_exchange_mic.as_deref(),
+            asset.instrument_type.as_ref(),
+            Some(asset.quote_ccy.as_str()),
+            provider.as_deref(),
+            provider_symbol.as_deref(),
+        )
+        .await
+    }
+
     /// Get asset profile from provider.
     ///
     /// Uses the asset's exchange_mic to build provider-specific symbols
@@ -614,6 +734,19 @@ pub trait QuoteServiceTrait: Send + Sync {
     /// Get sync states that have errors (error_count > 0).
     fn get_sync_states_with_errors(&self) -> Result<Vec<QuoteSyncState>>;
 
+    /// The states of `get_sync_states_with_errors`, each with the asset's
+    /// preferred built-in provider when that provider is turned off and the
+    /// last failure was a historical quote fetch. Both come from one read.
+    fn get_sync_states_with_errors_and_turned_off_providers(
+        &self,
+    ) -> Result<Vec<(QuoteSyncState, Option<TurnedOffProvider>)>> {
+        Ok(self
+            .get_sync_states_with_errors()?
+            .into_iter()
+            .map(|state| (state, None))
+            .collect())
+    }
+
     /// Reset sync error counts for the given asset IDs, allowing retry.
     async fn reset_sync_errors(&self, asset_ids: &[String]) -> Result<()>;
 
@@ -681,7 +814,8 @@ pub trait QuoteServiceTrait: Send + Sync {
 
     /// Check reviewed quotes for existing assets without saving them: resolve
     /// each asset by id (never by ticker), validate the row, and compare it
-    /// with the stored quote of its day.
+    /// with the stored quote of its day. Takes investment assets and manually
+    /// priced alternative assets, liabilities included.
     fn preview_quote_import(&self, _rows: &[QuoteImportRow]) -> Result<Vec<QuoteImportPreview>> {
         Err(Error::Repository(
             "Quote import preview is not supported".into(),
@@ -729,6 +863,63 @@ where
     A: AssetRepositoryTrait + 'static,
     R: ActivityRepositoryTrait + 'static,
 {
+    /// Maps each asset whose last historical quote fetch failed to its
+    /// preferred built-in provider, when that provider is turned off.
+    fn turned_off_preferred_providers(
+        &self,
+        states: &[QuoteSyncState],
+    ) -> Result<HashMap<String, TurnedOffProvider>> {
+        // Quote-storage failures are recorded like historical quote-fetch
+        // failures, so they are left out here.
+        let fetch_failure_ids: Vec<String> = states
+            .iter()
+            .filter(|state| {
+                state
+                    .last_error
+                    .as_deref()
+                    .is_some_and(|error| !error.starts_with(super::sync::STORAGE_ERROR_PREFIX))
+            })
+            .map(|state| state.asset_id.clone())
+            .collect();
+        if fetch_failure_ids.is_empty() {
+            return Ok(HashMap::new());
+        }
+
+        // Custom sources have their own enabled setting, so only built-in
+        // providers count here.
+        let turned_off: HashMap<String, TurnedOffProvider> = self
+            .provider_settings_store
+            .get_all_providers()?
+            .into_iter()
+            .filter(|p| !p.enabled && p.id != super::constants::DATA_SOURCE_CUSTOM_SCRAPER)
+            .map(|p| {
+                (
+                    p.id.clone(),
+                    TurnedOffProvider {
+                        id: p.id,
+                        name: p.name,
+                    },
+                )
+            })
+            .collect();
+        if turned_off.is_empty() {
+            return Ok(HashMap::new());
+        }
+
+        Ok(self
+            .asset_repo
+            .list_by_asset_ids(&fetch_failure_ids)?
+            .into_iter()
+            // Assets that sync skips keep the generic issue.
+            .filter(|asset| super::sync::asset_skip_reason(asset, true).is_none())
+            .filter_map(|asset| {
+                // Routing matches the stored ID exactly.
+                let provider = turned_off.get(asset.preferred_provider()?.as_str())?;
+                Some((asset.id, provider.clone()))
+            })
+            .collect())
+    }
+
     /// Create a new quote service.
     pub async fn new(
         quote_store: Arc<Q>,
@@ -898,6 +1089,13 @@ where
         })
     }
 
+    /// Whether symbol search offers this existing asset. Search finds what an
+    /// account can hold or a chart can compare: not FX pairs, and not
+    /// alternative assets, which count toward net worth on their own.
+    fn searchable(asset: &Asset) -> bool {
+        asset.kind != AssetKind::Fx && !asset.is_alternative()
+    }
+
     /// Convert an existing Asset to a SymbolSearchResult for search results.
     ///
     /// Marks the result as existing and includes the asset ID.
@@ -949,6 +1147,7 @@ where
             quote_mode: Some(asset.quote_mode.as_db_str().to_string()),
             is_existing: true,
             existing_asset_id: Some(asset.id.clone()),
+            exact_match: false,
             index: String::new(),
             score: 100.0, // High score for existing assets
         }
@@ -1003,15 +1202,14 @@ where
                 };
             }
 
-            if let Some(last_error) = state
+            if state
                 .last_error
                 .as_deref()
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
+                .is_some_and(|message| !message.trim().is_empty())
             {
                 return NoQuoteReason {
                     code: "LAST_ERROR".to_string(),
-                    message: format!("Last sync error: {}", last_error),
+                    message: crate::errors::PublicError::provider_unavailable().message,
                 };
             }
 
@@ -1237,6 +1435,33 @@ where
     fn get_historical_quotes(&self, symbol: &str) -> Result<Vec<Quote>> {
         let mut quotes = self.quote_store.get_historical_quotes(symbol)?;
         if let Ok(asset) = self.asset_repo.get_by_id(symbol) {
+            for quote in quotes.iter_mut() {
+                reconcile_quote_currency(quote, &asset);
+            }
+        }
+        Ok(quotes)
+    }
+
+    fn get_stored_quotes(
+        &self,
+        asset_id: &str,
+        start: Option<NaiveDate>,
+        end: Option<NaiveDate>,
+    ) -> Result<Vec<Quote>> {
+        self.quote_store.all_sources_in_range(asset_id, start, end)
+    }
+
+    fn get_manual_quotes(&self, asset_id: &str) -> Result<Vec<Quote>> {
+        // Uses the partial index on manual quotes rather than the full history.
+        let floor = Day::from_ymd(1900, 1, 1).expect("1900-01-01 is a valid day");
+        let ceiling = Day::from_ymd(9999, 12, 31).expect("9999-12-31 is a valid day");
+        let mut quotes = self.quote_store.range(
+            &AssetId::new(asset_id),
+            floor,
+            ceiling,
+            Some(&QuoteSource::Manual),
+        )?;
+        if let Ok(asset) = self.asset_repo.get_by_id(asset_id) {
             for quote in quotes.iter_mut() {
                 reconcile_quote_currency(quote, &asset);
             }
@@ -1472,8 +1697,11 @@ where
         query: &str,
         account_currency: Option<&str>,
     ) -> Result<Vec<SymbolSearchResult>> {
-        // 1. Search existing assets in user's database
+        // 1. Search existing assets in user's database. The symbol/name search
+        // matches substrings; the identity and alias lookups below are exact,
+        // and `exact_asset_ids` keeps which assets they found.
         let mut existing_assets = self.asset_repo.search_by_symbol(query).unwrap_or_default();
+        let mut exact_asset_ids: HashSet<String> = HashSet::new();
         if let Some((canonical_symbol, exchange_mic)) = local_search_identity(query) {
             let query_trimmed = query.trim();
             if !canonical_symbol.eq_ignore_ascii_case(query_trimmed) || exchange_mic.is_some() {
@@ -1486,17 +1714,14 @@ where
                     .search_by_symbol(&canonical_symbol)
                     .unwrap_or_default()
                 {
-                    if seen_asset_ids.contains(&asset.id)
-                        || !asset_matches_local_search_identity(
-                            &asset,
-                            &canonical_symbol,
-                            exchange_mic,
-                        )
+                    if !asset_matches_local_search_identity(&asset, &canonical_symbol, exchange_mic)
                     {
                         continue;
                     }
-                    seen_asset_ids.insert(asset.id.clone());
-                    existing_assets.push(asset);
+                    exact_asset_ids.insert(asset.id.clone());
+                    if seen_asset_ids.insert(asset.id.clone()) {
+                        existing_assets.push(asset);
+                    }
                 }
             }
         }
@@ -1507,15 +1732,16 @@ where
                 .map(|asset| asset.id.clone())
                 .collect();
             for asset in self.asset_repo.list().unwrap_or_default() {
-                if seen_asset_ids.contains(&asset.id)
-                    || !asset_provider_alias_symbols(&asset)
-                        .iter()
-                        .any(|alias| alias.eq_ignore_ascii_case(query_trimmed))
+                if !asset_provider_alias_symbols(&asset)
+                    .iter()
+                    .any(|alias| alias.eq_ignore_ascii_case(query_trimmed))
                 {
                     continue;
                 }
-                seen_asset_ids.insert(asset.id.clone());
-                existing_assets.push(asset);
+                exact_asset_ids.insert(asset.id.clone());
+                if seen_asset_ids.insert(asset.id.clone()) {
+                    existing_assets.push(asset);
+                }
             }
         }
 
@@ -1531,7 +1757,7 @@ where
         // 3. Convert existing assets to SymbolSearchResult with is_existing flag
         let mut existing_summaries: Vec<SymbolSearchResult> = existing_assets
             .iter()
-            .filter(|a| a.kind != AssetKind::Fx)
+            .filter(|a| Self::searchable(a))
             .map(|asset| Self::asset_to_quote_summary(asset))
             .collect();
         let mut existing_asset_ids: HashSet<String> = existing_summaries
@@ -1544,7 +1770,10 @@ where
             let existing_asset = instrument_key_from_search_result(&result)
                 .and_then(|key| self.asset_repo.find_by_instrument_key(&key).ok().flatten());
 
-            if let Some(asset) = existing_asset.filter(|a| a.kind != AssetKind::Fx) {
+            if let Some(asset) = existing_asset.filter(Self::searchable) {
+                if search_result_matches_query(&result, query) {
+                    exact_asset_ids.insert(asset.id.clone());
+                }
                 if existing_asset_ids.insert(asset.id.clone()) {
                     existing_summaries.push(Self::asset_to_quote_summary(&asset));
                 }
@@ -1560,14 +1789,30 @@ where
             .map(|s| (s.symbol.clone(), s.exchange_mic.clone()))
             .collect();
 
-        // 5. Filter provider results to exclude duplicates
+        // 5. Filter provider results to exclude duplicates. An exact provider
+        // result that duplicates an existing asset marks that asset exact.
+        let mut exact_keys: HashSet<(String, Option<String>)> = HashSet::new();
         let new_provider_results: Vec<SymbolSearchResult> = unmatched_provider_results
             .into_iter()
             .filter(|r| {
                 // Check if this symbol+exchange combo already exists
-                !existing_keys.contains(&(r.symbol.clone(), r.exchange_mic.clone()))
+                let key = (r.symbol.clone(), r.exchange_mic.clone());
+                if !existing_keys.contains(&key) {
+                    return true;
+                }
+                if search_result_matches_query(r, query) {
+                    exact_keys.insert(key);
+                }
+                false
             })
             .collect();
+        for summary in &mut existing_summaries {
+            summary.exact_match = summary
+                .existing_asset_id
+                .as_ref()
+                .is_some_and(|id| exact_asset_ids.contains(id))
+                || exact_keys.contains(&(summary.symbol.clone(), summary.exchange_mic.clone()));
+        }
 
         // 6. Merge existing assets first, then provider results
         let mut merged = Vec::with_capacity(existing_summaries.len() + new_provider_results.len());
@@ -1752,6 +1997,42 @@ where
         Ok(ResolvedQuote::default())
     }
 
+    async fn resolve_asset_quote(&self, asset: &Asset) -> Result<ResolvedQuote> {
+        let probe = Asset {
+            id: format!("_QUOTE_RESOLVE_{}", asset.id),
+            ..asset.clone()
+        };
+        let requested_provider = asset_resolution_provider_id(asset);
+        match self.client.read().await.fetch_latest_quote(&probe).await {
+            Ok(quote) => {
+                let resolved_provider_id = quote.data_source.clone();
+                if !resolved_provider_matches_requested(
+                    &resolved_provider_id,
+                    requested_provider.as_deref(),
+                ) {
+                    return Ok(ResolvedQuote {
+                        resolved_provider_id: Some(resolved_provider_id),
+                        ..ResolvedQuote::default()
+                    });
+                }
+                let currency = Some(quote.currency.trim().to_string()).filter(|c| !c.is_empty());
+                let price = (!quote.close.is_zero()).then_some(quote.close);
+                Ok(ResolvedQuote {
+                    currency,
+                    price,
+                    resolved_provider_id: Some(resolved_provider_id),
+                })
+            }
+            Err(err) => {
+                debug!(
+                    "resolve_asset_quote: provider lookup failed for asset {}: {}",
+                    asset.id, err
+                );
+                Ok(ResolvedQuote::default())
+            }
+        }
+    }
+
     async fn get_asset_profile(&self, asset: &Asset) -> Result<ProviderProfile> {
         self.client.read().await.get_profile(asset).await
     }
@@ -1915,17 +2196,25 @@ where
         &self,
         asset_id: &str,
     ) -> Result<super::ResetProviderHistoryResult> {
-        self.get_sync_service()
+        let result = self
+            .get_sync_service()
             .await?
             .reset_provider_history(asset_id)
-            .await
+            .await?;
+        self.event_sink.emit(DomainEvent::PriceHistoryChanged);
+        Ok(result)
     }
 
     async fn reset_all_provider_history(&self) -> Result<super::ResetAllProviderHistoryResult> {
-        self.get_sync_service()
+        let result = self
+            .get_sync_service()
             .await?
             .reset_all_provider_history()
-            .await
+            .await?;
+        if !result.results.is_empty() {
+            self.event_sink.emit(DomainEvent::PriceHistoryChanged);
+        }
+        Ok(result)
     }
 
     async fn sync(&self, mode: SyncMode, asset_ids: Option<Vec<String>>) -> Result<SyncResult> {
@@ -1992,6 +2281,16 @@ where
         current_holdings: &std::collections::HashMap<String, rust_decimal::Decimal>,
     ) -> Result<()> {
         use rust_decimal::Decimal;
+
+        // A sync state outlives its asset when the asset row is deleted without
+        // it: a deleted exchange rate, a delete synced from another device, a
+        // restore. Health would report its failures under the bare asset id,
+        // with nothing to open. First, so that a failure below cannot skip it.
+        match self.sync_state_store.delete_orphaned().await {
+            Ok(0) => {}
+            Ok(count) => info!("Removed {count} quote sync states whose asset no longer exists"),
+            Err(e) => warn!("Could not remove quote sync states without an asset: {e}"),
+        }
 
         let today = Utc::now().date_naive();
         let open_asset_ids: Vec<String> = current_holdings
@@ -2085,13 +2384,20 @@ where
         for sync_state in all_sync_states {
             let asset_id = &sync_state.asset_id;
 
-            // Skip FX assets - they don't have "positions" in the holdings sense.
-            // FX rates are always needed for currency conversion as long as there are
-            // foreign-currency activities or holdings. Their lifecycle is managed separately.
             let Some(asset) = assets_by_id.get(asset_id) else {
                 continue;
             };
+            // FX pairs have no holding-based positions. Repair stale closed dates
+            // only for active market pairs so incremental sync can fetch them.
             if asset.kind == AssetKind::Fx {
+                if asset.is_active
+                    && asset.quote_mode == QuoteMode::Market
+                    && (!sync_state.is_active || sync_state.position_closed_date.is_some())
+                {
+                    debug!("Reactivating FX asset {} (stale closed date)", asset_id);
+                    lifecycle_states_to_mark_active.push(asset_id.clone());
+                    marked_active += 1;
+                }
                 continue;
             }
 
@@ -2148,7 +2454,35 @@ where
     }
 
     fn get_sync_states_with_errors(&self) -> Result<Vec<QuoteSyncState>> {
-        self.sync_state_store.get_with_errors()
+        Ok(self
+            .sync_state_store
+            .get_with_errors()?
+            .into_iter()
+            .map(mask_sync_error)
+            .collect())
+    }
+
+    fn get_sync_states_with_errors_and_turned_off_providers(
+        &self,
+    ) -> Result<Vec<(QuoteSyncState, Option<TurnedOffProvider>)>> {
+        let states = self.sync_state_store.get_with_errors()?;
+        // Without settings or assets, these failures keep the generic issues.
+        let mut turned_off = self
+            .turned_off_preferred_providers(&states)
+            .unwrap_or_else(|e| {
+                warn!(
+                    "Could not check preferred providers of failing assets: {}",
+                    e
+                );
+                HashMap::new()
+            });
+        Ok(states
+            .into_iter()
+            .map(|state| {
+                let provider = turned_off.remove(&state.asset_id);
+                (mask_sync_error(state), provider)
+            })
+            .collect())
     }
 
     async fn reset_sync_errors(&self, asset_ids: &[String]) -> Result<()> {
@@ -2186,7 +2520,9 @@ where
             .into_iter()
             .map(|s| (s.provider_id.clone(), s))
             .collect();
-        let sync_states_with_errors = self.get_sync_states_with_errors()?;
+        // Provider attribution needs the original text; only the public result
+        // below may leave this service. No stored records are rewritten.
+        let sync_states_with_errors = self.sync_state_store.get_with_errors()?;
 
         #[derive(Default)]
         struct ProviderErrorStats {
@@ -2254,11 +2590,13 @@ where
             let last_synced_at = stats
                 .and_then(|s| s.last_synced_at)
                 .map(|dt| dt.to_rfc3339());
-            let last_sync_error = error_stats.and_then(|s| s.last_sync_error.clone());
-            let mut unique_errors: Vec<String> = error_stats
-                .map(|s| s.unique_errors.iter().cloned().collect())
+            let last_sync_error = error_stats
+                .and_then(|s| s.last_sync_error.as_ref())
+                .map(|_| crate::errors::PublicError::provider_unavailable().message);
+            let unique_errors = error_stats
+                .filter(|s| !s.unique_errors.is_empty())
+                .map(|_| vec![crate::errors::PublicError::provider_unavailable().message])
                 .unwrap_or_default();
-            unique_errors.sort();
 
             infos.push(ProviderInfo {
                 id: setting.id.clone(),
@@ -2386,7 +2724,7 @@ where
             let get_field =
                 |idx: usize| record.get(idx).map(|s| s.trim()).filter(|s| !s.is_empty());
             let parse_decimal = |idx: Option<usize>| -> Option<Decimal> {
-                idx.and_then(&get_field)
+                idx.and_then(get_field)
                     .and_then(|s| Decimal::from_str(&s.replace(',', "")).ok())
             };
 
@@ -2578,11 +2916,20 @@ where
             let asset = assets.get(&row.asset_id).cloned();
             match &asset {
                 None => errors.push(format!("Asset not found: '{}'", row.asset_id)),
-                Some(asset) if asset.kind != AssetKind::Investment => errors.push(format!(
-                    "Only investment assets take quotes here; '{}' is {}",
-                    row.asset_id,
-                    asset.kind.as_db_str()
-                )),
+                // Alternative assets and liabilities priced by hand keep their
+                // values as manual quotes, which is what this import writes.
+                Some(asset)
+                    if asset.kind != AssetKind::Investment
+                        && !(asset.is_alternative() && asset.quote_mode == QuoteMode::Manual) =>
+                {
+                    errors.push(format!(
+                        "Only investment assets and manually priced alternative assets take \
+                         quotes here; '{}' is {} priced {}",
+                        row.asset_id,
+                        asset.kind.as_db_str(),
+                        asset.quote_mode.as_db_str()
+                    ))
+                }
                 Some(asset) if row.currency != asset.quote_ccy => errors.push(format!(
                     "Currency '{}' does not match the asset's quote currency '{}'",
                     row.currency, asset.quote_ccy
@@ -2836,6 +3183,73 @@ mod tests {
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::{Arc, Mutex};
 
+    fn listing(
+        symbol: &str,
+        canonical: &str,
+        mic: &str,
+        provider_symbol: &str,
+    ) -> SymbolSearchResult {
+        SymbolSearchResult {
+            symbol: symbol.to_string(),
+            canonical_symbol: Some(canonical.to_string()),
+            canonical_exchange_mic: Some(mic.to_string()),
+            provider_symbol: Some(provider_symbol.to_string()),
+            exchange_mic: Some(mic.to_string()),
+            long_name: "Example".to_string(),
+            ..Default::default()
+        }
+    }
+
+    /// #2405: the local search matches substrings of symbols and names, so "A"
+    /// returns holdings that only contain an "A". Those are not matches.
+    #[test]
+    fn search_result_matches_query_rejects_substring_hits() {
+        let holding = SymbolSearchResult {
+            symbol: "RELIANCE.NS".to_string(),
+            canonical_symbol: Some("RELIANCE".to_string()),
+            canonical_exchange_mic: Some("XNSE".to_string()),
+            long_name: "Reliance Industries".to_string(),
+            is_existing: true,
+            ..Default::default()
+        };
+        assert!(!search_result_matches_query(&holding, "A"));
+        assert!(!search_result_matches_query(&holding, "RELI"));
+        assert!(!search_result_matches_query(&holding, ""));
+        let vehicle = SymbolSearchResult {
+            symbol: "FAMILY-CAR".to_string(),
+            long_name: "Family car".to_string(),
+            is_existing: true,
+            ..Default::default()
+        };
+        assert!(!search_result_matches_query(&vehicle, "CAR"));
+        // A held asset found by its name does not answer an ISIN query, but
+        // one the search marked exact does.
+        assert!(!search_result_matches_query(&holding, "US0378331005"));
+        let found_by_alias = SymbolSearchResult {
+            exact_match: true,
+            ..holding
+        };
+        assert!(search_result_matches_query(&found_by_alias, "RELI-OLD"));
+    }
+
+    #[test]
+    fn search_result_matches_query_accepts_exact_identities() {
+        let tsx = listing("SHOP.TO", "SHOP", "XTSE", "SHOP.TO");
+        // Shown symbol, canonical symbol, case-insensitive.
+        assert!(search_result_matches_query(&tsx, "shop.to"));
+        assert!(search_result_matches_query(&tsx, "SHOP"));
+        // An exchange suffix must name the result's exchange.
+        assert!(!search_result_matches_query(&tsx, "SHOP.L"));
+        // Provider symbol that differs from the shown one.
+        let class_share = listing("BRK.B", "BRK.B", "XNYS", "BRK-B");
+        assert!(search_result_matches_query(&class_share, "BRK-B"));
+        // A valid ISIN is an identifier lookup, whatever symbol comes back.
+        let apple = listing("AAPL", "AAPL", "XNAS", "AAPL");
+        assert!(search_result_matches_query(&apple, "US0378331005"));
+        // A malformed ISIN-shaped string is not.
+        assert!(!search_result_matches_query(&apple, "US0378331006"));
+    }
+
     #[test]
     fn test_instrument_key_from_bf_search_result_uses_isin_and_mic() {
         let result = SymbolSearchResult {
@@ -3081,6 +3495,54 @@ mod tests {
         let aliases = asset_provider_alias_symbols(&asset);
 
         assert!(aliases.iter().any(|alias| alias == "ACME-OLD"));
+    }
+
+    /// The Yahoo symbol a new exchange-rate pair resolves to, through the
+    /// saved config and the resolver chain the quote sync uses.
+    fn yahoo_symbols_for_new_fx_pair(base: &str, quote: &str) -> Vec<String> {
+        let new_asset = crate::assets::NewAsset::new_fx_asset(base, quote, "YAHOO");
+        let asset = Asset {
+            kind: AssetKind::Fx,
+            instrument_symbol: new_asset.instrument_symbol,
+            instrument_type: new_asset.instrument_type,
+            quote_ccy: new_asset.quote_ccy,
+            provider_config: new_asset.provider_config,
+            ..Default::default()
+        };
+        asset_provider_alias_symbols(&asset)
+    }
+
+    #[test]
+    fn test_new_crypto_fx_pair_resolves_to_the_yahoo_crypto_symbol() {
+        // Yahoo has no BTCUSD=X (#2472); it lists the pair as BTC-USD.
+        assert_eq!(yahoo_symbols_for_new_fx_pair("BTC", "USD"), vec!["BTC-USD"]);
+        assert_eq!(yahoo_symbols_for_new_fx_pair("ETH", "BTC"), vec!["ETH-BTC"]);
+        // Currency pairs keep Yahoo's currency symbol.
+        assert_eq!(
+            yahoo_symbols_for_new_fx_pair("EUR", "USD"),
+            vec!["EURUSD=X"]
+        );
+    }
+
+    #[test]
+    fn test_crypto_fx_pair_on_a_custom_scraper_keeps_the_pair_symbol() {
+        // Its URL templates were written for {SYMBOL} = BTCUSD.
+        let asset = Asset {
+            kind: AssetKind::Fx,
+            instrument_symbol: Some("BTC".to_string()),
+            instrument_type: Some(InstrumentType::Fx),
+            quote_ccy: "USD".to_string(),
+            provider_config: Some(serde_json::json!({
+                "preferred_provider": "CUSTOM_SCRAPER",
+                "custom_provider_code": "my-btc-source"
+            })),
+            ..Default::default()
+        };
+
+        let aliases = asset_provider_alias_symbols(&asset);
+
+        assert!(aliases.iter().any(|alias| alias == "BTCUSD"), "{aliases:?}");
+        assert!(!aliases.iter().any(|alias| alias == "BTC"), "{aliases:?}");
     }
 
     #[derive(Default)]
@@ -3330,6 +3792,38 @@ mod tests {
 
     #[async_trait]
     impl QuoteStore for RangeQuoteStore {
+        /// A market equity whose stored provider history can be reset; the
+        /// asset id `FAIL` fails at commit.
+        fn provider_history_reset_context(
+            &self,
+            asset_id: &str,
+        ) -> Result<crate::quotes::ProviderHistoryResetContext> {
+            Ok(crate::quotes::ProviderHistoryResetContext {
+                asset: reset_test_asset(asset_id),
+                fingerprint: String::new(),
+                earliest_provider_date: None,
+                provider_configuration: Vec::new(),
+            })
+        }
+
+        async fn replace_provider_history(
+            &self,
+            context: crate::quotes::ProviderHistoryResetContext,
+            quotes: Vec<Quote>,
+        ) -> Result<crate::quotes::ResetProviderHistoryResult> {
+            if context.asset.id == "FAIL" {
+                return Err(Error::Repository("commit failed".into()));
+            }
+            Ok(crate::quotes::ResetProviderHistoryResult {
+                asset_id: context.asset.id,
+                source: "YAHOO".into(),
+                from_date: String::new(),
+                to_date: String::new(),
+                inserted_count: quotes.len(),
+                deleted_count: 0,
+            })
+        }
+
         async fn save_quote(&self, _quote: &Quote) -> Result<Quote> {
             unimplemented!("unused in this test")
         }
@@ -3449,6 +3943,7 @@ mod tests {
     struct MockSyncStateStore {
         provider_sync_stats: Vec<ProviderSyncStats>,
         with_errors: Vec<QuoteSyncState>,
+        with_errors_reads: AtomicUsize,
         states: Arc<Mutex<HashMap<String, QuoteSyncState>>>,
     }
 
@@ -3536,6 +4031,10 @@ mod tests {
             unimplemented!("unused in this test")
         }
 
+        async fn delete_orphaned(&self) -> Result<usize> {
+            Ok(0)
+        }
+
         async fn mark_profile_enriched(&self, _asset_id: &str) -> Result<()> {
             unimplemented!("unused in this test")
         }
@@ -3545,6 +4044,7 @@ mod tests {
         }
 
         fn get_with_errors(&self) -> Result<Vec<QuoteSyncState>> {
+            self.with_errors_reads.fetch_add(1, Ordering::Relaxed);
             Ok(self.with_errors.clone())
         }
     }
@@ -3762,7 +4262,6 @@ mod tests {
             _account_ids: &[String],
             _start_date: chrono::DateTime<chrono::Utc>,
             _end_date: chrono::DateTime<chrono::Utc>,
-            _contribution_year: Option<i32>,
         ) -> Result<Vec<ContributionActivity>> {
             unimplemented!("unused in this test")
         }
@@ -3914,14 +4413,14 @@ mod tests {
             &self,
             _asset_ids: &[String],
         ) -> Result<HashMap<String, (Option<NaiveDate>, Option<NaiveDate>)>> {
-            unimplemented!("unused in this test")
+            Ok(HashMap::new())
         }
 
         fn get_holdings_snapshot_bounds_for_assets(
             &self,
             _asset_ids: &[String],
         ) -> Result<HashMap<String, (Option<NaiveDate>, Option<NaiveDate>)>> {
-            unimplemented!("unused in this test")
+            Ok(HashMap::new())
         }
 
         fn check_existing_duplicates(
@@ -3970,7 +4469,7 @@ mod tests {
     #[tokio::test]
     async fn test_get_providers_info_attributes_error_to_provider_from_error_message() {
         let now = Utc::now();
-        let finnhub_error = "Market data operation failed: Provider error: FINNHUB: Access forbidden - check API key: {\"error\":\"You don't have access to this resource.\"}".to_string();
+        let finnhub_error = "Market data operation failed: Provider error: FINNHUB: FAKE-KEY-2531 /private/portfolio.db".to_string();
 
         let provider_settings = Arc::new(MockProviderSettingsStore {
             providers: vec![
@@ -4027,6 +4526,7 @@ mod tests {
                 created_at: now,
                 updated_at: now,
             }],
+            with_errors_reads: AtomicUsize::new(0),
             states: Arc::new(Mutex::new(HashMap::new())),
         });
 
@@ -4056,9 +4556,26 @@ mod tests {
         assert_eq!(finnhub.error_count, 1);
         assert_eq!(
             finnhub.last_sync_error.as_deref(),
+            Some(
+                crate::errors::PublicError::provider_unavailable()
+                    .message
+                    .as_str()
+            )
+        );
+        assert_eq!(
+            finnhub.unique_errors,
+            vec![crate::errors::PublicError::provider_unavailable().message]
+        );
+        let public_states = service.get_sync_states_with_errors().unwrap();
+        let public = serde_json::to_string(&(providers, public_states)).unwrap();
+        assert!(!public.contains("FAKE-KEY-2531"));
+        assert!(!public.contains("/private/portfolio.db"));
+        assert_eq!(
+            service.sync_state_store.get_with_errors().unwrap()[0]
+                .last_error
+                .as_deref(),
             Some(finnhub_error.as_str())
         );
-        assert_eq!(finnhub.unique_errors, vec![finnhub_error]);
     }
 
     #[tokio::test]
@@ -4084,6 +4601,7 @@ mod tests {
         let sync_state_store = Arc::new(MockSyncStateStore {
             provider_sync_stats: vec![],
             with_errors: vec![],
+            with_errors_reads: AtomicUsize::new(0),
             states: Arc::clone(&states),
         });
         let service = QuoteService::new(
@@ -4110,6 +4628,140 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn failing_assets_report_their_turned_off_built_in_provider() -> Result<()> {
+        let now = Utc::now();
+        let provider = |id: &str, name: &str, enabled: bool| MarketDataProviderSetting {
+            id: id.to_string(),
+            name: name.to_string(),
+            description: String::new(),
+            url: None,
+            priority: 1,
+            enabled,
+            logo_filename: None,
+            last_synced_at: None,
+            last_sync_status: None,
+            last_sync_error: None,
+            capabilities: None,
+            provider_type: Some("builtin".to_string()),
+        };
+        let failure = |asset_id: &str, error: &str| QuoteSyncState {
+            asset_id: asset_id.to_string(),
+            is_active: true,
+            position_closed_date: None,
+            last_synced_at: None,
+            data_source: "AMFI".to_string(),
+            sync_priority: 100,
+            error_count: 1,
+            last_error: Some(error.to_string()),
+            profile_enriched_at: None,
+            created_at: now,
+            updated_at: now,
+        };
+        let asset = |id: &str, preferred: Option<&str>| {
+            (
+                id.to_string(),
+                Asset {
+                    id: id.to_string(),
+                    quote_mode: QuoteMode::Market,
+                    is_active: true,
+                    provider_config: preferred
+                        .map(|p| serde_json::json!({ "preferred_provider": p })),
+                    ..Default::default()
+                },
+            )
+        };
+        let mut manual = asset("amfi_manual", Some("AMFI"));
+        manual.1.quote_mode = QuoteMode::Manual;
+        let mut matured = asset("matured_bond", Some("AMFI"));
+        matured.1.instrument_type = Some(InstrumentType::Bond);
+        matured.1.metadata = Some(serde_json::json!({ "bond": { "maturityDate": "2020-01-01" } }));
+        // Targeted retries still sync inactive assets.
+        let mut inactive = asset("amfi_inactive", Some("AMFI"));
+        inactive.1.is_active = false;
+        let yahoo_404 = "Market data operation failed: Provider error: YAHOO: 404";
+        let sync_state_store = Arc::new(MockSyncStateStore {
+            provider_sync_stats: vec![],
+            with_errors: vec![
+                failure("amfi_fund", yahoo_404),
+                failure("amfi_storage", "Storage error: disk full"),
+                failure("yahoo_stock", yahoo_404),
+                failure("custom", yahoo_404),
+                failure("no_preference", yahoo_404),
+                failure("amfi_padded", yahoo_404),
+                failure("amfi_manual", yahoo_404),
+                failure("matured_bond", yahoo_404),
+                failure("amfi_inactive", yahoo_404),
+            ],
+            with_errors_reads: AtomicUsize::new(0),
+            states: Arc::new(Mutex::new(HashMap::new())),
+        });
+        let service = QuoteService::new(
+            Arc::new(NoopQuoteStore),
+            Arc::clone(&sync_state_store),
+            Arc::new(MockProviderSettingsStore {
+                providers: vec![
+                    provider("YAHOO", "Yahoo Finance", true),
+                    provider("AMFI", "AMFI", false),
+                    provider(
+                        super::super::constants::DATA_SOURCE_CUSTOM_SCRAPER,
+                        "Custom Provider",
+                        false,
+                    ),
+                ],
+            }),
+            Arc::new(PositionStatusAssetRepository {
+                assets: HashMap::from([
+                    asset("amfi_fund", Some("AMFI")),
+                    asset("amfi_storage", Some("AMFI")),
+                    asset("yahoo_stock", Some("YAHOO")),
+                    asset(
+                        "custom",
+                        Some(super::super::constants::DATA_SOURCE_CUSTOM_SCRAPER),
+                    ),
+                    asset("no_preference", None),
+                    // Routing compares the stored ID exactly.
+                    asset("amfi_padded", Some(" AMFI")),
+                    manual,
+                    matured,
+                    inactive,
+                ]),
+                reactivated: Arc::new(Mutex::new(Vec::new())),
+                deactivated: Arc::new(Mutex::new(Vec::new())),
+                list_by_asset_ids_calls: Arc::new(AtomicUsize::new(0)),
+            }),
+            Arc::new(NoopActivityRepository),
+            Arc::new(MockSecretStore),
+        )
+        .await?;
+
+        let states = service.get_sync_states_with_errors_and_turned_off_providers()?;
+        let flagged: Vec<(&str, &TurnedOffProvider)> = states
+            .iter()
+            .filter_map(|(state, provider)| Some((state.asset_id.as_str(), provider.as_ref()?)))
+            .collect();
+        let amfi = TurnedOffProvider {
+            id: "AMFI".to_string(),
+            name: "AMFI".to_string(),
+        };
+        assert_eq!(
+            flagged,
+            vec![("amfi_fund", &amfi), ("amfi_inactive", &amfi)]
+        );
+        // Classification and evidence come from one read.
+        assert_eq!(
+            sync_state_store.with_errors_reads.load(Ordering::Relaxed),
+            1
+        );
+        // Every state is still returned, with its stored error masked.
+        assert_eq!(states.len(), 9);
+        let public = crate::errors::PublicError::provider_unavailable().message;
+        assert!(states
+            .iter()
+            .all(|(state, _)| state.last_error.as_deref() == Some(public.as_str())));
+        Ok(())
+    }
+
+    #[tokio::test]
     async fn sparse_market_facts_load_assets_once_for_all_requested_dates() -> Result<()> {
         let asset_id = "asset_1".to_string();
         let list_by_asset_ids_calls = Arc::new(AtomicUsize::new(0));
@@ -4132,6 +4784,7 @@ mod tests {
             Arc::new(MockSyncStateStore {
                 provider_sync_stats: vec![],
                 with_errors: vec![],
+                with_errors_reads: AtomicUsize::new(0),
                 states: Arc::new(Mutex::new(HashMap::new())),
             }),
             Arc::new(MockProviderSettingsStore { providers: vec![] }),
@@ -4180,6 +4833,7 @@ mod tests {
         let sync_state_store = Arc::new(MockSyncStateStore {
             provider_sync_stats: vec![],
             with_errors: vec![],
+            with_errors_reads: AtomicUsize::new(0),
             states: Arc::clone(&states),
         });
         let service = QuoteService::new(
@@ -4234,6 +4888,7 @@ mod tests {
             Arc::new(MockSyncStateStore {
                 provider_sync_stats: vec![],
                 with_errors: vec![],
+                with_errors_reads: AtomicUsize::new(0),
                 states: Arc::clone(&states),
             }),
             Arc::new(MockProviderSettingsStore { providers: vec![] }),
@@ -4295,6 +4950,7 @@ mod tests {
             Arc::new(MockSyncStateStore {
                 provider_sync_stats: vec![],
                 with_errors: vec![],
+                with_errors_reads: AtomicUsize::new(0),
                 states: Arc::clone(&states),
             }),
             Arc::new(MockProviderSettingsStore { providers: vec![] }),
@@ -4318,6 +4974,101 @@ mod tests {
             stored.sync_priority,
             SyncCategory::Active.default_priority()
         );
+    }
+
+    async fn run_position_status_for_fx(
+        quote_mode: QuoteMode,
+        state_is_active: bool,
+        closed_date: Option<NaiveDate>,
+    ) -> QuoteSyncState {
+        let asset_id = "USDEUR".to_string();
+        let now = Utc::now();
+        let asset = Asset {
+            id: asset_id.clone(),
+            kind: AssetKind::Fx,
+            quote_mode,
+            is_active: true,
+            ..Default::default()
+        };
+        let state = QuoteSyncState {
+            asset_id: asset_id.clone(),
+            is_active: state_is_active,
+            position_closed_date: closed_date,
+            last_synced_at: Some(now),
+            data_source: "YAHOO".to_string(),
+            sync_priority: 50,
+            error_count: 0,
+            last_error: None,
+            profile_enriched_at: None,
+            created_at: now,
+            updated_at: now,
+        };
+        let states = Arc::new(Mutex::new(HashMap::from([(asset_id.clone(), state)])));
+        let asset_repo = PositionStatusAssetRepository {
+            assets: HashMap::from([(asset_id.clone(), asset)]),
+            reactivated: Arc::new(Mutex::new(Vec::new())),
+            deactivated: Arc::new(Mutex::new(Vec::new())),
+            list_by_asset_ids_calls: Arc::new(AtomicUsize::new(0)),
+        };
+        let service = QuoteService::new(
+            Arc::new(NoopQuoteStore),
+            Arc::new(MockSyncStateStore {
+                provider_sync_stats: vec![],
+                with_errors: vec![],
+                with_errors_reads: AtomicUsize::new(0),
+                states: Arc::clone(&states),
+            }),
+            Arc::new(MockProviderSettingsStore { providers: vec![] }),
+            Arc::new(asset_repo),
+            Arc::new(NoopActivityRepository),
+            Arc::new(MockSecretStore),
+        )
+        .await
+        .unwrap();
+
+        // FX pairs never appear in holdings.
+        service
+            .update_position_status_from_holdings(&HashMap::new())
+            .await
+            .unwrap();
+
+        let stored = states.lock().unwrap().get(&asset_id).cloned().unwrap();
+        // Bound so the mutex guard is dropped before returning.
+        stored
+    }
+
+    #[tokio::test]
+    async fn test_update_position_status_reactivates_market_fx_with_stale_closed_date() {
+        let stored = run_position_status_for_fx(
+            QuoteMode::Market,
+            false,
+            Some(NaiveDate::from_ymd_opt(2026, 1, 1).unwrap()),
+        )
+        .await;
+
+        assert!(stored.is_active);
+        assert!(stored.position_closed_date.is_none());
+        assert_eq!(
+            stored.sync_priority,
+            SyncCategory::Active.default_priority()
+        );
+    }
+
+    #[tokio::test]
+    async fn test_update_position_status_never_closes_active_fx() {
+        let stored = run_position_status_for_fx(QuoteMode::Market, true, None).await;
+
+        assert!(stored.is_active);
+        assert!(stored.position_closed_date.is_none());
+    }
+
+    #[tokio::test]
+    async fn test_update_position_status_leaves_manual_fx_untouched() {
+        let closed = Some(NaiveDate::from_ymd_opt(2026, 1, 1).unwrap());
+        let stored = run_position_status_for_fx(QuoteMode::Manual, false, closed).await;
+
+        assert!(!stored.is_active);
+        assert_eq!(stored.position_closed_date, closed);
     }
 
     #[tokio::test]
@@ -4360,6 +5111,7 @@ mod tests {
             Arc::new(MockSyncStateStore {
                 provider_sync_stats: vec![],
                 with_errors: vec![],
+                with_errors_reads: AtomicUsize::new(0),
                 states: Arc::clone(&states),
             }),
             Arc::new(MockProviderSettingsStore { providers: vec![] }),
@@ -4408,6 +5160,7 @@ mod tests {
             Arc::new(MockSyncStateStore {
                 provider_sync_stats: vec![],
                 with_errors: vec![],
+                with_errors_reads: AtomicUsize::new(0),
                 states: Arc::new(Mutex::new(HashMap::new())),
             }),
             Arc::new(MockProviderSettingsStore { providers: vec![] }),
@@ -4477,6 +5230,7 @@ mod tests {
             Arc::new(MockSyncStateStore {
                 provider_sync_stats: vec![],
                 with_errors: vec![],
+                with_errors_reads: AtomicUsize::new(0),
                 states: Arc::new(Mutex::new(HashMap::new())),
             }),
             Arc::new(MockProviderSettingsStore { providers: vec![] }),
@@ -4755,7 +5509,7 @@ mod tests {
             data_source: "YAHOO".to_string(),
             sync_priority: 100,
             error_count: 1,
-            last_error: Some("symbol not found".to_string()),
+            last_error: Some("FAKE-KEY-2531 /private/portfolio.db".to_string()),
             profile_enriched_at: Some(now),
             created_at: now,
             updated_at: now,
@@ -4764,7 +5518,10 @@ mod tests {
         let reason = TestQuoteService::no_quote_reason(Some(&asset), Some(&state));
 
         assert_eq!(reason.code, "LAST_ERROR");
-        assert_eq!(reason.message, "Last sync error: symbol not found");
+        assert_eq!(
+            reason.message,
+            crate::errors::PublicError::provider_unavailable().message
+        );
     }
 
     #[test]
@@ -4886,5 +5643,256 @@ mod tests {
     fn test_extract_provider_id_from_sync_error_unknown_format() {
         let error = "Market data operation failed: All providers failed";
         assert_eq!(extract_provider_id_from_sync_error(error), None);
+    }
+
+    fn reset_test_asset(asset_id: &str) -> Asset {
+        Asset {
+            id: asset_id.to_string(),
+            kind: AssetKind::Investment,
+            instrument_type: Some(InstrumentType::Equity),
+            instrument_symbol: Some("AAPL".to_string()),
+            quote_mode: QuoteMode::Market,
+            quote_ccy: "USD".to_string(),
+            is_active: true,
+            ..Default::default()
+        }
+    }
+
+    /// Serves one historical quote for any equity, without network.
+    struct OneQuoteProvider;
+
+    #[async_trait]
+    impl wealthfolio_market_data::MarketDataProvider for OneQuoteProvider {
+        fn id(&self) -> &'static str {
+            "YAHOO"
+        }
+        fn capabilities(&self) -> wealthfolio_market_data::ProviderCapabilities {
+            wealthfolio_market_data::FixtureProvider::new("unused").capabilities()
+        }
+        fn rate_limit(&self) -> wealthfolio_market_data::RateLimit {
+            Default::default()
+        }
+        async fn get_latest_quote(
+            &self,
+            _: &wealthfolio_market_data::QuoteContext,
+            _: wealthfolio_market_data::ProviderInstrument,
+        ) -> std::result::Result<
+            wealthfolio_market_data::Quote,
+            wealthfolio_market_data::errors::MarketDataError,
+        > {
+            unreachable!("a reset fetches history")
+        }
+        async fn get_historical_quotes(
+            &self,
+            _: &wealthfolio_market_data::QuoteContext,
+            _: wealthfolio_market_data::ProviderInstrument,
+            _start: chrono::DateTime<Utc>,
+            end: chrono::DateTime<Utc>,
+        ) -> std::result::Result<
+            Vec<wealthfolio_market_data::Quote>,
+            wealthfolio_market_data::errors::MarketDataError,
+        > {
+            Ok(vec![wealthfolio_market_data::Quote::new(
+                end,
+                rust_decimal::Decimal::TEN,
+                "USD".into(),
+                "YAHOO".into(),
+            )])
+        }
+    }
+
+    #[derive(Default)]
+    struct CountingSink(AtomicUsize);
+
+    impl crate::events::DomainEventSink for CountingSink {
+        fn emit(&self, event: DomainEvent) {
+            if matches!(event, DomainEvent::PriceHistoryChanged) {
+                self.0.fetch_add(1, Ordering::SeqCst);
+            }
+        }
+    }
+
+    /// A quote service over `asset_ids` whose provider serves one quote for
+    /// any equity; resets of the asset id `FAIL` fail at commit.
+    async fn reset_quote_service(
+        asset_ids: &[&str],
+        sink: Arc<CountingSink>,
+    ) -> Result<
+        QuoteService<
+            RangeQuoteStore,
+            MockSyncStateStore,
+            MockProviderSettingsStore,
+            PositionStatusAssetRepository,
+            NoopActivityRepository,
+        >,
+    > {
+        quote_service_with_provider(asset_ids, Arc::new(OneQuoteProvider), sink).await
+    }
+
+    async fn quote_service_with_provider(
+        asset_ids: &[&str],
+        provider: Arc<dyn wealthfolio_market_data::MarketDataProvider>,
+        sink: Arc<CountingSink>,
+    ) -> Result<
+        QuoteService<
+            RangeQuoteStore,
+            MockSyncStateStore,
+            MockProviderSettingsStore,
+            PositionStatusAssetRepository,
+            NoopActivityRepository,
+        >,
+    > {
+        let mut service = QuoteService::new(
+            Arc::new(RangeQuoteStore {
+                quotes: Vec::new(),
+                range_calls: Arc::new(AtomicUsize::new(0)),
+            }),
+            Arc::new(MockSyncStateStore {
+                provider_sync_stats: vec![],
+                with_errors: vec![],
+                with_errors_reads: AtomicUsize::new(0),
+                states: Arc::new(Mutex::new(HashMap::new())),
+            }),
+            Arc::new(MockProviderSettingsStore { providers: vec![] }),
+            Arc::new(PositionStatusAssetRepository {
+                assets: asset_ids
+                    .iter()
+                    .map(|id| (id.to_string(), reset_test_asset(id)))
+                    .collect(),
+                reactivated: Arc::new(Mutex::new(Vec::new())),
+                deactivated: Arc::new(Mutex::new(Vec::new())),
+                list_by_asset_ids_calls: Arc::new(AtomicUsize::new(0)),
+            }),
+            Arc::new(NoopActivityRepository),
+            Arc::new(MockSecretStore),
+        )
+        .await?
+        .with_event_sink(sink);
+        let client =
+            MarketDataClient::new_with_extra(Arc::new(MockSecretStore), vec![], vec![provider])
+                .await?;
+        service.client = Arc::new(RwLock::new(client));
+        *service.sync_service.write().await = Some(Arc::new(QuoteSyncService::new(
+            service.client.clone(),
+            service.quote_store.clone(),
+            service.sync_state_store.clone(),
+            service.asset_repo.clone(),
+            service.activity_repo.clone(),
+        )));
+        Ok(service)
+    }
+
+    /// Core emits `PriceHistoryChanged` once per successful reset, so the
+    /// hosts and the MCP tool no longer emit it themselves.
+    #[tokio::test]
+    async fn provider_history_reset_emits_one_price_history_event() -> Result<()> {
+        let sink = Arc::new(CountingSink::default());
+        let service = reset_quote_service(&["RESET"], sink.clone()).await?;
+
+        let reset = service.reset_provider_history("RESET").await?;
+        assert_eq!(reset.inserted_count, 1);
+        assert_eq!(sink.0.load(Ordering::SeqCst), 1);
+
+        assert!(service.reset_provider_history("FAIL").await.is_err());
+        assert_eq!(
+            sink.0.load(Ordering::SeqCst),
+            1,
+            "a failed reset emits nothing"
+        );
+        Ok(())
+    }
+
+    /// A reset of every asset emits one event when any asset was replaced,
+    /// however many were, and none when nothing was.
+    #[tokio::test]
+    async fn reset_of_all_assets_emits_one_event_only_when_one_was_replaced() -> Result<()> {
+        let sink = Arc::new(CountingSink::default());
+        let service = reset_quote_service(&["BULK_A", "BULK_B", "FAIL"], sink.clone()).await?;
+        let result = service.reset_all_provider_history().await?;
+        assert_eq!(result.results.len(), 2);
+        assert_eq!(result.failures.len(), 1);
+        assert_eq!(sink.0.load(Ordering::SeqCst), 1);
+
+        let sink = Arc::new(CountingSink::default());
+        let service = reset_quote_service(&["FAIL"], sink.clone()).await?;
+        let result = service.reset_all_provider_history().await?;
+        assert!(result.results.is_empty());
+        assert_eq!(sink.0.load(Ordering::SeqCst), 0);
+        Ok(())
+    }
+
+    /// Records the instrument it is asked for; quotes it in GBp.
+    #[derive(Default)]
+    struct RecordingProvider(Mutex<Vec<serde_json::Value>>);
+
+    #[async_trait]
+    impl wealthfolio_market_data::MarketDataProvider for RecordingProvider {
+        fn id(&self) -> &'static str {
+            "YAHOO"
+        }
+        fn capabilities(&self) -> wealthfolio_market_data::ProviderCapabilities {
+            wealthfolio_market_data::FixtureProvider::new("unused").capabilities()
+        }
+        fn rate_limit(&self) -> wealthfolio_market_data::RateLimit {
+            Default::default()
+        }
+        async fn get_latest_quote(
+            &self,
+            _: &wealthfolio_market_data::QuoteContext,
+            instrument: wealthfolio_market_data::ProviderInstrument,
+        ) -> std::result::Result<
+            wealthfolio_market_data::Quote,
+            wealthfolio_market_data::errors::MarketDataError,
+        > {
+            self.0
+                .lock()
+                .unwrap()
+                .push(serde_json::to_value(instrument).unwrap());
+            Ok(wealthfolio_market_data::Quote::new(
+                Utc::now(),
+                rust_decimal::Decimal::TEN,
+                "GBp".into(),
+                "YAHOO".into(),
+            ))
+        }
+        async fn get_historical_quotes(
+            &self,
+            _: &wealthfolio_market_data::QuoteContext,
+            _: wealthfolio_market_data::ProviderInstrument,
+            _: chrono::DateTime<Utc>,
+            _: chrono::DateTime<Utc>,
+        ) -> std::result::Result<
+            Vec<wealthfolio_market_data::Quote>,
+            wealthfolio_market_data::errors::MarketDataError,
+        > {
+            unreachable!("resolution fetches the latest quote")
+        }
+    }
+
+    /// The asset update check asks with the asset's own provider symbols even
+    /// when it prefers no provider, as a sync does.
+    #[tokio::test]
+    async fn resolve_asset_quote_uses_symbol_overrides_without_a_preferred_provider() -> Result<()>
+    {
+        let provider = Arc::new(RecordingProvider::default());
+        let service =
+            quote_service_with_provider(&[], provider.clone(), Arc::new(CountingSink::default()))
+                .await?;
+        let asset = Asset {
+            instrument_symbol: Some("CSPX".to_string()),
+            instrument_exchange_mic: Some("XLON".to_string()),
+            quote_ccy: "GBp".to_string(),
+            provider_config: Some(serde_json::json!({
+                "overrides": { "YAHOO": { "type": "equity_symbol", "symbol": "SXR8.DE" } }
+            })),
+            ..reset_test_asset("cspx")
+        };
+        let resolved = service.resolve_asset_quote(&asset).await?;
+        assert_eq!(resolved.currency.as_deref(), Some("GBp"));
+        assert_eq!(
+            provider.0.lock().unwrap().as_slice(),
+            &[serde_json::json!({ "type": "equity_symbol", "symbol": "SXR8.DE" })]
+        );
+        Ok(())
     }
 }

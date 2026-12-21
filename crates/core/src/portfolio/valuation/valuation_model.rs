@@ -521,10 +521,26 @@ pub struct DailyCashBalance {
     pub value_status: ValuationStatus,
 }
 
+/// Foreign accounts only. Portfolio FX can be missing even on a complete
+/// account day, and performance uses market FX for cash contributions.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct AccountPerformanceDay {
+    pub inflow: Decimal,
+    pub outflow: Decimal,
+    pub source: ExternalFlowSource,
+    pub value_status: ValuationStatus,
+    pub basis_status: BasisStatus,
+    pub net_contribution: Decimal,
+    /// An adjustment priced in account currency can lack portfolio FX.
+    pub cost_basis: Decimal,
+}
+
 /// Domain model for daily account valuation
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct DailyAccountValuation {
+    #[serde(skip)]
+    pub account_performance: Option<AccountPerformanceDay>,
     pub id: String,
     pub account_id: String,
     pub valuation_date: NaiveDate,
@@ -560,6 +576,14 @@ pub struct DailyAccountValuation {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct CurrentAccountValuation {
+    /// Base amounts are known subtotals unless this status is complete.
+    #[serde(default)]
+    pub value_status: ValuationStatus,
+    /// Completeness of the independently valued account-currency amounts.
+    #[serde(default)]
+    pub account_value_status: ValuationStatus,
+    #[serde(default)]
+    pub missing_fx: Vec<crate::fx::FxConversionIssue>,
     pub account_id: String,
     pub account_currency: String,
     pub base_currency: String,
@@ -591,6 +615,11 @@ pub struct CurrentValuationSplit {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct CurrentValuationSummary {
+    /// Base amounts and currency splits are known subtotals unless complete.
+    #[serde(default)]
+    pub value_status: ValuationStatus,
+    #[serde(default)]
+    pub missing_fx: Vec<crate::fx::FxConversionIssue>,
     pub scope_id: String,
     pub base_currency: String,
     pub cash_balance_base: Decimal,

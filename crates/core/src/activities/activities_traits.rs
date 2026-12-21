@@ -10,6 +10,16 @@ use std::collections::{HashMap, HashSet};
 /// Trait defining the contract for Activity repository operations.
 #[async_trait]
 pub trait ActivityRepositoryTrait: Send + Sync {
+    fn has_spending_splits(&self, _activity_id: &str) -> Result<bool> {
+        Err(crate::activities::ActivityError::InvalidData("Split review unavailable".into()).into())
+    }
+    fn preview_split_effect(&self, _update: &ActivityUpdate) -> Result<ActivitySplitEffect> {
+        Err(crate::activities::ActivityError::InvalidData("Split review unavailable".into()).into())
+    }
+    /// Review an unlink-only counterpart without projecting a financial edit.
+    fn preview_unchanged_split_effect(&self, _activity_id: &str) -> Result<ActivitySplitEffect> {
+        Err(crate::activities::ActivityError::InvalidData("Split review unavailable".into()).into())
+    }
     fn get_activity(&self, activity_id: &str) -> Result<Activity>;
     fn get_activities(&self) -> Result<Vec<Activity>>;
     fn get_activities_by_ids(&self, activity_ids: &[String]) -> Result<Vec<Activity>> {
@@ -22,9 +32,10 @@ pub trait ActivityRepositoryTrait: Send + Sync {
         activities.retain(|activity| requested.contains(activity.id.as_str()));
         Ok(activities)
     }
+    /// Reads an opaque persisted group ID verbatim; whitespace is not canonicalized.
     fn get_activities_by_source_group_id(&self, source_group_id: &str) -> Result<Vec<Activity>> {
-        let group_id = source_group_id.trim();
-        if group_id.is_empty() {
+        let group_id = source_group_id;
+        if group_id.trim().is_empty() {
             return Ok(Vec::new());
         }
 
@@ -150,14 +161,13 @@ pub trait ActivityRepositoryTrait: Send + Sync {
     }
     fn get_trading_activities(&self) -> Result<Vec<Activity>>;
     fn get_income_activities(&self) -> Result<Vec<Activity>>;
-    /// Fetches contribution-eligible activities. Annual queries also include activities explicitly
-    /// attributed to the requested contribution year.
+    /// Fetches contribution-eligible activities (DEPOSIT, TRANSFER_IN, TRANSFER_OUT, CREDIT)
+    /// for the given accounts within the date range. Filtering logic applied in service layer.
     fn get_contribution_activities(
         &self,
         account_ids: &[String],
         start_utc: DateTime<Utc>,
         end_exclusive_utc: DateTime<Utc>,
-        contribution_year: Option<i32>,
     ) -> Result<Vec<ContributionActivity>>;
     #[allow(clippy::too_many_arguments)]
     fn search_activities(
@@ -207,9 +217,29 @@ pub trait ActivityRepositoryTrait: Send + Sync {
             activity_id_filter,
         )
     }
+    /// Every activity for a data export, newest first, within an exact UTC
+    /// window. Unlike `search_activities`, rows of archived accounts are
+    /// included when `include_archived` is set.
+    fn export_activities(
+        &self,
+        _include_archived: bool,
+        _date_from_utc: Option<DateTime<Utc>>,
+        _date_to_utc_exclusive: Option<DateTime<Utc>>,
+    ) -> Result<ActivitySearchResponse> {
+        Err(crate::Error::Unexpected(
+            "This activity repository does not support data exports".to_string(),
+        ))
+    }
     async fn create_activity(&self, new_activity: NewActivity) -> Result<Activity>;
     async fn update_activity(&self, activity_update: ActivityUpdate) -> Result<Activity>;
     async fn delete_activity(&self, activity_id: String) -> Result<Activity>;
+    /// Deletes the reviewed rows only if their stored groups contain no other
+    /// rows. The check and deletion must share the writer transaction.
+    async fn delete_activities_checked(&self, _activity_ids: Vec<String>) -> Result<Vec<Activity>> {
+        Err(crate::Error::Unexpected(
+            "Checked activity deletion is unavailable".into(),
+        ))
+    }
     /// Pairs two existing transfer activities by writing a shared `source_group_id`
     /// and clearing `metadata.flow.is_external` on both. Order of `activity_a_id` /
     /// `activity_b_id` is irrelevant; the impl resolves which is IN vs OUT.
@@ -231,7 +261,34 @@ pub trait ActivityRepositoryTrait: Send + Sync {
         updates: Vec<ActivityUpdate>,
         delete_ids: Vec<String>,
     ) -> Result<ActivityBulkMutationResult>;
+    /// Applies `creates` and `updates`, drops the spending and income
+    /// categories of both legs, then links `activity_id` with `counterpart_id`
+    /// (the first created activity when `None`), in one transaction: a failed
+    /// link leaves none of the writes behind. Returns `(transfer_in,
+    /// transfer_out)` like `link_transfer_activities`.
+    async fn mutate_and_link_transfer(
+        &self,
+        _creates: Vec<NewActivity>,
+        _updates: Vec<ActivityUpdate>,
+        _activity_id: String,
+        _counterpart_id: Option<String>,
+    ) -> Result<(Activity, Activity)> {
+        Err(crate::Error::Unexpected(
+            "Activity repository does not support linking in the same transaction".into(),
+        ))
+    }
     async fn create_activities(&self, activities: Vec<NewActivity>) -> Result<usize>;
+    /// Same insert policy/atomicity as create_activities, returning actual saved
+    /// rows in input order. Never infer persisted IDs from review UUIDs.
+    async fn create_activities_returning(
+        &self,
+        _activities: Vec<NewActivity>,
+    ) -> Result<Vec<Activity>> {
+        Err(crate::Error::Unexpected(
+            "Activity repository does not support returning inserted rows".into(),
+        ))
+    }
+
     /// Returns activities from both active and archived accounts.
     fn get_activities_including_archived_accounts(&self) -> Result<Vec<Activity>> {
         Err(crate::Error::Unexpected(
@@ -335,6 +392,25 @@ pub trait ActivityRepositoryTrait: Send + Sync {
         idempotency_keys: &[String],
     ) -> Result<HashMap<String, String>>;
 
+    /// Of the given activities, the CSV imports keyed before activities had a
+    /// description: their keys hashed the text column the import mapped
+    /// first, which may have been a notes column. Decided by the row's import
+    /// run, which records `description_keys` since then and travels with the
+    /// row; no edit changes it. Older imports linked no run, so a row without
+    /// one counts. A repository without that history has none.
+    fn imported_before_description(&self, activity_ids: &[String]) -> Result<HashSet<String>> {
+        let _ = activity_ids;
+        Ok(HashSet::new())
+    }
+
+    /// The payee names the given activities' sources gave, by activity. They
+    /// are part of an imported row's key but not of the activity. A repository
+    /// that stores none has none.
+    fn imported_payee_names(&self, activity_ids: &[String]) -> Result<HashMap<String, String>> {
+        let _ = activity_ids;
+        Ok(HashMap::new())
+    }
+
     /// Upserts multiple activities (insert or update on conflict by ID or idempotency_key).
     /// Respects is_user_modified flag - skips updates to user-modified activities.
     ///
@@ -416,6 +492,18 @@ pub trait ActivityServiceTrait: Send + Sync {
             activity_id_filter,
         )
     }
+    /// Every activity for a data export, newest first, within an exact UTC
+    /// window, optionally including the rows of archived accounts.
+    fn export_activities(
+        &self,
+        _include_archived: bool,
+        _date_from_utc: Option<DateTime<Utc>>,
+        _date_to_utc_exclusive: Option<DateTime<Utc>>,
+    ) -> Result<ActivitySearchResponse> {
+        Err(crate::Error::Unexpected(
+            "This activity service does not support data exports".to_string(),
+        ))
+    }
     /// Fills each row's cash balance: the cash after the row for cash or
     /// credit-card accounts that hold no securities, the cash at the end of
     /// the row's day for other accounts whose holdings come from activities.
@@ -432,6 +520,13 @@ pub trait ActivityServiceTrait: Send + Sync {
         account_id: String,
         context_kind: String,
     ) -> Result<ImportMappingData>;
+    /// The mapping saved for the account, or `None` where `get_import_mapping`
+    /// fills in the default.
+    fn get_saved_import_mapping(
+        &self,
+        account_id: String,
+        context_kind: String,
+    ) -> Result<Option<ImportMappingData>>;
     fn list_import_templates(&self) -> Result<Vec<ImportTemplateData>>;
     fn get_import_template(&self, template_id: String) -> Result<ImportTemplateData>;
     async fn create_activity(&self, activity: NewActivity) -> Result<Activity>;
@@ -440,7 +535,48 @@ pub trait ActivityServiceTrait: Send + Sync {
     /// for the activity and a linked transfer leg, without writing anything.
     /// The asset may only be named by id: resolving a symbol may create one.
     fn preview_activity_update(&self, activity: ActivityUpdate) -> Result<ActivityUpdatePreview>;
+    fn review_activity_split_effects_batch(
+        &self,
+        activities: Vec<ActivityUpdate>,
+    ) -> Result<Vec<Vec<ActivitySplitEffect>>> {
+        activities
+            .into_iter()
+            .map(|activity| self.review_activity_split_effects(activity))
+            .collect()
+    }
+    fn review_activity_split_effects(
+        &self,
+        _activity: ActivityUpdate,
+    ) -> Result<Vec<ActivitySplitEffect>> {
+        Err(crate::activities::ActivityError::InvalidData("Split review unavailable".into()).into())
+    }
+    async fn review_internal_transfer_pair_split_effects(
+        &self,
+        _request: InternalTransferPairRequest,
+    ) -> Result<Vec<ActivitySplitEffect>> {
+        Err(crate::activities::ActivityError::InvalidData("Split review unavailable".into()).into())
+    }
+    /// Split effects of the rows `convert_to_internal_transfer` would retype.
+    async fn review_convert_to_transfer_split_effects(
+        &self,
+        _request: ConvertToTransferRequest,
+    ) -> Result<Vec<ActivitySplitEffect>> {
+        Err(crate::activities::ActivityError::InvalidData("Split review unavailable".into()).into())
+    }
     async fn delete_activity(&self, activity_id: String) -> Result<Activity>;
+    /// Deletes exactly the reviewed rows, rejecting newly linked/grouped rows
+    /// atomically, and returns every deleted record.
+    async fn delete_activities_checked(&self, _activity_ids: Vec<String>) -> Result<Vec<Activity>> {
+        Err(crate::Error::Unexpected(
+            "Checked activity deletion is unavailable".into(),
+        ))
+    }
+    /// Every id the stored source-group deletion cascade would remove.
+    fn get_activity_deletion_ids(&self, _activity_id: &str) -> Result<Vec<String>> {
+        Err(crate::Error::Unexpected(
+            "Activity deletion preview is unavailable".into(),
+        ))
+    }
     /// Returns the internal transfer pair for the activity, or `None` when the
     /// activity exists but is not part of a valid internal transfer pair.
     fn get_transfer_pair_for_activity(
@@ -459,15 +595,30 @@ pub trait ActivityServiceTrait: Send + Sync {
         &self,
         request: UnlinkedTransfersRequest,
     ) -> Result<UnlinkedTransfers>;
+    /// The Match transfers review over the transfers the Health Center
+    /// reports: pairs certain enough to link together, and the rest with
+    /// their candidates. Runs off the async workers.
+    async fn review_transfer_matches(&self) -> Result<TransferMatchReview>;
     async fn save_internal_transfer_pair(
         &self,
         request: InternalTransferPairRequest,
+    ) -> Result<InternalTransferPairResponse>;
+    async fn convert_to_internal_transfer(
+        &self,
+        request: ConvertToTransferRequest,
     ) -> Result<InternalTransferPairResponse>;
     async fn link_transfer_activities(
         &self,
         activity_a_id: String,
         activity_b_id: String,
     ) -> Result<(Activity, Activity)>;
+    /// Links each posted pair as `link_transfer_activities` does, on its own:
+    /// a failing pair is reported and the others still go through. One
+    /// activities-changed event covers every linked pair.
+    async fn link_transfer_pairs(
+        &self,
+        pairs: Vec<TransferPairLinkRequest>,
+    ) -> Result<LinkTransferPairsResult>;
     async fn unlink_transfer_activities(
         &self,
         activity_a_id: String,
@@ -514,11 +665,11 @@ pub trait ActivityServiceTrait: Send + Sync {
     ) -> Result<HashMap<String, String>>;
 
     /// Parses CSV content with the given configuration.
-    fn parse_csv(
+    fn parse_statement(
         &self,
         content: &[u8],
         config: &super::csv_parser::ParseConfig,
-    ) -> Result<super::csv_parser::ParsedCsvResult>;
+    ) -> Result<super::csv_parser::ParsedStatement>;
 
     /// Upserts multiple activities (insert or update on conflict).
     /// Used by broker sync to efficiently sync activities.

@@ -156,11 +156,9 @@ export function installAddonTranslationRuntime(addonId: string) {
       defaultNS: namespace,
       resources: {},
       // Synchronous init — registerTranslations and t may run in the same tick.
-      initImmediate: false,
-      interpolation: {
-        // React already escapes values.
-        escapeValue: false,
-      },
+      initAsync: false,
+      // Same as the host, so addon strings read the same in right-to-left.
+      interpolation: reactInterpolation(addonI18n),
       // Read by the stock react-i18next hook (passed this instance via its
       // `i18n` option) even though the instance is not the react-i18next
       // default: resources are synchronous, and consumers re-render on

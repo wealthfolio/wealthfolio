@@ -449,6 +449,10 @@ struct RefreshTokenResponse {
 struct RefreshErrorResponse {
     error: Option<String>,
     error_description: Option<String>,
+    /// Supabase Auth error text.
+    msg: Option<String>,
+    /// Supabase gateway error text.
+    message: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -462,6 +466,50 @@ pub async fn ensure_valid_access_token(
     config: Option<&TokenLifecycleConfig>,
 ) -> Result<String, TokenLifecycleError> {
     let _refresh_guard = state.refresh_lock.lock().await;
+    ensure_valid_access_token_locked(secret_store, state, config).await
+}
+
+/// Initialize an adopted legacy profile's account reservation on first cloud use.
+/// Bound profiles continue using their token without another identity lookup.
+pub async fn ensure_profile_access_token(
+    secret_store: &dyn SecretStore,
+    state: &TokenLifecycleState,
+    config: Option<&TokenLifecycleConfig>,
+    api_url: &str,
+    registry: &wealthfolio_core::profiles::ProfileRegistry,
+    profile_id: uuid::Uuid,
+) -> Result<String, TokenLifecycleError> {
+    let _refresh_guard = state.refresh_lock.lock().await;
+    let token = ensure_valid_access_token_locked(secret_store, state, config).await?;
+    let profile = registry
+        .profile(profile_id)
+        .map_err(|error| TokenLifecycleError::Unauthorized(error.to_string()))?;
+    if profile.connect.is_none() && profile.legacy_database.is_none() {
+        return Err(TokenLifecycleError::Unauthorized(
+            "CONNECT_REBIND_REQUIRED: Reconnect Wealthfolio Connect and confirm this profile's account before syncing."
+                .into(),
+        ));
+    }
+    if profile.connect.is_none() && profile.legacy_database.is_some() {
+        let config = config.ok_or_else(|| {
+            TokenLifecycleError::NotConfigured("Connect auth configuration is missing".into())
+        })?;
+        let binding = verified_profile_binding(&token, config, api_url)
+            .await
+            .map_err(TokenLifecycleError::Unauthorized)?;
+        registry
+            .bind_connect(profile_id, binding)
+            .map_err(|error| TokenLifecycleError::Unauthorized(error.to_string()))?;
+    }
+    Ok(token)
+}
+
+// Caller owns the existing refresh/login/logout lock.
+async fn ensure_valid_access_token_locked(
+    secret_store: &dyn SecretStore,
+    state: &TokenLifecycleState,
+    config: Option<&TokenLifecycleConfig>,
+) -> Result<String, TokenLifecycleError> {
     if state.terminated.load(Ordering::SeqCst) {
         return Err(TokenLifecycleError::Unauthorized(
             "Cloud session has ended. Please sign in again.".to_string(),
@@ -650,11 +698,20 @@ async fn refresh_access_token(
             .as_ref()
             .and_then(|value| value.error.clone())
             .unwrap_or_default();
-        let error_message = parsed
+        let oauth_message = parsed
             .as_ref()
-            .and_then(|value| value.error_description.clone().or(value.error.clone()))
-            .unwrap_or_else(|| fallback_refresh_error_message(status.as_u16(), &body));
-        let invalid = is_session_invalid(status.as_u16(), &error_code, &error_message);
+            .and_then(|value| value.error_description.clone().or(value.error.clone()));
+        // Classify with the whole body, but report only parsed error fields:
+        // this message reaches logs and synced import records, and a raw body
+        // can be an HTML error page.
+        let invalid = is_session_invalid(
+            status.as_u16(),
+            &error_code,
+            oauth_message.as_deref().unwrap_or(&body),
+        );
+        let error_message = oauth_message
+            .or_else(|| parsed.and_then(|value| value.msg.or(value.message)))
+            .unwrap_or_else(|| format!("HTTP {}", status.as_u16()));
         return Err(RefreshRequestError::new(
             invalid,
             format!(
@@ -676,15 +733,6 @@ async fn refresh_access_token(
             ),
         )
     })
-}
-
-fn fallback_refresh_error_message(status: u16, body: &str) -> String {
-    let body = body.trim();
-    if body.is_empty() {
-        format!("HTTP {}", status)
-    } else {
-        body.to_string()
-    }
 }
 
 fn is_session_invalid(status: u16, error_code: &str, message: &str) -> bool {
@@ -725,6 +773,9 @@ impl RefreshRequestError {
 
 /// Verify the server-reported user/team with the configured issuer. No JWT
 /// payload or caller-supplied email is accepted as an identity assertion.
+///
+/// Callers hold `refresh_lock` and pass a candidate token, so this sends that
+/// fixed token: a token source would wait on the same lock and send the cached one.
 pub async fn verified_profile_binding(
     access_token: &str,
     config: &TokenLifecycleConfig,
@@ -740,39 +791,6 @@ pub async fn verified_profile_binding(
         user_id: user.id,
         team_id: user.team.map(|t| t.id),
     })
-}
-
-/// Verify mutable cloud membership before admitting automatic cloud work.
-/// Access-token equality does not establish team identity. A legacy profile's
-/// existing session may establish its initial binding; replacing a binding
-/// requires explicit login and confirmation/cleanup.
-/// This preflight cannot make a subsequent cloud request atomic with membership
-/// changes; that requires an expected-scope check in the cloud API contract.
-pub async fn admit_profile_binding(
-    access_token: &str,
-    config: &TokenLifecycleConfig,
-    api_url: &str,
-    registry: &wealthfolio_core::profiles::ProfileRegistry,
-    profile_id: uuid::Uuid,
-) -> Result<(), String> {
-    let binding = verified_profile_binding(access_token, config, api_url).await?;
-    let profile = registry.profile(profile_id).map_err(|e| e.to_string())?;
-    if profile.connect.is_none() && profile.legacy_database.is_some() {
-        // The server has verified the inherited session. Bind atomically so
-        // duplicate-account reservations and concurrent bindings stay enforced.
-        return registry
-            .bind_connect(profile_id, binding)
-            .map_err(|e| e.to_string());
-    }
-    // Also enforce the installation's one-profile-per-account reservation.
-    if profile.connect.is_none()
-        || registry
-            .connect_rebind_required(profile_id, &binding)
-            .map_err(|e| e.to_string())?
-    {
-        return Err("CONNECT_REBIND_REQUIRED: Reconnect Wealthfolio Connect and confirm this profile's account or household before syncing.".into());
-    }
-    Ok(())
 }
 
 #[cfg(test)]
@@ -956,34 +974,51 @@ mod tests {
         }
     }
 
-    fn serve_binding_responses(bodies: Vec<&'static str>) -> (String, std::thread::JoinHandle<()>) {
-        use std::io::{Read, Write};
-        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    async fn serve_legacy_binding_responses(
+        responses: Vec<(u16, &'static str)>,
+    ) -> (
+        String,
+        Arc<std::sync::atomic::AtomicUsize>,
+        tokio::task::JoinHandle<()>,
+    ) {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let url = format!("http://{}", listener.local_addr().unwrap());
-        let server = std::thread::spawn(move || {
-            for body in bodies {
-                let (mut stream, _) = listener.accept().unwrap();
-                stream
-                    .set_read_timeout(Some(Duration::from_secs(5)))
-                    .unwrap();
-                let mut request = [0; 4096];
-                let n = stream.read(&mut request).unwrap();
-                let request = String::from_utf8_lossy(&request[..n]);
-                assert!(request.contains("/api/v1/user/me"));
-                assert!(request.contains("Bearer unchanged-token"));
-                write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}", body.len(), body).unwrap();
+        let calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let count = calls.clone();
+        let server = tokio::spawn(async move {
+            let mut responses = responses.into_iter();
+            loop {
+                let (mut stream, _) = listener.accept().await.unwrap();
+                let mut request = Vec::new();
+                while !request.windows(4).any(|window| window == b"\r\n\r\n") {
+                    assert!(stream.read_buf(&mut request).await.unwrap() > 0);
+                }
+                assert!(request.starts_with(b"GET /api/v1/user/me "));
+                count.fetch_add(1, Ordering::SeqCst);
+                let (status, body) = responses
+                    .next()
+                    .unwrap_or((500, r#"{"message":"Unexpected profile lookup"}"#));
+                stream.write_all(format!(
+                    "HTTP/1.1 {status} Response\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()
+                ).as_bytes()).await.unwrap();
             }
         });
-        (url, server)
+        (url, calls, server)
     }
 
-    #[tokio::test]
-    async fn automatic_admission_rechecks_membership_with_unchanged_access_token() {
-        let (url, server) = serve_binding_responses(vec![
-            r#"{"id":"user","team":{"id":"team-a"}}"#,
-            r#"{"id":"user","team":{"id":"team-b"}}"#,
-        ]);
-        let root = std::env::temp_dir().join(format!("wf-admission-{}", uuid::Uuid::new_v4()));
+    fn migration_registry(
+        legacy: bool,
+    ) -> (
+        std::path::PathBuf,
+        Arc<MemorySecrets>,
+        wealthfolio_core::profiles::ProfileRegistry,
+    ) {
+        let root = std::env::temp_dir().join(format!("wf-legacy-binding-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&root).unwrap();
+        if legacy {
+            std::fs::write(root.join("db"), b"existing database").unwrap();
+        }
         let store = Arc::new(MemorySecrets::default());
         let registry = wealthfolio_core::profiles::ProfileRegistry::open(
             root.clone(),
@@ -991,168 +1026,208 @@ mod tests {
             store.clone(),
         )
         .unwrap();
+        (root, store, registry)
+    }
+
+    async fn cache_migration_token(state: &TokenLifecycleState) -> String {
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_secs() as i64;
+        let token = fake_jwt_with_exp(now + 3600);
+        write_cache(
+            state,
+            token.clone(),
+            Instant::now() + Duration::from_secs(300),
+        )
+        .await;
+        token
+    }
+
+    #[tokio::test]
+    async fn legacy_binding_initializes_once_and_reserves_account_without_resetting_sync() {
+        use wealthfolio_core::profiles::{ConnectBinding, ProfileError, PROFILE_AVATARS};
+        let (root, store, registry) = migration_registry(true);
         let id = registry.default_id().unwrap();
-        let original = wealthfolio_core::profiles::ConnectBinding {
-            issuer: url.clone(),
-            user_id: "user".into(),
-            team_id: Some("team-a".into()),
-        };
-        registry.bind_connect(id, original.clone()).unwrap();
-        store
-            .set_secret(SYNC_IDENTITY_KEY, "team-a enrollment")
-            .unwrap();
-        let config = TokenLifecycleConfig::new(url.clone(), "test-key".into());
-        admit_profile_binding("unchanged-token", &config, &url, &registry, id)
+        let state = TokenLifecycleState::new();
+        state
+            .store_session(store.as_ref(), "existing-refresh")
             .await
             .unwrap();
-        let result = admit_profile_binding("unchanged-token", &config, &url, &registry, id).await;
-        assert!(
-            result.unwrap_err().starts_with("CONNECT_REBIND_REQUIRED"),
-            "membership change must block cloud work even when the token is unchanged"
+        let preserved = [
+            SYNC_IDENTITY_KEY,
+            LEGACY_SYNC_DEVICE_ID_KEY,
+            wealthfolio_core::secrets::CLOUD_BACKUP_CONSENT_KEY,
+        ];
+        for key in preserved {
+            store.set_secret(key, "preserved").unwrap();
+        }
+        let token = cache_migration_token(&state).await;
+        let (url, calls, server) = serve_legacy_binding_responses(vec![(
+            200,
+            r#"{"id":"internal-user","team":{"id":"household"}}"#,
+        )])
+        .await;
+        let config = TokenLifecycleConfig::new("issuer".into(), "test-key".into());
+        let (first, second, third) = tokio::join!(
+            ensure_profile_access_token(store.as_ref(), &state, Some(&config), &url, &registry, id),
+            ensure_profile_access_token(store.as_ref(), &state, Some(&config), &url, &registry, id),
+            ensure_profile_access_token(store.as_ref(), &state, Some(&config), &url, &registry, id),
         );
-        assert_eq!(registry.profile(id).unwrap().connect, Some(original));
-        assert_eq!(
-            store.get_secret(SYNC_IDENTITY_KEY).unwrap().as_deref(),
-            Some("team-a enrollment")
-        );
-        server.join().unwrap();
-        drop(registry);
-        std::fs::remove_dir_all(root).unwrap();
-    }
-
-    #[tokio::test]
-    async fn automatic_admission_does_not_bind_unknown_nonlegacy_cloud_state() {
-        let (url, server) =
-            serve_binding_responses(vec![r#"{"id":"user","team":{"id":"current-team"}}"#]);
-        let root =
-            std::env::temp_dir().join(format!("wf-legacy-admission-{}", uuid::Uuid::new_v4()));
-        let store = Arc::new(MemorySecrets::default());
-        let registry = wealthfolio_core::profiles::ProfileRegistry::open(
-            root.clone(),
-            root.join("db"),
-            store.clone(),
+        server.abort();
+        let _ = server.await;
+        for result in [first, second, third] {
+            assert_eq!(result.unwrap(), token);
+        }
+        let binding = ConnectBinding {
+            issuer: "issuer".into(),
+            user_id: "internal-user".into(),
+            team_id: Some("household".into()),
+        };
+        assert_eq!(registry.profile(id).unwrap().connect, Some(binding.clone()));
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+        // The API is closed: bound profiles must work without an identity request,
+        // including after the token cache receives a new access token.
+        let next_expiry = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_secs() as i64
+            + 7200;
+        let next_token = fake_jwt_with_exp(next_expiry);
+        assert_ne!(next_token, token);
+        write_cache(
+            &state,
+            next_token.clone(),
+            Instant::now() + Duration::from_secs(300),
         )
-        .unwrap();
-        let id = registry.default_id().unwrap();
-        store
-            .set_secret(SYNC_IDENTITY_KEY, "unknown previous enrollment")
-            .unwrap();
-        store
-            .set_secret(CLOUD_REFRESH_TOKEN_KEY, "legacy-refresh")
-            .unwrap();
-        let config = TokenLifecycleConfig::new(url.clone(), "test-key".into());
-        let result = admit_profile_binding("unchanged-token", &config, &url, &registry, id).await;
-        assert!(
-            result.unwrap_err().starts_with("CONNECT_REBIND_REQUIRED"),
-            "unknown nonlegacy ownership must require explicit confirmed reconnect"
-        );
-        assert!(registry.profile(id).unwrap().connect.is_none());
+        .await;
         assert_eq!(
-            store.get_secret(SYNC_IDENTITY_KEY).unwrap().as_deref(),
-            Some("unknown previous enrollment")
+            ensure_profile_access_token(store.as_ref(), &state, None, &url, &registry, id)
+                .await
+                .unwrap(),
+            next_token,
         );
+        let other = registry.create("Other", PROFILE_AVATARS[0]).unwrap().id;
+        assert!(
+            matches!(registry.bind_connect(other, binding.clone()), Err(ProfileError::DuplicateIdentity(owner)) if owner == id)
+        );
+        let other_store = registry.secret_store(&registry.profile(other).unwrap());
+        let settings = BindingSettings {
+            required: AtomicBool::new(false),
+        };
+        let rejected = TokenLifecycleState::new()
+            .commit_profile_login(
+                ProfileLoginContext {
+                    store: other_store.as_ref(),
+                    settings: &settings,
+                    registry: &registry,
+                    profile_id: other,
+                },
+                "candidate",
+                "candidate-refresh".into(),
+                binding.clone(),
+                false,
+                || async { Ok(()) },
+            )
+            .await
+            .unwrap_err();
+        assert!(rejected.starts_with("CONNECT_PROFILE_EXISTS"));
+        assert!(other_store
+            .get_secret(CLOUD_REFRESH_TOKEN_KEY)
+            .unwrap()
+            .is_none());
         assert_eq!(
             store
                 .get_secret(CLOUD_REFRESH_TOKEN_KEY)
                 .unwrap()
                 .as_deref(),
-            Some("legacy-refresh")
+            Some("existing-refresh")
         );
-        server.join().unwrap();
+        for key in preserved {
+            assert_eq!(store.get_secret(key).unwrap().as_deref(), Some("preserved"));
+        }
+        drop(registry);
+        let reopened =
+            wealthfolio_core::profiles::ProfileRegistry::open(root.clone(), root.join("db"), store)
+                .unwrap();
+        assert_eq!(reopened.profile(id).unwrap().connect, Some(binding));
+        drop(reopened);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[tokio::test]
+    async fn legacy_binding_failure_preserves_session_and_retries_on_next_use() {
+        let (root, store, registry) = migration_registry(true);
+        let id = registry.default_id().unwrap();
+        let state = TokenLifecycleState::new();
+        state
+            .store_session(store.as_ref(), "existing-refresh")
+            .await
+            .unwrap();
+        store.set_secret(SYNC_IDENTITY_KEY, "preserved").unwrap();
+        cache_migration_token(&state).await;
+        let (url, calls, server) = serve_legacy_binding_responses(vec![
+            (503, r#"{"message":"Unavailable"}"#),
+            (200, r#"{"id":"internal-user","team":{"id":"household"}}"#),
+        ])
+        .await;
+        let config = TokenLifecycleConfig::new("issuer".into(), "test-key".into());
+        let failed =
+            ensure_profile_access_token(store.as_ref(), &state, Some(&config), &url, &registry, id)
+                .await;
+        assert!(failed.is_err());
+        assert!(registry.profile(id).unwrap().connect.is_none());
+        assert!(state.is_session_configured(store.as_ref()).unwrap());
+        assert_eq!(
+            store.get_secret(SYNC_IDENTITY_KEY).unwrap().as_deref(),
+            Some("preserved")
+        );
+        ensure_profile_access_token(store.as_ref(), &state, Some(&config), &url, &registry, id)
+            .await
+            .unwrap();
+        assert!(registry.profile(id).unwrap().connect.is_some());
+        assert_eq!(calls.load(Ordering::SeqCst), 2);
+        server.abort();
         drop(registry);
         std::fs::remove_dir_all(root).unwrap();
     }
 
     #[tokio::test]
-    async fn legacy_admission_migrates_existing_session_without_resetting_enrollment() {
-        let (url, server) = serve_binding_responses(vec![
-            r#"{"id":"reserved-user","team":{"id":"team"}}"#,
-            r#"{"id":"user","team":{"id":"team"}}"#,
-            r#"{"id":"user","team":{"id":"other-team"}}"#,
-        ]);
-        let root = std::env::temp_dir().join(format!("wf-legacy-session-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(&root).unwrap();
-        std::fs::write(root.join("db"), b"legacy database").unwrap();
-        let store = Arc::new(MemorySecrets::default());
-        let registry = wealthfolio_core::profiles::ProfileRegistry::open(
-            root.clone(),
-            root.join("db"),
-            store.clone(),
-        )
-        .unwrap();
-        let id = registry.default_id().unwrap();
-        for key in [
-            SYNC_IDENTITY_KEY,
-            LEGACY_SYNC_DEVICE_ID_KEY,
-            wealthfolio_core::secrets::CLOUD_BACKUP_CONSENT_KEY,
-            CLOUD_REFRESH_TOKEN_KEY,
-        ] {
-            store.set_secret(key, "preserved").unwrap();
-        }
-        let config = TokenLifecycleConfig::new(url.clone(), "test-key".into());
-        let other = registry
-            .create("Other", wealthfolio_core::profiles::PROFILE_AVATARS[0])
-            .unwrap();
-        registry
-            .bind_connect(
-                other.id,
-                wealthfolio_core::profiles::ConnectBinding {
-                    issuer: url.clone(),
-                    user_id: "reserved-user".into(),
-                    team_id: Some("team".into()),
-                },
+    async fn legacy_binding_skips_signed_out_and_nonlegacy_profiles() {
+        for (legacy, has_session) in [(false, false), (false, true), (true, false)] {
+            let (root, store, registry) = migration_registry(legacy);
+            let id = registry.default_id().unwrap();
+            let state = TokenLifecycleState::new();
+            if has_session {
+                state
+                    .store_session(store.as_ref(), "existing-refresh")
+                    .await
+                    .unwrap();
+                cache_migration_token(&state).await;
+            }
+            let (url, calls, server) = serve_legacy_binding_responses(vec![]).await;
+            let config = TokenLifecycleConfig::new(url.clone(), "test-key".into());
+            let result = ensure_profile_access_token(
+                store.as_ref(),
+                &state,
+                Some(&config),
+                &url,
+                &registry,
+                id,
             )
-            .unwrap();
-        assert!(
-            admit_profile_binding("unchanged-token", &config, &url, &registry, id)
-                .await
-                .is_err()
-        );
-        assert!(registry.profile(id).unwrap().connect.is_none());
-        admit_profile_binding("unchanged-token", &config, &url, &registry, id)
-            .await
-            .unwrap();
-        assert_eq!(
-            registry
-                .profile(id)
-                .unwrap()
-                .connect
-                .unwrap()
-                .team_id
-                .as_deref(),
-            Some("team")
-        );
-        assert!(
-            admit_profile_binding("unchanged-token", &config, &url, &registry, id)
-                .await
-                .unwrap_err()
-                .starts_with("CONNECT_REBIND_REQUIRED")
-        );
-        for key in [
-            SYNC_IDENTITY_KEY,
-            LEGACY_SYNC_DEVICE_ID_KEY,
-            wealthfolio_core::secrets::CLOUD_BACKUP_CONSENT_KEY,
-            CLOUD_REFRESH_TOKEN_KEY,
-        ] {
-            assert_eq!(store.get_secret(key).unwrap().as_deref(), Some("preserved"));
+            .await;
+            let error = result.unwrap_err().to_string();
+            if has_session {
+                assert!(error.starts_with("CONNECT_REBIND_REQUIRED"));
+            } else {
+                assert!(error.contains("No refresh token configured"));
+            }
+            assert!(registry.profile(id).unwrap().connect.is_none());
+            assert_eq!(calls.load(Ordering::SeqCst), 0);
+            server.abort();
+            drop(registry);
+            std::fs::remove_dir_all(root).unwrap();
         }
-        server.join().unwrap();
-        drop(registry);
-        let reopened =
-            wealthfolio_core::profiles::ProfileRegistry::open(root.clone(), root.join("db"), store)
-                .unwrap();
-        assert_eq!(
-            reopened
-                .profile(id)
-                .unwrap()
-                .connect
-                .unwrap()
-                .team_id
-                .as_deref(),
-            Some("team")
-        );
-        drop(reopened);
-        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[tokio::test]
@@ -1682,12 +1757,54 @@ mod tests {
         assert!(is_session_invalid(401, "", "unauthorized"));
     }
 
-    #[test]
-    fn fallback_refresh_error_preserves_invalid_session_body() {
-        let message =
-            fallback_refresh_error_message(400, "non-json response: invalid refresh token");
+    #[tokio::test]
+    async fn refresh_errors_report_parsed_fields_but_classify_with_the_body() {
+        let (url, server) = serve_cloud(|request| {
+            let body = request.split_once("\r\n\r\n").map_or("", |(_, body)| body);
+            match serde_json::from_str::<serde_json::Value>(body).unwrap()["refresh_token"]
+                .as_str()
+                .unwrap()
+            {
+                "html-invalid" => (
+                    400,
+                    "<html>non-json response: invalid refresh token body-marker</html>".into(),
+                ),
+                "html-outage" => (503, "<html>Bad gateway body-marker</html>".into()),
+                "supabase-auth" => (
+                    400,
+                    r#"{"code":400,"error_code":"refresh_token_not_found","msg":"Invalid Refresh Token: Refresh Token Not Found"}"#.into(),
+                ),
+                "supabase-gateway" => (401, r#"{"message":"Invalid API key"}"#.into()),
+                _ => (
+                    400,
+                    r#"{"error":"invalid_grant","error_description":"Invalid Refresh Token: Already Used"}"#.into(),
+                ),
+            }
+        })
+        .await;
+        let config = TokenLifecycleConfig::new(url, "test-key".into());
 
-        assert!(is_session_invalid(400, "", &message));
+        for (refresh_token, invalid, message) in [
+            ("html-invalid", true, "HTTP 400 ("),
+            ("html-outage", false, "HTTP 503 ("),
+            (
+                "supabase-auth",
+                true,
+                "Invalid Refresh Token: Refresh Token Not Found (",
+            ),
+            ("supabase-gateway", true, "Invalid API key ("),
+            ("oauth", true, "Invalid Refresh Token: Already Used ("),
+        ] {
+            let error = refresh_access_token(refresh_token, &config)
+                .await
+                .unwrap_err();
+            assert_eq!(error.is_session_invalid(), invalid, "{refresh_token}");
+            assert!(error.message.starts_with(message), "{}", error.message);
+            assert!(error.message.contains("clientRequestId="));
+            assert!(!error.message.contains("body-marker"));
+            assert!(!error.message.contains("error_code"));
+        }
+        server.abort();
     }
     #[derive(Default)]
     struct MemorySecrets(std::sync::Mutex<std::collections::HashMap<String, String>>);
@@ -1817,5 +1934,234 @@ mod tests {
             Some("account-b")
         );
         assert!(state.is_session_configured(store.as_ref()).unwrap());
+    }
+
+    /// Fake auth and Connect API on one address. `respond` maps each full
+    /// request (headers and body) to a status and JSON body.
+    async fn serve_cloud<F>(respond: F) -> (String, tokio::task::JoinHandle<()>)
+    where
+        F: Fn(&str) -> (u16, String) + Send + 'static,
+    {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let server = tokio::spawn(async move {
+            loop {
+                let (mut stream, _) = listener.accept().await.unwrap();
+                let mut request = Vec::new();
+                let request = loop {
+                    assert!(stream.read_buf(&mut request).await.unwrap() > 0);
+                    let text = String::from_utf8_lossy(&request);
+                    if let Some((headers, body)) = text.split_once("\r\n\r\n") {
+                        let length = headers
+                            .lines()
+                            .filter_map(|line| line.split_once(':'))
+                            .find(|(name, _)| name.eq_ignore_ascii_case("content-length"))
+                            .and_then(|(_, value)| value.trim().parse::<usize>().ok())
+                            .unwrap_or(0);
+                        if body.len() >= length {
+                            break text.into_owned();
+                        }
+                    }
+                };
+                let (status, body) = respond(&request);
+                stream.write_all(format!(
+                    "HTTP/1.1 {status} Response\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()
+                ).as_bytes()).await.unwrap();
+            }
+        });
+        (url, server)
+    }
+
+    fn bearer_token(request: &str) -> String {
+        request
+            .lines()
+            .filter_map(|line| line.split_once(':'))
+            .find(|(name, _)| name.eq_ignore_ascii_case("authorization"))
+            .map(|(_, value)| value.trim().trim_start_matches("Bearer ").to_string())
+            .unwrap_or_default()
+    }
+
+    /// The bound profile's token, read for each request as the runtimes do.
+    struct ProfileTokenSource {
+        store: Arc<MemorySecrets>,
+        state: Arc<TokenLifecycleState>,
+        config: TokenLifecycleConfig,
+        api_url: String,
+        registry: Arc<wealthfolio_core::profiles::ProfileRegistry>,
+        profile_id: uuid::Uuid,
+    }
+
+    #[async_trait::async_trait]
+    impl crate::AccessTokenSource for ProfileTokenSource {
+        async fn access_token(&self) -> wealthfolio_core::errors::Result<String> {
+            ensure_profile_access_token(
+                self.store.as_ref(),
+                &self.state,
+                Some(&self.config),
+                &self.api_url,
+                &self.registry,
+                self.profile_id,
+            )
+            .await
+            .map_err(|e| wealthfolio_core::errors::Error::Unexpected(e.to_string()))
+        }
+    }
+
+    #[tokio::test]
+    async fn token_source_sends_no_refresh_request_while_the_cached_token_is_fresh() {
+        let (root, store, registry) = migration_registry(false);
+        let profile_id = registry.default_id().unwrap();
+        registry
+            .bind_connect(
+                profile_id,
+                wealthfolio_core::profiles::ConnectBinding {
+                    issuer: "issuer".into(),
+                    user_id: "user".into(),
+                    team_id: None,
+                },
+            )
+            .unwrap();
+        let state = Arc::new(TokenLifecycleState::new());
+        state
+            .store_session(store.as_ref(), "stored-refresh")
+            .await
+            .unwrap();
+        let cached = cache_migration_token(&state).await;
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_secs() as i64;
+        let refreshed = fake_jwt_with_exp(now + 7200);
+        let refreshes = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let api_tokens = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let (url, server) = serve_cloud({
+            let refreshes = refreshes.clone();
+            let api_tokens = api_tokens.clone();
+            let refreshed = refreshed.clone();
+            move |request| {
+                if request.starts_with("POST /auth/v1/token") {
+                    refreshes.fetch_add(1, Ordering::SeqCst);
+                    let body = format!(
+                        r#"{{"access_token":"{refreshed}","refresh_token":"rotated-refresh","expires_in":3600}}"#
+                    );
+                    return (200, body);
+                }
+                assert!(request.starts_with("GET /api/v1/subscription/plans "));
+                api_tokens.lock().unwrap().push(bearer_token(request));
+                (200, r#"{"plans":[]}"#.into())
+            }
+        })
+        .await;
+        let client = crate::ConnectApiClient::with_token_source(
+            &url,
+            Arc::new(ProfileTokenSource {
+                store: store.clone(),
+                state: state.clone(),
+                config: TokenLifecycleConfig::new(url.clone(), "test-key".into()),
+                api_url: url.clone(),
+                registry: Arc::new(registry),
+                profile_id,
+            }),
+        )
+        .unwrap();
+
+        for _ in 0..3 {
+            client.get_subscription_plans().await.unwrap();
+        }
+        assert_eq!(refreshes.load(Ordering::SeqCst), 0);
+        assert_eq!(*api_tokens.lock().unwrap(), vec![cached; 3]);
+
+        // Within the 60 s expiry buffer the next request refreshes once, and
+        // later requests reuse the refreshed token.
+        write_cache(
+            &state,
+            fake_jwt_with_exp(now + 30),
+            Instant::now() + Duration::from_secs(300),
+        )
+        .await;
+        client.get_subscription_plans().await.unwrap();
+        client.get_subscription_plans().await.unwrap();
+        server.abort();
+        assert_eq!(refreshes.load(Ordering::SeqCst), 1);
+        assert_eq!(
+            api_tokens.lock().unwrap()[3..],
+            [refreshed.clone(), refreshed]
+        );
+        drop(client);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[tokio::test]
+    async fn login_checks_the_candidate_token_while_holding_the_refresh_lock() {
+        let (root, store, registry) = migration_registry(false);
+        let profile_id = registry.default_id().unwrap();
+        let state = Arc::new(TokenLifecycleState::new());
+        let cached = cache_migration_token(&state).await;
+        let identity_checks = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let (url, server) = serve_cloud({
+            let state = state.clone();
+            let identity_checks = identity_checks.clone();
+            move |request| {
+                if request.starts_with("POST /auth/v1/token") {
+                    assert!(request.contains("supplied-refresh"));
+                    return (
+                        200,
+                        r#"{"access_token":"candidate-access","refresh_token":"rotated-refresh","expires_in":3600}"#.into(),
+                    );
+                }
+                assert!(request.starts_with("GET /api/v1/user/me "));
+                let lock_held = state.refresh_lock.try_lock().is_err();
+                identity_checks
+                    .lock()
+                    .unwrap()
+                    .push((bearer_token(request), lock_held));
+                (200, r#"{"id":"user-1"}"#.into())
+            }
+        })
+        .await;
+        let config = TokenLifecycleConfig::new(url.clone(), "test-key".into());
+        let settings = BindingSettings {
+            required: AtomicBool::new(false),
+        };
+
+        // A token source here would wait on the lock this login holds.
+        tokio::time::timeout(
+            Duration::from_secs(10),
+            state.store_profile_session(
+                ProfileLoginContext {
+                    store: store.as_ref(),
+                    settings: &settings,
+                    registry: &registry,
+                    profile_id,
+                },
+                "supplied-refresh",
+                false,
+                &config,
+                &url,
+                || async { Ok(()) },
+            ),
+        )
+        .await
+        .expect("login waited on its own refresh lock")
+        .unwrap();
+        server.abort();
+
+        assert_ne!(cached, "candidate-access");
+        assert_eq!(
+            *identity_checks.lock().unwrap(),
+            vec![("candidate-access".to_string(), true)]
+        );
+        assert_eq!(
+            registry
+                .profile(profile_id)
+                .unwrap()
+                .connect
+                .unwrap()
+                .user_id,
+            "user-1"
+        );
+        drop(registry);
+        std::fs::remove_dir_all(root).unwrap();
     }
 }

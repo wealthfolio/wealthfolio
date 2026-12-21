@@ -8,7 +8,7 @@ license = "AGPL-3.0"
 repository = "https://github.com/wealthfolio/wealthfolio"
 
 [build-dependencies]
-tauri-build = { version = "2.5", features = [] }
+tauri-build = { version = "2.8", features = [] }
 
 [dependencies]
 zeroize = { workspace = true }
@@ -23,9 +23,9 @@ wealthfolio-spending = { workspace = true }
 wealthfolio-agent-tools = { workspace = true }
 
 # Tauri
-tauri = { version = "2.12.3", features = [] }
-tauri-plugin-fs = "2.5"
-tauri-plugin-dialog = "2"
+tauri = { version = "2.13.0", features = [] }
+tauri-plugin-fs = "2.8"
+tauri-plugin-dialog = "2.9"
 tauri-plugin-shell = "2"
 tauri-plugin-log = "2"
 tauri-plugin-deep-link = "2"
@@ -40,32 +40,21 @@ reqwest = { workspace = true }
 tokio = { workspace = true, features = ["time", "net"] }
 uuid = { workspace = true }
 anyhow = { workspace = true }
-diesel = { workspace = true }
 rust_decimal = { workspace = true }
 async-trait = { workspace = true }
 
 # Additional dependencies
 keyring-core = "1.0.0"
+regex = "1"
 dotenvy = "0.15.7"
-local-ip-address = "0.6"
-hostname = "0.3"
 base64 = "0.22"
-urlencoding = "2.1.3"
 
 # Embedded MCP server
-subtle = "2"
 tokio-util = "0.7"
-
-# Crypto
-chacha20poly1305 = { workspace = true }
-x25519-dalek = { workspace = true }
-hkdf = { workspace = true }
-sha2 = { workspace = true }
-rand = { workspace = true }
 
 [dev-dependencies]
 tempfile = "3"
-tauri = { version = "2.12.3", features = ["test"] }
+tauri = { version = "2.13.0", features = ["test"] }
 
 [features]
 default = ["connect-sync", "device-sync"]
@@ -81,6 +70,9 @@ name = "wealthfolio_app_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
 
 [target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
+workspace-hack = { workspace = true }
+# Only to keep library events out of the log file; see `desktop::silence_tracing`.
+tracing = { version = "0.1", default-features = false, features = ["std"] }
 tauri-plugin-updater = "2"
 tauri-plugin-window-state = "2"
 tauri-plugin-single-instance = { version = "2", features = ["deep-link"] }
@@ -117,10 +109,6 @@ zbus-secret-service-keyring-store = { version = "1.0.1", features = ["crypto-rus
 
 [target.'cfg(target_os = "android")'.dependencies]
 android-native-keyring-store = "1.0.0"
-
-[target.'cfg(target_os = "linux")'.dependencies]
-# The WebKitGTK version Tauri uses, for the Edit menu (see menu.rs).
-webkit2gtk = "2.0"
 
 [target.'cfg(not(target_os = "android"))'.dev-dependencies]
 # Compatibility fixture only: verify credentials written by our previous backend.

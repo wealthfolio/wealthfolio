@@ -1,3 +1,4 @@
+import { getCategoryLabel } from "@/lib/taxonomy-labels";
 import { memo, useState } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -10,14 +11,29 @@ import { getEffectiveCashActivityType, isCreditCardAccountType } from "../lib/co
 import {
   getTransactionDisplay,
   getTransferLinkStatus,
+  hasPayee,
+  textsBesidePayee,
   isTransferCashActivity,
+  secondaryTexts,
   type TransactionRowVM,
 } from "../lib/transactions-helpers";
+import type { PayeeValue } from "../types/payee";
+import type { SubscriptionView } from "../types/subscription";
 import { ActionPalette } from "@/components/action-palette";
+import { canConvertToTransfer } from "@/pages/activity/components/transfer-link-utils";
 
+import { CategoryIcon } from "./category-chips";
+import { MakeRecurringSheet, recurringDirection, useRecurringAction } from "./make-recurring";
+import { ActivityPayeeButton } from "./payee-picker";
 import { QuickCategorizePopover } from "./quick-categorize-popover";
 import { SelectionCheckbox } from "./selection-checkbox";
 import { QuickEventPopover } from "./quick-event-popover";
+import { SavedSubscriptionSheet } from "./subscription-sheet";
+import {
+  NEEDS_REVIEW_CARD_CLASS,
+  NeedsReviewMark,
+  NeedsReviewStripe,
+} from "@/components/needs-review";
 
 interface TransactionCardProps {
   row: TransactionRowVM;
@@ -27,6 +43,10 @@ interface TransactionCardProps {
   appTimezone?: string;
   /** True when the loaded result set spans more than one account. */
   showAccount: boolean;
+  /** False leaves the bank's text out of rows that have a payee or a note. */
+  showBankDescription?: boolean;
+  /** False leaves out the account balance a row carries. */
+  showBalance?: boolean;
   /** Checkboxes only appear once the list is in selection mode. */
   selectionMode: boolean;
   isSelected: boolean;
@@ -34,6 +54,8 @@ interface TransactionCardProps {
   onAssignCategory: (activityId: string, taxonomyId: string, categoryId: string) => void;
   onClearCategory: (activityId: string, taxonomyId: string) => void;
   onSetEvent: (activityId: string, eventId: string | null) => void;
+  onSetPayee: (activityIds: string[], payee: PayeeValue | null) => void;
+  onResumePayee: (activityIds: string[]) => void;
   onMarkReimbursement: (row: TransactionRowVM) => void;
   onEditSplits: (row: TransactionRowVM) => void;
   onEdit: (row: TransactionRowVM) => void;
@@ -60,12 +82,16 @@ function TransactionCardImpl({
   eventTypeColor,
   appTimezone,
   showAccount,
+  showBankDescription = true,
+  showBalance = true,
   selectionMode,
   isSelected,
   onToggleSelect,
   onAssignCategory,
   onClearCategory,
   onSetEvent,
+  onSetPayee,
+  onResumePayee,
   onMarkReimbursement,
   onEditSplits,
   onEdit,
@@ -80,6 +106,19 @@ function TransactionCardImpl({
 
   const { t } = useTranslation();
   const a = row.activity;
+  const payee = hasPayee(a) ? a.payee : null;
+  const texts = textsBesidePayee(a, payee, showBankDescription);
+  const secondary = secondaryTexts(a, payee, texts);
+  const payeeButton = (className: string) => (
+    <ActivityPayeeButton
+      payee={payee}
+      suggestedName={a.suggestedPayeeName}
+      onSet={(next) => onSetPayee([a.id], next)}
+      onResume={a.payeeByHand ? () => onResumePayee([a.id]) : undefined}
+      className={className}
+      avatarClassName="size-5"
+    />
+  );
   const { isOutflow, isIncome, isSaving, isNeutral, sign, safeAmount } = getTransactionDisplay(
     a,
     account?.accountType,
@@ -95,6 +134,13 @@ function TransactionCardImpl({
     !!onLoanPayment && activityType === "WITHDRAWAL" && account?.accountType === AccountType.CASH;
   // Minutes only, matching the desktop row — the seconds-bearing formatDateTime
   // is too verbose for a line that now carries just the time and the account.
+  const direction = recurringDirection(a);
+  const [recurring, setRecurring] = useState<SubscriptionView | "new" | null>(null);
+  const recurringAction = useRecurringAction(a, {
+    onView: setRecurring,
+    onMake: () => setRecurring("new"),
+    enabled: menuOpen && !!direction,
+  });
   const time = formatTime(a.activityDate, {
     hour: "numeric",
     minute: "numeric",
@@ -104,16 +150,11 @@ function TransactionCardImpl({
   return (
     <Card
       data-state={isSelected ? "selected" : undefined}
-      className={cn(
-        "relative overflow-hidden p-2.5",
-        row.needsReview && "border-warning/40 bg-warning/5",
-      )}
+      className={cn("relative overflow-hidden p-2.5", row.needsReview && NEEDS_REVIEW_CARD_CLASS)}
     >
       {/* Same leading marker the table row uses, so review state costs no width
           in the name and no height in the card. */}
-      {row.needsReview && (
-        <span className="bg-warning absolute inset-y-0 start-0 w-[3px]" aria-hidden="true" />
-      )}
+      {row.needsReview && <NeedsReviewStripe />}
       {/* Centred rather than top-aligned: on a two-line card the selection
           control and the row menu read as belonging to the whole row, which is
           also how the investment activity card places them. */}
@@ -133,14 +174,18 @@ function TransactionCardImpl({
             {/* See the table row: the amber stripe is decorative, so the state
                 needs a form that survives both a screen reader and a reader who
                 cannot separate the colours. */}
-            {row.needsReview && (
-              <span className="text-warning shrink-0">
-                <Icons.AlertTriangle className="h-3.5 w-3.5" aria-hidden="true" />
-                <span className="sr-only">{t("spending:transactions.review")}</span>
-              </span>
-            )}
-            <span className="text-foreground min-w-0 flex-1 truncate text-sm font-medium">
-              {a.notes ?? <span className="text-muted-foreground italic">—</span>}
+            {row.needsReview && <NeedsReviewMark label={t("spending:transactions.review")} />}
+            <span className="text-foreground flex min-w-0 flex-1 text-sm font-medium">
+              {payee ? (
+                payeeButton("max-w-full")
+              ) : (
+                <span className="truncate">
+                  {/* The form saves no notes as "", which must not leave a blank title. */}
+                  {(texts.description ?? texts.note) || (
+                    <span className="text-muted-foreground italic">—</span>
+                  )}
+                </span>
+              )}
             </span>
             <span
               className={cn(
@@ -158,6 +203,13 @@ function TransactionCardImpl({
               <PrivacyAmount value={Math.abs(safeAmount)} currency={a.currency} />
             </span>
           </div>
+          {/* What is not the title: the statement's text under a payee, and
+              the user's note when it differs. */}
+          {secondary && (
+            <p dir="auto" className="text-muted-foreground mt-0.5 truncate text-xs">
+              {secondary}
+            </p>
+          )}
 
           {/* Everything secondary shares one line: the day heading above owns
               the date, and the category sits inline the way the table row shows
@@ -165,7 +217,7 @@ function TransactionCardImpl({
           <div className="text-muted-foreground text-2xs mt-0.5 flex items-center gap-1.5">
             <span className="shrink-0">{time}</span>
             <span aria-hidden="true">·</span>
-            {isNeutral ? (
+            {isNeutral && row.splitCount === 0 ? (
               <span className="shrink-0">{t("spending:transactions.neutral")}</span>
             ) : row.splitCount > 0 ? (
               <button type="button" className={INLINE} onClick={() => onEditSplits(row)}>
@@ -187,21 +239,37 @@ function TransactionCardImpl({
                     type="button"
                     aria-label={
                       row.category
-                        ? t("spending:transactions.changeCategory", { name: row.category.name })
+                        ? t("spending:transactions.changeCategory", {
+                            name: getCategoryLabel(
+                              t,
+                              row.category.taxonomyId,
+                              row.category.id,
+                              row.category.name,
+                            ),
+                          })
                         : t("spending:transactions.assignCategory")
                     }
                     className={cn(INLINE, "max-w-[55%]")}
                   >
                     {row.category ? (
                       <>
-                        {row.category.color && (
-                          <span
-                            className="h-2 w-2 shrink-0 rounded-full"
-                            style={{ backgroundColor: row.category.color }}
-                            aria-hidden="true"
-                          />
-                        )}
-                        <span className="truncate">{row.category.name}</span>
+                        {/* A tile is too small to read at this size; the bare icon
+                            fits the 16px meta line like the split icon does. */}
+                        <span
+                          className="shrink-0"
+                          style={{ color: row.category.color ?? undefined }}
+                          aria-hidden="true"
+                        >
+                          <CategoryIcon icon={row.category.icon} className="h-3.5 w-3.5" />
+                        </span>
+                        <span className="truncate">
+                          {getCategoryLabel(
+                            t,
+                            row.category.taxonomyId,
+                            row.category.id,
+                            row.category.name,
+                          )}
+                        </span>
                       </>
                     ) : (
                       <span className="inline-flex min-w-0 items-center gap-0.5 italic">
@@ -223,6 +291,7 @@ function TransactionCardImpl({
             {/* Keeps the event slot pinned right when the account is absent. */}
             {!showAccount && <span className="flex-1" />}
 
+            {hasPayee(a) && !payee && payeeButton("shrink-0")}
             <QuickEventPopover
               selectedEventId={event?.id ?? null}
               onSelect={(eventId) => onSetEvent(a.id, eventId)}
@@ -256,7 +325,7 @@ function TransactionCardImpl({
                 </button>
               }
             />
-            {a.cashBalance != null && a.cashBalanceCurrency && (
+            {showBalance && a.cashBalance != null && a.cashBalanceCurrency && (
               <span className="shrink-0 tabular-nums">
                 {t("activity:table_balance")}{" "}
                 <PrivacyAmount value={Number(a.cashBalance)} currency={a.cashBalanceCurrency} />
@@ -293,6 +362,7 @@ function TransactionCardImpl({
                       },
                     ]
                   : []),
+                ...(direction ? [{ icon: Icons.RefreshCw, ...recurringAction }] : []),
                 {
                   icon: Icons.Copy,
                   label: t("spending:transactions.duplicate"),
@@ -312,6 +382,15 @@ function TransactionCardImpl({
                       {
                         icon: Icons.Link,
                         label: t("spending:transactions.linkTransfer"),
+                        onClick: () => onLinkTransfer(row),
+                      },
+                    ]
+                  : []),
+                ...(onLinkTransfer && canConvertToTransfer(a, account?.accountType)
+                  ? [
+                      {
+                        icon: Icons.ArrowLeftRight,
+                        label: t("spending:transactions.convertToTransfer"),
                         onClick: () => onLinkTransfer(row),
                       },
                     ]
@@ -349,6 +428,11 @@ function TransactionCardImpl({
           }
         />
       </div>
+      {recurring === "new" && direction ? (
+        <MakeRecurringSheet activity={a} direction={direction} onClose={() => setRecurring(null)} />
+      ) : recurring && recurring !== "new" ? (
+        <SavedSubscriptionSheet subscription={recurring} onClose={() => setRecurring(null)} />
+      ) : null}
     </Card>
   );
 }

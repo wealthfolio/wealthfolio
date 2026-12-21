@@ -30,19 +30,21 @@
       "unit_types": "tipos",
       "unit_currencies": "divisas",
       "unit_groups": "grupos",
-      "other_units": "Otros {{unit}}",
+      "other_units_one": "{{count}} elemento más",
+      "other_units_other": "{{count}} elementos más",
+      "other_units_many": "{{count}} elementos más",
       "breakdown": "Desglose",
-      "top_units": "Principales {{unit}}",
+      "top_units": "Los {{count}} elementos principales",
       "show_less": "Mostrar menos",
       "show_all": "Mostrar todo"
     },
     "rails": {
       "target_allocation": "Asignación objetivo",
       "details": "Detalles",
-      "suggested_moves": "Movimientos sugeridos",
-      "all_in_range": "Todas las categorías dentro del rango objetivo — no se necesita reequilibrar",
-      "add": "Añadir",
-      "trim": "Reducir",
+      "target_differences": "Diferencias con el objetivo",
+      "all_in_range": "Todas las categorías están dentro de su rango objetivo.",
+      "below_target_by": "{{amount}} por debajo del objetivo",
+      "above_target_by": "{{amount}} por encima del objetivo",
       "inside_target_range": "Dentro del rango objetivo",
       "outside_range": "{{count}} fuera de rango · mayor diferencia {{gap}}",
       "tolerance": "tolerancia {{tolerance}}",
@@ -74,6 +76,8 @@
   },
   "networth": {
     "attention": {
+      "missing_fx": "Falta tipo de cambio:",
+      "review_valuation": "Revisar problemas de valoración",
       "title": "Requiere atención",
       "update_value": "Actualizar valor",
       "update_balance": "Actualizar saldo",
@@ -82,7 +86,6 @@
       "link_explanation": "Vincular una propiedad existente no cambia tu patrimonio neto."
     },
     "failed_to_load": "No se pudo cargar el patrimonio neto",
-    "stale_valuations_tooltip": "Valoraciones desactualizadas (más de 90 días):",
     "days_ago": "hace {{count}} d",
     "no_history_data": "No hay datos de historial disponibles",
     "breakdown": "Desglose",
@@ -108,7 +111,8 @@
     "category_sheet": {
       "over_period": "en {{period}}",
       "trend_period": "Tendencia · {{period}}",
-      "items": "Elementos"
+      "items": "Elementos",
+      "view_details": "Ver detalles"
     },
     "trend": {
       "not_enough_history": "Historial insuficiente"
@@ -137,7 +141,20 @@
     },
     "days_ago_one": "hace {{count}} d",
     "days_ago_other": "hace {{count}} d",
-    "days_ago_many": "hace {{count}} d"
+    "days_ago_many": "hace {{count}} d",
+    "flow": {
+      "show": "Mostrar flujo",
+      "hide": "Ocultar flujo",
+      "debts_label": "Deudas",
+      "other_holdings_one": "{{count}} posición menor",
+      "other_holdings_many": "{{count}} posiciones menores",
+      "other_holdings_other": "{{count}} posiciones menores",
+      "other_accounts_one": "{{count}} cuenta menor",
+      "other_accounts_many": "{{count}} cuentas menores",
+      "other_accounts_other": "{{count}} cuentas menores",
+      "unattributed": "Otros",
+      "node_aria": "{{name}} — {{amount}}"
+    }
   },
   "highlights": {
     "movers": "Mayores movimientos",
@@ -150,7 +167,15 @@
     "portfolio_share": "Proporción del valor de la cartera, incluido el efectivo",
     "largest": "Mayor posición",
     "top_five": "Cinco mayores posiciones",
-    "concentration_unavailable": "La concentración requiere posiciones con valor positivo y una cartera sin posiciones cortas."
+    "concentration_unavailable": "La concentración requiere posiciones con valor positivo y una cartera sin posiciones cortas.",
+    "holdings": "Posiciones",
+    "holdings_count_one": "{{count}} posición",
+    "holdings_count_many": "{{count}} posiciones",
+    "holdings_count_other": "{{count}} posiciones",
+    "other_holdings_one": "{{count}} otra posición",
+    "other_holdings_many": "{{count}} otras posiciones",
+    "other_holdings_other": "{{count}} otras posiciones",
+    "holdings_unavailable": "El gráfico de posiciones requiere valores positivos y una cartera sin posiciones cortas."
   },
   "customize": {
     "edit": "Personalizar",

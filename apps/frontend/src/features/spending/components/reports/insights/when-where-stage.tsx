@@ -1,11 +1,12 @@
 /**
- * "When & where" stage of the insights page. Composes the heatmap, the events
- * timeline (desktop) / calendar (phone), and the rich event detail panel.
+ * "When & where" stage of the insights page. Composes the heatmap, the top
+ * payees, the events timeline (desktop) / calendar (phone), and the rich event
+ * detail panel.
  *
  * All math lives in hooks (`useEventChartData`, `useEventsAggregate`,
  * `useBaselinePace`, `useMonthCalendar`). This file is orchestration only.
  */
-import { useMemo, useState } from "react";
+import { useMemo, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 
 import { Button, Icons } from "@wealthfolio/ui";
@@ -20,6 +21,7 @@ import { EventsCalendarCard } from "./events-calendar-card";
 import { EventsTimelineCard } from "./events-timeline-card";
 import { CARD_CLASS } from "./insights-shared";
 import { WhenYouSpendCard } from "./when-you-spend-card";
+import { Card } from "@wealthfolio/ui/components/ui/card";
 
 export interface WhenWhereStageProps {
   /** Selected custom range, or the last 12 weeks for preset periods. */
@@ -45,6 +47,8 @@ export interface WhenWhereStageProps {
   onNextWindow: () => void;
   /** Fired when a heatmap cell is clicked. Weekday is Mon=0..Sun=6, hours are [start, end). */
   onHeatmapCellClick?: (weekday: number, startHour: number, endHour: number) => void;
+  /** Where the money went, between when and the events: most people tag no events. */
+  payees?: ReactNode;
 }
 
 export function WhenWhereStage({
@@ -65,6 +69,7 @@ export function WhenWhereStage({
   onPrevWindow,
   onNextWindow,
   onHeatmapCellClick,
+  payees,
 }: WhenWhereStageProps) {
   // Derived: user's pick wins if it's still in the list; otherwise fall back to
   // the first event. Avoids the prop-mirror useEffect pattern.
@@ -94,6 +99,7 @@ export function WhenWhereStage({
         timezone={timezone}
         onCellClick={onHeatmapCellClick}
       />
+      {payees}
       <div className="flex flex-col gap-4">
         {/* Error: backend query failed — surface explicitly. Without this branch,
             the empty CTA below would mask the failure. */}
@@ -157,8 +163,8 @@ export function WhenWhereStage({
 function EventsErrorCard({ onRetry }: { onRetry?: () => void }) {
   const { t } = useTranslation();
   return (
-    <div className={CARD_CLASS}>
-      <p className="text-foreground text-base font-semibold leading-snug">
+    <Card className={CARD_CLASS}>
+      <p className="text-foreground text-base leading-snug font-semibold">
         {t("spending:whenWhere.errorTitle")}
       </p>
       <p className="text-muted-foreground/80 mt-2 text-sm">{t("spending:whenWhere.errorBody")}</p>
@@ -167,7 +173,7 @@ function EventsErrorCard({ onRetry }: { onRetry?: () => void }) {
           {t("common:retry")}
         </Button>
       ) : null}
-    </div>
+    </Card>
   );
 }
 
@@ -175,8 +181,8 @@ function EmptyEventsCard({ rangeStart, rangeEnd }: { rangeStart: Date; rangeEnd:
   const { t } = useTranslation();
   const { openEventDialog } = useEventDialog();
   return (
-    <div className={CARD_CLASS}>
-      <p className="text-foreground text-base font-semibold leading-snug">
+    <Card className={CARD_CLASS}>
+      <p className="text-foreground text-base leading-snug font-semibold">
         {t("spending:whenWhere.emptyTitle")}
       </p>
       <p className="text-muted-foreground/80 mt-2 text-sm">{t("spending:whenWhere.emptyBody")}</p>
@@ -193,6 +199,6 @@ function EmptyEventsCard({ rangeStart, rangeEnd }: { rangeStart: Date; rangeEnd:
         {t("spending:events.createEvent")}
         <Icons.ArrowRight className="ms-1.5 h-3.5 w-3.5 rtl:rotate-180" aria-hidden />
       </Button>
-    </div>
+    </Card>
   );
 }

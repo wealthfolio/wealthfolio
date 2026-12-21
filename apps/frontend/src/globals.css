@@ -1,5 +1,7 @@
 @import "tailwindcss";
 @import "tw-animate-css";
+/* Theme roles: Classic on :root and .dark, other themes on :root[data-theme]. */
+@import "./themes/generated/themes.css";
 @plugin "@tailwindcss/typography";
 @source "../../../packages/ui/src";
 /* Fonts - using variable fonts where available for best performance */
@@ -30,6 +32,13 @@
   unicode-range:
     U+0600-06FF, U+0750-077F, U+0870-088E, U+0890-0891, U+0897-08E1, U+08E3-08FF, U+204F, U+2E41,
     U+FB50-FDFF, U+FE70-FE74, U+FE76-FEFC;
+}
+
+/* Arabic letters join, and letter-spacing pulls them apart, so the tracking of small-caps
+   labels and theme headings is dropped when the app is in Arabic. Unlayered and important to
+   win over tracking utilities and theme rules. */
+:root:lang(ar) * {
+  letter-spacing: normal !important;
 }
 
 /* Enable class-based dark mode across the subtree (Tailwind v4 pattern) */
@@ -73,21 +82,6 @@
   }
 }
 
-@utility scrollbar-thin {
-  scrollbar-width: thin;
-  &::-webkit-scrollbar {
-    height: 6px;
-    width: 6px;
-  }
-  &::-webkit-scrollbar-thumb {
-    background-color: var(--color-border);
-    border-radius: 3px;
-  }
-  &::-webkit-scrollbar-track {
-    background: transparent;
-  }
-}
-
 @theme {
   /* Extra-small breakpoint (430 px), below sm, for phone headers */
   --breakpoint-xs: 26.875rem;
@@ -101,7 +95,8 @@
     monospace;
 
   /* Type scale. 11px is the floor, and every step is rem so text follows the
-     root font size. Steps outside the scale (text-4xl and up) don't exist. */
+     root font size. Steps outside the scale (text-4xl and up) don't exist;
+     text-display is the one larger step, for the page's hero figure. */
   --text-*: initial;
   --text-2xs: 0.6875rem;
   --text-2xs--line-height: calc(1 / 0.6875);
@@ -119,6 +114,11 @@
   --text-2xl--line-height: calc(2 / 1.5);
   --text-3xl: 1.875rem;
   --text-3xl--line-height: calc(2.25 / 1.875);
+  /* Display: the hero figure, meant for regular weight. Phones use a smaller value
+     (below). */
+  --text-display: 2rem;
+  --text-display--line-height: 1.1;
+  --text-display--letter-spacing: -0.03em;
 
   /* Disable default colors to prevent their use; feel free to re-enable as needed. */
   --color-amber-50: #fef3c7;
@@ -301,6 +301,8 @@
   --color-connect-brand: var(--connect-brand);
   --color-info: var(--info);
   --color-info-foreground: var(--info-foreground);
+  --color-allocation-over: var(--allocation-over);
+  --color-allocation-under: var(--allocation-under);
   --color-success-subtle: var(--success-subtle);
   --color-success-subtle-foreground: var(--success-subtle-foreground);
   --color-success-subtle-border: var(--success-subtle-border);
@@ -313,6 +315,15 @@
   --color-info-subtle: var(--info-subtle);
   --color-info-subtle-foreground: var(--info-subtle-foreground);
   --color-info-subtle-border: var(--info-subtle-border);
+  --color-gain: var(--gain);
+  --color-gain-subtle: var(--gain-subtle);
+  --color-gain-subtle-foreground: var(--gain-subtle-foreground);
+  --color-gain-subtle-border: var(--gain-subtle-border);
+  --color-loss: var(--loss);
+  --color-loss-subtle: var(--loss-subtle);
+  --color-loss-subtle-foreground: var(--loss-subtle-foreground);
+  --color-loss-subtle-border: var(--loss-subtle-border);
+  --color-loss-blue: var(--loss-blue);
   --color-border: var(--border);
   --color-input: var(--input);
   --color-input-bg: var(--input-bg);
@@ -434,88 +445,18 @@
 :root {
   /* Connect login brand: sage, with its existing dark-mode counterpart. */
   --connect-brand: #6b7256;
-  /* Base radius - desktop default */
-  --radius: 0.625rem;
+
+  /* Control height: the theme's on a mouse, at least 44px (h-11) on touch. */
+  --control-size: var(--control-height);
 
   /* Field height; a container can set it for compact fields */
-  --input-height: 2.75rem; /* h-11 */
+  --input-height: var(--control-size);
 
-  /* Flexoki Light Theme (HSL numeric components). Classic darkens tx-2, gr
-     and ye from Flexoki so text in them reaches 4.5:1 on every surface
-     (e2e/design-system/colors.spec.ts). */
-  --flexoki-bg: 48 100% 97%;
-  --flexoki-bg-2: 51 59% 95%;
-  --flexoki-ui: 51 21% 88%;
-  --flexoki-ui-2: 50 14% 83%;
-  --flexoki-ui-3: 55 10% 79%;
-  --flexoki-tx: 0 3% 6%;
-  --flexoki-tx-2: 50 3% 36%;
-  --flexoki-tx-3: 49 7% 70%;
-  --flexoki-re: 3 62% 42%;
-  --flexoki-gr: 73 84% 26%;
-  --flexoki-ye: 45 99% 28%;
-  --flexoki-bl: 214 67% 39%;
-
-  /* Shadcn tokens as full HSL colors */
-  --background: hsl(var(--flexoki-bg));
-  --foreground: hsl(var(--flexoki-tx));
-  --card: hsl(var(--flexoki-bg-2));
-  --card-foreground: hsl(var(--flexoki-tx));
-  --popover: hsl(var(--flexoki-bg-2));
-  --popover-foreground: hsl(var(--flexoki-tx));
-  --primary: hsl(var(--flexoki-tx));
-  --primary-foreground: hsl(var(--flexoki-bg));
-  --secondary: hsl(var(--flexoki-ui-2));
-  --secondary-foreground: hsl(var(--flexoki-tx-2));
-  --muted: hsl(var(--flexoki-ui));
-  --muted-foreground: hsl(var(--flexoki-tx-2));
-  --accent: hsl(var(--flexoki-ui));
-  --accent-foreground: hsl(var(--flexoki-tx-2));
-  --destructive: hsl(var(--flexoki-re));
-  --destructive-foreground: hsl(var(--flexoki-bg));
-  --success: hsl(var(--flexoki-gr));
-  --success-foreground: hsl(var(--flexoki-bg));
-  --warning: hsl(var(--flexoki-ye));
-  --warning-foreground: hsl(var(--flexoki-bg));
-  --info: hsl(var(--flexoki-bl));
-  --info-foreground: hsl(var(--flexoki-bg));
-  --border: hsl(var(--flexoki-ui));
-  --input: hsl(var(--flexoki-ui));
-  --input-bg: hsl(var(--flexoki-bg));
-  /* Focus indicator colour. Controls draw it as a 2px outline 2px out
-     (focus-visible:outline-solid outline-2 outline-offset-2 outline-ring),
-     which forced-colors mode keeps; it needs 3:1 against the page and cards. */
-  --ring: hsl(var(--flexoki-tx-2));
-
-  /* Charts (allocation palette: forest / sage / sand / clay / plum + stone) */
-  --chart-1: #355c4c;
-  --chart-2: #7e9f8c;
-  --chart-3: #cbba8c;
-  --chart-4: #c08a5f;
-  --chart-5: #9a7e92;
-  --chart-6: hsl(49 7% 70%);
-  --chart-7: hsl(55 10% 79%);
-  --chart-8: hsl(50 14% 83%);
-  --chart-9: hsl(51 21% 88%);
-  --chart-stone: #b1aa9a;
-
-  /* Sidebar (full hsl colors) */
-  --sidebar: hsl(var(--flexoki-bg));
-  --sidebar-foreground: hsl(var(--flexoki-tx));
-  --sidebar-primary: hsl(var(--flexoki-tx));
-  --sidebar-primary-foreground: hsl(var(--flexoki-bg));
-  --sidebar-accent: hsl(var(--flexoki-ui));
-  --sidebar-accent-foreground: hsl(var(--flexoki-tx-2));
-  --sidebar-border: hsl(var(--flexoki-ui));
-  --sidebar-ring: hsl(var(--flexoki-tx-2));
-
-  --liquid-glass-bg: rgba(255, 255, 255, 0.05);
-  --liquid-glass-border: rgba(255, 255, 255, 0.1);
-
-  --inset-top: env(safe-area-inset-top, 0px);
-  --inset-right: env(safe-area-inset-right, 0px);
-  --inset-bottom: env(safe-area-inset-bottom, 0px);
-  --inset-left: env(safe-area-inset-left, 0px);
+  /* The native bridge supplies edges that older Android WebViews omit from env(). */
+  --inset-top: max(env(safe-area-inset-top, 0px), var(--android-inset-top, 0px));
+  --inset-right: max(env(safe-area-inset-right, 0px), var(--android-inset-right, 0px));
+  --inset-bottom: max(env(safe-area-inset-bottom, 0px), var(--android-inset-bottom, 0px));
+  --inset-left: max(env(safe-area-inset-left, 0px), var(--android-inset-left, 0px));
 
   --mobile-nav-ui-height: 4rem; /* nav bar height */
   --mobile-nav-gap: 0.75rem; /* space between nav and bottom */
@@ -523,99 +464,97 @@
   --mobile-safe-area-bottom: min(env(safe-area-inset-bottom, 0px), 44px);
   --mobile-nav-bottom-offset: max(var(--mobile-nav-gap), var(--mobile-safe-area-bottom));
   --mobile-nav-total-offset: calc(var(--mobile-nav-ui-height) + var(--mobile-nav-bottom-offset));
-
-  /* Status surfaces: a pale background with text and border of the same hue,
-     for callouts, banners and pills (bg-warning-subtle
-     text-warning-subtle-foreground border-warning-subtle-border). Status text
-     on a tint of itself (text-warning on bg-warning/10) can't reach 4.5:1. */
-  --success-subtle: var(--color-green-50);
-  --success-subtle-foreground: var(--color-green-700);
-  --success-subtle-border: var(--color-green-200);
-  --warning-subtle: var(--color-yellow-50);
-  --warning-subtle-foreground: var(--color-yellow-800);
-  --warning-subtle-border: var(--color-yellow-200);
-  --destructive-subtle: var(--color-red-50);
-  --destructive-subtle-foreground: var(--color-red-700);
-  --destructive-subtle-border: var(--color-red-200);
-  --info-subtle: var(--color-blue-50);
-  --info-subtle-foreground: var(--color-blue-700);
-  --info-subtle-border: var(--color-blue-200);
-  /* Light caught by the top edge of glass surfaces (status alerts); a theme
-     can set it to transparent. */
-  --surface-highlight: rgb(255 255 255 / 0.35);
-
-  /* Sonner toast overrides - solid backgrounds for better readability */
-  --toast-bg: hsl(var(--flexoki-bg-2));
-  --toast-fg: hsl(var(--flexoki-tx));
-  --toast-border: hsl(var(--flexoki-ui-2));
-  --toast-success-bg: var(--success-subtle);
-  --toast-success-fg: var(--success-subtle-foreground);
-  --toast-success-border: var(--success-subtle-border);
-  --toast-error-bg: var(--destructive-subtle);
-  --toast-error-fg: var(--destructive-subtle-foreground);
-  --toast-error-border: var(--destructive-subtle-border);
-  --toast-warning-bg: var(--color-orange-50);
-  --toast-warning-fg: var(--color-orange-700);
-  --toast-warning-border: var(--color-orange-200);
-  --toast-info-bg: var(--info-subtle);
-  --toast-info-fg: var(--info-subtle-foreground);
-  --toast-info-border: var(--info-subtle-border);
 }
 
 .dark {
   --connect-brand: #9ca88a;
-  /* Flexoki Dark Theme (HSL numeric components). Classic lightens tx-2 and
-     re from Flexoki so text in them reaches 4.5:1 on every surface. */
-  --flexoki-bg: 0 3% 6%;
-  --flexoki-bg-2: 30 4% 11%;
-  --flexoki-ui: 30 3% 15%;
-  --flexoki-ui-2: 40 3% 20%;
-  --flexoki-ui-3: 30 3% 24%;
-  --flexoki-tx: 55 10% 79%;
-  --flexoki-tx-2: 43 3% 60.5%;
-  --flexoki-tx-3: 45 2% 33%;
-  --flexoki-re: 5 61% 58.5%;
-  --flexoki-gr: 72 46% 41%;
-  --flexoki-ye: 45 82% 45%;
-  --flexoki-bl: 210 47% 50%;
+}
 
-  /* Dark chart palette — same semantic hues as light (forest / sage / sand /
-     clay / plum + stone), tuned for the dark surface: forest is lifted for
-     contrast, the stones are pulled down so they stay calm instead of glaring. */
-  --chart-1: hsl(156 28% 44%);
-  --chart-2: #7e9f8c;
-  --chart-3: #cbba8c;
-  --chart-4: #c08a5f;
-  --chart-5: #9a7e92;
-  --chart-6: hsl(49 8% 60%);
-  --chart-7: hsl(55 10% 67%);
-  --chart-8: hsl(50 13% 72%);
-  --chart-9: hsl(51 18% 77%);
-  --chart-stone: hsl(49 8% 60%);
+/* Gains and losses of a price or value (holdings, performance, accounts, net worth,
+   the holdings treemap), in the theme's success and destructive colours. The Gain and
+   loss colours setting sets data-gain-colors on <html> for markets where red means up:
+   red-up swaps the two, red-up-blue-down draws losses in the theme's --loss-blue.
+   Errors, confirmations and other statuses keep success and destructive. */
+:root {
+  --gain: var(--success);
+  --gain-subtle: var(--success-subtle);
+  --gain-subtle-foreground: var(--success-subtle-foreground);
+  --gain-subtle-border: var(--success-subtle-border);
+  --loss: var(--destructive);
+  --loss-subtle: var(--destructive-subtle);
+  --loss-subtle-foreground: var(--destructive-subtle-foreground);
+  --loss-subtle-border: var(--destructive-subtle-border);
+  --heatmap-gain-low: var(--heatmap-positive-low);
+  --heatmap-gain-mid: var(--heatmap-positive-mid);
+  --heatmap-gain-high: var(--heatmap-positive-high);
+  --heatmap-loss-low: var(--heatmap-negative-low);
+  --heatmap-loss-mid: var(--heatmap-negative-mid);
+  --heatmap-loss-high: var(--heatmap-negative-high);
+}
 
-  --success-subtle: var(--color-green-950);
-  --success-subtle-foreground: var(--color-green-200);
-  --success-subtle-border: var(--color-green-800);
-  --warning-subtle: var(--color-yellow-950);
-  --warning-subtle-foreground: var(--color-yellow-200);
-  --warning-subtle-border: var(--color-yellow-800);
-  --destructive-subtle: var(--color-red-950);
-  --destructive-subtle-foreground: var(--color-red-200);
-  --destructive-subtle-border: var(--color-red-800);
-  --info-subtle: var(--color-blue-950);
-  --info-subtle-foreground: var(--color-blue-200);
-  --info-subtle-border: var(--color-blue-800);
-  --surface-highlight: rgb(255 255 255 / 0.03);
+:root[data-gain-colors="red-up"],
+:root[data-gain-colors="red-up-blue-down"] {
+  --gain: var(--destructive);
+  --gain-subtle: var(--destructive-subtle);
+  --gain-subtle-foreground: var(--destructive-subtle-foreground);
+  --gain-subtle-border: var(--destructive-subtle-border);
+  --heatmap-gain-low: var(--heatmap-negative-low);
+  --heatmap-gain-mid: var(--heatmap-negative-mid);
+  --heatmap-gain-high: var(--heatmap-negative-high);
+}
 
-  /* Sonner toast overrides for dark mode - solid backgrounds for better readability */
-  --toast-bg: hsl(var(--flexoki-bg-2));
-  --toast-fg: hsl(var(--flexoki-tx));
-  --toast-border: hsl(var(--flexoki-ui-2));
-  --toast-warning-bg: var(--color-orange-950);
-  --toast-warning-fg: var(--color-orange-200);
-  --toast-warning-border: var(--color-orange-800);
+:root[data-gain-colors="red-up"] {
+  --loss: var(--success);
+  --loss-subtle: var(--success-subtle);
+  --loss-subtle-foreground: var(--success-subtle-foreground);
+  --loss-subtle-border: var(--success-subtle-border);
+  --heatmap-loss-low: var(--heatmap-positive-low);
+  --heatmap-loss-mid: var(--heatmap-positive-mid);
+  --heatmap-loss-high: var(--heatmap-positive-high);
+}
 
-  --input: hsl(var(--flexoki-ui-2));
+:root[data-gain-colors="red-up-blue-down"] {
+  --loss: var(--loss-blue);
+  --loss-subtle: var(--loss-blue-subtle);
+  --loss-subtle-foreground: var(--loss-blue-subtle-foreground);
+  --loss-subtle-border: var(--loss-blue-subtle-border);
+  --heatmap-loss-low: var(--heatmap-blue-low);
+  --heatmap-loss-mid: var(--heatmap-blue-mid);
+  --heatmap-loss-high: var(--heatmap-blue-high);
+}
+
+@media (pointer: coarse), (width < 64rem) {
+  :root {
+    --control-size: max(var(--control-height), 2.75rem);
+  }
+}
+
+/* The display step below md: 1.875rem, and never wider than 8.25vw (26.4px at 320px),
+   so a hero figure such as CA$1,000,000.00 and the privacy toggle beside it stay on
+   one line. The large Text sizes allow 10.5vw (39.4px at 375px) so the figure still
+   grows with the setting; there a seven-figure CA$ total puts the toggle under it
+   below 375px at Large and up to 414px at Extra large (wider in Arabic). */
+@media (width < 48rem) {
+  :root {
+    --text-display: min(1.875rem, 8.25vw);
+  }
+  :root[data-text-size="large"],
+  :root[data-text-size="extra-large"] {
+    --text-display: min(1.875rem, 10.5vw);
+  }
+}
+
+/* Text size (Settings → Appearance, src/themes/text-size.ts): scales the root font
+   size, so everything in rem grows together. Media queries keep their widths, as
+   their rem is the browser's default size. A name not listed here shows the default. */
+:root[data-text-size="small"] {
+  font-size: 87.5%;
+}
+:root[data-text-size="large"] {
+  font-size: 115%;
+}
+:root[data-text-size="extra-large"] {
+  font-size: 130%;
 }
 
 @layer base {
@@ -635,13 +574,21 @@
     cursor: pointer;
   }
 
+  /* The phone stack focuses a pushed screen's heading (or the screen) so screen readers
+     start there. It isn't a control, so it shows no focus ring; WebKit drew one, cut to a
+     line under a truncated title. */
+  [data-stack-screen] h1[tabindex="-1"]:focus,
+  [data-stack-screen][tabindex="-1"]:focus {
+    outline: none;
+  }
+
   /* Safe area support for notched devices */
   @supports (padding: max(0px)) {
     .pt-safe {
       padding-top: max(env(safe-area-inset-top), 0.75rem);
     }
     .pb-safe {
-      padding-bottom: max(env(safe-area-inset-bottom), 1.5rem);
+      padding-bottom: max(var(--inset-bottom), 1.5rem);
     }
   }
   /*
@@ -672,6 +619,12 @@
 
 [data-sonner-toaster] {
   z-index: 2147483647 !important;
+}
+
+/* Base UI leaves live regions announced during a modal. Their background
+   notifications must not intercept clicks intended for the modal. */
+[data-base-ui-inert] [data-sonner-toaster] {
+  pointer-events: none;
 }
 
 /* Per-type toast colors — override Sonner's --normal-* variables */
@@ -734,6 +687,55 @@
   }
 }
 
+/* A toast that offers a next step (spending's undo and follow-up offers): the
+   message on one row and its buttons on their own row at the end, so a long
+   message or label never squeezes the other. Neutral and opaque, as the
+   buttons carry the action; only a success icon stays green. Placed after the
+   per-type colors above so it replaces them. */
+[data-sonner-toast].toast-offer {
+  --normal-bg: var(--toast-bg);
+  --normal-text: var(--toast-fg);
+  --normal-border: var(--toast-border);
+  flex-wrap: wrap;
+  row-gap: 0.625rem;
+}
+[data-sonner-toast].toast-offer [data-icon] {
+  color: var(--success);
+}
+[data-sonner-toast].toast-offer [data-content] {
+  flex-basis: calc(100% - 2rem);
+}
+/* The buttons sit in the utilities layer with the phone toaster's link-style
+   !important classes, so these more specific rules replace them. */
+@layer utilities {
+  [data-sonner-toast].toast-offer [data-button] {
+    height: 1.75rem !important;
+    padding: 0 0.75rem !important;
+    border: 1px solid transparent !important;
+    border-radius: var(--button-radius) !important;
+    font-size: 0.75rem !important;
+    font-weight: 500 !important;
+    text-decoration: none !important;
+    background: var(--primary) !important;
+    color: var(--primary-foreground) !important;
+  }
+  [data-sonner-toast].toast-offer [data-cancel] {
+    background: transparent !important;
+    border-color: var(--button-outline-border) !important;
+    color: var(--foreground) !important;
+  }
+  [data-sonner-toast].toast-offer [data-button]:hover {
+    opacity: 0.9;
+  }
+  [data-sonner-toast].toast-offer [data-cancel]:hover {
+    background: var(--button-outline-hover-bg) !important;
+    opacity: 1;
+  }
+  [data-sonner-toast].toast-offer [data-button] + [data-button] {
+    margin-inline-start: 0.5rem !important;
+  }
+}
+
 /* Keep the native camera visible while the scanner controls remain usable. */
 html:has(body.qr-scan-active),
 body.qr-scan-active {
@@ -760,6 +762,21 @@ body.qr-scan-active > .qr-overlay {
    Recompute clearance here so page content inherits the reduced height too. */
 @media (orientation: landscape) {
   .app-shell[data-mobile-navigation="true"] {
+    --mobile-nav-ui-height: 3.5rem;
+    --mobile-nav-total-offset: calc(var(--mobile-nav-ui-height) + var(--mobile-nav-bottom-offset));
+  }
+}
+
+/* Android's Material navigation bar sits flush with the bottom edge: content clears its
+   height plus the gesture area, without the floating bar's gap. */
+.app-shell[data-mobile-navigation="true"][data-nav-style="material"] {
+  --mobile-nav-ui-height: 5rem;
+  --mobile-nav-bottom-offset: var(--inset-bottom);
+  --mobile-nav-total-offset: calc(var(--mobile-nav-ui-height) + var(--mobile-nav-bottom-offset));
+}
+
+@media (orientation: landscape) {
+  .app-shell[data-mobile-navigation="true"][data-nav-style="material"] {
     --mobile-nav-ui-height: 3.5rem;
     --mobile-nav-total-offset: calc(var(--mobile-nav-ui-height) + var(--mobile-nav-bottom-offset));
   }
@@ -811,7 +828,7 @@ body.qr-scan-active > .qr-overlay {
 
   /* Safe area support for iOS */
   .safe-area-inset-bottom {
-    padding-bottom: env(safe-area-inset-bottom, 0);
+    padding-bottom: var(--inset-bottom);
   }
 
   .safe-area-inset-top {
@@ -820,8 +837,8 @@ body.qr-scan-active > .qr-overlay {
 
   /* Safe area left/right to pair with your existing top/bottom classes */
   .safe-area-inset-x {
-    padding-left: env(safe-area-inset-left, 0);
-    padding-right: env(safe-area-inset-right, 0);
+    padding-left: var(--inset-left);
+    padding-right: var(--inset-right);
   }
 
   /*
@@ -911,6 +928,56 @@ body.qr-scan-active > .qr-overlay {
     overflow-x: hidden;
   }
 
+  /* Boxes that set no overflow of their own are clipped instead. hidden also turns
+     overflow-y to auto, so a tap layer or glyph a few pixels past the box made it
+     scroll and drew a thin scrollbar where scrollbars are always shown. clip keeps
+     y visible. Engines without clip keep hidden. This weighs one class, like the
+     rule above, so it wins by coming after it and the opt-outs below still win. */
+  :where(.grid, .flex):not([class*="overflow"]) {
+    overflow-x: clip;
+  }
+
+  /* A row that asks to scroll sideways keeps that: the hidden above, being unlayered,
+     would beat its overflow-x-auto utility and stop it scrolling by touch or wheel.
+     revert-layer restores the utility's value, responsive ones included. This weighs one
+     class too, so it wins by coming after the rule above and the opt-outs below still win. */
+  :where(.grid, .flex):is([class~="overflow-x-auto"], [class~="overflow-x-scroll"]) {
+    overflow-x: revert-layer;
+  }
+
+  /* A scroll container's minimum size is 0, which these boxes relied on to shrink,
+     so set it. In the base layer, so a min-w-* or min-h-* utility still wins, and a
+     responsive one only at the widths it applies to. Boxes that name
+     their own overflow are left out: some force it visible and never had a zero
+     minimum. The opt-outs below keep their normal minimum; some weigh the same as
+     the first rule, so they must stay after it. */
+  @layer base {
+    :where(.grid, .flex):not([class*="overflow"]) {
+      min-width: 0;
+      min-height: 0;
+    }
+
+    .aui-root,
+    .aui-root .flex,
+    .aui-root .grid,
+    .spending-activity-list .flex,
+    .spending-activity-list .grid,
+    [data-slot="form-item"],
+    [data-slot="alert-dialog-footer"],
+    .settings-list .flex,
+    .settings-list .grid,
+    .feature-status-banner .flex,
+    .feature-status-banner .grid,
+    [data-slot="grid"],
+    [data-slot="grid"] :is(.flex, .grid),
+    .theme-picker,
+    .theme-picker :is(.flex, .grid),
+    .onboarding-page {
+      min-width: auto;
+      min-height: auto;
+    }
+  }
+
   /* Centred dialogs and side sheets size themselves with max-w-* utilities.
      Those are layered, so the unlayered max-width rules above would replace
      them and stretch the surface to the full window width; revert-layer
@@ -934,6 +1001,18 @@ body.qr-scan-active > .qr-overlay {
     box-sizing: revert-layer;
   }
 
+  /* Each opt-out below also keeps its normal minimum size, in the base layer above. */
+
+  /* The data grid shows from 1024px, where this block still applies. Its header and
+     rows are as wide as their columns and the grid scrolls them sideways; capping or
+     clipping them at the window's width squeezed each row's cells differently, so
+     cells sat under the wrong headers. It keeps the layout it has from 1025px. */
+  [data-slot="grid"],
+  [data-slot="grid"] :is(.flex, .grid) {
+    max-width: revert-layer;
+    overflow-x: revert-layer;
+  }
+
   /* assistant-ui thread needs native overflow behavior for sticky footer + viewport */
   .aui-root,
   .aui-root .flex,
@@ -951,9 +1030,49 @@ body.qr-scan-active > .qr-overlay {
     overflow-x: visible;
   }
 
+  /* Settings lists and the feature banner put a switch or button at the very edge of
+     an unpadded row, so clipping that row would cut off the control's focus ring and
+     its enlarged touch area. Their rows wrap their text instead of overflowing. */
+  /* A form field's wrapper is a .grid. Clipping it would cut the input's focus outline,
+     which sits outside the field, down to its top edge. Its single column already
+     shrinks to the field's width. */
+  [data-slot="form-item"] {
+    overflow-x: visible;
+  }
+
+  /* Below sm an alert dialog's buttons fill its footer, so clipping the footer would
+     cut their focus outline at both sides. They wrap their labels instead. */
+  [data-slot="alert-dialog-footer"] {
+    overflow-x: visible;
+  }
+
+  .settings-list .flex,
+  .settings-list .grid,
+  .feature-status-banner .flex,
+  .feature-status-banner .grid {
+    overflow-x: visible;
+  }
+
   .aui-thread-viewport {
     overflow-x: auto;
   }
+
+  /* The theme picker keeps its own overflow: clipping its grid would cut off each
+     card's selected ring and focus outline at the edges, and the miniatures' rows,
+     made scroll containers, would each become a Tab stop. revert-layer restores the
+     utilities' value. Onboarding's page must not be a scroll container of its own,
+     or its footer has nothing to stick to. */
+  .theme-picker,
+  .theme-picker :is(.flex, .grid),
+  .onboarding-page {
+    overflow-x: revert-layer;
+  }
+}
+
+/* Onboarding's footer sticks to the bottom of the view the page scrolls in: keep a
+   control that takes focus clear of it. */
+:has(> .onboarding-page) {
+  scroll-padding-bottom: 8rem;
 }
 
 number-flow-react::part(left),
@@ -982,6 +1101,17 @@ number-flow-react.muted-fraction::part(fraction) {
   }
 }
 
+/* A text caret's blink, for an input shown empty before it has focus. */
+@keyframes caret-blink {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0;
+  }
+}
+
 @keyframes subtle-pulse {
   0%,
   100% {
@@ -1000,18 +1130,34 @@ number-flow-react.muted-fraction::part(fraction) {
   animation: subtle-pulse 1.2s ease-in-out infinite;
 }
 
-/* Reduced motion: animations and transitions still run, so code waiting for
-   them (Base UI's exit animations) completes, but they take no time and
-   repeat once. Motion components follow the same setting through
-   MotionConfig in App.tsx. */
+/* Reduced motion: nothing slides, zooms or spins into place. Fades, colour
+   changes and activity indicators (spinners, skeleton pulses, progress bars)
+   still run. Popups and dialogs enter and leave through tw-animate-css, whose
+   movement comes from these variables, so they fade in place; this rule is
+   unlayered, so it wins over the zoom-in-* and slide-in-* utilities.
+   Transform transitions (chevrons that turn, switch thumbs, hover scales)
+   take their end state at once; a component that wants another transition
+   there sets it with an important motion-reduce: class, as the sheet's fade
+   does. Components that move by other transitions (sidebar width, accordion
+   and tree-view panels) handle it with motion-reduce:, Motion components
+   follow MotionConfig in App.tsx, and Recharts stops animating on its own. */
 @media (prefers-reduced-motion: reduce) {
   *,
   ::before,
   ::after {
-    animation-duration: 0.01ms !important;
-    animation-iteration-count: 1 !important;
-    transition-duration: 0.01ms !important;
+    --tw-enter-translate-x: 0;
+    --tw-enter-translate-y: 0;
+    --tw-enter-scale: 1;
+    --tw-enter-rotate: 0;
+    --tw-exit-translate-x: 0;
+    --tw-exit-translate-y: 0;
+    --tw-exit-scale: 1;
+    --tw-exit-rotate: 0;
     scroll-behavior: auto !important;
+  }
+
+  .transition-transform {
+    transition-property: none;
   }
 }
 
@@ -1078,14 +1224,11 @@ summary {
 }
 
 .liquid-glass {
+  /* Theme tokens (src/themes/definitions/classic.css). */
   background: var(--liquid-glass-bg);
-  backdrop-filter: blur(5px);
+  backdrop-filter: var(--liquid-glass-blur);
   border: 1px solid var(--liquid-glass-border);
-  box-shadow:
-    inset 0 2px 4px rgba(0, 0, 0, 0.1),
-    inset 0 1px 0 rgba(255, 255, 255, 0.4),
-    inset 0 -1px 0 rgba(0, 0, 0, 0.15),
-    0 0 2px rgba(255, 255, 255, 0.1);
+  box-shadow: var(--liquid-glass-shadow);
   transition: all var(--liquid-flow-duration) cubic-bezier(0.23, 1, 0.32, 1);
   position: relative;
   transform-origin: center center;
@@ -1099,12 +1242,8 @@ summary {
   right: 0;
   bottom: 0;
   border-radius: inherit;
-  background: linear-gradient(
-    145deg,
-    rgba(255, 255, 255, 0.2) 0.6%,
-    rgba(255, 255, 255, 0.05) 20.56%,
-    rgba(255, 255, 255, 0) 100%
-  );
+  background: var(--liquid-glass-sheen);
+  box-shadow: var(--liquid-glass-rim);
   pointer-events: none;
   z-index: 1;
 }
@@ -1149,64 +1288,18 @@ summary {
   cursor: grab;
 }
 
-/* Olive palette for retirement-planner income streams.
-   All hues live in the olive / green-yellow band (95–140) so nothing reads as brown.
-   Differentiation comes from L and hue-shifts inside that band.
-   Light mode uses darker L for contrast on cream cards; .dark lifts L for dark cards. */
+/* When-you-spend heatmap (apps/frontend/src/features/spending): per-mode
+   opacity floor so the dimmest cells stay legible against either background.
+   The accent colour is a theme role. */
 :root {
-  --fi-stream-1: oklch(0.52 0.1 100); /* warm yellow-olive */
-  --fi-stream-2: oklch(0.46 0.09 125); /* mid olive */
-  --fi-stream-3: oklch(0.6 0.07 140); /* sage */
-  --fi-stream-4: oklch(0.56 0.09 110); /* standard olive */
-  --fi-stream-5: oklch(0.5 0.08 135); /* deep cool olive */
-}
-.dark {
-  --fi-stream-1: oklch(0.78 0.11 100);
-  --fi-stream-2: oklch(0.72 0.1 125);
-  --fi-stream-3: oklch(0.82 0.07 140);
-  --fi-stream-4: oklch(0.75 0.09 110);
-  --fi-stream-5: oklch(0.7 0.09 135);
-}
-
-/* When-you-spend heatmap (apps/frontend/src/features/spending). Forest accent
-   in light mode, bright leaf in dark; per-mode opacity floor so the dimmest
-   cells stay legible against either background. */
-:root {
-  --heatmap-accent: oklch(0.4 0.07 150);
   --heatmap-empty-opacity: 0.07;
   --heatmap-min-opacity: 0.18;
   --heatmap-range-opacity: 0.75;
 }
 .dark {
-  --heatmap-accent: oklch(0.78 0.13 150);
   --heatmap-empty-opacity: 0.1;
   --heatmap-min-opacity: 0.25;
   --heatmap-range-opacity: 0.7;
-}
-
-/* Spending-module shared chart tokens. --status-warn is the "approaching
-   budget" amber (was #C28B47); --bar-stripe is the diagonal-stripe overlay on
-   budget meters; --chart-cursor is the Recharts hover-cursor tint. */
-:root {
-  --status-warn: oklch(0.66 0.11 60);
-  --bar-stripe: rgba(255, 255, 255, 0.25);
-  --chart-cursor: rgba(0, 0, 0, 0.04);
-}
-.dark {
-  --status-warn: oklch(0.78 0.13 70);
-  --bar-stripe: rgba(0, 0, 0, 0.25);
-  --chart-cursor: rgba(255, 255, 255, 0.06);
-}
-
-/* Events timeline — fallback tag color when an event type has no user-picked
-   color, plus the "today" marker color. */
-:root {
-  --event-default: oklch(0.4 0.07 150);
-  --event-today: oklch(0.78 0.13 90);
-}
-.dark {
-  --event-default: oklch(0.78 0.13 150);
-  --event-today: oklch(0.85 0.16 90);
 }
 
 /* Shared pairing progress animation for source and receiving devices. */

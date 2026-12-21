@@ -5,19 +5,21 @@ import {
   calculateActivityValue,
   formatSplitRatio,
   isAssetBackedIncomeActivity,
+  isAssetBackedIncomeSubtype,
   isCashActivity,
   isCashTransfer,
+  isConversionRow,
   isFeeActivity,
   isIncomeActivity,
   isSecuritiesTransfer,
   isSplitActivity,
-  localizeActivityTypeName,
+  localizeActivityRowLabel,
 } from "@/lib/activity-utils";
 import { ActivityType } from "@/lib/constants";
 import { formatOptionSubtitle, parseOccSymbol } from "@/lib/occ-symbol";
 import { useSettingsContext } from "@/lib/settings-provider";
 import { ActivityDetails } from "@/lib/types";
-import { formatDateTime } from "@/lib/utils";
+import { formatDateTime, cn } from "@/lib/utils";
 import {
   AmountDisplay,
   Button,
@@ -38,14 +40,23 @@ import { Card } from "@wealthfolio/ui/components/ui/card";
 import { Link } from "react-router-dom";
 import { connectPagePath } from "@/features/wealthfolio-connect/lib/connect-url";
 import { useTranslation } from "react-i18next";
-import { observeElementOffset, useVirtualizer } from "@tanstack/react-virtual";
+import { useVirtualizer } from "@tanstack/react-virtual";
 import { InfiniteScrollTrigger } from "@/components/infinite-scroll-trigger";
 import { useBalancePrivacy } from "@/hooks/use-balance-privacy";
-import { useVirtualScrollContainer } from "@/hooks/use-virtual-scroll-container";
+import {
+  observeCurrentScrollOffset,
+  useVirtualScrollContainer,
+} from "@/hooks/use-virtual-scroll-container";
 import { ActivityOperations } from "../activity-operations";
 import { ActivityTypeBadge } from "../activity-type-badge";
-import { flattenActivityDayGroups, groupActivitiesByDay } from "./activity-day-groups";
+import { flattenDayGroups } from "@/lib/day-groups";
+import { groupActivitiesByDay } from "./activity-day-groups";
 import { ActivityDayHeading } from "./activity-day-header";
+import {
+  NEEDS_REVIEW_CARD_CLASS,
+  NeedsReviewMark,
+  NeedsReviewStripe,
+} from "@/components/needs-review";
 
 /**
  * Starting heights for virtualized cards. The detailed card grows with the
@@ -74,8 +85,12 @@ interface ActivityTableMobileProps {
   onDuplicate: (activity: ActivityDetails) => Promise<void>;
   onLinkTransfer?: (activity: ActivityDetails) => void;
   onUnlinkTransfer?: (activity: ActivityDetails) => void;
+  /** Each account's type by id, for the row menu's card actions. */
+  accountTypeById?: ReadonlyMap<string, string>;
   filtersActive?: boolean;
   onAdd?: () => void;
+  /** Show an "Import from file" button next to the add button when there are no activities. */
+  onImport?: () => void;
   /** Show a "Connect Account" button next to the add button when there are no activities. */
   showConnectAccountLink?: boolean;
   onClearFilters?: () => void;
@@ -96,8 +111,10 @@ export const ActivityTableMobile = ({
   onDuplicate,
   onLinkTransfer,
   onUnlinkTransfer,
+  accountTypeById,
   filtersActive = false,
   onAdd,
+  onImport,
   showConnectAccountLink = false,
   onClearFilters,
   onLoadMore,
@@ -127,7 +144,7 @@ export const ActivityTableMobile = ({
       (activity) => activity,
       (activity) => formatDateTime(activity.date, dateFormatting, appTimezone).date,
     );
-    return flattenActivityDayGroups(groups, (activity) => activity.id);
+    return flattenDayGroups(groups, (activity) => activity.id);
   }, [activities, appTimezone, dateFormatting, groupByDay]);
 
   // Embedded lists can share an already-scrolled page rather than their own box.
@@ -152,10 +169,7 @@ export const ActivityTableMobile = ({
     getScrollElement: () => scrollElement,
     // Seed the offset before the virtualizer's initial scrollTo. Swipeable views
     // mount neighboring lists while the shared page may already be scrolled.
-    observeElementOffset: (instance, onChange) => {
-      onChange(instance.scrollElement?.scrollTop ?? 0, false);
-      return observeElementOffset(instance, onChange);
-    },
+    observeElementOffset: observeCurrentScrollOffset,
     estimateSize: (index) =>
       listItems[index]?.kind === "header"
         ? DAY_HEADING_HEIGHT
@@ -179,44 +193,52 @@ export const ActivityTableMobile = ({
 
   if (activities.length === 0) {
     return (
-      <Empty>
-        <EmptyHeader>
-          <EmptyMedia variant="icon">
-            <Icons.Activity />
-          </EmptyMedia>
-          <EmptyTitle>{t("activity:table.no_activities")}</EmptyTitle>
-          <EmptyDescription>
-            {filtersActive
-              ? t("activity:table.no_activities_filtered")
-              : t("activity:table.no_activities_desc")}
-          </EmptyDescription>
-        </EmptyHeader>
-        <EmptyContent>
-          {filtersActive ? (
-            onClearFilters ? (
-              <Button variant="outline" onClick={onClearFilters}>
-                {t("activity:table.clear_filters")}
-              </Button>
-            ) : null
-          ) : onAdd ? (
-            <div className="flex flex-col items-center gap-3 sm:flex-row">
-              <Button onClick={onAdd}>
-                <Icons.Plus className="me-2 h-4 w-4" aria-hidden="true" />
-                {t("activity:add_activity")}
-              </Button>
-              {showConnectAccountLink && (
-                <Link
-                  to={connectPagePath("activities_empty")}
-                  className={buttonVariants({ variant: "outline" })}
-                >
-                  <Icons.CloudSync2 className="me-2 h-4 w-4" aria-hidden="true" />
-                  {t("activity:page.connect_account")}
-                </Link>
-              )}
-            </div>
-          ) : null}
-        </EmptyContent>
-      </Empty>
+      <div className="py-16">
+        <Empty>
+          <EmptyHeader>
+            <EmptyMedia variant="icon">
+              <Icons.Activity />
+            </EmptyMedia>
+            <EmptyTitle>{t("activity:table.no_activities")}</EmptyTitle>
+            <EmptyDescription>
+              {filtersActive
+                ? t("activity:table.no_activities_filtered")
+                : t("activity:table.no_activities_desc")}
+            </EmptyDescription>
+          </EmptyHeader>
+          <EmptyContent>
+            {filtersActive ? (
+              onClearFilters ? (
+                <Button variant="outline" onClick={onClearFilters}>
+                  {t("activity:table.clear_filters")}
+                </Button>
+              ) : null
+            ) : onAdd ? (
+              <div className="flex flex-col items-center gap-3 sm:flex-row">
+                <Button onClick={onAdd}>
+                  <Icons.Plus className="me-2 h-4 w-4" aria-hidden="true" />
+                  {t("activity:add_transaction")}
+                </Button>
+                {onImport && (
+                  <Button variant="outline" onClick={onImport}>
+                    <Icons.Import className="me-2 h-4 w-4" aria-hidden="true" />
+                    {t("activity:page.import_from_csv")}
+                  </Button>
+                )}
+                {showConnectAccountLink && (
+                  <Link
+                    to={connectPagePath("activities_empty")}
+                    className={buttonVariants({ variant: "outline" })}
+                  >
+                    <Icons.CloudSync2 className="me-2 h-4 w-4" aria-hidden="true" />
+                    {t("activity:page.connect_account")}
+                  </Link>
+                )}
+              </div>
+            ) : null}
+          </EmptyContent>
+        </Empty>
+      </div>
     );
   }
 
@@ -230,6 +252,9 @@ export const ActivityTableMobile = ({
     const isTransferActivity =
       activityType === ActivityType.TRANSFER_IN || activityType === ActivityType.TRANSFER_OUT;
     const isAssetBackedIncome = isAssetBackedIncomeActivity(activityType, symbol, activity.assetId);
+    // A cash dividend names its paying asset too; only the subtype says the
+    // income arrived as units with a price.
+    const isIncomeInKind = isAssetBackedIncomeSubtype(activityType, activity.subtype);
     const isCash = isTransferActivity
       ? isCashTransfer(activityType, symbol, activity.assetId)
       : isCashActivity(activityType) && !isAssetBackedIncome;
@@ -265,9 +290,16 @@ export const ActivityTableMobile = ({
 
     // Compact View
     if (isCompactView) {
-      const activityTypeLabel = localizeActivityTypeName(t, activity.activityType);
+      const activityTypeLabel = localizeActivityRowLabel(t, activity);
       return (
-        <Card key={activity.id} className="p-3">
+        <Card
+          key={activity.id}
+          className={cn(
+            "p-3",
+            activity.needsReview && ["relative overflow-hidden", NEEDS_REVIEW_CARD_CLASS],
+          )}
+        >
+          {activity.needsReview && <NeedsReviewStripe />}
           <div className="flex items-center gap-3">
             {(() => {
               const inner = (
@@ -281,8 +313,13 @@ export const ActivityTableMobile = ({
                   />
                   <div className="min-w-0 flex-1">
                     <div className="flex items-baseline justify-between gap-2">
-                      <p className="truncate font-semibold">{displaySymbol}</p>
-                      {activity.activityType !== "SPLIT" && (
+                      <p className="flex min-w-0 items-center gap-1.5 font-semibold">
+                        {activity.needsReview && (
+                          <NeedsReviewMark label={t("activity:detail.needs_review")} />
+                        )}
+                        <span className="truncate">{displaySymbol}</span>
+                      </p>
+                      {activity.activityType !== "SPLIT" && !isConversionRow(activity) && (
                         <AmountDisplay
                           value={displayValue}
                           currency={activity.currency}
@@ -345,6 +382,7 @@ export const ActivityTableMobile = ({
               onDuplicate={onDuplicate}
               onLinkTransfer={onLinkTransfer}
               onUnlinkTransfer={onUnlinkTransfer}
+              accountType={accountTypeById?.get(activity.accountId)}
               touch
             />
           </div>
@@ -354,7 +392,14 @@ export const ActivityTableMobile = ({
 
     // Detailed View
     return (
-      <Card key={activity.id} className="p-3">
+      <Card
+        key={activity.id}
+        className={cn(
+          "p-3",
+          activity.needsReview && ["relative overflow-hidden", NEEDS_REVIEW_CARD_CLASS],
+        )}
+      >
+        {activity.needsReview && <NeedsReviewStripe />}
         <div className="space-y-2">
           {/* Header: Symbol and Date */}
           <div className="flex items-start justify-between">
@@ -369,7 +414,12 @@ export const ActivityTableMobile = ({
                     className="h-10 w-10"
                   />
                   <div>
-                    <p className="font-semibold">{displaySymbol}</p>
+                    <p className="flex items-center gap-1.5 font-semibold">
+                      {activity.needsReview && (
+                        <NeedsReviewMark label={t("activity:detail.needs_review")} />
+                      )}
+                      {displaySymbol}
+                    </p>
                     <p className="text-muted-foreground text-xs">
                       {isCash ? activity.currency : (optionSubtitle ?? activity.assetName)}
                     </p>
@@ -394,6 +444,7 @@ export const ActivityTableMobile = ({
               onDuplicate={onDuplicate}
               onLinkTransfer={onLinkTransfer}
               onUnlinkTransfer={onUnlinkTransfer}
+              accountType={accountTypeById?.get(activity.accountId)}
               touch
             />
           </div>
@@ -446,25 +497,25 @@ export const ActivityTableMobile = ({
                 {activity.activityType === "SPLIT"
                   ? t("activity:table.ratio")
                   : (isCashActivity(activity.activityType) &&
-                        !isAssetBackedIncome &&
+                        !isIncomeInKind &&
                         !isSecuritiesTransfer(activity.activityType, symbol, activity.assetId)) ||
                       isCashTransfer(activity.activityType, symbol, activity.assetId) ||
-                      (isIncomeActivity(activity.activityType) && !isAssetBackedIncome)
+                      (isIncomeActivity(activity.activityType) && !isIncomeInKind)
                     ? t("activity:form.label_amount")
                     : isOptionActivity
                       ? t("activity:table.premium")
                       : t("activity:field_price")}
               </span>
               <span className="font-medium">
-                {activity.activityType === "FEE" ? (
+                {activity.activityType === "FEE" || isConversionRow(activity) ? (
                   "-"
                 ) : activity.activityType === "SPLIT" ? (
                   formatSplitRatio(Number(activity.amount))
                 ) : (isCashActivity(activity.activityType) &&
-                    !isAssetBackedIncome &&
+                    !isIncomeInKind &&
                     !isSecuritiesTransfer(activity.activityType, symbol, activity.assetId)) ||
                   isCashTransfer(activity.activityType, symbol, activity.assetId) ||
-                  (isIncomeActivity(activity.activityType) && !isAssetBackedIncome) ? (
+                  (isIncomeActivity(activity.activityType) && !isIncomeInKind) ? (
                   <AmountDisplay
                     value={Number(activity.amount)}
                     currency={activity.currency}
@@ -505,7 +556,7 @@ export const ActivityTableMobile = ({
             )}
 
             {/* Total Value */}
-            {activity.activityType !== "SPLIT" && (
+            {activity.activityType !== "SPLIT" && !isConversionRow(activity) && (
               <div className="flex items-center justify-between border-t pt-1.5">
                 <span className="text-muted-foreground font-medium">
                   {t("activity:table.total_value")}

@@ -1,3 +1,6 @@
+import { useIsMobileViewport } from "@/hooks/use-platform";
+import { cn } from "@/lib/utils";
+import { getTaxonomyLabel } from "@/lib/taxonomy-labels";
 import { useMemo } from "react";
 import { useTranslation } from "react-i18next";
 import {
@@ -42,6 +45,7 @@ export function ClassificationSheet({
   onOpenChange,
 }: ClassificationSheetProps) {
   const { t } = useTranslation();
+  const isMobile = useIsMobileViewport();
   // Asset classification sheet — restrict to asset-scoped taxonomies.
   const { data: taxonomies, isLoading } = useTaxonomies({ scope: "asset" });
 
@@ -71,7 +75,13 @@ export function ClassificationSheet({
 
   return (
     <Sheet open={open} onOpenChange={onOpenChange}>
-      <SheetContent side="inline-end" className="flex h-full w-full flex-col sm:max-w-lg">
+      <SheetContent
+        side={isMobile ? "bottom" : "inline-end"}
+        className={cn(
+          "flex h-full flex-col",
+          isMobile ? "mx-1 rounded-t-4xl [--overlay-max-height:90dvh]" : "w-full sm:max-w-lg",
+        )}
+      >
         <SheetHeader className="shrink-0 pb-4">
           <div className="flex items-center gap-3">
             {assetSymbol && (
@@ -93,7 +103,7 @@ export function ClassificationSheet({
         </SheetHeader>
 
         <div className="min-h-0 flex-1 overflow-y-auto pe-1">
-          <div className="space-y-8 pb-8 pt-4">
+          <div className="space-y-8 pt-4 pb-8">
             {/* Loading State */}
             {isLoading && <ClassificationSkeleton />}
 
@@ -104,7 +114,7 @@ export function ClassificationSheet({
                   key={taxonomy.id}
                   taxonomyId={taxonomy.id}
                   assetId={assetId}
-                  label={taxonomy.name}
+                  label={getTaxonomyLabel(t, taxonomy.id, taxonomy.name)}
                 />
               ))}
 
@@ -115,7 +125,7 @@ export function ClassificationSheet({
                   key={taxonomy.id}
                   taxonomyId={taxonomy.id}
                   assetId={assetId}
-                  label={taxonomy.name}
+                  label={getTaxonomyLabel(t, taxonomy.id, taxonomy.name)}
                 />
               ))}
 

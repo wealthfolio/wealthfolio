@@ -1,8 +1,10 @@
+import i18n from "i18next";
 import { useTranslation } from "react-i18next";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { updateAssetProfile, updateQuoteMode, logger } from "@/adapters";
 import { toast } from "@wealthfolio/ui/components/ui/use-toast";
 import { QueryKeys } from "@/lib/query-keys";
+import { backendError } from "@/lib/backend-error";
 
 export const useAssetProfileMutations = () => {
   const queryClient = useQueryClient();
@@ -21,8 +23,8 @@ export const useAssetProfileMutations = () => {
 
   const handleError = (action: string, description?: string) => {
     toast({
-      title: "Uh oh! Something went wrong.",
-      description: description ?? `There was a problem ${action}.`,
+      title: i18n.t("settings:settings_update_error_title"),
+      description: description ?? i18n.t(`asset:notifications.${action}`),
       variant: "destructive",
     });
   };
@@ -30,15 +32,19 @@ export const useAssetProfileMutations = () => {
   const updateAssetProfileMutation = useMutation({
     mutationFn: updateAssetProfile,
     onSuccess: (result) => {
-      queryClient.invalidateQueries({ queryKey: [QueryKeys.ASSET_LOGO_INDEX] });
-      handleSuccess("Asset profile updated successfully.", result.id);
+      queryClient.invalidateQueries({ queryKey: [QueryKeys.ENTITY_IMAGE_INDEX] });
+      handleSuccess(i18n.t("asset:notifications.profile_updated"), result.id);
     },
     onError: (error) => {
       logger.error(`Error updating asset profile: ${error}`);
+      // Web returns a typed code; desktop rejects with the core error text.
       const message = error instanceof Error ? error.message : String(error);
+      const isIdentityConflict =
+        backendError(error)?.errorCode === "ASSET_IDENTITY_CONFLICT" ||
+        message.includes("ASSET_IDENTITY_CONFLICT:");
       handleError(
-        "updating the asset profile",
-        message.includes("ASSET_IDENTITY_CONFLICT:") ? t("editSheet.identity_conflict") : undefined,
+        "profile_failed",
+        isIdentityConflict ? t("editSheet.identity_conflict") : undefined,
       );
     },
   });
@@ -47,11 +53,11 @@ export const useAssetProfileMutations = () => {
     mutationFn: ({ assetId, quoteMode }: { assetId: string; quoteMode: string }) =>
       updateQuoteMode(assetId, quoteMode),
     onSuccess: (result) => {
-      handleSuccess("Asset quote mode updated successfully.", result.id);
+      handleSuccess(i18n.t("asset:notifications.quote_mode_updated"), result.id);
     },
     onError: (error) => {
       logger.error(`Error updating asset quote mode: ${error}`);
-      handleError("updating the asset quote mode");
+      handleError("quote_mode_failed");
     },
   });
 

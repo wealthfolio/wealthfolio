@@ -17,11 +17,11 @@ use tauri::AppHandle;
 use crate::context::ServiceContext;
 use wealthfolio_core::secrets::SYNC_IDENTITY_KEY;
 use wealthfolio_device_sync::engine::{RestoreOperation, StartRestore};
+use wealthfolio_device_sync::pairing;
 use wealthfolio_device_sync::{
-    ClaimPairingRequest, ClaimPairingResponse, CompletePairingRequest, CompletePairingResponse,
-    ConfirmPairingRequest, ConfirmPairingResponse, CreatePairingRequest, CreatePairingResponse,
-    Device, DeviceSyncClient, GetPairingResponse, PairingMessagesResponse, ResetTeamSyncResponse,
-    SuccessResponse, UpdateDeviceRequest,
+    read_sync_identity_status, ClaimedPairingSession, Device, DeviceSyncClient, PolledPairingKeys,
+    PolledPairingSession, ResetTeamSyncResponse, StartedPairingSession, SuccessResponse,
+    SyncIdentityStatus, UpdateDeviceRequest,
 };
 
 // Re-export public items consumed by lib.rs
@@ -143,42 +143,6 @@ pub(super) fn get_device_id_from_store(context: &ServiceContext) -> Option<Strin
     get_sync_identity_from_store(context).and_then(|identity| identity.device_id)
 }
 
-pub(super) fn is_pairing_already_confirmed_error(
-    err: &wealthfolio_device_sync::DeviceSyncError,
-) -> bool {
-    match err {
-        wealthfolio_device_sync::DeviceSyncError::Api {
-            status,
-            code,
-            message,
-            ..
-        } if matches!(*status, 400 | 409) => {
-            let code = code.to_ascii_lowercase();
-            let message = message.to_ascii_lowercase();
-            code.contains("already_confirmed")
-                || message.contains("already confirmed")
-                || message.contains("already completed")
-        }
-        _ => false,
-    }
-}
-
-fn is_pairing_already_approved_error(err: &wealthfolio_device_sync::DeviceSyncError) -> bool {
-    match err {
-        wealthfolio_device_sync::DeviceSyncError::Api {
-            status,
-            code,
-            message,
-            ..
-        } if matches!(*status, 400 | 409) => {
-            let code = code.to_ascii_lowercase();
-            let message = message.to_ascii_lowercase();
-            code.contains("already_approved") || message.contains("already approved")
-        }
-        _ => false,
-    }
-}
-
 pub(super) const SYNC_SOURCE_RESTORE_REQUIRED_CODE: &str = "SYNC_SOURCE_RESTORE_REQUIRED";
 
 /// Pairing freshness gates kept in memory beside their SQLite copies.
@@ -269,6 +233,44 @@ pub struct SyncEngineStatusResult {
     pub last_cycle_duration_ms: Option<i64>,
     pub background_running: bool,
     pub bootstrap_required: bool,
+    pub busy: bool,
+    pub last_successful_check_at: Option<String>,
+    pub waiting_to_send: i64,
+    pub unresolved_outgoing: i64,
+    pub update_needed: bool,
+    pub paused: bool,
+}
+
+#[derive(Debug, Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SyncUnresolvedActionResult {
+    pub outgoing_retried: usize,
+}
+
+/// Strictly allowlisted, privacy-safe diagnostic report (zero tokens, URLs, or financial data).
+#[derive(Debug, Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SyncDiagnosticReport {
+    pub generated_at: String,
+    pub app_version: String,
+    pub os: String,
+    pub sync_schema_version: i32,
+    pub device_id_prefix: Option<String>,
+    pub paused: bool,
+    pub busy: bool,
+    pub background_running: bool,
+    pub bootstrap_required: bool,
+    pub cursor: i64,
+    pub waiting_to_send: i64,
+    pub unresolved_outgoing: i64,
+    pub update_needed: bool,
+    pub consecutive_failures: i32,
+    pub last_cycle_status: Option<String>,
+    pub last_successful_check_at: Option<String>,
+    pub last_push_at: Option<String>,
+    pub last_pull_at: Option<String>,
+    pub next_retry_at: Option<String>,
+    pub recent_cycles: Vec<wealthfolio_device_sync::engine::SyncCycleReportEntry>,
 }
 
 #[derive(Debug, Clone, serde::Serialize)]
@@ -325,29 +327,13 @@ fn encrypt_sync_payload(
 ) -> Result<String, String> {
     let root_key = identity
         .root_key
-        .as_ref()
+        .as_deref()
         .ok_or_else(|| "Sync root key is not configured".to_string())?;
-    let key_version = payload_key_version.max(1) as u32;
-    let dek = wealthfolio_device_sync::crypto::derive_dek(root_key, key_version)
-        .map_err(|e| format!("Failed to derive event DEK: {}", e))?;
-    wealthfolio_device_sync::crypto::encrypt(&dek, plaintext_payload)
-        .map_err(|e| format!("Failed to encrypt sync payload: {}", e))
-}
-
-fn decrypt_sync_payload(
-    encrypted_payload: &str,
-    identity: &SyncIdentity,
-    payload_key_version: i32,
-) -> Result<String, String> {
-    let root_key = identity
-        .root_key
-        .as_ref()
-        .ok_or_else(|| "Sync root key is not configured".to_string())?;
-    let key_version = payload_key_version.max(1) as u32;
-    let dek = wealthfolio_device_sync::crypto::derive_dek(root_key, key_version)
-        .map_err(|e| format!("Failed to derive event DEK: {}", e))?;
-    wealthfolio_device_sync::crypto::decrypt(&dek, encrypted_payload)
-        .map_err(|e| format!("Failed to decrypt sync payload: {}", e))
+    wealthfolio_device_sync::event_envelope::encrypt_event_payload_v1(
+        root_key,
+        payload_key_version,
+        plaintext_payload,
+    )
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -447,8 +433,16 @@ pub async fn revoke_device(
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// Sync reset
+// Sanitized Identity Status & Sync Reset
 // ─────────────────────────────────────────────────────────────────────────────
+
+// Reads the keyring off the UI thread (`async`) and returns strictly non-secret metadata.
+#[tauri::command]
+pub async fn device_sync_identity_status(
+    state: ConnectAccess,
+) -> Result<SyncIdentityStatus, String> {
+    read_sync_identity_status(state.secret_store.as_ref())
+}
 
 #[tauri::command]
 pub async fn reset_team_sync(
@@ -458,12 +452,22 @@ pub async fn reset_team_sync(
     let context = state.context()?;
     info!("[DeviceSync] Resetting team sync...");
 
+    let expected_enrollment =
+        wealthfolio_device_sync::read_enrollment_binding(context.secret_store.as_ref()).await?;
     let token = get_access_token(&context).await?;
 
-    create_client()?
+    let result = create_client()?
         .reset_team_sync(&token, reason.as_deref())
         .await
-        .map_err(|e| e.to_string())
+        .map_err(|e| e.to_string())?;
+
+    crate::commands::device_enroll_service::clear_local_sync_state(
+        &context,
+        wealthfolio_device_sync::EnrollmentClearGuard::IfMatches(expected_enrollment.as_ref()),
+    )
+    .await?;
+
+    Ok(result)
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -482,6 +486,7 @@ pub async fn sync_engine_status(state: ConnectAccess) -> Result<SyncEngineStatus
     };
     let runtime = context.device_sync_runtime();
     let background_running = runtime.is_background_running().await;
+    let busy = runtime.is_busy();
 
     Ok(SyncEngineStatusResult {
         cursor: status.cursor,
@@ -494,12 +499,95 @@ pub async fn sync_engine_status(state: ConnectAccess) -> Result<SyncEngineStatus
         last_cycle_duration_ms: status.last_cycle_duration_ms,
         background_running,
         bootstrap_required,
+        busy,
+        last_successful_check_at: status.last_successful_check_at,
+        waiting_to_send: status.waiting_to_send,
+        unresolved_outgoing: status.unresolved_outgoing,
+        update_needed: status.update_needed,
+        paused: status.paused,
     })
 }
 
 pub async fn sync_trigger_cycle(state: ConnectAccess) -> Result<SyncCycleResult, String> {
     let context = state.context()?;
     engine::run_sync_cycle(Arc::clone(&context), false).await
+}
+
+#[tauri::command]
+pub async fn device_sync_set_paused(
+    state: ConnectAccess,
+    paused: bool,
+) -> Result<SyncEngineStatusResult, String> {
+    let context = state.context()?;
+    context
+        .app_sync_repository()
+        .set_sync_paused(paused)
+        .await
+        .map_err(|e| e.to_string())?;
+    if paused {
+        ensure_background_engine_stopped(Arc::clone(&context)).await?;
+    } else {
+        let _ = ensure_background_engine_started(Arc::clone(&context)).await;
+        context.device_sync_runtime().notify_sync_work_available();
+    }
+    sync_engine_status(state).await
+}
+
+#[tauri::command]
+pub async fn device_sync_retry_unresolved(
+    state: ConnectAccess,
+) -> Result<SyncUnresolvedActionResult, String> {
+    let context = state.context()?;
+    let sync_repo = context.app_sync_repository();
+    let outgoing_retried = sync_repo
+        .retry_unresolved_outgoing()
+        .await
+        .map_err(|e| e.to_string())?;
+    if !sync_repo.is_sync_paused().unwrap_or(false) {
+        context.device_sync_runtime().notify_sync_work_available();
+    }
+    Ok(SyncUnresolvedActionResult { outgoing_retried })
+}
+
+#[tauri::command]
+pub async fn device_sync_dismiss_unresolved(state: ConnectAccess) -> Result<usize, String> {
+    let context = state.context()?;
+    context
+        .app_sync_repository()
+        .dismiss_unresolved()
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn device_sync_get_report(state: ConnectAccess) -> Result<SyncDiagnosticReport, String> {
+    let context = state.context()?;
+    let status = sync_engine_status(state).await?;
+    let device_id_prefix =
+        get_device_id_from_store(&context).map(|id| id.chars().take(8).collect::<String>());
+    let recent_cycles = context.device_sync_runtime().recent_cycle_history();
+    Ok(SyncDiagnosticReport {
+        generated_at: chrono::Utc::now().to_rfc3339(),
+        app_version: env!("CARGO_PKG_VERSION").to_string(),
+        os: std::env::consts::OS.to_string(),
+        sync_schema_version: wealthfolio_core::sync::SNAPSHOT_SCHEMA_VERSION,
+        device_id_prefix,
+        paused: status.paused,
+        busy: status.busy,
+        background_running: status.background_running,
+        bootstrap_required: status.bootstrap_required,
+        cursor: status.cursor,
+        waiting_to_send: status.waiting_to_send,
+        unresolved_outgoing: status.unresolved_outgoing,
+        update_needed: status.update_needed,
+        consecutive_failures: status.consecutive_failures,
+        last_cycle_status: status.last_cycle_status,
+        last_successful_check_at: status.last_successful_check_at,
+        last_push_at: status.last_push_at,
+        last_pull_at: status.last_pull_at,
+        next_retry_at: status.next_retry_at,
+        recent_cycles,
+    })
 }
 
 #[tauri::command]
@@ -580,270 +668,136 @@ pub async fn device_sync_trigger_cycle(state: ConnectAccess) -> Result<SyncCycle
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// Pairing — Issuer Side
+// Pairing — Scoped Rust-Owned Sessions (Issuer & Claimer)
 // ─────────────────────────────────────────────────────────────────────────────
 
 #[tauri::command(rename_all = "camelCase")]
-pub async fn create_pairing(
-    code_hash: String,
-    ephemeral_public_key: String,
-    state: ConnectAccess,
-) -> Result<CreatePairingResponse, String> {
+pub async fn start_pairing_session(state: ConnectAccess) -> Result<StartedPairingSession, String> {
     let context = state.context()?;
-    debug!("[DeviceSync] Creating pairing session...");
-
-    let token = get_access_token(&context).await?;
-    let device_id =
-        get_device_id_from_store(&context).ok_or_else(|| "No device ID configured".to_string())?;
-
-    create_client()?
-        .create_pairing(
-            &token,
-            &device_id,
-            CreatePairingRequest {
-                code_hash,
-                ephemeral_public_key,
-            },
-        )
-        .await
-        .map_err(|e| e.to_string())
+    let client = create_client()?;
+    let runtime = context.device_sync_runtime();
+    pairing::start_issuer_session(&runtime, context.secret_store.as_ref(), &client, || async {
+        get_access_token(&context).await
+    })
+    .await
 }
 
 #[tauri::command(rename_all = "camelCase")]
-pub async fn get_pairing(
-    pairing_id: String,
+pub async fn poll_pairing_session(
+    handle_id: String,
     state: ConnectAccess,
-) -> Result<GetPairingResponse, String> {
+) -> Result<PolledPairingSession, String> {
     let context = state.context()?;
-    debug!("[DeviceSync] Getting pairing session: {}", pairing_id);
-
     let token = get_access_token(&context).await?;
-    let device_id =
-        get_device_id_from_store(&context).ok_or_else(|| "No device ID configured".to_string())?;
-
-    create_client()?
-        .get_pairing(&token, &device_id, &pairing_id)
-        .await
-        .map_err(|e| e.to_string())
+    let client = create_client()?;
+    let runtime = context.device_sync_runtime();
+    pairing::poll_issuer_session(&runtime, &client, &token, &handle_id).await
 }
 
 #[tauri::command(rename_all = "camelCase")]
-pub async fn approve_pairing(
-    pairing_id: String,
+pub async fn cancel_pairing_session(
+    handle_id: String,
     state: ConnectAccess,
 ) -> Result<SuccessResponse, String> {
     let context = state.context()?;
-    debug!("[DeviceSync] Approving pairing session: {}", pairing_id);
-
-    let token = get_access_token(&context).await?;
-    let device_id =
-        get_device_id_from_store(&context).ok_or_else(|| "No device ID configured".to_string())?;
-
-    create_client()?
-        .approve_pairing(&token, &device_id, &pairing_id)
-        .await
-        .map_err(|e| e.to_string())
-}
-
-/// Complete a pairing session with key bundle.
-/// Uploads snapshot BEFORE sending the key bundle so the claimer can bootstrap
-/// immediately upon receiving it — no polling/retry gap.
-#[tauri::command(rename_all = "camelCase")]
-pub async fn complete_pairing(
-    pairing_id: String,
-    encrypted_key_bundle: String,
-    sas_proof: serde_json::Value,
-    signature: String,
-    state: ConnectAccess,
-) -> Result<CompletePairingResponse, String> {
-    let context = state.context()?;
-    debug!("[DeviceSync] Completing pairing session: {}", pairing_id);
-
-    // Snapshot upload is now handled by the frontend issuer flow BEFORE calling
-    // this command, so complete_pairing only sends the key bundle.
-
-    let device_id =
-        get_device_id_from_store(&context).ok_or_else(|| "No device ID configured".to_string())?;
-
-    let _ = share_backup_access(&context).await;
-    let result = create_client()?
-        .complete_pairing(
-            || async {
-                get_access_token(&context)
-                    .await
-                    .map_err(wealthfolio_device_sync::DeviceSyncError::Auth)
-            },
-            &device_id,
-            &pairing_id,
-            CompletePairingRequest {
-                encrypted_key_bundle,
-                sas_proof,
-                signature,
-            },
-        )
-        .await
-        .map_err(|e| e.to_string())?;
-
-    // Ensure the background sync engine is running (may be a no-op if already started).
-    let engine_context = Arc::clone(&context);
-    tauri::async_runtime::spawn(async move {
-        if let Err(err) = ensure_background_engine_started(engine_context).await {
-            log::warn!("[DeviceSync] Post-pairing engine start failed: {}", err);
-        }
-    });
-
-    Ok(result)
+    let client = create_client()?;
+    let runtime = context.device_sync_runtime();
+    pairing::cancel_pairing_session(
+        &runtime,
+        &client,
+        || async { get_access_token(&context).await },
+        &handle_id,
+    )
+    .await
 }
 
 #[tauri::command(rename_all = "camelCase")]
-pub async fn cancel_pairing(
-    pairing_id: String,
-    state: ConnectAccess,
-) -> Result<SuccessResponse, String> {
-    let context = state.context()?;
-    debug!("[DeviceSync] Canceling pairing session: {}", pairing_id);
-
-    let token = get_access_token(&context).await?;
-    let device_id =
-        get_device_id_from_store(&context).ok_or_else(|| "No device ID configured".to_string())?;
-
-    create_client()?
-        .cancel_pairing(&token, &device_id, &pairing_id)
-        .await
-        .map_err(|e| e.to_string())
-}
-
-// ─────────────────────────────────────────────────────────────────────────────
-// Claimer-Side Pairing (New Device)
-// ─────────────────────────────────────────────────────────────────────────────
-
-#[tauri::command(rename_all = "camelCase")]
-pub async fn claim_pairing(
+pub async fn claim_pairing_session(
     code: String,
-    ephemeral_public_key: String,
     state: ConnectAccess,
-) -> Result<ClaimPairingResponse, String> {
+) -> Result<ClaimedPairingSession, String> {
     let context = state.context()?;
-    info!("[DeviceSync] Claiming pairing session...");
-
-    let token = get_access_token(&context).await?;
-    let device_id =
-        get_device_id_from_store(&context).ok_or_else(|| "No device ID configured".to_string())?;
-
-    create_client()?
-        .claim_pairing(
-            &token,
-            &device_id,
-            ClaimPairingRequest {
-                code,
-                ephemeral_public_key,
-            },
-        )
-        .await
-        .map_err(|e| e.to_string())
+    let client = create_client()?;
+    let runtime = context.device_sync_runtime();
+    pairing::claim_pairing_session(
+        &runtime,
+        context.secret_store.as_ref(),
+        &client,
+        || async { get_access_token(&context).await },
+        code,
+    )
+    .await
 }
 
 #[tauri::command(rename_all = "camelCase")]
-pub async fn get_pairing_messages(
-    pairing_id: String,
+pub async fn poll_pairing_keys(
+    handle_id: String,
     state: ConnectAccess,
-) -> Result<PairingMessagesResponse, String> {
+) -> Result<PolledPairingKeys, String> {
     let context = state.context()?;
-    debug!("[DeviceSync] Polling for pairing messages: {}", pairing_id);
-
     let token = get_access_token(&context).await?;
-    let device_id =
-        get_device_id_from_store(&context).ok_or_else(|| "No device ID configured".to_string())?;
-
-    create_client()?
-        .get_pairing_messages(&token, &device_id, &pairing_id)
-        .await
-        .map_err(|e| e.to_string())
+    let client = create_client()?;
+    let runtime = context.device_sync_runtime();
+    pairing::poll_claimer_keys(&runtime, &client, &token, &handle_id).await
 }
 
-/// Issuer: Sync cycle → snapshot → approve → complete pairing atomically.
+/// Issuer: Approve pairing → portfolio transfer (sync cycle + snapshot) → key transfer.
 #[tauri::command(rename_all = "camelCase")]
 pub async fn complete_pairing_with_transfer(
-    pairing_id: String,
-    encrypted_key_bundle: String,
-    sas_proof: serde_json::Value,
-    signature: String,
+    handle_id: String,
     handle: AppHandle,
     state: ConnectAccess,
 ) -> Result<serde_json::Value, String> {
     let context = state.context()?;
     info!("[DeviceSync] complete_pairing_with_transfer: starting");
-    let cloned_context = Arc::clone(&context);
-    let identity = get_sync_identity_from_store(&context)
-        .ok_or_else(|| "No sync identity configured".to_string())?;
-    let device_id = identity
-        .device_id
-        .clone()
-        .ok_or_else(|| "No device ID configured".to_string())?;
+    let runtime = context.device_sync_runtime();
+    let _in_flight = runtime.begin_pairing_in_flight(&handle_id, true)?;
 
-    // 1. Approve pairing
+    let cloned_context = Arc::clone(&context);
     let token = get_access_token(&context).await?;
     let client = create_client()?;
-    info!("[DeviceSync] complete_pairing_with_transfer: approving pairing");
-    match client
-        .approve_pairing(&token, &device_id, &pairing_id)
-        .await
-    {
-        Ok(_) => {}
-        Err(e) => {
-            // A retry after a failed upload may already have approved this session.
-            if is_pairing_already_approved_error(&e)
-                || matches!(
-                    client.get_pairing(&token, &device_id, &pairing_id).await,
-                    Ok(session) if session.status == wealthfolio_device_sync::PairingStatus::Approved
-                )
-            {
-                info!(
-                    "[DeviceSync] approve_pairing already done, continuing: {}",
-                    e
-                );
-            } else {
-                return Err(e.to_string());
-            }
+
+    // 1. Approve pairing (idempotent on retry; detects lost-response completion).
+    let approved = pairing::approve_issuer_pairing(&runtime, &client, &token, &handle_id).await?;
+    if !approved.already_completed {
+        // 2. Portfolio transfer phase (separate from key bundle transfer).
+        info!("[DeviceSync] complete_pairing_with_transfer: running sync cycle");
+        let _cycle_result = engine::run_sync_cycle(Arc::clone(&cloned_context), false).await?;
+
+        if !runtime.is_pairing_handle_active(&handle_id) {
+            return Err(format!(
+                "{}: Pairing session was cancelled",
+                wealthfolio_core::errors::SYNC_PAIRING_SESSION_INVALID
+            ));
         }
-    }
 
-    // 2. Run sync cycle to flush any pending outbox events
-    info!("[DeviceSync] complete_pairing_with_transfer: running sync cycle");
-    let _cycle_result = engine::run_sync_cycle(Arc::clone(&cloned_context), false).await?;
+        info!("[DeviceSync] complete_pairing_with_transfer: generating snapshot");
+        let snapshot =
+            snapshot::generate_snapshot_now_internal(Some(&handle), Arc::clone(&cloned_context))
+                .await?;
+        if snapshot.status != "uploaded" {
+            return Err(format!("Snapshot upload failed: {}", snapshot.message));
+        }
 
-    // 3. Generate snapshot (full local SQLite export — always contains all local data)
-    info!("[DeviceSync] complete_pairing_with_transfer: generating snapshot");
-    let snapshot =
-        snapshot::generate_snapshot_now_internal(Some(&handle), Arc::clone(&cloned_context))
-            .await?;
-    if snapshot.status != "uploaded" {
-        return Err(format!("Snapshot upload failed: {}", snapshot.message));
-    }
+        let _ = share_backup_access(&context).await;
 
-    let _ = share_backup_access(&context).await;
-
-    // 4. Complete pairing with current credentials
-    info!("[DeviceSync] complete_pairing_with_transfer: completing pairing");
-    client
-        .complete_pairing(
+        // 3. Key-only transfer phase.
+        info!("[DeviceSync] complete_pairing_with_transfer: completing pairing");
+        pairing::prepare_and_send_issuer_key_bundle(
+            &runtime,
+            context.secret_store.as_ref(),
+            &client,
             || async {
                 get_access_token(&context)
                     .await
                     .map_err(wealthfolio_device_sync::DeviceSyncError::Auth)
             },
-            &device_id,
-            &pairing_id,
-            wealthfolio_device_sync::CompletePairingRequest {
-                encrypted_key_bundle,
-                sas_proof,
-                signature,
-            },
+            &handle_id,
         )
-        .await
-        .map_err(|e| e.to_string())?;
+        .await?;
+    }
 
-    // 5. Start background engine
+    // 4. Ensure background engine is running.
     let engine_context = Arc::clone(&context);
     tauri::async_runtime::spawn(async move {
         if let Err(err) = ensure_background_engine_started(engine_context).await {
@@ -927,90 +881,19 @@ pub async fn device_sync_cancel_restore(
         .cancel_restore(&*ports, &operation_id)
 }
 
-/// Receiving device: confirm pairing and hand restoration to the restore owner.
+/// Receiving device: persist decrypted credentials, confirm pairing, and hand restoration to the restore owner.
 #[tauri::command(rename_all = "camelCase")]
 pub async fn device_sync_begin_pairing_restore(
-    pairing_id: String,
-    proof: String,
-    min_snapshot_created_at: Option<String>,
+    handle_id: String,
     handle: AppHandle,
     state: ConnectAccess,
 ) -> Result<RestoreOperation, String> {
-    restore::begin_pairing_restore(pairing_id, proof, min_snapshot_created_at, handle, state).await
-}
-
-#[tauri::command(rename_all = "camelCase")]
-pub async fn confirm_pairing(
-    pairing_id: String,
-    proof: Option<String>,
-    min_snapshot_created_at: Option<String>,
-    state: ConnectAccess,
-) -> Result<ConfirmPairingResponse, String> {
-    let context = state.context()?;
-    info!("[DeviceSync] Confirming pairing: {}", pairing_id);
-
-    let token = get_access_token(&context).await?;
-    let device_id =
-        get_device_id_from_store(&context).ok_or_else(|| "No device ID configured".to_string())?;
-
-    let result = create_client()?
-        .confirm_pairing(
-            &token,
-            &device_id,
-            &pairing_id,
-            ConfirmPairingRequest { proof },
-        )
-        .await
-        .map_err(|e| e.to_string())?;
-
-    if let Some(min_created_at) = min_snapshot_created_at.as_deref() {
-        if let Ok(parsed_min) = wealthfolio_device_sync::parse_sync_datetime_to_utc(min_created_at)
-        {
-            let max_allowed = chrono::Utc::now() + chrono::Duration::minutes(10);
-            if parsed_min > max_allowed {
-                log::warn!(
-                    "[DeviceSync] Ignoring minSnapshotCreatedAt too far in the future: {}",
-                    min_created_at
-                );
-            } else {
-                match wealthfolio_device_sync::normalize_sync_datetime(min_created_at) {
-                    Ok(normalized) => {
-                        set_min_snapshot_created_at_in_store(&context, &device_id, &normalized);
-                        // Persist to SQLite so the gate survives process restarts
-                        if let Err(err) = context
-                            .app_sync_repository()
-                            .set_min_snapshot_created_at(device_id.clone(), normalized)
-                            .await
-                        {
-                            log::warn!(
-                                "[DeviceSync] Failed to persist freshness gate to SQLite: {}",
-                                err
-                            );
-                        }
-                    }
-                    Err(err) => {
-                        log::warn!(
-                            "[DeviceSync] Ignoring invalid minSnapshotCreatedAt value after normalization: {} ({})",
-                            min_created_at,
-                            err
-                        );
-                    }
-                }
-            }
-        } else {
-            log::warn!(
-                "[DeviceSync] Ignoring invalid minSnapshotCreatedAt value: {}",
-                min_created_at
-            );
-        }
-    }
-
-    Ok(result)
+    restore::begin_pairing_restore(handle_id, handle, state).await
 }
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use wealthfolio_device_sync::pairing::is_pairing_already_approved_error;
 
     #[test]
     fn pairing_already_approved_error_is_detected() {

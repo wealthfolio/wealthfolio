@@ -1,4 +1,5 @@
 export interface CustomProviderSource {
+  publicOnly?: boolean;
   id: string;
   providerId: string;
   kind: "latest" | "historical";
@@ -54,6 +55,7 @@ export interface UpdateCustomProvider {
 }
 
 export interface NewCustomProviderSource {
+  publicOnly?: boolean;
   kind: "latest" | "historical";
   format: "json" | "html" | "html_table" | "csv";
   url: string;
@@ -78,6 +80,7 @@ export interface NewCustomProviderSource {
 }
 
 export interface TestSourceRequest {
+  publicOnly?: boolean;
   format: "json" | "html" | "html_table" | "csv";
   url: string;
   pricePath: string;
@@ -140,6 +143,7 @@ export interface TestSourceResult {
   currency?: string | null;
   date?: string | null;
   error?: string | null;
+  errorCode?: string | null;
   rawResponse?: string | null;
   detectedElements?: DetectedHtmlElement[] | null;
   detectedTables?: DetectedHtmlTable[] | null;

@@ -1,4 +1,5 @@
-import { updateToolResult } from "@/adapters";
+import { activityTexts } from "@/lib/activity-utils";
+import { getCategoryPathLabel } from "@/lib/taxonomy-labels";
 import { QuickCategorizePopover } from "@/features/spending/components/quick-categorize-popover";
 import { useBulkAssignCategories } from "@/features/spending/hooks/use-cash-activities";
 import { useBalancePrivacy } from "@/hooks/use-balance-privacy";
@@ -20,23 +21,26 @@ import {
   useAmountFormatting,
   useDateFormatting,
   Spinner,
+  useNumberFormatting,
 } from "@wealthfolio/ui";
 import { Icons } from "@wealthfolio/ui/components/ui/icons";
 import { memo, useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { useRuntimeContext } from "../../hooks/use-runtime-context";
+import { useToolResultMark } from "../../hooks/use-tool-result-mark";
+import { ChatNotUpdated } from "./chat-not-updated";
 import type {
   ProposeCategoriesArgs,
   ProposeCategoriesOutput,
   ProposeCategoryOption,
   ProposeCategoryProposal,
 } from "../../types";
+import { categoryPickerScope, unwrapSpendingResult } from "./spending-result-utils";
 import { createActivityAmountFormatter, formatActivityAmount, formatActivityDate } from "./shared";
 
-type CategorizationProposalsToolUIContentProps = ToolCallMessagePartProps<
-  ProposeCategoriesArgs,
-  ProposeCategoriesOutput
->;
+type CategorizationProposalsToolUIContentProps = Omit<
+  ToolCallMessagePartProps<ProposeCategoriesArgs, ProposeCategoriesOutput>,
+  "result"
+> & { result?: unknown };
 
 interface RowDraft {
   activityId: string;
@@ -44,6 +48,7 @@ interface RowDraft {
   amount: number;
   currency: string;
   notes: string | null;
+  description?: string | null;
   taxonomyId: string;
   categoryId: string;
   categoryPath: string;
@@ -54,14 +59,36 @@ interface RowDraft {
   selected: boolean;
 }
 
+/** The statement's text, then the user's note when it differs. */
+function ActivityTextCell({
+  description,
+  notes,
+  emptyLabel,
+}: {
+  description?: string | null;
+  notes: string | null;
+  emptyLabel: string;
+}) {
+  const texts = activityTexts(description, notes);
+  const shown = texts.description ?? texts.note;
+  return (
+    <span
+      dir="auto"
+      className="flex-1 truncate"
+      title={[texts.description, texts.note].filter(Boolean).join(" · ")}
+    >
+      {shown ?? <span className="text-muted-foreground italic">{emptyLabel}</span>}
+      {texts.description && texts.note && (
+        <span className="text-muted-foreground"> · {texts.note}</span>
+      )}
+    </span>
+  );
+}
+
 function confidenceVariant(confidence: number) {
   if (confidence >= 0.85) return "success-subtle";
   if (confidence >= 0.6) return "warning-subtle";
   return "outline";
-}
-
-function confidenceLabel(confidence: number): string {
-  return `${Math.round(confidence * 100)}%`;
 }
 
 function ProposalsLoadingState() {
@@ -84,20 +111,24 @@ function ProposalsLoadingState() {
   );
 }
 
-function CategorizationProposalsContentImpl({
-  result,
+export function CategorizationProposalsContentImpl({
+  result: rawResult,
   status,
   toolCallId,
 }: CategorizationProposalsToolUIContentProps) {
+  const result = useMemo(
+    () => unwrapSpendingResult<ProposeCategoriesOutput>(rawResult),
+    [rawResult],
+  );
   const amountFormatting = useAmountFormatting();
   const dateFormatting = useDateFormatting();
 
   const { t } = useTranslation();
+  const numbers = useNumberFormatting();
   const { settings } = useSettingsContext();
   const baseCurrency = settings?.baseCurrency ?? "USD";
   const { isBalanceHidden } = useBalancePrivacy();
-  const runtime = useRuntimeContext();
-  const threadId = runtime.currentThreadId;
+  const { mark, retryMark, markFailed, isRetrying, isStreaming } = useToolResultMark(toolCallId);
   const amountFormatter = useMemo(
     () => createActivityAmountFormatter(amountFormatting),
     [amountFormatting],
@@ -135,6 +166,7 @@ function CategorizationProposalsContentImpl({
       amount: p.amount,
       currency: p.currency,
       notes: p.notes,
+      description: p.description,
       taxonomyId: p.taxonomyId,
       categoryId: p.categoryId,
       categoryPath: p.categoryPath,
@@ -165,7 +197,7 @@ function CategorizationProposalsContentImpl({
   const isSubmitted = localSubmitted || result?.submitted === true;
   const selectedCount = rows.filter((r) => r.selected).length;
   const isSubmitting = bulkAssign.isPending;
-  const canSubmit = !isSubmitted && !isSubmitting && selectedCount > 0;
+  const canSubmit = !isSubmitted && !isSubmitting && !isStreaming && selectedCount > 0;
   const appliedCount = localAppliedCount ?? result?.appliedCount ?? 0;
 
   if (isLoading) return <ProposalsLoadingState />;
@@ -206,6 +238,7 @@ function CategorizationProposalsContentImpl({
   };
 
   const updateRowCategory = (activityId: string, taxonomyId: string, categoryId: string) => {
+    if (rows.find((row) => row.activityId === activityId)?.taxonomyId !== taxonomyId) return;
     const cat = categoryPathMap.get(categoryId);
     setRows((prev) =>
       prev.map((r) =>
@@ -248,22 +281,12 @@ function CategorizationProposalsContentImpl({
       setLocalSubmitted(true);
       setLocalAppliedCount(applied.length);
 
-      if (threadId && toolCallId) {
-        try {
-          await updateToolResult({
-            threadId,
-            toolCallId,
-            resultPatch: {
-              submitted: true,
-              draftStatus: "applied",
-              appliedCount: applied.length,
-              submittedAt: new Date().toISOString(),
-            },
-          });
-        } catch (error) {
-          console.error("Failed to persist categorization tool state:", error);
-        }
-      }
+      await mark({
+        submitted: true,
+        draftStatus: "applied",
+        appliedCount: applied.length,
+        submittedAt: new Date().toISOString(),
+      });
     } catch (error) {
       setSubmitError(error instanceof Error ? error.message : t("ai:categorization.failedApply"));
     }
@@ -352,13 +375,11 @@ function CategorizationProposalsContentImpl({
                   row.currency || baseCurrency,
                 )}
               </span>
-              <span className="flex-1 truncate" title={row.notes ?? ""}>
-                {row.notes ?? (
-                  <span className="text-muted-foreground italic">
-                    {t("ai:categorization.noNotes")}
-                  </span>
-                )}
-              </span>
+              <ActivityTextCell
+                description={row.description}
+                notes={row.notes}
+                emptyLabel={t("ai:categorization.noNotes")}
+              />
               <QuickCategorizePopover
                 trigger={
                   <button
@@ -370,11 +391,21 @@ function CategorizationProposalsContentImpl({
                       className="h-2 w-2 rounded-full"
                       style={{ backgroundColor: row.categoryColor }}
                     />
-                    <span className="max-w-45 truncate">{row.categoryPath}</span>
+                    <span className="max-w-45 truncate">
+                      {getCategoryPathLabel(
+                        t,
+                        row.taxonomyId,
+                        row.categoryId,
+                        row.categoryPath,
+                        result.taxonomies?.find(
+                          (taxonomy) => taxonomy.taxonomyId === row.taxonomyId,
+                        )?.categories ?? [],
+                      )}
+                    </span>
                   </button>
                 }
                 selectedCategoryId={row.categoryId}
-                scope="both"
+                scope={categoryPickerScope(row.taxonomyId) ?? "expense"}
                 onSelect={(taxonomyId, categoryId) =>
                   updateRowCategory(row.activityId, taxonomyId, categoryId)
                 }
@@ -388,14 +419,14 @@ function CategorizationProposalsContentImpl({
                 )}
                 title={row.explanation}
               >
-                {confidenceLabel(row.confidence)}
+                {numbers.formatPercent(row.confidence, { digits: 0 })}
               </Badge>
             </div>
           ))}
 
           {visibleUnproposed.length > 0 && (
             <div className="mt-3 border-t pt-2">
-              <p className="text-muted-foreground text-2xs px-4 pb-1 uppercase tracking-wide">
+              <p className="text-muted-foreground text-2xs px-4 pb-1 tracking-wide uppercase">
                 {t("ai:categorization.needsManualChoice", { count: visibleUnproposed.length })}
               </p>
               {visibleUnproposed.map((row) => (
@@ -415,25 +446,25 @@ function CategorizationProposalsContentImpl({
                       row.currency || baseCurrency,
                     )}
                   </span>
-                  <span className="flex-1 truncate" title={row.notes ?? ""}>
-                    {row.notes ?? (
-                      <span className="text-muted-foreground italic">
-                        {t("ai:categorization.noNotes")}
-                      </span>
-                    )}
-                  </span>
+                  <ActivityTextCell
+                    description={row.description}
+                    notes={row.notes}
+                    emptyLabel={t("ai:categorization.noNotes")}
+                  />
                   <QuickCategorizePopover
                     trigger={
                       <button
                         type="button"
                         className="text-muted-foreground hover:bg-muted/70 text-2xs inline-flex items-center gap-1 rounded-full border border-dashed px-2 py-0.5"
+                        disabled={!categoryPickerScope(row.allowedTaxonomyId)}
                       >
                         <Icons.Plus className="h-3 w-3" />
                         {t("ai:categorization.pickCategory")}
                       </button>
                     }
-                    scope="both"
+                    scope={categoryPickerScope(row.allowedTaxonomyId) ?? "expense"}
                     onSelect={(taxonomyId, categoryId) => {
+                      if (taxonomyId !== row.allowedTaxonomyId) return;
                       const cat = categoryPathMap.get(categoryId);
                       setPickedUnproposedIds((prev) => {
                         const next = new Set(prev);
@@ -448,6 +479,7 @@ function CategorizationProposalsContentImpl({
                           amount: row.amount,
                           currency: row.currency,
                           notes: row.notes,
+                          description: row.description,
                           taxonomyId,
                           categoryId,
                           categoryPath: cat?.path ?? "",
@@ -471,7 +503,7 @@ function CategorizationProposalsContentImpl({
             <Alert variant="error">
               <Icons.AlertCircle className="h-4 w-4" />
               <AlertTitle>{t("ai:categorization.failedApplyTitle")}</AlertTitle>
-              <AlertDescription className="break-words text-xs">{submitError}</AlertDescription>
+              <AlertDescription className="text-xs break-words">{submitError}</AlertDescription>
             </Alert>
           </div>
         )}
@@ -487,6 +519,11 @@ function CategorizationProposalsContentImpl({
                 {t("ai:categorization.categoriesSaved")}
               </AlertDescription>
             </Alert>
+            {markFailed ? (
+              <div className="mt-2">
+                <ChatNotUpdated onRetry={() => void retryMark()} isRetrying={isRetrying} />
+              </div>
+            ) : null}
           </div>
         )}
 

@@ -23,7 +23,34 @@ export function CategoryIcon({
   className?: string;
 }) {
   const IconCmp = resolveCategoryIcon(icon);
-  return <IconCmp weight="duotone" className={cn("h-4 w-4", className)} />;
+  return <IconCmp className={cn("h-4 w-4", className)} />;
+}
+
+/** Category icon on a tinted square, as in the category settings list. */
+export function CategoryIconTile({
+  icon,
+  color,
+  className,
+  iconClassName,
+}: {
+  icon: string | null;
+  color: string | null;
+  className?: string;
+  iconClassName?: string;
+}) {
+  return (
+    <span
+      data-slot="icon-tile"
+      className={cn("flex h-6 w-6 shrink-0 items-center justify-center rounded-md", className)}
+      style={{
+        backgroundColor: color ? `${color}1F` : "var(--muted)",
+        color: color ?? "var(--muted-foreground)",
+      }}
+      aria-hidden="true"
+    >
+      <CategoryIcon icon={icon} className={cn("h-3.5 w-3.5", iconClassName)} />
+    </span>
+  );
 }
 
 export function CategoryBadge({
@@ -38,7 +65,7 @@ export function CategoryBadge({
   const accent = color ?? "var(--muted-foreground)";
   return (
     <span
-      className="text-2xs inline-flex shrink-0 items-center gap-1 rounded-full px-2 py-0.5 font-semibold uppercase tracking-wide"
+      className="text-2xs inline-flex shrink-0 items-center gap-1 rounded-full px-2 py-0.5 font-semibold tracking-wide uppercase"
       style={{
         backgroundColor: color ? `${color}1F` : "var(--muted)",
         color: accent,
@@ -54,7 +81,7 @@ export function CategoryBadge({
 export function ReviewPill({ label }: { label: string }) {
   return (
     <span
-      className="text-2xs inline-flex shrink-0 items-center gap-1 rounded-full border px-2 py-0.5 font-semibold uppercase tracking-wide"
+      className="text-2xs inline-flex shrink-0 items-center gap-1 rounded-full border px-2 py-0.5 font-semibold tracking-wide uppercase"
       style={{
         backgroundColor: "hsl(28 65% 55% / 0.10)",
         borderColor: "hsl(28 65% 55% / 0.35)",

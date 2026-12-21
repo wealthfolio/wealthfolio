@@ -6,15 +6,17 @@ PRs run checks selected from the complete diff, including both sides of renamed
 files. Mobile jobs only run `cargo check`; they never build APKs or Xcode
 archives.
 
-| Check                                                                                  | Selected for                                                   |
-| -------------------------------------------------------------------------------------- | -------------------------------------------------------------- |
-| Formatting                                                                             | Frontend, docs, and relevant configuration changes             |
-| Translation parity                                                                     | Frontend changes                                               |
-| Frontend lint, package types, unit tests, production build, browser regressions        | Frontend/package changes                                       |
-| Rust formatting, Clippy, workspace tests, AI fixture tests, server release compilation | Rust/dependency changes                                        |
-| Android ARM64 compilation                                                              | Shared Rust, Tauri, mobile dependencies, Android configuration |
-| iOS device and simulator compilation                                                   | Shared Rust, Tauri, mobile dependencies, iOS configuration     |
-| Build Status                                                                           | Every PR; all selected jobs must succeed                       |
+| Check                                                                                                                                                                                                                      | Selected for                                                   |
+| -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------- |
+| Formatting                                                                                                                                                                                                                 | Frontend, docs, and relevant configuration changes             |
+| Frontend Guards (translation parity and design ratchet, in parallel)                                                                                                                                                       | Frontend changes                                               |
+| Frontend Check (package types, parallel lint/themes/build, script tests)                                                                                                                                                   | Frontend/package changes                                       |
+| Frontend Tests (4 parallel Vitest shards)                                                                                                                                                                                  | Frontend/package changes                                       |
+| Addon Sandbox E2E (parallel browser install/build + Chromium, Firefox, WebKit tests)                                                                                                                                       | Addon runtime, shared UI/SDK, styles, i18n, or build inputs    |
+| Rust Lint & AI Tests (`cargo fmt`, workspace Clippy, `wealthfolio-ai --features test-utils`), Rust Tests (Storage & Server + `wealthfolio-server --release`), Rust Tests (Workspace & Doctests) — 3 balanced parallel jobs | Rust/dependency changes                                        |
+| Android ARM64 compilation                                                                                                                                                                                                  | Shared Rust, Tauri, mobile dependencies, Android configuration |
+| iOS device and simulator compilation                                                                                                                                                                                       | Shared Rust, Tauri, mobile dependencies, iOS configuration     |
+| Build Status                                                                                                                                                                                                               | Every PR; all selected jobs must succeed                       |
 
 Docs and ordinary frontend changes skip mobile checks. Server-only Rust changes
 also skip them. Platform-specific files select their platform; mixed changes
@@ -34,6 +36,25 @@ Compile checks need native toolchains and can still be expensive on a cold
 cache. They do not validate linking, packaging, or device behavior. Run **Build
 Mobile** before merging risky native, dependency, or packaging changes when that
 coverage is needed.
+
+## Shared dependency features
+
+`crates/workspace-hack` is generated by
+[cargo-hakari](https://docs.rs/cargo-hakari). It makes every desktop, server and
+`-p <crate>` build on Apple silicon use the same dependency features, so
+switching between them reuses compiled dependencies. iOS and Android don't
+depend on it. Rust Lint fails when it is out of date; after changing Rust
+dependencies, including in Dependabot PRs, run:
+
+```sh
+cargo install cargo-hakari --locked --version 0.9.39
+cargo hakari generate
+```
+
+`wealthfolio-portfolio-engine` stays out, since its dependencies are a closed
+list. Any other new workspace crate needs the `workspace-hack` dependency. Copy
+the target-specific table from an existing crate, not the plain dependency
+`cargo hakari manage-deps` adds, which would reach the mobile apps.
 
 ## Full mobile builds
 

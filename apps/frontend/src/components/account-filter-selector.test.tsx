@@ -12,7 +12,15 @@ const inventory = vi.hoisted(() => ({
 }));
 vi.mock("@/hooks", () => ({ useIsMobileViewport: () => viewport.mobile }));
 vi.mock("@/hooks/use-accounts", () => ({
-  useAccounts: () => ({ accounts: [{ id: "bank", name: "Everyday bank", currency: "USD" }] }),
+  useAccounts: () => ({
+    accounts: [{ id: "bank", name: "Everyday bank", currency: "USD", platformId: "bank-a" }],
+  }),
+}));
+vi.mock("@/components/account-type-icon", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/components/account-type-icon")>()),
+  AccountTypeIconTile: ({ accountId, platformId }: { accountId?: string; platformId?: string }) => (
+    <span data-testid="account-tile" data-account={accountId} data-platform={platformId} />
+  ),
 }));
 vi.mock("@/hooks/use-portfolios", () => ({
   usePortfolios: () => ({
@@ -62,6 +70,13 @@ describe("AccountScopeSelector", () => {
     render(<AccountScopeSelector value={{ type: "all" }} onChange={vi.fn()} />);
     await userEvent.click(screen.getByRole("combobox"));
     expect(screen.getByRole("option", { name: /Everyday bank/ })).toBeVisible();
+  });
+  it("passes the account's institution to its tile, so an institution logo can stand in", async () => {
+    render(<AccountScopeSelector value={{ type: "all" }} onChange={vi.fn()} />);
+    await userEvent.click(screen.getByRole("combobox"));
+    const tile = screen.getByTestId("account-tile");
+    expect(tile).toHaveAttribute("data-account", "bank");
+    expect(tile).toHaveAttribute("data-platform", "bank-a");
   });
   it("offers a single Add portfolio action when no saved portfolios exist", async () => {
     inventory.portfolios = [];

@@ -4,7 +4,7 @@
 //! others, accounts without activity or with only scheduled activity, a
 //! holdings account without a snapshot, sparse, invalid and missing quotes,
 //! splits adjusted or not by the provider, transfers across days and both
-//! ways, shorts, minor units, options, FX), written as YAML in
+//! ways, conversions, shorts, minor units, options, FX), written as YAML in
 //! the fixture schema. The engine's property laws and the app parity test
 //! (`crates/core`, which includes this file by path) both run over them, so
 //! it uses the standard library only.
@@ -132,8 +132,8 @@ impl Ledger {
     }
 }
 
-/// One generated scenario, as YAML.
-pub fn scenario_yaml(seed: u64) -> String {
+/// One scenario and whether its trades keep the simulated quantities.
+pub fn scenario_yaml(seed: u64) -> (String, bool) {
     let mut rng = Rng::new(seed);
     let base = *rng.pick(&["USD", "USD", "CAD", "GBP"]);
     let start = 15 + rng.below(12);
@@ -185,6 +185,9 @@ pub fn scenario_yaml(seed: u64) -> String {
         id: 0,
         skip_buys: if rng.chance(25) { 1 + rng.below(2) } else { 0 },
     };
+    // A split in transit also breaks the simulated quantities: the sender
+    // has already delivered, and the receiver has no shares to split yet.
+    let mut intact = ledger.skip_buys == 0;
     // Signed units each trading account holds (negative: short).
     let mut held: BTreeMap<(usize, usize), i64> = BTreeMap::new();
     // Securities in transit: (arrival day, account, asset, signed units).
@@ -244,6 +247,7 @@ pub fn scenario_yaml(seed: u64) -> String {
                     }
                 }
                 for pending in arriving.iter_mut().filter(|p| p.2 == a) {
+                    intact = false;
                     pending.3 *= ratio as i64;
                 }
             }
@@ -412,6 +416,49 @@ pub fn scenario_yaml(seed: u64) -> String {
                     ledger.row(day, to_id, &format!("type: TRANSFER_IN, {body}"));
                 }
                 _ => {}
+            }
+        }
+        // Now and then a trading account converts part of what it holds of
+        // one asset into another quoted in the same currency, on a day
+        // neither splits (rules R7.5).
+        if assets.len() > 1 && rng.chance(20) {
+            let index = *rng.pick(&traders);
+            let a = rng.below(assets.len() as u64) as usize;
+            let b = rng.below(assets.len() as u64) as usize;
+            let units = held.get(&(index, a)).copied().unwrap_or(0);
+            let split_today = |asset: usize| splits.iter().any(|s| s.0 == asset && s.1 == day);
+            if day >= opens[&index]
+                && a != b
+                && units > 0
+                && held.get(&(index, b)).copied().unwrap_or(0) >= 0
+                && !assets[a].option
+                && !assets[b].option
+                && assets[a].quote == assets[b].quote
+                && !split_today(a)
+                && !split_today(b)
+            {
+                let leaving = 1 + rng.below(units as u64);
+                let arriving = 1 + rng.below(40);
+                group += 1;
+                let account = &accounts[index].id;
+                ledger.row(
+                    day,
+                    account,
+                    &format!(
+                        "type: ADJUSTMENT, subtype: CONVERSION_OUT, asset: {}, quantity: {leaving}, source_group_id: g{group}",
+                        assets[a].id
+                    ),
+                );
+                ledger.row(
+                    day,
+                    account,
+                    &format!(
+                        "type: ADJUSTMENT, subtype: CONVERSION_IN, asset: {}, quantity: {arriving}, source_group_id: g{group}",
+                        assets[b].id
+                    ),
+                );
+                *held.entry((index, a)).or_default() -= leaving as i64;
+                *held.entry((index, b)).or_default() += arriving as i64;
             }
         }
         // Holdings accounts record activities too; their numbers come only
@@ -631,5 +678,60 @@ pub fn scenario_yaml(seed: u64) -> String {
     yaml.push_str(&section("quotes", &quotes));
     yaml.push_str(&section("fx_rates", &fx));
     yaml.push_str(&section("observed_snapshots", &snapshots));
-    yaml
+    (yaml, intact)
+}
+
+/// The shared fixture schema carries no property-test metadata.
+pub fn scenario_yamls() -> impl Iterator<Item = String> {
+    scenarios_with_history().map(|(yaml, _)| yaml)
+}
+
+/// Keep existing seed numbers reproducible. Every ten random histories add
+/// one delivery chain where a sale precedes a same-day split. Vary prices,
+/// units and the split while keeping the two entry values easy to audit.
+pub fn scenarios_with_history() -> impl Iterator<Item = (String, bool)> {
+    let count = generated_count();
+    (0..count).map(scenario_yaml).chain((0..count / 10).map(|seed| {
+        let mut rng = Rng::new(seed);
+        let units = 10 + rng.below(20);
+        let sold = 1 + rng.below(units - 1);
+        let ratio = 2 + rng.below(2);
+        let price = (10 + rng.below(30)) * ratio;
+        let entry = price + ratio;
+        let sale = entry + ratio;
+        let cost = units * price;
+        let proceeds = sold * sale;
+        let close = sale / ratio;
+        let yaml = format!(r#"
+id: GEN-CHAIN-{seed:04}
+title: Partial sale before a split on a transferred position
+intent: generated
+markers: [K]
+policy: {{ base_currency: CAD, timezone: UTC, as_of: 2025-02-07 }}
+accounts:
+  - {{ id: origin, currency: CAD }}
+  - {{ id: hub, currency: CAD }}
+  - {{ id: exit, currency: CAD }}
+assets:
+  - {{ id: fund, quote_ccy: USD }}
+activities:
+  - {{ id: dep, account: origin, date: 2025-02-01T08:00:00Z, type: DEPOSIT, amount: 10000 }}
+  - {{ id: buy, account: origin, date: 2025-02-01T09:00:00Z, type: BUY, asset: fund, quantity: {units}, unit_price: {price}, amount: {cost}, currency: USD, fx_rate: 1.40 }}
+  - {{ id: out1, account: origin, date: 2025-02-02T08:00:00Z, type: TRANSFER_OUT, asset: fund, quantity: {units}, source_group_id: first }}
+  - {{ id: in1, account: hub, date: 2025-02-03T08:00:00Z, type: TRANSFER_IN, asset: fund, quantity: {units}, source_group_id: first }}
+  - {{ id: out2, account: hub, date: 2025-02-04T08:00:00Z, type: TRANSFER_OUT, asset: fund, quantity: {units}, source_group_id: second }}
+  - {{ id: in2, account: exit, date: 2025-02-04T09:00:00Z, type: TRANSFER_IN, asset: fund, quantity: {units}, source_group_id: second }}
+  - {{ id: sell, account: exit, date: 2025-02-05T09:00:00Z, type: SELL, asset: fund, quantity: {sold}, unit_price: {sale}, amount: {proceeds}, currency: USD, fx_rate: 1.35 }}
+  - {{ id: split, account: exit, date: 2025-02-05T15:00:00Z, type: SPLIT, asset: fund, amount: {ratio} }}
+quotes:
+  - {{ asset: fund, day: 2025-02-01, close: {price} }}
+  - {{ asset: fund, day: 2025-02-03, close: {entry} }}
+  - {{ asset: fund, day: 2025-02-05, close: {close} }}
+fx_rates:
+  - {{ from: USD, to: CAD, day: 2025-02-01, rate: 1.40 }}
+performance_windows:
+  - {{ label: forwarded, accounts: [hub, exit], start: 2025-02-03, end: 2025-02-07 }}
+"#);
+        (yaml, true)
+    }))
 }

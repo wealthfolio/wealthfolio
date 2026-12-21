@@ -2,8 +2,8 @@ import {
   AttachmentPrimitive,
   ComposerPrimitive,
   MessagePrimitive,
-  useAssistantApi,
-  useAssistantState,
+  useAui,
+  useAuiState,
 } from "@assistant-ui/react";
 import { useEffect, useState, type FC, type ReactElement } from "react";
 import { useTranslation } from "react-i18next";
@@ -42,7 +42,7 @@ const useFileSrc = (file: File | undefined) => {
 };
 
 const useAttachmentSrc = () => {
-  const { file, src } = useAssistantState(
+  const { file, src } = useAuiState(
     useShallow(({ attachment }): { file?: File; src?: string } => {
       if (attachment.type !== "image") return {};
       if (attachment.file) return { file: attachment.file };
@@ -89,7 +89,7 @@ const AttachmentPreviewDialog: FC<{ children: ReactElement }> = ({ children }) =
         nativeButton={false}
         render={children}
       />
-      <DialogContent className="aui-attachment-preview-dialog-content [&>button]:bg-foreground/60 [&_svg]:text-background [&>button]:hover:[&_svg]:text-destructive [&>button]:ring-0! p-2 sm:max-w-3xl [&>button]:rounded-full [&>button]:p-1 [&>button]:opacity-100">
+      <DialogContent className="aui-attachment-preview-dialog-content [&>button]:bg-foreground/60 [&_svg]:text-background [&>button]:hover:[&_svg]:text-destructive p-2 sm:max-w-3xl [&>button]:rounded-full [&>button]:p-1 [&>button]:opacity-100 [&>button]:ring-0!">
         <DialogTitle className="aui-sr-only sr-only">
           {t("ai:attachment.imageAttachmentPreview")}
         </DialogTitle>
@@ -103,7 +103,7 @@ const AttachmentPreviewDialog: FC<{ children: ReactElement }> = ({ children }) =
 
 const AttachmentThumb: FC = () => {
   const { t } = useTranslation();
-  const isImage = useAssistantState(({ attachment }) => attachment.type === "image");
+  const isImage = useAuiState(({ attachment }) => attachment.type === "image");
   const src = useAttachmentSrc();
 
   return (
@@ -130,9 +130,9 @@ const getAttachmentExtension = (name: string) => {
     .toUpperCase();
 };
 
-const getAttachmentIcon = (name: string, contentType: string): Icon => {
+const getAttachmentIcon = (name: string, contentType: string | undefined): Icon => {
   const normalizedName = name.toLowerCase();
-  const normalizedType = contentType.toLowerCase();
+  const normalizedType = (contentType ?? "").toLowerCase();
 
   if (normalizedType.includes("csv") || normalizedName.endsWith(".csv")) return Icons.FileCsv;
   if (
@@ -169,14 +169,14 @@ const getAttachmentIcon = (name: string, contentType: string): Icon => {
 
 const ComposerFileAttachment: FC = () => {
   const { t } = useTranslation();
-  const name = useAssistantState(({ attachment }) => attachment.name);
-  const contentType = useAssistantState(({ attachment }) => attachment.contentType);
+  const name = useAuiState(({ attachment }) => attachment.name);
+  const contentType = useAuiState(({ attachment }) => attachment.contentType);
   const FileIcon = getAttachmentIcon(name, contentType);
   const extension = getAttachmentExtension(name);
 
   return (
     <div
-      className="aui-attachment-file-chip bg-muted/60 border-border/70 hover:bg-muted flex h-11 max-w-[18rem] cursor-pointer items-center gap-2 rounded-xl border py-1.5 pe-8 ps-2.5 text-start transition-colors"
+      className="aui-attachment-file-chip bg-muted/60 border-border/70 hover:bg-muted flex h-11 max-w-[18rem] cursor-pointer items-center gap-2 rounded-xl border py-1.5 ps-2.5 pe-8 text-start transition-colors"
       role="button"
       id="attachment-tile"
       aria-label={t("ai:attachment.fileAttachment", { name })}
@@ -187,7 +187,7 @@ const ComposerFileAttachment: FC = () => {
       <span className="aui-attachment-file-chip-name min-w-0 flex-1 truncate text-sm font-medium">
         {name}
       </span>
-      <span className="aui-attachment-file-chip-extension text-muted-foreground text-2xs shrink-0 font-semibold uppercase leading-none">
+      <span className="aui-attachment-file-chip-extension text-muted-foreground text-2xs shrink-0 leading-none font-semibold uppercase">
         {extension}
       </span>
     </div>
@@ -196,22 +196,20 @@ const ComposerFileAttachment: FC = () => {
 
 const AttachmentUI: FC = () => {
   const { t } = useTranslation();
-  const api = useAssistantApi();
-  const isComposer = api.attachment.source === "composer";
+  const aui = useAui();
+  const isComposer = aui.attachment.source === "composer";
 
-  const isImage = useAssistantState(({ attachment }) => attachment.type === "image");
-  const typeLabel = useAssistantState(({ attachment }) => {
+  const isImage = useAuiState(({ attachment }) => attachment.type === "image");
+  const typeLabel = useAuiState(({ attachment }) => {
     const type = attachment.type;
     switch (type) {
       case "image":
         return t("ai:attachment.type.image");
       case "document":
         return t("ai:attachment.type.document");
-      case "file":
-        return t("ai:attachment.type.file");
+      // assistant-ui also allows custom attachment types; show those as files.
       default:
-        const _exhaustiveCheck: never = type;
-        throw new Error(`Unknown attachment type: ${_exhaustiveCheck}`);
+        return t("ai:attachment.type.file");
     }
   });
 
@@ -263,11 +261,14 @@ const AttachmentRemove: FC<AttachmentRemoveProps> = ({ variant = "tile" }) => {
     <AttachmentPrimitive.Remove asChild>
       <TooltipIconButton
         tooltip={t("ai:attachment.removeFile")}
+        size="icon-xs"
+        // Desktop size on touch too, so it doesn't cover the attachment; the variant's
+        // ::after gives it a tap area of up to 44px.
         className={cn(
           "aui-attachment-tile-remove text-muted-foreground hover:[&_svg]:text-destructive hover:bg-white! absolute rounded-full bg-white opacity-100 shadow-sm [&_svg]:text-black",
           variant === "chip"
-            ? "end-1.5 top-1/2 size-5 -translate-y-1/2"
-            : "end-1.5 top-1.5 size-3.5",
+            ? "inset-y-0 end-1.5 my-auto size-5 max-lg:size-5 max-lg:after:-inset-3 pointer-coarse:size-5 pointer-coarse:after:-inset-3"
+            : "end-1.5 top-1.5 size-3.5 max-lg:size-3.5 max-lg:after:-inset-[0.9375rem] pointer-coarse:size-3.5 pointer-coarse:after:-inset-[0.9375rem]",
         )}
         side="top"
       >
@@ -292,7 +293,7 @@ export const UserMessageAttachments: FC = () => {
 
 export const ComposerAttachments: FC = () => {
   return (
-    <div className="aui-composer-attachments mb-2 flex w-full flex-row items-center gap-2 overflow-x-auto px-1.5 pb-1 pt-0.5 empty:hidden">
+    <div className="aui-composer-attachments mb-2 flex w-full flex-row items-center gap-2 overflow-x-auto px-1.5 pt-0.5 pb-1 empty:hidden">
       <ComposerPrimitive.Attachments components={{ Attachment: AttachmentUI }} />
     </div>
   );

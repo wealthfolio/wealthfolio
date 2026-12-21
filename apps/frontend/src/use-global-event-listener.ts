@@ -1,31 +1,48 @@
 // useGlobalEventListener.ts
 import {
+  getAccounts,
   isTauri,
   listenAssetClassificationsChanged,
   listenBrokerSyncComplete,
   listenBrokerSyncError,
+  listenBrokerSyncStart,
   listenDatabaseRestored,
   listenMarketSyncComplete,
   listenMarketSyncError,
   listenMarketSyncStart,
   listenPortfolioUpdateComplete,
+  listenGoalSummariesUpdated,
   listenPortfolioUpdateError,
   listenPortfolioUpdateStart,
   logger,
   updatePortfolio,
 } from "@/adapters";
 import { usePortfolioSyncOptional } from "@/context/portfolio-sync-context";
+import {
+  NewAccountsToast,
+  type NewSyncedAccount,
+} from "@/features/wealthfolio-connect/components/new-accounts-toast";
+import {
+  institutionName,
+  isPendingReview,
+  NEW_ACCOUNTS_TOAST_ID,
+  newAccountsNotice,
+  REVIEW_ACCOUNTS_URL,
+} from "@/features/wealthfolio-connect/lib/account-review";
 import { useIsMobileViewport } from "@/hooks/use-platform";
-import { assetLogoRegistry } from "@/lib/asset-logo-registry";
+import { entityImageRegistry } from "@/lib/entity-image-registry";
+import { QueryKeys } from "@/lib/query-keys";
 import {
   invalidateAfterAssetClassificationsChanged,
+  invalidateAfterGoalSummariesUpdated,
   shouldInvalidateAfterPortfolioUpdate,
   type AssetClassificationsChangedPayload,
+  type GoalSummariesUpdatedPayload,
 } from "@/lib/query-invalidation";
 import { useQueryClient } from "@tanstack/react-query";
-import { useEffect, useRef, useState } from "react";
+import { createElement, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { useNavigate } from "react-router-dom";
+import { useLocation, useNavigate } from "react-router-dom";
 import { toast } from "sonner";
 
 const TOAST_IDS = {
@@ -36,9 +53,14 @@ const TOAST_IDS = {
   portfolioInvalidSnapshotError: "portfolio-invalid-snapshot-error",
 
   brokerSyncStart: "broker-sync-start",
+  newAccounts: NEW_ACCOUNTS_TOAST_ID,
 } as const;
 
-const POST_LOGIN_REQUIRED_LISTENERS = new Set(["broker-sync-complete", "broker-sync-error"]);
+const POST_LOGIN_REQUIRED_LISTENERS = new Set([
+  "broker-sync-start",
+  "broker-sync-complete",
+  "broker-sync-error",
+]);
 
 interface MarketSyncCompletePayload {
   failed_syncs?: [string, string][];
@@ -59,6 +81,7 @@ const useGlobalEventListener = () => {
   const { t } = useTranslation();
   const queryClient = useQueryClient();
   const navigate = useNavigate();
+  const { pathname } = useLocation();
   const [areListenersReady, setAreListenersReady] = useState(false);
   const isTauriEnv = isTauri;
   const isMobileViewport = useIsMobileViewport();
@@ -69,6 +92,9 @@ const useGlobalEventListener = () => {
   const syncContextRef = useRef(syncContext);
   const queryClientRef = useRef(queryClient);
   const navigateRef = useRef(navigate);
+  const pathnameRef = useRef(pathname);
+  // Accounts waiting for a review when the current broker sync started.
+  const waitingAtSyncStartRef = useRef<Promise<NewSyncedAccount[]> | null>(null);
   const translationRef = useRef(t);
 
   // Keep refs up to date
@@ -77,12 +103,15 @@ const useGlobalEventListener = () => {
     syncContextRef.current = syncContext;
     queryClientRef.current = queryClient;
     navigateRef.current = navigate;
+    pathnameRef.current = pathname;
     translationRef.current = t;
   });
 
   useEffect(() => {
     let isMounted = true;
     let cleanupFn: (() => void) | undefined;
+    let portfolioUpdateRunning = false;
+    let dayAdvanceRequested = false;
     setAreListenersReady(false);
 
     const handleMarketSyncStart = () => {
@@ -152,6 +181,7 @@ const useGlobalEventListener = () => {
     };
 
     const handlePortfolioUpdateStart = () => {
+      portfolioUpdateRunning = true;
       if (isMobileViewportRef.current && syncContextRef.current) {
         syncContextRef.current.setPortfolioCalculating();
       } else {
@@ -166,6 +196,7 @@ const useGlobalEventListener = () => {
     };
 
     const handlePortfolioUpdateError = (error: unknown) => {
+      portfolioUpdateRunning = false;
       const errorMessage =
         typeof error === "string"
           ? error
@@ -222,18 +253,27 @@ const useGlobalEventListener = () => {
     };
 
     const handlePortfolioUpdateComplete = () => {
+      portfolioUpdateRunning = false;
+      dayAdvanceRequested = false;
       if (isMobileViewportRef.current && syncContextRef.current) {
         syncContextRef.current.setIdle();
       } else {
         toast.dismiss(TOAST_IDS.portfolioUpdateStart);
       }
+      // Invalidation reuses an in-flight first read. Discard it first so a late
+      // pending response cannot swallow the only post-calculation refresh.
+      void queryClientRef.current.cancelQueries({
+        fetchStatus: "fetching",
+        predicate: (query) =>
+          query.meta?.accountPerformance === true && query.state.data === undefined,
+      });
       queryClientRef.current.invalidateQueries({
         predicate: (query) => shouldInvalidateAfterPortfolioUpdate(query.queryKey),
       });
     };
 
     const handleDatabaseRestored = () => {
-      assetLogoRegistry.reset();
+      entityImageRegistry.reset();
       queryClientRef.current.invalidateQueries();
       toast.success(translationRef.current("common:globalEvents.databaseRestored"), {
         description: translationRef.current("common:globalEvents.databaseRestoredDescription"),
@@ -244,6 +284,59 @@ const useGlobalEventListener = () => {
       payload: AssetClassificationsChangedPayload | null;
     }) => {
       invalidateAfterAssetClassificationsChanged(queryClientRef.current, event.payload);
+    };
+
+    // Synced accounts waiting for a review, read fresh from the backend.
+    const fetchAccountsToReview = async (): Promise<NewSyncedAccount[]> => {
+      const accounts = await queryClientRef.current.fetchQuery({
+        queryKey: [QueryKeys.ACCOUNTS, false],
+        queryFn: () => getAccounts(false),
+        // Cached accounts would hide the ones this run created.
+        staleTime: 0,
+      });
+      return accounts
+        .filter((account) => account.providerAccountId && isPendingReview(account))
+        .map((account) => ({
+          localAccountId: account.id,
+          institutionName: institutionName(account),
+        }));
+    };
+
+    const handleBrokerSyncStart = () => {
+      toast.loading(translationRef.current("connect:sync.syncingBrokerData"), {
+        id: TOAST_IDS.brokerSyncStart,
+      });
+      // What was waiting before this run, so a failed run can tell what it added.
+      const waiting = fetchAccountsToReview();
+      waiting.catch(() => undefined);
+      waitingAtSyncStartRef.current = waiting;
+    };
+
+    // Tells the user about synced accounts waiting for a review. On a Connect page the
+    // user is waiting for the sync, so the review opens, but only when this run created
+    // accounts: ones left for later must not reopen it on every sync. Elsewhere a toast
+    // leaves the user where they are.
+    const announceNewAccounts = (accounts: NewSyncedAccount[], createdByThisRun: boolean) => {
+      const openReview = () => {
+        toast.dismiss(TOAST_IDS.newAccounts);
+        navigateRef.current(REVIEW_ACCOUNTS_URL);
+      };
+      const notice = newAccountsNotice(pathnameRef.current);
+      if (notice === "none") return;
+      if (notice === "open" && createdByThisRun) {
+        openReview();
+        return;
+      }
+      toast.custom(
+        () =>
+          createElement(NewAccountsToast, {
+            accounts,
+            onReview: openReview,
+            onDismiss: () => toast.dismiss(TOAST_IDS.newAccounts),
+          }),
+        // Stays until the user reviews or closes it.
+        { id: TOAST_IDS.newAccounts, duration: Infinity },
+      );
     };
 
     const handleBrokerSyncComplete = (event: {
@@ -268,6 +361,8 @@ const useGlobalEventListener = () => {
         }[];
       };
     }) => {
+      // The run is over; its start snapshot must not serve a later error.
+      waitingAtSyncStartRef.current = null;
       const { success, message, accountsSynced, activitiesSynced, holdingsSynced, newAccounts } =
         event.payload || {
           success: false,
@@ -281,20 +376,8 @@ const useGlobalEventListener = () => {
       queryClientRef.current.invalidateQueries();
 
       if (success) {
-        // Check if there are new accounts that need configuration
         if (newAccounts && newAccounts.length > 0) {
-          toast.info(translationRef.current("common:globalEvents.newAccountsFound"), {
-            description: translationRef.current("common:globalEvents.newAccountsDescription", {
-              count: newAccounts.length,
-            }),
-            action: {
-              label: translationRef.current("common:globalEvents.review"),
-              onClick: () => {
-                navigateRef.current("/settings/accounts");
-              },
-            },
-            duration: Infinity, // Don't auto-dismiss - user must act or dismiss manually
-          });
+          announceNewAccounts(newAccounts, (accountsSynced?.created ?? 0) > 0);
         } else {
           // Build description with key numbers
           const accountsCreated = accountsSynced?.created ?? 0;
@@ -367,8 +450,10 @@ const useGlobalEventListener = () => {
       }
     };
 
-    const handleBrokerSyncError = (event: { payload: { error: string } }) => {
-      const { error } = event.payload || {
+    const handleBrokerSyncError = (event: {
+      payload: { error: string; newAccounts?: NewSyncedAccount[] };
+    }) => {
+      const { error, newAccounts } = event.payload || {
         error: translationRef.current("common:globalEvents.unknownError"),
       };
       // Dismiss the loading toast
@@ -378,6 +463,34 @@ const useGlobalEventListener = () => {
         duration: 10000,
       });
       logger.error("Broker sync error: " + error);
+
+      // This run's snapshot only; an error without a start must not reuse an older one.
+      const waitingAtStart = waitingAtSyncStartRef.current;
+      waitingAtSyncStartRef.current = null;
+      // A run can create accounts and then fail on their data: they still need a review.
+      if (newAccounts && newAccounts.length > 0) {
+        queryClientRef.current.invalidateQueries();
+        announceNewAccounts(newAccounts, true);
+        return;
+      }
+      // A run that failed while creating accounts reports none: the accounts waiting
+      // now that were not waiting when it started are the ones it created.
+      if (!waitingAtStart) return;
+      void (async () => {
+        try {
+          const before = new Set((await waitingAtStart).map((account) => account.localAccountId));
+          const created = (await fetchAccountsToReview()).filter(
+            (account) => !before.has(account.localAccountId),
+          );
+          if (created.length > 0) {
+            // As above: what the run changed besides accounts, such as Spending, is stale too.
+            queryClientRef.current.invalidateQueries();
+            announceNewAccounts(created, true);
+          }
+        } catch {
+          // The accounts stay marked and the Connect page lists them.
+        }
+      })();
     };
 
     const setupListeners = async () => {
@@ -397,7 +510,14 @@ const useGlobalEventListener = () => {
           "asset-classifications-changed",
           listenAssetClassificationsChanged(handleAssetClassificationsChanged),
         ],
+        [
+          "goal-summaries-updated",
+          listenGoalSummariesUpdated<GoalSummariesUpdatedPayload>((event) => {
+            invalidateAfterGoalSummariesUpdated(queryClientRef.current, event.payload);
+          }),
+        ],
         ["database-restored", listenDatabaseRestored(handleDatabaseRestored)],
+        ["broker-sync-start", listenBrokerSyncStart(handleBrokerSyncStart)],
         ["broker-sync-complete", listenBrokerSyncComplete(handleBrokerSyncComplete)],
         ["broker-sync-error", listenBrokerSyncError(handleBrokerSyncError)],
       ];
@@ -428,7 +548,38 @@ const useGlobalEventListener = () => {
         return;
       }
 
-      cleanupFn = cleanup;
+      const unsubscribeQueries = queryClientRef.current.getQueryCache().subscribe((event) => {
+        if (event.type !== "updated" || event.action.type !== "success") return;
+        const key = event.query.queryKey[0];
+        if (
+          key !== QueryKeys.HOLDINGS &&
+          key !== QueryKeys.ASSET_HOLDINGS &&
+          key !== QueryKeys.REALIZED_SALES
+        )
+          return;
+        const data = event.query.state.data;
+        if (!data || typeof data !== "object" || !("incompleteAccounts" in data)) return;
+        const accounts = data.incompleteAccounts;
+        if (
+          !Array.isArray(accounts) ||
+          !accounts.some(
+            (account) =>
+              account?.status === "pending" && account.reasonCode === "DAY_ADVANCE_PENDING",
+          )
+        )
+          return;
+        if (portfolioUpdateRunning || dayAdvanceRequested) return;
+        dayAdvanceRequested = true;
+        portfolioUpdateRunning = true;
+        updatePortfolio().catch((error) => {
+          portfolioUpdateRunning = false;
+          logger.error("Failed to request the portfolio update: " + String(error));
+        });
+      });
+      cleanupFn = () => {
+        unsubscribeQueries();
+        cleanup();
+      };
       setAreListenersReady(
         Array.from(POST_LOGIN_REQUIRED_LISTENERS).every((name) => readyListeners.has(name)),
       );
@@ -436,7 +587,9 @@ const useGlobalEventListener = () => {
       // Listeners are live: request the start-up portfolio update (market sync
       // plus a rebuild of whatever is stale). Its progress arrives through the
       // events registered above, so nothing is missed.
+      portfolioUpdateRunning = true;
       updatePortfolio().catch((error) => {
+        portfolioUpdateRunning = false;
         logger.error("Failed to request the portfolio update: " + String(error));
       });
       // Note: Update check is handled by useCheckUpdateOnStartup query in UpdateDialog
@@ -449,6 +602,7 @@ const useGlobalEventListener = () => {
     return () => {
       isMounted = false;
       setAreListenersReady(false);
+      toast.dismiss(TOAST_IDS.brokerSyncStart);
       cleanupFn?.();
     };
   }, [isTauriEnv]); // Only re-run if isTauriEnv changes (which it won't)

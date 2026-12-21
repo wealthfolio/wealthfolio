@@ -187,3 +187,176 @@ impl PlatformRepositoryTrait for PlatformRepository {
         PlatformRepository::delete(self, platform_id).await
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use diesel::connection::SimpleConnection;
+    use diesel::prelude::*;
+
+    use super::{Platform, PlatformRepository};
+    use crate::db::{
+        create_pool, get_connection, run_migrations, write_actor::spawn_writer, TestDir,
+    };
+    use crate::schema::{accounts, entity_images};
+    use wealthfolio_connect::platform::{
+        create_user_platform, delete_user_platform, rename_user_platform, USER_INSTITUTION_KIND,
+    };
+
+    async fn setup() -> (PlatformRepository, TestDir) {
+        std::env::set_var("CONNECT_API_URL", "http://test.local");
+        let dir = TestDir::new();
+        let db_path = dir.path().join("test.db").to_string_lossy().to_string();
+        run_migrations(&db_path).unwrap();
+        let pool = create_pool(&db_path).unwrap();
+        let writer = spawn_writer((*pool).clone()).unwrap();
+        (PlatformRepository::new(Arc::clone(&pool), writer), dir)
+    }
+
+    fn platform_outbox(repo: &PlatformRepository) -> Vec<(String, String)> {
+        use crate::schema::sync_outbox;
+        let mut conn = get_connection(&repo.pool).unwrap();
+        sync_outbox::table
+            .filter(sync_outbox::entity.eq("platform"))
+            .select((sync_outbox::entity_id, sync_outbox::op))
+            .load(&mut conn)
+            .unwrap()
+    }
+
+    #[tokio::test]
+    async fn a_user_institution_is_created_once_and_synced() {
+        let (repo, _dir) = setup().await;
+
+        let created = create_user_platform(&repo, "  My Credit Union ")
+            .await
+            .unwrap();
+        assert!(uuid::Uuid::parse_str(&created.id).is_ok());
+        assert_eq!(created.name.as_deref(), Some("My Credit Union"));
+        assert_eq!(created.kind, USER_INSTITUTION_KIND);
+        assert_eq!(created.external_id, None);
+        assert_eq!(
+            platform_outbox(&repo),
+            [(created.id.clone(), "create".to_string())]
+        );
+
+        // The same name, in any case, is the same institution.
+        let again = create_user_platform(&repo, "my credit union")
+            .await
+            .unwrap();
+        assert_eq!(again.id, created.id);
+        assert_eq!(repo.list().unwrap().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn a_connect_platform_with_the_name_is_not_reused_or_synced() {
+        // A broker can send a slug without an external id.
+        for external_id in [Some("broker-uuid".to_string()), None] {
+            let (repo, _dir) = setup().await;
+            repo.upsert(Platform {
+                id: "QUESTRADE".to_string(),
+                name: Some("Questrade".to_string()),
+                url: "https://questrade.com".to_string(),
+                external_id,
+                kind: "BROKERAGE".to_string(),
+                website_url: None,
+                logo_url: None,
+            })
+            .await
+            .unwrap();
+
+            let own = create_user_platform(&repo, "Questrade").await.unwrap();
+            assert_ne!(own.id, "QUESTRADE");
+            assert_eq!(platform_outbox(&repo), [(own.id, "create".to_string())]);
+        }
+    }
+
+    #[tokio::test]
+    async fn an_empty_or_too_long_name_is_rejected() {
+        let (repo, _dir) = setup().await;
+        assert!(create_user_platform(&repo, "   ").await.is_err());
+        assert!(create_user_platform(&repo, &"x".repeat(101)).await.is_err());
+        assert!(repo.list().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_user_institution_is_renamed_unless_the_name_is_taken() {
+        let (repo, _dir) = setup().await;
+        let bank = create_user_platform(&repo, "My Bnak").await.unwrap();
+        create_user_platform(&repo, "Credit Union").await.unwrap();
+
+        let renamed = rename_user_platform(&repo, &bank.id, " My Bank ")
+            .await
+            .unwrap();
+        assert_eq!(renamed.id, bank.id);
+        assert_eq!(renamed.name.as_deref(), Some("My Bank"));
+        assert!(platform_outbox(&repo).contains(&(bank.id.clone(), "update".to_string())));
+
+        // Its own name in another case is not taken.
+        rename_user_platform(&repo, &bank.id, "MY BANK")
+            .await
+            .unwrap();
+        for refused in ["credit union", "  "] {
+            assert!(rename_user_platform(&repo, &bank.id, refused)
+                .await
+                .is_err());
+        }
+        assert_eq!(
+            repo.get_by_id(&bank.id).unwrap().unwrap().name.as_deref(),
+            Some("MY BANK")
+        );
+    }
+
+    #[tokio::test]
+    async fn deleting_a_user_institution_keeps_its_accounts_and_drops_its_logo() {
+        let (repo, _dir) = setup().await;
+        let bank = create_user_platform(&repo, "My Bank").await.unwrap();
+        let mut conn = get_connection(&repo.pool).unwrap();
+        conn.batch_execute(&format!(
+            "INSERT INTO accounts (id, name, account_type, currency, platform_id)
+             VALUES ('checking', 'Checking', 'CASH', 'USD', '{id}');
+             INSERT INTO entity_images
+                 (id, entity_type, entity_id, role, mime_type, data, sha256, width, height, created_at, updated_at)
+             VALUES ('logo', 'platform', '{id}', 'logo', 'image/png', '', 'sha', 1, 1, '', '');",
+            id = bank.id
+        ))
+        .unwrap();
+
+        delete_user_platform(&repo, &bank.id).await.unwrap();
+
+        assert!(repo.list().unwrap().is_empty());
+        let linked: Option<String> = accounts::table
+            .find("checking")
+            .select(accounts::platform_id)
+            .first(&mut conn)
+            .unwrap();
+        assert_eq!(linked, None);
+        let images: i64 = entity_images::table.count().get_result(&mut conn).unwrap();
+        assert_eq!(images, 0);
+        assert!(platform_outbox(&repo).contains(&(bank.id.clone(), "delete".to_string())));
+        assert!(delete_user_platform(&repo, &bank.id).await.is_err());
+    }
+
+    #[tokio::test]
+    async fn a_connect_platform_is_never_renamed_or_deleted() {
+        let (repo, _dir) = setup().await;
+        repo.upsert(Platform {
+            id: "QUESTRADE".to_string(),
+            name: Some("Questrade".to_string()),
+            url: "https://questrade.com".to_string(),
+            external_id: None,
+            kind: "BROKERAGE".to_string(),
+            website_url: None,
+            logo_url: None,
+        })
+        .await
+        .unwrap();
+
+        assert!(rename_user_platform(&repo, "QUESTRADE", "Mine")
+            .await
+            .is_err());
+        assert!(delete_user_platform(&repo, "QUESTRADE").await.is_err());
+        let stored = repo.get_by_id("QUESTRADE").unwrap().unwrap();
+        assert_eq!(stored.name.as_deref(), Some("Questrade"));
+    }
+}

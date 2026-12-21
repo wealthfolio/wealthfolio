@@ -52,7 +52,12 @@ export const MappingBadgeStrip = memo(function MappingBadgeStrip({
 
   return (
     <div className="flex flex-wrap items-center gap-1.5">
-      {usedSavedProfile ? (
+      {mapping.importer ? (
+        <Badge variant="outline" className="bg-primary/10 text-primary border-primary/30 gap-1">
+          <Icons.Import className="h-3 w-3" />
+          {t("ai:mapping.builtInImporter")}
+        </Badge>
+      ) : usedSavedProfile ? (
         <Badge variant="outline" className="bg-primary/10 text-primary border-primary/30 gap-1">
           <Icons.Pin className="h-3 w-3" />
           {t("ai:mapping.usingSavedTemplate")}

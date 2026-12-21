@@ -29,6 +29,7 @@ pub struct AccountDB {
     pub id: String,
     pub name: String,
     pub account_type: String,
+    #[diesel(treat_none_as_null = true)]
     pub group: Option<String>,
     pub currency: String,
     pub is_default: bool,
@@ -37,7 +38,13 @@ pub struct AccountDB {
     pub created_at: NaiveDateTime,
     #[diesel(skip_insertion)]
     pub updated_at: NaiveDateTime,
+    // The update resolves the institution before writing (stored one unless a
+    // manual account's update names one), so `None` is a cleared link.
+    #[diesel(treat_none_as_null = true)]
     pub platform_id: Option<String>,
+    // The update resolves the number before writing, so `None` here is a
+    // cleared number and must write NULL instead of being skipped.
+    #[diesel(treat_none_as_null = true)]
     pub account_number: Option<String>,
     pub meta: Option<String>,
     pub provider: Option<String>,
@@ -128,13 +135,13 @@ impl From<AccountUpdate> for AccountDB {
             id: domain.id.unwrap_or_default(),
             name: domain.name,
             account_type: domain.account_type,
-            group: domain.group,
+            group: domain.group.flatten(),
             currency: String::new(), // This will be filled from existing record
             is_default: domain.is_default,
             is_active: domain.is_active,
             created_at: NaiveDateTime::default(), // This will be filled from existing record
             updated_at: chrono::Utc::now().naive_utc(),
-            platform_id: domain.platform_id,
+            platform_id: domain.platform_id.flatten(),
             account_number: domain.account_number,
             meta: domain.meta,
             provider: domain.provider,

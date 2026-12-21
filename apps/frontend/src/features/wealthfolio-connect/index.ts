@@ -5,6 +5,7 @@
 export {
   WealthfolioConnectProvider,
   useWealthfolioConnect,
+  useOptionalWealthfolioConnect,
 } from "./providers/wealthfolio-connect-provider";
 
 // Components
@@ -20,7 +21,7 @@ export { hasBrokerSync } from "./lib/plan-capabilities";
 export {
   syncBrokerData,
   getSyncedAccounts,
-  getPlatforms,
+  getInstitutions,
   listBrokerConnections,
   getSubscriptionPlans,
   getSubscriptionPlansPublic,
