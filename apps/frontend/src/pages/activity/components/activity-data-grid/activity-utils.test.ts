@@ -2006,13 +2006,14 @@ describe("activity-utils", () => {
   });
 
   describe("hasFinalCashAmountForApproval", () => {
-    it("rejects a cash-bearing activity with no final amount", () => {
-      expect(
-        hasFinalCashAmountForApproval(
-          createMockTransaction({ activityType: ActivityType.SELL, amount: null }),
-        ),
-      ).toBe(false);
-    });
+    it.each([ActivityType.SELL, ActivityType.WITHDRAWAL])(
+      "rejects a %s with no final amount",
+      (activityType) => {
+        expect(
+          hasFinalCashAmountForApproval(createMockTransaction({ activityType, amount: null })),
+        ).toBe(false);
+      },
+    );
 
     it("rejects an untouched legacy zero on a trade", () => {
       expect(

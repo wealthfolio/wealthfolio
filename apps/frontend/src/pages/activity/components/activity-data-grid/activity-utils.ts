@@ -108,7 +108,10 @@ const isAlwaysCashActivity = (
  * Returns whether a review row has the authoritative cash amount required to
  * approve it. Security transfers are exempt because only their fee moves cash.
  */
-export function hasFinalCashAmountForApproval(transaction: LocalTransaction): boolean {
+export function hasFinalCashAmountForApproval(
+  transaction: Pick<LocalTransaction, "activityType"> &
+    Partial<Pick<LocalTransaction, "amount" | "assetId" | "assetSymbol" | "_amountEdited">>,
+): boolean {
   if (
     !FINAL_CASH_ACTIVITY_TYPES.has(transaction.activityType) ||
     isSecuritiesTransfer(transaction.activityType, transaction.assetSymbol, transaction.assetId)
@@ -116,7 +119,7 @@ export function hasFinalCashAmountForApproval(transaction: LocalTransaction): bo
     return true;
   }
   const amount = normalizeDecimalString(transaction.amount);
-  if (amount === undefined) {
+  if (amount === null) {
     return false;
   }
   const isTrade =

@@ -29,11 +29,7 @@ import { QuickCategorizePopover } from "./quick-categorize-popover";
 import { SelectionCheckbox } from "./selection-checkbox";
 import { QuickEventPopover } from "./quick-event-popover";
 import { SavedSubscriptionSheet } from "./subscription-sheet";
-import {
-  NEEDS_REVIEW_CARD_CLASS,
-  NeedsReviewMark,
-  NeedsReviewStripe,
-} from "@/components/needs-review";
+import { NEEDS_REVIEW_CARD_CLASS, NeedsReviewMark } from "@/components/needs-review";
 
 interface TransactionCardProps {
   row: TransactionRowVM;
@@ -65,6 +61,8 @@ interface TransactionCardProps {
   onUnlinkTransfer?: (row: TransactionRowVM) => void;
   /** Count a withdrawal as a loan payment, or stop counting it. */
   onLoanPayment?: (row: TransactionRowVM) => void;
+  /** Clear a row's needs-review flag without opening the form. */
+  onApprove?: (row: TransactionRowVM) => void;
 }
 
 /**
@@ -100,6 +98,7 @@ function TransactionCardImpl({
   onLinkTransfer,
   onUnlinkTransfer,
   onLoanPayment,
+  onApprove,
 }: TransactionCardProps) {
   const { formatTime } = useDateFormatting();
   const [menuOpen, setMenuOpen] = useState(false);
@@ -152,9 +151,6 @@ function TransactionCardImpl({
       data-state={isSelected ? "selected" : undefined}
       className={cn("relative overflow-hidden p-2.5", row.needsReview && NEEDS_REVIEW_CARD_CLASS)}
     >
-      {/* Same leading marker the table row uses, so review state costs no width
-          in the name and no height in the card. */}
-      {row.needsReview && <NeedsReviewStripe />}
       {/* Centred rather than top-aligned: on a two-line card the selection
           control and the row menu read as belonging to the whole row, which is
           also how the investment activity card places them. */}
@@ -171,7 +167,7 @@ function TransactionCardImpl({
         )}
         <div className="min-w-0 flex-1">
           <div className="flex items-center gap-2">
-            {/* See the table row: the amber stripe is decorative, so the state
+            {/* See the table row: the amber tint is decorative, so the state
                 needs a form that survives both a screen reader and a reader who
                 cannot separate the colours. */}
             {row.needsReview && <NeedsReviewMark label={t("spending:transactions.review")} />}
@@ -190,17 +186,21 @@ function TransactionCardImpl({
             <span
               className={cn(
                 "shrink-0 text-sm font-medium tabular-nums",
-                isSaving
-                  ? "text-[#6B8E54]"
-                  : isOutflow
-                    ? "text-destructive"
-                    : isNeutral
-                      ? "text-muted-foreground"
+                safeAmount === null || isNeutral
+                  ? "text-muted-foreground"
+                  : isSaving
+                    ? "text-[#6B8E54]"
+                    : isOutflow
+                      ? "text-destructive"
                       : "text-success",
               )}
             >
               {sign}
-              <PrivacyAmount value={Math.abs(safeAmount)} currency={a.currency} />
+              {safeAmount === null ? (
+                "—"
+              ) : (
+                <PrivacyAmount value={Math.abs(safeAmount)} currency={a.currency} />
+              )}
             </span>
           </div>
           {/* What is not the title: the statement's text under a payee, and
@@ -344,6 +344,15 @@ function TransactionCardImpl({
             {
               items: [
                 { icon: Icons.Pencil, label: t("common:edit"), onClick: () => onEdit(row) },
+                ...(onApprove && row.needsReview
+                  ? [
+                      {
+                        icon: Icons.Check,
+                        label: t("spending:transactions.approve"),
+                        onClick: () => onApprove(row),
+                      },
+                    ]
+                  : []),
                 ...(canMarkReimbursement
                   ? [
                       {

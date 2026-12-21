@@ -8,6 +8,8 @@ and this project adheres to
 
 ### Added
 
+- `DividendEvent.currency`: the currency of `amount`, when the provider names
+  it.
 - The app can use a base-currency investment as the risk-free source.
   `PerformanceRisk.riskFreeAsset` identifies it, `riskFreeRate` reports its
   annualized return over the measured window, and `sharpeVolatility` reports the
@@ -18,6 +20,16 @@ and this project adheres to
   the `assets.getProfile` permission. Addons should use the returned
   `sharpeRatio` and `sortinoRatio`. Recomputing Sharpe for a security source
   requires an available `riskFreeRate` and a nonzero `sharpeVolatility`.
+
+### Fixed
+
+- `fetchDividends()` returns amounts in the currency it is given as `quoteCcy`
+  (or the exchange's currency) when the provider states them in another unit of
+  it. A London dividend Yahoo states in pence came back as the same number for
+  `quoteCcy: 'GBP'`, so an add-on that recorded it in pounds recorded 100 times
+  the dividend; it now comes back divided by 100. South African cents (`ZAc`)
+  and agorot (`ILA`) are divided by 100 the same way, and Kuwaiti fils (`KWF`)
+  by 1,000. `quoteCcy` is read case-insensitively, as `gbp` means `GBP`.
 
 ### Changed
 

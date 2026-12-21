@@ -23,6 +23,7 @@ function renderBar(
     isMobile?: boolean;
     selectedFlows?: Set<string>;
     displayOptions?: TransactionsDisplayOption[];
+    singleAccount?: boolean;
   } = {},
 ) {
   return render(
@@ -65,6 +66,7 @@ function renderBar(
       isRefreshing={false}
       isMobile={overrides.isMobile}
       displayOptions={overrides.displayOptions}
+      singleAccount={overrides.singleAccount}
     />,
   );
 }
@@ -170,6 +172,30 @@ describe("TransactionsFilterBar search box", () => {
       expect(screen.getByPlaceholderText(enCommon.search_placeholder)).toBeInTheDocument();
       unmount();
     }
+  });
+});
+
+describe("TransactionsFilterBar for one account", () => {
+  it("keeps the desktop bar to search and Status", () => {
+    renderBar({}, { singleAccount: true });
+
+    expect(screen.getByPlaceholderText(enCommon.search_placeholder)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Status" })).toBeInTheDocument();
+    for (const name of ["Account", "Type", "Category"]) {
+      expect(screen.queryByRole("button", { name })).not.toBeInTheDocument();
+    }
+  });
+
+  it("offers every filter but Account in the phone's sheet", async () => {
+    const user = userEvent.setup();
+    renderBar({}, { isMobile: true, singleAccount: true });
+
+    await user.click(screen.getByRole("button", { name: "Filter transactions" }));
+
+    expect(await screen.findByRole("button", { name: "Status" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Type" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Category" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Account" })).not.toBeInTheDocument();
   });
 });
 

@@ -92,8 +92,8 @@ export interface TransactionDisplay {
   isNeutral: boolean;
   /** "-" for outflow, "+" for income/refund, "" for neutral. */
   sign: string;
-  /** Absolute-safe parsed amount (0 when unparseable). */
-  safeAmount: number;
+  /** The parsed amount; null when the row has none, which is not a 0. */
+  safeAmount: number | null;
 }
 
 export function isTransferCashActivity(activity: {
@@ -163,8 +163,8 @@ export function getTransactionDisplay(
   accountType: string | undefined,
 ): TransactionDisplay {
   if (activity.cashFlowBucket) {
-    const amount = parseFloat(activity.amount ?? "0");
-    const safeAmount = Number.isFinite(amount) ? amount : 0;
+    const amount = parseFloat(activity.amount ?? "");
+    const safeAmount = Number.isFinite(amount) ? amount : null;
     const spendingAmount = getActivitySpendingAmount(activity, accountType);
     const isIncome = activity.cashFlowBucket === "income";
     const isSaving = activity.cashFlowBucket === "saving";
@@ -185,8 +185,8 @@ export function getTransactionDisplay(
   const isRefund = spendingAmount < 0;
   const isNeutral = !isOutflow && !isIncome && !isRefund;
   const sign = netSign(activity);
-  const amount = parseFloat(activity.amount ?? "0");
-  const safeAmount = Number.isFinite(amount) ? amount : 0;
+  const amount = parseFloat(activity.amount ?? "");
+  const safeAmount = Number.isFinite(amount) ? amount : null;
   return { isOutflow, isIncome, isSaving, isRefund, isNeutral, sign, safeAmount };
 }
 
