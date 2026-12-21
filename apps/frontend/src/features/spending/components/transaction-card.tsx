@@ -198,15 +198,16 @@ function TransactionCardImpl({
                 needs a form that survives both a screen reader and a reader who
                 cannot separate the colours. */}
           {row.needsReview && <NeedsReviewMark label={t("spending:transactions.review")} />}
-          <span className="text-foreground min-w-0 flex-1 truncate text-sm font-medium">
-            {payee ? (
-              <span dir="auto">{payee.name}</span>
-            ) : (
-              // The form saves no notes as "", which must not leave a blank title.
-              (texts.description ?? texts.note) || (
-                <span className="text-muted-foreground italic">—</span>
-              )
-            )}
+          <span
+            dir="auto"
+            className="text-foreground min-w-0 flex-1 truncate text-sm font-medium rtl:text-right"
+          >
+            {payee
+              ? payee.name
+              : // The form saves no notes as "", which must not leave a blank title.
+                (texts.description ?? texts.note) || (
+                  <span className="text-muted-foreground italic">—</span>
+                )}
           </span>
           <span
             className={cn("shrink-0 text-sm font-medium tabular-nums", amountColorClass(display))}
@@ -225,7 +226,7 @@ function TransactionCardImpl({
         {/* What is not the title: the statement's text under a payee, and
               the user's note when it differs. */}
         {secondary && (
-          <p dir="auto" className="text-muted-foreground mt-0.5 truncate text-xs">
+          <p dir="auto" className="text-muted-foreground mt-0.5 truncate text-xs rtl:text-right">
             {secondary}
           </p>
         )}
