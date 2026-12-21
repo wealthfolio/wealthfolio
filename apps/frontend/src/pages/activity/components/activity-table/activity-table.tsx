@@ -330,7 +330,7 @@ export const ActivityTable = ({
                 reasons={getProviderMappingReasons(row.original)}
                 explanation={reviewExplanation}
               />
-              {body}
+              <div className="min-w-0">{body}</div>
             </div>
           );
         },
