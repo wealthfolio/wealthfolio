@@ -538,9 +538,10 @@ export function createSDKHostAPIBridge(
   });
   const importRows = addonImportRows(addonId || "unknown-addon");
 
-  // Account ids need the accounts permission, so the settings one leaves them out.
-  const withoutAccountOrder = <T extends Partial<Settings>>({
+  // Account and asset IDs have their own permissions.
+  const withoutRestrictedSettings = <T extends Partial<Settings>>({
     accountOrder: _accountOrder,
+    riskFreeAssetId: _riskFreeAssetId,
     ...settings
   }: T) => settings;
 
@@ -892,9 +893,11 @@ export function createSDKHostAPIBridge(
   );
   const settings = guardNamespace(
     {
-      get: async () => withoutAccountOrder(await internalAPI.getSettings()),
+      get: async () => withoutRestrictedSettings(await internalAPI.getSettings()),
       update: async (update: Partial<Settings>) =>
-        withoutAccountOrder(await internalAPI.updateSettings(withoutAccountOrder(update))),
+        withoutRestrictedSettings(
+          await internalAPI.updateSettings(withoutRestrictedSettings(update)),
+        ),
       backupDatabase: internalAPI.backupDatabase,
     },
     "settings",

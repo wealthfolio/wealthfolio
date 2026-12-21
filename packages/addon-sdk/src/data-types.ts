@@ -1122,8 +1122,6 @@ export interface Settings {
    * ("6.5"); absent without one. Saving an empty string removes it.
    */
   riskFreeRatePercent?: string | null;
-  /** Existing base-currency investment selected as the risk-free security. Saving an empty string clears it. */
-  riskFreeAssetId?: string | null;
   timezone?: string;
   onboardingCompleted: boolean;
   autoUpdateCheckEnabled: boolean;
