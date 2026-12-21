@@ -256,7 +256,7 @@ export interface InternalHostAPI {
       startDate?: string;
       endDate?: string;
     },
-  ): Promise<{ amount: number; date: number }[]>;
+  ): Promise<{ amount: number; date: number; currency?: string }[]>;
   syncHistoryQuotes(): Promise<void>;
   getAssetProfile(assetId: string): Promise<Asset>;
   updateAssetProfile(payload: UpdateAssetProfile): Promise<Asset>;
