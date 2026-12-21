@@ -432,20 +432,98 @@ mod tests {
 
     #[test]
     fn cross_language_golden_vector_matches_cloud() {
-        // Seed 0x00, 0x01, ..., 0x1f — must match Cloud `device-signing.test.ts` byte-for-byte.
+        // Seeds 0x00..0x1f (issuer) and 0x20..0x3f (claimer) — must match Cloud
+        // `apps/api/src/device-sync/device-signing.test.ts` byte-for-byte across
+        // pubkeys, keyid, and all four canonical payload signatures.
         let mut seed = [0u8; 32];
-        for (i, b) in seed.iter_mut().enumerate() {
-            *b = i as u8;
+        let mut claimer_seed = [0u8; 32];
+        for i in 0..32 {
+            seed[i] = i as u8;
+            claimer_seed[i] = (0x20 + i) as u8;
         }
         let kp = DeviceSigningKeyPair::from_seed_bytes(&seed);
+        let claimer_kp = DeviceSigningKeyPair::from_seed_bytes(&claimer_seed);
+
         assert_eq!(
             kp.public_key_b64(),
             "A6EHv/POEL4dcN0Y50vAmWfk1jCbpQ1fHdyGZBJVMbg="
+        );
+        assert_eq!(
+            claimer_kp.public_key_b64(),
+            "Kay64UG8yvCyLhqU000LxzYeUm0L/hLIl5S8kyKWbdc="
         );
         assert_eq!(kp.key_id(), "Vkdap1RjR0wChd9dvyvKtw");
         assert_eq!(
             derive_signing_key_id(&kp.public_key_b64()).unwrap(),
             "Vkdap1RjR0wChd9dvyvKtw"
+        );
+
+        // 1. Device bind message
+        let bind_msg = build_device_bind_message(&DeviceBindParams {
+            purpose: DeviceBindPurpose::Bootstrap,
+            team_id: "11111111-1111-7111-8111-111111111111",
+            user_id: "22222222-2222-7222-8222-222222222222",
+            device_id: "33333333-3333-7333-8333-333333333333",
+            key_version: 1,
+            challenge: "chal-1",
+            nonce: "nonce-1",
+            signing_public_key: &kp.public_key_b64(),
+        });
+        assert_eq!(
+            kp.sign_b64(&bind_msg),
+            "yorgvE6GDWlM3j2um8cLldyGye34VupW8mwI4L5iZ87wDeXL2rKcMY3RSGlTEE8xTH9DUPoE7OEIhm8/jjt/DA=="
+        );
+
+        // 2 & 3. Pairing v2 transcript issuer bundle + claimer confirm
+        let issuer_eph_pub = BASE64.encode([1u8; 32]);
+        let claimer_eph_pub = BASE64.encode([2u8; 32]);
+        let transcript = build_pairing_v2_transcript(&PairingV2TranscriptParams {
+            session_id: "019b606a-e90b-76a3-94ef-f719b67faa01",
+            key_version: 2,
+            issuer_device_id: "019b606a-e90b-76a3-94ef-f719b67faa02",
+            claimer_device_id: "019b606a-e90b-76a3-94ef-f719b67faa03",
+            issuer_eph_pub: &issuer_eph_pub,
+            claimer_eph_pub: &claimer_eph_pub,
+            issuer_signing_pub: &kp.public_key_b64(),
+            claimer_signing_pub: &claimer_kp.public_key_b64(),
+        });
+        let issuer_bundle_msg =
+            build_pairing_v2_issuer_bundle_message(&transcript, &[1, 2, 3, 4, 5]);
+        assert_eq!(
+            kp.sign_b64(&issuer_bundle_msg),
+            "TryJIrigNJzE/W+xjhOzhMHCDP9e3KaSgVPYpiWH3RkU/aL0RXOEj2t69Yod8t59k0jiRL6teRe9zZGwN1o4CQ=="
+        );
+        let claimer_confirm_msg = build_pairing_v2_claimer_confirm_message(&transcript);
+        assert_eq!(
+            claimer_kp.sign_b64(&claimer_confirm_msg),
+            "ivf3aig6dUU6Xk7wa9zmwleSU4DiIkXpKYtJ53sfHGuoznYquq4gVOryomH1e6k/M2k9IGilGPMGnZhPZV1zBA=="
+        );
+
+        // 4. HTTP request signature
+        let url = reqwest::Url::parse(
+            "https://api.wealthfolio.app/api/v1/sync/events/manifest?since=10&limit=200",
+        )
+        .unwrap();
+        let headers = sign_http_request_with_params(
+            &kp,
+            "POST",
+            &url,
+            "019b606a-e90b-76a3-94ef-f719b67faa90",
+            br#"{"applied_seq":10}"#,
+            1_797_000_000,
+            "019b606a-e90b-76a3-94ef-f719b67faa91",
+        );
+        assert_eq!(
+            headers.content_digest,
+            "sha-256=:VRyRG6+lUy7Oq0/X6nGOI+whmgWdB4vsGqWcZ0SWulg=:"
+        );
+        assert_eq!(
+            headers.sig_input,
+            r#"sig1=("@method" "@path" "@query" "x-wf-device-id" "x-wf-content-digest");created=1797000000;keyid="Vkdap1RjR0wChd9dvyvKtw";nonce="019b606a-e90b-76a3-94ef-f719b67faa91";alg="ed25519""#
+        );
+        assert_eq!(
+            headers.sig,
+            "sig1=:wZstGjes1468I8stMMn2Z0x91OKxwDhNnzUcONx5xjU0giANMiMOk9B7tHO+cHBzmP39Z3V1Lu5dLAFkcp9PCw==:"
         );
     }
 
