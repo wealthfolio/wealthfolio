@@ -17,7 +17,9 @@ and this project adheres to
   rejects the whole call if any target is invalid (including one with a field of
   the other target type); `deleteTargets` removes only targets of the named
   period. The host's Budget and Insights views refresh after either write. Adds
-  `BudgetTargetInput`. See the
+  `BudgetTargetInput`; `setTargets` also takes targets read with `getTargets` as
+  they are, and answers an add-on without the `getTargets` grant with only the
+  targets it wrote. See the
   [Budgets API reference](https://github.com/wealthfolio/wealthfolio/blob/main/docs/addons/addon-api-reference.md#budgets-api).
 
 ### Fixed

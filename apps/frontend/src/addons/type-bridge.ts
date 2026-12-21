@@ -78,6 +78,7 @@ import type {
   ActivityType,
   AllocationDrift as SDKAllocationDrift,
   AllocationTarget as SDKAllocationTarget,
+  BudgetTarget as SDKBudgetTarget,
   BudgetTargetInput as SDKBudgetTargetInput,
   CategorizationRule as SDKCategorizationRule,
   CategorizationRuleInput,
@@ -123,11 +124,45 @@ function toSDKCategorizationRule(rule: InternalCategorizationRule): SDKCategoriz
 const DEFAULT_BUDGET_PERIOD = "default";
 
 /**
+ * An amount in plain decimal notation with exactly the value it names: the
+ * digits of an exponent form ("1e-21", or a number's shortest form) are moved,
+ * never rounded, so 1e-21 is not "0". Other text, and an exponent too large
+ * for any amount the host accepts, is returned as it is for the host to refuse.
+ */
+function plainDecimal(amount: string): string {
+  const match = /^([+-]?)(\d*)(?:\.(\d*))?e([+-]?\d+)$/i.exec(amount.trim());
+  if (!match || !`${match[2]}${match[3] ?? ""}` || Math.abs(Number(match[4])) > 100) {
+    return amount;
+  }
+  const [, rawSign, whole, fraction = "", exponent] = match;
+  const sign = rawSign === "-" ? "-" : "";
+  const digits = whole + fraction;
+  const point = whole.length + Number(exponent);
+  if (point <= 0) return `${sign}0.${"0".repeat(-point)}${digits}`;
+  if (point >= digits.length) return `${sign}${digits}${"0".repeat(point - digits.length)}`;
+  return `${sign}${digits.slice(0, point)}.${digits.slice(point)}`;
+}
+
+/** The category or group a target is upserted by; a category's taxonomy defaults to spending. */
+function budgetTargetSlot(target: {
+  targetType: string;
+  taxonomyId?: string | null;
+  categoryId?: string | null;
+  groupId?: string | null;
+}): string {
+  return target.targetType === "group_buffer"
+    ? `group_buffer:${target.groupId ?? ""}`
+    : `category:${target.taxonomyId ?? "spending_categories"}:${target.categoryId ?? ""}`;
+}
+
+/**
  * SDK amounts may be numbers; the host stores decimal strings. Addons are
  * untyped JavaScript at runtime, so the shape is checked before mapping: a
  * conversion must never turn a malformed input into a valid target.
  */
-function toInternalBudgetTargetInput(input: SDKBudgetTargetInput): BudgetTargetInput {
+function toInternalBudgetTargetInput(
+  input: SDKBudgetTargetInput | SDKBudgetTarget,
+): BudgetTargetInput {
   const raw = input as unknown as Record<string, unknown>;
   const amount = raw?.amount;
   const validAmount =
@@ -135,6 +170,9 @@ function toInternalBudgetTargetInput(input: SDKBudgetTargetInput): BudgetTargetI
   if (!validAmount) {
     throw new Error("Budget target amount must be a number or a decimal string");
   }
+  // Amounts are written as plain decimals: String(1e-7) is "1e-7", which the
+  // host would store as is and later fail to read back as an amount.
+  const amountText = plainDecimal(String(amount));
   // A field of the other target type is refused, not dropped: saving the rest
   // would store a target the addon didn't ask for. Null counts as absent, so
   // targets read back from getTargets can be written again.
@@ -146,7 +184,7 @@ function toInternalBudgetTargetInput(input: SDKBudgetTargetInput): BudgetTargetI
     if (present("categoryId") || present("taxonomyId")) {
       throw new Error("A group_buffer target can't have a categoryId or taxonomyId");
     }
-    return { targetType: "group_buffer", groupId: raw.groupId, amount: String(amount) };
+    return { targetType: "group_buffer", groupId: raw.groupId, amount: amountText };
   }
   if (raw.targetType === "category") {
     if (present("groupId")) {
@@ -163,7 +201,7 @@ function toInternalBudgetTargetInput(input: SDKBudgetTargetInput): BudgetTargetI
       targetType: "category",
       taxonomyId,
       categoryId: raw.categoryId,
-      amount: String(amount),
+      amount: amountText,
     };
   }
   throw new Error("Budget target type must be 'category' or 'group_buffer'");
@@ -938,8 +976,18 @@ export function createSDKHostAPIBridge(
           (target) => target.periodKey === periodKey,
         ),
       // Async so a malformed input rejects the call before anything is sent.
-      setTargets: async (periodKey: string, targets: SDKBudgetTargetInput[]) =>
-        internalAPI.setBudgetTargets(periodKey, targets.map(toInternalBudgetTargetInput)),
+      setTargets: async (
+        periodKey: string,
+        targets: (SDKBudgetTargetInput | SDKBudgetTarget)[],
+      ) => {
+        const inputs = targets.map(toInternalBudgetTargetInput);
+        const stored = await internalAPI.setBudgetTargets(periodKey, inputs);
+        // The rest of the period is what getTargets shows: an add-on granted
+        // only the write gets back the targets it wrote.
+        if (!guard || guard.canUse("budgets", "getTargets")) return stored;
+        const written = new Set(inputs.map(budgetTargetSlot));
+        return stored.filter((target) => written.has(budgetTargetSlot(target)));
+      },
       deleteTargets: (periodKey: string, ids: string[]) =>
         internalAPI.deleteBudgetTargets(periodKey, ids),
     },

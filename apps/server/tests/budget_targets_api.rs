@@ -46,6 +46,17 @@ async fn send(app: &Router, uri: &str, body: Value) -> (StatusCode, Value) {
     (status, value)
 }
 
+async fn set_spending_enabled(app: &Router, enabled: bool) {
+    let request = Request::builder()
+        .method("PUT")
+        .uri("/api/v1/spending/settings")
+        .header("content-type", "application/json")
+        .body(Body::from(json!({ "enabled": enabled }).to_string()))
+        .unwrap();
+    let response = app.clone().oneshot(request).await.unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+}
+
 async fn set_targets(app: &Router, period: &str, targets: Value) -> (StatusCode, Value) {
     send(
         app,
@@ -109,6 +120,54 @@ async fn deleting_a_target_of_another_month_is_a_bad_request_and_deletes_nothing
     .await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert!(stored(&app, "2026-10").await.is_empty());
+}
+
+#[tokio::test]
+async fn an_amount_beyond_decimal_precision_rejects_the_batch_and_writes_nothing() {
+    let temp_dir = tempdir().unwrap();
+    let path = |name: &str| temp_dir.path().join(name).to_string_lossy().into_owned();
+    let config = test_config(path("app.db"), path("addons"));
+    let state = build_state(&config).await.unwrap();
+    let app = app_router(state, &config).unwrap();
+
+    let tiny = format!("0.{}1", "0".repeat(28));
+    for amount in [tiny.clone(), format!("-{tiny}"), "1e-29".to_string()] {
+        let (status, body) = set_targets(
+            &app,
+            "2026-10",
+            json!([{ "targetType": "category", "categoryId": "cat_housing", "amount": amount }]),
+        )
+        .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{amount}: {body}");
+    }
+    assert!(stored(&app, "2026-10").await.is_empty());
+}
+
+#[tokio::test]
+async fn a_write_while_spending_is_disabled_returns_no_stored_targets() {
+    let temp_dir = tempdir().unwrap();
+    let path = |name: &str| temp_dir.path().join(name).to_string_lossy().into_owned();
+    let config = test_config(path("app.db"), path("addons"));
+    let state = build_state(&config).await.unwrap();
+    let app = app_router(state, &config).unwrap();
+    set_spending_enabled(&app, false).await;
+
+    let housing =
+        json!([{ "targetType": "category", "categoryId": "cat_housing", "amount": "1200" }]);
+    let (status, body) = set_targets(&app, "2026-10", housing).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body, json!([]));
+    // An empty batch reads nothing either, as the budget snapshot shows nothing.
+    let (status, body) = set_targets(&app, "2026-10", json!([])).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body, json!([]));
+
+    // The write itself was stored.
+    set_spending_enabled(&app, true).await;
+    assert_eq!(
+        stored(&app, "2026-10").await,
+        vec![(json!("cat_housing"), json!("1200"))]
+    );
 }
 
 #[tokio::test]

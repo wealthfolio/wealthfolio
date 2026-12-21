@@ -40,6 +40,26 @@ pub trait BudgetRepositoryTrait: Send + Sync {
     async fn upsert_target(&self, target: NewBudgetTarget) -> Result<BudgetTarget>;
     /// `upsert_target` for many rows in one transaction.
     async fn upsert_targets(&self, targets: Vec<NewBudgetTarget>) -> Result<Vec<BudgetTarget>>;
+    /// `upsert_targets`, first creating each of `system_groups` that doesn't
+    /// exist yet (an existing group is left as it is), and returns every target
+    /// of `period_key` as stored afterwards. A store with transactions does all
+    /// of it in one, so a rejected batch creates no group and a committed one
+    /// always returns its result.
+    async fn set_period_targets(
+        &self,
+        period_key: &str,
+        system_groups: Vec<NewBudgetGroup>,
+        targets: Vec<NewBudgetTarget>,
+    ) -> Result<Vec<BudgetTarget>> {
+        self.upsert_system_groups(system_groups).await?;
+        self.upsert_targets(targets).await?;
+        Ok(self
+            .list_targets()
+            .await?
+            .into_iter()
+            .filter(|t| t.period_key == period_key)
+            .collect())
+    }
     async fn delete_target(&self, id: &str) -> Result<()>;
     /// Deletes all `ids` of `period_key` in one transaction. Fails, deleting
     /// nothing, when an id is missing or belongs to another period.

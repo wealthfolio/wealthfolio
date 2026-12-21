@@ -1501,17 +1501,21 @@ const defaults = await ctx.api.budgets.getTargets("default");
 const october = await ctx.api.budgets.getTargets("2026-10");
 ```
 
-#### `setTargets(periodKey: string, targets: BudgetTargetInput[]): Promise<BudgetTarget[]>`
+#### `setTargets(periodKey: string, targets: (BudgetTargetInput | BudgetTarget)[]): Promise<BudgetTarget[]>`
 
 Creates or updates targets of one period in a single transaction and returns
-every target now stored for that period. Each input is matched by its category
-(or group, for a `group_buffer`), so repeating a call changes nothing — writing
-a year of targets is twelve idempotent calls. A category may appear only once
-per call, and must be a top-level category (budgets roll subcategories up into
-their parent). A target carrying a field of the other type — a `groupId` on a
-`category` target, or a `categoryId` or `taxonomyId` on a `group_buffer` — is
-invalid (`null` counts as absent). An invalid target rejects the whole call
-before anything is written.
+every target now stored for that period (none while Spending is disabled, as
+with `getTargets`; only the targets the call wrote when the add-on isn't granted
+`getTargets`). Each input is matched by its category (or group, for a
+`group_buffer`), so repeating a call changes nothing — writing a year of targets
+is twelve idempotent calls. A category may appear only once per call, and must
+be a top-level category (budgets roll subcategories up into their parent). A
+target carrying a field of the other type — a `groupId` on a `category` target,
+or a `categoryId` or `taxonomyId` on a `group_buffer` — is invalid (`null`
+counts as absent). An invalid target rejects the whole call before anything is
+written. Targets returned by `getTargets` can be passed back as they are, for
+example with a changed `amount`; their `id`, `periodKey` and timestamps are
+ignored.
 
 ```typescript
 await ctx.api.budgets.setTargets("2026-10", [

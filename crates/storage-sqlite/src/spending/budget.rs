@@ -527,16 +527,33 @@ impl BudgetRepositoryTrait for BudgetRepository {
 
     async fn upsert_targets(&self, targets: Vec<NewBudgetTarget>) -> Result<Vec<BudgetTarget>> {
         self.writer
+            .exec_tx(move |tx| upsert_targets_tx(tx, targets))
+            .await
+            .map_err(|e| anyhow::anyhow!(e))
+    }
+
+    async fn set_period_targets(
+        &self,
+        period_key: &str,
+        system_groups: Vec<NewBudgetGroup>,
+        targets: Vec<NewBudgetTarget>,
+    ) -> Result<Vec<BudgetTarget>> {
+        let period_key = period_key.to_string();
+        self.writer
             .exec_tx(move |tx| {
-                // A row whose amount is already stored is left alone (no new
-                // timestamp, no sync event), so repeating a batch changes nothing.
-                targets
-                    .into_iter()
-                    .map(|target| match unchanged_target_row(tx.conn(), &target)? {
-                        Some(row) => Ok(row.into()),
-                        None => upsert_target_tx(tx, target),
-                    })
-                    .collect::<wealthfolio_core::Result<Vec<_>>>()
+                // Created only while absent: a group someone has since created
+                // and edited keeps its name, colour and order.
+                for group in system_groups {
+                    insert_absent_system_group_tx(tx, group)?;
+                }
+                upsert_targets_tx(tx, targets)?;
+                // Read in the writing transaction: a committed batch always
+                // comes back with its result.
+                let rows = budget_targets::table
+                    .filter(budget_targets::period_key.eq(&period_key))
+                    .load::<BudgetTargetDB>(tx.conn())
+                    .map_err(StorageError::from)?;
+                Ok(rows.into_iter().map(Into::into).collect())
             })
             .await
             .map_err(|e| anyhow::anyhow!(e))
@@ -929,6 +946,53 @@ fn upsert_system_groups_tx(
     }
     .map(|rows| rows.into_iter().map(Into::into).collect())
 }
+fn upsert_targets_tx(
+    tx: &mut DbWriteTx<'_>,
+    targets: Vec<NewBudgetTarget>,
+) -> wealthfolio_core::Result<Vec<BudgetTarget>> {
+    // A row whose amount is already stored is left alone (no new timestamp,
+    // no sync event), so repeating a batch changes nothing.
+    targets
+        .into_iter()
+        .map(|target| match unchanged_target_row(tx.conn(), &target)? {
+            Some(row) => Ok(row.into()),
+            None => upsert_target_tx(tx, target),
+        })
+        .collect()
+}
+
+/// Inserts a system group unless one with its key exists, leaving an existing
+/// group untouched.
+fn insert_absent_system_group_tx(
+    tx: &mut DbWriteTx<'_>,
+    group: NewBudgetGroup,
+) -> wealthfolio_core::Result<()> {
+    let now = chrono::Utc::now().to_rfc3339();
+    let row = NewBudgetGroupDB {
+        id: group.id.unwrap_or_else(|| Uuid::new_v4().to_string()),
+        key: group.key.unwrap_or_else(|| Uuid::new_v4().to_string()),
+        name: group.name,
+        color: group.color,
+        icon: group.icon,
+        sort_order: group.sort_order.unwrap_or(0),
+        is_system: 1,
+        created_at: now.clone(),
+        updated_at: now,
+    };
+    let inserted = diesel::insert_into(budget_groups::table)
+        .values(&row)
+        .on_conflict(budget_groups::key)
+        .do_nothing()
+        .returning(BudgetGroupDB::as_returning())
+        .get_result(tx.conn())
+        .optional()
+        .map_err(StorageError::from)?;
+    if let Some(inserted) = inserted {
+        tx.update(&inserted)?;
+    }
+    Ok(())
+}
+
 pub(crate) fn upsert_target_tx(
     tx: &mut DbWriteTx<'_>,
     target: NewBudgetTarget,
@@ -960,12 +1024,14 @@ fn unchanged_target_row(
         .first::<BudgetTargetDB>(conn)
         .optional()
         .map_err(StorageError::from)?;
+    // Exact parses, as the budget's merges read amounts: a stored text that only
+    // parses by rounding isn't equal to anything and gets rewritten.
     let same_amount = |stored: &str| {
         stored == target.amount
             || matches!(
                 (
-                    stored.parse::<rust_decimal::Decimal>(),
-                    target.amount.parse::<rust_decimal::Decimal>(),
+                    rust_decimal::Decimal::from_str_exact(stored),
+                    rust_decimal::Decimal::from_str_exact(&target.amount),
                 ),
                 (Ok(a), Ok(b)) if a == b
             )
@@ -2037,5 +2103,21 @@ mod bulk_target_tests {
             .await
             .expect("change");
         assert_eq!(changed[0].amount, "1250");
+    }
+
+    #[tokio::test]
+    async fn an_amount_only_readable_by_rounding_is_rewritten_not_kept() {
+        let (repo, _dir) = setup();
+        // A legacy single-target write could store more decimals than an exact
+        // parse reads; it rounds to 0, but must not count as "unchanged" for 0.
+        let unreadable = format!("0.{}1", "0".repeat(28));
+        repo.upsert_targets(vec![category("2026-10", "cat_housing", &unreadable)])
+            .await
+            .expect("save");
+        let repaired = repo
+            .upsert_targets(vec![category("2026-10", "cat_housing", "0")])
+            .await
+            .expect("repair");
+        assert_eq!(repaired[0].amount, "0");
     }
 }

@@ -4,7 +4,10 @@ import { vi, describe, it, expect } from "vitest";
 import { createPermissionGuard, createSDKHostAPIBridge, type InternalHostAPI } from "./type-bridge";
 import { deriveRuleId } from "./spending-rule-key";
 import { getPermissionCategory, isBaselineCategory } from "@wealthfolio/addon-sdk";
-import type { InternalTransferPairRequest } from "@wealthfolio/addon-sdk";
+import type {
+  BudgetTarget as SDKBudgetTarget,
+  InternalTransferPairRequest,
+} from "@wealthfolio/addon-sdk";
 
 describe("Addon Type Bridge", () => {
   describe("createSDKHostAPIBridge", () => {
@@ -614,6 +617,85 @@ describe("Addon Type Bridge", () => {
       expect(getBudgetReadonly).toHaveBeenCalledWith("default");
     });
 
+    it("answers a write-only add-on with the targets it wrote, not the whole period", async () => {
+      const storedPeriod = [
+        { ...target("t-housing", "2026-10"), categoryId: "cat_housing" },
+        { ...target("t-groceries", "2026-10"), categoryId: "cat_groceries" },
+        {
+          ...target("t-buffer", "2026-10"),
+          targetType: "group_buffer",
+          taxonomyId: null,
+          categoryId: null,
+          groupId: "group-needs",
+        },
+      ];
+      const setBudgetTargets = vi.fn().mockResolvedValue(storedPeriod);
+      const writeOnly = createSDKHostAPIBridge(
+        { setBudgetTargets, ...loggerMocks } as unknown as InternalHostAPI,
+        "test-addon",
+        budgetsGuard("setTargets"),
+      );
+
+      const written = await writeOnly.budgets.setTargets("2026-10", [
+        { targetType: "category", categoryId: "cat_housing", amount: 1200 },
+        { targetType: "group_buffer", groupId: "group-needs", amount: 50 },
+      ]);
+      expect(written.map((t) => t.id)).toEqual(["t-housing", "t-buffer"]);
+      // An empty batch reads nothing.
+      expect(await writeOnly.budgets.setTargets("2026-10", [])).toEqual([]);
+
+      const readWrite = createSDKHostAPIBridge(
+        { setBudgetTargets, ...loggerMocks } as unknown as InternalHostAPI,
+        "test-addon",
+        budgetsGuard("setTargets", "getTargets"),
+      );
+      expect(await readWrite.budgets.setTargets("2026-10", [])).toHaveLength(3);
+    });
+
+    it("writes amounts in exponent form as plain decimals without changing their value", async () => {
+      const setBudgetTargets = vi.fn().mockResolvedValue([]);
+      const sdkAPI = createSDKHostAPIBridge(
+        { setBudgetTargets, ...loggerMocks } as unknown as InternalHostAPI,
+        "test-addon",
+        budgetsGuard("setTargets"),
+      );
+
+      await sdkAPI.budgets.setTargets("2026-10", [
+        { targetType: "category", categoryId: "cat_housing", amount: 1e-7 },
+        { targetType: "category", categoryId: "cat_groceries", amount: 1.5e-7 },
+        // Too small for a fixed number of decimals: still not rounded to "0".
+        { targetType: "category", categoryId: "cat_dining", amount: 1e-21 },
+        // Stays negative, so the host refuses it instead of storing "-0".
+        { targetType: "category", categoryId: "cat_travel", amount: -1e-21 },
+        { targetType: "group_buffer", groupId: "group-needs", amount: 1e21 },
+        { targetType: "group_buffer", groupId: "group-wants", amount: 12.5 },
+        // Exponent-form strings are expanded too; plain decimal strings stay as given.
+        { targetType: "group_buffer", groupId: "group-fun", amount: "1e-7" },
+        { targetType: "group_buffer", groupId: "group-gifts", amount: "2.5E+3" },
+        { targetType: "group_buffer", groupId: "group-home", amount: "450.50" },
+        { targetType: "group_buffer", groupId: "group-misc", amount: ".1e-7" },
+        // The same value either way; the host drops the zero past its precision.
+        { targetType: "group_buffer", groupId: "group-a", amount: "1.0e-28" },
+        { targetType: "group_buffer", groupId: "group-b", amount: "1e-28" },
+      ]);
+
+      const [, sent] = setBudgetTargets.mock.calls[0];
+      expect(sent.map((target: { amount: string }) => target.amount)).toEqual([
+        "0.0000001",
+        "0.00000015",
+        "0.000000000000000000001",
+        "-0.000000000000000000001",
+        "1000000000000000000000",
+        "12.5",
+        "0.0000001",
+        "2500",
+        "450.50",
+        "0.00000001",
+        `0.${"0".repeat(27)}10`,
+        `0.${"0".repeat(27)}1`,
+      ]);
+    });
+
     it("maps setTargets inputs to decimal strings with the spending taxonomy by default", async () => {
       const setBudgetTargets = vi.fn().mockResolvedValue([]);
       const sdkAPI = createSDKHostAPIBridge(
@@ -698,8 +780,14 @@ describe("Addon Type Bridge", () => {
         budgetsGuard("setTargets"),
       );
 
+      // A target read back from getTargets type-checks as an input as it is.
+      const readBack: SDKBudgetTarget = {
+        ...target("t-october", "2026-10"),
+        targetType: "category",
+        amount: "320",
+      };
       await sdkAPI.budgets.setTargets("2026-10", [
-        { ...target("t-october", "2026-10"), amount: "320" } as never,
+        readBack,
         {
           targetType: "group_buffer",
           groupId: "group-needs",

@@ -672,10 +672,16 @@ export interface BudgetsAPI {
    * the same values again changes nothing — a year of targets is twelve
    * idempotent calls. A category may appear once per call.
    * @param periodKey `"default"` or a `"YYYY-MM"` month
-   * @param targets Targets to upsert
-   * @returns Promise resolving to every target now stored for the period
+   * @param targets Targets to upsert; targets read with `getTargets` can be
+   * passed back as they are (their stored fields are ignored)
+   * @returns Promise resolving to every target now stored for the period;
+   * empty while Spending is disabled, like `getTargets`. Without the
+   * `getTargets` grant, only the targets this call wrote
    */
-  setTargets(periodKey: string, targets: BudgetTargetInput[]): Promise<BudgetTarget[]>;
+  setTargets(
+    periodKey: string,
+    targets: (BudgetTargetInput | BudgetTarget)[],
+  ): Promise<BudgetTarget[]>;
 
   /**
    * Delete targets of one period. Every id must belong to `periodKey`;

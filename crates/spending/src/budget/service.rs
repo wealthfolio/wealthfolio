@@ -696,7 +696,8 @@ impl BudgetService {
     }
 
     /// Upserts many targets of one period in a single transaction, keyed like
-    /// `upsert_target`, and returns every target stored for that period.
+    /// `upsert_target`, and returns every target stored for that period (none
+    /// while Spending is disabled, like the snapshot reads).
     /// Writing a month that already holds these values is a no-op change.
     pub async fn set_targets(
         &self,
@@ -707,9 +708,9 @@ impl BudgetService {
         let mut seen = HashSet::new();
         let mut targets = Vec::with_capacity(inputs.len());
         for input in inputs {
-            let target = target_from_input(period_key, input);
+            let mut target = target_from_input(period_key, input);
             validate_budget_target(&target)?;
-            validate_nonnegative_amount(&target.amount)?;
+            target.amount = validate_nonnegative_amount(&target.amount)?;
             if matches!(target.target_type, BudgetTargetType::Category) {
                 self.ensure_budget_category(
                     target.taxonomy_id.as_deref().unwrap_or_default(),
@@ -729,19 +730,35 @@ impl BudgetService {
             }
             targets.push(target);
         }
-        if !targets.is_empty() {
+        // Read before the write, so a committed batch is never reported as failed.
+        let spending_enabled = self.spending_settings.get().await?.enabled;
+        let stored = if targets.is_empty() {
+            if !spending_enabled {
+                return Ok(Vec::new());
+            }
             self.repo
-                .upsert_targets(targets)
+                .list_targets()
+                .await?
+                .into_iter()
+                .filter(|t| t.period_key == period_key)
+                .collect()
+        } else {
+            // getGroups lists the system group before it is stored (the reads
+            // don't write); a buffer naming it creates it in the same
+            // transaction, so a rejected batch leaves no group behind. The
+            // period comes back from that transaction too.
+            let system_groups = self.system_groups_named_but_absent(&targets).await?;
+            self.repo
+                .set_period_targets(period_key, system_groups, targets)
                 .await
-                .map_err(budget_write_error)?;
+                .map_err(budget_write_error)?
+        };
+        // Budget reads are empty while Spending is disabled, and so is this
+        // answer: an empty batch must not read what the snapshot hides.
+        if !spending_enabled {
+            return Ok(Vec::new());
         }
-        Ok(self
-            .repo
-            .list_targets()
-            .await?
-            .into_iter()
-            .filter(|t| t.period_key == period_key)
-            .collect())
+        Ok(stored)
     }
 
     /// Deletes targets of one period. Every id must belong to `period_key`, so
@@ -905,6 +922,12 @@ impl BudgetService {
         validate_period_key(&review.period_key)?;
         if !self.spending_settings.get().await?.enabled {
             return Err(invalid_budget_input("Spending is disabled"));
+        }
+        // A reviewed operation comes from the caller as is: store its amount in
+        // the form the budget's merges read back.
+        let mut review = review;
+        if let super::model::BudgetOperation::SetTarget { target } = &mut review.operation {
+            target.amount = validate_nonnegative_amount(&target.amount)?;
         }
         self.validate_operation(&review.operation, &review.expected)
             .await?;
@@ -1070,6 +1093,38 @@ impl BudgetService {
             ResetGroups => (),
         }
         Ok(())
+    }
+
+    /// The synthesized system groups (see `effective_groups`) that a batch's
+    /// buffers name but that aren't stored yet.
+    async fn system_groups_named_but_absent(
+        &self,
+        targets: &[NewBudgetTarget],
+    ) -> Result<Vec<NewBudgetGroup>> {
+        let named: HashSet<&str> = targets
+            .iter()
+            .filter(|t| matches!(t.target_type, BudgetTargetType::GroupBuffer))
+            .filter_map(|t| t.group_id.as_deref())
+            .collect();
+        let candidates: Vec<NewBudgetGroup> = default_group_inputs()
+            .into_iter()
+            .filter(|g| g.key.as_deref() == Some(OTHER_GROUP_KEY))
+            .filter(|g| g.id.as_deref().is_some_and(|id| named.contains(id)))
+            .collect();
+        if candidates.is_empty() {
+            return Ok(candidates);
+        }
+        let stored_keys: HashSet<String> = self
+            .repo
+            .list_groups()
+            .await?
+            .into_iter()
+            .map(|g| g.key)
+            .collect();
+        Ok(candidates
+            .into_iter()
+            .filter(|g| g.key.as_ref().is_some_and(|key| !stored_keys.contains(key)))
+            .collect())
     }
 
     async fn ensure_system_groups(&self) -> Result<()> {
@@ -1814,16 +1869,32 @@ pub(crate) fn validate_period_key(period_key: &str) -> Result<()> {
     }
 }
 
-fn validate_nonnegative_amount(amount: &str) -> Result<()> {
-    if amount
-        .parse::<Decimal>()
-        .map_or(true, |n| n < Decimal::ZERO)
-    {
-        return Err(invalid_budget_input(
+/// Parsed exactly, as the budget's merges read stored amounts back: text that
+/// would only parse by rounding (more decimals than a Decimal holds, exponent
+/// notation) is refused rather than stored and later unreadable, and a tiny
+/// negative can't round to zero and pass as nonnegative. Returns the text to
+/// store: fractional zeros past a Decimal's precision are dropped, as they
+/// don't change the value.
+fn validate_nonnegative_amount(amount: &str) -> Result<String> {
+    let exact = |text: &str| {
+        Decimal::from_str_exact(text)
+            .ok()
+            .map(|n| (n, text.to_string()))
+    };
+    let parsed = exact(amount).or_else(|| {
+        // Only a well-formed plain decimal is trimmed: "1..0" must not become "1".
+        let well_formed = !amount.contains(['e', 'E']) && Decimal::from_str(amount).is_ok();
+        let trimmed = amount.trim_end_matches('0').trim_end_matches('.');
+        (well_formed && amount.contains('.') && trimmed != amount)
+            .then(|| exact(trimmed))
+            .flatten()
+    });
+    match parsed {
+        Some((n, text)) if n >= Decimal::ZERO => Ok(text),
+        _ => Err(invalid_budget_input(
             "Target amount must be a nonnegative decimal",
-        ));
+        )),
     }
-    Ok(())
 }
 
 fn validate_budget_target(target: &NewBudgetTarget) -> Result<()> {
@@ -2728,6 +2799,24 @@ mod tests {
         assert!(validate_nonnegative_amount("1200.50").is_ok());
         assert!(validate_nonnegative_amount("-1").is_err());
         assert!(validate_nonnegative_amount("abc").is_err());
+        // Only an exact parse: no rounding to fit, no exponent notation.
+        let beyond_precision = format!("0.{}1", "0".repeat(28));
+        assert!(validate_nonnegative_amount(&beyond_precision).is_err());
+        assert!(validate_nonnegative_amount(&format!("-{beyond_precision}")).is_err());
+        assert!(validate_nonnegative_amount("1e-7").is_err());
+        assert!(validate_nonnegative_amount("1e-29").is_err());
+        assert!(validate_nonnegative_amount("-1e-29").is_err());
+        assert!(validate_nonnegative_amount("0.0000001").is_ok());
+        // 1.0e-28 expanded keeps a zero past the precision: same value as 1e-28.
+        let one_e_minus_28 = format!("0.{}1", "0".repeat(27));
+        assert_eq!(
+            validate_nonnegative_amount(&format!("{one_e_minus_28}0")).unwrap(),
+            one_e_minus_28
+        );
+        assert_eq!(validate_nonnegative_amount("450.50").unwrap(), "450.50");
+        // Malformed text is refused, not trimmed into a number.
+        assert!(validate_nonnegative_amount("1..0").is_err());
+        assert!(validate_nonnegative_amount("1.0.0").is_err());
     }
 
     #[test]
