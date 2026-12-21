@@ -172,6 +172,7 @@
     "owed": "Montant dû",
     "paid_off": "Payé",
     "change_in_period": "sur cette période",
-    "unavailable": "Solde indisponible"
+    "unavailable": "Solde indisponible",
+    "history_incomplete": "Cet historique n'inclut pas le solde en {{currencies}}"
   }
 }

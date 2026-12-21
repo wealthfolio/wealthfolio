@@ -169,6 +169,7 @@
     "owed": "欠款金额",
     "paid_off": "已还清",
     "change_in_period": "本期间",
-    "unavailable": "余额不可用"
+    "unavailable": "余额不可用",
+    "history_incomplete": "此历史记录不包含{{currencies}}余额"
   }
 }

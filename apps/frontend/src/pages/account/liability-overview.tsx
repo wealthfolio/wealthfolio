@@ -25,10 +25,8 @@ const BALANCE_HISTORY_PAGE_SIZE = 1000;
 
 /** The calendar day (YYYY-MM-DD) an activity belongs to in the app timezone. */
 function dayKey(date: ActivityDetails["date"], timezone?: string): string {
-  const value = typeof date === "string" ? new Date(date) : date;
-  return Number.isNaN(value.getTime())
-    ? String(date).slice(0, 10)
-    : formatZonedDateKey(value, timezone);
+  const value = new Date(date);
+  return Number.isNaN(value.getTime()) ? date.slice(0, 10) : formatZonedDateKey(value, timezone);
 }
 
 function nextDay(day: string): string {
@@ -37,18 +35,20 @@ function nextDay(day: string): string {
   return date.toISOString().slice(0, 10);
 }
 
-/**
- * Amount owed at the end of each day, from the running balance the activity search returns
- * for a credit-card account (negative while money is owed). A credit balance (the card owes
- * you) comes out negative. Wealthfolio keeps no valuation history for these accounts, so this
- * is the history to chart. Only balances in the account's currency are used: the ledger keeps
- * one running balance per currency, and they cannot be summed without an exchange rate.
- * Days without activity carry the previous balance, so every day has a point.
- */
+/** One point per calendar day, each carrying the last known balance, up to `until` (excluded). */
+function fillDays(points: HistoryChartData[], until?: string): HistoryChartData[] {
+  return points.flatMap((point, index) => {
+    const stop = points[index + 1]?.date ?? until ?? nextDay(point.date);
+    const days: HistoryChartData[] = [];
+    for (let date = point.date; date < stop; date = nextDay(date)) days.push({ ...point, date });
+    return days;
+  });
+}
+
 /**
  * The chart's points for a period (`from` to `end`, YYYY-MM-DD) and the balance it opened
- * with. The balance is carried into the period's first day and out to its end, so the line
- * spans the whole period; each day appears once. `startsFromNothing` says a history
+ * with. The balance is carried into the period's first day, over quiet days and out to its
+ * end, so the line spans the whole period with one point per calendar day. `startsFromNothing` says a history
  * beginning inside the period opened at zero (the account had no activity before it).
  */
 export function periodSeries(
@@ -62,12 +62,18 @@ export function periodSeries(
   const carried =
     before ?? (startsFromNothing && from ? { ...history[0], totalValue: 0 } : undefined);
   if (from && carried && points[0]?.date !== from) points.unshift({ ...carried, date: from });
-  const last = points.at(-1);
-  if (last && last.date < end) points.push({ ...last, date: end });
   const opening = carried ? carried.totalValue : points[0]?.totalValue;
-  return { points, opening };
+  return { points: fillDays(points, nextDay(end)), opening };
 }
 
+/**
+ * Amount owed at the end of each day, from the running balance the activity search returns
+ * for a credit-card account (negative while money is owed). A credit balance (the card owes
+ * you) comes out negative. Wealthfolio keeps no valuation history for these accounts, so this
+ * is the history to chart. Only balances in the account's currency are used: the ledger keeps
+ * one running balance per currency, and they cannot be summed without an exchange rate.
+ * Days without activity carry the previous balance, so every day has a point.
+ */
 export function owedByDay(
   activities: ActivityDetails[],
   currency: string,
@@ -82,15 +88,21 @@ export function owedByDay(
     byDay.set(dayKey(activity.date, timezone), balance === 0 ? 0 : -balance);
   }
   const days = [...byDay.entries()].sort(([a], [b]) => a.localeCompare(b));
-  const points: HistoryChartData[] = [];
-  days.forEach(([day, owed], index) => {
-    const until = days[index + 1]?.[0];
-    for (let date = day; !until || date < until; date = nextDay(date)) {
-      points.push({ date, totalValue: owed, netContribution: owed, currency });
-      if (!until) break;
+  return fillDays(
+    days.map(([date, owed]) => ({ date, totalValue: owed, netContribution: owed, currency })),
+  );
+}
+
+/** The other currencies this account keeps a running balance in. */
+export function otherBalanceCurrencies(activities: ActivityDetails[], currency: string): string[] {
+  const currencies = new Set<string>();
+  for (const { cashBalance, cashBalanceCurrency } of activities) {
+    if (cashBalance == null || cashBalance === "") continue;
+    if (cashBalanceCurrency && cashBalanceCurrency !== currency) {
+      currencies.add(cashBalanceCurrency);
     }
-  });
-  return points;
+  }
+  return [...currencies].sort();
 }
 
 /**
@@ -127,8 +139,8 @@ export function LiabilityOverview({
   const owed = item?.owed ?? 0;
   const isOwedUnavailable = isLiabilitiesError || Boolean(item?.unavailable);
 
-  const { data: history = [], isLoading: isHistoryLoading } = useQuery({
-    queryKey: [QueryKeys.ACTIVITIES, "liabilityBalance", accountId, currency, timezone],
+  const { data: histories, isLoading: isHistoryLoading } = useQuery({
+    queryKey: [QueryKeys.ACTIVITIES, "liabilityBalances", accountId, currency, timezone],
     queryFn: async () => {
       const activities: ActivityDetails[] = [];
       for (let page = 0; ; page += 1) {
@@ -143,20 +155,33 @@ export function LiabilityOverview({
         activities.push(...response.data);
         if (response.data.length < BALANCE_HISTORY_PAGE_SIZE) break;
       }
-      return owedByDay(activities, currency, timezone);
+      return [currency, ...otherBalanceCurrencies(activities, currency)].map((code) => ({
+        currency: code,
+        points: owedByDay(activities, code, timezone),
+      }));
     },
     enabled: Boolean(accountId),
   });
 
-  const { points: chartData, opening } = useMemo(
-    () =>
-      periodSeries(history, {
-        from: dateFrom ? formatDateISO(dateFrom) : undefined,
-        end: formatZonedDateKey(new Date(), timezone),
-        startsFromNothing: Boolean(dateFrom && !isAllTimeStartDate(dateFrom)),
-      }),
-    [history, dateFrom, timezone],
-  );
+  const {
+    points: chartData,
+    opening,
+    omitted,
+  } = useMemo(() => {
+    const period = {
+      from: dateFrom ? formatDateISO(dateFrom) : undefined,
+      end: formatZonedDateKey(new Date(), timezone),
+      startsFromNothing: Boolean(dateFrom && !isAllTimeStartDate(dateFrom)),
+    };
+    const [own, ...others] = histories ?? [];
+    return {
+      ...periodSeries(own?.points ?? [], period),
+      // Balances in other currencies cannot be added to the line, so they are named instead.
+      omitted: others
+        .filter(({ points }) => periodSeries(points, period).points.some((p) => p.totalValue !== 0))
+        .map((other) => other.currency),
+    };
+  }, [histories, dateFrom, timezone]);
 
   const lastPoint = chartData.at(-1);
   const change = opening !== undefined && lastPoint ? lastPoint.totalValue - opening : 0;
@@ -182,13 +207,23 @@ export function LiabilityOverview({
               )}
             </p>
           )}
-          {lastPoint && Math.abs(change) >= 0.005 && (
+          {omitted.length === 0 && lastPoint && Math.abs(change) >= 0.005 && (
             <p className="text-muted-foreground pt-1 text-sm font-normal">
-              <span className={change > 0 ? "text-destructive" : "text-success"}>
+              <span className={change > 0 ? "text-loss" : "text-gain"}>
                 {change > 0 ? "+" : "−"}
                 <PrivacyAmount value={Math.abs(change)} currency={currency} />
               </span>{" "}
               {t("account:liability_overview.change_in_period")}
+            </p>
+          )}
+          {omitted.length > 0 && (
+            <p
+              className="text-muted-foreground pt-1 text-sm font-normal"
+              data-testid="liability-history-incomplete"
+            >
+              {t("account:liability_overview.history_incomplete", {
+                currencies: omitted.join(", "),
+              })}
             </p>
           )}
         </CardTitle>

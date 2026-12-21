@@ -178,6 +178,7 @@
     "owed": "المبلغ المستحق",
     "paid_off": "مسدد",
     "change_in_period": "خلال هذه الفترة",
-    "unavailable": "الرصيد غير متاح"
+    "unavailable": "الرصيد غير متاح",
+    "history_incomplete": "لا يشمل هذا السجل الرصيد بعملة {{currencies}}"
   }
 }

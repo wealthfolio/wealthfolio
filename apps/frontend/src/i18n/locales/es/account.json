@@ -172,6 +172,7 @@
     "owed": "Importe adeudado",
     "paid_off": "Pagado",
     "change_in_period": "en este período",
-    "unavailable": "Saldo no disponible"
+    "unavailable": "Saldo no disponible",
+    "history_incomplete": "Este historial no incluye el saldo en {{currencies}}"
   }
 }
