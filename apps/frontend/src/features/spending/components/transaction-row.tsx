@@ -279,17 +279,21 @@ function TransactionRowImpl({
       <TableCell
         className={cn(
           "w-28 whitespace-nowrap px-3 py-2 text-end text-sm font-medium tabular-nums",
-          isSaving
-            ? "text-[#6B8E54]"
-            : isOutflow
-              ? "text-destructive"
-              : isNeutral
-                ? "text-muted-foreground"
+          safeAmount === null || isNeutral
+            ? "text-muted-foreground"
+            : isSaving
+              ? "text-[#6B8E54]"
+              : isOutflow
+                ? "text-destructive"
                 : "text-success",
         )}
       >
         {sign}
-        <PrivacyAmount value={Math.abs(safeAmount)} currency={a.currency} />
+        {safeAmount === null ? (
+          "—"
+        ) : (
+          <PrivacyAmount value={Math.abs(safeAmount)} currency={a.currency} />
+        )}
       </TableCell>
       {showBalance && (
         <TableCell className="text-muted-foreground hidden w-28 px-3 py-2 text-end text-sm whitespace-nowrap tabular-nums sm:table-cell">

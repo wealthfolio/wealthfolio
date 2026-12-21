@@ -186,17 +186,21 @@ function TransactionCardImpl({
             <span
               className={cn(
                 "shrink-0 text-sm font-medium tabular-nums",
-                isSaving
-                  ? "text-[#6B8E54]"
-                  : isOutflow
-                    ? "text-destructive"
-                    : isNeutral
-                      ? "text-muted-foreground"
+                safeAmount === null || isNeutral
+                  ? "text-muted-foreground"
+                  : isSaving
+                    ? "text-[#6B8E54]"
+                    : isOutflow
+                      ? "text-destructive"
                       : "text-success",
               )}
             >
               {sign}
-              <PrivacyAmount value={Math.abs(safeAmount)} currency={a.currency} />
+              {safeAmount === null ? (
+                "—"
+              ) : (
+                <PrivacyAmount value={Math.abs(safeAmount)} currency={a.currency} />
+              )}
             </span>
           </div>
           {/* What is not the title: the statement's text under a payee, and

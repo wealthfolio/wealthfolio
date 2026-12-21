@@ -243,6 +243,32 @@ describe("no notes", () => {
   });
 });
 
+// A draft can arrive without its amount, which is not the same as a 0.
+describe("no amount", () => {
+  it.each([
+    [null, "—"],
+    ["0", "$0.00"],
+  ])("shows amount %j as %s on the card and the row", (amount, shown) => {
+    const row = toRowVM(
+      activity({ amount, netAmount: 0, status: "DRAFT" } as Partial<CashActivity>),
+      new Map(),
+    );
+    render(
+      <>
+        <TransactionCard row={row} selectionMode={false} {...shared} />
+        <Table>
+          <TableBody>
+            <TransactionRow row={row} {...shared} />
+          </TableBody>
+        </Table>
+      </>,
+      { wrapper: withProviders },
+    );
+
+    expect(screen.getAllByText(shown)).toHaveLength(2);
+  });
+});
+
 describe("statement text and note", () => {
   function renderBoth(overrides: Partial<CashActivity>) {
     const row = toRowVM(activity(overrides), new Map());
