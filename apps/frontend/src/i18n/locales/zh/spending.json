@@ -964,6 +964,7 @@
     "deselectAllVisible": "取消选择所有可见交易",
     "selectAllVisible": "选择所有可见交易",
     "nameNotes": "名称 / 备注",
+    "bankDescription": "银行描述",
     "time": "时间",
     "net": "净额",
     "dayCount_one": "{{count}} 笔交易",

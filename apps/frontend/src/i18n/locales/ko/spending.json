@@ -964,6 +964,7 @@
     "deselectAllVisible": "표시된 거래 모두 선택 해제",
     "selectAllVisible": "표시된 거래 모두 선택",
     "nameNotes": "이름 / 메모",
+    "bankDescription": "은행 텍스트",
     "time": "시간",
     "net": "순액",
     "dayCount_one": "거래 {{count}}건",

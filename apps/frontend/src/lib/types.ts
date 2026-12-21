@@ -2859,6 +2859,9 @@ export interface HealthDiagnostic {
   level: DiagnosticLevel;
   severity: HealthSeverity;
   code: string;
+  /** Stable copy key; `issue:<code>` reuses the issue's translated title/message. */
+  messageKey?: string;
+  params?: Record<string, unknown>;
   title: string;
   explanation: string;
   impact?: HealthImpact;

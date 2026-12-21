@@ -976,6 +976,7 @@
     "selectDay": "選取 {{date}} 的所有交易",
     "selectAllVisible": "選取所有可見交易",
     "nameNotes": "名稱／備註",
+    "bankDescription": "銀行描述",
     "time": "時間"
   },
   "tabContent": {

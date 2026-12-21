@@ -1208,6 +1208,7 @@
     "markReimbursementFailed": "تعذّر وضع علامة المبلغ المسترد.",
     "markedReimbursement": "تم وضع علامة كمبلغ مسترد.",
     "nameNotes": "الاسم / الملاحظات",
+    "bankDescription": "الوصف المصرفي",
     "net": "الصافي",
     "noMatchFilters": "لا يوجد نشاط نقدي يطابق عوامل التصفية.",
     "noTransactions": "لا توجد معاملات",

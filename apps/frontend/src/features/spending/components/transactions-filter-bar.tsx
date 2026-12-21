@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useId, useState } from "react";
 import type { DateRange } from "react-day-picker";
 import { useTranslation } from "react-i18next";
 
@@ -19,10 +19,12 @@ import {
   Spinner,
 } from "@wealthfolio/ui";
 
+import { ViewMenuSwitch } from "@/components/view-menu";
 import { cn } from "@/lib/utils";
 
 import { AmountRangeFilter, type AmountRange } from "./amount-range-filter";
 import { DateRangeFilter } from "./date-range-filter";
+import type { TransactionsDisplayOption } from "./transactions-display-menu";
 import { CASH_FLOW_FILTERS } from "../lib/transactions-helpers";
 import type { CurrencyNet, NetSummary } from "../types/cash-activity";
 import type { CashActivityStatusFilter } from "../types/cash-activity";
@@ -153,6 +155,8 @@ interface TransactionsFilterBarProps {
   showCount?: boolean;
   /** The list / grid switch, shown at the end of the desktop bar. */
   viewToggle?: React.ReactNode;
+  /** What the list shows, set in the phone's filter sheet; wider lists have a header menu. */
+  displayOptions?: TransactionsDisplayOption[];
 }
 
 export function TransactionsFilterBar({
@@ -195,8 +199,10 @@ export function TransactionsFilterBar({
   isMobile = false,
   showCount = true,
   viewToggle,
+  displayOptions = [],
 }: TransactionsFilterBarProps) {
   const { t } = useTranslation();
+  const displayTitleId = useId();
   const [mobileFiltersOpen, setMobileFiltersOpen] = useState(false);
   const statusOptions = [
     { value: "to_review", label: t("spending:filters.statusToReview") },
@@ -325,6 +331,28 @@ export function TransactionsFilterBar({
             </SheetHeader>
             <ScrollArea className="flex-1">
               <div className="flex flex-wrap gap-2 px-6 py-4">{filterControls}</div>
+              {displayOptions.length > 0 && (
+                <div
+                  role="group"
+                  aria-labelledby={displayTitleId}
+                  className="border-border border-t px-3 py-4"
+                >
+                  <p
+                    id={displayTitleId}
+                    className="text-muted-foreground px-3 py-1.5 text-xs font-medium tracking-wider uppercase"
+                  >
+                    {t("dashboard:holdings.filter_display")}
+                  </p>
+                  {displayOptions.map((option) => (
+                    <ViewMenuSwitch
+                      key={option.id}
+                      label={option.label}
+                      checked={option.checked}
+                      onChange={option.onChange}
+                    />
+                  ))}
+                </div>
+              )}
             </ScrollArea>
             <SheetFooter className="border-border flex-row border-t px-6 py-4">
               <Button

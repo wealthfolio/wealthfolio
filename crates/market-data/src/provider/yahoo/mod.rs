@@ -467,10 +467,11 @@ impl YahooProvider {
     fn align_equity_history(
         quotes: &mut Vec<Quote>,
         instrument: &InstrumentId,
-        meta: &yahoo::YMetaData,
+        chart: &yahoo::YQuoteBlock,
         start: NaiveDate,
         end: NaiveDate,
     ) {
+        let meta = &chart.meta;
         if !matches!(instrument, InstrumentId::Equity { .. })
             || !matches!(meta.instrument_type.as_str(), "EQUITY" | "ETF" | "INDEX")
         {
@@ -479,6 +480,20 @@ impl YahooProvider {
         let Ok(zone) = meta.exchange_timezone_name.parse::<Tz>() else {
             return;
         };
+
+        // Yahoo sometimes provides a completed ETF session's price only in metadata.
+        // quotes() drops null closes, but the raw chart still has the session open.
+        if meta.instrument_type == "ETF" {
+            if let Some(close) = Self::completed_etf_close(chart, zone) {
+                let day = close.timestamp.with_timezone(&zone).date_naive();
+                if quotes
+                    .last()
+                    .is_none_or(|q| q.timestamp.with_timezone(&zone).date_naive() < day)
+                {
+                    quotes.push(close);
+                }
+            }
+        }
 
         quotes.retain_mut(|quote| {
             let day = quote.timestamp.with_timezone(&zone).date_naive();
@@ -502,6 +517,31 @@ impl YahooProvider {
             std::mem::swap(earlier, later);
             true
         });
+    }
+
+    fn completed_etf_close(chart: &yahoo::YQuoteBlock, zone: Tz) -> Option<Quote> {
+        let meta = &chart.meta;
+        let session = &meta.current_trading_period.regular;
+        let time = meta.regular_market_time?;
+        let bar = *chart.timestamp.as_ref()?.last()?;
+        if session.start >= session.end || bar != i64::from(session.start) || time < session.end {
+            return None;
+        }
+        let open = DateTime::from_timestamp(bar, 0)?;
+        let update = DateTime::from_timestamp(i64::from(time), 0)?;
+        if open.with_timezone(&zone).date_naive() != update.with_timezone(&zone).date_naive() {
+            return None;
+        }
+        let price = Decimal::from_f64(meta.regular_market_price?)?;
+        if price <= Decimal::ZERO {
+            return None;
+        }
+        Some(Quote::new(
+            open,
+            price,
+            meta.currency.clone()?,
+            "YAHOO".into(),
+        ))
     }
 
     fn map_raw_search_quote(item: YahooSearchQuoteRaw) -> Option<SearchResult> {
@@ -1110,10 +1150,9 @@ impl MarketDataProvider for YahooProvider {
             })?;
 
         // Prefer Yahoo's own currency from response metadata over resolver chain
-        let metadata = response.metadata().ok();
-        let currency = metadata
-            .as_ref()
-            .and_then(|m| m.currency.clone())
+        let chart = response.chart.result.as_ref().and_then(|r| r.first());
+        let currency = chart
+            .and_then(|block| block.meta.currency.clone())
             .unwrap_or_else(|| ResolverChain::new().quote_currency(&"YAHOO".into(), context));
 
         match response.quotes() {
@@ -1131,11 +1170,11 @@ impl MarketDataProvider for YahooProvider {
                     })
                     .collect();
 
-                if let Some(meta) = &metadata {
+                if let Some(block) = chart {
                     Self::align_equity_history(
                         &mut quotes,
                         &context.instrument,
-                        meta,
+                        block,
                         start.date_naive(),
                         end.date_naive(),
                     );
@@ -1409,12 +1448,56 @@ mod tests {
         }
     }
 
-    fn chart_meta(kind: &str, zone: &str) -> yahoo::YMetaData {
-        yahoo::YMetaData {
-            instrument_type: kind.into(),
-            exchange_timezone_name: zone.into(),
+    fn chart_block(kind: &str, zone: &str) -> yahoo::YQuoteBlock {
+        yahoo::YQuoteBlock {
+            meta: yahoo::YMetaData {
+                instrument_type: kind.into(),
+                exchange_timezone_name: zone.into(),
+                ..Default::default()
+            },
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn etf_history_recovers_only_a_completed_sessions_missing_close() {
+        let mut chart = chart_block("ETF", "Europe/Berlin");
+        let open: DateTime<Utc> = "2026-12-18T08:00:00Z".parse().unwrap();
+        let day = open.date_naive();
+        chart.timestamp = Some(vec![open.timestamp()]);
+        chart.meta.currency = Some("EUR".into());
+        chart.meta.regular_market_price = Some(13.038);
+        let session = &mut chart.meta.current_trading_period.regular;
+        session.start = open.timestamp() as u32;
+        session.end = session.start + 8 * 3600 + 30 * 60;
+        let end = session.end;
+        chart.meta.regular_market_time = Some(end + 374);
+
+        // Yahoo's quotes() skips bars with a null close, even in a one-day request.
+        let align = |chart: &yahoo::YQuoteBlock, mut quotes: Vec<Quote>| {
+            YahooProvider::align_equity_history(&mut quotes, &equity("WEBN.DE"), chart, day, day);
+            quotes
+        };
+        let quotes = align(&chart, vec![]);
+        assert_eq!(quotes.len(), 1);
+        assert_eq!(quotes[0].timestamp, open);
+        assert_eq!(quotes[0].close, Decimal::new(13038, 3));
+        assert_eq!(quotes[0].currency, "EUR");
+
+        let valid = align(
+            &chart,
+            vec![daily_quote("2026-12-18T08:00:00Z", Decimal::TEN)],
+        );
+        assert_eq!(valid.len(), 1);
+        assert_eq!(valid[0].close, Decimal::TEN);
+
+        for time in [None, Some(end - 1), Some(end + 86400)] {
+            chart.meta.regular_market_time = time;
+            assert!(align(&chart, vec![]).is_empty());
+        }
+        chart.meta.regular_market_time = Some(end + 374);
+        chart.timestamp = None;
+        assert!(align(&chart, vec![]).is_empty());
     }
 
     #[test]
@@ -1436,7 +1519,7 @@ mod tests {
             YahooProvider::align_equity_history(
                 &mut quotes,
                 &equity(symbol),
-                &chart_meta(kind, zone),
+                &chart_block(kind, zone),
                 monday,
                 monday,
             );
@@ -1458,7 +1541,7 @@ mod tests {
         YahooProvider::align_equity_history(
             &mut quotes,
             &equity("^NZ50"),
-            &chart_meta("INDEX", "Pacific/Auckland"),
+            &chart_block("INDEX", "Pacific/Auckland"),
             friday,
             sunday,
         );
@@ -1479,7 +1562,7 @@ mod tests {
         YahooProvider::align_equity_history(
             &mut quotes,
             &equity("BHP.AX"),
-            &chart_meta("EQUITY", "Australia/Sydney"),
+            &chart_block("EQUITY", "Australia/Sydney"),
             start,
             end,
         );
@@ -1528,7 +1611,7 @@ mod tests {
             YahooProvider::align_equity_history(
                 &mut quotes,
                 &instrument,
-                &chart_meta(kind, zone),
+                &chart_block(kind, zone),
                 day,
                 day,
             );

@@ -2008,6 +2008,112 @@ mod tests {
         assert!(raw_rows(&repo, "EURUSD").is_empty());
     }
 
+    /// #3072: a deleted exchange rate left its failing sync state behind, and
+    /// Health reported it under the bare asset id.
+    #[tokio::test]
+    async fn position_status_update_removes_sync_states_whose_asset_is_gone() {
+        use wealthfolio_core::quotes::{
+            QuoteService, QuoteServiceTrait, QuoteSyncState, SyncStateStore,
+        };
+        let (repo, _temp) = create_test_repository().await;
+        let mut conn = get_connection(&repo.pool).unwrap();
+        diesel::sql_query(
+            "INSERT INTO assets (id,kind,quote_mode,quote_ccy,instrument_type,instrument_symbol,is_active)
+             VALUES ('XTSUSD','FX','MARKET','USD','FX','XTS',1),
+                    ('EURUSD','FX','MARKET','USD','FX','EUR',0),
+                    ('MANUAL','INVESTMENT','MANUAL','USD','EQUITY','MAN',1),
+                    ('CLOSED','INVESTMENT','MARKET','USD','EQUITY','CLS',0)",
+        )
+        .execute(&mut conn)
+        .unwrap();
+        drop(conn);
+
+        let repo = Arc::new(repo);
+        let states = Arc::new(crate::market_data::QuoteSyncStateRepository::new(
+            repo.pool.clone(),
+            repo.writer.clone(),
+        ));
+        let assets = Arc::new(crate::assets::AssetRepository::new(
+            repo.pool.clone(),
+            repo.writer.clone(),
+        ));
+        let quotes = Arc::new(
+            QuoteService::new(
+                repo.clone(),
+                states.clone(),
+                repo.clone(),
+                assets.clone(),
+                Arc::new(crate::activities::ActivityRepository::new(
+                    repo.pool.clone(),
+                    repo.writer.clone(),
+                )),
+                Arc::new(NoSecrets),
+            )
+            .await
+            .unwrap(),
+        );
+        let asset_service =
+            wealthfolio_core::assets::AssetService::new(assets, quotes.clone()).unwrap();
+        let reported = || -> Vec<String> {
+            wealthfolio_core::health::gather_quote_sync_errors(
+                quotes.as_ref(),
+                &asset_service,
+                &HashMap::new(),
+                &HashMap::new(),
+                None,
+            )
+            .into_iter()
+            .map(|error| error.asset_id)
+            .collect::<std::collections::BTreeSet<_>>()
+            .into_iter()
+            .collect()
+        };
+
+        let closed = NaiveDate::from_ymd_opt(2024, 3, 1).unwrap();
+        for id in ["XTSUSD", "EURUSD", "MANUAL", "CLOSED"] {
+            let mut state = QuoteSyncState::new(id.into(), "YAHOO".into());
+            for _ in 0..10 {
+                state.mark_sync_failed("provider error".into());
+            }
+            if id == "CLOSED" {
+                state.mark_closed(closed);
+            }
+            states.upsert(&state).await.unwrap();
+        }
+
+        crate::fx::FxRepository::new(repo.pool.clone(), repo.writer.clone())
+            .delete_exchange_rate("XTSUSD")
+            .await
+            .unwrap();
+        assert!(states.get_by_asset_id("XTSUSD").unwrap().is_some());
+        // Health leaves it out before the cleanup has run.
+        assert_eq!(reported(), ["CLOSED", "EURUSD"]);
+
+        quotes
+            .update_position_status_from_holdings(&HashMap::new())
+            .await
+            .unwrap();
+
+        assert!(states.get_by_asset_id("XTSUSD").unwrap().is_none());
+        let kept: Vec<String> = states
+            .get_with_errors()
+            .unwrap()
+            .into_iter()
+            .map(|state| state.asset_id)
+            .collect::<std::collections::BTreeSet<_>>()
+            .into_iter()
+            .collect();
+        assert_eq!(kept, ["CLOSED", "EURUSD", "MANUAL"]);
+        assert_eq!(
+            states
+                .get_by_asset_id("CLOSED")
+                .unwrap()
+                .unwrap()
+                .position_closed_date,
+            Some(closed)
+        );
+    }
+
     #[tokio::test]
     async fn scheduled_fx_sync_retries_initial_history_after_failure() {
         use wealthfolio_core::quotes::{
