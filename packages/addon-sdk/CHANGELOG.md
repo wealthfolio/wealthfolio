@@ -17,8 +17,9 @@ and this project adheres to
   (or the exchange's currency) when the provider states them in another unit of
   it. A London dividend Yahoo states in pence came back as the same number for
   `quoteCcy: 'GBP'`, so an add-on that recorded it in pounds recorded 100 times
-  the dividend; it now comes back divided by 100. The same applies to South
-  African cents (`ZAc`), agorot (`ILA`) and Kuwaiti fils (`KWF`).
+  the dividend; it now comes back divided by 100. South African cents (`ZAc`)
+  and agorot (`ILA`) are divided by 100 the same way, and Kuwaiti fils (`KWF`)
+  by 1,000. `quoteCcy` is read case-insensitively, as `gbp` means `GBP`.
 
 ### Changed
 
