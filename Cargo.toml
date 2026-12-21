@@ -59,6 +59,7 @@ chrono = { version = "0.4", features = ["serde"] }
 
 # HTTP
 reqwest = { version = "0.13.5", default-features = false, features = ["json", "rustls", "query", "form", "stream", "charset", "http2", "system-proxy"] }
+tokio-tungstenite = { version = "0.28", default-features = false, features = ["connect", "handshake", "rustls-tls-webpki-roots"] }
 
 # Error handling
 thiserror = "2"

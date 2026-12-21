@@ -410,6 +410,18 @@ impl CredentialStore for TauriEnginePorts {
         let identity = Self::to_parent_identity(identity);
         persist_device_config_from_identity(self.context.as_ref(), &identity, trust_state).await;
     }
+
+    fn realtime_api_base_url(&self) -> Option<String> {
+        crate::services::cloud_api_base_url()
+    }
+
+    fn load_realtime_signing_key(
+        &self,
+    ) -> Result<Option<wealthfolio_device_sync::signing::DeviceSigningKeyPair>, String> {
+        wealthfolio_device_sync::signing::load_device_signing_key(
+            self.context.secret_store.as_ref(),
+        )
+    }
 }
 
 pub(super) async fn run_sync_cycle(

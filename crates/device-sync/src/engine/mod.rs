@@ -9,6 +9,7 @@ use crate::{
 };
 
 pub mod ports;
+mod realtime;
 mod restore;
 #[cfg(test)]
 mod restore_tests;
@@ -24,8 +25,10 @@ pub use restore::{
 };
 pub use runtime::{DeviceSyncRuntimeState, DeviceSyncWakeHandle, SyncCycleReportEntry};
 
-/// Default periodic sync cadence for the background engine.
+/// Default periodic sync cadence for the background engine when realtime WS is disconnected.
 pub const DEVICE_SYNC_PERIODIC_INTERVAL_SECS: u64 = 5 * 60;
+/// Safety-net periodic sync cadence while the realtime WebSocket poke listener is connected.
+pub const DEVICE_SYNC_REALTIME_SAFETY_POLL_SECS: u64 = 15 * 60;
 /// Maximum jitter (seconds) added to periodic cycle intervals.
 pub const DEVICE_SYNC_INTERVAL_JITTER_SECS: u64 = 5;
 /// Quiet period after a local wake signal before the next cycle starts.
@@ -1503,11 +1506,28 @@ fn compute_jitter_ms() -> u64 {
     }
 }
 
+#[cfg(test)]
 async fn compute_cycle_delay_ms<P>(ports: &P, jitter_ms: u64) -> u64
 where
     P: OutboxStore + ReplayStore + Send + Sync,
 {
-    let mut delay_ms = DEVICE_SYNC_PERIODIC_INTERVAL_SECS.saturating_mul(1000) + jitter_ms;
+    compute_cycle_delay_ms_with_realtime(ports, jitter_ms, false).await
+}
+
+async fn compute_cycle_delay_ms_with_realtime<P>(
+    ports: &P,
+    jitter_ms: u64,
+    realtime_connected: bool,
+) -> u64
+where
+    P: OutboxStore + ReplayStore + Send + Sync,
+{
+    let base_interval_secs = if realtime_connected {
+        DEVICE_SYNC_REALTIME_SAFETY_POLL_SECS
+    } else {
+        DEVICE_SYNC_PERIODIC_INTERVAL_SECS
+    };
+    let mut delay_ms = base_interval_secs.saturating_mul(1000) + jitter_ms;
     let mut pause_outbox_short_circuit = false;
 
     if let Ok(engine_status) = ports.get_engine_status().await {
@@ -1694,7 +1714,12 @@ where
         prune_sync_outbox_if_due(ports.as_ref(), &mut next_prune_at).await;
 
         let jitter_ms = compute_jitter_ms();
-        let mut delay_ms = compute_cycle_delay_ms(ports.as_ref(), jitter_ms).await;
+        let mut delay_ms = compute_cycle_delay_ms_with_realtime(
+            ports.as_ref(),
+            jitter_ms,
+            runtime.is_realtime_connected(),
+        )
+        .await;
         let not_ready_delay_ms = not_ready_backoff_ms(consecutive_not_ready);
         if not_ready_delay_ms > 0 {
             delay_ms = delay_ms.max(not_ready_delay_ms);
@@ -5703,5 +5728,22 @@ mod tests {
                 "status={status} expected delay >= {min_expected_ms}ms, got {delay_ms}ms"
             );
         }
+    }
+
+    #[tokio::test]
+    async fn compute_cycle_delay_extends_idle_poll_when_realtime_connected() {
+        let identity = SyncIdentity {
+            device_id: Some("019cb093-06a8-7534-8677-546317b17957".to_string()),
+            root_key: Some("root-key".to_string()),
+            key_version: Some(1),
+        };
+        let ports = TestPorts::new(Some(identity), Ok(SyncState::Ready));
+
+        let disconnected_ms = compute_cycle_delay_ms_with_realtime(&ports, 0, false).await;
+        let connected_ms = compute_cycle_delay_ms_with_realtime(&ports, 0, true).await;
+
+        assert_eq!(disconnected_ms, DEVICE_SYNC_PERIODIC_INTERVAL_SECS * 1000);
+        assert_eq!(connected_ms, DEVICE_SYNC_REALTIME_SAFETY_POLL_SECS * 1000);
+        assert!(connected_ms > disconnected_ms);
     }
 }

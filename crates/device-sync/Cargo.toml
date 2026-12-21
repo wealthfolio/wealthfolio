@@ -8,8 +8,11 @@ wealthfolio-http = { workspace = true }
 # Core (for SecretStore trait)
 wealthfolio-core = { path = "../core" }
 
-# HTTP client
+# HTTP client & WebSocket realtime
 reqwest = { workspace = true }
+tokio-tungstenite = { workspace = true }
+rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "tls12", "std"] }
+webpki-root-certs = "1.0.11"
 
 # Serialization
 serde = { workspace = true }
@@ -20,6 +23,7 @@ chrono = { workspace = true }
 # Async
 tokio = { workspace = true }
 async-trait = { workspace = true }
+futures = { workspace = true }
 
 # Error handling
 thiserror = { workspace = true }
