@@ -11,7 +11,8 @@ and this project adheres to
 - `network.rootCertificates` in the manifest: PEM CA certificates that the
   addon's `ctx.api.network.request()` calls trust in addition to the bundled
   Mozilla roots, for services whose certificates chain to a root outside that
-  set. They apply only to the addon that declares them.
+  set. They apply only to the addon that declares them. An update that adds a
+  root needs a reinstall.
 
 ### Changed
 

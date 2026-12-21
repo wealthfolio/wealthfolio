@@ -1,5 +1,7 @@
 use crate::addons::models::*;
-use crate::addons::network::{AddonNetworkAuth, AddonNetworkRequest, TEST_ROOT_CA_PEM};
+use crate::addons::network::{
+    AddonNetworkAuth, AddonNetworkRequest, MALFORMED_CERTIFICATE_PEM, TEST_ROOT_CA_PEM,
+};
 use crate::addons::service::*;
 use std::io::Write;
 use zip::write::SimpleFileOptions;
@@ -97,6 +99,67 @@ fn test_update_permission_escalation_requires_reinstall_approval() {
 
     assert!(result.is_err());
     assert!(result.unwrap_err().contains("secrets.use"));
+}
+
+#[test]
+fn test_update_adding_network_root_certificates_requires_approval() {
+    let manifest_with_roots = |roots: &[&str]| AddonManifest {
+        id: "test-addon".to_string(),
+        name: "Test Addon".to_string(),
+        version: "1.0.0".to_string(),
+        description: None,
+        author: None,
+        sdk_version: None,
+        main: Some("addon.js".to_string()),
+        enabled: Some(true),
+        permissions: None,
+        homepage: None,
+        repository: None,
+        license: None,
+        min_wealthfolio_version: None,
+        contributes: None,
+        keywords: None,
+        icon: None,
+        network: Some(AddonNetworkAccess {
+            allowed_hosts: vec!["api.example.com".to_string()],
+            approved_hosts: vec!["api.example.com".to_string()],
+            root_certificates: roots.iter().map(|root| root.to_string()).collect(),
+        }),
+        host_dependencies: None,
+        installed_at: None,
+        updated_at: None,
+        source: None,
+        size: None,
+    };
+    let none = manifest_with_roots(&[]);
+    let one = manifest_with_roots(&["root-a"]);
+    let two = manifest_with_roots(&["root-a", "root-b"]);
+    let other = manifest_with_roots(&["root-b"]);
+    let without_network = AddonManifest {
+        network: None,
+        ..none.clone()
+    };
+
+    for (previous, next) in [(&none, &one), (&one, &two), (&one, &other)] {
+        let error = AddonService::ensure_update_does_not_add_permissions(Some(previous), next)
+            .expect_err("an update that adds a root must be refused");
+        assert!(error.contains("root certificate"), "{error}");
+        assert!(error.contains("requires reinstall approval"), "{error}");
+    }
+    assert!(
+        AddonService::ensure_update_does_not_add_permissions(Some(&without_network), &one).is_err()
+    );
+
+    for (previous, next) in [
+        (&one, &one),
+        (&two, &one),
+        (&one, &none),
+        (&one, &without_network),
+    ] {
+        assert!(AddonService::ensure_update_does_not_add_permissions(Some(previous), next).is_ok());
+    }
+    // A fresh install has no previous manifest; its roots go through install consent.
+    assert!(AddonService::ensure_update_does_not_add_permissions(None, &one).is_ok());
 }
 
 #[test]
@@ -2318,6 +2381,7 @@ mod service_tests {
             serde_json::json!(TEST_ROOT_CA_PEM),
             serde_json::json!([42]),
             serde_json::json!(["not a certificate"]),
+            serde_json::json!([MALFORMED_CERTIFICATE_PEM]),
         ] {
             let error = service
                 .install_addon_zip(root_certificate_addon_zip(invalid.clone()), true, vec![])
@@ -2332,6 +2396,52 @@ mod service_tests {
             .list_installed_addons()
             .expect("installed addons should list")
             .is_empty());
+
+        std::fs::remove_dir_all(&temp_dir).ok();
+    }
+
+    #[tokio::test]
+    async fn test_reinstall_with_malformed_root_certificate_keeps_installed_addon() {
+        let temp_dir =
+            env::temp_dir().join("wealthfolio_test_addon_reinstall_malformed_root_certificate");
+        if temp_dir.exists() {
+            std::fs::remove_dir_all(&temp_dir).ok();
+        }
+
+        let service = test_addon_service(&temp_dir);
+        service
+            .install_addon_zip(
+                root_certificate_addon_zip(serde_json::json!([TEST_ROOT_CA_PEM])),
+                true,
+                vec!["api.example.com".to_string()],
+            )
+            .await
+            .expect("addon with a root certificate should install");
+
+        let error = service
+            .install_addon_zip(
+                root_certificate_addon_zip(serde_json::json!([MALFORMED_CERTIFICATE_PEM])),
+                true,
+                vec!["api.example.com".to_string()],
+            )
+            .await
+            .expect_err("a malformed root certificate must be refused");
+        assert!(error.contains("not a valid certificate"), "{error}");
+
+        let installed = service
+            .list_installed_addons()
+            .expect("installed addons should list");
+        assert_eq!(installed.len(), 1);
+        let network = installed[0]
+            .metadata
+            .network
+            .as_ref()
+            .expect("persisted network policy should exist");
+        assert_eq!(
+            network.root_certificates,
+            vec![TEST_ROOT_CA_PEM.trim().to_string()]
+        );
+        assert_eq!(network.approved_hosts, vec!["api.example.com".to_string()]);
 
         std::fs::remove_dir_all(&temp_dir).ok();
     }

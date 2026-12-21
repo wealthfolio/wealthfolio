@@ -10,7 +10,7 @@ use serde_json::json;
 use super::addon_traits::AddonServiceTrait;
 use super::models::*;
 use super::network::{
-    parse_root_certificates, perform_addon_network_request, AddonNetworkRequest,
+    perform_addon_network_request, validate_root_certificates, AddonNetworkRequest,
     AddonNetworkResponse,
 };
 use super::storage_repository::AddonStorageRepositoryTrait;
@@ -1273,7 +1273,7 @@ fn parse_manifest_json_metadata_with_options(
                     })
                     .ok_or("Invalid 'network.rootCertificates' field in manifest")?,
             };
-            parse_root_certificates(&root_certificates).map_err(|e| {
+            validate_root_certificates(&root_certificates).map_err(|e| {
                 format!("Invalid 'network.rootCertificates' field in manifest: {e}")
             })?;
             Some(AddonNetworkAccess {
@@ -2806,6 +2806,27 @@ impl AddonService {
         let Some(previous) = previous else {
             return Ok(());
         };
+
+        // A declared root lets its key holder authenticate the addon's hosts,
+        // including requests that carry host-injected secrets, so new roots
+        // need the same approval as new permissions.
+        let root_certificates = |manifest: &AddonManifest| {
+            manifest
+                .network
+                .as_ref()
+                .map(|network| network.root_certificates.clone())
+                .unwrap_or_default()
+        };
+        let previous_roots = root_certificates(previous);
+        let added_roots = root_certificates(next)
+            .iter()
+            .filter(|root| !previous_roots.contains(root))
+            .count();
+        if added_roots > 0 {
+            return Err(format!(
+                "Addon update adds {added_roots} network root certificate(s) and requires reinstall approval"
+            ));
+        }
 
         let previous_permissions = Self::manifest_permission_keys(previous);
         let next_permissions = Self::manifest_permission_keys(next);

@@ -87,6 +87,22 @@ pub fn parse_root_certificates(pems: &[String]) -> Result<Vec<reqwest::Certifica
         .collect()
 }
 
+/// Checks a manifest's `network.rootCertificates` before the manifest is
+/// accepted. PEM parsing does not decode the certificate inside, so the roots
+/// are also loaded into a trust store: a declared root the store rejects would
+/// otherwise make every brokered request of the addon fail.
+pub fn validate_root_certificates(pems: &[String]) -> Result<(), String> {
+    let certificates = parse_root_certificates(pems)?;
+    if certificates.is_empty() {
+        return Ok(());
+    }
+    wealthfolio_http::client_builder()
+        .tls_certs_merge(certificates)
+        .build()
+        .map(drop)
+        .map_err(|_| "Addon network root certificate is not a valid certificate".to_string())
+}
+
 pub async fn perform_addon_network_request(
     addon_id: &str,
     allowed_hosts: &[String],
@@ -392,6 +408,11 @@ dCFU/aP2QwCZmoECIEg4JNe6ZIHI4S8NzADXB90/rOVcwytZRB4fWXdCLHlL
 -----END CERTIFICATE-----
 ";
 
+/// Valid PEM armor around bytes that are not a certificate.
+#[cfg(test)]
+pub(crate) const MALFORMED_CERTIFICATE_PEM: &str =
+    "-----BEGIN CERTIFICATE-----\nAAAA\n-----END CERTIFICATE-----\n";
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -580,7 +601,22 @@ mod tests {
         build(TEST_ROOT_CA_PEM).unwrap();
         // Valid PEM armor around a malformed certificate passes parsing; the
         // client's trust store rejects it, so declared roots are installed.
-        assert!(build("-----BEGIN CERTIFICATE-----\nAAAA\n-----END CERTIFICATE-----\n").is_err());
+        assert!(build(MALFORMED_CERTIFICATE_PEM).is_err());
+    }
+
+    #[test]
+    fn validation_rejects_a_certificate_the_trust_store_refuses() {
+        validate_root_certificates(&[]).unwrap();
+        validate_root_certificates(&[TEST_ROOT_CA_PEM.into()]).unwrap();
+        assert_eq!(
+            validate_root_certificates(&[MALFORMED_CERTIFICATE_PEM.into()]).unwrap_err(),
+            "Addon network root certificate is not a valid certificate"
+        );
+        assert!(validate_root_certificates(&[
+            TEST_ROOT_CA_PEM.into(),
+            MALFORMED_CERTIFICATE_PEM.into()
+        ])
+        .is_err());
     }
 
     #[test]

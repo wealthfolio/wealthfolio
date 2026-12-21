@@ -1822,10 +1822,12 @@ and can change these approvals later in the addon settings.
 Requests trust the bundled Mozilla root certificates. When a service's
 certificate chains to a root outside that set, declare the root in
 `network.rootCertificates`: one PEM certificate per entry, at most 8, each up to
-16 KiB. The host refuses a manifest whose entries are not single PEM
+16 KiB. The host refuses a manifest whose entries are not single, valid PEM
 certificates. Declared roots are added to the bundled ones for this addon's
 requests only; hostname and chain checks still apply, and other addons and the
-app do not trust them.
+app do not trust them. An update that adds a root the installed version does not
+declare is refused and needs a reinstall, as an update that adds permissions
+does.
 
 ```json
 {
