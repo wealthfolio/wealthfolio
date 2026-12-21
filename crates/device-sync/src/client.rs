@@ -14,14 +14,19 @@ use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 use std::io::Write;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{LazyLock, OnceLock};
+use std::sync::{Arc, LazyLock, OnceLock};
 use std::time::Duration;
 use tokio::sync::Mutex;
 use tokio::time::sleep;
 use uuid::Uuid;
+use wealthfolio_core::secrets::SecretStore;
 
 use crate::error::{DeviceSyncError, Result};
 use crate::limits::{MAX_DECODED_EVENT_SEGMENT_BYTES, MAX_ENCRYPTED_EVENT_SEGMENT_BYTES};
+use crate::signing::{
+    load_device_signing_key, sign_http_request, DeviceSigningKeyPair, DEVICE_CONTENT_DIGEST_HEADER,
+    DEVICE_SIG_HEADER, DEVICE_SIG_INPUT_HEADER,
+};
 use crate::types::*;
 
 /// Default timeout for API requests.
@@ -279,6 +284,24 @@ fn transport_error_kind(error: &reqwest::Error) -> &'static str {
     }
 }
 
+/// Source of the per-device Ed25519 signing key used for RFC 9421-aligned HTTP request proofs.
+#[derive(Clone)]
+enum SigningKeySource {
+    None,
+    Static(Arc<DeviceSigningKeyPair>),
+    SecretStore(Arc<dyn SecretStore>),
+}
+
+impl std::fmt::Debug for SigningKeySource {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::None => f.write_str("None"),
+            Self::Static(kp) => f.debug_tuple("Static").field(kp).finish(),
+            Self::SecretStore(_) => f.write_str("SecretStore([dynamic])"),
+        }
+    }
+}
+
 /// Client for the Wealthfolio device sync cloud API.
 ///
 /// This client handles all communication with the cloud service for device
@@ -287,6 +310,7 @@ fn transport_error_kind(error: &reqwest::Error) -> &'static str {
 pub struct DeviceSyncClient {
     client: reqwest::Client,
     base_url: String,
+    signing_source: SigningKeySource,
 }
 
 impl DeviceSyncClient {
@@ -390,7 +414,71 @@ impl DeviceSyncClient {
         Self {
             client: API_CLIENT.clone(),
             base_url: base_url.trim_end_matches('/').to_string(),
+            signing_source: SigningKeySource::None,
         }
+    }
+
+    /// Attach a `SecretStore` so every device-scoped Cloud request (`x-wf-device-id`)
+    /// is automatically signed with the device's Ed25519 signing key when present.
+    pub fn with_secret_store(mut self, store: Arc<dyn SecretStore>) -> Self {
+        self.signing_source = SigningKeySource::SecretStore(store);
+        self
+    }
+
+    /// Attach an explicit Ed25519 signing keypair (useful for tests or pre-loaded runtimes).
+    pub fn with_signing_key(mut self, keypair: DeviceSigningKeyPair) -> Self {
+        self.signing_source = SigningKeySource::Static(Arc::new(keypair));
+        self
+    }
+
+    fn resolve_signing_key(&self) -> Result<Option<DeviceSigningKeyPair>> {
+        match &self.signing_source {
+            SigningKeySource::None => Ok(None),
+            SigningKeySource::Static(kp) => Ok(Some((**kp).clone())),
+            SigningKeySource::SecretStore(store) => load_device_signing_key(store.as_ref())
+                .map_err(|err| {
+                    if err.starts_with("SECRET_STORE_") {
+                        DeviceSyncError::secret_store(err)
+                    } else {
+                        DeviceSyncError::auth(err)
+                    }
+                }),
+        }
+    }
+
+    fn attach_device_signature(
+        &self,
+        headers: &mut HeaderMap,
+        method: &Method,
+        url: &str,
+        device_id: Option<&str>,
+        body: &[u8],
+    ) -> Result<()> {
+        let Some(device_id) = device_id else {
+            return Ok(());
+        };
+        let Some(keypair) = self.resolve_signing_key()? else {
+            return Ok(());
+        };
+        let parsed_url = reqwest::Url::parse(url)
+            .map_err(|e| DeviceSyncError::invalid_request(format!("Invalid request URL: {e}")))?;
+        let signed = sign_http_request(&keypair, method.as_str(), &parsed_url, device_id, body);
+        headers.insert(
+            DEVICE_CONTENT_DIGEST_HEADER,
+            HeaderValue::from_str(&signed.content_digest)
+                .map_err(|_| DeviceSyncError::auth("Invalid content digest header"))?,
+        );
+        headers.insert(
+            DEVICE_SIG_INPUT_HEADER,
+            HeaderValue::from_str(&signed.sig_input)
+                .map_err(|_| DeviceSyncError::auth("Invalid signature input header"))?,
+        );
+        headers.insert(
+            DEVICE_SIG_HEADER,
+            HeaderValue::from_str(&signed.sig)
+                .map_err(|_| DeviceSyncError::auth("Invalid signature header"))?,
+        );
+        Ok(())
     }
 
     /// Create headers for an API request with optional device ID.
@@ -441,7 +529,8 @@ impl DeviceSyncClient {
     ) -> Result<T> {
         let context = CloudRequestContext::new(method.as_str(), path.clone(), device_id);
         let url = format!("{}{}", self.base_url, path);
-        let headers = self.headers_with_device(token, device_id, &context)?;
+        let mut headers = self.headers_with_device(token, device_id, &context)?;
+        self.attach_device_signature(&mut headers, &method, &url, device_id, &[])?;
         let response = self
             .send_request(&context, self.client.request(method, &url).headers(headers))
             .await?;
@@ -456,16 +545,37 @@ impl DeviceSyncClient {
         device_id: Option<&str>,
         body: &B,
     ) -> Result<T> {
+        self.send_json_body_with_headers(method, path, token, device_id, body, &[])
+            .await
+    }
+
+    pub(crate) async fn send_json_body_with_headers<T: DeserializeOwned, B: Serialize + ?Sized>(
+        &self,
+        method: Method,
+        path: String,
+        token: &str,
+        device_id: Option<&str>,
+        body: &B,
+        extra_headers: &[(&'static str, String)],
+    ) -> Result<T> {
         let context = CloudRequestContext::new(method.as_str(), path.clone(), device_id);
         let url = format!("{}{}", self.base_url, path);
-        let headers = self.headers_with_device(token, device_id, &context)?;
+        let body_bytes = serde_json::to_vec(body)?;
+        let mut headers = self.headers_with_device(token, device_id, &context)?;
+        for (name, value) in extra_headers {
+            let header_value = HeaderValue::from_str(value).map_err(|_| {
+                DeviceSyncError::invalid_request(format!("Invalid {name} header value"))
+            })?;
+            headers.insert(*name, header_value);
+        }
+        self.attach_device_signature(&mut headers, &method, &url, device_id, &body_bytes)?;
         let response = self
             .send_request(
                 &context,
                 self.client
                     .request(method, &url)
                     .headers(headers)
-                    .json(body),
+                    .body(body_bytes),
             )
             .await?;
         Self::parse_response(response, &context).await
@@ -665,6 +775,45 @@ impl DeviceSyncClient {
         .await
     }
 
+    /// Request a single-use challenge to bind an Ed25519 signing key to a trusted legacy device.
+    ///
+    /// POST /api/v1/sync/team/devices/{deviceId}/signing-key/challenge
+    pub async fn request_signing_key_challenge(
+        &self,
+        token: &str,
+        device_id: &str,
+    ) -> Result<SigningKeyChallengeResponse> {
+        self.send_json_no_body(
+            Method::POST,
+            format!(
+                "/api/v1/sync/team/devices/{}/signing-key/challenge",
+                device_id
+            ),
+            token,
+            Some(device_id),
+        )
+        .await
+    }
+
+    /// Bind an Ed25519 signing public key to an already-trusted legacy device.
+    ///
+    /// POST /api/v1/sync/team/devices/{deviceId}/signing-key/bind
+    pub async fn bind_signing_key(
+        &self,
+        token: &str,
+        device_id: &str,
+        req: BindSigningKeyRequest,
+    ) -> Result<BindSigningKeyResponse> {
+        self.send_json_body(
+            Method::POST,
+            format!("/api/v1/sync/team/devices/{}/signing-key/bind", device_id),
+            token,
+            Some(device_id),
+            &req,
+        )
+        .await
+    }
+
     // ─────────────────────────────────────────────────────────────────────────
     // Team Keys (E2EE)
     // ─────────────────────────────────────────────────────────────────────────
@@ -738,6 +887,24 @@ impl DeviceSyncClient {
         .await
     }
 
+    /// Reset synced portfolio stream data while preserving device trust, signing keys,
+    /// E2EE root key epoch, and cloud backup envelopes.
+    ///
+    /// POST /api/v1/sync/team/keys/reset-portfolio
+    pub async fn reset_portfolio_sync_data(
+        &self,
+        token: &str,
+        device_id: &str,
+    ) -> Result<ResetPortfolioSyncResponse> {
+        self.send_json_no_body(
+            Method::POST,
+            "/api/v1/sync/team/keys/reset-portfolio".to_string(),
+            token,
+            Some(device_id),
+        )
+        .await
+    }
+
     // ─────────────────────────────────────────────────────────────────────────
     // Sync Events + Snapshots
     // ─────────────────────────────────────────────────────────────────────────
@@ -751,12 +918,30 @@ impl DeviceSyncClient {
         device_id: &str,
         req: SyncPushRequest,
     ) -> Result<SyncPushResponse> {
-        self.send_json_body(
+        self.push_events_with_generation(token, device_id, req, None)
+            .await
+    }
+
+    /// Push local outbox events with optional `x-wf-portfolio-generation` fencing header.
+    ///
+    /// POST /api/v1/sync/events/push
+    pub async fn push_events_with_generation(
+        &self,
+        token: &str,
+        device_id: &str,
+        req: SyncPushRequest,
+        generation: Option<i32>,
+    ) -> Result<SyncPushResponse> {
+        let extra = generation
+            .map(|g| vec![("x-wf-portfolio-generation", g.to_string())])
+            .unwrap_or_default();
+        self.send_json_body_with_headers(
             Method::POST,
             "/api/v1/sync/events/push".to_string(),
             token,
             Some(device_id),
             &req,
+            &extra,
         )
         .await
     }
@@ -805,9 +990,35 @@ impl DeviceSyncClient {
         device_id: &str,
         since: Option<i64>,
     ) -> Result<ReconcileReadyStateResponse> {
-        let path = match since {
-            Some(cursor) => format!("/api/v1/sync/events/reconcile-ready-state?since={cursor}"),
-            None => "/api/v1/sync/events/reconcile-ready-state".to_string(),
+        self.get_reconcile_ready_state_with_generation(token, device_id, since, None)
+            .await
+    }
+
+    /// Get the reconcile-ready-state for this device, declaring optional local cursor and
+    /// local portfolio generation so Cloud can detect cross-generation peer resets.
+    ///
+    /// GET /api/v1/sync/events/reconcile-ready-state[?since={cursor}&generation={gen}]
+    pub async fn get_reconcile_ready_state_with_generation(
+        &self,
+        token: &str,
+        device_id: &str,
+        since: Option<i64>,
+        generation: Option<i32>,
+    ) -> Result<ReconcileReadyStateResponse> {
+        let mut query = Vec::new();
+        if let Some(cursor) = since {
+            query.push(format!("since={cursor}"));
+        }
+        if let Some(gen_val) = generation {
+            query.push(format!("generation={gen_val}"));
+        }
+        let path = if query.is_empty() {
+            "/api/v1/sync/events/reconcile-ready-state".to_string()
+        } else {
+            format!(
+                "/api/v1/sync/events/reconcile-ready-state?{}",
+                query.join("&")
+            )
         };
         self.send_json_no_body(Method::GET, path, token, Some(device_id))
             .await
@@ -904,12 +1115,17 @@ impl DeviceSyncClient {
         device_id: &str,
         req: SyncPushRequest,
         stream_ids: Option<(&str, &str)>,
+        generation: Option<i32>,
     ) -> Result<SyncPushResponse> {
         let Some((team_id, user_id)) = stream_ids else {
-            return self.push_events(token, device_id, req).await;
+            return self
+                .push_events_with_generation(token, device_id, req, generation)
+                .await;
         };
         let Ok(transport) = ConnectTransferTransport::configured_for_event_segments() else {
-            return self.push_events(token, device_id, req).await;
+            return self
+                .push_events_with_generation(token, device_id, req, generation)
+                .await;
         };
 
         let envelope = SegmentEnvelopeV1 {
@@ -968,6 +1184,7 @@ impl DeviceSyncClient {
                     payload_key_version: event.payload_key_version,
                 })
                 .collect(),
+            generation,
         };
 
         match self
@@ -1009,7 +1226,8 @@ impl DeviceSyncClient {
                     "[DeviceSync] Direct-R2 prepare-push unavailable (status {:?}); falling back to legacy push",
                     err.status_code()
                 );
-                self.push_events(token, device_id, req).await
+                self.push_events_with_generation(token, device_id, req, generation)
+                    .await
             }
             Err(err) => Err(err),
         }
@@ -1052,6 +1270,7 @@ impl DeviceSyncClient {
                 events: Vec::new(),
                 gc_watermark: Some(manifest.gc_watermark),
                 latest_snapshot_seq: manifest.latest_snapshot.as_ref().map(|s| s.oplog_seq),
+                generation: Some(manifest.generation),
             });
         }
 
@@ -1170,6 +1389,7 @@ impl DeviceSyncClient {
             events,
             gc_watermark: Some(manifest.gc_watermark),
             latest_snapshot_seq: manifest.latest_snapshot.as_ref().map(|s| s.oplog_seq),
+            generation: Some(manifest.generation),
         })
     }
 
@@ -1281,7 +1501,12 @@ impl DeviceSyncClient {
             .base_seq
             .filter(|seq| *seq >= 0)
             .ok_or_else(|| DeviceSyncError::invalid_request("Snapshot cursor unavailable"))?;
-        let input = serde_json::json!({ "event_id": headers.event_id, "snapshot_seq": snapshot_seq, "schema_version": headers.schema_version, "size_bytes": headers.size_bytes, "checksum": headers.checksum, "metadata_payload": headers.metadata_payload, "payload_key_version": headers.payload_key_version });
+        let mut input = serde_json::json!({ "event_id": headers.event_id, "snapshot_seq": snapshot_seq, "schema_version": headers.schema_version, "size_bytes": headers.size_bytes, "checksum": headers.checksum, "metadata_payload": headers.metadata_payload, "payload_key_version": headers.payload_key_version });
+        if let Some(generation) = headers.generation {
+            if let Some(obj) = input.as_object_mut() {
+                obj.insert("generation".to_string(), serde_json::json!(generation));
+            }
+        }
         let mut attempt = 0usize;
         let prepared: Prepared = loop {
             check_cancel()?;
@@ -1308,6 +1533,7 @@ impl DeviceSyncClient {
                             ..
                         } => is_retryable_snapshot_error(*status, Some(code), Some(message)),
                         DeviceSyncError::Http(error) => is_retryable_transport_error(error),
+                        DeviceSyncError::SecretStore(_) => true,
                         _ => false,
                     };
                     if !retryable || attempt >= SNAPSHOT_UPLOAD_MAX_ATTEMPTS {
@@ -1815,6 +2041,7 @@ mod tests {
             metadata_payload: "meta".to_string(),
             payload_key_version: 1,
             base_seq: Some(0),
+            generation: None,
         }
     }
 
@@ -2125,6 +2352,7 @@ mod tests {
                 .build()
                 .unwrap(),
             base_url: base_url.to_string(),
+            signing_source: SigningKeySource::None,
         }
     }
 
@@ -2269,6 +2497,7 @@ mod tests {
                     encrypted_key_bundle: "opaque".into(),
                     sas_proof: serde_json::json!({}),
                     signature: "signature".into(),
+                    payload_type: None,
                 },
             )
             .await
@@ -2712,5 +2941,181 @@ mod tests {
         assert_eq!(requests.len(), 1);
 
         server.abort();
+    }
+
+    #[tokio::test]
+    async fn signed_client_attaches_verifiable_ed25519_headers_on_device_requests() {
+        let kp = DeviceSigningKeyPair::generate();
+        let pub_b64 = kp.public_key_b64();
+        let device_id = "11111111-1111-4111-8111-111111111111";
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+        let addr = listener.local_addr().expect("addr");
+        let seen = Arc::new(TokioMutex::new(Vec::<(
+            String,
+            String,
+            HashMap<String, String>,
+            Vec<u8>,
+        )>::new()));
+        let seen_clone = Arc::clone(&seen);
+
+        let server = tokio::spawn(async move {
+            for idx in 0..5 {
+                let Ok((mut stream, _)) = listener.accept().await else {
+                    break;
+                };
+                let mut buf = Vec::new();
+                let mut chunk = [0u8; 4096];
+                let header_end = loop {
+                    let n = stream.read(&mut chunk).await.unwrap_or(0);
+                    if n == 0 {
+                        break None;
+                    }
+                    buf.extend_from_slice(&chunk[..n]);
+                    if let Some(pos) = header_end_offset(&buf) {
+                        break Some(pos);
+                    }
+                };
+                let Some(header_end) = header_end else {
+                    continue;
+                };
+                let head = String::from_utf8_lossy(&buf[..header_end]).to_string();
+                let mut lines = head.lines();
+                let req_line = lines.next().unwrap_or_default().to_string();
+                let mut parts = req_line.split_whitespace();
+                let method = parts.next().unwrap_or_default().to_string();
+                let target = parts.next().unwrap_or_default().to_string();
+                let mut headers = HashMap::new();
+                for line in lines {
+                    if let Some((k, v)) = line.split_once(':') {
+                        headers.insert(k.trim().to_ascii_lowercase(), v.trim().to_string());
+                    }
+                }
+                let content_len = headers
+                    .get("content-length")
+                    .and_then(|v| v.parse::<usize>().ok())
+                    .unwrap_or(0);
+                let mut body = buf[header_end + 4..].to_vec();
+                while body.len() < content_len {
+                    let n = stream.read(&mut chunk).await.unwrap_or(0);
+                    if n == 0 {
+                        break;
+                    }
+                    body.extend_from_slice(&chunk[..n]);
+                }
+                body.truncate(content_len);
+                seen_clone
+                    .lock()
+                    .await
+                    .push((method, target, headers, body));
+
+                let resp_body = match idx {
+                    0 => r#"{"cursor":10}"#,
+                    1 => r#"{"success":true,"portfolio_generation":2,"e2ee_key_version":1}"#,
+                    2 => r#"{"action":"NOOP","cursor":10,"generation":2}"#,
+                    3 => r#"{"accepted":[],"duplicate":[],"server_cursor":10}"#,
+                    _ => r#"[]"#,
+                };
+                let resp = format!(
+                    "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{}",
+                    resp_body.len(),
+                    resp_body
+                );
+                let _ = stream.write_all(resp.as_bytes()).await;
+            }
+        });
+
+        let client = DeviceSyncClient::new(&format!("http://{addr}")).with_signing_key(kp);
+        let cursor = client
+            .get_events_cursor("tok", device_id)
+            .await
+            .expect("get_events_cursor");
+        assert_eq!(cursor.cursor, 10);
+
+        let reset = client
+            .reset_portfolio_sync_data("tok", device_id)
+            .await
+            .expect("reset_portfolio_sync_data");
+        assert!(reset.success);
+        assert_eq!(reset.portfolio_generation, 2);
+        assert_eq!(reset.e2ee_key_version, 1);
+
+        let reconcile = client
+            .get_reconcile_ready_state_with_generation("tok", device_id, Some(10), Some(2))
+            .await
+            .expect("reconcile with generation");
+        assert_eq!(reconcile.generation, Some(2));
+
+        let push = client
+            .push_events_with_generation(
+                "tok",
+                device_id,
+                SyncPushRequest { events: vec![] },
+                Some(2),
+            )
+            .await
+            .expect("legacy push with generation header");
+        assert_eq!(push.server_cursor, 10);
+
+        // User-scoped list_devices has no x-wf-device-id and must NOT attach device signature headers.
+        let devices = client
+            .list_devices("tok", Some("my"))
+            .await
+            .expect("list_devices");
+        assert!(devices.is_empty());
+
+        let captured = seen.lock().await;
+        assert_eq!(captured.len(), 5);
+        assert_eq!(captured[0].0, "GET");
+        assert_eq!(captured[0].1, "/api/v1/sync/events/cursor");
+        assert_eq!(captured[1].0, "POST");
+        assert_eq!(captured[1].1, "/api/v1/sync/team/keys/reset-portfolio");
+        assert_eq!(captured[2].0, "GET");
+        assert_eq!(
+            captured[2].1,
+            "/api/v1/sync/events/reconcile-ready-state?since=10&generation=2"
+        );
+        assert_eq!(captured[3].0, "POST");
+        assert_eq!(captured[3].1, "/api/v1/sync/events/push");
+        assert_eq!(
+            captured[3]
+                .2
+                .get("x-wf-portfolio-generation")
+                .map(String::as_str),
+            Some("2")
+        );
+        assert_eq!(captured[4].0, "GET");
+        assert_eq!(captured[4].1, "/api/v1/sync/team/devices?scope=my");
+
+        for (method, target, headers, body) in &captured[..4] {
+            let digest = headers
+                .get(DEVICE_CONTENT_DIGEST_HEADER)
+                .expect("content digest header");
+            let sig_input = headers
+                .get(DEVICE_SIG_INPUT_HEADER)
+                .expect("sig input header");
+            let sig = headers.get(DEVICE_SIG_HEADER).expect("sig header");
+
+            assert_eq!(digest, &crate::signing::compute_content_digest_header(body));
+            let sig_params = sig_input.strip_prefix("sig1=").expect("sig1 prefix");
+            let sig_b64 = sig
+                .strip_prefix("sig1=:")
+                .and_then(|s| s.strip_suffix(':'))
+                .expect("sig1=:...:");
+            let (path, query) = match target.split_once('?') {
+                Some((p, q)) => (p, format!("?{q}")),
+                None => (target.as_str(), "?".to_string()),
+            };
+            let base = crate::signing::build_request_signature_base(
+                method, path, &query, device_id, digest, sig_params,
+            );
+            crate::signing::verify_ed25519_signature(&pub_b64, &base, sig_b64)
+                .expect("valid Ed25519 request signature");
+        }
+
+        assert!(!captured[4].2.contains_key(DEVICE_SIG_HEADER));
+        assert!(!captured[4].2.contains_key(DEVICE_SIG_INPUT_HEADER));
+
+        server.await.expect("mock server");
     }
 }

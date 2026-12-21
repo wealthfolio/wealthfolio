@@ -715,7 +715,11 @@
     "ofxNotAStatement": "このファイルはOFX明細書ではありません。銀行から再度ダウンロードするか、代わりにCSVファイルをエクスポートしてください。",
     "ofxInvestmentStatement": "このOFXファイルには投資口座の明細書が含まれています。現在、OFXからインポートできるのは銀行口座とクレジットカードの明細書のみです。代わりに口座の取引履歴をCSVでエクスポートしてください。",
     "ofxNoStatement": "このOFXファイルには、インポートできる銀行口座やクレジットカードの明細書がありません。",
-    "ofxNoTransactions": "このOFX明細書には取引がありません。"
+    "ofxNoTransactions": "このOFX明細書には取引がありません。",
+    "recentAuthRequired": "このセキュリティ更新を完了するには、もう一度サインインしてください。",
+    "signingKeyAlreadyBound": "このデバイスにはすでに署名キーが紐付けられています。",
+    "signingKeyInvalid": "デバイス署名キーの検証に失敗しました。",
+    "pairingSignatureInvalid": "ペアリング署名の検証に失敗しました。もう一度ペアリングを開始してください。"
   },
   "image": {
     "title_asset": "資産のロゴ",

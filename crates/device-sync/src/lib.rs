@@ -43,6 +43,7 @@ mod error;
 pub mod event_envelope;
 pub mod limits;
 pub mod pairing;
+pub mod signing;
 pub mod snapshot;
 mod time;
 pub mod transfer;

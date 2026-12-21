@@ -726,7 +726,11 @@
     "ofxNotAStatement": "This file isn't an OFX statement. Download it again from your bank, or export a CSV file instead.",
     "ofxInvestmentStatement": "This OFX file contains an investment statement. Only bank and credit card statements can be imported from OFX for now; export the account's activity as CSV instead.",
     "ofxNoStatement": "This OFX file has no bank or credit card statement to import.",
-    "ofxNoTransactions": "This OFX statement has no transactions."
+    "ofxNoTransactions": "This OFX statement has no transactions.",
+    "recentAuthRequired": "Sign in again to complete this security update.",
+    "signingKeyAlreadyBound": "This device already has a signing key bound.",
+    "signingKeyInvalid": "Device signing key verification failed.",
+    "pairingSignatureInvalid": "Pairing signature verification failed. Start pairing again."
   },
   "image": {
     "title_asset": "Asset logo",

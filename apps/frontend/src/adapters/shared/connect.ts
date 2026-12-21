@@ -1,9 +1,11 @@
 // Broker / Connect Commands
 import type {
+  BindSigningKeyResponse,
   ClaimedPairingSession,
   Device,
   PolledPairingKeys,
   PolledPairingSession,
+  ResetPortfolioSyncResponse,
   ResetTeamSyncResponse,
   StartedPairingSession,
   SuccessResponse,
@@ -182,6 +184,14 @@ export const revokeDevice = async (deviceId: string): Promise<SuccessResponse> =
 
 export const resetTeamSync = async (reason?: string): Promise<ResetTeamSyncResponse> => {
   return invoke<ResetTeamSyncResponse>("reset_team_sync", { reason });
+};
+
+export const resetPortfolioSyncData = async (): Promise<ResetPortfolioSyncResponse> => {
+  return invoke<ResetPortfolioSyncResponse>("reset_portfolio_sync_data");
+};
+
+export const bindDeviceSigningKey = async (): Promise<BindSigningKeyResponse> => {
+  return invoke<BindSigningKeyResponse>("bind_device_signing_key");
 };
 
 // Scoped Rust-owned Pairing Commands

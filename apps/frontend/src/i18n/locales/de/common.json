@@ -726,7 +726,11 @@
     "ofxNotAStatement": "Diese Datei ist kein OFX-Auszug. Laden Sie sie erneut bei Ihrer Bank herunter oder exportieren Sie stattdessen eine CSV-Datei.",
     "ofxInvestmentStatement": "Diese OFX-Datei enthält einen Depotauszug. Derzeit können aus OFX nur Auszüge von Bank- und Kreditkartenkonten importiert werden; exportieren Sie die Kontoaktivitäten stattdessen als CSV.",
     "ofxNoStatement": "Diese OFX-Datei enthält keinen Auszug eines Bank- oder Kreditkartenkontos zum Importieren.",
-    "ofxNoTransactions": "Dieser OFX-Auszug enthält keine Transaktionen."
+    "ofxNoTransactions": "Dieser OFX-Auszug enthält keine Transaktionen.",
+    "recentAuthRequired": "Melde dich erneut an, um dieses Sicherheitsupdate abzuschließen.",
+    "signingKeyAlreadyBound": "Für dieses Gerät ist bereits ein Signaturschlüssel gebunden.",
+    "signingKeyInvalid": "Die Überprüfung des Gerätesignaturschlüssels ist fehlgeschlagen.",
+    "pairingSignatureInvalid": "Die Überprüfung der Kopplungssignatur ist fehlgeschlagen. Starte die Kopplung erneut."
   },
   "image": {
     "title_asset": "Logo der Anlage",

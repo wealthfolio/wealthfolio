@@ -335,8 +335,10 @@ export const COMMANDS: CommandMap = {
   update_device: { method: "PATCH", path: "/sync/device" },
   delete_device: { method: "DELETE", path: "/sync/device" },
   revoke_device: { method: "POST", path: "/sync/device" },
-  // Device Sync - Sync reset
+  // Device Sync - Sync reset & device signing key
   reset_team_sync: { method: "POST", path: "/sync/team/reset" },
+  reset_portfolio_sync_data: { method: "POST", path: "/sync/team/reset-portfolio" },
+  bind_device_signing_key: { method: "POST", path: "/sync/device/signing-key" },
   // Device Sync - Scoped Rust-owned pairing sessions
   start_pairing_session: { method: "POST", path: "/sync/pairing/start" },
   poll_pairing_session: { method: "POST", path: "/sync/pairing/poll" },
@@ -1965,6 +1967,8 @@ export const invoke = async <T>(command: string, payload?: Record<string, unknow
     }
     // Device Sync commands - Scoped Rust-owned pairing sessions
     case "device_sync_identity_status":
+    case "reset_portfolio_sync_data":
+    case "bind_device_signing_key":
     case "start_pairing_session": {
       break;
     }

@@ -35,6 +35,7 @@ hmac = "0.13"
 hkdf = "0.13"
 sha2 = "0.11"
 x25519-dalek = { version = "3", features = ["static_secrets"] }
+ed25519-dalek = { version = "3", features = ["zeroize"] }
 rand = "0.10"
 uuid = { version = "1", features = ["v4"] }
 
