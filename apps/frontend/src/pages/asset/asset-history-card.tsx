@@ -10,7 +10,7 @@ import { useBalancePrivacy } from "@/hooks/use-balance-privacy";
 import { useSyncMarketDataMutation } from "@/hooks/use-sync-market-data";
 import { QueryKeys } from "@/lib/query-keys";
 import { useSettingsContext } from "@/lib/settings-provider";
-import { ActivityDetails, DateRange, Quote, TimePeriod } from "@/lib/types";
+import { ActivityDetails, ActivityType, DateRange, Quote, TimePeriod } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { ActivityDateSheet } from "@/pages/activity/components/activity-date-sheet";
 import { useQuery } from "@tanstack/react-query";
@@ -84,6 +84,7 @@ const AssetHistoryCard: React.FC<AssetHistoryProps> = ({
     false,
   );
   const [selectedActivityDate, setSelectedActivityDate] = useState<string | null>(null);
+  const [selectedActivityIds, setSelectedActivityIds] = useState<string[]>([]);
   const [isActivitySheetOpen, setIsActivitySheetOpen] = useState(false);
 
   const handleRefreshQuotes = useCallback(() => {
@@ -146,11 +147,9 @@ const AssetHistoryCard: React.FC<AssetHistoryProps> = ({
     [filteredData, showActivityMarkers, markerActivities, appTimezone],
   );
   const selectedDateActivities = useMemo(() => {
-    if (!selectedActivityDate) return [];
-    return markerActivities.filter(
-      (activity) => activityDateKey(activity, appTimezone) === selectedActivityDate,
-    );
-  }, [selectedActivityDate, markerActivities, appTimezone]);
+    const ids = new Set(selectedActivityIds);
+    return markerActivities.filter((activity) => ids.has(activity.id));
+  }, [selectedActivityIds, markerActivities]);
 
   const { ganAmount, percentage, calculatedAt } = useMemo(() => {
     const lastFilteredDate = filteredData.at(-1)?.timestamp;
@@ -296,9 +295,12 @@ const AssetHistoryCard: React.FC<AssetHistoryProps> = ({
             activityMarkers={activityMarkers}
             averageCost={showActivityMarkers && !isBalanceHidden ? averageCost : undefined}
             onActivityMarkerClick={(marker) => {
-              // The activities' day: a quote created by a trade can be dated the day before.
-              const [activity] = marker.point.activities ?? [];
-              setSelectedActivityDate(activity ? activityDateKey(activity, appTimezone) : null);
+              // The chart keeps one marker per point, so open every activity on it.
+              const activities = marker.point.activities ?? [];
+              setSelectedActivityIds(activities.map(({ id }) => id));
+              setSelectedActivityDate(
+                activities[0] ? activityDateKey(activities[0], appTimezone) : null,
+              );
               setIsActivitySheetOpen(true);
             }}
           />
@@ -397,18 +399,23 @@ function buildChartActivityData(
     return { chartData: data, activityMarkers: [] };
   }
 
-  const quoteDays = new Set(data.map(dateKey));
-  const quoteDayByInstant = new Map(
-    data.map((point) => [new Date(point.timestamp).getTime(), dateKey(point)]),
+  // A buy or sell of a manually priced asset creates a quote at the trade's own instant,
+  // stored as the only quote of its UTC day. Such a trade belongs on that quote.
+  const isTrade = (activity: ActivityDetails) =>
+    activity.activityType === ActivityType.BUY || activity.activityType === ActivityType.SELL;
+  const tradeInstants = new Set(
+    activities.filter(isTrade).map((activity) => new Date(activity.date).getTime()),
+  );
+  const tradeQuoteDays = new Set(
+    data.filter((point) => tradeInstants.has(new Date(point.timestamp).getTime())).map(dateKey),
   );
   const activitiesByDate = new Map<string, HistoryChartActivity[]>();
   for (const activity of activities) {
-    let key = activityDateKey(activity, timezone);
-    if (!quoteDays.has(key)) {
-      // Trades of a manually priced asset create a quote at the trade's own instant,
-      // which can be the day before in UTC.
-      key = quoteDayByInstant.get(new Date(activity.date).getTime()) ?? key;
-    }
+    const utcDay = activityDateKey(activity, "UTC");
+    const key =
+      isTrade(activity) && tradeQuoteDays.has(utcDay)
+        ? utcDay
+        : activityDateKey(activity, timezone);
     const chartActivity = {
       id: activity.id,
       variant: activityMarkerVariant(activity.activityType),
