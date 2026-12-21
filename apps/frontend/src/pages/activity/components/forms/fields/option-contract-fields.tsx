@@ -112,10 +112,10 @@ export function OptionContractFields<TFieldValues extends FieldValues = FieldVal
       setValue(exchangeMicName, searchResult.exchangeMic as any);
     }
 
-    // Set initial quoteCcy from search result
-    if (quoteCcyName && searchResult?.currency) {
+    // Replace the quote currency for this selection; the quote lookup may confirm it.
+    if (quoteCcyName) {
       // oxlint-disable-next-line typescript/no-explicit-any
-      setValue(quoteCcyName, searchResult.currency as any);
+      setValue(quoteCcyName, (searchResult?.currency?.trim() || undefined) as any);
     }
 
     // Track whether currency needs provider confirmation (used by OCC resolve effect)
