@@ -1045,16 +1045,18 @@ export function DeviceSyncSection() {
                               </>
                             )}
                           </Button>
-                          <Button
-                            variant="outline"
-                            size="sm"
-                            className="text-destructive hover:text-destructive"
-                            onClick={() => setShowResetPortfolioDialog(true)}
-                            disabled={isUploadingSnapshot || portfolioResetPhase !== "idle"}
-                          >
-                            <Icons.RefreshCw className="me-2 h-3.5 w-3.5" />
-                            {t("sync:troubleshooting.resetSyncStream")}
-                          </Button>
+                          {!needsBootstrap && !hasUnfinishedRestore && (
+                            <Button
+                              variant="outline"
+                              size="sm"
+                              className="text-destructive hover:text-destructive"
+                              onClick={() => setShowResetPortfolioDialog(true)}
+                              disabled={isUploadingSnapshot || portfolioResetPhase !== "idle"}
+                            >
+                              <Icons.RefreshCw className="me-2 h-3.5 w-3.5" />
+                              {t("sync:troubleshooting.resetSyncStream")}
+                            </Button>
+                          )}
                         </div>
                       </div>
                     )}

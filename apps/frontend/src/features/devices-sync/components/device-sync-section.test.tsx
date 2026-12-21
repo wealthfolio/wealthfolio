@@ -926,6 +926,26 @@ describe("DeviceSyncSection", () => {
     // Troubleshooting stays expanded so "Upload fresh copy" is immediately clickable.
     expect(screen.getByRole("button", { name: "Upload fresh copy" })).toBeInTheDocument();
   });
+
+  it("hides Reset sync stream while the device still needs bootstrap or has an unfinished restore", async () => {
+    const user = userEvent.setup();
+    hookMocks.useSyncStatus.mockReturnValue(
+      readyStatus({
+        engineStatus: {
+          lastCycleStatus: "wait_snapshot",
+          bootstrapRequired: true,
+          backgroundRunning: true,
+        },
+      }),
+    );
+
+    renderWithQueryClient(<DeviceSyncSection />);
+
+    await user.click(screen.getByRole("button", { name: "If sync can't be fixed" }));
+
+    expect(screen.getByRole("button", { name: "Copy sync report" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Reset sync stream" })).not.toBeInTheDocument();
+  });
 });
 
 function createActions(overrides?: Partial<SyncActionsMock>): SyncActionsMock {
