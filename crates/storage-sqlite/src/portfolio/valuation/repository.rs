@@ -396,11 +396,14 @@ impl ValuationRepository {
             .join(", ");
         // Borrowing counts only on days valued in full: an unavailable day may be missing
         // cash it could not convert. Like ValuationStatus::from_code, any code not known to
-        // be available reads as unavailable. The base status is the one every row has;
+        // be available reads as unavailable. SQLite's TRIM alone takes only spaces, so it is
+        // given every character str::trim removes. The base status is the one every row has;
         // value_status is set for foreign accounts only.
         let negative_condition = if cash_only {
             "CAST(cash_balance AS REAL) < 0 \
-             AND UPPER(TRIM(value_status_base, char(9, 10, 13, 32))) IN \
+             AND UPPER(TRIM(value_status_base, \
+             char(9, 10, 11, 12, 13, 32, 133, 160, 5760, 8192, 8193, 8194, 8195, 8196, 8197, \
+             8198, 8199, 8200, 8201, 8202, 8232, 8233, 8239, 8287, 12288))) IN \
              ('COMPLETE', 'PARTIAL_UNPRICED', 'PARTIAL_MISSING_QUOTE', 'PARTIAL_MISSING_VALUE')"
         } else {
             "CAST(cash_balance AS REAL) < 0 OR CAST(total_value AS REAL) < 0"
@@ -717,6 +720,8 @@ mod tests {
         let codes = [
             "COMPLETE",
             " complete\n",
+            "\u{000B}COMPLETE\u{000B}",
+            "\u{000C}\u{0085}\u{00A0}COMPLETE\u{2003}\u{3000}",
             "PARTIAL_UNPRICED",
             "partial_missing_quote",
             "PARTIAL_MISSING_VALUE",
@@ -728,7 +733,14 @@ mod tests {
             "SOMETHING_NEW",
             "",
         ];
-        for (index, code) in codes.iter().enumerate() {
+        // Every character str::trim removes, one by one.
+        let padded: Vec<String> = (0..=char::MAX as u32)
+            .filter_map(char::from_u32)
+            .filter(|c| c.is_whitespace())
+            .map(|c| format!("{c}COMPLETE{c}"))
+            .collect();
+        let codes = codes.into_iter().chain(padded.iter().map(String::as_str));
+        for (index, code) in codes.enumerate() {
             let account = format!("account-{index}");
             sql_query(format!(
                 "INSERT INTO accounts (id, name, account_type, currency, is_default, is_active, \
@@ -749,7 +761,7 @@ mod tests {
             sql_query(
                 "UPDATE daily_account_valuation SET value_status_base = ? WHERE account_id = ?",
             )
-            .bind::<Text, _>(*code)
+            .bind::<Text, _>(code)
             .bind::<Text, _>(&account)
             .execute(&mut conn)
             .unwrap();
