@@ -17,7 +17,7 @@
           "priceBased": "Performance basata sul prezzo",
           "fastSetup": "Configurazione rapida e leggera"
         },
-        "limit": "Limite: nessun TWR/IRR basato sulle transazioni.",
+        "limit": "Limite: i rendimenti derivano dalle tue istantanee, quindi non c'è il rendimento ponderato per il capitale (MWR).",
         "note": "Nota: richiede il mantenimento delle posizioni."
       },
       "transactions": {

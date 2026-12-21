@@ -162,6 +162,12 @@ pub trait BrokerSyncServiceTrait: Send + Sync {
     /// device sync carries it; Connect platforms stay per device.
     async fn create_platform(&self, name: &str) -> Result<Platform>;
 
+    /// Rename an institution the user created.
+    async fn rename_platform(&self, platform_id: &str, name: &str) -> Result<Platform>;
+
+    /// Delete an institution the user created; its accounts stay without one.
+    async fn delete_platform(&self, platform_id: &str) -> Result<()>;
+
     /// Get the stored activity sync state for an account, if any.
     fn get_activity_sync_state(&self, account_id: &str) -> Result<Option<BrokerSyncState>>;
 

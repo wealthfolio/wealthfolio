@@ -170,7 +170,7 @@ impl SyncCategory {
 // =============================================================================
 
 use super::constants::{
-    BACKFILL_SAFETY_MARGIN_DAYS, MIN_SYNC_LOOKBACK_DAYS, OVERLAP_DAYS, QUOTE_HISTORY_BUFFER_DAYS,
+    BACKFILL_TOLERANCE_DAYS, MIN_SYNC_LOOKBACK_DAYS, OVERLAP_DAYS, QUOTE_HISTORY_BUFFER_DAYS,
 };
 
 /// Inputs for sync planning, computed on-the-fly from operational tables.
@@ -193,6 +193,13 @@ pub struct SyncPlanningInputs {
     pub quote_max: Option<NaiveDate>,
 }
 
+/// Whether the earliest quote starts too late to cover an activity on `activity_date`.
+pub(super) fn needs_backfill(activity_date: NaiveDate, earliest_quote: NaiveDate) -> bool {
+    let latest_acceptable_start =
+        activity_date - Duration::days(QUOTE_HISTORY_BUFFER_DAYS - BACKFILL_TOLERANCE_DAYS);
+    earliest_quote > latest_acceptable_start
+}
+
 /// Determines the sync category based on explicit planning inputs.
 ///
 /// This is a pure function that takes all required inputs explicitly,
@@ -207,11 +214,9 @@ pub fn determine_sync_category(
         return SyncCategory::New;
     }
 
-    // Check if needs backfill (activity date - buffer - margin before earliest quote)
+    // Check if the earliest quote leaves a gap before the first activity
     if let (Some(activity_min), Some(quote_min)) = (inputs.activity_min, inputs.quote_min) {
-        let required_start =
-            activity_min - Duration::days(QUOTE_HISTORY_BUFFER_DAYS + BACKFILL_SAFETY_MARGIN_DAYS);
-        if required_start < quote_min {
+        if needs_backfill(activity_min, quote_min) {
             return SyncCategory::NeedsBackfill;
         }
     }
@@ -286,34 +291,21 @@ pub fn calculate_sync_window(
 
         SyncCategory::NeedsBackfill => {
             // Fill gap before earliest quote
-            // Use same buffer as detection to ensure we cover the required range
+            // Start where a first load would, which is earlier than detection requires, so a
+            // filled gap is not detected again
             let start = inputs
                 .activity_min
-                .map(|d| {
-                    d - Duration::days(QUOTE_HISTORY_BUFFER_DAYS + BACKFILL_SAFETY_MARGIN_DAYS)
-                })
+                .map(|d| d - Duration::days(QUOTE_HISTORY_BUFFER_DAYS))
                 .unwrap_or(today);
 
-            // End at quote_min - 1 to avoid refetching existing data
-            let initial_end = inputs
+            // End at quote_min - 1 to avoid refetching existing data. A detected gap is
+            // longer than BACKFILL_TOLERANCE_DAYS, so this never shrinks to a weekend.
+            let end = inputs
                 .quote_min
                 .map(|d| d - Duration::days(1))
                 .unwrap_or(today);
 
-            // Ensure minimum window size to avoid single-day fetch failures
-            // (e.g., weekends, holidays). Expand end forward if needed.
-            let window_size = (initial_end - start).num_days().max(0);
-            let end = if window_size < MIN_SYNC_LOOKBACK_DAYS {
-                start + Duration::days(MIN_SYNC_LOOKBACK_DAYS)
-            } else {
-                initial_end
-            };
-
-            if start > end {
-                None
-            } else {
-                Some((start, end))
-            }
+            Some((start, end))
         }
     }
 }
@@ -532,6 +524,9 @@ pub trait SyncStateStore: Send + Sync {
 
     /// Delete all sync states (used for reset).
     async fn delete_all(&self) -> Result<usize>;
+
+    /// Delete the sync states whose asset no longer exists, returning how many.
+    async fn delete_orphaned(&self) -> Result<usize>;
 
     /// Mark asset profile as enriched (sets profile_enriched_at timestamp).
     async fn mark_profile_enriched(&self, asset_id: &str) -> Result<()>;
@@ -752,81 +747,42 @@ mod tests {
     // =========================================================================
 
     #[test]
-    fn test_backfill_window_tiny_gap_expands_to_minimum() {
-        // Bug fix: 1-day gap (e.g., weekend) should expand to MIN_SYNC_LOOKBACK_DAYS
-        let today = Utc::now().date_naive();
+    fn test_backfill_detection_and_window() {
+        let today = NaiveDate::from_ymd_opt(2026, 2, 14).unwrap();
+        let activity = NaiveDate::from_ymd_opt(2025, 7, 4).unwrap();
+        let first_load_start = activity - Duration::days(45);
 
-        // Simulate: activity on Jan 7, quotes from Nov 17, required_start = Nov 16
-        // This creates a 1-day gap (Nov 16) which might be a weekend
-        let activity_min = today - Duration::days(22); // ~Jan 7 relative
-        let quote_min = today - Duration::days(73); // ~Nov 17 relative
-        let quote_max = today;
-
-        let inputs = create_inputs(
-            true,
-            None,
-            Some(activity_min),
-            Some(activity_min),
-            Some(quote_min),
-            Some(quote_max),
-        );
-
-        // Verify it's categorized as NeedsBackfill
-        let category = determine_sync_category(&inputs, 30, today);
-        assert_eq!(category, SyncCategory::NeedsBackfill);
-
-        // Calculate window
-        let window = calculate_sync_window(&category, &inputs, today);
-        assert!(window.is_some(), "Should return a valid window");
-
-        let (start, end) = window.unwrap();
-        let window_size = (end - start).num_days();
-
-        // Window should be at least MIN_SYNC_LOOKBACK_DAYS
-        assert!(
-            window_size >= MIN_SYNC_LOOKBACK_DAYS,
-            "Backfill window should be at least {} days, got {} days",
-            MIN_SYNC_LOOKBACK_DAYS,
-            window_size
-        );
-    }
-
-    #[test]
-    fn test_backfill_window_large_gap_unchanged() {
-        // Large gaps should not be affected by the minimum window expansion
-        let today = Utc::now().date_naive();
-
-        let activity_min = today - Duration::days(100);
-        let quote_min = today - Duration::days(30); // Large gap: ~70 days of backfill needed
-
-        let inputs = create_inputs(
-            true,
-            None,
-            Some(activity_min),
-            Some(activity_min),
-            Some(quote_min),
-            Some(today),
-        );
-
-        let category = determine_sync_category(&inputs, 30, today);
-        assert_eq!(category, SyncCategory::NeedsBackfill);
-
-        let window = calculate_sync_window(&category, &inputs, today);
-        assert!(window.is_some());
-
-        let (start, end) = window.unwrap();
-
-        // End should be quote_min - 1 (not expanded)
-        let expected_end = quote_min - Duration::days(1);
-        assert_eq!(
-            end, expected_end,
-            "Large backfill window should end at quote_min - 1"
-        );
-
-        // Start should be activity_min - buffer
-        let expected_start =
-            activity_min - Duration::days(QUOTE_HISTORY_BUFFER_DAYS + BACKFILL_SAFETY_MARGIN_DAYS);
-        assert_eq!(start, expected_start);
+        // (earliest quote's distance before the first activity, backfill expected)
+        for (days_before, expected) in [
+            (60, false),
+            (45, false), // first load landed on its first requested day
+            (42, false), // first load started on a weekend
+            (38, false),
+            (37, true),
+            (0, true),
+            (-400, true), // activity added long before the first one
+        ] {
+            let quote_min = activity - Duration::days(days_before);
+            let inputs = create_inputs(
+                true,
+                None,
+                Some(activity),
+                Some(today),
+                Some(quote_min),
+                Some(today),
+            );
+            let category = determine_sync_category(&inputs, 30, today);
+            assert_eq!(
+                category == SyncCategory::NeedsBackfill,
+                expected,
+                "earliest quote {days_before} days before the activity"
+            );
+            if expected {
+                let window = calculate_sync_window(&category, &inputs, today).unwrap();
+                assert_eq!(window, (first_load_start, quote_min - Duration::days(1)));
+                assert!((window.1 - window.0).num_days() >= MIN_SYNC_LOOKBACK_DAYS);
+            }
+        }
     }
 
     #[test]
@@ -863,122 +819,6 @@ mod tests {
             "expected start ({}) to be before quote_min/inception ({}) for repro",
             start,
             quote_min
-        );
-    }
-
-    #[test]
-    fn test_backfill_window_exactly_minimum_size() {
-        // Window exactly at MIN_SYNC_LOOKBACK_DAYS should not expand
-        let today = Utc::now().date_naive();
-
-        // Create inputs where gap is exactly MIN_SYNC_LOOKBACK_DAYS
-        let buffer = QUOTE_HISTORY_BUFFER_DAYS + BACKFILL_SAFETY_MARGIN_DAYS;
-        let activity_min = today - Duration::days(50);
-        // quote_min such that (quote_min - 1) - (activity_min - buffer) = MIN_SYNC_LOOKBACK_DAYS
-        // quote_min - 1 = activity_min - buffer + MIN_SYNC_LOOKBACK_DAYS
-        // quote_min = activity_min - buffer + MIN_SYNC_LOOKBACK_DAYS + 1
-        let quote_min =
-            activity_min - Duration::days(buffer) + Duration::days(MIN_SYNC_LOOKBACK_DAYS + 1);
-
-        let inputs = create_inputs(
-            true,
-            None,
-            Some(activity_min),
-            Some(activity_min),
-            Some(quote_min),
-            Some(today),
-        );
-
-        let category = determine_sync_category(&inputs, 30, today);
-        // This might be Active if quote coverage is sufficient, check either way
-        if category == SyncCategory::NeedsBackfill {
-            let window = calculate_sync_window(&category, &inputs, today);
-            assert!(window.is_some());
-
-            let (start, end) = window.unwrap();
-            let window_size = (end - start).num_days();
-
-            // Should be exactly MIN_SYNC_LOOKBACK_DAYS (no expansion needed)
-            assert_eq!(window_size, MIN_SYNC_LOOKBACK_DAYS);
-        }
-    }
-
-    #[test]
-    fn test_backfill_window_zero_day_gap() {
-        // Edge case: start == initial_end (0-day window)
-        let today = Utc::now().date_naive();
-
-        // Create a scenario where required_start == quote_min - 1
-        let buffer = QUOTE_HISTORY_BUFFER_DAYS + BACKFILL_SAFETY_MARGIN_DAYS;
-        let activity_min = today - Duration::days(30);
-        let required_start = activity_min - Duration::days(buffer);
-        // quote_min = required_start + 1, so initial_end = quote_min - 1 = required_start
-        let quote_min = required_start + Duration::days(1);
-
-        let inputs = create_inputs(
-            true,
-            None,
-            Some(activity_min),
-            Some(activity_min),
-            Some(quote_min),
-            Some(today),
-        );
-
-        let category = determine_sync_category(&inputs, 30, today);
-        assert_eq!(
-            category,
-            SyncCategory::NeedsBackfill,
-            "Should be NeedsBackfill when required_start < quote_min"
-        );
-
-        let window = calculate_sync_window(&category, &inputs, today);
-        assert!(
-            window.is_some(),
-            "Should return valid window even for 0-day gap"
-        );
-
-        let (start, end) = window.unwrap();
-        let window_size = (end - start).num_days();
-
-        assert!(
-            window_size >= MIN_SYNC_LOOKBACK_DAYS,
-            "0-day gap should expand to at least {} days, got {}",
-            MIN_SYNC_LOOKBACK_DAYS,
-            window_size
-        );
-    }
-
-    #[test]
-    fn test_backfill_window_expansion_overlaps_existing_quotes() {
-        // When expanding a tiny window, end may overlap with existing quotes
-        // This is acceptable - quotes will be upserted
-        let today = Utc::now().date_naive();
-
-        let activity_min = today - Duration::days(22);
-        let quote_min = today - Duration::days(73);
-        let quote_max = today;
-
-        let inputs = create_inputs(
-            true,
-            None,
-            Some(activity_min),
-            Some(activity_min),
-            Some(quote_min),
-            Some(quote_max),
-        );
-
-        let category = determine_sync_category(&inputs, 30, today);
-        assert_eq!(category, SyncCategory::NeedsBackfill);
-
-        let window = calculate_sync_window(&category, &inputs, today);
-        let (start, end) = window.unwrap();
-
-        // Expanded end may be >= quote_min (overlapping existing quotes)
-        // This is fine - just verify the window is valid
-        assert!(start <= end, "Start should be <= end");
-        assert!(
-            (end - start).num_days() >= MIN_SYNC_LOOKBACK_DAYS,
-            "Window should be at least MIN_SYNC_LOOKBACK_DAYS"
         );
     }
 

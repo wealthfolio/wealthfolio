@@ -40,7 +40,9 @@ pub mod crypto;
 pub mod engine;
 mod enroll_service;
 mod error;
+pub mod event_envelope;
 pub mod limits;
+pub mod pairing;
 pub mod snapshot;
 mod time;
 pub mod transfer;
@@ -48,9 +50,13 @@ mod types;
 
 pub use client::DeviceSyncClient;
 pub use enroll_service::{
-    DeviceEnrollService, EnableSyncResult, EnrollServiceError, SyncIdentity, SyncState,
-    SyncStateResult,
+    read_enrollment_binding, read_sync_identity_status, DeviceEnrollService, EnableSyncResult,
+    EnrollServiceError, EnrollmentBinding, EnrollmentClearGuard, SyncIdentity, SyncIdentityStatus,
+    SyncState, SyncStateResult,
 };
 pub use error::{ApiRetryClass, DeviceSyncError, Result};
+pub use pairing::{
+    ClaimedPairingSession, PolledPairingKeys, PolledPairingSession, StartedPairingSession,
+};
 pub use time::{normalize_sync_datetime, parse_sync_datetime_to_utc};
 pub use types::*;

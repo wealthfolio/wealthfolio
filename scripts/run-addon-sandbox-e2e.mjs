@@ -1,16 +1,12 @@
 import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { setTimeout as delay } from "node:timers/promises";
-import { stopServer } from "./e2e-server.mjs";
+import { cleanupOnSignals, spawnServer, stopServer } from "./e2e-server.mjs";
 
 const BASE_URL = process.env.WF_ADDON_SANDBOX_BASE_URL || "http://127.0.0.1:4174";
 
-function spawnCommand(command, args, options = {}) {
-  return spawn(command, args, { stdio: "inherit", ...options });
-}
-
 async function runCommand(command, args) {
-  const child = spawnCommand(command, args);
+  const child = spawn(command, args, { stdio: "inherit" });
   const [code] = await once(child, "exit");
   if (code !== 0) {
     throw new Error(`${command} ${args.join(" ")} exited with code ${code}`);
@@ -40,20 +36,23 @@ if (process.env.WF_ADDON_SANDBOX_SKIP_BUILD !== "true") {
 }
 
 const previewUrl = new URL(BASE_URL);
-const preview = spawnCommand("pnpm", [
-  "--filter",
-  "frontend",
-  "preview",
-  "--host",
-  previewUrl.hostname,
-  "--port",
-  previewUrl.port || "4174",
-  "--strictPort",
-]);
-
-const stopPreview = () => stopServer(preview, "SIGTERM");
+let preview;
+const stopPreview = async (signal = "SIGTERM") => {
+  if (preview) await stopServer(preview, signal);
+};
+cleanupOnSignals(stopPreview, ["SIGINT", "SIGTERM", "SIGHUP"]);
 
 try {
+  preview = spawnServer("pnpm", [
+    "--filter",
+    "frontend",
+    "preview",
+    "--host",
+    previewUrl.hostname,
+    "--port",
+    previewUrl.port || "4174",
+    "--strictPort",
+  ]);
   await waitForPreview(preview);
   await runCommand("pnpm", [
     "exec",

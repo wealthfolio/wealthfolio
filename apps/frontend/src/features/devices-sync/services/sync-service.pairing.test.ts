@@ -9,6 +9,7 @@ const adapterMocks = vi.hoisted(() => ({
     trace: vi.fn(),
   },
   getDeviceSyncState: vi.fn(),
+  getDeviceSyncIdentityStatus: vi.fn(),
   enableDeviceSync: vi.fn(),
   clearDeviceSyncData: vi.fn(),
   reinitializeDeviceSync: vi.fn(),
@@ -23,113 +24,108 @@ const adapterMocks = vi.hoisted(() => ({
   deleteDevice: vi.fn(),
   revokeDevice: vi.fn(),
   resetTeamSync: vi.fn(),
-  createPairing: vi.fn(),
-  getPairing: vi.fn(),
-  approvePairing: vi.fn(),
+  startPairingSession: vi.fn(),
+  pollPairingSession: vi.fn(),
+  cancelPairingSession: vi.fn(),
+  claimPairingSession: vi.fn(),
+  pollPairingKeys: vi.fn(),
   completePairingWithTransfer: vi.fn(),
-  cancelPairing: vi.fn(),
-  claimPairing: vi.fn(),
-  getPairingMessages: vi.fn(),
-}));
-
-const storageMocks = vi.hoisted(() => ({
-  getRootKey: vi.fn(),
-  getKeyVersion: vi.fn(),
-  setE2EECredentials: vi.fn(),
-  getDeviceId: vi.fn(),
-  clearRootKey: vi.fn(),
-  getIdentity: vi.fn(),
-  setIdentity: vi.fn(),
-  getServerKeyVersion: vi.fn(),
-  getDeviceSecretKey: vi.fn(),
-  getDevicePublicKey: vi.fn(),
-}));
-
-const cryptoMocks = vi.hoisted(() => ({
-  generatePairingCode: vi.fn(),
-  hashPairingCode: vi.fn(),
-  generateEphemeralKeypair: vi.fn(),
-  computeSharedSecret: vi.fn(),
-  deriveSessionKey: vi.fn(),
-  encrypt: vi.fn(),
-  decrypt: vi.fn(),
-  computeSAS: vi.fn(),
-  hmacSha256: vi.fn(),
+  getPairingSourceStatus: vi.fn(),
+  setDeviceSyncPaused: vi.fn(),
+  retryDeviceSyncUnresolved: vi.fn(),
+  dismissDeviceSyncUnresolved: vi.fn(),
+  getDeviceSyncReport: vi.fn(),
 }));
 
 vi.mock("@/adapters", () => adapterMocks);
-vi.mock("../storage/keyring", () => ({ syncStorage: storageMocks }));
-vi.mock("../crypto", () => cryptoMocks);
 
-import { SyncErrorCodes, type PairingSession } from "../types";
+import { SyncErrorCodes } from "../types";
 import { syncService } from "./sync-service";
 
-describe("syncService pairing", () => {
+describe("syncService pairing (Rust-owned secrets)", () => {
   beforeEach(() => {
     vi.clearAllMocks();
   });
 
-  it("completePairingWithTransfer encrypts key bundle and calls backend", async () => {
-    const session: PairingSession = {
-      pairingId: "pair_1",
-      code: "123456",
-      ephemeralSecretKey: "esk",
-      ephemeralPublicKey: "epk",
-      claimerPublicKey: "claimer_pub",
-      claimerDeviceId: "dev_2",
-      sessionKey: "session_key",
+  it("createPairingSession returns only sanitized display fields and an opaque handle", async () => {
+    adapterMocks.startPairingSession.mockResolvedValue({
+      handleId: "handle-1",
+      pairingId: "pair-1",
+      code: "ABC234",
       keyVersion: 7,
-      expiresAt: new Date(Date.now() + 60_000),
-      status: "claimed",
+      expiresAt: "2026-12-15T12:10:00Z",
       requireSas: true,
-    };
+    });
 
-    storageMocks.getRootKey.mockResolvedValue("root_key");
-    storageMocks.getKeyVersion.mockResolvedValue(7);
-    cryptoMocks.encrypt.mockResolvedValue("encrypted_bundle");
-    cryptoMocks.computeSAS.mockResolvedValue("sas");
-    cryptoMocks.hmacSha256.mockResolvedValue("signature");
+    const session = await syncService.createPairingSession();
+
+    expect(session.handleId).toBe("handle-1");
+    expect(session.pairingId).toBe("pair-1");
+    expect(session.code).toBe("ABC234");
+    expect(Object.keys(session)).not.toContain("ephemeralSecretKey");
+    expect(Object.keys(session)).not.toContain("sessionKey");
+    expect(Object.keys(session)).not.toContain("rootKey");
+  });
+
+  it("completePairingWithTransfer passes only the opaque handle to backend", async () => {
     adapterMocks.completePairingWithTransfer.mockResolvedValue({ success: true });
 
-    const result = await syncService.completePairingWithTransfer(session);
+    const result = await syncService.completePairingWithTransfer("handle-1");
 
-    expect(adapterMocks.completePairingWithTransfer).toHaveBeenCalledWith(
-      "pair_1",
-      "encrypted_bundle",
-      "sas",
-      "signature",
-    );
+    expect(adapterMocks.completePairingWithTransfer).toHaveBeenCalledWith("handle-1");
     expect(result.remoteSeedPresent).toBeNull();
   });
 
   it("maps restore-required snapshot errors to a typed sync error", async () => {
-    const session: PairingSession = {
-      pairingId: "pair_restore",
-      code: "123456",
-      ephemeralSecretKey: "esk",
-      ephemeralPublicKey: "epk",
-      claimerPublicKey: "claimer_pub",
-      claimerDeviceId: "dev_2",
-      sessionKey: "session_key",
-      keyVersion: 7,
-      expiresAt: new Date(Date.now() + 60_000),
-      status: "claimed",
-      requireSas: true,
-    };
-
-    storageMocks.getRootKey.mockResolvedValue("root_key");
-    storageMocks.getKeyVersion.mockResolvedValue(7);
-    cryptoMocks.encrypt.mockResolvedValue("encrypted_bundle");
-    cryptoMocks.computeSAS.mockResolvedValue("sas");
-    cryptoMocks.hmacSha256.mockResolvedValue("signature");
     adapterMocks.completePairingWithTransfer.mockRejectedValue(
       new Error(
         "SYNC_SOURCE_RESTORE_REQUIRED: Local sync state is ahead of the last confirmed sync state on the server. Use this device to restore sync before connecting another device.",
       ),
     );
 
-    await expect(syncService.completePairingWithTransfer(session)).rejects.toMatchObject({
+    await expect(syncService.completePairingWithTransfer("handle-restore")).rejects.toMatchObject({
       code: SyncErrorCodes.SOURCE_RESTORE_REQUIRED,
     });
+  });
+
+  it("resetSync delegates both remote reset and local cleanup to resetTeamSync", async () => {
+    adapterMocks.resetTeamSync.mockResolvedValue({
+      success: true,
+      keyVersion: 4,
+      resetAt: "2026-12-15T12:00:00Z",
+    });
+
+    const result = await syncService.resetSync("user_request");
+
+    expect(adapterMocks.resetTeamSync).toHaveBeenCalledWith("user_request");
+    expect(adapterMocks.clearDeviceSyncData).not.toHaveBeenCalled();
+    expect(result).toEqual({ keyVersion: 4 });
+  });
+
+  it("listDevices still returns devices when local identity lookup temporarily fails", async () => {
+    adapterMocks.getDeviceSyncIdentityStatus.mockRejectedValueOnce(
+      new Error("SECRET_STORE_UNAVAILABLE"),
+    );
+    adapterMocks.listDevices.mockResolvedValueOnce([
+      {
+        id: "dev-1",
+        userId: "user-1",
+        displayName: "MacBook",
+        platform: "macos",
+        devicePublicKey: null,
+        trustState: "trusted",
+        trustedKeyVersion: 2,
+        osVersion: null,
+        appVersion: null,
+        lastSeenAt: null,
+        createdAt: "2026-12-15T12:00:00Z",
+      },
+    ]);
+
+    const devices = await syncService.listDevices();
+
+    expect(adapterMocks.listDevices).toHaveBeenCalledTimes(1);
+    expect(devices).toHaveLength(1);
+    expect(devices[0].isCurrent).toBe(false);
   });
 });

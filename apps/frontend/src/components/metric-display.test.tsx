@@ -72,4 +72,14 @@ describe("MetricDisplay", () => {
     expect(await screen.findByText("How much it moves")).toBeInTheDocument();
     expect(onOpenDetails).toHaveBeenCalledTimes(1);
   });
+
+  it("gives a shortened percentage in full above its explanation", async () => {
+    render(
+      <MemoryRouter>
+        <MetricDisplay label="TWR" infoText="Time-weighted return" value={2196} />
+      </MemoryRouter>,
+    );
+    await userEvent.click(screen.getAllByRole("button", { name: "More info about TWR" })[0]);
+    expect(await screen.findByRole("dialog")).toHaveTextContent("+219,600.00%Time-weighted return");
+  });
 });

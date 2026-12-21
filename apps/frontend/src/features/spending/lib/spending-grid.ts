@@ -49,7 +49,7 @@ export function toActivityDetails(activity: CashActivity, account?: Account): Ac
     activityType: activityType as ActivityType,
     subtype: activity.subtype ?? null,
     status: activity.status,
-    date: new Date(activity.activityDate),
+    date: activity.activityDate,
     activityDate: activity.activityDate,
     quantity: activity.quantity ?? null,
     unitPrice: activity.unitPrice ?? null,
@@ -61,8 +61,8 @@ export function toActivityDetails(activity: CashActivity, account?: Account): Ac
     comment: activity.notes ?? undefined,
     description: activity.description ?? null,
     fxRate: activity.fxRate ?? null,
-    createdAt: new Date(activity.createdAt),
-    updatedAt: new Date(activity.updatedAt),
+    createdAt: activity.createdAt,
+    updatedAt: activity.updatedAt,
     accountId: activity.accountId,
     accountName: account?.name ?? activity.accountId,
     accountCurrency: account?.currency ?? activity.currency,
@@ -353,7 +353,7 @@ export function planCategoryWrites(
 
 /** A new row on the first account, as the Spending form starts one. */
 export function createSpendingDraft(account: Account | undefined, fallbackCurrency: string) {
-  const now = new Date();
+  const now = new Date().toISOString();
   const currency = account?.currency ?? fallbackCurrency;
   const draft: SpendingGridRow = {
     id: generateTempActivityId(),
@@ -393,7 +393,7 @@ export function duplicateSpendingRow(
   source: SpendingGridRow,
   accountType: string | undefined,
 ): SpendingGridRow {
-  const now = new Date();
+  const now = new Date().toISOString();
   const duplicate: SpendingGridRow = {
     ...source,
     id: generateTempActivityId(),

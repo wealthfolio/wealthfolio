@@ -158,6 +158,7 @@
   "total_pnl": "Gesamt-G&V",
   "total_return": "Gesamtrendite",
   "day_pnl": "Tages-G&V",
+  "unrealized_only_hint": "Nur unrealisierter Gewinn oder Verlust. Frühere Verkäufe und Erträge sind ausgeschlossen.",
   "unrealized_pnl": "Nicht realisierte G&V",
   "realized_pnl": "Realisierter Gewinn/Verlust",
   "income": "Ertrag",

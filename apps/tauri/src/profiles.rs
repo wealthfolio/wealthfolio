@@ -1012,8 +1012,14 @@ mod sync_state_tests {
 
     #[tokio::test]
     async fn holdings_ipc_is_independent_of_connect_but_still_requires_profile_access() {
-        use crate::commands::{portfolio, secrets};
+        use crate::commands::portfolio;
         use tauri::test::{get_ipc_response, mock_builder, mock_context, noop_assets};
+
+        #[cfg(not(feature = "device-sync"))]
+        #[tauri::command]
+        async fn device_sync_identity_status(_profile: ConnectAccess) -> Result<(), String> {
+            Ok(())
+        }
 
         let (_directory, profiles, runtime, scope) = connect_profile();
         runtime.initialize_for_test(None).await;
@@ -1023,11 +1029,21 @@ mod sync_state_tests {
             .rotate(NATIVE_OWNER, scope, runtime.generation())
             .unwrap()
             .scope_id;
+        #[cfg(feature = "device-sync")]
         let app = mock_builder()
             .manage(profiles)
             .invoke_handler(tauri::generate_handler![
                 portfolio::get_holdings_list,
-                secrets::get_profile_sync_identity
+                crate::commands::device_sync::device_sync_identity_status
+            ])
+            .build(mock_context(noop_assets()))
+            .unwrap();
+        #[cfg(not(feature = "device-sync"))]
+        let app = mock_builder()
+            .manage(profiles)
+            .invoke_handler(tauri::generate_handler![
+                portfolio::get_holdings_list,
+                device_sync_identity_status
             ])
             .build(mock_context(noop_assets()))
             .unwrap();
@@ -1061,12 +1077,21 @@ mod sync_state_tests {
         let transition = runtime.connect_transition.clone().write_owned().await;
         invoke("get_holdings_list", scope).expect("Holdings must be independent of Connect");
         assert_eq!(
-            invoke("get_profile_sync_identity", scope).unwrap_err(),
+            invoke("device_sync_identity_status", scope).unwrap_err(),
             "Connect account change is in progress. Try again."
         );
         assert!(invoke("get_holdings_list", Uuid::new_v4()).is_err());
         drop(transition);
-        assert!(invoke("get_profile_sync_identity", scope).is_ok());
+        let status_payload = invoke("device_sync_identity_status", scope).unwrap();
+        let serialized = match status_payload {
+            tauri::ipc::InvokeResponseBody::Json(json) => json,
+            tauri::ipc::InvokeResponseBody::Raw(bytes) => {
+                String::from_utf8_lossy(&bytes).into_owned()
+            }
+        };
+        assert!(!serialized.contains("rootKey"));
+        assert!(!serialized.contains("deviceNonce"));
+        assert!(!serialized.contains("deviceSecretKey"));
 
         // A queued login also leaves local reads available.
         let request = runtime.connect_transition.clone().read_owned().await;
@@ -1084,7 +1109,7 @@ mod sync_state_tests {
     #[cfg(any(feature = "connect-sync", feature = "device-sync"))]
     #[tokio::test]
     async fn keyring_commands_read_secrets_off_the_ipc_thread() {
-        use crate::commands::{secrets, wealthfolio_connect};
+        use crate::commands::wealthfolio_connect;
         use tauri::test::{get_ipc_response, mock_builder, mock_context, noop_assets};
 
         // Sync commands run on the thread that delivers IPC (the UI thread on desktop),
@@ -1098,11 +1123,19 @@ mod sync_state_tests {
             .rotate(NATIVE_OWNER, scope, runtime.generation())
             .unwrap()
             .scope_id;
+        #[cfg(feature = "device-sync")]
         let app = mock_builder()
             .manage(profiles)
             .invoke_handler(tauri::generate_handler![
-                secrets::get_profile_sync_identity,
-                secrets::update_profile_sync_identity,
+                crate::commands::device_sync::device_sync_identity_status,
+                wealthfolio_connect::get_sync_session_status
+            ])
+            .build(mock_context(noop_assets()))
+            .unwrap();
+        #[cfg(not(feature = "device-sync"))]
+        let app = mock_builder()
+            .manage(profiles)
+            .invoke_handler(tauri::generate_handler![
                 wealthfolio_connect::get_sync_session_status
             ])
             .build(mock_context(noop_assets()))
@@ -1110,20 +1143,16 @@ mod sync_state_tests {
         let window = tauri::WebviewWindowBuilder::new(&app, NATIVE_OWNER, Default::default())
             .build()
             .unwrap();
-        for (command, body) in [
-            (
-                "get_profile_sync_identity",
-                serde_json::json!({"scopeId": scope}),
-            ),
-            (
-                "update_profile_sync_identity",
-                serde_json::json!({"scopeId": scope, "identity": "{}"}),
-            ),
-            (
-                "get_sync_session_status",
-                serde_json::json!({"scopeId": scope}),
-            ),
-        ] {
+        let mut commands = vec![(
+            "get_sync_session_status",
+            serde_json::json!({"scopeId": scope}),
+        )];
+        #[cfg(feature = "device-sync")]
+        commands.push((
+            "device_sync_identity_status",
+            serde_json::json!({"scopeId": scope}),
+        ));
+        for (command, body) in commands {
             let before = store.1.lock().unwrap().len();
             let _ = get_ipc_response(
                 &window,

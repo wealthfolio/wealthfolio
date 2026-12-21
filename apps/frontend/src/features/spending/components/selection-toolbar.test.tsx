@@ -1,4 +1,4 @@
-import { render, screen } from "@/test/render";
+import { cleanup, render, screen } from "@/test/render";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 
@@ -32,6 +32,15 @@ describe("SelectionToolbar", () => {
     await user.click(screen.getByRole("button", { name: "Select" }));
 
     expect(props.onEnterSelectionMode).toHaveBeenCalledTimes(1);
+  });
+
+  it("shows its start control beside Select, and hides it while selecting", () => {
+    renderToolbar({ startControl: <a href="/activities">Explore</a> });
+    expect(screen.getByRole("link", { name: "Explore" })).toBeInTheDocument();
+    cleanup();
+
+    renderToolbar({ startControl: <a href="/activities">Explore</a>, selectionMode: true });
+    expect(screen.queryByRole("link", { name: "Explore" })).not.toBeInTheDocument();
   });
 
   it("renders nothing when there are no rows", () => {

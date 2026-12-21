@@ -1098,6 +1098,34 @@ async fn enable_device_sync(
     Ok(Json(result))
 }
 
+/// Shared local cleanup reused by both `clear_device_sync_data` and `reset_team_sync`.
+#[cfg(feature = "device-sync")]
+pub(crate) async fn clear_local_sync_state(
+    state: &Arc<AppState>,
+    guard: wealthfolio_device_sync::EnrollmentClearGuard<'_>,
+) -> ApiResult<()> {
+    let cleared = state
+        .device_enroll_service
+        .clear_sync_data_with_guard(guard)
+        .await
+        .map_err(|e| ApiError::Internal(e.message))?;
+    if !cleared {
+        return Ok(());
+    }
+    // A restore or pairing prepared for the old identity must never complete later.
+    state.device_sync_runtime.clear_restore().await;
+    device_sync_engine::ensure_background_engine_stopped(Arc::clone(state))
+        .await
+        .map_err(ApiError::Internal)?;
+    let _ = state.app_sync_repository.reset_local_sync_session().await;
+    device_sync_engine::clear_min_snapshot_created_at_from_store(state);
+    let _ = state
+        .app_sync_repository
+        .clear_all_min_snapshot_created_at()
+        .await;
+    Ok(())
+}
+
 /// Clear all device sync data and return to FRESH state
 #[cfg(feature = "device-sync")]
 async fn clear_device_sync_data(
@@ -1105,22 +1133,11 @@ async fn clear_device_sync_data(
 ) -> ApiResult<Json<()>> {
     ensure_device_sync_enabled()?;
     info!("[Connect] Clearing device sync data...");
-
-    // A restore prepared for the old identity must never be approved later.
-    state.device_sync_runtime.clear_restore().await;
-    device_sync_engine::ensure_background_engine_stopped(Arc::clone(&state))
-        .await
-        .map_err(ApiError::Internal)?;
-    state
-        .device_enroll_service
-        .clear_sync_data()
-        .map_err(|e| ApiError::Internal(e.message))?;
-    let _ = state.app_sync_repository.reset_local_sync_session().await;
-    device_sync_engine::clear_min_snapshot_created_at_from_store(&state);
-    let _ = state
-        .app_sync_repository
-        .clear_all_min_snapshot_created_at()
-        .await;
+    clear_local_sync_state(
+        &state,
+        wealthfolio_device_sync::EnrollmentClearGuard::Unconditional,
+    )
+    .await?;
     info!("[Connect] Device sync data cleared");
     Ok(Json(()))
 }

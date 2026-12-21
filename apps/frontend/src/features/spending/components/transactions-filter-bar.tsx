@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useId, useState } from "react";
 import type { DateRange } from "react-day-picker";
 import { useTranslation } from "react-i18next";
 
@@ -19,10 +19,12 @@ import {
   Spinner,
 } from "@wealthfolio/ui";
 
+import { ViewMenuSwitch } from "@/components/view-menu";
 import { cn } from "@/lib/utils";
 
 import { AmountRangeFilter, type AmountRange } from "./amount-range-filter";
 import { DateRangeFilter } from "./date-range-filter";
+import type { TransactionsDisplayOption } from "./transactions-display-menu";
 import { CASH_FLOW_FILTERS } from "../lib/transactions-helpers";
 import type { CurrencyNet, NetSummary } from "../types/cash-activity";
 import type { CashActivityStatusFilter } from "../types/cash-activity";
@@ -151,8 +153,15 @@ interface TransactionsFilterBarProps {
   isMobile?: boolean;
   /** Hides the loaded-of-total count, e.g. when a pager shows it instead. */
   showCount?: boolean;
-  /** The list / grid switch, shown at the end of the desktop bar. */
-  viewToggle?: React.ReactNode;
+  /** Shown at the end of the desktop bar, such as the list / grid switch. */
+  endControl?: React.ReactNode;
+  /**
+   * For a list that covers one account: no Account filter, and a desktop bar
+   * that keeps to one line, with search and Status.
+   */
+  singleAccount?: boolean;
+  /** What the list shows, set in the phone's filter sheet; wider lists have a header menu. */
+  displayOptions?: TransactionsDisplayOption[];
 }
 
 export function TransactionsFilterBar({
@@ -194,9 +203,12 @@ export function TransactionsFilterBar({
   isRefreshing,
   isMobile = false,
   showCount = true,
-  viewToggle,
+  endControl,
+  singleAccount = false,
+  displayOptions = [],
 }: TransactionsFilterBarProps) {
   const { t } = useTranslation();
+  const displayTitleId = useId();
   const [mobileFiltersOpen, setMobileFiltersOpen] = useState(false);
   const statusOptions = [
     { value: "to_review", label: t("spending:filters.statusToReview") },
@@ -227,24 +239,29 @@ export function TransactionsFilterBar({
         })
       : t("spending:filters.countZero");
 
+  const statusControl = (
+    <FacetedFilter
+      title={t("common:status")}
+      options={statusOptions}
+      selectedValues={new Set(statusFilter === "all" ? [] : [statusFilter])}
+      onFilterChange={(v) => {
+        const arr = Array.from(v);
+        onStatusFilterChange((arr[0] as CashActivityStatusFilter) ?? "all");
+      }}
+    />
+  );
   const filterControls = (
     <>
-      <FacetedFilter
-        title={t("common:status")}
-        options={statusOptions}
-        selectedValues={new Set(statusFilter === "all" ? [] : [statusFilter])}
-        onFilterChange={(v) => {
-          const arr = Array.from(v);
-          onStatusFilterChange((arr[0] as CashActivityStatusFilter) ?? "all");
-        }}
-      />
+      {statusControl}
       <DateRangeFilter value={dateRange} onChange={onDateRangeChange} />
-      <FacetedFilter
-        title={t("common:account")}
-        options={accountOptions}
-        selectedValues={selectedAccounts}
-        onFilterChange={onAccountsChange}
-      />
+      {!singleAccount && (
+        <FacetedFilter
+          title={t("common:account")}
+          options={accountOptions}
+          selectedValues={selectedAccounts}
+          onFilterChange={onAccountsChange}
+        />
+      )}
       <FacetedFilter
         title={t("common:type")}
         options={typeOptions}
@@ -325,6 +342,28 @@ export function TransactionsFilterBar({
             </SheetHeader>
             <ScrollArea className="flex-1">
               <div className="flex flex-wrap gap-2 px-6 py-4">{filterControls}</div>
+              {displayOptions.length > 0 && (
+                <div
+                  role="group"
+                  aria-labelledby={displayTitleId}
+                  className="border-border border-t px-3 py-4"
+                >
+                  <p
+                    id={displayTitleId}
+                    className="text-muted-foreground px-3 py-1.5 text-xs font-medium tracking-wider uppercase"
+                  >
+                    {t("dashboard:holdings.filter_display")}
+                  </p>
+                  {displayOptions.map((option) => (
+                    <ViewMenuSwitch
+                      key={option.id}
+                      label={option.label}
+                      checked={option.checked}
+                      onChange={option.onChange}
+                    />
+                  ))}
+                </div>
+              )}
             </ScrollArea>
             <SheetFooter className="border-border flex-row border-t px-6 py-4">
               <Button
@@ -366,7 +405,7 @@ export function TransactionsFilterBar({
         onChange={onSearchInputChange}
         className="w-40 lg:w-60"
       />
-      {filterControls}
+      {singleAccount ? statusControl : filterControls}
       {filtersActive && (
         <Button
           variant="ghost"
@@ -388,7 +427,7 @@ export function TransactionsFilterBar({
             <Spinner className="h-3 w-3" aria-label={t("spending:filters.refreshing")} />
           )}
         </span>
-        {viewToggle}
+        {endControl}
       </div>
     </div>
   );

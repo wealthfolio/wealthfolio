@@ -1,7 +1,7 @@
 import { useTranslation } from "react-i18next";
 import { useBalancePrivacy } from "@/hooks/use-balance-privacy";
-import NumberFlow from "@number-flow/react";
-import { useAmountFormatting } from "@wealthfolio/ui";
+import NumberFlow, { type Format } from "@number-flow/react";
+import { canAnimateNumber, IntlNumberText, useAmountFormatting } from "@wealthfolio/ui";
 import { Skeleton } from "@wealthfolio/ui/components/ui/skeleton";
 import { useMemo } from "react";
 
@@ -82,6 +82,15 @@ const Balance: React.FC<BalanceProps> = ({
     displayValue,
   ]);
 
+  const visibleFormat: Format = {
+    ...(displayCurrency && validCurrency ? { currency, currencyDisplay: "symbol" as const } : {}),
+    style: displayCurrency && validCurrency ? "currency" : "decimal",
+    notation: compact ? "compact" : "standard",
+    minimumFractionDigits: compact ? 0 : fractionDigits,
+    maximumFractionDigits: compact ? 1 : fractionDigits,
+  };
+  const visibleText = new Intl.NumberFormat(locale, visibleFormat).format(displayValue);
+
   if (isLoading) {
     // The height of one display line (line height 1.1).
     return <Skeleton className="h-8 w-48 md:h-9" />;
@@ -106,26 +115,27 @@ const Balance: React.FC<BalanceProps> = ({
         <span className="text-4x">{hiddenValue}</span>
       ) : (
         <>
-          <NumberFlow
-            className="muted-fraction"
-            value={displayValue}
-            isolate={false}
-            locales={locale}
-            style={{
-              // @ts-expect-error https://number-flow.barvian.me/ - but it's not in TS object
-              "--number-flow-mask-height": "0px",
-              "--number-flow-mask-width": "0px",
-            }}
-            format={{
-              ...(displayCurrency && validCurrency
-                ? { currency, currencyDisplay: "symbol" as const }
-                : {}),
-              style: displayCurrency && validCurrency ? "currency" : "decimal",
-              notation: compact ? ("compact" as const) : ("standard" as const),
-              minimumFractionDigits: compact ? 0 : fractionDigits,
-              maximumFractionDigits: compact ? 1 : fractionDigits,
-            }}
-          />
+          {canAnimateNumber(locale, visibleFormat, visibleText) ? (
+            <NumberFlow
+              className="muted-fraction"
+              value={displayValue}
+              isolate={false}
+              locales={locale}
+              style={{
+                // @ts-expect-error https://number-flow.barvian.me/ - but it's not in TS object
+                "--number-flow-mask-height": "0px",
+                "--number-flow-mask-width": "0px",
+              }}
+              format={visibleFormat}
+            />
+          ) : (
+            <IntlNumberText
+              value={displayValue}
+              locale={locale}
+              format={visibleFormat}
+              aria-hidden
+            />
+          )}
           <span className="sr-only" data-testid="portfolio-balance-value">
             {formattedValue}
           </span>

@@ -140,6 +140,7 @@
       "hide": "フローを隠す",
       "debts_label": "負債",
       "other_holdings_other": "その他 {{count}} 件の保有",
+      "other_accounts_other": "その他 {{count}} 口座",
       "unattributed": "その他",
       "node_aria": "{{name}} — {{amount}}"
     }

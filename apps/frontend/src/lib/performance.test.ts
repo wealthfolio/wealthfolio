@@ -94,7 +94,8 @@ describe("performancePeriodPnl", () => {
 describe("chosenReturnView", () => {
   it("reads the setting, with legacy valueReturn as money-weighted", () => {
     expect(chosenReturnView("twr")).toBe("twr");
-    expect(chosenReturnView(undefined)).toBe("twr");
+    expect(chosenReturnView(undefined)).toBe("moneyWeighted");
+    expect(chosenReturnView(null)).toBe("moneyWeighted");
     expect(chosenReturnView("irr")).toBe("moneyWeighted");
     expect(chosenReturnView("valueReturn")).toBe("moneyWeighted");
     expect(returnMetricForView("moneyWeighted")).toBe("irr");

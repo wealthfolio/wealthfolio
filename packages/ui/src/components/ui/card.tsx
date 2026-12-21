@@ -7,7 +7,7 @@ import { cn } from "../../lib/utils";
  * has to stay something else, such as a link row, but should look like a Card.
  */
 const cardSurfaceClassName =
-  "bg-card text-card-foreground shadow-(--card-shadow) rounded-(--card-radius) border-(color:--card-border) border";
+  "bg-(--card-bg) text-card-foreground shadow-(--card-shadow) rounded-(--card-radius) border-(color:--card-border) border";
 
 // Each part pads itself (p-6, content and footer pt-0), so call sites that
 // adjust one part's padding keep working.

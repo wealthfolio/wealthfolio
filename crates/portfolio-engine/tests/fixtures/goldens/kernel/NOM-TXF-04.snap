@@ -111,14 +111,14 @@ baseline:
             realized_pnl: "0"
             residual: "0"
             taxes: "0"
-            unrealized_pnl_change: "0"
+            unrealized_pnl_change: "50"
           basis_status: notApplicable
           is_holdings_mode: false
           is_mixed_tracking_mode: false
           method: timeWeighted
           period_end: 2025-01-12
           period_start: 2025-01-02
-          quality: partial
+          quality: ok
           returns:
             money_weighted:
               annualized: ~
@@ -187,11 +187,11 @@ baseline:
             trough_date: 2025-01-03
             volatility: "0.15202757"
           summary:
-            amount: "-5"
+            amount: "45"
             amount_status: complete
             basis: marketValue
             basis_status: notApplicable
-            quality: partial
+            quality: ok
       tracking_mode: TRANSACTIONS
       valuations:
         - basis_status: notApplicable
@@ -540,17 +540,17 @@ baseline:
             fees: "0"
             fx_effect: "0"
             income: "0"
-            realized_pnl: "-2"
+            realized_pnl: "-20"
             residual: "0"
             taxes: "0"
-            unrealized_pnl_change: "45"
+            unrealized_pnl_change: "18"
           basis_status: notApplicable
           is_holdings_mode: false
           is_mixed_tracking_mode: false
           method: timeWeighted
           period_end: 2025-01-12
           period_start: 2025-01-02
-          quality: partial
+          quality: ok
           returns:
             money_weighted:
               annualized: ~
@@ -619,11 +619,11 @@ baseline:
             trough_date: 2025-01-08
             volatility: "0.05637878"
           summary:
-            amount: "43"
+            amount: "-2"
             amount_status: complete
             basis: marketValue
             basis_status: notApplicable
-            quality: partial
+            quality: ok
       tracking_mode: TRANSACTIONS
       valuations:
         - basis_status: notApplicable

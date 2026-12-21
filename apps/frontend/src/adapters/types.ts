@@ -415,14 +415,6 @@ export interface BackendSyncSnapshotUploadResult {
   message: string;
 }
 
-/**
- * Ephemeral key pair for secure pairing operations.
- */
-export interface EphemeralKeyPair {
-  publicKey: string; // Base64
-  secretKey: string; // Base64
-}
-
 // ============================================================================
 // Agent Access (MCP server + personal access tokens)
 // ============================================================================

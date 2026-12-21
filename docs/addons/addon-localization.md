@@ -54,7 +54,10 @@ Highlights of the API:
   other custom formats, use `currencyLocale(currency)` as the locale.
 - `useNumberFormatting()` — `formatPercent`, `formatQuantity`, `formatDecimal`,
   `decimalSeparator`, `groupSeparator`, and locale-aware `parseNumber` for
-  inputs
+  inputs. `formatPercent` shortens percentages from 100,000% (`+219.6K%`, then
+  `+2.33E15%`); pass `{ full: true }` to write every digit, for example in a
+  tooltip or an accessible name (hosts newer than 3.14.0; older hosts always
+  write every digit)
 - `useDateFormatting()` — `formatDate`, `formatDateTime`, `formatTime`,
   calendar-date and range variants, and locale-aware `parseDate`
 - `useLocalizationSettings()` — the raw `{ locale, uiLocale, timezone }` if you
