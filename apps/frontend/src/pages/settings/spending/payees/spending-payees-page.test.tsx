@@ -172,6 +172,7 @@ beforeEach(() => {
   }
 });
 
+// Goes through three dialogs: over 2 s alone, near 5 s in a full parallel run.
 it("lists the rules that set a payee in its sheet, and adds, edits and removes them there", async () => {
   const rule = (id: string, pattern: string, more: Partial<CategorizationRule>) =>
     ({
@@ -244,7 +245,7 @@ it("lists the rules that set a payee in its sheet, and adds, edits and removes t
     expect(screen.queryByRole("dialog", { name: "Add rule" })).not.toBeInTheDocument(),
   );
   expect(mocks.updatePayee).not.toHaveBeenCalled();
-});
+}, 15_000);
 
 it("shows the bank texts that find a payee in its sheet, the first five of them", async () => {
   const texts = ["NETFLIX DIGITAL", "NFLX STREAM", "NETFLIX", "NFLX DVD", "NETFLIX INC", "NFLX 2"];
@@ -667,6 +668,7 @@ const suggestion = (index: number): PayeeSuggestion => ({
   activityIds: [`s${index}-1`, `s${index}-2`],
 });
 
+// Goes through a list of 21 payees: over 2 s alone, near 5 s in a full parallel run.
 it("offers the payees found in bank texts, and adds the ticked ones with a way back", async () => {
   mocks.payees = [];
   mocks.suggestions = Array.from({ length: 21 }, (_, index) => suggestion(index));
@@ -712,7 +714,7 @@ it("offers the payees found in bank texts, and adds the ticked ones with a way b
   mocks.undoSuggestions.mockResolvedValue(undefined);
   await act(async () => action.onClick());
   expect(mocks.undoSuggestions).toHaveBeenCalledExactlyOnceWith(applied);
-});
+}, 15_000);
 
 it("undoes a large accept in batches the web server takes", async () => {
   mocks.payees = [];
