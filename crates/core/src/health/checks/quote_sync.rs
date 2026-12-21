@@ -110,14 +110,13 @@ pub fn gather_quote_sync_errors(
         })
         .collect();
 
-    // Convert to QuoteSyncErrorInfo, filtering out manual pricing assets
+    // Convert to QuoteSyncErrorInfo, filtering out manual pricing assets and
+    // states whose asset is gone: nothing syncs them, and the position status
+    // update deletes them.
     sync_states_with_errors
         .into_iter()
         .filter_map(|(s, turned_off_provider)| {
-            let (symbol, quote_mode) = asset_map
-                .get(&s.asset_id)
-                .cloned()
-                .unwrap_or_else(|| (s.asset_id.clone(), QuoteMode::Market));
+            let (symbol, quote_mode) = asset_map.get(&s.asset_id).cloned()?;
 
             // Skip assets with manual pricing - they don't need quote syncing
             if quote_mode == QuoteMode::Manual || converted_fx_ids.contains(&s.asset_id) {
@@ -337,9 +336,10 @@ impl QuoteSyncCheck {
 /// count and (truncated) last provider error.
 fn quote_sync_diagnostic(errors: &[&QuoteSyncErrorInfo]) -> HealthDiagnostic {
     let never_synced = errors.iter().all(|e| !e.has_synced_before);
-    let (code, title, explanation) = if never_synced {
+    let (code, message_key, title, explanation) = if never_synced {
         (
             "INVALID_SYMBOL_OR_PROVIDER",
+            "invalid_symbol_or_provider",
             "Symbol or provider problem",
             "These assets have never returned a quote, which usually means the symbol is \
              unresolved or the configured data provider can't price them. Check the symbol and \
@@ -348,15 +348,18 @@ fn quote_sync_diagnostic(errors: &[&QuoteSyncErrorInfo]) -> HealthDiagnostic {
     } else {
         (
             "QUOTE_SYNC_FAILED",
+            "quote_sync_failed",
             "Price sync failing",
-            "These assets have repeatedly failed to sync a quote. This may be a temporary \
+            "These assets have failed to sync a quote. This may be a temporary \
              provider issue, or the symbol/provider may need correcting.",
         )
     };
 
     let asset_ids: Vec<String> = errors.iter().map(|e| e.asset_id.clone()).collect();
     with_failure_evidence(
-        HealthDiagnostic::new(code, title, explanation).domain(DiagnosticDomain::MarketData),
+        HealthDiagnostic::new(code, title, explanation)
+            .domain(DiagnosticDomain::MarketData)
+            .message_key(message_key),
         errors,
     )
     .fix(true, FixAction::retry_sync(asset_ids))
@@ -400,7 +403,10 @@ fn turned_off_provider_issue(errors: &[&QuoteSyncErrorInfo], ctx: &HealthContext
                  Turn it on under Add provider in Market data settings, then retry."
             ),
         )
-        .domain(DiagnosticDomain::MarketData),
+        .domain(DiagnosticDomain::MarketData)
+        .message_key("preferred_provider_turned_off")
+        .param("provider", name.clone())
+        .param("providerId", provider.id.clone()),
         errors,
     )
     .navigate(true, NavigateAction::to_market_data())
@@ -567,11 +573,11 @@ mod tests {
         let check = QuoteSyncCheck::new();
         let ctx = HealthContext::new(HealthConfig::default(), "USD", 100_000.0);
 
-        // 2 failures - should show as warning (matches toast behavior)
+        // One failure should show as a warning (matches toast behavior).
         let sync_errors = vec![QuoteSyncErrorInfo {
             asset_id: "SEC:AAPL:XNAS".to_string(),
             symbol: "AAPL".to_string(),
-            error_count: 2,
+            error_count: 1,
             last_error: Some("Network timeout".to_string()),
             market_value: 10_000.0,
             has_synced_before: true,
@@ -586,6 +592,11 @@ mod tests {
         // evidence surfaces the failure count + provider error.
         let diagnostics = issues[0].diagnostics.as_ref().expect("diagnostics");
         assert_eq!(diagnostics[0].code, "QUOTE_SYNC_FAILED");
+        assert_eq!(
+            diagnostics[0].message_key.as_deref(),
+            Some("quote_sync_failed")
+        );
+        assert!(!diagnostics[0].explanation.contains("repeatedly"));
         assert!(diagnostics[0].evidence[0].value.contains("Network timeout"));
     }
 
@@ -608,6 +619,10 @@ mod tests {
         assert_eq!(issues.len(), 1);
         let diagnostics = issues[0].diagnostics.as_ref().expect("diagnostics");
         assert_eq!(diagnostics[0].code, "INVALID_SYMBOL_OR_PROVIDER");
+        assert_eq!(
+            diagnostics[0].message_key.as_deref(),
+            Some("invalid_symbol_or_provider")
+        );
         // Retry is the primary fix; market-data settings is the secondary nav.
         assert!(diagnostics[0].actions[0].primary);
     }
@@ -765,6 +780,12 @@ mod tests {
         assert!(!issue.message.contains("resolve automatically"));
         let diagnostic = &issue.diagnostics.as_ref().expect("diagnostics")[0];
         assert_eq!(diagnostic.code, "PREFERRED_PROVIDER_TURNED_OFF");
+        assert_eq!(
+            diagnostic.message_key.as_deref(),
+            Some("preferred_provider_turned_off")
+        );
+        assert_eq!(diagnostic.params["provider"], "AMFI");
+        assert_eq!(diagnostic.params["providerId"], "AMFI");
         assert!(!diagnostic.explanation.contains("temporary"));
         let primary = diagnostic
             .actions

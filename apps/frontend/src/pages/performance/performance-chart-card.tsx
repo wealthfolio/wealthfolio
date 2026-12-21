@@ -1,3 +1,4 @@
+import { ExpandablePercent } from "@/components/expandable-percent";
 import {
   ANNUALIZED_RETURN_INFO_KEY as annualizedReturnInfo,
   MAX_DRAWDOWN_INFO_KEY as maxDrawdownInfo,
@@ -30,6 +31,7 @@ import {
   CarouselItem,
   GainPercent,
   Icons,
+  PercentText,
   Popover,
   PopoverContent,
   PopoverTrigger,
@@ -41,6 +43,7 @@ import {
   SheetHeader,
   SheetTitle,
   useDateFormatting,
+  isShortenedPercent,
   useNumberFormatting,
 } from "@wealthfolio/ui";
 import {
@@ -96,12 +99,14 @@ function MetricValue({
   value,
   className,
   tone = "gain",
+  label,
 }: {
   value: number | null;
   className?: string;
   tone?: "gain" | "neutral";
+  /** Lets a tap on a shortened figure open its digits under this name. */
+  label?: string;
 }) {
-  const formatting = useNumberFormatting();
   const { t } = useTranslation();
   if (value == null) {
     return (
@@ -111,15 +116,24 @@ function MetricValue({
     );
   }
 
-  if (tone === "neutral") {
-    return (
+  const figure =
+    tone === "neutral" ? (
       <span className={cn("text-foreground font-medium", className)}>
-        {formatting.formatPercent(value)}
+        <PercentText value={value} />
       </span>
+    ) : (
+      <GainPercent value={value} animated={true} className={className} />
     );
-  }
-
-  return <GainPercent value={value} animated={true} className={className} />;
+  if (!label) return figure;
+  return (
+    <ExpandablePercent
+      value={value}
+      label={label}
+      signDisplay={tone === "gain" ? "exceptZero" : "auto"}
+    >
+      {figure}
+    </ExpandablePercent>
+  );
 }
 
 const TILE_CLASS = "bg-muted/40 flex min-w-0 flex-col items-start gap-1.5 rounded-lg px-3 py-2.5";
@@ -244,7 +258,19 @@ function MetricTile({
           />
         )}
       </div>
-      <MetricValue value={value} tone={tone} className={classes.value} />
+      {/* A shortened figure opens its full digits; a tile with a details panel keeps that tap. */}
+      {value != null && !onOpenDetails ? (
+        <ExpandablePercent
+          value={value}
+          label={label}
+          info={infoText}
+          signDisplay={tone === "gain" ? "exceptZero" : "auto"}
+        >
+          <MetricValue value={value} tone={tone} className={classes.value} />
+        </ExpandablePercent>
+      ) : (
+        <MetricValue value={value} tone={tone} className={classes.value} />
+      )}
     </div>
   );
 }
@@ -919,7 +945,7 @@ function ComparedSeriesTable({
                   </button>
                 </td>
                 <td className={cn(cellClass, muted && "opacity-60")}>
-                  <MetricValue value={returnValue} className="text-sm font-medium" />
+                  <MetricValue value={returnValue} label={label} className="text-sm font-medium" />
                   {!scrubValues && rowReturn?.isFallback && (
                     <span
                       className="text-muted-foreground text-2xs block"
@@ -932,6 +958,7 @@ function ComparedSeriesTable({
                 <td className={cn(cellClass, "hidden sm:table-cell", muted && "opacity-60")}>
                   <MetricValue
                     value={row.result ? riskValue(row.result, "volatility") : null}
+                    label={label}
                     tone="neutral"
                     className="text-sm"
                   />
@@ -939,6 +966,7 @@ function ComparedSeriesTable({
                 <td className={cn(cellClass, "hidden sm:table-cell", muted && "opacity-60")}>
                   <MetricValue
                     value={row.result ? riskValue(row.result, "drawdown") : null}
+                    label={label}
                     className="text-sm"
                   />
                 </td>
@@ -1621,7 +1649,13 @@ export function PerformanceChartCard({
             {/* Period figures; they fade while the finger reads a single date. */}
             <div
               className={cn(
-                "grid grid-cols-[repeat(auto-fit,minmax(5rem,1fr))] gap-2 transition-opacity",
+                "grid gap-2 transition-opacity",
+                // "+482,68 Mio. %" needs more than a quarter of a phone.
+                isShortenedPercent(selectedItemData?.annualizedReturn) ||
+                  (selectedItemData?.showSecondaryReturn &&
+                    isShortenedPercent(selectedItemData.secondaryReturn))
+                  ? "grid-cols-[repeat(auto-fit,minmax(6.5rem,1fr))]"
+                  : "grid-cols-[repeat(auto-fit,minmax(5rem,1fr))]",
                 METRIC_TAP_AREA_CLASS,
                 scrubValues && "opacity-40",
               )}

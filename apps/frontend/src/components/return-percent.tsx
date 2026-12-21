@@ -140,7 +140,7 @@ export function ReturnPercent({
   const presented = presentedReturn(result, returnView);
   const shownView = presented?.view ?? returnView;
   const valueText = presented
-    ? formatPercent(presented.value, { signDisplay: "exceptZero" })
+    ? formatPercent(presented.value, { signDisplay: "exceptZero", full: true })
     : t("performance:not_available");
 
   return (
@@ -222,16 +222,16 @@ function ReturnPopoverBody({
           return (
             <div key={view} className="flex items-baseline justify-between gap-3">
               <dt>{returnViewName(view, t)}</dt>
-              <dd className="text-end">
+              <dd className="min-w-0 text-end wrap-anywhere">
                 {value == null ? (
                   <span className="text-muted-foreground">{t("performance:not_available")}</span>
                 ) : (
-                  <GainPercent value={value} />
+                  <GainPercent value={value} full />
                 )}
                 {yearly != null && (
                   <span className="text-muted-foreground block text-xs">
                     {t("performance:return_view.yearly_rate", {
-                      value: formatPercent(yearly, { signDisplay: "exceptZero" }),
+                      value: formatPercent(yearly, { signDisplay: "exceptZero", full: true }),
                     })}
                   </span>
                 )}

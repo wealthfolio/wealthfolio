@@ -13,6 +13,7 @@ const labels = {
   netWorth: "Net Worth",
   debts: "Debts",
   otherHoldings: (count: number) => `${count} smaller holdings`,
+  otherAccounts: (count: number) => `${count} smaller accounts`,
   unattributed: "Other",
 };
 
@@ -241,6 +242,31 @@ describe("buildNetWorthFlowGraph", () => {
   });
 
   describe("investmentAccounts", () => {
+    it.each([
+      ["accounts", (i: number) => `CASH:acc-${i}`],
+      // One account without a stored valuation has a row per currency.
+      ["holdings", (i: number) => `CASH:acc-1:C${i}`],
+    ])("counts folded cash rows as %s", (noun, assetId) => {
+      const children: BreakdownEntry[] = Array.from({ length: 20 }, (_, i) => ({
+        category: "cash",
+        name: `Cash ${i}`,
+        value: 100,
+        assetId: assetId(i),
+      }));
+      const graph = buildNetWorthFlowGraph(
+        netWorth({
+          assets: {
+            total: 2000,
+            breakdown: [{ category: "cash", name: "Cash", value: 2000, children }],
+          },
+        }),
+        labels,
+      )!;
+      expect(graph.nodes.find((n) => n.kind === "bucket")!.name).toBe(
+        `${20 - (MAX_VISIBLE_LEAVES - 1)} smaller ${noun}`,
+      );
+    });
+
     function investmentData(total: number): ParsedNetWorth {
       return netWorth({
         netWorth: total,
@@ -272,6 +298,15 @@ describe("buildNetWorthFlowGraph", () => {
         "Index Portfolio",
         "Roth IRA",
       ]);
+      // Each opens its own account; the category still opens every account.
+      expect(leaves.map((n) => [n.selected.accountId, n.selected.name, n.selected.value])).toEqual([
+        ["acc-2", "Joint Brokerage – 0001", 500],
+        ["acc-3", "Index Portfolio", 300],
+        ["acc-1", "Roth IRA", 200],
+      ]);
+      const category = graph.nodes.find((n) => n.kind === "category")!;
+      expect(category).toMatchObject({ selected: { name: "Investments", value: 1000 } });
+      expect(category).not.toHaveProperty("selected.accountId");
     });
 
     it("sums investment account leaves exactly to the Investments category total", () => {
@@ -316,7 +351,9 @@ describe("buildNetWorthFlowGraph", () => {
       ) as FlowLeafNode[];
 
       expect(leaves.filter((n) => n.kind === "leaf")).toHaveLength(MAX_VISIBLE_LEAVES - 1);
-      expect(leaves.some((n) => n.kind === "bucket")).toBe(true);
+      const bucket = leaves.find((n) => n.kind === "bucket")!;
+      expect(bucket.name).toBe(`${20 - (MAX_VISIBLE_LEAVES - 1)} smaller accounts`);
+      expect(bucket.selected.accountId).toBeUndefined();
       const leafTotal = leaves.reduce((sum, n) => sum + n.value, 0);
       expect(leafTotal).toBeCloseTo(total, 6);
     });

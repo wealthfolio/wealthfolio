@@ -1,20 +1,21 @@
 /* @name Signature */
 /* @font font-sans */
 :root {
-  /* A pale grey page, near-white cards raised a step above it by a half-pixel
-     hairline and soft layered shadows, charcoal glass pill actions, a graphite
+  /* A pale grey page, glass cards raised a step above it by a bright rim and a
+     short soft shadow, charcoal glass pill actions, a graphite
      focus ring, and lavender for information. Charts take the Spending colours.
      Green is kept to gains. */
   --radius: 1rem;
-  /* Pills for actions, badges and segmented controls; cards at the base radius. */
+  /* Pills for actions, badges and segmented controls. */
   --button-radius: 9999px;
   --control-radius: 1rem;
   --control-height: 2.5rem;
-  --card-radius: var(--radius);
-  --card-border: transparent;
-  --card-shadow:
-    0 0 0 0.5px rgb(18 18 18 / 0.05), 0 1px 2px rgb(18 18 18 / 0.03),
-    0 4px 12px rgb(18 18 18 / 0.025), 0 16px 36px -12px rgb(18 18 18 / 0.07);
+  /* Glass cards, as in the Apple app: a see-through fill that takes a little of
+     the page's tone. Only the page sits behind a card, so it needs no blur. */
+  --card-radius: 1.625rem;
+  --card-bg: color-mix(in srgb, var(--card) 66%, transparent);
+  --card-border: rgb(255 255 255 / 0.75);
+  --card-shadow: 0 1px 20px rgb(0 0 0 / 0.05);
   --popup-radius: 1.25rem;
   --dialog-radius: 1.75rem;
   --badge-radius: 9999px;
@@ -193,6 +194,7 @@
    an ink label. The top light sits on the rim: an inset line lands inside the
    card's 1px transparent border and reads as a second border. */
 .dark {
+  --card-bg: color-mix(in srgb, var(--card) 90%, transparent);
   --card-border: transparent;
   --card-shadow:
     0 0 0 0.5px rgb(255 255 255 / 0.06), 0 -0.5px 0 rgb(255 255 255 / 0.08),

@@ -1209,6 +1209,8 @@ export interface QuoteUpdate {
 
 export interface Settings {
   insightsOverviewLayout?: Record<string, unknown> | null;
+  /** The user's own order of accounts, by id, on this device. */
+  accountOrder?: string[];
   /** Read-only restore state, absent on older backends. */
   restoreReconnectRequired?: boolean;
   /** Theme ID (palette and shape); absent on older backends, which show Classic. */
@@ -1242,8 +1244,6 @@ export interface SettingsContextType {
   isLoading: boolean;
   isError: boolean;
   updateBaseCurrency: (currency: Settings["baseCurrency"]) => Promise<void>;
-  accountsGrouped: boolean;
-  setAccountsGrouped: (value: boolean) => void;
 }
 
 export type GoalType = "retirement" | "education" | "wedding" | "home" | "car" | "custom_save_up";
@@ -1923,6 +1923,8 @@ export interface Institution {
   name: string | null;
   url: string;
   externalId: string | null;
+  /** "INSTITUTION" for the user's own, else as Connect sets it. */
+  kind: string;
   logoUrl?: string | null;
 }
 
@@ -2850,6 +2852,9 @@ export interface HealthDiagnostic {
   level: DiagnosticLevel;
   severity: HealthSeverity;
   code: string;
+  /** Stable copy key; `issue:<code>` reuses the issue's translated title/message. */
+  messageKey?: string;
+  params?: Record<string, unknown>;
   title: string;
   explanation: string;
   impact?: HealthImpact;

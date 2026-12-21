@@ -149,6 +149,9 @@
       "other_holdings_one": "{{count}} posição menor",
       "other_holdings_many": "{{count}} posições menores",
       "other_holdings_other": "{{count}} posições menores",
+      "other_accounts_one": "{{count}} conta menor",
+      "other_accounts_many": "{{count}} contas menores",
+      "other_accounts_other": "{{count}} contas menores",
       "unattributed": "Outros",
       "node_aria": "{{name}} — {{amount}}"
     }

@@ -9,7 +9,7 @@
     "title_one": "{{count}} actividad requiere revisión",
     "title_other": "{{count}} actividades requieren revisión",
     "title_many": "{{count}} actividades requieren revisión",
-    "description": "Revise el activo, el tipo y el importe final de cada transacción.",
+    "description": "Revisa el activo, el tipo y el importe final de cada transacción.",
     "action": "Revisar"
   },
   "activities": "Actividades",
@@ -356,8 +356,8 @@
   "view_controls": {
     "status": "Estado",
     "status_all": "Todas las actividades",
-    "status_pending": "Pendientes de revisión",
-    "status_validated": "Validadas",
+    "status_pending": "Requieren revisión",
+    "status_validated": "Revisadas",
     "instrument": "Instrumento",
     "instrument_all": "Todos los instrumentos"
   },
@@ -855,8 +855,7 @@
     "warn_dates_differ": "Las fechas difieren en {{count}} días.",
     "warn_currencies_differ": "Las monedas difieren ({{from}} → {{to}}). El par se vinculará de todos modos.",
     "warn_amounts_differ": "Los importes difieren en más del 1%.",
-    "status_tooltip_line1": "Recién importada y",
-    "status_tooltip_line2": "Pendiente de verificación",
+    "status_tooltip": "Comprueba que los datos sean correctos.",
     "column": {
       "type": "Tipo",
       "subtype": "Subtipo",

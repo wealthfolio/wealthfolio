@@ -352,8 +352,8 @@
   "view_controls": {
     "status": "상태",
     "status_all": "모든 활동",
-    "status_pending": "검토 대기 중",
-    "status_validated": "검증됨",
+    "status_pending": "검토 필요",
+    "status_validated": "검토 완료",
     "instrument": "상품",
     "instrument_all": "모든 상품"
   },
@@ -831,8 +831,7 @@
     "warn_dates_differ": "날짜가 {{count}}일 차이 납니다.",
     "warn_currencies_differ": "통화가 다릅니다 ({{from}} → {{to}}). 그래도 쌍으로 연결됩니다.",
     "warn_amounts_differ": "금액이 1% 이상 차이 납니다.",
-    "status_tooltip_line1": "새로 가져옴 &",
-    "status_tooltip_line2": "확인 대기 중",
+    "status_tooltip": "세부 정보가 올바른지 확인하세요.",
     "column": {
       "type": "유형",
       "subtype": "하위 유형",

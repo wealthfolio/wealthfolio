@@ -1,7 +1,9 @@
 import { createFormatter } from "@wealthfolio/ui";
+import type { TFunction } from "i18next";
 import { describe, expect, it } from "vitest";
 
-import type { NetWorthHistoryPoint, TaxonomyAllocation } from "@/lib/types";
+import type { CategoryAllocation, NetWorthHistoryPoint, TaxonomyAllocation } from "@/lib/types";
+import { localizeAllocation } from "@/lib/taxonomy-labels";
 import {
   computeMomentum,
   computeVelocity,
@@ -289,11 +291,20 @@ describe("net worth utils", () => {
       color: "#000",
       categories: [
         {
-          categoryId: "cash",
-          categoryName: "Cash",
+          categoryId: "CASH",
+          categoryName: "Renamed by the user",
           color: "#ccc",
           value: 200,
           percentage: 33.33,
+          children: [
+            {
+              categoryId: "CASH_BANK_DEPOSITS",
+              categoryName: "Bank Deposits",
+              color: "#ccc",
+              value: 200,
+              percentage: 33.33,
+            },
+          ],
         },
         {
           categoryId: "stocks",
@@ -321,5 +332,65 @@ describe("net worth utils", () => {
     expect(result?.categories[0].percentage).toBe(75);
     expect(result?.categories[1].percentage).toBe(25);
     expect(investmentAllocation(undefined)).toBeUndefined();
+  });
+
+  it("keeps the translated name of a security classified as Cash itself", () => {
+    const row = { color: "#ccc", value: 100, percentage: 50 };
+    const t = ((key: string, options?: { category?: string }) =>
+      options?.category ? `${key} ${options.category}` : key) as unknown as TFunction;
+    const localized = localizeAllocation(t, {
+      taxonomyId: "asset_classes",
+      taxonomyName: "Asset Classes",
+      color: "#000",
+      categories: [
+        {
+          ...row,
+          categoryId: "CASH",
+          categoryName: "Liquidity",
+          children: [
+            { ...row, categoryId: "CASH_BANK_DEPOSITS", categoryName: "Deposits" },
+            { ...row, categoryId: "CASH__rest", categoryName: "Other Cash", isResidual: true },
+          ],
+        },
+      ],
+    });
+    expect(investmentAllocation(localized)?.categories.map((c) => c.categoryName)).toEqual([
+      "common:allocation_other_in_category Liquidity",
+    ]);
+  });
+
+  it("keeps cash-like securities in the Investments allocation, without the account cash", () => {
+    const category = (categoryId: string, value: number, children?: CategoryAllocation[]) => ({
+      categoryId,
+      categoryName: categoryId === "CASH" ? "Cash" : categoryId,
+      color: "#ccc",
+      value,
+      percentage: 0,
+      children,
+    });
+    const shares = (cash: CategoryAllocation) =>
+      investmentAllocation({
+        taxonomyId: "asset_classes",
+        taxonomyName: "Asset Classes",
+        color: "#000",
+        categories: [cash, category("EQUITY", 100)],
+      })?.categories.map(({ categoryId, percentage }) => [categoryId, percentage]);
+
+    expect(
+      shares(
+        category("CASH", 800, [
+          category("CASH_BANK_DEPOSITS", 500),
+          category("CASH_MONEY_MARKET", 300),
+        ]),
+      ),
+    ).toEqual([
+      ["CASH_MONEY_MARKET", 75],
+      ["EQUITY", 25],
+    ]);
+    // A fund classified as Cash itself leaves the class without children.
+    expect(shares(category("CASH", 300, []))).toEqual([
+      ["CASH", 75],
+      ["EQUITY", 25],
+    ]);
   });
 });

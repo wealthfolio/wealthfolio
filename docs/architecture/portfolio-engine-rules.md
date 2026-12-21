@@ -126,6 +126,16 @@ receiving it money out. The receiver books the short units its activity records,
 those the sender lacked at the transfer's price (R2.1). Fixtures: EDGE-TXF-07,
 EDGE-TXF-08, EDGE-TXF-23.
 
+**R2.6 A linked transfer with one leg still pending.** Only posted legs move
+cash, lots and contributions, so a pending leg changes nothing in its account.
+When it would otherwise make a valid pair, it confirms the link: the posted leg
+is money crossing the boundary, as a transfer marked external is, and becomes
+half of an ordinary pair once both legs post. That holds when both accounts are
+in the scope too, so its total is off by the transfer until then, and its
+returns are not. A missing, draft or voided counterpart, or a group that makes
+no single valid pair, leaves the flow unknown. Checks: LIFE-INC-06 and
+`crates/portfolio-engine/tests/pending_transfers.rs`.
+
 ## 3. Dates and currencies
 
 **R3.1** An activity's day is its business date in the portfolio's time zone.
