@@ -1811,5 +1811,11 @@
     "howOften": "كم مرة",
     "from": "بدءًا من {{date}}، يوم هذه المعاملة.",
     "save": "تتبعها كدفعة متكررة"
+  },
+  "accountsCard": {
+    "creditCards": "بطاقات الائتمان",
+    "bankAccounts": "الحسابات المصرفية",
+    "bankAccount": "حساب مصرفي",
+    "inCredit": "رصيد دائن"
   }
 }

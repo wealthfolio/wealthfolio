@@ -1532,5 +1532,11 @@
     "howOften": "Con qué frecuencia",
     "from": "A partir del {{date}}, el día de esta transacción.",
     "save": "Seguir como recurrente"
+  },
+  "accountsCard": {
+    "creditCards": "Tarjetas de crédito",
+    "bankAccounts": "Cuentas bancarias",
+    "bankAccount": "Cuenta bancaria",
+    "inCredit": "Saldo a favor"
   }
 }

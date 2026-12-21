@@ -1428,5 +1428,11 @@
     "howOften": "频率",
     "from": "从这笔交易的日期 {{date}} 开始。",
     "save": "作为定期付款跟踪"
+  },
+  "accountsCard": {
+    "creditCards": "信用卡",
+    "bankAccounts": "银行账户",
+    "bankAccount": "银行账户",
+    "inCredit": "溢缴款"
   }
 }
