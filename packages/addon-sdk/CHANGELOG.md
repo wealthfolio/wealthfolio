@@ -6,6 +6,20 @@ and this project adheres to
 
 ## [Unreleased]
 
+### Added
+
+- `DividendEvent.currency`: the currency of `amount`, when the provider names
+  it.
+
+### Fixed
+
+- `fetchDividends()` returns amounts in the currency it is given as `quoteCcy`
+  (or the exchange's currency) when the provider states them in another unit of
+  it. A London dividend Yahoo states in pence came back as the same number for
+  `quoteCcy: 'GBP'`, so an add-on that recorded it in pounds recorded 100 times
+  the dividend; it now comes back divided by 100. The same applies to South
+  African cents (`ZAc`), agorot (`ILA`) and Kuwaiti fils (`KWF`).
+
 ### Changed
 
 - `formatPercent` from `useNumberFormatting()`, and `GainPercent`, shorten

@@ -251,8 +251,6 @@ impl YahooProvider {
         start: DateTime<Utc>,
         end: DateTime<Utc>,
     ) -> Result<Vec<DividendEvent>, MarketDataError> {
-        use std::collections::HashMap;
-
         let crumb_data = self.ensure_crumb().await?;
 
         let encoded = urlencoding::encode(symbol);
@@ -299,85 +297,7 @@ impl YahooProvider {
                 message: format!("Failed to read dividends response: {}", e),
             })?;
 
-        #[derive(serde::Deserialize)]
-        struct DivItem {
-            amount: f64,
-            date: i64,
-        }
-        #[derive(serde::Deserialize)]
-        struct Events {
-            dividends: Option<HashMap<String, DivItem>>,
-        }
-        #[derive(serde::Deserialize)]
-        struct ChartResult {
-            events: Option<Events>,
-        }
-        #[derive(serde::Deserialize)]
-        struct ChartError {
-            code: String,
-            description: Option<String>,
-        }
-        #[derive(serde::Deserialize)]
-        struct Chart {
-            result: Option<Vec<ChartResult>>,
-            error: Option<ChartError>,
-        }
-        #[derive(serde::Deserialize)]
-        struct Root {
-            chart: Option<Chart>,
-        }
-
-        let parsed: Root =
-            serde_json::from_str(&text).map_err(|e| MarketDataError::ProviderError {
-                provider: "YAHOO".to_string(),
-                message: format!("Failed to parse dividends: {}", e),
-            })?;
-
-        // Detect Yahoo application-level errors (HTTP 200 with result: null + error object).
-        // Without this check, the .and_then chain below silently returns Ok([]) for
-        // invalid/delisted symbols and auth failures, masking real errors from callers.
-        if let Some(chart_error) = parsed.chart.as_ref().and_then(|c| c.error.as_ref()) {
-            let code = chart_error.code.to_ascii_lowercase();
-            let description = chart_error.description.as_deref().unwrap_or("");
-
-            // "Bad Request" + date-range description → no data in range
-            if description.contains("Data doesn't exist for startDate") {
-                return Err(MarketDataError::NoDataForRange);
-            }
-
-            // "Not Found" → symbol doesn't exist or is delisted
-            if code.contains("not found") || code.contains("no data") {
-                return Err(MarketDataError::SymbolNotFound(symbol.to_string()));
-            }
-
-            let display_description = if description.is_empty() {
-                &chart_error.code
-            } else {
-                description
-            };
-            return Err(MarketDataError::ProviderError {
-                provider: "YAHOO".to_string(),
-                message: format!("chart error {}: {}", chart_error.code, display_description),
-            });
-        }
-
-        let divs = parsed
-            .chart
-            .and_then(|c| c.result)
-            .and_then(|r| r.into_iter().next())
-            .and_then(|r| r.events)
-            .and_then(|e| e.dividends)
-            .unwrap_or_default();
-
-        let mut result: Vec<DividendEvent> = divs
-            .into_values()
-            .map(|d| DividendEvent {
-                amount: d.amount,
-                date: d.date,
-            })
-            .collect();
-        result.sort_by_key(|d| d.date);
-        Ok(result)
+        parse_dividends_response(symbol, &text)
     }
 
     // ========================================================================
@@ -1042,6 +962,109 @@ impl YahooProvider {
 
         Ok(search_results)
     }
+}
+
+/// Parses a Yahoo chart response requested with `events=div` into dividend
+/// events, each in the currency of Yahoo's chart (`meta.currency`): pence
+/// (`GBp`) for most London lines, `ZAc` for Johannesburg, `ILA` for Tel Aviv.
+fn parse_dividends_response(
+    symbol: &str,
+    text: &str,
+) -> Result<Vec<DividendEvent>, MarketDataError> {
+    use std::collections::HashMap;
+
+    #[derive(serde::Deserialize)]
+    struct DivItem {
+        amount: f64,
+        date: i64,
+    }
+    #[derive(serde::Deserialize)]
+    struct Events {
+        dividends: Option<HashMap<String, DivItem>>,
+    }
+    #[derive(serde::Deserialize)]
+    struct ChartMeta {
+        currency: Option<String>,
+    }
+    #[derive(serde::Deserialize)]
+    struct ChartResult {
+        meta: Option<ChartMeta>,
+        events: Option<Events>,
+    }
+    #[derive(serde::Deserialize)]
+    struct ChartError {
+        code: String,
+        description: Option<String>,
+    }
+    #[derive(serde::Deserialize)]
+    struct Chart {
+        result: Option<Vec<ChartResult>>,
+        error: Option<ChartError>,
+    }
+    #[derive(serde::Deserialize)]
+    struct Root {
+        chart: Option<Chart>,
+    }
+
+    let parsed: Root = serde_json::from_str(text).map_err(|e| MarketDataError::ProviderError {
+        provider: "YAHOO".to_string(),
+        message: format!("Failed to parse dividends: {}", e),
+    })?;
+
+    // Detect Yahoo application-level errors (HTTP 200 with result: null + error object).
+    // Without this check, the .and_then chain below silently returns Ok([]) for
+    // invalid/delisted symbols and auth failures, masking real errors from callers.
+    if let Some(chart_error) = parsed.chart.as_ref().and_then(|c| c.error.as_ref()) {
+        let code = chart_error.code.to_ascii_lowercase();
+        let description = chart_error.description.as_deref().unwrap_or("");
+
+        // "Bad Request" + date-range description → no data in range
+        if description.contains("Data doesn't exist for startDate") {
+            return Err(MarketDataError::NoDataForRange);
+        }
+
+        // "Not Found" → symbol doesn't exist or is delisted
+        if code.contains("not found") || code.contains("no data") {
+            return Err(MarketDataError::SymbolNotFound(symbol.to_string()));
+        }
+
+        let display_description = if description.is_empty() {
+            &chart_error.code
+        } else {
+            description
+        };
+        return Err(MarketDataError::ProviderError {
+            provider: "YAHOO".to_string(),
+            message: format!("chart error {}: {}", chart_error.code, display_description),
+        });
+    }
+
+    let Some(chart_result) = parsed
+        .chart
+        .and_then(|c| c.result)
+        .and_then(|r| r.into_iter().next())
+    else {
+        return Ok(Vec::new());
+    };
+    let currency = chart_result
+        .meta
+        .and_then(|m| m.currency)
+        .filter(|c| !c.trim().is_empty());
+    let divs = chart_result
+        .events
+        .and_then(|e| e.dividends)
+        .unwrap_or_default();
+
+    let mut result: Vec<DividendEvent> = divs
+        .into_values()
+        .map(|d| DividendEvent {
+            amount: d.amount,
+            date: d.date,
+            currency: currency.clone(),
+        })
+        .collect();
+    result.sort_by_key(|d| d.date);
+    Ok(result)
 }
 
 // ============================================================================
@@ -2174,6 +2197,61 @@ mod tests {
         fn valid_result_with_no_dividends_returns_ok() {
             let json = r#"{"chart":{"result":[{"events":null}],"error":null}}"#;
             assert!(classify(json).is_ok());
+        }
+    }
+
+    /// Yahoo states a London line's dividends in pence, like its prices. The
+    /// chart's `meta.currency` is the only place it says so.
+    mod parse_dividends {
+        use super::*;
+
+        #[test]
+        fn keeps_the_chart_currency_on_each_dividend() {
+            let json = r#"{"chart":{"result":[{"meta":{"currency":"GBp","symbol":"BP.L"},
+                "events":{"dividends":{
+                    "1739404800":{"amount":7.9967,"date":1739404800},
+                    "1731542400":{"amount":7.877,"date":1731542400}}}}],"error":null}}"#;
+
+            let dividends = parse_dividends_response("BP.L", json).unwrap();
+
+            assert_eq!(
+                dividends.iter().map(|d| d.date).collect::<Vec<_>>(),
+                vec![1731542400, 1739404800]
+            );
+            assert_eq!(dividends[0].amount, 7.877);
+            assert!(dividends
+                .iter()
+                .all(|d| d.currency.as_deref() == Some("GBp")));
+        }
+
+        #[test]
+        fn leaves_the_currency_unknown_without_chart_meta() {
+            let json = r#"{"chart":{"result":[{"events":{"dividends":{
+                "1739404800":{"amount":0.25,"date":1739404800}}}}],"error":null}}"#;
+
+            let dividends = parse_dividends_response("AAPL", json).unwrap();
+
+            assert_eq!(dividends.len(), 1);
+            assert_eq!(dividends[0].currency, None);
+        }
+
+        #[test]
+        fn returns_nothing_for_a_chart_without_dividends() {
+            let json =
+                r#"{"chart":{"result":[{"meta":{"currency":"USD"},"events":null}],"error":null}}"#;
+            assert!(parse_dividends_response("AAPL", json).unwrap().is_empty());
+
+            let json = r#"{"chart":{"result":null,"error":null}}"#;
+            assert!(parse_dividends_response("AAPL", json).unwrap().is_empty());
+        }
+
+        #[test]
+        fn maps_a_not_found_chart_error() {
+            let json = r#"{"chart":{"result":null,"error":{"code":"Not Found","description":"No data found, symbol may be delisted"}}}"#;
+            assert!(matches!(
+                parse_dividends_response("GONE.L", json),
+                Err(MarketDataError::SymbolNotFound(_))
+            ));
         }
     }
 }
