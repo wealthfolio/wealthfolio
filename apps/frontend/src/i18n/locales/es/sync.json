@@ -326,7 +326,9 @@
     "needsReconnectDescription": "Abre los ajustes de sincronización de dispositivos para reconectar este dispositivo.",
     "restoreNeeded": "La sincronización debe terminar de configurarse",
     "restoreNeededDescription": "Abre los ajustes de sincronización de dispositivos para terminar de configurar este dispositivo.",
-    "errorDescription": "Wealthfolio no pudo sincronizar ahora mismo. Seguirá intentándolo automáticamente."
+    "errorDescription": "Wealthfolio no pudo sincronizar ahora mismo. Seguirá intentándolo automáticamente.",
+    "clockSkew": "El reloj del dispositivo no está sincronizado",
+    "clockSkewDescription": "La fecha y la hora de tu dispositivo tienen más de 5 minutos de diferencia. Activa la fecha y hora automáticas en los ajustes del sistema e inténtalo de nuevo."
   },
   "unresolved": {
     "retrying": "Reintentando…",
@@ -355,6 +357,21 @@
   "troubleshooting": {
     "heading": "Si no se puede solucionar la sincronización",
     "description": "Usa estas opciones si soporte te pide un informe o si otro dispositivo necesita una instantánea nueva.",
-    "uploadFreshCopy": "Subir una copia nueva"
+    "uploadFreshCopy": "Subir una copia nueva",
+    "resetSyncStream": "Restablecer flujo de sincronización"
+  },
+  "resetPortfolio": {
+    "title": "¿Restablecer el portafolio sincronizado?",
+    "description": "Esto borra el historial de sincronización en la nube y comienza de nuevo usando los datos actuales de este dispositivo.",
+    "keepsTrust": "Los dispositivos vinculados, los enlaces con brókeres y las copias de seguridad en la nube permanecen conectados (no hace falta volver a vincular).",
+    "peersRefresh": "Los demás dispositivos reemplazarán su copia local en la próxima sincronización. Actualízalos primero a la última versión.",
+    "confirm": "Restablecer y subir copia",
+    "resetting": "Restableciendo flujo…",
+    "uploading": "Subiendo copia nueva…",
+    "successTitle": "Flujo de sincronización restablecido",
+    "successDescription": "Tus otros dispositivos se actualizarán con la copia de este dispositivo en su próxima sincronización.",
+    "uploadRetryTitle": "Flujo restablecido — se necesita una copia nueva",
+    "uploadRetryDescription": "El flujo se restableció, pero falló la subida de la copia nueva. Haz clic en Subir una copia nueva para que tus otros dispositivos puedan ponerse al día.",
+    "resetFailed": "No se pudo restablecer el flujo de sincronización"
   }
 }

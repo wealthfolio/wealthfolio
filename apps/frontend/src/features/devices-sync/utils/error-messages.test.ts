@@ -3,8 +3,10 @@ import { describe, expect, it } from "vitest";
 import {
   BackendError,
   backendError,
+  DEVICE_SIGNATURE_EXPIRED,
   PAIRING_INVALID_CODE,
   PAIRING_SESSION_EXPIRED,
+  RECENT_AUTH_REQUIRED,
 } from "@/lib/backend-error";
 import { SyncError } from "../types";
 import { cloudSubscriptionErrorMessage, userFacingSyncErrorMessage } from "./error-messages";
@@ -50,5 +52,32 @@ describe("pairing error messages", () => {
       ),
     ).toBe(i18n.t("sync:errors.expired"));
     expect(userFacingSyncErrorMessage(PAIRING_SESSION_EXPIRED)).toBe(i18n.t("sync:errors.expired"));
+  });
+
+  it("maps DEVICE_SIGNATURE_EXPIRED and RECENT_AUTH_REQUIRED across BackendError, SyncError.from, and desktop API strings", () => {
+    const expectedClock = i18n.t("sync:quietStatus.clockSkewDescription");
+    expect(userFacingSyncErrorMessage(new BackendError(DEVICE_SIGNATURE_EXPIRED))).toBe(
+      expectedClock,
+    );
+    expect(
+      userFacingSyncErrorMessage(SyncError.from(new BackendError(DEVICE_SIGNATURE_EXPIRED))),
+    ).toBe(expectedClock);
+    expect(
+      userFacingSyncErrorMessage(
+        backendError("API error (401): DEVICE_SIGNATURE_EXPIRED: Timestamp outside allowed window"),
+      ),
+    ).toBe(expectedClock);
+    expect(userFacingSyncErrorMessage(DEVICE_SIGNATURE_EXPIRED)).toBe(expectedClock);
+
+    const expectedReauth = i18n.t("common:backendErrors.recentAuthRequired");
+    expect(userFacingSyncErrorMessage(new BackendError(RECENT_AUTH_REQUIRED))).toBe(expectedReauth);
+    expect(userFacingSyncErrorMessage(SyncError.from(new BackendError(RECENT_AUTH_REQUIRED)))).toBe(
+      expectedReauth,
+    );
+    expect(
+      userFacingSyncErrorMessage(
+        backendError("API error (403): RECENT_AUTH_REQUIRED: Recent interactive sign-in required"),
+      ),
+    ).toBe(expectedReauth);
   });
 });

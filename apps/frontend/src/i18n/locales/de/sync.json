@@ -319,7 +319,9 @@
     "needsReconnectDescription": "Öffnen Sie die Einstellungen für die Gerätesynchronisierung, um dieses Gerät erneut zu verbinden.",
     "restoreNeeded": "Synchronisierung muss noch eingerichtet werden",
     "restoreNeededDescription": "Öffnen Sie die Einstellungen für die Gerätesynchronisierung, um die Einrichtung abzuschließen.",
-    "errorDescription": "Wealthfolio konnte gerade nicht synchronisieren. Es wird automatisch weiter versucht."
+    "errorDescription": "Wealthfolio konnte gerade nicht synchronisieren. Es wird automatisch weiter versucht.",
+    "clockSkew": "Geräteuhr ist nicht synchron",
+    "clockSkewDescription": "Datum und Uhrzeit dieses Geräts weichen um mehr als 5 Minuten ab. Aktiviere die automatische Zeit in den Systemeinstellungen und versuche es erneut."
   },
   "unresolved": {
     "retrying": "Wird erneut versucht…",
@@ -348,6 +350,21 @@
   "troubleshooting": {
     "heading": "Wenn sich die Synchronisierung nicht beheben lässt",
     "description": "Nutze diese Optionen, wenn der Support einen Bericht anfordert oder ein anderes Gerät einen frischen Schnappschuss benötigt.",
-    "uploadFreshCopy": "Neue Kopie hochladen"
+    "uploadFreshCopy": "Neue Kopie hochladen",
+    "resetSyncStream": "Synchronisationsdaten zurücksetzen"
+  },
+  "resetPortfolio": {
+    "title": "Synchronisiertes Portfolio zurücksetzen?",
+    "description": "Dadurch wird der Cloud-Synchronisationsverlauf gelöscht und mit den aktuellen Daten dieses Geräts neu gestartet.",
+    "keepsTrust": "Gekoppelte Geräte, Broker-Verbindungen und Cloud-Backups bleiben erhalten (kein erneutes Koppeln nötig).",
+    "peersRefresh": "Andere Geräte ersetzen ihre lokale Kopie bei der nächsten Synchronisation. Aktualisiere sie zuerst auf die neueste Version.",
+    "confirm": "Zurücksetzen & Kopie hochladen",
+    "resetting": "Synchronisation wird zurückgesetzt…",
+    "uploading": "Neue Kopie wird hochgeladen…",
+    "successTitle": "Synchronisation zurückgesetzt",
+    "successDescription": "Deine anderen Geräte aktualisieren sich bei der nächsten Synchronisation aus der Kopie dieses Geräts.",
+    "uploadRetryTitle": "Zurückgesetzt — neue Kopie erforderlich",
+    "uploadRetryDescription": "Die Synchronisation wurde zurückgesetzt, aber das Hochladen der neuen Kopie ist fehlgeschlagen. Klicke auf Neue Kopie hochladen, damit andere Geräte aufholen können.",
+    "resetFailed": "Synchronisation konnte nicht zurückgesetzt werden"
   }
 }

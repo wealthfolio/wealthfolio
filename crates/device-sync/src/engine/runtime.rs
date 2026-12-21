@@ -59,6 +59,7 @@ pub struct DeviceSyncRuntimeState {
     wake_handle: DeviceSyncWakeHandle,
     pub snapshot_upload_cancelled: AtomicBool,
     busy: AtomicBool,
+    legacy_signing_bind_attempted: AtomicBool,
     cycle_history: std::sync::Mutex<VecDeque<SyncCycleReportEntry>>,
     /// The profile's single restore operation; see `restore.rs`.
     pub(super) restore: std::sync::Mutex<super::restore::RestoreSlot>,
@@ -78,6 +79,7 @@ impl DeviceSyncRuntimeState {
             wake_handle,
             snapshot_upload_cancelled: AtomicBool::new(false),
             busy: AtomicBool::new(false),
+            legacy_signing_bind_attempted: AtomicBool::new(false),
             cycle_history: std::sync::Mutex::new(VecDeque::with_capacity(
                 MAX_CYCLE_HISTORY_ENTRIES,
             )),
@@ -89,6 +91,25 @@ impl DeviceSyncRuntimeState {
     /// True while a sync cycle is actively running under `cycle_mutex`.
     pub fn is_busy(&self) -> bool {
         self.busy.load(Ordering::Relaxed)
+    }
+
+    /// True after this runtime session has already attempted automatic legacy
+    /// Ed25519 signing-key binding (reset on fresh interactive sign-in or sync reset).
+    pub fn legacy_signing_bind_attempted(&self) -> bool {
+        self.legacy_signing_bind_attempted.load(Ordering::Acquire)
+    }
+
+    /// Atomically claim the one-shot legacy signing-key bind attempt for this session.
+    pub fn claim_legacy_signing_bind_attempt(&self) -> bool {
+        !self
+            .legacy_signing_bind_attempted
+            .swap(true, Ordering::AcqRel)
+    }
+
+    /// Re-arm automatic legacy signing-key binding (e.g. after interactive sign-in or disconnect).
+    pub fn reset_legacy_signing_bind_attempt(&self) {
+        self.legacy_signing_bind_attempted
+            .store(false, Ordering::Release);
     }
 
     /// Lock the cycle mutex for an exclusive snapshot export so cursor and data stay consistent.

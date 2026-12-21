@@ -1,7 +1,12 @@
 import {
   backendError,
+  DEVICE_SIGNATURE_EXPIRED,
   PAIRING_INVALID_CODE,
   PAIRING_SESSION_EXPIRED,
+  PAIRING_SIGNATURE_INVALID,
+  RECENT_AUTH_REQUIRED,
+  SIGNING_KEY_ALREADY_BOUND,
+  SIGNING_KEY_INVALID,
   SYNC_IDENTITY_CHANGED,
   SYNC_PAIRING_SESSION_EXPIRED,
   SYNC_PAIRING_SESSION_INVALID,
@@ -266,14 +271,21 @@ export class SyncError extends Error {
 
     const normalizedBackend = backendError(error);
     if (normalizedBackend) {
-      if (normalizedBackend.errorCode === PAIRING_INVALID_CODE) {
+      if (
+        normalizedBackend.errorCode === PAIRING_INVALID_CODE ||
+        normalizedBackend.errorCode === DEVICE_SIGNATURE_EXPIRED ||
+        normalizedBackend.errorCode === RECENT_AUTH_REQUIRED
+      ) {
         return new SyncError(normalizedBackend.errorCode, normalizedBackend.message, true);
       }
       if (
         normalizedBackend.errorCode === PAIRING_SESSION_EXPIRED ||
         normalizedBackend.errorCode === SYNC_PAIRING_SESSION_INVALID ||
         normalizedBackend.errorCode === SYNC_PAIRING_SESSION_EXPIRED ||
-        normalizedBackend.errorCode === SYNC_IDENTITY_CHANGED
+        normalizedBackend.errorCode === SYNC_IDENTITY_CHANGED ||
+        normalizedBackend.errorCode === SIGNING_KEY_ALREADY_BOUND ||
+        normalizedBackend.errorCode === SIGNING_KEY_INVALID ||
+        normalizedBackend.errorCode === PAIRING_SIGNATURE_INVALID
       ) {
         return new SyncError(normalizedBackend.errorCode, normalizedBackend.message, false);
       }

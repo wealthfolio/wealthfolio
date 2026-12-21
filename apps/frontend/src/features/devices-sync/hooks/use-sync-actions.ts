@@ -26,6 +26,11 @@ export function useSyncActions() {
     onSuccess: invalidateSync,
   });
 
+  const resetPortfolioSync = useMutation({
+    mutationFn: () => syncService.resetPortfolioSync(),
+    onSuccess: invalidateSync,
+  });
+
   const reinitializeSync = useMutation({
     mutationFn: () => syncService.reinitializeSync(),
     onSuccess: invalidateSync,
@@ -79,6 +84,7 @@ export function useSyncActions() {
   return {
     enableSync,
     resetSync,
+    resetPortfolioSync,
     reinitializeSync,
     handleRecovery,
     clearSyncData,

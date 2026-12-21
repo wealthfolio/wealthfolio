@@ -322,6 +322,27 @@ describe("usePairingClaimer real Tauri and Web adapter error boundaries", () => 
     ],
     [
       "tauri" as const,
+      "reset_portfolio_sync_data",
+      "DEVICE_SIGNATURE_EXPIRED",
+      "DEVICE_SIGNATURE_EXPIRED",
+    ],
+    [
+      "tauri" as const,
+      "reset_portfolio_sync_data",
+      "DEVICE_SIGNATURE_EXPIRED",
+      "API error (401): DEVICE_SIGNATURE_EXPIRED: Request timestamp outside allowed window",
+    ],
+    [
+      "web" as const,
+      "reset_portfolio_sync_data",
+      "DEVICE_SIGNATURE_EXPIRED",
+      JSON.stringify({
+        errorCode: "DEVICE_SIGNATURE_EXPIRED",
+        message: "Your device's date and time are out of sync.",
+      }),
+    ],
+    [
+      "tauri" as const,
       "bind_device_signing_key",
       "SIGNING_KEY_ALREADY_BOUND",
       "SIGNING_KEY_ALREADY_BOUND",

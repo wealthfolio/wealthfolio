@@ -437,6 +437,16 @@ pub(super) async fn run_sync_cycle(
 
 pub async fn ensure_background_engine_started(context: Arc<ServiceContext>) -> Result<(), String> {
     if start_background_engine_if_ready(Arc::clone(&context)).await? {
+        let _ = context
+            .device_enroll_service()
+            .try_auto_bind_legacy_signing_key(&context.device_sync_runtime(), || async {
+                context
+                    .connect_service()
+                    .get_valid_access_token()
+                    .await
+                    .map_err(|err| err.to_string())
+            })
+            .await;
         let _ = super::share_backup_access(&context).await;
     }
     Ok(())

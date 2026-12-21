@@ -12,6 +12,7 @@ export const SYNC_IDENTITY_CHANGED = "SYNC_IDENTITY_CHANGED";
 export const RECENT_AUTH_REQUIRED = "RECENT_AUTH_REQUIRED";
 export const SIGNING_KEY_ALREADY_BOUND = "SIGNING_KEY_ALREADY_BOUND";
 export const SIGNING_KEY_INVALID = "SIGNING_KEY_INVALID";
+export const DEVICE_SIGNATURE_EXPIRED = "DEVICE_SIGNATURE_EXPIRED";
 export const PAIRING_SIGNATURE_INVALID = "PAIRING_SIGNATURE_INVALID";
 export const ACCOUNT_PERFORMANCE_PENDING = "ACCOUNT_PERFORMANCE_PENDING";
 
@@ -63,6 +64,7 @@ const ERROR_KEYS: Record<string, string> = {
   [RECENT_AUTH_REQUIRED]: "common:backendErrors.recentAuthRequired",
   [SIGNING_KEY_ALREADY_BOUND]: "common:backendErrors.signingKeyAlreadyBound",
   [SIGNING_KEY_INVALID]: "common:backendErrors.signingKeyInvalid",
+  [DEVICE_SIGNATURE_EXPIRED]: "sync:quietStatus.clockSkewDescription",
   [PAIRING_SIGNATURE_INVALID]: "common:backendErrors.pairingSignatureInvalid",
 };
 
@@ -116,7 +118,7 @@ export function backendError(cause: unknown): BackendError | undefined {
     }
     // Legacy desktop commands stringify DeviceSyncError::ApiError.
     const apiCode =
-      /^(?:API error \(\d{3}\): )?(BACKUP_REAUTHENTICATION_REQUIRED|BACKUP_MANUAL_LIMIT|PAIRING_INVALID_CODE|PAIRING_SESSION_EXPIRED|RECENT_AUTH_REQUIRED|SIGNING_KEY_ALREADY_BOUND|SIGNING_KEY_INVALID|PAIRING_SIGNATURE_INVALID)(?::|$)/.exec(
+      /^(?:API error \(\d{3}\): )?(BACKUP_REAUTHENTICATION_REQUIRED|BACKUP_MANUAL_LIMIT|PAIRING_INVALID_CODE|PAIRING_SESSION_EXPIRED|RECENT_AUTH_REQUIRED|SIGNING_KEY_ALREADY_BOUND|SIGNING_KEY_INVALID|DEVICE_SIGNATURE_EXPIRED|PAIRING_SIGNATURE_INVALID)(?::|$)/.exec(
         cause,
       )?.[1];
     if (apiCode) return new BackendError(apiCode);
@@ -131,6 +133,7 @@ export function backendError(cause: unknown): BackendError | undefined {
       prefix === RECENT_AUTH_REQUIRED ||
       prefix === SIGNING_KEY_ALREADY_BOUND ||
       prefix === SIGNING_KEY_INVALID ||
+      prefix === DEVICE_SIGNATURE_EXPIRED ||
       prefix === PAIRING_SIGNATURE_INVALID
     ) {
       return new BackendError(prefix);
