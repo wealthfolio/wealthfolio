@@ -2199,7 +2199,7 @@ where
             instrument_type: Some(instrument_type.unwrap_or(InstrumentType::Equity)),
             instrument_exchange_mic: exchange_mic.clone(),
             // Dividends are returned in this currency, minor unit included.
-            quote_ccy: quote_ccy
+            quote_ccy: normalize_quote_ccy_code(quote_ccy.as_deref())
                 .or_else(|| {
                     exchange_mic
                         .as_deref()
