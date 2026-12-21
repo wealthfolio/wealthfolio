@@ -395,10 +395,13 @@ impl ValuationRepository {
             .collect::<Vec<&str>>()
             .join(", ");
         // Borrowing counts only on days valued in full: an unavailable day may be missing
-        // cash it could not convert (the codes ValuationStatus reads as unavailable).
+        // cash it could not convert. Like ValuationStatus::from_code, any code not known to
+        // be available reads as unavailable. The base status is the one every row has;
+        // value_status is set for foreign accounts only.
         let negative_condition = if cash_only {
-            "CAST(cash_balance AS REAL) < 0 AND value_status NOT IN \
-             ('UNAVAILABLE', 'MISSING_QUOTE', 'MISSING_VALUE', 'MISSING_FX')"
+            "CAST(cash_balance AS REAL) < 0 \
+             AND UPPER(TRIM(value_status_base, char(9, 10, 13, 32))) IN \
+             ('COMPLETE', 'PARTIAL_UNPRICED', 'PARTIAL_MISSING_QUOTE', 'PARTIAL_MISSING_VALUE')"
         } else {
             "CAST(cash_balance AS REAL) < 0 OR CAST(total_value AS REAL) < 0"
         };
@@ -641,5 +644,124 @@ mod tests {
                 ("unfunded_buy", date(2), Decimal::from(-1000), Decimal::ZERO),
             ]
         );
+    }
+
+    #[tokio::test]
+    async fn negative_cash_skips_short_positions_and_unavailable_days() {
+        std::env::set_var("CONNECT_API_URL", "http://test.local");
+        let dir = TestDir::new();
+        let db_path = dir.path().join("test.db").to_string_lossy().to_string();
+        run_migrations(&db_path).unwrap();
+        let pool = create_pool(&db_path).unwrap();
+        let writer = spawn_writer((*pool).clone()).unwrap();
+        let mut conn = get_connection(&pool).unwrap();
+        for account in ["margin", "short"] {
+            sql_query(format!(
+                "INSERT INTO accounts (id, name, account_type, currency, is_default, is_active, \
+                 created_at, updated_at, tracking_mode, is_archived) \
+                 VALUES ('{account}', '{account}', 'SECURITIES', 'USD', 0, 1, datetime('now'), \
+                 datetime('now'), 'TRANSACTIONS', 0)"
+            ))
+            .execute(&mut conn)
+            .unwrap();
+        }
+        let repository = ValuationRepository::new(pool.clone(), writer);
+        repository
+            .replace_valuations_for_account(
+                "margin",
+                None,
+                &[
+                    DailyAccountValuation {
+                        value_status: ValuationStatus::Unavailable,
+                        ..valuation("margin", 1, -10, 500)
+                    },
+                    valuation("margin", 2, 0, 500),
+                    valuation("margin", 3, -300, 900),
+                    valuation("margin", 4, -200, 900),
+                ],
+            )
+            .await
+            .unwrap();
+        repository
+            .replace_valuations_for_account("short", None, &[valuation("short", 1, 300, -50)])
+            .await
+            .unwrap();
+
+        let found = repository
+            .get_accounts_with_negative_cash(&["margin".to_string(), "short".to_string()])
+            .unwrap();
+
+        let summary: Vec<_> = found
+            .iter()
+            .map(|info| {
+                (
+                    info.account_id.as_str(),
+                    info.first_negative_date,
+                    info.cash_balance,
+                )
+            })
+            .collect();
+        assert_eq!(summary, vec![("margin", date(3), Decimal::from(-300))]);
+    }
+
+    #[tokio::test]
+    async fn negative_cash_reads_status_codes_like_the_model() {
+        std::env::set_var("CONNECT_API_URL", "http://test.local");
+        let dir = TestDir::new();
+        let db_path = dir.path().join("test.db").to_string_lossy().to_string();
+        run_migrations(&db_path).unwrap();
+        let pool = create_pool(&db_path).unwrap();
+        let writer = spawn_writer((*pool).clone()).unwrap();
+        let mut conn = get_connection(&pool).unwrap();
+        let repository = ValuationRepository::new(pool.clone(), writer);
+        let codes = [
+            "COMPLETE",
+            " complete\n",
+            "PARTIAL_UNPRICED",
+            "partial_missing_quote",
+            "PARTIAL_MISSING_VALUE",
+            "UNAVAILABLE",
+            " unavailable ",
+            "MISSING_QUOTE",
+            "MISSING_VALUE",
+            "MISSING_FX",
+            "SOMETHING_NEW",
+            "",
+        ];
+        for (index, code) in codes.iter().enumerate() {
+            let account = format!("account-{index}");
+            sql_query(format!(
+                "INSERT INTO accounts (id, name, account_type, currency, is_default, is_active, \
+                 created_at, updated_at, tracking_mode, is_archived) \
+                 VALUES ('{account}', '{account}', 'SECURITIES', 'USD', 0, 1, datetime('now'), \
+                 datetime('now'), 'TRANSACTIONS', 0)"
+            ))
+            .execute(&mut conn)
+            .unwrap();
+            repository
+                .replace_valuations_for_account(
+                    &account,
+                    None,
+                    &[valuation(&account, 1, -100, 500)],
+                )
+                .await
+                .unwrap();
+            sql_query(
+                "UPDATE daily_account_valuation SET value_status_base = ? WHERE account_id = ?",
+            )
+            .bind::<Text, _>(*code)
+            .bind::<Text, _>(&account)
+            .execute(&mut conn)
+            .unwrap();
+
+            let found = repository
+                .get_accounts_with_negative_cash(std::slice::from_ref(&account))
+                .unwrap();
+            assert_eq!(
+                found.len() == 1,
+                ValuationStatus::from_code(code) != ValuationStatus::Unavailable,
+                "status code {code:?}"
+            );
+        }
     }
 }
