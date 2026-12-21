@@ -32,6 +32,7 @@ import { useTranslation } from "react-i18next";
 import { Link } from "react-router-dom";
 import {
   translateActivityReason,
+  translateDiagnosticText,
   translateHealthAction,
   translateIssueText,
 } from "../translate-issue";
@@ -169,8 +170,7 @@ function isFallbackDiagnosticIssue(issue: HealthIssue, diagnostics: HealthDiagno
 
 interface DiagnosticGroup {
   key: string;
-  title: string;
-  explanation: string;
+  diagnostic: HealthDiagnostic;
   diagnostics: HealthDiagnostic[];
 }
 
@@ -207,7 +207,13 @@ const GENERIC_EVIDENCE_LABELS = new Set([
 function groupDiagnostics(diagnostics: HealthDiagnostic[]): DiagnosticGroup[] {
   const groups = new Map<string, DiagnosticGroup>();
   diagnostics.forEach((diagnostic) => {
-    const key = `${diagnostic.code}:${diagnostic.title}:${diagnostic.explanation}`;
+    const key = JSON.stringify([
+      diagnostic.code,
+      diagnostic.title,
+      diagnostic.explanation,
+      diagnostic.messageKey,
+      Object.entries(diagnostic.params ?? {}).sort(([a], [b]) => a.localeCompare(b)),
+    ]);
     const existing = groups.get(key);
     if (existing) {
       existing.diagnostics.push(diagnostic);
@@ -215,8 +221,7 @@ function groupDiagnostics(diagnostics: HealthDiagnostic[]): DiagnosticGroup[] {
     }
     groups.set(key, {
       key,
-      title: diagnostic.title,
-      explanation: diagnostic.explanation,
+      diagnostic,
       diagnostics: [diagnostic],
     });
   });
@@ -288,7 +293,7 @@ function getEvidenceDisplay(row: HealthDiagnostic["evidence"][number]): {
   return { label: row.label, value: row.value };
 }
 
-function buildDiagnosticRows(diagnostic: HealthDiagnostic): DiagnosticEvidenceRow[] {
+function buildDiagnosticRows(diagnostic: HealthDiagnostic, t: TFunction): DiagnosticEvidenceRow[] {
   const dateRow = diagnostic.evidence.find((row) => isDateEvidence(row.label));
   const objectRows = diagnostic.evidence.filter((row) => !isDateEvidence(row.label));
   const sourceRows = objectRows.length > 0 ? objectRows : diagnostic.evidence;
@@ -303,7 +308,7 @@ function buildDiagnosticRows(diagnostic: HealthDiagnostic): DiagnosticEvidenceRo
     return [
       {
         key: `${diagnostic.fingerprint}:diagnostic`,
-        label: entity?.label ?? diagnostic.title,
+        label: entity?.label ?? translateDiagnosticText(t, diagnostic, "title"),
         value: entity?.kind ?? "",
         detail: span ?? diagnostic.date,
         route: entity?.route,
@@ -377,13 +382,19 @@ function summarizePriceDates(
   });
 }
 
-function buildPriceAssetGroups(diagnostics: HealthDiagnostic[]): PriceDiagnosticAssetGroup[] {
+function buildPriceAssetGroups(
+  diagnostics: HealthDiagnostic[],
+  t: TFunction,
+): PriceDiagnosticAssetGroup[] {
   const groups = new Map<string, PriceDiagnosticAssetGroup>();
 
   diagnostics.forEach((diagnostic) => {
     const assetEvidence = diagnostic.evidence.find((row) => !isDateEvidence(row.label));
     const dateEvidence = diagnostic.evidence.find((row) => isDateEvidence(row.label));
-    const label = assetEvidence?.value ?? diagnostic.entities[0]?.label ?? diagnostic.title;
+    const label =
+      assetEvidence?.value ??
+      diagnostic.entities[0]?.label ??
+      translateDiagnosticText(t, diagnostic, "title");
     const route = assetEvidence?.route ?? diagnostic.entities[0]?.route;
     const key = diagnostic.entities.find((entity) => entity.kind === "asset")?.id ?? route ?? label;
     const date = diagnostic.date ?? dateEvidence?.value;
@@ -673,7 +684,7 @@ export function IssueDetailSheet({
                   const shouldGroupByAsset =
                     group.diagnostics.length > 1 && group.diagnostics.every(isPriceDateDiagnostic);
                   const priceAssetGroups = shouldGroupByAsset
-                    ? buildPriceAssetGroups(group.diagnostics)
+                    ? buildPriceAssetGroups(group.diagnostics, t)
                     : [];
                   const actionEntries =
                     shouldGroupByAsset || footerActionEntries.length > 0
@@ -692,7 +703,7 @@ export function IssueDetailSheet({
                               ? t("health:sheet.pricesByInvestment")
                               : hasActivityEvidence && hasFallbackDiagnostic
                                 ? translateIssueText(t, issue, "title")
-                                : group.title}
+                                : translateDiagnosticText(t, group.diagnostic, "title")}
                           </p>
                           {shouldGroupByAsset && (
                             <p className="text-muted-foreground text-xs">
@@ -708,7 +719,7 @@ export function IssueDetailSheet({
                           <p className="text-muted-foreground text-xs leading-relaxed">
                             {hasActivityEvidence && hasFallbackDiagnostic
                               ? translateIssueText(t, issue, "message")
-                              : group.explanation}
+                              : translateDiagnosticText(t, group.diagnostic, "explanation")}
                           </p>
                         )}
                         {shouldGroupByAsset && (
@@ -749,7 +760,7 @@ export function IssueDetailSheet({
                             })
                           : group.diagnostics.flatMap((diagnostic) => {
                               const action = getPrimaryDiagnosticAction(diagnostic);
-                              const rows = buildDiagnosticRows(diagnostic);
+                              const rows = buildDiagnosticRows(diagnostic, t);
                               return rows.map((evidenceRow) => {
                                 // An asset row whose provider is off still opens the
                                 // asset; Market data settings stay in the footer.

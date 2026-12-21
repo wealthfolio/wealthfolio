@@ -1,4 +1,4 @@
-//! Institutions in the local database. They are listed and created without
+//! Institutions in the local database. They are listed and edited without
 //! Connect, so these commands are in every build.
 
 use crate::profiles::ConnectAccess;
@@ -23,6 +23,32 @@ pub async fn create_institution(name: String, state: ConnectAccess) -> Result<Pl
     context
         .sync_service()
         .create_platform(&name)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+/// Rename an institution of the user's own.
+#[tauri::command]
+pub async fn rename_institution(
+    id: String,
+    name: String,
+    state: ConnectAccess,
+) -> Result<Platform, String> {
+    let context = state.context()?;
+    context
+        .sync_service()
+        .rename_platform(&id, &name)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+/// Delete an institution of the user's own; its accounts stay without one.
+#[tauri::command]
+pub async fn delete_institution(id: String, state: ConnectAccess) -> Result<(), String> {
+    let context = state.context()?;
+    context
+        .sync_service()
+        .delete_platform(&id)
         .await
         .map_err(|e| e.to_string())
 }

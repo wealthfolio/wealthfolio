@@ -30,12 +30,14 @@ import {
 import { useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 
+import { AccountTypeIconTile } from "@/components/account-type-icon";
 import { ActionPalette, type ActionPaletteGroup } from "@/components/action-palette";
 import { PrivacyToggle } from "@/components/privacy-toggle";
 import { useAccounts } from "@/hooks/use-accounts";
 import { useRecalculatePortfolioMutation } from "@/hooks/use-calculate-portfolio";
 import { useCurrentValuation } from "@/hooks/use-current-account-valuations";
 import { useHoldings } from "@/hooks/use-holdings";
+import { useBrokerLogos } from "@/hooks/use-institutions";
 import { useIsMobileViewport } from "@/hooks/use-platform";
 import { useValuationHistory } from "@/hooks/use-valuation-history";
 import { canAddHoldings, getActivityRestrictionLevel } from "@/lib/activity-restrictions";
@@ -60,6 +62,7 @@ import {
   TimePeriod,
   TrackedItem,
 } from "@/lib/types";
+import { getAccountTypeIcon } from "@/lib/account-type-icons";
 import { cn } from "@/lib/utils";
 import { ActivityDateSheet } from "@/pages/activity/components/activity-date-sheet";
 import { ActivityDeleteModal } from "@/pages/activity/components/activity-delete-modal";
@@ -78,7 +81,7 @@ import { usePerformanceSummary } from "@/pages/performance/hooks/use-performance
 import { useCalculatePerformanceHistory } from "@/pages/performance/hooks/use-performance-data";
 import { useQuery } from "@tanstack/react-query";
 import type { SortingState } from "@tanstack/react-table";
-import { Icons, type Icon } from "@wealthfolio/ui";
+import { Icons } from "@wealthfolio/ui";
 import { Button } from "@wealthfolio/ui/components/ui/button";
 import {
   Command,
@@ -101,6 +104,7 @@ import {
 import { format } from "date-fns";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { useBackNavigation } from "@/pages/layouts/mobile-stack/use-mobile-stack";
+import { AccountEditModal } from "@/pages/settings/accounts/components/account-edit-modal";
 import { isContributionLimitCurrent } from "@/pages/settings/contribution-limits/contribution-limit-dates";
 import { AccountContributionLimit } from "./account-contribution-limit";
 import { AccountHeaderDetails } from "./account-header-details";
@@ -126,14 +130,6 @@ type AccountDetailTab = "holdings" | "activities" | "snapshots";
 function parseAccountDetailTab(value: string | null): AccountDetailTab {
   return value === "activities" || value === "snapshots" ? value : "holdings";
 }
-
-// Map account types to icons for visual distinction
-const accountTypeIcons: Record<AccountType, Icon> = {
-  SECURITIES: Icons.Briefcase,
-  CASH: Icons.DollarSign,
-  CREDIT_CARD: Icons.CreditCard,
-  CRYPTOCURRENCY: Icons.Bitcoin,
-};
 
 // Define the initial interval code (consistent with other pages)
 const INITIAL_INTERVAL_CODE: TimePeriod = "3M";
@@ -196,6 +192,7 @@ const AccountPage = () => {
   const [desktopSelectorOpen, setDesktopSelectorOpen] = useState(false);
   const [mobileSelectorOpen, setMobileSelectorOpen] = useState(false);
   const [actionPaletteOpen, setActionPaletteOpen] = useState(false);
+  const [isEditingAccount, setIsEditingAccount] = useState(false);
   const [isEditingHoldings, setIsEditingHoldings] = useState(false);
   const [showSnapshotMarkers, setShowSnapshotMarkers] = useState(false);
   const [editingSnapshotDate, setEditingSnapshotDate] = useState<string | null>(null);
@@ -223,6 +220,7 @@ const AccountPage = () => {
   // so the page works from every non-archived account; only the switcher hides them.
   const { accounts, isLoading: isAccountsLoading } = useAccounts({ filterActive: false });
   const account = useMemo(() => accounts.find((acc) => acc.id === id), [accounts, id]);
+  const brokerLogos = useBrokerLogos();
   const isLiabilityAccount = isLiabilityAccountType(account?.accountType);
   const isCashOnlyAccount = account?.accountType === AccountType.CASH || isLiabilityAccount;
   const supportsPerformance = accountSupportsPurpose(account, AccountPurpose.PERFORMANCE);
@@ -806,6 +804,26 @@ const AccountPage = () => {
     </div>
   );
 
+  const manageActions: ActionPaletteGroup = {
+    title: t("account:action_group_manage"),
+    items: [
+      ...(account
+        ? [
+            {
+              icon: Icons.Pencil,
+              label: t("account:edit_account"),
+              onClick: () => setIsEditingAccount(true),
+            },
+          ]
+        : []),
+      {
+        icon: Icons.Clock,
+        label: t("account:action_recalculate_history"),
+        onClick: () => recalculatePortfolioMutation.mutate(),
+      },
+    ],
+  };
+
   return (
     <Page>
       <PageHeader
@@ -835,16 +853,7 @@ const AccountPage = () => {
                         },
                       ],
                     },
-                    {
-                      title: t("account:action_group_manage"),
-                      items: [
-                        {
-                          icon: Icons.Clock,
-                          label: t("account:action_recalculate_history"),
-                          onClick: () => recalculatePortfolioMutation.mutate(),
-                        },
-                      ],
-                    },
+                    manageActions,
                   ] satisfies ActionPaletteGroup[])
                 : ([
                     {
@@ -877,31 +886,21 @@ const AccountPage = () => {
                         },
                       ],
                     },
-                    {
-                      title: t("account:action_group_manage"),
-                      items: [
-                        {
-                          icon: Icons.Clock,
-                          label: t("account:action_recalculate_history"),
-                          onClick: () => recalculatePortfolioMutation.mutate(),
-                        },
-                      ],
-                    },
+                    manageActions,
                   ] satisfies ActionPaletteGroup[])
             }
           />
         }
       >
         <div className="flex items-center gap-2" data-tauri-drag-region="true">
-          {/* Tracking mode avatar */}
           {account && (
-            <div className="bg-primary/10 dark:bg-primary/20 flex size-9 shrink-0 items-center justify-center rounded-full">
-              {account.trackingMode === "HOLDINGS" ? (
-                <Icons.Holdings className="text-primary h-5 w-5" />
-              ) : (
-                <Icons.Activity className="text-primary h-5 w-5" />
-              )}
-            </div>
+            <AccountTypeIconTile
+              accountType={account.accountType}
+              accountId={account.id}
+              platformId={account.platformId}
+              brokerLogo={brokerLogos.get(account.platformId ?? "")}
+              className="size-9 rounded-lg [&_svg]:size-5"
+            />
           )}
           <div className="flex min-w-0 flex-col justify-center">
             <div className="flex min-w-0 items-center">
@@ -942,8 +941,7 @@ const AccountPage = () => {
                         {accountsByType.map(([type, typeAccounts]) => (
                           <CommandGroup key={type} heading={type}>
                             {typeAccounts.map((acc) => {
-                              const IconComponent =
-                                accountTypeIcons[acc.accountType] ?? Icons.CreditCard;
+                              const IconComponent = getAccountTypeIcon(acc.accountType);
                               return (
                                 <CommandItem
                                   key={acc.id}
@@ -1005,8 +1003,7 @@ const AccountPage = () => {
                             </h3>
                             <div className="space-y-2">
                               {typeAccounts.map((acc) => {
-                                const IconComponent =
-                                  accountTypeIcons[acc.accountType] ?? Icons.CreditCard;
+                                const IconComponent = getAccountTypeIcon(acc.accountType);
                                 return (
                                   <button
                                     key={acc.id}
@@ -1312,6 +1309,16 @@ const AccountPage = () => {
         }
         cashAuditTarget={selectedCashAuditTarget ?? undefined}
         isCreditCardAccount={isLiabilityAccount}
+      />
+
+      <AccountEditModal
+        account={account}
+        open={isEditingAccount}
+        onClose={() => setIsEditingAccount(false)}
+        onSaved={(saved) => {
+          // This page can't show an archived account.
+          if (saved.isArchived) goBack();
+        }}
       />
 
       {/* Bulk Holdings Modal for Transfer Holdings */}

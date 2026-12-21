@@ -3,6 +3,7 @@ import { useTranslation } from "react-i18next";
 import { Link } from "react-router-dom";
 
 import { DashboardCard } from "@/components/dashboard-card";
+import { DashboardSectionLink } from "@/components/dashboard-section";
 import { cn } from "@/lib/utils";
 import {
   Icons,
@@ -691,12 +692,9 @@ function BudgetCardHeaderActions({
 const BudgetManageLink = ({ monthKey }: { monthKey: string }) => {
   const { t } = useTranslation();
   return (
-    <Link
-      to={`/spending/budget?month=${monthKey}`}
-      className="text-muted-foreground hover:text-foreground text-xs underline-offset-4 hover:underline"
-    >
+    <DashboardSectionLink to={`/spending/budget?month=${monthKey}`}>
       {t("spending:budgetChart.manage")}
-    </Link>
+    </DashboardSectionLink>
   );
 };
 

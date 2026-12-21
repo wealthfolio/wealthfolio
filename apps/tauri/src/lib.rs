@@ -68,6 +68,14 @@ fn start_sync_outbox_wake_worker(
 mod desktop {
     use super::*;
 
+    /// Keeps library `tracing` events (MCP, market data, HTTP) out of the app's
+    /// log file. The build enables `tracing/log`, which forwards them to `log`
+    /// until a subscriber is set.
+    pub fn silence_tracing() {
+        let _ =
+            tracing::subscriber::set_global_default(tracing::subscriber::NoSubscriber::default());
+    }
+
     /// Sets up the application menu and its event handler.
     pub fn setup_menu(handle: &AppHandle, menu_bar_visible: bool) {
         if let Err(e) = menu::set_menu_visibility(handle, menu_bar_visible) {
@@ -183,6 +191,9 @@ fn get_app_data_dir(handle: &AppHandle) -> Result<String, Box<dyn std::error::Er
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     dotenv().ok();
+
+    #[cfg(desktop)]
+    desktop::silence_tracing();
 
     let builder = tauri::Builder::default();
 
@@ -533,6 +544,8 @@ pub fn run() {
             // Institution commands
             commands::institutions::get_institutions,
             commands::institutions::create_institution,
+            commands::institutions::rename_institution,
+            commands::institutions::delete_institution,
             // Alternative asset commands
             commands::alternative_assets::create_alternative_asset,
             commands::alternative_assets::update_alternative_asset_valuation,
@@ -876,4 +889,40 @@ pub fn run() {
                 profiles::release_for_exit(_handle);
             }
         });
+}
+
+#[cfg(all(test, desktop))]
+mod tests {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    static FORWARDED: AtomicUsize = AtomicUsize::new(0);
+
+    struct CountEvents;
+
+    impl log::Log for CountEvents {
+        fn enabled(&self, _: &log::Metadata) -> bool {
+            true
+        }
+
+        fn log(&self, record: &log::Record) {
+            if record.target() == "silence_tracing_test" {
+                FORWARDED.fetch_add(1, Ordering::SeqCst);
+            }
+        }
+
+        fn flush(&self) {}
+    }
+
+    #[test]
+    fn library_tracing_events_stay_out_of_the_log() {
+        log::set_logger(&CountEvents).expect("no other test sets a logger");
+        log::set_max_level(log::LevelFilter::Trace);
+
+        log::warn!(target: "silence_tracing_test", "the logger works");
+        assert_eq!(FORWARDED.load(Ordering::SeqCst), 1);
+
+        super::desktop::silence_tracing();
+        tracing::warn!(target: "silence_tracing_test", "from a library");
+        assert_eq!(FORWARDED.load(Ordering::SeqCst), 1);
+    }
 }

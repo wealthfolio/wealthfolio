@@ -337,7 +337,7 @@ describe("entity image slots", () => {
       { ...cover, entityType: "platform", entityId: "BANK", role: "logo", sha256: "sha-BANK" },
     ]);
     const load = async (accountId: string) => {
-      const { result } = renderHook(() => useAccountImage(accountId, "BANK", registry));
+      const { result } = renderHook(() => useAccountImage(accountId, "BANK", registry).dataUri);
       await act(async () => {
         await Promise.resolve();
       });

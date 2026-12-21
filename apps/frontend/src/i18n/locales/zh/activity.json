@@ -352,8 +352,8 @@
   "view_controls": {
     "status": "状态",
     "status_all": "所有活动",
-    "status_pending": "待审核",
-    "status_validated": "已校验",
+    "status_pending": "需审核",
+    "status_validated": "已审核",
     "instrument": "金融工具",
     "instrument_all": "所有金融工具"
   },
@@ -831,8 +831,7 @@
     "warn_dates_differ": "日期相差 {{count}} 天。",
     "warn_currencies_differ": "货币不同（{{from}} → {{to}}）。该对仍将被关联。",
     "warn_amounts_differ": "金额相差超过 1%。",
-    "status_tooltip_line1": "新导入且",
-    "status_tooltip_line2": "待核实",
+    "status_tooltip": "请确认信息是否正确。",
     "column": {
       "type": "类型",
       "subtype": "子类型",

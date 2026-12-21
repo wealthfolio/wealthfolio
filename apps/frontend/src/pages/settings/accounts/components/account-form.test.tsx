@@ -1,6 +1,7 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, waitFor, within } from "@/test/render";
 import { Dialog, DialogContent } from "@wealthfolio/ui/components/ui/dialog";
+import { MemoryRouter } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { AccountForm } from "./account-form";
 import enCommon from "@/i18n/locales/en/common.json";
@@ -82,7 +83,8 @@ function renderForm(
   {
     isSynced = false,
     client = new QueryClient({ defaultOptions: { queries: { retry: false } } }),
-  }: { isSynced?: boolean; client?: QueryClient } = {},
+    onSuccess,
+  }: { isSynced?: boolean; client?: QueryClient; onSuccess?: () => void } = {},
 ) {
   const defaultValues = {
     id: "8f14e45f-ceea-4e7a-9b5e-3c1d2a6b7f90",
@@ -95,13 +97,15 @@ function renderForm(
     ...overrides,
   };
   return render(
-    <QueryClientProvider client={client}>
-      <Dialog open>
-        <DialogContent>
-          <AccountForm defaultValues={defaultValues} isSynced={isSynced} />
-        </DialogContent>
-      </Dialog>
-    </QueryClientProvider>,
+    <MemoryRouter>
+      <QueryClientProvider client={client}>
+        <Dialog open>
+          <DialogContent>
+            <AccountForm defaultValues={defaultValues} isSynced={isSynced} onSuccess={onSuccess} />
+          </DialogContent>
+        </Dialog>
+      </QueryClientProvider>
+    </MemoryRouter>,
   );
 }
 
@@ -269,7 +273,7 @@ describe("AccountForm group", () => {
 });
 
 describe("AccountForm institution", () => {
-  const INSTITUTION = "account:institution";
+  const INSTITUTION = /^account:institution/;
   const institutionSelect = () => screen.getByLabelText(INSTITUTION, { selector: "select" });
   const submit = () => fireEvent.click(screen.getByTestId("account-submit-button"));
 
@@ -294,7 +298,7 @@ describe("AccountForm institution", () => {
 
   it("sends null when the institution is removed", async () => {
     renderForm({ platformId: "bank-1" });
-    await waitFor(() => expect(screen.getByTestId("institution-logo-button")).toBeTruthy());
+    await waitFor(() => expect(institutionSelect()).toHaveValue("bank-1"));
     fireEvent.change(institutionSelect(), { target: { value: "__none__" } });
     submit();
 
@@ -316,14 +320,14 @@ describe("AccountForm institution", () => {
     platformAdapters.getInstitutions.mockResolvedValue([BANK, BROKER, created]);
     fireEvent.click(screen.getByTestId("institution-new-add"));
     await waitFor(() => expect(platformAdapters.createInstitution).toHaveBeenCalledWith("My Bank"));
-    await waitFor(() => expect(screen.getByTestId("institution-logo-button")).toBeTruthy());
+    await waitFor(() => expect(institutionSelect()).toHaveValue("bank-new"));
 
     submit();
     await waitFor(() => expect(mutations.update).toHaveBeenCalledTimes(1));
     expect(mutations.update.mock.calls[0][0]).toMatchObject({ platformId: "bank-new" });
   });
 
-  it("locks the picker and logo button, and adds once, while a new institution is being created", async () => {
+  it("locks the picker, and adds once, while a new institution is being created", async () => {
     const created = { id: "bank-new", name: "My Bank", url: "", kind: "INSTITUTION" };
     let finish: (platform: typeof created) => void = () => undefined;
     platformAdapters.createInstitution.mockReturnValue(
@@ -332,8 +336,6 @@ describe("AccountForm institution", () => {
       }),
     );
     renderForm({ platformId: "bank-1" });
-    const logoButton = await screen.findByTestId("institution-logo-button");
-    expect(logoButton).toBeEnabled();
     fireEvent.change(institutionSelect(), { target: { value: "__new__" } });
     const name = screen.getByTestId("institution-new-name");
     fireEvent.change(name, { target: { value: "My Bank" } });
@@ -341,14 +343,11 @@ describe("AccountForm institution", () => {
     await waitFor(() => expect(institutionSelect()).toBeDisabled());
     // A name edited now would be lost when the request finishes.
     expect(name).toHaveAttribute("readonly");
-    // Opening the dialog now would let the new institution replace its target.
-    expect(logoButton).toBeDisabled();
     fireEvent.keyDown(name, { key: "Enter" });
 
     platformAdapters.getInstitutions.mockResolvedValue([BANK, BROKER, created]);
     finish(created);
     await waitFor(() => expect(institutionSelect()).toBeEnabled());
-    expect(screen.getByTestId("institution-logo-button")).toBeEnabled();
     expect(platformAdapters.createInstitution).toHaveBeenCalledTimes(1);
     expect(institutionSelect()).toHaveValue("bank-new");
   });
@@ -439,6 +438,42 @@ describe("AccountForm institution", () => {
     await waitFor(() => expect(mutations.update).toHaveBeenCalledTimes(1));
     // Undefined is left out of the request, so the backend keeps the broker's.
     expect(mutations.update.mock.calls[0][0].platformId).toBeUndefined();
+  });
+
+  it("is optional, and leads to the Institutions page, closing the form", () => {
+    const close = vi.fn();
+    renderForm({}, { onSuccess: close });
+    const field = within(screen.getByTestId("institution-field"));
+    expect(field.getByText("settings:accounts.form_optional")).toBeTruthy();
+    const link = field.getByRole("link", { name: "settings:institutions.manage" });
+    expect(link).toHaveAttribute("href", "/settings/accounts/institutions");
+    fireEvent.click(link);
+    expect(close).toHaveBeenCalledOnce();
+  });
+
+  it("asks before leaving for the Institutions page with unsaved changes", async () => {
+    const close = vi.fn();
+    renderForm({}, { onSuccess: close });
+    fireEvent.change(screen.getByDisplayValue("Brokerage"), { target: { value: "Edited" } });
+    const link = screen.getByRole("link", { name: "settings:institutions.manage" });
+    fireEvent.click(link);
+    fireEvent.click(await screen.findByRole("button", { name: "holdings:keep_editing" }));
+    expect(close).not.toHaveBeenCalled();
+    expect(screen.getByDisplayValue("Edited")).toBeTruthy();
+
+    fireEvent.click(link);
+    fireEvent.click(await screen.findByRole("button", { name: "holdings:discard" }));
+    expect(close).toHaveBeenCalledOnce();
+  });
+
+  it("also asks before leaving with a new institution's name typed but not added", () => {
+    const close = vi.fn();
+    renderForm({}, { onSuccess: close });
+    fireEvent.change(institutionSelect(), { target: { value: "__new__" } });
+    fireEvent.change(screen.getByTestId("institution-new-name"), { target: { value: "My Bank" } });
+    fireEvent.click(screen.getByRole("link", { name: "settings:institutions.manage" }));
+    expect(close).not.toHaveBeenCalled();
+    expect(screen.getByRole("alertdialog")).toBeTruthy();
   });
 
   it("offers the account logo upload for a saved account only", () => {

@@ -354,8 +354,8 @@
   "view_controls": {
     "status": "Status",
     "status_all": "All Activities",
-    "status_pending": "Pending Review",
-    "status_validated": "Validated",
+    "status_pending": "Needs Review",
+    "status_validated": "Reviewed",
     "instrument": "Instrument",
     "instrument_all": "All Instruments"
   },
@@ -835,8 +835,7 @@
     "warn_dates_differ": "Dates differ by {{count}} days.",
     "warn_currencies_differ": "Currencies differ ({{from}} → {{to}}). The pair will still be linked.",
     "warn_amounts_differ": "Amounts differ by more than 1%.",
-    "status_tooltip_line1": "Newly imported &",
-    "status_tooltip_line2": "Pending verification",
+    "status_tooltip": "Check that the details are correct.",
     "column": {
       "type": "Type",
       "subtype": "Subtype",
