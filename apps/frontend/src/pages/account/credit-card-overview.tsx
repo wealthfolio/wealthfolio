@@ -3,11 +3,11 @@ import { useTranslation } from "react-i18next";
 
 import { HistoryChart, type HistoryChartData } from "@/components/history-chart";
 import { PrivacyToggle } from "@/components/privacy-toggle";
-import { accountBalance, creditCardState } from "@/features/spending/lib/account-balance";
+import { creditCardState } from "@/features/spending/lib/account-balance";
 import { useValuationHistory } from "@/hooks/use-valuation-history";
-import { useSettingsContext } from "@/lib/settings-provider";
 import type { Account, DateRange, TimePeriod } from "@/lib/types";
 import { cn, formatDateISO } from "@/lib/utils";
+import { isValuationComplete } from "@/lib/valuation";
 import {
   Card,
   CardContent,
@@ -37,8 +37,6 @@ export function CreditCardOverview({
   onIntervalSelect: (code: TimePeriod) => void;
 }) {
   const { t } = useTranslation();
-  const { settings } = useSettingsContext();
-  const baseCurrency = settings?.baseCurrency ?? "USD";
   const { currency } = account;
   const { valuationHistory, isLoading, isPlaceholderData, isError } = useValuationHistory(
     dateRange,
@@ -50,17 +48,16 @@ export function CreditCardOverview({
   const chartData = useMemo<HistoryChartData[]>(
     () =>
       (valuationHistory ?? []).map((valuation) => {
-        const { value } = accountBalance(account, valuation, baseCurrency);
-        const owed = value ? -value : 0;
+        const owed = -Number(valuation.totalValue) || 0;
         return {
           date: valuation.valuationDate,
           totalValue: owed,
           netContribution: owed,
           currency,
-          isUnavailable: value === undefined,
+          isUnavailable: !isValuationComplete(valuation.valueStatus),
         };
       }),
-    [account, baseCurrency, currency, valuationHistory],
+    [currency, valuationHistory],
   );
 
   const last = chartData.at(-1);
@@ -99,7 +96,7 @@ export function CreditCardOverview({
               whether it moved in the holder's favour. */}
           {Math.abs(change) >= NEGLIGIBLE_CHANGE && (
             <p className="text-muted-foreground pt-1 text-sm font-normal">
-              <span className={cn(change > 0 ? "text-destructive" : "text-success")}>
+              <span className={cn(change > 0 ? "text-loss" : "text-gain")}>
                 <bdi>
                   {change > 0 !== (state === "credit") ? "+" : "−"}
                   <PrivacyAmount value={Math.abs(change)} currency={currency} />

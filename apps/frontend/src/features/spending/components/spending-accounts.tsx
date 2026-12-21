@@ -109,7 +109,7 @@ export function SpendingAccounts() {
       accounts.map((account) => [
         account.id,
         // Without an answer no balance is known, which is not the same as zero.
-        valuations ? accountBalance(account, byAccount.get(account.id), baseCurrency) : {},
+        valuations ? accountBalance(byAccount.get(account.id), baseCurrency) : {},
       ]),
     );
   }, [accounts, valuations, baseCurrency]);

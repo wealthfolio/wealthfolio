@@ -23,19 +23,16 @@ export function creditCardState(balance: number): BalanceState {
 
 /** An account without a daily valuation has no transactions yet, so it holds nothing. */
 export function accountBalance(
-  account: Pick<Account, "currency">,
   valuation: AccountValuation | undefined,
   baseCurrency: string,
 ): AccountBalance {
   if (!valuation) return { value: 0, baseValue: 0 };
-  const isComplete = isValuationComplete(valuation.valueStatus);
-  // A foreign account's own balance stands without a rate to the base currency, which
-  // reads as zero. With that rate, something else could not be valued, such as a
-  // charge in a third currency, and the balance leaves it out.
-  const lacksBaseRate = account.currency !== baseCurrency && Number(valuation.fxRateToBase) === 0;
+  if (!isValuationComplete(valuation.valueStatus)) return {};
   return {
-    value: isComplete || lacksBaseRate ? Number(valuation.totalValue) : undefined,
-    baseValue: isComplete ? Number(valuation.totalValueBase) : undefined,
+    value: Number(valuation.totalValue),
+    // After the base currency changes, rows keep the old one until recalculated.
+    baseValue:
+      valuation.baseCurrency === baseCurrency ? Number(valuation.totalValueBase) : undefined,
   };
 }
 

@@ -49,7 +49,7 @@ const balance = (
   accountId,
   totalValue,
   totalValueBase: base,
-  fxRateToBase: base ? 1 : 0,
+  baseCurrency: "USD",
   valueStatus: status,
 });
 
@@ -132,7 +132,7 @@ it("leaves out a group's total when a rate is missing", async () => {
   expect(cards).toHaveTextContent("2 accounts");
   expect(cards).not.toHaveTextContent("$");
   fireEvent.click(cards);
-  expect(screen.getByRole("link", { name: /Travel/ })).toHaveTextContent("CA$900.00");
+  expect(screen.getByRole("link", { name: /Travel/ })).toHaveTextContent("N/A");
 });
 
 it("does not pass off balances it could not read as zero", async () => {

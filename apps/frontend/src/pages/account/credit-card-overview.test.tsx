@@ -15,9 +15,6 @@ vi.mock("@/components/history-chart", () => ({
   },
 }));
 vi.mock("@/hooks/use-valuation-history", () => ({ useValuationHistory: vi.fn() }));
-vi.mock("@/lib/settings-provider", () => ({
-  useSettingsContext: () => ({ settings: { baseCurrency: "USD" } }),
-}));
 
 const card = { id: "card", name: "Travel", accountType: "CREDIT_CARD", currency: "CAD" } as Account;
 const range = { from: new Date(2026, 8, 21), to: new Date(2026, 11, 21) };
@@ -90,13 +87,10 @@ it("shows no change when the balance is where it started", () => {
   expect(overview()).not.toHaveTextContent("over this period");
 });
 
-it("does not report an incomplete balance in the base currency as an amount", () => {
-  renderCard([day("2026-09-21", -10), day("2026-12-21", 0, "unavailable")], {
-    ...card,
-    currency: "USD",
-  });
+it("does not report an incomplete balance as what is owed", () => {
+  renderCard([day("2026-09-21", -10), day("2026-12-21", -900, "unavailable")]);
   expect(overview()).toHaveTextContent("N/A");
-  expect(overview()).not.toHaveTextContent("$0.00");
+  expect(overview()).not.toHaveTextContent("900");
 });
 
 it("stays away without a day to report on, and hands over the chosen period", () => {

@@ -364,16 +364,8 @@ export function HistoryChart({
             )}
           </linearGradient>
           <linearGradient id={strokeGradientId} x1="0" y1="0" x2="0" y2="1">
-            {allNegative ? (
-              <stop offset="0%" stopColor={negativeColor} />
-            ) : allPositive ? (
-              <stop offset="0%" stopColor={color} />
-            ) : (
-              <>
-                <stop offset={zeroPercent} stopColor={color} />
-                <stop offset={zeroPercent} stopColor={negativeColor} />
-              </>
-            )}
+            <stop offset={zeroPercent} stopColor={color} />
+            <stop offset={zeroPercent} stopColor={negativeColor} />
           </linearGradient>
         </defs>
         <Tooltip
@@ -405,7 +397,9 @@ export function HistoryChart({
           connectNulls={false}
           type="monotone"
           dataKey="totalValue"
-          stroke={`url(#${strokeGradientId})`}
+          // Browsers don't paint a gradient on a flat line, so only a line that crosses
+          // zero gets one.
+          stroke={allPositive ? color : allNegative ? negativeColor : `url(#${strokeGradientId})`}
           activeDot={(props: RechartsActiveDotProps & { payload?: HistoryChartData }) =>
             showMarkers && props.payload?.date && markerDateSet.has(props.payload.date) ? null : (
               <HistoryChartActiveDot
