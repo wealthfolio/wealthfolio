@@ -331,6 +331,14 @@ impl From<ActivityDetailsDB> for wealthfolio_core::activities::ActivityDetails {
             "VOID" => ActivityStatus::Void,
             _ => ActivityStatus::Posted, // Default to Posted for unknown values
         };
+        // Legacy dates are UTC in storage; keep that explicit for UI grouping and cash balances.
+        let date = if chrono::DateTime::parse_from_rfc3339(&db.date).is_ok() {
+            db.date
+        } else {
+            parse_db_datetime(&db.date)
+                .map(|date| date.to_rfc3339())
+                .unwrap_or(db.date)
+        };
         Self {
             id: db.id,
             account_id: db.account_id,
@@ -338,7 +346,7 @@ impl From<ActivityDetailsDB> for wealthfolio_core::activities::ActivityDetails {
             activity_type: db.activity_type,
             subtype: db.subtype,
             status,
-            date: db.date,
+            date,
             quantity: db.quantity,
             unit_price: db.unit_price,
             currency: db.currency,
