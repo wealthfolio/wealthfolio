@@ -4701,6 +4701,26 @@ impl AppSyncRepository {
         device_id_value: String,
         key_version_value: Option<i32>,
     ) -> Result<()> {
+        self.restore_snapshot_tables_from_file_with_generation(
+            snapshot_db_path,
+            tables,
+            cursor_value,
+            device_id_value,
+            key_version_value,
+            None,
+        )
+        .await
+    }
+
+    pub async fn restore_snapshot_tables_from_file_with_generation(
+        &self,
+        snapshot_db_path: String,
+        tables: Vec<String>,
+        cursor_value: i64,
+        device_id_value: String,
+        key_version_value: Option<i32>,
+        portfolio_generation_value: Option<i32>,
+    ) -> Result<()> {
         let sync_state = self.writer.sync_state();
         self.writer
             .exec(move |conn| {
@@ -4903,14 +4923,14 @@ impl AppSyncRepository {
                             id: 1,
                             cursor: cursor_value,
                             updated_at: now.clone(),
-                            portfolio_generation: None,
+                            portfolio_generation: portfolio_generation_value,
                         })
                         .on_conflict(sync_cursor::id)
                         .do_update()
                         .set((
                             sync_cursor::cursor.eq(cursor_value),
                             sync_cursor::updated_at.eq(now.clone()),
-                            sync_cursor::portfolio_generation.eq(None::<i32>),
+                            sync_cursor::portfolio_generation.eq(portfolio_generation_value),
                         ))
                         .execute(conn)
                         .map_err(StorageError::from)?;
@@ -8670,19 +8690,40 @@ mod tests {
             Some(4)
         );
 
-        // Snapshot replace clears local generation so the post-bootstrap cycle adopts Cloud's generation.
+        // Snapshot replace with a known generation records that generation atomically
+        // with the restored cursor so a concurrent peer reset is fenced on the next cycle.
         let snap_path = _dir.path().join("gen_test_snapshot.db");
         std::fs::write(&snap_path, &bytes).expect("write snapshot file");
-        repo.restore_snapshot_tables_from_file(
+        repo.restore_snapshot_tables_from_file_with_generation(
             snap_path.to_string_lossy().to_string(),
             Vec::new(),
             12,
             "device-9".to_string(),
             Some(2),
+            Some(5),
         )
         .await
-        .expect("apply snapshot replace");
+        .expect("apply snapshot replace with generation");
         assert_eq!(repo.get_cursor().expect("cursor restored"), 12);
+        assert_eq!(
+            repo.get_portfolio_generation()
+                .expect("generation persisted after replace"),
+            Some(5)
+        );
+
+        // Snapshot replace without a known generation clears local generation.
+        let snap_path_2 = _dir.path().join("gen_test_snapshot_2.db");
+        std::fs::write(&snap_path_2, &bytes).expect("write second snapshot file");
+        repo.restore_snapshot_tables_from_file(
+            snap_path_2.to_string_lossy().to_string(),
+            Vec::new(),
+            15,
+            "device-9".to_string(),
+            Some(2),
+        )
+        .await
+        .expect("apply snapshot replace without generation");
+        assert_eq!(repo.get_cursor().expect("cursor restored"), 15);
         assert_eq!(
             repo.get_portfolio_generation()
                 .expect("generation cleared after replace"),

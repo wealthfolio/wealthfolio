@@ -131,6 +131,7 @@ pub struct RestoreFile<'a> {
     pub oplog_seq: i64,
     pub device_id: String,
     pub key_version: Option<i32>,
+    pub portfolio_generation: Option<i32>,
 }
 
 /// Platform services used by the restore owner. Implementations map each call
@@ -215,6 +216,7 @@ struct PreparedSnapshot {
     ciphertext: Vec<u8>,
     tables: Vec<String>,
     oplog_seq: i64,
+    portfolio_generation: Option<i32>,
 }
 
 /// The decrypted image in scratch storage, removed when replacement ends.
@@ -264,9 +266,14 @@ enum ReplaceStart {
 }
 
 enum Selection {
-    Snapshot(SnapshotLatestResponse),
+    Snapshot {
+        snapshot: SnapshotLatestResponse,
+        portfolio_generation: Option<i32>,
+    },
     Wait,
-    NotRequired { reset: bool },
+    NotRequired {
+        reset: bool,
+    },
 }
 
 struct Session {
@@ -581,11 +588,13 @@ impl DeviceSyncRuntimeState {
         .ok_or(StepError::Stale)?;
 
         // Every transfer, including a retry, uses the latest usable snapshot.
-        let Some(selected) = self.select_snapshot(ports, &session, operation_id).await? else {
+        let Some((selected, portfolio_generation)) =
+            self.select_snapshot(ports, &session, operation_id).await?
+        else {
             return Ok(false);
         };
 
-        let prepared = download_snapshot(ports, &session, &selected).await?;
+        let prepared = download_snapshot(ports, &session, &selected, portfolio_generation).await?;
         self.with_entry(operation_id, |entry| {
             if let Some(snapshot) = &mut entry.operation.snapshot {
                 snapshot.is_empty = prepared.is_empty;
@@ -603,12 +612,15 @@ impl DeviceSyncRuntimeState {
         ports: &P,
         session: &Session,
         operation_id: &str,
-    ) -> Result<Option<SnapshotLatestResponse>, StepError> {
+    ) -> Result<Option<(SnapshotLatestResponse, Option<i32>)>, StepError> {
         let started = tokio::time::Instant::now();
         let mut delay = SNAPSHOT_WAIT_INITIAL_DELAY;
         loop {
             match find_snapshot(ports, session).await? {
-                Selection::Snapshot(snapshot) => {
+                Selection::Snapshot {
+                    snapshot,
+                    portfolio_generation,
+                } => {
                     let reference = RestoreSnapshotRef {
                         snapshot_id: snapshot.snapshot_id.clone(),
                         oplog_seq: snapshot.oplog_seq,
@@ -616,15 +628,18 @@ impl DeviceSyncRuntimeState {
                         is_empty: None,
                     };
                     info!(
-                        "[DeviceSync] Restore {} selected snapshot {} (oplog_seq={})",
-                        operation_id, reference.snapshot_id, reference.oplog_seq
+                        "[DeviceSync] Restore {} selected snapshot {} (oplog_seq={}, generation={:?})",
+                        operation_id,
+                        reference.snapshot_id,
+                        reference.oplog_seq,
+                        portfolio_generation
                     );
                     self.update(ports, operation_id, |entry| {
                         entry.operation.snapshot = Some(reference);
                         entry.operation.phase = RestorePhase::Transferring;
                     })
                     .ok_or(StepError::Stale)?;
-                    return Ok(Some(snapshot));
+                    return Ok(Some((snapshot, portfolio_generation)));
                 }
                 Selection::NotRequired { reset } => {
                     if reset {
@@ -820,6 +835,7 @@ impl DeviceSyncRuntimeState {
                 oplog_seq: prepared.oplog_seq,
                 device_id: device_id.clone(),
                 key_version,
+                portfolio_generation: prepared.portfolio_generation,
             })
             .await;
         drop(_cycle);
@@ -1102,7 +1118,20 @@ async fn find_snapshot<P: RestorePorts>(
         }
     }
     check_schema_version(latest.schema_version)?;
-    Ok(Selection::Snapshot(latest))
+    // Only bind reconcile's generation to the snapshot when reconcile and
+    // get_latest_snapshot refer to the exact same snapshot_id; if a peer reset
+    // or upload swapped snapshots between the two calls, leave it unset rather
+    // than mislabeling the newer snapshot with the previous generation.
+    let portfolio_generation = reconcile.as_ref().and_then(|r| {
+        r.latest_snapshot
+            .as_ref()
+            .filter(|snap| snap.snapshot_id == latest.snapshot_id)
+            .and(r.generation)
+    });
+    Ok(Selection::Snapshot {
+        snapshot: latest,
+        portfolio_generation,
+    })
 }
 
 /// A snapshot is restored only at this app's own schema version. A newer one
@@ -1167,6 +1196,7 @@ async fn download_snapshot<P: RestorePorts>(
     ports: &P,
     session: &Session,
     selected: &SnapshotLatestResponse,
+    portfolio_generation: Option<i32>,
 ) -> Result<PreparedSnapshot, Failure> {
     let snapshot_id = selected.snapshot_id.trim();
     let (headers, blob) = ports
@@ -1221,6 +1251,7 @@ async fn download_snapshot<P: RestorePorts>(
         ciphertext: blob,
         tables,
         oplog_seq: selected.oplog_seq,
+        portfolio_generation,
     })
 }
 

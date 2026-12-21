@@ -1216,12 +1216,13 @@ impl RestorePorts for ServerEnginePorts {
     async fn replace_local_data(&self, snapshot: RestoreFile<'_>) -> Result<(), String> {
         self.state
             .app_sync_repository
-            .restore_snapshot_tables_from_file(
+            .restore_snapshot_tables_from_file_with_generation(
                 snapshot.path.to_string_lossy().to_string(),
                 snapshot.tables,
                 snapshot.oplog_seq,
                 snapshot.device_id,
                 snapshot.key_version,
+                snapshot.portfolio_generation,
             )
             .await
             .map_err(|e| e.to_string())

@@ -5600,6 +5600,47 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn post_bootstrap_cycle_fences_restored_generation_even_when_reset_stream_cursor_caught_up(
+    ) {
+        let identity = SyncIdentity {
+            device_id: Some("019cb093-06a8-7534-8677-546317b17957".to_string()),
+            root_key: Some("root-key".to_string()),
+            key_version: Some(1),
+        };
+        let mut ports = TestPorts::new(Some(identity), Ok(SyncState::Ready));
+        // Snapshot restore persisted cursor 42 and generation 1 atomically, while
+        // Cloud reset to generation 2 and already advanced past cursor 42 (cursor 100).
+        ports.cursor = 42;
+        *ports.portfolio_generation.lock().await = Some(1);
+        ports.reconcile_response = crate::ReconcileReadyStateResponse {
+            action: "PULL_TAIL".to_string(),
+            cursor: Some(100),
+            latest_snapshot: Some(crate::SyncLatestSnapshotRef {
+                snapshot_id: "snap-gen-2".to_string(),
+                schema_version: 8,
+                oplog_seq: 100,
+            }),
+            generation: Some(2),
+            user_id: None,
+            team_id: None,
+        };
+
+        let result = run_sync_cycle(&ports, true)
+            .await
+            .expect("post_bootstrap cycle");
+        assert_eq!(result.status, "stale_cursor");
+        assert!(result.needs_bootstrap);
+        assert_eq!(result.bootstrap_snapshot_id.as_deref(), Some("snap-gen-2"));
+        assert_eq!(result.pulled_count, 0);
+        assert_eq!(result.pushed_count, 0);
+        assert_eq!(*ports.portfolio_generation.lock().await, Some(1));
+        assert_eq!(
+            ports.reconcile_generations.lock().await.as_slice(),
+            [Some(1)]
+        );
+    }
+
+    #[tokio::test]
     async fn compute_cycle_delay_honors_backoff_for_signature_and_wait_snapshot_with_pending_outbox(
     ) {
         let identity = SyncIdentity {
