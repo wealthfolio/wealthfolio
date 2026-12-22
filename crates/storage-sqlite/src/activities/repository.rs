@@ -55,10 +55,42 @@ use wealthfolio_spending::cash_activities::model::CashFlowBucket;
 // SQLite's date functions round subseconds; keep a fixed-width UTC key for
 // legacy dates without rewriting stored rows.
 // SQLite rejects :60; convert :59 to UTC, then restore the leap second.
+// SQLite normalizes impossible dates; compare the date back to its input.
+// ponytail: fixed-width forms only; lenient Chrono shapes keep the raw fallback.
 // ponytail: coarse raw-date seeks; index a stored UTC key if normalized sorting becomes slow.
 const ACTIVITY_INSTANT_SQL: &str = r#"
-    CASE WHEN length(activities.activity_date) = 10
-        AND substr(activities.activity_date, 1, 1) NOT IN ('+', '-')
+    CASE WHEN instr(activities.activity_date, char(0)) = 0
+        AND substr(activities.activity_date, 1, 10) GLOB
+            '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]'
+        AND date(substr(activities.activity_date, 1, 10), '+0 days') =
+            substr(activities.activity_date, 1, 10)
+        AND (length(activities.activity_date) = 10 OR
+            (length(activities.activity_date) >= 19
+             AND substr(activities.activity_date, 11, 1) IN ('T', 't', ' ')
+             AND substr(activities.activity_date, 12, 8) GLOB
+                 '[0-9][0-9]:[0-9][0-9]:[0-9][0-9]'
+             AND substr(activities.activity_date, 12, 2) < '24'
+             AND substr(activities.activity_date, 15, 2) < '60'
+             AND substr(activities.activity_date, 18, 2) <= '60'
+             AND (
+                (length(activities.activity_date) = 19 AND
+                 substr(activities.activity_date, 11, 1) = ' ') OR
+                (length(activities.activity_date) = 20 AND
+                 upper(substr(activities.activity_date, -1)) = 'Z') OR
+                (length(activities.activity_date) = 25 AND
+                 substr(activities.activity_date, -6, 1) IN ('+', '-', '−')) OR
+                (substr(activities.activity_date, 20, 1) = '.' AND
+                 substr(activities.activity_date, 21, 1) GLOB '[0-9]' AND
+                 ltrim(CASE
+                     WHEN upper(substr(activities.activity_date, -1)) = 'Z'
+                         THEN substr(activities.activity_date, 21, length(activities.activity_date) - 21)
+                     WHEN substr(activities.activity_date, -6, 1) IN ('+', '-', '−')
+                         THEN substr(activities.activity_date, 21, length(activities.activity_date) - 26)
+                     WHEN substr(activities.activity_date, 11, 1) = ' '
+                         THEN substr(activities.activity_date, 21)
+                     END, '0123456789') = '')
+             )))
+    THEN CASE WHEN length(activities.activity_date) = 10
         THEN activities.activity_date || 'T00:00:00.000000000Z'
         ELSE strftime('%Y-%m-%dT%H:%M',
             substr(activities.activity_date, 1, 10) || 'T' ||
@@ -76,12 +108,7 @@ const ACTIVITY_INSTANT_SQL: &str = r#"
                              CAST(substr(activities.activity_date, -2, 2) AS INTEGER)))
                         ELSE NULL END
                 WHEN upper(substr(activities.activity_date, -1)) = 'Z' THEN '+0 minutes'
-                WHEN substr(activities.activity_date, 11, 1) = ' ' AND
-                    (length(activities.activity_date) = 19 OR
-                     (substr(activities.activity_date, 20, 1) = '.' AND
-                      substr(activities.activity_date, 21) <> '' AND
-                      substr(activities.activity_date, 21) NOT GLOB '*[^0-9]*'))
-                    THEN '+0 minutes'
+                WHEN substr(activities.activity_date, 11, 1) = ' ' THEN '+0 minutes'
                 ELSE NULL END) ||
             ':' || substr(activities.activity_date, 18, 2) || '.' || substr(
                 CASE WHEN substr(activities.activity_date, 20, 1) = '.'
@@ -92,7 +119,7 @@ const ACTIVITY_INSTANT_SQL: &str = r#"
                             THEN length(activities.activity_date) - 21
                             ELSE length(activities.activity_date) - 20 END)
                     ELSE '' END || '000000000', 1, 9) || 'Z'
-    END"#;
+    END END"#;
 
 fn activity_date_index_bounds(
     from: Option<DateTime<Utc>>,
@@ -5055,6 +5082,10 @@ mod tests {
             }
         }
         assert_eq!(
+            parse_db_datetime("2026-08-29 4:00:00"),
+            Some(instant("2026-08-29T04:00:00Z"))
+        );
+        assert_eq!(
             parse_db_datetime("2026-08-29 4:5:6.123456789123"),
             Some(instant("2026-08-29T04:05:06.123456789Z"))
         );
@@ -5247,6 +5278,107 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn search_activities_in_utc_range_rejects_malformed_date_shapes() {
+        use crate::activities::model::parse_db_datetime;
+        use std::collections::BTreeSet;
+
+        let (pool, writer, _dir) = setup_db();
+        let repo = ActivityRepository::new(pool.clone(), writer);
+        let mut conn = get_connection(&pool).expect("conn");
+        insert_account(&mut conn, "malformed");
+        let dates = [
+            ("space-junk-z", "2026-08-29 04:00:00junkZ"),
+            ("space-dot-junk-z", "2026-08-29 04:00:00.junkZ"),
+            ("space-fraction-junk-z", "2026-08-29 04:00:00.123junkZ"),
+            ("space-double-z", "2026-08-29 04:00:00ZjunkZ"),
+            (
+                "space-fraction-junk-offset",
+                "2026-08-29 04:00:00.123junk+00:00",
+            ),
+            ("space-nul-z", "2026-08-29 04:00:00\0junkZ"),
+            ("space-offset-junk", "2026-08-29 04:00:00+00:00junk"),
+            ("t-junk-z", "2026-08-29T04:00:00junkZ"),
+            ("bad-separator", "2026-08-29X04:00:00Z"),
+            ("bad-day", "2026-08-32"),
+            ("bad-date-time", "2026-08-32 04:00:00Z"),
+            ("bad-leap-day", "2026-02-29T04:00:00Z"),
+            ("bad-hour", "2026-08-29T24:00:00Z"),
+            ("bad-minute", "2026-08-29T04:60:00Z"),
+            ("bad-second", "2026-08-29T04:00:61Z"),
+        ];
+        for (id, date) in dates {
+            assert!(parse_db_datetime(date).is_none(), "{id}");
+            insert_activity_with_subtype(&mut conn, id, "malformed", "WITHDRAWAL", None, None);
+            diesel::update(activities::table.find(id))
+                .set(activities::activity_date.eq(date))
+                .execute(&mut conn)
+                .expect("stored malformed date");
+        }
+
+        let instant = |date| {
+            DateTime::parse_from_rfc3339(date)
+                .unwrap()
+                .with_timezone(&Utc)
+        };
+        let from = instant("2026-08-29T00:00:00Z");
+        let to = instant("2026-08-30T00:00:00Z");
+        let expected = activities::table
+            .filter(activities::account_id.eq("malformed"))
+            .filter(activities::activity_date.ge(from.to_rfc3339()))
+            .filter(activities::activity_date.lt(to.to_rfc3339()))
+            .select(activities::id)
+            .load::<String>(&mut conn)
+            .expect("main raw predicate")
+            .into_iter()
+            .collect::<BTreeSet<_>>();
+        assert!(!expected.contains("space-junk-z"));
+        assert!(expected.contains("t-junk-z"));
+
+        let response = repo
+            .search_activities_in_utc_range(
+                0,
+                50,
+                Some(vec!["malformed".to_string()]),
+                None,
+                None,
+                None,
+                None,
+                Some(from),
+                Some(to),
+                None,
+                None,
+            )
+            .expect("search malformed dates");
+        let page = response
+            .data
+            .iter()
+            .map(|row| row.id.clone())
+            .collect::<BTreeSet<_>>();
+        assert_eq!(
+            (response.meta.total_row_count, page),
+            (expected.len() as i64, expected),
+            "count and page match main"
+        );
+        assert_eq!(
+            response
+                .data
+                .iter()
+                .find(|row| row.id == "t-junk-z")
+                .unwrap()
+                .date,
+            "2026-08-29T04:00:00junkZ"
+        );
+        for (id, date) in dates {
+            let key = activities::table
+                .find(id)
+                .select(sql::<Nullable<Text>>(ACTIVITY_INSTANT_SQL))
+                .first::<Option<String>>(&mut conn)
+                .expect("malformed date key");
+            assert!(key.is_none(), "{id}: {date}");
+        }
+    }
+
+    #[tokio::test]
     async fn search_activities_in_utc_range_includes_supported_stored_date_formats() {
         let (pool, writer, _dir) = setup_db();
         let repo = ActivityRepository::new(pool.clone(), writer);
@@ -5275,6 +5407,17 @@ mod tests {
             ("end-z", "flagged", "2026-08-30T04:00:00Z"),
             ("end-after", "flagged", "2026-08-30T04:00:00.000000001Z"),
             ("other-account", "other", "2026-08-29 12:00:00"),
+            ("lower-t", "other", "2026-08-29t04:00:00Z"),
+            ("lower-z", "other", "2026-08-29T04:00:00z"),
+            ("space-z", "other", "2026-08-29 04:00:00Z"),
+            ("space-offset", "other", "2026-08-29 04:00:00+00:00"),
+            (
+                "naive-long-fraction",
+                "other",
+                "2026-08-29 04:00:00.123456789123",
+            ),
+            ("year-zero", "other", "0000-01-01"),
+            ("leap-day", "other", "2024-02-29"),
             ("before-leap", "flagged", "2016-12-31T23:59:59.999999999Z"),
             ("leap", "flagged", "2016-12-31T23:59:60+00:00"),
             ("leap-offset", "flagged", "2017-01-01T05:29:60+05:30"),
@@ -5296,6 +5439,17 @@ mod tests {
                 .set(activities::activity_date.eq(date))
                 .execute(&mut conn)
                 .expect("stored activity date");
+            let parsed = crate::activities::model::parse_db_datetime(date);
+            let key = activities::table
+                .find(id)
+                .select(sql::<Nullable<Text>>(ACTIVITY_INSTANT_SQL))
+                .first::<Option<String>>(&mut conn)
+                .expect("recognized date key");
+            assert_eq!(
+                key,
+                parsed.map(|date| date.to_rfc3339_opts(SecondsFormat::Nanos, true)),
+                "{id}"
+            );
         }
 
         let instant = |value: &str| {
