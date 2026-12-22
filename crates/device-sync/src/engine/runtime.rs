@@ -2,13 +2,12 @@ use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
-use tokio::sync::Mutex;
-use tokio::sync::Notify;
+use tokio::sync::{watch, Mutex, Notify};
 use tokio::task::JoinHandle;
 
 use super::{
-    run_background_loop, run_sync_cycle, CredentialStore, OutboxStore, ReplayStore,
-    SyncCycleResult, SyncTransport,
+    realtime::run_realtime_loop, run_background_loop, run_sync_cycle, CredentialStore, OutboxStore,
+    ReplayStore, SyncCycleResult, SyncTransport,
 };
 
 const MAX_CYCLE_HISTORY_ENTRIES: usize = 20;
@@ -52,11 +51,19 @@ impl Default for DeviceSyncWakeHandle {
     }
 }
 
+#[derive(Debug, Default)]
+struct BackgroundTasks {
+    worker: Option<JoinHandle<()>>,
+    realtime: Option<JoinHandle<()>>,
+}
+
 #[derive(Debug)]
 pub struct DeviceSyncRuntimeState {
     pub(super) cycle_mutex: Mutex<()>,
-    background_task: Mutex<Option<JoinHandle<()>>>,
+    tasks: Mutex<BackgroundTasks>,
+    realtime_connected_tx: watch::Sender<bool>,
     wake_handle: DeviceSyncWakeHandle,
+    remote_wake_handle: DeviceSyncWakeHandle,
     pub snapshot_upload_cancelled: AtomicBool,
     busy: AtomicBool,
     legacy_signing_bind_attempted: AtomicBool,
@@ -73,10 +80,13 @@ impl DeviceSyncRuntimeState {
     }
 
     pub fn with_wake_handle(wake_handle: DeviceSyncWakeHandle) -> Self {
+        let (realtime_connected_tx, _rx) = watch::channel(false);
         Self {
             cycle_mutex: Mutex::new(()),
-            background_task: Mutex::new(None),
+            tasks: Mutex::new(BackgroundTasks::default()),
+            realtime_connected_tx,
             wake_handle,
+            remote_wake_handle: DeviceSyncWakeHandle::new(),
             snapshot_upload_cancelled: AtomicBool::new(false),
             busy: AtomicBool::new(false),
             legacy_signing_bind_attempted: AtomicBool::new(false),
@@ -91,6 +101,26 @@ impl DeviceSyncRuntimeState {
     /// True while a sync cycle is actively running under `cycle_mutex`.
     pub fn is_busy(&self) -> bool {
         self.busy.load(Ordering::Relaxed)
+    }
+
+    /// True while the realtime WebSocket poke connection is established.
+    pub fn is_realtime_connected(&self) -> bool {
+        *self.realtime_connected_tx.borrow()
+    }
+
+    pub(super) fn set_realtime_connected(&self, connected: bool) {
+        self.realtime_connected_tx.send_if_modified(|current| {
+            if *current == connected {
+                false
+            } else {
+                *current = connected;
+                true
+            }
+        });
+    }
+
+    pub(super) fn subscribe_realtime_connected(&self) -> watch::Receiver<bool> {
+        self.realtime_connected_tx.subscribe()
     }
 
     /// True after this runtime session has already attempted automatic legacy
@@ -194,36 +224,80 @@ impl DeviceSyncRuntimeState {
         self.wake_handle.wait_for_work().await;
     }
 
+    /// Wake the background sync worker for a remote signal (WebSocket poke or
+    /// reconnect catch-up). Unlike `notify_sync_work_available()`, remote wakes
+    /// do not interrupt local backoff/hold timers such as `update_required` or
+    /// `not_ready` backoff.
+    pub fn notify_remote_sync_work_available(&self) {
+        self.remote_wake_handle.notify_work_available();
+    }
+
+    pub(crate) async fn wait_for_remote_sync_work(&self) {
+        self.remote_wake_handle.wait_for_work().await;
+    }
+
     pub async fn ensure_background_started<P>(self: &Arc<Self>, ports: Arc<P>)
     where
         P: OutboxStore + ReplayStore + SyncTransport + CredentialStore + Send + Sync + 'static,
     {
-        let mut guard = self.background_task.lock().await;
-        if let Some(handle) = guard.as_ref() {
-            if !handle.is_finished() {
-                return;
-            }
-            guard.take();
+        let mut tasks = self.tasks.lock().await;
+        if tasks
+            .worker
+            .as_ref()
+            .is_some_and(|handle| !handle.is_finished())
+        {
+            return;
         }
+        tasks.worker.take();
 
-        let runtime = Arc::clone(self);
-        let handle = tokio::spawn(async move {
-            run_background_loop(runtime, ports).await;
-        });
-        *guard = Some(handle);
+        // Clean up any lingering realtime handle from an earlier worker exit
+        // before spawning the new paired tasks.
+        if let Some(realtime_handle) = tasks.realtime.take() {
+            realtime_handle.abort();
+            let _ = realtime_handle.await;
+        }
+        self.set_realtime_connected(false);
+
+        // Dropping `cancel_tx` when the worker exits (normally, via panic, or
+        // via abort) stops `realtime` promptly without acquiring `self.tasks`.
+        let (cancel_tx, cancel_rx) = tokio::sync::oneshot::channel::<()>();
+
+        let worker_runtime = Arc::clone(self);
+        let worker_ports = Arc::clone(&ports);
+        tasks.worker = Some(tokio::spawn(async move {
+            let _realtime_cancel_guard = cancel_tx;
+            run_background_loop(worker_runtime, worker_ports).await;
+        }));
+
+        if ports.realtime_api_base_url().is_some() {
+            let rt_runtime = Arc::clone(self);
+            tasks.realtime = Some(tokio::spawn(async move {
+                run_realtime_loop(rt_runtime, ports, cancel_rx).await;
+            }));
+        }
     }
 
     pub async fn ensure_background_stopped(&self) {
-        let mut guard = self.background_task.lock().await;
-        if let Some(handle) = guard.take() {
+        let mut tasks = self.tasks.lock().await;
+        let worker = tasks.worker.take();
+        let realtime = tasks.realtime.take();
+        if let Some(handle) = worker {
             handle.abort();
             let _ = handle.await;
         }
+        if let Some(handle) = realtime {
+            handle.abort();
+            let _ = handle.await;
+        }
+        self.set_realtime_connected(false);
     }
 
     pub async fn is_background_running(&self) -> bool {
-        let guard = self.background_task.lock().await;
-        guard.as_ref().is_some_and(|handle| !handle.is_finished())
+        let tasks = self.tasks.lock().await;
+        tasks
+            .worker
+            .as_ref()
+            .is_some_and(|handle| !handle.is_finished())
     }
 }
 
@@ -237,7 +311,7 @@ mod shutdown_tests {
         let resource = Arc::new(());
         let captured = resource.clone();
         let (started, ready) = tokio::sync::oneshot::channel();
-        *runtime.background_task.lock().await = Some(tokio::spawn(async move {
+        runtime.tasks.lock().await.worker = Some(tokio::spawn(async move {
             let _resource = captured;
             let _ = started.send(());
             std::future::pending::<()>().await;
@@ -247,5 +321,24 @@ mod shutdown_tests {
         assert_eq!(Arc::strong_count(&resource), 1);
         assert!(!runtime.is_background_running().await);
         runtime.ensure_background_stopped().await;
+    }
+
+    #[tokio::test]
+    async fn stopping_background_also_stops_realtime_task_and_clears_connected_flag() {
+        let runtime = DeviceSyncRuntimeState::new();
+        let resource = Arc::new(());
+        let captured = resource.clone();
+        let (started, ready) = tokio::sync::oneshot::channel();
+        runtime.set_realtime_connected(true);
+        runtime.tasks.lock().await.realtime = Some(tokio::spawn(async move {
+            let _resource = captured;
+            let _ = started.send(());
+            std::future::pending::<()>().await;
+        }));
+        ready.await.unwrap();
+        assert!(runtime.is_realtime_connected());
+        runtime.ensure_background_stopped().await;
+        assert_eq!(Arc::strong_count(&resource), 1);
+        assert!(!runtime.is_realtime_connected());
     }
 }

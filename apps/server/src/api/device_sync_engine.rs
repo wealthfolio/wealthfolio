@@ -546,6 +546,16 @@ impl CredentialStore for ServerEnginePorts {
     async fn persist_device_config(&self, identity: &SyncIdentity, trust_state: &str) {
         persist_device_config_from_identity(&self.state, identity, trust_state).await;
     }
+
+    fn realtime_api_base_url(&self) -> Option<String> {
+        crate::features::cloud_api_base_url().filter(|url| !url.trim().is_empty())
+    }
+
+    fn load_realtime_signing_key(
+        &self,
+    ) -> Result<Option<wealthfolio_device_sync::signing::DeviceSigningKeyPair>, String> {
+        wealthfolio_device_sync::signing::load_device_signing_key(self.state.secret_store.as_ref())
+    }
 }
 
 pub async fn get_engine_status(state: &Arc<AppState>) -> Result<SyncEngineStatusResult, String> {
