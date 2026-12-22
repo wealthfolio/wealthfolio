@@ -35,7 +35,9 @@ function PopoverContent({
 }: PopoverContentProps) {
   const scopeProps = usePortalScopeProps();
   return (
-    <PopoverPrimitive.Portal {...scopeProps}>
+    // The layer that blocks the page behind a modal popover has no z-index of its own, and
+    // the phone layout's screens do: raised with the popup, it covers them.
+    <PopoverPrimitive.Portal className="relative z-50" {...scopeProps}>
       <PopoverPrimitive.Positioner
         side={side}
         sideOffset={sideOffset}
