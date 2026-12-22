@@ -53,12 +53,13 @@ describe("HistoryChart (asset)", () => {
       </FormattingProvider>,
     );
 
+    // With markers, the plot is inset by a marker's radius: from x = 10 to x = 590.
     const [first, yearLater, dayAfter, lastDay] = markerXs(container);
-    expect(first).toBeCloseTo(0, 0);
-    expect(lastDay).toBeCloseTo(600, 0);
+    expect(first).toBeCloseTo(10, 0);
+    expect(lastDay).toBeCloseTo(590, 0);
     // 366 of the 368 days lie between the first two points; spread evenly they would get a third.
-    expect(yearLater).toBeCloseTo((600 * 366) / 368, 0);
-    expect(dayAfter).toBeCloseTo((600 * 367) / 368, 0);
+    expect(yearLater).toBeCloseTo(10 + (580 * 366) / 368, 0);
+    expect(dayAfter).toBeCloseTo(10 + (580 * 367) / 368, 0);
   });
 
   it("shows and opens the price nearest to the pointer", async () => {
@@ -75,12 +76,92 @@ describe("HistoryChart (asset)", () => {
       </FormattingProvider>,
     );
 
-    // 2021-01-01 lies at 600 * 366 / 368, about x = 597; spread evenly it would be at x = 300.
+    // 2021-01-01 lies at 10 + 580 * 366 / 367, about x = 588 (the weekend-length gap to
+    // 2021-01-03 takes one day); spread evenly it would be at x = 300.
     const chart = container.querySelector(".recharts-wrapper")!;
-    fireEvent.mouseMove(chart, { clientX: 590, clientY: 150 });
+    fireEvent.mouseMove(chart, { clientX: 588, clientY: 150 });
     expect(await findByText("Jan 1, 2021")).toBeTruthy();
 
-    fireEvent.click(chart, { clientX: 590, clientY: 150 });
+    fireEvent.click(chart, { clientX: 588, clientY: 150 });
     expect(onActivityMarkerClick).toHaveBeenCalledWith(marker(data[1]));
   });
+
+  it("gives a weekend one day's width and draws straight lines", () => {
+    // Thursday, Friday, then Monday.
+    const data = [
+      point("2026-12-10T00:00:00Z", 100),
+      point("2026-12-11T00:00:00Z", 110),
+      point("2026-12-14T00:00:00Z", 105),
+    ];
+
+    const { container } = render(
+      <FormattingProvider locale="en-US" timezone="UTC">
+        <HistoryChart data={data} />
+      </FormattingProvider>,
+    );
+
+    const path = areaPath(container);
+    expect(path).not.toContain("C");
+    expect(vertices(path).map(([x]) => x)).toEqual([0, 300, 600]);
+  });
+
+  it("holds the last price across a gap in the history", async () => {
+    // A day, then ten days without a price: 50 px a day on a 600 px chart, since 11 days.
+    const data = [
+      point("2026-12-01T00:00:00Z", 100),
+      point("2026-12-02T00:00:00Z", 110),
+      point("2026-12-12T00:00:00Z", 105),
+    ];
+
+    const { container, findByText } = render(
+      <FormattingProvider locale="en-US" timezone="UTC">
+        <HistoryChart data={data} />
+      </FormattingProvider>,
+    );
+
+    const [, held, dayBefore, last] = vertices(areaPath(container));
+    expect(held[0]).toBe(55);
+    // Flat at the held price until the day before the next one.
+    expect(dayBefore).toEqual([545, held[1]]);
+    expect(last[0]).toBe(600);
+
+    // Over the flat stretch, past its middle, the tooltip still shows the held price.
+    fireEvent.mouseMove(container.querySelector(".recharts-wrapper")!, {
+      clientX: 400,
+      clientY: 150,
+    });
+    expect(await findByText("Dec 2, 2026")).toBeTruthy();
+  });
+
+  it("draws a loss in the loss colour, line and fill, apart from another chart", () => {
+    const data = [point("2026-12-01T00:00:00Z", 100), point("2026-12-02T00:00:00Z", 90)];
+    // Two charts on one page, as when a kept screen sits under the one in front.
+    const { container } = render(
+      <FormattingProvider locale="en-US" timezone="UTC">
+        <HistoryChart data={data} />
+        <HistoryChart data={data} isLoss />
+      </FormattingProvider>,
+    );
+
+    const [gain, loss] = container.querySelectorAll(".recharts-area-curve");
+    expect(gain.getAttribute("stroke")).toBe("var(--gain)");
+    expect(loss.getAttribute("stroke")).toBe("var(--loss)");
+    const fillId = /url\(#(.+)\)/.exec(
+      loss.parentElement?.querySelector(".recharts-area-area")?.getAttribute("fill") ?? "",
+    )?.[1];
+    const gradient = [...container.querySelectorAll("linearGradient")].find((g) => g.id === fillId);
+    expect(container.querySelectorAll(`linearGradient[id="${fillId}"]`)).toHaveLength(1);
+    expect(gradient?.querySelector("stop")?.getAttribute("stop-color")).toBe("var(--loss)");
+  });
 });
+
+function areaPath(container: HTMLElement) {
+  return container.querySelector(".recharts-area-curve")?.getAttribute("d") ?? "";
+}
+
+function vertices(path: string) {
+  return [...path.matchAll(/[ML]([-\d.]+),([-\d.]+)/g)].map(([, x, y]) => [
+    Math.round(Number(x)),
+    Math.round(Number(y)),
+  ]);
+}
