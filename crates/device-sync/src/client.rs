@@ -31,6 +31,12 @@ use crate::types::*;
 
 /// Default timeout for API requests.
 const DEFAULT_TIMEOUT_SECS: u64 = 30;
+/// Serialized JSON push batches at or below this size use the 1-RTT inline
+/// `POST /api/v1/sync/events/push` route instead of 3-step direct-R2 transfer.
+pub const INLINE_EVENT_PUSH_MAX_BYTES: usize = 64 * 1024;
+/// Small cursor gaps at or below this event count use the 1-RTT inline
+/// `GET /api/v1/sync/events/pull` route instead of manifest + direct-R2 download.
+pub const INLINE_EVENT_PULL_MAX_GAP: i64 = 5;
 pub(crate) const SNAPSHOT_UPLOAD_MAX_ATTEMPTS: usize = 5;
 const SNAPSHOT_UPLOAD_BASE_BACKOFF_MS: u64 = 250;
 const SNAPSHOT_UPLOAD_MAX_BACKOFF_MS: u64 = 8_000;
@@ -1122,6 +1128,13 @@ impl DeviceSyncClient {
                 .push_events_with_generation(token, device_id, req, generation)
                 .await;
         };
+        if let Ok(inline_bytes) = serde_json::to_vec(&req) {
+            if inline_bytes.len() <= INLINE_EVENT_PUSH_MAX_BYTES {
+                return self
+                    .push_events_with_generation(token, device_id, req, generation)
+                    .await;
+            }
+        }
         let Ok(transport) = ConnectTransferTransport::configured_for_event_segments() else {
             return self
                 .push_events_with_generation(token, device_id, req, generation)
@@ -1231,6 +1244,24 @@ impl DeviceSyncClient {
             }
             Err(err) => Err(err),
         }
+    }
+
+    /// Pull events using 1-RTT inline `GET /events/pull` when `prefer_inline` is
+    /// set (small steady-state gaps), or `GET /events/manifest` + direct-R2
+    /// downloads for larger catch-up batches.
+    pub async fn pull_events_preferred(
+        &self,
+        token: &str,
+        device_id: &str,
+        since: Option<i64>,
+        limit: Option<i32>,
+        prefer_inline: bool,
+    ) -> Result<SyncPullResponse> {
+        if prefer_inline {
+            return self.pull_events(token, device_id, since, limit).await;
+        }
+        self.pull_events_direct_or_legacy(token, device_id, since, limit)
+            .await
     }
 
     /// Pull events via `GET /events/manifest` + direct R2 file-based downloads,

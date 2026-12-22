@@ -233,6 +233,18 @@ pub trait SyncTransport: Send + Sync {
         from_cursor: Option<i64>,
         limit: Option<i64>,
     ) -> Result<SyncPullResponse, TransportError>;
+    /// Pull events with an optional hint to prefer 1-RTT inline pull for small
+    /// steady-state gaps; defaults to `pull_events` for test doubles.
+    async fn pull_events_with_hint(
+        &self,
+        token: &str,
+        device_id: &str,
+        from_cursor: Option<i64>,
+        limit: Option<i64>,
+        _prefer_inline: bool,
+    ) -> Result<SyncPullResponse, TransportError> {
+        self.pull_events(token, device_id, from_cursor, limit).await
+    }
     async fn get_reconcile_ready_state(
         &self,
         token: &str,

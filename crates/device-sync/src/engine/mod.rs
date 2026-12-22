@@ -33,7 +33,10 @@ pub const DEVICE_SYNC_REALTIME_SAFETY_POLL_SECS: u64 = 15 * 60;
 /// Maximum jitter (seconds) added to periodic cycle intervals.
 pub const DEVICE_SYNC_INTERVAL_JITTER_SECS: u64 = 5;
 /// Quiet period after a local wake signal before the next cycle starts.
-pub const DEVICE_SYNC_WAKE_DEBOUNCE_MS: u64 = 1_000;
+pub const DEVICE_SYNC_WAKE_DEBOUNCE_MS: u64 = 200;
+/// Quiet period after a remote WebSocket poke wake before pulling.
+/// Remote pokes arrive after the sender already debounced its batch.
+pub const DEVICE_SYNC_REMOTE_WAKE_DEBOUNCE_MS: u64 = 100;
 /// Maximum time a continuous write stream can keep delaying a wake-triggered cycle.
 pub const DEVICE_SYNC_WAKE_DEBOUNCE_MAX_WAIT_MS: u64 = 30_000;
 /// Number of repeated not_ready/config_error cycles before extending the periodic delay.
@@ -798,6 +801,7 @@ where
 
     let mut pushed_count = 0usize;
     let mut retryable_push_failure = None;
+    let mut pushed_committed_range: Option<(i64, i64)> = None;
     if !push_events.is_empty() {
         match ports
             .push_events_with_stream(
@@ -812,6 +816,13 @@ where
             .await
         {
             Ok(push_response) => {
+                if let (Some(from), Some(to)) =
+                    (push_response.committed_from, push_response.committed_to)
+                {
+                    if from > 0 && to >= from {
+                        pushed_committed_range = Some((from, to));
+                    }
+                }
                 let mut sent_ids: Vec<String> = push_response
                     .accepted
                     .into_iter()
@@ -1012,14 +1023,57 @@ where
         });
     }
 
+    if let (Some((committed_from, committed_to)), Some(expected_gen)) =
+        (pushed_committed_range, stream_generation)
+    {
+        // When Cloud confirms our push occupied the exact contiguous range
+        // immediately after `local_cursor`, no peer committed between our last
+        // cursor and this push. Advance local cursor + ACK directly instead of
+        // pulling and discarding our own just-pushed events.
+        if committed_from == local_cursor + 1 && committed_to >= committed_from {
+            local_cursor = committed_to;
+            ctx.local_cursor = local_cursor;
+            ports
+                .set_cursor(local_cursor)
+                .await
+                .map_err(|e| e.to_string())?;
+            if let Err(ack_err) = ports
+                .ack_events(&token, &device_id, local_cursor, Some(expected_gen))
+                .await
+            {
+                if ack_err.is_generation_mismatch() {
+                    warn!(
+                        "[DeviceSync] Portfolio stream generation changed during post-push ack; stopping cycle to re-reconcile"
+                    );
+                    return ctx
+                        .fail("generation_mismatch", ack_err.to_string(), Some(5))
+                        .await;
+                }
+                debug!(
+                    "[DeviceSync] Non-fatal post-push ack_events error: {}",
+                    ack_err
+                );
+            }
+        }
+    }
+
     let mut pulled_count = 0usize;
     let mut pull_summary = DeviceSyncPullSummary::default();
+    let mut notified_pull_complete = false;
     if server_cursor > local_cursor {
         loop {
             ctx.local_cursor = local_cursor;
             ctx.pulled_count = pulled_count;
+            let prefer_inline = server_cursor.saturating_sub(local_cursor)
+                <= crate::client::INLINE_EVENT_PULL_MAX_GAP;
             let pull_response = match ports
-                .pull_events(&token, &device_id, Some(local_cursor), Some(500))
+                .pull_events_with_hint(
+                    &token,
+                    &device_id,
+                    Some(local_cursor),
+                    Some(500),
+                    prefer_inline,
+                )
                 .await
             {
                 Ok(value) => value,
@@ -1414,6 +1468,15 @@ where
                 .set_cursor(local_cursor)
                 .await
                 .map_err(|e| e.to_string())?;
+            // Notify UI immediately once the final page commits locally so it
+            // does not block behind the server ACK round-trip.
+            if !pull_response.has_more && pulled_count > 0 && !notified_pull_complete {
+                ports
+                    .on_pull_complete(pulled_count, pull_summary.clone())
+                    .await
+                    .map_err(|e| e.to_string())?;
+                notified_pull_complete = true;
+            }
             // Confirm explicitly applied progress to the server after local SQLite commit.
             if let Err(ack_err) = ports
                 .ack_events(&token, &device_id, local_cursor, stream_generation)
@@ -1425,7 +1488,7 @@ where
                     );
                     ctx.local_cursor = local_cursor;
                     ctx.pulled_count = pulled_count;
-                    if pulled_count > 0 {
+                    if pulled_count > 0 && !notified_pull_complete {
                         ports
                             .on_pull_complete(pulled_count, pull_summary)
                             .await
@@ -1468,7 +1531,7 @@ where
         .await
         .map_err(|e| e.to_string())?;
 
-    if pulled_count > 0 {
+    if pulled_count > 0 && !notified_pull_complete {
         ports
             .on_pull_complete(pulled_count, pull_summary)
             .await
@@ -1623,10 +1686,20 @@ where
     }
 }
 
-async fn wait_for_wake_debounce(runtime: &DeviceSyncRuntimeState) {
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum WakeKind {
+    Local,
+    Remote,
+}
+
+async fn wait_for_wake_debounce(runtime: &DeviceSyncRuntimeState, kind: WakeKind) {
+    let quiet_ms = match kind {
+        WakeKind::Local => DEVICE_SYNC_WAKE_DEBOUNCE_MS,
+        WakeKind::Remote => DEVICE_SYNC_REMOTE_WAKE_DEBOUNCE_MS,
+    };
     wait_for_wake_debounce_with_limits(
         runtime,
-        Duration::from_millis(DEVICE_SYNC_WAKE_DEBOUNCE_MS),
+        Duration::from_millis(quiet_ms),
         Duration::from_millis(DEVICE_SYNC_WAKE_DEBOUNCE_MAX_WAIT_MS),
     )
     .await;
@@ -1664,7 +1737,7 @@ async fn wait_for_next_cycle(
     delay_ms: u64,
     disconnected_delay_ms: u64,
     allow_remote_wake: bool,
-) -> bool {
+) -> Option<WakeKind> {
     let sleep_started = tokio::time::Instant::now();
     let sleep = tokio::time::sleep(Duration::from_millis(delay_ms));
     tokio::pin!(sleep);
@@ -1673,12 +1746,12 @@ async fn wait_for_next_cycle(
 
     loop {
         tokio::select! {
-            _ = &mut sleep => return false,
-            _ = runtime.wait_for_sync_work() => return true,
-            _ = runtime.wait_for_remote_sync_work(), if allow_remote_wake => return true,
+            _ = &mut sleep => return None,
+            _ = runtime.wait_for_sync_work() => return Some(WakeKind::Local),
+            _ = runtime.wait_for_remote_sync_work(), if allow_remote_wake => return Some(WakeKind::Remote),
             changed = rt_rx.changed() => {
                 if changed.is_err() {
-                    return false;
+                    return None;
                 }
                 let now_connected = *rt_rx.borrow_and_update();
                 if was_connected && !now_connected {
@@ -1813,10 +1886,10 @@ where
             disconnected_delay_ms = disconnected_delay_ms.max(not_ready_delay_ms);
         }
         let allow_remote_wake = should_allow_remote_wakes(ports.as_ref(), not_ready_delay_ms).await;
-        let woke_for_work =
-            wait_for_next_cycle(&runtime, delay_ms, disconnected_delay_ms, allow_remote_wake).await;
-        if woke_for_work {
-            wait_for_wake_debounce(&runtime).await;
+        if let Some(wake_kind) =
+            wait_for_next_cycle(&runtime, delay_ms, disconnected_delay_ms, allow_remote_wake).await
+        {
+            wait_for_wake_debounce(&runtime, wake_kind).await;
         }
     }
 }
@@ -1830,6 +1903,8 @@ mod tests {
     use std::sync::Arc;
     use tokio::sync::Mutex;
     use wealthfolio_core::sync::SyncEngineStatus;
+
+    type AckCallsLog = Arc<Mutex<Vec<(i64, Option<i32>)>>>;
 
     #[derive(Clone)]
     struct TestPorts {
@@ -1847,7 +1922,11 @@ mod tests {
         dead_outbox_batches: Arc<Mutex<Vec<Vec<String>>>>,
         pull_responses: Arc<Mutex<VecDeque<crate::SyncPullResponse>>>,
         pull_cursors: Arc<Mutex<Vec<Option<i64>>>>,
+        pull_inline_hints: Arc<Mutex<Vec<bool>>>,
         set_cursor_calls: Arc<Mutex<Vec<i64>>>,
+        ack_calls: AckCallsLog,
+        ack_error: Option<TransportError>,
+        call_order: Arc<Mutex<Vec<String>>>,
         applied_events: Arc<Mutex<Vec<ReplayEvent>>>,
         fail_batch_replay: bool,
         per_event_apply_calls: Arc<AtomicUsize>,
@@ -1858,6 +1937,7 @@ mod tests {
         pushed_events: Arc<Mutex<Vec<SyncPushEventRequest>>>,
         pushed_event_types: Arc<Mutex<Vec<String>>>,
         push_server_cursor: Option<i64>,
+        push_committed_range: Option<(i64, i64)>,
         pull_error: Option<TransportError>,
         reconcile_response: crate::ReconcileReadyStateResponse,
         persisted_trust_states: Arc<Mutex<Vec<String>>>,
@@ -1887,7 +1967,11 @@ mod tests {
                 dead_outbox_batches: Arc::new(Mutex::new(Vec::new())),
                 pull_responses: Arc::new(Mutex::new(VecDeque::new())),
                 pull_cursors: Arc::new(Mutex::new(Vec::new())),
+                pull_inline_hints: Arc::new(Mutex::new(Vec::new())),
                 set_cursor_calls: Arc::new(Mutex::new(Vec::new())),
+                ack_calls: Arc::new(Mutex::new(Vec::new())),
+                ack_error: None,
+                call_order: Arc::new(Mutex::new(Vec::new())),
                 applied_events: Arc::new(Mutex::new(Vec::new())),
                 fail_batch_replay: false,
                 per_event_apply_calls: Arc::new(AtomicUsize::new(0)),
@@ -1898,6 +1982,7 @@ mod tests {
                 pushed_events: Arc::new(Mutex::new(Vec::new())),
                 pushed_event_types: Arc::new(Mutex::new(Vec::new())),
                 push_server_cursor: None,
+                push_committed_range: None,
                 pull_error: None,
                 reconcile_response: crate::ReconcileReadyStateResponse {
                     action: "NOOP".to_string(),
@@ -2135,6 +2220,10 @@ mod tests {
             pulled_count: usize,
             summary: DeviceSyncPullSummary,
         ) -> Result<(), String> {
+            self.call_order
+                .lock()
+                .await
+                .push("on_pull_complete".to_string());
             self.pull_complete_counts.lock().await.push(pulled_count);
             self.pull_complete_summaries.lock().await.push(summary);
             Ok(())
@@ -2175,11 +2264,56 @@ mod tests {
             if let Some(err) = &self.push_error {
                 return Err(err.clone());
             }
+            let (committed_from, committed_to) = match self.push_committed_range {
+                Some((from, to)) => (Some(from), Some(to)),
+                None => (None, None),
+            };
+            let accepted = match self.push_committed_range {
+                Some((from, _)) => request
+                    .events
+                    .iter()
+                    .enumerate()
+                    .map(|(idx, event)| crate::SyncPushResultItem {
+                        event_id: event.event_id.clone(),
+                        seq: from + idx as i64,
+                    })
+                    .collect(),
+                None => Vec::new(),
+            };
             Ok(crate::SyncPushResponse {
-                accepted: Vec::new(),
+                accepted,
                 duplicate: Vec::new(),
                 server_cursor: self.push_server_cursor.unwrap_or(self.cursor),
+                committed_from,
+                committed_to,
             })
+        }
+
+        async fn pull_events_with_hint(
+            &self,
+            token: &str,
+            device_id: &str,
+            from_cursor: Option<i64>,
+            limit: Option<i64>,
+            prefer_inline: bool,
+        ) -> Result<crate::SyncPullResponse, TransportError> {
+            self.pull_inline_hints.lock().await.push(prefer_inline);
+            self.pull_events(token, device_id, from_cursor, limit).await
+        }
+
+        async fn ack_events(
+            &self,
+            _token: &str,
+            _device_id: &str,
+            applied_seq: i64,
+            generation: Option<i32>,
+        ) -> Result<(), TransportError> {
+            self.call_order.lock().await.push("ack_events".to_string());
+            self.ack_calls.lock().await.push((applied_seq, generation));
+            if let Some(err) = &self.ack_error {
+                return Err(err.clone());
+            }
+            Ok(())
         }
 
         async fn pull_events(
@@ -5900,7 +6034,7 @@ mod tests {
             .await
             .expect("local edit wake must interrupt hold")
             .unwrap();
-        assert!(woke);
+        assert_eq!(woke, Some(WakeKind::Local));
     }
 
     #[tokio::test]
@@ -5922,10 +6056,225 @@ mod tests {
             .await
             .expect("disconnect must shorten connected sleep to fallback deadline")
             .unwrap();
-        assert!(!woke, "disconnect must tighten sleep, not trigger a wake");
+        assert_eq!(
+            woke, None,
+            "disconnect must tighten sleep, not trigger a wake"
+        );
         assert!(
             started.elapsed() >= Duration::from_millis(100),
             "must wait until fallback deadline instead of firing immediately"
+        );
+    }
+
+    #[tokio::test]
+    async fn push_skips_self_pull_when_committed_range_is_contiguous_after_local_cursor() {
+        let device_id = "019cb093-06a8-7534-8677-546317b17957".to_string();
+        let identity = SyncIdentity {
+            device_id: Some(device_id.clone()),
+            root_key: Some("root-key".to_string()),
+            key_version: Some(1),
+        };
+        let mut ports = TestPorts::new(Some(identity), Ok(SyncState::Ready));
+        ports.cursor = 100;
+        *ports.portfolio_generation.lock().await = Some(1);
+        ports.reconcile_response.action = "NOOP".to_string();
+        ports.reconcile_response.cursor = Some(100);
+        ports.reconcile_response.generation = Some(1);
+        ports.push_server_cursor = Some(101);
+        ports.push_committed_range = Some((101, 101));
+        ports
+            .pending_outbox
+            .lock()
+            .await
+            .push(wealthfolio_core::sync::SyncOutboxEvent {
+                event_id: "019cb093-06a8-7534-8677-546317b10101".to_string(),
+                entity: SyncEntity::ContributionLimit,
+                entity_id: "limit-1".to_string(),
+                op: SyncOperation::Create,
+                client_timestamp: "2026-12-22T00:00:00.000Z".to_string(),
+                payload: r#"{"id":"limit-1"}"#.to_string(),
+                payload_key_version: 1,
+                sent: false,
+                status: wealthfolio_core::sync::SyncOutboxStatus::Pending,
+                retry_count: 0,
+                next_retry_at: None,
+                last_error: None,
+                last_error_code: None,
+                created_at: "2026-12-22T00:00:00.000Z".to_string(),
+            });
+
+        let result = run_sync_cycle(&ports, false)
+            .await
+            .expect("contiguous push should succeed without self-pull");
+        assert_eq!(result.status, "ok");
+        assert_eq!(result.pushed_count, 1);
+        assert_eq!(result.pulled_count, 0);
+        assert_eq!(result.cursor, 101);
+        assert!(
+            ports.pull_cursors.lock().await.is_empty(),
+            "must skip self-pull when committed_from == local_cursor + 1"
+        );
+        assert_eq!(ports.set_cursor_calls.lock().await.as_slice(), &[101]);
+        assert_eq!(ports.ack_calls.lock().await.as_slice(), &[(101, Some(1))]);
+    }
+
+    #[tokio::test]
+    async fn push_does_not_skip_pull_when_peer_committed_between_local_cursor_and_push() {
+        let local_device_id = "019cb093-06a8-7534-8677-546317b17957".to_string();
+        let peer_device_id = "019cb093-06a8-7534-8677-546317b17999".to_string();
+        let local_event_id = "019cb093-06a8-7534-8677-546317b10102".to_string();
+        let identity = SyncIdentity {
+            device_id: Some(local_device_id.clone()),
+            root_key: Some("root-key".to_string()),
+            key_version: Some(1),
+        };
+        let mut ports = TestPorts::new(Some(identity), Ok(SyncState::Ready));
+        ports.cursor = 100;
+        *ports.portfolio_generation.lock().await = Some(1);
+        ports.reconcile_response.action = "NOOP".to_string();
+        ports.reconcile_response.cursor = Some(100);
+        ports.reconcile_response.generation = Some(1);
+        // Peer committed seq 101 concurrently before our push landed at seq 102.
+        ports.push_server_cursor = Some(102);
+        ports.push_committed_range = Some((102, 102));
+        ports
+            .pending_outbox
+            .lock()
+            .await
+            .push(wealthfolio_core::sync::SyncOutboxEvent {
+                event_id: local_event_id.clone(),
+                entity: SyncEntity::ContributionLimit,
+                entity_id: "limit-local".to_string(),
+                op: SyncOperation::Create,
+                client_timestamp: "2026-12-22T00:00:02.000Z".to_string(),
+                payload: r#"{"id":"limit-local"}"#.to_string(),
+                payload_key_version: 1,
+                sent: false,
+                status: wealthfolio_core::sync::SyncOutboxStatus::Pending,
+                retry_count: 0,
+                next_retry_at: None,
+                last_error: None,
+                last_error_code: None,
+                created_at: "2026-12-22T00:00:02.000Z".to_string(),
+            });
+        ports
+            .pull_responses
+            .lock()
+            .await
+            .push_back(crate::SyncPullResponse {
+                from: 100,
+                to: 102,
+                next_cursor: 102,
+                has_more: false,
+                events: vec![
+                    crate::SyncEvent {
+                        event_id: "019cb093-06a8-7534-8677-546317b10101".to_string(),
+                        device_id: peer_device_id,
+                        event_type: "contribution_limit.create.v1".to_string(),
+                        entity: "contribution_limit".to_string(),
+                        entity_id: "limit-peer".to_string(),
+                        client_timestamp: "2026-12-22T00:00:01.000Z".to_string(),
+                        payload: r#"{"id":"limit-peer"}"#.to_string(),
+                        payload_key_version: 1,
+                        seq: 101,
+                        user_id: "user-1".to_string(),
+                        team_id: "team-1".to_string(),
+                        server_timestamp: "2026-12-22T00:00:01.000Z".to_string(),
+                    },
+                    crate::SyncEvent {
+                        event_id: local_event_id,
+                        device_id: local_device_id,
+                        event_type: "contribution_limit.create.v1".to_string(),
+                        entity: "contribution_limit".to_string(),
+                        entity_id: "limit-local".to_string(),
+                        client_timestamp: "2026-12-22T00:00:02.000Z".to_string(),
+                        payload: r#"{"id":"limit-local"}"#.to_string(),
+                        payload_key_version: 1,
+                        seq: 102,
+                        user_id: "user-1".to_string(),
+                        team_id: "team-1".to_string(),
+                        server_timestamp: "2026-12-22T00:00:02.000Z".to_string(),
+                    },
+                ],
+                gc_watermark: Some(0),
+                latest_snapshot_seq: None,
+                generation: Some(1),
+            });
+
+        let result = run_sync_cycle(&ports, false)
+            .await
+            .expect("concurrent push+pull should succeed");
+        assert_eq!(result.status, "ok");
+        assert_eq!(result.pushed_count, 1);
+        assert_eq!(result.pulled_count, 1);
+        assert_eq!(result.cursor, 102);
+        assert_eq!(ports.pull_cursors.lock().await.as_slice(), &[Some(100)]);
+        assert_eq!(ports.pull_inline_hints.lock().await.as_slice(), &[true]);
+        let applied = ports.applied_events.lock().await;
+        assert_eq!(applied.len(), 1);
+        assert_eq!(applied[0].entity_id, "limit-peer");
+    }
+
+    #[tokio::test]
+    async fn pull_notifies_ui_once_before_ack_even_when_ack_sees_generation_mismatch() {
+        let local_device_id = "019cb093-06a8-7534-8677-546317b17957".to_string();
+        let peer_device_id = "019cb093-06a8-7534-8677-546317b17999".to_string();
+        let identity = SyncIdentity {
+            device_id: Some(local_device_id),
+            root_key: Some("root-key".to_string()),
+            key_version: Some(1),
+        };
+        let mut ports = TestPorts::new(Some(identity), Ok(SyncState::Ready));
+        ports.cursor = 10;
+        *ports.portfolio_generation.lock().await = Some(1);
+        ports.reconcile_response.action = "PULL_TAIL".to_string();
+        ports.reconcile_response.cursor = Some(20);
+        ports.reconcile_response.generation = Some(1);
+        ports.ack_error = Some(TransportError {
+            message: "generation mismatch".to_string(),
+            retry_class: ApiRetryClass::Retryable,
+            error_code: Some(crate::error::SYNC_GENERATION_MISMATCH.to_string()),
+            details: None,
+        });
+        ports
+            .pull_responses
+            .lock()
+            .await
+            .push_back(crate::SyncPullResponse {
+                from: 10,
+                to: 20,
+                next_cursor: 20,
+                has_more: false,
+                events: vec![crate::SyncEvent {
+                    event_id: "019cb093-06a8-7534-8677-546317b10020".to_string(),
+                    device_id: peer_device_id,
+                    event_type: "contribution_limit.create.v1".to_string(),
+                    entity: "contribution_limit".to_string(),
+                    entity_id: "limit-20".to_string(),
+                    client_timestamp: "2026-12-22T00:00:01.000Z".to_string(),
+                    payload: r#"{"id":"limit-20"}"#.to_string(),
+                    payload_key_version: 1,
+                    seq: 20,
+                    user_id: "user-1".to_string(),
+                    team_id: "team-1".to_string(),
+                    server_timestamp: "2026-12-22T00:00:01.000Z".to_string(),
+                }],
+                gc_watermark: Some(0),
+                latest_snapshot_seq: None,
+                generation: Some(1),
+            });
+
+        let result = run_sync_cycle(&ports, false)
+            .await
+            .expect("ack generation mismatch returns generation_mismatch status");
+        assert_eq!(result.status, "generation_mismatch");
+        // Gap is 20 - 10 = 10 (> INLINE_EVENT_PULL_MAX_GAP), so direct-R2 pull is selected.
+        assert_eq!(ports.pull_inline_hints.lock().await.as_slice(), &[false]);
+        // UI notification must fire BEFORE ack_events and must not duplicate on ack failure.
+        assert_eq!(ports.pull_complete_counts.lock().await.as_slice(), &[1]);
+        assert_eq!(
+            ports.call_order.lock().await.as_slice(),
+            &["on_pull_complete".to_string(), "ack_events".to_string()]
         );
     }
 }

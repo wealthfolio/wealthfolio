@@ -92,6 +92,13 @@ pub async fn event_queue_worker(
 
         match maybe_event {
             Some(event) => {
+                if matches!(event, DomainEvent::DeviceSyncPullComplete { .. }) {
+                    // Notify the UI immediately (0ms wait) when a sync pull or restore
+                    // commits rows, while keeping portfolio/enrichment work debounced.
+                    deps.event_bus.publish(crate::events::ServerEvent::new(
+                        crate::events::DEVICE_SYNC_PULL_COMPLETE,
+                    ));
+                }
                 pending_events.push(event);
                 let started = *batch_started.get_or_insert_with(std::time::Instant::now);
                 if started.elapsed() < MAX_BATCH_WAIT {
@@ -123,15 +130,6 @@ pub async fn event_queue_worker(
 /// Processes a batch of domain events.
 async fn process_event_batch(events: &[DomainEvent], deps: Arc<QueueWorkerDeps>) {
     tracing::info!("Processing batch of {} domain event(s)", events.len());
-
-    if events
-        .iter()
-        .any(|event| matches!(event, DomainEvent::DeviceSyncPullComplete { .. }))
-    {
-        deps.event_bus.publish(crate::events::ServerEvent::new(
-            crate::events::DEVICE_SYNC_PULL_COMPLETE,
-        ));
-    }
 
     if let Some(plan) = plan_asset_classification_change(events) {
         deps.event_bus
