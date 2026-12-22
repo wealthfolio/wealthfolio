@@ -7657,6 +7657,7 @@ version = "0.1.0"
 dependencies = [
  "tauri",
  "tauri-plugin",
+ "workspace-hack",
 ]
 
 [[package]]
@@ -9851,6 +9852,8 @@ dependencies = [
  "chrono",
  "chrono-tz",
  "cipher 0.5.2",
+ "cookie",
+ "core-foundation-sys",
  "crc32fast",
  "crossbeam-utils",
  "crypto-common 0.2.2",
