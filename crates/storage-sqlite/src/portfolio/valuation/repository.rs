@@ -428,11 +428,20 @@ impl ValuationRepositoryTrait for ValuationRepository {
 mod tests {
     use chrono::Utc;
     use rust_decimal::Decimal;
+    use wealthfolio_core::activities::{ActivityRepositoryTrait, Sort};
+    use wealthfolio_core::fx::CurrencyConverter;
+    use wealthfolio_core::health::{
+        checks::{ConsistencyIssueInfo, ConsistencyIssueType, DataConsistencyCheck},
+        model::ActionRef,
+        HealthConfig, HealthContext,
+    };
     use wealthfolio_core::portfolio::economic_events::BasisStatus;
     use wealthfolio_core::portfolio::valuation::{ExternalFlowSource, ValuationStatus};
 
     use super::*;
+    use crate::activities::ActivityRepository;
     use crate::db::{create_pool, run_migrations, write_actor::spawn_writer, TestDir};
+    use crate::fx::FxRepository;
 
     fn date(day: u32) -> NaiveDate {
         NaiveDate::from_ymd_opt(2025, 1, day).expect("valid test date")
@@ -614,5 +623,194 @@ mod tests {
                 ("unfunded_buy", date(2), Decimal::from(-1000), Decimal::ZERO),
             ]
         );
+    }
+
+    #[tokio::test]
+    async fn negative_balance_without_activities_links_earlier_account_activities() {
+        std::env::set_var("CONNECT_API_URL", "http://test.local");
+        let dir = TestDir::new();
+        let db_path = dir.path().join("test.db").to_string_lossy().to_string();
+        run_migrations(&db_path).unwrap();
+        let pool = create_pool(&db_path).unwrap();
+        let writer = spawn_writer((*pool).clone()).unwrap();
+        let mut conn = get_connection(&pool).unwrap();
+        for account in ["fx_account", "other"] {
+            sql_query(format!(
+                "INSERT INTO accounts (id, name, account_type, currency, is_default, is_active, \
+                 created_at, updated_at, tracking_mode, is_archived) \
+                 VALUES ('{account}', '{account}', 'SECURITIES', 'USD', 0, 1, datetime('now'), \
+                 datetime('now'), 'TRANSACTIONS', 0)"
+            ))
+            .execute(&mut conn)
+            .unwrap();
+        }
+        for (activity_id, account, kind, day, currency, amount) in [
+            ("deposit", "fx_account", "DEPOSIT", 1, "USD", "100"),
+            ("withdrawal", "fx_account", "WITHDRAWAL", 2, "EUR", "100"),
+            ("other", "other", "DEPOSIT", 2, "USD", "500"),
+            ("later", "fx_account", "DEPOSIT", 4, "USD", "500"),
+        ] {
+            let timestamp = format!("{}T12:00:00Z", date(day));
+            sql_query(
+                "INSERT INTO activities (id, account_id, activity_type, activity_date, amount, \
+                 currency, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            )
+            .bind::<Text, _>(activity_id)
+            .bind::<Text, _>(account)
+            .bind::<Text, _>(kind)
+            .bind::<Text, _>(&timestamp)
+            .bind::<Text, _>(amount)
+            .bind::<Text, _>(currency)
+            .bind::<Text, _>(&timestamp)
+            .bind::<Text, _>(&timestamp)
+            .execute(&mut conn)
+            .unwrap();
+        }
+        drop(conn);
+
+        let fx_repo = FxRepository::new(pool.clone(), writer.clone());
+        let fx_asset = fx_repo
+            .create_fx_asset("EUR", "USD", "MANUAL")
+            .await
+            .unwrap();
+        for (day, rate) in [(1, "0.9"), (2, "0.9"), (3, "1.2")] {
+            fx_repo
+                .add_quote(
+                    fx_asset.clone(),
+                    date(day).to_string(),
+                    rate.parse().unwrap(),
+                    "MANUAL".to_string(),
+                )
+                .await
+                .unwrap();
+        }
+        let converter =
+            CurrencyConverter::new(fx_repo.get_all_historical_exchange_rates().unwrap()).unwrap();
+        let repository = ValuationRepository::new(pool.clone(), writer.clone());
+        let mut rows = Vec::new();
+        for day in 1..=4 {
+            let usd = Decimal::from(if day == 4 { 600 } else { 100 });
+            let eur = Decimal::from(if day == 1 { 0 } else { -100 });
+            let cash = usd
+                + converter
+                    .convert_amount(eur, "EUR", "USD", date(day))
+                    .unwrap();
+            let mut row = valuation("fx_account", day, 0, 0);
+            row.cash_balance = cash;
+            row.total_value = cash;
+            row.cash_balance_base = cash;
+            row.total_value_base = cash;
+            row.performance_eligible_value_base = cash;
+            rows.push(row);
+        }
+        assert_eq!(rows[0].cash_balance, Decimal::from(100));
+        assert_eq!(rows[1].cash_balance, Decimal::from(10));
+        assert_eq!(rows[2].cash_balance, Decimal::from(-20));
+        repository
+            .replace_valuations_for_account("fx_account", None, &rows)
+            .await
+            .unwrap();
+
+        let found = repository
+            .get_accounts_with_negative_balance(&["fx_account".to_string()])
+            .unwrap();
+        assert_eq!(found.len(), 1);
+        let info = &found[0];
+        assert_eq!(info.first_negative_date, date(3));
+        assert_eq!(info.cash_balance, Decimal::from(-20));
+        assert_eq!(info.total_value, Decimal::from(-20));
+
+        let issue = ConsistencyIssueInfo {
+            issue_type: ConsistencyIssueType::NegativeAccountBalance,
+            record_id: info.account_id.clone(),
+            description: "FX account".to_string(),
+            account_id: Some(info.account_id.clone()),
+            asset_id: None,
+            first_negative_date: Some(info.first_negative_date),
+            cash_balance: Some(info.cash_balance),
+            total_value_at_date: Some(info.total_value),
+            account_currency: Some(info.account_currency.clone()),
+            activity_date: None,
+            end_date: None,
+            asset_symbol: None,
+            asset_name: None,
+            quantity: None,
+            proceeds: None,
+            reason: None,
+            activity_id: None,
+            snapshot_date_raw: None,
+            snapshot_source: None,
+            snapshot_min_date: None,
+            snapshot_max_date: None,
+            engine_issue: None,
+        };
+        let issues = DataConsistencyCheck::new().analyze(
+            &[issue],
+            &HealthContext::new(HealthConfig::default(), "USD", None),
+        );
+        assert_eq!(issues.len(), 1);
+        let diagnostic = &issues[0].diagnostics.as_ref().unwrap()[0];
+        assert_eq!(diagnostic.code, "CASH_WENT_NEGATIVE");
+        assert_eq!(diagnostic.date.as_deref(), Some("2025-01-03"));
+        let action = diagnostic
+            .actions
+            .iter()
+            .find_map(|entry| match &entry.action {
+                ActionRef::Navigate { action } if entry.primary => Some(action),
+                _ => None,
+            })
+            .unwrap();
+        assert_eq!(action.route, "/activities");
+        let query = action.query.as_ref().unwrap().as_object().unwrap();
+        let account = query["account"].as_str().unwrap().to_string();
+        let parse_date = |key: &str| {
+            query
+                .get(key)
+                .and_then(serde_json::Value::as_str)
+                .map(|date| NaiveDate::parse_from_str(date, "%Y-%m-%d").unwrap())
+        };
+        let activities = ActivityRepository::new(pool.clone(), writer);
+        let search = |from, to| {
+            activities
+                .search_activities(
+                    0,
+                    50,
+                    Some(vec![account.clone()]),
+                    None,
+                    None,
+                    Some(Sort {
+                        id: "date".to_string(),
+                        desc: true,
+                    }),
+                    None,
+                    from,
+                    to,
+                    None,
+                    None,
+                )
+                .unwrap()
+        };
+        let old = search(Some(date(3)), Some(date(3)));
+        assert!(old.data.is_empty());
+        assert_eq!(old.meta.total_row_count, 0);
+        let linked = search(parse_date("from"), parse_date("to"));
+        assert_eq!(
+            linked
+                .data
+                .iter()
+                .map(|row| row.id.as_str())
+                .collect::<Vec<_>>(),
+            ["withdrawal", "deposit"]
+        );
+        assert_eq!(linked.meta.total_row_count, 2);
+        assert_eq!(
+            action.query,
+            Some(serde_json::json!({
+                "account": "fx_account",
+                "to": "2025-01-03",
+                "healthContext": "activity"
+            }))
+        );
+        assert_eq!(search(None, Some(date(2))).data[0].id, "withdrawal");
     }
 }
