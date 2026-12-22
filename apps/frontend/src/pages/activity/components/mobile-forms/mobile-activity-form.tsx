@@ -541,6 +541,16 @@ export function MobileActivityForm({
   // an attested custom trade total. Only on a switch: a phone screen shown
   // again replays its effects, which would drop a total typed after the switch.
   useEffectOnChange(() => {
+    // ponytail: clear only quote-owned premiums; user edits stay.
+    const marker = premiumMarker.current;
+    if (
+      !TRADE_ACTIVITY_TYPES.includes(watchedActivityType ?? "") &&
+      marker &&
+      marker !== "edited"
+    ) {
+      premiumMarker.current = undefined;
+      form.setValue("unitPrice", undefined, { shouldDirty: true });
+    }
     if (form.getFieldState("activityType").isDirty) {
       amountWasEdited.current = false;
       const categories = mobileChargeLineCategories(watchedActivityType);

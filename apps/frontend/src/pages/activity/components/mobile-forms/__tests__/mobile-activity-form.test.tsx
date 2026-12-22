@@ -118,11 +118,13 @@ vi.mock("../mobile-details-step", async () => {
       const { activityType, isEditing, amountWasEdited } = props;
       const form = useFormContext();
       const currency = form.watch("currency");
+      const unitPrice = form.watch("unitPrice");
       if (mocks.realDetails) {
         return (
           <>
             <actual.MobileDetailsStep {...props} />
             <output data-testid="mobile-currency">{currency}</output>
+            <output data-testid="mobile-unit-price">{unitPrice}</output>
           </>
         );
       }
@@ -362,13 +364,18 @@ describe("mobile option premium", () => {
     await user.type(premium(), "9");
     await user.clear(premium());
     await act(async () => first.resolve({ price: 21 }));
-    expect(premium()).toHaveValue("");
+    expect.soft(premium()).toHaveValue("");
 
     view.rerender(form(false));
     view.rerender(form(true));
     await openOption(user);
     await waitFor(() => expect(premium()).toHaveValue("42"));
     expect(vi.mocked(resolveSymbolQuote).mock.calls.length).toBeGreaterThanOrEqual(2);
+
+    await user.click(screen.getByRole("button", { name: /Back/i }));
+    await user.click(screen.getByRole("radio", { name: /Deposit/i }));
+    await user.click(screen.getByRole("button", { name: /Next/i }));
+    expect(screen.getByTestId("mobile-unit-price")).toBeEmptyDOMElement();
   });
 });
 
