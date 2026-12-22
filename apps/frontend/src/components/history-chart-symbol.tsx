@@ -22,7 +22,6 @@ import {
   XAxis,
   YAxis,
 } from "recharts";
-import type { MouseHandlerDataParam } from "recharts/types/synchronisation/types";
 
 type SymbolActivityMarkerVariant = Exclude<HistoryChartMarkerVariant, "snapshot">;
 
@@ -55,6 +54,8 @@ export interface HistoryChartActivityMarker {
 interface SymbolTooltipProps {
   active?: boolean;
   payload?: { value: number; payload: PlotPoint }[];
+  /** The price of the marker under the pointer, shown instead of the nearest one. */
+  point?: HistoryChartData;
 }
 
 export default function HistoryChart({
@@ -77,9 +78,8 @@ export default function HistoryChart({
 }) {
   const amountFormatting = useAmountFormatting();
   const fillId = `symbolFill-${useId()}`;
-  const [hoveredMarker, setHoveredMarker] = useState(false);
+  const [hoveredMarker, setHoveredMarker] = useState<HistoryChartActivityMarker>();
   const plotData = useMemo(() => {
-    const markerTimes = new Set(activityMarkers.map((marker) => pointTime(marker.point)));
     const points: PlotPoint[] = [];
     let position = 0;
     data.forEach((point) => {
@@ -90,51 +90,27 @@ export default function HistoryChart({
       const current: PlotPoint = { ...point, time, position };
       // Across missing history, hold the last price until the day before this one, as
       // valuations carry it forward; the tooltip there shows that price and its date.
-      // On a long range that day is under a pixel, so next to a marker the pointer is
-      // meant for the marker's price.
       if (previous && gap > CLOSED_MARKET_GAP_MS) {
         points.push({
           ...previous,
           activities: undefined,
           position: position - DAY_MS,
           held: true,
-          pointsTo: markerTimes.has(time) ? current : undefined,
         });
       }
       points.push(current);
     });
     return points;
-  }, [data, activityMarkers]);
-  const pointByPosition = useMemo(
-    () => new Map(plotData.map((point) => [point.position, point])),
-    [plotData],
-  );
+  }, [data]);
   const positionByTime = useMemo(
     () =>
       new Map(plotData.filter(({ held }) => !held).map(({ time, position }) => [time, position])),
     [plotData],
   );
-  const markerByPosition = useMemo(() => {
-    const markers = new Map<number, HistoryChartActivityMarker>();
-    for (const marker of activityMarkers) {
-      const position = positionByTime.get(pointTime(marker.point));
-      if (position !== undefined) markers.set(position, marker);
-    }
-    return markers;
-  }, [activityMarkers, positionByTime]);
   const color = isLoss ? "var(--loss)" : "var(--gain)";
   // Room for the markers' half that would fall outside the chart at its edges; axis
   // padding rather than a margin, so the pointer still reaches it.
   const markerInset = activityMarkers.length > 0 ? MARKER_RADIUS : 0;
-  const markerAt = (label: MouseHandlerDataParam["activeLabel"]) => {
-    if (label == null) return undefined;
-    const point = pointByPosition.get(Number(label));
-    return markerByPosition.get((point?.pointsTo ?? point)?.position ?? Number.NaN);
-  };
-
-  const handleChartMove = (chartState: MouseHandlerDataParam) => {
-    setHoveredMarker(Boolean(onActivityMarkerClick && markerAt(chartState.activeLabel)));
-  };
 
   return (
     <div className="relative flex h-full flex-col">
@@ -143,18 +119,7 @@ export default function HistoryChart({
           <AreaChart
             data={plotData}
             stackOffset="sign"
-            style={{
-              cursor: onActivityMarkerClick && hoveredMarker ? "pointer" : undefined,
-            }}
             margin={{ top: 0, right: 0, left: 0, bottom: 0 }}
-            onMouseMove={handleChartMove}
-            onMouseLeave={() => setHoveredMarker(false)}
-            onClick={(chartState) => {
-              const marker = markerAt(chartState?.activeLabel);
-              if (onActivityMarkerClick && marker) {
-                onActivityMarkerClick(marker);
-              }
-            }}
           >
             <defs>
               <linearGradient id={fillId} x1="0" y1="0" x2="0" y2="1">
@@ -163,7 +128,12 @@ export default function HistoryChart({
               </linearGradient>
             </defs>
             <Tooltip
-              content={(props) => <SymbolToolTip {...(props as unknown as SymbolTooltipProps)} />}
+              content={(props) => (
+                <SymbolToolTip
+                  {...(props as unknown as SymbolTooltipProps)}
+                  point={hoveredMarker?.point}
+                />
+              )}
               // Callers overlay IntervalSelector (z-30) on the chart's bottom edge.
               wrapperStyle={{ pointerEvents: "none", zIndex: 40 }}
             />
@@ -192,6 +162,8 @@ export default function HistoryChart({
               strokeLinejoin="round"
               fillOpacity={1}
               fill={`url(#${fillId})`}
+              // Drawn over the markers: leave the pointer to them.
+              activeDot={{ pointerEvents: "none" }}
             />
             {averageCost != null && averageCost > 0 && (
               <ReferenceLine
@@ -214,12 +186,22 @@ export default function HistoryChart({
                   r={MARKER_RADIUS}
                   key={marker.id}
                   shape={(props: RechartsMarkerShapeProps) => (
-                    <HistoryChartMarkerShape
-                      {...props}
-                      variant={marker.variant}
-                      label={marker.markerLabel}
-                      tone={marker.markerTone}
-                    />
+                    // The marker takes the pointer itself, over its halo: the tooltip shows
+                    // its price, and a click opens its activity.
+                    <g
+                      onMouseEnter={() => setHoveredMarker(marker)}
+                      onMouseLeave={() => setHoveredMarker(undefined)}
+                      onClick={onActivityMarkerClick && (() => onActivityMarkerClick(marker))}
+                      style={{ cursor: onActivityMarkerClick ? "pointer" : undefined }}
+                    >
+                      <circle cx={props.cx} cy={props.cy} r={MARKER_RADIUS} fill="transparent" />
+                      <HistoryChartMarkerShape
+                        {...props}
+                        variant={marker.variant}
+                        label={marker.markerLabel}
+                        tone={marker.markerTone}
+                      />
+                    </g>
                   )}
                   x={positionByTime.get(pointTime(marker.point))}
                   y={marker.point.totalValue}
@@ -241,15 +223,14 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 // Up to five days between prices is markets being closed (a weekend, a holiday, a long
 // weekend, Easter); the half day covers prices stamped at different times of day.
 const CLOSED_MARKET_GAP_MS = 5.5 * DAY_MS;
-const MARKER_RADIUS = 10;
+// The outer edge of a marker's halo.
+const MARKER_RADIUS = 12;
 
 interface PlotPoint extends HistoryChartData {
   time: number;
   position: number;
   /** A held price, repeated the day before the next one. */
   held?: boolean;
-  /** For a held price just before a marker: that marker's price. */
-  pointsTo?: PlotPoint;
 }
 
 /**
@@ -260,7 +241,7 @@ function plotGap(gap: number) {
   return gap <= CLOSED_MARKET_GAP_MS ? DAY_MS : gap;
 }
 
-function SymbolToolTip({ active, payload }: SymbolTooltipProps) {
+function SymbolToolTip({ active, payload, point }: SymbolTooltipProps) {
   const amountFormatting = useAmountFormatting();
   const numberFormatting = useNumberFormatting();
   const dateFormatting = useDateFormatting();
@@ -269,7 +250,7 @@ function SymbolToolTip({ active, payload }: SymbolTooltipProps) {
   if (!active || !payload?.length) {
     return null;
   }
-  const data = payload[0].payload.pointsTo ?? payload[0].payload;
+  const data = point ?? payload[0].payload;
   return (
     <div className="bg-popover pointer-events-none grid grid-cols-1 gap-1.5 rounded-md border p-2 shadow-md">
       <p className="text-muted-foreground text-xs">{formatDate(data.timestamp, dateFormatting)}</p>

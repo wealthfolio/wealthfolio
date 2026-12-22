@@ -30,6 +30,19 @@ function marker(data: HistoryChartData): HistoryChartActivityMarker {
   return { id: data.timestamp, point: data, variant: "buy" };
 }
 
+/** The area a marker takes the pointer over: a circle the size of its halo. */
+function markerTargets(container: HTMLElement) {
+  return [...container.querySelectorAll("circle[fill='transparent']")];
+}
+
+async function hover(element: Element, chart: Element, clientX: number) {
+  await act(async () => {
+    fireEvent.mouseOver(element);
+    fireEvent.mouseMove(chart, { clientX, clientY: 150 });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  });
+}
+
 function markerXs(container: HTMLElement) {
   return [...container.querySelectorAll("g[transform^='translate(']")]
     .map((g) => /translate\(([-\d.]+),/.exec(g.getAttribute("transform") ?? "")?.[1])
@@ -53,42 +66,18 @@ describe("HistoryChart (asset)", () => {
       </FormattingProvider>,
     );
 
-    // With markers, the plot is inset by a marker's radius: from x = 10 to x = 590.
+    // With markers, the plot is inset by a marker's radius: from x = 12 to x = 588.
     const [first, yearLater, dayAfter, lastDay] = markerXs(container);
-    expect(first).toBeCloseTo(10, 0);
-    expect(lastDay).toBeCloseTo(590, 0);
+    expect(first).toBeCloseTo(12, 0);
+    expect(lastDay).toBeCloseTo(588, 0);
     // 366 of the 368 days lie between the first two points; spread evenly they would get a third.
-    expect(yearLater).toBeCloseTo(10 + (580 * 366) / 368, 0);
-    expect(dayAfter).toBeCloseTo(10 + (580 * 367) / 368, 0);
+    expect(yearLater).toBeCloseTo(12 + (576 * 366) / 368, 0);
+    expect(dayAfter).toBeCloseTo(12 + (576 * 367) / 368, 0);
   });
 
-  it("shows and opens the price nearest to the pointer", async () => {
-    const data = [point("2020-01-01", 100), point("2021-01-01", 110), point("2021-01-03", 112)];
-    const onActivityMarkerClick = vi.fn();
-
-    const { container, findByText } = render(
-      <FormattingProvider locale="en-US" timezone="UTC">
-        <HistoryChart
-          data={data}
-          activityMarkers={[marker(data[1])]}
-          onActivityMarkerClick={onActivityMarkerClick}
-        />
-      </FormattingProvider>,
-    );
-
-    // 2021-01-01 lies at 10 + 580 * 366 / 367, about x = 588 (the weekend-length gap to
-    // 2021-01-03 takes one day); spread evenly it would be at x = 300.
-    const chart = container.querySelector(".recharts-wrapper")!;
-    fireEvent.mouseMove(chart, { clientX: 588, clientY: 150 });
-    expect(await findByText("Jan 1, 2021")).toBeTruthy();
-
-    fireEvent.click(chart, { clientX: 588, clientY: 150 });
-    expect(onActivityMarkerClick).toHaveBeenCalledWith(marker(data[1]));
-  });
-
-  it("opens a marker from either side, after a long gap and at the chart's edges", async () => {
+  it("shows and opens the marker under the pointer, also right after a long gap", async () => {
     // Five prices over five years: a day is under a pixel, so each price after a gap sits
-    // right next to its held price.
+    // right next to the held price before it.
     const data = [
       point("2021-03-01T00:00:00Z", 10),
       point("2022-06-15T00:00:00Z", 12),
@@ -96,28 +85,35 @@ describe("HistoryChart (asset)", () => {
       point("2025-04-02T00:00:00Z", 15),
       point("2026-12-01T00:00:00Z", 14),
     ];
-    const opened: string[] = [];
-    const { container } = render(
+    const onActivityMarkerClick = vi.fn();
+    const { container, findByText } = render(
       <FormattingProvider locale="en-US" timezone="UTC">
         <HistoryChart
           data={data}
           activityMarkers={data.map(marker)}
-          onActivityMarkerClick={(m) => opened.push(m.id)}
+          onActivityMarkerClick={onActivityMarkerClick}
         />
       </FormattingProvider>,
     );
 
     const chart = container.querySelector(".recharts-wrapper")!;
-    for (const [index, x] of markerXs(container).entries()) {
-      for (const offset of [-8, 0, 8]) {
-        opened.length = 0;
-        await act(async () => {
-          fireEvent.mouseMove(chart, { clientX: x + offset, clientY: 150 });
-          await new Promise((resolve) => setTimeout(resolve, 20));
-        });
-        fireEvent.click(chart, { clientX: x + offset, clientY: 150 });
-        expect([index, offset, opened[0]]).toEqual([index, offset, data[index].timestamp]);
-      }
+    const targets = markerTargets(container);
+    const xs = markerXs(container);
+    for (const [index, dateText] of [
+      "Mar 1, 2021",
+      "Jun 15, 2022",
+      "Nov 20, 2023",
+      "Apr 2, 2025",
+      "Dec 1, 2026",
+    ].entries()) {
+      // The pointer comes from the left, where the held price is the nearest point.
+      await hover(targets[index], chart, xs[index] - 4);
+      expect(await findByText(dateText)).toBeTruthy();
+      fireEvent.click(targets[index]);
+      expect(onActivityMarkerClick).toHaveBeenLastCalledWith(marker(data[index]));
+      expect(targets[index].getAttribute("r")).toBe("12");
+      expect(Number(targets[index].getAttribute("cx"))).toBeCloseTo(xs[index], 5);
+      fireEvent.mouseOut(targets[index]);
     }
   });
 
@@ -134,7 +130,7 @@ describe("HistoryChart (asset)", () => {
         container.querySelector("g[transform^='translate(']")?.getAttribute("transform") ?? "",
       )?.[1],
     );
-    expect(y).toBeCloseTo(290, 0);
+    expect(y).toBeCloseTo(288, 0);
   });
 
   it("gives Easter one day's width", () => {
@@ -174,31 +170,38 @@ describe("HistoryChart (asset)", () => {
   });
 
   it("holds the last price across a gap in the history", async () => {
-    // A day, then ten days without a price: 50 px a day on a 600 px chart, since 11 days.
+    // A day, then ten days without a price, then a price with a marker.
     const data = [
       point("2026-12-01T00:00:00Z", 100),
       point("2026-12-02T00:00:00Z", 110),
       point("2026-12-12T00:00:00Z", 105),
     ];
 
+    const onActivityMarkerClick = vi.fn();
     const { container, findByText } = render(
       <FormattingProvider locale="en-US" timezone="UTC">
-        <HistoryChart data={data} />
+        <HistoryChart
+          data={data}
+          activityMarkers={[marker(data[2])]}
+          onActivityMarkerClick={onActivityMarkerClick}
+        />
       </FormattingProvider>,
     );
 
+    // With a marker, the plot runs from x = 12 to x = 588: 576 px for 11 days.
     const [, held, dayBefore, last] = vertices(areaPath(container));
-    expect(held[0]).toBe(55);
+    expect(held[0]).toBe(64);
     // Flat at the held price until the day before the next one.
-    expect(dayBefore).toEqual([545, held[1]]);
-    expect(last[0]).toBe(600);
+    expect(dayBefore).toEqual([536, held[1]]);
+    expect(last[0]).toBe(588);
 
-    // Over the flat stretch, past its middle, the tooltip still shows the held price.
-    fireEvent.mouseMove(container.querySelector(".recharts-wrapper")!, {
-      clientX: 400,
-      clientY: 150,
-    });
+    // Over the flat stretch, past its middle and away from the marker, the tooltip still
+    // shows the held price, and a click opens nothing.
+    const chart = container.querySelector(".recharts-wrapper")!;
+    fireEvent.mouseMove(chart, { clientX: 400, clientY: 150 });
     expect(await findByText("Dec 2, 2026")).toBeTruthy();
+    fireEvent.click(chart, { clientX: 400, clientY: 150 });
+    expect(onActivityMarkerClick).not.toHaveBeenCalled();
   });
 
   it("draws a loss in the loss colour, line and fill, apart from another chart", () => {
