@@ -318,7 +318,7 @@
     "investments": "投資",
     "spending": "支出",
     "health_filter_single": "ヘルスセンターが指摘した取引を表示しています",
-    "health_filter_multiple": "ヘルスセンターが指摘した取引を表示しています"
+    "health_filter_multiple": "ヘルスセンターが適用したフィルター"
   },
   "delete_modal": {
     "title": "取引を削除しますか?",

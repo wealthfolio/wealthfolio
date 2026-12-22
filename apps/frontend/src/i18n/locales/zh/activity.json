@@ -318,7 +318,7 @@
     "investments": "投资",
     "spending": "支出",
     "health_filter_single": "正在显示健康中心标记的交易",
-    "health_filter_multiple": "正在显示健康中心标记的交易"
+    "health_filter_multiple": "健康中心已应用筛选条件"
   },
   "delete_modal": {
     "title": "删除活动？",

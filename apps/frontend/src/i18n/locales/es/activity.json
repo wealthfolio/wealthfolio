@@ -320,7 +320,7 @@
     "investments": "Inversiones",
     "spending": "Gastos",
     "health_filter_single": "Se muestra la transacción marcada por el Centro de salud",
-    "health_filter_multiple": "Se muestran las transacciones marcadas por el Centro de salud"
+    "health_filter_multiple": "Filtros aplicados por el Centro de salud"
   },
   "delete_modal": {
     "title": "¿Eliminar actividad?",

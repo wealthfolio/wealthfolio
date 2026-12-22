@@ -320,7 +320,7 @@
     "investments": "Investimenti",
     "spending": "Spese",
     "health_filter_single": "Visualizzazione della transazione segnalata dal Centro salute",
-    "health_filter_multiple": "Visualizzazione delle transazioni segnalate dal Centro salute"
+    "health_filter_multiple": "Filtri applicati dal Centro salute"
   },
   "delete_modal": {
     "title": "Eliminare il movimento?",

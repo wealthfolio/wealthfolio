@@ -318,7 +318,7 @@
     "investments": "투자",
     "spending": "지출",
     "health_filter_single": "건강 센터가 표시한 거래를 표시하고 있습니다",
-    "health_filter_multiple": "건강 센터가 표시한 거래를 표시하고 있습니다"
+    "health_filter_multiple": "건강 센터에서 적용한 필터"
   },
   "delete_modal": {
     "title": "활동을 삭제하시겠습니까?",

@@ -1662,7 +1662,7 @@
     "add_personal_asset": "إضافة أصل شخصي",
     "ask_ai_categorize": "اطلب من الذكاء الاصطناعي التصنيف",
     "connect_account": "ربط الحساب",
-    "health_filter_multiple": "عرض المعاملات التي أشار إليها مركز السلامة",
+    "health_filter_multiple": "طبّق مركز السلامة عوامل التصفية",
     "health_filter_single": "عرض المعاملة التي أشار إليها مركز السلامة",
     "import_from_csv": "استيراد من ملف",
     "investments": "الاستثمارات",
