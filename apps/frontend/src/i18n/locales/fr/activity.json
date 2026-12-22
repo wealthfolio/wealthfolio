@@ -326,7 +326,7 @@
     "investments": "Investissements",
     "spending": "Dépenses",
     "health_filter_single": "Affichage de la transaction signalée par le Centre de santé",
-    "health_filter_multiple": "Affichage des transactions signalées par le Centre de santé"
+    "health_filter_multiple": "Filtres appliqués par le Centre de santé"
   },
   "delete_modal": {
     "title": "Supprimer l'activité ?",

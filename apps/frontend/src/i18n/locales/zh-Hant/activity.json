@@ -325,7 +325,7 @@
     "investments": "投資",
     "spending": "支出",
     "health_filter_single": "正在顯示健康中心標記的交易",
-    "health_filter_multiple": "正在顯示健康中心標記的交易"
+    "health_filter_multiple": "健康中心已套用篩選條件"
   },
   "delete_modal": {
     "title": "刪除交易紀錄？",
