@@ -182,7 +182,7 @@
     "selectedCount_one": "{{count}} ausgewählt",
     "selectedCount_other": "{{count}} ausgewählt",
     "categorize": "Kategorisieren",
-    "categorizeHint": "Wählen Sie Transaktionen aus einem nicht neutralen Cashflow-Bereich aus, um sie zu kategorisieren",
+    "categorizeHint": "Zum Kategorisieren nur Ausgaben, nur Einnahmen oder nur Sparen auswählen",
     "tagEvent": "Ereignis zuordnen",
     "deselect": "Transaktion abwählen",
     "select": "Transaktion auswählen",
@@ -205,7 +205,8 @@
     "linkTransfer": "Überweisung verknüpfen...",
     "deleteConfirmMany_one": "Möchten Sie wirklich {{count}} Transaktion löschen?",
     "deleteConfirmMany_other": "Möchten Sie wirklich {{count}} Transaktionen löschen?",
-    "convertToTransfer": "In Überweisung umwandeln..."
+    "convertToTransfer": "In Überweisung umwandeln...",
+    "approve": "Genehmigen"
   },
   "cashFlow": {
     "income": "Einnahmen",
@@ -242,12 +243,12 @@
     "today": "Heute",
     "yesterday": "Gestern",
     "recentActivity": "Letzte Aktivität",
-    "viewAll": "Alle anzeigen →",
+    "viewAll": "Alle anzeigen",
     "noRecentActivity": "Keine letzte Aktivität.",
     "noPayee": "Kein Empfänger",
     "uncategorized": "Nicht kategorisiert",
-    "reviewCount_one": "{{count}} zu prüfen →",
-    "reviewCount_other": "{{count}} zu prüfen →"
+    "reviewCount_one": "{{count}} zu prüfen",
+    "reviewCount_other": "{{count}} zu prüfen"
   },
   "filters": {
     "statusNeedsReview": "Zu prüfen",
@@ -874,7 +875,7 @@
     "byCategory": "Nach Kategorie",
     "previousBudgetMonth": "Vorheriger Budgetmonat",
     "nextBudgetMonth": "Nächster Budgetmonat",
-    "manage": "Verwalten →"
+    "manage": "Verwalten"
   },
   "cashForm": {
     "none": "Keiner",
@@ -938,6 +939,17 @@
       "link": "Verknüpfen",
       "hint": "Wählen Sie das andere Konto, um beide Seiten zu verknüpfen, oder lassen Sie es so.",
       "savesFirst": "Wenn Sie ein Konto wählen, wird diese Änderung zuerst gespeichert, dann werden beide Seiten verknüpft."
+    },
+    "review": {
+      "title": "Prüfung erforderlich",
+      "saveClears": "Prüfen Sie, ob die Angaben stimmen. Beim Speichern gilt sie als geprüft.",
+      "draft": "Prüfen Sie, ob die Angaben stimmen. Genehmigen Sie sie in der Liste, um sie zu buchen."
+    },
+    "direction": {
+      "paidFrom": "Von {{account}} bezahlt",
+      "receivedIn": "Auf {{account}} eingegangen",
+      "cardOwesMore": "Erhöht den offenen Betrag auf {{account}}",
+      "cardOwesLess": "Senkt den offenen Betrag auf {{account}}"
     }
   },
   "txTab": {
@@ -971,12 +983,17 @@
     "deselectAllVisible": "Alle sichtbaren Transaktionen abwählen",
     "selectAllVisible": "Alle sichtbaren Transaktionen auswählen",
     "nameNotes": "Name / Notizen",
+    "bankDescription": "Banktext",
     "time": "Uhrzeit",
     "net": "Netto",
     "dayCount_one": "{{count}} Transaktion",
     "dayCount_other": "{{count}} Transaktionen",
     "selectDay": "Alle Transaktionen vom {{date}} auswählen",
-    "deselectDay": "Alle Transaktionen vom {{date}} abwählen"
+    "deselectDay": "Alle Transaktionen vom {{date}} abwählen",
+    "approvedCount_one": "{{count}} Transaktion genehmigt.",
+    "approvedCount_other": "{{count}} Transaktionen genehmigt.",
+    "approveFailedCount_one": "{{count}} Transaktion konnte nicht genehmigt werden.",
+    "approveFailedCount_other": "{{count}} Transaktionen konnten nicht genehmigt werden."
   },
   "tabContent": {
     "comparePriorPeriod": "Mit vorherigem Zeitraum vergleichen",
@@ -1014,7 +1031,7 @@
     "whereItWentView": "Ansicht „Wohin es ging“",
     "listView": "Liste",
     "mapView": "Karte",
-    "viewAll": "Alle anzeigen →",
+    "viewAll": "Alle anzeigen",
     "digDeeper": "Tiefer eintauchen",
     "worthALook": "Einen Blick wert",
     "signalCount_one": "{{count}} Signal",
@@ -1422,5 +1439,11 @@
     "howOften": "Wie oft",
     "from": "Ab {{date}}, dem Tag dieser Transaktion.",
     "save": "Als wiederkehrend verfolgen"
+  },
+  "accountsCard": {
+    "creditCards": "Kreditkarten",
+    "bankAccounts": "Bankkonten",
+    "bankAccount": "Bankkonto",
+    "inCredit": "Guthaben"
   }
 }

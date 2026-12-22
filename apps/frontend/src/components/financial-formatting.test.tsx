@@ -190,6 +190,34 @@ describe("localized financial components", () => {
     expect(gain).toHaveClass("text-foreground");
   });
 
+  it("keeps a gain amount with Arabic-Indic digits as text once animation loads", async () => {
+    render(
+      <FormattingProvider locale="ar-EG" timezone="UTC">
+        <GainAmount value={525.67} currency="USD" displayCurrency={false} />
+        <FormattingProvider locale="US">
+          <GainAmount value={8765.43} currency="USD" />
+        </FormattingProvider>
+      </FormattingProvider>,
+    );
+
+    // Only the US amount animates; the mock would draw both.
+    expect(await screen.findAllByTestId("animated-financial-value")).toHaveLength(1);
+    expect(screen.getByText(/٥٢٥٫٦٧/)).not.toHaveAttribute("data-testid");
+  });
+
+  it("keeps a negative Arabic gain's sign with its digits, away from the currency", async () => {
+    const { container } = render(
+      <FormattingProvider locale="ar-EG" timezone="UTC">
+        <GainAmount value={-525.67} currency="USD" />
+      </FormattingProvider>,
+    );
+
+    // jsdom has no text layout: left to right, the sign lands between digits and currency.
+    const shown = container.querySelector("[dir=rtl]");
+    expect(shown).toHaveTextContent(/٥٢٥٫٦٧/);
+    expect(shown?.querySelector("bdi")).toHaveTextContent(/\$$/);
+  });
+
   it("keeps a gain amount's sign in front on a right-to-left page", async () => {
     render(
       <div dir="rtl">

@@ -45,10 +45,29 @@ import {
   clearAddonRegistrations,
   createAddonHostAPI,
   getDynamicRoutes,
+  isInitialAddonLoadSettled,
+  markInitialAddonLoadSettled,
   registerAddonNavItem,
   registerAddonRoute,
   setInstalledAddonIds,
+  subscribeToNavigationUpdates,
 } from "./addons-runtime-context";
+
+describe("initial add-on load", () => {
+  it("settles once and notifies navigation listeners once", () => {
+    const listener = vi.fn();
+    const unsubscribe = subscribeToNavigationUpdates(listener);
+
+    expect(isInitialAddonLoadSettled()).toBe(false);
+    markInitialAddonLoadSettled();
+    // Second call (e.g. reloadAllAddons) must be a no-op: no extra notify.
+    markInitialAddonLoadSettled();
+
+    expect(isInitialAddonLoadSettled()).toBe(true);
+    expect(listener).toHaveBeenCalledTimes(1);
+    unsubscribe();
+  });
+});
 
 describe("addons runtime route policy", () => {
   afterEach(() => {
@@ -239,6 +258,35 @@ describe("addon portfolio holdings", () => {
     ]);
     await expect(api.portfolio.getHoldings("TOTAL")).resolves.toEqual(holdings);
     await expect(api.portfolio.getHoldings("account-a")).resolves.toEqual([holdings[0]]);
+  });
+});
+
+describe("addon approved network hosts", () => {
+  it("returns the approved manifest entries without asking for a permission", async () => {
+    const approved = ["*.provider.example", "api.bank.example"];
+    const api = createAddonHostAPI("bank-addon", [], { approvedNetworkHosts: approved });
+
+    const hosts = await api.network.getApprovedHosts();
+    expect(hosts).toEqual(["*.provider.example", "api.bank.example"]);
+
+    // The addon gets a copy: changing it leaves the host's list intact.
+    hosts.push("evil.example");
+    expect(await api.network.getApprovedHosts()).toEqual(approved);
+  });
+
+  it("normalizes dev manifest entries the way installed manifests store them", async () => {
+    const api = createAddonHostAPI("bank-addon", [], {
+      approvedNetworkHosts: [" API.Bank.Example. ", "api.bank.example", "*.Provider.example"],
+    });
+    expect(await api.network.getApprovedHosts()).toEqual([
+      "*.provider.example",
+      "api.bank.example",
+    ]);
+  });
+
+  it("returns an empty list when the user approved no host", async () => {
+    const api = createAddonHostAPI("bank-addon", []);
+    expect(await api.network.getApprovedHosts()).toEqual([]);
   });
 });
 

@@ -319,6 +319,58 @@ describe("PerformancePage comparisons", () => {
     mocks.getAccounts.mockResolvedValue(accounts);
   });
 
+  it.each([false, true])(
+    "opens a shortened return's full figure and leaves the risk tiles alone (phone: %s)",
+    async (mobile) => {
+      mocks.mobile = mobile;
+      saveFirstChart([brokerageItem]);
+      const huge = { period: 2196, annualized: null, series: [] };
+      mocks.performance.mockReturnValue({
+        data: [{ ...resultWithWarning, id: "a", returns: { twr: huge, moneyWeighted: huge } }],
+        isLoading: false,
+        hasErrors: false,
+        errorMessages: [],
+      });
+      renderPage();
+
+      const [figure] = await screen.findAllByRole("button", { name: /^\+219,600\.00%$/ });
+      await userEvent.click(figure);
+      expect(await screen.findByRole("dialog")).toHaveTextContent("+219,600.00%");
+      // Volatility still opens the risk panel rather than a popover of its own.
+      expect(screen.getByText("Volatility").closest("[aria-haspopup=dialog]")).not.toBeNull();
+    },
+  );
+
+  it("opens a compared line's shortened return without choosing that line", async () => {
+    const other: TrackedItem = {
+      id: "b",
+      type: "account",
+      name: "Pension",
+      accountScope: { type: "account", accountId: "b" },
+    };
+    saveFirstChart([brokerageItem, other], "a");
+    const line = (id: string, period: number) => ({
+      ...resultWithWarning,
+      id,
+      returns: {
+        twr: { period, annualized: null, series: [] },
+        moneyWeighted: { period, annualized: null, series: [] },
+      },
+    });
+    mocks.performance.mockReturnValue({
+      data: [line("a", 0.02), line("b", 2196)],
+      isLoading: false,
+      hasErrors: false,
+      errorMessages: [],
+    });
+    renderPage();
+
+    const table = await screen.findByRole("table", { name: "Compared series" });
+    await userEvent.click(within(table).getByRole("button", { name: "+219,600.00%" }));
+    expect(await screen.findByRole("dialog")).toHaveTextContent("+219,600.00%");
+    expect(JSON.parse(localStorage.getItem("performance:selectedItemId") ?? "null")).toBe("a");
+  });
+
   it("shows the highlighted line's range on a phone only once that line has started", async () => {
     mocks.mobile = true;
     const line = (id: string, name: string, dates: string[]) => ({
@@ -1754,7 +1806,7 @@ describe("PerformancePage comparisons", () => {
     });
     renderPage();
 
-    expect(await screen.findByText("Annualized")).toBeVisible();
+    expect(await screen.findByText("Annualized MWR")).toBeVisible();
     expect(screen.getAllByText("+12.00%").length).toBeGreaterThanOrEqual(2);
   });
 
@@ -1793,7 +1845,11 @@ describe("PerformancePage comparisons", () => {
       expect(trigger).toHaveTextContent("25");
       await userEvent.click(trigger);
       const dialog = await screen.findByRole("dialog");
-      expect(within(dialog).getByRole("note", { name: "Partial data" })).toHaveTextContent(warning);
+      const note = within(dialog).getByRole("note", { name: "Partial data" });
+      expect(note).toHaveTextContent(warning);
+      // The panel is already the breakdown, so it doesn't point to the metric again.
+      expect(note).toHaveTextContent("Total profit or loss over the selected period.");
+      expect(note).not.toHaveTextContent(/Open the metric/i);
       expect(within(dialog).getByText("Partial data")).toBeVisible();
     },
   );

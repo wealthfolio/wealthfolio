@@ -96,7 +96,7 @@ for (const mobile of [false, true]) {
     const editId = mobile ? created.transferIn.id : created.transferOut.id;
     await gotoAppPath(page, `/activities?tab=investments&activity=${encodeURIComponent(editId)}`);
     if (mobile) {
-      await page.getByRole("button", { name: "Open", exact: true }).first().click();
+      await page.getByRole("button", { name: "Open", exact: true }).first().press("Enter");
       await page.getByText("Edit", { exact: true }).click();
     } else {
       await page

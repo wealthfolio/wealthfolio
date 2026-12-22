@@ -180,11 +180,7 @@ const CustomizedContent: FC<CustomizedContentProps> = ({
               fontSize: fontSize2,
             }}
           >
-            {gain == null
-              ? "—"
-              : gain > 0
-                ? "+" + formatting.formatPercent(gain)
-                : formatting.formatPercent(gain)}
+            {gain == null ? "—" : formatting.formatPercent(gain, { signDisplay: "exceptZero" })}
           </text>
         </>
       ) : null}
@@ -266,8 +262,9 @@ const CompositionTooltip = ({ active, payload, settings }: TooltipProps) => {
                   gain != null && (isPositive ? "text-gain" : "text-loss"),
                 )}
               >
-                {isPositive ? "+" : ""}
-                {gain == null ? "—" : numberFormatting.formatPercent(gain)}
+                {gain == null
+                  ? "—"
+                  : numberFormatting.formatPercent(gain, { signDisplay: "exceptZero", full: true })}
                 {gain != null && <span className="text-xs">{isPositive ? "↗" : "↘"}</span>}
               </span>
             </div>

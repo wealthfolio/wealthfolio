@@ -323,6 +323,7 @@ pub enum PairingStatus {
     Claimed,
     Approved,
     Completed,
+    #[serde(alias = "canceled")]
     Cancelled,
     Expired,
 }

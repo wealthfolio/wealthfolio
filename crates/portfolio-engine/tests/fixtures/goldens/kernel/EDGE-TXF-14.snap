@@ -819,7 +819,7 @@ baseline:
         trough_date: 2025-01-05
         volatility: "0.73065803"
       summary:
-        amount: "0"
+        amount: "60"
         amount_status: complete
         basis: marketValue
         basis_status: notApplicable

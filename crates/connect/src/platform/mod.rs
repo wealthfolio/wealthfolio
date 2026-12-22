@@ -1,7 +1,7 @@
 //! Platform contracts for Wealthfolio Connect.
 
 use serde::{Deserialize, Serialize};
-use wealthfolio_core::errors::{Error, Result, ValidationError};
+use wealthfolio_core::errors::{DatabaseError, Error, Result, ValidationError};
 
 use crate::broker::PlatformRepositoryTrait;
 
@@ -45,20 +45,8 @@ pub async fn create_user_platform(
     repository: &dyn PlatformRepositoryTrait,
     name: &str,
 ) -> Result<Platform> {
-    let name = name.trim();
-    if name.is_empty() || name.chars().count() > MAX_INSTITUTION_NAME_CHARS {
-        return Err(Error::Validation(ValidationError::InvalidInput(format!(
-            "An institution name must have 1 to {MAX_INSTITUTION_NAME_CHARS} characters"
-        ))));
-    }
-    let existing = repository.list()?.into_iter().find(|platform| {
-        platform.kind == USER_INSTITUTION_KIND
-            && platform
-                .name
-                .as_deref()
-                .is_some_and(|stored| stored.trim().to_lowercase() == name.to_lowercase())
-    });
-    if let Some(platform) = existing {
+    let name = valid_institution_name(name)?;
+    if let Some(platform) = find_user_platform_by_name(repository, name)? {
         return Ok(platform);
     }
     repository
@@ -72,6 +60,80 @@ pub async fn create_user_platform(
             logo_url: None,
         })
         .await
+}
+
+/// Renames an institution the user created, for every account linked to it. A
+/// name another of their institutions has is refused: two with one name could
+/// not be told apart.
+pub async fn rename_user_platform(
+    repository: &dyn PlatformRepositoryTrait,
+    platform_id: &str,
+    name: &str,
+) -> Result<Platform> {
+    let name = valid_institution_name(name)?;
+    let platform = user_platform(repository, platform_id)?;
+    if find_user_platform_by_name(repository, name)?.is_some_and(|other| other.id != platform.id) {
+        return Err(Error::Validation(ValidationError::InvalidInput(format!(
+            "An institution named '{name}' already exists"
+        ))));
+    }
+    repository
+        .upsert(Platform {
+            name: Some(name.to_string()),
+            ..platform
+        })
+        .await
+}
+
+/// Deletes an institution the user created, with its logo. Its accounts stay,
+/// without an institution (`ON DELETE SET NULL`).
+pub async fn delete_user_platform(
+    repository: &dyn PlatformRepositoryTrait,
+    platform_id: &str,
+) -> Result<()> {
+    let platform = user_platform(repository, platform_id)?;
+    repository.delete(&platform.id).await?;
+    Ok(())
+}
+
+fn valid_institution_name(name: &str) -> Result<&str> {
+    let name = name.trim();
+    if name.is_empty() || name.chars().count() > MAX_INSTITUTION_NAME_CHARS {
+        return Err(Error::Validation(ValidationError::InvalidInput(format!(
+            "An institution name must have 1 to {MAX_INSTITUTION_NAME_CHARS} characters"
+        ))));
+    }
+    Ok(name)
+}
+
+/// The user's institution with this name, ignoring case.
+fn find_user_platform_by_name(
+    repository: &dyn PlatformRepositoryTrait,
+    name: &str,
+) -> Result<Option<Platform>> {
+    Ok(repository.list()?.into_iter().find(|platform| {
+        platform.kind == USER_INSTITUTION_KIND
+            && platform
+                .name
+                .as_deref()
+                .is_some_and(|stored| stored.trim().to_lowercase() == name.to_lowercase())
+    }))
+}
+
+/// An institution the user may change. Connect's are refused: broker sync owns
+/// them and would write them back.
+fn user_platform(repository: &dyn PlatformRepositoryTrait, platform_id: &str) -> Result<Platform> {
+    let platform = repository.get_by_id(platform_id)?.ok_or_else(|| {
+        Error::Database(DatabaseError::NotFound(format!(
+            "Institution {platform_id} not found"
+        )))
+    })?;
+    if platform.kind != USER_INSTITUTION_KIND {
+        return Err(Error::Validation(ValidationError::InvalidInput(
+            "An institution set by a connected broker can't be changed".to_string(),
+        )));
+    }
+    Ok(platform)
 }
 
 #[cfg(test)]

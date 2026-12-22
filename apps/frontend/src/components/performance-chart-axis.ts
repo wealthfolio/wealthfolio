@@ -122,9 +122,13 @@ export function percentTicks(values: Iterable<number>, maxIntervals: number) {
   const { min, max } = valueRange(values);
   const lowIndex = (step: number) => Math.floor(min / step + STEP_EPSILON);
   const highIndex = (step: number) => Math.ceil(max / step - STEP_EPSILON);
-  const step =
-    PERCENT_STEPS.find((candidate) => highIndex(candidate) - lowIndex(candidate) <= maxIntervals) ??
-    PERCENT_STEPS[PERCENT_STEPS.length - 1];
+  const fits = (step: number) => highIndex(step) - lowIndex(step) <= maxIntervals;
+  let step = PERCENT_STEPS.find(fits);
+  // A return compounded on a nearly empty account has no upper limit, so past the list
+  // the steps keep growing: the loop below must never run once per 10,000%.
+  for (let scale = 100; step === undefined; scale *= 10) {
+    step = [2, 2.5, 5, 10].map((factor) => factor * scale).find(fits);
+  }
   const ticks: number[] = [];
   // Whole multiples of the step: no float drift, and `+ 0` turns -0 into 0 so no "-0%".
   for (let index = lowIndex(step); index <= highIndex(step); index += 1) {

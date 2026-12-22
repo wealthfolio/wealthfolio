@@ -609,6 +609,15 @@ impl BrokerSyncServiceTrait for BrokerSyncService {
         crate::platform::create_user_platform(self.platform_repository.as_ref(), name).await
     }
 
+    async fn rename_platform(&self, platform_id: &str, name: &str) -> Result<Platform> {
+        crate::platform::rename_user_platform(self.platform_repository.as_ref(), platform_id, name)
+            .await
+    }
+
+    async fn delete_platform(&self, platform_id: &str) -> Result<()> {
+        crate::platform::delete_user_platform(self.platform_repository.as_ref(), platform_id).await
+    }
+
     fn get_activity_sync_state(&self, account_id: &str) -> Result<Option<BrokerSyncState>> {
         self.brokers_sync_state_repository
             .get_by_account_id(account_id)

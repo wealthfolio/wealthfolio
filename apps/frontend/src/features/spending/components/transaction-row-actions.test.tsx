@@ -6,7 +6,10 @@ import { render, screen } from "@/test/render";
 import type { TransactionRowVM } from "../lib/transactions-helpers";
 import { TransactionRowActions } from "./transaction-row-actions";
 
-function renderMenu(accountType: string) {
+function renderMenu(
+  accountType: string,
+  extra: { needsReview?: boolean; onApprove?: () => void } = {},
+) {
   const row = {
     activity: {
       id: "credit-1",
@@ -17,7 +20,7 @@ function renderMenu(accountType: string) {
     },
     category: null,
     splitCount: 0,
-    needsReview: false,
+    needsReview: extra.needsReview ?? false,
   } as unknown as TransactionRowVM;
   const handler = vi.fn();
   render(
@@ -30,6 +33,7 @@ function renderMenu(accountType: string) {
       onDuplicate={handler}
       onDelete={handler}
       onLinkTransfer={handler}
+      onApprove={extra.onApprove}
     />,
   );
 }
@@ -46,5 +50,24 @@ describe("TransactionRowActions", () => {
     await screen.findByRole("menuitem", { name: /edit/i });
 
     expect(!!screen.queryByRole("menuitem", { name: /Make it a transfer/ })).toBe(offered);
+  });
+
+  it("offers Approve only on a transaction that needs review", async () => {
+    const user = userEvent.setup();
+    const onApprove = vi.fn();
+    renderMenu("CASH", { needsReview: true, onApprove });
+    await user.click(screen.getByRole("button", { name: /actions/i }));
+    await user.click(await screen.findByRole("menuitem", { name: "Approve" }));
+
+    expect(onApprove).toHaveBeenCalledOnce();
+  });
+
+  it("hides Approve on a reviewed transaction", async () => {
+    const user = userEvent.setup();
+    renderMenu("CASH", { onApprove: vi.fn() });
+    await user.click(screen.getByRole("button", { name: /actions/i }));
+    await screen.findByRole("menuitem", { name: /edit/i });
+
+    expect(screen.queryByRole("menuitem", { name: "Approve" })).not.toBeInTheDocument();
   });
 });

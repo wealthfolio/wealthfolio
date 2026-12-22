@@ -3,6 +3,7 @@ import { useTranslation } from "react-i18next";
 import { Link } from "react-router-dom";
 
 import { DashboardCard } from "@/components/dashboard-card";
+import { DashboardSectionLink } from "@/components/dashboard-section";
 import { cn } from "@/lib/utils";
 import {
   Icons,
@@ -455,7 +456,11 @@ export function BudgetLineChartCard({
           </div>
         )}
       </div>
-      <div className="text-muted-foreground/70 text-2xs mt-1 flex justify-between tabular-nums">
+      {/* The plot runs left to right in every language, so its day axis does too. */}
+      <div
+        dir="ltr"
+        className="text-muted-foreground/70 text-2xs mt-1 flex justify-between tabular-nums"
+      >
         <span>{t("spending:budgetChart.dayN", { day: 1 })}</span>
         <span>{t("spending:budgetChart.dayN", { day: daysInMonth })}</span>
       </div>
@@ -687,12 +692,9 @@ function BudgetCardHeaderActions({
 const BudgetManageLink = ({ monthKey }: { monthKey: string }) => {
   const { t } = useTranslation();
   return (
-    <Link
-      to={`/spending/budget?month=${monthKey}`}
-      className="text-muted-foreground hover:text-foreground text-xs underline-offset-4 hover:underline"
-    >
+    <DashboardSectionLink to={`/spending/budget?month=${monthKey}`}>
       {t("spending:budgetChart.manage")}
-    </Link>
+    </DashboardSectionLink>
   );
 };
 

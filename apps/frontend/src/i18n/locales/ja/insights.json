@@ -104,6 +104,7 @@
       "net_worth": "純資産"
     },
     "category_sheet": {
+      "borrowing_note": "この口座の現金はマイナスです。借り入れたものでなければ、入金の記録が不足している可能性があります。",
       "over_period": "{{period}}の推移",
       "trend_period": "推移 · {{period}}",
       "items": "項目",
@@ -140,6 +141,7 @@
       "hide": "フローを隠す",
       "debts_label": "負債",
       "other_holdings_other": "その他 {{count}} 件の保有",
+      "other_accounts_other": "その他 {{count}} 口座",
       "unattributed": "その他",
       "node_aria": "{{name}} — {{amount}}"
     }

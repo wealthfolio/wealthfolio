@@ -182,7 +182,7 @@
     "selectedCount_one": "{{count}}개 선택됨",
     "selectedCount_other": "{{count}}개 선택됨",
     "categorize": "카테고리 지정",
-    "categorizeHint": "카테고리를 지정하려면 중립이 아닌 현금 흐름 그룹에서 거래를 선택하세요",
+    "categorizeHint": "카테고리를 지정하려면 지출, 수입, 저축 중 한 종류만 선택하세요",
     "tagEvent": "이벤트 태그",
     "deselect": "거래 선택 해제",
     "select": "거래 선택",
@@ -204,7 +204,8 @@
     "unlinkTransfer": "이체 연결 해제",
     "linkTransfer": "이체 연결...",
     "deleteConfirmMany_other": "거래 {{count}}건을 삭제하시겠습니까?",
-    "convertToTransfer": "이체로 변환..."
+    "convertToTransfer": "이체로 변환...",
+    "approve": "승인"
   },
   "cashFlow": {
     "income": "수입",
@@ -241,12 +242,12 @@
     "today": "오늘",
     "yesterday": "어제",
     "recentActivity": "최근 활동",
-    "viewAll": "전체 보기 →",
+    "viewAll": "전체 보기",
     "noRecentActivity": "최근 활동이 없습니다.",
     "noPayee": "수취인 없음",
     "uncategorized": "미분류",
-    "reviewCount_one": "검토할 항목 {{count}}건 →",
-    "reviewCount_other": "검토할 항목 {{count}}건 →"
+    "reviewCount_one": "검토할 항목 {{count}}건",
+    "reviewCount_other": "검토할 항목 {{count}}건"
   },
   "filters": {
     "statusNeedsReview": "검토 필요",
@@ -867,7 +868,7 @@
     "byCategory": "카테고리별",
     "previousBudgetMonth": "이전 예산 월",
     "nextBudgetMonth": "다음 예산 월",
-    "manage": "관리 →"
+    "manage": "관리"
   },
   "cashForm": {
     "none": "없음",
@@ -931,6 +932,17 @@
       "link": "연결",
       "hint": "상대 계좌를 골라 양쪽을 연결하거나 그대로 두세요.",
       "savesFirst": "계좌를 고르면 이 변경을 먼저 저장한 뒤 양쪽을 연결합니다."
+    },
+    "review": {
+      "title": "검토 필요",
+      "saveClears": "세부 정보가 올바른지 확인하세요. 저장하면 검토 완료로 표시됩니다.",
+      "draft": "세부 정보가 올바른지 확인하세요. 목록에서 승인하면 반영됩니다."
+    },
+    "direction": {
+      "paidFrom": "{{account}}에서 지출",
+      "receivedIn": "{{account}}(으)로 입금",
+      "cardOwesMore": "{{account}}의 갚을 금액이 늘어납니다",
+      "cardOwesLess": "{{account}}의 갚을 금액이 줄어듭니다"
     }
   },
   "txTab": {
@@ -964,12 +976,17 @@
     "deselectAllVisible": "표시된 거래 모두 선택 해제",
     "selectAllVisible": "표시된 거래 모두 선택",
     "nameNotes": "이름 / 메모",
+    "bankDescription": "은행 텍스트",
     "time": "시간",
     "net": "순액",
     "dayCount_one": "거래 {{count}}건",
     "dayCount_other": "거래 {{count}}건",
     "selectDay": "{{date}} 거래 모두 선택",
-    "deselectDay": "{{date}} 거래 모두 선택 해제"
+    "deselectDay": "{{date}} 거래 모두 선택 해제",
+    "approvedCount_one": "거래 {{count}}건을 승인했습니다.",
+    "approvedCount_other": "거래 {{count}}건을 승인했습니다.",
+    "approveFailedCount_one": "거래 {{count}}건 승인에 실패했습니다.",
+    "approveFailedCount_other": "거래 {{count}}건 승인에 실패했습니다."
   },
   "tabContent": {
     "comparePriorPeriod": "이전 기간과 비교",
@@ -1007,7 +1024,7 @@
     "whereItWentView": "지출처 보기",
     "listView": "목록",
     "mapView": "지도",
-    "viewAll": "전체 보기 →",
+    "viewAll": "전체 보기",
     "digDeeper": "자세히 보기",
     "worthALook": "확인해 볼 만한 항목",
     "signalCount_one": "신호 {{count}}건",
@@ -1411,5 +1428,11 @@
     "howOften": "빈도",
     "from": "이 거래일인 {{date}}부터.",
     "save": "정기 결제로 추적"
+  },
+  "accountsCard": {
+    "creditCards": "신용카드",
+    "bankAccounts": "은행 계좌",
+    "bankAccount": "은행 계좌",
+    "inCredit": "크레딧 잔액"
   }
 }

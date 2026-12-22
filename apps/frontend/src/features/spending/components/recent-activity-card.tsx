@@ -5,9 +5,11 @@ import { useTranslation } from "react-i18next";
 import { Link } from "react-router-dom";
 
 import { DashboardCard } from "@/components/dashboard-card";
+import { DashboardSectionLink } from "@/components/dashboard-section";
 import { QueryKeys } from "@/lib/query-keys";
-import { cn, formatDateISO } from "@/lib/utils";
-import { PrivacyAmount, useDateFormatting } from "@wealthfolio/ui";
+import { useSettingsContext } from "@/lib/settings-provider";
+import { cn } from "@/lib/utils";
+import { PrivacyAmount } from "@wealthfolio/ui";
 import { Item, ItemActions, ItemContent, ItemTitle } from "@wealthfolio/ui/components/ui/item";
 
 import { getActivityAssignments } from "../adapters/cash-activities";
@@ -17,6 +19,8 @@ import {
   isCashActivityIncome,
 } from "../lib/constants";
 import { hasPayee, secondaryTexts } from "../lib/transactions-helpers";
+import { useShortDayLabel } from "../hooks/use-short-day-label";
+import { formatZonedDateKey } from "../lib/timezone";
 import type { CashActivity } from "../types/cash-activity";
 import { CategoryBadge, ReviewPill, type CategoryMetaMap } from "./category-chips";
 
@@ -36,8 +40,9 @@ export function RecentActivityCard({
   /** The transactions `toReviewCount` counts. */
   toReviewHref?: string;
 }) {
-  const formatting = useDateFormatting();
   const { t } = useTranslation();
+  const { settings } = useSettingsContext();
+  const timezone = settings?.timezone?.trim() || undefined;
   const recent = useMemo(() => {
     return activities
       .slice()
@@ -45,8 +50,9 @@ export function RecentActivityCard({
         const accountType = accountTypeById?.get(activity.accountId);
         const activityType = getEffectiveCashActivityType(activity);
         return (
-          getActivitySpendingAmount(activity, accountType) !== 0 ||
-          isCashActivityIncome(activityType, accountType, activity.subtype)
+          (getActivitySpendingAmount(activity, accountType) !== 0 ||
+            isCashActivityIncome(activityType, accountType, activity.subtype)) &&
+          Number.isFinite(new Date(activity.activityDate).getTime())
         );
       })
       .sort((a, b) => b.activityDate.localeCompare(a.activityDate))
@@ -92,28 +98,15 @@ export function RecentActivityCard({
   const grouped = useMemo(() => {
     const m = new Map<string, typeof recent>();
     for (const a of recent) {
-      const dateKey = a.activityDate.slice(0, 10);
+      const dateKey = formatZonedDateKey(new Date(a.activityDate), timezone);
       const arr = m.get(dateKey) ?? [];
       arr.push(a);
       m.set(dateKey, arr);
     }
     return Array.from(m.entries());
-  }, [recent]);
+  }, [recent, timezone]);
 
-  const dayLabel = (key: string): string => {
-    const today = new Date();
-    const todayKey = formatDateISO(today);
-    const yest = new Date(today);
-    yest.setDate(today.getDate() - 1);
-    const yestKey = formatDateISO(yest);
-    if (key === todayKey) return t("spending:dashboard.today");
-    if (key === yestKey) return t("spending:dashboard.yesterday");
-    return formatting.formatCalendarDate(key, {
-      weekday: "short",
-      month: "short",
-      day: "numeric",
-    });
-  };
+  const dayLabel = useShortDayLabel(timezone);
 
   return (
     <DashboardCard
@@ -121,14 +114,13 @@ export function RecentActivityCard({
       padded={false}
       className="overflow-hidden"
       action={
-        <Link
+        <DashboardSectionLink
           to={toReviewCount > 0 && toReviewHref ? toReviewHref : "/activities?tab=spending"}
-          className="text-muted-foreground hover:text-foreground text-xs underline-offset-4 hover:underline"
         >
           {toReviewCount > 0
             ? t("spending:dashboard.reviewCount", { count: toReviewCount })
             : t("spending:dashboard.viewAll")}
-        </Link>
+        </DashboardSectionLink>
       }
     >
       {recent.length === 0 ? (

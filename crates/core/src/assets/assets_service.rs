@@ -3466,6 +3466,35 @@ mod tests {
         }
     }
 
+    /// #396: SILV.L trades in USD even if the account buying it is in EUR.
+    #[tokio::test]
+    async fn issue_396_london_listing_keeps_provider_currency_in_a_euro_account() {
+        let quotes = TestQuoteService {
+            resolved_currency: Some("USD".into()),
+            ..Default::default()
+        };
+        let service = test_asset_service(Vec::new(), quotes);
+        let listing = super::super::AssetMetadata {
+            instrument_symbol: Some("SILV".into()),
+            instrument_exchange_mic: Some("XLON".into()),
+            instrument_type: Some(InstrumentType::Equity),
+            ..Default::default()
+        };
+        let asset = service
+            .get_or_create_minimal_asset("silv", Some("EUR".into()), Some(listing), None)
+            .await
+            .unwrap();
+        assert_eq!(asset.quote_ccy, "USD");
+        assert_eq!(
+            service
+                .asset_repository
+                .get_by_id(&asset.id)
+                .unwrap()
+                .quote_ccy,
+            "USD"
+        );
+    }
+
     #[tokio::test]
     async fn find_asset_by_listing_matches_what_saving_a_listing_reuses() {
         let service = test_asset_service(Vec::new(), TestQuoteService::default());
@@ -4028,6 +4057,7 @@ mod tests {
 
     #[derive(Default)]
     struct TestQuoteService {
+        resolved_currency: Option<String>,
         results: Arc<Mutex<HashMap<String, Vec<SymbolSearchResult>>>>,
         profiles: Arc<Mutex<HashMap<String, ProviderProfile>>>,
         latest_quotes: Arc<Mutex<HashMap<String, Quote>>>,
@@ -4186,7 +4216,10 @@ mod tests {
                 !self.reject_provider_calls,
                 "asset resolution must not fetch a quote"
             );
-            Ok(crate::quotes::ResolvedQuote::default())
+            Ok(crate::quotes::ResolvedQuote {
+                currency: self.resolved_currency.clone(),
+                ..Default::default()
+            })
         }
 
         async fn get_asset_profile(

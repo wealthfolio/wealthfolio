@@ -182,7 +182,7 @@
     "selectedCount_one": "已選取 {{count}} 筆",
     "selectedCount_other": "已選取 {{count}} 筆",
     "categorize": "歸類",
-    "categorizeHint": "請從同一個非中性現金流群組中選取要歸類的交易",
+    "categorizeHint": "若要歸類，請只選取支出、只選取收入或只選取儲蓄",
     "tagEvent": "標記事件",
     "deselect": "取消選取交易",
     "select": "選取交易",
@@ -205,7 +205,8 @@
     "linkTransfer": "連結轉帳……",
     "deleteConfirmMany_other": "確定要刪除 {{count}} 筆交易嗎？",
     "deleteConfirmMany_one": "確定要刪除 {{count}} 筆交易嗎？",
-    "convertToTransfer": "轉為轉帳..."
+    "convertToTransfer": "轉為轉帳...",
+    "approve": "核准"
   },
   "cashFlow": {
     "income": "收入",
@@ -242,12 +243,12 @@
     "today": "今天",
     "yesterday": "昨天",
     "recentActivity": "近期活動",
-    "viewAll": "查看全部 →",
+    "viewAll": "查看全部",
     "noRecentActivity": "沒有近期活動。",
     "noPayee": "無收款方",
     "uncategorized": "未歸類",
-    "reviewCount_one": "{{count}} 筆待檢查 →",
-    "reviewCount_other": "{{count}} 筆待檢查 →"
+    "reviewCount_one": "{{count}} 筆待檢查",
+    "reviewCount_other": "{{count}} 筆待檢查"
   },
   "filters": {
     "statusNeedsReview": "需要檢查",
@@ -874,7 +875,7 @@
     "byCategory": "依類別",
     "previousBudgetMonth": "上一預算月份",
     "nextBudgetMonth": "下一預算月份",
-    "manage": "管理 →"
+    "manage": "管理"
   },
   "cashForm": {
     "none": "無",
@@ -938,6 +939,17 @@
       "link": "連結",
       "hint": "選擇另一個帳戶以連結兩邊，或保持不變。",
       "savesFirst": "選擇帳戶會先儲存此變更，然後連結兩邊。"
+    },
+    "review": {
+      "title": "需檢查",
+      "saveClears": "請確認資料是否正確。儲存後即標示為已檢查。",
+      "draft": "請確認資料是否正確。在清單中核准後即可入帳。"
+    },
+    "direction": {
+      "paidFrom": "從 {{account}} 支付",
+      "receivedIn": "存入 {{account}}",
+      "cardOwesMore": "增加 {{account}} 的欠款",
+      "cardOwesLess": "減少 {{account}} 的欠款"
     }
   },
   "txTab": {
@@ -976,7 +988,12 @@
     "selectDay": "選取 {{date}} 的所有交易",
     "selectAllVisible": "選取所有可見交易",
     "nameNotes": "名稱／備註",
-    "time": "時間"
+    "bankDescription": "銀行描述",
+    "time": "時間",
+    "approvedCount_one": "已核准 {{count}} 筆交易。",
+    "approvedCount_other": "已核准 {{count}} 筆交易。",
+    "approveFailedCount_one": "{{count}} 筆交易核准失敗。",
+    "approveFailedCount_other": "{{count}} 筆交易核准失敗。"
   },
   "tabContent": {
     "comparePriorPeriod": "與上一期間比較",
@@ -1014,7 +1031,7 @@
     "whereItWentView": "支出去向檢視",
     "listView": "清單",
     "mapView": "地圖",
-    "viewAll": "查看全部 →",
+    "viewAll": "查看全部",
     "digDeeper": "深入了解",
     "worthALook": "值得一看",
     "signalCount_one": "{{count}} 個提示",
@@ -1422,5 +1439,11 @@
     "howOften": "頻率",
     "from": "從這筆交易的日期 {{date}} 開始。",
     "save": "作為定期付款追蹤"
+  },
+  "accountsCard": {
+    "creditCards": "信用卡",
+    "bankAccounts": "銀行帳戶",
+    "bankAccount": "銀行帳戶",
+    "inCredit": "溢繳款"
   }
 }

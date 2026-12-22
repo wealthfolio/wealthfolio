@@ -158,6 +158,7 @@ fn transfer_diagnostic(
         "This transfer is missing the other side of the move. Match the two transactions if it moved between your accounts, or mark it external if money entered or left your portfolio.",
     )
     .domain(DiagnosticDomain::Ledger)
+    .message_key("invalid_transfer_group")
     .navigate(true, navigate);
 
     let all_dates: Vec<NaiveDate> = groups
@@ -374,6 +375,12 @@ mod tests {
         assert_eq!(issue.severity, Severity::Error);
         assert_eq!(issue.category, HealthCategory::DataConsistency);
         assert_eq!(issue.affected_count, 1);
+        assert_eq!(
+            issue.diagnostics.as_ref().unwrap()[0]
+                .message_key
+                .as_deref(),
+            Some("invalid_transfer_group")
+        );
         let navigate = issue.navigate_action.as_ref().expect("navigate action");
         assert_eq!(navigate.route, "/activities/transfers");
         assert!(navigate.query.is_none());

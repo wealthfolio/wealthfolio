@@ -261,7 +261,11 @@ export interface ActivityDetails {
   activityType: ActivityType;
   subtype?: string | null;
   status?: ActivityStatus;
-  date: Date;
+  /**
+   * RFC 3339 timestamp in UTC, e.g. `2026-11-30T00:00:00+00:00`. Rows made in
+   * the app use `toISOString()`, so compare instants, not the text.
+   */
+  date: string;
   /** Original timestamp when a cash row is adapted for editing. */
   activityDate?: string;
   quantity: string | null;
@@ -275,9 +279,11 @@ export interface ActivityDetails {
   /** The source's statement text; `comment` is the user's note. */
   description?: string | null;
   fxRate?: string | null;
-  createdAt: Date;
+  /** RFC 3339 timestamp in UTC. */
+  createdAt: string;
   assetId: string;
-  updatedAt: Date;
+  /** RFC 3339 timestamp in UTC. */
+  updatedAt: string;
   accountId: string;
   accountName: string;
   accountCurrency: string;
@@ -396,6 +402,10 @@ export interface ActivitySplitEffect {
 
 export interface ActivityUpdate {
   unlinkTransferPairId?: string;
+  /** The link group the editor saw; the unlink is refused if the pair no longer has it. */
+  unlinkTransferGroupId?: string;
+  /** The user chose `activityType` as the row's new type ("Change type"). */
+  retype?: boolean;
   splitReview?: ActivitySplitEffect[];
   id: string;
   accountId: string;
@@ -1203,6 +1213,8 @@ export interface QuoteUpdate {
 
 export interface Settings {
   insightsOverviewLayout?: Record<string, unknown> | null;
+  /** The user's own order of accounts, by id, on this device. */
+  accountOrder?: string[];
   /** Read-only restore state, absent on older backends. */
   restoreReconnectRequired?: boolean;
   /** Theme ID (palette and shape); absent on older backends, which show Classic. */
@@ -1236,8 +1248,6 @@ export interface SettingsContextType {
   isLoading: boolean;
   isError: boolean;
   updateBaseCurrency: (currency: Settings["baseCurrency"]) => Promise<void>;
-  accountsGrouped: boolean;
-  setAccountsGrouped: (value: boolean) => void;
 }
 
 export type GoalType = "retirement" | "education" | "wedding" | "home" | "car" | "custom_save_up";
@@ -1759,6 +1769,8 @@ export interface PerformanceDataQuality {
 
 export interface PerformanceSummaryScope {
   accountIds: string[];
+  /** A scope of one account in the account's own currency, as its page reports it. */
+  reportingCurrency?: "account";
 }
 
 export type PerformanceSummaryMap = Record<string, PerformanceResult>;
@@ -1915,6 +1927,8 @@ export interface Institution {
   name: string | null;
   url: string;
   externalId: string | null;
+  /** "INSTITUTION" for the user's own, else as Connect sets it. */
+  kind: string;
   logoUrl?: string | null;
 }
 
@@ -2842,6 +2856,9 @@ export interface HealthDiagnostic {
   level: DiagnosticLevel;
   severity: HealthSeverity;
   code: string;
+  /** Stable copy key; `issue:<code>` reuses the issue's translated title/message. */
+  messageKey?: string;
+  params?: Record<string, unknown>;
   title: string;
   explanation: string;
   impact?: HealthImpact;

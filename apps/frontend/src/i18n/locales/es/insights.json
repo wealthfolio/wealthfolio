@@ -109,6 +109,7 @@
       "net_worth": "Patrimonio neto"
     },
     "category_sheet": {
+      "borrowing_note": "El efectivo de esta cuenta está por debajo de cero. Si no lo pediste prestado, puede que falte un depósito.",
       "over_period": "en {{period}}",
       "trend_period": "Tendencia · {{period}}",
       "items": "Elementos",
@@ -149,6 +150,9 @@
       "other_holdings_one": "{{count}} posición menor",
       "other_holdings_many": "{{count}} posiciones menores",
       "other_holdings_other": "{{count}} posiciones menores",
+      "other_accounts_one": "{{count}} cuenta menor",
+      "other_accounts_many": "{{count}} cuentas menores",
+      "other_accounts_other": "{{count}} cuentas menores",
       "unattributed": "Otros",
       "node_aria": "{{name}} — {{amount}}"
     }

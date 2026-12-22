@@ -495,23 +495,6 @@ export function parseLocalDate(dateStr: string): Date {
 }
 
 /**
- * Parses a local datetime string in format "YYYY-MM-DDTHH:mm" to a Date object.
- * @param value The datetime string to parse
- * @returns A Date object, or current date if parsing fails
- */
-export function parseLocalDateTime(value: string): Date {
-  if (!value) {
-    return new Date();
-  }
-
-  const [datePart, timePart = ""] = value.split("T");
-  const [year, month, day] = datePart.split("-").map((segment) => Number.parseInt(segment, 10));
-  const [hour = 0, minute = 0] = timePart.split(":").map((segment) => Number.parseInt(segment, 10));
-  const parsed = new Date(year, (month ?? 1) - 1, day ?? 1, hour, minute);
-  return Number.isNaN(parsed.getTime()) ? new Date() : parsed;
-}
-
-/**
  * The current time without seconds or milliseconds, for a new activity's date:
  * the date picker edits only hours and minutes, so anything finer would be
  * saved without the user seeing or choosing it.

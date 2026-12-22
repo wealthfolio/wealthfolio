@@ -294,8 +294,16 @@ export interface ActivitiesAPI {
  * A cash dividend event returned by a market data provider.
  */
 export interface DividendEvent {
+  /** Cash paid per share, in `currency`. */
   amount: number;
   date: number; // unix seconds
+  /**
+   * Currency of `amount`. When the provider names it and `quoteCcy` (or the
+   * exchange's currency) is another unit of the same currency, `amount` is
+   * converted to `quoteCcy`: a London dividend Yahoo states in pence comes
+   * back in GBP for `quoteCcy: 'GBP'`. Absent when the provider does not say.
+   */
+  currency?: string;
 }
 
 export interface FetchDividendsOptions {
@@ -1140,8 +1148,30 @@ export interface NetworkAuth {
 export interface NetworkAPI {
   /**
    * Send a brokered HTTPS request to a host declared in the addon manifest.
+   *
+   * The host must also be approved by the user. Otherwise the call rejects
+   * with an error whose `code` property is `ADDON_HOST_NOT_APPROVED`, in the
+   * desktop app and on the web build. A host missing from
+   * `network.allowedHosts` gets the same refusal, but the user cannot approve
+   * it. Error messages are localized; read the `code`, not the message.
    */
   request(request: NetworkRequest): Promise<NetworkResponse>;
+
+  /**
+   * The entries of the manifest's `network.allowedHosts` that the user
+   * approved, wildcard entries included, in the form Wealthfolio stores them:
+   * trimmed, lowercase, without a trailing dot, sorted and without duplicates.
+   * An addon loaded from a dev server has all its declared hosts approved.
+   *
+   * Wealthfolio reloads every addon after the user saves host approvals, so
+   * reading this once when the addon loads is enough. On the web build,
+   * approvals saved in another browser tab reach the addon once its own tab
+   * reloads; requests always use the saved approvals. Older Wealthfolio
+   * versions reject the call with `Unknown addon host API method
+   * 'network.getApprovedHosts'`; treat that as "unknown".
+   * @returns Promise with the approved hosts, empty when none is approved
+   */
+  getApprovedHosts(): Promise<string[]>;
 }
 
 /**

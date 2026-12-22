@@ -97,7 +97,7 @@ vi.mock("@wealthfolio/ui", async () => {
     useDateFormatting: () => ({
       formatDate: () => "Jun 1, 2026",
       formatTime: () => "12:30",
-      formatCalendarDate: (value: string) => value,
+      formatCalendarDate: () => "Jun 1, 2026",
     }),
   };
 });
@@ -131,7 +131,7 @@ vi.mock("@/pages/dashboard/portfolio-update-trigger", async (importOriginal) => 
 });
 
 vi.mock("@/features/spending/components/date-period-picker", () => ({
-  DatePeriodPicker: () => null,
+  DatePeriodPicker: () => <div>date-period-picker</div>,
 }));
 
 vi.mock("./accounts-summary", () => ({
@@ -318,6 +318,40 @@ describe("DashboardContent", () => {
       vi.useRealTimers();
     }
   });
+
+  it.each([
+    ["a custom month", { kind: "month", monthKey: "2019-12" }, true],
+    ["a custom range", { kind: "range", from: "2019-12-01", to: "2019-12-15" }, true],
+    ["a preset", null, false],
+  ] as const)(
+    "offers the period controls only for a custom period when there is no data (%s)",
+    (_label, pick, shown) => {
+      window.localStorage.setItem("dashboard-period", JSON.stringify(pick));
+      try {
+        mockUseSettingsContext.mockReturnValue({
+          settings: { baseCurrency: "USD", timezone: "UTC" },
+        } as ReturnType<typeof useSettingsContext>);
+        mockCurrentValuation();
+        mockUseHoldings.mockReturnValue({ holdings: [], isLoading: false } as unknown as ReturnType<
+          typeof useHoldings
+        >);
+        mockUseValuationHistory.mockReturnValue({
+          valuationHistory: [],
+          isLoading: false,
+          isPlaceholderData: false,
+          isError: false,
+        });
+        mockUseQuery.mockReturnValue({ data: null, isLoading: false } as ReturnType<
+          typeof useQuery
+        >);
+        render(<DashboardContent />);
+        expect(Boolean(screen.queryByText("interval-selector"))).toBe(shown);
+        expect(Boolean(screen.queryByText("date-period-picker"))).toBe(shown);
+      } finally {
+        window.localStorage.removeItem("dashboard-period");
+      }
+    },
+  );
 
   it("does not pass backend performance warnings to dashboard header notices", () => {
     mockCurrentValuation(125);
@@ -532,7 +566,12 @@ describe("DashboardContent", () => {
       mockUseHoldings.mockReturnValue({ holdings: [], isLoading: false } as unknown as ReturnType<
         typeof useHoldings
       >);
-      mockUseValuationHistory.mockReturnValue({ valuationHistory: [], isLoading: false });
+      mockUseValuationHistory.mockReturnValue({
+        valuationHistory: [],
+        isLoading: false,
+        isPlaceholderData: false,
+        isError: false,
+      });
       mockUseQuery.mockReturnValue({ data: undefined, isLoading: false } as ReturnType<
         typeof useQuery
       >);
@@ -556,7 +595,12 @@ describe("DashboardContent", () => {
     mockUseHoldings.mockReturnValue({ holdings: [], isLoading: false } as unknown as ReturnType<
       typeof useHoldings
     >);
-    mockUseValuationHistory.mockReturnValue({ valuationHistory: [], isLoading: false });
+    mockUseValuationHistory.mockReturnValue({
+      valuationHistory: [],
+      isLoading: false,
+      isPlaceholderData: false,
+      isError: false,
+    });
     mockUseQuery.mockReturnValue({ data: null, isLoading: false } as ReturnType<typeof useQuery>);
     const scope = { type: "portfolio", portfolioId: "retirement" } as const;
     render(<DashboardContent scope={scope} scopeLabel="Retirement" accountIds={["account-1"]} />);
@@ -583,7 +627,12 @@ describe("DashboardContent", () => {
     mockUseHoldings.mockReturnValue({ holdings: [], isLoading: false } as unknown as ReturnType<
       typeof useHoldings
     >);
-    mockUseValuationHistory.mockReturnValue({ valuationHistory: [], isLoading: false });
+    mockUseValuationHistory.mockReturnValue({
+      valuationHistory: [],
+      isLoading: false,
+      isPlaceholderData: false,
+      isError: false,
+    });
     mockUseQuery.mockReturnValue({ data: null, isLoading: false } as ReturnType<typeof useQuery>);
     render(<DashboardContent scopeLabel="All Accounts" />);
     expect(screen.queryByText("All Accounts")).not.toBeInTheDocument();

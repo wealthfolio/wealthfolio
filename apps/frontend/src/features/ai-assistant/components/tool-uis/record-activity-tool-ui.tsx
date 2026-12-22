@@ -559,7 +559,7 @@ function draftToPseudoActivity(
 
   return {
     activityType: draft.activityType as ActivityType,
-    date: parseActivityDateToLocal(draft.activityDate),
+    date: parseActivityDateToLocal(draft.activityDate)?.toISOString(),
     accountId: draft.accountId ?? "",
     assetId: resolvedAsset?.assetId ?? draft.assetId ?? "",
     assetSymbol: resolvedAsset?.symbol ?? draft.symbol ?? "",

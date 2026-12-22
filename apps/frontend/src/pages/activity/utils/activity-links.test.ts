@@ -9,7 +9,7 @@ describe("buildActivityFilterUrl", () => {
       createActivity({
         accountId: "account-1",
         activityType: ActivityType.BUY,
-        date: new Date("2024-08-18T14:30:00.000Z"),
+        date: "2024-08-18T14:30:00.000Z",
         assetSymbol: "AAPL",
       }),
     );
@@ -24,7 +24,7 @@ describe("buildActivityFilterUrl", () => {
       createActivity({
         accountId: "account-1",
         activityType: ActivityType.DEPOSIT,
-        date: "2026-03-06T14:00:00+00:00" as unknown as Date,
+        date: "2026-03-06T14:00:00+00:00",
         assetSymbol: "",
         assetId: "",
       }),
@@ -38,16 +38,16 @@ function createActivity(overrides: Partial<ActivityDetails> = {}): ActivityDetai
   return {
     id: "activity-1",
     activityType: ActivityType.BUY,
-    date: new Date("2024-08-18T14:30:00.000Z"),
+    date: "2024-08-18T14:30:00.000Z",
     quantity: "1",
     unitPrice: "1",
     amount: "1",
     fee: "0",
     currency: "USD",
     needsReview: false,
-    createdAt: new Date("2024-08-18T14:30:00.000Z"),
+    createdAt: "2024-08-18T14:30:00.000Z",
     assetId: "AAPL",
-    updatedAt: new Date("2024-08-18T14:30:00.000Z"),
+    updatedAt: "2024-08-18T14:30:00.000Z",
     accountId: "account-1",
     accountName: "Test Account",
     accountCurrency: "USD",

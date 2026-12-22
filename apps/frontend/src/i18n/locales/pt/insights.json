@@ -109,6 +109,7 @@
       "net_worth": "Patrimônio líquido"
     },
     "category_sheet": {
+      "borrowing_note": "O dinheiro desta conta está abaixo de zero. Se você não o pegou emprestado, pode faltar um depósito.",
       "over_period": "em {{period}}",
       "trend_period": "Tendência · {{period}}",
       "items": "Itens",
@@ -149,6 +150,9 @@
       "other_holdings_one": "{{count}} posição menor",
       "other_holdings_many": "{{count}} posições menores",
       "other_holdings_other": "{{count}} posições menores",
+      "other_accounts_one": "{{count}} conta menor",
+      "other_accounts_many": "{{count}} contas menores",
+      "other_accounts_other": "{{count}} contas menores",
       "unattributed": "Outros",
       "node_aria": "{{name}} — {{amount}}"
     }

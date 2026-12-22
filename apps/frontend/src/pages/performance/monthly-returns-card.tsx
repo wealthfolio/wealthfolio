@@ -1,3 +1,4 @@
+import { ExpandablePercent } from "@/components/expandable-percent";
 import { returnReasonText, returnViewExplainer, returnViewName } from "@/components/return-percent";
 import { yearLabel } from "@/features/spending/lib/year-period";
 import { useIntersectionObserver } from "@/hooks/use-intersection-observer";
@@ -13,6 +14,7 @@ import {
   CardHeader,
   CardTitle,
   Icons,
+  PercentText,
   Popover,
   PopoverContent,
   PopoverTrigger,
@@ -79,13 +81,20 @@ function useMonthNames(): string[] {
   );
 }
 
-function ReturnValue({ value }: { value: CalendarReturn | null }) {
-  const { formatPercent } = useNumberFormatting();
+function ReturnValue({
+  value,
+  expandable = false,
+}: {
+  value: CalendarReturn | null;
+  /** A tap on a shortened figure opens its digits; off where a tap picks the year. */
+  expandable?: boolean;
+}) {
   const { t } = useTranslation();
   if (!value) return <span className="text-muted-foreground">–</span>;
+  const Percent = expandable ? ExpandablePercent : PercentText;
   return (
     <>
-      {formatPercent(value.value, { digits: 1, signDisplay: "exceptZero" })}
+      <Percent value={value.value} digits={1} signDisplay="exceptZero" />
       {value.partial && (
         <>
           <span aria-hidden="true">*</span>
@@ -131,6 +140,13 @@ interface YearsProps {
   onSelect: (year: number) => void;
 }
 
+// One band behind the whole row, drawn by each cell: a row's own background is
+// painted cell by cell, with gaps between them, and WebKit doesn't place a row's
+// absolute ::after against the row, so it covered the page instead (#3061).
+// Each piece reaches 1px into the gaps; the ends are rounded.
+const ROW_BAND_CELL =
+  "relative before:absolute before:inset-y-0 before:-inset-x-px before:-z-10 first:before:start-0 first:before:rounded-s-md last:before:end-0 last:before:rounded-e-md group-hover:before:bg-muted/50 group-data-[state=selected]:before:bg-muted";
+
 function MonthlyReturnsTable({ years, scale, selected, onSelect }: YearsProps) {
   const { t } = useTranslation();
   const formatting = useDateFormatting();
@@ -172,12 +188,10 @@ function MonthlyReturnsTable({ years, scale, selected, onSelect }: YearsProps) {
             <tr
               key={year}
               data-state={year === selected.year ? "selected" : undefined}
-              // One band behind the whole row: a row's own background is painted
-              // cell by cell, with gaps between them.
-              className="group hover:after:bg-muted/50 data-[state=selected]:after:bg-muted relative h-7 cursor-pointer after:absolute after:inset-0 after:-z-10 after:rounded-md"
+              className="group h-7 cursor-pointer"
               onClick={() => onSelect(year)}
             >
-              <th scope="row" className="h-7 p-0 font-medium">
+              <th scope="row" className={cn(ROW_BAND_CELL, "h-7 p-0 font-medium")}>
                 <button
                   type="button"
                   aria-pressed={year === selected.year}
@@ -194,13 +208,15 @@ function MonthlyReturnsTable({ years, scale, selected, onSelect }: YearsProps) {
               {months.map((month, index) => (
                 <td
                   key={index}
-                  className="rounded-sm px-1 py-0 text-center"
+                  className={cn(ROW_BAND_CELL, "rounded-sm px-1 py-0 text-center")}
                   style={{ backgroundColor: month ? shade(month.value, scale) : undefined }}
                 >
                   <ReturnValue value={month} />
                 </td>
               ))}
-              <td className={cn("px-1 py-0 text-center font-medium", toneClass(total))}>
+              <td
+                className={cn(ROW_BAND_CELL, "px-1 py-0 text-center font-medium", toneClass(total))}
+              >
                 <ReturnValue value={total} />
               </td>
             </tr>
@@ -241,7 +257,7 @@ function MonthlyReturnsGrid({ years, scale, selected, onSelect }: YearsProps) {
       <div className="flex items-baseline justify-between gap-2 px-1 text-sm">
         <span>{t("performance:monthly.total")}</span>
         <span className={cn("font-medium tabular-nums", toneClass(selected.total))}>
-          <ReturnValue value={selected.total} />
+          <ReturnValue value={selected.total} expandable />
         </span>
       </div>
       <dl className="grid grid-cols-3 gap-1 md:grid-cols-6">
@@ -253,7 +269,7 @@ function MonthlyReturnsGrid({ years, scale, selected, onSelect }: YearsProps) {
           >
             <dt className="text-muted-foreground text-xs">{monthNames[index]}</dt>
             <dd className="text-sm tabular-nums">
-              <ReturnValue value={month} />
+              <ReturnValue value={month} expandable />
             </dd>
           </div>
         ))}
