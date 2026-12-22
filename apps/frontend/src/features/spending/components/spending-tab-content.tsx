@@ -94,8 +94,8 @@ import {
 import { BudgetLineChartCard } from "./budget-line-chart-card";
 import { CashFlowStrip } from "./cash-flow-strip";
 import { EventsCard } from "./events-card";
-import { ObligationsCard } from "./obligations-card";
 import { RecentActivityCard } from "./recent-activity-card";
+import { SpendingAccounts } from "./spending-accounts";
 import { SpendingCategoryRow } from "./spending-category-row";
 import { SpendingDeltaLine } from "./spending-delta-line";
 import { SpendingPeriodSelector } from "./spending-period-toggle";
@@ -1525,7 +1525,11 @@ export default function SpendingTabContent({ compareEnabled = false }: SpendingT
                 )}
               </DashboardCard>
 
-              <div className="order-3 @min-[53rem]:order-none">
+              <div className="order-3 empty:hidden @min-[53rem]:order-none">
+                <SpendingAccounts />
+              </div>
+
+              <div className="order-4 @min-[53rem]:order-none">
                 <RecentActivityCard
                   activities={activities}
                   accountTypeById={accountTypeById}
@@ -1535,7 +1539,7 @@ export default function SpendingTabContent({ compareEnabled = false }: SpendingT
                 />
               </div>
 
-              <div className="order-6 @min-[53rem]:order-none">
+              <div className="order-7 @min-[53rem]:order-none">
                 <DashboardSectionHeader title={t("spending:tabContent.digDeeper")} />
                 <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
                   {INSIGHT_STAGES.map((s) => (
@@ -1585,7 +1589,7 @@ export default function SpendingTabContent({ compareEnabled = false }: SpendingT
               </div>
 
               {insights.length > 0 && (
-                <div className="border-border/40 bg-card/70 order-4 rounded-xl border p-4 backdrop-blur-xl md:p-5 @min-[53rem]:order-none">
+                <div className="border-border/40 bg-card/70 order-5 rounded-xl border p-4 backdrop-blur-xl md:p-5 @min-[53rem]:order-none">
                   <div className="mb-2 flex items-center gap-2">
                     <Icons.AlertCircle className="h-4 w-4 shrink-0" style={{ color: theme.deep }} />
                     <h3 className="text-foreground text-sm font-semibold">
@@ -1624,7 +1628,7 @@ export default function SpendingTabContent({ compareEnabled = false }: SpendingT
                 </div>
               )}
 
-              <div className="order-5 @min-[53rem]:order-none">
+              <div className="order-6 @min-[53rem]:order-none">
                 <EventsCard
                   activities={activities}
                   accountTypeById={accountTypeById}
@@ -1636,14 +1640,6 @@ export default function SpendingTabContent({ compareEnabled = false }: SpendingT
                     dateRange?.from ? formatDateISO(dateRange.from) : reportReq.startDate
                   }
                   theme={theme}
-                />
-              </div>
-
-              <div className="order-6 @min-[53rem]:order-none">
-                <ObligationsCard
-                  theme={theme}
-                  currency={currency}
-                  periodEndDate={dateRange?.to ? formatDateISO(dateRange.to) : reportReq.endDate}
                 />
               </div>
             </div>

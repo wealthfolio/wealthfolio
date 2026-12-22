@@ -3,6 +3,7 @@
 import { isValuationComplete } from "@/lib/valuation";
 
 import { calculatePerformanceSummaries, performanceSummaryScopeKey } from "@/adapters";
+import { useAccountOrder } from "@/hooks/use-account-order";
 import { useAccounts } from "@/hooks/use-accounts";
 import { AccountTypeIconTile, IconTile } from "@/components/account-type-icon";
 import { InstitutionLogo } from "@/components/institution-logo";
@@ -17,7 +18,6 @@ import { useBrokerLogos, useInstitutionNames } from "@/hooks/use-institutions";
 import { useNameComparator } from "@/hooks/use-name-comparator";
 import { usePersistentState } from "@/hooks/use-persistent-state";
 import { accountGroupOf, type AccountGroup, type AccountGrouping } from "@/lib/account-grouping";
-import { accountRanks, mergeAccountOrder } from "@/lib/account-order";
 import { useCurrentAccountValuations } from "@/hooks/use-current-account-valuations";
 import { AccountPurpose } from "@/lib/constants";
 import { returnViewName, returnViewShortName } from "@/components/return-percent";
@@ -52,8 +52,6 @@ import { cardSurfaceClassName } from "@wealthfolio/ui/components/ui/card";
 import { statusSurfaceVariants } from "@wealthfolio/ui/components/ui/status-surface";
 import { DashboardSectionHeader } from "@/components/dashboard-section";
 import { cn } from "@/lib/utils";
-import { useLiabilities } from "@/hooks/use-liabilities";
-import { LiabilitiesSummary } from "./liabilities-summary";
 import { AccountOrderDialog } from "./account-order-dialog";
 
 type AccountSorting = "value" | "name" | "custom";
@@ -546,7 +544,7 @@ export const AccountsSummary = React.memo(
     isLoadingCurrentValuations?: boolean;
   }) => {
     const { t } = useTranslation();
-    const { settings, updateSettings } = useSettingsContext();
+    const { settings } = useSettingsContext();
     const compareNames = useNameComparator();
     const [grouping, setGrouping] = usePersistentState<AccountGrouping>(
       "dashboard-accounts-group-by",
@@ -575,7 +573,6 @@ export const AccountsSummary = React.memo(
       isError: isErrorAccounts,
       error: errorAccounts,
     } = useAccounts({ accountPurpose: AccountPurpose.PERFORMANCE, filterActive: false });
-    const { items: liabilityItems } = useLiabilities();
 
     const accounts = useMemo(
       () =>
@@ -720,7 +717,7 @@ export const AccountsSummary = React.memo(
       settings?.baseCurrency,
     ]);
 
-    const rankOf = useMemo(() => accountRanks(settings?.accountOrder ?? []), [settings]);
+    const { rankOf, saveOrder } = useAccountOrder();
 
     const compareRows = useMemo(() => {
       const byValue = (a: AccountSummaryDisplayData, b: AccountSummaryDisplayData) =>
@@ -969,12 +966,7 @@ export const AccountsSummary = React.memo(
           action={
             <ViewMenu
               label={t("dashboard:accounts_view.label")}
-              // Card-only users still see liabilities, which also follow the grouping.
-              disabled={
-                isLoadingAccounts ||
-                (combinedAccountViews.length === 0 &&
-                  (selectedAccountIds !== undefined || liabilityItems.length === 0))
-              }
+              disabled={isLoadingAccounts || combinedAccountViews.length === 0}
               open={menuOpen}
               onOpenChange={setMenuOpen}
             >
@@ -1024,18 +1016,13 @@ export const AccountsSummary = React.memo(
             </AlertDescription>
           </Alert>
         )}
-        <div className="space-y-2 md:space-y-3">
-          {renderedContent}
-          {selectedAccountIds === undefined && <LiabilitiesSummary grouped={grouping !== "none"} />}
-        </div>
+        <div className="space-y-2 md:space-y-3">{renderedContent}</div>
         {reordering && (
           <AccountOrderDialog
             accounts={accountsToReorder()}
             brokerLogos={brokerLogos}
             onSave={async (accountIds) => {
-              await updateSettings({
-                accountOrder: mergeAccountOrder(settings?.accountOrder ?? [], accountIds),
-              });
+              await saveOrder(accountIds);
               setSorting("custom");
             }}
             onClose={() => setReordering(false)}

@@ -1,6 +1,9 @@
 import { isValuationComplete } from "@/lib/valuation";
 import { parseLocalDate } from "@/lib/utils";
-import { SpendingTransactionsTab } from "@/features/spending/components/spending-transactions-tab";
+import {
+  SpendingTransactionsTab,
+  type SpendingTransactionsTabHandle,
+} from "@/features/spending/components/spending-transactions-tab";
 import { useSpendingSettings } from "@/features/spending/hooks/use-spending-settings";
 import {
   getActivityTypesForAccount,
@@ -33,7 +36,7 @@ import {
   buttonVariants,
   type HistoryChartMarkerTone,
 } from "@wealthfolio/ui";
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { AccountTypeIconTile } from "@/components/account-type-icon";
@@ -80,6 +83,7 @@ import ActivityTableMobile from "@/pages/activity/components/activity-table/acti
 import { BulkHoldingsModal } from "@/pages/activity/components/forms/bulk-holdings-modal";
 import { MobileActivityForm } from "@/pages/activity/components/mobile-forms/mobile-activity-form";
 import { useActivityActionDialogs } from "@/pages/activity/hooks/use-activity-action-dialogs";
+import { useActivityListDisplay } from "@/pages/activity/hooks/use-activity-list-display";
 import { isConversionActivity } from "@/pages/activity/utils/conversion-counterpart";
 import { useActivitySearch } from "@/pages/activity/hooks/use-activity-search";
 import { PortfolioUpdateTrigger } from "@/pages/dashboard/portfolio-update-trigger";
@@ -117,7 +121,6 @@ import { AccountContributionLimit } from "./account-contribution-limit";
 import { AccountHeaderDetails } from "./account-header-details";
 import AccountHoldings from "./account-holdings";
 import AccountMetrics from "./account-metrics";
-import { LiabilityOverview } from "./liability-overview";
 import {
   buildCashAuditReviewTarget,
   getCurrentNegativeCashRun,
@@ -125,6 +128,7 @@ import {
   toDateKey,
 } from "./cash-audit";
 import AccountSnapshotHistory from "./account-snapshot-history";
+import { CreditCardOverview } from "./credit-card-overview";
 
 interface HistoryChartData {
   date: string;
@@ -189,6 +193,7 @@ const AccountPage = () => {
   const navigate = useNavigate();
   const goBack = useBackNavigation();
   const isMobile = useIsMobileViewport();
+  const [activityListDisplay] = useActivityListDisplay();
   const [selectedIntervalCode, setSelectedIntervalCode] =
     useState<TimePeriod>(INITIAL_INTERVAL_CODE);
   const todayISO = formatZonedDateKey(new Date(), appTimezone);
@@ -229,6 +234,11 @@ const AccountPage = () => {
   const { accounts, isLoading: isAccountsLoading } = useAccounts({ filterActive: false });
   const account = useMemo(() => accounts.find((acc) => acc.id === id), [accounts, id]);
   const brokerLogos = useBrokerLogos();
+  // Interest on a credit card is a charge, not income.
+  const accountTypeById = useMemo(
+    () => new Map(accounts.map((acc) => [acc.id, acc.accountType])),
+    [accounts],
+  );
   const isLiabilityAccount = isLiabilityAccountType(account?.accountType);
   const isCashOnlyAccount = account?.accountType === AccountType.CASH || isLiabilityAccount;
   const supportsPerformance = accountSupportsPurpose(account, AccountPurpose.PERFORMANCE);
@@ -376,6 +386,7 @@ const AccountPage = () => {
   const isActivityListPending =
     canBeInSpending && (spendingSettings.isLoading || (isInSpending && otherActivities.isLoading));
   const usesSpendingList = isInSpending && otherActivities.data === 0;
+  const spendingListRef = useRef<SpendingTransactionsTabHandle>(null);
   const usesActivityTable = !usesSpendingList && !isActivityListPending;
   const accountActivityAccountIds = useMemo(
     () => (isAccountActivitiesTabActive && account && usesActivityTable ? [id] : EMPTY_ACCOUNT_IDS),
@@ -749,6 +760,7 @@ const AccountPage = () => {
   ) : usesSpendingList ? (
     <SpendingTransactionsTab
       key={id}
+      ref={spendingListRef}
       accountId={id}
       action={exploreInList ? exploreLink : undefined}
     />
@@ -760,6 +772,8 @@ const AccountPage = () => {
         activities={accountActivitiesSearch.data}
         isLoading={accountActivitiesSearch.isLoading}
         isCompactView={true}
+        display={activityListDisplay}
+        accountTypeById={accountTypeById}
         groupByDay={isActivitiesDateOrder}
         handleEdit={handleActivityEdit}
         handleDelete={handleActivityDelete}
@@ -785,6 +799,7 @@ const AccountPage = () => {
         isLoading={accountActivitiesSearch.isLoading}
         sorting={accountActivitiesSorting}
         onSortingChange={setAccountActivitiesSorting}
+        accountTypeById={accountTypeById}
         groupByDay={isActivitiesDateOrder}
         handleEdit={handleActivityEdit}
         handleDelete={handleActivityDelete}
@@ -908,12 +923,17 @@ const AccountPage = () => {
                         ? t("account:action_group_activity")
                         : t("account:action_group_transactions"),
                       items: [
-                        ...(!isLiabilityAccount
+                        ...(usesSpendingList || !isLiabilityAccount
                           ? [
                               {
                                 icon: Icons.Plus,
                                 label: t("account:action_record_transaction"),
-                                onClick: () => navigate(`/activities/manage?account=${id}`),
+                                // The Spending list has its own form, set to this account.
+                                // The list is not there while another tab is open.
+                                onClick: () =>
+                                  spendingListRef.current
+                                    ? spendingListRef.current.openAddForm()
+                                    : navigate(`/activities/manage?account=${id}`),
                               },
                             ]
                           : []),
@@ -1093,16 +1113,6 @@ const AccountPage = () => {
         </div>
       </PageHeader>
       <PageContent>
-        {isLiabilityAccount && !hasHoldings && (
-          <LiabilityOverview
-            accountId={id}
-            currency={account?.currency ?? baseCurrency}
-            dateFrom={dateRange?.from}
-            timezone={appTimezone}
-            interval={selectedIntervalCode}
-            onIntervalSelect={handleIntervalSelect}
-          />
-        )}
         {hasHoldings && !isHoldingsLoading ? (
           <>
             <div className="grid grid-cols-1 gap-4 pt-0 lg:grid-cols-3">
@@ -1280,7 +1290,18 @@ const AccountPage = () => {
             )}
           </>
         ) : accountDetailTabs.length > 0 ? (
-          accountDetailsContent
+          <>
+            {account && isLiabilityAccount && (
+              <CreditCardOverview
+                key={id}
+                account={account}
+                dateRange={dateRange}
+                interval={selectedIntervalCode}
+                onIntervalSelect={handleIntervalSelect}
+              />
+            )}
+            {accountDetailsContent}
+          </>
         ) : (
           <AccountHoldings
             accountId={id}

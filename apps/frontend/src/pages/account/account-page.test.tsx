@@ -1,4 +1,4 @@
-import { cloneElement } from "react";
+import { cloneElement, useImperativeHandle } from "react";
 import { getHoldingsList, searchActivities } from "@/adapters";
 import type { ActionPaletteGroup } from "@/components/action-palette";
 import { useAccounts } from "@/hooks/use-accounts";
@@ -137,6 +137,10 @@ vi.mock("@/pages/activity/components/mobile-forms/mobile-activity-form", () => (
   MobileActivityForm: () => <div>mobile-activity-form</div>,
 }));
 
+vi.mock("@/pages/activity/hooks/use-activity-list-display", () => ({
+  useActivityListDisplay: () => [{ account: true, price: false }, vi.fn()],
+}));
+
 vi.mock("@/pages/activity/hooks/use-activity-action-dialogs", () => ({
   useActivityActionDialogs: () => ({
     selectedActivity: undefined,
@@ -174,17 +178,29 @@ const spendingSettings = vi.hoisted(() => ({
 vi.mock("@/features/spending/hooks/use-spending-settings", () => ({
   useSpendingSettings: () => spendingSettings,
 }));
+const openAddForm = vi.hoisted(() => vi.fn());
 vi.mock("@/features/spending/components/spending-transactions-tab", () => ({
   SpendingTransactionsTab: ({
     accountId,
     action,
+    ref,
   }: {
     accountId?: string;
     action?: React.ReactNode;
-  }) => (
-    <div data-testid="spending-list" data-account={accountId}>
-      {action}
-    </div>
+    ref?: React.Ref<{ openAddForm: () => void }>;
+  }) => {
+    useImperativeHandle(ref, () => ({ openAddForm }));
+    return (
+      <div data-testid="spending-list" data-account={accountId}>
+        {action}
+      </div>
+    );
+  },
+}));
+
+vi.mock("./credit-card-overview", () => ({
+  CreditCardOverview: ({ account }: { account: Account }) => (
+    <div data-testid="credit-card-overview">{account.id}</div>
   ),
 }));
 
@@ -803,6 +819,48 @@ describe("AccountPage", () => {
         expect(screen.getAllByRole("link", { name: /Explore/i })).toHaveLength(1);
         expect(lastSearch()).toMatchObject({ filters: { accountIds: [] } });
         expect(mockActivityTable).not.toHaveBeenCalled();
+        fireEvent.click(screen.getByRole("button", { name: "Record Transaction" }));
+        expect(openAddForm).toHaveBeenCalledOnce();
+        expect(navigate).not.toHaveBeenCalled();
+      },
+    );
+
+    // A broker's cash account that sends its balance opens on its snapshots.
+    it("still records a transaction while the Spending list is not open", () => {
+      Object.assign(spendingSettings, { isEnabled: true, accountIds: ["account-1"] });
+      mockAccountPage([
+        {
+          ...createAccount(),
+          accountType: AccountType.CASH,
+          trackingMode: "HOLDINGS",
+          providerAccountId: "broker-1",
+        },
+      ]);
+      mockOutsideSpending({ data: 0 });
+      render(<AccountPage />);
+
+      expect(screen.queryByTestId("spending-list")).not.toBeInTheDocument();
+      fireEvent.click(screen.getByRole("button", { name: "Record Transaction" }));
+      expect(navigate).toHaveBeenCalledWith("/activities/manage?account=account-1");
+    });
+
+    it.each([AccountType.CASH, AccountType.CREDIT_CARD])(
+      "opens a %s account with what is owed only when it is a card",
+      (accountType) => {
+        mockSpendingAccount(accountType);
+        const others = mockUseQuery.getMockImplementation()!;
+        // Neither is an investment account, so neither lists holdings.
+        mockUseQuery.mockImplementation((options, ...rest) =>
+          options.queryKey[0] === QueryKeys.HOLDINGS
+            ? ({ data: { holdings: [], incompleteAccounts: [] } } as unknown as ReturnType<
+                typeof useQuery
+              >)
+            : others(options, ...rest),
+        );
+        render(<AccountPage />);
+        expect(Boolean(screen.queryByTestId("credit-card-overview"))).toBe(
+          accountType === AccountType.CREDIT_CARD,
+        );
       },
     );
 
@@ -815,8 +873,18 @@ describe("AccountPage", () => {
       render(<AccountPage />);
 
       expect(screen.queryByTestId("spending-list")).not.toBeInTheDocument();
+      fireEvent.click(screen.getByRole("button", { name: "Record Transaction" }));
+      expect(openAddForm).not.toHaveBeenCalled();
+      expect(navigate).toHaveBeenCalledWith("/activities/manage?account=account-1");
       expect(lastSearch()).toMatchObject({ filters: { accountIds: ["account-1"] } });
       expect(mockActivityTable).toHaveBeenCalled();
+    });
+
+    it("tells the activity table the account's type, which signs a card's interest", () => {
+      mockSpendingAccount(AccountType.CREDIT_CARD);
+      render(<AccountPage />);
+      const { accountTypeById } = mockActivityTable.mock.lastCall![0];
+      expect(accountTypeById?.get("account-1")).toBe("CREDIT_CARD");
     });
 
     it.each([

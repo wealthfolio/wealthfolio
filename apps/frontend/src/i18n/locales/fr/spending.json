@@ -187,7 +187,7 @@
     "selectedCount_other": "{{count}} sélectionnées",
     "selectedCount_many": "{{count}} sélectionnées",
     "categorize": "Catégoriser",
-    "categorizeHint": "Sélectionnez des transactions d'un même compartiment de flux de trésorerie non neutre pour les catégoriser",
+    "categorizeHint": "Pour catégoriser, sélectionnez uniquement des dépenses, des revenus ou de l'épargne",
     "tagEvent": "Associer un événement",
     "deselect": "Désélectionner la transaction",
     "select": "Sélectionner la transaction",
@@ -1533,18 +1533,10 @@
     "from": "À partir du {{date}}, jour de cette transaction.",
     "save": "Suivre comme récurrent"
   },
-  "obligationsCard": {
-    "title": "Obligations",
-    "totalOwed": "Total dû",
-    "creditCard": "Carte de crédit",
-    "loan": "Prêt",
-    "paidOff": "Remboursé",
-    "borrowing": "Marge / marge de crédit",
-    "owedToday": "Dû aujourd'hui",
-    "owedOn": "Dû au {{date}}",
-    "nothingOwed": "Rien n'était dû à la fin de cette période.",
-    "unavailable": "Indisponible",
-    "loadError": "Impossible de charger les soldes.",
-    "incomplete": "Certains soldes n'ont pas pu être évalués : cette liste peut être incomplète."
+  "accountsCard": {
+    "creditCards": "Cartes de crédit",
+    "bankAccounts": "Comptes bancaires",
+    "bankAccount": "Compte bancaire",
+    "inCredit": "Solde créditeur"
   }
 }

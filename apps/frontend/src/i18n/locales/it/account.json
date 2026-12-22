@@ -170,9 +170,6 @@
   "more_count_other": "+{{count}} altri",
   "liability_overview": {
     "owed": "Importo dovuto",
-    "paid_off": "Saldato",
-    "change_in_period": "in questo periodo",
-    "unavailable": "Saldo non disponibile",
-    "history_incomplete": "Questo storico non include il saldo in {{currencies}}"
+    "change_in_period": "in questo periodo"
   }
 }

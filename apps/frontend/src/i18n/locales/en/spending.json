@@ -182,7 +182,7 @@
     "selectedCount_one": "{{count}} selected",
     "selectedCount_other": "{{count}} selected",
     "categorize": "Categorize",
-    "categorizeHint": "Select transactions from one non-neutral cash-flow bucket to categorize",
+    "categorizeHint": "To categorize, select only spending, only income or only saving",
     "tagEvent": "Tag event",
     "deselect": "Deselect transaction",
     "select": "Select transaction",
@@ -1440,18 +1440,10 @@
     "from": "Starting from {{date}}, the day of this transaction.",
     "save": "Track as recurring"
   },
-  "obligationsCard": {
-    "title": "Obligations",
-    "totalOwed": "Total owed",
-    "creditCard": "Credit card",
-    "loan": "Loan",
-    "paidOff": "Paid off",
-    "borrowing": "Margin / credit line",
-    "owedToday": "Owed today",
-    "owedOn": "Owed on {{date}}",
-    "nothingOwed": "Nothing was owed at the end of this period.",
-    "unavailable": "Unavailable",
-    "loadError": "Balances could not be loaded.",
-    "incomplete": "Some balances could not be valued, so this list may be incomplete."
+  "accountsCard": {
+    "creditCards": "Credit cards",
+    "bankAccounts": "Bank accounts",
+    "bankAccount": "Bank account",
+    "inCredit": "In credit"
   }
 }

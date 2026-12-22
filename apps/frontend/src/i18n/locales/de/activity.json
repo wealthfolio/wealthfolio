@@ -222,7 +222,8 @@
     "title": "Aktivität löschen?",
     "description": "Diese Aktivität wird dauerhaft gelöscht. Diese Aktion kann nicht rückgängig gemacht werden.",
     "linked_transfer_desc": "Diese Aktivität ist mit einem Übertragungspaar verknüpft. Beide Seiten werden dauerhaft gelöscht. Diese Aktion kann nicht rückgängig gemacht werden.",
-    "linked_conversion_desc": "Diese Aktivität ist eine Seite eines Umtauschs. Beide Seiten werden dauerhaft gelöscht. Diese Aktion kann nicht rückgängig gemacht werden."
+    "linked_conversion_desc": "Diese Aktivität ist eine Seite eines Umtauschs. Beide Seiten werden dauerhaft gelöscht. Diese Aktion kann nicht rückgängig gemacht werden.",
+    "selection_linked_desc": "Bei verknüpften Übertragungen und Umtauschvorgängen werden beide Seiten gelöscht."
   },
   "form_renderer": {
     "select_type": "Wählen Sie oben einen Aktivitätstyp aus, um fortzufahren",
@@ -230,6 +231,7 @@
   },
   "operations": {
     "more_details": "Weitere Details",
+    "view_holding": "Position anzeigen",
     "unlink_transfer": "Übertragung trennen",
     "link_transfer": "Übertragung verknüpfen...",
     "convert_to_transfer": "In Überweisung umwandeln..."
@@ -772,6 +774,8 @@
     "warn_dates_differ_other": "Die Daten unterscheiden sich um {{count}} Tage.",
     "approve_count_one": "{{count}} genehmigen",
     "approve_count_other": "{{count}} genehmigen",
+    "approved_count_one": "{{count}} Aktivität genehmigt.",
+    "approved_count_other": "{{count}} Aktivitäten genehmigt.",
     "approve_missing_amount_one": "Für {{count}} Aktivität fehlt noch der endgültige Barbetrag",
     "approve_missing_amount_other": "Für {{count}} Aktivitäten fehlen noch die endgültigen Barbeträge",
     "approve_missing_amount_description": "Geben Sie für jeden leeren oder nullwertigen Trade den korrekten endgültigen Barbetrag ein, bevor Sie ihn genehmigen."

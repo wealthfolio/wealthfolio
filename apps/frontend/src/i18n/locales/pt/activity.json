@@ -326,7 +326,8 @@
     "title": "Excluir atividade?",
     "description": "Esta atividade será excluída permanentemente. Esta ação não pode ser desfeita.",
     "linked_transfer_desc": "Esta atividade está vinculada a um par de transferência. Ambas as partes serão excluídas permanentemente. Esta ação não pode ser desfeita.",
-    "linked_conversion_desc": "Esta atividade é uma das duas partes de uma conversão. Ambas as partes serão excluídas permanentemente. Esta ação não pode ser desfeita."
+    "linked_conversion_desc": "Esta atividade é uma das duas partes de uma conversão. Ambas as partes serão excluídas permanentemente. Esta ação não pode ser desfeita.",
+    "selection_linked_desc": "As duas partes de transferências e conversões vinculadas serão excluídas."
   },
   "form_renderer": {
     "select_type": "Selecione um tipo de atividade acima para continuar",
@@ -334,6 +335,7 @@
   },
   "operations": {
     "more_details": "Mais detalhes",
+    "view_holding": "Ver posição",
     "unlink_transfer": "Desvincular transferência",
     "link_transfer": "Vincular transferência...",
     "convert_to_transfer": "Converter em transferência..."
@@ -899,6 +901,9 @@
     "approve_count_one": "Aprovar {{count}}",
     "approve_count_other": "Aprovar {{count}}",
     "approve_count_many": "Aprovar {{count}}",
+    "approved_count_one": "{{count}} atividade aprovada.",
+    "approved_count_other": "{{count}} atividades aprovadas.",
+    "approved_count_many": "{{count}} atividades aprovadas.",
     "approve_missing_amount_one": "{{count}} atividade ainda precisa de um valor final em dinheiro",
     "approve_missing_amount_other": "{{count}} atividades ainda precisam de valores finais em dinheiro",
     "approve_missing_amount_many": "{{count}} atividades ainda precisam de valores finais em dinheiro",

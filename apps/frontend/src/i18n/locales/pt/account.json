@@ -170,9 +170,6 @@
   "more_count_many": "+{{count}} mais",
   "liability_overview": {
     "owed": "Valor em dívida",
-    "paid_off": "Quitado",
-    "change_in_period": "neste período",
-    "unavailable": "Saldo indisponível",
-    "history_incomplete": "Este histórico não inclui o saldo em {{currencies}}"
+    "change_in_period": "neste período"
   }
 }

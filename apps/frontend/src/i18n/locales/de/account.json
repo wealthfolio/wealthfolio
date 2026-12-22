@@ -168,9 +168,6 @@
   "more_count_other": "+{{count}} weitere",
   "liability_overview": {
     "owed": "Offener Betrag",
-    "paid_off": "Bezahlt",
-    "change_in_period": "in diesem Zeitraum",
-    "unavailable": "Saldo nicht verfügbar",
-    "history_incomplete": "Dieser Verlauf enthält den Saldo in {{currencies}} nicht"
+    "change_in_period": "in diesem Zeitraum"
   }
 }
