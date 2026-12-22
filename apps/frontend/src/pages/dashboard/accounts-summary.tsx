@@ -3,6 +3,7 @@
 import { isValuationComplete } from "@/lib/valuation";
 
 import { calculatePerformanceSummaries, performanceSummaryScopeKey } from "@/adapters";
+import { useAccountOrder } from "@/hooks/use-account-order";
 import { useAccounts } from "@/hooks/use-accounts";
 import { AccountTypeIconTile, IconTile } from "@/components/account-type-icon";
 import { InstitutionLogo } from "@/components/institution-logo";
@@ -17,7 +18,6 @@ import { useBrokerLogos, useInstitutionNames } from "@/hooks/use-institutions";
 import { useNameComparator } from "@/hooks/use-name-comparator";
 import { usePersistentState } from "@/hooks/use-persistent-state";
 import { accountGroupOf, type AccountGroup, type AccountGrouping } from "@/lib/account-grouping";
-import { accountRanks, mergeAccountOrder } from "@/lib/account-order";
 import { useCurrentAccountValuations } from "@/hooks/use-current-account-valuations";
 import { AccountPurpose } from "@/lib/constants";
 import { returnViewName, returnViewShortName } from "@/components/return-percent";
@@ -544,7 +544,7 @@ export const AccountsSummary = React.memo(
     isLoadingCurrentValuations?: boolean;
   }) => {
     const { t } = useTranslation();
-    const { settings, updateSettings } = useSettingsContext();
+    const { settings } = useSettingsContext();
     const compareNames = useNameComparator();
     const [grouping, setGrouping] = usePersistentState<AccountGrouping>(
       "dashboard-accounts-group-by",
@@ -717,7 +717,7 @@ export const AccountsSummary = React.memo(
       settings?.baseCurrency,
     ]);
 
-    const rankOf = useMemo(() => accountRanks(settings?.accountOrder ?? []), [settings]);
+    const { rankOf, saveOrder } = useAccountOrder();
 
     const compareRows = useMemo(() => {
       const byValue = (a: AccountSummaryDisplayData, b: AccountSummaryDisplayData) =>
@@ -1022,9 +1022,7 @@ export const AccountsSummary = React.memo(
             accounts={accountsToReorder()}
             brokerLogos={brokerLogos}
             onSave={async (accountIds) => {
-              await updateSettings({
-                accountOrder: mergeAccountOrder(settings?.accountOrder ?? [], accountIds),
-              });
+              await saveOrder(accountIds);
               setSorting("custom");
             }}
             onClose={() => setReordering(false)}

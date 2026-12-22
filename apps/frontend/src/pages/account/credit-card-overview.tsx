@@ -60,11 +60,9 @@ export function CreditCardOverview({
     [currency, valuationHistory],
   );
 
-  const last = chartData.at(-1);
-  // Without a day in the period there are no transactions to report on yet.
-  if (!last && !isError)
-    return isLoading ? <Skeleton className="h-80 w-full rounded-xl md:h-96" /> : null;
+  if (!valuationHistory && !isError) return <Skeleton className="h-80 w-full rounded-xl md:h-96" />;
 
+  const last = chartData.at(-1);
   const first = chartData.at(0);
   // A history that starts inside the period started from nothing owed.
   const startedInPeriod = !first || !dateRange?.from || first.date > formatDateISO(dateRange.from);

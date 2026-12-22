@@ -93,13 +93,40 @@ it("does not report an incomplete balance as what is owed", () => {
   expect(overview()).not.toHaveTextContent("900");
 });
 
-it("stays away without a day to report on, and hands over the chosen period", () => {
-  const { unmount } = renderCard([]);
-  expect(screen.queryByTestId("credit-card-overview")).not.toBeInTheDocument();
-  unmount();
+it("hands over the chosen period", () => {
   renderCard([day("2026-12-21", -900)]);
   fireEvent.click(screen.getByText("1Y"));
   expect(onIntervalSelect.mock.calls[0][0]).toBe("1Y");
+});
+
+it("keeps the card and its periods when the chosen one has no days", () => {
+  const { rerender } = renderCard([day("2026-09-21", -650), day("2026-12-18", -900)]);
+  vi.mocked(useValuationHistory).mockReturnValue({
+    valuationHistory: [],
+    isLoading: false,
+    isPlaceholderData: false,
+    isError: false,
+  });
+  rerender(
+    <PrivacyProvider>
+      <CreditCardOverview
+        account={card}
+        dateRange={{ from: new Date(2026, 11, 20), to: new Date(2026, 11, 21) }}
+        interval="1D"
+        onIntervalSelect={onIntervalSelect}
+      />
+    </PrivacyProvider>,
+  );
+  expect(overview()).toHaveTextContent("Amount owed");
+  expect(overview()).toHaveTextContent("N/A");
+  expect(overview()).not.toHaveTextContent("over this period");
+  fireEvent.click(screen.getByText("1Y"));
+  expect(onIntervalSelect.mock.calls[0][0]).toBe("1Y");
+});
+
+it("waits for the first rows", () => {
+  renderCard(undefined, card, { isLoading: true });
+  expect(screen.queryByTestId("credit-card-overview")).not.toBeInTheDocument();
 });
 
 it("reports no change while the rows are still the previous period's", () => {
