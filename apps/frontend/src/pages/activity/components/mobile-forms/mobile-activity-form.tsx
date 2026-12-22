@@ -1036,6 +1036,9 @@ export function MobileActivityForm({
   };
 
   const handleBack = () => {
+    if (optionCurrencyConfirmation.current.confirmed) {
+      optionCurrencyConfirmation.current = { needsConfirmation: false };
+    }
     setCurrentStep((prev) => Math.max(prev - 1, 1));
   };
 

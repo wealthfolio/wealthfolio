@@ -29,6 +29,7 @@ export type OptionPremiumState = undefined | "edited" | { contract: string };
 export interface OptionCurrencyConfirmation {
   needsConfirmation: boolean;
   provisionalCurrency?: string;
+  confirmed?: boolean;
 }
 
 interface OptionContractFieldsProps<TFieldValues extends FieldValues = FieldValues> {
@@ -71,17 +72,6 @@ export function OptionContractFields<TFieldValues extends FieldValues = FieldVal
     needsConfirmation: false,
   });
   const activeCurrencyConfirmation = currencyConfirmation ?? localCurrencyConfirmation;
-  const hasCurrencyResponse = useRef(false);
-
-  // Keep same-mount confirmation; discard a completed response on unmount.
-  useEffect(
-    () => () => {
-      if (hasCurrencyResponse.current && currencyConfirmation) {
-        currencyConfirmation.current = { needsConfirmation: false };
-      }
-    },
-    [currencyConfirmation],
-  );
 
   // Watch contract fields for summary display and OCC resolve
   const underlying = watch(underlyingName) as string | undefined;
@@ -203,7 +193,7 @@ export function OptionContractFields<TFieldValues extends FieldValues = FieldVal
 
         // Update activity currency if it was exchange-inferred and user hasn't changed it
         if (confirmedCurrency && activeCurrencyConfirmation.current.needsConfirmation) {
-          if (currencyConfirmation) hasCurrencyResponse.current = true;
+          activeCurrencyConfirmation.current.confirmed = true;
           if (
             currencyName &&
             getValues(currencyName) === activeCurrencyConfirmation.current.provisionalCurrency

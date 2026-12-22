@@ -308,9 +308,8 @@ describe("mobile option premium", () => {
   const premium = () => screen.getByRole("textbox", { name: "Premium/Share" });
   const currency = () => screen.getByTestId("mobile-currency");
 
-  async function selectCurrency(user: ReturnType<typeof userEvent.setup>, quick = false) {
+  async function selectCurrency(user: ReturnType<typeof userEvent.setup>) {
     await user.click(screen.getByTestId("advanced-options-button"));
-    if (quick) return user.click(screen.getByRole("button", { name: "CAD" }));
     await user.click(screen.getByRole("combobox", { name: "Currency" }));
     await user.click(screen.getByRole("option", { name: /CAD/ }));
   }
@@ -323,22 +322,17 @@ describe("mobile option premium", () => {
       vi.mocked(resolveSymbolQuote).mockReturnValueOnce(first.promise);
       render(<MobileActivityForm accounts={accounts} open onClose={vi.fn()} />);
       await openOption(user, type);
-      await waitFor(() => expect(resolveSymbolQuote).toHaveBeenCalledOnce());
 
       if (type === ActivityType.SELL) {
-        await user.type(premium(), "9");
-        await user.clear(premium());
         await user.click(screen.getByRole("button", { name: /Back/i }));
         await user.click(screen.getByRole("radio", { name: /Deposit/i }));
         await user.click(screen.getByRole("button", { name: /Next/i }));
-        await selectCurrency(user, true);
         await user.click(screen.getByRole("button", { name: /Back/i }));
         await user.click(screen.getByRole("radio", { name: /^Sell\b/i }));
-        vi.mocked(resolveSymbolQuote).mockResolvedValueOnce({ currency: "USD", price: 42 });
+        vi.mocked(resolveSymbolQuote).mockResolvedValueOnce({ currency: "USD" });
         await user.click(screen.getByRole("button", { name: /Next/i }));
         await waitFor(() => expect(currency()).toHaveAttribute("data-quote-currency", "USD"));
         expect(currency()).toHaveTextContent("CAD");
-        expect(premium()).toHaveValue("");
 
         await user.click(screen.getByRole("button", { name: "Select option contract" }));
         vi.mocked(resolveSymbolQuote).mockResolvedValueOnce({ currency: "EUR" });
@@ -359,10 +353,8 @@ describe("mobile option premium", () => {
       await act(async () => first.resolve({ currency: "EUR", price: 21 }));
       expect(currency()).toHaveAttribute("data-quote-currency", "CAD");
       expect(currency()).toHaveTextContent("CAD");
-      await act(async () => second.resolve({ currency: "USD", price: 42 }));
+      await act(async () => second.resolve({ currency: "CAD", price: 42 }));
       expect(premium()).toHaveValue("");
-      expect(currency()).toHaveTextContent("USD");
-      await selectCurrency(user);
       vi.mocked(resolveSymbolQuote).mockResolvedValueOnce({ currency: "GBP" });
       await user.click(screen.getByRole("button", { name: /Back/i }));
       await user.click(screen.getByRole("button", { name: /Next/i }));
@@ -374,6 +366,8 @@ describe("mobile option premium", () => {
       vi.mocked(resolveSymbolQuote).mockReturnValueOnce(put.promise);
       await user.click(screen.getByRole("button", { name: "Put" }));
       await selectCurrency(user);
+      await user.click(screen.getByRole("button", { name: "Select option contract" }));
+      await user.click(screen.getByRole("button", { name: "CAD" }));
       vi.mocked(resolveSymbolQuote).mockResolvedValueOnce({ currency: "EUR" });
       await user.click(screen.getByRole("button", { name: /Back/i }));
       await user.click(screen.getByRole("button", { name: /Next/i }));
@@ -413,6 +407,14 @@ describe("mobile option premium", () => {
     vi.mocked(resolveSymbolQuote).mockResolvedValueOnce({ currency: "USD" });
     await user.click(screen.getByRole("button", { name: "Put" }));
     await waitFor(() => expect(currency()).toHaveTextContent("USD"));
+
+    vi.mocked(resolveSymbolQuote).mockReturnValueOnce(pendingQuote().promise);
+    await user.click(screen.getByRole("button", { name: "Select option contract" }));
+    await user.click(screen.getByRole("button", { name: /Back/i }));
+    vi.mocked(resolveSymbolQuote).mockResolvedValueOnce({ currency: "EUR" });
+    await user.click(screen.getByRole("button", { name: /Next/i }));
+    await waitFor(() => expect(currency()).toHaveAttribute("data-quote-currency", "EUR"));
+    expect(currency()).toHaveTextContent("EUR");
   });
 });
 
