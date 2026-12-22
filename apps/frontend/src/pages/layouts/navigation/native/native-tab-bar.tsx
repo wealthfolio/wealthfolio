@@ -21,13 +21,18 @@ interface NativeTabBarProps {
   onHeightChange?: (height: number | null) => void;
   /** The bar doesn't work: show a web one instead. */
   onUnavailable: () => void;
+  /** A web bar, shown while the native one is hidden for a popup. */
+  children: ReactNode;
 }
 
 const warn = (error: unknown) => console.warn("Native tab bar:", error);
 
 /**
- * The iOS app's UIKit tab bar, shown while this is mounted. It renders only the icons,
+ * The iOS app's UIKit tab bar, shown while this is mounted. The icons are rendered
  * hidden, for the native bar to be given the same ones as the web bar.
+ *
+ * While a popup is open the native bar is hidden, and `children` are under the popup as
+ * the web bar would be. So if a popup is wrongly taken for open, there is still a bar.
  */
 export function NativeTabBar({
   items,
@@ -35,11 +40,13 @@ export function NativeTabBar({
   onSelect,
   onHeightChange,
   onUnavailable,
+  children,
 }: NativeTabBarProps) {
   const iconsRef = useRef<HTMLDivElement>(null);
   const rtl = useDirection() === "rtl";
   const { dark, tint } = useAppearance(iconsRef);
   const isPopupOpen = useIsPopupOpen();
+  const [isHidden, setIsHidden] = useState(false);
 
   // The native bar outlives this component, hidden: nothing it says after is for it.
   const isMountedRef = useRef(false);
@@ -112,15 +119,28 @@ export function NativeTabBar({
   }, [selectedId]);
 
   useEffect(() => {
-    setNativeTabBarHidden(isPopupOpen).catch((error: unknown) => giveUp(error));
+    let cancelled = false;
+    setNativeTabBarHidden(isPopupOpen).then(
+      () => {
+        if (!cancelled) setIsHidden(isPopupOpen);
+      },
+      (error: unknown) => giveUp(error),
+    );
+    return () => {
+      cancelled = true;
+    };
   }, [isPopupOpen]);
 
   return (
-    <div ref={iconsRef} aria-hidden="true" className="text-foreground hidden">
-      {items.map((item) => (
-        <span key={item.id}>{item.icon}</span>
-      ))}
-    </div>
+    <>
+      <div ref={iconsRef} aria-hidden="true" className="text-foreground hidden">
+        {items.map((item) => (
+          <span key={item.id}>{item.icon}</span>
+        ))}
+      </div>
+      {/* Until the native bar is back, for there always to be one. */}
+      {(isPopupOpen || isHidden) && children}
+    </>
   );
 }
 

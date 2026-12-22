@@ -247,6 +247,87 @@ export function MobileNavBar({ navigation, onNativeTabBarHeightChange }: MobileN
     onSelect: () => setProfileView(true),
   };
 
+  // Lift off bottom by the design gap while respecting safe area. That is what the
+  // total offset has beside the bar; with a native bar, it puts this one in its place.
+  const glassBar = (
+    <div className="flex justify-center px-4 pb-[calc(var(--mobile-nav-total-offset)-var(--mobile-nav-ui-height))]">
+      <LiquidGlass
+        variant="floating"
+        intensity="subtle"
+        className={cn(
+          "pointer-events-auto w-full px-1 py-1 landscape:w-fit landscape:py-1.5",
+          "h-[var(--mobile-nav-ui-height)]",
+        )}
+      >
+        <nav
+          aria-label={t("common:layout.primary_navigation")}
+          className="grid auto-cols-fr grid-flow-col place-items-center gap-2 landscape:auto-cols-[2.75rem]"
+        >
+          {visibleItems.map((item) => {
+            const isActive = isItemActive(item.href);
+
+            return (
+              <Link
+                to={item.href}
+                onClick={(e) => handleBarItemClick(e, item.href, isActive)}
+                aria-label={item.title}
+                className={buttonClassName}
+                key={item.href}
+                aria-current={isActive ? "page" : undefined}
+              >
+                {isActive && (
+                  <motion.div
+                    layoutId={`mobile-nav-indicator-${uniqueId}`}
+                    className="absolute inset-0 -z-10 rounded-full border border-black/10 bg-black/5 shadow-sm dark:border-white/10 dark:bg-white/10"
+                    initial={false}
+                    transition={{
+                      type: "spring",
+                      stiffness: 400,
+                      damping: 30,
+                    }}
+                  />
+                )}
+                <span
+                  className="relative flex size-7 shrink-0 items-center justify-center outline-none"
+                  aria-hidden="true"
+                >
+                  {renderIcon(item.icon)}
+                </span>
+              </Link>
+            );
+          })}
+
+          {hasMenu && (
+            <button
+              onClick={openMenu}
+              aria-label={t("common:layout.more_options")}
+              className={buttonClassName}
+            >
+              {moreItems.some((item) => isItemActive(item.href)) && (
+                <motion.div
+                  layoutId={`mobile-nav-indicator-${uniqueId}`}
+                  className="absolute inset-0 -z-10 rounded-full border border-black/10 bg-black/5 shadow-sm dark:border-white/10 dark:bg-white/10"
+                  initial={false}
+                  transition={{
+                    type: "spring",
+                    stiffness: 400,
+                    damping: 30,
+                  }}
+                />
+              )}
+              <span
+                className="relative flex size-7 shrink-0 items-center justify-center outline-none"
+                aria-hidden="true"
+              >
+                <Icons.CirclesFour className="size-6" />
+              </span>
+            </button>
+          )}
+        </nav>
+      </LiquidGlass>
+    </div>
+  );
+
   return (
     <div className={containerClassName}>
       {nativeMenuOpen && (
@@ -290,7 +371,9 @@ export function MobileNavBar({ navigation, onNativeTabBarHeightChange }: MobileN
           onSelect={handleNativeTabSelect}
           onHeightChange={onNativeTabBarHeightChange}
           onUnavailable={() => setNativeBarUnavailable(true)}
-        />
+        >
+          {glassBar}
+        </NativeTabBar>
       ) : isAndroid ? (
         // Material 3 navigation bar: flush with the bottom edge and running under the
         // gesture area, labelled destinations, a pill behind the current one.
@@ -349,83 +432,7 @@ export function MobileNavBar({ navigation, onNativeTabBarHeightChange }: MobileN
           </nav>
         </div>
       ) : (
-        /* Lift off bottom by the design gap while respecting safe area */
-        <div className="flex justify-center px-4 pb-[var(--mobile-nav-bottom-offset)]">
-          <LiquidGlass
-            variant="floating"
-            intensity="subtle"
-            className={cn(
-              "pointer-events-auto w-full px-1 py-1 landscape:w-fit landscape:py-1.5",
-              "h-[var(--mobile-nav-ui-height)]",
-            )}
-          >
-            <nav
-              aria-label={t("common:layout.primary_navigation")}
-              className="grid auto-cols-fr grid-flow-col place-items-center gap-2 landscape:auto-cols-[2.75rem]"
-            >
-              {visibleItems.map((item) => {
-                const isActive = isItemActive(item.href);
-
-                return (
-                  <Link
-                    to={item.href}
-                    onClick={(e) => handleBarItemClick(e, item.href, isActive)}
-                    aria-label={item.title}
-                    className={buttonClassName}
-                    key={item.href}
-                    aria-current={isActive ? "page" : undefined}
-                  >
-                    {isActive && (
-                      <motion.div
-                        layoutId={`mobile-nav-indicator-${uniqueId}`}
-                        className="absolute inset-0 -z-10 rounded-full border border-black/10 bg-black/5 shadow-sm dark:border-white/10 dark:bg-white/10"
-                        initial={false}
-                        transition={{
-                          type: "spring",
-                          stiffness: 400,
-                          damping: 30,
-                        }}
-                      />
-                    )}
-                    <span
-                      className="relative flex size-7 shrink-0 items-center justify-center outline-none"
-                      aria-hidden="true"
-                    >
-                      {renderIcon(item.icon)}
-                    </span>
-                  </Link>
-                );
-              })}
-
-              {hasMenu && (
-                <button
-                  onClick={openMenu}
-                  aria-label={t("common:layout.more_options")}
-                  className={buttonClassName}
-                >
-                  {moreItems.some((item) => isItemActive(item.href)) && (
-                    <motion.div
-                      layoutId={`mobile-nav-indicator-${uniqueId}`}
-                      className="absolute inset-0 -z-10 rounded-full border border-black/10 bg-black/5 shadow-sm dark:border-white/10 dark:bg-white/10"
-                      initial={false}
-                      transition={{
-                        type: "spring",
-                        stiffness: 400,
-                        damping: 30,
-                      }}
-                    />
-                  )}
-                  <span
-                    className="relative flex size-7 shrink-0 items-center justify-center outline-none"
-                    aria-hidden="true"
-                  >
-                    <Icons.CirclesFour className="size-6" />
-                  </span>
-                </button>
-              )}
-            </nav>
-          </LiquidGlass>
-        </div>
+        glassBar
       )}
 
       <Sheet open={mobileMenuOpen && !nativeMenuOpen} onOpenChange={setMobileMenuOpen}>

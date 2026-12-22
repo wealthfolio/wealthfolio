@@ -60,11 +60,14 @@ hand.
 - **Fallback.** If a command fails, the web version shows instead. The bar stays
   a web one until the page reloads; the sheets are tried again at each opening.
 - **Nothing in the page can cover the bar**, and a tap on it isn't a tap outside
-  a popup, which would close it. So it hides while a dialog, menu or other popup
-  is open, and while the keyboard is up. Popups of a screen kept out of sight
-  don't count. `use-is-popup-open.ts` finds them by their `data-slot`: a new
-  kind of popup in `@wealthfolio/ui` has to be added there. Popups inside an
-  add-on's frame can't be detected.
+  a popup, which would close it. So while a dialog, menu or other popup is open,
+  the native bar is hidden and the web one is there instead, under the popup. A
+  popup wrongly taken for open then costs the native look, not the navigation:
+  don't hide the native bar without showing the web one. Popups of a screen kept
+  out of sight don't count. `use-is-popup-open.ts` finds them by their
+  `data-slot`: a new kind of popup in `@wealthfolio/ui` has to be added there.
+  Popups inside an add-on's frame can't be detected.
+- **The keyboard** covers the bar by itself, as in any iOS app.
 - **Clearance.** The bar reports its height, and `app-layout.tsx` sets
   `--mobile-nav-total-offset` to it. Use that variable, as for the web bar.
   Outside the app shell, as the toasts are, there is `--native-tab-bar-height`.

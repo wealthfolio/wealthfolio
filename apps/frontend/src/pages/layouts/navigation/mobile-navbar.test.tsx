@@ -175,6 +175,24 @@ describe("MobileNavBar's native bar in the iOS app", () => {
     dialog.remove();
   });
 
+  it("leaves a working web bar if a popup is wrongly taken for open", async () => {
+    await renderNativeBar();
+    const leftover = document.createElement("div");
+    leftover.dataset.slot = "select-content";
+    leftover.dataset.open = "";
+    document.body.append(leftover);
+    await waitFor(() => expect(nativeNavigation.isBarHidden).toBe(true));
+
+    fireEvent.click(await screen.findByRole("link", { name: "Holdings" }));
+    await waitFor(() => expect(pathname).toBe("/holdings"));
+
+    fireEvent.click(screen.getByRole("button", { name: "More options" }));
+    await waitFor(() => expect(nativeNavigation.sheet?.title).toBe("More"));
+    nativeNavigation.tapRow("/settings");
+    await waitFor(() => expect(pathname).toBe("/settings"));
+    leftover.remove();
+  });
+
   it("opens search without leaving the page", async () => {
     const onKeyDown = vi.fn();
     document.addEventListener("keydown", onKeyDown);
