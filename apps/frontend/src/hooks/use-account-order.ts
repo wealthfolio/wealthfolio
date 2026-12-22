@@ -38,7 +38,19 @@ export function useAccountOrder() {
       const values = new Map(accounts.map((v) => [v.accountId, Number(v.totalValueBase)]));
       unsaved.sort((a, b) => (values.get(b) ?? 0) - (values.get(a) ?? 0));
     }
-    await updateSettings({ accountOrder: mergeAccountOrder([...saved, ...unsaved], reordered) });
+    // The dashboard leaves cards out. They go in last, each after the account above it
+    // in the list, so that moving one moves nothing on the dashboard.
+    const cards = reordered.filter((id) => !dashboardAccounts.some((a) => a.id === id));
+    const withoutCards = (ids: string[]) => ids.filter((id) => !cards.includes(id));
+    const accountOrder = mergeAccountOrder(
+      withoutCards([...saved, ...unsaved]),
+      withoutCards(reordered),
+    );
+    for (const id of cards) {
+      const above = reordered[reordered.indexOf(id) - 1];
+      accountOrder.splice(accountOrder.indexOf(above) + 1, 0, id);
+    }
+    await updateSettings({ accountOrder });
   };
 
   return { rankOf, saveOrder };

@@ -47,13 +47,31 @@ it("leaves the dashboard's other accounts where they were when nothing was saved
   expect(await save(["Savings", "Checking"])).toEqual(["Brokerage", "RRSP", "Savings", "Checking"]);
 });
 
-it("places a card, which the dashboard does not list, with the accounts it was ordered with", async () => {
-  expect(await save(["Visa", "Savings", "Checking"])).toEqual([
-    "Brokerage",
-    "RRSP",
+// The dashboard leaves cards out, so a card that moves must not move anything there.
+it.each([
+  ["new", ["Checking", "RRSP", "Savings", "Brokerage"]],
+  ["already placed", ["Checking", "RRSP", "Savings", "Brokerage", "Visa"]],
+])("moves only the card when it is put first (%s)", async (_, saved) => {
+  mocks.order = saved;
+  const order = await save(["Visa", "Checking", "Savings"]);
+  expect(order.filter((id) => id !== "Visa")).toEqual(["Checking", "RRSP", "Savings", "Brokerage"]);
+  expect(order.filter((id) => ["Visa", "Checking", "Savings"].includes(id))).toEqual([
     "Visa",
-    "Savings",
     "Checking",
+    "Savings",
+  ]);
+});
+
+it("keeps cards where the list puts them, between and after bank accounts", async () => {
+  mocks.order = ["Checking", "RRSP", "Savings", "Brokerage"];
+  const list = ["Savings", "Visa", "Travel", "Checking", "Store"];
+  const order = await save(list);
+  expect(order.filter((id) => list.includes(id))).toEqual(list);
+  expect(order.filter((id) => !["Visa", "Travel", "Store"].includes(id))).toEqual([
+    "Savings",
+    "RRSP",
+    "Checking",
+    "Brokerage",
   ]);
 });
 
