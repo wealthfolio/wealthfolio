@@ -55,3 +55,20 @@ export function useAccountOrder() {
 
   return { rankOf, saveOrder };
 }
+
+/** The user's order for account groups, which the dashboard and Spending share. */
+export function useAccountGroupOrder() {
+  const { settings, updateSettings } = useSettingsContext();
+  const rankOf = useMemo(() => accountRanks(settings?.accountGroupOrder ?? []), [settings]);
+
+  /**
+   * Puts the groups given in their new order; groups it leaves out, such as those of
+   * another grouping, keep their places. Rejects when the order was not saved.
+   */
+  const saveOrder = (reordered: string[]) =>
+    updateSettings({
+      accountGroupOrder: mergeAccountOrder(settings?.accountGroupOrder ?? [], reordered),
+    });
+
+  return { rankOf, saveOrder };
+}

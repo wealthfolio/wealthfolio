@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { useMemo, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router-dom";
 
@@ -14,7 +14,7 @@ import {
   ViewMenuSeparator,
   ViewMenuSwitch,
 } from "@/components/view-menu";
-import { useAccountOrder } from "@/hooks/use-account-order";
+import { useAccountGroupOrder, useAccountOrder } from "@/hooks/use-account-order";
 import { useAccounts } from "@/hooks/use-accounts";
 import { useBrokerLogos, useInstitutionNames } from "@/hooks/use-institutions";
 import { useNameComparator } from "@/hooks/use-name-comparator";
@@ -26,7 +26,11 @@ import { QueryKeys } from "@/lib/query-keys";
 import { useSettingsContext } from "@/lib/settings-provider";
 import type { Account } from "@/lib/types";
 import { cn } from "@/lib/utils";
-import { AccountOrderDialog } from "@/pages/dashboard/account-order-dialog";
+import {
+  AccountOrderDialog,
+  OrderDialog,
+  type OrderItem,
+} from "@/pages/dashboard/account-order-dialog";
 import { PrivacyAmount } from "@wealthfolio/ui";
 import { cardSurfaceClassName } from "@wealthfolio/ui/components/ui/card";
 import { Icons } from "@wealthfolio/ui/components/ui/icons";
@@ -51,6 +55,8 @@ interface AccountRow {
   accounts: Account[];
   /** Set when the row stands for a group rather than its only account. */
   isGroup: boolean;
+  /** The group the row takes the place of, also when it shows the group's only account. */
+  groupKey?: string;
 }
 
 const tileClassName = "size-9 rounded-[min(0.75rem,var(--card-radius))] [&_svg]:size-4.5";
@@ -76,17 +82,21 @@ export function SpendingAccounts() {
     "spending-accounts-sort-by",
     "value",
   );
+  const [groupSorting, setGroupSorting] = usePersistentState<SpendingAccountSorting>(
+    "spending-accounts-group-sort-by",
+    "value",
+  );
   const [showIcons, setShowIcons] = usePersistentState("spending-accounts-show-icons", true);
   const [openGroups, setOpenGroups] = usePersistentState<string[]>(
     "spending-accounts-open-groups",
     [],
   );
   const [menuOpen, setMenuOpen] = useState(false);
-  const [reordering, setReordering] = useState(false);
+  const [reordering, setReordering] = useState<"accounts" | "groups" | null>(null);
   const { names: institutionNames, isLoading: isLoadingInstitutions } = useInstitutionNames(
     grouping === "institution",
   );
-  const brokerLogos = useBrokerLogos({ enabled: showIcons || reordering });
+  const brokerLogos = useBrokerLogos({ enabled: showIcons || reordering !== null });
 
   const accounts = useMemo(
     () => spendingAccounts.filter((account) => trackedIds.includes(account.id)),
@@ -115,17 +125,25 @@ export function SpendingAccounts() {
   }, [accounts, valuations, baseCurrency]);
 
   const { rankOf, saveOrder } = useAccountOrder();
+  const { rankOf: groupRankOf, saveOrder: saveGroupOrder } = useAccountGroupOrder();
+
+  const sizeOf = useCallback(
+    (members: Account[]) =>
+      Math.abs(totalBalance(members.map(({ id }) => balances.get(id) ?? {})) ?? 0),
+    [balances],
+  );
 
   const rows = useMemo(() => {
-    const sizeOf = (members: Account[]) =>
-      Math.abs(totalBalance(members.map(({ id }) => balances.get(id) ?? {})) ?? 0);
-    const rank = (members: Account[]) => Math.min(...members.map(({ id }) => rankOf(id)));
-    const compare = (a: AccountRow, b: AccountRow) => {
-      if (sorting === "name") return compareNames(a.name, b.name);
-      // A group takes the place of its first account.
-      const byRank = sorting === "custom" ? rank(a.accounts) - rank(b.accounts) : 0;
-      return byRank || sizeOf(b.accounts) - sizeOf(a.accounts) || compareNames(a.name, b.name);
-    };
+    // Sorts groups by `groupSorting` and accounts by `sorting`, each row by its key.
+    const comparator =
+      (by: SpendingAccountSorting, rank: (key: string) => number) =>
+      (a: AccountRow, b: AccountRow) => {
+        if (by === "name") return compareNames(a.name, b.name);
+        const byRank = by === "custom" ? rank(a.key) - rank(b.key) : 0;
+        return byRank || sizeOf(b.accounts) - sizeOf(a.accounts) || compareNames(a.name, b.name);
+      };
+    const compare = comparator(sorting, rankOf);
+    const compareGroups = comparator(groupSorting, groupRankOf);
     const accountRow = (account: Account): AccountRow => ({
       key: account.id,
       name: account.name,
@@ -150,23 +168,42 @@ export function SpendingAccounts() {
         standalone.push(row);
         continue;
       }
-      const entry = groups.get(group.key) ?? { ...group, accounts: [], isGroup: true };
+      const entry = groups.get(group.key) ?? {
+        ...group,
+        accounts: [],
+        isGroup: true,
+        groupKey: group.key,
+      };
       entry.accounts.push(account);
       groups.set(group.key, entry);
     }
 
-    // A group of one would only hide its account behind a click.
+    // A grouping that leaves every account on its own lists accounts.
+    if (![...groups.values()].some((group) => group.accounts.length > 1)) {
+      return [...groups.values(), ...standalone]
+        .map((row) => accountRow(row.accounts[0]))
+        .sort(compare);
+    }
+    // Groups come first. A group of one would only hide its account behind a click, so
+    // it shows its account, in the group's place.
     const groupRows = [...groups.values()].map((group) =>
-      group.accounts.length === 1 ? accountRow(group.accounts[0]) : group,
+      group.accounts.length === 1
+        ? { ...group, name: group.accounts[0].name, isGroup: false }
+        : group,
     );
-    const allRows = [...groupRows, ...standalone];
-    // Groups come first, or cards when grouped by type. The user's own order places
-    // each row instead, and rows that are all accounts just follow the sort.
-    const hasLead = sorting !== "custom" && allRows.some((row) => row.isGroup);
-    const leads = (row: AccountRow) =>
-      hasLead && (grouping === "type" ? areAllCreditCards(row.accounts) : row.isGroup);
-    return allRows.sort((a, b) => Number(leads(b)) - Number(leads(a)) || compare(a, b));
-  }, [accounts, balances, compareNames, grouping, institutionNames, rankOf, sorting, t]);
+    return [...groupRows.sort(compareGroups), ...standalone.sort(compare)];
+  }, [
+    accounts,
+    compareNames,
+    grouping,
+    groupRankOf,
+    groupSorting,
+    institutionNames,
+    rankOf,
+    sizeOf,
+    sorting,
+    t,
+  ]);
 
   const isLoading = isLoadingTracked || isLoadingAccounts || isLoadingInstitutions;
   if (!isLoading && accounts.length === 0) return null;
@@ -177,6 +214,51 @@ export function SpendingAccounts() {
         rankOf(a.id) - rankOf(b.id) ||
         Math.abs(balances.get(b.id)?.baseValue ?? 0) - Math.abs(balances.get(a.id)?.baseValue ?? 0),
     );
+
+  // The groups on screen, in the user's order and then by size.
+  // The menu orders groups when there are groups to put in order, not only when a
+  // grouping is picked: accounts without an institution, say, stay accounts, and with
+  // one group the accounts' sort is what changes the list.
+  const isGrouped = rows.filter((row) => row.groupKey).length > 1;
+
+  const groupsToReorder = (): OrderItem[] =>
+    rows
+      .filter((row) => row.groupKey)
+      .sort(
+        (a, b) =>
+          groupRankOf(a.key) - groupRankOf(b.key) || sizeOf(b.accounts) - sizeOf(a.accounts),
+      )
+      .map((row) => ({
+        id: row.key,
+        name: row.name,
+        icon: groupIcon(row, "size-6 rounded-md"),
+      }));
+
+  /** A group's logo or icon: its institution's, its account type's, or a group's. */
+  const groupIcon = (row: AccountRow, className?: string) => {
+    const [first] = row.accounts;
+    return grouping === "institution" && first.platformId ? (
+      <InstitutionLogo
+        institution={{
+          id: first.platformId,
+          name: row.name,
+          logoUrl: brokerLogos.get(first.platformId),
+        }}
+        className={className}
+      />
+    ) : (
+      <IconTile
+        icon={grouping === "type" ? getAccountTypeIcon(first.accountType) : Icons.WalletCards}
+        className={className}
+      />
+    );
+  };
+
+  const sortOptions: { value: SpendingAccountSorting; label: string }[] = [
+    { value: "value", label: t("dashboard:holdings.sort_total_value") },
+    { value: "name", label: t("common:name") },
+    { value: "custom", label: t("dashboard:accounts_view.custom_order") },
+  ];
 
   const balanceOf = (members: Account[], isGroup: boolean) => (
     <BalanceAmount
@@ -242,15 +324,12 @@ export function SpendingAccounts() {
               ]}
             />
             <ViewMenuSeparator />
+            {/* Grouped, the list's rows are its groups; otherwise, its accounts. */}
             <ViewMenuOptions
               title={t("dashboard:holdings.filter_sort_by")}
-              value={sorting}
-              onChange={setSorting}
-              options={[
-                { value: "value", label: t("dashboard:holdings.sort_total_value") },
-                { value: "name", label: t("common:name") },
-                { value: "custom", label: t("dashboard:accounts_view.custom_order") },
-              ]}
+              value={isGrouped ? groupSorting : sorting}
+              onChange={isGrouped ? setGroupSorting : setSorting}
+              options={sortOptions}
             />
             <ViewMenuSeparator />
             <ViewMenuSwitch
@@ -259,10 +338,14 @@ export function SpendingAccounts() {
               onChange={setShowIcons}
             />
             <ViewMenuAction
-              label={t("dashboard:accounts_view.reorder")}
+              label={
+                isGrouped
+                  ? t("dashboard:accounts_view.reorder_groups")
+                  : t("dashboard:accounts_view.reorder")
+              }
               onClick={() => {
                 setMenuOpen(false);
-                setReordering(true);
+                setReordering(isGrouped ? "groups" : "accounts");
               }}
             />
           </ViewMenu>
@@ -285,7 +368,6 @@ export function SpendingAccounts() {
                 );
               }
               const isOpen = openGroups.includes(row.key);
-              const [first] = row.accounts;
               return (
                 <div key={row.key} className={cn(cardSurfaceClassName, "overflow-hidden")}>
                   <button
@@ -303,25 +385,7 @@ export function SpendingAccounts() {
                       )
                     }
                   >
-                    {!showIcons ? null : grouping === "institution" && first.platformId ? (
-                      <InstitutionLogo
-                        institution={{
-                          id: first.platformId,
-                          name: row.name,
-                          logoUrl: brokerLogos.get(first.platformId),
-                        }}
-                        className={tileClassName}
-                      />
-                    ) : (
-                      <IconTile
-                        icon={
-                          grouping === "type"
-                            ? getAccountTypeIcon(first.accountType)
-                            : Icons.WalletCards
-                        }
-                        className={tileClassName}
-                      />
-                    )}
+                    {showIcons && groupIcon(row, tileClassName)}
                     <RowText
                       name={row.name}
                       detail={t("dashboard:accounts_count", { count: row.accounts.length })}
@@ -345,7 +409,7 @@ export function SpendingAccounts() {
               );
             })}
       </div>
-      {reordering && (
+      {reordering === "accounts" && (
         <AccountOrderDialog
           accounts={accountsToReorder()}
           brokerLogos={brokerLogos}
@@ -353,7 +417,19 @@ export function SpendingAccounts() {
             await saveOrder(ids);
             setSorting("custom");
           }}
-          onClose={() => setReordering(false)}
+          onClose={() => setReordering(null)}
+        />
+      )}
+      {reordering === "groups" && (
+        <OrderDialog
+          title={t("dashboard:accounts_view.reorder_groups_title")}
+          description={t("dashboard:accounts_view.reorder_groups_description")}
+          items={groupsToReorder()}
+          onSave={async (keys) => {
+            await saveGroupOrder(keys);
+            setGroupSorting("custom");
+          }}
+          onClose={() => setReordering(null)}
         />
       )}
     </div>

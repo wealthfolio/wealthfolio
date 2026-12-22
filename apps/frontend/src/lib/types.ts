@@ -1215,6 +1215,8 @@ export interface Settings {
   insightsOverviewLayout?: Record<string, unknown> | null;
   /** The user's own order of accounts, by id, on this device. */
   accountOrder?: string[];
+  /** The user's own order of account groups, by key (`grp:<name>`, `inst:<id>`, `type:<type>`). */
+  accountGroupOrder?: string[];
   /** Read-only restore state, absent on older backends. */
   restoreReconnectRequired?: boolean;
   /** Theme ID (palette and shape); absent on older backends, which show Classic. */

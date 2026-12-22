@@ -12,6 +12,8 @@ const mocks = vi.hoisted(() => ({
   trackedIds: [] as string[],
   getAccountBalances: vi.fn(),
   accountOrder: [] as string[],
+  accountGroupOrder: [] as string[],
+  updateSettings: vi.fn(),
 }));
 
 vi.mock("@/adapters", async (importOriginal) => ({
@@ -20,8 +22,12 @@ vi.mock("@/adapters", async (importOriginal) => ({
 }));
 vi.mock("@/lib/settings-provider", () => ({
   useSettingsContext: () => ({
-    settings: { baseCurrency: "USD", accountOrder: mocks.accountOrder },
-    updateSettings: vi.fn(),
+    settings: {
+      baseCurrency: "USD",
+      accountOrder: mocks.accountOrder,
+      accountGroupOrder: mocks.accountGroupOrder,
+    },
+    updateSettings: mocks.updateSettings,
   }),
 }));
 vi.mock("@/hooks/use-accounts", () => ({
@@ -71,6 +77,8 @@ function renderAccounts() {
 beforeEach(() => {
   localStorage.clear();
   mocks.accountOrder = [];
+  mocks.accountGroupOrder = [];
+  mocks.updateSettings.mockReset().mockResolvedValue(undefined);
   mocks.accounts = [
     account("Visa", "CREDIT_CARD"),
     account("Travel", "CREDIT_CARD", "CAD"),
@@ -165,32 +173,95 @@ const rowNames = () =>
   screen.getAllByRole("link").map((link) => link.getAttribute("href")?.replace("/accounts/", ""));
 
 it.each([
-  ["custom", ["Checking", "Visa"]],
-  ["name", ["Checking", "Visa"]],
   ["value", ["Checking", "Visa"]],
-])("follows the %s sort when each type has one account", async (sorting, expected) => {
+  ["name", ["Checking", "Visa"]],
+  ["custom", ["Visa", "Checking"]],
+])("lists the accounts when each type has one, by the %s sort", async (sorting, expected) => {
   localStorage.setItem("spending-accounts-sort-by", JSON.stringify(sorting));
   mocks.trackedIds = ["Visa", "Checking"];
-  mocks.accountOrder = ["Checking", "Visa"];
+  mocks.accountOrder = ["Visa", "Checking"];
   renderAccounts();
   await screen.findByText("$1,000.00");
   expect(rowNames()).toEqual(expected);
+  fireEvent.click(screen.getByRole("button", { name: "Group and sort accounts" }));
+  expect(await screen.findByRole("button", { name: "Reorder accounts…" })).toBeInTheDocument();
 });
 
-it("keeps cards first when a type is a group, except in the user's own order", async () => {
+it("lets a type with one account be reordered with the groups", async () => {
   mocks.trackedIds = ["Visa", "Checking", "Savings"];
-  mocks.accountOrder = ["Savings", "Visa", "Checking"];
-  const rows = () =>
-    screen.getAllByText(/^(Bank accounts|Visa)$/).map((element) => element.textContent);
-  const { unmount } = renderAccounts();
-  await screen.findByText("$1,500.00");
-  expect(rows()).toEqual(["Visa", "Bank accounts"]);
-
-  unmount();
-  localStorage.setItem("spending-accounts-sort-by", JSON.stringify("custom"));
   renderAccounts();
   await screen.findByText("$1,500.00");
-  expect(rows()).toEqual(["Bank accounts", "Visa"]);
+  fireEvent.click(screen.getByRole("button", { name: "Group and sort accounts" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Reorder groups…" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Move Visa up" }));
+  fireEvent.click(screen.getByRole("button", { name: "Done" }));
+
+  await vi.waitFor(() =>
+    expect(mocks.updateSettings).toHaveBeenCalledWith({
+      accountGroupOrder: ["type:CREDIT_CARD", "type:CASH"],
+    }),
+  );
+});
+
+const groupNames = () =>
+  screen
+    .getAllByRole("button", { name: /^(Credit cards|Bank accounts)/ })
+    .map((button) => /^(Credit cards|Bank accounts)/.exec(button.textContent ?? "")?.[0]);
+
+it.each([
+  ["name", ["Bank accounts", "Credit cards"]],
+  ["custom", ["Credit cards", "Bank accounts"]],
+])("sorts the groups by %s, apart from the accounts", async (groupSorting, expected) => {
+  localStorage.setItem("spending-accounts-group-sort-by", JSON.stringify(groupSorting));
+  mocks.accountGroupOrder = ["inst:bank", "type:CREDIT_CARD", "type:CASH"];
+  renderAccounts();
+  await screen.findByText("$1,500.00");
+  expect(groupNames()).toEqual(expected);
+});
+
+it("saves the order of the groups on screen and keeps the others in place", async () => {
+  mocks.accountGroupOrder = ["type:CASH", "inst:bank", "type:CREDIT_CARD"];
+  localStorage.setItem("spending-accounts-group-sort-by", JSON.stringify("name"));
+  renderAccounts();
+  await screen.findByText("$1,500.00");
+  fireEvent.click(screen.getByRole("button", { name: "Group and sort accounts" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Reorder groups…" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Move Credit cards up" }));
+  fireEvent.click(screen.getByRole("button", { name: "Done" }));
+
+  await vi.waitFor(() =>
+    expect(mocks.updateSettings).toHaveBeenCalledWith({
+      accountGroupOrder: ["type:CREDIT_CARD", "inst:bank", "type:CASH"],
+    }),
+  );
+  expect(localStorage.getItem("spending-accounts-group-sort-by")).toBe(JSON.stringify("custom"));
+});
+
+it("offers the groups' sort when grouped and the accounts' sort when not", async () => {
+  localStorage.setItem("spending-accounts-sort-by", JSON.stringify("name"));
+  renderAccounts();
+  await screen.findByText("$1,500.00");
+  fireEvent.click(screen.getByRole("button", { name: "Group and sort accounts" }));
+  const sortBy = (name: string) =>
+    within(screen.getByRole("group", { name: "Sort by" })).getByRole("button", { name });
+  expect(await screen.findByRole("button", { name: "Reorder groups…" })).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Reorder accounts…" })).toBeNull();
+  // Groups keep their own sort, by value until the user picks another.
+  expect(sortBy("Total Value")).toHaveAttribute("aria-pressed", "true");
+
+  fireEvent.click(screen.getByRole("button", { name: "None" }));
+  expect(await screen.findByRole("button", { name: "Reorder accounts…" })).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Reorder groups…" })).toBeNull();
+  expect(sortBy("Name")).toHaveAttribute("aria-pressed", "true");
+});
+
+it("offers the accounts' sort when the grouping leaves every account on its own", async () => {
+  localStorage.setItem("spending-accounts-group-by", JSON.stringify("group"));
+  renderAccounts();
+  await screen.findByText("$1,000.00");
+  fireEvent.click(screen.getByRole("button", { name: "Group and sort accounts" }));
+  expect(await screen.findByRole("button", { name: "Reorder accounts…" })).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Reorder groups…" })).toBeNull();
 });
 
 it("lists every account when not grouped", async () => {
