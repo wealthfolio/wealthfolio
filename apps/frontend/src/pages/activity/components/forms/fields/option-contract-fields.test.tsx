@@ -212,26 +212,26 @@ describe("OptionContractFields", () => {
     { name: "BUY", Form: BuyForm },
     { name: "SELL", Form: SellForm },
   ])("keeps a typed premium when the contract changes on $name", async ({ Form }) => {
-    const user = userEvent.setup();
+    const user = userEvent.setup({ skipHover: true });
     vi.mocked(resolveSymbolQuote)
       .mockReset()
       .mockResolvedValueOnce({ price: 21 })
       .mockResolvedValue({ price: 30 });
     renderTrade(Form);
 
-    const premium = () => screen.getByRole("textbox", { name: "Premium/Share" });
+    const premium = () => screen.getByLabelText("Premium/Share");
     await waitFor(() => expect(premium()).toHaveValue("21"));
-    await user.click(screen.getByRole("button", { name: "Stock" }));
-    const stockPrice = screen.getByRole("textbox", { name: "Price" });
+    await user.click(screen.getByText("Stock", { exact: true }));
+    const stockPrice = screen.getByLabelText("Price");
     await user.clear(stockPrice);
     await user.type(stockPrice, "9");
-    await user.click(screen.getByRole("button", { name: "Option" }));
-    await user.click(screen.getByRole("button", { name: "Put" }));
+    await user.click(screen.getByText("Option", { exact: true }));
+    await user.click(screen.getByText("Put", { exact: true }));
     await waitFor(() => expect(resolveSymbolQuote).toHaveBeenCalledTimes(3));
     expect(premium()).toHaveValue("9");
 
     await user.clear(premium());
-    await user.click(screen.getByRole("button", { name: "Call" }));
+    await user.click(screen.getByText("Call", { exact: true }));
     await waitFor(() => expect(resolveSymbolQuote).toHaveBeenCalledTimes(4));
     expect(premium()).toHaveValue("");
   });
