@@ -1,6 +1,28 @@
 import { nativeNavigation } from "@/test/fake-native-navigation";
-import { act, render, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  Dialog,
+  DialogContent,
+  DialogTitle,
+  DialogTrigger,
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  Sheet,
+  SheetContent,
+  SheetTitle,
+  SheetTrigger,
+} from "@wealthfolio/ui";
 import { NativeTabBar } from "./native-tab-bar";
 
 vi.mock("@/adapters", async () => {
@@ -104,18 +126,64 @@ describe("NativeTabBar", () => {
 });
 
 describe("NativeTabBar while the page has a popup", () => {
-  it.each(["dialog-overlay", "sheet-overlay", "select-content", "dropdown-menu-content"])(
-    "hides for a %s, and returns",
-    async (slot) => {
-      await renderBar();
+  // The real components: they differ in what they leave in the page once closed.
+  it.each([
+    [
+      "dialog",
+      <Dialog key="popup">
+        <DialogTrigger>Open</DialogTrigger>
+        <DialogContent>
+          <DialogTitle>Title</DialogTitle>
+        </DialogContent>
+      </Dialog>,
+    ],
+    [
+      "sheet",
+      <Sheet key="popup">
+        <SheetTrigger>Open</SheetTrigger>
+        <SheetContent>
+          <SheetTitle>Title</SheetTitle>
+        </SheetContent>
+      </Sheet>,
+    ],
+    [
+      "select",
+      <Select key="popup">
+        <SelectTrigger aria-label="Open" />
+        <SelectContent>
+          <SelectItem value="a">A</SelectItem>
+        </SelectContent>
+      </Select>,
+    ],
+    [
+      "menu",
+      <DropdownMenu key="popup">
+        <DropdownMenuTrigger>Open</DropdownMenuTrigger>
+        <DropdownMenuContent>
+          <DropdownMenuItem>A</DropdownMenuItem>
+        </DropdownMenuContent>
+      </DropdownMenu>,
+    ],
+    [
+      "popover",
+      <Popover key="popup">
+        <PopoverTrigger>Open</PopoverTrigger>
+        <PopoverContent>Text</PopoverContent>
+      </Popover>,
+    ],
+  ])("hides for a %s, and returns, each time", async (_, popup) => {
+    const user = userEvent.setup();
+    render(popup);
+    await renderBar();
+    const trigger = screen.getByRole(popup.type === Select ? "combobox" : "button", {
+      name: "Open",
+    });
 
-      const popup = document.createElement("div");
-      popup.dataset.slot = slot;
-      act(() => document.body.append(popup));
+    for (let time = 0; time < 2; time++) {
+      await user.click(trigger);
       await waitFor(() => expect(nativeNavigation.isBarHidden).toBe(true));
-
-      act(() => popup.remove());
+      await user.keyboard("{Escape}");
       await waitFor(() => expect(nativeNavigation.isBarHidden).toBe(false));
-    },
-  );
+    }
+  });
 });

@@ -160,7 +160,7 @@ describe("MobileNavBar's native bar in the iOS app", () => {
     const overlay = (scope: string) => {
       const element = document.createElement("div");
       element.dataset.portalScope = scope;
-      element.innerHTML = '<div data-slot="dialog-overlay"></div>';
+      element.innerHTML = '<div data-slot="dialog-overlay" data-open></div>';
       document.body.append(element);
       return element;
     };
