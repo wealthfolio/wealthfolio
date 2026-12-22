@@ -53,7 +53,12 @@ const markers = () => chart().activityMarkers.map(({ id, point }) => [id, point.
 /** An activity as `[id, date]`, a BUY, or `[id, date, type]`. */
 type ActivityRow = [string, string] | [string, string, string];
 
-async function renderCard(timezone: string, rows: ActivityRow[], quotes: string[]) {
+async function renderCard(
+  timezone: string,
+  rows: ActivityRow[],
+  quotes: string[],
+  dataSource = "MANUAL",
+) {
   mocks.timezone = timezone;
   const data = rows.map(([id, date, activityType = "BUY"]) => ({
     id,
@@ -65,7 +70,12 @@ async function renderCard(timezone: string, rows: ActivityRow[], quotes: string[
     unitPrice: "100",
   }));
   mocks.searchActivities.mockResolvedValue({ data, meta: { totalRowCount: data.length } });
-  const quoteHistory = quotes.map((timestamp) => ({ timestamp, close: 100, currency: "EUR" }));
+  const quoteHistory = quotes.map((timestamp) => ({
+    timestamp,
+    close: 100,
+    currency: "EUR",
+    dataSource,
+  }));
   render(
     <QueryClientProvider client={new QueryClient()}>
       <AssetHistoryCard
@@ -106,6 +116,7 @@ describe("asset chart markers", () => {
       timezone,
       [["trade", instant]],
       ["2026-06-22T12:00:00Z", quote, "2026-06-24T13:30:00Z"],
+      "YAHOO",
     );
 
     expect(markers()).toEqual([["trade", quote]]);
@@ -168,6 +179,94 @@ describe("asset chart markers", () => {
     ]);
   });
 
+  it("keeps an evening trade on its day when a trade the next day replaced its quote", async () => {
+    // One quote per UTC day: the June 24 morning trade replaced the June 23 evening trade's.
+    await renderCard(
+      "America/Toronto",
+      [
+        ["morning", "2026-06-23T14:00:00Z"],
+        ["evening", "2026-06-24T01:30:00Z"],
+        ["next", "2026-06-24T14:00:00Z"],
+      ],
+      ["2026-06-23T14:00:00Z", "2026-06-24T14:00:00Z"],
+    );
+
+    expect(markers()).toEqual([
+      ["morning", "2026-06-23T14:00:00Z"],
+      ["evening", "2026-06-23T14:00:00Z"],
+      ["next", "2026-06-24T14:00:00Z"],
+    ]);
+  });
+
+  // A listed trade can sit at a bar's exact time: a fill at the open, a crypto trade at 00:00Z.
+  it.each([
+    [
+      ["2026-06-24T01:30:00Z", "2026-06-24T13:30:00Z"],
+      ["2026-06-23T13:30:00Z", "2026-06-24T13:30:00Z"],
+      ["2026-06-23T13:30:00Z", "2026-06-24T13:30:00Z"],
+    ],
+    [
+      ["2026-06-24T00:00:00Z", "2026-06-24T01:30:00Z"],
+      ["2026-06-23T00:00:00Z", "2026-06-24T00:00:00Z"],
+      ["2026-06-23T00:00:00Z", "2026-06-23T00:00:00Z"],
+    ],
+  ])("keeps listed trades at a bar's time on their own day", async (dates, bars, placed) => {
+    await renderCard(
+      "America/Toronto",
+      [
+        ["first", dates[0]],
+        ["second", dates[1]],
+      ],
+      bars,
+      "YAHOO",
+    );
+
+    expect(markers()).toEqual([
+      ["first", placed[0]],
+      ["second", placed[1]],
+    ]);
+  });
+
+  it("shows no marker for a trade whose quote is before the chart's range", async () => {
+    await renderCard(
+      "Europe/Brussels",
+      [
+        ["first", "2026-06-21T22:00:00Z"],
+        ["second", "2026-06-22T22:00:00Z"],
+      ],
+      ["2026-06-22T22:00:00Z"],
+    );
+
+    expect(markers()).toEqual([["second", "2026-06-22T22:00:00Z"]]);
+  });
+
+  it("keeps a trade on its quote after the price is edited", async () => {
+    // The price grid saves the edited quote at 00:00Z, replacing the trade's.
+    await renderCard(
+      "Europe/Brussels",
+      [
+        ["first", "2026-06-21T22:00:00Z"],
+        ["second", "2026-06-22T22:00:00Z"],
+      ],
+      ["2026-06-21T00:00:00Z", "2026-06-22T22:00:00Z"],
+    );
+
+    expect(markers()).toEqual([
+      ["first", "2026-06-21T00:00:00Z"],
+      ["second", "2026-06-22T22:00:00Z"],
+    ]);
+  });
+
+  it("keeps a trade on the quote a deleted trade left", async () => {
+    await renderCard(
+      "America/Toronto",
+      [["kept", "2026-06-24T01:00:00Z"]],
+      ["2026-06-24T01:30:00Z"],
+    );
+
+    expect(markers()).toEqual([["kept", "2026-06-24T01:30:00Z"]]);
+  });
+
   it("opens every activity on a point that holds two days", async () => {
     // June 23 at 20:00 and June 24 at 10:00 in Toronto: one UTC day, one quote.
     await renderCard(
@@ -197,6 +296,7 @@ describe("asset chart markers", () => {
       "Europe/Brussels",
       [["trade", "2026-06-22T22:00:00Z"]],
       ["2026-06-22T12:00:00Z", "2026-06-24T12:00:00Z"],
+      "YAHOO",
     );
 
     expect(markers()).toEqual([]);

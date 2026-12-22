@@ -9,6 +9,7 @@ import HistoryChart, {
 import { useBalancePrivacy } from "@/hooks/use-balance-privacy";
 import { useSyncMarketDataMutation } from "@/hooks/use-sync-market-data";
 import { QueryKeys } from "@/lib/query-keys";
+import { DataSource } from "@/lib/constants";
 import { useSettingsContext } from "@/lib/settings-provider";
 import { ActivityDetails, ActivityType, DateRange, Quote, TimePeriod } from "@/lib/types";
 import { cn } from "@/lib/utils";
@@ -111,6 +112,7 @@ const AssetHistoryCard: React.FC<AssetHistoryProps> = ({
         timestamp: quote.timestamp,
         totalValue: quote.close,
         currency: quote.currency || currency,
+        dataSource: quote.dataSource,
       }));
     }
 
@@ -125,6 +127,7 @@ const AssetHistoryCard: React.FC<AssetHistoryProps> = ({
         timestamp: quote.timestamp,
         totalValue: quote.close,
         currency: quote.currency || currency,
+        dataSource: quote.dataSource,
       }));
   }, [dateRange, quoteHistory, currency, selectedIntervalCode]);
 
@@ -325,6 +328,7 @@ const AssetHistoryCard: React.FC<AssetHistoryProps> = ({
 
 interface FilteredData {
   timestamp: string;
+  dataSource?: string;
   totalValue: number;
   currency: string;
 }
@@ -399,23 +403,38 @@ function buildChartActivityData(
     return { chartData: data, activityMarkers: [] };
   }
 
-  // A buy or sell of a manually priced asset creates a quote at the trade's own instant,
-  // stored as the only quote of its UTC day. Such a trade belongs on that quote.
+  // A buy or sell of a manually priced asset creates a MANUAL quote at the trade's own
+  // instant. It is the only quote of its UTC day, so a later trade that day replaces it.
   const isTrade = (activity: ActivityDetails) =>
     activity.activityType === ActivityType.BUY || activity.activityType === ActivityType.SELL;
-  const tradeInstants = new Set(
-    activities.filter(isTrade).map((activity) => new Date(activity.date).getTime()),
-  );
-  const tradeQuoteDays = new Set(
-    data.filter((point) => tradeInstants.has(new Date(point.timestamp).getTime())).map(dateKey),
-  );
+  const instant = (date: string | Date) => new Date(date).getTime();
+  const tradeInstants = new Set(activities.filter(isTrade).map(({ date }) => instant(date)));
+  const quoteByDay = new Map(data.map((point) => [dateKey(point), point]));
+  const isManual = (point: FilteredData | undefined): point is FilteredData =>
+    point?.dataSource === DataSource.MANUAL;
+
+  const tradeDay = (activity: ActivityDetails) => {
+    const localDay = activityDateKey(activity, timezone);
+    const utcDay = activityDateKey(activity, "UTC");
+    const utcQuote = quoteByDay.get(utcDay);
+    // The quote this trade created.
+    if (isManual(utcQuote) && instant(utcQuote.timestamp) === instant(activity.date)) {
+      return utcDay;
+    }
+    // Its own day's quote, unless a trade of another day created it.
+    const localQuote = quoteByDay.get(localDay);
+    const isOtherDaysTrade =
+      isManual(localQuote) &&
+      tradeInstants.has(instant(localQuote.timestamp)) &&
+      activityDateKey({ date: localQuote.timestamp }, timezone) !== localDay;
+    if (localQuote && !isOtherDaysTrade) return localDay;
+    // The quote of its UTC day, which an edit or a later trade replaced.
+    return isManual(utcQuote) || isOtherDaysTrade ? utcDay : localDay;
+  };
+
   const activitiesByDate = new Map<string, HistoryChartActivity[]>();
   for (const activity of activities) {
-    const utcDay = activityDateKey(activity, "UTC");
-    const key =
-      isTrade(activity) && tradeQuoteDays.has(utcDay)
-        ? utcDay
-        : activityDateKey(activity, timezone);
+    const key = isTrade(activity) ? tradeDay(activity) : activityDateKey(activity, timezone);
     const chartActivity = {
       id: activity.id,
       variant: activityMarkerVariant(activity.activityType),
