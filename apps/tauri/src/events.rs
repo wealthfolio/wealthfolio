@@ -49,6 +49,9 @@ pub const BROKER_SYNC_COMPLETE: &str = "broker:sync-complete";
 /// Event emitted when the broker sync process fails.
 pub const BROKER_SYNC_ERROR: &str = "broker:sync-error";
 
+/// Event emitted immediately after device sync applies pulled changes or a restore.
+pub const DEVICE_SYNC_PULL_COMPLETE: &str = "device-sync:pull-complete";
+
 #[derive(Clone, Serialize, Deserialize, Debug, Default)]
 pub struct PortfolioRequestPayload {
     /// Optional list of account IDs. None implies all/total accounts.

@@ -137,7 +137,7 @@ mod tests {
 
         assert!(matches!(
             receiver.try_recv().unwrap(),
-            DomainEvent::DeviceSyncPullComplete
+            DomainEvent::DeviceSyncPullComplete { .. }
         ));
         assert!(receiver.try_recv().is_err());
     }

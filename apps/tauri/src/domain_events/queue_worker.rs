@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 use log::{debug, info, warn};
 use tauri::AppHandle;
 use tokio::sync::mpsc;
-use wealthfolio_core::events::DomainEvent;
+use wealthfolio_core::events::{DeviceSyncPullSummary, DomainEvent};
 use wealthfolio_core::health::HealthServiceTrait;
 
 #[cfg(feature = "connect-sync")]
@@ -24,7 +24,8 @@ use crate::commands::brokers_sync::perform_broker_sync;
 use crate::context::ServiceContext;
 use crate::events::{
     PortfolioRequestPayload, ASSET_CLASSIFICATIONS_CHANGED, ASSET_ENRICHMENT_COMPLETE,
-    ASSET_ENRICHMENT_PROGRESS, ASSET_ENRICHMENT_START, PORTFOLIO_UPDATE_ERROR,
+    ASSET_ENRICHMENT_PROGRESS, ASSET_ENRICHMENT_START, DEVICE_SYNC_PULL_COMPLETE,
+    PORTFOLIO_UPDATE_ERROR,
 };
 
 /// Debounce window duration in milliseconds.
@@ -120,6 +121,18 @@ async fn process_event_batch(
 
     info!("Processing batch of {} domain events", events.len());
 
+    if events
+        .iter()
+        .any(|event| matches!(event, DomainEvent::DeviceSyncPullComplete { .. }))
+    {
+        let _ = crate::events::emit_for_profile(
+            app_handle,
+            context,
+            DEVICE_SYNC_PULL_COMPLETE,
+            serde_json::json!({}),
+        );
+    }
+
     if let Some(plan) = plan_asset_classification_change(events) {
         let _ = crate::events::emit_for_profile(
             app_handle,
@@ -208,10 +221,21 @@ async fn process_event_batch(
 
     // 2. Plan and run portfolio job directly (not via event emission)
     // This ensures the is_processing guard properly tracks completion
-    if let Some(payload) = plan_portfolio_job(events) {
-        let prices_changed = events
-            .iter()
-            .any(|event| matches!(event, DomainEvent::PriceHistoryChanged));
+    let planned_portfolio_job = plan_portfolio_job(events);
+    let ran_portfolio_job = planned_portfolio_job.is_some();
+    if let Some(payload) = planned_portfolio_job {
+        let prices_changed = events.iter().any(|event| {
+            matches!(
+                event,
+                DomainEvent::PriceHistoryChanged
+                    | DomainEvent::DeviceSyncPullComplete {
+                        summary: DeviceSyncPullSummary {
+                            quotes_changed: true,
+                            ..
+                        }
+                    }
+            )
+        });
         if prices_changed {
             context.health_service().clear_cache().await;
             // Saved prices changed: reload the in-memory FX converter so every
@@ -227,6 +251,31 @@ async fn process_event_batch(
             }
         }
         run_portfolio_job(app_handle, context, payload).await;
+    }
+
+    // 2a. If synced goal rows changed without needing a portfolio recalculation,
+    //     still refresh cached goal summaries so goal views stay accurate.
+    let synced_goals_changed = events.iter().any(|event| {
+        matches!(
+            event,
+            DomainEvent::DeviceSyncPullComplete {
+                summary: DeviceSyncPullSummary {
+                    goals_changed: true,
+                    ..
+                }
+            }
+        )
+    });
+    if synced_goals_changed && !ran_portfolio_job {
+        match context.goal_service().refresh_all_goal_summaries().await {
+            Ok(goals) => crate::portfolio_jobs::emit_goal_summaries_updated(
+                app_handle, context, &goals, false,
+            ),
+            Err(error) => warn!(
+                "Failed to refresh goal summaries after device sync pull: {}",
+                error
+            ),
+        }
     }
 
     // 3. Auto-categorize newly-changed activities on opted-in spending accounts.

@@ -1,5 +1,6 @@
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
+use wealthfolio_core::events::DeviceSyncPullSummary;
 use wealthfolio_core::sync::{SyncEngineStatus, SyncEntity, SyncOperation, SyncOutboxEvent};
 
 use crate::{
@@ -190,8 +191,13 @@ pub trait ReplayStore: Send + Sync {
         Ok(false)
     }
     /// Called after a sync cycle completes with pulled changes.
-    /// Implementations can use this to trigger portfolio recalculation.
-    async fn on_pull_complete(&self, _pulled_count: usize) -> Result<(), String> {
+    /// Implementations can use the summary to invalidate UI caches immediately
+    /// and scope any follow-up portfolio recalculation or market sync.
+    async fn on_pull_complete(
+        &self,
+        _pulled_count: usize,
+        _summary: DeviceSyncPullSummary,
+    ) -> Result<(), String> {
         Ok(())
     }
 }

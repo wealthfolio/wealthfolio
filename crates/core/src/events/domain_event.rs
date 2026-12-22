@@ -4,6 +4,7 @@ use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
 use crate::accounts::TrackingMode;
+use crate::sync::{SyncEntity, SyncOperation};
 
 /// Domain events emitted by core services after successful mutations.
 ///
@@ -78,9 +79,59 @@ pub enum DomainEvent {
         is_connected: bool,
     },
 
-    /// Device sync pulled changes from another device.
-    /// Triggers full portfolio recalculation for all accounts.
-    DeviceSyncPullComplete,
+    /// Device sync pulled changes from another device or restored a snapshot.
+    /// Always triggers immediate frontend cache invalidation; portfolio
+    /// recalculation, FX reload, goal summary refresh, and market sync depend
+    /// on what was applied.
+    DeviceSyncPullComplete { summary: DeviceSyncPullSummary },
+}
+
+/// Summary of what a device-sync pull or snapshot restore applied locally.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DeviceSyncPullSummary {
+    /// Whether any portfolio-affecting entity was applied, or a full restore ran.
+    pub affects_portfolio: bool,
+    /// Whether saved prices / FX quotes may have changed.
+    pub quotes_changed: bool,
+    /// Whether goals, goal plans, or goal allocations changed.
+    pub goals_changed: bool,
+    /// Whether a full incremental market sync across all assets is needed (e.g. restore).
+    pub full_market_sync: bool,
+    /// Specific non-deleted asset IDs synced in this pull that need incremental quote sync.
+    pub market_sync_asset_ids: Vec<String>,
+}
+
+impl DeviceSyncPullSummary {
+    /// Conservative summary for a full snapshot restore or unspecified pull.
+    pub fn full_restore() -> Self {
+        Self {
+            affects_portfolio: true,
+            quotes_changed: true,
+            goals_changed: true,
+            full_market_sync: true,
+            market_sync_asset_ids: Vec::new(),
+        }
+    }
+
+    /// Record an applied remote sync event into this summary.
+    pub fn record_applied(&mut self, entity: SyncEntity, entity_id: &str, op: SyncOperation) {
+        if entity.affects_portfolio_valuation() {
+            self.affects_portfolio = true;
+        }
+        if entity == SyncEntity::Quote {
+            self.quotes_changed = true;
+        }
+        if entity.affects_goal_summaries() {
+            self.goals_changed = true;
+        }
+        if entity == SyncEntity::Asset
+            && op != SyncOperation::Delete
+            && !entity_id.is_empty()
+            && !self.market_sync_asset_ids.iter().any(|id| id == entity_id)
+        {
+            self.market_sync_asset_ids.push(entity_id.to_string());
+        }
+    }
 }
 
 /// Represents a currency change on an account for FX sync planning.
@@ -181,10 +232,18 @@ impl DomainEvent {
         }
     }
 
-    /// Creates a DeviceSyncPullComplete event.
-    /// Triggers full portfolio recalculation for all accounts.
+    /// Creates a DeviceSyncPullComplete event for a full snapshot restore.
+    /// Triggers immediate cache invalidation plus full portfolio recalculation
+    /// and incremental market sync.
     pub fn device_sync_pull_complete() -> Self {
-        Self::DeviceSyncPullComplete
+        Self::DeviceSyncPullComplete {
+            summary: DeviceSyncPullSummary::full_restore(),
+        }
+    }
+
+    /// Creates a DeviceSyncPullComplete event scoped to what an incremental pull applied.
+    pub fn device_sync_pull_complete_with_summary(summary: DeviceSyncPullSummary) -> Self {
+        Self::DeviceSyncPullComplete { summary }
     }
 }
 
@@ -295,6 +354,38 @@ mod tests {
         assert!(json.contains("device_sync_pull_complete"));
 
         let deserialized: DomainEvent = serde_json::from_str(&json).unwrap();
-        assert!(matches!(deserialized, DomainEvent::DeviceSyncPullComplete));
+        assert!(matches!(
+            deserialized,
+            DomainEvent::DeviceSyncPullComplete { summary } if summary == DeviceSyncPullSummary::full_restore()
+        ));
+    }
+
+    #[test]
+    fn test_device_sync_pull_summary_classifies_entities() {
+        let mut non_portfolio = DeviceSyncPullSummary::default();
+        non_portfolio.record_applied(SyncEntity::SpendingPayee, "payee-1", SyncOperation::Create);
+        non_portfolio.record_applied(SyncEntity::AppPreference, "theme", SyncOperation::Update);
+        assert!(!non_portfolio.affects_portfolio);
+        assert!(!non_portfolio.quotes_changed);
+        assert!(!non_portfolio.goals_changed);
+        assert!(!non_portfolio.full_market_sync);
+        assert!(non_portfolio.market_sync_asset_ids.is_empty());
+
+        let mut activity_only = DeviceSyncPullSummary::default();
+        activity_only.record_applied(SyncEntity::Activity, "act-1", SyncOperation::Create);
+        assert!(activity_only.affects_portfolio);
+        assert!(!activity_only.full_market_sync);
+        assert!(activity_only.market_sync_asset_ids.is_empty());
+
+        let mut with_asset_and_quote = DeviceSyncPullSummary::default();
+        with_asset_and_quote.record_applied(SyncEntity::Asset, "asset-1", SyncOperation::Create);
+        with_asset_and_quote.record_applied(SyncEntity::Asset, "asset-2", SyncOperation::Delete);
+        with_asset_and_quote.record_applied(SyncEntity::Quote, "q-1", SyncOperation::Update);
+        with_asset_and_quote.record_applied(SyncEntity::Goal, "goal-1", SyncOperation::Update);
+        assert!(with_asset_and_quote.affects_portfolio);
+        assert!(with_asset_and_quote.quotes_changed);
+        assert!(with_asset_and_quote.goals_changed);
+        assert!(!with_asset_and_quote.full_market_sync);
+        assert_eq!(with_asset_and_quote.market_sync_asset_ids, vec!["asset-1"]);
     }
 }

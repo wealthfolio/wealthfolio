@@ -78,13 +78,15 @@ pub fn plan_portfolio_job(events: &[DomainEvent]) -> Option<PortfolioRequestPayl
     let mut asset_ids: HashSet<String> = HashSet::new();
     let mut has_recalc_events = false;
     let mut recalculate_all_accounts = false;
-    // Price-only batches use saved quotes. Other events retain their normal sync.
-    let needs_market_sync = events.iter().any(|event| {
+    let mut sync_all_assets = false;
+    // Price-only and incremental non-asset sync batches use saved quotes.
+    let mut needs_market_sync = events.iter().any(|event| {
         !matches!(
             event,
             DomainEvent::PriceHistoryChanged
                 | DomainEvent::AssetClassificationsChanged { .. }
                 | DomainEvent::AssetsMerged { .. }
+                | DomainEvent::DeviceSyncPullComplete { .. }
         )
     });
 
@@ -119,9 +121,25 @@ pub fn plan_portfolio_job(events: &[DomainEvent]) -> Option<PortfolioRequestPayl
                 has_recalc_events = true;
                 account_ids.extend(acc_ids.iter().cloned());
             }
-            DomainEvent::DeviceSyncPullComplete => {
-                has_recalc_events = true;
-                recalculate_all_accounts = true;
+            DomainEvent::DeviceSyncPullComplete { summary } => {
+                if summary.affects_portfolio {
+                    has_recalc_events = true;
+                    recalculate_all_accounts = true;
+                }
+                if summary.full_market_sync {
+                    needs_market_sync = true;
+                    sync_all_assets = true;
+                }
+                if !summary.market_sync_asset_ids.is_empty() {
+                    needs_market_sync = true;
+                    asset_ids.extend(
+                        summary
+                            .market_sync_asset_ids
+                            .iter()
+                            .filter(|id| !id.is_empty())
+                            .cloned(),
+                    );
+                }
             }
             DomainEvent::AssetsUpdated { asset_ids: ids } => {
                 has_recalc_events = true;
@@ -164,7 +182,7 @@ pub fn plan_portfolio_job(events: &[DomainEvent]) -> Option<PortfolioRequestPayl
     }
     let sync_mode = if !needs_market_sync {
         wealthfolio_core::quotes::MarketSyncMode::None
-    } else if asset_ids.is_empty() {
+    } else if sync_all_assets || asset_ids.is_empty() {
         wealthfolio_core::quotes::MarketSyncMode::Incremental { asset_ids: None }
     } else {
         wealthfolio_core::quotes::MarketSyncMode::Incremental {
@@ -547,6 +565,53 @@ mod tests {
         } else {
             panic!("Expected Incremental sync mode");
         }
+    }
+
+    #[test]
+    fn test_plan_portfolio_job_device_sync_non_portfolio_pull_skips_recalc() {
+        let events = vec![DomainEvent::device_sync_pull_complete_with_summary(
+            wealthfolio_core::events::DeviceSyncPullSummary::default(),
+        )];
+
+        assert!(plan_portfolio_job(&events).is_none());
+    }
+
+    #[test]
+    fn test_plan_portfolio_job_device_sync_activity_pull_skips_market_sync() {
+        let mut summary = wealthfolio_core::events::DeviceSyncPullSummary::default();
+        summary.record_applied(
+            wealthfolio_core::sync::SyncEntity::Activity,
+            "act-1",
+            wealthfolio_core::sync::SyncOperation::Create,
+        );
+        let events = vec![DomainEvent::device_sync_pull_complete_with_summary(summary)];
+
+        let payload = plan_portfolio_job(&events).expect("activity pull should plan a recalc job");
+        assert!(payload.account_ids.is_none());
+        assert_eq!(
+            payload.market_sync_mode,
+            wealthfolio_core::quotes::MarketSyncMode::None
+        );
+    }
+
+    #[test]
+    fn test_plan_portfolio_job_device_sync_asset_pull_scopes_market_sync() {
+        let mut summary = wealthfolio_core::events::DeviceSyncPullSummary::default();
+        summary.record_applied(
+            wealthfolio_core::sync::SyncEntity::Asset,
+            "asset-new",
+            wealthfolio_core::sync::SyncOperation::Create,
+        );
+        let events = vec![DomainEvent::device_sync_pull_complete_with_summary(summary)];
+
+        let payload = plan_portfolio_job(&events).expect("asset pull should plan a recalc job");
+        assert!(payload.account_ids.is_none());
+        assert_eq!(
+            payload.market_sync_mode,
+            wealthfolio_core::quotes::MarketSyncMode::Incremental {
+                asset_ids: Some(vec!["asset-new".to_string()]),
+            }
+        );
     }
 
     #[test]

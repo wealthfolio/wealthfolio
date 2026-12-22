@@ -172,6 +172,11 @@ export const listenDeviceSyncRestore = <T>(handler: EventCallback<T>): Promise<U
   return portfolioEventBridge.listen("device-sync:restore-operation", handler);
 };
 
+/** Fired immediately after device sync applies pulled changes or a restore. */
+export const listenDeviceSyncPullComplete = <T>(handler: EventCallback<T>): Promise<UnlistenFn> => {
+  return portfolioEventBridge.listen("device-sync:pull-complete", handler);
+};
+
 export const listenAssetClassificationsChanged = <T>(
   handler: EventCallback<T>,
 ): Promise<UnlistenFn> => {

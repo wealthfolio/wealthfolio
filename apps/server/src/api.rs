@@ -51,7 +51,7 @@ mod device_sync;
 pub(crate) mod device_sync_engine;
 mod entity_images;
 mod exchange_rates;
-mod goals;
+pub(crate) mod goals;
 mod health;
 mod holdings;
 mod institutions;
