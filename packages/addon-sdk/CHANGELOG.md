@@ -10,6 +10,16 @@ and this project adheres to
 
 - `DividendEvent.currency`: the currency of `amount`, when the provider names
   it.
+- `BudgetTarget.pacing` and `dueDay`, and the same optional fields on
+  `NewBudgetTarget` (`BudgetPacing`): a category target is paced `linear`
+  (spread over the month, the default) or `monthly_on_day` with a `dueDay`.
+  `spending.upsertBudgetTarget` without a `pacing` keeps the stored one.
+
+### Breaking
+
+- `BudgetTarget.pacing` and `dueDay` are required, so code that builds a
+  `BudgetTarget` literal (a test mock, for example) must set them:
+  `pacing: 'linear'` and `dueDay: null` describe a target spread over the month.
 
 ### Fixed
 

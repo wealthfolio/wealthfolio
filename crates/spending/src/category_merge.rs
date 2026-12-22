@@ -11,7 +11,7 @@ use wealthfolio_core::taxonomies::{
 };
 
 use crate::{
-    budget::{BudgetSnapshotState, BudgetTargetType, NewBudgetTarget},
+    budget::{BudgetPacing, BudgetSnapshotState, BudgetTarget, BudgetTargetType, NewBudgetTarget},
     category_exclusions::ExclusionIndex,
 };
 
@@ -235,6 +235,9 @@ pub struct CategoryMergeBudgetChange {
     pub current_amount: String,
     pub moved_amount: String,
     pub new_amount: String,
+    /// The schedule the merged target will have, shown before confirming.
+    pub pacing: BudgetPacing,
+    pub due_day: Option<i32>,
 }
 
 /// Show the same effective inputs used by the merge, including inherited
@@ -260,11 +263,17 @@ pub fn category_budget_changes(
     };
     targets
         .iter()
-        .map(|t| CategoryMergeBudgetChange {
-            period_key: t.period_key.clone(),
-            current_amount: effective(t.category_id.as_deref(), &t.period_key),
-            moved_amount: effective(Some(&source.id), &t.period_key),
-            new_amount: t.amount.clone(),
+        .map(|t| {
+            let scheduled =
+                with_destination_pacing(t.clone(), &state.budget.targets, &[source.id.as_str()]);
+            CategoryMergeBudgetChange {
+                period_key: t.period_key.clone(),
+                current_amount: effective(t.category_id.as_deref(), &t.period_key),
+                moved_amount: effective(Some(&source.id), &t.period_key),
+                new_amount: t.amount.clone(),
+                pacing: scheduled.pacing.unwrap_or_default(),
+                due_day: scheduled.due_day,
+            }
         })
         .collect()
 }
@@ -393,17 +402,64 @@ pub fn merged_category_targets(
     )?
     .into_iter()
     .map(|(period_key, amount)| {
-        Ok(NewBudgetTarget {
-            id: None,
-            period_key,
-            target_type: BudgetTargetType::Category,
-            taxonomy_id: Some(source.taxonomy_id.clone()),
-            category_id: Some(destination.id.clone()),
-            group_id: None,
-            amount,
-        })
+        Ok(with_destination_pacing(
+            NewBudgetTarget {
+                id: None,
+                period_key,
+                target_type: BudgetTargetType::Category,
+                taxonomy_id: Some(source.taxonomy_id.clone()),
+                category_id: Some(destination.id.clone()),
+                group_id: None,
+                amount,
+                pacing: None,
+                due_day: None,
+            },
+            &state.budget.targets,
+            &[source.id.as_str()],
+        ))
     })
     .collect()
+}
+
+/// Gives a merged target written to the destination the destination's pacing:
+/// an existing row keeps its own, and a new month row inherits the
+/// destination default's, as any new month override does. A destination with
+/// no target of its own takes the schedule of the first source that has one,
+/// so merging into an unbudgeted category keeps a due day. Linear otherwise.
+pub fn with_destination_pacing(
+    target: NewBudgetTarget,
+    targets: &[BudgetTarget],
+    source_ids: &[&str],
+) -> NewBudgetTarget {
+    let has_targets = |category_id: &str| {
+        targets.iter().any(|t| {
+            matches!(t.target_type, BudgetTargetType::Category)
+                && t.taxonomy_id == target.taxonomy_id
+                && t.category_id.as_deref() == Some(category_id)
+        })
+    };
+    let destination = target.category_id.clone().unwrap_or_default();
+    let schedule_from = if has_targets(&destination) {
+        destination
+    } else {
+        source_ids
+            .iter()
+            .find(|id| has_targets(id))
+            .map_or(destination, |id| id.to_string())
+    };
+    let lookup = NewBudgetTarget {
+        category_id: Some(schedule_from),
+        ..target.clone()
+    };
+    // Only a due day sent without a pacing can be refused, and merges send neither.
+    match crate::budget::service::resolve_target_pacing(lookup, targets) {
+        Ok(resolved) => NewBudgetTarget {
+            pacing: resolved.pacing,
+            due_day: resolved.due_day,
+            ..target
+        },
+        Err(_) => target,
+    }
 }
 
 #[async_trait]

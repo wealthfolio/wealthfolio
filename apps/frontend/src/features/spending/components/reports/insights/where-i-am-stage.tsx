@@ -27,7 +27,7 @@ import { useSpendingSettings } from "../../../hooks/use-spending-settings";
 import { ancestorChain, rollUpToTopLevel, topCategoryId } from "../../../lib/category-rollup";
 import { getZonedDateParts } from "../../../lib/timezone";
 import type { ReportsRange } from "../../../lib/reports-period";
-import type { BudgetCategoryRow, BudgetSnapshot } from "../../../types/budget";
+import type { BudgetCategoryRow, BudgetSnapshot, PaceStatus } from "../../../types/budget";
 import type { PaceState } from "../../../types/insight";
 import type { CategoryBreakdownRow, MonthBucket, MonthlyReport } from "../../../types/report";
 import { CategoryHierarchyTable, type CategorySort } from "../category-hierarchy-table";
@@ -63,6 +63,12 @@ export interface WhereIAmStageProps {
   incomeCategories: TaxonomyCategory[];
   savingsCategories: TaxonomyCategory[];
   budget: BudgetSnapshot | undefined;
+  /**
+   * The window has a budget plan even when it budgets nothing itself (a bill
+   * due outside it), so the pace card shows the status rather than asking for
+   * a budget.
+   */
+  hasPlan?: boolean;
   currency: string;
   isLoading: boolean;
   /**
@@ -87,6 +93,7 @@ export function WhereIAmStage({
   incomeCategories,
   savingsCategories,
   budget,
+  hasPlan,
   currency,
   isLoading,
   reconciledPace,
@@ -106,6 +113,7 @@ export function WhereIAmStage({
           range={range}
           spent={currentReport?.current.outflow ?? 0}
           budget={budget}
+          hasPlan={hasPlan}
           currency={currency}
           isLoading={isLoading}
           reconciledPace={reconciledPace}
@@ -158,6 +166,7 @@ interface PaceCardProps {
   range: ReportsRange;
   spent: number;
   budget: BudgetSnapshot | undefined;
+  hasPlan?: boolean;
   currency: string;
   isLoading: boolean;
   /**
@@ -172,6 +181,7 @@ const PaceCard: FC<PaceCardProps> = ({
   range,
   spent,
   budget,
+  hasPlan = false,
   currency,
   isLoading,
   reconciledPace,
@@ -228,7 +238,7 @@ const PaceCard: FC<PaceCardProps> = ({
         ? t("spending:whereIAm.statusTrendingHigh")
         : t("spending:whereIAm.statusOnTrack");
 
-  if (target <= 0) {
+  if (target <= 0 && !hasPlan) {
     return (
       <Card className={CARD_CLASS}>
         <div className={LABEL_CLASS}>{t("spending:whereIAm.noBudgetSet")}</div>
@@ -291,6 +301,12 @@ const PaceCard: FC<PaceCardProps> = ({
   );
 };
 
+const PACE_STATUS_TO_CARD: Record<PaceStatus, PaceComputed["status"]> = {
+  on_track: "ok",
+  approaching: "approach",
+  over: "over",
+};
+
 interface PaceComputed {
   status: "ok" | "approach" | "over";
   narrative: ReactNode;
@@ -342,13 +358,23 @@ function computePace(
   // Suppress projection until we have at least 7 days of data, matching the
   // forecast-reliability rule already used by budget-line-chart-card.tsx.
   const PROJECTION_MIN_DAYS = 7;
-  const projectionReliable = !isLive || daysElapsed >= PROJECTION_MIN_DAYS;
+  const projectionReliable =
+    !isLive || (reconciledPace?.projectionReliable ?? daysElapsed >= PROJECTION_MIN_DAYS);
 
   const dailyAvg = reconciledPace?.dailyAvg ?? (daysElapsed > 0 ? spent / daysElapsed : 0);
   const expectedDailyPace = target > 0 && totalDays > 0 ? target / totalDays : 0;
 
-  const percentSpent = target > 0 ? spent / target : 0;
-  const percentPace = isLive ? elapsed : 1;
+  // With nothing budgeted in the window, any spend fills the bar.
+  const percentSpent = target > 0 ? spent / target : spent > 0 ? 1 : 0;
+  // The pace tick sits where the backend expects spending to be today (bills
+  // step up on their due day), not at the elapsed share of the window.
+  const percentPace = reconciledPace
+    ? target > 0
+      ? reconciledPace.expectedSpendToDate / target
+      : 0
+    : isLive
+      ? elapsed
+      : 1;
 
   const projection = !isLive
     ? spent
@@ -358,8 +384,11 @@ function computePace(
   const expectedSoFar = reconciledPace?.expectedSpendToDate ?? expectedDailyPace * daysElapsed;
   const diffFromPace = spent - expectedSoFar;
 
-  const status: PaceComputed["status"] =
-    percentSpent > 1 ? "over" : percentSpent >= 0.85 ? "approach" : "ok";
+  // Status is the backend's (`headline.pace.status`): the same pacing-aware
+  // rule as the dashboard budget card, never re-derived here.
+  const status: PaceComputed["status"] = reconciledPace
+    ? PACE_STATUS_TO_CARD[reconciledPace.status]
+    : "ok";
 
   // Right-side context line. "left in [month]" only makes sense when the
   // window IS that month; for multi-month windows say "left in the period".
@@ -457,11 +486,13 @@ function buildLiveNarrative({
         </span>{" "}
         {t("spending:whereIAm.byClose", { close: closeLabel })}
       </div>
-      <div className="text-muted-foreground/80 text-xs tabular-nums">
-        {t("spending:whereIAm.ofBudget", {
-          pct: formatPercentValue(pctOfBudget, formatting, { digits: 0 }),
-        })}
-      </div>
+      {target > 0 && (
+        <div className="text-muted-foreground/80 text-xs tabular-nums">
+          {t("spending:whereIAm.ofBudget", {
+            pct: formatPercentValue(pctOfBudget, formatting, { digits: 0 }),
+          })}
+        </div>
+      )}
     </div>
   );
 }
@@ -502,11 +533,14 @@ function buildClosedNarrative({
           {isBalanceHidden ? "••••" : formatting.formatCompactAmount(Math.abs(diff), currency)}
         </span>
       </div>
-      <div className="text-muted-foreground/80 text-xs tabular-nums">
-        {t("spending:whereIAm.ofBudget", {
-          pct: formatPercentValue(pctOfBudget, formatting, { digits: 0 }),
-        })}
-      </div>
+      {/* A share of a zero window budget means nothing. */}
+      {target > 0 && (
+        <div className="text-muted-foreground/80 text-xs tabular-nums">
+          {t("spending:whereIAm.ofBudget", {
+            pct: formatPercentValue(pctOfBudget, formatting, { digits: 0 }),
+          })}
+        </div>
+      )}
     </div>
   );
 }

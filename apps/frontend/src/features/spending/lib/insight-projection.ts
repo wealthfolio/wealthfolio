@@ -29,6 +29,8 @@ export interface InsightReportProjection {
   priorReport: MonthlyReport;
   budget: BudgetSnapshot;
   months: MonthBucket[];
+  /** The window has a budget plan, even when it budgets nothing itself. */
+  hasPlan: boolean;
 }
 
 export function insightToReportProjection(
@@ -103,7 +105,7 @@ export function insightToReportProjection(
   const budget = projectBudget(insight);
   const months = projectMonths(insight, formatting);
 
-  return { currentReport, priorReport, budget, months };
+  return { currentReport, priorReport, budget, months, hasPlan: insight.headline.hasPlan ?? false };
 }
 
 function projectSpendingBreakdown(
@@ -163,6 +165,12 @@ function projectBudget(insight: SpendingInsight): BudgetSnapshot {
         hasDefaultTarget: c.budget.total > 0,
         hasMonthOverride: hasOverride,
         rolloverEnabled: false,
+        // Window-level pace lives on `insight.headline.pace`; rows carry none.
+        pacing: "linear",
+        dueDay: null,
+        expectedToDate: null,
+        projected: null,
+        paceStatus: null,
       };
     });
     return {
@@ -213,6 +221,7 @@ function projectBudget(insight: SpendingInsight): BudgetSnapshot {
           0,
         ),
       },
+      pace: null,
     },
   };
 }

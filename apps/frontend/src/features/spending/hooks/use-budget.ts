@@ -24,10 +24,18 @@ import type {
   UpdateBudgetGroup,
 } from "../types/budget";
 
-export function useBudget(periodKey?: string) {
+/**
+ * @param day The local day the snapshot is for, when its pace matters: the
+ * snapshot counts the days elapsed, so a new day reads it again.
+ */
+export function useBudget(periodKey?: string, day?: string) {
   return useQuery({
-    queryKey: [QueryKeys.SPENDING_BUDGET, periodKey ?? null],
+    queryKey: [QueryKeys.SPENDING_BUDGET, periodKey ?? null, ...(day ? [day] : [])],
     queryFn: () => getBudget(periodKey),
+    // While a new day reads the same period again, its last snapshot stays on
+    // screen. Another period never borrows it.
+    placeholderData: (previous, previousQuery) =>
+      day && previousQuery?.queryKey[1] === (periodKey ?? null) ? previous : undefined,
   });
 }
 

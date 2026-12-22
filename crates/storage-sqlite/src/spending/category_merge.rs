@@ -8,7 +8,7 @@ use sha2::{Digest, Sha256};
 use wealthfolio_core::{errors::ValidationError, Result};
 use wealthfolio_spending::{
     category_merge::{
-        merge_block_reason, merged_category_targets, CategoryMergeCommit,
+        merge_block_reason, merged_category_targets, with_destination_pacing, CategoryMergeCommit,
         CategoryMergeRepositoryTrait, CategoryMergeRequest, CategoryMergeReview,
         CategoryMergeState, MergeDestination,
     },
@@ -485,6 +485,13 @@ pub(crate) fn apply_merge_receipts(
         let values =
             summed_budget_origins(by_root.get(&root).map(Vec::as_slice).unwrap_or_default())
                 .map_err(|e| invalid(e.to_string()))?;
+        let root_sources: Vec<&str> = changed_sources
+            .iter()
+            .map(String::as_str)
+            .filter(|source| {
+                redirected_category(&candidate, taxonomy, source).ok() == Some(root.as_str())
+            })
+            .collect();
         let periods = values
             .iter()
             .map(|v| v.period_key.as_str())
@@ -499,15 +506,21 @@ pub(crate) fn apply_merge_receipts(
         for value in values {
             let row = super::budget::upsert_target_row(
                 conn,
-                NewBudgetTarget {
-                    id: None,
-                    period_key: value.period_key,
-                    target_type: BudgetTargetType::Category,
-                    taxonomy_id: Some(taxonomy.into()),
-                    category_id: Some(root.clone()),
-                    group_id: None,
-                    amount: value.amount,
-                },
+                with_destination_pacing(
+                    NewBudgetTarget {
+                        id: None,
+                        period_key: value.period_key,
+                        target_type: BudgetTargetType::Category,
+                        taxonomy_id: Some(taxonomy.into()),
+                        category_id: Some(root.clone()),
+                        group_id: None,
+                        amount: value.amount,
+                        pacing: None,
+                        due_day: None,
+                    },
+                    &state.budget.targets,
+                    &root_sources,
+                ),
                 now,
             )?;
             stamp(

@@ -11,7 +11,9 @@ fn operation_schema() -> Value {
     let target = json!({"type":"object","additionalProperties":false,"properties":{
         "id":{"type":["string","null"]},"periodKey":{"type":"string","description":"default or YYYY-MM. Defaults affect every inheriting month, including historical months."},
         "targetType":{"type":"string","enum":["category","group_buffer"]},"taxonomyId":{"type":["string","null"],"enum":["spending_categories","savings_categories","income_sources",null]},
-        "categoryId":{"type":["string","null"]},"groupId":{"type":["string","null"]},"amount":{"type":"string","description":"Exact nonnegative decimal in the profile base currency. Category targets require a top-level category; group_buffer requires groupId. Expense targets and buffers are spending limits; savings targets are goals to reach."}
+        "categoryId":{"type":["string","null"]},"groupId":{"type":["string","null"]},"amount":{"type":"string","description":"Exact nonnegative decimal in the profile base currency. Category targets require a top-level category; group_buffer requires groupId. Expense targets and buffers are spending limits; savings targets are goals to reach."},
+        "pacing":{"type":["string","null"],"enum":["linear","monthly_on_day",null],"description":"How the target is spent across the month: linear (spent gradually, paced on the profile's past flexible-spending curve, or evenly when there is too little history) or monthly_on_day (once, on dueDay). Null keeps the stored pacing, or inherits the default's for a new month override. Commit sends back what prepare returned."},
+        "dueDay":{"type":["integer","null"],"minimum":1,"maximum":31,"description":"Day of the month a monthly_on_day target is due; null for linear."}
     },"required":["periodKey","targetType","amount"]});
     let rollover = json!({"type":"object","additionalProperties":false,"properties":{
         "id":{"type":["string","null"]},"targetType":{"type":"string","enum":["category","group"]},"taxonomyId":{"type":["string","null"],"enum":["spending_categories","savings_categories",null]},"categoryId":{"type":["string","null"]},"groupId":{"type":["string","null"]},"enabled":{"type":"boolean"},"startMonth":{"type":"string"},"startingBalance":{"type":"string"}
@@ -180,5 +182,81 @@ impl AgentTool for CommitBudgetChange {
         Ok(AgentToolResult {
             content: json!({"budget":budget,"draftStatus":"applied"}),
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use wealthfolio_spending::budget::{BudgetPacing, BudgetTargetType, NewBudgetTarget};
+
+    #[test]
+    fn the_commit_schema_accepts_a_prepared_target_as_it_is() {
+        // Prepare returns the resolved pacing; a schema-enforcing client must
+        // be able to send that target back unchanged.
+        let prepared = serde_json::to_value(NewBudgetTarget {
+            id: None,
+            period_key: "2026-10".into(),
+            target_type: BudgetTargetType::Category,
+            taxonomy_id: Some("spending_categories".into()),
+            category_id: Some("cat_housing".into()),
+            group_id: None,
+            amount: "1200".into(),
+            pacing: Some(BudgetPacing::MonthlyOnDay),
+            due_day: Some(1),
+        })
+        .unwrap();
+        let schema = operation_schema();
+        let set_target = schema["oneOf"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|variant| variant["properties"]["operation"]["const"] == "set_target")
+            .unwrap();
+        let properties = set_target["properties"]["target"]["properties"]
+            .as_object()
+            .unwrap();
+        for key in prepared.as_object().unwrap().keys() {
+            assert!(properties.contains_key(key), "schema lacks {key}");
+        }
+        assert_eq!(prepared["pacing"], "monthly_on_day");
+        assert!(properties["pacing"]["enum"]
+            .as_array()
+            .unwrap()
+            .contains(&prepared["pacing"]));
+        // A prepared linear target carries `dueDay: null`, and a target that
+        // keeps its stored pacing carries `pacing: null`; both must fit.
+        let nullable = |key: &str| {
+            properties[key]["type"]
+                .as_array()
+                .is_some_and(|types| types.contains(&json!("null")))
+        };
+        assert!(nullable("pacing") && nullable("dueDay"));
+        // Every day of a month, and the prepared target's day, fit the bounds.
+        assert_eq!(properties["dueDay"]["minimum"], 1);
+        assert_eq!(properties["dueDay"]["maximum"], 31);
+        let day = prepared["dueDay"].as_i64().unwrap();
+        assert!((1..=31).contains(&day));
+        assert!(properties["pacing"]["enum"]
+            .as_array()
+            .unwrap()
+            .contains(&Value::Null));
+        let linear = serde_json::to_value(NewBudgetTarget {
+            id: None,
+            period_key: "2026-10".into(),
+            target_type: BudgetTargetType::Category,
+            taxonomy_id: Some("spending_categories".into()),
+            category_id: Some("cat_food".into()),
+            group_id: None,
+            amount: "300".into(),
+            pacing: Some(BudgetPacing::Linear),
+            due_day: None,
+        })
+        .unwrap();
+        assert_eq!(linear["dueDay"], Value::Null);
+        assert!(properties["pacing"]["enum"]
+            .as_array()
+            .unwrap()
+            .contains(&linear["pacing"]));
     }
 }

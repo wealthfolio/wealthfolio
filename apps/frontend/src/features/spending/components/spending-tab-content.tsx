@@ -89,8 +89,9 @@ import {
   getZonedDateParts,
   localDateBoundaryToISOString,
   localDateParts,
-  zonedCalendarDateBoundaryToDate,
+  type ZonedCalendarDate,
 } from "../lib/timezone";
+import { useLocalDay } from "../hooks/use-local-day";
 import { BudgetLineChartCard } from "./budget-line-chart-card";
 import { CashFlowStrip } from "./cash-flow-strip";
 import { EventsCard } from "./events-card";
@@ -526,7 +527,12 @@ export default function SpendingTabContent({ compareEnabled = false }: SpendingT
     return excludedCategoryIds.filter((id) => liveIds.has(id)).length;
   }, [excludedCategoryIds, taxonomy.data?.categories]);
   const { data: budget, isError: budgetErrored } = useBudget();
-  const todayParts = useMemo(() => getZonedDateParts(new Date(), appTimezone), [appTimezone]);
+  // The day turns while the tab stays open: the month key and the budget's pace follow it.
+  const localDay = useLocalDay(appTimezone);
+  const todayParts = useMemo<ZonedCalendarDate>(() => {
+    const [year, month, day] = localDay.split("-").map(Number);
+    return { year, month, day };
+  }, [localDay]);
   const currentBudgetMonthKey = useMemo(() => monthKeyFromParts(todayParts), [todayParts]);
   const budgetSyncKey = useMemo(
     () => budgetSelectionSyncKey(selection, currentBudgetMonthKey),
@@ -552,7 +558,19 @@ export default function SpendingTabContent({ compareEnabled = false }: SpendingT
       return monthKey > currentBudgetMonthKey ? currentBudgetMonthKey : monthKey;
     });
   }, [budgetMonthTouched, currentBudgetMonthKey]);
-  const { data: budgetCardBudget, isError: budgetCardBudgetErrored } = useBudget(budgetMonthKey);
+  // Read again when the day turns: the card's pace counts the days elapsed.
+  const {
+    data: budgetCardBudget,
+    isError: budgetCardBudgetErrored,
+    isPending: budgetCardBudgetPending,
+  } = useBudget(budgetMonthKey, localDay);
+  const budgetCardState = budgetCardBudget
+    ? undefined
+    : budgetCardBudgetErrored
+      ? "error"
+      : budgetCardBudgetPending
+        ? "loading"
+        : undefined;
   const { accounts = [] } = useAccounts({ filterActive: false });
   const { data: categorizationRules = [], isLoading: categorizationRulesLoading } =
     useCategorizationRules();
@@ -573,11 +591,6 @@ export default function SpendingTabContent({ compareEnabled = false }: SpendingT
         : { ...month, day: daysInCalendarMonth(month.year, month.month) };
     return { from: localDateFromParts(start), to: localDateFromParts(end) };
   }, [budgetMonthKey, currentBudgetMonthKey, todayParts]);
-  const monthReportReq = useMemo(
-    () => rangeToReportRequest(budgetMonthRange, appTimezone),
-    [budgetMonthRange, appTimezone],
-  );
-  const { data: monthReport } = useSpendingReport(monthReportReq);
   const budgetMonthActivityRange = useMemo(
     () => ({
       from: formatDateISO(budgetMonthRange.from),
@@ -592,34 +605,6 @@ export default function SpendingTabContent({ compareEnabled = false }: SpendingT
       return next > currentBudgetMonthKey ? currentBudgetMonthKey : next;
     });
   };
-
-  const historyReportReq = useMemo(() => {
-    const month = parseMonthKey(budgetMonthKey) ?? todayParts;
-    const monthStart = { year: month.year, month: month.month, day: 1 };
-    const historyStart = addCalendarMonths(monthStart, -3);
-    const historyEndMonth = addCalendarMonths(monthStart, -1);
-    const historyEnd = {
-      ...historyEndMonth,
-      day: daysInCalendarMonth(historyEndMonth.year, historyEndMonth.month),
-    };
-    return {
-      startDate: zonedCalendarDateBoundaryToDate(historyStart, "start", appTimezone).toISOString(),
-      endDate: zonedCalendarDateBoundaryToDate(historyEnd, "end", appTimezone).toISOString(),
-    };
-  }, [budgetMonthKey, appTimezone, todayParts]);
-  const { data: historyReport } = useSpendingReport(historyReportReq);
-
-  const historicalDailyAvg = useMemo(() => {
-    const total = historyReport?.current.outflow ?? 0;
-    if (total <= 0) return 0;
-    const month = parseMonthKey(budgetMonthKey) ?? todayParts;
-    const monthStart = { year: month.year, month: month.month, day: 1 };
-    const start = addCalendarMonths(monthStart, -3);
-    const endMonth = addCalendarMonths(monthStart, -1);
-    const end = { ...endMonth, day: daysInCalendarMonth(endMonth.year, endMonth.month) };
-    const days = Math.max(1, calendarDaysBetweenInclusive(start, end));
-    return total / days;
-  }, [historyReport, budgetMonthKey, todayParts]);
 
   // Always render in the user's base currency. The backend FX-converts every
   // activity in `report` to base at period end, so labeling by the first
@@ -1574,17 +1559,14 @@ export default function SpendingTabContent({ compareEnabled = false }: SpendingT
                   onNextMonth={() => shiftBudgetMonth(1)}
                   canGoNextMonth={budgetMonthKey < currentBudgetMonthKey}
                   activityRange={budgetMonthActivityRange}
-                  target={budgetCardBudget?.computed.totals.spendingPlanned ?? 0}
-                  spent={monthReport?.current.outflow ?? 0}
+                  pace={budgetCardBudget?.computed.pace ?? null}
+                  planned={budgetCardBudget?.computed.totals.spendingPlanned}
+                  budgetState={budgetCardState}
                   currency={budgetCardBudget?.computed.currency ?? currency}
-                  historicalDailyAvg={historicalDailyAvg}
                   allocations={
                     budgetCardBudget?.computed.groupRows.flatMap((row) => row.categories) ?? []
                   }
-                  spendingBreakdown={monthReport?.spendingBreakdown ?? []}
                   categoriesMeta={categoriesMeta}
-                  monthByDay={monthReport?.byDay ?? []}
-                  historicalByDay={historyReport?.byDay ?? []}
                 />
               </div>
 
