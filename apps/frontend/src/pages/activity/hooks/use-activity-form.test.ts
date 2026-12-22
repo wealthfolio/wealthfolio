@@ -497,6 +497,8 @@ describe("useActivityForm", () => {
         activityType: ActivityType.TRANSFER_IN,
         metadata: { flow: { is_external: true } },
         unlinkTransferPairId: "transfer-out-id",
+        // The backend checks the pair still has the group the form opened.
+        unlinkTransferGroupId: "group-1",
       }),
     );
   });
@@ -919,6 +921,34 @@ describe("useActivityForm", () => {
       );
       expect(mutationMocks.updateMutateAsync).toHaveBeenCalledWith(
         expect.objectContaining({ retype: false }),
+      );
+    });
+
+    it("sends a type picked in Change type as a retype even when it is the stored one", async () => {
+      const { result } = renderHook(() =>
+        useActivityForm({
+          accounts,
+          selectedType: "DEPOSIT",
+          typeChosen: true,
+          activity: {
+            id: "deposit-1",
+            activityType: ActivityType.DEPOSIT,
+            accountId: "acc-usd",
+            fee: "5",
+          },
+        }),
+      );
+
+      await act(async () => {
+        await result.current.handleSubmit(cashFormData);
+      });
+
+      // Same type: the charges stay, but a legacy override is replaced.
+      expect(mutationMocks.updateMutateAsync).toHaveBeenCalledWith(
+        expect.not.objectContaining({ fee: 0 }),
+      );
+      expect(mutationMocks.updateMutateAsync).toHaveBeenCalledWith(
+        expect.objectContaining({ retype: true }),
       );
     });
   });

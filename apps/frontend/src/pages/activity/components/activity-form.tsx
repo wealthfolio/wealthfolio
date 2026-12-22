@@ -190,6 +190,7 @@ export function ActivityForm({
     accounts: filteredAccounts,
     activity,
     selectedType: effectiveSelectedType,
+    typeChosen: changingType && !!pickedType,
     onSuccess: closeForm,
   });
 

@@ -1576,6 +1576,19 @@ pub(crate) mod tests {
                 fingerprint: "mock-review".into(),
             })
         }
+        fn preview_unchanged_split_effect(&self, activity_id: &str) -> Result<ActivitySplitEffect> {
+            self.get_activity(activity_id)?;
+            Ok(ActivitySplitEffect {
+                activity_id: activity_id.to_string(),
+                removed_splits: 0,
+                has_retained_category_assignment: false,
+                fingerprint: "mock-review".into(),
+            })
+        }
+        fn has_spending_splits(&self, activity_id: &str) -> Result<bool> {
+            self.get_activity(activity_id)?;
+            Ok(false)
+        }
         fn get_activity(&self, activity_id: &str) -> Result<Activity> {
             let activities = self.activities.lock().unwrap();
             activities
@@ -7128,7 +7141,14 @@ pub(crate) mod tests {
         update.unit_price = None;
         update.amount = Some(Some(dec!(2)));
         update.unlink_transfer_pair_id = Some("in-1".to_string());
-        update.split_review = Some(Vec::new());
+        // The review the save is checked against covers both legs.
+        let review = activity_service
+            .review_activity_split_effects(update.clone())
+            .expect("review the retype");
+        let mut reviewed: Vec<&str> = review.iter().map(|e| e.activity_id.as_str()).collect();
+        reviewed.sort_unstable();
+        assert_eq!(reviewed, ["in-1", "out-1"]);
+        update.split_review = Some(review);
 
         activity_service
             .update_activity(update)

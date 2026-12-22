@@ -6615,6 +6615,85 @@ async fn retyping_a_linked_transfer_leg_unlinks_the_pair_in_the_same_write() {
 }
 
 #[tokio::test]
+async fn retyping_a_linked_securities_leg_into_a_split_saves_with_both_legs_reviewed() {
+    let server = spawn_server(true, false).await;
+    let cookie = login(&server).await;
+    let from = create_eur_account(&server, &cookie, "Split source").await;
+    let to = create_eur_account(&server, &cookie, "Split destination").await;
+    let asset = serde_json::json!({"symbol":"ZZSPLITPAIR","kind":"SECURITY","instrumentType":"EQUITY","quoteMode":"MANUAL"});
+    api_post(&server,&cookie,"activities",serde_json::json!({"accountId":from["id"],"activityType":"BUY","activityDate":"2026-03-01T12:00:00Z","currency":"EUR","asset":asset,"quantity":"10","unitPrice":"5"})).await;
+    let outgoing = api_post(&server,&cookie,"activities",serde_json::json!({"accountId":from["id"],"activityType":"TRANSFER_OUT","activityDate":"2026-04-01T12:00:00Z","currency":"EUR","asset":asset,"quantity":"2","unitPrice":"5"})).await;
+    let incoming = api_post(&server,&cookie,"activities",serde_json::json!({"accountId":to["id"],"activityType":"TRANSFER_IN","activityDate":"2026-04-01T12:00:00Z","currency":"EUR","asset":asset,"quantity":"2","unitPrice":"5"})).await;
+    let (pat, session) = activity_writer_session(&server, &cookie).await;
+    let link = mcp_call_tool(
+        &server,
+        &pat,
+        &session,
+        "link_transfer_activities",
+        serde_json::json!({"pairs":[{"activityAId":outgoing["id"],"activityBId":incoming["id"]}]}),
+    )
+    .await;
+    assert_eq!(link["errors"], serde_json::json!([]), "{link}");
+    let linked = stored_activities(&server, &cookie, &from).await;
+    let group = activity_by_id(&linked, &outgoing["id"])["sourceGroupId"].clone();
+    assert!(group.is_string(), "{linked:?}");
+
+    let mut update = serde_json::json!({"id":outgoing["id"],"accountId":from["id"],"activityType":"SPLIT","activityDate":"2026-04-01T12:00:00Z","currency":"EUR","asset":{"id":outgoing["assetId"]},"amount":"2","unlinkTransferPairId":incoming["id"],"unlinkTransferGroupId":group,"retype":true});
+    let review = api_post(
+        &server,
+        &cookie,
+        "activities/split-effects",
+        serde_json::json!([update.clone()]),
+    )
+    .await;
+    let reviewed: Vec<&str> = review[0]
+        .as_array()
+        .unwrap_or_else(|| panic!("{review}"))
+        .iter()
+        .map(|effect| effect["activityId"].as_str().unwrap())
+        .collect();
+    assert!(
+        reviewed.contains(&outgoing["id"].as_str().unwrap()),
+        "{review}"
+    );
+    assert!(
+        reviewed.contains(&incoming["id"].as_str().unwrap()),
+        "{review}"
+    );
+    update["splitReview"] = review[0].clone();
+    api_put(&server, &cookie, "activities", update).await;
+
+    let after_from = stored_activities(&server, &cookie, &from).await;
+    let edited = activity_by_id(&after_from, &outgoing["id"]);
+    assert_eq!(edited["activityType"], "SPLIT", "{edited}");
+    assert!(edited["sourceGroupId"].is_null(), "{edited}");
+    let after_to = stored_activities(&server, &cookie, &to).await;
+    let other = activity_by_id(&after_to, &incoming["id"]);
+    assert_eq!(other["activityType"], "TRANSFER_IN", "{other}");
+    assert!(other["sourceGroupId"].is_null(), "{other}");
+}
+
+#[tokio::test]
+async fn retyping_a_bond_buy_into_interest_keeps_the_stored_bond() {
+    let server = spawn_server(true, false).await;
+    let cookie = login(&server).await;
+    let account = create_eur_account(&server, &cookie, "Bond account").await;
+    // An equity with the same symbol: a symbol-only save would land on it.
+    let equity = api_post(&server,&cookie,"activities",serde_json::json!({"accountId":account["id"],"activityType":"BUY","activityDate":"2026-03-01T12:00:00Z","currency":"EUR","asset":{"symbol":"ZZBONDSAME","kind":"SECURITY","instrumentType":"EQUITY","quoteMode":"MANUAL"},"quantity":"1","unitPrice":"5"})).await;
+    let bond = api_post(&server,&cookie,"activities",serde_json::json!({"accountId":account["id"],"activityType":"BUY","activityDate":"2026-03-02T12:00:00Z","currency":"EUR","asset":{"symbol":"ZZBONDSAME","kind":"SECURITY","instrumentType":"BOND","quoteMode":"MANUAL"},"quantity":"2","unitPrice":"100"})).await;
+    assert_ne!(bond["assetId"], equity["assetId"], "{bond} {equity}");
+
+    // What the interest form sends for the kept symbol: the stored asset's id,
+    // kind and quote currency.
+    api_put(&server,&cookie,"activities",serde_json::json!({"id":bond["id"],"accountId":account["id"],"activityType":"INTEREST","activityDate":"2026-03-02T12:00:00Z","currency":"EUR","asset":{"id":bond["assetId"],"symbol":"ZZBONDSAME","instrumentType":"BOND","quoteCcy":"EUR"},"amount":"3","retype":true})).await;
+
+    let stored = stored_activities(&server, &cookie, &account).await;
+    let retyped = activity_by_id(&stored, &bond["id"]);
+    assert_eq!(retyped["activityType"], "INTEREST", "{retyped}");
+    assert_eq!(retyped["assetId"], bond["assetId"], "{retyped}");
+}
+
+#[tokio::test]
 async fn retyping_a_linked_manual_leg_replaces_its_legacy_type_override() {
     let server = spawn_server(true, false).await;
     let cookie = login(&server).await;

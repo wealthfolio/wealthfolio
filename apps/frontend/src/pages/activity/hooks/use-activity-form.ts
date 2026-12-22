@@ -141,6 +141,8 @@ export interface UseActivityFormParams {
   accounts: AccountSelectOption[];
   activity?: Partial<ActivityDetails>;
   selectedType: PickerActivityType | undefined;
+  /** The user picked the type in "Change type", even if it's the one shown. */
+  typeChosen?: boolean;
   onSuccess?: () => void;
 }
 
@@ -167,6 +169,7 @@ export function useActivityForm({
   accounts,
   activity,
   selectedType,
+  typeChosen = false,
   onSuccess,
 }: UseActivityFormParams): UseActivityFormReturn {
   const { t } = useTranslation();
@@ -204,6 +207,9 @@ export function useActivityForm({
     !!selectedType &&
     hasActivityForm(storedPickerType) &&
     storedPickerType !== selectedType;
+  // A chosen type replaces a legacy override even when it equals the stored
+  // type, which a plain edit could also send.
+  const retype = typeChanged || (isEditing && typeChosen && !!selectedType);
 
   // Compute default values only for selected type (lazy evaluation)
   const defaultValues = useMemo(() => {
@@ -556,13 +562,16 @@ export function useActivityForm({
               currentAssetId: dropsStoredAsset ? undefined : activity.assetId,
               clearAsset: dropsStoredAsset,
               unlinkTransferPairId,
-              retype: typeChanged,
+              // As in the standard save: the pair must still be the one opened.
+              unlinkTransferGroupId: unlinkTransferPairId ? activity.sourceGroupId : undefined,
+              retype,
               ...submitData,
             } as NewActivityFormValues & {
               id: string;
               currentAssetId?: string;
               clearAsset?: boolean;
               unlinkTransferPairId?: string;
+              unlinkTransferGroupId?: string;
               retype?: boolean;
             });
           } else {
@@ -633,9 +642,7 @@ export function useActivityForm({
             // The backend unlinks only if the pair still has this group when
             // it writes, not just when the counterpart was looked up.
             unlinkTransferGroupId: unlinkTransferPairId ? activity.sourceGroupId : undefined,
-            // A chosen type replaces a legacy override even when it equals the
-            // stored type, which a plain edit could also send.
-            retype: typeChanged,
+            retype,
             ...submitData,
           } as NewActivityFormValues & {
             id: string;
@@ -663,6 +670,7 @@ export function useActivityForm({
       activity,
       selectedType,
       typeChanged,
+      retype,
       t,
       addActivityMutation,
       updateActivityMutation,
