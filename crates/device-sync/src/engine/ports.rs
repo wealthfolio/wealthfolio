@@ -279,6 +279,18 @@ pub trait CredentialStore: Send + Sync {
         self.get_sync_state().await
     }
     async fn persist_device_config(&self, identity: &SyncIdentity, trust_state: &str);
+    /// Cloud API base URL (e.g. `https://api.wealthfolio.app`) for the realtime
+    /// WebSocket poke listener. Returns `None` in tests or builds without realtime.
+    fn realtime_api_base_url(&self) -> Option<String> {
+        None
+    }
+    /// Load the device's bound Ed25519 signing keypair for signing WebSocket
+    /// upgrade requests, if present.
+    fn load_realtime_signing_key(
+        &self,
+    ) -> Result<Option<crate::signing::DeviceSigningKeyPair>, String> {
+        Ok(None)
+    }
     fn encrypt_sync_payload(
         &self,
         plaintext_payload: &str,
