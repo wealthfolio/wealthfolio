@@ -3,7 +3,8 @@ import { topScreen } from "@/pages/layouts/mobile-stack/stack-model";
 import { useMobileStack } from "@/pages/layouts/mobile-stack/use-mobile-stack";
 import { useEffect, useState } from "react";
 
-// The popups of `@wealthfolio/ui`, which are in the page only while open.
+// The popups of `@wealthfolio/ui`. A select's stays in the page once it has been used, so
+// what tells is `data-open`.
 const POPUPS = [
   "sheet-overlay",
   "dialog-overlay",
@@ -15,7 +16,7 @@ const POPUPS = [
   "hover-card-content",
   "tooltip-content",
 ]
-  .map((slot) => `[data-slot="${slot}"]`)
+  .map((slot) => `[data-slot="${slot}"][data-open]`)
   .join();
 
 /**
@@ -39,7 +40,11 @@ export function useIsPopupOpen() {
     const observer = new MutationObserver(() => {
       frame ||= requestAnimationFrame(check);
     });
-    observer.observe(document.body, { childList: true, subtree: true });
+    observer.observe(document.body, {
+      childList: true,
+      subtree: true,
+      attributeFilter: ["data-open"],
+    });
     return () => {
       observer.disconnect();
       cancelAnimationFrame(frame);
