@@ -303,7 +303,7 @@ describe("mobile option premium", () => {
 
   async function openOption(
     user: ReturnType<typeof userEvent.setup>,
-    type: ActivityType.BUY | ActivityType.SELL = ActivityType.BUY,
+    type: ActivityType = ActivityType.BUY,
   ) {
     await user.click(
       screen.getByRole("radio", { name: type === ActivityType.BUY ? /^Buy\b/i : /^Sell\b/i }),
