@@ -8,8 +8,6 @@ and this project adheres to
 
 ### Added
 
-- `DividendEvent.currency`: the currency of `amount`, when the provider names
-  it.
 - The app can use a base-currency investment as the risk-free source.
   `PerformanceRisk.riskFreeAsset` identifies it, `riskFreeRate` reports its
   annualized return over the measured window, and `sharpeVolatility` reports the
@@ -20,6 +18,13 @@ and this project adheres to
   the `assets.getProfile` permission. Addons should use the returned
   `sharpeRatio` and `sortinoRatio`. Recomputing Sharpe for a security source
   requires an available `riskFreeRate` and a nonzero `sharpeVolatility`.
+
+## [3.14.1] - 2026-12-22
+
+### Added
+
+- `DividendEvent.currency`: the currency of `amount`, when the provider names
+  it.
 
 ### Fixed
 

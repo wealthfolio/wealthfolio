@@ -395,11 +395,12 @@ export function HistoryChart({
           animationDuration={300}
           animationEasing="ease-out"
           connectNulls={false}
-          type="monotone"
+          type="linear"
           dataKey="totalValue"
           // Browsers don't paint a gradient on a flat line, so only a line that crosses
           // zero gets one.
           stroke={allPositive ? color : allNegative ? negativeColor : `url(#${strokeGradientId})`}
+          strokeLinejoin="round"
           activeDot={(props: RechartsActiveDotProps & { payload?: HistoryChartData }) =>
             showMarkers && props.payload?.date && markerDateSet.has(props.payload.date) ? null : (
               <HistoryChartActiveDot
@@ -417,12 +418,13 @@ export function HistoryChart({
             animationDuration={300}
             animationEasing="ease-out"
             connectNulls={false}
-            type="monotone"
+            type="linear"
             dataKey="netContribution"
             stroke="var(--muted-foreground)"
             activeDot={false}
             fill="transparent"
             strokeDasharray="5 5"
+            strokeLinejoin="round"
             strokeOpacity={isChartHovered ? 0.8 : 0}
             style={{ pointerEvents: "none" }}
           />

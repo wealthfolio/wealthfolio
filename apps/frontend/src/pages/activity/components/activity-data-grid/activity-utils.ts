@@ -12,7 +12,7 @@ import { buildAssetResolutionInput, normalizeOptionalString } from "@/lib/asset-
 import { ActivityStatus, ActivityType, SUBTYPES_BY_ACTIVITY_TYPE } from "@/lib/constants";
 import { chargeLinesForCopy } from "@/lib/activity-charges";
 import type { Account } from "@/lib/types";
-import { normalizeDecimalString } from "@/lib/utils";
+import { currentMinute, normalizeDecimalString } from "@/lib/utils";
 import type {
   ActivityCreatePayload,
   ActivityUpdatePayload,
@@ -238,7 +238,8 @@ export function createDraftTransaction(
   return {
     id: generateTempActivityId(),
     activityType: ActivityType.BUY,
-    date: now,
+    // The date cell edits only hours and minutes, so start without seconds.
+    date: currentMinute().toISOString(),
     quantity: null,
     unitPrice: null,
     amount: null,

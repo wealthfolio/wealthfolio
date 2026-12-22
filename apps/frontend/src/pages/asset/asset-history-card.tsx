@@ -218,7 +218,7 @@ const AssetHistoryCard: React.FC<AssetHistoryProps> = ({
                     isHidden={isBalanceHidden}
                   />
                 </p>
-                <p className={`text-sm ${ganAmount > 0 ? "text-gain" : "text-loss"}`}>
+                <p className={`text-sm ${ganAmount < 0 ? "text-loss" : "text-gain"}`}>
                   <AmountDisplay value={ganAmount} currency={currency} isHidden={isBalanceHidden} />{" "}
                   (
                   {percentage == null ? (
@@ -295,6 +295,7 @@ const AssetHistoryCard: React.FC<AssetHistoryProps> = ({
         <CardContent className="relative flex-1 p-0">
           <HistoryChart
             data={chartData}
+            isLoss={ganAmount < 0}
             activityMarkers={activityMarkers}
             averageCost={showActivityMarkers && !isBalanceHidden ? averageCost : undefined}
             onActivityMarkerClick={(marker) => {
