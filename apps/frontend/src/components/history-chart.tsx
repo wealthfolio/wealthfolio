@@ -424,6 +424,7 @@ export function HistoryChart({
             activeDot={false}
             fill="transparent"
             strokeDasharray="5 5"
+            strokeLinejoin="round"
             strokeOpacity={isChartHovered ? 0.8 : 0}
             style={{ pointerEvents: "none" }}
           />

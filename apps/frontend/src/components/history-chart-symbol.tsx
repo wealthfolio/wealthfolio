@@ -52,15 +52,9 @@ export interface HistoryChartActivityMarker {
   markerTone?: HistoryChartMarkerTone;
 }
 
-interface SymbolTooltipProps<
-  TPayload = {
-    timestamp: string;
-    currency: string;
-    activities?: HistoryChartActivity[];
-  },
-> {
+interface SymbolTooltipProps {
   active?: boolean;
-  payload?: { value: number; payload: TPayload }[];
+  payload?: { value: number; payload: PlotPoint }[];
 }
 
 export default function HistoryChart({
@@ -85,29 +79,36 @@ export default function HistoryChart({
   const fillId = `symbolFill-${useId()}`;
   const [hoveredMarker, setHoveredMarker] = useState(false);
   const plotData = useMemo(() => {
+    const markerTimes = new Set(activityMarkers.map((marker) => pointTime(marker.point)));
     const points: PlotPoint[] = [];
     let position = 0;
     data.forEach((point) => {
       const time = pointTime(point);
       const previous = points.at(-1);
-      if (previous) {
-        const gap = time - previous.time;
-        position += plotGap(gap);
-        // Across missing history, hold the last price until the day before this one, as
-        // valuations carry it forward; the tooltip there shows that price and its date.
-        if (gap > CLOSED_MARKET_GAP_MS) {
-          points.push({
-            ...previous,
-            activities: undefined,
-            position: position - DAY_MS,
-            held: true,
-          });
-        }
+      const gap = previous ? time - previous.time : 0;
+      if (previous) position += plotGap(gap);
+      const current: PlotPoint = { ...point, time, position };
+      // Across missing history, hold the last price until the day before this one, as
+      // valuations carry it forward; the tooltip there shows that price and its date.
+      // On a long range that day is under a pixel, so next to a marker the pointer is
+      // meant for the marker's price.
+      if (previous && gap > CLOSED_MARKET_GAP_MS) {
+        points.push({
+          ...previous,
+          activities: undefined,
+          position: position - DAY_MS,
+          held: true,
+          pointsTo: markerTimes.has(time) ? current : undefined,
+        });
       }
-      points.push({ ...point, time, position });
+      points.push(current);
     });
     return points;
-  }, [data]);
+  }, [data, activityMarkers]);
+  const pointByPosition = useMemo(
+    () => new Map(plotData.map((point) => [point.position, point])),
+    [plotData],
+  );
   const positionByTime = useMemo(
     () =>
       new Map(plotData.filter(({ held }) => !held).map(({ time, position }) => [time, position])),
@@ -122,16 +123,17 @@ export default function HistoryChart({
     return markers;
   }, [activityMarkers, positionByTime]);
   const color = isLoss ? "var(--loss)" : "var(--gain)";
-  // Room for the markers' half that would fall outside the chart at its edges.
+  // Room for the markers' half that would fall outside the chart at its edges; axis
+  // padding rather than a margin, so the pointer still reaches it.
   const markerInset = activityMarkers.length > 0 ? MARKER_RADIUS : 0;
+  const markerAt = (label: MouseHandlerDataParam["activeLabel"]) => {
+    if (label == null) return undefined;
+    const point = pointByPosition.get(Number(label));
+    return markerByPosition.get((point?.pointsTo ?? point)?.position ?? Number.NaN);
+  };
 
   const handleChartMove = (chartState: MouseHandlerDataParam) => {
-    if (!onActivityMarkerClick || chartState.activeLabel == null) {
-      setHoveredMarker(false);
-      return;
-    }
-
-    setHoveredMarker(markerByPosition.has(Number(chartState.activeLabel)));
+    setHoveredMarker(Boolean(onActivityMarkerClick && markerAt(chartState.activeLabel)));
   };
 
   return (
@@ -144,18 +146,12 @@ export default function HistoryChart({
             style={{
               cursor: onActivityMarkerClick && hoveredMarker ? "pointer" : undefined,
             }}
-            margin={{
-              top: markerInset,
-              right: markerInset,
-              left: markerInset,
-              bottom: 0,
-            }}
+            margin={{ top: 0, right: 0, left: 0, bottom: 0 }}
             onMouseMove={handleChartMove}
             onMouseLeave={() => setHoveredMarker(false)}
             onClick={(chartState) => {
-              if (!onActivityMarkerClick || chartState?.activeLabel == null) return;
-              const marker = markerByPosition.get(Number(chartState.activeLabel));
-              if (marker) {
+              const marker = markerAt(chartState?.activeLabel);
+              if (onActivityMarkerClick && marker) {
                 onActivityMarkerClick(marker);
               }
             }}
@@ -171,12 +167,21 @@ export default function HistoryChart({
               // Callers overlay IntervalSelector (z-30) on the chart's bottom edge.
               wrapperStyle={{ pointerEvents: "none", zIndex: 40 }}
             />
-            {interval !== "ALL" && interval !== "1Y" ? (
-              <YAxis hide={true} type="number" domain={["auto", "auto"]} />
-            ) : null}
+            <YAxis
+              hide={true}
+              type="number"
+              padding={{ top: markerInset, bottom: markerInset }}
+              {...(interval !== "ALL" && interval !== "1Y" ? { domain: ["auto", "auto"] } : {})}
+            />
             {/* A time axis, without the days markets are closed (see plotGap): prices can be
                 monthly for years and then daily, and must not be spread evenly by count. */}
-            <XAxis hide dataKey="position" type="number" domain={["dataMin", "dataMax"]} />
+            <XAxis
+              hide
+              dataKey="position"
+              type="number"
+              domain={["dataMin", "dataMax"]}
+              padding={{ left: markerInset, right: markerInset }}
+            />
             <Area
               animationDuration={300}
               animationEasing="ease-out"
@@ -233,12 +238,19 @@ function pointTime(point: Pick<HistoryChartData, "timestamp">) {
 }
 
 const DAY_MS = 24 * 60 * 60 * 1000;
-// Up to four days between prices is markets being closed (a weekend, a holiday, a long
-// weekend); the half day covers prices stamped at different times of day.
-const CLOSED_MARKET_GAP_MS = 4.5 * DAY_MS;
+// Up to five days between prices is markets being closed (a weekend, a holiday, a long
+// weekend, Easter); the half day covers prices stamped at different times of day.
+const CLOSED_MARKET_GAP_MS = 5.5 * DAY_MS;
 const MARKER_RADIUS = 10;
 
-type PlotPoint = HistoryChartData & { time: number; position: number; held?: boolean };
+interface PlotPoint extends HistoryChartData {
+  time: number;
+  position: number;
+  /** A held price, repeated the day before the next one. */
+  held?: boolean;
+  /** For a held price just before a marker: that marker's price. */
+  pointsTo?: PlotPoint;
+}
 
 /**
  * The width a gap between two prices takes on the chart. Days markets are closed take one
@@ -257,13 +269,13 @@ function SymbolToolTip({ active, payload }: SymbolTooltipProps) {
   if (!active || !payload?.length) {
     return null;
   }
-  const data = payload[0].payload;
+  const data = payload[0].payload.pointsTo ?? payload[0].payload;
   return (
     <div className="bg-popover pointer-events-none grid grid-cols-1 gap-1.5 rounded-md border p-2 shadow-md">
       <p className="text-muted-foreground text-xs">{formatDate(data.timestamp, dateFormatting)}</p>
 
       <p className="text-base font-bold">
-        {amountFormatting.formatPrice(payload[0].value, data.currency, false)}
+        {amountFormatting.formatPrice(data.totalValue, data.currency, false)}
       </p>
 
       {data.activities && data.activities.length > 0 && (

@@ -1,4 +1,4 @@
-import { fireEvent, render } from "@testing-library/react";
+import { act, fireEvent, render } from "@testing-library/react";
 import { FormattingProvider } from "@wealthfolio/ui";
 import { cloneElement, isValidElement, type ReactNode } from "react";
 import { describe, expect, it, vi } from "vitest";
@@ -84,6 +84,74 @@ describe("HistoryChart (asset)", () => {
 
     fireEvent.click(chart, { clientX: 588, clientY: 150 });
     expect(onActivityMarkerClick).toHaveBeenCalledWith(marker(data[1]));
+  });
+
+  it("opens a marker from either side, after a long gap and at the chart's edges", async () => {
+    // Five prices over five years: a day is under a pixel, so each price after a gap sits
+    // right next to its held price.
+    const data = [
+      point("2021-03-01T00:00:00Z", 10),
+      point("2022-06-15T00:00:00Z", 12),
+      point("2023-11-20T00:00:00Z", 11),
+      point("2025-04-02T00:00:00Z", 15),
+      point("2026-12-01T00:00:00Z", 14),
+    ];
+    const opened: string[] = [];
+    const { container } = render(
+      <FormattingProvider locale="en-US" timezone="UTC">
+        <HistoryChart
+          data={data}
+          activityMarkers={data.map(marker)}
+          onActivityMarkerClick={(m) => opened.push(m.id)}
+        />
+      </FormattingProvider>,
+    );
+
+    const chart = container.querySelector(".recharts-wrapper")!;
+    for (const [index, x] of markerXs(container).entries()) {
+      for (const offset of [-8, 0, 8]) {
+        opened.length = 0;
+        await act(async () => {
+          fireEvent.mouseMove(chart, { clientX: x + offset, clientY: 150 });
+          await new Promise((resolve) => setTimeout(resolve, 20));
+        });
+        fireEvent.click(chart, { clientX: x + offset, clientY: 150 });
+        expect([index, offset, opened[0]]).toEqual([index, offset, data[index].timestamp]);
+      }
+    }
+  });
+
+  it("keeps a marker at the lowest price inside the chart", () => {
+    const data = [point("2026-12-01T00:00:00Z", 100), point("2026-12-02T00:00:00Z", 90)];
+    const { container } = render(
+      <FormattingProvider locale="en-US" timezone="UTC">
+        <HistoryChart data={data} interval="3M" activityMarkers={[marker(data[1])]} />
+      </FormattingProvider>,
+    );
+
+    const y = Number(
+      /translate\([-\d.]+,\s*([-\d.]+)/.exec(
+        container.querySelector("g[transform^='translate(']")?.getAttribute("transform") ?? "",
+      )?.[1],
+    );
+    expect(y).toBeCloseTo(290, 0);
+  });
+
+  it("gives Easter one day's width", () => {
+    // Maundy Thursday, then Tuesday after Easter Monday, then Wednesday.
+    const data = [
+      point("2027-03-25T00:00:00Z", 100),
+      point("2027-03-30T00:00:00Z", 110),
+      point("2027-03-31T00:00:00Z", 105),
+    ];
+
+    const { container } = render(
+      <FormattingProvider locale="en-US" timezone="UTC">
+        <HistoryChart data={data} />
+      </FormattingProvider>,
+    );
+
+    expect(vertices(areaPath(container)).map(([x]) => x)).toEqual([0, 300, 600]);
   });
 
   it("gives a weekend one day's width and draws straight lines", () => {
