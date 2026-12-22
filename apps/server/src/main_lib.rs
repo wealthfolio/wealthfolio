@@ -198,9 +198,34 @@ impl AppState {
     }
 }
 
+fn build_tracing_filter(raw_env: Option<&str>) -> EnvFilter {
+    let filter = raw_env
+        .and_then(|value| EnvFilter::try_new(value).ok())
+        .unwrap_or_else(|| EnvFilter::new("info"));
+    // `tungstenite` logs the raw WebSocket HTTP upgrade request (including
+    // `Authorization: Bearer ...`) at `trace` level. Cap it at `debug` whenever
+    // trace logging is enabled so tokens can never leak into server logs.
+    if filter.max_level_hint() == Some(tracing_subscriber::filter::LevelFilter::TRACE) {
+        filter
+            .add_directive(
+                "tungstenite=debug"
+                    .parse()
+                    .expect("static tungstenite log directive must be valid"),
+            )
+            .add_directive(
+                "tokio_tungstenite=debug"
+                    .parse()
+                    .expect("static tokio_tungstenite log directive must be valid"),
+            )
+    } else {
+        filter
+    }
+}
+
 pub fn init_tracing() {
     let log_format = std::env::var("WF_LOG_FORMAT").unwrap_or_else(|_| "text".to_string());
-    let filter = EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info"));
+    let raw_env = std::env::var(EnvFilter::DEFAULT_ENV).ok();
+    let filter = build_tracing_filter(raw_env.as_deref());
     let registry = tracing_subscriber::registry().with(filter);
 
     if log_format.eq_ignore_ascii_case("json") {
@@ -1357,5 +1382,21 @@ mod runtime_setting_tests {
             axum::http::StatusCode::INTERNAL_SERVER_ERROR
         );
         assert!(setting.is_poisoned());
+    }
+
+    #[test]
+    fn tracing_filter_caps_tungstenite_at_debug_when_trace_enabled() {
+        let trace_filter = build_tracing_filter(Some("trace")).to_string();
+        assert!(
+            trace_filter.contains("tungstenite=debug"),
+            "trace filter must cap tungstenite at debug: {trace_filter}"
+        );
+        assert!(
+            trace_filter.contains("tokio_tungstenite=debug"),
+            "trace filter must cap tokio_tungstenite at debug: {trace_filter}"
+        );
+
+        let default_filter = build_tracing_filter(None).to_string();
+        assert_eq!(default_filter, "info");
     }
 }

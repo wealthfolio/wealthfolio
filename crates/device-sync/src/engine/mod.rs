@@ -1615,6 +1615,71 @@ async fn wait_for_wake_debounce(runtime: &DeviceSyncRuntimeState) {
     .await;
 }
 
+async fn should_allow_remote_wakes<P>(ports: &P, not_ready_delay_ms: u64) -> bool
+where
+    P: ReplayStore + Send + Sync,
+{
+    if not_ready_delay_ms > 0 {
+        return false;
+    }
+    let Ok(engine_status) = ports.get_engine_status().await else {
+        return true;
+    };
+    !matches!(
+        engine_status.last_cycle_status.as_deref(),
+        Some(
+            "update_required"
+                | "replay_blocked"
+                | "subscription_required"
+                | "subscription_check_error"
+                | "key_version_mismatch"
+                | "not_ready"
+                | "config_error"
+                | "clock_skew"
+                | "device_signature_error"
+                | "stale_cursor"
+        )
+    )
+}
+
+async fn wait_for_next_cycle(
+    runtime: &DeviceSyncRuntimeState,
+    delay_ms: u64,
+    disconnected_delay_ms: u64,
+    allow_remote_wake: bool,
+) -> bool {
+    let sleep_started = tokio::time::Instant::now();
+    let sleep = tokio::time::sleep(Duration::from_millis(delay_ms));
+    tokio::pin!(sleep);
+    let mut rt_rx = runtime.subscribe_realtime_connected();
+    let mut was_connected = *rt_rx.borrow_and_update();
+
+    loop {
+        tokio::select! {
+            _ = &mut sleep => return false,
+            _ = runtime.wait_for_sync_work() => return true,
+            _ = runtime.wait_for_remote_sync_work(), if allow_remote_wake => return true,
+            changed = rt_rx.changed() => {
+                if changed.is_err() {
+                    return false;
+                }
+                let now_connected = *rt_rx.borrow_and_update();
+                if was_connected && !now_connected {
+                    // Realtime dropped while sleeping on the extended connected cadence:
+                    // tighten the remaining sleep to the disconnected fallback without
+                    // firing an immediate cycle (and without shortening explicit backoffs).
+                    let fallback_deadline =
+                        sleep_started + Duration::from_millis(disconnected_delay_ms);
+                    if fallback_deadline < sleep.deadline() {
+                        sleep.as_mut().reset(fallback_deadline);
+                    }
+                }
+                was_connected = now_connected;
+            }
+        }
+    }
+}
+
 async fn wait_for_wake_debounce_with_limits(
     runtime: &DeviceSyncRuntimeState,
     quiet_for: Duration,
@@ -1630,6 +1695,9 @@ async fn wait_for_wake_debounce_with_limits(
             _ = &mut max_sleep => break,
             _ = &mut quiet_sleep => break,
             _ = runtime.wait_for_sync_work() => {
+                quiet_sleep.as_mut().reset(tokio::time::Instant::now() + quiet_for);
+            }
+            _ = runtime.wait_for_remote_sync_work() => {
                 quiet_sleep.as_mut().reset(tokio::time::Instant::now() + quiet_for);
             }
         }
@@ -1714,20 +1782,22 @@ where
         prune_sync_outbox_if_due(ports.as_ref(), &mut next_prune_at).await;
 
         let jitter_ms = compute_jitter_ms();
-        let mut delay_ms = compute_cycle_delay_ms_with_realtime(
-            ports.as_ref(),
-            jitter_ms,
-            runtime.is_realtime_connected(),
-        )
-        .await;
+        let connected = runtime.is_realtime_connected();
+        let mut delay_ms =
+            compute_cycle_delay_ms_with_realtime(ports.as_ref(), jitter_ms, connected).await;
+        let mut disconnected_delay_ms = if connected {
+            compute_cycle_delay_ms_with_realtime(ports.as_ref(), jitter_ms, false).await
+        } else {
+            delay_ms
+        };
         let not_ready_delay_ms = not_ready_backoff_ms(consecutive_not_ready);
         if not_ready_delay_ms > 0 {
             delay_ms = delay_ms.max(not_ready_delay_ms);
+            disconnected_delay_ms = disconnected_delay_ms.max(not_ready_delay_ms);
         }
-        let woke_for_work = tokio::select! {
-            _ = tokio::time::sleep(Duration::from_millis(delay_ms)) => false,
-            _ = runtime.wait_for_sync_work() => true,
-        };
+        let allow_remote_wake = should_allow_remote_wakes(ports.as_ref(), not_ready_delay_ms).await;
+        let woke_for_work =
+            wait_for_next_cycle(&runtime, delay_ms, disconnected_delay_ms, allow_remote_wake).await;
         if woke_for_work {
             wait_for_wake_debounce(&runtime).await;
         }
@@ -5745,5 +5815,90 @@ mod tests {
         assert_eq!(disconnected_ms, DEVICE_SYNC_PERIODIC_INTERVAL_SECS * 1000);
         assert_eq!(connected_ms, DEVICE_SYNC_REALTIME_SAFETY_POLL_SECS * 1000);
         assert!(connected_ms > disconnected_ms);
+    }
+
+    #[tokio::test]
+    async fn remote_wakes_respect_update_required_and_backoff_holds_while_local_wakes_interrupt() {
+        let identity = SyncIdentity {
+            device_id: Some("019cb093-06a8-7534-8677-546317b17957".to_string()),
+            root_key: Some("root-key".to_string()),
+            key_version: Some(1),
+        };
+        for blocked_status in [
+            "update_required",
+            "replay_blocked",
+            "key_version_mismatch",
+            "not_ready",
+            "clock_skew",
+            "device_signature_error",
+        ] {
+            let ports = TestPorts::new(Some(identity.clone()), Ok(SyncState::Ready));
+            ports
+                .cycle_outcomes
+                .lock()
+                .await
+                .push(blocked_status.to_string());
+            assert!(
+                !should_allow_remote_wakes(&ports, 0).await,
+                "{blocked_status} must suppress remote pokes"
+            );
+        }
+        for allowed_status in ["ok", "wait_snapshot", "generation_mismatch"] {
+            let ports = TestPorts::new(Some(identity.clone()), Ok(SyncState::Ready));
+            ports
+                .cycle_outcomes
+                .lock()
+                .await
+                .push(allowed_status.to_string());
+            assert!(
+                should_allow_remote_wakes(&ports, 0).await,
+                "{allowed_status} should allow remote pokes"
+            );
+        }
+
+        // Verify wait_for_next_cycle ignores remote wakes when disallowed, but local wakes interrupt.
+        let runtime = Arc::new(DeviceSyncRuntimeState::new());
+        let rt_wait = Arc::clone(&runtime);
+        let handle =
+            tokio::spawn(async move { wait_for_next_cycle(&rt_wait, 10_000, 10_000, false).await });
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        runtime.notify_remote_sync_work_available();
+        tokio::time::sleep(Duration::from_millis(40)).await;
+        assert!(
+            !handle.is_finished(),
+            "remote poke must not interrupt update_required/backoff hold"
+        );
+        runtime.notify_sync_work_available();
+        let woke = tokio::time::timeout(Duration::from_secs(1), handle)
+            .await
+            .expect("local edit wake must interrupt hold")
+            .unwrap();
+        assert!(woke);
+    }
+
+    #[tokio::test]
+    async fn realtime_disconnect_tightens_connected_sleep_to_fallback_without_immediate_wake() {
+        let runtime = Arc::new(DeviceSyncRuntimeState::new());
+        runtime.set_realtime_connected(true);
+
+        let started = std::time::Instant::now();
+        let rt_wait = Arc::clone(&runtime);
+        let handle = tokio::spawn(async move {
+            // Simulate 10s connected sleep with 120ms disconnected fallback.
+            wait_for_next_cycle(&rt_wait, 10_000, 120, true).await
+        });
+
+        tokio::time::sleep(Duration::from_millis(30)).await;
+        runtime.set_realtime_connected(false);
+
+        let woke = tokio::time::timeout(Duration::from_secs(1), handle)
+            .await
+            .expect("disconnect must shorten connected sleep to fallback deadline")
+            .unwrap();
+        assert!(!woke, "disconnect must tighten sleep, not trigger a wake");
+        assert!(
+            started.elapsed() >= Duration::from_millis(100),
+            "must wait until fallback deadline instead of firing immediately"
+        );
     }
 }

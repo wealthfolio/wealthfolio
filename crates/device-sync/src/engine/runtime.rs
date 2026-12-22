@@ -2,8 +2,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
-use tokio::sync::Mutex;
-use tokio::sync::Notify;
+use tokio::sync::{watch, Mutex, Notify};
 use tokio::task::JoinHandle;
 
 use super::{
@@ -62,8 +61,9 @@ struct BackgroundTasks {
 pub struct DeviceSyncRuntimeState {
     pub(super) cycle_mutex: Mutex<()>,
     tasks: Mutex<BackgroundTasks>,
-    realtime_connected: AtomicBool,
+    realtime_connected_tx: watch::Sender<bool>,
     wake_handle: DeviceSyncWakeHandle,
+    remote_wake_handle: DeviceSyncWakeHandle,
     pub snapshot_upload_cancelled: AtomicBool,
     busy: AtomicBool,
     legacy_signing_bind_attempted: AtomicBool,
@@ -80,11 +80,13 @@ impl DeviceSyncRuntimeState {
     }
 
     pub fn with_wake_handle(wake_handle: DeviceSyncWakeHandle) -> Self {
+        let (realtime_connected_tx, _rx) = watch::channel(false);
         Self {
             cycle_mutex: Mutex::new(()),
             tasks: Mutex::new(BackgroundTasks::default()),
-            realtime_connected: AtomicBool::new(false),
+            realtime_connected_tx,
             wake_handle,
+            remote_wake_handle: DeviceSyncWakeHandle::new(),
             snapshot_upload_cancelled: AtomicBool::new(false),
             busy: AtomicBool::new(false),
             legacy_signing_bind_attempted: AtomicBool::new(false),
@@ -103,11 +105,22 @@ impl DeviceSyncRuntimeState {
 
     /// True while the realtime WebSocket poke connection is established.
     pub fn is_realtime_connected(&self) -> bool {
-        self.realtime_connected.load(Ordering::Acquire)
+        *self.realtime_connected_tx.borrow()
     }
 
     pub(super) fn set_realtime_connected(&self, connected: bool) {
-        self.realtime_connected.store(connected, Ordering::Release);
+        self.realtime_connected_tx.send_if_modified(|current| {
+            if *current == connected {
+                false
+            } else {
+                *current = connected;
+                true
+            }
+        });
+    }
+
+    pub(super) fn subscribe_realtime_connected(&self) -> watch::Receiver<bool> {
+        self.realtime_connected_tx.subscribe()
     }
 
     /// True after this runtime session has already attempted automatic legacy
@@ -209,6 +222,18 @@ impl DeviceSyncRuntimeState {
 
     pub(crate) async fn wait_for_sync_work(&self) {
         self.wake_handle.wait_for_work().await;
+    }
+
+    /// Wake the background sync worker for a remote signal (WebSocket poke or
+    /// reconnect catch-up). Unlike `notify_sync_work_available()`, remote wakes
+    /// do not interrupt local backoff/hold timers such as `update_required` or
+    /// `not_ready` backoff.
+    pub fn notify_remote_sync_work_available(&self) {
+        self.remote_wake_handle.notify_work_available();
+    }
+
+    pub(crate) async fn wait_for_remote_sync_work(&self) {
+        self.remote_wake_handle.wait_for_work().await;
     }
 
     pub async fn ensure_background_started<P>(self: &Arc<Self>, ports: Arc<P>)

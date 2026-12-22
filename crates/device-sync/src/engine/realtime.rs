@@ -19,6 +19,7 @@ use std::time::{Duration, Instant};
 
 use futures::{SinkExt, StreamExt};
 use log::{debug, info, warn};
+use rand::RngExt;
 use serde::Deserialize;
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 use tokio_tungstenite::tungstenite::http::header::AUTHORIZATION;
@@ -237,12 +238,12 @@ fn compute_backoff_with_jitter(attempt: u32, base: Duration, max: Duration) -> D
     let base_ms = base.as_millis().min(u64::MAX as u128) as u64;
     let max_ms = max.as_millis().min(u64::MAX as u128) as u64;
     let exp_ms = base_ms.saturating_mul(factor).min(max_ms);
-    let jitter_window = (exp_ms / 4).max(1);
-    let jitter_ms = chrono::Utc::now().timestamp_millis().unsigned_abs() % jitter_window;
+    let jitter_window = exp_ms.max(1);
+    let jitter_ms = rand::rng().random_range(0..jitter_window);
     Duration::from_millis(
         exp_ms
             .saturating_add(jitter_ms)
-            .min(max_ms.saturating_add(jitter_window)),
+            .min(max_ms.saturating_add(max_ms / 2)),
     )
 }
 
@@ -324,7 +325,8 @@ async fn run_realtime_loop_inner<P>(
     };
 
     let mut consecutive_failures: u32 = 0;
-    let mut has_connected_once = false;
+    let mut woke_for_auth_rejection = false;
+    let mut logged_connect_failure = false;
 
     loop {
         match ports.has_cloud_session() {
@@ -399,13 +401,22 @@ async fn run_realtime_loop_inner<P>(
             Ok(Err(WsError::Http(resp))) => {
                 let status = resp.status();
                 let (exit, should_wake) = classify_http_rejection(status, resp.headers());
-                debug!(
-                    "[DeviceSync] Realtime WS handshake rejected status={} wake={}",
-                    status.as_u16(),
-                    should_wake
-                );
-                if should_wake {
-                    runtime.notify_sync_work_available();
+                if !logged_connect_failure {
+                    info!(
+                        "[DeviceSync] Realtime WebSocket unavailable (status={}); continuing with periodic polling",
+                        status.as_u16()
+                    );
+                    logged_connect_failure = true;
+                } else {
+                    debug!(
+                        "[DeviceSync] Realtime WS handshake rejected status={} wake={}",
+                        status.as_u16(),
+                        should_wake
+                    );
+                }
+                if should_wake && !woke_for_auth_rejection {
+                    woke_for_auth_rejection = true;
+                    runtime.notify_remote_sync_work_available();
                 }
                 let delay = match exit {
                     SessionExit::LongBackoff => config.long_backoff,
@@ -424,7 +435,14 @@ async fn run_realtime_loop_inner<P>(
                 continue;
             }
             Ok(Err(err)) => {
-                debug!("[DeviceSync] Realtime WS connect failed: {err}");
+                if !logged_connect_failure {
+                    info!(
+                        "[DeviceSync] Realtime WebSocket unavailable ({err}); continuing with periodic polling"
+                    );
+                    logged_connect_failure = true;
+                } else {
+                    debug!("[DeviceSync] Realtime WS connect failed: {err}");
+                }
                 let delay = compute_backoff_with_jitter(
                     consecutive_failures,
                     config.base_backoff,
@@ -435,7 +453,14 @@ async fn run_realtime_loop_inner<P>(
                 continue;
             }
             Err(_) => {
-                debug!("[DeviceSync] Realtime WS connect timed out");
+                if !logged_connect_failure {
+                    info!(
+                        "[DeviceSync] Realtime WebSocket connect timed out; continuing with periodic polling"
+                    );
+                    logged_connect_failure = true;
+                } else {
+                    debug!("[DeviceSync] Realtime WS connect timed out");
+                }
                 let delay = compute_backoff_with_jitter(
                     consecutive_failures,
                     config.base_backoff,
@@ -449,14 +474,14 @@ async fn run_realtime_loop_inner<P>(
 
         let connected_at = Instant::now();
         let _connected_guard = ConnectedGuard::enter(&runtime);
+        woke_for_auth_rejection = false;
+        logged_connect_failure = false;
         info!("[DeviceSync] Realtime WebSocket connected");
 
-        // On reconnect after a prior disconnect, trigger one catch-up cycle in
-        // case edits landed while the socket was offline.
-        if has_connected_once {
-            runtime.notify_sync_work_available();
-        }
-        has_connected_once = true;
+        // Trigger a remote catch-up wake on connect (including first connect)
+        // so edits landing between startup pull and socket open aren't delayed.
+        // Uses remote wake so explicit engine backoffs/holds are never cancelled.
+        runtime.notify_remote_sync_work_available();
 
         let exit = drive_connected_session(ws_stream, &runtime, config).await;
         drop(_connected_guard);
@@ -545,7 +570,7 @@ where
                                 "[DeviceSync] Realtime poke received head_seq={} generation={}",
                                 poke.head_seq, poke.generation
                             );
-                            runtime.notify_sync_work_available();
+                            runtime.notify_remote_sync_work_available();
                         } else {
                             debug!("[DeviceSync] Ignoring unrecognized realtime text frame");
                         }
@@ -1042,6 +1067,11 @@ mod tests {
         verify_ed25519_signature(&expected_pubkey, &base, sig_b64)
             .expect("WS upgrade Ed25519 signature must verify");
 
+        // Initial connect triggers a remote catch-up wake.
+        tokio::time::timeout(Duration::from_secs(1), runtime.wait_for_remote_sync_work())
+            .await
+            .expect("initial connect must schedule a remote catch-up wake");
+
         // Verify keepalive "ping" reaches server and gets "pong" without disconnecting.
         let ping_text = tokio::time::timeout(Duration::from_secs(1), ping_rx.recv())
             .await
@@ -1050,8 +1080,8 @@ mod tests {
         assert_eq!(ping_text, REALTIME_PING_TEXT);
         assert!(runtime.is_realtime_connected());
 
-        // Send a valid poke frame and confirm runtime wakes immediately.
-        let wake_wait = runtime.wait_for_sync_work();
+        // Send a valid poke frame and confirm runtime wakes via the remote wake channel.
+        let wake_wait = runtime.wait_for_remote_sync_work();
         tokio::pin!(wake_wait);
         send_cmd_tx
             .send(Message::Text(
@@ -1062,7 +1092,7 @@ mod tests {
             .await
             .expect("poke must wake sync engine");
 
-        // Close with 4003 (device_revoked): must disconnect, wake engine once, and back off cleanly.
+        // Close with 4003 (device_revoked): must disconnect, wake engine immediately, and back off cleanly.
         let revoke_wake = runtime.wait_for_sync_work();
         tokio::pin!(revoke_wake);
         send_cmd_tx
@@ -1123,6 +1153,11 @@ mod tests {
             run_realtime_loop_with_config(rt_clone, ports, fast_config(), cancel_rx).await;
         });
 
+        // Drain initial connect catch-up wake.
+        tokio::time::timeout(Duration::from_secs(1), runtime.wait_for_remote_sync_work())
+            .await
+            .expect("initial connect must wake sync engine");
+
         // Reconnect after pong timeout should both establish a 2nd connection and wake sync engine.
         tokio::time::timeout(Duration::from_secs(2), async {
             while connections.load(Ordering::SeqCst) < 2 {
@@ -1132,7 +1167,7 @@ mod tests {
         .await
         .expect("client must reconnect after pong timeout");
 
-        tokio::time::timeout(Duration::from_secs(1), runtime.wait_for_sync_work())
+        tokio::time::timeout(Duration::from_secs(1), runtime.wait_for_remote_sync_work())
             .await
             .expect("reconnect must wake sync engine for catch-up");
 
@@ -1144,6 +1179,75 @@ mod tests {
             .expect("realtime task must exit when cancel_tx drops")
             .expect("realtime task must exit cleanly");
         assert!(!runtime.is_realtime_connected());
+        server.abort();
+    }
+
+    #[tokio::test]
+    async fn repeated_403_rejections_wake_engine_only_once() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let attempts = Arc::new(AtomicUsize::new(0));
+        let attempts_srv = Arc::clone(&attempts);
+
+        let server = tokio::spawn(async move {
+            for _ in 0..3 {
+                let Ok((mut tcp, _)) = listener.accept().await else {
+                    break;
+                };
+                attempts_srv.fetch_add(1, Ordering::SeqCst);
+                let mut buf = [0u8; 1024];
+                let _ = tcp.read(&mut buf).await;
+                let _ = tcp
+                    .write_all(b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\n\r\n")
+                    .await;
+            }
+        });
+
+        let runtime = Arc::new(DeviceSyncRuntimeState::new());
+        let ports = Arc::new(RealtimeTestPorts {
+            base_url: Some(format!("http://{addr}")),
+            device_id: "019b606a-e90b-76a3-94ef-f719b67faa90".to_string(),
+            token: "tok".to_string(),
+            signing_key: None,
+            has_session: Arc::new(std::sync::atomic::AtomicBool::new(true)),
+        });
+
+        let mut cfg = fast_config();
+        cfg.long_backoff = Duration::from_millis(40);
+        let rt_clone = Arc::clone(&runtime);
+        let (cancel_tx, cancel_rx) = tokio::sync::oneshot::channel();
+        let handle = tokio::spawn(async move {
+            run_realtime_loop_with_config(rt_clone, ports, cfg, cancel_rx).await;
+        });
+
+        // First 403 rejection wakes once.
+        tokio::time::timeout(Duration::from_secs(1), runtime.wait_for_remote_sync_work())
+            .await
+            .expect("first 403 must wake once");
+
+        // Wait for at least 3 failed attempts; no second wake may fire.
+        tokio::time::timeout(Duration::from_secs(2), async {
+            while attempts.load(Ordering::SeqCst) < 3 {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("server should observe repeated 403 retries");
+
+        assert!(
+            tokio::time::timeout(
+                Duration::from_millis(80),
+                runtime.wait_for_remote_sync_work()
+            )
+            .await
+            .is_err(),
+            "repeated 403 rejections must not keep waking the engine"
+        );
+
+        drop(cancel_tx);
+        let _ = handle.await;
         server.abort();
     }
 
