@@ -58,6 +58,7 @@ use wealthfolio_spending::cash_activities::model::CashFlowBucket;
 // ponytail: coarse raw-date seeks; index a stored UTC key if normalized sorting becomes slow.
 const ACTIVITY_INSTANT_SQL: &str = r#"
     CASE WHEN length(activities.activity_date) = 10
+        AND substr(activities.activity_date, 1, 1) NOT IN ('+', '-')
         THEN activities.activity_date || 'T00:00:00.000000000Z'
         ELSE strftime('%Y-%m-%dT%H:%M',
             substr(activities.activity_date, 1, 10) || 'T' ||
@@ -5016,6 +5017,7 @@ mod tests {
             ("nul", "2026-08-29 4:5:6\0junk"),
             ("signed-negative", "-001-01-01"),
             ("signed-next", "+10001-01-01"),
+            ("signed-next-short", "+10001-1-1"),
             ("invalid-dot", "2026-08-29 4:5:6."),
             ("invalid-width", "2026-08-29 004:05:06"),
             ("invalid-trailing", "2026-08-29 4:5:6 "),
@@ -5051,12 +5053,6 @@ mod tests {
             } else {
                 assert!(parse_db_datetime(date).is_some(), "{id}");
             }
-            let key = activities::table
-                .find(id)
-                .select(sql::<Nullable<Text>>(ACTIVITY_INSTANT_SQL))
-                .first::<Option<String>>(&mut conn)
-                .expect("normalized key");
-            assert_eq!(key.is_some(), id == "signed-negative", "{id}");
         }
         assert_eq!(
             parse_db_datetime("2026-08-29 4:5:6.123456789123"),
@@ -5073,10 +5069,6 @@ mod tests {
             let mut query = activities::table
                 .filter(activities::account_id.eq("legacy"))
                 .into_boxed();
-            if from.is_some_and(|date| date.year() > 9999) {
-                // The signed negative date has a key; only NULL keys share main's raw bound here.
-                query = query.filter(sql::<Nullable<Text>>(ACTIVITY_INSTANT_SQL).is_null());
-            }
             if let Some(from) = from {
                 query = query.filter(activities::activity_date.ge(from.to_rfc3339()));
             }
@@ -5115,6 +5107,7 @@ mod tests {
         };
         let august_29 = instant("2026-08-29T00:00:00Z");
         let august_30 = instant("2026-08-30T00:00:00Z");
+        let signed_day_two = signed_year_start(10000) + chrono::Duration::days(1);
         for (label, from, to) in [
             ("upper-only", None, Some(august_30)),
             ("two-sided", Some(august_29), Some(august_30)),
@@ -5129,6 +5122,12 @@ mod tests {
                 Some(instant("2026-08-29T04:05:06.123456789Z")),
                 Some(instant("2026-08-29T04:05:06.123456790Z")),
             ),
+            (
+                "signed next Jan 2 two-sided",
+                Some(signed_day_two),
+                Some(signed_year_start(10002)),
+            ),
+            ("signed next Jan 2 lower", Some(signed_day_two), None),
             ("signed next year", Some(signed_year_start(10000)), None),
             (
                 "signed next two-sided",
@@ -5138,6 +5137,18 @@ mod tests {
         ] {
             let expected = main_ids(&mut conn, from, to);
             let response = search(from, to);
+            if label.starts_with("signed next") {
+                assert!(expected.contains("signed-next"));
+                assert!(expected.contains("signed-next-short"));
+                assert_eq!(
+                    (
+                        response.meta.total_row_count,
+                        ids(&response).contains("signed-next-short")
+                    ),
+                    (expected.len() as i64, true),
+                    "{label} count and short signed-date page"
+                );
+            }
             assert_eq!(
                 response.meta.total_row_count,
                 expected.len() as i64,
@@ -5155,14 +5166,26 @@ mod tests {
                 assert!(expected.contains("raw-bound"));
                 assert!(!expected.contains("end-raw-bound"));
             } else if label.starts_with("signed next") {
-                assert!(expected.contains("signed-next"));
-                assert!(!ids(&response).contains("signed-negative"));
-                if label == "signed next year" {
+                assert_eq!(
+                    ids(&response).contains("signed-negative"),
+                    to.is_none(),
+                    "{label} raw negative date"
+                );
+                if to.is_none() {
                     assert!(expected.contains("invalid-dot"));
                 } else {
-                    assert_eq!(expected.len(), 1);
+                    assert_eq!(expected.len(), 2);
                 }
             }
+        }
+
+        for (id, _) in dates {
+            let key = activities::table
+                .find(id)
+                .select(sql::<Nullable<Text>>(ACTIVITY_INSTANT_SQL))
+                .first::<Option<String>>(&mut conn)
+                .expect("normalized key");
+            assert!(key.is_none(), "{id}");
         }
 
         insert_account(&mut conn, "sort");
