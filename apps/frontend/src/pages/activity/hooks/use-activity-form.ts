@@ -22,6 +22,7 @@ import {
 } from "../config/activity-form-config";
 import { isPureCashActivity, mapActivityTypeToPicker } from "../utils/activity-form-utils";
 import {
+  activityForTypeChange,
   chargesDroppedByTypeChange,
   opensAsSecuritiesTransfer,
   transferDirectionAfterTypeChange,
@@ -214,7 +215,10 @@ export function useActivityForm({
   // Compute default values only for selected type (lazy evaluation)
   const defaultValues = useMemo(() => {
     if (!config) return undefined;
-    const defaults = config.getDefaults(activity, accounts);
+    const defaults = config.getDefaults(
+      typeChanged && selectedType ? activityForTypeChange(activity, selectedType) : activity,
+      accounts,
+    );
     if (typeChanged && selectedType === "TRANSFER") {
       // A non-transfer row cannot become one leg of an internal transfer by
       // editing it: the other leg does not exist. Open it as an external
