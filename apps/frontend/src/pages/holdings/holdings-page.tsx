@@ -568,7 +568,7 @@ export const HoldingsPage = () => {
                       <Button
                         variant="outline"
                         size="icon"
-                        className="size-10 shrink-0 rounded-full"
+                        className="size-9 shrink-0"
                         aria-label={t("holdings:open_actions")}
                       >
                         <Icons.DotsThreeVertical className="h-5 w-5" weight="fill" />

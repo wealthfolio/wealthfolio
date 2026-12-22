@@ -9,7 +9,7 @@ import { DashboardSectionLink } from "@/components/dashboard-section";
 import { QueryKeys } from "@/lib/query-keys";
 import { useSettingsContext } from "@/lib/settings-provider";
 import { cn } from "@/lib/utils";
-import { PrivacyAmount, useDateFormatting } from "@wealthfolio/ui";
+import { PrivacyAmount } from "@wealthfolio/ui";
 import { Item, ItemActions, ItemContent, ItemTitle } from "@wealthfolio/ui/components/ui/item";
 
 import { getActivityAssignments } from "../adapters/cash-activities";
@@ -19,12 +19,8 @@ import {
   isCashActivityIncome,
 } from "../lib/constants";
 import { hasPayee, secondaryTexts } from "../lib/transactions-helpers";
-import {
-  addCalendarDays,
-  formatZonedDateKey,
-  getZonedDateParts,
-  zonedCalendarDateBoundaryToDate,
-} from "../lib/timezone";
+import { useShortDayLabel } from "../hooks/use-short-day-label";
+import { formatZonedDateKey } from "../lib/timezone";
 import type { CashActivity } from "../types/cash-activity";
 import { CategoryBadge, ReviewPill, type CategoryMetaMap } from "./category-chips";
 
@@ -44,7 +40,6 @@ export function RecentActivityCard({
   /** The transactions `toReviewCount` counts. */
   toReviewHref?: string;
 }) {
-  const formatting = useDateFormatting();
   const { t } = useTranslation();
   const { settings } = useSettingsContext();
   const timezone = settings?.timezone?.trim() || undefined;
@@ -111,25 +106,7 @@ export function RecentActivityCard({
     return Array.from(m.entries());
   }, [recent, timezone]);
 
-  const now = new Date();
-  const todayKey = formatZonedDateKey(now, timezone);
-  const yesterdayKey = formatZonedDateKey(
-    zonedCalendarDateBoundaryToDate(
-      addCalendarDays(getZonedDateParts(now, timezone), -1),
-      "start",
-      timezone,
-    ),
-    timezone,
-  );
-  const dayLabel = (key: string): string => {
-    if (key === todayKey) return t("spending:dashboard.today");
-    if (key === yesterdayKey) return t("spending:dashboard.yesterday");
-    return formatting.formatCalendarDate(key, {
-      weekday: "short",
-      month: "short",
-      day: "numeric",
-    });
-  };
+  const dayLabel = useShortDayLabel(timezone);
 
   return (
     <DashboardCard

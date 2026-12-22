@@ -124,15 +124,5 @@
     "unavailable": "La cartera seleccionada ya no está disponible. Se muestran todas las cuentas.",
     "load_error": "No se pudo cargar la cartera seleccionada.",
     "empty": "No hay cuentas para mostrar en esta cartera."
-  },
-  "liabilities": {
-    "title": "Pasivos",
-    "credit_card": "Tarjeta de crédito",
-    "loan": "Préstamo",
-    "owed": "Adeudado",
-    "paid_off": "Pagado",
-    "total_owed": "Total adeudado",
-    "borrowing": "Margen / línea de crédito",
-    "unavailable": "No disponible"
   }
 }

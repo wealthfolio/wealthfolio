@@ -1,9 +1,9 @@
-import { render, screen, waitFor } from "@/test/render";
+import { act, fireEvent, render, screen, waitFor } from "@/test/render";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import userEvent from "@testing-library/user-event";
 import { Table, TableBody, TooltipProvider } from "@wealthfolio/ui";
 import { useState, type ReactNode } from "react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { toRowVM } from "../lib/transactions-helpers";
 import type { CashActivity } from "../types/cash-activity";
@@ -25,6 +25,10 @@ vi.mock("../hooks/use-spending-events", () => ({
 }));
 vi.mock("./event-dialog-provider", () => ({
   useEventDialog: () => ({ openEventDialog: vi.fn(), openEventTypeDialog: vi.fn() }),
+}));
+vi.mock("../adapters/subscriptions", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../adapters/subscriptions")>()),
+  getSubscriptions: () => Promise.resolve([]),
 }));
 vi.mock("../adapters/payees", () => ({
   listPayees: () =>
@@ -121,10 +125,9 @@ const search = () => screen.findByPlaceholderText("Search or add a payee");
 
 beforeEach(() => vi.clearAllMocks());
 
-describe.each([
-  ["row", renderRow],
-  ["card", renderCard],
-])("the payee of a transaction %s", (_layout, renderItem) => {
+describe("the payee of a table row", () => {
+  const renderItem = renderRow;
+
   it("comes first, and opens the list to change it without opening the transaction", async () => {
     const user = userEvent.setup();
     renderItem(activity({ payee: { id: "p-cafe", name: "Corner Cafe" }, payeeByHand: true }));
@@ -188,8 +191,96 @@ describe.each([
     expect(options[0]).toHaveTextContent("مخبز الزاوية");
     expect(screen.queryByText(/^Add "/)).not.toBeInTheDocument();
   });
+});
 
-  it("is hidden on a transfer between the user's accounts", () => {
+describe("a phone row", () => {
+  it("opens the transaction when its payee is tapped", async () => {
+    const user = userEvent.setup();
+    renderCard(activity({ payee: { id: "p-cafe", name: "Corner Cafe" } }));
+    await user.click(screen.getByText("Corner Cafe"));
+    expect(shared.onEdit).toHaveBeenCalledOnce();
+  });
+
+  it("changes the category without opening the transaction", async () => {
+    const user = userEvent.setup();
+    renderCard(activity());
+    await user.click(screen.getByRole("button", { name: "Assign category" }));
+    expect(shared.onEdit).not.toHaveBeenCalled();
+  });
+
+  it("is selected, not opened, while selecting, wherever it is tapped", async () => {
+    const user = userEvent.setup();
+    render(
+      <TransactionCard row={toRowVM(activity(), new Map())} {...shared} selectionMode={true} />,
+      { wrapper: Providers },
+    );
+    await user.click(screen.getByText(/SQ \*CORNER 3021/));
+    // The category is no control now, so it selects like the rest of the row.
+    expect(screen.queryByRole("button", { name: "Assign category" })).toBeNull();
+    await user.click(screen.getByText("Categorize"));
+    expect(shared.onToggleSelect.mock.calls).toEqual([["a1"], ["a1"]]);
+  });
+
+  it("is selected once by its checkbox, not by the row behind it too", async () => {
+    const user = userEvent.setup();
+    render(
+      <TransactionCard row={toRowVM(activity(), new Map())} {...shared} selectionMode={true} />,
+      { wrapper: Providers },
+    );
+    await user.click(screen.getByRole("checkbox"));
+    expect(shared.onToggleSelect).toHaveBeenCalledExactlyOnceWith("a1");
+    expect(shared.onEdit).not.toHaveBeenCalled();
+  });
+
+  describe("held", () => {
+    beforeEach(() => void vi.useFakeTimers());
+    afterEach(() => void vi.useRealTimers());
+    const touch = { pointerType: "touch", isPrimary: true, clientX: 50, clientY: 50 };
+
+    it("shows its actions and does not open when the finger lifts", () => {
+      renderCard(activity());
+      const title = screen.getByText(/SQ \*CORNER 3021/);
+      fireEvent.pointerDown(title, touch);
+      act(() => void vi.advanceTimersByTime(600));
+      expect(screen.getByText("Duplicate")).toBeInTheDocument();
+      fireEvent.pointerUp(title, touch);
+      fireEvent.click(title);
+      expect(shared.onEdit).not.toHaveBeenCalled();
+    });
+
+    it("can start selecting with the row", () => {
+      const onStartSelecting = vi.fn();
+      render(
+        <TransactionCard
+          row={toRowVM(activity(), new Map())}
+          {...shared}
+          selectionMode={false}
+          onStartSelecting={onStartSelecting}
+        />,
+        { wrapper: Providers },
+      );
+      fireEvent.pointerDown(screen.getByText(/SQ \*CORNER 3021/), touch);
+      act(() => void vi.advanceTimersByTime(600));
+      fireEvent.click(screen.getByText("Select"));
+      expect(onStartSelecting).toHaveBeenCalledExactlyOnceWith("a1");
+    });
+
+    it("scrolls instead once the finger moves", () => {
+      renderCard(activity());
+      const title = screen.getByText(/SQ \*CORNER 3021/);
+      fireEvent.pointerDown(title, touch);
+      fireEvent.pointerMove(title, { ...touch, clientY: 80 });
+      act(() => void vi.advanceTimersByTime(600));
+      expect(screen.queryByText("Duplicate")).not.toBeInTheDocument();
+    });
+  });
+});
+
+describe.each([
+  ["row", renderRow],
+  ["card", renderCard],
+])("the texts of a transaction %s", (_layout, renderItem) => {
+  it("leave out the payee of a transfer between the user's accounts", () => {
     renderItem(
       activity({
         activityType: "TRANSFER_OUT",
@@ -211,8 +302,18 @@ describe.each([
         notes: undefined,
       }),
     );
-    expect(screen.getByRole("button", { name: "Change payee: Corner Cafe" })).toBeInTheDocument();
     expect(screen.getAllByText(/Corner Cafe/)).toHaveLength(1);
+  });
+
+  it("hides a description that differs from the payee only in capitals", () => {
+    renderItem(
+      activity({
+        payee: { id: "p-cafe", name: "Corner Cafe" },
+        description: "CORNER CAFE",
+        notes: undefined,
+      }),
+    );
+    expect(screen.queryByText("CORNER CAFE")).not.toBeInTheDocument();
   });
 
   it("keeps a note that differs when the description repeats the payee", () => {

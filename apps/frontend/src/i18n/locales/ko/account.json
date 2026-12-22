@@ -167,9 +167,6 @@
   "more_count_other": "+{{count}}개 더보기",
   "liability_overview": {
     "owed": "미결제 금액",
-    "paid_off": "완납",
-    "change_in_period": "이 기간 동안",
-    "unavailable": "잔액을 확인할 수 없음",
-    "history_incomplete": "이 내역에는 {{currencies}} 잔액이 포함되지 않습니다"
+    "change_in_period": "이 기간 동안"
   }
 }

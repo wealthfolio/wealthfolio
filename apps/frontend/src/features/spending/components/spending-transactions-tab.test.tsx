@@ -288,13 +288,13 @@ vi.mock("@/pages/activity/components/activity-form", () => ({
 }));
 vi.mock("./delete-transactions-dialog", () => ({ DeleteTransactionsDialog: () => null }));
 vi.mock("./transaction-card", () => ({ TransactionCard: () => null }));
-vi.mock("./selection-toolbar", () => ({ SelectionToolbar: () => null }));
 vi.mock("./split-transaction-sheet", () => ({ SplitTransactionSheet: () => null }));
 vi.mock("./transactions-bulk-bar", () => ({
   TransactionsBulkBar: (props: NonNullable<typeof mocks.bulkProps>) => {
     mocks.bulkProps = props;
     return <div data-testid="bulk-bar" />;
   },
+  TransactionsPhoneBulkBar: () => null,
 }));
 vi.mock("./spending-activity-data-grid", () => ({
   SpendingActivityDataGrid: (props: NonNullable<typeof mocks.gridProps>) => {

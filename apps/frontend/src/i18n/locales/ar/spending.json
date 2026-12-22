@@ -1122,7 +1122,7 @@
     "assignCategory": "تعيين فئة",
     "bulkActions": "إجراءات جماعية",
     "categorize": "تصنيف",
-    "categorizeHint": "حدد معاملات من فئة تدفق نقدي واحدة غير محايدة لتصنيفها",
+    "categorizeHint": "للتصنيف، حدد معاملات إنفاق فقط أو دخل فقط أو ادخار فقط",
     "changeCategory": "تغيير الفئة ({{name}})",
     "changeEvent": "تغيير الحدث ({{name}})",
     "deleteConfirmMany": "هل تريد بالتأكيد حذف {{count}} معاملة؟",
@@ -1812,18 +1812,10 @@
     "from": "بدءًا من {{date}}، يوم هذه المعاملة.",
     "save": "تتبعها كدفعة متكررة"
   },
-  "obligationsCard": {
-    "title": "الالتزامات المالية",
-    "totalOwed": "إجمالي المستحق",
-    "creditCard": "بطاقة ائتمان",
-    "loan": "قرض",
-    "paidOff": "مسدد",
-    "borrowing": "هامش / خط ائتمان",
-    "owedToday": "المستحق اليوم",
-    "owedOn": "المستحق في {{date}}",
-    "nothingOwed": "لم يكن هناك أي مبلغ مستحق في نهاية هذه الفترة.",
-    "unavailable": "غير متاح",
-    "loadError": "تعذّر تحميل الأرصدة.",
-    "incomplete": "تعذّر تقييم بعض الأرصدة، لذا قد تكون هذه القائمة غير مكتملة."
+  "accountsCard": {
+    "creditCards": "بطاقات الائتمان",
+    "bankAccounts": "الحسابات المصرفية",
+    "bankAccount": "حساب مصرفي",
+    "inCredit": "رصيد دائن"
   }
 }

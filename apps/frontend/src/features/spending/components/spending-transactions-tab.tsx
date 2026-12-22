@@ -83,14 +83,13 @@ import { ActivityStatus, ActivityType } from "@/lib/constants";
 import type { AmountRange } from "./amount-range-filter";
 import { DeleteTransactionsDialog, type DeletePreview } from "./delete-transactions-dialog";
 import { TransactionCard } from "./transaction-card";
-import { SelectionToolbar } from "./selection-toolbar";
 import { flattenDayGroups } from "@/lib/day-groups";
 import { TransactionDayHeader, TransactionDayHeading } from "./transaction-day-header";
 import { useTransactionFollowUps } from "./transaction-follow-ups";
 import { TransactionRow } from "./transaction-row";
 import { SpendingActivityDataGrid } from "./spending-activity-data-grid";
 import { SplitTransactionSheet } from "./split-transaction-sheet";
-import { TransactionsBulkBar } from "./transactions-bulk-bar";
+import { TransactionsBulkBar, TransactionsPhoneBulkBar } from "./transactions-bulk-bar";
 import {
   TransactionsDisplayMenu,
   type TransactionsDisplayOption,
@@ -104,6 +103,7 @@ import {
   isSpendingAccountType,
 } from "../lib/constants";
 import { cashActivityFlowMetadata } from "../lib/cash-activity-form-utils";
+import { PhoneListCards } from "@/components/phone-list";
 import { Card } from "@wealthfolio/ui/components/ui/card";
 import {
   getTransferLinkStatus,
@@ -153,6 +153,8 @@ interface ListDisplay {
   balance: boolean;
 }
 const DEFAULT_LIST_DISPLAY: ListDisplay = { bankDescription: true, account: true, balance: true };
+/** A phone row keeps to two lines until the bank's text is asked for. */
+const DEFAULT_PHONE_LIST_DISPLAY: ListDisplay = { ...DEFAULT_LIST_DISPLAY, bankDescription: false };
 
 const SPENDING_TAXONOMY = "spending_categories";
 const INCOME_TAXONOMY = "income_sources";
@@ -165,10 +167,8 @@ const SAVINGS_TAXONOMY = "savings_categories";
  */
 const ROW_HEIGHT = 45;
 const ROW_HEIGHT_HEADER = 34;
-const MOBILE_CARD_HEIGHT = 61;
-const MOBILE_HEADING_HEIGHT = 32;
-/** `space-y-2`, which positioned rows no longer inherit. */
-const MOBILE_CARD_GAP = 8;
+const MOBILE_ROW_HEIGHT = 58;
+const MOBILE_HEADING_HEIGHT = 38;
 /** Rows kept mounted past the viewport edge, so a fast flick stays painted. */
 const OVERSCAN = 8;
 
@@ -666,10 +666,13 @@ export const SpendingTransactionsTab = forwardRef<SpendingTransactionsTabHandle,
       [rows],
     );
 
-    const [listDisplay, setListDisplay] = usePersistentState(
-      "spending-list-display",
-      DEFAULT_LIST_DISPLAY,
+    // Saved apart: the defaults differ, so a switch on one must not change the other.
+    const phoneDisplay = usePersistentState(
+      "spending-phone-list-display",
+      DEFAULT_PHONE_LIST_DISPLAY,
     );
+    const tableDisplay = usePersistentState("spending-list-display", DEFAULT_LIST_DISPLAY);
+    const [listDisplay, setListDisplay] = isMobile ? phoneDisplay : tableDisplay;
     const showAccount = spansAccounts && listDisplay.account;
     const showBalance = hasBalance && listDisplay.balance;
     const displayOption = (id: keyof ListDisplay, label: string): TransactionsDisplayOption => ({
@@ -1094,6 +1097,11 @@ export const SpendingTransactionsTab = forwardRef<SpendingTransactionsTabHandle,
       setSelectedRowIds(new Set());
     }, []);
 
+    const startSelecting = useCallback((id: string) => {
+      setSelectionMode(true);
+      setSelectedRowIds(new Set([id]));
+    }, []);
+
     const handleAssignCategory = useCallback(
       (activityId: string, taxonomyId: string, categoryId: string) => {
         assignMutation.mutate(
@@ -1338,15 +1346,12 @@ export const SpendingTransactionsTab = forwardRef<SpendingTransactionsTabHandle,
       observeElementOffset: observeCurrentScrollOffset,
       estimateSize: (index) => {
         const isHeader = listItems[index]?.kind === "header";
-        if (isMobile) return isHeader ? MOBILE_HEADING_HEIGHT : MOBILE_CARD_HEIGHT;
+        if (isMobile) return isHeader ? MOBILE_HEADING_HEIGHT : MOBILE_ROW_HEIGHT;
         return isHeader ? ROW_HEIGHT_HEADER : ROW_HEIGHT;
       },
       getItemKey,
       overscan: OVERSCAN,
       scrollMargin,
-      // The card list spaced its children with `space-y-2`; positioned rows
-      // need that gap in the layout maths instead.
-      gap: isMobile ? MOBILE_CARD_GAP : 0,
     });
 
     const virtualItems = virtualizer.getVirtualItems();
@@ -1401,11 +1406,10 @@ export const SpendingTransactionsTab = forwardRef<SpendingTransactionsTabHandle,
     };
 
     /**
-     * The card list carries the same day grouping as the table. Each row is
-     * positioned by the virtualizer, so the wrapper — not the card — is what
-     * gets measured and what carries the offset.
+     * The phone rows. Each is positioned by the virtualizer, so the wrapper is
+     * what gets measured and what carries the offset.
      */
-    const renderGroupedCards = () =>
+    const renderPhoneRows = () =>
       virtualItems.map((virtualItem) => {
         const item = listItems[virtualItem.index];
         if (!item) return null;
@@ -1421,12 +1425,17 @@ export const SpendingTransactionsTab = forwardRef<SpendingTransactionsTabHandle,
               <TransactionDayHeading
                 group={item.group}
                 appTimezone={appTimezone}
-                selectionState={daySelectionState(item.group)}
-                onToggleDay={handleToggleDay}
+                isFirst={virtualItem.index === 0}
                 isPartial={hasNextPage === true && item.isLastGroup}
               />
             ) : (
-              <TransactionCard {...sharedRowProps(item.item)} selectionMode={selectionMode} />
+              <TransactionCard
+                {...sharedRowProps(item.item)}
+                selectionMode={selectionMode}
+                onStartSelecting={startSelecting}
+                isFirstOfDay={listItems[virtualItem.index - 1]?.kind === "header"}
+                isLastOfDay={listItems[virtualItem.index + 1]?.kind !== "row"}
+              />
             )}
           </div>
         );
@@ -1502,6 +1511,36 @@ export const SpendingTransactionsTab = forwardRef<SpendingTransactionsTabHandle,
         : a;
     }, [editingActivity]);
 
+    const bulkActions = {
+      selectedCount: selectedRowIds.size,
+      categoryScope: bulkCategoryScope,
+      onCategorize: handleBulkCategorize,
+      onTagEvent: handleBulkSetEvent,
+      onSetPayee: (payee: PayeeValue | null) => {
+        const ids = bulkPayeeIds();
+        // "No payee" can be undone: each row gets back the payee and
+        // the source it had.
+        const cleared = payee ? undefined : clearedPayees(ids);
+        return handleBulkPayee(
+          (changed) => handleSetPayee(changed, payee),
+          ids,
+          cleared && (() => restoreCleared(cleared)),
+        );
+      },
+      onResumePayee:
+        handPayees.length > 0
+          ? () =>
+              handleBulkPayee(
+                handleResumePayee,
+                handPayees.map((link) => link.activityId),
+                () => void handleRestorePayees(handPayees),
+              )
+          : undefined,
+      onDelete: handleBulkDelete,
+      reviewCount: selectedReviewRows.length,
+      onApprove: () => approveRows(selectedReviewRows),
+    };
+
     return (
       <div className="space-y-4">
         <TransactionsFilterBar
@@ -1543,6 +1582,11 @@ export const SpendingTransactionsTab = forwardRef<SpendingTransactionsTabHandle,
           isRefreshing={isRefreshing}
           isMobile={isMobile}
           displayOptions={displayOptions}
+          selection={{
+            active: selectionMode,
+            disabled: rows.length === 0,
+            onToggle: () => (selectionMode ? exitSelectionMode() : setSelectionMode(true)),
+          }}
           // The grid's pager shows its own count.
           showCount={!showGrid}
           singleAccount={!!accountId}
@@ -1564,38 +1608,8 @@ export const SpendingTransactionsTab = forwardRef<SpendingTransactionsTabHandle,
           }
         />
 
-        {!showGrid && selectedRowIds.size > 0 && (
-          <TransactionsBulkBar
-            selectedCount={selectedRowIds.size}
-            categoryScope={bulkCategoryScope}
-            onCategorize={handleBulkCategorize}
-            onTagEvent={handleBulkSetEvent}
-            onSetPayee={(payee) => {
-              const ids = bulkPayeeIds();
-              // "No payee" can be undone: each row gets back the payee and
-              // the source it had.
-              const cleared = payee ? undefined : clearedPayees(ids);
-              return handleBulkPayee(
-                (changed) => handleSetPayee(changed, payee),
-                ids,
-                cleared && (() => restoreCleared(cleared)),
-              );
-            }}
-            onResumePayee={
-              handPayees.length > 0
-                ? () =>
-                    handleBulkPayee(
-                      handleResumePayee,
-                      handPayees.map((link) => link.activityId),
-                      () => void handleRestorePayees(handPayees),
-                    )
-                : undefined
-            }
-            onDelete={handleBulkDelete}
-            onClearSelection={clearSelection}
-            reviewCount={selectedReviewRows.length}
-            onApprove={() => approveRows(selectedReviewRows)}
-          />
+        {!isMobile && !showGrid && selectedRowIds.size > 0 && (
+          <TransactionsBulkBar {...bulkActions} onClearSelection={clearSelection} />
         )}
 
         {isLoading ? (
@@ -1690,16 +1704,7 @@ export const SpendingTransactionsTab = forwardRef<SpendingTransactionsTabHandle,
           </Empty>
         ) : isMobile ? (
           <div className="spending-activity-list space-y-2">
-            <SelectionToolbar
-              rowCount={rows.length}
-              selectionMode={selectionMode}
-              onEnterSelectionMode={() => setSelectionMode(true)}
-              onExitSelectionMode={exitSelectionMode}
-              allVisibleSelected={allVisibleSelected}
-              someVisibleSelected={someVisibleSelected}
-              onToggleSelectAllVisible={toggleSelectAllVisible}
-              startControl={action}
-            />
+            {action && <div className="flex h-8 items-center px-1">{action}</div>}
             {/* `overflow-anchor: none` keeps the browser from picking a row
                 inside here as its scroll anchor: rows are recycled as you
                 scroll, and re-anchoring to one that just changed height fights
@@ -1709,9 +1714,23 @@ export const SpendingTransactionsTab = forwardRef<SpendingTransactionsTabHandle,
               className="relative w-full"
               style={{ height: totalSize, overflowAnchor: "none" }}
             >
-              {renderGroupedCards()}
+              <PhoneListCards
+                virtualizer={virtualizer}
+                items={listItems}
+                scrollMargin={scrollMargin}
+              />
+              {renderPhoneRows()}
             </div>
             {loadMoreTrigger && <div className="flex justify-center pt-1">{loadMoreTrigger}</div>}
+            {selectionMode && (
+              <TransactionsPhoneBulkBar
+                {...bulkActions}
+                net={selectedNet}
+                onDone={exitSelectionMode}
+                allSelected={allVisibleSelected}
+                onToggleSelectAll={toggleSelectAllVisible}
+              />
+            )}
           </div>
         ) : (
           // Row checkboxes show on hover or focus until something is selected,

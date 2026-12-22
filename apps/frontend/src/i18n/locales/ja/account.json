@@ -167,9 +167,6 @@
   "more_count_other": "他{{count}}件",
   "liability_overview": {
     "owed": "未払い残高",
-    "paid_off": "完済",
-    "change_in_period": "この期間",
-    "unavailable": "残高を取得できません",
-    "history_incomplete": "この履歴には{{currencies}}の残高は含まれていません"
+    "change_in_period": "この期間"
   }
 }

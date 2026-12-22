@@ -1,4 +1,4 @@
-import { useId, useState } from "react";
+import { useState } from "react";
 import type { DateRange } from "react-day-picker";
 import { useTranslation } from "react-i18next";
 
@@ -19,7 +19,8 @@ import {
   Spinner,
 } from "@wealthfolio/ui";
 
-import { ViewMenuSwitch } from "@/components/view-menu";
+import { PhoneSelectButton } from "@/components/phone-selection";
+import { ListDisplayMenu } from "@/components/view-menu";
 import { cn } from "@/lib/utils";
 
 import { AmountRangeFilter, type AmountRange } from "./amount-range-filter";
@@ -67,7 +68,7 @@ function CurrencyNetPill({ total }: { total: CurrencyNet }) {
  * breakdown beside it. When conversion was withheld — a single currency, or a
  * currency with no rate — the breakdown stands alone and is still exact.
  */
-function NetReadout({ label, net }: { label: string; net: NetSummary }) {
+export function NetReadout({ label, net }: { label: React.ReactNode; net: NetSummary }) {
   const { isBalanceHidden } = useBalancePrivacy();
   if (net.byCurrency.length === 0) return null;
   return (
@@ -160,8 +161,10 @@ interface TransactionsFilterBarProps {
    * that keeps to one line, with search and Status.
    */
   singleAccount?: boolean;
-  /** What the list shows, set in the phone's filter sheet; wider lists have a header menu. */
+  /** What the list shows, set from a menu here on a phone; wider lists have a header menu. */
   displayOptions?: TransactionsDisplayOption[];
+  /** Turns selecting rows on and off on a phone; wider lists always have checkboxes. */
+  selection?: React.ComponentProps<typeof PhoneSelectButton>;
 }
 
 export function TransactionsFilterBar({
@@ -206,9 +209,9 @@ export function TransactionsFilterBar({
   endControl,
   singleAccount = false,
   displayOptions = [],
+  selection,
 }: TransactionsFilterBarProps) {
   const { t } = useTranslation();
-  const displayTitleId = useId();
   const [mobileFiltersOpen, setMobileFiltersOpen] = useState(false);
   const statusOptions = [
     { value: "to_review", label: t("spending:filters.statusToReview") },
@@ -319,6 +322,8 @@ export function TransactionsFilterBar({
             onChange={(e) => onSearchInputChange(e.target.value)}
             className="bg-secondary/30 h-10 flex-1 rounded-full border-none md:h-12"
           />
+          {selection && <PhoneSelectButton {...selection} />}
+          {displayOptions.length > 0 && <ListDisplayMenu options={displayOptions} />}
           <Button
             variant="outline"
             size="icon"
@@ -342,28 +347,6 @@ export function TransactionsFilterBar({
             </SheetHeader>
             <ScrollArea className="flex-1">
               <div className="flex flex-wrap gap-2 px-6 py-4">{filterControls}</div>
-              {displayOptions.length > 0 && (
-                <div
-                  role="group"
-                  aria-labelledby={displayTitleId}
-                  className="border-border border-t px-3 py-4"
-                >
-                  <p
-                    id={displayTitleId}
-                    className="text-muted-foreground px-3 py-1.5 text-xs font-medium tracking-wider uppercase"
-                  >
-                    {t("dashboard:holdings.filter_display")}
-                  </p>
-                  {displayOptions.map((option) => (
-                    <ViewMenuSwitch
-                      key={option.id}
-                      label={option.label}
-                      checked={option.checked}
-                      onChange={option.onChange}
-                    />
-                  ))}
-                </div>
-              )}
             </ScrollArea>
             <SheetFooter className="border-border flex-row border-t px-6 py-4">
               <Button
@@ -380,17 +363,12 @@ export function TransactionsFilterBar({
             </SheetFooter>
           </SheetContent>
         </Sheet>
-        {/* The nets belong on a phone too — arguably more, since the row list
-            is harder to scan there. They wrap under the search row rather than
-            sitting inline with it. */}
-        {(selectedNet.byCurrency.length > 0 || filteredNet) && (
+        {/* The filtered net belongs on a phone too — arguably more, since the row
+            list is harder to scan there. It wraps under the search row rather than
+            sitting inline with it. The selection's net is in its action bar. */}
+        {filteredNet && (
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1 px-1">
-            {selectedNet.byCurrency.length > 0 && (
-              <NetReadout label={t("spending:filters.selectedNet")} net={selectedNet} />
-            )}
-            {filteredNet && (
-              <NetReadout label={t("spending:filters.filteredNet")} net={filteredNet} />
-            )}
+            <NetReadout label={t("spending:filters.filteredNet")} net={filteredNet} />
           </div>
         )}
       </div>

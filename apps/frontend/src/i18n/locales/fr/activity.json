@@ -326,7 +326,8 @@
     "title": "Supprimer l'activité ?",
     "description": "Cette activité sera définitivement supprimée. Cette action est irréversible.",
     "linked_transfer_desc": "Cette activité est liée à une paire de transfert. Les deux côtés seront définitivement supprimés. Cette action est irréversible.",
-    "linked_conversion_desc": "Cette activité est l'un des deux côtés d'un arbitrage. Les deux côtés seront définitivement supprimés. Cette action est irréversible."
+    "linked_conversion_desc": "Cette activité est l'un des deux côtés d'un arbitrage. Les deux côtés seront définitivement supprimés. Cette action est irréversible.",
+    "selection_linked_desc": "Les deux côtés des transferts et des arbitrages liés seront supprimés."
   },
   "form_renderer": {
     "select_type": "Sélectionnez un type d'activité ci-dessus pour continuer",
@@ -334,6 +335,7 @@
   },
   "operations": {
     "more_details": "Plus de détails",
+    "view_holding": "Voir la position",
     "unlink_transfer": "Dissocier le transfert",
     "link_transfer": "Lier le transfert...",
     "convert_to_transfer": "Convertir en virement..."
@@ -899,6 +901,9 @@
     "approve_count_one": "Approuver {{count}}",
     "approve_count_other": "Approuver {{count}}",
     "approve_count_many": "Approuver {{count}}",
+    "approved_count_one": "{{count}} activité approuvée.",
+    "approved_count_other": "{{count}} activités approuvées.",
+    "approved_count_many": "{{count}} activités approuvées.",
     "approve_missing_amount_one": "{{count}} activité nécessite encore un montant de trésorerie final",
     "approve_missing_amount_other": "{{count}} activités nécessitent encore un montant de trésorerie final",
     "approve_missing_amount_many": "{{count}} activités nécessitent encore un montant de trésorerie final",

@@ -105,12 +105,30 @@ pub(super) fn holdings_account_ids(
     state: &ServiceContext,
     account_ids: &[String],
 ) -> Result<Vec<String>, String> {
+    account_ids_for_purpose(state, account_ids, AccountPurpose::Holdings)
+}
+
+/// The purpose whose accounts a valuation read covers. Liability accounts such as
+/// credit cards are left out unless the caller asks for them.
+fn valuation_purpose(include_liabilities: Option<bool>) -> AccountPurpose {
+    if include_liabilities.unwrap_or(false) {
+        AccountPurpose::NetWorth
+    } else {
+        AccountPurpose::Holdings
+    }
+}
+
+fn account_ids_for_purpose(
+    state: &ServiceContext,
+    account_ids: &[String],
+    purpose: AccountPurpose,
+) -> Result<Vec<String>, String> {
     Ok(state
         .account_service()
         .get_accounts_by_ids(account_ids)
         .map_err(|e| e.to_string())?
         .into_iter()
-        .filter(|account| account_supports_portfolio_scope(account, AccountPurpose::Holdings))
+        .filter(|account| account_supports_portfolio_scope(account, purpose))
         .map(|account| account.id)
         .collect())
 }
@@ -234,10 +252,18 @@ fn resolve_holdings_scope(
     filter: &AccountScope,
     state: &ServiceContext,
 ) -> Result<ResolvedAccountScope, String> {
+    resolve_scope_for_purpose(filter, state, AccountPurpose::Holdings)
+}
+
+fn resolve_scope_for_purpose(
+    filter: &AccountScope,
+    state: &ServiceContext,
+    purpose: AccountPurpose,
+) -> Result<ResolvedAccountScope, String> {
     let base_currency = state.get_base_currency();
     state
         .portfolio_service()
-        .resolve_account_scope_for_purpose(filter, &base_currency, AccountPurpose::Holdings)
+        .resolve_account_scope_for_purpose(filter, &base_currency, purpose)
         .map_err(|e| e.to_string())
 }
 
@@ -460,6 +486,7 @@ pub async fn get_historical_valuations(
     filter: Option<AccountScopeInput>,
     start_date: Option<String>,
     end_date: Option<String>,
+    include_liabilities: Option<bool>,
 ) -> Result<Vec<DailyAccountValuation>, String> {
     let context = state.context()?;
     let started_at = Instant::now();
@@ -486,7 +513,11 @@ pub async fn get_historical_valuations(
 
     let result = if let Some(input) = filter {
         let account_filter = input.into_account_filter()?;
-        let resolved = resolve_holdings_scope(&account_filter, &context)?;
+        let resolved = resolve_scope_for_purpose(
+            &account_filter,
+            &context,
+            valuation_purpose(include_liabilities),
+        )?;
         let account_ids = &resolved.account_ids;
         if account_ids.is_empty() {
             Ok(Vec::new())
@@ -553,10 +584,12 @@ pub async fn get_historical_valuations(
 pub async fn get_latest_valuations(
     state: ProfileAccess,
     account_ids: Vec<String>,
+    include_liabilities: Option<bool>,
 ) -> Result<Vec<DailyAccountValuation>, String> {
     let context = state.context()?;
     debug!("Get latest valuations for accounts: {:?}", account_ids);
 
+    let purpose = valuation_purpose(include_liabilities);
     let ids_to_process: Vec<String> = if account_ids.is_empty() {
         debug!("Input account_ids is empty, fetching active accounts for latest valuations.");
         let active_ids = context
@@ -566,9 +599,9 @@ pub async fn get_latest_valuations(
             .into_iter()
             .map(|acc| acc.id)
             .collect::<Vec<_>>();
-        holdings_account_ids(context.as_ref(), &active_ids)?
+        account_ids_for_purpose(context.as_ref(), &active_ids, purpose)?
     } else {
-        holdings_account_ids(context.as_ref(), &account_ids)?
+        account_ids_for_purpose(context.as_ref(), &account_ids, purpose)?
     };
 
     if ids_to_process.is_empty() {

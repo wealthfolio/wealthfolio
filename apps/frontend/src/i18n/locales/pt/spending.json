@@ -187,7 +187,7 @@
     "selectedCount_other": "{{count}} selecionadas",
     "selectedCount_many": "{{count}} selecionadas",
     "categorize": "Categorizar",
-    "categorizeHint": "Selecione transações de um mesmo grupo de fluxo de caixa não neutro para categorizá-las",
+    "categorizeHint": "Para categorizar, selecione só gastos, só receitas ou só poupança",
     "tagEvent": "Marcar evento",
     "deselect": "Desmarcar transação",
     "select": "Selecionar transação",
@@ -1533,18 +1533,10 @@
     "from": "A partir de {{date}}, o dia desta transação.",
     "save": "Acompanhar como recorrente"
   },
-  "obligationsCard": {
-    "title": "Obrigações",
-    "totalOwed": "Total devido",
-    "creditCard": "Cartão de crédito",
-    "loan": "Empréstimo",
-    "paidOff": "Quitado",
-    "borrowing": "Margem / linha de crédito",
-    "owedToday": "Em dívida hoje",
-    "owedOn": "Em dívida em {{date}}",
-    "nothingOwed": "Nada era devido no fim deste período.",
-    "unavailable": "Indisponível",
-    "loadError": "Não foi possível carregar os saldos.",
-    "incomplete": "Não foi possível avaliar alguns saldos, por isso esta lista pode estar incompleta."
+  "accountsCard": {
+    "creditCards": "Cartões de crédito",
+    "bankAccounts": "Contas bancárias",
+    "bankAccount": "Conta bancária",
+    "inCredit": "Saldo credor"
   }
 }

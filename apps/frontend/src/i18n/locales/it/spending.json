@@ -187,7 +187,7 @@
     "selectedCount_many": "{{count}} selezionate",
     "selectedCount_other": "{{count}} selezionate",
     "categorize": "Categorizza",
-    "categorizeHint": "Seleziona transazioni da un unico gruppo di flusso di cassa non neutro per categorizzarle",
+    "categorizeHint": "Per categorizzare, seleziona solo spese, solo entrate o solo risparmio",
     "tagEvent": "Etichetta evento",
     "deselect": "Deseleziona transazione",
     "select": "Seleziona transazione",
@@ -1533,18 +1533,10 @@
     "from": "A partire dal {{date}}, il giorno di questa transazione.",
     "save": "Segui come ricorrente"
   },
-  "obligationsCard": {
-    "title": "Obblighi",
-    "totalOwed": "Totale dovuto",
-    "creditCard": "Carta di credito",
-    "loan": "Prestito",
-    "paidOff": "Saldato",
-    "borrowing": "Margine / linea di credito",
-    "owedToday": "Dovuto oggi",
-    "owedOn": "Dovuto al {{date}}",
-    "nothingOwed": "Alla fine di questo periodo non era dovuto nulla.",
-    "unavailable": "Non disponibile",
-    "loadError": "Impossibile caricare i saldi.",
-    "incomplete": "Alcuni saldi non sono stati valutati, quindi questo elenco potrebbe essere incompleto."
+  "accountsCard": {
+    "creditCards": "Carte di credito",
+    "bankAccounts": "Conti bancari",
+    "bankAccount": "Conto bancario",
+    "inCredit": "A credito"
   }
 }
