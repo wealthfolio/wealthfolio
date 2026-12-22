@@ -433,9 +433,15 @@ function buildChartActivityData(
     return isManual(utcQuote) || isOtherDaysTrade ? utcDay : localDay;
   };
 
+  // Other activities: their own day, or their UTC day when theirs has no price (a weekend).
+  const activityDay = (activity: ActivityDetails) => {
+    const localDay = activityDateKey(activity, timezone);
+    return quoteByDay.has(localDay) ? localDay : activityDateKey(activity, "UTC");
+  };
+
   const activitiesByDate = new Map<string, HistoryChartActivity[]>();
   for (const activity of activities) {
-    const key = isTrade(activity) ? tradeDay(activity) : activityDateKey(activity, timezone);
+    const key = isTrade(activity) ? tradeDay(activity) : activityDay(activity);
     const chartActivity = {
       id: activity.id,
       variant: activityMarkerVariant(activity.activityType),

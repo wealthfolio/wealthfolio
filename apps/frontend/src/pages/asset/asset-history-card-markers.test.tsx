@@ -291,6 +291,51 @@ describe("asset chart markers", () => {
     expect(markers()).toEqual([["dividend", "2026-06-23T00:00:00Z"]]);
   });
 
+  // Vancouver: Monday 00:00 UTC is Sunday there. Tokyo: Friday 20:00 UTC is Saturday there.
+  it.each([
+    ["America/Vancouver", "2026-06-22T00:00:00Z", "2026-06-22T13:30:00Z", "2026-06-21"],
+    ["Asia/Tokyo", "2026-06-19T20:00:00Z", "2026-06-19T13:30:00Z", "2026-06-20"],
+  ])(
+    "places a weekend dividend, split and transfer on their UTC day in %s",
+    async (timezone, instant, quote, day) => {
+      await renderCard(
+        timezone,
+        [
+          ["dividend", instant, "DIVIDEND"],
+          ["split", instant, "SPLIT"],
+          ["transfer", instant, "TRANSFER_IN"],
+        ],
+        ["2026-06-18T13:30:00Z", "2026-06-19T13:30:00Z", "2026-06-22T13:30:00Z"],
+        "YAHOO",
+      );
+
+      const ids = ["dividend", "split", "transfer"];
+      expect(markers()).toEqual(ids.map((id) => [id, quote]));
+      expect(openMarker(0)).toEqual({ date: day, ids });
+    },
+  );
+
+  it.each([
+    ["America/Vancouver", "2026-06-24T00:00:00Z", "2026-06-23T13:30:00Z"],
+    ["Asia/Tokyo", "2026-06-23T20:00:00Z", "2026-06-24T13:30:00Z"],
+  ])(
+    "keeps a dividend, split and transfer on their own day when it has a price in %s",
+    async (timezone, instant, quote) => {
+      await renderCard(
+        timezone,
+        [
+          ["dividend", instant, "DIVIDEND"],
+          ["split", instant, "SPLIT"],
+          ["transfer", instant, "TRANSFER_IN"],
+        ],
+        ["2026-06-23T13:30:00Z", "2026-06-24T13:30:00Z"],
+        "YAHOO",
+      );
+
+      expect(markers()).toEqual(["dividend", "split", "transfer"].map((id) => [id, quote]));
+    },
+  );
+
   it("shows no marker when neither the day nor the trade has a quote", async () => {
     await renderCard(
       "Europe/Brussels",
