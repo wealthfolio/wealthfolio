@@ -17,6 +17,7 @@ import {
 } from "@wealthfolio/ui";
 
 import {
+  amountColorClass,
   getTransactionDisplay,
   hasPayee,
   textsBesidePayee,
@@ -104,10 +105,8 @@ function TransactionRowImpl({
   const a = row.activity;
   const payee = hasPayee(a) ? a.payee : null;
   const texts = textsBesidePayee(a, payee, showBankDescription);
-  const { isOutflow, isIncome, isSaving, isNeutral, sign, safeAmount } = getTransactionDisplay(
-    a,
-    account?.accountType,
-  );
+  const display = getTransactionDisplay(a, account?.accountType);
+  const { isIncome, isSaving, isNeutral, sign, safeAmount } = display;
   const accountName = account?.name ?? a.accountId;
   const rowAriaLabel = isSelected
     ? t("spending:transactions.deselect")
@@ -279,21 +278,18 @@ function TransactionRowImpl({
       <TableCell
         className={cn(
           "w-28 whitespace-nowrap px-3 py-2 text-end text-sm font-medium tabular-nums",
-          safeAmount === null || isNeutral
-            ? "text-muted-foreground"
-            : isSaving
-              ? "text-[#6B8E54]"
-              : isOutflow
-                ? "text-destructive"
-                : "text-success",
+          amountColorClass(display),
         )}
       >
-        {sign}
-        {safeAmount === null ? (
-          "—"
-        ) : (
-          <PrivacyAmount value={Math.abs(safeAmount)} currency={a.currency} />
-        )}
+        {/* In a right-to-left page the sign stays in front of its amount. */}
+        <bdi>
+          {sign}
+          {safeAmount === null ? (
+            "—"
+          ) : (
+            <PrivacyAmount value={Math.abs(safeAmount)} currency={a.currency} />
+          )}
+        </bdi>
       </TableCell>
       {showBalance && (
         <TableCell className="text-muted-foreground hidden w-28 px-3 py-2 text-end text-sm whitespace-nowrap tabular-nums sm:table-cell">

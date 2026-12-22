@@ -3,7 +3,9 @@ import { useTranslation } from "react-i18next";
 
 import { useBalancePrivacy } from "@/hooks/use-balance-privacy";
 import { useSettingsContext } from "@/lib/settings-provider";
-import { formatDateTime } from "@/lib/utils";
+import { useShortDayLabel } from "@/features/spending/hooks/use-short-day-label";
+import { formatZonedDateKey } from "@/features/spending/lib/timezone";
+import { cn, formatDateTime } from "@/lib/utils";
 import { DayHeaderRow, DayHeading } from "@/components/day-header";
 import { AmountDisplay, TableCell, useDateFormatting } from "@wealthfolio/ui";
 
@@ -121,21 +123,22 @@ function ActivityDayHeaderRowImpl({
 /** A day's header row inside the activity table. */
 export const ActivityDayHeaderRow = memo(ActivityDayHeaderRowImpl);
 
-function ActivityDayHeadingImpl({ group, date, isPartial }: DayHeaderProps) {
-  const { t } = useTranslation();
-  const label = useDayLabel(date);
+function ActivityDayHeadingImpl({
+  group,
+  date,
+  isFirst,
+}: Pick<DayHeaderProps, "group" | "date"> & {
+  /** The list's first day, which needs no gap from a day before it. */
+  isFirst: boolean;
+}) {
+  const { settings } = useSettingsContext();
+  const appTimezone = settings?.timezone?.trim() || undefined;
+  const dayLabel = useShortDayLabel(appTimezone);
   return (
-    // The heading separates days; on the card list it stays muted so it never
-    // reads as loudly as the cards it separates.
-    // On a narrow screen the cash moves under the date rather than squeezing it.
-    <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 px-1 pt-2">
-      <DayHeading
-        label={label}
-        count={group.items.length}
-        isPartial={isPartial}
-        countLabel={(count) => t("activity:table.day_count", { count })}
-        muted
-      />
+    <div className={cn("flex items-baseline gap-2 px-3 pb-1.5", !isFirst && "pt-4")}>
+      <span className="text-foreground text-xs font-medium whitespace-nowrap">
+        {dayLabel(formatZonedDateKey(new Date(date), appTimezone))}
+      </span>
       <span className="ms-auto">
         <DayCash group={group} />
       </span>

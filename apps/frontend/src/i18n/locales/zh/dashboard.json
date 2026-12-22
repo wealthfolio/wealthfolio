@@ -36,7 +36,10 @@
     "show_icons": "显示 Logo 和图标",
     "reorder": "调整账户顺序…",
     "reorder_title": "调整账户顺序",
-    "reorder_description": "拖动账户到所需位置，或使用箭头。分组显示在其第一个账户的位置。"
+    "reorder_description": "拖动账户到所需位置，或使用箭头。",
+    "reorder_groups": "调整分组顺序…",
+    "reorder_groups_title": "调整分组顺序",
+    "reorder_groups_description": "拖动分组到所需位置，或使用箭头。"
   },
   "saving_goals": "储蓄目标",
   "could_not_load_goals": "无法加载储蓄目标数据。",

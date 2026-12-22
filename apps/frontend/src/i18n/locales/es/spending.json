@@ -187,7 +187,7 @@
     "selectedCount_other": "{{count}} seleccionadas",
     "selectedCount_many": "{{count}} seleccionadas",
     "categorize": "Categorizar",
-    "categorizeHint": "Selecciona transacciones de un mismo grupo de flujo de caja no neutral para categorizarlas",
+    "categorizeHint": "Para categorizar, selecciona solo gastos, solo ingresos o solo ahorro",
     "tagEvent": "Etiquetar evento",
     "deselect": "Deseleccionar transacción",
     "select": "Seleccionar transacción",
@@ -1532,5 +1532,11 @@
     "howOften": "Con qué frecuencia",
     "from": "A partir del {{date}}, el día de esta transacción.",
     "save": "Seguir como recurrente"
+  },
+  "accountsCard": {
+    "creditCards": "Tarjetas de crédito",
+    "bankAccounts": "Cuentas bancarias",
+    "bankAccount": "Cuenta bancaria",
+    "inCredit": "Saldo a favor"
   }
 }

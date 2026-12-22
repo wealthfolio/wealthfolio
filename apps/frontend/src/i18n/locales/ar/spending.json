@@ -1122,7 +1122,7 @@
     "assignCategory": "تعيين فئة",
     "bulkActions": "إجراءات جماعية",
     "categorize": "تصنيف",
-    "categorizeHint": "حدد معاملات من فئة تدفق نقدي واحدة غير محايدة لتصنيفها",
+    "categorizeHint": "للتصنيف، حدد معاملات إنفاق فقط أو دخل فقط أو ادخار فقط",
     "changeCategory": "تغيير الفئة ({{name}})",
     "changeEvent": "تغيير الحدث ({{name}})",
     "deleteConfirmMany": "هل تريد بالتأكيد حذف {{count}} معاملة؟",
@@ -1811,5 +1811,11 @@
     "howOften": "كم مرة",
     "from": "بدءًا من {{date}}، يوم هذه المعاملة.",
     "save": "تتبعها كدفعة متكررة"
+  },
+  "accountsCard": {
+    "creditCards": "بطاقات الائتمان",
+    "bankAccounts": "الحسابات المصرفية",
+    "bankAccount": "حساب مصرفي",
+    "inCredit": "رصيد دائن"
   }
 }

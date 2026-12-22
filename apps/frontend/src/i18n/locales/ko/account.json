@@ -164,5 +164,9 @@
     "twr_hover_hint": " 값 위에 마우스를 올리면 누적 TWR을 볼 수 있습니다.",
     "mwr_hover_hint": " 값 위에 마우스를 올리면 누적 MWR이 표시됩니다."
   },
-  "more_count_other": "+{{count}}개 더보기"
+  "more_count_other": "+{{count}}개 더보기",
+  "liability_overview": {
+    "owed": "미결제 금액",
+    "change_in_period": "이 기간 동안"
+  }
 }

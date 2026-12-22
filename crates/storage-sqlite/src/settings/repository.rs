@@ -12,11 +12,11 @@ use wealthfolio_core::assets::{Asset, AssetKind};
 use wealthfolio_core::errors::Result;
 use wealthfolio_core::fx::currency::same_currency;
 use wealthfolio_core::settings::{
-    validate_risk_free_asset, Settings, SettingsRepositoryTrait, SettingsUpdate, ACCOUNT_ORDER_KEY,
-    CURRENCY_FORMATTING_REGIONS_KEY, DEFAULT_FONT, DEFAULT_GAIN_COLORS, DEFAULT_RETURN_METRIC,
-    DEFAULT_THEME_ID, GAIN_COLORS, GAIN_COLORS_KEY, INSIGHTS_OVERVIEW_LAYOUT_KEY,
-    RISK_FREE_ASSET_ID_KEY, RISK_FREE_RATE_PERCENT_KEY, SETTING_BASE_CURRENCY, TEXT_SIZE_KEY,
-    THEME_ID_KEY,
+    validate_risk_free_asset, Settings, SettingsRepositoryTrait, SettingsUpdate,
+    ACCOUNT_GROUP_ORDER_KEY, ACCOUNT_ORDER_KEY, CURRENCY_FORMATTING_REGIONS_KEY, DEFAULT_FONT,
+    DEFAULT_GAIN_COLORS, DEFAULT_RETURN_METRIC, DEFAULT_THEME_ID, GAIN_COLORS, GAIN_COLORS_KEY,
+    INSIGHTS_OVERVIEW_LAYOUT_KEY, RISK_FREE_ASSET_ID_KEY, RISK_FREE_RATE_PERCENT_KEY,
+    SETTING_BASE_CURRENCY, TEXT_SIZE_KEY, THEME_ID_KEY,
 };
 
 pub struct SettingsRepository {
@@ -88,6 +88,9 @@ impl SettingsRepositoryTrait for SettingsRepository {
                 }
                 ACCOUNT_ORDER_KEY => {
                     settings.account_order = serde_json::from_str(&value).unwrap_or_default();
+                }
+                ACCOUNT_GROUP_ORDER_KEY => {
+                    settings.account_group_order = serde_json::from_str(&value).unwrap_or_default();
                 }
                 _ => {} // Ignore unknown settings
             }
@@ -332,6 +335,18 @@ impl SettingsRepositoryTrait for SettingsRepository {
                     tx.update(&AppPreferenceDB(&row))?;
                 }
 
+                if let Some(ref account_group_order) = settings.account_group_order {
+                    let row = AppSettingDB {
+                        setting_key: ACCOUNT_GROUP_ORDER_KEY.to_string(),
+                        setting_value: serde_json::to_string(account_group_order)?,
+                    };
+                    diesel::replace_into(app_settings)
+                        .values(&row)
+                        .execute(tx.conn())
+                        .map_err(StorageError::from)?;
+                    tx.update(&AppPreferenceDB(&row))?;
+                }
+
                 Ok(())
             })
             .await
@@ -533,6 +548,71 @@ mod tests {
             .await
             .unwrap();
         assert!(repo.get_settings().unwrap().account_order.is_empty());
+    }
+
+    #[tokio::test]
+    async fn account_group_order_syncs_apart_from_the_account_order() {
+        use crate::schema::sync_outbox;
+        let (repo, _dir) = setup().await;
+        assert!(repo.get_settings().unwrap().account_group_order.is_empty());
+        let accounts: SettingsUpdate =
+            serde_json::from_value(json!({"accountOrder": ["b", "a"]})).unwrap();
+        repo.update_settings(&accounts).await.unwrap();
+        let groups: SettingsUpdate =
+            serde_json::from_value(json!({"accountGroupOrder": ["inst:broker", "grp:Retirement"]}))
+                .unwrap();
+        repo.update_settings(&groups).await.unwrap();
+        let settings = repo.get_settings().unwrap();
+        assert_eq!(
+            settings.account_group_order,
+            ["inst:broker", "grp:Retirement"]
+        );
+        assert_eq!(
+            settings.account_order,
+            ["b", "a"],
+            "Groups leave accounts alone"
+        );
+
+        let mut conn = get_connection(&repo.pool).unwrap();
+        let events: Vec<(String, String, String)> = sync_outbox::table
+            .select((
+                sync_outbox::entity,
+                sync_outbox::entity_id,
+                sync_outbox::payload,
+            ))
+            .order(sync_outbox::created_at.asc())
+            .load(&mut conn)
+            .unwrap();
+        assert_eq!(events.len(), 2);
+        let (_, key, payload) = &events[1];
+        assert_eq!(key, ACCOUNT_GROUP_ORDER_KEY);
+
+        let (receiver, _receiver_dir) = setup().await;
+        let sync_receiver = crate::sync::app_sync::AppSyncRepository::new(
+            receiver.pool.clone(),
+            receiver.writer.clone(),
+        );
+        assert!(sync_receiver
+            .apply_remote_event_lww(
+                wealthfolio_core::sync::SyncEntity::AppPreference,
+                key.clone(),
+                wealthfolio_core::sync::SyncOperation::Update,
+                "received-account-group-order".to_string(),
+                "2026-12-21T12:00:00Z".to_string(),
+                1,
+                serde_json::from_str(payload).unwrap(),
+            )
+            .await
+            .unwrap());
+        assert_eq!(
+            receiver.get_settings().unwrap().account_group_order,
+            ["inst:broker", "grp:Retirement"]
+        );
+
+        repo.update_setting(ACCOUNT_GROUP_ORDER_KEY, "not json")
+            .await
+            .unwrap();
+        assert!(repo.get_settings().unwrap().account_group_order.is_empty());
     }
 
     #[tokio::test]

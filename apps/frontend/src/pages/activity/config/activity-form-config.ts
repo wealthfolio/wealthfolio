@@ -120,6 +120,21 @@ function selectedExistingAsset(
   return id ? { existingAssetId: id } : {};
 }
 
+/**
+ * The stored asset as a prefilled symbol field carries it: kept unchanged, the
+ * save resolves to that asset (a bond stays a bond, also after a change of
+ * type) instead of one inferred from the symbol. Picking or clearing a symbol
+ * replaces all three.
+ */
+function storedAssetIdentity(activity: Partial<ActivityDetails> | undefined) {
+  if (!activity?.assetId) return {};
+  return {
+    existingAssetId: activity.assetId,
+    symbolInstrumentType: activity.instrumentType ?? undefined,
+    symbolQuoteCcy: activity.assetQuoteCcy ?? activity.currency ?? undefined,
+  };
+}
+
 function hasConcreteAdjustmentAsset(
   assetSymbol: string | null | undefined,
   assetId: string | null | undefined,
@@ -397,6 +412,7 @@ export const ACTIVITY_FORM_CONFIG: Record<
     getDefaults: (activity, accounts) => ({
       ...getBaseDefaults(activity, accounts),
       symbol: activity?.assetSymbol ?? activity?.assetId ?? "",
+      ...storedAssetIdentity(activity),
       amount: absNum(activity?.amount),
       tax: absNum(activity?.tax) || undefined,
       ...chargeLineDefaults(activity, ["tax"]),
@@ -495,6 +511,13 @@ export const ACTIVITY_FORM_CONFIG: Record<
         sourceCurrency,
         destinationCurrency,
         assetId: transferIsSecurity ? (activity?.assetSymbol ?? activity?.assetId ?? null) : null,
+        // The stored asset itself, so an edit keeps it (a bond stays a bond)
+        // instead of resolving a new one from the symbol.
+        ...(transferIsSecurity && {
+          existingAssetId: activity?.assetId ?? undefined,
+          symbolInstrumentType: activity?.instrumentType ?? undefined,
+          symbolQuoteCcy: activity?.assetQuoteCcy ?? activity?.currency ?? undefined,
+        }),
         quantity: transferIsSecurity ? (absNum(activity?.quantity) ?? null) : null,
         unitPrice: transferIsSecurity ? (absNum(activity?.unitPrice) ?? null) : null,
         comment: editableNote(activity?.comment, activity) ?? null,
@@ -557,6 +580,7 @@ export const ACTIVITY_FORM_CONFIG: Record<
     getDefaults: (activity, accounts) => ({
       ...getBaseDefaults(activity, accounts),
       symbol: activity?.assetSymbol ?? activity?.assetId ?? "",
+      ...storedAssetIdentity(activity),
       splitRatio: absNum(activity?.amount),
       // Advanced options
       currency: activity?.currency,
@@ -631,6 +655,7 @@ export const ACTIVITY_FORM_CONFIG: Record<
     getDefaults: (activity, accounts) => ({
       ...getBaseDefaults(activity, accounts),
       symbol: activity?.assetSymbol ?? activity?.assetId ?? null,
+      ...storedAssetIdentity(activity),
       amount: absNum(activity?.amount),
       tax: absNum(activity?.tax) || undefined,
       ...chargeLineDefaults(activity, ["tax"]),

@@ -80,10 +80,14 @@ export default function HistoryChart({
 }) {
   const amountFormatting = useAmountFormatting();
   const [hoveredMarker, setHoveredMarker] = useState(false);
-  const markerByTimestamp = useMemo(() => {
-    const markers = new Map<string, HistoryChartActivityMarker>();
+  const plotData = useMemo(
+    () => data.map((point) => ({ ...point, time: pointTime(point) })),
+    [data],
+  );
+  const markerByTime = useMemo(() => {
+    const markers = new Map<number, HistoryChartActivityMarker>();
     for (const marker of activityMarkers) {
-      markers.set(marker.point.timestamp, marker);
+      markers.set(pointTime(marker.point), marker);
     }
     return markers;
   }, [activityMarkers]);
@@ -94,7 +98,7 @@ export default function HistoryChart({
       return;
     }
 
-    setHoveredMarker(markerByTimestamp.has(String(chartState.activeLabel)));
+    setHoveredMarker(markerByTime.has(Number(chartState.activeLabel)));
   };
 
   return (
@@ -102,7 +106,7 @@ export default function HistoryChart({
       <div className="grow">
         <ResponsiveContainer width="100%" height="100%" minHeight={height}>
           <AreaChart
-            data={data}
+            data={plotData}
             stackOffset="sign"
             style={{
               cursor: onActivityMarkerClick && hoveredMarker ? "pointer" : undefined,
@@ -117,7 +121,7 @@ export default function HistoryChart({
             onMouseLeave={() => setHoveredMarker(false)}
             onClick={(chartState) => {
               if (!onActivityMarkerClick || chartState?.activeLabel == null) return;
-              const marker = markerByTimestamp.get(String(chartState.activeLabel));
+              const marker = markerByTime.get(Number(chartState.activeLabel));
               if (marker) {
                 onActivityMarkerClick(marker);
               }
@@ -137,7 +141,9 @@ export default function HistoryChart({
             {interval !== "ALL" && interval !== "1Y" ? (
               <YAxis hide={true} type="number" domain={["auto", "auto"]} />
             ) : null}
-            <XAxis hide dataKey="timestamp" type="category" />
+            {/* A time axis: prices can be monthly for years and then daily, and must not be
+                spread evenly by count. */}
+            <XAxis hide dataKey="time" type="number" domain={["dataMin", "dataMax"]} />
             <Area
               animationDuration={300}
               animationEasing="ease-out"
@@ -176,7 +182,7 @@ export default function HistoryChart({
                       tone={marker.markerTone}
                     />
                   )}
-                  x={marker.point.timestamp}
+                  x={pointTime(marker.point)}
                   y={marker.point.totalValue}
                 />
               );
@@ -186,6 +192,10 @@ export default function HistoryChart({
       </div>
     </div>
   );
+}
+
+function pointTime(point: Pick<HistoryChartData, "timestamp">) {
+  return new Date(point.timestamp).getTime();
 }
 
 function SymbolToolTip({ active, payload }: SymbolTooltipProps) {

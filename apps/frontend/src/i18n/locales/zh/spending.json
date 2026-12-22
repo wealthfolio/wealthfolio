@@ -182,7 +182,7 @@
     "selectedCount_one": "已选择 {{count}} 项",
     "selectedCount_other": "已选择 {{count}} 项",
     "categorize": "归类",
-    "categorizeHint": "从同一个非中性现金流分组中选择交易进行归类",
+    "categorizeHint": "如需归类，请只选择支出、只选择收入或只选择储蓄",
     "tagEvent": "标记事件",
     "deselect": "取消选择交易",
     "select": "选择交易",
@@ -1428,5 +1428,11 @@
     "howOften": "频率",
     "from": "从这笔交易的日期 {{date}} 开始。",
     "save": "作为定期付款跟踪"
+  },
+  "accountsCard": {
+    "creditCards": "信用卡",
+    "bankAccounts": "银行账户",
+    "bankAccount": "银行账户",
+    "inCredit": "溢缴款"
   }
 }

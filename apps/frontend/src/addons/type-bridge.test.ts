@@ -108,8 +108,13 @@ describe("Addon Type Bridge", () => {
       );
     });
 
-    it("keeps account order and the risk-free security ID out of add-on settings", async () => {
-      const stored = { theme: "dark", accountOrder: ["account-1"], riskFreeAssetId: "proxy" };
+    it("keeps account and group order and the risk-free security ID out of add-on settings", async () => {
+      const stored = {
+        theme: "dark",
+        accountOrder: ["account-1"],
+        accountGroupOrder: ["grp:Retirement"],
+        riskFreeAssetId: "proxy",
+      };
       const updateSettings = vi.fn().mockResolvedValue(stored);
       const sdkAPI = createSDKHostAPIBridge(
         {

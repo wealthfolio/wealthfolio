@@ -1270,7 +1270,7 @@ describe("CashActivityForm review and amount direction", () => {
       "chequing",
       "WITHDRAWAL",
       "−",
-      "text-destructive",
+      "text-foreground",
       "Money paid from WS Chequing",
     ],
     ["a deposit", "chequing", "DEPOSIT", "+", "text-success", "Money received in WS Chequing"],
@@ -1279,7 +1279,7 @@ describe("CashActivityForm review and amount direction", () => {
       "card",
       "WITHDRAWAL",
       "−",
-      "text-destructive",
+      "text-foreground",
       "Adds to what you owe on WS Visa Infinite",
     ],
     // A synced card can carry a tax charge, which the form keeps as its type.
@@ -1288,7 +1288,7 @@ describe("CashActivityForm review and amount direction", () => {
       "card",
       "TAX",
       "−",
-      "text-destructive",
+      "text-foreground",
       "Adds to what you owe on WS Visa Infinite",
     ],
     [

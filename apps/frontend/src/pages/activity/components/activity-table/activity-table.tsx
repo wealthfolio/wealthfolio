@@ -4,6 +4,7 @@ import { TickerAvatar } from "@/components/ticker-avatar";
 import {
   calculateActivityValue,
   formatSplitRatio,
+  activityValueSign,
   isAssetBackedIncomeActivity,
   isAssetBackedIncomeSubtype,
   isCashActivity,
@@ -330,7 +331,7 @@ export const ActivityTable = ({
                 reasons={getProviderMappingReasons(row.original)}
                 explanation={reviewExplanation}
               />
-              {body}
+              <div className="min-w-0">{body}</div>
             </div>
           );
         },
@@ -654,9 +655,23 @@ export const ActivityTable = ({
           }
 
           const displayValue = calculateActivityValue(activity);
+          const sign = activityValueSign(activityType, accountTypeById?.get(activity.accountId));
           return (
-            <div className="pe-4 text-end font-medium whitespace-nowrap tabular-nums">
-              <AmountDisplay value={displayValue} currency={currency} isHidden={isBalanceHidden} />
+            <div
+              className={cn(
+                "pe-4 text-end font-medium whitespace-nowrap tabular-nums",
+                sign === "+" && "text-success",
+              )}
+            >
+              {/* In a right-to-left page the sign stays in front of its amount. */}
+              <bdi>
+                {displayValue > 0 && sign}
+                <AmountDisplay
+                  value={displayValue}
+                  currency={currency}
+                  isHidden={isBalanceHidden}
+                />
+              </bdi>
             </div>
           );
         },

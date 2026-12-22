@@ -22,6 +22,7 @@ const appearanceKeys = new Set([
   "menuBarVisible",
   "defaultReturnMetric",
   "accountOrder",
+  "accountGroupOrder",
 ]);
 
 const UPDATE_SETTINGS_KEY = [QueryKeys.SETTINGS, "update"];

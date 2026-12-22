@@ -538,9 +538,10 @@ export function createSDKHostAPIBridge(
   });
   const importRows = addonImportRows(addonId || "unknown-addon");
 
-  // Account and asset IDs have their own permissions.
+  // Account IDs and group names need the accounts permission. Asset IDs need the assets permission.
   const withoutRestrictedSettings = <T extends Partial<Settings>>({
     accountOrder: _accountOrder,
+    accountGroupOrder: _accountGroupOrder,
     riskFreeAssetId: _riskFreeAssetId,
     ...settings
   }: T) => settings;

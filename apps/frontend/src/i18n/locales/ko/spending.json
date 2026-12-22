@@ -182,7 +182,7 @@
     "selectedCount_one": "{{count}}개 선택됨",
     "selectedCount_other": "{{count}}개 선택됨",
     "categorize": "카테고리 지정",
-    "categorizeHint": "카테고리를 지정하려면 중립이 아닌 현금 흐름 그룹에서 거래를 선택하세요",
+    "categorizeHint": "카테고리를 지정하려면 지출, 수입, 저축 중 한 종류만 선택하세요",
     "tagEvent": "이벤트 태그",
     "deselect": "거래 선택 해제",
     "select": "거래 선택",
@@ -1428,5 +1428,11 @@
     "howOften": "빈도",
     "from": "이 거래일인 {{date}}부터.",
     "save": "정기 결제로 추적"
+  },
+  "accountsCard": {
+    "creditCards": "신용카드",
+    "bankAccounts": "은행 계좌",
+    "bankAccount": "은행 계좌",
+    "inCredit": "크레딧 잔액"
   }
 }
