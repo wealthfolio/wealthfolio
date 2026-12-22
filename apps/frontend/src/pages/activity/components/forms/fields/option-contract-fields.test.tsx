@@ -7,7 +7,8 @@ import userEvent from "@testing-library/user-event";
 import { useRef } from "react";
 import { FormProvider, useForm, useWatch, type Resolver } from "react-hook-form";
 import { describe, expect, it, vi } from "vitest";
-import { buyFormSchema, type BuyFormValues } from "../buy-form";
+import { BuyForm, buyFormSchema, type BuyFormValues } from "../buy-form";
+import { SellForm } from "../sell-form";
 import { AmountInput } from "./amount-input";
 import { OptionContractFields, type OptionPremiumState } from "./option-contract-fields";
 
@@ -24,6 +25,19 @@ const searchResult: SymbolSearchResult = {
 
 vi.mock("@/adapters", () => ({
   resolveSymbolQuote: vi.fn(() => Promise.resolve(undefined)),
+}));
+
+vi.mock("@/hooks/use-settings", () => ({
+  useSettings: () => ({ data: { baseCurrency: "USD" } }),
+}));
+vi.mock("@/hooks/use-holdings", () => ({
+  useHoldings: () => ({
+    holdings: [],
+    isComplete: true,
+    isLoading: false,
+    isFetching: false,
+    isError: false,
+  }),
 }));
 
 vi.mock("@/components/ticker-search", () => ({
@@ -215,21 +229,53 @@ describe("OptionContractFields", () => {
     expect(resolveSymbolQuote).toHaveBeenLastCalledWith("MSFT280121P00200000", undefined, "OPTION");
   });
 
-  it("keeps a typed premium when the contract changes", async () => {
+  it.each([
+    { name: "BUY", Form: BuyForm },
+    { name: "SELL", Form: SellForm },
+  ])("keeps a typed premium when the contract changes on $name", async ({ Form }) => {
     const user = userEvent.setup();
     vi.mocked(resolveSymbolQuote)
       .mockReset()
       .mockResolvedValueOnce({ price: 21 })
-      .mockResolvedValueOnce({ price: 30 });
-    render(<OptionContractTestForm defaultExpirationDate="2027-12-31" defaultUnitPrice={null} />);
+      .mockResolvedValueOnce({ price: 30 })
+      .mockResolvedValueOnce({ price: 40 })
+      .mockResolvedValueOnce({ price: 50 });
+    const form = (key: string) => (
+      <Form
+        key={key}
+        accounts={[{ value: "account-1", label: "Account", currency: "USD" }]}
+        defaultValues={{
+          assetType: "option",
+          accountId: "account-1",
+          underlyingSymbol: "AAPL",
+          strikePrice: 150,
+          expirationDate: "2027-12-31",
+          optionType: "CALL",
+          quantity: 1,
+          currency: "USD",
+        }}
+        onSubmit={vi.fn()}
+      />
+    );
+    const view = render(form("first"));
 
-    await waitFor(() => expect(screen.getByTestId("unit-price")).toHaveTextContent("21"));
-    const premium = screen.getByRole("textbox", { name: "Premium" });
+    const premium = screen.getByRole("textbox", { name: "Premium/Share" });
+    await waitFor(() => expect(premium).toHaveValue("21"));
     await user.clear(premium);
     await user.type(premium, "9");
     await user.click(screen.getByRole("button", { name: "Put" }));
     await waitFor(() => expect(resolveSymbolQuote).toHaveBeenCalledTimes(2));
     expect(premium).toHaveValue("9");
+
+    await user.clear(premium);
+    await user.click(screen.getByRole("button", { name: "Call" }));
+    await waitFor(() => expect(resolveSymbolQuote).toHaveBeenCalledTimes(3));
+    expect(premium).toHaveValue("");
+
+    view.rerender(form("reset"));
+    await waitFor(() =>
+      expect(screen.getByRole("textbox", { name: "Premium/Share" })).toHaveValue("50"),
+    );
   });
 
   it("protects typing 0.5 during a pending lookup", async () => {
@@ -311,7 +357,7 @@ describe("OptionContractFields", () => {
     );
     await act(async () => third.resolve({ currency: "GBP", price: 99 }));
     expect(screen.getByTestId("quote-currency")).toHaveTextContent("USD");
-    expect(screen.getByTestId("unit-price")).toHaveTextContent("30");
+    expect(screen.getByTestId("unit-price")).toBeEmptyDOMElement();
   });
 
   it("lets the provider's USD win when the same CAD listing is picked twice pending", async () => {

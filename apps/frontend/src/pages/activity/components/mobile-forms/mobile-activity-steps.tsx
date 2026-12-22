@@ -2,6 +2,10 @@ import type { RefObject } from "react";
 import type { ActivityDetails } from "@/lib/types";
 import { useFormContext } from "react-hook-form";
 import type { AccountSelectOption } from "../forms/fields";
+import type {
+  OptionCurrencyConfirmation,
+  OptionPremiumState,
+} from "../forms/fields/option-contract-fields";
 import type { NewActivityFormValues } from "../forms/schemas";
 import type { IncomeAmountTypedLast } from "../forms/use-income-amounts";
 import { MobileActivityTypeStep } from "./mobile-activity-type-step";
@@ -20,6 +24,8 @@ interface MobileActivityStepsProps {
   needsTypeSelection?: boolean;
   amountWasEdited: RefObject<boolean>;
   incomeAmountTypedLast: RefObject<IncomeAmountTypedLast>;
+  premiumMarker: RefObject<OptionPremiumState>;
+  optionCurrencyConfirmation: RefObject<OptionCurrencyConfirmation>;
   onSelectConversion?: () => void;
 }
 
@@ -31,6 +37,8 @@ export function MobileActivitySteps({
   needsTypeSelection = false,
   amountWasEdited,
   incomeAmountTypedLast,
+  premiumMarker,
+  optionCurrencyConfirmation,
   onSelectConversion,
 }: MobileActivityStepsProps) {
   const { watch } = useFormContext<NewActivityFormValues>();
@@ -45,6 +53,8 @@ export function MobileActivitySteps({
         originalActivity={originalActivity}
         amountWasEdited={amountWasEdited}
         incomeAmountTypedLast={incomeAmountTypedLast}
+        premiumMarker={premiumMarker}
+        optionCurrencyConfirmation={optionCurrencyConfirmation}
       />
     );
   }
@@ -65,6 +75,8 @@ export function MobileActivitySteps({
           originalActivity={originalActivity}
           amountWasEdited={amountWasEdited}
           incomeAmountTypedLast={incomeAmountTypedLast}
+          premiumMarker={premiumMarker}
+          optionCurrencyConfirmation={optionCurrencyConfirmation}
         />
       )}
     </div>

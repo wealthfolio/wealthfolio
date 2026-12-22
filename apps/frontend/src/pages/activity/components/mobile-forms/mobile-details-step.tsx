@@ -37,7 +37,7 @@ import { Label } from "@wealthfolio/ui/components/ui/label";
 import { RadioGroup, RadioGroupItem } from "@wealthfolio/ui/components/ui/radio-group";
 import { ScrollArea } from "@wealthfolio/ui/components/ui/scroll-area";
 import { Textarea } from "@wealthfolio/ui/components/ui/textarea";
-import { useEffect, useMemo, useState, type RefObject } from "react";
+import { useEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { useFormContext } from "react-hook-form";
 import { useTranslation } from "react-i18next";
 import { useAmountFormatting, useNumberFormatting } from "@wealthfolio/ui";
@@ -63,6 +63,10 @@ import {
   type AssetType,
 } from "../forms/fields";
 import type { NewActivityFormValues } from "../forms/schemas";
+import type {
+  OptionCurrencyConfirmation,
+  OptionPremiumState,
+} from "../forms/fields/option-contract-fields";
 import { useIncomeAmounts, type IncomeAmountTypedLast } from "../forms/use-income-amounts";
 import { calculateIncomeFinalAmount, calculateTradeFinalCash } from "@/lib/activity-final-amount";
 import { AccountTypeIconTile } from "@/components/account-type-icon";
@@ -78,6 +82,8 @@ interface MobileDetailsStepProps {
   amountWasEdited: RefObject<boolean>;
   /** Owned by the form root; which cash income amount the user typed last. */
   incomeAmountTypedLast: RefObject<IncomeAmountTypedLast>;
+  premiumMarker?: RefObject<OptionPremiumState>;
+  optionCurrencyConfirmation?: RefObject<OptionCurrencyConfirmation>;
 }
 
 const INCOME_MODE_CASH = "CASH";
@@ -147,11 +153,15 @@ export function MobileDetailsStep({
   originalActivity,
   amountWasEdited,
   incomeAmountTypedLast,
+  premiumMarker,
+  optionCurrencyConfirmation,
 }: MobileDetailsStepProps) {
   const { t } = useTranslation();
   const form = useFormContext<NewActivityFormValues>();
   const { control, getFieldState, getValues, watch, setValue, register } = form;
   const { settings } = useSettingsContext();
+  const localPremiumMarker = useRef<OptionPremiumState>(undefined);
+  const activePremiumMarker = premiumMarker ?? localPremiumMarker;
   const isManualAsset = watch("quoteMode") === QuoteMode.MANUAL;
   const accountId = watch("accountId");
   const toAccountId = watch("toAccountId" as any) as string | undefined;
@@ -994,6 +1004,8 @@ export function MobileDetailsStep({
                   exchangeMicName={"exchangeMic" as any}
                   quoteCcyName={"symbolQuoteCcy" as any}
                   unitPriceName={"unitPrice" as any}
+                  premiumMarker={activePremiumMarker}
+                  currencyConfirmation={optionCurrencyConfirmation}
                 />
               ) : (
                 <SymbolSearch
@@ -1112,7 +1124,14 @@ export function MobileDetailsStep({
                               )}
                             </div>
                             <FormControl>
-                              <MoneyInput {...field} />
+                              <MoneyInput
+                                {...field}
+                                onValueChange={(value, isUserEdit) => {
+                                  field.onChange(value);
+                                  if (isOption && isUserEdit)
+                                    activePremiumMarker.current = "edited";
+                                }}
+                              />
                             </FormControl>
                             <FormMessage />
                           </FormItem>
