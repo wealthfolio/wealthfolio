@@ -8,7 +8,7 @@ import { useTranslation } from "react-i18next";
 import { cn } from "@/lib/utils";
 
 const rowClassName =
-  "hover:bg-accent flex w-full items-center justify-between gap-3 rounded-xl px-3 py-3 text-start text-sm font-medium transition-colors";
+  "hover:bg-accent flex w-full items-center justify-between gap-3 rounded-xl px-3 py-3 text-start text-sm font-medium md:py-2 transition-colors";
 
 /** The button and popover that hold a list's view options. */
 export function ViewMenu({

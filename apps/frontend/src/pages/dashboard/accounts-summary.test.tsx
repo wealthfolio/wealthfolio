@@ -59,6 +59,20 @@ vi.mock("./account-order-dialog", () => ({
       {`reorder:${accounts.map(({ name }) => name).join(",")}`}
     </button>
   ),
+  OrderDialog: ({
+    items,
+    onSave,
+  }: {
+    items: { id: string; name: string; icon: React.ReactNode }[];
+    onSave: (ids: string[]) => Promise<void>;
+  }) => (
+    <button onClick={() => void onSave(items.map(({ id }) => id).reverse())}>
+      {`reorder-groups:${items.map(({ name }) => name).join(",")}`}
+      {items.map(({ id, icon }) => (
+        <span key={id}>{icon}</span>
+      ))}
+    </button>
+  ),
 }));
 
 vi.mock("@/lib/settings-provider", () => ({
@@ -318,8 +332,10 @@ function renderAccountsSummary({
   performanceByScopeKey = {},
   isPerformanceLoading = false,
   accountOrder,
+  accountGroupOrder,
 }: {
   accountOrder?: string[];
+  accountGroupOrder?: string[];
   accountIds?: string[];
   accounts: Account[];
   valuations: AccountValuation[];
@@ -329,7 +345,7 @@ function renderAccountsSummary({
   isPerformanceLoading?: boolean;
 }) {
   mockUseSettingsContext.mockReturnValue({
-    settings: { ...mockSettings, accountOrder },
+    settings: { ...mockSettings, accountOrder, accountGroupOrder },
     isLoading: false,
     isError: false,
     updateBaseCurrency: vi.fn(),
@@ -447,6 +463,8 @@ describe("AccountsSummary", () => {
     const rowNames = () =>
       screen.getAllByRole("heading", { level: 3 }).map((heading) => heading.textContent);
     const option = (name: string) => screen.getByRole("button", { name });
+    const sortOption = (title: string, name: string) =>
+      within(screen.getByRole("group", { name: title })).getByRole("button", { name });
     const view = (props: Partial<Parameters<typeof renderAccountsSummary>[0]> = {}) =>
       renderAccountsSummary({
         accounts: [
@@ -530,20 +548,100 @@ describe("AccountsSummary", () => {
       expect(rowNames()).toEqual(["Wallet", "Cash", "IRA", "Roth"]);
     });
 
-    it("sorts groups, the accounts in them and the others by name", async () => {
+    it("sorts groups and accounts each by their own choice, groups first", async () => {
       const user = userEvent.setup();
+      mockInstitutionNames.set("bank-a", "Zeta Bank").set("bank-b", "Beta Bank");
       view();
-      await user.click(option("Name"));
-      await user.click(screen.getByText("Retirement"));
-      expect(rowNames()).toEqual(["Retirement", "IRA", "Roth", "Cash", "Wallet"]);
+      expect(rowNames()).toEqual(["Retirement", "Wallet", "Cash"]);
+      await user.click(option("None"));
+      await user.click(sortOption("Sort by", "Name"));
+      expect(rowNames()).toEqual(["Cash", "IRA", "Roth", "Wallet"]);
+
+      await user.click(option("Account group"));
+      expect(rowNames()).toEqual(["Retirement", "Cash", "Wallet"]);
+      // Groups keep their own sort, by value until the user picks another.
+      await user.click(option("Institution"));
+      expect(rowNames()).toEqual(["Zeta Bank", "Beta Bank", "Wallet"]);
+      await user.click(sortOption("Sort by", "Name"));
+      expect(rowNames()).toEqual(["Beta Bank", "Zeta Bank", "Wallet"]);
+      await user.click(option("None"));
+      expect(rowNames()).toEqual(["Cash", "IRA", "Roth", "Wallet"]);
     });
 
-    it("follows the user's order, with a group at its first account and new accounts last", async () => {
+    it("puts groups in the user's order, apart from the accounts' order", async () => {
       const user = userEvent.setup();
-      view({ accountOrder: ["cash", "roth", "ira"] });
-      await user.click(option("Custom"));
+      mockInstitutionNames.set("bank-a", "Alpha Bank").set("bank-b", "Beta Bank");
+      view({
+        accountOrder: ["roth", "ira", "cash", "wallet"],
+        accountGroupOrder: ["inst:bank-b", "grp:Retirement", "inst:bank-a"],
+      });
+      await user.click(option("None"));
+      await user.click(sortOption("Sort by", "Custom"));
+      await user.click(option("Institution"));
+      // Groups still by value until the user picks their own order for them.
+      expect(rowNames()).toEqual(["Alpha Bank", "Beta Bank", "Wallet"]);
+      await user.click(sortOption("Sort by", "Custom"));
+      await user.click(screen.getByText("Alpha Bank"));
+      expect(rowNames()).toEqual(["Beta Bank", "Alpha Bank", "IRA", "Cash", "Wallet"]);
+
+      await user.click(option("Account group"));
       await user.click(screen.getByText("Retirement"));
-      expect(rowNames()).toEqual(["Cash", "Retirement", "Roth", "IRA", "Wallet"]);
+      expect(rowNames()).toEqual(["Retirement", "Roth", "IRA", "Cash", "Wallet"]);
+    });
+
+    it("offers the groups' sort with two or more groups and the accounts' sort otherwise", async () => {
+      const user = userEvent.setup();
+      view();
+      // One account group: the accounts' sort is what changes the list.
+      expect(option("Reorder accounts…")).toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: "Reorder groups…" })).toBeNull();
+
+      await user.click(option("Institution"));
+      expect(option("Reorder groups…")).toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: "Reorder accounts…" })).toBeNull();
+      await user.click(sortOption("Sort by", "Name"));
+
+      await user.click(option("None"));
+      expect(option("Reorder accounts…")).toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: "Reorder groups…" })).toBeNull();
+      expect(sortOption("Sort by", "Total Value")).toHaveAttribute("aria-pressed", "true");
+    });
+
+    it("offers the accounts' sort when the grouping leaves every account on its own", async () => {
+      const user = userEvent.setup();
+      view({
+        accounts: [
+          createAccount({ id: "ira", name: "IRA" }),
+          createAccount({ id: "cash", name: "Cash" }),
+        ],
+      });
+      await user.click(option("Institution"));
+      expect(rowNames()).toEqual(["Cash", "IRA"]);
+      expect(option("Reorder accounts…")).toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: "Reorder groups…" })).toBeNull();
+    });
+
+    it("saves the order of the visible groups, keeps the others in place, and shows it", async () => {
+      const user = userEvent.setup();
+      mockInstitutionNames.set("bank-a", "Alpha Bank").set("bank-b", "Beta Bank");
+      view({
+        accountIds: ["cash", "roth"],
+        accountGroupOrder: ["grp:Retirement", "inst:bank-b", "inst:gone"],
+      });
+      await user.click(option("Institution"));
+      await user.click(option("Reorder groups…"));
+      // Saved ones first.
+      const dialog = screen.getByText(/^reorder-groups:/);
+      expect(dialog).toHaveTextContent("reorder-groups:Beta Bank,Alpha Bank");
+      expect(within(dialog).getByText("logo:bank-a")).toBeInTheDocument();
+
+      await user.click(dialog);
+      expect(mockUpdateSettings).toHaveBeenCalledWith({
+        accountGroupOrder: ["grp:Retirement", "inst:bank-a", "inst:gone", "inst:bank-b"],
+      });
+      expect(sortOption("Sort by", "Custom")).toHaveAttribute("aria-pressed", "true");
+      await user.click(option("None"));
+      expect(sortOption("Sort by", "Total Value")).toHaveAttribute("aria-pressed", "true");
     });
 
     it("hides the logos and icons when switched off, and remembers it", async () => {
@@ -561,13 +659,14 @@ describe("AccountsSummary", () => {
     it("saves a new order for every visible account, keeps hidden ones in place, and shows it", async () => {
       const user = userEvent.setup();
       view({ accountIds: ["cash"], accountOrder: ["hidden", "roth"] });
+      await user.click(option("None"));
       await user.click(option("Reorder accounts…"));
       await user.click(screen.getByText(/^reorder:/));
       expect(screen.getByText("reorder:Roth,Wallet,Cash,IRA")).toBeInTheDocument();
       expect(mockUpdateSettings).toHaveBeenCalledWith({
         accountOrder: ["hidden", "ira", "cash", "wallet", "roth"],
       });
-      expect(option("Custom")).toHaveAttribute("aria-pressed", "true");
+      expect(sortOption("Sort by", "Custom")).toHaveAttribute("aria-pressed", "true");
     });
   });
 

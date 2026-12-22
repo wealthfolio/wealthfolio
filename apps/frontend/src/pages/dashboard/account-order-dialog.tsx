@@ -10,13 +10,20 @@ import {
 import { Icons } from "@wealthfolio/ui/components/ui/icons";
 import { GripVertical } from "lucide-react";
 import { Reorder, useDragControls } from "motion/react";
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 
 import { AccountTypeIconTile } from "@/components/account-type-icon";
 import { useIsMobileViewport } from "@/hooks/use-platform";
 import { moveItem } from "@/lib/account-order";
 import type { Account } from "@/lib/types";
+
+/** An account or a group of accounts in the order dialog. */
+export interface OrderItem {
+  id: string;
+  name: string;
+  icon: ReactNode;
+}
 
 /** Orders the accounts by dragging or with buttons, and saves once, on Done. */
 export function AccountOrderDialog({
@@ -34,9 +41,48 @@ export function AccountOrderDialog({
   onClose: () => void;
 }) {
   const { t } = useTranslation();
-  const [order, setOrder] = useState(() => accounts.map((account) => account.id));
+  return (
+    <OrderDialog
+      title={t("dashboard:accounts_view.reorder_title")}
+      description={t("dashboard:accounts_view.reorder_description")}
+      items={accounts.map((account) => ({
+        id: account.id,
+        name: account.name,
+        icon: (
+          <AccountTypeIconTile
+            accountType={account.accountType}
+            accountId={account.id}
+            platformId={account.platformId}
+            brokerLogo={brokerLogos.get(account.platformId ?? "")}
+          />
+        ),
+      }))}
+      onSave={onSave}
+      onClose={onClose}
+    />
+  );
+}
+
+/** Orders accounts or groups by dragging or with buttons, and saves once, on Done. */
+export function OrderDialog({
+  title,
+  description,
+  items,
+  onSave,
+  onClose,
+}: {
+  title: string;
+  description: string;
+  /** In the order they start from. */
+  items: OrderItem[];
+  /** Rejects when the order was not saved, after reporting it. */
+  onSave: (ids: string[]) => Promise<void>;
+  onClose: () => void;
+}) {
+  const { t } = useTranslation();
+  const [order, setOrder] = useState(() => items.map((item) => item.id));
   const [saving, setSaving] = useState(false);
-  const byId = new Map(accounts.map((account) => [account.id, account]));
+  const byId = new Map(items.map((item) => [item.id, item]));
 
   const save = async () => {
     setSaving(true);
@@ -60,10 +106,8 @@ export function AccountOrderDialog({
         mobileClassName="flex flex-col gap-4 overflow-hidden [--overlay-max-height:85vh]"
       >
         <DialogHeader className="shrink-0">
-          <DialogTitle>{t("dashboard:accounts_view.reorder_title")}</DialogTitle>
-          <DialogDescription className="max-sm:px-8">
-            {t("dashboard:accounts_view.reorder_description")}
-          </DialogDescription>
+          <DialogTitle>{title}</DialogTitle>
+          <DialogDescription className="max-sm:px-8">{description}</DialogDescription>
         </DialogHeader>
         <Reorder.Group
           axis="y"
@@ -73,13 +117,12 @@ export function AccountOrderDialog({
           className="bg-card min-h-0 flex-1 overflow-y-auto rounded-lg border p-1 sm:max-h-96"
         >
           {order.map((id, index) => {
-            const account = byId.get(id);
+            const item = byId.get(id);
             return (
-              account && (
-                <AccountOrderRow
+              item && (
+                <OrderRow
                   key={id}
-                  account={account}
-                  brokerLogo={brokerLogos.get(account.platformId ?? "")}
+                  item={item}
                   disabled={saving}
                   isFirst={index === 0}
                   isLast={index === order.length - 1}
@@ -102,16 +145,14 @@ export function AccountOrderDialog({
   );
 }
 
-function AccountOrderRow({
-  account,
-  brokerLogo,
+function OrderRow({
+  item,
   disabled,
   isFirst,
   isLast,
   onMove,
 }: {
-  account: Account;
-  brokerLogo?: string;
+  item: OrderItem;
   disabled: boolean;
   isFirst: boolean;
   isLast: boolean;
@@ -121,30 +162,36 @@ function AccountOrderRow({
   const controls = useDragControls();
   return (
     <Reorder.Item
-      value={account.id}
+      value={item.id}
       dragListener={false}
       dragControls={controls}
-      className="bg-card hover:bg-muted/50 flex items-center gap-2.5 rounded-md px-1.5 py-1"
+      className="bg-card hover:bg-muted/50 flex items-center gap-2.5 rounded-md px-1.5 py-1 select-none active:cursor-grabbing"
+      // A mouse drags the row from anywhere but its buttons; a finger only from the
+      // handle, so the list still scrolls under it.
+      onPointerDown={(event) => {
+        if (
+          !disabled &&
+          event.pointerType === "mouse" &&
+          !(event.target as Element).closest("button")
+        ) {
+          controls.start(event);
+        }
+      }}
     >
       {/* Keyboards and screen readers use the buttons. touch-none keeps the list
           from scrolling under the finger. */}
       <span
         aria-hidden="true"
-        className="text-muted-foreground flex h-8 w-5 shrink-0 cursor-grab touch-none items-center justify-center select-none active:cursor-grabbing"
+        className="text-muted-foreground flex h-8 w-5 shrink-0 cursor-grab touch-none items-center justify-center active:cursor-grabbing"
         onPointerDown={(event) => {
-          if (!disabled) controls.start(event);
+          if (!disabled && event.pointerType !== "mouse") controls.start(event);
         }}
       >
         <GripVertical className="h-4 w-4" />
       </span>
-      <AccountTypeIconTile
-        accountType={account.accountType}
-        accountId={account.id}
-        platformId={account.platformId}
-        brokerLogo={brokerLogo}
-      />
+      {item.icon}
       <span className="min-w-0 flex-1 text-sm font-medium break-words">
-        <bdi>{account.name}</bdi>
+        <bdi>{item.name}</bdi>
       </span>
       <span className="flex shrink-0">
         <Button
@@ -152,7 +199,7 @@ function AccountOrderRow({
           variant="ghost"
           className="text-muted-foreground size-9 sm:size-7"
           disabled={disabled || isFirst}
-          aria-label={t("settings:market_data_page.move_up", { name: account.name })}
+          aria-label={t("settings:market_data_page.move_up", { name: item.name })}
           onClick={() => onMove(-1)}
         >
           <Icons.ChevronUp className="h-4 w-4" />
@@ -162,7 +209,7 @@ function AccountOrderRow({
           variant="ghost"
           className="text-muted-foreground size-9 sm:size-7"
           disabled={disabled || isLast}
-          aria-label={t("settings:market_data_page.move_down", { name: account.name })}
+          aria-label={t("settings:market_data_page.move_down", { name: item.name })}
           onClick={() => onMove(1)}
         >
           <Icons.ChevronDown className="h-4 w-4" />

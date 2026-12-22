@@ -3,7 +3,7 @@
 import { isValuationComplete } from "@/lib/valuation";
 
 import { calculatePerformanceSummaries, performanceSummaryScopeKey } from "@/adapters";
-import { useAccountOrder } from "@/hooks/use-account-order";
+import { useAccountGroupOrder, useAccountOrder } from "@/hooks/use-account-order";
 import { useAccounts } from "@/hooks/use-accounts";
 import { AccountTypeIconTile, IconTile } from "@/components/account-type-icon";
 import { InstitutionLogo } from "@/components/institution-logo";
@@ -52,9 +52,29 @@ import { cardSurfaceClassName } from "@wealthfolio/ui/components/ui/card";
 import { statusSurfaceVariants } from "@wealthfolio/ui/components/ui/status-surface";
 import { DashboardSectionHeader } from "@/components/dashboard-section";
 import { cn } from "@/lib/utils";
-import { AccountOrderDialog } from "./account-order-dialog";
+import { AccountOrderDialog, OrderDialog, type OrderItem } from "./account-order-dialog";
 
 type AccountSorting = "value" | "name" | "custom";
+
+/** Sorts rows by value, by name, or in the user's order (`rank`) and then by value. */
+function rowComparator(
+  sorting: AccountSorting,
+  compareNames: (a: string, b: string) => number,
+  rank: (row: AccountSummaryDisplayData) => number,
+) {
+  const byValue = (a: AccountSummaryDisplayData, b: AccountSummaryDisplayData) =>
+    Number(b.totalValueBaseCurrency) - Number(a.totalValueBaseCurrency);
+  switch (sorting) {
+    case "name":
+      return (a: AccountSummaryDisplayData, b: AccountSummaryDisplayData) =>
+        compareNames(a.accountName, b.accountName);
+    case "custom":
+      return (a: AccountSummaryDisplayData, b: AccountSummaryDisplayData) =>
+        rank(a) - rank(b) || byValue(a, b);
+    default:
+      return byValue;
+  }
+}
 
 interface AccountSummaryDisplayData {
   isBaseUnavailable?: boolean;
@@ -555,8 +575,12 @@ export const AccountsSummary = React.memo(
       "dashboard-accounts-sort-by",
       "value",
     );
+    const [groupSorting, setGroupSorting] = usePersistentState<AccountSorting>(
+      "dashboard-accounts-group-sort-by",
+      "value",
+    );
     const [menuOpen, setMenuOpen] = useState(false);
-    const [reordering, setReordering] = useState(false);
+    const [reordering, setReordering] = useState<"accounts" | "groups" | null>(null);
     const { names: institutionNames, isLoading: isLoadingInstitutions } = useInstitutionNames(
       grouping === "institution",
     );
@@ -719,27 +743,16 @@ export const AccountsSummary = React.memo(
 
     const { rankOf, saveOrder } = useAccountOrder();
 
-    const compareRows = useMemo(() => {
-      const byValue = (a: AccountSummaryDisplayData, b: AccountSummaryDisplayData) =>
-        Number(b.totalValueBaseCurrency) - Number(a.totalValueBaseCurrency);
-      // A group takes the place of its first account.
-      const rank = (item: AccountSummaryDisplayData): number =>
-        item.accounts
-          ? Math.min(...item.accounts.map(rank))
-          : item.accountId
-            ? rankOf(item.accountId)
-            : 0;
-      switch (sorting) {
-        case "name":
-          return (a: AccountSummaryDisplayData, b: AccountSummaryDisplayData) =>
-            compareNames(a.accountName, b.accountName);
-        case "custom":
-          return (a: AccountSummaryDisplayData, b: AccountSummaryDisplayData) =>
-            rank(a) - rank(b) || byValue(a, b);
-        default:
-          return byValue;
-      }
-    }, [sorting, compareNames, rankOf]);
+    const { rankOf: groupRankOf, saveOrder: saveGroupOrder } = useAccountGroupOrder();
+
+    const compareRows = useMemo(
+      () => rowComparator(sorting, compareNames, (row) => rankOf(row.accountId ?? "")),
+      [sorting, compareNames, rankOf],
+    );
+    const compareGroups = useMemo(
+      () => rowComparator(groupSorting, compareNames, (row) => groupRankOf(row.groupKey ?? "")),
+      [groupSorting, compareNames, groupRankOf],
+    );
 
     const toggleGroup = useCallback((groupKey: string) => {
       setExpandedGroups((prev) => ({
@@ -863,11 +876,8 @@ export const AccountsSummary = React.memo(
       );
       const standaloneRows = viewsOf(groupedAccounts.standalone);
 
-      // Groups come first, except in the user's own order, which places each row.
-      const rows =
-        sorting === "custom"
-          ? [...groupRows, ...standaloneRows].sort(compareRows)
-          : [...groupRows.sort(compareRows), ...standaloneRows.sort(compareRows)];
+      // Groups come first, then the accounts that stand on their own.
+      const rows = [...groupRows.sort(compareGroups), ...standaloneRows.sort(compareRows)];
 
       return rows.map((row) => {
         const { groupKey } = row;
@@ -929,8 +939,8 @@ export const AccountsSummary = React.memo(
       groupedAccounts,
       grouping,
       brokerLogos,
-      sorting,
       compareRows,
+      compareGroups,
       expandedGroups,
       toggleGroup,
       showIcons,
@@ -946,18 +956,51 @@ export const AccountsSummary = React.memo(
       t,
     ]);
 
+    const valueOf = (accountId: string) =>
+      Number(currentAccountValuations?.find((v) => v.accountId === accountId)?.totalValueBase ?? 0);
+
     // Every visible account, also outside the selected portfolio, as they have one order.
-    const accountsToReorder = () => {
-      const values = new Map(
-        currentAccountValuations?.map((v) => [v.accountId, Number(v.totalValueBase)]),
-      );
-      return allAccounts
+    const accountsToReorder = () =>
+      allAccounts
         .filter((account) => account.isActive)
-        .sort(
-          (a, b) =>
-            rankOf(a.id) - rankOf(b.id) || (values.get(b.id) ?? 0) - (values.get(a.id) ?? 0),
-        );
-    };
+        .sort((a, b) => rankOf(a.id) - rankOf(b.id) || valueOf(b.id) - valueOf(a.id));
+
+    // Every group with a visible account, also outside the selected portfolio, likewise.
+    // The menu orders groups when there are groups to put in order, not only when a
+    // grouping is picked: accounts without an institution, say, stay accounts, and with
+    // one group the accounts' sort is what changes the list.
+    const isGrouped = groupedAccounts.groups.length > 1;
+
+    const groupsToReorder = (): OrderItem[] =>
+      groupAccounts(allAccounts, (account) => accountGroupOf(account, grouping, institutionNames))
+        .groups.map(({ group, accounts: members }) => ({
+          group,
+          platformId: grouping === "institution" ? members[0].platformId : null,
+          value: members.reduce((sum, account) => sum + valueOf(account.id), 0),
+        }))
+        .sort((a, b) => groupRankOf(a.group.key) - groupRankOf(b.group.key) || b.value - a.value)
+        .map(({ group, platformId }) => ({
+          id: group.key,
+          name: group.name,
+          icon: platformId ? (
+            <InstitutionLogo
+              institution={{
+                id: platformId,
+                name: group.name,
+                logoUrl: brokerLogos.get(platformId),
+              }}
+              className="size-6 rounded-md"
+            />
+          ) : (
+            <IconTile icon={Icons.WalletCards} />
+          ),
+        }));
+
+    const sortOptions: { value: AccountSorting; label: string }[] = [
+      { value: "value", label: t("dashboard:holdings.sort_total_value") },
+      { value: "name", label: t("common:name") },
+      { value: "custom", label: t("dashboard:accounts_view.custom_order") },
+    ];
 
     return (
       <div className="mb-4 w-full space-y-0">
@@ -981,15 +1024,12 @@ export const AccountsSummary = React.memo(
                 ]}
               />
               <ViewMenuSeparator />
+              {/* Grouped, the list's rows are its groups; otherwise, its accounts. */}
               <ViewMenuOptions
                 title={t("dashboard:holdings.filter_sort_by")}
-                value={sorting}
-                onChange={setSorting}
-                options={[
-                  { value: "value", label: t("dashboard:holdings.sort_total_value") },
-                  { value: "name", label: t("common:name") },
-                  { value: "custom", label: t("dashboard:accounts_view.custom_order") },
-                ]}
+                value={isGrouped ? groupSorting : sorting}
+                onChange={isGrouped ? setGroupSorting : setSorting}
+                options={sortOptions}
               />
               <ViewMenuSeparator />
               <ViewMenuSwitch
@@ -998,10 +1038,14 @@ export const AccountsSummary = React.memo(
                 onChange={setShowIcons}
               />
               <ViewMenuAction
-                label={t("dashboard:accounts_view.reorder")}
+                label={
+                  isGrouped
+                    ? t("dashboard:accounts_view.reorder_groups")
+                    : t("dashboard:accounts_view.reorder")
+                }
                 onClick={() => {
                   setMenuOpen(false);
-                  setReordering(true);
+                  setReordering(isGrouped ? "groups" : "accounts");
                 }}
               />
             </ViewMenu>
@@ -1017,7 +1061,7 @@ export const AccountsSummary = React.memo(
           </Alert>
         )}
         <div className="space-y-2 md:space-y-3">{renderedContent}</div>
-        {reordering && (
+        {reordering === "accounts" && (
           <AccountOrderDialog
             accounts={accountsToReorder()}
             brokerLogos={brokerLogos}
@@ -1025,7 +1069,19 @@ export const AccountsSummary = React.memo(
               await saveOrder(accountIds);
               setSorting("custom");
             }}
-            onClose={() => setReordering(false)}
+            onClose={() => setReordering(null)}
+          />
+        )}
+        {reordering === "groups" && (
+          <OrderDialog
+            title={t("dashboard:accounts_view.reorder_groups_title")}
+            description={t("dashboard:accounts_view.reorder_groups_description")}
+            items={groupsToReorder()}
+            onSave={async (groupKeys) => {
+              await saveGroupOrder(groupKeys);
+              setGroupSorting("custom");
+            }}
+            onClose={() => setReordering(null)}
           />
         )}
       </div>
