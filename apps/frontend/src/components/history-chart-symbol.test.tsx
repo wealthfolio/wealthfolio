@@ -30,9 +30,14 @@ function marker(data: HistoryChartData): HistoryChartActivityMarker {
   return { id: data.timestamp, point: data, variant: "buy" };
 }
 
-/** The area a marker takes the pointer over: a circle the size of its halo. */
+/** The columns the markers take the pointer over, left to right. */
 function markerTargets(container: HTMLElement) {
-  return [...container.querySelectorAll("circle[fill='transparent']")];
+  return [...container.querySelectorAll("rect[fill='transparent']")];
+}
+
+function span(target: Element) {
+  const start = Number(target.getAttribute("x"));
+  return [start, start + Number(target.getAttribute("width"))];
 }
 
 async function hover(element: Element, chart: Element, clientX: number) {
@@ -111,10 +116,59 @@ describe("HistoryChart (asset)", () => {
       expect(await findByText(dateText)).toBeTruthy();
       fireEvent.click(targets[index]);
       expect(onActivityMarkerClick).toHaveBeenLastCalledWith(marker(data[index]));
-      expect(targets[index].getAttribute("r")).toBe("12");
-      expect(Number(targets[index].getAttribute("cx"))).toBeCloseTo(xs[index], 5);
+      expect(span(targets[index])).toEqual([xs[index] - 12, xs[index] + 12]);
       fireEvent.mouseOut(targets[index]);
     }
+  });
+
+  it("gives the nearest marker the pointer when markers sit close together", () => {
+    // Trades on three consecutive days at the end of three months of prices: a few pixels apart.
+    const data = Array.from({ length: 90 }, (_, day) =>
+      point(new Date(Date.UTC(2026, 8, 1 + day)).toISOString(), 100 + (day % 7)),
+    );
+    const onActivityMarkerClick = vi.fn();
+    const { container } = render(
+      <FormattingProvider locale="en-US" timezone="UTC">
+        <HistoryChart
+          data={data}
+          activityMarkers={data.slice(-3).map(marker)}
+          onActivityMarkerClick={onActivityMarkerClick}
+        />
+      </FormattingProvider>,
+    );
+
+    const xs = markerXs(container);
+    const spans = markerTargets(container).map(span);
+    expect(xs[1] - xs[0]).toBeLessThan(12);
+    // Each column holds its own marker, and they meet halfway between neighbours.
+    for (const [index, [start, end]] of spans.entries()) {
+      expect(start).toBeLessThan(xs[index]);
+      expect(end).toBeGreaterThan(xs[index]);
+    }
+    expect(spans[0][1]).toBeCloseTo((xs[0] + xs[1]) / 2, 5);
+    expect(spans[1][0]).toBeCloseTo(spans[0][1], 5);
+    expect(spans[2][1]).toBeCloseTo(xs[2] + 12, 5);
+
+    fireEvent.click(markerTargets(container)[1]);
+    expect(onActivityMarkerClick).toHaveBeenCalledWith(marker(data[88]));
+  });
+
+  it("forgets a hovered marker once it's hidden", async () => {
+    const data = [point("2026-12-01T00:00:00Z", 100), point("2026-12-12T00:00:00Z", 105)];
+    const ui = (markers: HistoryChartActivityMarker[]) => (
+      <FormattingProvider locale="en-US" timezone="UTC">
+        <HistoryChart data={data} activityMarkers={markers} />
+      </FormattingProvider>
+    );
+    const { container, rerender, findByText, queryByText } = render(ui([marker(data[1])]));
+    const chart = container.querySelector(".recharts-wrapper")!;
+    await hover(markerTargets(container)[0], chart, 300);
+    expect(await findByText("Dec 12, 2026")).toBeTruthy();
+
+    rerender(ui([]));
+    await hover(chart, chart, 300);
+    expect(await findByText("Dec 1, 2026")).toBeTruthy();
+    expect(queryByText("Dec 12, 2026")).toBeNull();
   });
 
   it("keeps a marker at the lowest price inside the chart", () => {

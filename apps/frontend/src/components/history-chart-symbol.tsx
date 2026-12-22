@@ -15,12 +15,16 @@ import { useTranslation } from "react-i18next";
 import {
   Area,
   AreaChart,
+  DefaultZIndexes,
   ReferenceDot,
   ReferenceLine,
   ResponsiveContainer,
   Tooltip,
+  usePlotArea,
+  useXAxisScale,
   XAxis,
   YAxis,
+  ZIndexLayer,
 } from "recharts";
 
 type SymbolActivityMarkerVariant = Exclude<HistoryChartMarkerVariant, "snapshot">;
@@ -79,6 +83,9 @@ export default function HistoryChart({
   const amountFormatting = useAmountFormatting();
   const fillId = `symbolFill-${useId()}`;
   const [hoveredMarker, setHoveredMarker] = useState<HistoryChartActivityMarker>();
+  // A marker hidden while under the pointer no longer counts.
+  const hovered =
+    hoveredMarker && activityMarkers.includes(hoveredMarker) ? hoveredMarker : undefined;
   const plotData = useMemo(() => {
     const points: PlotPoint[] = [];
     let position = 0;
@@ -114,7 +121,8 @@ export default function HistoryChart({
 
   return (
     <div className="relative flex h-full flex-col">
-      <div className="grow">
+      {/* A touch drag moves the tooltip along the line, away from a marker tapped before. */}
+      <div className="grow" onTouchStart={() => setHoveredMarker(undefined)}>
         <ResponsiveContainer width="100%" height="100%" minHeight={height}>
           <AreaChart
             data={plotData}
@@ -131,7 +139,7 @@ export default function HistoryChart({
               content={(props) => (
                 <SymbolToolTip
                   {...(props as unknown as SymbolTooltipProps)}
-                  point={hoveredMarker?.point}
+                  point={hovered?.point}
                 />
               )}
               // Callers overlay IntervalSelector (z-30) on the chart's bottom edge.
@@ -162,8 +170,6 @@ export default function HistoryChart({
               strokeLinejoin="round"
               fillOpacity={1}
               fill={`url(#${fillId})`}
-              // Drawn over the markers: leave the pointer to them.
-              activeDot={{ pointerEvents: "none" }}
             />
             {averageCost != null && averageCost > 0 && (
               <ReferenceLine
@@ -186,32 +192,82 @@ export default function HistoryChart({
                   r={MARKER_RADIUS}
                   key={marker.id}
                   shape={(props: RechartsMarkerShapeProps) => (
-                    // The marker takes the pointer itself, over its halo: the tooltip shows
-                    // its price, and a click opens its activity.
-                    <g
-                      onMouseEnter={() => setHoveredMarker(marker)}
-                      onMouseLeave={() => setHoveredMarker(undefined)}
-                      onClick={onActivityMarkerClick && (() => onActivityMarkerClick(marker))}
-                      style={{ cursor: onActivityMarkerClick ? "pointer" : undefined }}
-                    >
-                      <circle cx={props.cx} cy={props.cy} r={MARKER_RADIUS} fill="transparent" />
-                      <HistoryChartMarkerShape
-                        {...props}
-                        variant={marker.variant}
-                        label={marker.markerLabel}
-                        tone={marker.markerTone}
-                      />
-                    </g>
+                    <HistoryChartMarkerShape
+                      {...props}
+                      variant={marker.variant}
+                      label={marker.markerLabel}
+                      tone={marker.markerTone}
+                    />
                   )}
                   x={positionByTime.get(pointTime(marker.point))}
                   y={marker.point.totalValue}
                 />
               );
             })}
+            <MarkerTargets
+              markers={activityMarkers}
+              positionByTime={positionByTime}
+              onHover={setHoveredMarker}
+              onClick={onActivityMarkerClick}
+            />
           </AreaChart>
         </ResponsiveContainer>
       </div>
     </div>
+  );
+}
+
+/**
+ * What takes the pointer for the markers: a column through each one, over the chart's
+ * whole height, up to a marker's radius either side and split halfway with a closer
+ * neighbour, so the marker nearest the pointer is the one it takes.
+ */
+function MarkerTargets({
+  markers,
+  positionByTime,
+  onHover,
+  onClick,
+}: {
+  markers: HistoryChartActivityMarker[];
+  positionByTime: Map<number, number>;
+  onHover: (marker: HistoryChartActivityMarker | undefined) => void;
+  onClick?: (marker: HistoryChartActivityMarker) => void;
+}) {
+  const scale = useXAxisScale();
+  const plot = usePlotArea();
+  if (!scale || !plot) return null;
+
+  // Markers on the same price share a column; the last of them is the one it opens.
+  const markerByX = new Map<number, HistoryChartActivityMarker>();
+  for (const marker of markers) {
+    const position = positionByTime.get(pointTime(marker.point));
+    const x = position === undefined ? undefined : scale(position);
+    if (x != null) markerByX.set(x, marker);
+  }
+  const columns = [...markerByX].sort(([a], [b]) => a - b);
+
+  // Above the line, the dots and the labels, which would otherwise catch the pointer.
+  return (
+    <ZIndexLayer zIndex={DefaultZIndexes.label + 1}>
+      {columns.map(([x, marker], index) => {
+        const start = Math.max(x - MARKER_RADIUS, (x + (columns[index - 1]?.[0] ?? -Infinity)) / 2);
+        const end = Math.min(x + MARKER_RADIUS, (x + (columns[index + 1]?.[0] ?? Infinity)) / 2);
+        return (
+          <rect
+            key={marker.id}
+            x={start}
+            y={plot.y}
+            width={end - start}
+            height={plot.height}
+            fill="transparent"
+            style={{ cursor: onClick ? "pointer" : undefined }}
+            onMouseEnter={() => onHover(marker)}
+            onMouseLeave={() => onHover(undefined)}
+            onClick={onClick && (() => onClick(marker))}
+          />
+        );
+      })}
+    </ZIndexLayer>
   );
 }
 
