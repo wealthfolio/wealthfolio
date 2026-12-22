@@ -1,61 +1,7 @@
-import type { Holding, PerformanceResult } from "@/lib/types";
+import type { Holding } from "@/lib/types";
 import { describe, expect, it } from "vitest";
 
-import { holdingsForSession, performanceMoneyWeightedReturn } from "./fork-performance";
-
-const baseResult = (): PerformanceResult => ({
-  scope: { id: "account-1", currency: "CAD" },
-  period: { startDate: "2026-01-01", endDate: "2026-01-31" },
-  returns: { twr: {}, moneyWeighted: {}, returnOnCost: {} },
-  attribution: {
-    contributions: 0,
-    distributions: 0,
-    income: 0,
-    realizedPnl: 0,
-    unrealizedPnlChange: 0,
-    fxEffect: 0,
-    fees: 0,
-    taxes: 0,
-    residual: 0,
-  },
-  risk: {},
-  dataQuality: {
-    status: "partial",
-    warnings: [],
-    notApplicableReasons: [],
-  },
-  basisStatus: "complete",
-  summary: {
-    amount: null,
-    basis: "bookBasis",
-    quality: "partial",
-    amountStatus: "unavailable",
-    basisStatus: "complete",
-    reasons: [],
-  },
-});
-
-describe("performanceMoneyWeightedReturn", () => {
-  it("returns the period IRR for ranges under a year", () => {
-    const result = baseResult();
-    result.returns.moneyWeighted = { period: 0.042, annualized: 0.09 };
-
-    expect(performanceMoneyWeightedReturn(result)).toEqual({ value: 0.042, annualized: false });
-  });
-
-  it("returns the annualized IRR for ranges of a year or more", () => {
-    const result = baseResult();
-    result.period = { startDate: "2022-01-01", endDate: "2026-01-01" };
-    result.returns.moneyWeighted = { period: 0.45, annualized: 0.0858 };
-
-    expect(performanceMoneyWeightedReturn(result)).toEqual({ value: 0.0858, annualized: true });
-  });
-
-  it("returns null when IRR is unavailable", () => {
-    expect(performanceMoneyWeightedReturn(baseResult())).toBeNull();
-    expect(performanceMoneyWeightedReturn(null)).toBeNull();
-  });
-});
+import { holdingsForSession } from "./fork-performance";
 
 describe("holdingsForSession", () => {
   it("keeps missing conversions unavailable and leaves cached moves intact", () => {

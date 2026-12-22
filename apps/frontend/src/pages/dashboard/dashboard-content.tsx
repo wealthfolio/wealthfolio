@@ -3,6 +3,7 @@ import { useTranslation } from "react-i18next";
 import { formatZonedDateKey } from "@/features/spending/lib/timezone";
 import { calculatePerformanceSummary, isWeb } from "@/adapters";
 import { HistoryChart, type HistoryChartData } from "@/components/history-chart";
+import { ReturnPercent } from "@/components/return-percent";
 import { useHapticFeedback } from "@/hooks";
 import { useCurrentValuation } from "@/hooks/use-current-account-valuations";
 import { useHoldings } from "@/hooks/use-holdings";
@@ -10,7 +11,7 @@ import { HoldingsScopeNotice } from "@/components/holdings-scope-notice";
 import { useValuationHistory } from "@/hooks/use-valuation-history";
 import { HoldingType, isAlternativeAssetKind } from "@/lib/constants";
 import { performancePeriodPnl, presentedReturn } from "@/lib/performance";
-import { holdingsForSession, performanceMoneyWeightedReturn } from "@/lib/fork-performance";
+import { holdingsForSession } from "@/lib/fork-performance";
 import { QueryKeys } from "@/lib/query-keys";
 import { useSettingsContext } from "@/lib/settings-provider";
 import { PortfolioUpdateTrigger } from "@/pages/dashboard/portfolio-update-trigger";
@@ -34,7 +35,6 @@ import {
   withBreakEven,
   matchesValuation,
 } from "./fork-dashboard";
-import { DashboardMoneyWeightedReturn } from "./fork-dashboard-parts";
 import Balance from "./balance";
 import SavingGoals from "./goals";
 import TopHoldings from "./top-holdings";
@@ -190,12 +190,6 @@ export function DashboardContent({
       ? undefined
       : portfolioPerformance;
   const gainLossAmount = performancePeriodPnl(performance);
-  const simple = presentedReturn(performance, "twr");
-  const simpleReturn = simple?.value ?? null;
-  const moneyWeightedReturn =
-    isDayChange || simple?.view === "moneyWeighted"
-      ? null
-      : performanceMoneyWeightedReturn(performance);
   const isGainLoading =
     !loadDetails ||
     isPortfolioPerformanceLoading ||
@@ -230,10 +224,8 @@ export function DashboardContent({
   const hoveredPoint =
     activePoint && !isChartLoading && displayData.includes(activePoint) ? activePoint : null;
   let hoveredGain = null;
-  if (hoveredPoint) {
-    if (matchesValuation(hoveredPoint, performanceEnd)) {
-      hoveredGain = { amount: gainLossAmount, percent: simpleReturn };
-    } else if (
+  if (hoveredPoint && !matchesValuation(hoveredPoint, performanceEnd)) {
+    if (
       baseline &&
       hoveredPoint.date.slice(0, 10) >= baseline.date &&
       !hasIncompleteHistory &&
@@ -242,7 +234,9 @@ export function DashboardContent({
       hoveredGain = getDashboardChartGain(
         hoveredPoint,
         baseline,
-        shortPeriod && simple?.view === "twr" ? "timeWeighted" : undefined,
+        shortPeriod && presentedReturn(performance, "twr")?.view === "twr"
+          ? "timeWeighted"
+          : undefined,
       );
     } else if (!isGainLoading) {
       hoveredGain = { amount: null, percent: null };
@@ -250,7 +244,6 @@ export function DashboardContent({
   }
   const displayedCurrency = hoveredPoint?.currency ?? baseCurrency;
   const displayedGain = hoveredGain ? hoveredGain.amount : gainLossAmount;
-  const displayedReturn = hoveredGain ? hoveredGain.percent : simpleReturn;
 
   const chartMinDomainSpanRatio = useMemo(
     () => getDashboardChartMinDomainSpanRatio(selectedInterval),
@@ -325,18 +318,24 @@ export function DashboardContent({
                 )}
                 {/* Stretch: the row centres its items, so an empty divider has no height. */}
                 <div className="border-secondary my-1 self-stretch border-e pe-2" />
-                {displayedReturn == null ? (
+                {!hoveredGain ? (
+                  <ReturnPercent
+                    result={performance ?? null}
+                    className="lg:text-md text-sm font-light"
+                    unavailableClassName="lg:text-md text-sm font-light"
+                    animated={true}
+                  />
+                ) : hoveredGain.percent == null ? (
                   <span className="text-muted-foreground lg:text-md text-sm font-light">
                     {t("performance:not_available")}
                   </span>
                 ) : (
                   <GainPercent
                     className="lg:text-md text-sm font-light"
-                    value={displayedReturn}
+                    value={hoveredGain.percent}
                     animated={true}
                   />
                 )}
-                {!hoveredPoint && <DashboardMoneyWeightedReturn value={moneyWeightedReturn} />}
               </>
             )}
             {period.isHistorical && (

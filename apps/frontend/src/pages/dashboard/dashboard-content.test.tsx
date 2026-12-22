@@ -465,14 +465,14 @@ describe("DashboardContent", () => {
       isLoading: false,
     } as unknown as ReturnType<typeof useValuationHistory>);
     mockUseSettingsContext.mockReturnValue({
-      settings: { baseCurrency: "USD" },
+      settings: { baseCurrency: "USD", defaultReturnMetric: "irr" },
     } as unknown as ReturnType<typeof useSettingsContext>);
     mockUseQuery.mockReturnValue({
       isLoading: false,
       data: {
         period: { startDate: "2026-05-01", endDate: "2026-05-03" },
         summary: { amount: 40, amountStatus: "complete" },
-        returns: { twr: { period: 0.4 } },
+        returns: { twr: { period: 0.4 }, moneyWeighted: { period: 0.35 }, returnOnCost: {} },
       },
     } as unknown as ReturnType<typeof useQuery>);
 
@@ -488,7 +488,10 @@ describe("DashboardContent", () => {
     await user.unhover(chart);
     expect(screen.getByText("balance:160")).toBeInTheDocument();
     expect(screen.getByText("gain-amount:40")).toBeInTheDocument();
-    expect(screen.getByText("gain-percent:0.4")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /^Money-weighted / })).toHaveTextContent(
+      "gain-percent:0.35",
+    );
+    expect(screen.queryByText("gain-percent:0.4")).not.toBeInTheDocument();
   });
 
   it("uses the performance summary on its final daily point", async () => {

@@ -125,10 +125,10 @@ The 3.14 integration merges pinned upstream `v3.14.0` (`f6b68c251`) into fork
 main at `44464a4e6`. Keep both parents when promoting the merge. The dashboard
 keeps the fork's intraday observations, stepped break-even line and batched
 presets. Account cards use upstream's account-currency returns. The portfolio
-headline uses time-weighted return when available and keeps the separate
-money-weighted figure. The server still owns background refresh and awaits the
-guarded currency rebuild. MCP discovery retains the fork's allowlist and
-reviewed categorization rule name.
+headline follows the saved return method and opens upstream's comparison
+popover. The server still owns background refresh and awaits the guarded
+currency rebuild. MCP discovery retains the fork's allowlist and reviewed
+categorization rule name.
 
 Seven upstream SQLite migrations add statement descriptions, entity images,
 payees, pending broker patches and account-currency valuation fields, and
