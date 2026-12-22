@@ -301,7 +301,10 @@ describe("mobile option premium", () => {
     return { promise, resolve };
   }
 
-  async function openOption(user: ReturnType<typeof userEvent.setup>, type = ActivityType.BUY) {
+  async function openOption(
+    user: ReturnType<typeof userEvent.setup>,
+    type: ActivityType.BUY | ActivityType.SELL = ActivityType.BUY,
+  ) {
     await user.click(
       screen.getByRole("radio", { name: type === ActivityType.BUY ? /^Buy\b/i : /^Sell\b/i }),
     );
@@ -365,7 +368,7 @@ describe("mobile option premium", () => {
     view.rerender(form(true));
     await openOption(user);
     await waitFor(() => expect(premium()).toHaveValue("42"));
-    expect(resolveSymbolQuote.mock.calls.length).toBeGreaterThanOrEqual(2);
+    expect(vi.mocked(resolveSymbolQuote).mock.calls.length).toBeGreaterThanOrEqual(2);
   });
 });
 
