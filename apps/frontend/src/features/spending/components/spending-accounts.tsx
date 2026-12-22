@@ -14,12 +14,12 @@ import {
   ViewMenuSeparator,
   ViewMenuSwitch,
 } from "@/components/view-menu";
+import { useAccountOrder } from "@/hooks/use-account-order";
 import { useAccounts } from "@/hooks/use-accounts";
 import { useBrokerLogos, useInstitutionNames } from "@/hooks/use-institutions";
 import { useNameComparator } from "@/hooks/use-name-comparator";
 import { usePersistentState } from "@/hooks/use-persistent-state";
 import { accountGroupOf, type AccountGrouping } from "@/lib/account-grouping";
-import { accountRanks, mergeAccountOrder } from "@/lib/account-order";
 import { getAccountTypeIcon } from "@/lib/account-type-icons";
 import { AccountPurpose } from "@/lib/constants";
 import { QueryKeys } from "@/lib/query-keys";
@@ -60,7 +60,7 @@ const rowClassName =
 /** The cards and bank accounts Spending tracks, with what each one owes or holds. */
 export function SpendingAccounts() {
   const { t } = useTranslation();
-  const { settings, updateSettings } = useSettingsContext();
+  const { settings } = useSettingsContext();
   const baseCurrency = settings?.baseCurrency ?? "USD";
   const compareNames = useNameComparator();
   const { accountIds: trackedIds, isLoading: isLoadingTracked } = useSpendingSettings();
@@ -114,7 +114,7 @@ export function SpendingAccounts() {
     );
   }, [accounts, valuations, baseCurrency]);
 
-  const rankOf = useMemo(() => accountRanks(settings?.accountOrder ?? []), [settings]);
+  const { rankOf, saveOrder } = useAccountOrder();
 
   const rows = useMemo(() => {
     const sizeOf = (members: Account[]) =>
@@ -159,15 +159,13 @@ export function SpendingAccounts() {
     const groupRows = [...groups.values()].map((group) =>
       group.accounts.length === 1 ? accountRow(group.accounts[0]) : group,
     );
-    if (grouping === "type") {
-      return groupRows.sort(
-        (a, b) => Number(areAllCreditCards(b.accounts)) - Number(areAllCreditCards(a.accounts)),
-      );
-    }
-    // Groups come first, except in the user's own order, which places each row.
-    return [...groupRows, ...standalone].sort(
-      (a, b) => (sorting === "custom" ? 0 : Number(b.isGroup) - Number(a.isGroup)) || compare(a, b),
-    );
+    const allRows = [...groupRows, ...standalone];
+    // Groups come first, or cards when grouped by type. The user's own order places
+    // each row instead, and rows that are all accounts just follow the sort.
+    const hasLead = sorting !== "custom" && allRows.some((row) => row.isGroup);
+    const leads = (row: AccountRow) =>
+      hasLead && (grouping === "type" ? areAllCreditCards(row.accounts) : row.isGroup);
+    return allRows.sort((a, b) => Number(leads(b)) - Number(leads(a)) || compare(a, b));
   }, [accounts, balances, compareNames, grouping, institutionNames, rankOf, sorting, t]);
 
   const isLoading = isLoadingTracked || isLoadingAccounts || isLoadingInstitutions;
@@ -352,9 +350,7 @@ export function SpendingAccounts() {
           accounts={accountsToReorder()}
           brokerLogos={brokerLogos}
           onSave={async (ids) => {
-            await updateSettings({
-              accountOrder: mergeAccountOrder(settings?.accountOrder ?? [], ids),
-            });
+            await saveOrder(ids);
             setSorting("custom");
           }}
           onClose={() => setReordering(false)}

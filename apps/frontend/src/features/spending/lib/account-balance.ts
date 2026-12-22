@@ -21,13 +21,12 @@ export function creditCardState(balance: number): BalanceState {
   return balance < 0 ? "owed" : "credit";
 }
 
-/** An account without a daily valuation has no transactions yet, so it holds nothing. */
+/** An account with no daily valuation is not calculated yet; an empty one has a zero row. */
 export function accountBalance(
   valuation: AccountValuation | undefined,
   baseCurrency: string,
 ): AccountBalance {
-  if (!valuation) return { value: 0, baseValue: 0 };
-  if (!isValuationComplete(valuation.valueStatus)) return {};
+  if (!valuation || !isValuationComplete(valuation.valueStatus)) return {};
   return {
     value: Number(valuation.totalValue),
     // After the base currency changes, rows keep the old one until recalculated.

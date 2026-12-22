@@ -23,8 +23,8 @@ it.each([
   expect(creditCardState(balance)).toBe(state);
 });
 
-it("holds nothing before its first transaction", () => {
-  expect(accountBalance(undefined, "USD")).toEqual({ value: 0, baseValue: 0 });
+it("does not know a balance that is not calculated yet", () => {
+  expect(accountBalance(undefined, "USD")).toEqual({});
 });
 
 it("gives a balance in the account's and the base currency", () => {

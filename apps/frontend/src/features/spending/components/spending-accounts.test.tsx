@@ -11,6 +11,7 @@ const mocks = vi.hoisted(() => ({
   accounts: [] as Record<string, unknown>[],
   trackedIds: [] as string[],
   getAccountBalances: vi.fn(),
+  accountOrder: [] as string[],
 }));
 
 vi.mock("@/adapters", async (importOriginal) => ({
@@ -19,7 +20,7 @@ vi.mock("@/adapters", async (importOriginal) => ({
 }));
 vi.mock("@/lib/settings-provider", () => ({
   useSettingsContext: () => ({
-    settings: { baseCurrency: "USD", accountOrder: [] },
+    settings: { baseCurrency: "USD", accountOrder: mocks.accountOrder },
     updateSettings: vi.fn(),
   }),
 }));
@@ -69,6 +70,7 @@ function renderAccounts() {
 
 beforeEach(() => {
   localStorage.clear();
+  mocks.accountOrder = [];
   mocks.accounts = [
     account("Visa", "CREDIT_CARD"),
     account("Travel", "CREDIT_CARD", "CAD"),
@@ -125,14 +127,29 @@ it("leaves out a group's total when a rate is missing", async () => {
   mocks.getAccountBalances.mockResolvedValue([
     balance("Visa", 45),
     balance("Travel", -900, 0, "unavailable"),
+    balance("Checking", 1000),
+    balance("Savings", 500),
   ]);
   renderAccounts();
-  await screen.findAllByText("$0.00");
+  await screen.findByText("$1,500.00");
   const cards = await group(/Credit cards/);
   expect(cards).toHaveTextContent("2 accounts");
   expect(cards).not.toHaveTextContent("$");
   fireEvent.click(cards);
   expect(screen.getByRole("link", { name: /Travel/ })).toHaveTextContent("N/A");
+});
+
+it("does not call a card paid off before its balance is calculated", async () => {
+  mocks.getAccountBalances.mockResolvedValue([balance("Visa", 0), balance("Checking", 1000)]);
+  renderAccounts();
+  const cards = await group(/Credit cards/);
+  fireEvent.click(cards);
+  const travel = screen.getByRole("link", { name: /Travel/ });
+  expect(await within(travel).findByText("N/A")).toBeInTheDocument();
+  expect(travel).not.toHaveTextContent("Paid off");
+  expect(cards).not.toHaveTextContent("$");
+  // An empty card that was calculated has a zero balance.
+  expect(screen.getByRole("link", { name: /Visa/ })).toHaveTextContent("Paid off");
 });
 
 it("does not pass off balances it could not read as zero", async () => {
@@ -142,6 +159,38 @@ it("does not pass off balances it could not read as zero", async () => {
   const visa = await screen.findByRole("link", { name: /Visa/ });
   expect(await within(visa).findByText("N/A")).toBeInTheDocument();
   expect(visa).not.toHaveTextContent("Paid off");
+});
+
+const rowNames = () =>
+  screen.getAllByRole("link").map((link) => link.getAttribute("href")?.replace("/accounts/", ""));
+
+it.each([
+  ["custom", ["Checking", "Visa"]],
+  ["name", ["Checking", "Visa"]],
+  ["value", ["Checking", "Visa"]],
+])("follows the %s sort when each type has one account", async (sorting, expected) => {
+  localStorage.setItem("spending-accounts-sort-by", JSON.stringify(sorting));
+  mocks.trackedIds = ["Visa", "Checking"];
+  mocks.accountOrder = ["Checking", "Visa"];
+  renderAccounts();
+  await screen.findByText("$1,000.00");
+  expect(rowNames()).toEqual(expected);
+});
+
+it("keeps cards first when a type is a group, except in the user's own order", async () => {
+  mocks.trackedIds = ["Visa", "Checking", "Savings"];
+  mocks.accountOrder = ["Savings", "Visa", "Checking"];
+  const rows = () =>
+    screen.getAllByText(/^(Bank accounts|Visa)$/).map((element) => element.textContent);
+  const { unmount } = renderAccounts();
+  await screen.findByText("$1,500.00");
+  expect(rows()).toEqual(["Visa", "Bank accounts"]);
+
+  unmount();
+  localStorage.setItem("spending-accounts-sort-by", JSON.stringify("custom"));
+  renderAccounts();
+  await screen.findByText("$1,500.00");
+  expect(rows()).toEqual(["Bank accounts", "Visa"]);
 });
 
 it("lists every account when not grouped", async () => {
