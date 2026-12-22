@@ -500,6 +500,25 @@ pub async fn reset_portfolio_sync_data(
         .ok_or_else(|| {
             "Device must complete sync setup before resetting portfolio data".to_string()
         })?;
+    let runtime = context.device_sync_runtime();
+    let sync_repo = context.app_sync_repository();
+    let engine_status = sync_repo.get_engine_status().map_err(|e| e.to_string())?;
+    let needs_bootstrap = sync_repo
+        .needs_bootstrap(&device_id)
+        .map_err(|e| e.to_string())?
+        || matches!(
+            engine_status.last_cycle_status.as_deref(),
+            Some("stale_cursor" | "wait_snapshot" | "generation_mismatch")
+        );
+    let has_unfinished_restore = runtime
+        .restore_operation()?
+        .is_some_and(|op| op.phase != wealthfolio_device_sync::engine::RestorePhase::Ready);
+    if needs_bootstrap || has_unfinished_restore {
+        return Err(
+            "SYNC_SOURCE_RESTORE_REQUIRED: Finish restoring this device before resetting the shared sync stream."
+                .to_string(),
+        );
+    }
     let token = get_access_token(&context).await?;
 
     let result = create_client(&context)?
@@ -507,7 +526,6 @@ pub async fn reset_portfolio_sync_data(
         .await
         .map_err(|e| control_error(e.to_string()))?;
 
-    let runtime = context.device_sync_runtime();
     let _cycle_guard = runtime.lock_cycle_for_snapshot().await;
     let current_enrollment =
         wealthfolio_device_sync::read_enrollment_binding(context.secret_store.as_ref()).await?;

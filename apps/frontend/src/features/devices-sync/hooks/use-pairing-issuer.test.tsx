@@ -8,6 +8,7 @@ import {
   SYNC_PAIRING_SESSION_EXPIRED,
   SYNC_PAIRING_SESSION_INVALID,
 } from "@/lib/backend-error";
+import { SyncError, SyncErrorCodes } from "../types";
 import { usePairingIssuer } from "./use-pairing-issuer";
 
 const adapterMocks = vi.hoisted(() => ({
@@ -245,5 +246,53 @@ describe("usePairingIssuer", () => {
     });
 
     expect(serviceMocks.syncService.cancelPairing).toHaveBeenCalledWith("late-issuer-handle");
+  });
+
+  it("surfaces cancellation when claimer cancels while issuer is waiting on verify_sas", async () => {
+    serviceMocks.syncService.pollForClaimerConnection
+      .mockResolvedValueOnce({
+        claimed: true,
+        claimerDeviceId: "claimer-1",
+        sas: "654321",
+        status: "claimed",
+      })
+      .mockRejectedValue(
+        new SyncError(SyncErrorCodes.PAIRING_ENDED, "Pairing was cancelled", false),
+      );
+
+    const { result } = renderHook(() => usePairingIssuer(), {
+      wrapper: createWrapper(),
+    });
+
+    await act(async () => {
+      await result.current.startPairing();
+    });
+    await waitFor(() => expect(result.current.step).toBe("verify_sas"));
+
+    await waitFor(() => expect(result.current.step).toBe("error"), { timeout: 4000 });
+    expect(result.current.error).toBe("Pairing was cancelled");
+  });
+
+  it("surfaces cancellation instead of raw forbidden error when confirmSAS races with claimer cancel", async () => {
+    serviceMocks.syncService.completePairingWithTransfer.mockRejectedValueOnce(
+      new Error("API error (403): AUTHZ_FORBIDDEN: Pairing session is cancelled"),
+    );
+    serviceMocks.syncService.getPairingStatus.mockResolvedValueOnce("cancelled");
+
+    const { result } = renderHook(() => usePairingIssuer(), {
+      wrapper: createWrapper(),
+    });
+
+    await act(async () => {
+      await result.current.startPairing();
+    });
+    await waitFor(() => expect(result.current.step).toBe("verify_sas"));
+
+    await act(async () => {
+      await result.current.confirmSAS();
+    });
+
+    expect(result.current.step).toBe("error");
+    expect(result.current.error).toBe("Pairing was cancelled");
   });
 });

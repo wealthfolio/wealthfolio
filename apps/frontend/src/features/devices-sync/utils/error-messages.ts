@@ -9,7 +9,7 @@ import {
   RECENT_AUTH_REQUIRED,
   SYNC_PAIRING_SESSION_EXPIRED,
 } from "@/lib/backend-error";
-import { SyncError } from "../types";
+import { SyncError, SyncErrorCodes } from "../types";
 
 export function rawSyncErrorMessage(error: unknown): string {
   if (!error) return "";
@@ -82,8 +82,15 @@ export function userFacingSyncErrorMessage(
   if (code === PAIRING_INVALID_CODE) {
     return i18n.t("sync:errors.invalidCode");
   }
-  if (code === PAIRING_SESSION_EXPIRED || code === SYNC_PAIRING_SESSION_EXPIRED) {
+  if (
+    code === PAIRING_SESSION_EXPIRED ||
+    code === SYNC_PAIRING_SESSION_EXPIRED ||
+    code === SyncErrorCodes.PAIRING_EXPIRED
+  ) {
     return i18n.t("sync:errors.expired");
+  }
+  if (code === SyncErrorCodes.PAIRING_ENDED) {
+    return i18n.t("sync:errors.cancelled");
   }
   if (code === DEVICE_SIGNATURE_EXPIRED) {
     return i18n.t("sync:quietStatus.clockSkewDescription");

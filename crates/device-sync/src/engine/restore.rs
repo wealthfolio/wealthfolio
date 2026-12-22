@@ -726,6 +726,9 @@ impl DeviceSyncRuntimeState {
             entry.operation.phase = RestorePhase::Ready;
             entry.task = None;
         });
+        // Wake the background loop so any stale hold timer from before the
+        // restore is exited and realtime pokes resume immediately.
+        self.notify_sync_work_available();
     }
 
     async fn replace_then_finish<P: RestorePorts>(
@@ -747,6 +750,7 @@ impl DeviceSyncRuntimeState {
             .is_some()
         {
             info!("[DeviceSync] Restore {} ready", operation_id);
+            self.notify_sync_work_available();
             ports.refresh_portfolio();
         }
     }

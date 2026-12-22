@@ -277,6 +277,29 @@ async fn reset_portfolio_sync_data(
                 "Device must complete sync setup before resetting portfolio data".to_string(),
             )
         })?;
+    let engine_status = state
+        .app_sync_repository
+        .get_engine_status()
+        .map_err(|e| ApiError::Internal(e.to_string()))?;
+    let needs_bootstrap = state
+        .app_sync_repository
+        .needs_bootstrap(&device_id)
+        .map_err(|e| ApiError::Internal(e.to_string()))?
+        || matches!(
+            engine_status.last_cycle_status.as_deref(),
+            Some("stale_cursor" | "wait_snapshot" | "generation_mismatch")
+        );
+    let has_unfinished_restore = state
+        .device_sync_runtime
+        .restore_operation()
+        .map_err(ApiError::Internal)?
+        .is_some_and(|op| op.phase != wealthfolio_device_sync::engine::RestorePhase::Ready);
+    if needs_bootstrap || has_unfinished_restore {
+        return Err(ApiError::BadRequest(
+            "SYNC_SOURCE_RESTORE_REQUIRED: Finish restoring this device before resetting the shared sync stream."
+                .to_string(),
+        ));
+    }
     let token = get_access_token(&state).await?;
 
     let result = create_client(&state)

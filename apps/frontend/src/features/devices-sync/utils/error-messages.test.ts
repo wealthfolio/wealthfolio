@@ -8,7 +8,7 @@ import {
   PAIRING_SESSION_EXPIRED,
   RECENT_AUTH_REQUIRED,
 } from "@/lib/backend-error";
-import { SyncError } from "../types";
+import { SyncError, SyncErrorCodes } from "../types";
 import { cloudSubscriptionErrorMessage, userFacingSyncErrorMessage } from "./error-messages";
 
 describe("cloud subscription messages", () => {
@@ -79,5 +79,21 @@ describe("pairing error messages", () => {
         backendError("API error (403): RECENT_AUTH_REQUIRED: Recent interactive sign-in required"),
       ),
     ).toBe(expectedReauth);
+  });
+
+  it("maps pairing cancelled and expired sync errors to user-facing messages", () => {
+    expect(
+      userFacingSyncErrorMessage(
+        new SyncError(SyncErrorCodes.PAIRING_ENDED, "Pairing was cancelled", false),
+      ),
+    ).toBe(i18n.t("sync:errors.cancelled"));
+    expect(userFacingSyncErrorMessage("Pairing was cancelled")).toBe(
+      i18n.t("sync:errors.cancelled"),
+    );
+    expect(
+      userFacingSyncErrorMessage(
+        new SyncError(SyncErrorCodes.PAIRING_EXPIRED, "Pairing session expired", false),
+      ),
+    ).toBe(i18n.t("sync:errors.expired"));
   });
 });

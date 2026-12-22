@@ -3,11 +3,10 @@
 //! Receives events via an mpsc channel, debounces them within a 500ms window,
 //! and then processes the batch to trigger platform-specific actions.
 
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use log::{debug, info, warn};
+use log::{info, warn};
 use tauri::AppHandle;
 use tokio::sync::mpsc;
 use wealthfolio_core::events::{DeviceSyncPullSummary, DomainEvent};
@@ -53,65 +52,111 @@ pub async fn event_queue_worker(
     let max_batch_wait = Duration::from_millis(MAX_BATCH_WAIT_MS);
     let mut event_buffer: Vec<DomainEvent> = Vec::new();
     let mut batch_started: Option<Instant> = None;
-    let is_processing = Arc::new(AtomicBool::new(false));
+    let mut in_flight: Option<tauri::async_runtime::JoinHandle<()>> = None;
+    let mut channel_closed = false;
 
     loop {
-        // If buffer is empty, wait indefinitely for the first event.
-        // Otherwise debounce, but never let a sustained event stream postpone
-        // the batch beyond MAX_BATCH_WAIT_MS (architecture §3.3).
-        let maybe_event = if event_buffer.is_empty() {
-            receiver.recv().await
-        } else {
-            let wait = batch_started
-                .map(|started| max_batch_wait.saturating_sub(started.elapsed()))
-                .unwrap_or(debounce_duration)
-                .min(debounce_duration);
-            tokio::select! {
-                event = receiver.recv() => event,
-                _ = tokio::time::sleep(wait) => None,
+        // While a previous batch is still processing, keep polling `receiver.recv()`
+        // so immediate UI events (like `DeviceSyncPullComplete`) are never
+        // blocked behind a slow portfolio or quote sync job.
+        if let Some(handle) = in_flight.as_mut() {
+            if channel_closed {
+                if let Some(handle) = in_flight.take() {
+                    let _ = handle.await;
+                }
+            } else {
+                tokio::select! {
+                    maybe = receiver.recv() => {
+                        match maybe {
+                            Some(event) => {
+                                if matches!(event, DomainEvent::DeviceSyncPullComplete { .. }) {
+                                    // Notify the UI immediately (0ms wait) when a sync pull or
+                                    // restore commits rows, even while a portfolio/quote job runs.
+                                    let _ = crate::events::emit_for_profile(
+                                        &app_handle,
+                                        &context,
+                                        DEVICE_SYNC_PULL_COMPLETE,
+                                        serde_json::json!({}),
+                                    );
+                                }
+                                event_buffer.push(event);
+                                batch_started.get_or_insert_with(Instant::now);
+                            }
+                            None => {
+                                channel_closed = true;
+                            }
+                        }
+                        continue;
+                    }
+                    _ = handle => {
+                        in_flight = None;
+                    }
+                }
             }
-        };
+        }
 
-        match maybe_event {
-            Some(event) => {
-                if matches!(event, DomainEvent::DeviceSyncPullComplete { .. }) {
-                    // Notify the UI immediately (0ms wait) when a sync pull or restore
-                    // commits rows, while keeping portfolio/enrichment work debounced.
-                    let _ = crate::events::emit_for_profile(
-                        &app_handle,
-                        &context,
-                        DEVICE_SYNC_PULL_COMPLETE,
-                        serde_json::json!({}),
-                    );
+        // If buffer is empty, wait indefinitely for the first event.
+        if !channel_closed {
+            let maybe_event = if event_buffer.is_empty() {
+                receiver.recv().await
+            } else {
+                let wait = batch_started
+                    .map(|started| max_batch_wait.saturating_sub(started.elapsed()))
+                    .unwrap_or(debounce_duration)
+                    .min(debounce_duration);
+                if wait.is_zero() {
+                    None
+                } else {
+                    tokio::select! {
+                        event = receiver.recv() => {
+                            if event.is_none() {
+                                channel_closed = true;
+                            }
+                            event
+                        }
+                        _ = tokio::time::sleep(wait) => None,
+                    }
                 }
-                event_buffer.push(event);
-                let started = *batch_started.get_or_insert_with(Instant::now);
-                if started.elapsed() < max_batch_wait {
-                    continue;
+            };
+
+            match maybe_event {
+                Some(event) => {
+                    if matches!(event, DomainEvent::DeviceSyncPullComplete { .. }) {
+                        // Notify the UI immediately (0ms wait) when a sync pull or restore
+                        // commits rows.
+                        let _ = crate::events::emit_for_profile(
+                            &app_handle,
+                            &context,
+                            DEVICE_SYNC_PULL_COMPLETE,
+                            serde_json::json!({}),
+                        );
+                    }
+                    event_buffer.push(event);
+                    let started = *batch_started.get_or_insert_with(Instant::now);
+                    if started.elapsed() < max_batch_wait {
+                        continue;
+                    }
                 }
+                None if event_buffer.is_empty() => {
+                    info!("Domain event queue worker shutting down");
+                    break;
+                }
+                None => {}
             }
-            None if event_buffer.is_empty() => {
-                // Channel closed and nothing buffered: exit the worker.
-                while is_processing.load(Ordering::SeqCst) {
-                    tokio::time::sleep(Duration::from_millis(50)).await;
-                }
-                info!("Domain event queue worker shutting down");
-                break;
-            }
-            None => {}
+        } else if event_buffer.is_empty() {
+            info!("Domain event queue worker shutting down");
+            break;
         }
 
         // Debounce expired, the batch is overdue, or the channel closed with
-        // buffered events: process them.
-        if is_processing.load(Ordering::SeqCst) {
-            debug!("Debounce expired but previous batch still processing, continuing to collect events");
-            continue;
-        }
+        // buffered events: spawn the batch while continuing to accept incoming events.
         let events = std::mem::take(&mut event_buffer);
         batch_started = None;
-        is_processing.store(true, Ordering::SeqCst);
-        process_event_batch(&events, &app_handle, &context).await;
-        is_processing.store(false, Ordering::SeqCst);
+        let app_handle_clone = app_handle.clone();
+        let context_clone = Arc::clone(&context);
+        in_flight = Some(tauri::async_runtime::spawn(async move {
+            process_event_batch(&events, &app_handle_clone, &context_clone).await;
+        }));
     }
 }
 

@@ -37,6 +37,7 @@ const TERMINAL_PAIRING_SESSION_ERROR_CODES = new Set<string>([
   PAIRING_SESSION_EXPIRED,
   SYNC_IDENTITY_CHANGED,
   SyncErrorCodes.PAIRING_ENDED,
+  SyncErrorCodes.PAIRING_EXPIRED,
 ]);
 
 function isTerminalPairingError(err: unknown): boolean {
@@ -122,8 +123,14 @@ export function usePairingClaimer() {
     if (keyPoll.error) {
       return keyPoll.error instanceof Error ? keyPoll.error.message : String(keyPoll.error);
     }
+    if (keyPoll.data?.status === "cancelled") {
+      return "Pairing was cancelled";
+    }
+    if (keyPoll.data?.status === "expired") {
+      return SYNC_PAIRING_SESSION_EXPIRED;
+    }
     return null;
-  }, [error, keyPoll.error]);
+  }, [error, keyPoll.error, keyPoll.data?.status]);
 
   const startRestoreForSession = useCallback(
     async (handleId: string) => {
