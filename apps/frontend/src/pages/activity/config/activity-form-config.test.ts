@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { ActivityType, InstrumentType, METADATA_CONTRACT_MULTIPLIER } from "@/lib/constants";
 import { mapActivityTypeToPicker } from "../utils/activity-form-utils";
+import { depositFormSchema } from "../components/forms/deposit-form";
 import { feeFormSchema } from "../components/forms/fee-form";
 import { taxFormSchema } from "../components/forms/tax-form";
 import { ACTIVITY_FORM_CONFIG, hasActivityForm } from "./activity-form-config";
@@ -66,6 +67,35 @@ describe("trade asset identity defaults", () => {
       [],
     );
     expect(defaults).not.toHaveProperty("existingAssetId");
+  });
+});
+
+describe("deposit contribution source", () => {
+  const config = ACTIVITY_FORM_CONFIG.DEPOSIT;
+  const defaults = config.getDefaults(
+    {
+      accountId: "account",
+      currency: "USD",
+      amount: "100",
+      metadata: { contribution_type: "employer", imported: true },
+    },
+    [],
+  );
+
+  it("patches only the source when editing or clearing it", () => {
+    const saved = depositFormSchema.parse(defaults);
+    expect(saved.contributionType).toBe("employer");
+    expect(config.toPayload({ ...saved, contributionType: "employee" })).toMatchObject({
+      metadata: { contribution_type: "employee" },
+    });
+    expect(config.toPayload({ ...saved, contributionType: null })).toHaveProperty("metadata", {
+      contribution_type: null,
+    });
+  });
+
+  it("omits the patch when there is no source", () => {
+    const unclassified = depositFormSchema.parse({ ...defaults, contributionType: undefined });
+    expect(config.toPayload(unclassified)).not.toHaveProperty("metadata");
   });
 });
 

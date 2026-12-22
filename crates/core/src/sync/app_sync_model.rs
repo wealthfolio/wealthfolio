@@ -100,7 +100,7 @@ pub const APP_SYNC_TABLES: &[&str] = &[
 /// `entity_images`, and adds the payee tables and the rules' payee columns,
 /// which ship in the same release. From version 8 a snapshot is restored only
 /// at the app's own version: an older one would drop what it lacks.
-pub const SNAPSHOT_SCHEMA_VERSION: i32 = 8;
+pub const SNAPSHOT_SCHEMA_VERSION: i32 = 9;
 
 /// Longest entity id the sync relay accepts.
 pub const MAX_SYNC_ENTITY_ID_LEN: usize = 256;

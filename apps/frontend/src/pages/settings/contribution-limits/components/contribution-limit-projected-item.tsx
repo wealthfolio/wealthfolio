@@ -1,3 +1,4 @@
+import { contributionLimitName } from "@/lib/contribution-source";
 import { Badge, Button, Card, CardContent, Icons, useAmountFormatting } from "@wealthfolio/ui";
 import { useTranslation } from "react-i18next";
 import { useSettingsContext } from "@/lib/settings-provider";
@@ -32,7 +33,7 @@ export function ContributionLimitProjectedItem({
       <CardContent className="flex flex-col gap-4 p-4 sm:flex-row sm:items-center sm:justify-between">
         <div className="min-w-0 space-y-1">
           <div className="flex flex-wrap items-center gap-2">
-            <span className="font-medium">{limit.groupName}</span>
+            <span className="font-medium">{contributionLimitName(t, limit)}</span>
             <span className="text-muted-foreground tabular-nums">{limit.contributionYear}</span>
             <Badge variant="outline">{t("settings:limits_projected_badge")}</Badge>
           </div>
@@ -54,7 +55,7 @@ export function ContributionLimitProjectedItem({
           className="shrink-0"
           onClick={() => onAdd(limit)}
           aria-label={t("settings:limits_projected_add_aria", {
-            group: limit.groupName,
+            group: contributionLimitName(t, limit),
             year: limit.contributionYear,
             accounts: accountNames,
           })}

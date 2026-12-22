@@ -13,6 +13,7 @@ use wealthfolio_core::activities::stored_type_override;
 use wealthfolio_core::constants::DECIMAL_PRECISION;
 use wealthfolio_core::entity_images::{entity_image_id, EntityImageOwner};
 use wealthfolio_core::errors::{DatabaseError, Error, Result, ValidationError};
+use wealthfolio_core::limits::ContributionType;
 use wealthfolio_core::portfolio::snapshot::Position;
 use wealthfolio_core::sync::{
     should_apply_lww, SyncEngineStatus, SyncEntity, SyncEntityMetadata, SyncOperation,
@@ -2716,12 +2717,21 @@ fn apply_custom_taxonomy_event(
     Ok(())
 }
 
+#[derive(AsChangeset)]
+#[diesel(table_name = crate::schema::contribution_limits)]
+struct ContributionLimitSettings {
+    is_recurring: bool,
+    #[diesel(treat_none_as_null = true)]
+    excluded_activity_ids: Option<String>,
+    contribution_type: Option<Option<&'static str>>,
+}
+
 /// Validate the versioned row, then leave only ordinary fields for the row clock.
 fn take_contribution_limit_settings(
     conn: &mut SqliteConnection,
     entity_id: &str,
     payload: &mut serde_json::Value,
-) -> Result<(bool, Option<String>)> {
+) -> Result<ContributionLimitSettings> {
     let object = payload.as_object().ok_or_else(|| {
         Error::Validation(ValidationError::InvalidInput(
             "Contribution limit payload must be an object".into(),
@@ -2769,13 +2779,27 @@ fn take_contribution_limit_settings(
         }
         _ => return Err(invalid_exclusions()),
     };
+    let contribution_type = fields
+        .iter()
+        .find(|(key, _)| key == "contribution_type")
+        .map(|(_, value)| serde_json::from_value::<Option<ContributionType>>(value.clone()))
+        .transpose()?;
     *payload = serde_json::Value::Object(
         fields
             .into_iter()
-            .filter(|(key, _)| key != "is_recurring" && key != "excluded_activity_ids")
+            .filter(|(key, _)| {
+                !matches!(
+                    key.as_str(),
+                    "is_recurring" | "excluded_activity_ids" | "contribution_type"
+                )
+            })
             .collect(),
     );
-    Ok((recurring, excluded))
+    Ok(ContributionLimitSettings {
+        is_recurring: recurring,
+        excluded_activity_ids: excluded,
+        contribution_type: contribution_type.map(|source| source.map(ContributionType::as_str)),
+    })
 }
 
 fn mark_table_incremental_applied_tx(conn: &mut SqliteConnection, table_name: &str) -> Result<()> {
@@ -3204,13 +3228,10 @@ fn apply_remote_event_lww_tx(
         }
     }
 
-    if let Some((recurring, excluded)) = versioned_settings {
+    if let Some(settings) = versioned_settings {
         let affected =
             diesel::update(crate::schema::contribution_limits::table.find(&entity_id_value))
-                .set((
-                    crate::schema::contribution_limits::is_recurring.eq(recurring),
-                    crate::schema::contribution_limits::excluded_activity_ids.eq(excluded),
-                ))
+                .set(settings)
                 .execute(conn)
                 .map_err(StorageError::from)?;
         if affected > 0 {
@@ -5009,6 +5030,7 @@ mod tests {
                 start_date: None,
                 end_date: None,
                 is_recurring,
+                contribution_type: Some(ContributionType::Employee),
             };
             let limit = limits
                 .create_contribution_limit(input.clone())
@@ -5020,6 +5042,7 @@ mod tests {
                     NewContributionLimit {
                         limit_amount: 8000.0,
                         is_recurring: !is_recurring,
+                        contribution_type: is_recurring.then_some(ContributionType::Employer),
                         ..input
                     },
                 )
@@ -5042,6 +5065,7 @@ mod tests {
             if event.entity == SyncEntity::ContributionLimit {
                 assert!(payload.get("is_recurring").is_none());
                 assert!(payload.get("excluded_activity_ids").is_none());
+                assert!(payload.get("contribution_type").is_none());
                 // The legacy schema can apply the complete ordinary limit change.
                 upsert_json_row(
                     &mut legacy,
@@ -5054,6 +5078,7 @@ mod tests {
                 assert_eq!(event.entity, SyncEntity::ContributionLimitV2);
                 assert!(payload["is_recurring"].is_boolean());
                 assert!(payload.get("excluded_activity_ids").is_some());
+                assert!(payload.get("contribution_type").is_some());
             }
             assert!(target
                 .apply_remote_event_lww(
@@ -5075,6 +5100,10 @@ mod tests {
                 assert_eq!(
                     saved.is_recurring,
                     expected["is_recurring"].as_bool().unwrap()
+                );
+                assert_eq!(
+                    saved.contribution_type.map(ContributionType::as_str),
+                    expected["contribution_type"].as_str()
                 );
                 assert_eq!(
                     saved.limit_amount,
@@ -5168,7 +5197,8 @@ mod tests {
         let limits = ContributionLimitRepository::new(pool.clone(), writer.clone());
         let repo = AppSyncRepository::new(pool, writer);
         let id = "recurring-limit";
-        let recurring = serde_json::json!({
+        let mut recurring = serde_json::json!({
+            "contribution_type": "employee",
             "id": id, "group_name": "TFSA", "contribution_year": 2026,
             "limit_amount": 7000, "is_recurring": true, "excluded_activity_ids": null,
             "created_at": "2026-01-01T00:00:00", "updated_at": "2026-01-01T00:00:00"
@@ -5186,6 +5216,10 @@ mod tests {
             .await
             .unwrap());
         // An older client can edit a limit without erasing the recurrence it cannot read.
+        recurring
+            .as_object_mut()
+            .unwrap()
+            .remove("contribution_type");
         let mut legacy = recurring.clone();
         legacy.as_object_mut().unwrap().remove("is_recurring");
         legacy
@@ -5220,6 +5254,10 @@ mod tests {
             )
             .await
             .unwrap());
+        assert_eq!(
+            limits.get_contribution_limit(id).unwrap().contribution_type,
+            Some(ContributionType::Employee)
+        );
         assert!(repo
             .apply_remote_event_lww(
                 SyncEntity::ContributionLimit,

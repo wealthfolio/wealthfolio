@@ -1,4 +1,14 @@
 {
+  "contribution_source": {
+    "label": "拠出元",
+    "unclassified": "未分類",
+    "employee": "従業員",
+    "employer": "雇用主",
+    "all": "すべての拠出",
+    "limit_employee": "従業員拠出",
+    "limit_employer": "雇用主拠出",
+    "limit_help": "未分類の入金は「すべての拠出」に設定した上限にのみ算入されます。"
+  },
   "valuation_incomplete": "一部の価格または為替レートが不明なため、合計を表示できません。",
   "known_subtotal": "確認済みの小計",
   "periodReturn": "{{period}}のリターン",

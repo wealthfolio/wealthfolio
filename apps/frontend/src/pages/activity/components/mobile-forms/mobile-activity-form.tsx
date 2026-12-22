@@ -1,3 +1,4 @@
+import { contributionMetadata, depositContributionType } from "@/lib/contribution-source";
 import { DiscardChangesDialog } from "@/components/discard-changes-dialog";
 import { isActivityEditCancelled } from "@/features/spending/components/activity-split-review-provider";
 import { getTransferRate } from "../../hooks/use-internal-transfer-currencies";
@@ -420,6 +421,7 @@ export function MobileActivityForm({
         ? activity.activityType
         : undefined,
       amount: activity?.amount != null ? Number(activity.amount) : undefined,
+      contributionType: depositContributionType(activity?.metadata),
       sourceAmount,
       destinationAmount,
       transferRate: getTransferRate(sourceAmount, destinationAmount),
@@ -610,6 +612,7 @@ export function MobileActivityForm({
         taxLines: _taxLines,
         hadChargeLines: _hadChargeLines,
         chargeLinesLocked: _chargeLinesLocked,
+        contributionType: _contributionType,
         id,
         ...submitData
       } = data as any;
@@ -680,8 +683,12 @@ export function MobileActivityForm({
               chargeLinesLocked: _chargeLinesLocked,
             })
           : undefined;
-      if (chargesPatch) {
-        submitData.metadata = { ...submitData.metadata, ...chargesPatch };
+      const sourcePatch =
+        data.activityType === ActivityType.DEPOSIT
+          ? contributionMetadata(data.contributionType)
+          : undefined;
+      if (chargesPatch || sourcePatch) {
+        submitData.metadata = { ...submitData.metadata, ...chargesPatch, ...sourcePatch };
       }
 
       // Ensure symbolQuoteCcy is set — manual/custom symbols leave it undefined

@@ -507,6 +507,24 @@ describe("a trade total typed on a phone screen left for another tab", () => {
   });
 });
 
+describe("contribution source on a phone", () => {
+  it("keeps a deposit source on a phone edit without resending other metadata", async () => {
+    noopMutation.mutateAsync.mockReset().mockResolvedValue({});
+    const user = userEvent.setup();
+    renderForm({
+      ...activity(ActivityType.DEPOSIT),
+      amount: "100",
+      metadata: { contribution_type: "employer", imported: true },
+    });
+
+    await user.click(screen.getByRole("button", { name: "Update Activity" }));
+    await waitFor(() => expect(noopMutation.mutateAsync).toHaveBeenCalledOnce());
+    expect(noopMutation.mutateAsync.mock.calls[0][0]).toHaveProperty("metadata", {
+      contribution_type: "employer",
+    });
+  });
+});
+
 describe("fee and tax lines on a phone edit", () => {
   const buyWithLines = {
     ...activity(ActivityType.BUY),

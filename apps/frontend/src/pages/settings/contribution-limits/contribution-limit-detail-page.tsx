@@ -1,3 +1,4 @@
+import { contributionLimitName } from "@/lib/contribution-source";
 import { searchActivities } from "@/adapters";
 import { ProgressBar } from "@/features/goals/components/goal-card";
 import { useIsMobileViewport } from "@/hooks/use-platform";
@@ -151,7 +152,7 @@ export function ContributionLimitDetailPage() {
         {t("settings:limits_detail.back")}
       </Link>
       <SettingsHeader
-        heading={limit.groupName}
+        heading={contributionLimitName(t, limit)}
         text={period}
         showBackOnMobile={false}
         actionsInline

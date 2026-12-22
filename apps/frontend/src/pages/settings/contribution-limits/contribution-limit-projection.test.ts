@@ -22,6 +22,23 @@ const projectedYears = (limits: ContributionLimit[], timezone = "UTC") =>
     }));
 
 describe("withProjectedRecurringLimits", () => {
+  it("projects each source separately for the same name and accounts", () => {
+    const result = withProjectedRecurringLimits(
+      [
+        limit({ id: "employee", contributionType: "employee" }),
+        limit({ id: "employer", contributionType: "employer" }),
+        limit({ id: "all" }),
+        limit({ id: "next-all", contributionType: null, contributionYear: 2027 }),
+      ],
+      2027,
+      0,
+    );
+    expect(result.filter((entry) => entry.isProjected)).toEqual([
+      expect.objectContaining({ contributionType: "employee", sourceLimitId: "employee" }),
+      expect.objectContaining({ contributionType: "employer", sourceLimitId: "employer" }),
+    ]);
+  });
+
   it.each([false, true])("bounds work for an extreme saved year (recurring: %s)", (isRecurring) => {
     const future = limit({ id: "extreme", contributionYear: 2147483647, isRecurring });
     const result = withProjectedRecurringLimits([limit({}), future], 2026, 3, "UTC");

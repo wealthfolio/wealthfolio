@@ -1,4 +1,14 @@
 {
+  "contribution_source": {
+    "label": "Origen de la contribución",
+    "unclassified": "Sin clasificar",
+    "employee": "Empleado",
+    "employer": "Empleador",
+    "all": "Todas las contribuciones",
+    "limit_employee": "Contribuciones del empleado",
+    "limit_employer": "Contribuciones del empleador",
+    "limit_help": "Los depósitos sin clasificar solo cuentan para los límites con la opción «Todas las contribuciones»."
+  },
   "valuation_incomplete": "Total no disponible: faltan algunos precios o tipos de cambio.",
   "known_subtotal": "Subtotal conocido",
   "periodReturn": "Rentabilidad {{period}}",

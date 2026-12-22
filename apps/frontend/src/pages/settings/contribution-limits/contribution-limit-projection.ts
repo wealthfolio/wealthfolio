@@ -38,7 +38,7 @@ function accountScope(limit: ContributionLimit): string {
  * Combines real limits with virtual, non-persisted projections for recurring
  * limits that don't yet have an explicit row for a given year. Each missing
  * year from `referenceYear` to `yearsAhead` past the reference year uses the
- * group's (matched by groupName and accounts) closest earlier limit as its template, when
+ * group's closest earlier limit as its template, when
  * that limit has `isRecurring: true`. Dates move by the years between them in
  * `timezone`, the timezone the saved dates are read in.
  */
@@ -53,11 +53,9 @@ export function withProjectedRecurringLimits(
     isProjected: false,
   }));
 
-  // Limits with the same name but different accounts (e.g. one per spouse)
-  // recur independently, so each name and account set is its own group.
   const byGroup = new Map<string, ContributionLimit[]>();
   for (const limit of limits) {
-    const key = JSON.stringify([limit.groupName, accountScope(limit)]);
+    const key = JSON.stringify([limit.groupName, accountScope(limit), limit.contributionType]);
     const group = byGroup.get(key) ?? [];
     group.push(limit);
     byGroup.set(key, group);

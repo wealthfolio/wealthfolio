@@ -1,3 +1,4 @@
+import { contributionLimitName } from "@/lib/contribution-source";
 import { calculateDepositsForLimit, getContributionLimit } from "@/adapters";
 import { Card, CardContent } from "@wealthfolio/ui/components/ui/card";
 import { Progress } from "@wealthfolio/ui/components/ui/progress";
@@ -19,6 +20,7 @@ interface AccountContributionLimitProps {
 }
 
 export function AccountContributionLimit({ accountId }: AccountContributionLimitProps) {
+  const { t } = useTranslation();
   const { settings } = useSettingsContext();
   const appTimezone = settings?.timezone?.trim() || "UTC";
   const todayKey = formatZonedDateKey(new Date(), appTimezone);
@@ -62,7 +64,7 @@ export function AccountContributionLimit({ accountId }: AccountContributionLimit
     return (
       <Card className="border-none shadow-sm">
         <CardContent className="space-y-3 p-4">
-          <p className="text-sm font-semibold">{limitForAccount.groupName}</p>
+          <p className="text-sm font-semibold">{contributionLimitName(t, limitForAccount)}</p>
           <ContributionLimitProgressError limitAmount={limitForAccount.limitAmount} />
         </CardContent>
       </Card>
@@ -102,7 +104,10 @@ function AccountContributionLimitItem({
     : isAtLimit
       ? "text-success"
       : "text-muted-foreground";
-  const groupName = limit.groupName.replace(new RegExp(`^${limit.contributionYear}\\s+`, "i"), "");
+  const groupName = contributionLimitName(t, limit).replace(
+    new RegExp(`^${limit.contributionYear}\\s+`, "i"),
+    "",
+  );
 
   return (
     <Card

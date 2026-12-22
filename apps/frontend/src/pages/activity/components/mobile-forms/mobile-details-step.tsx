@@ -1,3 +1,4 @@
+import { ContributionSourceField } from "@/components/contribution-source-field";
 import { restrictionAllowsType } from "@/lib/activity-restrictions";
 import { cn } from "@/lib/utils";
 import type { ActivityDetails } from "@/lib/types";
@@ -1181,6 +1182,7 @@ export function MobileDetailsStep({
               {/* Amount; cash income asks for it before tax here and shows the
                   received amount after the tax */}
               {needsAmount && (isReceivedIncome ? grossAmountField : amountField)}
+              {activityType === ActivityType.DEPOSIT && <ContributionSourceField />}
 
               {needsInternalCashTransferAmounts && (
                 <div className="space-y-3">

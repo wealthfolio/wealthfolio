@@ -1,4 +1,14 @@
 {
+  "contribution_source": {
+    "label": "Beitragsquelle",
+    "unclassified": "Nicht klassifiziert",
+    "employee": "Arbeitnehmer",
+    "employer": "Arbeitgeber",
+    "all": "Alle Beiträge",
+    "limit_employee": "Arbeitnehmerbeiträge",
+    "limit_employer": "Arbeitgeberbeiträge",
+    "limit_help": "Nicht klassifizierte Einzahlungen zählen nur für Limits mit der Einstellung „Alle Beiträge“."
+  },
   "valuation_incomplete": "Gesamtwert nicht verfügbar: Einige Kurse oder Wechselkurse fehlen.",
   "known_subtotal": "Bekannte Zwischensumme",
   "periodReturn": "Rendite {{period}}",

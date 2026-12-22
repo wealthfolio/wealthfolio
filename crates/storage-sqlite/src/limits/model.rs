@@ -23,6 +23,7 @@ pub struct ContributionLimitDB {
     pub is_recurring: bool,
     #[serde(default)]
     pub excluded_activity_ids: Option<String>,
+    pub contribution_type: Option<String>,
 }
 
 /// Database model for creating/updating contribution limits
@@ -38,12 +39,16 @@ pub struct NewContributionLimitDB {
     pub start_date: Option<String>,
     pub end_date: Option<String>,
     pub is_recurring: bool,
+    #[diesel(treat_none_as_null = true)]
+    pub contribution_type: Option<String>,
 }
 
 // Conversion implementations
-impl From<ContributionLimitDB> for ContributionLimit {
-    fn from(db: ContributionLimitDB) -> Self {
-        Self {
+impl TryFrom<ContributionLimitDB> for ContributionLimit {
+    type Error = wealthfolio_core::Error;
+
+    fn try_from(db: ContributionLimitDB) -> Result<Self, Self::Error> {
+        Ok(Self {
             id: db.id,
             group_name: db.group_name,
             contribution_year: db.contribution_year,
@@ -54,7 +59,11 @@ impl From<ContributionLimitDB> for ContributionLimit {
             start_date: db.start_date,
             end_date: db.end_date,
             is_recurring: db.is_recurring,
-        }
+            contribution_type: db
+                .contribution_type
+                .map(|source| serde_json::from_value(serde_json::Value::String(source)))
+                .transpose()?,
+        })
     }
 }
 
@@ -69,6 +78,9 @@ impl From<NewContributionLimit> for NewContributionLimitDB {
             start_date: domain.start_date,
             end_date: domain.end_date,
             is_recurring: domain.is_recurring,
+            contribution_type: domain
+                .contribution_type
+                .map(|source| source.as_str().to_owned()),
         }
     }
 }
@@ -86,6 +98,9 @@ impl From<ContributionLimit> for ContributionLimitDB {
             start_date: domain.start_date,
             end_date: domain.end_date,
             is_recurring: domain.is_recurring,
+            contribution_type: domain
+                .contribution_type
+                .map(|source| source.as_str().to_owned()),
             excluded_activity_ids: None,
         }
     }

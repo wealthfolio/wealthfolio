@@ -1545,6 +1545,7 @@ export interface ContributionLimit {
   id: string;
   groupName: string;
   contributionYear: number;
+  contributionType?: "employee" | "employer" | null;
   limitAmount: number;
   accountIds?: string | null;
   startDate?: string | null;

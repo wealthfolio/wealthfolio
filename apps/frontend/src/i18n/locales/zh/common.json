@@ -1,4 +1,14 @@
 {
+  "contribution_source": {
+    "label": "缴款来源",
+    "unclassified": "未分类",
+    "employee": "员工",
+    "employer": "雇主",
+    "all": "所有缴款",
+    "limit_employee": "员工缴款",
+    "limit_employer": "雇主缴款",
+    "limit_help": "未分类的存款只计入设为“所有缴款”的限额。"
+  },
   "valuation_incomplete": "部分价格或汇率缺失，合计暂不可用。",
   "known_subtotal": "已知小计",
   "periodReturn": "{{period}}回报",

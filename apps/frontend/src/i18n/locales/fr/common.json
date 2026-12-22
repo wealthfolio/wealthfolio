@@ -1,4 +1,14 @@
 {
+  "contribution_source": {
+    "label": "Source de la cotisation",
+    "unclassified": "Non classé",
+    "employee": "Salarié",
+    "employer": "Employeur",
+    "all": "Toutes les cotisations",
+    "limit_employee": "Cotisations salariales",
+    "limit_employer": "Cotisations patronales",
+    "limit_help": "Les dépôts non classés ne comptent que pour les plafonds réglés sur « Toutes les cotisations »."
+  },
   "valuation_incomplete": "Total indisponible : certains cours ou taux de change sont manquants.",
   "known_subtotal": "Sous-total connu",
   "periodReturn": "Rendement {{period}}",

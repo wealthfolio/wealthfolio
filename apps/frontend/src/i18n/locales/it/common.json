@@ -1,4 +1,14 @@
 {
+  "contribution_source": {
+    "label": "Origine del contributo",
+    "unclassified": "Non classificato",
+    "employee": "Dipendente",
+    "employer": "Datore di lavoro",
+    "all": "Tutti i contributi",
+    "limit_employee": "Contributi del dipendente",
+    "limit_employer": "Contributi del datore di lavoro",
+    "limit_help": "I depositi non classificati contano solo per i limiti impostati su «Tutti i contributi»."
+  },
   "valuation_incomplete": "Totale non disponibile: mancano alcuni prezzi o tassi di cambio.",
   "known_subtotal": "Subtotale noto",
   "periodReturn": "Rendimento {{period}}",

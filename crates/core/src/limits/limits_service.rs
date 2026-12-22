@@ -15,8 +15,8 @@ use crate::utils::time_utils::{
 
 use super::limits_model::{
     AccountDeposit, ContributionActivity, ContributionActivityDetail, ContributionLimit,
-    ContributionLimitDetails, ContributionTreatment, DepositsCalculation, NewContributionLimit,
-    MAX_CONTRIBUTION_YEAR, MIN_CONTRIBUTION_YEAR,
+    ContributionLimitDetails, ContributionTreatment, ContributionType, DepositsCalculation,
+    NewContributionLimit, MAX_CONTRIBUTION_YEAR, MIN_CONTRIBUTION_YEAR,
 };
 use super::limits_traits::{ContributionLimitRepositoryTrait, ContributionLimitServiceTrait};
 use async_trait::async_trait;
@@ -134,6 +134,7 @@ impl ContributionLimitService {
     fn classified_activities<'a>(
         activities: &'a [ContributionActivity],
         account_ids: &[String],
+        contribution_type: Option<ContributionType>,
     ) -> Vec<(&'a ContributionActivity, ContributionTreatment)> {
         let limit_accounts: HashSet<&str> = account_ids.iter().map(String::as_str).collect();
         let transfer_out_accounts: HashMap<&str, &str> = activities
@@ -147,7 +148,18 @@ impl ContributionLimitService {
             .collect();
         activities
             .iter()
-            .filter(|a| a.activity_type != "TRANSFER_OUT")
+            .filter(|a| match contribution_type {
+                None => a.activity_type != "TRANSFER_OUT",
+                Some(source) => {
+                    a.activity_type == "DEPOSIT"
+                        && a.metadata
+                            .as_deref()
+                            .and_then(|m| serde_json::from_str::<serde_json::Value>(m).ok())
+                            .is_some_and(|m| {
+                                m["contribution_type"].as_str() == Some(source.as_str())
+                            })
+                }
+            })
             .map(|activity| {
                 let treatment = match activity.activity_type.as_str() {
                     "DEPOSIT" => ContributionTreatment::Counted,
@@ -178,6 +190,7 @@ impl ContributionLimitService {
         end_exclusive_utc: DateTime<Utc>,
         base_currency: &str,
         excluded_ids: &HashSet<String>,
+        contribution_type: Option<ContributionType>,
     ) -> Result<(DepositsCalculation, Vec<ContributionActivityDetail>)> {
         let mut calculation = DepositsCalculation {
             total: Decimal::ZERO,
@@ -194,7 +207,8 @@ impl ContributionLimitService {
         )?;
         let mut details = Vec::new();
         let tz = self.user_timezone();
-        for (activity, automatic_treatment) in Self::classified_activities(&activities, account_ids)
+        for (activity, automatic_treatment) in
+            Self::classified_activities(&activities, account_ids, contribution_type)
         {
             let can_exclude = automatic_treatment == ContributionTreatment::Counted;
             let treatment = if can_exclude && excluded_ids.contains(&activity.id) {
@@ -263,6 +277,7 @@ impl ContributionLimitService {
             end_exclusive_utc,
             base_currency,
             &HashSet::new(),
+            None,
         )
         .map(|(calculation, _)| calculation)
     }
@@ -373,6 +388,7 @@ impl ContributionLimitServiceTrait for ContributionLimitService {
             end,
             base_currency,
             &excluded,
+            limit.contribution_type,
         )?;
         Ok(ContributionLimitDetails {
             limit,
@@ -393,11 +409,12 @@ impl ContributionLimitServiceTrait for ContributionLimitService {
         let activities =
             self.activity_repository
                 .get_contribution_activities(&account_ids, start, end)?;
-        let can_exclude = Self::classified_activities(&activities, &account_ids)
-            .iter()
-            .any(|(activity, treatment)| {
-                activity.id == activity_id && *treatment == ContributionTreatment::Counted
-            });
+        let can_exclude =
+            Self::classified_activities(&activities, &account_ids, limit.contribution_type)
+                .iter()
+                .any(|(activity, treatment)| {
+                    activity.id == activity_id && *treatment == ContributionTreatment::Counted
+                });
         if !can_exclude {
             return Err(ValidationError::InvalidInput(
                 "Only contribution-eligible activities in this limit can be excluded or restored"
@@ -823,6 +840,7 @@ mod tests {
                 start_date: None,
                 end_date: None,
                 is_recurring: false,
+                contribution_type: None,
             };
             assert!(matches!(
                 service.create_contribution_limit(limit.clone()).await,
@@ -1734,6 +1752,7 @@ mod tests {
                     start_date: Some(start.to_string()),
                     end_date: Some(end.to_string()),
                     is_recurring: false,
+                    contribution_type: None,
                 }),
             }),
             Arc::new(MockActivityRepository::new(activities)),

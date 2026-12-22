@@ -90,6 +90,8 @@ vi.mock("@wealthfolio/ui/components/ui/icons", () => ({
   Icons: {
     Spinner: () => <span data-testid="spinner">Loading...</span>,
     Check: () => <span data-testid="check-icon">Check</span>,
+    ChevronDown: () => null,
+    ChevronUp: () => null,
     Plus: () => <span data-testid="plus-icon">Plus</span>,
   },
 }));
@@ -186,6 +188,20 @@ describe("DepositForm", () => {
   });
 
   describe("Default Values", () => {
+    it("shows the translated source when classifying and clearing a deposit", async () => {
+      const user = userEvent.setup();
+      render(<DepositForm accounts={mockAccounts} onSubmit={mockOnSubmit} />);
+
+      const source = screen.getByRole("combobox", { name: /contribution source/i });
+      expect(source).toHaveTextContent("Unclassified");
+      await user.click(source);
+      await user.click(await screen.findByRole("option", { name: /Employee/ }));
+      expect(source).toHaveTextContent("Employee");
+      await user.click(source);
+      await user.click(await screen.findByRole("option", { name: /Unclassified/ }));
+      expect(source).toHaveTextContent("Unclassified");
+    });
+
     it("auto-selects account when only one account is provided", () => {
       const singleAccount: AccountSelectOption[] = [
         { value: "acc-single", label: "Only Account", currency: "USD" },

@@ -1,3 +1,4 @@
+import { contributionTypeSchema } from "@/lib/contribution-source";
 import type { TFunction } from "i18next";
 import * as z from "zod";
 import {
@@ -448,6 +449,7 @@ export const createContributionLimitSchema = (t?: TFunction) => {
         ),
       }),
     accountIds: z.string().nullable().optional(),
+    contributionType: contributionTypeSchema,
     startDate: z.union([z.date(), isoDateTimeSchema, z.null()]).optional(),
     endDate: z.union([z.date(), isoDateTimeSchema, z.null()]).optional(),
     isRecurring: z.boolean().optional(),

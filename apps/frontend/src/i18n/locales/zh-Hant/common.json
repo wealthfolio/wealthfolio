@@ -1,4 +1,14 @@
 {
+  "contribution_source": {
+    "label": "提撥來源",
+    "unclassified": "未分類",
+    "employee": "員工",
+    "employer": "雇主",
+    "all": "所有提撥",
+    "limit_employee": "員工提撥",
+    "limit_employer": "雇主提撥",
+    "limit_help": "未分類的存款只計入設為「所有提撥」的限額。"
+  },
   "valuation_incomplete": "部分價格或匯率缺失，合計暫不可用。",
   "known_subtotal": "已知小計",
   "periodReturn": "{{period}}報酬",

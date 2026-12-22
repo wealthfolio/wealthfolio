@@ -1,4 +1,14 @@
 {
+  "contribution_source": {
+    "label": "기여 출처",
+    "unclassified": "미분류",
+    "employee": "직원",
+    "employer": "고용주",
+    "all": "모든 기여금",
+    "limit_employee": "직원 기여금",
+    "limit_employer": "고용주 기여금",
+    "limit_help": "미분류 입금은 ‘모든 기여금’으로 설정한 한도에만 포함됩니다."
+  },
   "valuation_incomplete": "일부 가격 또는 환율을 확인할 수 없어 합계를 표시할 수 없습니다.",
   "known_subtotal": "확인된 소계",
   "periodReturn": "{{period}} 수익률",

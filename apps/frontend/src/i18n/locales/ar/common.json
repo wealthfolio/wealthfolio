@@ -1,4 +1,14 @@
 {
+  "contribution_source": {
+    "label": "مصدر المساهمة",
+    "unclassified": "غير مصنفة",
+    "employee": "الموظف",
+    "employer": "صاحب العمل",
+    "all": "جميع المساهمات",
+    "limit_employee": "مساهمات الموظف",
+    "limit_employer": "مساهمات صاحب العمل",
+    "limit_help": "تُحتسب الإيداعات غير المصنفة فقط ضمن الحدود المحددة لجميع المساهمات."
+  },
   "valuation_incomplete": "الإجمالي غير متاح: بعض الأسعار أو أسعار الصرف مفقودة.",
   "known_subtotal": "المجموع الفرعي المعروف",
   "periodReturn": "عائد {{period}}",

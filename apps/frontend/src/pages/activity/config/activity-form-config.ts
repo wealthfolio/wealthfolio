@@ -1,3 +1,4 @@
+import { contributionMetadata, depositContributionType } from "@/lib/contribution-source";
 import { getTransferRate } from "../hooks/use-internal-transfer-currencies";
 import type { ComponentType } from "react";
 import {
@@ -363,6 +364,7 @@ export const ACTIVITY_FORM_CONFIG: Record<
     activityType: ActivityType.DEPOSIT,
     getDefaults: (activity, accounts) => ({
       ...getBaseDefaults(activity, accounts),
+      contributionType: depositContributionType(activity?.metadata),
       amount: absNum(activity?.amount),
       // Advanced options
       currency: activity?.currency,
@@ -371,6 +373,7 @@ export const ACTIVITY_FORM_CONFIG: Record<
     toPayload: (data) => {
       const d = data as DepositFormValues;
       return {
+        ...metadataPatch(contributionMetadata(d.contributionType)),
         accountId: d.accountId,
         activityDate: d.activityDate,
         amount: d.amount,

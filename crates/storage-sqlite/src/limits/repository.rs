@@ -33,7 +33,7 @@ impl ContributionLimitRepository {
             .find(id_param)
             .first::<ContributionLimitDB>(&mut conn)
             .map_err(StorageError::from)?;
-        Ok(ContributionLimit::from(result_db))
+        ContributionLimit::try_from(result_db)
     }
 
     fn get_contribution_limits_impl(&self) -> Result<Vec<ContributionLimit>> {
@@ -41,10 +41,10 @@ impl ContributionLimitRepository {
         let results_db = contribution_limits::table
             .load::<ContributionLimitDB>(&mut conn)
             .map_err(StorageError::from)?;
-        Ok(results_db
+        results_db
             .into_iter()
-            .map(ContributionLimit::from)
-            .collect())
+            .map(ContributionLimit::try_from)
+            .collect()
     }
 }
 
@@ -141,6 +141,9 @@ impl ContributionLimitRepositoryTrait for ContributionLimitRepository {
                     contribution_limits::start_date.eq(new_limit_owned.start_date),
                     contribution_limits::end_date.eq(new_limit_owned.end_date),
                     contribution_limits::is_recurring.eq(new_limit_owned.is_recurring),
+                    contribution_limits::contribution_type.eq(new_limit_owned
+                        .contribution_type
+                        .map(|source| source.as_str())),
                     contribution_limits::created_at.eq(chrono::Utc::now().naive_utc()),
                     contribution_limits::updated_at.eq(chrono::Utc::now().naive_utc()),
                 );
@@ -150,7 +153,7 @@ impl ContributionLimitRepositoryTrait for ContributionLimitRepository {
                     .get_result::<ContributionLimitDB>(tx.conn())
                     .map_err(StorageError::from)?;
                 tx.insert(&result_db)?;
-                Ok(ContributionLimit::from(result_db))
+                ContributionLimit::try_from(result_db)
             })
             .await
     }
@@ -176,12 +179,15 @@ impl ContributionLimitRepositoryTrait for ContributionLimitRepository {
                         contribution_limits::start_date.eq(updated_limit_owned.start_date),
                         contribution_limits::end_date.eq(updated_limit_owned.end_date),
                         contribution_limits::is_recurring.eq(updated_limit_owned.is_recurring),
+                        contribution_limits::contribution_type.eq(updated_limit_owned
+                            .contribution_type
+                            .map(|source| source.as_str())),
                         contribution_limits::updated_at.eq(chrono::Utc::now().naive_utc()),
                     ))
                     .get_result::<ContributionLimitDB>(tx.conn())
                     .map_err(StorageError::from)?;
                 tx.update(&result_db)?;
-                Ok(ContributionLimit::from(result_db))
+                ContributionLimit::try_from(result_db)
             })
             .await
     }

@@ -3789,6 +3789,117 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn contribution_limit_source_filters_deposits_and_exclusions_until_cleared() {
+        use wealthfolio_core::limits::{ContributionType, NewContributionLimit};
+
+        let (pool, writer, _dir) = setup_db();
+        {
+            let mut conn = get_connection(&pool).unwrap();
+            insert_account(&mut conn, "retirement");
+            for (id, kind, metadata) in [
+                (
+                    "employee",
+                    "DEPOSIT",
+                    Some(r#"{"contribution_type":"employee"}"#),
+                ),
+                (
+                    "employer",
+                    "DEPOSIT",
+                    Some(r#"{"contribution_type":"employer"}"#),
+                ),
+                ("untagged", "DEPOSIT", None),
+                ("cleared", "DEPOSIT", Some(r#"{"contribution_type":null}"#)),
+                (
+                    "unknown",
+                    "DEPOSIT",
+                    Some(r#"{"contribution_type":"other"}"#),
+                ),
+                (
+                    "transfer",
+                    "TRANSFER_IN",
+                    Some(r#"{"contribution_type":"employee","flow":{"is_external":true}}"#),
+                ),
+            ] {
+                insert_transfer_activity(&mut conn, id, "retirement", kind, None, metadata);
+            }
+        }
+        let service = ContributionLimitService::new(
+            Arc::new(FxService::new(Arc::new(FxRepository::new(
+                pool.clone(),
+                writer.clone(),
+            )))),
+            Arc::new(ContributionLimitRepository::new(
+                pool.clone(),
+                writer.clone(),
+            )),
+            Arc::new(ActivityRepository::new(pool, writer)),
+        );
+        let mut input = NewContributionLimit {
+            id: None,
+            group_name: "Retirement".into(),
+            contribution_year: 2024,
+            limit_amount: 1000.0,
+            account_ids: Some("retirement".into()),
+            start_date: None,
+            end_date: None,
+            is_recurring: true,
+            contribution_type: Some(ContributionType::Employee),
+        };
+        let id = service
+            .create_contribution_limit(input.clone())
+            .await
+            .unwrap()
+            .id;
+        let details = || service.get_contribution_limit_details(&id, "USD").unwrap();
+        let employee = details();
+        assert_eq!(employee.limit.contribution_type, input.contribution_type);
+        assert_eq!(employee.calculation.total, Decimal::from(100));
+        assert_eq!(employee.activities.len(), 1);
+        assert_eq!(employee.activities[0].id, "employee");
+        for other in ["employer", "untagged", "transfer"] {
+            assert!(service
+                .set_contribution_activity_excluded(&id, other, true)
+                .await
+                .is_err());
+        }
+        service
+            .set_contribution_activity_excluded(&id, "employee", true)
+            .await
+            .unwrap();
+        assert_eq!(details().calculation.total, Decimal::ZERO);
+
+        input.contribution_type = Some(ContributionType::Employer);
+        service
+            .update_contribution_limit(&id, input.clone())
+            .await
+            .unwrap();
+        let employer = details();
+        assert_eq!(employer.activities.len(), 1);
+        assert_eq!(employer.activities[0].id, "employer");
+        assert_eq!(
+            employer.calculation.by_account["retirement"].amount,
+            Decimal::from(100)
+        );
+        assert!(service
+            .set_contribution_activity_excluded(&id, "employee", false)
+            .await
+            .is_err());
+
+        input.contribution_type = None;
+        service.update_contribution_limit(&id, input).await.unwrap();
+        let all = details();
+        assert_eq!(all.limit.contribution_type, None);
+        assert!(all.limit.is_recurring);
+        assert_eq!(all.activities.len(), 6);
+        assert_eq!(all.calculation.total, Decimal::from(500));
+        service
+            .set_contribution_activity_excluded(&id, "employee", false)
+            .await
+            .unwrap();
+        assert_eq!(details().calculation.total, Decimal::from(600));
+    }
+
+    #[tokio::test]
     async fn contribution_limit_exclusions_are_persisted_scoped_and_do_not_change_activities() {
         use wealthfolio_core::limits::{
             ContributionLimitRepositoryTrait, ContributionTreatment, NewContributionLimit,
@@ -3835,6 +3946,7 @@ mod tests {
             limit_amount: 24000.0,
             account_ids: Some("retirement,source-hidden".into()),
             is_recurring: false,
+            contribution_type: None,
             start_date: None,
             end_date: None,
         };

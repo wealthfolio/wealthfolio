@@ -1,3 +1,4 @@
+import { contributionLimitName } from "@/lib/contribution-source";
 import { Account, ContributionLimit } from "@/lib/types";
 import {
   Badge,
@@ -84,7 +85,7 @@ export function ContributionLimitItem({
               {isComplete && <Icons.CheckCircle className="text-success h-5 w-5 shrink-0" />}
               {isOverLimit && <Icons.AlertTriangle className="text-destructive h-5 w-5 shrink-0" />}
               <CardTitle className="text-base">
-                <LimitLink to={detailsPath}>{limit.groupName}</LimitLink>
+                <LimitLink to={detailsPath}>{contributionLimitName(t, limit)}</LimitLink>
               </CardTitle>
             </div>
             <div className="relative">
@@ -165,7 +166,7 @@ export function ContributionLimitItem({
               {isComplete && <Icons.CheckCircle className="text-success me-2 h-5 w-5" />}
               {isOverLimit && <Icons.AlertTriangle className="text-destructive me-2 h-5 w-5" />}
               <CardTitle className="text-lg">
-                <LimitLink to={detailsPath}>{limit.groupName}</LimitLink>
+                <LimitLink to={detailsPath}>{contributionLimitName(t, limit)}</LimitLink>
               </CardTitle>
             </div>
 
@@ -240,7 +241,7 @@ export function ContributionLimitItem({
           <div
             className="bg-muted pointer-events-none overflow-hidden rounded-full"
             role="progressbar"
-            aria-label={limit.groupName}
+            aria-label={contributionLimitName(t, limit)}
             aria-valuemin={0}
             aria-valuemax={100}
             aria-valuenow={Math.round(Math.min(progressPercentageNumber, 100))}

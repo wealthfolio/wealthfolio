@@ -1,4 +1,14 @@
 {
+  "contribution_source": {
+    "label": "Contribution source",
+    "unclassified": "Unclassified",
+    "employee": "Employee",
+    "employer": "Employer",
+    "all": "All contributions",
+    "limit_employee": "Employee contributions",
+    "limit_employer": "Employer contributions",
+    "limit_help": "Unclassified deposits count only toward limits set to All contributions."
+  },
   "valuation_incomplete": "Total unavailable: some prices or exchange rates are missing.",
   "known_subtotal": "Known subtotal",
   "periodReturn": "{{period}} · Return",

@@ -1,3 +1,4 @@
+import { ContributionSourceField } from "@/components/contribution-source-field";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { CalendarDate } from "@internationalized/date";
 import { useMemo, useState } from "react";
@@ -316,6 +317,8 @@ export function ContributionLimitForm({
             {t("settings:limits_form_date_description")}
           </p>
         </div>
+
+        <ContributionSourceField forLimit />
 
         <FormField
           control={form.control}

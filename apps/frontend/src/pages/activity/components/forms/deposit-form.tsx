@@ -1,3 +1,5 @@
+import { ContributionSourceField } from "@/components/contribution-source-field";
+import { contributionTypeSchema } from "@/lib/contribution-source";
 import { useSettings } from "@/hooks/use-settings";
 import { invalidTypeError, requiredError } from "@/lib/zod-errors";
 import { cryptoMoneyDecimals } from "@/lib/currency-decimals";
@@ -46,6 +48,7 @@ export const createDepositFormSchema = (t?: TFunction) =>
       .min(0, {
         message: msg(t, "activity:form.err_amount_non_negative", "Amount must be non-negative."),
       }),
+    contributionType: contributionTypeSchema,
     comment: z.string().optional().nullable(),
     description: z.string().optional(),
     // Advanced options
@@ -146,6 +149,7 @@ export function DepositForm({
             currency={currency}
             maxDecimalPlaces={moneyDecimals}
           />
+          <ContributionSourceField />
         </FormSection>
 
         {/* Advanced options (currency, FX rate) and notes, collapsed by default */}

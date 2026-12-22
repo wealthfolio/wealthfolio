@@ -8,6 +8,22 @@ use std::collections::HashMap;
 pub const MIN_CONTRIBUTION_YEAR: i32 = 1900;
 pub const MAX_CONTRIBUTION_YEAR: i32 = 9999;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ContributionType {
+    Employee,
+    Employer,
+}
+
+impl ContributionType {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Employee => "employee",
+            Self::Employer => "employer",
+        }
+    }
+}
+
 /// Domain model for contribution limit
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -22,6 +38,7 @@ pub struct ContributionLimit {
     pub start_date: Option<String>,
     pub end_date: Option<String>,
     pub is_recurring: bool,
+    pub contribution_type: Option<ContributionType>,
 }
 
 /// Input model for creating a new contribution limit
@@ -37,6 +54,7 @@ pub struct NewContributionLimit {
     pub end_date: Option<String>,
     #[serde(default)]
     pub is_recurring: bool,
+    pub contribution_type: Option<ContributionType>,
 }
 
 #[derive(Serialize, Debug)]

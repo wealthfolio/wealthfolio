@@ -180,6 +180,7 @@ diesel::table! {
         end_date -> Nullable<Timestamp>,
         is_recurring -> Bool,
         excluded_activity_ids -> Nullable<Text>,
+        contribution_type -> Nullable<Text>,
     }
 }
 

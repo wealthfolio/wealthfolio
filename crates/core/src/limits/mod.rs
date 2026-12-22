@@ -6,7 +6,8 @@ mod limits_traits;
 
 pub use limits_model::{
     AccountDeposit, ContributionActivity, ContributionActivityDetail, ContributionLimit,
-    ContributionLimitDetails, ContributionTreatment, DepositsCalculation, NewContributionLimit,
+    ContributionLimitDetails, ContributionTreatment, ContributionType, DepositsCalculation,
+    NewContributionLimit,
 };
 pub use limits_service::{check_contribution_limit_accounts, ContributionLimitService};
 pub use limits_traits::{ContributionLimitRepositoryTrait, ContributionLimitServiceTrait};

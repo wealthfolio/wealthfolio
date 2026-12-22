@@ -136,6 +136,34 @@ describe("ContributionLimitForm dates", () => {
     endDate: new Date(2027, 2, 31).toISOString(),
   };
 
+  it("clears a source filter without changing the dates or recurrence", async () => {
+    mocks.updateLimit.mockClear();
+    const user = userEvent.setup();
+    render(
+      <Dialog open>
+        <ContributionLimitForm
+          defaultValues={{ ...taxYear, contributionType: "employee", isRecurring: true }}
+        />
+      </Dialog>,
+    );
+
+    const source = screen.getByRole("combobox", { name: /contribution source/i });
+    expect(source).toHaveTextContent("Employee contributions");
+    await user.click(source);
+    await user.click(await screen.findByRole("option", { name: "All contributions" }));
+    expect(source).toHaveTextContent("All contributions");
+    await user.click(screen.getByRole("button", { name: "Update" }));
+    await waitFor(() => expect(mocks.updateLimit).toHaveBeenCalledOnce());
+    expect(mocks.updateLimit.mock.calls[0][0]).toMatchObject({
+      updatedLimit: {
+        contributionType: null,
+        isRecurring: true,
+        startDate: taxYear.startDate,
+        endDate: taxYear.endDate,
+      },
+    });
+  });
+
   it("keeps a saved limit's dates when it is opened and updated", async () => {
     mocks.updateLimit.mockClear();
     render(
@@ -375,6 +403,7 @@ describe("ContributionLimitForm dates", () => {
         [
           {
             ...taxYear,
+            contributionType: "employer",
             isRecurring: true,
             startDate: "2026-03-31T15:00:00.000Z",
             endDate: "2027-03-30T15:00:00.000Z",
@@ -399,6 +428,7 @@ describe("ContributionLimitForm dates", () => {
 
       await waitFor(() => expect(mutateAsync).toHaveBeenCalledTimes(1));
       expect(mutateAsync.mock.calls[0][0]).toMatchObject({
+        contributionType: "employer",
         contributionYear: 2027,
         startDate: "2027-03-31T15:00:00.000Z",
         endDate: "2028-03-30T15:00:00.000Z",

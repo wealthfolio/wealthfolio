@@ -1,4 +1,14 @@
 {
+  "contribution_source": {
+    "label": "Origem da contribuição",
+    "unclassified": "Não classificado",
+    "employee": "Empregado",
+    "employer": "Empregador",
+    "all": "Todas as contribuições",
+    "limit_employee": "Contribuições do empregado",
+    "limit_employer": "Contribuições do empregador",
+    "limit_help": "Depósitos não classificados contam apenas para limites definidos como “Todas as contribuições”."
+  },
   "valuation_incomplete": "Total indisponível: faltam alguns preços ou taxas de câmbio.",
   "known_subtotal": "Subtotal conhecido",
   "periodReturn": "Retorno {{period}}",

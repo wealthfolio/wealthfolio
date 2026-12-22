@@ -1,3 +1,4 @@
+import { contributionTypeSchema } from "@/lib/contribution-source";
 import { chargeLinesAddUp, type ChargeLineFormValues } from "@/lib/activity-charges";
 import { ActivityType, QuoteMode } from "@/lib/constants";
 import { isoDateTimeSchema } from "@/lib/schemas";
@@ -361,6 +362,7 @@ export const createActivitySchemas = (t?: TFunction) => {
   // TRANSFER_IN/TRANSFER_OUT are handled by the transfer schema
   const cash = base.extend({
     activityType: z.enum([ActivityType.DEPOSIT, ActivityType.WITHDRAWAL]),
+    contributionType: contributionTypeSchema,
     assetId: z.string().optional(),
     amount: z.coerce.number({ error: amountPositiveNumber }).min(0, { message: amountNonNegative }),
     fee: z.coerce.number({ error: feeNumber }).min(0, { message: feeNonNegative }).default(0),

@@ -70,6 +70,8 @@ pub(crate) fn flush_projected_outbox(
                 payload.remove("is_recurring");
                 payload.remove("excludedActivityIds");
                 payload.remove("excluded_activity_ids");
+                payload.remove("contributionType");
+                payload.remove("contribution_type");
             }
             Some(versioned)
         } else {
