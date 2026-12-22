@@ -193,7 +193,7 @@ describe("MobileNavBar's native bar in the iOS app", () => {
 
     const bar = await screen.findByRole("navigation", { name: "Primary navigation" });
     expect(bar).toBeInTheDocument();
-    expect(onHeightChange).toHaveBeenLastCalledWith(null);
+    await waitFor(() => expect(onHeightChange).toHaveBeenLastCalledWith(null));
 
     fireEvent.click(screen.getByRole("button", { name: "More options" }));
     expect(await screen.findByRole("dialog", { name: "More" })).toBeInTheDocument();
