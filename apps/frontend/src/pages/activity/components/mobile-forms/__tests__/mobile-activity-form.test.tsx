@@ -363,18 +363,17 @@ describe("mobile option premium", () => {
     );
     await act(async () => put.resolve({ currency: "USD" }));
     expectCurrency("CAD", "USD");
-    click("Select option contract");
   });
 
-  it("clears an armed mobile currency choice from quick choices", async () => {
-    const call = pendingQuote();
-    quote.mockReturnValueOnce(call.promise);
-    render(optionForm(ActivityType.BUY, true, true));
-    await openOption(true);
+  it("keeps a mobile currency quick choice across Back and Next", async () => {
+    quote.mockReturnValueOnce(pendingQuote().promise).mockResolvedValueOnce({ currency: "EUR" });
+    render(optionForm());
+    await openOption();
     fireEvent.click(screen.getByTestId("advanced-options-button"));
     fireEvent.click(screen.getByText("CAD", { exact: true, selector: "button" }));
-    await act(async () => call.resolve({ currency: "EUR" }));
-    expectCurrency("CAD", "EUR");
+    click("Back");
+    await next();
+    await waitFor(() => expectCurrency("CAD", "EUR"));
   });
 
   it("clears pending confirmation when SELL leaves for Deposit and Stock", async () => {
