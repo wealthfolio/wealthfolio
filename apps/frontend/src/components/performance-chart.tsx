@@ -436,9 +436,10 @@ export function PerformanceChart({
             {data.slice(1).map((series, offset) => (
               <Line
                 key={series.id}
-                type="monotone"
+                type="linear"
                 dataKey={series.id}
                 stroke={seriesColor(series, offset + 1)}
+                strokeLinejoin="round"
                 strokeOpacity={0.75}
                 strokeWidth={1.5}
                 dot={false}
@@ -452,10 +453,11 @@ export function PerformanceChart({
             {data[0] && (
               <Area
                 key={data[0].id}
-                type="monotone"
+                type="linear"
                 dataKey={data[0].id}
                 stroke={activeColor}
                 strokeWidth={2.25}
+                strokeLinejoin="round"
                 fill={`url(#${fillId})`}
                 fillOpacity={1}
                 dot={false}
