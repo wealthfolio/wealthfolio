@@ -204,7 +204,12 @@ export function useActivityMutations(
 
   const updateActivityMutation = useMutation({
     mutationFn: async (
-      data: NewActivityFormValues & { id: string; unlinkTransferPairId?: string },
+      data: NewActivityFormValues & {
+        id: string;
+        unlinkTransferPairId?: string;
+        unlinkTransferGroupId?: string;
+        retype?: boolean;
+      },
     ) => {
       // Extract asset-related fields from form data
       const {

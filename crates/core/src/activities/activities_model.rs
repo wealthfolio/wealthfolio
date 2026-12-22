@@ -736,6 +736,17 @@ pub struct ActivityUpdate {
     /// Transient; never persisted. Sync/import callers omit it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub unlink_transfer_pair_id: Option<String>,
+    /// The link group the editor saw the pair in. When given, the paired
+    /// unlink is refused unless the pair still has it, so a pair unlinked and
+    /// linked again since is not detached on the strength of the old view.
+    /// Transient; never persisted.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unlink_transfer_group_id: Option<String>,
+    /// The user chose `activity_type` as the row's new type, so it replaces a
+    /// legacy type override even when it equals the stored type (which plain
+    /// edits may echo). Transient; never persisted.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub retype: bool,
     /// User review only; omitted by non-interactive sync/import callers.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub split_review: Option<Vec<ActivitySplitEffect>>,

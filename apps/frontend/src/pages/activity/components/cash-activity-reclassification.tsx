@@ -44,6 +44,8 @@ interface CashActivityReclassificationProps {
   accountType?: string;
   onSuccess?: () => void;
   disabled?: boolean;
+  /** The sheet offers "Change type", which unlinks a linked leg as it saves. */
+  canChangeType?: boolean;
 }
 
 const RECLASSIFICATION_TYPES: Record<string, string> = {
@@ -74,6 +76,13 @@ export function CashActivityReclassification(props: CashActivityReclassification
     !(activity.date || activity.activityDate) ||
     (asset && !isCashSymbol(asset))
   ) {
+    return null;
+  }
+  // A linked leg only gets advice to unlink first. "Change type" in the same
+  // sheet unlinks and retypes in one save, so where it is offered, show nothing.
+  const linkedLeg =
+    !!activity.sourceGroupId && !!activity.counterpartActivityId && !target.startsWith("TRANSFER");
+  if (linkedLeg && props.canChangeType) {
     return null;
   }
   return <ReclassificationAction {...props} activity={activity} target={target} />;
