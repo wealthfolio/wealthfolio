@@ -3,6 +3,8 @@
   "known_subtotal": "Sous-total connu",
   "periodReturn": "Rendement {{period}}",
   "currentValue": "Valeur actuelle",
+  "valueOnDate": "Valeur au {{date}}",
+  "clearSelectedPeriod": "Effacer la période choisie",
   "app_name": "Wealthfolio",
   "welcome": "Bienvenue",
   "loading": "Chargement...",

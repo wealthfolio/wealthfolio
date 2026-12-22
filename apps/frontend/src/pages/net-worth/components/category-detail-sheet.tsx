@@ -7,6 +7,7 @@ import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@wealthfolio/ui/co
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router-dom";
 import { CategoryTrendChart } from "./category-trend-chart";
+import { cardAccountId, TransactionRow, usePeriodTransactions } from "./period-transactions";
 import {
   BORROWING_KEY_PREFIX,
   categoryItemDetailPath,
@@ -27,6 +28,9 @@ interface CategoryDetailSheetProps {
   history: ParsedHistoryPoint[];
   currency: string;
   periodLabel: string;
+  /** Period the transaction list covers: start (undefined for all time) through `dateTo`. */
+  dateFrom?: string;
+  dateTo?: string;
 }
 
 /** Detail drawer for a breakdown row: trend chart + the items rolled into it. */
@@ -37,9 +41,17 @@ export function CategoryDetailSheet({
   history,
   currency,
   periodLabel,
+  dateFrom,
+  dateTo,
 }: CategoryDetailSheetProps) {
   const formatting = useNumberFormatting();
   const { t } = useTranslation();
+  const accountId = selected?.isLiability ? cardAccountId(selected.key) : null;
+  const {
+    data: transactions = [],
+    isLoading: isTransactionsLoading,
+    isError: isTransactionsError,
+  } = usePeriodTransactions(open && accountId && selected ? selected.key : null, dateFrom, dateTo);
   const trend = selected
     ? history.map((point) => ({ date: point.date, value: point.breakdown[selected.key] ?? 0 }))
     : [];
@@ -126,6 +138,36 @@ export function CategoryDetailSheet({
                   {t("insights:networth.category_sheet.view_details")}
                   <Icons.ArrowRight className="size-4 rtl:rotate-180" aria-hidden />
                 </Link>
+              )}
+
+              {/* A card's transactions in the period, newest first */}
+              {accountId && (
+                <div data-testid="category-sheet-transactions">
+                  {!isTransactionsError && (
+                    <p className={`${CARD_LABEL} pb-1`}>
+                      {t("insights:networth.category_sheet.transactions", {
+                        count: transactions.length,
+                      })}
+                    </p>
+                  )}
+                  {isTransactionsLoading ? (
+                    <p className="text-muted-foreground text-sm">…</p>
+                  ) : isTransactionsError ? (
+                    <p className="text-muted-foreground text-sm">
+                      {t("insights:networth.row_preview.load_error")}
+                    </p>
+                  ) : transactions.length === 0 ? (
+                    <p className="text-muted-foreground text-sm">
+                      {t("insights:networth.row_preview.empty")}
+                    </p>
+                  ) : (
+                    <div className="divide-border/40 divide-y">
+                      {transactions.map((transaction) => (
+                        <TransactionRow key={transaction.id} transaction={transaction} />
+                      ))}
+                    </div>
+                  )}
+                </div>
               )}
 
               {/* Items rolled into this category */}

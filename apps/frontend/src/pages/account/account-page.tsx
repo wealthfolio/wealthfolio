@@ -74,6 +74,7 @@ import {
 } from "@/lib/types";
 import { getAccountTypeIcon } from "@/lib/account-type-icons";
 import { cn } from "@/lib/utils";
+import { SelectedRangeChip } from "@/components/selected-range-chip";
 import { ActivityDateSheet } from "@/pages/activity/components/activity-date-sheet";
 import { ActivityDeleteModal } from "@/pages/activity/components/activity-delete-modal";
 import { ActivityForm, type AccountSelectOption } from "@/pages/activity/components/activity-form";
@@ -198,9 +199,14 @@ const AccountPage = () => {
     useState<TimePeriod>(INITIAL_INTERVAL_CODE);
   const todayISO = formatZonedDateKey(new Date(), appTimezone);
   const today = useMemo(() => parseLocalDate(todayISO), [todayISO]);
+  // A period dragged out on a chart (YYYY-MM-DD), until an interval button is picked.
+  const [customRange, setCustomRange] = useState<{ from: string; to: string } | null>(null);
   const dateRange = useMemo(
-    () => getInitialIntervalData(selectedIntervalCode, today).range,
-    [selectedIntervalCode, today],
+    () =>
+      customRange
+        ? { from: parseLocalDate(customRange.from), to: parseLocalDate(customRange.to) }
+        : getInitialIntervalData(selectedIntervalCode, today).range,
+    [customRange, selectedIntervalCode, today],
   );
   const [desktopSelectorOpen, setDesktopSelectorOpen] = useState(false);
   const [mobileSelectorOpen, setMobileSelectorOpen] = useState(false);
@@ -524,7 +530,10 @@ const AccountPage = () => {
     return undefined;
   }, [account, supportsPerformance]);
 
-  const performanceDateRange = getPerformanceDateRangeForRequest(dateRange, selectedIntervalCode);
+  const performanceDateRange = getPerformanceDateRangeForRequest(
+    dateRange,
+    customRange ? undefined : selectedIntervalCode,
+  );
 
   // Pass tracking mode to the performance hook for SOTA calculations
   const {
@@ -726,8 +735,10 @@ const AccountPage = () => {
 
   // Callback for IntervalSelector
   const handleIntervalSelect = (code: TimePeriod) => {
+    setCustomRange(null);
     setSelectedIntervalCode(code);
   };
+  const handleRangeSelect = (from: string, to: string) => setCustomRange({ from, to });
 
   const handleAccountSwitch = (selectedAccount: Account) => {
     navigate(`/accounts/${selectedAccount.id}`);
@@ -1211,8 +1222,17 @@ const AccountPage = () => {
                 <CardContent className="p-0">
                   <div className="w-full p-0">
                     <div className="flex w-full flex-col">
-                      <div className="h-120 w-full">
+                      <div className="relative h-120 w-full">
+                        {customRange && (
+                          <SelectedRangeChip
+                            from={customRange.from}
+                            to={customRange.to}
+                            onClear={() => setCustomRange(null)}
+                            className="absolute end-3 top-2 z-10"
+                          />
+                        )}
                         <HistoryChart
+                          onSelectRange={handleRangeSelect}
                           data={chartData}
                           isLoading={false}
                           color="var(--investments)"
@@ -1235,7 +1255,7 @@ const AccountPage = () => {
                           className="relative start-0 end-0 bottom-10 z-10"
                           onIntervalSelect={handleIntervalSelect}
                           isLoading={isValuationHistoryLoading}
-                          defaultValue={INITIAL_INTERVAL_CODE}
+                          value={customRange ? null : selectedIntervalCode}
                         />
                       </div>
                     </div>
@@ -1296,8 +1316,11 @@ const AccountPage = () => {
                 key={id}
                 account={account}
                 dateRange={dateRange}
-                interval={selectedIntervalCode}
+                interval={customRange ? null : selectedIntervalCode}
                 onIntervalSelect={handleIntervalSelect}
+                selectedRange={customRange}
+                onSelectRange={handleRangeSelect}
+                onClearRange={() => setCustomRange(null)}
               />
             )}
             {accountDetailsContent}

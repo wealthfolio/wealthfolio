@@ -1,4 +1,5 @@
 import { useBalancePrivacy } from "@/hooks/use-balance-privacy";
+import { useChartRangeSelection } from "@/hooks/use-chart-range-selection";
 import { useChartScrubHaptic } from "@/hooks/use-chart-scrub-haptic";
 import { useIsMobileViewport, useViewportBelow } from "@/hooks/use-platform";
 import { formatDate } from "@/lib/utils";
@@ -15,7 +16,7 @@ import {
 import { ChartConfig, ChartContainer } from "@wealthfolio/ui/components/ui/chart";
 import { useId, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Area, AreaChart, ReferenceDot, Tooltip, XAxis, YAxis } from "recharts";
+import { Area, AreaChart, ReferenceArea, ReferenceDot, Tooltip, XAxis, YAxis } from "recharts";
 import type { MouseHandlerDataParam } from "recharts/types/synchronisation/types";
 import { getAutomaticHistoryChartScale, type HistoryChartScaleMode } from "./history-chart-scale";
 
@@ -53,6 +54,8 @@ interface HistoryChartProps {
   hideNetContribution?: boolean;
   /** The line's colour below zero; defaults to --loss. */
   negativeColor?: string;
+  /** Click and hold, then drag, to select the period between two days (YYYY-MM-DD). */
+  onSelectRange?: (from: string, to: string) => void;
 }
 
 interface TooltipEntry {
@@ -189,6 +192,7 @@ export function HistoryChart({
   valueLabel,
   hideNetContribution,
   negativeColor = "var(--loss)",
+  onSelectRange,
 }: HistoryChartProps) {
   const { t } = useTranslation();
   const scrubHaptic = useChartScrubHaptic();
@@ -209,6 +213,15 @@ export function HistoryChart({
         point.isUnavailable ? { ...point, totalValue: null, netContribution: null } : point,
       ),
     [sourceData],
+  );
+  const rangeSelection = useChartRangeSelection(
+    onSelectRange
+      ? (start, end) => {
+          const from = plotData[start]?.date;
+          const to = plotData[end]?.date;
+          if (from && to) onSelectRange(from, to);
+        }
+      : undefined,
   );
   const scaleConfig = useMemo(
     () =>
@@ -306,8 +319,16 @@ export function HistoryChart({
         data={plotData}
         stackOffset="sign"
         style={{
-          cursor: showMarkers && isChartHovered && hoveredMarker ? "pointer" : undefined,
+          cursor:
+            showMarkers && isChartHovered && hoveredMarker
+              ? "pointer"
+              : rangeSelection.enabled
+                ? "crosshair"
+                : undefined,
         }}
+        className={rangeSelection.enabled ? "select-none" : undefined}
+        onMouseDown={rangeSelection.handlers.onMouseDown}
+        onMouseUp={rangeSelection.handlers.onMouseUp}
         margin={{
           top: 0,
           right: 0,
@@ -319,9 +340,14 @@ export function HistoryChart({
           setIsChartHovered(false);
           setHoveredMarker(false);
           resetTouchScrubState();
+          rangeSelection.handlers.onMouseLeave();
         }}
-        onMouseMove={handleChartMove}
+        onMouseMove={(chartState) => {
+          handleChartMove(chartState);
+          rangeSelection.handlers.onMouseMove(chartState);
+        }}
         onClick={(chartState) => {
+          if (rangeSelection.consumeDrag()) return;
           if (!showMarkers || chartState?.activeLabel == null) return;
           const clickedDate = String(chartState.activeLabel);
           if (markerDateSet.has(clickedDate)) {
@@ -385,6 +411,16 @@ export function HistoryChart({
           )}
         />
         <XAxis hide dataKey="date" type="category" />
+        {rangeSelection.selection && (
+          <ReferenceArea
+            x1={plotData[rangeSelection.selection.start]?.date}
+            x2={plotData[rangeSelection.selection.end]?.date}
+            fill="var(--foreground)"
+            fillOpacity={0.08}
+            stroke="var(--foreground)"
+            strokeOpacity={0.2}
+          />
+        )}
         <YAxis
           hide
           type="number"

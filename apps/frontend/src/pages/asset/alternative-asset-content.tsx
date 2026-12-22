@@ -3,6 +3,7 @@ import {
   type LoanActionCallbacks,
 } from "./alternative-assets/hooks/use-loan-actions";
 import { ExpandablePercent } from "@/components/expandable-percent";
+import { SelectedRangeChip } from "@/components/selected-range-chip";
 import HistoryChart from "@/components/history-chart-symbol";
 import { useLoanCalculation } from "./alternative-assets/hooks/use-loan-calculation";
 import { useLoanScheduleExport } from "./alternative-assets/hooks/use-loan-schedule-export";
@@ -88,6 +89,32 @@ export const AlternativeAssetContent: React.FC<AlternativeAssetContentProps> = (
   const [selectedIntervalCode, setSelectedIntervalCode] = useState<TimePeriod>("ALL");
   const [selectedIntervalDesc, setSelectedIntervalDesc] = useState<string>("all time");
   const [dateRange, setDateRange] = useState<DateRange | undefined>(undefined);
+  const dateFormatting = useDateFormatting();
+  // A period dragged out on the chart (the two points' timestamps), with the interval
+  // period to go back to when it is cleared.
+  const [customRange, setCustomRange] = useState<{
+    from: string;
+    to: string;
+    restore: { description: string; range: DateRange | undefined };
+  } | null>(null);
+  const isAllTime = !customRange && selectedIntervalCode === "ALL";
+  const handleRangeSelect = (from: string, to: string) => {
+    setCustomRange({
+      from,
+      to,
+      restore: customRange?.restore ?? { description: selectedIntervalDesc, range: dateRange },
+    });
+    setDateRange({ from: new Date(from), to: new Date(to) });
+    setSelectedIntervalDesc(
+      `${dateFormatting.formatCalendarDate(from.slice(0, 10))} – ${dateFormatting.formatCalendarDate(to.slice(0, 10))}`,
+    );
+  };
+  const clearCustomRange = () => {
+    if (!customRange) return;
+    setSelectedIntervalDesc(customRange.restore.description);
+    setDateRange(customRange.restore.range);
+    setCustomRange(null);
+  };
 
   // Fetch linked liabilities for property/vehicle
   const isLinkableAsset =
@@ -129,7 +156,7 @@ export const AlternativeAssetContent: React.FC<AlternativeAssetContentProps> = (
       (a, b) => new Date(a.timestamp).getTime() - new Date(b.timestamp).getTime(),
     );
 
-    if (!dateRange?.from || !dateRange?.to || selectedIntervalCode === "ALL") {
+    if (!dateRange?.from || !dateRange?.to || isAllTime) {
       return sortedQuotes.map((quote) => ({
         timestamp: quote.timestamp,
         totalValue: quote.close,
@@ -149,7 +176,7 @@ export const AlternativeAssetContent: React.FC<AlternativeAssetContentProps> = (
         totalValue: quote.close,
         currency: holding.currency,
       }));
-  }, [dateRange, quoteHistory, holding.currency, selectedIntervalCode]);
+  }, [dateRange, quoteHistory, holding.currency, isAllTime]);
 
   // Calculate gain for displayed interval
   const { gainAmount, gainPercent } = useMemo(() => {
@@ -158,7 +185,7 @@ export const AlternativeAssetContent: React.FC<AlternativeAssetContentProps> = (
       ? parseFloat(holding.unrealizedGainPct)
       : null;
 
-    if (selectedIntervalCode === "ALL") {
+    if (isAllTime) {
       return {
         gainAmount: unrealizedGain,
         gainPercent: unrealizedGainPct,
@@ -180,13 +207,14 @@ export const AlternativeAssetContent: React.FC<AlternativeAssetContentProps> = (
           ? (endValue - startValue) / startValue
           : null,
     };
-  }, [filteredChartData, selectedIntervalCode, holding.unrealizedGain, holding.unrealizedGainPct]);
+  }, [filteredChartData, isAllTime, holding.unrealizedGain, holding.unrealizedGainPct]);
 
   const handleIntervalSelect = (
     code: TimePeriod,
     description: string,
     range: DateRange | undefined,
   ) => {
+    setCustomRange(null);
     setSelectedIntervalCode(code);
     setSelectedIntervalDesc(description);
     setDateRange(range);
@@ -253,13 +281,22 @@ export const AlternativeAssetContent: React.FC<AlternativeAssetContentProps> = (
                 </CardTitle>
               </CardHeader>
               <CardContent className="relative p-0">
+                {/* Outside the chart branch, so a period left empty can still be cleared. */}
+                {customRange && (
+                  <SelectedRangeChip
+                    from={customRange.from}
+                    to={customRange.to}
+                    onClear={clearCustomRange}
+                    className="absolute end-3 top-2 z-10"
+                  />
+                )}
                 {filteredChartData.length > 0 ? (
                   <>
-                    <HistoryChart data={filteredChartData} />
+                    <HistoryChart data={filteredChartData} onSelectRange={handleRangeSelect} />
                     <IntervalSelector
                       onIntervalSelect={handleIntervalSelect}
                       className="absolute bottom-2 left-1/2 -translate-x-1/2 transform"
-                      defaultValue="ALL"
+                      value={customRange ? null : selectedIntervalCode}
                     />
                   </>
                 ) : (

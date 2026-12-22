@@ -144,3 +144,33 @@ it("keeps the periods to choose from when the history can't be read", () => {
   fireEvent.click(screen.getByText("1Y"));
   expect(onIntervalSelect.mock.calls[0][0]).toBe("1Y");
 });
+
+it("shows a period dragged on the chart, the day its amount is for, and clears it", () => {
+  const onSelectRange = vi.fn();
+  const onClearRange = vi.fn();
+  vi.mocked(useValuationHistory).mockReturnValue({
+    valuationHistory: [day("2026-10-01", -100), day("2026-10-20", -400)],
+    isLoading: false,
+    isPlaceholderData: false,
+    isError: false,
+  });
+  render(
+    <PrivacyProvider>
+      <CreditCardOverview
+        account={card}
+        dateRange={{ from: new Date(2026, 9, 1), to: new Date(2026, 9, 20) }}
+        interval={null}
+        onIntervalSelect={onIntervalSelect}
+        selectedRange={{ from: "2026-10-01", to: "2026-10-20" }}
+        onSelectRange={onSelectRange}
+        onClearRange={onClearRange}
+      />
+    </PrivacyProvider>,
+  );
+  expect(screen.getByText(/^Amount owed · /)).toHaveTextContent("Oct 20, 2026");
+  expect(overview()).toHaveTextContent("CA$400.00");
+  expect(overview()).toHaveTextContent("+CA$300.00 over this period");
+  expect(chart).toHaveBeenLastCalledWith(expect.objectContaining({ onSelectRange }));
+  fireEvent.click(screen.getByRole("button", { name: "Clear selected period" }));
+  expect(onClearRange).toHaveBeenCalledOnce();
+});

@@ -37,12 +37,15 @@ vi.mock("@/pages/holdings/components/allocation-detail-sheet", () => ({
   AllocationDetailSheet: ({
     isOpen,
     title,
+    note,
     accountFilter,
   }: {
     isOpen: boolean;
     title?: string;
+    note?: string;
     accountFilter: unknown;
-  }) => isOpen && <output data-testid="sheet">{JSON.stringify({ title, accountFilter })}</output>,
+  }) =>
+    isOpen && <output data-testid="sheet">{JSON.stringify({ title, note, accountFilter })}</output>,
 }));
 vi.mock("./components/breakdown-table", () => ({
   BreakdownTable: ({ onSelect }: { onSelect: (selected: unknown) => void }) => (
@@ -83,7 +86,11 @@ vi.mock("./components/velocity-card", () => ({
     <span data-testid="trailing-average">{trailingYearMonthly ?? "none"}</span>
   ),
 }));
-vi.mock("./net-worth-chart", () => ({ NetWorthChart: () => null }));
+vi.mock("./net-worth-chart", () => ({
+  NetWorthChart: ({ onSelectDate }: { onSelectDate: (date: string) => void }) => (
+    <button onClick={() => onSelectDate("2026-09-10")}>pin-sep-10</button>
+  ),
+}));
 vi.mock("@/features/spending/components/date-period-picker", () => ({
   DatePeriodPicker: () => <div>date-period-picker</div>,
 }));
@@ -123,7 +130,9 @@ vi.mock("@wealthfolio/ui", async () => {
             ? intervalMocks.period
             : initial;
       }),
-    useDateFormatting: () => ({ formatCalendarDate: () => "" }),
+    useDateFormatting: () => ({
+      formatCalendarDate: (date: unknown) => (typeof date === "string" ? date : ""),
+    }),
   };
 });
 vi.mock("@wealthfolio/ui/components/ui/icons", () => ({
@@ -137,7 +146,10 @@ vi.mock("@wealthfolio/ui/components/ui/tooltip", () => ({
   TooltipTrigger: ({ children }: { children: React.ReactNode }) => <>{children}</>,
 }));
 vi.mock("react-i18next", () => ({
-  useTranslation: () => ({ t: (key: string) => key }),
+  useTranslation: () => ({
+    t: (key: string, options?: { period?: string; date?: string }) =>
+      [key, options?.period ?? options?.date].filter(Boolean).join(" "),
+  }),
 }));
 
 import { NetWorthContent } from "./net-worth-content";
@@ -226,6 +238,31 @@ describe("NetWorthContent current-date queries", () => {
     fireEvent.click(screen.getByText("all-investments"));
     expect(JSON.parse(screen.getByTestId("sheet").textContent!)).toEqual({
       accountFilter: { type: "all" },
+    });
+  });
+
+  it("covers the pinned span in the header change and dates the investments drawer", () => {
+    intervalMocks.period = "1M";
+    queryMocks.useNetWorthHistory.mockReturnValue({
+      data: [
+        { date: "2026-08-15", netWorth: 100 },
+        { date: "2026-09-10", netWorth: 150 },
+        { date: "2026-09-15", netWorth: 200 },
+      ],
+      isLoading: false,
+    });
+    render(<NetWorthContent />);
+    expect(screen.getByTestId("change-amount")).toHaveTextContent("100");
+    fireEvent.click(screen.getByText("all-investments"));
+    expect(JSON.parse(screen.getByTestId("sheet").textContent!)).not.toHaveProperty("note");
+
+    fireEvent.click(screen.getByText("pin-sep-10"));
+    expect(screen.getByTestId("change-amount")).toHaveTextContent("50");
+    expect(
+      screen.getByText("insights:networth.breakdown_table.change_over 2026-08-15 – 2026-09-10"),
+    ).toBeInTheDocument();
+    expect(JSON.parse(screen.getByTestId("sheet").textContent!)).toMatchObject({
+      note: "insights:networth.investments_as_of_today 2026-09-10",
     });
   });
 

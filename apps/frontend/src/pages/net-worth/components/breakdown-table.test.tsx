@@ -5,6 +5,13 @@ import type { ParsedHistoryPoint, ParsedNetWorth } from "./utils";
 
 vi.mock("./composition-bar", () => ({ CompositionBar: () => null }));
 vi.mock("./net-worth-flow-diagram", () => ({ NetWorthFlow: () => <div>flow-diagram</div> }));
+vi.mock("./row-preview", () => ({
+  RowPreview: ({ selected, onViewAll }: { selected: { name: string }; onViewAll: () => void }) => (
+    <button type="button" onClick={onViewAll}>
+      preview:{selected.name}
+    </button>
+  ),
+}));
 vi.mock("@/components/financial/compact-amount", () => ({
   CompactAmount: ({ value }: { value: number }) => <span>amount:{value}</span>,
 }));
@@ -103,4 +110,50 @@ it("keeps the flow diagram collapsed until the composition bar is expanded", () 
   fireEvent.click(screen.getByRole("button", { name: "Show flow" }));
   expect(screen.getByText("flow-diagram")).toBeInTheDocument();
   expect(screen.getByRole("button", { name: "Hide flow" })).toBeVisible();
+});
+
+it("expands a clicked row in place and opens the full list from View all", () => {
+  const onSelect = vi.fn();
+  const withCard = {
+    ...data,
+    liabilities: {
+      ...data.liabilities,
+      breakdown: [
+        ...data.liabilities.breakdown,
+        { category: "liabilities", name: "Visa", value: 50, assetId: "CREDIT_CARD:visa" },
+      ],
+    },
+  };
+  render(
+    <BreakdownTable
+      data={withCard}
+      history={[]}
+      currency="USD"
+      periodLabel="1M"
+      onSelect={onSelect}
+    />,
+  );
+  const card = screen.getByText("Visa").closest("[role=button]")!;
+
+  fireEvent.click(card);
+  expect(card).toHaveAttribute("aria-expanded", "true");
+  expect(onSelect).not.toHaveBeenCalled();
+
+  fireEvent.click(screen.getByText("preview:Visa"));
+  expect(onSelect).toHaveBeenCalledWith(
+    expect.objectContaining({ key: "CREDIT_CARD:visa", isLiability: true }),
+  );
+
+  fireEvent.click(card);
+  expect(screen.queryByText("preview:Visa")).not.toBeInTheDocument();
+});
+
+it("opens a row with nothing to preview, such as a loan, directly", () => {
+  const onSelect = vi.fn();
+  render(
+    <BreakdownTable data={data} history={[]} currency="USD" periodLabel="1M" onSelect={onSelect} />,
+  );
+  fireEvent.click(screen.getByText("Mortgage").closest("[role=button]")!);
+  expect(onSelect).toHaveBeenCalledWith(expect.objectContaining({ key: "loan" }));
+  expect(screen.queryByText("preview:Mortgage")).not.toBeInTheDocument();
 });

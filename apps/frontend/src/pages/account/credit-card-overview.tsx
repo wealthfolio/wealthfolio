@@ -3,6 +3,7 @@ import { useTranslation } from "react-i18next";
 
 import { HistoryChart, type HistoryChartData } from "@/components/history-chart";
 import { PrivacyToggle } from "@/components/privacy-toggle";
+import { SelectedRangeChip } from "@/components/selected-range-chip";
 import { creditCardState } from "@/features/spending/lib/account-balance";
 import { useValuationHistory } from "@/hooks/use-valuation-history";
 import type { Account, DateRange, TimePeriod } from "@/lib/types";
@@ -16,6 +17,7 @@ import {
   IntervalSelector,
   PrivacyAmount,
   Skeleton,
+  useDateFormatting,
 } from "@wealthfolio/ui";
 
 /** The change in a balance too small to show in any currency. */
@@ -30,13 +32,22 @@ export function CreditCardOverview({
   dateRange,
   interval,
   onIntervalSelect,
+  selectedRange,
+  onSelectRange,
+  onClearRange,
 }: {
   account: Account;
   dateRange: DateRange | undefined;
-  interval: TimePeriod;
+  /** The interval button shown as picked; null while a dragged period is shown. */
+  interval: TimePeriod | null;
   onIntervalSelect: (code: TimePeriod) => void;
+  /** The period dragged out on the chart (YYYY-MM-DD), already applied to `dateRange`. */
+  selectedRange?: { from: string; to: string } | null;
+  onSelectRange?: (from: string, to: string) => void;
+  onClearRange?: () => void;
 }) {
   const { t } = useTranslation();
+  const dateFormatting = useDateFormatting();
   const { currency } = account;
   const { valuationHistory, isLoading, isPlaceholderData, isError } = useValuationHistory(
     dateRange,
@@ -82,6 +93,8 @@ export function CreditCardOverview({
             {state === "credit"
               ? t("spending:accountsCard.inCredit")
               : t("account:liability_overview.owed")}
+            {/* A dragged period can end before today, so say which day the amount is for. */}
+            {selectedRange && ` · ${dateFormatting.formatCalendarDate(selectedRange.to)}`}
           </p>
           <p className="pt-1 text-xl font-bold">
             {owed === undefined ? (
@@ -107,7 +120,15 @@ export function CreditCardOverview({
         <PrivacyToggle />
       </CardHeader>
       <CardContent className="p-0">
-        <div className="h-56 w-full md:h-72">
+        <div className="relative h-56 w-full md:h-72">
+          {selectedRange && onClearRange && (
+            <SelectedRangeChip
+              from={selectedRange.from}
+              to={selectedRange.to}
+              onClear={onClearRange}
+              className="absolute end-3 top-2 z-10"
+            />
+          )}
           <HistoryChart
             data={chartData}
             isLoading={false}
@@ -115,6 +136,7 @@ export function CreditCardOverview({
             negativeColor="var(--gain)"
             valueLabel={t("account:liability_overview.owed")}
             hideNetContribution
+            onSelectRange={onSelectRange}
           />
           <IntervalSelector
             className="relative start-0 end-0 bottom-10 z-10"
