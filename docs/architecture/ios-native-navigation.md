@@ -77,6 +77,8 @@ hand.
 - **Languages.** All text is sent translated, with the app's direction and text
   size, which can differ from the phone's. Nothing is localized in Swift.
 - **VoiceOver** reads the same labels as in the web versions.
+- **Before iOS 26** the bar is the older full-width one, without a pill: the
+  selected tab stands out because the others are dimmed.
 
 ## Changing it
 
@@ -88,4 +90,5 @@ hand.
   compiles the Swift sources.
 - The tests replace the native side with `src/test/fake-native-navigation.ts`.
   They can't see the native views: check layout, dark mode, a right-to-left
-  language and VoiceOver on a simulator or a phone.
+  language and VoiceOver on a simulator or a phone. Rotate it too, also after
+  using the keyboard: UIKit's surprises are mostly there.
