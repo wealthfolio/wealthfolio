@@ -1,8 +1,8 @@
 import UIKit
 
 /// The tab bar over the bottom edge of the web view. Web content can't be drawn over
-/// it, so the web app hides it while something, such as a dialog, should be; it also
-/// hides while the keyboard is up.
+/// it, so the web app hides it while something, such as a dialog, should be, and shows
+/// its own bar instead. The keyboard covers it by itself.
 final class TabBarOverlay: NSObject, UITabBarDelegate {
   /// A tap on a tab, by its id.
   var onSelect: ((String) -> Void)?
@@ -12,13 +12,11 @@ final class TabBarOverlay: NSObject, UITabBarDelegate {
   private var tabs: [TabArgs] = []
   private var selectedId: String?
   private var isHiddenByWeb = false
-  private var isKeyboardShown = false
 
   init(host: UIView) {
     super.init()
     bar.delegate = self
     bar.isHidden = true
-    bar.alpha = 0
     bar.onHeightChange = { [weak self] height in self?.onHeightChange?(height) }
     if #unavailable(iOS 26) {
       // Without a scroll view that it knows of, an older bar can be see-through.
@@ -32,14 +30,6 @@ final class TabBarOverlay: NSObject, UITabBarDelegate {
       bar.bottomAnchor.constraint(equalTo: host.bottomAnchor),
       bar.heightConstraint,
     ])
-
-    let center = NotificationCenter.default
-    center.addObserver(
-      self, selector: #selector(keyboardWillShow),
-      name: UIResponder.keyboardWillShowNotification, object: nil)
-    center.addObserver(
-      self, selector: #selector(keyboardWillHide),
-      name: UIResponder.keyboardWillHideNotification, object: nil)
   }
 
   /// Shows these tabs. Returns the bar's height, home indicator included.
@@ -58,7 +48,7 @@ final class TabBarOverlay: NSObject, UITabBarDelegate {
     tabs = args.tabs
     bar.setItems(args.tabs.enumerated().map(makeItem), animated: false)
     select(args.selectedId)
-    updateVisibility(animated: false)
+    updateVisibility()
     bar.superview?.layoutIfNeeded()
     bar.updateHeight()
     return bar.heightConstraint.constant
@@ -72,7 +62,10 @@ final class TabBarOverlay: NSObject, UITabBarDelegate {
 
   func setHiddenByWeb(_ hidden: Bool) {
     isHiddenByWeb = hidden
-    updateVisibility(animated: true)
+    // The web bar takes a moment to be painted.
+    UIView.transition(
+      with: bar, duration: hidden ? 0.2 : 0, options: .transitionCrossDissolve,
+      animations: updateVisibility)
   }
 
   /// Back to the start: no tabs, not shown.
@@ -81,7 +74,7 @@ final class TabBarOverlay: NSObject, UITabBarDelegate {
     selectedId = nil
     isHiddenByWeb = false
     bar.setItems([], animated: false)
-    updateVisibility(animated: false)
+    updateVisibility()
   }
 
   // MARK: UITabBarDelegate
@@ -110,32 +103,8 @@ final class TabBarOverlay: NSObject, UITabBarDelegate {
     return item
   }
 
-  private func updateVisibility(animated: Bool) {
-    let isVisible = !tabs.isEmpty && !isHiddenByWeb && !isKeyboardShown
-    if isVisible { bar.isHidden = false }
-    let fade = { self.bar.alpha = isVisible ? 1 : 0 }
-    // A later call may have shown the bar again while this one faded it out.
-    let finish = { (_: Bool) in self.bar.isHidden = self.bar.alpha == 0 }
-    guard animated else {
-      fade()
-      finish(true)
-      return
-    }
-    UIView.animate(
-      withDuration: 0.2, delay: 0, options: [.beginFromCurrentState, .allowUserInteraction],
-      animations: fade, completion: finish)
-  }
-
-  @objc private func keyboardWillShow(_ notification: Notification) {
-    // A rotation can announce a keyboard without a height, and never its hiding.
-    let frame = notification.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect
-    isKeyboardShown = (frame?.height ?? 0) > 0
-    updateVisibility(animated: true)
-  }
-
-  @objc private func keyboardWillHide() {
-    isKeyboardShown = false
-    updateVisibility(animated: true)
+  private func updateVisibility() {
+    bar.isHidden = tabs.isEmpty || isHiddenByWeb
   }
 }
 

@@ -40,6 +40,7 @@ const props = {
   onSelect: vi.fn(),
   onHeightChange: vi.fn(),
   onUnavailable: vi.fn(),
+  children: <nav>Web bar</nav>,
 };
 
 async function renderBar(overrides: Partial<typeof props> = {}) {
@@ -68,6 +69,7 @@ describe("NativeTabBar", () => {
       tint: "#1c1917ff",
     });
     expect(nativeNavigation.isBarHidden).toBe(false);
+    expect(screen.queryByText("Web bar")).toBeNull();
   });
 
   it("follows the theme, the titles and the selected item", async () => {
@@ -171,7 +173,7 @@ describe("NativeTabBar while the page has a popup", () => {
         <PopoverContent>Text</PopoverContent>
       </Popover>,
     ],
-  ])("hides for a %s, and returns, each time", async (_, popup) => {
+  ])("gives its place to the web bar for a %s, and returns, each time", async (_, popup) => {
     const user = userEvent.setup();
     render(popup);
     await renderBar();
@@ -182,8 +184,28 @@ describe("NativeTabBar while the page has a popup", () => {
     for (let time = 0; time < 2; time++) {
       await user.click(trigger);
       await waitFor(() => expect(nativeNavigation.isBarHidden).toBe(true));
+      expect(screen.getByText("Web bar")).toBeInTheDocument();
       await user.keyboard("{Escape}");
       await waitFor(() => expect(nativeNavigation.isBarHidden).toBe(false));
+      await waitFor(() => expect(screen.queryByText("Web bar")).toBeNull());
     }
+  });
+
+  it("keeps the web bar until the native one is back", async () => {
+    await renderBar();
+    const popup = document.createElement("div");
+    popup.dataset.slot = "dialog-overlay";
+    popup.dataset.open = "";
+    act(() => document.body.append(popup));
+    await waitFor(() => expect(nativeNavigation.isBarHidden).toBe(true));
+
+    let answer: () => void = () => undefined;
+    nativeNavigation.hidingGate = new Promise((resolve) => (answer = resolve));
+    act(() => popup.remove());
+    await waitFor(() => expect(nativeNavigation.isBarHidden).toBe(false));
+    expect(screen.getByText("Web bar")).toBeInTheDocument();
+
+    answer();
+    await waitFor(() => expect(screen.queryByText("Web bar")).toBeNull());
   });
 });

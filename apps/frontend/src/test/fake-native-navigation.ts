@@ -20,6 +20,8 @@ const initialState = {
   isBarBroken: false,
   isSheetBroken: false,
   isUpdateBroken: false,
+  /** The bar hides and shows, but doesn't say so until this resolves. */
+  hidingGate: Promise.resolve(),
   /** Sheets are not presented until this resolves. */
   presentationGate: Promise.resolve(),
   /** Sheet updates are shown, but not acknowledged until this resolves. */
@@ -70,7 +72,7 @@ export const fakeNativeNavigationAdapter = {
   },
   setNativeTabBarHidden(hidden: boolean) {
     nativeNavigation.isBarHidden = hidden;
-    return Promise.resolve();
+    return nativeNavigation.hidingGate;
   },
   async presentNativeSheet(config: NativeSheetConfig, handlers: NativeSheetHandlers) {
     await nativeNavigation.presentationGate;
