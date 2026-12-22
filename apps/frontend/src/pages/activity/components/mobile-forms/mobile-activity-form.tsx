@@ -541,7 +541,6 @@ export function MobileActivityForm({
   // an attested custom trade total. Only on a switch: a phone screen shown
   // again replays its effects, which would drop a total typed after the switch.
   useEffectOnChange(() => {
-    // ponytail: clear only quote-owned premiums; user edits stay.
     if (!TRADE_ACTIVITY_TYPES.includes(watchedActivityType ?? "")) {
       optionCurrencyConfirmation.current = { needsConfirmation: false };
       const marker = premiumMarker.current;

@@ -1364,6 +1364,10 @@ export function MobileDetailsStep({
             dashed
             title={t("activity:form.section_advanced_notes")}
             currencyName="currency"
+            onCurrencyChange={() => {
+              if (optionCurrencyConfirmation)
+                optionCurrencyConfirmation.current = { needsConfirmation: false };
+            }}
             fxRateName="fxRate"
             subtypeName="subtype"
             activityType={activityType as ActivityType}

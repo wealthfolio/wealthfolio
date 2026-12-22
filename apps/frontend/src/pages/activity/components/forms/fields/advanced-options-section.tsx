@@ -29,6 +29,7 @@ import { SUBTYPES_BY_ACTIVITY_TYPE, type ActivityType } from "@/lib/constants";
 interface AdvancedOptionsSectionProps<TFieldValues extends FieldValues = FieldValues> {
   /** Field name for the currency value */
   currencyName?: FieldPath<TFieldValues>;
+  onCurrencyChange?: () => void;
   /** Field name for the FX rate value */
   fxRateName?: FieldPath<TFieldValues>;
   /** Field name for the subtype value */
@@ -69,6 +70,7 @@ interface AdvancedOptionsSectionProps<TFieldValues extends FieldValues = FieldVa
  */
 export function AdvancedOptionsSection<TFieldValues extends FieldValues = FieldValues>({
   currencyName,
+  onCurrencyChange,
   fxRateName,
   subtypeName,
   activityType,
@@ -91,6 +93,10 @@ export function AdvancedOptionsSection<TFieldValues extends FieldValues = FieldV
   const [isOpen, setIsOpen] = useState(defaultOpen);
   const { control } = useFormContext<TFieldValues>();
   const triggerTitle = title ?? t("activity:form.advanced_options");
+  const handleCurrencyChange = (value: string, onChange: (value: string) => void) => {
+    onChange(value);
+    onCurrencyChange?.();
+  };
 
   const watchedCurrency = useWatch({
     control,
@@ -159,7 +165,7 @@ export function AdvancedOptionsSection<TFieldValues extends FieldValues = FieldV
                   <FormControl>
                     <CurrencyInput
                       value={field.value ?? ""}
-                      onChange={field.onChange}
+                      onChange={(value) => handleCurrencyChange(value, field.onChange)}
                       placeholder={t("activity:form.placeholder_select_currency")}
                       className="w-full"
                       data-testid="advanced-currency-input"
@@ -171,7 +177,7 @@ export function AdvancedOptionsSection<TFieldValues extends FieldValues = FieldV
                         <button
                           key={currency}
                           type="button"
-                          onClick={() => field.onChange(currency)}
+                          onClick={() => handleCurrencyChange(currency, field.onChange)}
                           className={`rounded px-2 py-0.5 text-xs transition-colors ${
                             field.value === currency
                               ? "bg-primary text-primary-foreground"
