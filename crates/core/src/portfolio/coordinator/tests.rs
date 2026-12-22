@@ -4064,6 +4064,15 @@ quotes:
     let trading_days = close("2026-06-17", "7480") + &close("2026-06-18", "7500.58");
     let from_thursday = dec!(-0.0195);
     let from_monday = dec!(-0.0159);
+    // The two moves are the same from any closed day; the days they cover are
+    // not, and volatility is annualized over those.
+    let volatility = |start| match start {
+        18 => dec!(0.0832),
+        19 => dec!(0.0889),
+        20 => dec!(0.0960),
+        21 => dec!(0.1052),
+        _ => unreachable!("no two moves from day {start}"),
+    };
     let cases = [
         ("holiday", trading_days.clone(), 19, 19, from_thursday),
         ("Saturday", trading_days.clone(), 20, 20, from_thursday),
@@ -4084,6 +4093,27 @@ quotes:
             21,
             21,
             from_thursday,
+        ),
+        (
+            "negative quote before",
+            close("2026-06-17", "7500.58") + &close("2026-06-18", "-1"),
+            21,
+            21,
+            from_thursday,
+        ),
+        (
+            "close 10 days before",
+            close("2026-06-11", "7500.58"),
+            21,
+            21,
+            from_thursday,
+        ),
+        (
+            "close 11 days before",
+            close("2026-06-10", "7500.58"),
+            21,
+            22,
+            from_monday,
         ),
     ];
     let day = |d| chrono::NaiveDate::from_ymd_opt(2026, 6, d);
@@ -4129,17 +4159,15 @@ quotes:
                 (day(opens), dec!(0)),
                 "{name}, {path}: opening point"
             );
-            // The closes only fall, so the drawdown is the whole return, and a
-            // second day's move is what volatility needs: both count the
-            // first trading day's move when the return does.
+            // The closes only fall, so the drawdown is the whole return.
             assert_eq!(
                 result.risk.max_drawdown.map(|r| r.round_dp(4)),
                 Some(expected),
                 "{name}, {path}: drawdown"
             );
             assert_eq!(
-                result.risk.volatility.is_some(),
-                expected == from_thursday,
+                result.risk.volatility.map(|v| v.round_dp(4)),
+                (expected == from_thursday).then(|| volatility(start)),
                 "{name}, {path}: volatility"
             );
             assert_eq!(
