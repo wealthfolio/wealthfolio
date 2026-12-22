@@ -4129,6 +4129,19 @@ quotes:
                 (day(opens), dec!(0)),
                 "{name}, {path}: opening point"
             );
+            // The closes only fall, so the drawdown is the whole return, and a
+            // second day's move is what volatility needs: both count the
+            // first trading day's move when the return does.
+            assert_eq!(
+                result.risk.max_drawdown.map(|r| r.round_dp(4)),
+                Some(expected),
+                "{name}, {path}: drawdown"
+            );
+            assert_eq!(
+                result.risk.volatility.is_some(),
+                expected == from_thursday,
+                "{name}, {path}: volatility"
+            );
             assert_eq!(
                 result.period.start_date,
                 day(opens),
