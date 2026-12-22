@@ -20,6 +20,10 @@ final class TabBarOverlay: NSObject, UITabBarDelegate {
     bar.isHidden = true
     bar.alpha = 0
     bar.onHeightChange = { [weak self] height in self?.onHeightChange?(height) }
+    if #unavailable(iOS 26) {
+      // Without a scroll view that it knows of, an older bar can be see-through.
+      bar.scrollEdgeAppearance = bar.standardAppearance
+    }
     bar.translatesAutoresizingMaskIntoConstraints = false
     host.addSubview(bar)
     NSLayoutConstraint.activate([
@@ -42,10 +46,14 @@ final class TabBarOverlay: NSObject, UITabBarDelegate {
   func show(_ args: TabBarArgs) -> CGFloat {
     bar.semanticContentAttribute = args.rtl ? .forceRightToLeft : .forceLeftToRight
     bar.overrideUserInterfaceStyle = args.dark ? .dark : .light
-    // One colour for every icon, as in the web bar: the selected tab has a pill.
     let tint = args.tint.flatMap(UIColor.init(hexRGBA:))
     bar.tintColor = tint
-    bar.unselectedItemTintColor = tint
+    if #available(iOS 26, *) {
+      // One colour for every icon, as in the web bar: the selected tab has a pill.
+      bar.unselectedItemTintColor = tint
+    } else {
+      bar.unselectedItemTintColor = tint?.withAlphaComponent(0.5)
+    }
 
     tabs = args.tabs
     bar.setItems(args.tabs.enumerated().map(makeItem), animated: false)
@@ -91,9 +99,13 @@ final class TabBarOverlay: NSObject, UITabBarDelegate {
   // MARK: Private
 
   private func makeItem(index: Int, tab: TabArgs) -> UITabBarItem {
-    let icon = tab.icon.flatMap(UIImage.init(base64PNG:))?.withRenderingMode(.alwaysTemplate)
-    let item = UITabBarItem(title: nil, image: icon ?? UIImage(systemName: "circle"), tag: index)
+    let icon = tab.icon.flatMap(UIImage.init(base64PNG:)) ?? UIImage(systemName: "circle")
+    let image = icon?.withRenderingMode(.alwaysTemplate)
+    let item = UITabBarItem(title: nil, image: image, tag: index)
     item.accessibilityLabel = tab.title
+    // iOS 27 loses the item's label once the tabs have been replaced twice, such as by a
+    // rotation there and back. VoiceOver then reads the image's.
+    image?.accessibilityLabel = tab.title
     item.accessibilityIdentifier = tab.id
     return item
   }
@@ -114,8 +126,10 @@ final class TabBarOverlay: NSObject, UITabBarDelegate {
       animations: fade, completion: finish)
   }
 
-  @objc private func keyboardWillShow() {
-    isKeyboardShown = true
+  @objc private func keyboardWillShow(_ notification: Notification) {
+    // A rotation can announce a keyboard without a height, and never its hiding.
+    let frame = notification.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect
+    isKeyboardShown = (frame?.height ?? 0) > 0
     updateVisibility(animated: true)
   }
 
