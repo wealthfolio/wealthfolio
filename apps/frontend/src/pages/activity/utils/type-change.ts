@@ -1,6 +1,7 @@
 import { isCashSymbol } from "@/lib/activity-utils";
-import { ActivityType } from "@/lib/constants";
+import { ActivityType, isLiabilityAccountType } from "@/lib/constants";
 import type { ActivityDetails } from "@/lib/types";
+import { hasStoredCustomTradeAmount } from "../components/mobile-forms/mobile-activity-utils";
 
 export type ChargeKind = "fee" | "tax";
 
@@ -67,6 +68,26 @@ export function chargesDroppedByTypeChange(
     });
 }
 
+const isTrade = (type: string | undefined) =>
+  type === ActivityType.BUY || type === ActivityType.SELL;
+
+/**
+ * The stored row as the picked type's form reads it. Two stored amounts don't carry over: a
+ * split's is its ratio, and a trade's calculated total has the fees on the other side, so the
+ * form calculates it again. A trade total the user typed stays.
+ */
+export function activityForTypeChange(
+  activity: Partial<ActivityDetails> | undefined,
+  pickedType: string,
+): Partial<ActivityDetails> | undefined {
+  if (!activity) return activity;
+  const amountIsRatio =
+    activity.activityType === ActivityType.SPLIT || pickedType === ActivityType.SPLIT;
+  const totalIsCalculated =
+    isTrade(activity.activityType) && isTrade(pickedType) && !hasStoredCustomTradeAmount(activity);
+  return amountIsRatio || totalIsCalculated ? { ...activity, amount: null } : activity;
+}
+
 const ASSETLESS_TYPES: readonly string[] = [
   ActivityType.DEPOSIT,
   ActivityType.WITHDRAWAL,
@@ -77,6 +98,41 @@ const ASSETLESS_TYPES: readonly string[] = [
 
 function hasStoredAsset(activity: Partial<ActivityDetails> | undefined): boolean {
   return !!activity?.assetId && !isCashSymbol(activity.assetId);
+}
+
+const SECURITIES_TRANSFER_EXCLUDED_TYPES: readonly string[] = ["DEPOSIT", "WITHDRAWAL"];
+
+/**
+ * Types a credit card account can't hold. It takes withdrawals (charges),
+ * credits, fees, interest and transfers.
+ */
+const CARD_EXCLUDED_TYPES: readonly string[] = [
+  "DEPOSIT",
+  "TAX",
+  "BUY",
+  "SELL",
+  "DIVIDEND",
+  "SPLIT",
+  "ADJUSTMENT",
+  "CONVERSION",
+];
+
+/**
+ * Types a saved row can't change to because the save would refuse them: only a cash
+ * transfer can become a deposit or withdrawal, and a credit card holds none of the
+ * types its account doesn't support.
+ */
+export function excludedTypeChanges(
+  activity: Partial<ActivityDetails> | undefined,
+  accountType: string | undefined,
+): string[] {
+  const isTransfer =
+    activity?.activityType === ActivityType.TRANSFER_IN ||
+    activity?.activityType === ActivityType.TRANSFER_OUT;
+  return [
+    ...(isTransfer && hasStoredAsset(activity) ? SECURITIES_TRANSFER_EXCLUDED_TYPES : []),
+    ...(isLiabilityAccountType(accountType) ? CARD_EXCLUDED_TYPES : []),
+  ];
 }
 
 /** A trade changed to a transfer moves its shares: it opens as a securities transfer. */

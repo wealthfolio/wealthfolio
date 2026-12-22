@@ -23,7 +23,8 @@ vi.mock("@wealthfolio/ui/components/ui/sheet", () => ({
 
 // The picker and the forms have their own tests; what matters here is whether
 // the picker is offered at all, and which type the renderer is asked for.
-vi.mock("./activity-type-picker", () => ({
+vi.mock("./activity-type-picker", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("./activity-type-picker")>()),
   ActivityTypePicker: ({
     value,
     onSelect,
@@ -220,6 +221,33 @@ describe("ActivityForm reclassification", () => {
     await user.click(screen.getByRole("button", { name: "Keep type" }));
     expect(screen.queryByTestId("type-picker")).not.toBeInTheDocument();
     expect(renderedType()).toBe(ActivityType.WITHDRAWAL);
+  });
+
+  it("saves a type picked on a phone, whose field goes back when the saved type is chosen", async () => {
+    const user = userEvent.setup();
+    const onKeep = vi.fn();
+    render(
+      <ActivityForm
+        accounts={reclassificationAccounts}
+        open
+        activity={activity("act_1", ActivityType.WITHDRAWAL)}
+        allowedTypes={["WITHDRAWAL", "DEPOSIT", "FEE"]}
+        phoneTypeChange={{ type: ActivityType.FEE, onKeep }}
+      />,
+    );
+    expect(renderedType()).toBe(ActivityType.FEE);
+    expect(screen.queryByTestId("type-picker")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Change to/ })).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole("combobox", { name: "Activity Type" }));
+    const names = (await screen.findAllByRole("option")).map((option) => option.textContent);
+    expect(names).toEqual(["Deposit", "Withdrawal", "Fee"]);
+    await user.click(screen.getByRole("option", { name: "Deposit" }));
+    expect(renderedType()).toBe(ActivityType.DEPOSIT);
+
+    await user.click(screen.getByRole("combobox", { name: "Activity Type" }));
+    await user.click(await screen.findByRole("option", { name: "Withdrawal" }));
+    expect(onKeep).toHaveBeenCalledOnce();
   });
 
   it("does not offer Change type when creating or for a type without an editor", () => {

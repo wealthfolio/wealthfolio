@@ -4,6 +4,7 @@ import { ActivityType } from "@/lib/constants";
 import type { ActivityDetails } from "@/lib/types";
 
 import {
+  activityForTypeChange,
   chargesDroppedByTypeChange,
   opensAsSecuritiesTransfer,
   transferDirectionAfterTypeChange,
@@ -16,6 +17,35 @@ const row = (fields: Partial<ActivityDetails>): Partial<ActivityDetails> => ({
   fee: null,
   tax: null,
   ...fields,
+});
+
+describe("activityForTypeChange", () => {
+  const sell = row({
+    activityType: ActivityType.SELL,
+    quantity: "5",
+    unitPrice: "23",
+    fee: "1",
+    amount: "114",
+    currency: "USD",
+  });
+
+  it("calculates a trade's total again when the side changes", () => {
+    expect(activityForTypeChange(sell, ActivityType.BUY)?.amount).toBeNull();
+    const buy = { ...sell, activityType: ActivityType.BUY, amount: "116" };
+    expect(activityForTypeChange(buy, ActivityType.SELL)?.amount).toBeNull();
+  });
+
+  it("keeps a total the user typed, and a trade's total under another type", () => {
+    expect(activityForTypeChange({ ...sell, amount: "120" }, ActivityType.BUY)?.amount).toBe("120");
+    expect(activityForTypeChange(sell, ActivityType.DEPOSIT)?.amount).toBe("114");
+  });
+
+  it("does not take a split's ratio for an amount, or an amount for a ratio", () => {
+    const split = row({ activityType: ActivityType.SPLIT, amount: "2" });
+    expect(activityForTypeChange(split, ActivityType.DIVIDEND)?.amount).toBeNull();
+    const dividend = row({ activityType: ActivityType.DIVIDEND });
+    expect(activityForTypeChange(dividend, ActivityType.SPLIT)?.amount).toBeNull();
+  });
 });
 
 describe("chargesDroppedByTypeChange", () => {
