@@ -74,6 +74,16 @@ pub async fn event_queue_worker(
 
         match maybe_event {
             Some(event) => {
+                if matches!(event, DomainEvent::DeviceSyncPullComplete { .. }) {
+                    // Notify the UI immediately (0ms wait) when a sync pull or restore
+                    // commits rows, while keeping portfolio/enrichment work debounced.
+                    let _ = crate::events::emit_for_profile(
+                        &app_handle,
+                        &context,
+                        DEVICE_SYNC_PULL_COMPLETE,
+                        serde_json::json!({}),
+                    );
+                }
                 event_buffer.push(event);
                 let started = *batch_started.get_or_insert_with(Instant::now);
                 if started.elapsed() < max_batch_wait {
@@ -120,18 +130,6 @@ async fn process_event_batch(
     }
 
     info!("Processing batch of {} domain events", events.len());
-
-    if events
-        .iter()
-        .any(|event| matches!(event, DomainEvent::DeviceSyncPullComplete { .. }))
-    {
-        let _ = crate::events::emit_for_profile(
-            app_handle,
-            context,
-            DEVICE_SYNC_PULL_COMPLETE,
-            serde_json::json!({}),
-        );
-    }
 
     if let Some(plan) = plan_asset_classification_change(events) {
         let _ = crate::events::emit_for_profile(

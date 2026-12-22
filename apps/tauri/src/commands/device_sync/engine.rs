@@ -285,13 +285,26 @@ impl SyncTransport for TauriEnginePorts {
         from_cursor: Option<i64>,
         limit: Option<i64>,
     ) -> Result<SyncPullResponse, TransportError> {
+        self.pull_events_with_hint(token, device_id, from_cursor, limit, false)
+            .await
+    }
+
+    async fn pull_events_with_hint(
+        &self,
+        token: &str,
+        device_id: &str,
+        from_cursor: Option<i64>,
+        limit: Option<i64>,
+        prefer_inline: bool,
+    ) -> Result<SyncPullResponse, TransportError> {
         create_client(&self.context)
             .map_err(transport_err_permanent)?
-            .pull_events_direct_or_legacy(
+            .pull_events_preferred(
                 token,
                 device_id,
                 from_cursor,
                 limit.map(|value| value as i32),
+                prefer_inline,
             )
             .await
             .map_err(transport_err_from_sync)

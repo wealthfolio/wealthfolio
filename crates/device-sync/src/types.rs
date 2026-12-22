@@ -585,6 +585,10 @@ pub struct SyncPushResponse {
     pub duplicate: Vec<SyncPushResultItem>,
     #[serde(alias = "serverCursor")]
     pub server_cursor: i64,
+    #[serde(default, alias = "committedFrom")]
+    pub committed_from: Option<i64>,
+    #[serde(default, alias = "committedTo")]
+    pub committed_to: Option<i64>,
 }
 
 /// Event item returned by pull API.
