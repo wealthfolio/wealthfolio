@@ -47,3 +47,12 @@ it("formats loan rates using the region independently of the interface language"
   expect(result.current.rate(5.25)).toMatch(/5,25\s%/);
   expect(result.current.rate(5)).toMatch(/5\s%/);
 });
+
+it.each([
+  [6.125, "6.125%"],
+  [5.25, "5.25%"],
+  [5, "5%"],
+])("shows every decimal of a %s loan rate", (rate, expected) => {
+  const { result } = renderHook(() => useLoanFormat("USD"));
+  expect(result.current.rate(rate)).toBe(expected);
+});

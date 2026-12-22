@@ -27,6 +27,7 @@ import {
 } from "./loan-sheet-content";
 import { inheritedLoanSettings } from "../lib/loan-event-editing";
 import {
+  LOAN_RATE_DECIMALS,
   isLoanInterestMethod,
   isLoanEvent,
   type LoanMetadata,
@@ -198,7 +199,7 @@ export function LoanEventSheet({
                               if (isUserEdit) field.onChange(value == null ? "" : String(value));
                             }}
                             onBlur={field.onBlur}
-                            maxDecimalPlaces={name === "annualRate" ? 4 : 2}
+                            maxDecimalPlaces={name === "annualRate" ? LOAN_RATE_DECIMALS : 2}
                             aria-label={label}
                             disabled={busy}
                           />

@@ -4,6 +4,9 @@ export const LOAN_RENEWAL_MATURITY_METADATA_KEY = "renewal_maturity_date";
 export const LOAN_EVENTS_METADATA_KEY = "loan_events";
 export const LOAN_PROJECTION_METADATA_KEY = "loan_projection";
 
+/** Used by every loan rate field and label, so a rate such as 6.125% shows as it was entered. */
+export const LOAN_RATE_DECIMALS = 8;
+
 export type LoanPaymentFrequency = "monthly" | "biweekly" | "accelerated_biweekly";
 export type LoanInterestMethod = "nominal_periodic" | "monthly" | "semiannual";
 

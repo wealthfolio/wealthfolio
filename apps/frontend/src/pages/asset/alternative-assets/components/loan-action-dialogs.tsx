@@ -24,6 +24,7 @@ import { useEffectOnChange } from "@/hooks/use-effect-on-change";
 import type { Quote } from "@/lib/types";
 import { formatDateISO } from "@/lib/utils";
 import { parseISO } from "date-fns";
+import { LOAN_RATE_DECIMALS } from "../lib/loan-events";
 import { loanCalculationRequest, useLoanPayments } from "../hooks/use-loan-calculation";
 import { recalculateLoan } from "@/adapters";
 import { useQuery } from "@tanstack/react-query";
@@ -250,7 +251,7 @@ export function RecalculateScheduleDialog({
             <Label htmlFor={rateInputId}>{t("asset:loanActions.recalculate_new_rate")}</Label>
             <MoneyInput
               id={rateInputId}
-              maxDecimalPlaces={8}
+              maxDecimalPlaces={LOAN_RATE_DECIMALS}
               value={newRate}
               onValueChange={(value) => setNewRate(value == null ? "" : String(value))}
               disabled={isSubmitting}
