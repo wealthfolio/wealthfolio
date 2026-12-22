@@ -23,7 +23,7 @@ use crate::portfolio::coordinator::{account_history_pending, blocking, rows, Fac
 use crate::portfolio::economic_events::BasisStatus;
 use crate::portfolio::projection::MarkerScope;
 use crate::portfolio::valuation::{DailyAccountValuation, ValuationRepositoryTrait};
-use crate::quotes::QuoteServiceTrait;
+use crate::quotes::{Quote, QuoteServiceTrait};
 use crate::settings::{
     risk_free_rate_from_percent, SettingsServiceTrait, RISK_FREE_RATE_PERCENT_KEY,
 };
@@ -712,23 +712,33 @@ impl PerformanceService {
             .quotes
             .fetch_quotes_for_symbol(asset_id, "USD", read_start, end_date)
             .await?;
-        let currency = quotes
+        let (mut before, within): (Vec<_>, Vec<_>) = quotes
+            .into_iter()
+            .partition(|quote| quote.timestamp.date_naive() < start_date);
+        // The window's own quotes name the currency. A close before it in
+        // another one (pounds, then pence) is no base for them.
+        let currency = within
             .first()
             .and_then(|quote| Currency::parse(&quote.currency))
             .unwrap_or_else(|| Currency::parse("USD").expect("valid currency"));
-        let mut read: Vec<(NaiveDate, Decimal)> = quotes
-            .into_iter()
-            .map(|q| {
-                (
-                    q.timestamp.date_naive(),
-                    q.close.round_dp(DECIMAL_PRECISION),
-                )
-            })
-            .collect();
-        read.sort_by_key(|(date, _)| *date);
-        read.dedup_by_key(|(date, _)| *date);
-        let (before, mut points): (Vec<_>, Vec<_>) =
-            read.into_iter().partition(|(date, _)| *date < start_date);
+        if let Some(opening) = within.first() {
+            before.retain(|quote| quote.currency == opening.currency);
+        }
+        let closes = |quotes: Vec<Quote>| {
+            let mut closes: Vec<(NaiveDate, Decimal)> = quotes
+                .into_iter()
+                .map(|quote| {
+                    (
+                        quote.timestamp.date_naive(),
+                        quote.close.round_dp(DECIMAL_PRECISION),
+                    )
+                })
+                .collect();
+            closes.sort_by_key(|(date, _)| *date);
+            closes.dedup_by_key(|(date, _)| *date);
+            closes
+        };
+        let (before, mut points) = (closes(before), closes(within));
         let Some(&(first, _)) = points.first() else {
             warn!(
                 "Asset '{}': No quote data found between {} and {}.",

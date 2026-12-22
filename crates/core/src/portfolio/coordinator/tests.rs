@@ -4168,3 +4168,32 @@ async fn a_symbol_window_without_prices_still_says_so() {
         .await;
     assert!(backwards.is_err());
 }
+
+/// A close before the window in another currency is not carried onto the start,
+/// and does not name the result's currency.
+#[tokio::test]
+async fn a_close_in_another_currency_does_not_open_the_window() {
+    use crate::portfolio::performance::{PerformanceService, PerformanceServiceTrait};
+    let mut facts = scenario("NOM-TRADE-01").facts();
+    let mut quote = facts.quotes[0].clone();
+    quote.id = "msft-in-pounds-before-the-window".to_string();
+    quote.currency = "GBP".to_string();
+    quote.timestamp = "2024-12-31T00:00:00Z".parse().expect("valid date");
+    facts.quotes.push(quote);
+    let h = harness(facts).await;
+    let service = PerformanceService::new(
+        h.base_currency.clone(),
+        h.timezone.clone(),
+        h.sources.clone(),
+        h.valuation_repo.clone(),
+        h.lot_repo.clone(),
+        Arc::new(InMemorySettings::default()),
+    );
+    let day = |d| chrono::NaiveDate::from_ymd_opt(2025, 1, d);
+    let result = service
+        .calculate_performance_history("symbol", "msft", day(2), day(16), None, None)
+        .await
+        .expect("symbol performance");
+    assert_eq!(result.scope.currency, "USD");
+    assert_eq!(result.period.start_date, day(3));
+}
