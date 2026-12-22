@@ -1514,7 +1514,7 @@ pub async fn complete_claimer_key_exchange(
         return Err(err_invalid_session("Pairing session was cancelled"));
     }
 
-    match client
+    let signing_key_bound = match client
         .confirm_pairing(
             token,
             &enrollment.device_id,
@@ -1526,16 +1526,34 @@ pub async fn complete_claimer_key_exchange(
         )
         .await
     {
-        Ok(_) => {}
+        Ok(resp) => resp.signing_key_bound.unwrap_or(v2_ctx.is_some()),
         Err(err) if is_pairing_already_confirmed_error(&err) => {
             info!("[DeviceSync] Pairing already confirmed, continuing");
+            v2_ctx.is_some()
         }
         Err(err) => return Err(err.to_string()),
-    }
+    };
 
     // Re-check handle validity after confirm_pairing before allowing restore handoff.
     if !runtime.is_pairing_handle_active(handle_id) {
         return Err(err_invalid_session("Pairing session was cancelled"));
+    }
+
+    // In Pairing v1 fallback (e.g. pairing a v3.15 claimer with a v3.14 issuer),
+    // Cloud leaves `signing_public_key` unbound. Clear the pre-generated local key
+    // so automatic legacy signing-key binding runs on startup instead of leaving
+    // this device permanently unbound on Cloud.
+    if !signing_key_bound {
+        let _enroll_guard = enroll_operation_lock().lock().await;
+        if runtime.is_pairing_handle_active(handle_id)
+            && read_identity_opt(store)
+                .ok()
+                .flatten()
+                .is_some_and(|current| identity_matches_enrollment(&current, &enrollment))
+        {
+            let _ = signing::clear_device_signing_key(store);
+            runtime.reset_legacy_signing_bind_attempt();
+        }
     }
 
     Ok(CompletedClaimerKeyExchange {
@@ -2037,6 +2055,15 @@ mod tests {
         assert_eq!(
             completed.min_snapshot_created_at.as_deref(),
             Some("2026-12-15T12:00:00Z")
+        );
+
+        // Pairing v1 fallback leaves the server unbound, so the pre-generated local
+        // signing key must be cleared to allow automatic legacy signing-key binding.
+        assert!(
+            signing::load_device_signing_key(&claimer_store)
+                .unwrap()
+                .is_none(),
+            "v1 fallback pairing must clear unbound local signing key"
         );
 
         // Verify persisted JSON preserves camelCase schema and nonce
