@@ -292,26 +292,28 @@ export function ActivityForm({
             </Alert>
           )}
           {(droppedCharges.length > 0 || dropsAsset) && (
-            <Alert data-testid="type-change-removals">
-              <Icons.AlertCircle className="h-4 w-4" />
+            <Alert variant="warning" data-testid="type-change-removals">
+              <Icons.AlertCircle />
               <AlertDescription>
-                {droppedCharges.map((charge) => (
-                  <p key={charge.kind}>
-                    {t(`activity:type_change_removes_${charge.kind}`, {
-                      amount: amountFormatting.formatAmount(
-                        charge.amount,
-                        activity?.currency ?? "",
-                      ),
-                    })}
-                  </p>
-                ))}
-                {dropsAsset && (
-                  <p>
-                    {t("activity:type_change_removes_asset", {
-                      asset: activity?.assetSymbol ?? activity?.assetId,
-                    })}
-                  </p>
-                )}
+                <ul className="space-y-0.5">
+                  {droppedCharges.map((charge) => (
+                    <li key={charge.kind}>
+                      {t(`activity:type_change_removes_${charge.kind}`, {
+                        amount: amountFormatting.formatAmount(
+                          charge.amount,
+                          activity?.currency ?? "",
+                        ),
+                      })}
+                    </li>
+                  ))}
+                  {dropsAsset && (
+                    <li>
+                      {t("activity:type_change_removes_asset", {
+                        asset: activity?.assetSymbol ?? activity?.assetId,
+                      })}
+                    </li>
+                  )}
+                </ul>
               </AlertDescription>
             </Alert>
           )}

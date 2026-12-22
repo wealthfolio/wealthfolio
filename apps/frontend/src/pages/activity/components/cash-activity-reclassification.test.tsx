@@ -34,8 +34,10 @@ describe("CashActivityReclassification on a linked transfer leg", () => {
     expect(screen.getByText(/Use Unlink transfer first/)).toBeInTheDocument();
   });
 
-  it("says nothing where Change type unlinks the leg as it saves", () => {
-    renderAction(true);
+  it("renders nothing where Change type unlinks the leg as it saves", () => {
+    const { container } = renderAction(true);
     expect(screen.queryByText(/Use Unlink transfer first/)).not.toBeInTheDocument();
+    // No empty wrapper either: it would leave a gap above the type picker.
+    expect(container).toBeEmptyDOMElement();
   });
 });

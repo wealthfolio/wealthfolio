@@ -78,6 +78,13 @@ export function CashActivityReclassification(props: CashActivityReclassification
   ) {
     return null;
   }
+  // A linked leg only gets advice to unlink first. "Change type" in the same
+  // sheet unlinks and retypes in one save, so where it is offered, show nothing.
+  const linkedLeg =
+    !!activity.sourceGroupId && !!activity.counterpartActivityId && !target.startsWith("TRANSFER");
+  if (linkedLeg && props.canChangeType) {
+    return null;
+  }
   return <ReclassificationAction {...props} activity={activity} target={target} />;
 }
 
@@ -87,7 +94,6 @@ function ReclassificationAction({
   accountType,
   onSuccess,
   disabled,
-  canChangeType,
 }: CashActivityReclassificationProps & {
   activity: CashReclassificationActivity;
   target: string;
@@ -128,13 +134,9 @@ function ReclassificationAction({
       {activity.sourceGroupId &&
       activity.counterpartActivityId &&
       !target.startsWith("TRANSFER") ? (
-        // "Change type" in the same sheet unlinks and retypes in one save, so
-        // the advice to unlink first only stands where it isn't offered.
-        canChangeType ? null : (
-          <p className="text-muted-foreground text-sm">
-            {t("activity:cash_reclassification.linked")}
-          </p>
-        )
+        <p className="text-muted-foreground text-sm">
+          {t("activity:cash_reclassification.linked")}
+        </p>
       ) : (
         <Button
           type="button"
