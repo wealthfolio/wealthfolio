@@ -508,10 +508,10 @@ export function MobileActivityForm({
   });
   const { reset: resetForm } = form;
   const reset = useCallback(
-    (...args: Parameters<typeof resetForm>) => {
+    (values: typeof defaultValues) => {
       premiumMarker.current = undefined;
       optionCurrencyConfirmation.current = { needsConfirmation: false };
-      resetForm(...args);
+      resetForm(values);
     },
     [resetForm],
   );
@@ -542,14 +542,13 @@ export function MobileActivityForm({
   // again replays its effects, which would drop a total typed after the switch.
   useEffectOnChange(() => {
     // ponytail: clear only quote-owned premiums; user edits stay.
-    const marker = premiumMarker.current;
-    if (
-      !TRADE_ACTIVITY_TYPES.includes(watchedActivityType ?? "") &&
-      marker &&
-      marker !== "edited"
-    ) {
-      premiumMarker.current = undefined;
-      form.setValue("unitPrice", undefined, { shouldDirty: true });
+    if (!TRADE_ACTIVITY_TYPES.includes(watchedActivityType ?? "")) {
+      optionCurrencyConfirmation.current = { needsConfirmation: false };
+      const marker = premiumMarker.current;
+      if (marker && marker !== "edited") {
+        premiumMarker.current = undefined;
+        form.setValue("unitPrice", undefined, { shouldDirty: true });
+      }
     }
     if (form.getFieldState("activityType").isDirty) {
       amountWasEdited.current = false;

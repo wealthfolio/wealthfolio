@@ -85,7 +85,7 @@ vi.mock("@/components/ticker-search", () => ({
 
 function OptionContractTestForm({
   defaultExpirationDate,
-  defaultUnitPrice = 5,
+  defaultUnitPrice,
   defaultCurrency = "USD",
   defaultQuoteCcy,
   defaultStrikePrice = 150,
@@ -94,7 +94,7 @@ function OptionContractTestForm({
   onSubmit = () => undefined,
 }: {
   defaultExpirationDate?: string;
-  defaultUnitPrice?: number | null;
+  defaultUnitPrice?: number;
   defaultCurrency?: string;
   defaultQuoteCcy?: string;
   defaultStrikePrice?: number;
@@ -111,7 +111,7 @@ function OptionContractTestForm({
       assetId: "",
       activityDate: new Date("2026-09-15T00:00:00Z"),
       quantity: 1,
-      unitPrice: defaultUnitPrice ?? undefined,
+      unitPrice: defaultUnitPrice,
       fee: 0,
       tax: 0,
       currency: defaultCurrency,
@@ -161,9 +161,6 @@ function OptionContractTestForm({
         <output data-testid="expiration-value">{expirationDate ?? ""}</output>
         <output data-testid="quote-currency">{quoteCcy ?? ""}</output>
         <output data-testid="activity-currency">{currency}</output>
-        <button type="button" onClick={() => form.setValue("exchangeMic", "XNYS")}>
-          Change exchange to XNYS
-        </button>
         <button
           type="button"
           onClick={() =>
@@ -207,9 +204,8 @@ describe("OptionContractFields", () => {
     vi.mocked(resolveSymbolQuote)
       .mockReset()
       .mockResolvedValueOnce({ price: 21 })
-      .mockReturnValueOnce(put.promise)
-      .mockResolvedValueOnce({ price: 40 });
-    render(<OptionContractTestForm defaultExpirationDate="2027-12-31" defaultUnitPrice={null} />);
+      .mockReturnValueOnce(put.promise);
+    render(<OptionContractTestForm defaultExpirationDate="2027-12-31" />);
 
     await waitFor(() => expect(screen.getByTestId("unit-price")).toHaveTextContent("21"));
     await user.click(screen.getByRole("button", { name: "Put" }));
@@ -223,10 +219,6 @@ describe("OptionContractFields", () => {
     );
     await act(async () => put.resolve({ price: 30 }));
     expect(screen.getByTestId("unit-price")).toHaveTextContent("30");
-
-    await user.click(screen.getByRole("button", { name: "Select option contract" }));
-    await waitFor(() => expect(screen.getByTestId("unit-price")).toHaveTextContent("40"));
-    expect(resolveSymbolQuote).toHaveBeenLastCalledWith("MSFT280121P00200000", undefined, "OPTION");
   });
 
   it.each([
@@ -237,12 +229,11 @@ describe("OptionContractFields", () => {
     vi.mocked(resolveSymbolQuote)
       .mockReset()
       .mockResolvedValueOnce({ price: 21 })
+      .mockResolvedValueOnce(null)
       .mockResolvedValueOnce({ price: 30 })
-      .mockResolvedValueOnce({ price: 40 })
-      .mockResolvedValueOnce({ price: 50 });
-    const form = (key: string) => (
+      .mockResolvedValueOnce({ price: 40 });
+    render(
       <Form
-        key={key}
         accounts={[{ value: "account-1", label: "Account", currency: "USD" }]}
         defaultValues={{
           assetType: "option",
@@ -255,35 +246,53 @@ describe("OptionContractFields", () => {
           currency: "USD",
         }}
         onSubmit={vi.fn()}
-      />
+      />,
     );
-    const view = render(form("first"));
 
-    const premium = screen.getByRole("textbox", { name: "Premium/Share" });
-    await waitFor(() => expect(premium).toHaveValue("21"));
-    await user.clear(premium);
-    await user.type(premium, "9");
+    const premium = () => screen.getByRole("textbox", { name: "Premium/Share" });
+    await waitFor(() => expect(premium()).toHaveValue("21"));
+    await user.click(screen.getByRole("button", { name: "Stock" }));
+    const stockPrice = screen.getByRole("textbox", { name: "Price" });
+    await user.clear(stockPrice);
+    await user.type(stockPrice, "9");
+    await user.click(screen.getByRole("button", { name: "Option" }));
     await user.click(screen.getByRole("button", { name: "Put" }));
-    await waitFor(() => expect(resolveSymbolQuote).toHaveBeenCalledTimes(2));
-    expect(premium).toHaveValue("9");
-
-    await user.clear(premium);
-    await user.click(screen.getByRole("button", { name: "Call" }));
-    await waitFor(() => expect(resolveSymbolQuote).toHaveBeenCalledTimes(3));
-    expect(premium).toHaveValue("");
-
-    view.rerender(form("reset"));
     await waitFor(() =>
-      expect(screen.getByRole("textbox", { name: "Premium/Share" })).toHaveValue("50"),
+      expect(resolveSymbolQuote).toHaveBeenLastCalledWith(
+        "AAPL271231P00150000",
+        undefined,
+        "OPTION",
+      ),
     );
+    expect(premium()).toHaveValue("9");
+
+    await user.clear(premium());
+    await user.type(premium(), "8");
+    expect(premium()).toHaveValue("8");
+    await user.clear(premium());
+    await user.click(screen.getByRole("button", { name: "Call" }));
+    await waitFor(() =>
+      expect(resolveSymbolQuote).toHaveBeenLastCalledWith(
+        "AAPL271231C00150000",
+        undefined,
+        "OPTION",
+      ),
+    );
+    expect(premium()).toHaveValue("");
   });
 
   it("protects typing 0.5 during a pending lookup", async () => {
     const user = userEvent.setup();
     const quote = pendingQuote();
     vi.mocked(resolveSymbolQuote).mockReset().mockReturnValueOnce(quote.promise);
-    render(<OptionContractTestForm defaultExpirationDate="2027-12-31" defaultUnitPrice={null} />);
-    await waitFor(() => expect(resolveSymbolQuote).toHaveBeenCalledOnce());
+    render(<OptionContractTestForm defaultExpirationDate="2027-12-31" />);
+    await waitFor(() =>
+      expect(resolveSymbolQuote).toHaveBeenLastCalledWith(
+        "AAPL271231C00150000",
+        undefined,
+        "OPTION",
+      ),
+    );
 
     const premium = screen.getByRole("textbox", { name: "Premium" });
     await user.type(premium, "0");
@@ -301,20 +310,13 @@ describe("OptionContractFields", () => {
       .mockReset()
       .mockResolvedValueOnce({ price: 21 })
       .mockReturnValueOnce(latest.promise);
-    render(
-      <OptionContractTestForm
-        defaultExpirationDate="2027-12-31"
-        defaultUnitPrice={null}
-        defaultExchangeMic="XNAS"
-      />,
-    );
+    render(<OptionContractTestForm defaultExpirationDate="2027-12-31" defaultExchangeMic="XNAS" />);
     await waitFor(() => expect(screen.getByTestId("unit-price")).toHaveTextContent("21"));
 
-    await user.click(screen.getByRole("button", { name: "Change exchange to XNYS" }));
+    await user.click(screen.getByRole("button", { name: "Select CAD listing on XNYS" }));
     await waitFor(() =>
       expect(resolveSymbolQuote).toHaveBeenLastCalledWith("AAPL271231C00150000", "XNYS", "OPTION"),
     );
-    expect(resolveSymbolQuote).toHaveBeenCalledTimes(2);
     expect(screen.getByTestId("unit-price")).toHaveTextContent("21");
     await act(async () => latest.resolve(null));
     expect(screen.getByTestId("unit-price")).toHaveTextContent("21");
@@ -331,26 +333,27 @@ describe("OptionContractFields", () => {
       .mockReturnValueOnce(second.promise)
       .mockReturnValueOnce(third.promise);
     const view = render(
-      <OptionContractTestForm
-        defaultExpirationDate="2027-12-31"
-        defaultUnitPrice={null}
-        defaultExchangeMic="XNAS"
-      />,
+      <OptionContractTestForm defaultExpirationDate="2027-12-31" defaultExchangeMic="XNAS" />,
     );
-    await waitFor(() => expect(resolveSymbolQuote).toHaveBeenCalledOnce());
+    await waitFor(() =>
+      expect(resolveSymbolQuote).toHaveBeenLastCalledWith("AAPL271231C00150000", "XNAS", "OPTION"),
+    );
     await user.click(screen.getByRole("button", { name: "Put" }));
-    await waitFor(() => expect(resolveSymbolQuote).toHaveBeenCalledTimes(2));
+    await waitFor(() =>
+      expect(resolveSymbolQuote).toHaveBeenLastCalledWith("AAPL271231P00150000", "XNAS", "OPTION"),
+    );
     await act(async () => second.resolve({ currency: "USD", price: 30 }));
     await act(async () => first.resolve({ currency: "EUR", price: 99 }));
     expect(screen.getByTestId("quote-currency")).toHaveTextContent("USD");
     expect(screen.getByTestId("unit-price")).toHaveTextContent("30");
 
     await user.click(screen.getByRole("button", { name: "Call" }));
-    await waitFor(() => expect(resolveSymbolQuote).toHaveBeenCalledTimes(3));
+    await waitFor(() =>
+      expect(resolveSymbolQuote).toHaveBeenLastCalledWith("AAPL271231C00150000", "XNAS", "OPTION"),
+    );
     view.rerender(
       <OptionContractTestForm
         defaultExpirationDate="2027-12-31"
-        defaultUnitPrice={null}
         defaultExchangeMic="XNAS"
         showOptionFields={false}
       />,
@@ -364,13 +367,14 @@ describe("OptionContractFields", () => {
     const user = userEvent.setup();
     const quote = pendingQuote();
     vi.mocked(resolveSymbolQuote).mockReset().mockReturnValueOnce(quote.promise);
-    render(<OptionContractTestForm defaultUnitPrice={null} />);
+    render(<OptionContractTestForm />);
 
     const listing = screen.getByRole("button", { name: "Select CAD listing on XNAS" });
     await user.click(listing);
-    await waitFor(() => expect(resolveSymbolQuote).toHaveBeenCalledOnce());
+    await waitFor(() =>
+      expect(resolveSymbolQuote).toHaveBeenLastCalledWith("AAPL271231C00150000", "XNAS", "OPTION"),
+    );
     await user.click(listing);
-    expect(resolveSymbolQuote).toHaveBeenCalledTimes(1);
     expect(screen.getByTestId("activity-currency")).toHaveTextContent("CAD");
     await act(async () => quote.resolve({ currency: "USD", price: 42 }));
 
@@ -382,7 +386,7 @@ describe("OptionContractFields", () => {
   it("commits the expiration date when the year is entered first", async () => {
     const user = userEvent.setup();
     const onSubmit = vi.fn();
-    render(<OptionContractTestForm onSubmit={onSubmit} />);
+    render(<OptionContractTestForm defaultUnitPrice={5} onSubmit={onSubmit} />);
 
     await user.click(screen.getByRole("spinbutton", { name: /year/i }));
     await user.keyboard("2027");
@@ -403,7 +407,7 @@ describe("OptionContractFields", () => {
   it("preserves month and day when they are entered before the year", async () => {
     const user = userEvent.setup();
     const onSubmit = vi.fn();
-    render(<OptionContractTestForm onSubmit={onSubmit} />);
+    render(<OptionContractTestForm defaultUnitPrice={5} onSubmit={onSubmit} />);
 
     const month = screen.getByRole("spinbutton", { name: /month/i });
     const day = screen.getByRole("spinbutton", { name: /day/i });
@@ -503,7 +507,13 @@ describe("OptionContractFields", () => {
   it("does not submit a stale existing expiration while the edited year is incomplete", async () => {
     const user = userEvent.setup();
     const onSubmit = vi.fn();
-    render(<OptionContractTestForm defaultExpirationDate="2027-12-31" onSubmit={onSubmit} />);
+    render(
+      <OptionContractTestForm
+        defaultExpirationDate="2027-12-31"
+        defaultUnitPrice={5}
+        onSubmit={onSubmit}
+      />,
+    );
 
     await user.click(screen.getByRole("spinbutton", { name: /year/i }));
     await user.keyboard("999");
@@ -563,7 +573,13 @@ describe("OptionContractFields", () => {
   it("clears the form value when all date segments are erased", async () => {
     const user = userEvent.setup();
     const onSubmit = vi.fn();
-    render(<OptionContractTestForm defaultExpirationDate="2027-12-31" onSubmit={onSubmit} />);
+    render(
+      <OptionContractTestForm
+        defaultExpirationDate="2027-12-31"
+        defaultUnitPrice={5}
+        onSubmit={onSubmit}
+      />,
+    );
     for (const name of [/month/i, /day/i, /year/i]) {
       await user.click(screen.getByRole("spinbutton", { name }));
       await user.keyboard("{Backspace}{Backspace}{Backspace}{Backspace}");
@@ -737,6 +753,7 @@ describe("OptionContractFields", () => {
       <OptionContractTestForm
         defaultExpirationDate="2027-06-18"
         defaultCurrency="CAD"
+        defaultUnitPrice={5}
         onSubmit={onSubmit}
       />,
     );

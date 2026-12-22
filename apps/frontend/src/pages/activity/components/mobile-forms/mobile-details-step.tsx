@@ -400,6 +400,9 @@ export function MobileDetailsStep({
   };
 
   const handleAssetTypeChange = (value: AssetType) => {
+    if (isOption && value !== "option" && optionCurrencyConfirmation) {
+      optionCurrencyConfirmation.current = { needsConfirmation: false };
+    }
     if (value === "option") {
       setValue("quoteMode" as any, QuoteMode.MARKET);
       setValue("assetKind" as any, "OPTION");
@@ -1128,7 +1131,7 @@ export function MobileDetailsStep({
                                 {...field}
                                 onValueChange={(value, isUserEdit) => {
                                   field.onChange(value);
-                                  if (isOption && isUserEdit)
+                                  if (isUserEdit && (isOption || activePremiumMarker.current))
                                     activePremiumMarker.current = "edited";
                                 }}
                               />

@@ -687,7 +687,7 @@ export function SellForm({
                 maxDecimalPlaces={DECIMAL_PRECISION}
                 currency={currency}
                 onValueChange={() => {
-                  if (isOption) premiumMarker.current = "edited";
+                  if (isOption || premiumMarker.current) premiumMarker.current = "edited";
                 }}
               />
             </div>

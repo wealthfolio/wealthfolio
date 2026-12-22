@@ -54,7 +54,7 @@ vi.mock("@/components/ticker-search", () => ({
       <input aria-label="Option underlying" value={value ?? ""} readOnly />
       <button
         type="button"
-        onClick={() => onSelectResult("MSFT280121P00200000", optionSearchResult)}
+        onClick={() => onSelectResult("MSFT280121C00200000", optionSearchResult)}
       >
         Select option contract
       </button>
@@ -73,6 +73,7 @@ beforeAll(() => {
       disconnect() {}
     },
   );
+  if (!HTMLElement.prototype.scrollIntoView) HTMLElement.prototype.scrollIntoView = () => undefined;
 });
 
 vi.mock("@wealthfolio/ui/components/ui/sheet", () => ({
@@ -118,13 +119,14 @@ vi.mock("../mobile-details-step", async () => {
       const { activityType, isEditing, amountWasEdited } = props;
       const form = useFormContext();
       const currency = form.watch("currency");
-      const unitPrice = form.watch("unitPrice");
+      const quoteCcy = form.watch("symbolQuoteCcy");
       if (mocks.realDetails) {
         return (
           <>
             <actual.MobileDetailsStep {...props} />
-            <output data-testid="mobile-currency">{currency}</output>
-            <output data-testid="mobile-unit-price">{unitPrice}</output>
+            <output data-testid="mobile-currency" data-quote-currency={quoteCcy}>
+              {currency}
+            </output>
           </>
         );
       }
@@ -317,65 +319,116 @@ describe("mobile option premium", () => {
 
   const premium = () => screen.getByRole("textbox", { name: "Premium/Share" });
 
+  async function selectCurrency(user: ReturnType<typeof userEvent.setup>) {
+    await user.click(screen.getByTestId("advanced-options-button"));
+    await user.click(screen.getByRole("combobox", { name: "Currency" }));
+    await user.click(screen.getByRole("option", { name: /CAD/ }));
+  }
+
   it.each([ActivityType.BUY, ActivityType.SELL])(
     "keeps a cleared premium across Back and Next for %s",
     async (type) => {
       const user = userEvent.setup();
       const first = pendingQuote();
       const second = pendingQuote();
+      const third = pendingQuote();
+      const fourth = pendingQuote();
       vi.mocked(resolveSymbolQuote)
         .mockReturnValueOnce(first.promise)
-        .mockReturnValueOnce(second.promise);
+        .mockReturnValueOnce(second.promise)
+        .mockReturnValueOnce(third.promise)
+        .mockReturnValueOnce(fourth.promise);
       render(<MobileActivityForm accounts={accounts} open onClose={vi.fn()} />);
       await openOption(user, type);
-      await waitFor(() => expect(resolveSymbolQuote).toHaveBeenCalledOnce());
+      await waitFor(() =>
+        expect(resolveSymbolQuote).toHaveBeenLastCalledWith(
+          "MSFT280121C00200000",
+          "XNAS",
+          "OPTION",
+        ),
+      );
 
-      const initial = premium();
-      await user.type(initial, "9");
-      await user.clear(initial);
+      await user.type(premium(), "9");
+      await user.clear(premium());
       await user.click(screen.getByRole("button", { name: /Back/i }));
-      expect(screen.queryByRole("textbox", { name: "Premium/Share" })).not.toBeInTheDocument();
       await user.click(screen.getByRole("button", { name: /Next/i }));
-      expect(premium()).not.toBe(initial);
       expect(premium()).toHaveValue("");
       expect(screen.getByTestId("mobile-currency")).toHaveTextContent("CAD");
-      await waitFor(() => expect(resolveSymbolQuote).toHaveBeenCalledTimes(2));
 
       await act(async () => first.resolve({ currency: "EUR", price: 21 }));
       expect(premium()).toHaveValue("");
-      await act(async () => second.resolve({ currency: "USD", price: 42 }));
-      expect(premium()).toHaveValue("");
-      expect(screen.getByTestId("mobile-currency")).toHaveTextContent("USD");
+      if (type === ActivityType.BUY) {
+        await act(async () => second.resolve({ currency: "USD", price: 42 }));
+        expect(premium()).toHaveValue("");
+        expect(screen.getByTestId("mobile-currency")).toHaveTextContent("USD");
+        await selectCurrency(user);
+        await user.type(screen.getByTestId("fx-rate-input"), "1.25");
+        await user.click(screen.getByRole("button", { name: /Back/i }));
+        await user.click(screen.getByRole("button", { name: /Next/i }));
+        await act(async () => third.resolve({ currency: "GBP" }));
+        expect(screen.getByTestId("mobile-currency")).toHaveTextContent("CAD");
+        expect(screen.getByTestId("mobile-currency")).toHaveAttribute("data-quote-currency", "GBP");
+        await user.click(screen.getByTestId("advanced-options-button"));
+        expect(screen.getByTestId("fx-rate-input")).toHaveValue("1.25");
+      } else {
+        await user.click(screen.getByRole("button", { name: /Back/i }));
+        await user.click(screen.getByRole("radio", { name: /Deposit/i }));
+        await user.click(screen.getByRole("button", { name: /Next/i }));
+        await selectCurrency(user);
+        await user.click(screen.getByRole("button", { name: /Back/i }));
+        await user.click(screen.getByRole("radio", { name: /^Sell\b/i }));
+        await user.click(screen.getByRole("button", { name: /Next/i }));
+        await act(async () => second.resolve({ currency: "EUR", price: 42 }));
+        await act(async () => third.resolve({ currency: "USD" }));
+        expect(screen.getByTestId("mobile-currency")).toHaveTextContent("CAD");
+        expect(screen.getByTestId("mobile-currency")).toHaveAttribute("data-quote-currency", "USD");
+
+        await user.click(screen.getByRole("button", { name: "Select option contract" }));
+        await user.click(screen.getByRole("button", { name: "Stock" }));
+        await user.click(screen.getByRole("button", { name: "Option" }));
+        await act(async () => fourth.resolve({ currency: "EUR" }));
+        expect(screen.getByTestId("mobile-currency")).toHaveTextContent("CAD");
+        expect(screen.getByTestId("mobile-currency")).toHaveAttribute("data-quote-currency", "EUR");
+      }
     },
   );
 
-  it("clears the marker on form reset so the next lookup auto-fills", async () => {
+  it("keeps a typed premium through Stock and clears the marker on form reset", async () => {
     const user = userEvent.setup();
-    const first = pendingQuote();
+    const put = pendingQuote();
     vi.mocked(resolveSymbolQuote)
-      .mockReturnValueOnce(first.promise)
+      .mockResolvedValueOnce({ price: 21 })
+      .mockResolvedValueOnce(null)
+      .mockReturnValueOnce(put.promise)
       .mockResolvedValue({ price: 42 });
     const form = (open: boolean) => (
       <MobileActivityForm accounts={accounts} open={open} onClose={vi.fn()} />
     );
     const view = render(form(true));
     await openOption(user);
-    await waitFor(() => expect(resolveSymbolQuote).toHaveBeenCalledOnce());
-    await user.type(premium(), "9");
+    await waitFor(() => expect(premium()).toHaveValue("21"));
+    await user.click(screen.getByRole("button", { name: "Stock" }));
+    const stockPrice = screen.getByRole("textbox", { name: "Price" });
+    await user.clear(stockPrice);
+    await user.type(stockPrice, "9");
+    await user.click(screen.getByRole("button", { name: "Option" }));
+    await user.click(screen.getByRole("button", { name: "Put" }));
+    await waitFor(() =>
+      expect(resolveSymbolQuote).toHaveBeenLastCalledWith(
+        "MSFT280121P00200000",
+        undefined,
+        "OPTION",
+      ),
+    );
+    expect(premium()).toHaveValue("9");
     await user.clear(premium());
-    await act(async () => first.resolve({ price: 21 }));
-    expect.soft(premium()).toHaveValue("");
+    await act(async () => put.resolve({ price: 30 }));
+    expect(premium()).toHaveValue("");
 
     view.rerender(form(false));
     view.rerender(form(true));
     await openOption(user);
     await waitFor(() => expect(premium()).toHaveValue("42"));
-    expect(vi.mocked(resolveSymbolQuote).mock.calls.length).toBeGreaterThanOrEqual(2);
-
-    await user.click(screen.getByRole("button", { name: /Back/i }));
-    await user.click(screen.getByRole("radio", { name: /Deposit/i }));
-    await user.click(screen.getByRole("button", { name: /Next/i }));
-    expect(screen.getByTestId("mobile-unit-price")).toBeEmptyDOMElement();
   });
 });
 

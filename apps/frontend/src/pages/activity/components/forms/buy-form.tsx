@@ -606,7 +606,7 @@ export function BuyForm({
               maxDecimalPlaces={DECIMAL_PRECISION}
               currency={currency}
               onValueChange={() => {
-                if (isOption) premiumMarker.current = "edited";
+                if (isOption || premiumMarker.current) premiumMarker.current = "edited";
               }}
             />
             <ChargeLinesField

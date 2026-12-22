@@ -44,7 +44,7 @@ interface OptionContractFieldsProps<TFieldValues extends FieldValues = FieldValu
   quoteCcyName?: FieldPath<TFieldValues>;
   /** Field name for unit price — pre-filled with option premium from provider */
   unitPriceName?: FieldPath<TFieldValues>;
-  premiumMarker?: RefObject<OptionPremiumState>;
+  premiumMarker: RefObject<OptionPremiumState>;
   currencyConfirmation?: RefObject<OptionCurrencyConfirmation>;
 }
 
@@ -67,9 +67,6 @@ export function OptionContractFields<TFieldValues extends FieldValues = FieldVal
   const { control, setValue, getValues, watch } = useFormContext<TFieldValues>();
   const optionTypeId = useId();
   const [isExpirationFocused, setIsExpirationFocused] = useState(false);
-  const latestResolveRequestId = useRef(0);
-  const localPremiumMarker = useRef<OptionPremiumState>(undefined);
-  const activePremiumMarker = premiumMarker ?? localPremiumMarker;
   const localCurrencyConfirmation = useRef<OptionCurrencyConfirmation>({
     needsConfirmation: false,
   });
@@ -152,8 +149,7 @@ export function OptionContractFields<TFieldValues extends FieldValues = FieldVal
   // Resolve option contract quote when all contract fields are filled.
   // Builds OCC symbol → resolves via provider → sets currency + pre-fills premium.
   useEffect(() => {
-    latestResolveRequestId.current += 1;
-    const requestId = latestResolveRequestId.current;
+    let cancelled = false;
     const contractKey =
       underlying &&
       strikePrice &&
@@ -161,7 +157,7 @@ export function OptionContractFields<TFieldValues extends FieldValues = FieldVal
       (optionType === "CALL" || optionType === "PUT")
         ? buildOccSymbol(underlying, expirationDate, optionType, strikePrice)
         : undefined;
-    const marker = activePremiumMarker.current;
+    const marker = premiumMarker.current;
     if (
       unitPriceName &&
       contractKey &&
@@ -169,7 +165,7 @@ export function OptionContractFields<TFieldValues extends FieldValues = FieldVal
       marker !== "edited" &&
       marker.contract !== contractKey
     ) {
-      activePremiumMarker.current = undefined;
+      premiumMarker.current = undefined;
       // oxlint-disable-next-line typescript/no-explicit-any
       setValue(unitPriceName, undefined as any, { shouldDirty: true });
     }
@@ -179,7 +175,7 @@ export function OptionContractFields<TFieldValues extends FieldValues = FieldVal
     resolveSymbolQuote(contractKey, exchangeMic, "OPTION")
       .then((resolved) => {
         if (
-          requestId !== latestResolveRequestId.current ||
+          cancelled ||
           getValues(underlyingName) !== underlying ||
           getValues(strikePriceName) !== strikePrice ||
           getValues(expirationDateName) !== expirationDate ||
@@ -195,28 +191,27 @@ export function OptionContractFields<TFieldValues extends FieldValues = FieldVal
         }
 
         // Update activity currency if it was exchange-inferred and user hasn't changed it
-        if (
-          activeCurrencyConfirmation.current.needsConfirmation &&
-          confirmedCurrency &&
-          currencyName
-        ) {
-          const current = getValues(currencyName);
-          if (current === activeCurrencyConfirmation.current.provisionalCurrency) {
+        if (confirmedCurrency && activeCurrencyConfirmation.current.needsConfirmation) {
+          if (
+            currencyName &&
+            getValues(currencyName) === activeCurrencyConfirmation.current.provisionalCurrency
+          ) {
             // oxlint-disable-next-line typescript/no-explicit-any
             setValue(currencyName, confirmedCurrency as any, {
               shouldDirty: true,
               shouldValidate: true,
             });
           }
+          activeCurrencyConfirmation.current = { needsConfirmation: false };
         }
 
         // Pre-fill premium if not already set by user
-        if (resolved?.price != null && unitPriceName && activePremiumMarker.current !== "edited") {
+        if (resolved?.price != null && unitPriceName && premiumMarker.current !== "edited") {
           const currentPrice = getValues(unitPriceName);
           if (!currentPrice) {
             // oxlint-disable-next-line typescript/no-explicit-any
             setValue(unitPriceName, resolved.price as any, { shouldDirty: true });
-            activePremiumMarker.current = { contract: contractKey };
+            premiumMarker.current = { contract: contractKey };
           }
         }
       })
@@ -225,7 +220,7 @@ export function OptionContractFields<TFieldValues extends FieldValues = FieldVal
       });
 
     return () => {
-      latestResolveRequestId.current += 1;
+      cancelled = true;
     };
     // oxlint-disable-next-line react/exhaustive-deps
   }, [underlying, strikePrice, expirationDate, optionType, exchangeMic, isExpirationFocused]);
