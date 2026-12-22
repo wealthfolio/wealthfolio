@@ -98,7 +98,7 @@
     },
     "cash_and_holdings_went_negative": {
       "title": "現金與持有部位降至零以下",
-      "explanation": "當天的交易使用了帳戶沒有的現金與股票。請新增缺少的存入、買入或轉帳，日期設為當天或之前。"
+      "explanation": "當天或之前的交易使用了帳戶沒有的現金與股票。請新增缺少的存入、買入或轉帳，日期設為當天或之前。"
     },
     "transfer_date_needs_review": {
       "title": "轉帳需要檢查",
