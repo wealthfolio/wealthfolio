@@ -295,25 +295,24 @@ describe("asset chart markers", () => {
   it.each([
     ["America/Vancouver", "2026-06-22T00:00:00Z", "2026-06-22T13:30:00Z", "2026-06-21"],
     ["Asia/Tokyo", "2026-06-19T20:00:00Z", "2026-06-19T13:30:00Z", "2026-06-20"],
-  ])(
-    "places a weekend dividend, split and transfer on their UTC day in %s",
-    async (timezone, instant, quote, day) => {
-      await renderCard(
-        timezone,
-        [
-          ["dividend", instant, "DIVIDEND"],
-          ["split", instant, "SPLIT"],
-          ["transfer", instant, "TRANSFER_IN"],
-        ],
-        ["2026-06-18T13:30:00Z", "2026-06-19T13:30:00Z", "2026-06-22T13:30:00Z"],
-        "YAHOO",
-      );
+  ])("places weekend activities on their UTC day in %s", async (timezone, instant, quote, day) => {
+    await renderCard(
+      timezone,
+      [
+        ["buy", instant, "BUY"],
+        ["sell", instant, "SELL"],
+        ["dividend", instant, "DIVIDEND"],
+        ["split", instant, "SPLIT"],
+        ["transfer", instant, "TRANSFER_IN"],
+      ],
+      ["2026-06-18T13:30:00Z", "2026-06-19T13:30:00Z", "2026-06-22T13:30:00Z"],
+      "YAHOO",
+    );
 
-      const ids = ["dividend", "split", "transfer"];
-      expect(markers()).toEqual(ids.map((id) => [id, quote]));
-      expect(openMarker(0)).toEqual({ date: day, ids });
-    },
-  );
+    const ids = ["buy", "sell", "dividend", "split", "transfer"];
+    expect(markers()).toEqual(ids.map((id) => [id, quote]));
+    expect(openMarker(0)).toEqual({ date: day, ids });
+  });
 
   it.each([
     ["America/Vancouver", "2026-06-24T00:00:00Z", "2026-06-23T13:30:00Z"],
@@ -336,11 +335,11 @@ describe("asset chart markers", () => {
     },
   );
 
-  it("shows no marker when neither the day nor the trade has a quote", async () => {
+  it("shows no marker when neither the local nor the UTC day has a quote", async () => {
     await renderCard(
       "Europe/Brussels",
       [["trade", "2026-06-22T22:00:00Z"]],
-      ["2026-06-22T12:00:00Z", "2026-06-24T12:00:00Z"],
+      ["2026-06-21T12:00:00Z", "2026-06-24T12:00:00Z"],
       "YAHOO",
     );
 
