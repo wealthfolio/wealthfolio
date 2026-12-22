@@ -1732,12 +1732,16 @@ where
     )
 }
 
-async fn wait_for_next_cycle(
+async fn wait_for_next_cycle_with_check<F, Fut>(
     runtime: &DeviceSyncRuntimeState,
     delay_ms: u64,
     disconnected_delay_ms: u64,
-    allow_remote_wake: bool,
-) -> Option<WakeKind> {
+    mut allow_remote_wake: F,
+) -> Option<WakeKind>
+where
+    F: FnMut() -> Fut,
+    Fut: std::future::Future<Output = bool>,
+{
     let sleep_started = tokio::time::Instant::now();
     let sleep = tokio::time::sleep(Duration::from_millis(delay_ms));
     tokio::pin!(sleep);
@@ -1748,7 +1752,14 @@ async fn wait_for_next_cycle(
         tokio::select! {
             _ = &mut sleep => return None,
             _ = runtime.wait_for_sync_work() => return Some(WakeKind::Local),
-            _ = runtime.wait_for_remote_sync_work(), if allow_remote_wake => return Some(WakeKind::Remote),
+            _ = runtime.wait_for_remote_sync_work() => {
+                // Re-evaluate hold state dynamically when a poke arrives so that
+                // a restore or external cycle clearing `stale_cursor` /
+                // `update_required` immediately re-enables realtime pokes.
+                if allow_remote_wake().await {
+                    return Some(WakeKind::Remote);
+                }
+            }
             changed = rt_rx.changed() => {
                 if changed.is_err() {
                     return None;
@@ -1768,6 +1779,19 @@ async fn wait_for_next_cycle(
             }
         }
     }
+}
+
+#[cfg(test)]
+async fn wait_for_next_cycle(
+    runtime: &DeviceSyncRuntimeState,
+    delay_ms: u64,
+    disconnected_delay_ms: u64,
+    allow_remote_wake: bool,
+) -> Option<WakeKind> {
+    wait_for_next_cycle_with_check(runtime, delay_ms, disconnected_delay_ms, || async move {
+        allow_remote_wake
+    })
+    .await
 }
 
 async fn wait_for_wake_debounce_with_limits(
@@ -1885,9 +1909,11 @@ where
             delay_ms = delay_ms.max(not_ready_delay_ms);
             disconnected_delay_ms = disconnected_delay_ms.max(not_ready_delay_ms);
         }
-        let allow_remote_wake = should_allow_remote_wakes(ports.as_ref(), not_ready_delay_ms).await;
         if let Some(wake_kind) =
-            wait_for_next_cycle(&runtime, delay_ms, disconnected_delay_ms, allow_remote_wake).await
+            wait_for_next_cycle_with_check(&runtime, delay_ms, disconnected_delay_ms, || {
+                should_allow_remote_wakes(ports.as_ref(), not_ready_delay_ms)
+            })
+            .await
         {
             wait_for_wake_debounce(&runtime, wake_kind).await;
         }
@@ -6276,5 +6302,45 @@ mod tests {
             ports.call_order.lock().await.as_slice(),
             &["on_pull_complete".to_string(), "ack_events".to_string()]
         );
+    }
+
+    #[tokio::test]
+    async fn remote_poke_rechecks_hold_state_so_restore_or_external_cycle_reenables_live_wakes() {
+        let runtime = Arc::new(DeviceSyncRuntimeState::new());
+        let ports = Arc::new(TestPorts::new(None, Ok(SyncState::Ready)));
+        // Enter sleep while held on `stale_cursor` (or `update_required`).
+        ports
+            .cycle_outcomes
+            .lock()
+            .await
+            .push("stale_cursor".to_string());
+
+        let rt_wait = Arc::clone(&runtime);
+        let ports_wait = Arc::clone(&ports);
+        let handle = tokio::spawn(async move {
+            wait_for_next_cycle_with_check(&rt_wait, 10_000, 10_000, || {
+                should_allow_remote_wakes(ports_wait.as_ref(), 0)
+            })
+            .await
+        });
+
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        // First poke while still held must be ignored without waking.
+        runtime.notify_remote_sync_work_available();
+        tokio::time::sleep(Duration::from_millis(40)).await;
+        assert!(
+            !handle.is_finished(),
+            "remote poke must remain suppressed while stale_cursor hold is still active"
+        );
+
+        // Simulate a restore or external cycle clearing the hold back to "ok".
+        ports.cycle_outcomes.lock().await.push("ok".to_string());
+        runtime.notify_remote_sync_work_available();
+
+        let woke = tokio::time::timeout(Duration::from_secs(1), handle)
+            .await
+            .expect("remote poke must wake immediately once hold clears")
+            .unwrap();
+        assert_eq!(woke, Some(WakeKind::Remote));
     }
 }

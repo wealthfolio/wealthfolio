@@ -4,7 +4,7 @@
 //! then processes the batch to trigger portfolio recalculation, asset enrichment,
 //! and broker sync.
 
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -72,58 +72,103 @@ pub async fn event_queue_worker(
 
     let mut pending_events: Vec<DomainEvent> = Vec::new();
     let mut batch_started: Option<std::time::Instant> = None;
-    let is_processing = Arc::new(AtomicBool::new(false));
+    let mut in_flight: Option<tokio::task::JoinHandle<()>> = None;
+    let mut channel_closed = false;
 
     loop {
+        // When a previous batch is still processing, keep polling `rx.recv()`
+        // so immediate UI events (like `DeviceSyncPullComplete`) are never
+        // blocked behind a slow portfolio or quote sync job.
+        if let Some(handle) = in_flight.as_mut() {
+            if channel_closed {
+                if let Some(handle) = in_flight.take() {
+                    let _ = handle.await;
+                }
+            } else {
+                tokio::select! {
+                    maybe = rx.recv() => {
+                        match maybe {
+                            Some(event) => {
+                                if matches!(event, DomainEvent::DeviceSyncPullComplete { .. }) {
+                                    // Notify the UI immediately (0ms wait) when a sync pull or
+                                    // restore commits rows, even while a portfolio/quote job runs.
+                                    deps.event_bus.publish(crate::events::ServerEvent::new(
+                                        crate::events::DEVICE_SYNC_PULL_COMPLETE,
+                                    ));
+                                }
+                                pending_events.push(event);
+                                batch_started.get_or_insert_with(std::time::Instant::now);
+                            }
+                            None => {
+                                channel_closed = true;
+                            }
+                        }
+                        continue;
+                    }
+                    _ = handle => {
+                        in_flight = None;
+                    }
+                }
+            }
+        }
+
         // Wait for the first event, then debounce; a sustained event stream
         // never postpones the batch beyond MAX_BATCH_WAIT (architecture §3.3).
-        let maybe_event = if pending_events.is_empty() {
-            rx.recv().await
-        } else {
-            let wait = batch_started
-                .map(|started| MAX_BATCH_WAIT.saturating_sub(started.elapsed()))
-                .unwrap_or(DEBOUNCE_DURATION)
-                .min(DEBOUNCE_DURATION);
-            tokio::select! {
-                event = rx.recv() => event,
-                _ = tokio::time::sleep(wait) => None,
-            }
-        };
+        if !channel_closed {
+            let maybe_event = if pending_events.is_empty() {
+                rx.recv().await
+            } else {
+                let wait = batch_started
+                    .map(|started| MAX_BATCH_WAIT.saturating_sub(started.elapsed()))
+                    .unwrap_or(DEBOUNCE_DURATION)
+                    .min(DEBOUNCE_DURATION);
+                if wait.is_zero() {
+                    None
+                } else {
+                    tokio::select! {
+                        event = rx.recv() => {
+                            if event.is_none() {
+                                channel_closed = true;
+                            }
+                            event
+                        }
+                        _ = tokio::time::sleep(wait) => None,
+                    }
+                }
+            };
 
-        match maybe_event {
-            Some(event) => {
-                if matches!(event, DomainEvent::DeviceSyncPullComplete { .. }) {
-                    // Notify the UI immediately (0ms wait) when a sync pull or restore
-                    // commits rows, while keeping portfolio/enrichment work debounced.
-                    deps.event_bus.publish(crate::events::ServerEvent::new(
-                        crate::events::DEVICE_SYNC_PULL_COMPLETE,
-                    ));
+            match maybe_event {
+                Some(event) => {
+                    if matches!(event, DomainEvent::DeviceSyncPullComplete { .. }) {
+                        // Notify the UI immediately (0ms wait) when a sync pull or restore
+                        // commits rows.
+                        deps.event_bus.publish(crate::events::ServerEvent::new(
+                            crate::events::DEVICE_SYNC_PULL_COMPLETE,
+                        ));
+                    }
+                    pending_events.push(event);
+                    let started = *batch_started.get_or_insert_with(std::time::Instant::now);
+                    if started.elapsed() < MAX_BATCH_WAIT {
+                        continue;
+                    }
                 }
-                pending_events.push(event);
-                let started = *batch_started.get_or_insert_with(std::time::Instant::now);
-                if started.elapsed() < MAX_BATCH_WAIT {
-                    continue;
+                None if pending_events.is_empty() => {
+                    tracing::info!("Domain event queue worker shutting down");
+                    return;
                 }
+                None => {}
             }
-            None if pending_events.is_empty() => {
-                while is_processing.load(Ordering::SeqCst) {
-                    tokio::time::sleep(Duration::from_millis(50)).await;
-                }
-                tracing::info!("Domain event queue worker shutting down");
-                return;
-            }
-            None => {}
+        } else if pending_events.is_empty() {
+            tracing::info!("Domain event queue worker shutting down");
+            return;
         }
 
-        if is_processing.load(Ordering::SeqCst) {
-            tracing::debug!("Debounce expired but previous batch still processing, continuing to collect events");
-            continue;
-        }
         let batch = std::mem::take(&mut pending_events);
         batch_started = None;
-        is_processing.store(true, Ordering::SeqCst);
-        process_event_batch(&batch, deps.clone()).await;
-        is_processing.store(false, Ordering::SeqCst);
+        let deps_clone = deps.clone();
+        in_flight = Some(tokio::spawn(async move {
+            process_event_batch(&batch, deps_clone).await;
+        }));
     }
 }
 

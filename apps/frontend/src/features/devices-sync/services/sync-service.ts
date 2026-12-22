@@ -277,7 +277,7 @@ class SyncService {
     const result = await pollPairingSessionApi(handleId);
 
     if (result.status === "cancelled") {
-      throw new SyncError(SyncErrorCodes.PAIRING_ENDED, "Pairing session ended", false);
+      throw new SyncError(SyncErrorCodes.PAIRING_ENDED, "Pairing was cancelled", false);
     }
 
     return {
@@ -351,8 +351,12 @@ class SyncService {
   }> {
     const result = await pollPairingKeysApi(handleId);
 
-    if (result.status === "cancelled" || result.status === "expired") {
-      throw new SyncError(SyncErrorCodes.PAIRING_ENDED, "Pairing session ended", false);
+    if (result.status === "cancelled") {
+      throw new SyncError(SyncErrorCodes.PAIRING_ENDED, "Pairing was cancelled", false);
+    }
+
+    if (result.status === "expired") {
+      throw new SyncError(SyncErrorCodes.PAIRING_EXPIRED, "Pairing session expired", false);
     }
 
     return {

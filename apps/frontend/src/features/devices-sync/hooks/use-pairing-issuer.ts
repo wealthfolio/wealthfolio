@@ -15,7 +15,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { syncService } from "../services/sync-service";
 import { SyncError, SyncErrorCodes } from "../types";
-import type { PairingSession } from "../types";
+import type { PairingSession, PairingStatus } from "../types";
 
 type IssuerPhase = "idle" | "created" | "transferring" | "complete" | "error";
 
@@ -33,6 +33,7 @@ const TERMINAL_PAIRING_SESSION_ERROR_CODES = new Set<string>([
   SYNC_PAIRING_SESSION_EXPIRED,
   SYNC_IDENTITY_CHANGED,
   SyncErrorCodes.PAIRING_ENDED,
+  SyncErrorCodes.PAIRING_EXPIRED,
 ]);
 
 function isTerminalPairingError(err: unknown): boolean {
@@ -68,7 +69,6 @@ export function usePairingIssuer() {
     refetchInterval: (query) => {
       const data = query.state.data;
       if (
-        data?.claimed ||
         data?.status === "expired" ||
         data?.status === "cancelled" ||
         data?.status === "completed" ||
@@ -94,6 +94,7 @@ export function usePairingIssuer() {
       return "expired";
     }
     if (claimerPoll.data?.status === "cancelled") return "error";
+    if (isTerminalPairingError(claimerPoll.error)) return "error";
     if (claimerPoll.data?.claimed) return "verify_sas";
     if (claimerPoll.error) return "error";
     return "display_code";
@@ -107,8 +108,11 @@ export function usePairingIssuer() {
         ? claimerPoll.error.message
         : String(claimerPoll.error);
     }
+    if (claimerPoll.data?.status === "cancelled") {
+      return "Pairing was cancelled";
+    }
     return null;
-  }, [error, claimerPoll.error]);
+  }, [error, claimerPoll.error, claimerPoll.data?.status]);
 
   const startPairing = useCallback(async () => {
     const attempt = ++startAttemptRef.current;
@@ -149,6 +153,7 @@ export function usePairingIssuer() {
         logger.error(`[usePairingIssuer] ${context} error: ${err}`);
 
         let statusIsTerminal = false;
+        let terminalStatus: PairingStatus | null = null;
         // Lost-response recovery: check if pairing actually completed despite error
         try {
           const status = await syncService.getPairingStatus(handleId);
@@ -159,6 +164,7 @@ export function usePairingIssuer() {
           }
           if (status === "expired" || status === "cancelled") {
             statusIsTerminal = true;
+            terminalStatus = status;
           }
         } catch (statusErr) {
           if (isTerminalPairingError(statusErr)) {
@@ -170,7 +176,13 @@ export function usePairingIssuer() {
         setCanRetryTransfer(!errIsTerminal && !statusIsTerminal);
 
         const syncError = SyncError.from(err);
-        setError(syncError.message);
+        if (terminalStatus === "cancelled") {
+          setError("Pairing was cancelled");
+        } else if (terminalStatus === "expired") {
+          setError(SYNC_PAIRING_SESSION_EXPIRED);
+        } else {
+          setError(syncError.message);
+        }
         setNeedsRestore(SyncError.needsSourceRestore(syncError));
         setPhase("error");
       }

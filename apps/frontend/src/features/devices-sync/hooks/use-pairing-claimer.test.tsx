@@ -299,4 +299,22 @@ describe("usePairingClaimer", () => {
 
     expect(serviceMocks.syncService.cancelPairing).toHaveBeenCalledWith("late-claimer-handle");
   });
+
+  it("surfaces a clear cancellation message when the issuer cancels before keys arrive", async () => {
+    serviceMocks.syncService.pollForKeyBundle.mockResolvedValue({
+      received: false,
+      status: "cancelled",
+    });
+
+    const { result } = renderHook(() => usePairingClaimer(), {
+      wrapper: createWrapper(),
+    });
+
+    await act(async () => {
+      await result.current.submitCode("ABC123");
+    });
+
+    await waitFor(() => expect(result.current.step).toBe("error"));
+    expect(result.current.error).toBe("Pairing was cancelled");
+  });
 });
