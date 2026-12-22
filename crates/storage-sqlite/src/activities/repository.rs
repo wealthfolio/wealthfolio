@@ -965,6 +965,14 @@ impl ActivityRepository {
         } else {
             "activities.activity_date".to_string()
         };
+        let exact_bound = |date: DateTime<Utc>| {
+            // Signed years after 9999 sort before every four-digit SQLite date.
+            if date.year() > 9999 {
+                "9999-12-31T24:00:00.000000000Z".to_string()
+            } else {
+                date.to_rfc3339_opts(SecondsFormat::Nanos, true)
+            }
+        };
 
         let create_base_query = |_conn: &SqliteConnection| {
             let mut query = activities::table
@@ -1012,22 +1020,15 @@ impl ActivityRepository {
                     sql::<Nullable<Text>>(ACTIVITY_INSTANT_SQL)
                         .is_null()
                         .and(activities::activity_date.ge(from_utc.to_rfc3339()))
-                        .or(sql::<Text>(ACTIVITY_INSTANT_SQL)
-                            .ge(from_utc.to_rfc3339_opts(SecondsFormat::Nanos, true))),
+                        .or(sql::<Text>(ACTIVITY_INSTANT_SQL).ge(exact_bound(from_utc))),
                 );
             }
             if let Some(to_utc) = date_to_utc_exclusive {
-                // The signed next year sorts before every four-digit SQLite date.
-                let exact_to = if to_utc.year() > 9999 {
-                    "9999-12-31T24:00:00.000000000Z".to_string()
-                } else {
-                    to_utc.to_rfc3339_opts(SecondsFormat::Nanos, true)
-                };
                 query = query.filter(
                     sql::<Nullable<Text>>(ACTIVITY_INSTANT_SQL)
                         .is_null()
                         .and(activities::activity_date.lt(to_utc.to_rfc3339()))
-                        .or(sql::<Text>(ACTIVITY_INSTANT_SQL).lt(exact_to)),
+                        .or(sql::<Text>(ACTIVITY_INSTANT_SQL).lt(exact_bound(to_utc))),
                 );
             }
             if let Some(ref instrument_types) = instrument_type_filter {
@@ -5033,6 +5034,13 @@ mod tests {
                 .unwrap()
                 .with_timezone(&Utc)
         };
+        let signed_year_start = |year| {
+            NaiveDate::from_ymd_opt(year, 1, 1)
+                .unwrap()
+                .and_hms_opt(0, 0, 0)
+                .unwrap()
+                .and_utc()
+        };
         for (id, date) in dates {
             if matches!(
                 id,
@@ -5065,6 +5073,10 @@ mod tests {
             let mut query = activities::table
                 .filter(activities::account_id.eq("legacy"))
                 .into_boxed();
+            if from.is_some_and(|date| date.year() > 9999) {
+                // The signed negative date has a key; only NULL keys share main's raw bound here.
+                query = query.filter(sql::<Nullable<Text>>(ACTIVITY_INSTANT_SQL).is_null());
+            }
             if let Some(from) = from {
                 query = query.filter(activities::activity_date.ge(from.to_rfc3339()));
             }
@@ -5117,16 +5129,11 @@ mod tests {
                 Some(instant("2026-08-29T04:05:06.123456789Z")),
                 Some(instant("2026-08-29T04:05:06.123456790Z")),
             ),
+            ("signed next year", Some(signed_year_start(10000)), None),
             (
-                "signed next year",
-                Some(
-                    NaiveDate::from_ymd_opt(10000, 1, 1)
-                        .unwrap()
-                        .and_hms_opt(0, 0, 0)
-                        .unwrap()
-                        .and_utc(),
-                ),
-                None,
+                "signed next two-sided",
+                Some(signed_year_start(10000)),
+                Some(signed_year_start(10002)),
             ),
         ] {
             let expected = main_ids(&mut conn, from, to);
@@ -5147,8 +5154,14 @@ mod tests {
                 assert!(!expected.contains("short-hour"));
                 assert!(expected.contains("raw-bound"));
                 assert!(!expected.contains("end-raw-bound"));
-            } else if label == "signed next year" {
+            } else if label.starts_with("signed next") {
                 assert!(expected.contains("signed-next"));
+                assert!(!ids(&response).contains("signed-negative"));
+                if label == "signed next year" {
+                    assert!(expected.contains("invalid-dot"));
+                } else {
+                    assert_eq!(expected.len(), 1);
+                }
             }
         }
 
@@ -5453,6 +5466,52 @@ mod tests {
                 .map(|row| row.id.as_str())
                 .collect::<Vec<_>>(),
             ["max-final-leap", "max-final-date"]
+        );
+
+        let next_year = final_day
+            .succ_opt()
+            .unwrap()
+            .and_hms_opt(0, 0, 0)
+            .unwrap()
+            .and_utc();
+        let next_year_results = [
+            ("lower-only", None),
+            ("two-sided", Some(next_year + chrono::Duration::days(1))),
+        ]
+        .map(|(label, to)| {
+            let response = repo
+                .search_activities_in_utc_range(
+                    0,
+                    50,
+                    accounts(),
+                    None,
+                    None,
+                    sort(),
+                    None,
+                    Some(next_year),
+                    to,
+                    None,
+                    Some(
+                        [
+                            "start-canonical",
+                            "max-date",
+                            "max-final-date",
+                            "max-final-leap",
+                        ]
+                        .map(str::to_string)
+                        .to_vec(),
+                    ),
+                )
+                .expect("search from January 1 of year 10000");
+            (
+                label,
+                response.meta.total_row_count,
+                response.data.is_empty(),
+            )
+        });
+        assert_eq!(
+            next_year_results,
+            [("lower-only", 0, true), ("two-sided", 0, true)]
         );
     }
 
