@@ -98,7 +98,7 @@
     },
     "cash_and_holdings_went_negative": {
       "title": "Bargeld und Positionen fielen unter null",
-      "explanation": "Aktivitäten an diesem Tag verwendeten Bargeld und Anteile, die das Konto nicht hatte. Fügen Sie die fehlenden Einzahlungen, Käufe oder Übertragungen mit diesem oder einem früheren Datum hinzu."
+      "explanation": "Aktivitäten an diesem oder einem früheren Tag verwendeten Bargeld und Anteile, die das Konto nicht hatte. Fügen Sie die fehlenden Einzahlungen, Käufe oder Übertragungen mit diesem oder einem früheren Datum hinzu."
     },
     "transfer_date_needs_review": {
       "title": "Übertragung prüfen",

@@ -98,7 +98,7 @@
     },
     "cash_and_holdings_went_negative": {
       "title": "Liquidità e posizioni sono scese sotto zero",
-      "explanation": "Le attività di quel giorno hanno usato liquidità e azioni che il conto non aveva. Aggiungi i depositi, gli acquisti o i trasferimenti mancanti, datandoli a quel giorno o prima."
+      "explanation": "Le attività di quel giorno o precedenti hanno usato liquidità e azioni che il conto non aveva. Aggiungi i depositi, gli acquisti o i trasferimenti mancanti, datandoli a quel giorno o prima."
     },
     "transfer_date_needs_review": {
       "title": "Trasferimento da verificare",

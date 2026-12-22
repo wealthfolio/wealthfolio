@@ -98,7 +98,7 @@
     },
     "cash_and_holdings_went_negative": {
       "title": "El efectivo y las posiciones bajaron de cero",
-      "explanation": "Las actividades de ese día usaron efectivo y acciones que la cuenta no tenía. Añade los depósitos, compras o transferencias que faltan, con fecha de ese día o anterior."
+      "explanation": "Las actividades de ese día o anteriores usaron efectivo y acciones que la cuenta no tenía. Añade los depósitos, compras o transferencias que faltan, con fecha de ese día o anterior."
     },
     "transfer_date_needs_review": {
       "title": "Transferencia que requiere revisión",
