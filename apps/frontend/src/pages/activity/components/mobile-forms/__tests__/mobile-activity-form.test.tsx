@@ -294,7 +294,7 @@ describe("mobile option premium", () => {
 
   const buyOption = { activityType: ActivityType.BUY, instrumentType: InstrumentType.OPTION };
   const sellOption = { activityType: ActivityType.SELL, instrumentType: InstrumentType.OPTION };
-  const optionForm = (type = ActivityType.BUY, open = true, direct = false) => (
+  const optionForm = (type: ActivityType = ActivityType.BUY, open = true, direct = false) => (
     <MobileActivityForm
       accounts={accounts}
       activity={type === ActivityType.SELL ? sellOption : buyOption}
