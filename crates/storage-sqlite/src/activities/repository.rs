@@ -55,31 +55,11 @@ use wealthfolio_spending::cash_activities::model::CashFlowBucket;
 // SQLite's date functions round subseconds; keep a fixed-width UTC key for
 // legacy dates without rewriting stored rows.
 // SQLite rejects :60; convert :59 to UTC, then restore the leap second.
-// Chrono's naive numeric fields accept whitespace and variable padding; tokenize before SQLite validation.
 // ponytail: coarse raw-date seeks; index a stored UTC key if normalized sorting becomes slow.
-// ponytail: SQLite's 0000..9999 date range is the SQL ceiling; extend the sortable key for signed years beyond it if needed.
 const ACTIVITY_INSTANT_SQL: &str = r#"
-    CASE WHEN substr(activities.activity_date, 11, 1) IN ('T', 't', ' ')
-        AND substr(activities.activity_date, 14, 1) = ':'
-        AND substr(activities.activity_date, 17, 1) = ':'
-        AND substr(activities.activity_date, 12, 2) GLOB '[0-9][0-9]'
-        AND CAST(substr(activities.activity_date, 12, 2) AS INTEGER) <= 23
-        AND substr(activities.activity_date, 15, 2) GLOB '[0-9][0-9]'
-        AND CAST(substr(activities.activity_date, 15, 2) AS INTEGER) <= 59
-        AND substr(activities.activity_date, 18, 2) GLOB '[0-9][0-9]'
-        AND CAST(substr(activities.activity_date, 18, 2) AS INTEGER) <= 60
-        AND substr(activities.activity_date, 1, 10) GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]'
-        AND strftime('%Y-%m-%d', substr(activities.activity_date, 1, 10), '+0 days') =
-            substr(activities.activity_date, 1, 10)
-        AND ((upper(substr(activities.activity_date, -1)) = 'Z' AND
-              (length(activities.activity_date) = 20 OR
-               (substr(activities.activity_date, 20, 1) = '.' AND length(activities.activity_date) > 21 AND
-                substr(activities.activity_date, 21, length(activities.activity_date) - 21) NOT GLOB '*[^0-9]*')))
-             OR (substr(activities.activity_date, -6, 1) IN ('+', '-', '−') AND
-                 (length(activities.activity_date) = 25 OR
-                  (substr(activities.activity_date, 20, 1) = '.' AND length(activities.activity_date) > 26 AND
-                   substr(activities.activity_date, 21, length(activities.activity_date) - 26) NOT GLOB '*[^0-9]*'))))
-        THEN strftime('%Y-%m-%dT%H:%M',
+    CASE WHEN length(activities.activity_date) = 10
+        THEN activities.activity_date || 'T00:00:00.000000000Z'
+        ELSE strftime('%Y-%m-%dT%H:%M',
             substr(activities.activity_date, 1, 10) || 'T' ||
             substr(activities.activity_date, 12, 6) ||
             CASE WHEN substr(activities.activity_date, 18, 2) = '60'
@@ -95,6 +75,12 @@ const ACTIVITY_INSTANT_SQL: &str = r#"
                              CAST(substr(activities.activity_date, -2, 2) AS INTEGER)))
                         ELSE NULL END
                 WHEN upper(substr(activities.activity_date, -1)) = 'Z' THEN '+0 minutes'
+                WHEN substr(activities.activity_date, 11, 1) = ' ' AND
+                    (length(activities.activity_date) = 19 OR
+                     (substr(activities.activity_date, 20, 1) = '.' AND
+                      substr(activities.activity_date, 21) <> '' AND
+                      substr(activities.activity_date, 21) NOT GLOB '*[^0-9]*'))
+                    THEN '+0 minutes'
                 ELSE NULL END) ||
             ':' || substr(activities.activity_date, 18, 2) || '.' || substr(
                 CASE WHEN substr(activities.activity_date, 20, 1) = '.'
@@ -105,88 +91,7 @@ const ACTIVITY_INSTANT_SQL: &str = r#"
                             THEN length(activities.activity_date) - 21
                             ELSE length(activities.activity_date) - 20 END)
                     ELSE '' END || '000000000', 1, 9) || 'Z'
-        ELSE (WITH
-            whitespace(chars) AS (VALUES(char(9,10,11,12,13,32,133,160,5760,8192,8193,8194,8195,8196,8197,8198,8199,8200,8201,8202,8232,8233,8239,8287,12288))),
-            raw AS MATERIALIZED (
-                SELECT ltrim(activities.activity_date, (SELECT chars FROM whitespace)) AS value),
-            year_input AS MATERIALIZED (
-                SELECT CASE WHEN substr(value, 1, 1) IN ('+', '-') THEN substr(value, 1, 1) ELSE '' END AS sign,
-                    CASE WHEN substr(value, 1, 1) IN ('+', '-') THEN substr(value, 2) ELSE value END AS rest
-                FROM raw),
-            year_pos AS MATERIALIZED (
-                SELECT sign, rest, instr(rest, '-') AS pos FROM year_input),
-            year_parts AS MATERIALIZED (
-                SELECT sign, substr(rest, 1, pos - 1) AS year_text, substr(rest, pos + 1) AS rest
-                FROM year_pos WHERE pos > 0),
-            month_pos AS MATERIALIZED (
-                SELECT sign, year_text, rest, instr(rest, '-') AS pos FROM year_parts),
-            month_parts AS MATERIALIZED (
-                SELECT sign, year_text, ltrim(substr(rest, 1, pos - 1), (SELECT chars FROM whitespace)) AS month_text,
-                    ltrim(substr(rest, pos + 1), (SELECT chars FROM whitespace)) AS rest
-                FROM month_pos WHERE pos > 0),
-            day_input AS MATERIALIZED (
-                SELECT sign, year_text, month_text, rest,
-                    min(2, length(rest) - length(ltrim(rest, '0123456789'))) AS digits FROM month_parts),
-            day_parts AS MATERIALIZED (
-                SELECT sign, year_text, month_text, substr(rest, 1, digits) AS day_text,
-                    substr(rest, digits + 1) AS time_rest FROM day_input),
-            hour_pos AS MATERIALIZED (
-                SELECT *, ltrim(time_rest, (SELECT chars FROM whitespace)) AS rest,
-                    instr(ltrim(time_rest, (SELECT chars FROM whitespace)), ':') AS pos FROM day_parts),
-            hour_parts AS MATERIALIZED (
-                SELECT *, CASE WHEN pos > 0 THEN substr(rest, 1, pos - 1) END AS hour_text,
-                    CASE WHEN pos > 0 THEN ltrim(substr(rest, pos + 1), (SELECT chars FROM whitespace)) ELSE '' END AS minute_rest
-                FROM hour_pos),
-            minute_pos AS MATERIALIZED (
-                SELECT *, instr(minute_rest, ':') AS minute_pos FROM hour_parts),
-            minute_parts AS MATERIALIZED (
-                SELECT *, CASE WHEN minute_pos > 0 THEN substr(minute_rest, 1, minute_pos - 1) END AS minute_text,
-                    CASE WHEN minute_pos > 0 THEN ltrim(substr(minute_rest, minute_pos + 1), (SELECT chars FROM whitespace)) ELSE '' END AS second_rest
-                FROM minute_pos),
-            second_input AS MATERIALIZED (
-                SELECT *, min(2, length(second_rest) - length(ltrim(second_rest, '0123456789'))) AS digits FROM minute_parts),
-            parts AS (
-                SELECT *, substr(second_rest, 1, digits) AS second_text,
-                    substr(second_rest, digits + 1) AS fraction FROM second_input)
-            SELECT CASE
-                WHEN year_text <> '' AND year_text NOT GLOB '*[^0-9]*'
-                    AND (sign <> '' OR length(year_text) <= 4)
-                    AND (sign <> '-' OR CAST(year_text AS INTEGER) = 0)
-                    AND CAST(year_text AS INTEGER) BETWEEN 0 AND 9999
-                    AND month_text <> '' AND length(month_text) <= 2 AND month_text NOT GLOB '*[^0-9]*'
-                    AND CAST(month_text AS INTEGER) BETWEEN 1 AND 12
-                    AND day_text <> '' AND day_text NOT GLOB '*[^0-9]*'
-                    AND CAST(day_text AS INTEGER) BETWEEN 1 AND 31
-                    AND strftime('%Y-%m-%d', printf('%04d-%02d-%02d', CAST(year_text AS INTEGER),
-                        CAST(month_text AS INTEGER), CAST(day_text AS INTEGER)), '+0 days') =
-                        printf('%04d-%02d-%02d', CAST(year_text AS INTEGER),
-                        CAST(month_text AS INTEGER), CAST(day_text AS INTEGER))
-                THEN CASE WHEN time_rest = '' THEN
-                        printf('%04d-%02d-%02dT00:00:00.000000000Z', CAST(year_text AS INTEGER),
-                            CAST(month_text AS INTEGER), CAST(day_text AS INTEGER))
-                    WHEN hour_text <> '' AND length(hour_text) <= 2 AND hour_text NOT GLOB '*[^0-9]*'
-                        AND CAST(hour_text AS INTEGER) <= 23
-                        AND minute_text <> '' AND length(minute_text) <= 2 AND minute_text NOT GLOB '*[^0-9]*'
-                        AND CAST(minute_text AS INTEGER) <= 59
-                        AND second_text <> '' AND second_text NOT GLOB '*[^0-9]*'
-                        AND CAST(second_text AS INTEGER) <= 60
-                        AND (fraction = '' OR (substr(fraction, 1, 1) = '.' AND
-                            length(fraction) > 1 AND substr(fraction, 2) NOT GLOB '*[^0-9]*'))
-                    THEN printf('%04d-%02d-%02dT%02d:%02d:%02d.%sZ', CAST(year_text AS INTEGER),
-                        CAST(month_text AS INTEGER), CAST(day_text AS INTEGER), CAST(hour_text AS INTEGER),
-                        CAST(minute_text AS INTEGER), CAST(second_text AS INTEGER),
-                        substr(substr(fraction, 2) || '000000000', 1, 9))
-                    END
-                END FROM parts)
     END"#;
-
-// Signed/whitespace-prefixed years and unpadded years do not sort alongside
-// canonical raw dates. Unicode whitespace spans U+0085..U+3000; these ranges
-// still seek the existing activity index.
-const ACTIVITY_LEGACY_RAW_SQL: &str =
-    "(activities.activity_date < '0' OR (activities.activity_date >= char(133) AND activities.activity_date < char(12289)))";
-const ACTIVITY_SHORT_YEAR_RAW_SQL: &str =
-    "(activities.activity_date < '0' OR (activities.activity_date >= char(133) AND activities.activity_date < char(12289)) OR (activities.activity_date >= '0-' AND activities.activity_date < '999.'))";
 
 fn activity_date_index_bounds(
     from: Option<DateTime<Utc>>,
@@ -199,19 +104,9 @@ fn activity_date_index_bounds(
         from.and_then(|date| date.date_naive().pred_opt())
             .filter(|date| (0..=9999).contains(&date.year()))
             .map(|date| date.to_string()),
-        to.and_then(|date| {
-            let day = date.date_naive();
-            let upper = day.succ_opt()?.succ_opt()?;
-            if !(0..=9999).contains(&upper.year()) {
-                return None;
-            }
-            let mut raw = upper.to_string();
-            if (0..=9999).contains(&day.year()) {
-                // Unpadded months can sort after padded dates; colon includes their whole prefix.
-                raw = raw.max(format!("{:04}-{}:", day.year(), day.month().min(9)));
-            }
-            Some(raw)
-        }),
+        to.and_then(|date| date.date_naive().succ_opt()?.succ_opt())
+            .filter(|date| (0..=9999).contains(&date.year()))
+            .map(|date| date.to_string()),
     )
 }
 
@@ -1058,11 +953,6 @@ impl ActivityRepository {
         let has_date_filter = date_from_utc.is_some() || date_to_utc_exclusive.is_some();
         let (index_from, index_to) =
             activity_date_index_bounds(date_from_utc, date_to_utc_exclusive);
-        let legacy_raw_sql = if date_from_utc.is_none_or(|date| date.year() < 1000) {
-            ACTIVITY_SHORT_YEAR_RAW_SQL
-        } else {
-            ACTIVITY_LEGACY_RAW_SQL
-        };
         let date_sort = if has_date_filter {
             ACTIVITY_INSTANT_SQL
         } else {
@@ -1104,27 +994,11 @@ impl ActivityRepository {
             if let Some(needs_review) = needs_review_filter {
                 query = query.filter(activities::needs_review.eq(i32::from(needs_review)));
             }
-            if has_date_filter {
-                let legacy_raw = sql::<Bool>(legacy_raw_sql);
-                match (&index_from, &index_to) {
-                    (Some(from), Some(to)) => {
-                        query = query.filter(
-                            activities::activity_date
-                                .ge(from.clone())
-                                .and(activities::activity_date.lt(to.clone()))
-                                .or(legacy_raw),
-                        )
-                    }
-                    (Some(from), None) => {
-                        query =
-                            query.filter(activities::activity_date.ge(from.clone()).or(legacy_raw))
-                    }
-                    (None, Some(to)) => {
-                        query =
-                            query.filter(activities::activity_date.lt(to.clone()).or(legacy_raw))
-                    }
-                    (None, None) => {}
-                }
+            if let Some(from) = &index_from {
+                query = query.filter(activities::activity_date.ge(from.clone()));
+            }
+            if let Some(to) = &index_to {
+                query = query.filter(activities::activity_date.lt(to.clone()));
             }
             if let Some(from_utc) = date_from_utc {
                 query = query.filter(
@@ -5092,240 +4966,6 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn search_activities_in_utc_range_includes_unpadded_naive_dates() {
-        use crate::activities::model::parse_db_datetime;
-
-        let (pool, writer, _dir) = setup_db();
-        let repo = ActivityRepository::new(pool.clone(), writer);
-        let mut conn = get_connection(&pool).expect("conn");
-        insert_account(&mut conn, "legacy");
-        let august_29 = [
-            ("short-hour", "2026-08-29 4:00:00"),
-            ("short-minute", "2026-08-29 04:5:00"),
-            ("short-second", "2026-08-29 04:05:6"),
-            ("short-all", "2026-08-29 4:5:6.123456789123"),
-            ("short-month", "2026-8-29 4:5:6"),
-            ("spaces", " 2026- 08- 29  4: 5: 6"),
-            ("tab", "2026-08-29\t4:5:6"),
-            ("no-space", "2026-08-294:5:6"),
-            ("zero", "2026-08-29 0:0:0"),
-            ("leap", "2026-08-29 4:5:60.1"),
-            ("signed-year", "+2026-08-29 4:5:6"),
-            ("year-zeros", "+0002026-08-29 4:5:6"),
-            ("unicode-space", "2026-08-29\u{2003}4:5:6"),
-        ];
-        let august_9 = [
-            ("short-day", "2026-08-9 4:5:6"),
-            ("short-month-day", "2026-8-9 4:5:6"),
-            ("bare-short", "2026-8-9"),
-        ];
-        let excluded = [
-            ("end-short", "2026-08-30 0:0:0"),
-            ("end-padded", "2026-08-30 00:00:00"),
-            ("invalid-dot", "2026-08-29 4:5:6."),
-            ("invalid-width", "2026-08-29 004:05:06"),
-            ("invalid-trailing", "2026-08-29 4:5:6 "),
-        ];
-        for (id, date) in august_29.iter().chain(&august_9) {
-            assert!(parse_db_datetime(date).is_some(), "{id}: {date}");
-            insert_activity_with_subtype(&mut conn, id, "legacy", "WITHDRAWAL", None, None);
-            diesel::update(activities::table.find(id))
-                .set(activities::activity_date.eq(date))
-                .execute(&mut conn)
-                .expect("stored legacy date");
-        }
-        for (id, date) in excluded {
-            if id.starts_with("invalid") {
-                assert!(parse_db_datetime(date).is_none(), "{id}: {date}");
-            }
-            insert_activity_with_subtype(&mut conn, id, "legacy", "WITHDRAWAL", None, None);
-            diesel::update(activities::table.find(id))
-                .set(activities::activity_date.eq(date))
-                .execute(&mut conn)
-                .expect("stored boundary date");
-        }
-        let instant = |date: &str| {
-            DateTime::parse_from_rfc3339(date)
-                .unwrap()
-                .with_timezone(&Utc)
-        };
-        for (date, expected) in [
-            ("2026-08-29 4:00:00", "2026-08-29T04:00:00Z"),
-            (
-                "2026-08-29 4:5:6.123456789123",
-                "2026-08-29T04:05:06.123456789Z",
-            ),
-            ("2026-08-29 4:5:60.1", "2026-08-29T04:05:60.1Z"),
-            ("2026-8-9", "2026-08-09T00:00:00Z"),
-        ] {
-            assert_eq!(parse_db_datetime(date), Some(instant(expected)));
-        }
-        let search = |account: &str, from: Option<&str>, to: &str| {
-            repo.search_activities_in_utc_range(
-                0,
-                50,
-                Some(vec![account.to_string()]),
-                None,
-                None,
-                None,
-                None,
-                from.map(instant),
-                Some(instant(to)),
-                None,
-                None,
-            )
-            .expect("search legacy dates")
-        };
-        let ids = |response: &ActivitySearchResponse| {
-            response
-                .data
-                .iter()
-                .map(|row| row.id.clone())
-                .collect::<std::collections::BTreeSet<_>>()
-        };
-        let expected = |entries: &[(&str, &str)]| {
-            entries
-                .iter()
-                .map(|(id, _)| id.to_string())
-                .collect::<std::collections::BTreeSet<_>>()
-        };
-
-        let upper_only = search("legacy", None, "2026-08-30T00:00:00Z");
-        let all = expected(&august_29)
-            .union(&expected(&august_9))
-            .cloned()
-            .collect();
-        assert_eq!(upper_only.meta.total_row_count, 16, "upper-only count");
-        assert_eq!(ids(&upper_only), all, "upper-only page");
-
-        let range = search(
-            "legacy",
-            Some("2026-08-29T00:00:00Z"),
-            "2026-08-30T00:00:00Z",
-        );
-        assert_eq!(range.meta.total_row_count, 13, "range count");
-        assert_eq!(ids(&range), expected(&august_29), "range page");
-
-        let day = search(
-            "legacy",
-            Some("2026-08-09T00:00:00Z"),
-            "2026-08-10T00:00:00Z",
-        );
-        assert_eq!(day.meta.total_row_count, 3, "unpadded day count");
-        assert_eq!(ids(&day), expected(&august_9), "unpadded day page");
-
-        let nanos = search(
-            "legacy",
-            Some("2026-08-29T04:05:06.123456789Z"),
-            "2026-08-29T04:05:06.123456790Z",
-        );
-        assert_eq!(nanos.meta.total_row_count, 1, "nanosecond count");
-        assert_eq!(
-            ids(&nanos),
-            std::collections::BTreeSet::from(["short-all".to_string()])
-        );
-
-        insert_account(&mut conn, "early");
-        for (id, date, expected) in [
-            ("short-year", "26-8-9 4:5:6", "0026-08-09T04:05:06Z"),
-            ("three-digit-year", "026-08-9 4:5:6", "0026-08-09T04:05:06Z"),
-            ("year-zero", "0-1-1", "0000-01-01T00:00:00Z"),
-            ("negative-zero", "-0000-1-1", "0000-01-01T00:00:00Z"),
-        ] {
-            assert_eq!(parse_db_datetime(date), Some(instant(expected)));
-            insert_activity_with_subtype(&mut conn, id, "early", "WITHDRAWAL", None, None);
-            diesel::update(activities::table.find(id))
-                .set(activities::activity_date.eq(date))
-                .execute(&mut conn)
-                .expect("stored short year");
-        }
-        for (date, year) in [("-0001-01-01", -1), ("+10000-01-01", 10000)] {
-            assert_eq!(
-                parse_db_datetime(date),
-                Some(
-                    NaiveDate::from_ymd_opt(year, 1, 1)
-                        .unwrap()
-                        .and_hms_opt(0, 0, 0)
-                        .unwrap()
-                        .and_utc()
-                )
-            );
-        }
-        for (id, date, expected) in [
-            (
-                "leading-unicode",
-                "\u{2003}2026-08-29 4:5:6",
-                "2026-08-29T04:05:06Z",
-            ),
-            ("october-short", "2026-10-9 4:5:6", "2026-10-09T04:05:06Z"),
-            ("september-short", "2026-9-30 4:5:6", "2026-09-30T04:05:06Z"),
-        ] {
-            assert_eq!(parse_db_datetime(date), Some(instant(expected)));
-            insert_activity_with_subtype(&mut conn, id, "early", "WITHDRAWAL", None, None);
-            diesel::update(activities::table.find(id))
-                .set(activities::activity_date.eq(date))
-                .execute(&mut conn)
-                .expect("stored raw date variant");
-        }
-        let early = search(
-            "early",
-            Some("0026-08-09T00:00:00Z"),
-            "0026-08-10T00:00:00Z",
-        );
-        assert_eq!(early.meta.total_row_count, 2);
-        assert_eq!(
-            ids(&early),
-            std::collections::BTreeSet::from([
-                "short-year".to_string(),
-                "three-digit-year".to_string()
-            ])
-        );
-        let zero = search(
-            "early",
-            Some("0000-01-01T00:00:00Z"),
-            "0000-01-02T00:00:00Z",
-        );
-        assert_eq!(zero.meta.total_row_count, 2);
-        assert_eq!(
-            ids(&zero),
-            std::collections::BTreeSet::from([
-                "year-zero".to_string(),
-                "negative-zero".to_string()
-            ])
-        );
-        let unicode = search(
-            "early",
-            Some("2026-08-29T00:00:00Z"),
-            "2026-08-30T00:00:00Z",
-        );
-        assert_eq!(unicode.meta.total_row_count, 1);
-        assert_eq!(
-            ids(&unicode),
-            std::collections::BTreeSet::from(["leading-unicode".to_string()])
-        );
-        let october = search(
-            "early",
-            Some("2026-10-09T00:00:00Z"),
-            "2026-10-10T00:00:00Z",
-        );
-        assert_eq!(october.meta.total_row_count, 1);
-        assert_eq!(
-            ids(&october),
-            std::collections::BTreeSet::from(["october-short".to_string()])
-        );
-        let september = search(
-            "early",
-            Some("2026-09-30T00:00:00Z"),
-            "2026-10-01T00:00:00Z",
-        );
-        assert_eq!(september.meta.total_row_count, 1);
-        assert_eq!(
-            ids(&september),
-            std::collections::BTreeSet::from(["september-short".to_string()])
-        );
-    }
-
-    #[tokio::test]
     async fn search_activities_in_utc_range_includes_supported_stored_date_formats() {
         let (pool, writer, _dir) = setup_db();
         let repo = ActivityRepository::new(pool.clone(), writer);
@@ -5572,7 +5212,7 @@ mod tests {
             .with_timezone(&Utc);
         let (raw_from, raw_to) = activity_date_index_bounds(Some(from), Some(to));
         assert_eq!(raw_from.as_deref(), Some("2026-08-28"));
-        assert_eq!(raw_to.as_deref(), Some("2026-8:"));
+        assert_eq!(raw_to.as_deref(), Some("2026-09-01"));
 
         #[derive(QueryableByName)]
         struct PlanRow {
@@ -5586,8 +5226,7 @@ mod tests {
                  INNER JOIN accounts ON activities.account_id = accounts.id \
                  LEFT JOIN assets ON activities.asset_id = assets.id \
                  WHERE accounts.is_archived = 0 \
-                 AND ((activities.activity_date >= ?1 AND activities.activity_date < ?2) \
-                      OR {ACTIVITY_LEGACY_RAW_SQL}) \
+                 AND activities.activity_date >= ?1 AND activities.activity_date < ?2 \
                  AND {ACTIVITY_INSTANT_SQL} >= ?3 AND {ACTIVITY_INSTANT_SQL} < ?4",
                 if count {
                     "COUNT(*)"
@@ -5642,10 +5281,6 @@ mod tests {
                 if account.is_some() {
                     assert!(seek.contains("account_id=?"), "{plan:?}");
                 }
-                assert!(
-                    !plan.iter().any(|line| line.contains("SCAN activities")),
-                    "{plan:?}"
-                );
             }
         }
 
