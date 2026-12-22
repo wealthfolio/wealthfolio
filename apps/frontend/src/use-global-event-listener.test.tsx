@@ -47,6 +47,7 @@ vi.mock("@/adapters", () => {
         "listenBrokerSyncComplete",
         "listenBrokerSyncError",
         "listenDatabaseRestored",
+        "listenDeviceSyncPullComplete",
         "listenMarketSyncComplete",
         "listenMarketSyncError",
         "listenMarketSyncStart",
@@ -402,5 +403,24 @@ describe("new accounts after a broker sync", () => {
     await waitFor(() => expect(mocks.getAccounts).toHaveBeenCalledTimes(2));
     expect(mocks.toast.custom).not.toHaveBeenCalled();
     mocks.getAccounts.mockResolvedValue([]);
+  });
+});
+
+describe("device sync pull cache invalidation", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mocks.listeners.clear();
+    mocks.updatePortfolio.mockResolvedValue(undefined);
+  });
+
+  it("invalidates local queries immediately on device-sync pull without refetching cloud sync queries", async () => {
+    const { client } = await setup();
+    client.setQueryData([QueryKeys.ACCOUNTS], [{ id: "acc-1" }]);
+    client.setQueryData(["sync", "status"], { state: "READY" });
+
+    fire("listenDeviceSyncPullComplete");
+
+    expect(client.getQueryState([QueryKeys.ACCOUNTS])?.isInvalidated).toBe(true);
+    expect(client.getQueryState(["sync", "status"])?.isInvalidated).toBe(false);
   });
 });

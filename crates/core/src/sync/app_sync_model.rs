@@ -271,6 +271,68 @@ impl SyncEntity {
             | SyncEntity::BudgetGroup => false,
         }
     }
+
+    /// Whether remote changes to this entity can change portfolio holdings,
+    /// valuations, or performance history and therefore require a portfolio
+    /// recalculation job.
+    pub fn affects_portfolio_valuation(self) -> bool {
+        match self {
+            SyncEntity::Account
+            | SyncEntity::Asset
+            | SyncEntity::Quote
+            | SyncEntity::Activity
+            | SyncEntity::BrokerActivityUserPatch
+            | SyncEntity::Snapshot => true,
+            SyncEntity::AssetTaxonomyAssignment
+            | SyncEntity::ActivityImportProfile
+            | SyncEntity::ImportTemplate
+            | SyncEntity::Goal
+            | SyncEntity::GoalPlan
+            | SyncEntity::GoalsAllocation
+            | SyncEntity::AiThread
+            | SyncEntity::AiMessage
+            | SyncEntity::AiThreadTag
+            | SyncEntity::ContributionLimit
+            | SyncEntity::ContributionLimitV2
+            | SyncEntity::Platform
+            | SyncEntity::CustomProvider
+            | SyncEntity::CustomTaxonomy
+            | SyncEntity::ImportRun
+            | SyncEntity::Portfolio
+            | SyncEntity::PortfolioAccount
+            | SyncEntity::AllocationTarget
+            | SyncEntity::AllocationTargetWeight
+            | SyncEntity::AllocationTargetConstraint
+            | SyncEntity::SpendingSetting
+            | SyncEntity::AppPreference
+            | SyncEntity::ActivityTaxonomyAssignment
+            | SyncEntity::SpendingActivitySplit
+            | SyncEntity::SpendingActivityEvent
+            | SyncEntity::SpendingCategorizationRule
+            | SyncEntity::SpendingPresetRuleDeletion
+            | SyncEntity::SpendingEvent
+            | SyncEntity::SpendingEventType
+            | SyncEntity::SpendingPayee
+            | SyncEntity::SpendingActivityPayee
+            | SyncEntity::SpendingPayeeMerge
+            | SyncEntity::SpendingSubscription
+            | SyncEntity::BudgetGroup
+            | SyncEntity::BudgetGroupAssignment
+            | SyncEntity::BudgetTarget
+            | SyncEntity::BudgetRolloverSetting
+            | SyncEntity::AddonStorage
+            | SyncEntity::AssetLogo
+            | SyncEntity::EntityImage => false,
+        }
+    }
+
+    /// Whether remote changes to this entity require refreshing cached goal summaries.
+    pub fn affects_goal_summaries(self) -> bool {
+        matches!(
+            self,
+            SyncEntity::Goal | SyncEntity::GoalPlan | SyncEntity::GoalsAllocation
+        )
+    }
 }
 
 /// Supported sync operations.

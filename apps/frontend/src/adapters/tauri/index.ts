@@ -246,6 +246,7 @@ export {
   listenPortfolioUpdateComplete,
   listenGoalSummariesUpdated,
   listenDatabaseRestored,
+  listenDeviceSyncPullComplete,
   listenDeviceSyncRestore,
   listenPortfolioUpdateError,
   listenAssetClassificationsChanged,

@@ -100,6 +100,14 @@ export const listenDeviceSyncRestore = async <T>(
   return adaptUnlisten(unlisten);
 };
 
+/** Fired immediately after device sync applies pulled changes or a restore. */
+export const listenDeviceSyncPullComplete = async <T>(
+  handler: EventCallback<T>,
+): Promise<UnlistenFn> => {
+  const unlisten = await listen<T>("device-sync:pull-complete", adaptCallback(handler));
+  return adaptUnlisten(unlisten);
+};
+
 export const listenPortfolioUpdateError = async <T>(
   handler: EventCallback<T>,
 ): Promise<UnlistenFn> => {

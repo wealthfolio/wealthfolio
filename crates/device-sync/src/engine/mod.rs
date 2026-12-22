@@ -2,6 +2,7 @@ use chrono::Utc;
 use log::{debug, info, warn};
 use std::sync::Arc;
 use std::time::Duration;
+use wealthfolio_core::events::DeviceSyncPullSummary;
 use wealthfolio_core::sync::{SyncEntity, SyncOperation, SNAPSHOT_SCHEMA_VERSION};
 
 use crate::{
@@ -1012,6 +1013,7 @@ where
     }
 
     let mut pulled_count = 0usize;
+    let mut pull_summary = DeviceSyncPullSummary::default();
     if server_cursor > local_cursor {
         loop {
             ctx.local_cursor = local_cursor;
@@ -1038,7 +1040,7 @@ where
                     }
                     if err.is_device_signature_error() {
                         if pulled_count > 0 {
-                            let _ = ports.on_pull_complete(pulled_count).await;
+                            let _ = ports.on_pull_complete(pulled_count, pull_summary).await;
                         }
                         return ctx
                             .fail(
@@ -1050,7 +1052,7 @@ where
                     }
                     if err.is_generation_mismatch() {
                         if pulled_count > 0 {
-                            let _ = ports.on_pull_complete(pulled_count).await;
+                            let _ = ports.on_pull_complete(pulled_count, pull_summary).await;
                         }
                         return ctx
                             .fail("generation_mismatch", err.to_string(), Some(5))
@@ -1072,7 +1074,7 @@ where
                     if err.is_update_required() {
                         if pulled_count > 0 {
                             ports
-                                .on_pull_complete(pulled_count)
+                                .on_pull_complete(pulled_count, pull_summary)
                                 .await
                                 .map_err(|e| e.to_string())?;
                         }
@@ -1135,7 +1137,7 @@ where
                     );
                     if pulled_count > 0 {
                         ports
-                            .on_pull_complete(pulled_count)
+                            .on_pull_complete(pulled_count, pull_summary)
                             .await
                             .map_err(|e| e.to_string())?;
                     }
@@ -1202,7 +1204,7 @@ where
                     Ok(payload) => payload,
                     Err(err) => {
                         if pulled_count > 0 {
-                            let _ = ports.on_pull_complete(pulled_count).await;
+                            let _ = ports.on_pull_complete(pulled_count, pull_summary).await;
                         }
                         if err == crate::event_envelope::UNSUPPORTED_EVENT_ENVELOPE_VERSION {
                             return ctx
@@ -1309,14 +1311,21 @@ where
                 .apply_remote_events_lww_batch(decoded_events.clone())
                 .await
             {
-                Ok(applied) => applied,
+                Ok(applied) => {
+                    if applied > 0 {
+                        for event in &decoded_events {
+                            pull_summary.record_applied(event.entity, &event.entity_id, event.op);
+                        }
+                    }
+                    applied
+                }
                 Err(err) => {
                     if decoded_events
                         .iter()
                         .any(|event| event.entity.requires_atomic_replay(&event.payload))
                     {
                         if pulled_count > 0 {
-                            let _ = ports.on_pull_complete(pulled_count).await;
+                            let _ = ports.on_pull_complete(pulled_count, pull_summary).await;
                         }
                         return ctx
                             .fail(
@@ -1330,7 +1339,7 @@ where
                     // must NOT advance the cursor or park healthy events.
                     if is_transient_storage_error(&err) {
                         if pulled_count > 0 {
-                            let _ = ports.on_pull_complete(pulled_count).await;
+                            let _ = ports.on_pull_complete(pulled_count, pull_summary).await;
                         }
                         return ctx
                             .fail(
@@ -1353,12 +1362,20 @@ where
                             Ok(applied) => {
                                 if applied {
                                     fallback_applied += 1;
+                                    pull_summary.record_applied(
+                                        event.entity,
+                                        &event.entity_id,
+                                        event.op,
+                                    );
                                 }
                             }
                             Err(single_err) if is_transient_storage_error(&single_err) => {
                                 if pulled_count + fallback_applied > 0 {
                                     let _ = ports
-                                        .on_pull_complete(pulled_count + fallback_applied)
+                                        .on_pull_complete(
+                                            pulled_count + fallback_applied,
+                                            pull_summary,
+                                        )
                                         .await;
                                 }
                                 return ctx
@@ -1410,7 +1427,7 @@ where
                     ctx.pulled_count = pulled_count;
                     if pulled_count > 0 {
                         ports
-                            .on_pull_complete(pulled_count)
+                            .on_pull_complete(pulled_count, pull_summary)
                             .await
                             .map_err(|e| e.to_string())?;
                     }
@@ -1453,7 +1470,7 @@ where
 
     if pulled_count > 0 {
         ports
-            .on_pull_complete(pulled_count)
+            .on_pull_complete(pulled_count, pull_summary)
             .await
             .map_err(|e| e.to_string())?;
     }
@@ -1835,6 +1852,7 @@ mod tests {
         fail_batch_replay: bool,
         per_event_apply_calls: Arc<AtomicUsize>,
         pull_complete_counts: Arc<Mutex<Vec<usize>>>,
+        pull_complete_summaries: Arc<Mutex<Vec<DeviceSyncPullSummary>>>,
         push_error: Option<TransportError>,
         push_batches: Arc<Mutex<Vec<Vec<String>>>>,
         pushed_events: Arc<Mutex<Vec<SyncPushEventRequest>>>,
@@ -1874,6 +1892,7 @@ mod tests {
                 fail_batch_replay: false,
                 per_event_apply_calls: Arc::new(AtomicUsize::new(0)),
                 pull_complete_counts: Arc::new(Mutex::new(Vec::new())),
+                pull_complete_summaries: Arc::new(Mutex::new(Vec::new())),
                 push_error: None,
                 push_batches: Arc::new(Mutex::new(Vec::new())),
                 pushed_events: Arc::new(Mutex::new(Vec::new())),
@@ -2111,8 +2130,13 @@ mod tests {
             })
         }
 
-        async fn on_pull_complete(&self, pulled_count: usize) -> Result<(), String> {
+        async fn on_pull_complete(
+            &self,
+            pulled_count: usize,
+            summary: DeviceSyncPullSummary,
+        ) -> Result<(), String> {
             self.pull_complete_counts.lock().await.push(pulled_count);
+            self.pull_complete_summaries.lock().await.push(summary);
             Ok(())
         }
     }
@@ -4602,8 +4626,12 @@ mod tests {
         async fn get_engine_status(&self) -> Result<SyncEngineStatus, String> {
             self.0.get_engine_status().await
         }
-        async fn on_pull_complete(&self, pulled_count: usize) -> Result<(), String> {
-            self.0.on_pull_complete(pulled_count).await
+        async fn on_pull_complete(
+            &self,
+            pulled_count: usize,
+            summary: DeviceSyncPullSummary,
+        ) -> Result<(), String> {
+            self.0.on_pull_complete(pulled_count, summary).await
         }
     }
 

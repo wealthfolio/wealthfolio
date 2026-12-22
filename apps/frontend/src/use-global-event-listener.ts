@@ -7,6 +7,7 @@ import {
   listenBrokerSyncError,
   listenBrokerSyncStart,
   listenDatabaseRestored,
+  listenDeviceSyncPullComplete,
   listenMarketSyncComplete,
   listenMarketSyncError,
   listenMarketSyncStart,
@@ -272,6 +273,12 @@ const useGlobalEventListener = () => {
       });
     };
 
+    const handleDeviceSyncPullComplete = () => {
+      queryClientRef.current.invalidateQueries({
+        predicate: (query) => shouldInvalidateAfterPortfolioUpdate(query.queryKey),
+      });
+    };
+
     const handleDatabaseRestored = () => {
       entityImageRegistry.reset();
       queryClientRef.current.invalidateQueries();
@@ -517,6 +524,7 @@ const useGlobalEventListener = () => {
           }),
         ],
         ["database-restored", listenDatabaseRestored(handleDatabaseRestored)],
+        ["device-sync-pull-complete", listenDeviceSyncPullComplete(handleDeviceSyncPullComplete)],
         ["broker-sync-start", listenBrokerSyncStart(handleBrokerSyncStart)],
         ["broker-sync-complete", listenBrokerSyncComplete(handleBrokerSyncComplete)],
         ["broker-sync-error", listenBrokerSyncError(handleBrokerSyncError)],

@@ -222,11 +222,15 @@ impl ReplayStore for TauriEnginePorts {
         self.db.is_sync_paused().await
     }
 
-    async fn on_pull_complete(&self, pulled_count: usize) -> Result<(), String> {
+    async fn on_pull_complete(
+        &self,
+        pulled_count: usize,
+        summary: wealthfolio_core::events::DeviceSyncPullSummary,
+    ) -> Result<(), String> {
         if pulled_count > 0 {
             self.context
                 .domain_event_sink
-                .emit(DomainEvent::device_sync_pull_complete());
+                .emit(DomainEvent::device_sync_pull_complete_with_summary(summary));
         }
         Ok(())
     }

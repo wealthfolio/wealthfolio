@@ -463,6 +463,7 @@ export {
   listenDatabaseRestored,
   listenDeepLink,
   listenAddonRedirect,
+  listenDeviceSyncPullComplete,
   listenDeviceSyncRestore,
   getCurrentDeepLinks,
   listenFileDrop,

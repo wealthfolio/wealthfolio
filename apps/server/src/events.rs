@@ -18,6 +18,7 @@ pub const ASSET_ENRICHMENT_PROGRESS: &str = "asset:enrichment-progress";
 pub const BROKER_SYNC_START: &str = "broker:sync-start";
 pub const BROKER_SYNC_COMPLETE: &str = "broker:sync-complete";
 pub const BROKER_SYNC_ERROR: &str = "broker:sync-error";
+pub const DEVICE_SYNC_PULL_COMPLETE: &str = "device-sync:pull-complete";
 
 /// Payload published when a market data sync completes.
 #[derive(Debug, serde::Serialize)]

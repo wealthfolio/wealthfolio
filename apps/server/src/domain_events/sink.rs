@@ -204,7 +204,7 @@ mod tests {
 
         assert!(matches!(
             rx.try_recv().unwrap(),
-            DomainEvent::DeviceSyncPullComplete
+            DomainEvent::DeviceSyncPullComplete { .. }
         ));
         assert!(rx.try_recv().is_err());
     }
