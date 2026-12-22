@@ -295,6 +295,7 @@ const AssetHistoryCard: React.FC<AssetHistoryProps> = ({
         <CardContent className="relative flex-1 p-0">
           <HistoryChart
             data={chartData}
+            isLoss={!(ganAmount > 0)}
             activityMarkers={activityMarkers}
             averageCost={showActivityMarkers && !isBalanceHidden ? averageCost : undefined}
             onActivityMarkerClick={(marker) => {

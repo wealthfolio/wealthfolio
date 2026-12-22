@@ -10,7 +10,7 @@ import {
   type RechartsMarkerShapeProps,
 } from "@wealthfolio/ui";
 import type { TFunction } from "i18next";
-import { useMemo, useState } from "react";
+import { useId, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
   Area,
@@ -69,6 +69,7 @@ export default function HistoryChart({
   activityMarkers = [],
   onActivityMarkerClick,
   averageCost,
+  isLoss,
   height = 350,
 }: {
   data: HistoryChartData[];
@@ -77,20 +78,52 @@ export default function HistoryChart({
   activityMarkers?: HistoryChartActivityMarker[];
   onActivityMarkerClick?: (marker: HistoryChartActivityMarker) => void;
   averageCost?: number;
+  /** Draw the line in the loss colour; set it from the change the page shows above. */
+  isLoss?: boolean;
 }) {
   const amountFormatting = useAmountFormatting();
+  const fillId = `symbolFill-${useId()}`;
   const [hoveredMarker, setHoveredMarker] = useState(false);
-  const plotData = useMemo(
-    () => data.map((point) => ({ ...point, time: pointTime(point) })),
-    [data],
+  const plotData = useMemo(() => {
+    const points: PlotPoint[] = [];
+    let position = 0;
+    data.forEach((point) => {
+      const time = pointTime(point);
+      const previous = points.at(-1);
+      if (previous) {
+        const gap = time - previous.time;
+        position += plotGap(gap);
+        // Across missing history, hold the last price until the day before this one, as
+        // valuations carry it forward; the tooltip there shows that price and its date.
+        if (gap > CLOSED_MARKET_GAP_MS) {
+          points.push({
+            ...previous,
+            activities: undefined,
+            position: position - DAY_MS,
+            held: true,
+          });
+        }
+      }
+      points.push({ ...point, time, position });
+    });
+    return points;
+  }, [data]);
+  const positionByTime = useMemo(
+    () =>
+      new Map(plotData.filter(({ held }) => !held).map(({ time, position }) => [time, position])),
+    [plotData],
   );
-  const markerByTime = useMemo(() => {
+  const markerByPosition = useMemo(() => {
     const markers = new Map<number, HistoryChartActivityMarker>();
     for (const marker of activityMarkers) {
-      markers.set(pointTime(marker.point), marker);
+      const position = positionByTime.get(pointTime(marker.point));
+      if (position !== undefined) markers.set(position, marker);
     }
     return markers;
-  }, [activityMarkers]);
+  }, [activityMarkers, positionByTime]);
+  const color = isLoss ? "var(--loss)" : "var(--gain)";
+  // Room for the markers' half that would fall outside the chart at its edges.
+  const markerInset = activityMarkers.length > 0 ? MARKER_RADIUS : 0;
 
   const handleChartMove = (chartState: MouseHandlerDataParam) => {
     if (!onActivityMarkerClick || chartState.activeLabel == null) {
@@ -98,7 +131,7 @@ export default function HistoryChart({
       return;
     }
 
-    setHoveredMarker(markerByTime.has(Number(chartState.activeLabel)));
+    setHoveredMarker(markerByPosition.has(Number(chartState.activeLabel)));
   };
 
   return (
@@ -112,25 +145,25 @@ export default function HistoryChart({
               cursor: onActivityMarkerClick && hoveredMarker ? "pointer" : undefined,
             }}
             margin={{
-              top: 0,
-              right: 0,
-              left: 0,
+              top: markerInset,
+              right: markerInset,
+              left: markerInset,
               bottom: 0,
             }}
             onMouseMove={handleChartMove}
             onMouseLeave={() => setHoveredMarker(false)}
             onClick={(chartState) => {
               if (!onActivityMarkerClick || chartState?.activeLabel == null) return;
-              const marker = markerByTime.get(Number(chartState.activeLabel));
+              const marker = markerByPosition.get(Number(chartState.activeLabel));
               if (marker) {
                 onActivityMarkerClick(marker);
               }
             }}
           >
             <defs>
-              <linearGradient id="colorUv" x1="0" y1="0" x2="0" y2="1">
-                <stop offset="5%" stopColor="var(--gain)" stopOpacity={0.2} />
-                <stop offset="95%" stopColor="var(--gain)" stopOpacity={0.1} />
+              <linearGradient id={fillId} x1="0" y1="0" x2="0" y2="1">
+                <stop offset="5%" stopColor={color} stopOpacity={0.2} />
+                <stop offset="95%" stopColor={color} stopOpacity={0.1} />
               </linearGradient>
             </defs>
             <Tooltip
@@ -141,18 +174,19 @@ export default function HistoryChart({
             {interval !== "ALL" && interval !== "1Y" ? (
               <YAxis hide={true} type="number" domain={["auto", "auto"]} />
             ) : null}
-            {/* A time axis: prices can be monthly for years and then daily, and must not be
-                spread evenly by count. */}
-            <XAxis hide dataKey="time" type="number" domain={["dataMin", "dataMax"]} />
+            {/* A time axis, without the days markets are closed (see plotGap): prices can be
+                monthly for years and then daily, and must not be spread evenly by count. */}
+            <XAxis hide dataKey="position" type="number" domain={["dataMin", "dataMax"]} />
             <Area
               animationDuration={300}
               animationEasing="ease-out"
               connectNulls={true}
-              type="monotone"
+              type="linear"
               dataKey="totalValue"
-              stroke="var(--gain)"
+              stroke={color}
+              strokeLinejoin="round"
               fillOpacity={1}
-              fill="url(#colorUv)"
+              fill={`url(#${fillId})`}
             />
             {averageCost != null && averageCost > 0 && (
               <ReferenceLine
@@ -172,7 +206,7 @@ export default function HistoryChart({
             {activityMarkers.map((marker) => {
               return (
                 <ReferenceDot
-                  r={10}
+                  r={MARKER_RADIUS}
                   key={marker.id}
                   shape={(props: RechartsMarkerShapeProps) => (
                     <HistoryChartMarkerShape
@@ -182,7 +216,7 @@ export default function HistoryChart({
                       tone={marker.markerTone}
                     />
                   )}
-                  x={pointTime(marker.point)}
+                  x={positionByTime.get(pointTime(marker.point))}
                   y={marker.point.totalValue}
                 />
               );
@@ -196,6 +230,22 @@ export default function HistoryChart({
 
 function pointTime(point: Pick<HistoryChartData, "timestamp">) {
   return new Date(point.timestamp).getTime();
+}
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+// Up to four days between prices is markets being closed (a weekend, a holiday, a long
+// weekend); the half day covers prices stamped at different times of day.
+const CLOSED_MARKET_GAP_MS = 4.5 * DAY_MS;
+const MARKER_RADIUS = 10;
+
+type PlotPoint = HistoryChartData & { time: number; position: number; held?: boolean };
+
+/**
+ * The width a gap between two prices takes on the chart. Days markets are closed take one
+ * day, as on most price charts. Longer gaps are missing history and keep their length.
+ */
+function plotGap(gap: number) {
+  return gap <= CLOSED_MARKET_GAP_MS ? DAY_MS : gap;
 }
 
 function SymbolToolTip({ active, payload }: SymbolTooltipProps) {
