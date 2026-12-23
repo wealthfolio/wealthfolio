@@ -77,6 +77,11 @@ describe("toSpendingGridRow", () => {
     expect(grid.categoryId).toBe("");
     expect(grid.splitCount).toBe(2);
   });
+
+  it("keeps the activity date as received", () => {
+    const activityDate = "2026-10-01T12:00:00.123456+00:00";
+    expect(row({ activityDate }).date).toBe(activityDate);
+  });
 });
 
 describe("getEditRejection", () => {

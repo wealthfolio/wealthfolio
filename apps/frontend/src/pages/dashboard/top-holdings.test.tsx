@@ -2,6 +2,7 @@ import { render, screen } from "@/test/render";
 import type { ReactNode } from "react";
 import { MemoryRouter } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { usePersistentState } from "@wealthfolio/ui";
 import { HoldingType } from "@/lib/constants";
 import type { Holding } from "@/lib/types";
 import { TopHoldings } from "./top-holdings";
@@ -35,7 +36,7 @@ vi.mock("@wealthfolio/ui", async (importOriginal) => ({
     ChevronRight: () => <span>chevron</span>,
     ListFilter: () => <span>filter</span>,
   },
-  usePersistentState: (_key: string, defaultValue: unknown) => [defaultValue, vi.fn()],
+  usePersistentState: vi.fn((_key: string, defaultValue: unknown) => [defaultValue, vi.fn()]),
 }));
 
 vi.mock("@wealthfolio/ui/components/ui/popover", () => ({
@@ -91,6 +92,50 @@ function renderCard(holdings: Holding[]) {
 describe("TopHoldings", () => {
   beforeEach(() => {
     privacy.isBalanceHidden = false;
+  });
+
+  it("sorts total returns by the amount shown, including unrealized fallbacks", () => {
+    vi.mocked(usePersistentState)
+      .mockReturnValueOnce(["return", vi.fn()])
+      .mockReturnValueOnce(["gain", vi.fn()]);
+    renderCard([
+      { ...securityHolding("FULL", {}, 200), totalReturn: { local: 10, base: 10 } },
+      {
+        ...securityHolding("OPEN", {}),
+        costBasis: { local: 80, base: 80 },
+        unrealizedGain: { local: 20, base: 20 },
+        totalGain: null,
+        totalGainPct: null,
+      },
+    ]);
+    expect(screen.getAllByText(/^gain:/).map((node) => node.textContent)).toEqual([
+      "gain:20",
+      "gain:10",
+    ]);
+  });
+
+  it("uses the aggregate unrealized gain beside complete holdings without a visible marker", () => {
+    renderCard([
+      {
+        ...securityHolding("MIX", {}),
+        sourceAccountIds: ["broker", "trades"],
+        costBasis: { local: 80, base: 80 },
+        unrealizedGain: { local: 20, base: 20 },
+        totalGain: { local: null, base: null },
+        totalGainPct: null,
+      },
+      securityHolding("FULL", {}),
+    ]);
+    const mixed = screen.getByRole("link", { name: /MIX/ });
+    expect(mixed.querySelector('[tabindex="0"]')).toBeNull();
+    expect(mixed).toHaveAccessibleDescription(
+      "Unrealized gain only. Excludes past sales and income.",
+    );
+    expect(screen.getByRole("link", { name: /FULL/ })).not.toHaveAttribute("aria-description");
+    expect(screen.getByText("gain:20")).toBeInTheDocument();
+    expect(screen.getByText("gain:381583.22")).toBeInTheDocument();
+    expect(screen.queryByText("*")).not.toBeInTheDocument();
+    expect(screen.queryByRole("tooltip")).not.toBeInTheDocument();
   });
 
   it("truncates a long quantity within the shrinkable holding details column", () => {

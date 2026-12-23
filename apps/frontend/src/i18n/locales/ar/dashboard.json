@@ -18,6 +18,19 @@
     "data_health": "سلامة البيانات"
   },
   "add_first_account": "أضف حسابك الأول",
+  "accounts_view": {
+    "label": "تجميع الحسابات وترتيبها",
+    "group_by": "التجميع حسب",
+    "no_grouping": "بدون",
+    "custom_order": "مخصص",
+    "show_icons": "إظهار الشعارات والأيقونات",
+    "reorder": "إعادة ترتيب الحسابات…",
+    "reorder_title": "إعادة ترتيب الحسابات",
+    "reorder_description": "اسحب الحسابات إلى مكانها أو استخدم الأسهم.",
+    "reorder_groups": "إعادة ترتيب المجموعات…",
+    "reorder_groups_title": "إعادة ترتيب المجموعات",
+    "reorder_groups_description": "اسحب المجموعات إلى مكانها أو استخدم الأسهم."
+  },
   "asset_allocation": "توزيع الأصول",
   "available_cash": "النقد المتاح",
   "cash_balance": "الرصيد النقدي",
@@ -36,10 +49,10 @@
     "more_goals_two": "هدفان إضافيان",
     "more_goals_zero": "+{{count}} أهداف إضافية",
     "no_goals_set": "لم يتم تحديد أي أهداف.",
+    "of_target": "من {{amount}}",
     "time_due": "مستحق",
     "time_no_deadline": "بلا موعد نهائي"
   },
-  "group_view": "عرض المجموعات",
   "holdings": {
     "add_first_transaction": "أضف معاملتك الأولى",
     "display_name": "الاسم",
@@ -78,7 +91,6 @@
   "invested": "المستثمر",
   "last_3_months": "آخر 3 أشهر",
   "last_updated": "آخر تحديث",
-  "list_view": "عرض القائمة",
   "loading_portfolio": "جارٍ تحميل بيانات المحفظة...",
   "net_deposit": "صافي الإيداع",
   "no_accounts_found": "لم يتم العثور على حسابات.",
@@ -108,8 +120,6 @@
     "unexpected_error": "حدث خطأ غير متوقع",
     "values_without_returns": "يتم عرض قيم الحسابات دون عوائد الفترة."
   },
-  "switch_to_group_view": "التبديل إلى عرض المجموعات",
-  "switch_to_list_view": "التبديل إلى عرض القائمة",
   "sync_portfolio": "مزامنة المحفظة",
   "tabs": {
     "investments": "الاستثمارات",

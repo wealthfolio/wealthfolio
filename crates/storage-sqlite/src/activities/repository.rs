@@ -310,8 +310,11 @@ fn project_activity_update(
         existing_type,
         ACTIVITY_TYPE_TRANSFER_IN | ACTIVITY_TYPE_TRANSFER_OUT
     );
+    // A paired unlink in the same batch (its pair checked before any write)
+    // detaches the row, so it may change type.
     if was_transfer
         && update.activity_type != existing_type
+        && update.unlink_transfer_pair_id.is_none()
         && source_group_blocks_transfer_link(conn, existing.source_group_id.as_deref())?
     {
         return Err(ActivityError::InvalidData(
@@ -407,6 +410,7 @@ fn project_activity_update(
         &existing_activity_type,
         existing_activity_type_override.as_deref(),
         provider_account_id.as_deref(),
+        update.unlink_transfer_pair_id.is_some() || update.retype,
     );
     activity_to_update.activity_type_override =
         stored_type_override(activity_to_update.activity_type_override.as_deref());
@@ -546,6 +550,7 @@ fn preserve_source_classification(
     existing_activity_type: &str,
     existing_activity_type_override: Option<&str>,
     provider_account_id: Option<&str>,
+    type_chosen: bool,
 ) {
     // Echoing the displayed type is not a reclassification. Keep both source
     // facts intact, including legacy manual rows with a type override.
@@ -563,20 +568,25 @@ fn preserve_source_classification(
     )
     .is_none()
     {
-        // Cash reclassification replaces a legacy override. Other edits keep
-        // their existing override semantics.
-        if matches!(
-            (
-                type_override(existing_activity_type_override).unwrap_or(existing_activity_type),
-                activity.activity_type.as_str(),
-            ),
-            ("WITHDRAWAL", ACTIVITY_TYPE_TRANSFER_OUT)
-                | (ACTIVITY_TYPE_TRANSFER_OUT, "WITHDRAWAL")
-                | ("DEPOSIT", ACTIVITY_TYPE_TRANSFER_IN)
-                | (ACTIVITY_TYPE_TRANSFER_IN, "DEPOSIT")
-                | ("CREDIT", ACTIVITY_TYPE_TRANSFER_IN)
-                | (ACTIVITY_TYPE_TRANSFER_IN, "CREDIT")
-        ) {
+        // A legacy override goes when the row is given a type of its own: a
+        // type that is neither the stored nor the displayed one, a type the
+        // user chose (a retype, or a leg leaving its pair under a new type),
+        // or a cash reclassification. Sending the stored type alone, as plain
+        // edits may, keeps the override.
+        let effective =
+            type_override(existing_activity_type_override).unwrap_or(existing_activity_type);
+        let retyped = activity.activity_type != existing_activity_type || type_chosen;
+        if retyped
+            || matches!(
+                (effective, activity.activity_type.as_str()),
+                ("WITHDRAWAL", ACTIVITY_TYPE_TRANSFER_OUT)
+                    | (ACTIVITY_TYPE_TRANSFER_OUT, "WITHDRAWAL")
+                    | ("DEPOSIT", ACTIVITY_TYPE_TRANSFER_IN)
+                    | (ACTIVITY_TYPE_TRANSFER_IN, "DEPOSIT")
+                    | ("CREDIT", ACTIVITY_TYPE_TRANSFER_IN)
+                    | (ACTIVITY_TYPE_TRANSFER_IN, "CREDIT")
+            )
+        {
             activity.activity_type_override = None;
         }
         return;
@@ -831,12 +841,24 @@ fn unlink_transfer_pair_tx(
     mut transfer_out: ActivityDB,
 ) -> Result<(ActivityDB, ActivityDB)> {
     let now = chrono::Utc::now().to_rfc3339();
+    // A leg retyped in the same save is no longer a transfer, and on a CREDIT
+    // the flag would make the row count as an external flow.
+    let mark_external = |activity: &ActivityDB, metadata: Option<String>| {
+        if matches!(
+            effective_activity_type(activity),
+            ACTIVITY_TYPE_TRANSFER_IN | ACTIVITY_TYPE_TRANSFER_OUT
+        ) {
+            set_transfer_flow_external(metadata, true)
+        } else {
+            metadata
+        }
+    };
     transfer_in.source_group_id = None;
-    transfer_in.metadata = set_transfer_flow_external(transfer_in.metadata, true);
+    transfer_in.metadata = mark_external(&transfer_in, transfer_in.metadata.clone());
     transfer_in.is_user_modified = 1;
     transfer_in.updated_at = now.clone();
     transfer_out.source_group_id = None;
-    transfer_out.metadata = set_transfer_flow_external(transfer_out.metadata, true);
+    transfer_out.metadata = mark_external(&transfer_out, transfer_out.metadata.clone());
     transfer_out.is_user_modified = 1;
     transfer_out.updated_at = now;
 
@@ -1279,8 +1301,10 @@ fn bulk_mutate_activities_tx(
 ) -> Result<ActivityBulkMutationResult> {
     let mut unlink_pairs = Vec::new();
     let mut unlink_ids = HashSet::new();
+    let mut unlink_edited_ids = HashSet::new();
     for update in &updates {
         if let Some(other_id) = &update.unlink_transfer_pair_id {
+            unlink_edited_ids.insert(update.id.clone());
             if delete_ids.contains(&update.id)
                 || delete_ids.contains(other_id)
                 || updates.iter().any(|other| other.id == *other_id)
@@ -1295,6 +1319,16 @@ fn bulk_mutate_activities_tx(
                 .into());
             }
             let pair = load_transfer_unlink_pair(tx.conn(), &update.id, other_id)?;
+            // Checked in the writing transaction: the same two legs linked
+            // again since the editor read them carry a new group.
+            if let Some(expected_group) = &update.unlink_transfer_group_id {
+                if pair.0.source_group_id.as_ref() != Some(expected_group) {
+                    return Err(ActivityError::InvalidData(
+                        "Transfer pair changed; refresh before editing".into(),
+                    )
+                    .into());
+                }
+            }
             let counterpart = if pair.0.id == *other_id {
                 &pair.0
             } else {
@@ -1353,9 +1387,17 @@ fn bulk_mutate_activities_tx(
             .first::<ActivityDB>(tx.conn())
             .map_err(StorageError::from)?;
         let (after_in, after_out) = unlink_transfer_pair_tx(tx, current_in, current_out)?;
+        let sync_pair = should_sync_transfer_pair_raw_outbox(&after_in, &after_out);
         for (before, after) in [(&before_in, &after_in), (&before_out, &after_out)] {
-            let provider_account_id = provider_account_id_for_broker_activity(tx.conn(), before)?;
-            queue_activity_update_outbox(tx, before, after, provider_account_id.as_deref())?;
+            if unlink_edited_ids.contains(&after.id) {
+                let provider_account_id =
+                    provider_account_id_for_broker_activity(tx.conn(), before)?;
+                queue_activity_update_outbox(tx, before, after, provider_account_id.as_deref())?;
+            } else if sync_pair {
+                // The leg only unlinked syncs as a plain unlink would: not
+                // when the pair has a broker leg.
+                tx.update(after)?;
+            }
             if let Some(row) = outcome.updated.iter_mut().find(|row| row.id == after.id) {
                 *row = Activity::from(after.clone());
             } else {
@@ -4254,6 +4296,110 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn retyping_the_broker_leg_of_a_mixed_pair_keeps_the_manual_unlink_local() {
+        let (pool, writer, _dir) = setup_db();
+        let repo = ActivityRepository::new(pool.clone(), writer);
+        {
+            let mut conn = get_connection(&pool).expect("conn");
+            diesel::sql_query(
+                "INSERT INTO accounts \
+                 (id, name, account_type, `group`, currency, is_default, is_active, created_at, updated_at, \
+                  platform_id, account_number, meta, provider, provider_account_id, is_archived, tracking_mode) \
+                 VALUES ('broker-account', 'Broker Account', 'cash', NULL, 'USD', 0, 1, \
+                         CURRENT_TIMESTAMP, CURRENT_TIMESTAMP, NULL, NULL, NULL, 'SNAPTRADE', \
+                         'provider-account-1', 0, 'portfolio'), \
+                        ('manual-account', 'Manual Account', 'cash', NULL, 'USD', 0, 1, \
+                         CURRENT_TIMESTAMP, CURRENT_TIMESTAMP, NULL, NULL, NULL, NULL, \
+                         NULL, 0, 'portfolio')",
+            )
+            .execute(&mut conn)
+            .expect("insert accounts");
+            diesel::sql_query(
+                "INSERT INTO import_runs \
+                 (id, account_id, source_system, run_type, mode, status, started_at, finished_at, \
+                  review_mode, applied_at, checkpoint_in, checkpoint_out, summary, warnings, error, \
+                  created_at, updated_at) \
+                 VALUES ('broker-run', 'broker-account', 'SNAPTRADE', 'SYNC', \
+                         'INCREMENTAL', 'COMPLETED', '2026-01-01T00:00:00Z', \
+                         '2026-01-01T00:00:01Z', 'NEVER', '2026-01-01T00:00:01Z', \
+                         NULL, NULL, NULL, NULL, NULL, \
+                         '2026-01-01T00:00:00Z', '2026-01-01T00:00:01Z')",
+            )
+            .execute(&mut conn)
+            .expect("insert broker import run");
+            diesel::sql_query(
+                "INSERT INTO activities \
+                 (id, account_id, asset_id, activity_type, activity_type_override, source_type, subtype, \
+                  status, activity_date, settlement_date, quantity, unit_price, amount, fee, currency, \
+                  fx_rate, notes, metadata, source_system, source_record_id, source_group_id, \
+                  idempotency_key, import_run_id, is_user_modified, needs_review, created_at, updated_at) \
+                 VALUES ('broker-out', 'broker-account', NULL, 'TRANSFER_OUT', NULL, NULL, NULL, \
+                         'POSTED', '2026-01-01T00:00:00Z', NULL, NULL, NULL, '50', NULL, 'USD', \
+                         NULL, NULL, NULL, 'SNAPTRADE', 'broker-record-1', 'pair-1', \
+                         'broker-key', 'broker-run', 0, 0, \
+                         '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z'), \
+                        ('manual-in', 'manual-account', NULL, 'TRANSFER_IN', NULL, NULL, NULL, \
+                         'POSTED', '2026-01-01T00:00:00Z', NULL, NULL, NULL, '50', NULL, 'USD', \
+                         NULL, NULL, NULL, 'MANUAL', NULL, 'pair-1', \
+                         NULL, NULL, 0, 0, \
+                         '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')",
+            )
+            .execute(&mut conn)
+            .expect("insert pair");
+        }
+
+        let mut update = ActivityUpdate {
+            description: None,
+            unlink_transfer_pair_id: Some("manual-in".to_string()),
+            retype: true,
+            unlink_transfer_group_id: Some("pair-1".to_string()),
+            split_review: None,
+            id: "broker-out".to_string(),
+            account_id: "broker-account".to_string(),
+            asset: None,
+            activity_type: "WITHDRAWAL".to_string(),
+            subtype: None,
+            activity_date: "2026-01-01T00:00:00Z".to_string(),
+            quantity: None,
+            unit_price: None,
+            currency: "USD".to_string(),
+            fee: None,
+            tax: None,
+            amount: Some(Some(Decimal::new(50, 0))),
+            status: Some(ActivityStatus::Posted),
+            needs_review: None,
+            notes: None,
+            fx_rate: None,
+            metadata: None,
+        };
+        update.split_review = Some(vec![
+            repo.preview_split_effect(&update)
+                .expect("review edited leg"),
+            repo.preview_unchanged_split_effect("manual-in")
+                .expect("review unlinked leg"),
+        ]);
+        repo.bulk_mutate_activities(Vec::new(), vec![update], Vec::new())
+            .await
+            .expect("retype and unlink");
+
+        let mut conn = get_connection(&pool).expect("conn");
+        let manual_group = activities::table
+            .find("manual-in")
+            .select(activities::source_group_id)
+            .first::<Option<String>>(&mut conn)
+            .expect("manual leg");
+        assert!(manual_group.is_none());
+        // As with a plain unlink of a pair with a broker leg, the manual leg's
+        // unlink stays on this device.
+        let manual_rows = sync_outbox::table
+            .filter(sync_outbox::entity_id.eq("manual-in"))
+            .count()
+            .get_result::<i64>(&mut conn)
+            .expect("manual outbox rows");
+        assert_eq!(manual_rows, 0);
+    }
+
+    #[tokio::test]
     async fn update_broker_activity_queues_user_patch_outbox() {
         let (pool, writer, _dir) = setup_db();
         let repo = ActivityRepository::new(pool.clone(), writer);
@@ -4304,6 +4450,8 @@ mod tests {
         repo.update_activity(ActivityUpdate {
             description: Some("Edited description".to_string()),
             unlink_transfer_pair_id: None,
+            retype: false,
+            unlink_transfer_group_id: None,
             split_review: None,
             id: "broker-local-activity".to_string(),
             account_id: "broker-local-account".to_string(),
@@ -4913,6 +5061,8 @@ mod tests {
         repo.update_activity(ActivityUpdate {
             description: None,
             unlink_transfer_pair_id: None,
+            retype: false,
+            unlink_transfer_group_id: None,
             split_review: None,
             id: "broker-activity-with-override".to_string(),
             account_id: "broker-local-account".to_string(),
@@ -4952,6 +5102,8 @@ mod tests {
         repo.update_activity(ActivityUpdate {
             description: None,
             unlink_transfer_pair_id: None,
+            retype: false,
+            unlink_transfer_group_id: None,
             split_review: None,
             id: "broker-activity-with-override".to_string(),
             account_id: "broker-local-account".to_string(),
@@ -5032,6 +5184,8 @@ mod tests {
         ActivityRepository::new(pool.clone(), writer)
             .update_activity(ActivityUpdate {
                 unlink_transfer_pair_id: None,
+                retype: false,
+                unlink_transfer_group_id: None,
                 split_review: None,
                 id: "sender-activity".to_string(),
                 account_id: "broker-local-account".to_string(),
@@ -5116,6 +5270,8 @@ mod tests {
         repo.update_activity(ActivityUpdate {
             description: None,
             unlink_transfer_pair_id: None,
+            retype: false,
+            unlink_transfer_group_id: None,
             split_review: None,
             id: "broker-owned-local-edit".to_string(),
             account_id: "broker-local-account".to_string(),
@@ -5540,6 +5696,8 @@ mod tests {
         let mut patch = ActivityUpdate {
             description: None,
             unlink_transfer_pair_id: None,
+            retype: false,
+            unlink_transfer_group_id: None,
             split_review: None,
             id: "activity-subtype".to_string(),
             account_id: "acc-subtype".to_string(),
@@ -5675,6 +5833,8 @@ mod tests {
         let omitted_update = || ActivityUpdate {
             description: None,
             unlink_transfer_pair_id: None,
+            retype: false,
+            unlink_transfer_group_id: None,
             split_review: None,
             id: "security-adjustment".to_string(),
             account_id: "acc-adjustment".to_string(),
@@ -5716,6 +5876,8 @@ mod tests {
             .update_activity(ActivityUpdate {
                 description: None,
                 unlink_transfer_pair_id: None,
+                retype: false,
+                unlink_transfer_group_id: None,
                 split_review: None,
                 id: "security-adjustment".to_string(),
                 account_id: "acc-adjustment".to_string(),
@@ -6009,6 +6171,8 @@ mod tests {
         let mut amount_update = ActivityUpdate {
             description: None,
             unlink_transfer_pair_id: None,
+            retype: false,
+            unlink_transfer_group_id: None,
             split_review: None,
             id: "activity-with-splits".to_string(),
             account_id: "acc-splits".to_string(),
@@ -6379,6 +6543,8 @@ mod tests {
         let notes_edit = |id: &str| ActivityUpdate {
             description: None,
             unlink_transfer_pair_id: None,
+            retype: false,
+            unlink_transfer_group_id: None,
             split_review: None,
             id: id.to_string(),
             account_id: "acc-override".to_string(),
@@ -7118,6 +7284,8 @@ mod tests {
         ActivityUpdate {
             description: None,
             unlink_transfer_pair_id: None,
+            retype: false,
+            unlink_transfer_group_id: None,
             split_review: None,
             id: id.to_string(),
             account_id: account_id.to_string(),
@@ -7453,6 +7621,8 @@ mod tests {
             .update_activity(ActivityUpdate {
                 description: None,
                 unlink_transfer_pair_id: None,
+                retype: false,
+                unlink_transfer_group_id: None,
                 split_review: None,
                 id: "orphan-in".to_string(),
                 account_id: "acc-a".to_string(),
@@ -7514,6 +7684,8 @@ mod tests {
             .update_activity(ActivityUpdate {
                 description: None,
                 unlink_transfer_pair_id: None,
+                retype: false,
+                unlink_transfer_group_id: None,
                 split_review: None,
                 id: "orphan-in".to_string(),
                 account_id: "acc-a".to_string(),
@@ -7554,6 +7726,8 @@ mod tests {
         let retype = |id: &str, account_id: &str, activity_type: &str| ActivityUpdate {
             description: None,
             unlink_transfer_pair_id: None,
+            retype: false,
+            unlink_transfer_group_id: None,
             split_review: None,
             id: id.to_string(),
             account_id: account_id.to_string(),
@@ -7640,6 +7814,8 @@ mod tests {
         repo.update_activity(ActivityUpdate {
             description: None,
             unlink_transfer_pair_id: None,
+            retype: false,
+            unlink_transfer_group_id: None,
             split_review: None,
             id: "card-credit".to_string(),
             account_id: "card".to_string(),
@@ -8867,6 +9043,8 @@ mod tests {
         let edit = |id: &str| ActivityUpdate {
             description: None,
             unlink_transfer_pair_id: None,
+            retype: false,
+            unlink_transfer_group_id: None,
             split_review: None,
             id: id.to_string(),
             account_id: "acc-floor".to_string(),
@@ -9105,6 +9283,8 @@ mod tests {
         let mut edit = ActivityUpdate {
             description: None,
             unlink_transfer_pair_id: None,
+            retype: false,
+            unlink_transfer_group_id: None,
             split_review: None,
             id: ids[0].clone(),
             account_id: "acc-floor".to_string(),

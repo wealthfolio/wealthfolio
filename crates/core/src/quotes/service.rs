@@ -10,6 +10,7 @@
 use async_trait::async_trait;
 use chrono::{Duration, NaiveDate, TimeZone, Utc};
 use log::{debug, info, warn};
+use rust_decimal::prelude::{FromPrimitive, ToPrimitive};
 use std::collections::hash_map::Entry;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -114,6 +115,35 @@ fn resolve_effective_quote_currency(asset_quote_ccy: &str, quote_ccy: &str) -> O
     }
 
     Some(asset_quote_ccy.to_string())
+}
+
+/// Puts a provider dividend in `quote_ccy`, the currency the asset is priced
+/// in, when the two are units of one currency: Yahoo pays a London line's
+/// dividends in pence (`GBp`), so an asset priced in `GBP` gets them divided
+/// by 100, and one priced in pence keeps them. A dividend in another currency,
+/// or in none the provider named, is returned unchanged.
+fn dividend_in_quote_currency(mut dividend: DividendEvent, quote_ccy: &str) -> DividendEvent {
+    let Some(from) = dividend.currency.as_deref() else {
+        return dividend;
+    };
+    if quote_ccy.is_empty()
+        || from == quote_ccy
+        || normalize_currency_code(from) != normalize_currency_code(quote_ccy)
+    {
+        return dividend;
+    }
+
+    let factor =
+        |code: &str| get_normalization_rule(code).map_or(rust_decimal::Decimal::ONE, |r| r.factor);
+    let Some(amount) = rust_decimal::Decimal::from_f64(dividend.amount) else {
+        return dividend;
+    };
+    let Some(scaled) = (amount * factor(from) / factor(quote_ccy)).to_f64() else {
+        return dividend;
+    };
+    dividend.amount = scaled;
+    dividend.currency = Some(quote_ccy.to_string());
+    dividend
 }
 
 fn reconcile_quote_currency(quote: &mut Quote, asset: &Asset) {
@@ -2168,7 +2198,8 @@ where
             kind: AssetKind::Investment,
             instrument_type: Some(instrument_type.unwrap_or(InstrumentType::Equity)),
             instrument_exchange_mic: exchange_mic.clone(),
-            quote_ccy: quote_ccy
+            // Dividends are returned in this currency, minor unit included.
+            quote_ccy: normalize_quote_ccy_code(quote_ccy.as_deref())
                 .or_else(|| {
                     exchange_mic
                         .as_deref()
@@ -2181,11 +2212,16 @@ where
             ..Default::default()
         };
 
-        self.client
+        let dividends = self
+            .client
             .read()
             .await
             .fetch_dividends(&temp_asset, start_dt, end_dt)
-            .await
+            .await?;
+        Ok(dividends
+            .into_iter()
+            .map(|dividend| dividend_in_quote_currency(dividend, &temp_asset.quote_ccy))
+            .collect())
     }
 
     // =========================================================================
@@ -2282,6 +2318,16 @@ where
     ) -> Result<()> {
         use rust_decimal::Decimal;
 
+        // A sync state outlives its asset when the asset row is deleted without
+        // it: a deleted exchange rate, a delete synced from another device, a
+        // restore. Health would report its failures under the bare asset id,
+        // with nothing to open. First, so that a failure below cannot skip it.
+        match self.sync_state_store.delete_orphaned().await {
+            Ok(0) => {}
+            Ok(count) => info!("Removed {count} quote sync states whose asset no longer exists"),
+            Err(e) => warn!("Could not remove quote sync states without an asset: {e}"),
+        }
+
         let today = Utc::now().date_naive();
         let open_asset_ids: Vec<String> = current_holdings
             .iter()
@@ -2374,13 +2420,20 @@ where
         for sync_state in all_sync_states {
             let asset_id = &sync_state.asset_id;
 
-            // Skip FX assets - they don't have "positions" in the holdings sense.
-            // FX rates are always needed for currency conversion as long as there are
-            // foreign-currency activities or holdings. Their lifecycle is managed separately.
             let Some(asset) = assets_by_id.get(asset_id) else {
                 continue;
             };
+            // FX pairs have no holding-based positions. Repair stale closed dates
+            // only for active market pairs so incremental sync can fetch them.
             if asset.kind == AssetKind::Fx {
+                if asset.is_active
+                    && asset.quote_mode == QuoteMode::Market
+                    && (!sync_state.is_active || sync_state.position_closed_date.is_some())
+                {
+                    debug!("Reactivating FX asset {} (stale closed date)", asset_id);
+                    lifecycle_states_to_mark_active.push(asset_id.clone());
+                    marked_active += 1;
+                }
                 continue;
             }
 
@@ -4014,6 +4067,10 @@ mod tests {
             unimplemented!("unused in this test")
         }
 
+        async fn delete_orphaned(&self) -> Result<usize> {
+            Ok(0)
+        }
+
         async fn mark_profile_enriched(&self, _asset_id: &str) -> Result<()> {
             unimplemented!("unused in this test")
         }
@@ -4955,6 +5012,101 @@ mod tests {
         );
     }
 
+    async fn run_position_status_for_fx(
+        quote_mode: QuoteMode,
+        state_is_active: bool,
+        closed_date: Option<NaiveDate>,
+    ) -> QuoteSyncState {
+        let asset_id = "USDEUR".to_string();
+        let now = Utc::now();
+        let asset = Asset {
+            id: asset_id.clone(),
+            kind: AssetKind::Fx,
+            quote_mode,
+            is_active: true,
+            ..Default::default()
+        };
+        let state = QuoteSyncState {
+            asset_id: asset_id.clone(),
+            is_active: state_is_active,
+            position_closed_date: closed_date,
+            last_synced_at: Some(now),
+            data_source: "YAHOO".to_string(),
+            sync_priority: 50,
+            error_count: 0,
+            last_error: None,
+            profile_enriched_at: None,
+            created_at: now,
+            updated_at: now,
+        };
+        let states = Arc::new(Mutex::new(HashMap::from([(asset_id.clone(), state)])));
+        let asset_repo = PositionStatusAssetRepository {
+            assets: HashMap::from([(asset_id.clone(), asset)]),
+            reactivated: Arc::new(Mutex::new(Vec::new())),
+            deactivated: Arc::new(Mutex::new(Vec::new())),
+            list_by_asset_ids_calls: Arc::new(AtomicUsize::new(0)),
+        };
+        let service = QuoteService::new(
+            Arc::new(NoopQuoteStore),
+            Arc::new(MockSyncStateStore {
+                provider_sync_stats: vec![],
+                with_errors: vec![],
+                with_errors_reads: AtomicUsize::new(0),
+                states: Arc::clone(&states),
+            }),
+            Arc::new(MockProviderSettingsStore { providers: vec![] }),
+            Arc::new(asset_repo),
+            Arc::new(NoopActivityRepository),
+            Arc::new(MockSecretStore),
+        )
+        .await
+        .unwrap();
+
+        // FX pairs never appear in holdings.
+        service
+            .update_position_status_from_holdings(&HashMap::new())
+            .await
+            .unwrap();
+
+        let stored = states.lock().unwrap().get(&asset_id).cloned().unwrap();
+        // Bound so the mutex guard is dropped before returning.
+        stored
+    }
+
+    #[tokio::test]
+    async fn test_update_position_status_reactivates_market_fx_with_stale_closed_date() {
+        let stored = run_position_status_for_fx(
+            QuoteMode::Market,
+            false,
+            Some(NaiveDate::from_ymd_opt(2026, 1, 1).unwrap()),
+        )
+        .await;
+
+        assert!(stored.is_active);
+        assert!(stored.position_closed_date.is_none());
+        assert_eq!(
+            stored.sync_priority,
+            SyncCategory::Active.default_priority()
+        );
+    }
+
+    #[tokio::test]
+    async fn test_update_position_status_never_closes_active_fx() {
+        let stored = run_position_status_for_fx(QuoteMode::Market, true, None).await;
+
+        assert!(stored.is_active);
+        assert!(stored.position_closed_date.is_none());
+    }
+
+    #[tokio::test]
+    async fn test_update_position_status_leaves_manual_fx_untouched() {
+        let closed = Some(NaiveDate::from_ymd_opt(2026, 1, 1).unwrap());
+        let stored = run_position_status_for_fx(QuoteMode::Manual, false, closed).await;
+
+        assert!(!stored.is_active);
+        assert_eq!(stored.position_closed_date, closed);
+    }
+
     #[tokio::test]
     async fn test_update_position_status_closes_sync_state_without_deactivating_asset() {
         let asset_id = "asset_1".to_string();
@@ -5459,6 +5611,61 @@ mod tests {
 
         assert_eq!(reason.code, "NO_DATA");
         assert_eq!(reason.message, "No data available from provider yet");
+    }
+
+    fn dividend(amount: f64, currency: Option<&str>) -> DividendEvent {
+        DividendEvent {
+            amount,
+            date: 1_739_404_800,
+            currency: currency.map(str::to_string),
+        }
+    }
+
+    #[test]
+    fn test_dividend_in_quote_currency_converts_between_units_of_one_currency() {
+        // A London line Yahoo pays in pence, on an asset priced in pounds.
+        let gbp = dividend_in_quote_currency(dividend(7.9967, Some("GBp")), "GBP");
+        assert_eq!(gbp.amount, 0.079967);
+        assert_eq!(gbp.currency.as_deref(), Some("GBP"));
+        assert_eq!(gbp.date, 1_739_404_800);
+
+        let pence = dividend_in_quote_currency(dividend(0.25, Some("GBP")), "GBp");
+        assert_eq!(pence.amount, 25.0);
+        assert_eq!(pence.currency.as_deref(), Some("GBp"));
+
+        let rand = dividend_in_quote_currency(dividend(1250.0, Some("ZAc")), "ZAR");
+        assert_eq!(rand.amount, 12.5);
+        assert_eq!(rand.currency.as_deref(), Some("ZAR"));
+
+        let shekel = dividend_in_quote_currency(dividend(40.0, Some("ILA")), "ILS");
+        assert_eq!(shekel.amount, 0.4);
+
+        let dinar = dividend_in_quote_currency(dividend(15.0, Some("KWF")), "KWD");
+        assert_eq!(dinar.amount, 0.015);
+        assert_eq!(dinar.currency.as_deref(), Some("KWD"));
+    }
+
+    #[test]
+    fn test_dividend_in_quote_currency_keeps_what_it_cannot_convert() {
+        // Already in the asset's unit.
+        let same = dividend_in_quote_currency(dividend(7.9967, Some("GBp")), "GBp");
+        assert_eq!(same.amount, 7.9967);
+        assert_eq!(same.currency.as_deref(), Some("GBp"));
+
+        // GBX and GBp are both pence: relabelled, not scaled.
+        let alias = dividend_in_quote_currency(dividend(7.9967, Some("GBX")), "GBp");
+        assert_eq!(alias.amount, 7.9967);
+        assert_eq!(alias.currency.as_deref(), Some("GBp"));
+
+        // A US dollar dividend on a fund priced in pounds is not pence.
+        let usd = dividend_in_quote_currency(dividend(0.42, Some("USD")), "GBP");
+        assert_eq!(usd.amount, 0.42);
+        assert_eq!(usd.currency.as_deref(), Some("USD"));
+
+        // A provider that names no currency.
+        let unknown = dividend_in_quote_currency(dividend(0.42, None), "GBP");
+        assert_eq!(unknown.amount, 0.42);
+        assert_eq!(unknown.currency, None);
     }
 
     #[test]

@@ -28,10 +28,19 @@
   "error_loading_accounts": "Errore nel caricamento dei conti",
   "no_accounts_found": "Nessun conto trovato.",
   "add_first_account": "Aggiungi il tuo primo conto",
-  "list_view": "Vista elenco",
-  "group_view": "Vista raggruppata",
-  "switch_to_list_view": "Passa alla vista elenco",
-  "switch_to_group_view": "Passa alla vista raggruppata",
+  "accounts_view": {
+    "label": "Raggruppa e ordina i conti",
+    "group_by": "Raggruppa per",
+    "no_grouping": "Nessuno",
+    "custom_order": "Personalizzato",
+    "show_icons": "Mostra loghi e icone",
+    "reorder": "Riordina i conti…",
+    "reorder_title": "Riordina i conti",
+    "reorder_description": "Trascina i conti al loro posto o usa le frecce.",
+    "reorder_groups": "Riordina i gruppi…",
+    "reorder_groups_title": "Riordina i gruppi",
+    "reorder_groups_description": "Trascina i gruppi al loro posto o usa le frecce."
+  },
   "saving_goals": "Obiettivi di risparmio",
   "could_not_load_goals": "Impossibile caricare i dati degli obiettivi di risparmio.",
   "please_try_again_later": "Riprova più tardi.",
@@ -65,6 +74,7 @@
     "more_goals_many": "+{{count}} altri obiettivi",
     "more_goals_other": "+{{count}} altri obiettivi",
     "time_no_deadline": "Nessuna scadenza",
+    "of_target": "di {{amount}}",
     "time_due": "Scadenza"
   },
   "tabs": {

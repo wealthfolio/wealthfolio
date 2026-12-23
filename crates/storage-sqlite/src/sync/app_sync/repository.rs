@@ -39,7 +39,9 @@ use super::model::{
     SyncOutboxEventDB, SyncTableStateDB,
 };
 use super::outbox_models::{is_syncable_app_preference_key, is_syncable_spending_setting_key};
-use wealthfolio_core::settings::{GAIN_COLORS_KEY, INSIGHTS_OVERVIEW_LAYOUT_KEY};
+use wealthfolio_core::settings::{
+    ACCOUNT_GROUP_ORDER_KEY, ACCOUNT_ORDER_KEY, GAIN_COLORS_KEY, INSIGHTS_OVERVIEW_LAYOUT_KEY,
+};
 
 fn enum_to_db<T: serde::Serialize>(value: &T) -> Result<String> {
     Ok(serde_json::to_string(value)?.trim_matches('"').to_string())
@@ -194,7 +196,7 @@ impl SyncRowFilter {
                 )"
             }
             Self::SyncableSettings => {
-                static FILTER: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| format!("setting_key IN ('spending.enabled', 'spending.account_ids', 'spending.excluded_category_ids', '{}', '{}', '{}')", INSIGHTS_OVERVIEW_LAYOUT_KEY, GAIN_COLORS_KEY, wealthfolio_spending::category_merge::SETTING_KEY_CATEGORY_MERGES));
+                static FILTER: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| format!("setting_key IN ('spending.enabled', 'spending.account_ids', 'spending.excluded_category_ids', '{}', '{}', '{}', '{}', '{}')", INSIGHTS_OVERVIEW_LAYOUT_KEY, GAIN_COLORS_KEY, ACCOUNT_ORDER_KEY, ACCOUNT_GROUP_ORDER_KEY, wealthfolio_spending::category_merge::SETTING_KEY_CATEGORY_MERGES));
                 FILTER.as_str()
             },
             Self::UserTaxonomies => "is_system = 0",
@@ -10531,6 +10533,52 @@ mod tests {
         );
     }
 
+    /// The link is cleared when a paired device deletes the institution.
+    #[tokio::test]
+    async fn replay_of_a_deleted_institution_keeps_its_accounts() {
+        let (pool, writer, _dir) = setup_db();
+        {
+            let mut conn = get_connection(&pool).expect("conn");
+            diesel::sql_query(
+                "INSERT INTO platforms (id, name, url, kind) VALUES ('bank', 'Bank', '', 'INSTITUTION')",
+            )
+            .execute(&mut conn)
+            .expect("platform");
+        }
+        let repo = AppSyncRepository::new(pool.clone(), writer);
+        repo.apply_remote_event_lww(
+            SyncEntity::Account,
+            "acc-bank".to_string(),
+            SyncOperation::Create,
+            "evt-account-bank".to_string(),
+            "2026-11-29T00:00:00Z".to_string(),
+            1,
+            account_payload_with_platform("acc-bank", "bank"),
+        )
+        .await
+        .expect("apply account");
+        assert_eq!(
+            stored_platform_id(&pool, "acc-bank").as_deref(),
+            Some("bank")
+        );
+
+        let applied = repo
+            .apply_remote_events_lww_batch(vec![(
+                SyncEntity::Platform,
+                "bank".to_string(),
+                SyncOperation::Delete,
+                "evt-platform-bank-delete".to_string(),
+                "2026-11-29T00:00:01Z".to_string(),
+                2,
+                serde_json::json!({ "id": "bank" }),
+            )])
+            .await
+            .expect("apply delete");
+        assert_eq!(applied, 1);
+        assert_eq!(count_platform_rows(&pool, "bank"), 0);
+        assert_eq!(stored_platform_id(&pool, "acc-bank"), None);
+    }
+
     /// The link is kept when this device has the institution.
     #[tokio::test]
     async fn replay_keeps_the_link_to_an_institution_this_device_has() {
@@ -11490,6 +11538,14 @@ mod tests {
                     app_settings::setting_value.eq("red-up"),
                 ),
                 (
+                    app_settings::setting_key.eq(ACCOUNT_ORDER_KEY),
+                    app_settings::setting_value.eq(r#"["b","a"]"#),
+                ),
+                (
+                    app_settings::setting_key.eq(ACCOUNT_GROUP_ORDER_KEY),
+                    app_settings::setting_value.eq(r#"["grp:Retirement"]"#),
+                ),
+                (
                     app_settings::setting_key.eq("theme"),
                     app_settings::setting_value.eq("dark"),
                 ),
@@ -11512,7 +11568,7 @@ mod tests {
         let settings_count: CountRow = diesel::sql_query("SELECT COUNT(*) AS c FROM app_settings")
             .get_result(&mut exported_conn)
             .expect("count settings");
-        assert_eq!(settings_count.c, 5);
+        assert_eq!(settings_count.c, 7);
 
         let theme_count: CountRow =
             diesel::sql_query("SELECT COUNT(*) AS c FROM app_settings WHERE setting_key = 'theme'")
@@ -11537,6 +11593,16 @@ mod tests {
             .set(app_settings::setting_value.eq("green-up"))
             .execute(&mut conn)
             .unwrap();
+        diesel::update(app_settings::table.filter(app_settings::setting_key.eq(ACCOUNT_ORDER_KEY)))
+            .set(app_settings::setting_value.eq("[]"))
+            .execute(&mut conn)
+            .unwrap();
+        diesel::update(
+            app_settings::table.filter(app_settings::setting_key.eq(ACCOUNT_GROUP_ORDER_KEY)),
+        )
+        .set(app_settings::setting_value.eq("[]"))
+        .execute(&mut conn)
+        .unwrap();
         repo.restore_snapshot_tables_from_file(
             exported_path.to_string_lossy().to_string(),
             vec!["app_settings".to_string()],
@@ -11558,6 +11624,18 @@ mod tests {
             .first(&mut conn)
             .unwrap();
         assert_eq!(gain_colors, "red-up");
+        let account_order: String = app_settings::table
+            .filter(app_settings::setting_key.eq(ACCOUNT_ORDER_KEY))
+            .select(app_settings::setting_value)
+            .first(&mut conn)
+            .unwrap();
+        assert_eq!(account_order, r#"["b","a"]"#);
+        let account_group_order: String = app_settings::table
+            .filter(app_settings::setting_key.eq(ACCOUNT_GROUP_ORDER_KEY))
+            .select(app_settings::setting_value)
+            .first(&mut conn)
+            .unwrap();
+        assert_eq!(account_group_order, r#"["grp:Retirement"]"#);
         let excluded_categories: String = app_settings::table
             .filter(app_settings::setting_key.eq("spending.excluded_category_ids"))
             .select(app_settings::setting_value)

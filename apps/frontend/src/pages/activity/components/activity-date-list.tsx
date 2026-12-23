@@ -220,9 +220,12 @@ function ActivityDateListItem({
     !isSplitActivity(activity.activityType) &&
     !isFeeActivity(activity.activityType) &&
     activity.quantity
-      ? `${activity.quantity} ${isOptionActivity ? t("activity:date_list.contracts") : t("activity:date_list.shares")}`
+      ? t(isOptionActivity ? "activity:date_list.contracts" : "activity:date_list.shares", {
+          count: Number(activity.quantity),
+          quantity: activity.quantity,
+        })
       : null;
-  const activityFilterUrl = buildActivityFilterUrl(activity);
+  const activityFilterUrl = buildActivityFilterUrl(activity, appTimezone);
 
   const content = (
     <>

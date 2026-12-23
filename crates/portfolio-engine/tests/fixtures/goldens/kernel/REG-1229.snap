@@ -101,7 +101,7 @@ baseline:
             realized_pnl: "0"
             residual: "0"
             taxes: "0"
-            unrealized_pnl_change: "0"
+            unrealized_pnl_change: "20"
           basis_status: notApplicable
           is_holdings_mode: false
           is_mixed_tracking_mode: false
@@ -133,7 +133,7 @@ baseline:
             trough_date: ~
             volatility: ~
           summary:
-            amount: "100"
+            amount: "120"
             amount_status: complete
             basis: marketValue
             basis_status: notApplicable
@@ -292,7 +292,7 @@ baseline:
         realized_pnl: "0"
         residual: "0"
         taxes: "0"
-        unrealized_pnl_change: "0"
+        unrealized_pnl_change: "20"
       basis_status: notApplicable
       is_holdings_mode: false
       is_mixed_tracking_mode: false
@@ -324,7 +324,7 @@ baseline:
         trough_date: ~
         volatility: ~
       summary:
-        amount: "100"
+        amount: "120"
         amount_status: complete
         basis: marketValue
         basis_status: notApplicable

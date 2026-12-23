@@ -7,22 +7,24 @@ import type {
   AccountValuation,
   CurrentAccountValuation,
   PerformanceResult,
+  PerformanceSummaryMap,
   PerformanceSummaryScope,
   Settings,
   TrackingMode,
 } from "@/lib/types";
 import { AccountType } from "@/lib/types";
-import { keepPreviousData, useQuery } from "@tanstack/react-query";
-import { render, screen, within } from "@testing-library/react";
+import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { useState } from "react";
 import { MemoryRouter } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { AccountsSummary } from "./accounts-summary";
 
 vi.mock("@/adapters", () => ({
   calculatePerformanceSummaries: vi.fn(),
-  performanceSummaryScopeKey: (accountIds: string[]) =>
-    `accounts:${[...new Set(accountIds)].sort().join(",")}`,
+  performanceSummaryScopeKey: (accountIds: string[], reportingCurrency?: "account") =>
+    `accounts:${[...new Set(accountIds)].sort().join(",")}${reportingCurrency ? "|account" : ""}`,
 }));
 
 vi.mock("@/hooks/use-accounts", () => ({
@@ -33,6 +35,46 @@ vi.mock("@/hooks/use-current-account-valuations", () => ({
   useCurrentAccountValuations: vi.fn(),
 }));
 
+const mockInstitutionNames = vi.hoisted(() => new Map<string, string>());
+const mockBrokerLogos = vi.hoisted(() => new Map<string, string>());
+vi.mock("@/hooks/use-institutions", () => ({
+  useInstitutionNames: () => ({ names: mockInstitutionNames, isLoading: false }),
+  useBrokerLogos: ({ enabled }: { enabled: boolean }) => (enabled ? mockBrokerLogos : new Map()),
+}));
+
+vi.mock("@/hooks/use-name-comparator", () => ({
+  useNameComparator: () => (a: string, b: string) => a.localeCompare(b),
+}));
+
+// The dialog has its own test.
+vi.mock("./account-order-dialog", () => ({
+  AccountOrderDialog: ({
+    accounts,
+    onSave,
+  }: {
+    accounts: Account[];
+    onSave: (ids: string[]) => Promise<void>;
+  }) => (
+    <button onClick={() => void onSave(accounts.map(({ id }) => id).reverse())}>
+      {`reorder:${accounts.map(({ name }) => name).join(",")}`}
+    </button>
+  ),
+  OrderDialog: ({
+    items,
+    onSave,
+  }: {
+    items: { id: string; name: string; icon: React.ReactNode }[];
+    onSave: (ids: string[]) => Promise<void>;
+  }) => (
+    <button onClick={() => void onSave(items.map(({ id }) => id).reverse())}>
+      {`reorder-groups:${items.map(({ name }) => name).join(",")}`}
+      {items.map(({ id, icon }) => (
+        <span key={id}>{icon}</span>
+      ))}
+    </button>
+  ),
+}));
+
 vi.mock("@/lib/settings-provider", () => ({
   useSettingsContext: vi.fn(),
 }));
@@ -40,9 +82,20 @@ vi.mock("@/lib/settings-provider", () => ({
 vi.mock("@tanstack/react-query", () => ({
   keepPreviousData: Symbol("keepPreviousData"),
   useQuery: vi.fn(),
+  useQueryClient: vi.fn(),
 }));
 
 vi.mock("@wealthfolio/ui", () => ({
+  usePersistentState: (key: string, initial: unknown) => {
+    const [value, setValue] = useState(() => JSON.parse(localStorage.getItem(key) ?? "null"));
+    return [
+      value ?? initial,
+      (next: unknown) => {
+        localStorage.setItem(key, JSON.stringify(next));
+        setValue(next);
+      },
+    ];
+  },
   PrivacyAmount: ({ value, currency }: { value: number; currency: string }) => (
     <span>{`value:${currency}:${value}`}</span>
   ),
@@ -71,10 +124,26 @@ vi.mock("@wealthfolio/ui/components/ui/icons", () => ({
   Icons: {
     ChevronDown: () => <span>chevron-down</span>,
     ChevronRight: () => <span>chevron-right</span>,
-    ListCollapse: () => <span>list-collapse</span>,
-    Group: () => <span>group</span>,
+    ListFilter: () => <span>list-filter</span>,
+    WalletCards: () => <span>group-icon</span>,
+    Banknote: () => <span>dollar</span>,
+    CreditCard: () => <span>credit-card</span>,
+    Bitcoin: () => <span>bitcoin</span>,
+    Wallet: () => <span>wallet</span>,
     AlertTriangle: () => <span>alert-triangle</span>,
   },
+}));
+
+vi.mock("@wealthfolio/ui/components/ui/popover", () => ({
+  Popover: ({ children }: { children: React.ReactNode }) => <>{children}</>,
+  PopoverTrigger: () => null,
+  PopoverContent: ({ children }: { children: React.ReactNode }) => <>{children}</>,
+}));
+
+vi.mock("@/components/institution-logo", () => ({
+  InstitutionLogo: ({ institution }: { institution: { id: string; logoUrl?: string } }) => (
+    <span>{`logo:${institution.id}${institution.logoUrl ? `:${institution.logoUrl}` : ""}`}</span>
+  ),
 }));
 
 vi.mock("@wealthfolio/ui/components/ui/separator", () => ({
@@ -96,6 +165,7 @@ const mockUseAccounts = vi.mocked(useAccounts);
 const mockUseCurrentAccountValuations = vi.mocked(useCurrentAccountValuations);
 const mockUseSettingsContext = vi.mocked(useSettingsContext);
 const mockUseQuery = vi.mocked(useQuery);
+const mockUpdateSettings = vi.fn().mockResolvedValue(undefined);
 
 const mockSettings: Settings = {
   theme: "light",
@@ -261,7 +331,11 @@ function renderAccountsSummary({
   performanceByAccountId = {},
   performanceByScopeKey = {},
   isPerformanceLoading = false,
+  accountOrder,
+  accountGroupOrder,
 }: {
+  accountOrder?: string[];
+  accountGroupOrder?: string[];
   accountIds?: string[];
   accounts: Account[];
   valuations: AccountValuation[];
@@ -271,14 +345,12 @@ function renderAccountsSummary({
   isPerformanceLoading?: boolean;
 }) {
   mockUseSettingsContext.mockReturnValue({
-    settings: mockSettings,
+    settings: { ...mockSettings, accountOrder, accountGroupOrder },
     isLoading: false,
     isError: false,
     updateBaseCurrency: vi.fn(),
-    updateSettings: vi.fn(),
+    updateSettings: mockUpdateSettings,
     refetch: vi.fn(),
-    accountsGrouped: true,
-    setAccountsGrouped: vi.fn(),
   } as unknown as ReturnType<typeof useSettingsContext>);
 
   mockUseAccounts.mockReturnValue({
@@ -318,8 +390,11 @@ function renderAccountsSummary({
       pnl: null,
       returnValue: null,
     };
-    performanceSummaries[`accounts:${account.id}`] = createPerformanceResult({
-      scope: { id: `accounts:${account.id}`, currency: "USD" },
+    // A foreign account's own scope reports in its own currency.
+    const ownCurrency = account.currency !== mockSettings.baseCurrency;
+    const key = `accounts:${account.id}${ownCurrency ? "|account" : ""}`;
+    performanceSummaries[key] = createPerformanceResult({
+      scope: { id: key, currency: ownCurrency ? account.currency : mockSettings.baseCurrency },
       pnl: performance.pnl,
       returnValue: performance.returnValue,
       dataQuality: performance.dataQuality,
@@ -379,6 +454,220 @@ function getLastPerformanceQueryPlaceholderData(): unknown {
 describe("AccountsSummary", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    localStorage.clear();
+    mockInstitutionNames.clear();
+    mockBrokerLogos.clear();
+  });
+
+  describe("view menu", () => {
+    const rowNames = () =>
+      screen.getAllByRole("heading", { level: 3 }).map((heading) => heading.textContent);
+    const option = (name: string) => screen.getByRole("button", { name });
+    const sortOption = (title: string, name: string) =>
+      within(screen.getByRole("group", { name: title })).getByRole("button", { name });
+    const view = (props: Partial<Parameters<typeof renderAccountsSummary>[0]> = {}) =>
+      renderAccountsSummary({
+        accounts: [
+          createAccount({ id: "ira", name: "IRA", group: "Retirement", platformId: "bank-a" }),
+          createAccount({ id: "cash", name: "Cash", platformId: "bank-a" }),
+          createAccount({ id: "roth", name: "Roth", group: "Retirement", platformId: "bank-b" }),
+          createAccount({ id: "wallet", name: "Wallet" }),
+        ],
+        valuations: [
+          createValuation({ accountId: "ira", totalValue: 100 }),
+          createValuation({ accountId: "cash", totalValue: 300 }),
+          createValuation({ accountId: "roth", totalValue: 50 }),
+          createValuation({ accountId: "wallet", totalValue: 400 }),
+        ],
+        ...props,
+      });
+
+    it("groups by institution, keeps accounts without one on their own, and remembers it", async () => {
+      const user = userEvent.setup();
+      mockInstitutionNames.set("bank-a", "Alpha Bank").set("bank-b", "Beta Bank");
+      const { unmount } = view();
+      expect(rowNames()).toEqual(["Retirement", "Wallet", "Cash"]);
+      expect(option("Account group")).toHaveAttribute("aria-pressed", "true");
+
+      await user.click(option("Institution"));
+      expect(rowNames()).toEqual(["Alpha Bank", "Beta Bank", "Wallet"]);
+      expect(screen.getByText("logo:bank-a")).toBeInTheDocument();
+      expect(getLastPerformanceScopes()).toEqual([
+        { accountIds: ["ira", "cash"] },
+        { accountIds: ["roth"] },
+        { accountIds: ["wallet"] },
+      ]);
+
+      unmount();
+      view();
+      expect(rowNames()).toEqual(["Alpha Bank", "Beta Bank", "Wallet"]);
+    });
+
+    it("gives accounts and institution groups their broker's logo", async () => {
+      vi.stubGlobal(
+        "Image",
+        class {
+          onload?: () => void;
+          set src(_value: string) {
+            queueMicrotask(() => this.onload?.());
+          }
+        },
+      );
+      try {
+        const user = userEvent.setup();
+        mockBrokerLogos.set("bank-a", "https://logos.test/a.png");
+        const { container } = view();
+        const logos = () =>
+          [...container.querySelectorAll("img")].map((image) => image.getAttribute("src"));
+        // Cash; the group has its own icon, and Wallet has no institution.
+        await waitFor(() => expect(logos()).toEqual(["https://logos.test/a.png"]));
+
+        await user.click(option("Institution"));
+        expect(screen.getByText("logo:bank-a:https://logos.test/a.png")).toBeInTheDocument();
+        expect(screen.getByText("logo:bank-b")).toBeInTheDocument();
+      } finally {
+        vi.unstubAllGlobals();
+      }
+    });
+
+    it("opens a group from the keyboard", async () => {
+      const user = userEvent.setup();
+      view();
+      const group = screen.getByRole("button", { name: "Retirement" });
+      expect(group).toHaveAttribute("aria-expanded", "false");
+      group.focus();
+      await user.keyboard("{Enter}");
+      expect(group).toHaveAttribute("aria-expanded", "true");
+      expect(rowNames()).toEqual(["Retirement", "IRA", "Roth", "Wallet", "Cash"]);
+    });
+
+    it("lists every account when nothing groups them", async () => {
+      const user = userEvent.setup();
+      view();
+      await user.click(option("None"));
+      expect(rowNames()).toEqual(["Wallet", "Cash", "IRA", "Roth"]);
+    });
+
+    it("sorts groups and accounts each by their own choice, groups first", async () => {
+      const user = userEvent.setup();
+      mockInstitutionNames.set("bank-a", "Zeta Bank").set("bank-b", "Beta Bank");
+      view();
+      expect(rowNames()).toEqual(["Retirement", "Wallet", "Cash"]);
+      await user.click(option("None"));
+      await user.click(sortOption("Sort by", "Name"));
+      expect(rowNames()).toEqual(["Cash", "IRA", "Roth", "Wallet"]);
+
+      await user.click(option("Account group"));
+      expect(rowNames()).toEqual(["Retirement", "Cash", "Wallet"]);
+      // Groups keep their own sort, by value until the user picks another.
+      await user.click(option("Institution"));
+      expect(rowNames()).toEqual(["Zeta Bank", "Beta Bank", "Wallet"]);
+      await user.click(sortOption("Sort by", "Name"));
+      expect(rowNames()).toEqual(["Beta Bank", "Zeta Bank", "Wallet"]);
+      await user.click(option("None"));
+      expect(rowNames()).toEqual(["Cash", "IRA", "Roth", "Wallet"]);
+    });
+
+    it("puts groups in the user's order, apart from the accounts' order", async () => {
+      const user = userEvent.setup();
+      mockInstitutionNames.set("bank-a", "Alpha Bank").set("bank-b", "Beta Bank");
+      view({
+        accountOrder: ["roth", "ira", "cash", "wallet"],
+        accountGroupOrder: ["inst:bank-b", "grp:Retirement", "inst:bank-a"],
+      });
+      await user.click(option("None"));
+      await user.click(sortOption("Sort by", "Custom"));
+      await user.click(option("Institution"));
+      // Groups still by value until the user picks their own order for them.
+      expect(rowNames()).toEqual(["Alpha Bank", "Beta Bank", "Wallet"]);
+      await user.click(sortOption("Sort by", "Custom"));
+      await user.click(screen.getByText("Alpha Bank"));
+      expect(rowNames()).toEqual(["Beta Bank", "Alpha Bank", "IRA", "Cash", "Wallet"]);
+
+      await user.click(option("Account group"));
+      await user.click(screen.getByText("Retirement"));
+      expect(rowNames()).toEqual(["Retirement", "Roth", "IRA", "Cash", "Wallet"]);
+    });
+
+    it("offers the groups' sort with two or more groups and the accounts' sort otherwise", async () => {
+      const user = userEvent.setup();
+      view();
+      // One account group: the accounts' sort is what changes the list.
+      expect(option("Reorder accounts…")).toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: "Reorder groups…" })).toBeNull();
+
+      await user.click(option("Institution"));
+      expect(option("Reorder groups…")).toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: "Reorder accounts…" })).toBeNull();
+      await user.click(sortOption("Sort by", "Name"));
+
+      await user.click(option("None"));
+      expect(option("Reorder accounts…")).toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: "Reorder groups…" })).toBeNull();
+      expect(sortOption("Sort by", "Total Value")).toHaveAttribute("aria-pressed", "true");
+    });
+
+    it("offers the accounts' sort when the grouping leaves every account on its own", async () => {
+      const user = userEvent.setup();
+      view({
+        accounts: [
+          createAccount({ id: "ira", name: "IRA" }),
+          createAccount({ id: "cash", name: "Cash" }),
+        ],
+      });
+      await user.click(option("Institution"));
+      expect(rowNames()).toEqual(["Cash", "IRA"]);
+      expect(option("Reorder accounts…")).toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: "Reorder groups…" })).toBeNull();
+    });
+
+    it("saves the order of the visible groups, keeps the others in place, and shows it", async () => {
+      const user = userEvent.setup();
+      mockInstitutionNames.set("bank-a", "Alpha Bank").set("bank-b", "Beta Bank");
+      view({
+        accountIds: ["cash", "roth"],
+        accountGroupOrder: ["grp:Retirement", "inst:bank-b", "inst:gone"],
+      });
+      await user.click(option("Institution"));
+      await user.click(option("Reorder groups…"));
+      // Saved ones first.
+      const dialog = screen.getByText(/^reorder-groups:/);
+      expect(dialog).toHaveTextContent("reorder-groups:Beta Bank,Alpha Bank");
+      expect(within(dialog).getByText("logo:bank-a")).toBeInTheDocument();
+
+      await user.click(dialog);
+      expect(mockUpdateSettings).toHaveBeenCalledWith({
+        accountGroupOrder: ["grp:Retirement", "inst:bank-a", "inst:gone", "inst:bank-b"],
+      });
+      expect(sortOption("Sort by", "Custom")).toHaveAttribute("aria-pressed", "true");
+      await user.click(option("None"));
+      expect(sortOption("Sort by", "Total Value")).toHaveAttribute("aria-pressed", "true");
+    });
+
+    it("hides the logos and icons when switched off, and remembers it", async () => {
+      const user = userEvent.setup();
+      const { unmount } = view();
+      expect(screen.getAllByText("group-icon")).not.toHaveLength(0);
+      await user.click(screen.getByRole("switch", { name: "Show logos and icons" }));
+      expect(screen.queryByText("group-icon")).toBeNull();
+      expect(screen.getByText("Retirement")).toBeInTheDocument();
+      unmount();
+      view();
+      expect(screen.queryByText("group-icon")).toBeNull();
+    });
+
+    it("saves a new order for every visible account, keeps hidden ones in place, and shows it", async () => {
+      const user = userEvent.setup();
+      view({ accountIds: ["cash"], accountOrder: ["hidden", "roth"] });
+      await user.click(option("None"));
+      await user.click(option("Reorder accounts…"));
+      await user.click(screen.getByText(/^reorder:/));
+      expect(screen.getByText("reorder:Roth,Wallet,Cash,IRA")).toBeInTheDocument();
+      expect(mockUpdateSettings).toHaveBeenCalledWith({
+        accountOrder: ["hidden", "ira", "cash", "wallet", "roth"],
+      });
+      expect(sortOption("Sort by", "Custom")).toHaveAttribute("aria-pressed", "true");
+    });
   });
 
   it("keeps a group total unavailable while retaining complete local balances", async () => {
@@ -692,9 +981,12 @@ describe("AccountsSummary", () => {
     expect(within(row as HTMLElement).getByText("ROI")).toBeInTheDocument();
   });
 
-  it("displays a foreign-currency account in its own currency, not the base currency", () => {
+  it("shows a foreign-currency account's own gain and return, as its page does", () => {
     renderAccountsSummary({
-      accounts: [createAccount({ id: "cad-account", name: "CAD Account", currency: "CAD" })],
+      accounts: [
+        createAccount({ id: "cad-account", name: "CAD Account", currency: "CAD" }),
+        createAccount({ id: "usd-account", name: "USD Account" }),
+      ],
       valuations: [
         createValuation({
           accountId: "cad-account",
@@ -704,27 +996,36 @@ describe("AccountsSummary", () => {
           totalValueBase: 120,
           fxRateToBase: 0.8,
         }),
+        createValuation({ accountId: "usd-account", totalValue: 200 }),
       ],
       performanceByAccountId: {
-        "cad-account": {
-          pnl: 10,
-          returnValue: 0.08,
-        },
+        "cad-account": { pnl: 10, returnValue: 0.08 },
+        "usd-account": { pnl: 5, returnValue: 0.03 },
       },
     });
 
+    // The foreign account asks for its own currency; the base one asks as before.
+    expect(getLastPerformanceScopes()).toEqual(
+      expect.arrayContaining([
+        { accountIds: ["cad-account"], reportingCurrency: "account" },
+        { accountIds: ["usd-account"] },
+      ]),
+    );
+
     const row = screen.getByText("CAD Account").closest("a");
     expect(row).not.toBeNull();
-    // Value is shown in the account's own currency (CAD), not the USD base currency.
+    // Value, gain and return are all the account's own, in CAD.
     expect(within(row as HTMLElement).getByText("value:CAD:150")).toBeInTheDocument();
     expect(within(row as HTMLElement).queryByText("value:USD:120")).not.toBeInTheDocument();
-    // Return percent is currency-agnostic and still shown.
+    expect(within(row as HTMLElement).getByText("gain-amount:CAD:true:10")).toBeInTheDocument();
     expect(within(row as HTMLElement).getByText("gain-percent:0.08")).toBeInTheDocument();
-    // P&L is returned in base currency and converted with the live CAD-to-USD rate.
-    expect(within(row as HTMLElement).getByText("gain-amount:CAD:true:12.5")).toBeInTheDocument();
+
+    const usdRow = screen.getByText("USD Account").closest("a");
+    expect(within(usdRow as HTMLElement).getByText("gain-amount:USD:true:5")).toBeInTheDocument();
+    expect(within(usdRow as HTMLElement).getByText("gain-percent:0.03")).toBeInTheDocument();
   });
 
-  it("does not label base-currency P&L as account-currency P&L when FX is unavailable", () => {
+  it("shows a foreign-currency account's own gain without today's rate", () => {
     renderAccountsSummary({
       accounts: [createAccount({ id: "cad-account", name: "CAD Account", currency: "CAD" })],
       valuations: [],
@@ -748,11 +1049,34 @@ describe("AccountsSummary", () => {
 
     const row = screen.getByText("CAD Account").closest("a");
     expect(row).not.toBeNull();
-    expect(within(row as HTMLElement).queryByText(/^gain-amount:/)).not.toBeInTheDocument();
+    expect(within(row as HTMLElement).getByText("gain-amount:CAD:true:10")).toBeInTheDocument();
     expect(within(row as HTMLElement).getByText("gain-percent:0.08")).toBeInTheDocument();
   });
 
-  it("keeps bad-data warnings for foreign-currency accounts when only base P&L is available", () => {
+  it("asks a foreign account's group in the base currency and the account in its own", async () => {
+    const user = userEvent.setup();
+
+    renderAccountsSummary({
+      accounts: [
+        createAccount({ id: "cad-account", name: "CAD Account", currency: "CAD", group: "Mixed" }),
+        createAccount({ id: "usd-account", name: "USD Account", group: "Mixed" }),
+      ],
+      valuations: [
+        createValuation({ accountId: "cad-account", accountCurrency: "CAD", totalValue: 150 }),
+        createValuation({ accountId: "usd-account", totalValue: 200 }),
+      ],
+    });
+
+    await user.click(screen.getByText("Mixed"));
+
+    expect(getLastPerformanceScopes()).toEqual([
+      { accountIds: ["cad-account", "usd-account"] },
+      { accountIds: ["cad-account"], reportingCurrency: "account" },
+      { accountIds: ["usd-account"] },
+    ]);
+  });
+
+  it("keeps bad-data warnings for foreign-currency accounts without a return", () => {
     renderAccountsSummary({
       accounts: [createAccount({ id: "cad-account", name: "CAD Account", currency: "CAD" })],
       valuations: [
@@ -781,6 +1105,69 @@ describe("AccountsSummary", () => {
         "Return % unavailable - activity history may be inconsistent.",
       ),
     ).toBeInTheDocument();
+  });
+
+  it("keeps a foreign account's last figure while it waits for a recalculation", async () => {
+    const pendingReturns = {
+      twr: { unavailableReasonCode: "ACCOUNT_PERFORMANCE_PENDING" },
+      moneyWeighted: { unavailableReasonCode: "ACCOUNT_PERFORMANCE_PENDING" },
+      returnOnCost: { unavailableReasonCode: "ACCOUNT_PERFORMANCE_PENDING" },
+    };
+    // What the cache held for the same request before this read.
+    const last = createPerformanceResult({ pnl: 10, returnValue: 0.08 });
+    const usdBefore = createPerformanceResult({ pnl: 4, returnValue: 0.02 });
+    vi.mocked(useQueryClient).mockReturnValue({
+      getQueryData: vi.fn(() => ({
+        "accounts:cad-account|account": last,
+        "accounts:usd-account": usdBefore,
+      })),
+    } as unknown as ReturnType<typeof useQueryClient>);
+    renderAccountsSummary({
+      accounts: [
+        createAccount({ id: "cad-account", name: "CAD Account", currency: "CAD" }),
+        createAccount({ id: "usd-account", name: "USD Account" }),
+      ],
+      valuations: [
+        createValuation({
+          accountId: "cad-account",
+          accountCurrency: "CAD",
+          baseCurrency: "USD",
+          totalValue: 150,
+          totalValueBase: 120,
+        }),
+        createValuation({ accountId: "usd-account", totalValue: 200 }),
+      ],
+      performanceByAccountId: {
+        "cad-account": { pnl: null, returnValue: null, returns: pendingReturns },
+        "usd-account": { pnl: 5, returnValue: 0.03 },
+      },
+    });
+
+    // With no earlier figure, the card waits as it does while loading.
+    const row = screen.getByText("CAD Account").closest("a") as HTMLElement;
+    expect(within(row).getByTestId("account-summary-performance-placeholder")).toBeInTheDocument();
+    expect(within(row).queryByText(/^gain-amount:/)).not.toBeInTheDocument();
+
+    // A read in flight when the recalculation ends is read again, as on the account page.
+    const options = mockUseQuery.mock.calls.at(-1)?.[0] as unknown as {
+      queryFn: (context: { queryKey: unknown[] }) => Promise<PerformanceSummaryMap>;
+      queryKey: unknown[];
+      meta?: Record<string, unknown>;
+      staleTime: unknown;
+    };
+    expect(options.meta).toEqual({ accountPerformance: true });
+
+    // A later read for the same request keeps the figure it had.
+    const next = await options.queryFn({ queryKey: options.queryKey });
+    expect(next["accounts:cad-account|account"]).toBe(last);
+    // Scopes that are not waiting take the new figures.
+    expect(next["accounts:usd-account"].summary?.amount).toBe(5);
+
+    // A read still waiting is never fresh, so a later visit reads it again.
+    const staleTime = options.staleTime as (query: { state: { data: unknown } }) => number;
+    const waiting = createPerformanceResult({ returns: pendingReturns });
+    expect(staleTime({ state: { data: { "accounts:cad-account|account": waiting } } })).toBe(0);
+    expect(staleTime({ state: { data: next } })).toBe(30 * 1000);
   });
 
   it("keeps the group header behavior unchanged when grouped totals have zero gain", async () => {

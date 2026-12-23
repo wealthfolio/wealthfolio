@@ -101,29 +101,29 @@ baseline:
             realized_pnl: "0"
             residual: "0"
             taxes: "0"
-            unrealized_pnl_change: "0"
+            unrealized_pnl_change: "260"
           basis_status: notApplicable
           is_holdings_mode: false
           is_mixed_tracking_mode: false
           method: timeWeighted
           period_end: 2025-01-06
           period_start: 2025-01-02
-          quality: partial
+          quality: ok
           returns:
             money_weighted:
               annualized: ~
-              period: "0.78207658"
+              period: "0.26"
               series:
                 - date: 2025-01-02
                   value: "0"
                 - date: 2025-01-03
                   value: "0.26"
                 - date: 2025-01-04
-                  value: "0.41434649"
+                  value: "0.26"
                 - date: 2025-01-05
-                  value: "0.5876"
+                  value: "0.26"
                 - date: 2025-01-06
-                  value: "0.78207658"
+                  value: "0.26"
               unavailable_reason: ~
             return_on_cost:
               annualized: ~
@@ -153,11 +153,11 @@ baseline:
             trough_date: 2025-01-03
             volatility: ~
           summary:
-            amount: "0"
+            amount: "260"
             amount_status: complete
             basis: marketValue
             basis_status: notApplicable
-            quality: partial
+            quality: ok
       tracking_mode: TRANSACTIONS
       valuations:
         - basis_status: complete
@@ -310,7 +310,7 @@ baseline:
       performance:
         all_time:
           attribution:
-            contributions: "1000"
+            contributions: "1260"
             distributions: "0"
             fees: "0"
             fx_effect: "0"
@@ -318,7 +318,7 @@ baseline:
             realized_pnl: "0"
             residual: "0"
             taxes: "0"
-            unrealized_pnl_change: "320"
+            unrealized_pnl_change: "60"
           basis_status: notApplicable
           is_holdings_mode: false
           is_mixed_tracking_mode: false
@@ -366,7 +366,7 @@ baseline:
             trough_date: 2025-01-04
             volatility: "0.51330363"
           summary:
-            amount: "320"
+            amount: "60"
             amount_status: complete
             basis: marketValue
             basis_status: notApplicable

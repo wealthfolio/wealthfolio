@@ -75,6 +75,8 @@ export function usePullToRefresh({
       if (!touch) return;
 
       const target = e.currentTarget as HTMLElement;
+      // React also sends the page the touches of the sheets and menus it renders elsewhere.
+      if (!target.contains(e.target as Node)) return;
 
       containerRef.current = target;
       const touchY = touch.clientY;

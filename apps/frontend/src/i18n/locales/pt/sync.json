@@ -70,7 +70,7 @@
   "orphaned": {
     "restoreTitle": "Use este dispositivo para restaurar a sincronização",
     "restoreDescription": "Nenhum outro dispositivo conectado está disponível. Reiniciaremos a sincronização usando os dados que já estão neste dispositivo.",
-    "confirmDescription": "Reiniciaremos a sincronização usando os dados que já estão neste dispositivo.",
+    "confirmDescription": "Reiniciaremos a sincronização usando os dados já presentes neste dispositivo. Seus backups salvos são mantidos, mas dispositivos sem acesso ao backup podem precisar do seu código de recuperação.",
     "restarting": "Reiniciando..."
   },
   "untrusted": {
@@ -114,7 +114,7 @@
   },
   "reinit": {
     "title": "Configurar a sincronização novamente a partir deste dispositivo?",
-    "description": "Manteremos os dados deste dispositivo e os usaremos para reiniciar a sincronização. Outros dispositivos conectados podem precisar se conectar novamente.",
+    "description": "Reiniciaremos a sincronização usando os dados deste dispositivo. Outros dispositivos precisarão ser vinculados novamente. Seus backups salvos são mantidos, mas dispositivos sem acesso ao backup podem precisar do seu código de recuperação.",
     "notNow": "Agora não",
     "continue": "Continuar"
   },
@@ -134,7 +134,7 @@
   "unpairDialog": {
     "titleLast": "Desemparelhar seu último dispositivo?",
     "title": "Desemparelhar dispositivo?",
-    "descriptionLast": "Este é seu único dispositivo conectado. Você precisará conectar um dispositivo novamente para continuar sincronizando seus dados.",
+    "descriptionLast": "Este é o seu único dispositivo conectado. Desvincular redefine a sincronização da sua conta e limpa o acesso confiável aos backups na nuvem (seus dados locais e backups salvos são mantidos). Você precisará configurar a sincronização novamente para continuar.",
     "description": "Isso removerá \"{{name}}\" da sua conta. O dispositivo precisará se conectar novamente para sincronizar dados.",
     "unpairing": "Desemparelhando...",
     "unpair": "Desemparelhar"
@@ -354,10 +354,7 @@
   },
   "troubleshooting": {
     "heading": "Se a sincronização não puder ser corrigida",
-    "description": "Use estas opções se o suporte pedir um relatório ou se você precisar reiniciar a sincronização do zero.",
-    "uploadFreshCopy": "Enviar nova cópia",
-    "resetSync": "Redefinir sincronização nesta conta",
-    "resetConfirmTitle": "Redefinir a sincronização nesta conta?",
-    "resetConfirmDescription": "Isso desconecta todos os dispositivos da sincronização para recomeçar. Seus dados locais neste dispositivo não serão excluídos."
+    "description": "Use estas opções se o suporte pedir um relatório ou se outro dispositivo precisar de um novo snapshot.",
+    "uploadFreshCopy": "Enviar nova cópia"
   }
 }

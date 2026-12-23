@@ -1,5 +1,12 @@
 import { beforeEach, expect, it, vi } from "vitest";
-import { calculatePerformanceSummary, getAssetHoldings, getAssetHoldingsScope } from "./portfolio";
+import {
+  calculatePerformanceSummary,
+  getAccountBalances,
+  getAssetHoldings,
+  getAssetHoldingsScope,
+  getHistoricalValuations,
+  getLatestValuations,
+} from "./portfolio";
 
 const mocks = vi.hoisted(() => ({ invoke: vi.fn(), logger: { error: vi.fn() } }));
 vi.mock("./platform", () => ({ invoke: mocks.invoke, logger: mocks.logger }));
@@ -56,4 +63,21 @@ it("rejects a performance summary without a scope and keeps its values out of th
   );
   expect(mocks.logger.error).toHaveBeenCalledOnce();
   expect(String(mocks.logger.error.mock.calls[0][0])).not.toContain("98765.43");
+});
+
+it("reads credit card balances only where a caller asks for them", async () => {
+  mocks.invoke.mockResolvedValue([]);
+  await getLatestValuations(["card"]);
+  expect(mocks.invoke).toHaveBeenLastCalledWith("get_latest_valuations", { accountIds: ["card"] });
+  await getAccountBalances(["card"]);
+  expect(mocks.invoke).toHaveBeenLastCalledWith("get_latest_valuations", {
+    accountIds: ["card"],
+    includeLiabilities: true,
+  });
+
+  const filter = { type: "account" as const, accountId: "card" };
+  await getHistoricalValuations(filter);
+  expect(mocks.invoke.mock.lastCall?.[1]).toEqual({ filter });
+  await getHistoricalValuations(filter, undefined, undefined, { includeLiabilities: true });
+  expect(mocks.invoke.mock.lastCall?.[1]).toEqual({ filter, includeLiabilities: true });
 });

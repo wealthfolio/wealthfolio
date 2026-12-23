@@ -115,15 +115,18 @@ fn an_excluded_day_does_not_change_the_annualisation_around_it() {
         let currency = Currency::parse("CAD").unwrap();
         performance_core(
             history,
-            false,
-            None,
-            Baseline::Inception,
-            Opening::Contribution,
-            false,
-            MeasureProfile::Full,
-            true,
-            &currency,
-            RiskFreeRate::Zero,
+            &period_flows(history),
+            PerformanceOptions {
+                holdings: false,
+                window_start: None,
+                baseline: Baseline::Inception,
+                opening: Opening::Contribution,
+                include_series: false,
+                profile: MeasureProfile::Full,
+                account_is_base: true,
+                currency: &currency,
+                risk_free: RiskFreeRate::Zero,
+            },
         )
         .risk
         .volatility
@@ -194,15 +197,18 @@ fn measured_from(
     };
     performance_core(
         history,
-        false,
-        None,
-        baseline,
-        opening,
-        true,
-        profile,
-        true,
-        &currency,
-        RiskFreeRate::Zero,
+        &period_flows(history),
+        PerformanceOptions {
+            holdings: false,
+            window_start: None,
+            baseline,
+            opening,
+            include_series: true,
+            profile,
+            account_is_base: true,
+            currency: &currency,
+            risk_free: RiskFreeRate::Zero,
+        },
     )
 }
 
@@ -618,6 +624,7 @@ fn cash(
         opening_capital: capital,
         opening_outflow: Decimal::ZERO,
         invested_before_opening: false,
+        idle_days: vec![],
         flows: flows
             .iter()
             .map(|(date, inflow, outflow)| (date.parse().unwrap(), *inflow, *outflow))
@@ -756,6 +763,7 @@ fn a_replay_counts_the_first_days_money_in_and_out_apart() {
         opening_capital: money_in,
         opening_outflow: money_out,
         invested_before_opening: true,
+        idle_days: vec![],
         flows: vec![],
     };
     // 1000 buys 10 units at 100; 800 sells 7.27 at 110, leaving 300,
@@ -876,6 +884,7 @@ fn a_replay_matches_an_account_holding_the_benchmark_across_weekends() {
             opening_capital: dec!(1000),
             opening_outflow: Decimal::ZERO,
             invested_before_opening: true,
+            idle_days: vec![],
             flows: vec![(monday_deposit, dec!(10000), Decimal::ZERO)],
         },
         RiskFreeRate::Zero,
@@ -974,6 +983,7 @@ fn a_replay_requires_more_than_one_day() {
         opening_capital: dec!(1000),
         opening_outflow: Decimal::ZERO,
         invested_before_opening: true,
+        idle_days: vec![],
         flows: vec![],
     };
     let result = measure_price_series_replayed(
@@ -1032,19 +1042,7 @@ fn a_holdings_window_ending_unvalued_has_no_time_weighted_return() {
         dated("2026-01-03", dec!(300), z, z),
     ];
     history[2].value_status = ValueStatus::Unavailable;
-    let currency = Currency::parse("USD").unwrap();
-    let result = performance_core(
-        &history,
-        true,
-        Some("2026-01-01".parse().unwrap()),
-        Baseline::PeriodStart,
-        Opening::Close,
-        true,
-        MeasureProfile::Full,
-        true,
-        &currency,
-        RiskFreeRate::Zero,
-    );
+    let result = holdings_measured(&history, Some("2026-01-01"));
     let twr = &result.returns.twr;
     assert_eq!(twr.period, None);
     assert!(twr.series.is_empty());
@@ -1114,9 +1112,12 @@ fn a_replay_sells_no_more_than_it_holds() {
     let result =
         measure_price_series_replayed("SPY", &currency, &prices, None, &flows, RiskFreeRate::Zero);
     assert_eq!(result.returns.twr.period, Some(Decimal::ZERO));
-    // 1000 in, 500 out halfway, nothing left: 1000 (1+R) = 500 (1+R)^(1/2),
-    // so (1+R)^(1/2) = 1/2. A zero close after a withdrawal still solves.
-    assert_eq!(result.returns.money_weighted.period, Some(dec!(-0.75)));
+    // The replay liquidates 500 of the original 1000. The recovery the next
+    // day cannot change the 50% loss once there are no units left.
+    let mwr = result.returns.money_weighted;
+    assert_eq!(mwr.period, Some(dec!(-0.5)));
+    assert_eq!(mwr.series[1].value, dec!(-0.5));
+    assert_eq!(mwr.series[2].value, mwr.series[1].value);
     let history = replay_history(&prices, &flows).unwrap();
     assert!(history
         .iter()
@@ -1251,15 +1252,18 @@ fn holdings_measured(history: &[DailyValuation], start: Option<&str>) -> Perform
     let currency = Currency::parse("USD").unwrap();
     performance_core(
         history,
-        true,
-        start.map(|d| d.parse().unwrap()),
-        Baseline::PeriodStart,
-        Opening::Close,
-        true,
-        MeasureProfile::Full,
-        true,
-        &currency,
-        RiskFreeRate::Zero,
+        &period_flows(history),
+        PerformanceOptions {
+            holdings: true,
+            window_start: start.map(|d| d.parse().unwrap()),
+            baseline: Baseline::PeriodStart,
+            opening: Opening::Close,
+            include_series: true,
+            profile: MeasureProfile::Full,
+            account_is_base: true,
+            currency: &currency,
+            risk_free: RiskFreeRate::Zero,
+        },
     )
 }
 
@@ -1446,15 +1450,18 @@ fn with_stamped_outflow(source: FlowSource) -> PerformanceResult {
     let currency = Currency::parse("CAD").unwrap();
     performance_core(
         &history,
-        false,
-        None,
-        Baseline::Inception,
-        Opening::Contribution,
-        false,
-        MeasureProfile::Full,
-        true,
-        &currency,
-        RiskFreeRate::Zero,
+        &period_flows(&history),
+        PerformanceOptions {
+            holdings: false,
+            window_start: None,
+            baseline: Baseline::Inception,
+            opening: Opening::Contribution,
+            include_series: false,
+            profile: MeasureProfile::Full,
+            account_is_base: true,
+            currency: &currency,
+            risk_free: RiskFreeRate::Zero,
+        },
     )
 }
 

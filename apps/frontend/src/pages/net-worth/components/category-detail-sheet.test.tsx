@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from "@/test/render";
+import { cleanup, fireEvent, render, screen } from "@/test/render";
 import { MemoryRouter } from "react-router-dom";
 import { expect, it, vi } from "vitest";
 import copy from "@/i18n/locales/en/insights.json";
@@ -80,6 +80,18 @@ it("links a liability to its asset page and a credit card to its account", () =>
     "href",
     "/holdings/mortgage-1",
   );
+});
+
+it("explains cash below zero for an account, not for a card or a loan", () => {
+  const note = copy.networth.category_sheet.borrowing_note;
+  renderSheet(liability("BORROWING:acct-1"));
+  expect(screen.getByText(note)).toBeVisible();
+  cleanup();
+  for (const key of ["CREDIT_CARD:acct-1", "mortgage-1"]) {
+    renderSheet(liability(key));
+    expect(screen.queryByText(note)).not.toBeInTheDocument();
+    cleanup();
+  }
 });
 
 it("lets each item of a category open its own asset page", () => {

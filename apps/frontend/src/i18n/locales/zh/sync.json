@@ -62,7 +62,7 @@
   "orphaned": {
     "restoreTitle": "使用此设备恢复同步",
     "restoreDescription": "没有其他已连接设备可用。我们将使用此设备上已有的数据重新启动同步。",
-    "confirmDescription": "我们将使用此设备上已有的数据重新启动同步。",
+    "confirmDescription": "我们将使用此设备上已有的数据重新启动同步。你已保存的备份会保留，但没有备份访问权限的设备可能需要你的恢复代码。",
     "restarting": "正在重新启动..."
   },
   "untrusted": {
@@ -105,7 +105,7 @@
   },
   "reinit": {
     "title": "从此设备重新设置同步?",
-    "description": "我们将保留此设备上的数据并用它来重新启动同步。其他已连接设备可能需要重新连接。",
+    "description": "我们将使用此设备上的数据重新启动同步。其他设备需要重新配对。你已保存的备份会保留，但没有备份访问权限的设备可能需要你的恢复代码。",
     "notNow": "暂不",
     "continue": "继续"
   },
@@ -125,7 +125,7 @@
   "unpairDialog": {
     "titleLast": "取消配对您的最后一台设备?",
     "title": "取消配对设备?",
-    "descriptionLast": "这是您唯一已连接的设备。您需要重新连接一台设备才能继续同步您的数据。",
+    "descriptionLast": "这是你唯一连接的设备。取消配对会重置你账户的同步并清除受信任的云备份访问权限（你的本地数据和已保存的备份会保留）。你需要重新设置同步才能继续同步。",
     "description": "这将从您的账户中移除“{{name}}”。该设备需要重新连接才能同步数据。",
     "unpairing": "正在取消配对...",
     "unpair": "取消配对"
@@ -341,10 +341,7 @@
   },
   "troubleshooting": {
     "heading": "如果同步问题无法修复",
-    "description": "当支持团队需要报告或您需要从头重新开始同步时，请使用这些选项。",
-    "uploadFreshCopy": "上传新副本",
-    "resetSync": "重置此账户的同步",
-    "resetConfirmTitle": "重置此账户的同步？",
-    "resetConfirmDescription": "这将断开所有设备的同步连接以便重新开始。您在此设备上的本地数据不会被删除。"
+    "description": "如果技术支持要求提供报告，或另一台设备需要全新快照，请使用这些选项。",
+    "uploadFreshCopy": "上传新副本"
   }
 }

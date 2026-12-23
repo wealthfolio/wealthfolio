@@ -105,9 +105,9 @@ fn a_short_covered_by_arriving_units_is_realized() {
     // EDGE-TXF-10: 5 units arrive by an external transfer at 12 and cover a
     // short of 3 sold at 10: realized -6.
     assert_eq!(realized("EDGE-TXF-10", "acc-1"), Decimal::from(-6));
-    // NOM-TXF-04: acc-a's lots cover acc-b's short of 4 sold at 100 with the
-    // cost they carry, 402: realized -2.
-    assert_eq!(realized("NOM-TXF-04", "acc-b"), Decimal::from(-2));
+    // NOM-TXF-04: four shares sold at 100 are covered at the delivery
+    // quote of 105. The ledger still records the carried cost of 402.
+    assert_eq!(realized("NOM-TXF-04", "acc-b"), Decimal::from(-20));
 }
 
 #[test]

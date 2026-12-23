@@ -21,8 +21,7 @@ use super::engine::{
 };
 use super::{
     clear_min_snapshot_created_at_from_store, create_client, get_access_token,
-    get_device_id_from_store, get_min_snapshot_created_at_from_store,
-    is_pairing_already_confirmed_error, set_min_snapshot_created_at_in_store,
+    get_min_snapshot_created_at_from_store, set_min_snapshot_created_at_in_store,
 };
 use crate::context::ServiceContext;
 use crate::profiles::ConnectAccess;
@@ -225,44 +224,47 @@ pub(super) fn restore_ports(
     ))
 }
 
-/// Receiving device: confirm pairing, record the freshness gate, then hand
-/// restoration to the profile's restore operation.
+/// Receiving device: persist decrypted credentials & confirm pairing in Rust,
+/// record the freshness gate, then hand restoration to the profile's restore operation.
 pub(super) async fn begin_pairing_restore(
-    pairing_id: String,
-    proof: String,
-    min_snapshot_created_at: Option<String>,
+    handle_id: String,
     handle: AppHandle,
     state: ConnectAccess,
 ) -> Result<RestoreOperation, String> {
     let context = state.context()?;
-    let device_id =
-        get_device_id_from_store(&context).ok_or_else(|| "No device ID configured".to_string())?;
+    let runtime = context.device_sync_runtime();
+    let _in_flight = runtime.begin_pairing_in_flight(&handle_id, false)?;
+
     let token = get_access_token(&context).await?;
-    match create_client()?
-        .confirm_pairing(
-            &token,
-            &device_id,
-            &pairing_id,
-            wealthfolio_device_sync::ConfirmPairingRequest { proof: Some(proof) },
-        )
-        .await
-    {
-        Ok(_) => {}
-        Err(err) if is_pairing_already_confirmed_error(&err) => {
-            info!("[DeviceSync] Pairing already confirmed, continuing");
-        }
-        Err(err) => return Err(err.to_string()),
+    let client = create_client()?;
+
+    // 1. Key exchange completion (independent of portfolio restore).
+    let completed = wealthfolio_device_sync::pairing::complete_claimer_key_exchange(
+        &runtime,
+        context.secret_store.as_ref(),
+        &client,
+        &token,
+        &handle_id,
+    )
+    .await?;
+
+    if !runtime.is_pairing_handle_active(&handle_id) {
+        return Err(format!(
+            "{}: Pairing session was cancelled",
+            wealthfolio_core::errors::SYNC_PAIRING_SESSION_INVALID
+        ));
     }
 
-    if let Some(min_created_at) = min_snapshot_created_at.as_deref() {
+    // 2. Portfolio restoration handoff.
+    if let Some(min_created_at) = completed.min_snapshot_created_at.as_deref() {
         let within_limit = wealthfolio_device_sync::parse_sync_datetime_to_utc(min_created_at)
             .is_ok_and(|parsed| parsed <= chrono::Utc::now() + chrono::Duration::minutes(10));
         match wealthfolio_device_sync::normalize_sync_datetime(min_created_at) {
             Ok(normalized) if within_limit => {
-                set_min_snapshot_created_at_in_store(&context, &device_id, &normalized);
+                set_min_snapshot_created_at_in_store(&context, &completed.device_id, &normalized);
                 if let Err(err) = context
                     .app_sync_repository()
-                    .set_min_snapshot_created_at(device_id.clone(), normalized)
+                    .set_min_snapshot_created_at(completed.device_id.clone(), normalized)
                     .await
                 {
                     warn!("[DeviceSync] Failed to persist freshness gate: {}", err);
@@ -272,10 +274,20 @@ pub(super) async fn begin_pairing_restore(
         }
     }
 
+    // Re-check immediately before committing the restore transition in case
+    // teardown or cancellation happened while persisting the freshness gate.
+    if !runtime.is_pairing_handle_active(&handle_id) {
+        return Err(format!(
+            "{}: Pairing session was cancelled",
+            wealthfolio_core::errors::SYNC_PAIRING_SESSION_INVALID
+        ));
+    }
+
     let ports = restore_ports(&context, handle, &state);
-    context
-        .device_sync_runtime()
+    let operation = runtime
         .start_restore(ports, StartRestore::Pairing)
         .await?
-        .ok_or_else(|| "Setup could not start.".to_string())
+        .ok_or_else(|| "Setup could not start.".to_string())?;
+    runtime.finish_pairing_handle(&handle_id);
+    Ok(operation)
 }

@@ -28,10 +28,19 @@
   "error_loading_accounts": "Error al cargar las cuentas",
   "no_accounts_found": "No se encontraron cuentas.",
   "add_first_account": "Añade tu primera cuenta",
-  "list_view": "Vista de lista",
-  "group_view": "Vista de grupo",
-  "switch_to_list_view": "Cambiar a vista de lista",
-  "switch_to_group_view": "Cambiar a vista de grupo",
+  "accounts_view": {
+    "label": "Agrupar y ordenar cuentas",
+    "group_by": "Agrupar por",
+    "no_grouping": "Ninguno",
+    "custom_order": "Personalizado",
+    "show_icons": "Mostrar logos e iconos",
+    "reorder": "Reordenar cuentas…",
+    "reorder_title": "Reordenar cuentas",
+    "reorder_description": "Arrastra las cuentas a su lugar o usa las flechas.",
+    "reorder_groups": "Reordenar grupos…",
+    "reorder_groups_title": "Reordenar grupos",
+    "reorder_groups_description": "Arrastra los grupos a su lugar o usa las flechas."
+  },
   "saving_goals": "Objetivos de ahorro",
   "could_not_load_goals": "No se pudieron cargar los datos de los objetivos de ahorro.",
   "please_try_again_later": "Vuelve a intentarlo más tarde.",
@@ -65,6 +74,7 @@
     "more_goals_other": "+{{count}} objetivos más",
     "more_goals_many": "+{{count}} objetivos más",
     "time_no_deadline": "Sin fecha límite",
+    "of_target": "de {{amount}}",
     "time_due": "Vence"
   },
   "tabs": {

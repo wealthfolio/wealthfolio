@@ -15,6 +15,7 @@
      (globals.css, --control-size). */
   --control-height: 2.75rem;
   --card-radius: var(--radius);
+  --card-bg: var(--card);
   --card-border: var(--border);
   --card-shadow: 0 1px 2px 0 rgb(0 0 0 / 0.05);
   /* Select lists, menus, popovers, hover cards, the command palette; their rows

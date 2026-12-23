@@ -1,3 +1,4 @@
+import { ExpandablePercent } from "@/components/expandable-percent";
 import { useBalancePrivacy } from "@/hooks/use-balance-privacy";
 import { usePersistentState } from "@/hooks/use-persistent-state";
 import { useSettingsContext } from "@/lib/settings-provider";
@@ -294,7 +295,7 @@ const TreemapContent: FC<TreemapContentProps> = ({
             className="font-light"
             style={{ fontSize: fontSize2 }}
           >
-            {gain > 0 ? "+" + formatting.formatPercent(gain) : formatting.formatPercent(gain)}
+            {formatting.formatPercent(gain, { signDisplay: "exceptZero" })}
           </text>
         </>
       )}
@@ -341,8 +342,7 @@ const TreemapTooltip: FC<TreemapTooltipProps> = ({ active, payload, currency = "
           <div className="flex items-center justify-between gap-4 text-xs">
             <span className="text-muted-foreground">{t("ai:holdings.today")}</span>
             <span className={cn("font-medium", isPositive ? "text-gain" : "text-loss")}>
-              {isPositive ? "+" : ""}
-              {numberFormatting.formatPercent(gain)}
+              {numberFormatting.formatPercent(gain, { signDisplay: "exceptZero", full: true })}
             </span>
           </div>
         </div>
@@ -619,8 +619,7 @@ function HoldingsContentImpl({ args, result, status }: HoldingsContentProps) {
                   "-"
                 ) : (
                   <>
-                    {portfolioChange > 0 ? "+" : ""}
-                    {numberFormatting.formatPercent(portfolioChange)}{" "}
+                    <ExpandablePercent value={portfolioChange} signDisplay="exceptZero" />{" "}
                     {returnType === "daily"
                       ? t("ai:holdings.todaySuffix")
                       : returnType === "return"
@@ -690,8 +689,7 @@ function HoldingsContentImpl({ args, result, status }: HoldingsContentProps) {
                     "-"
                   ) : (
                     <>
-                      {gainPct > 0 ? "+" : ""}
-                      {numberFormatting.formatPercent(gainPct)}
+                      <ExpandablePercent value={gainPct} signDisplay="exceptZero" />
                     </>
                   )}
                   )
@@ -755,8 +753,7 @@ function HoldingsContentImpl({ args, result, status }: HoldingsContentProps) {
                             tableGainPct >= 0 ? "text-gain" : "text-loss",
                           )}
                         >
-                          {tableGainPct > 0 ? "+" : ""}
-                          {numberFormatting.formatPercent(tableGainPct)}
+                          <ExpandablePercent value={tableGainPct} signDisplay="exceptZero" />
                         </span>
                       ) : (
                         <span className="text-muted-foreground">-</span>

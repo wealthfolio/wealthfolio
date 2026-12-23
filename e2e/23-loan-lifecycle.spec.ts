@@ -6,6 +6,11 @@ const fixture = fixtures.lifecycle;
 
 test.use({ actionTimeout: 15_000 });
 
+// Other specs' accounts can owe money too: cash below zero, or a card balance. Take it out of
+// both totals, so the liabilities left are loans and net worth is unchanged.
+const isAccountDebt = (id: string) => /^(BORROWING|CREDIT_CARD):/.test(id);
+const sum = (values: unknown[]) => values.reduce<number>((total, v) => total + Number(v), 0);
+
 async function netWorthAt(page: Page, date: string) {
   const api = `${BASE_URL}/api/v1`;
   const response = await page.request.get(`${api}/net-worth?date=${date}`);
@@ -15,14 +20,24 @@ async function netWorthAt(page: Page, date: string) {
     `${api}/net-worth/history?startDate=${date}&endDate=${date}`,
   );
   expect(historyResponse.ok()).toBeTruthy();
-  const history = await historyResponse.json();
+  const history = (await historyResponse.json()).at(-1);
+  const accountDebt = sum(
+    worth.liabilities.breakdown
+      .filter((item: { assetId: string }) => isAccountDebt(item.assetId))
+      .map((item: { value: string }) => item.value),
+  );
+  const historyAccountDebt = sum(
+    Object.entries(history?.breakdown ?? {})
+      .filter(([id]) => isAccountDebt(id))
+      .map(([, value]) => value),
+  );
   return {
-    assets: Number(worth.assets.total),
-    liabilities: Number(worth.liabilities.total),
+    assets: Number(worth.assets.total) - accountDebt,
+    liabilities: Number(worth.liabilities.total) - accountDebt,
     netWorth: Number(worth.netWorth),
-    historyAssets: Number(history.at(-1)?.totalAssets ?? 0),
-    historyLiabilities: Number(history.at(-1)?.totalLiabilities ?? 0),
-    historyNetWorth: Number(history.at(-1)?.netWorth ?? 0),
+    historyAssets: Number(history?.totalAssets ?? 0) - historyAccountDebt,
+    historyLiabilities: Number(history?.totalLiabilities ?? 0) - historyAccountDebt,
+    historyNetWorth: Number(history?.netWorth ?? 0),
   };
 }
 

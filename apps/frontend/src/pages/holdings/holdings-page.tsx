@@ -168,7 +168,8 @@ export const HoldingsPage = () => {
   const [isEditMode, setIsEditMode] = useState(false);
 
   // Action palette state
-  const [isActionPaletteOpen, setIsActionPaletteOpen] = useState(false);
+  // The view whose action menu is open; phones keep the neighbouring views mounted.
+  const [openActionsView, setOpenActionsView] = useState<string | null>(null);
   const [modalDefaultKind, setModalDefaultKind] = useState<AlternativeAssetKind | undefined>(
     undefined,
   );
@@ -433,8 +434,6 @@ export const HoldingsPage = () => {
     isComplete && !isDataLoading && holdings.length === 0 && !hasHiddenClosedPositions;
   const hasNoAssets = !isDataLoading && assetsHoldings.length === 0;
   const hasNoLiabilities = !isDataLoading && liabilitiesHoldings.length === 0;
-  const hasMobileInvestmentsToolbar =
-    isMobileViewport && currentTab === "investments" && !hasNoInvestments;
 
   // Action palette groups
   const actionPaletteGroups: ActionPaletteGroup[] = useMemo(
@@ -579,16 +578,16 @@ export const HoldingsPage = () => {
               showRealizedPnl
               hasHiddenPositions={hasHiddenInvestmentPositions}
               toolbarActions={
-                isMobileViewport && currentTab === "investments" ? (
+                isMobileViewport ? (
                   <ActionPalette
-                    open={isActionPaletteOpen}
-                    onOpenChange={setIsActionPaletteOpen}
+                    open={openActionsView === "investments"}
+                    onOpenChange={(open) => setOpenActionsView(open ? "investments" : null)}
                     groups={actionPaletteGroups}
                     trigger={
                       <Button
                         variant="outline"
                         size="icon"
-                        className="size-10 shrink-0 rounded-full"
+                        className="size-9 shrink-0"
                         aria-label={t("holdings:open_actions")}
                       >
                         <Icons.DotsThreeVertical className="h-5 w-5" weight="fill" />
@@ -689,69 +688,63 @@ export const HoldingsPage = () => {
     </>
   );
 
-  // Shared actions for header
-  const sharedActions = useMemo(
-    () => (
+  const actionsFor = (view: string) => {
+    // On phones the investments list has these in its search row.
+    const hasOwnToolbar = isMobileViewport && view === "investments" && !hasNoInvestments;
+    // Update button for HOLDINGS-mode manual accounts (only on investments tab)
+    const canUpdate = canEditHoldings && !isEditMode && view === "investments";
+    if (hasOwnToolbar && !canUpdate) return undefined;
+    return (
       <>
-        {!hasMobileInvestmentsToolbar && (
-          <AccountScopeSelector value={accountFilter} onChange={handleAccountScopeChange} />
+        {!hasOwnToolbar && (
+          <AccountScopeSelector
+            value={accountFilter}
+            onChange={handleAccountScopeChange}
+            // The size of the buttons in the investments list's search row.
+            className={isMobileViewport ? "my-0! size-11!" : undefined}
+          />
         )}
-        {/* Show Update button for HOLDINGS-mode manual accounts (only on investments tab) */}
-        {canEditHoldings && !isEditMode && currentTab === "investments" && (
+        {canUpdate && (
           <Button size="sm" variant="outline" onClick={() => setIsEditMode(true)}>
             <Icons.Pencil className="me-2 h-4 w-4" />
             {t("holdings:update")}
           </Button>
         )}
-        {!hasMobileInvestmentsToolbar && (
+        {!hasOwnToolbar && (
           <ActionPalette
-            open={isActionPaletteOpen}
-            onOpenChange={setIsActionPaletteOpen}
+            open={openActionsView === view}
+            onOpenChange={(open) => setOpenActionsView(open ? view : null)}
             groups={actionPaletteGroups}
           />
         )}
       </>
-    ),
-    [
-      hasMobileInvestmentsToolbar,
-      accountFilter,
-      handleAccountScopeChange,
-      canEditHoldings,
-      isEditMode,
-      currentTab,
-      isActionPaletteOpen,
-      actionPaletteGroups,
-      t,
-    ],
-  );
+    );
+  };
 
   // Define the swipeable views
-  const views: SwipablePageView[] = useMemo(
-    () => [
-      {
-        value: "investments",
-        label: t("holdings:investments"),
-        icon: Icons.TrendingUp,
-        content: investmentsContent,
-        actions: sharedActions,
-      },
-      {
-        value: "assets",
-        label: t("holdings:assets"),
-        icon: Icons.Wallet,
-        content: assetsContent,
-        actions: sharedActions,
-      },
-      {
-        value: "liabilities",
-        label: t("holdings:liabilities"),
-        icon: Icons.CreditCard,
-        content: liabilitiesContent,
-        actions: sharedActions,
-      },
-    ],
-    [investmentsContent, assetsContent, liabilitiesContent, sharedActions, t],
-  );
+  const views: SwipablePageView[] = [
+    {
+      value: "investments",
+      label: t("holdings:investments"),
+      icon: Icons.TrendingUp,
+      content: investmentsContent,
+      actions: actionsFor("investments"),
+    },
+    {
+      value: "assets",
+      label: t("holdings:assets"),
+      icon: Icons.Wallet,
+      content: assetsContent,
+      actions: actionsFor("assets"),
+    },
+    {
+      value: "liabilities",
+      label: t("holdings:liabilities"),
+      icon: Icons.CreditCard,
+      content: liabilitiesContent,
+      actions: actionsFor("liabilities"),
+    },
+  ];
 
   // Determine defaultKind for modal - explicit state takes precedence, then fall back to current tab
   const getDefaultKindForModal = (): AlternativeAssetKind | undefined => {
@@ -768,7 +761,7 @@ export const HoldingsPage = () => {
         isError={isError}
         incompleteAccounts={incompleteAccounts}
       />
-      <SwipablePage views={views} defaultView="investments" />
+      <SwipablePage views={views} defaultView="investments" mobileActionsPlacement="view" />
 
       {/* Alternative Asset Quick Add Modal */}
       <AlternativeAssetQuickAddModal

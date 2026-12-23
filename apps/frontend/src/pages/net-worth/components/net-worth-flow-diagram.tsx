@@ -331,7 +331,10 @@ export function NetWorthFlowDiagram({
   };
 
   return (
-    <div className="w-full overflow-x-auto" style={{ height: layout.height }}>
+    // The scrollbar stays hidden: the chart rounds its size, so it can be a fraction
+    // too wide. A scrollbar that takes up space would then shrink it, go away, and
+    // come back on every frame.
+    <div className="scrollbar-hide w-full overflow-x-auto" style={{ height: layout.height }}>
       <ResponsiveContainer width="100%" height="100%" minWidth={320}>
         {/* The nodes are the diagram's Tab stops; Recharts' accessibility layer
             would add the whole SVG as another. */}
@@ -421,6 +424,7 @@ export function NetWorthFlow({ data, currency, isIncomplete, onSelect }: NetWort
           ),
           debts: t("insights:networth.flow.debts_label"),
           otherHoldings: (count) => t("insights:networth.flow.other_holdings", { count }),
+          otherAccounts: (count) => t("insights:networth.flow.other_accounts", { count }),
           unattributed: t("insights:networth.flow.unattributed"),
         },
         investmentAccounts,

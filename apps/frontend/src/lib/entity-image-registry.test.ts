@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, renderHook } from "@testing-library/react";
+import { act, renderHook, waitFor } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 
 import type { EntityImage, EntityImageSummary } from "@/lib/types";
@@ -130,6 +130,33 @@ describe("EntityImageRegistry", () => {
     expect(fetchLogo).not.toHaveBeenCalled();
   });
 
+  it("tells subscribers once about images that load together", async () => {
+    vi.useFakeTimers();
+    try {
+      const fetchLogo = vi.fn((slot: EntityImageSlot) => Promise.resolve(logo(slot.entityId)));
+      const registry = new EntityImageRegistry(fetchLogo);
+      const ids = Array.from({ length: 30 }, (_, i) => `a${i}`);
+      registry.setIndex(ids.map((assetId) => summary({ assetId })));
+      const listener = vi.fn();
+      registry.subscribe(listener);
+
+      await Promise.all(ids.map((assetId) => registry.load({ assetId })));
+      vi.runAllTimers();
+
+      expect(listener).toHaveBeenCalledTimes(1);
+      expect(registry.getDataUri("sha-a29")).toBe("data:image/png;base64,bytes-a29");
+
+      // A later one is not missed.
+      registry.setIndex([summary({ assetId: "late" })]);
+      listener.mockClear();
+      await registry.load({ assetId: "late" });
+      vi.runAllTimers();
+      expect(listener).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("prunes cached bytes that are no longer referenced by the index", () => {
     const registry = new EntityImageRegistry(vi.fn());
     registry.setIndex([summary({ assetId: "a1", sha256: "sha-old" })]);
@@ -221,12 +248,9 @@ describe("useAssetLogoOverride", () => {
     expect(result.current.dataUri).toBeUndefined();
     expect(fetchLogo).toHaveBeenCalledTimes(1);
 
-    await act(async () => {
-      pending.resolve(logo("a1"));
-      await pending.promise;
-    });
+    pending.resolve(logo("a1"));
 
-    expect(result.current.dataUri).toBe("data:image/png;base64,bytes-a1");
+    await waitFor(() => expect(result.current.dataUri).toBe("data:image/png;base64,bytes-a1"));
     expect(fetchLogo).toHaveBeenCalledTimes(1);
   });
 
@@ -290,14 +314,11 @@ describe("entity image slots", () => {
     const { result } = renderHook(() =>
       useEntityImage({ entityType: "goal", entityId: "g1", role: "cover" }, registry),
     );
-    await act(async () => {
-      await Promise.resolve();
-    });
 
+    await waitFor(() => expect(result.current.dataUri).toBe("data:image/jpeg;base64,bytes-g1"));
     expect(fetchImage).toHaveBeenCalledWith(
       expect.objectContaining({ entityType: "goal", entityId: "g1", role: "cover" }),
     );
-    expect(result.current.dataUri).toBe("data:image/jpeg;base64,bytes-g1");
   });
 
   it("never gives one owner's newer image to another owner of the old hash", async () => {
@@ -337,10 +358,8 @@ describe("entity image slots", () => {
       { ...cover, entityType: "platform", entityId: "BANK", role: "logo", sha256: "sha-BANK" },
     ]);
     const load = async (accountId: string) => {
-      const { result } = renderHook(() => useAccountImage(accountId, "BANK", registry));
-      await act(async () => {
-        await Promise.resolve();
-      });
+      const { result } = renderHook(() => useAccountImage(accountId, "BANK", registry).dataUri);
+      await waitFor(() => expect(result.current).toBeDefined());
       return result.current;
     };
 

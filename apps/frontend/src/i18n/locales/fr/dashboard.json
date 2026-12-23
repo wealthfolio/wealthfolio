@@ -28,10 +28,19 @@
   "error_loading_accounts": "Erreur lors du chargement des comptes",
   "no_accounts_found": "Aucun compte trouvé.",
   "add_first_account": "Ajoutez votre premier compte",
-  "list_view": "Vue en liste",
-  "group_view": "Vue groupée",
-  "switch_to_list_view": "Passer à la vue en liste",
-  "switch_to_group_view": "Passer à la vue groupée",
+  "accounts_view": {
+    "label": "Grouper et trier les comptes",
+    "group_by": "Grouper par",
+    "no_grouping": "Aucun",
+    "custom_order": "Personnalisé",
+    "show_icons": "Afficher les logos et icônes",
+    "reorder": "Réorganiser les comptes…",
+    "reorder_title": "Réorganiser les comptes",
+    "reorder_description": "Faites glisser les comptes à leur place ou utilisez les flèches.",
+    "reorder_groups": "Réorganiser les groupes…",
+    "reorder_groups_title": "Réorganiser les groupes",
+    "reorder_groups_description": "Faites glisser les groupes à leur place ou utilisez les flèches."
+  },
   "saving_goals": "Objectifs d'épargne",
   "could_not_load_goals": "Impossible de charger les données des objectifs d'épargne.",
   "please_try_again_later": "Veuillez réessayer plus tard.",
@@ -65,6 +74,7 @@
     "more_goals_other": "+{{count}} objectifs de plus",
     "more_goals_many": "+{{count}} objectifs de plus",
     "time_no_deadline": "Sans échéance",
+    "of_target": "sur {{amount}}",
     "time_due": "Échu"
   },
   "tabs": {

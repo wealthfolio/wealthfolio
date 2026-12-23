@@ -133,6 +133,52 @@ describe("performance-view-model", () => {
     expect(data.showSecondaryReturn).toBe(false);
   });
 
+  it("names the method of the yearly rate it shows beside the other method's", () => {
+    const yearResult = sampleResult({
+      scope: { id: "portfolio:all", currency: "USD" },
+      period: { startDate: "2024-01-01", endDate: "2026-06-01" },
+      returns: {
+        twr: { period: 0.19, annualized: 0.05 },
+        moneyWeighted: { period: 0.17, annualized: 0.045 },
+        returnOnCost: {},
+      },
+    });
+    const build = (returnView: "twr" | "moneyWeighted", isSymbol = false, replayed = false) =>
+      buildSelectedItemData({
+        id: isSymbol ? "SPY" : "portfolio:all",
+        name: isSymbol ? "SPY" : "All Portfolio",
+        result: yearResult,
+        isSymbol,
+        returnView,
+        hasBenchmarkReplayScope: replayed,
+        accountNamesById: new Map(),
+        numberFormatting,
+        t,
+      });
+
+    const moneyWeighted = build("moneyWeighted");
+    expect(moneyWeighted.annualizedReturn).toBe(0.045);
+    expect(moneyWeighted.annualizedReturnLabel).toBe(enPerformance.metric.annualized_mwr);
+    expect(moneyWeighted.annualizedReturnShortLabel).toBe(enPerformance.metric.ann_mwr_short);
+    expect(moneyWeighted.secondaryReturnShortLabel).toBe(enPerformance.metric.ann_twr_short);
+
+    const timeWeighted = build("twr");
+    expect(timeWeighted.annualizedReturnShortLabel).toBe(enPerformance.metric.ann_twr_short);
+    expect(timeWeighted.secondaryReturnShortLabel).toBe(enPerformance.metric.ann_mwr_short);
+
+    // A benchmark's time-weighted view is its price return: the plain name stays.
+    expect(build("twr", true).annualizedReturnShortLabel).toBe(
+      enPerformance.metric.annualized_short,
+    );
+    // A benchmark not replayed with the scope's money has no money-weighted rate.
+    expect(build("moneyWeighted", true).annualizedReturnShortLabel).toBe(
+      enPerformance.metric.annualized_short,
+    );
+    expect(build("moneyWeighted", true, true).annualizedReturnShortLabel).toBe(
+      enPerformance.metric.ann_mwr_short,
+    );
+  });
+
   it("shows a 365-day benchmark replay annualized return even when trading-day price period is 364 days", () => {
     // Replay covers 2024-06-28 through Saturday 2025-06-28 (365 days), while
     // the benchmark's last trading quote is Friday 2025-06-27 (364 days).
