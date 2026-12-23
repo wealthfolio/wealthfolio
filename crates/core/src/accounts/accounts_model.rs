@@ -6,7 +6,9 @@ use serde_json::{Map, Value};
 
 use crate::{errors::ValidationError, Error, Result};
 
-use super::accounts_constants::{account_types, ACCOUNT_NUMBER_MAX_CHARS};
+use super::accounts_constants::{
+    account_types, is_spending_account_type, ACCOUNT_NUMBER_MAX_CHARS,
+};
 
 /// Tracking mode for an account - determines how holdings are tracked.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
@@ -325,6 +327,27 @@ impl AccountAccountingSettingsMeta {
     }
 }
 
+/// The entry of an account's `meta` that holds which dashboard tabs count it.
+/// A tab without a stored value counts the account.
+const INCLUDE_IN_META_KEY: &str = "includeIn";
+const INCLUDE_IN_SPENDING_KEY: &str = "spending";
+
+/// `raw_meta` with the account's Spending choice stored; its other entries stay.
+/// Meta that is not a JSON object is replaced.
+pub fn meta_with_spending_choice(raw_meta: Option<&str>, included: bool) -> String {
+    let mut meta = raw_meta
+        .and_then(|raw| serde_json::from_str::<Map<String, Value>>(raw).ok())
+        .unwrap_or_default();
+    let include_in = meta
+        .entry(INCLUDE_IN_META_KEY)
+        .or_insert_with(|| Value::Object(Map::new()));
+    if !include_in.is_object() {
+        *include_in = Value::Object(Map::new());
+    }
+    include_in[INCLUDE_IN_SPENDING_KEY] = Value::Bool(included);
+    Value::Object(meta).to_string()
+}
+
 /// Domain model representing an account in the system.
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
@@ -354,6 +377,22 @@ pub struct Account {
 }
 
 impl Account {
+    /// Whether the account counts in Spending: a cash account or a credit card
+    /// that was not left out.
+    pub fn is_included_in_spending(&self) -> bool {
+        is_spending_account_type(&self.account_type)
+            && self
+                .meta
+                .as_deref()
+                .and_then(|raw| serde_json::from_str::<Value>(raw).ok())
+                .and_then(|meta| {
+                    meta.get(INCLUDE_IN_META_KEY)?
+                        .get(INCLUDE_IN_SPENDING_KEY)?
+                        .as_bool()
+                })
+                .unwrap_or(true)
+    }
+
     pub fn cash_allocation_category_id(&self) -> Option<String> {
         let meta = self.meta.as_deref()?.trim();
         if meta.is_empty() {

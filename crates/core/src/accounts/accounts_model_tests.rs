@@ -3,8 +3,8 @@
 #[cfg(test)]
 mod tests {
     use crate::accounts::{
-        normalize_account_number, Account, AccountAccountingSettings, AccountUpdate, NewAccount,
-        TrackingMode, ACCOUNT_NUMBER_MAX_CHARS,
+        meta_with_spending_choice, normalize_account_number, Account, AccountAccountingSettings,
+        AccountUpdate, NewAccount, TrackingMode, ACCOUNT_NUMBER_MAX_CHARS,
     };
     use chrono::NaiveDateTime;
 
@@ -72,6 +72,63 @@ mod tests {
     fn test_account_is_archived_default() {
         let account = Account::default();
         assert!(!account.is_archived);
+    }
+
+    #[test]
+    fn cash_accounts_and_cards_are_in_spending_until_left_out() {
+        let included = |account_type: &str, meta: Option<&str>| {
+            Account {
+                account_type: account_type.to_string(),
+                meta: meta.map(str::to_string),
+                ..Account::default()
+            }
+            .is_included_in_spending()
+        };
+        for account_type in ["CASH", "CREDIT_CARD"] {
+            for meta in [
+                None,
+                Some(""),
+                Some("not json"),
+                Some(r#"{"includeIn":{}}"#),
+            ] {
+                assert!(included(account_type, meta), "{account_type} {meta:?}");
+            }
+            assert!(!included(
+                account_type,
+                Some(r#"{"includeIn":{"spending":false}}"#)
+            ));
+        }
+        assert!(!included("SECURITIES", None));
+        assert!(!included(
+            "SECURITIES",
+            Some(r#"{"includeIn":{"spending":true}}"#)
+        ));
+    }
+
+    #[test]
+    fn storing_the_spending_choice_keeps_the_other_meta() {
+        let stored = |meta: Option<&str>, included: bool| {
+            serde_json::from_str::<serde_json::Value>(&meta_with_spending_choice(meta, included))
+                .unwrap()
+        };
+        assert_eq!(
+            stored(
+                Some(
+                    r#"{"allocation":{"cashCategoryId":"EQUITY"},"includeIn":{"netWorth":false}}"#
+                ),
+                false
+            ),
+            serde_json::json!({
+                "allocation": {"cashCategoryId": "EQUITY"},
+                "includeIn": {"netWorth": false, "spending": false}
+            })
+        );
+        for unreadable in [None, Some(""), Some("not json"), Some("[1]")] {
+            assert_eq!(
+                stored(unreadable, true),
+                serde_json::json!({"includeIn": {"spending": true}})
+            );
+        }
     }
 
     #[test]
