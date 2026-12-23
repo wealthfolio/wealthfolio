@@ -47,6 +47,9 @@ const slotKey = ({ entityType, entityId, role }: EntityImageSlot) =>
 
 export const entityImageDataUri = toDataUri;
 
+/** Images that load within this time of each other are shown together. */
+const LOADED_BATCH_MS = 16;
+
 export class EntityImageRegistry {
   private bySlot = new Map<string, EntityImageRef>();
   /** Asset logos by display code, only for codes owned by exactly one asset. */
@@ -54,6 +57,7 @@ export class EntityImageRegistry {
   private dataBySha = new Map<string, string>();
   private inFlight = new Map<string, Promise<string | undefined>>();
   private listeners = new Set<Listener>();
+  private loadedTimer: ReturnType<typeof setTimeout> | undefined;
   private version = 0;
   private indexSignature = "";
 
@@ -130,7 +134,8 @@ export class EntityImageRegistry {
       .then((image) => {
         if (!image) return undefined;
         const dataUri = toDataUri(image);
-        this.prime(image.sha256, dataUri);
+        this.dataBySha.set(image.sha256, dataUri);
+        this.notifyLoaded();
         // The slot changed since the index was read. Another owner may still
         // use the old hash, so only the new one gets these bytes.
         return image.sha256 === ref.sha256 ? dataUri : undefined;
@@ -172,6 +177,18 @@ export class EntityImageRegistry {
     this.inFlight = new Map();
     this.indexSignature = "";
     this.notify();
+  }
+
+  /**
+   * A list's images load a moment apart, and each one shown takes React several
+   * commits. One by one, a long list passes React's nested update limit in
+   * StrictMode.
+   */
+  private notifyLoaded() {
+    this.loadedTimer ??= setTimeout(() => {
+      this.loadedTimer = undefined;
+      this.notify();
+    }, LOADED_BATCH_MS);
   }
 
   private notify() {
@@ -238,13 +255,14 @@ export function useAssetLogoOverride(
 
 /**
  * An account's uploaded image: its own logo, or else its platform's. Remote
- * platform logos are not part of it, so no caller gains a network request.
+ * platform logos are not part of it; show one only without a `ref`, which is
+ * there before the image has loaded.
  */
 export function useAccountImage(
   accountId?: string | null,
   platformId?: string | null,
   registry: EntityImageRegistry = entityImageRegistry,
-): string | undefined {
+): EntityImageOverride {
   const account = useEntityImage(
     { entityType: "account", entityId: accountId, role: "logo" },
     registry,
@@ -254,5 +272,5 @@ export function useAccountImage(
     { entityType: "platform", entityId: account.ref ? undefined : platformId, role: "logo" },
     registry,
   );
-  return account.ref ? account.dataUri : platform.dataUri;
+  return account.ref ? account : platform;
 }

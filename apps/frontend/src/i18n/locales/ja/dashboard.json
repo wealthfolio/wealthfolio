@@ -28,10 +28,19 @@
   "error_loading_accounts": "口座の読み込みでエラーが発生しました",
   "no_accounts_found": "口座が見つかりません。",
   "add_first_account": "最初の口座を追加",
-  "list_view": "リスト表示",
-  "group_view": "グループ表示",
-  "switch_to_list_view": "リスト表示に切り替え",
-  "switch_to_group_view": "グループ表示に切り替え",
+  "accounts_view": {
+    "label": "口座のグループ化と並べ替え",
+    "group_by": "グループ化",
+    "no_grouping": "なし",
+    "custom_order": "カスタム",
+    "show_icons": "ロゴとアイコンを表示",
+    "reorder": "口座を並べ替え…",
+    "reorder_title": "口座を並べ替え",
+    "reorder_description": "口座をドラッグするか、矢印で移動します。",
+    "reorder_groups": "グループを並べ替え…",
+    "reorder_groups_title": "グループを並べ替え",
+    "reorder_groups_description": "グループをドラッグするか、矢印で移動します。"
+  },
   "saving_goals": "貯蓄目標",
   "could_not_load_goals": "貯蓄目標のデータを読み込めませんでした。",
   "please_try_again_later": "しばらくしてから再度お試しください。",
@@ -64,6 +73,7 @@
     "more_goals_one": "他{{count}}件の目標",
     "more_goals_other": "他{{count}}件の目標",
     "time_no_deadline": "期限なし",
+    "of_target": "目標 {{amount}}",
     "time_due": "期限"
   },
   "tabs": {

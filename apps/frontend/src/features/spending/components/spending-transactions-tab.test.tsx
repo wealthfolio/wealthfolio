@@ -2,9 +2,11 @@ import { createInstance, type TFunction } from "i18next";
 import zhCommon from "@/i18n/locales/zh/common.json";
 import zhCommonTaxonomies from "@/i18n/locales/zh/taxonomies.json";
 import type { TaxonomyCategory } from "@/lib/types";
+import type { TransactionsDisplayOption } from "./transactions-display-menu";
 import type { FilterOption } from "./transactions-filter-bar";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@/test/render";
 import { ActivityStatus, ActivityType } from "@/lib/constants";
+import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ActivityUpdate } from "@/lib/types";
 import {
@@ -93,6 +95,8 @@ const mocks = vi.hoisted(() => {
     bulkProps: undefined as
       | undefined
       | {
+          selectedCount: number;
+          onApprove?: () => void;
           onSetPayee: (payee: { id: string } | null) => Promise<void>;
           onResumePayee?: () => Promise<void>;
         },
@@ -106,7 +110,10 @@ const mocks = vi.hoisted(() => {
           selectedFlows: Set<string>;
           filtersActive: boolean;
           onClearAll: () => void;
-          viewToggle?: React.ReactNode;
+          endControl?: React.ReactNode;
+          singleAccount?: boolean;
+          onStatusFilterChange: (next: "all" | "needs_review") => void;
+          displayOptions: TransactionsDisplayOption[];
           selectedNet: { byCurrency: unknown[] };
           dateRange: DateRange | undefined;
           onDateRangeChange: (next: DateRange | undefined) => void;
@@ -154,6 +161,9 @@ vi.mock("react-i18next", () => ({
 }));
 
 vi.mock("react-router-dom", () => ({
+  Link: ({ to, children }: { to: string; children?: React.ReactNode }) => (
+    <a href={to}>{children}</a>
+  ),
   useSearchParams: () => [mocks.searchParams, mocks.setSearchParams],
 }));
 
@@ -278,13 +288,13 @@ vi.mock("@/pages/activity/components/activity-form", () => ({
 }));
 vi.mock("./delete-transactions-dialog", () => ({ DeleteTransactionsDialog: () => null }));
 vi.mock("./transaction-card", () => ({ TransactionCard: () => null }));
-vi.mock("./selection-toolbar", () => ({ SelectionToolbar: () => null }));
 vi.mock("./split-transaction-sheet", () => ({ SplitTransactionSheet: () => null }));
 vi.mock("./transactions-bulk-bar", () => ({
   TransactionsBulkBar: (props: NonNullable<typeof mocks.bulkProps>) => {
     mocks.bulkProps = props;
     return <div data-testid="bulk-bar" />;
   },
+  TransactionsPhoneBulkBar: () => null,
 }));
 vi.mock("./spending-activity-data-grid", () => ({
   SpendingActivityDataGrid: (props: NonNullable<typeof mocks.gridProps>) => {
@@ -315,10 +325,16 @@ vi.mock("./transaction-row", async () => {
         onEdit: (row: unknown) => void;
         onToggleSelect: (id: string) => void;
         onSetPayee: (ids: string[], payee: { id: string } | null) => Promise<boolean>;
+        showBankDescription?: boolean;
+        showAccount?: boolean;
       },
       _ref: unknown,
     ) => (
-      <tr>
+      <tr
+        data-testid={`row-${props.row.activity.id}`}
+        data-bank={String(props.showBankDescription)}
+        data-account={String(props.showAccount)}
+      >
         <td>
           <button
             type="button"
@@ -822,6 +838,227 @@ describe("SpendingTransactionsTab reimbursement split review", () => {
   });
 });
 
+describe("SpendingTransactionsTab approve", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mocks.useMutation.mockReset().mockReturnValue(mocks.mutation);
+    mocks.saveActivities.mockReset().mockResolvedValue({ errors: [] });
+    mocks.moreItems = [];
+    // Nothing to remove: the preview echoes a harmless effect per row.
+    mocks.reviewActivitiesSplitEffects
+      .mockReset()
+      .mockImplementation(async (updates: ActivityUpdate[]) =>
+        updates.map((u) => [
+          {
+            activityId: u.id,
+            removedSplits: 0,
+            hasRetainedCategoryAssignment: false,
+            fingerprint: `fp-${u.id}`,
+          },
+        ]),
+      );
+  });
+
+  const mount = () => {
+    const view = render(
+      <ActivitySplitReviewProvider>
+        <SpendingTransactionsTab />
+      </ActivitySplitReviewProvider>,
+    );
+    const options = mocks.useMutation.mock.calls[2][0] as {
+      mutationFn: (rows: TransactionRowVM[]) => Promise<unknown>;
+      onError: (error: unknown, rows: TransactionRowVM[]) => void;
+      onSuccess: (result: unknown, rows: TransactionRowVM[]) => void;
+    };
+    return { ...view, options };
+  };
+
+  const reviewRow = (id: string, status: string) =>
+    ({
+      activity: {
+        ...mocks.transferOut,
+        id,
+        activityType: ActivityType.WITHDRAWAL,
+        status,
+        needsReview: true,
+      },
+      category: null,
+      splitCount: 0,
+      needsReview: true,
+    }) as TransactionRowVM;
+
+  // Approving sends only the review fields, so nothing else on the row can
+  // change; a draft is posted, as the grid's Approve does.
+  it("clears the review flag and posts a draft", async () => {
+    const { options } = mount();
+
+    await options.mutationFn([
+      reviewRow("posted-1", ActivityStatus.POSTED),
+      reviewRow("draft-1", ActivityStatus.DRAFT),
+    ]);
+
+    const base = {
+      accountId: "acct-usd",
+      activityType: ActivityType.WITHDRAWAL,
+      activityDate: mocks.transferOut.activityDate,
+      currency: "USD",
+      needsReview: false,
+    };
+    const review = (id: string) => [expect.objectContaining({ fingerprint: `fp-${id}` })];
+    expect(mocks.saveActivities).toHaveBeenCalledExactlyOnceWith({
+      updates: [
+        { id: "posted-1", ...base, splitReview: review("posted-1") },
+        { id: "draft-1", ...base, status: ActivityStatus.POSTED, splitReview: review("draft-1") },
+      ],
+    });
+  });
+
+  it("keeps the type a synced row was given", async () => {
+    const { options } = mount();
+    const row = reviewRow("synced-1", ActivityStatus.POSTED);
+    row.activity = {
+      ...row.activity,
+      activityType: ActivityType.DEPOSIT,
+      activityTypeOverride: "CREDIT",
+    };
+
+    await options.mutationFn([row]);
+
+    expect(mocks.saveActivities).toHaveBeenCalledExactlyOnceWith({
+      updates: [expect.objectContaining({ id: "synced-1", activityType: "CREDIT" })],
+    });
+  });
+
+  // The server takes both legs of a transfer in one request. Sent apart, the
+  // first would approve both, and the second be refused as out of date.
+  it("sends both legs of a linked transfer in one request", async () => {
+    const { options } = mount();
+    const leg = (id: string, activityType: string) => {
+      const row = reviewRow(id, ActivityStatus.POSTED);
+      row.activity = { ...row.activity, activityType, sourceGroupId: "pair-1" };
+      return row;
+    };
+
+    await options.mutationFn([
+      leg("out-leg", ActivityType.TRANSFER_OUT),
+      leg("in-leg", ActivityType.TRANSFER_IN),
+    ]);
+
+    expect(mocks.saveActivities).toHaveBeenCalledExactlyOnceWith({
+      updates: [
+        expect.objectContaining({ id: "out-leg" }),
+        expect.objectContaining({ id: "in-leg" }),
+      ],
+    });
+  });
+
+  // The server reports refused rows in its result rather than failing the call.
+  it("reports a refused approval with the server's reason", async () => {
+    mocks.saveActivities.mockResolvedValue({
+      errors: [{ id: "posted-1", action: "update", message: "Activity changed" }],
+    });
+    const { options } = mount();
+    const rows = [reviewRow("posted-1", ActivityStatus.POSTED)];
+
+    const error = await options.mutationFn(rows).catch((e: unknown) => e);
+    options.onError(error, rows);
+
+    expect(mocks.toastError).toHaveBeenCalledExactlyOnceWith("spending:txTab.approveFailedCount", {
+      description: "-> Revolut (EUR): Activity changed",
+    });
+  });
+
+  // One refused row stops them all, so the message has to say which.
+  it("names the refused rows, and gives each reason once", async () => {
+    const reason = "TAX activities are not supported for credit card accounts";
+    const named = (id: string, texts: object) => {
+      const row = reviewRow(id, ActivityStatus.DRAFT);
+      row.activity = { ...row.activity, notes: undefined, ...texts };
+      return row;
+    };
+    mocks.saveActivities.mockResolvedValue({
+      errors: ["tax-1", "tax-2"].map((id) => ({ id, action: "update", message: reason })),
+    });
+    const { options } = mount();
+
+    await expect(
+      options.mutationFn([
+        named("fine-1", { description: "GROCER 12" }),
+        named("tax-1", { description: "CARD TAX 0412" }),
+        named("tax-2", { description: "TAX 88", payee: { id: "p-1", name: "City Office" } }),
+      ]),
+    ).rejects.toThrow(new Error(`CARD TAX 0412, City Office: ${reason}`));
+  });
+
+  it("leaves out a row with no amount, and approves the rest", async () => {
+    const pending = { activityType: "WITHDRAWAL", sourceGroupId: undefined, needsReview: true };
+    mocks.moreItems = [
+      { ...mocks.transferOut, ...pending, id: "whole-1" },
+      { ...mocks.transferOut, ...pending, id: "blank-1", status: "DRAFT", amount: null },
+    ];
+    mount();
+    for (const id of ["whole-1", "blank-1"]) {
+      fireEvent.click(await screen.findByTestId(`select-${id}`));
+    }
+
+    act(() => mocks.bulkProps?.onApprove?.());
+
+    expect(mocks.toastError).toHaveBeenCalledExactlyOnceWith(
+      "activity:datagrid.approve_missing_amount",
+      { description: "activity:datagrid.approve_missing_amount_description" },
+    );
+    expect(mocks.mutation.mutate).toHaveBeenCalledExactlyOnceWith([
+      expect.objectContaining({ activity: expect.objectContaining({ id: "whole-1" }) }),
+    ]);
+  });
+
+  it("deselects only the rows it approved", async () => {
+    const { container, options } = mount();
+    const list = container.querySelector(".group\\/list");
+
+    (await screen.findByTestId("select-out-1")).click();
+    await waitFor(() => expect(list).toHaveAttribute("data-selecting"));
+    // Another row approved from its menu leaves the selection alone.
+    act(() => options.onSuccess(undefined, [reviewRow("other-1", ActivityStatus.POSTED)]));
+    expect(list).toHaveAttribute("data-selecting");
+    act(() => options.onSuccess(undefined, [reviewRow("out-1", ActivityStatus.POSTED)]));
+    expect(list).not.toHaveAttribute("data-selecting");
+  });
+
+  // A row that changed since the list loaded (another device moved it, say)
+  // could lose its splits; the approval asks first, as a save does.
+  it("asks before an approval would remove splits, and sends nothing on cancel", async () => {
+    mocks.reviewActivitiesSplitEffects.mockResolvedValue([
+      [
+        {
+          activityId: "posted-1",
+          removedSplits: 2,
+          hasRetainedCategoryAssignment: true,
+          fingerprint: "fp",
+        },
+      ],
+    ]);
+    const { options } = mount();
+    const row = reviewRow("posted-1", ActivityStatus.POSTED);
+    let result = Promise.resolve<unknown>(undefined);
+    act(() => {
+      result = options.mutationFn([row]).catch((error) => {
+        options.onError(error, [row]);
+        return error;
+      });
+    });
+
+    await screen.findByRole("alertdialog");
+    fireEvent.click(screen.getByText("common:cancel"));
+    await act(async () => {
+      await result;
+    });
+
+    expect(mocks.saveActivities).not.toHaveBeenCalled();
+    expect(mocks.toastError).not.toHaveBeenCalled();
+  });
+});
+
 describe("SpendingTransactionsTab view switch", () => {
   beforeEach(() => {
     mocks.useMutation.mockReset().mockReturnValue(mocks.mutation);
@@ -833,7 +1070,7 @@ describe("SpendingTransactionsTab view switch", () => {
     render(<SpendingTransactionsTab />);
     expect(screen.queryByTestId("spending-grid")).not.toBeInTheDocument();
 
-    render(<>{mocks.filterProps?.viewToggle}</>);
+    render(<>{mocks.filterProps?.endControl}</>);
     fireEvent.click(screen.getByTestId("spending-edit-mode-toggle"));
 
     expect(await screen.findByTestId("spending-grid")).toBeInTheDocument();
@@ -841,7 +1078,7 @@ describe("SpendingTransactionsTab view switch", () => {
 
   it("keeps the list, without the switch, on a compact screen", async () => {
     render(<SpendingTransactionsTab />);
-    render(<>{mocks.filterProps?.viewToggle}</>);
+    render(<>{mocks.filterProps?.endControl}</>);
     fireEvent.click(screen.getByTestId("spending-edit-mode-toggle"));
     await screen.findByTestId("spending-grid");
 
@@ -854,7 +1091,7 @@ describe("SpendingTransactionsTab view switch", () => {
     cleanup();
     mocks.compactViewport = true;
     render(<SpendingTransactionsTab />);
-    expect(mocks.filterProps?.viewToggle).toBeUndefined();
+    expect(mocks.filterProps?.endControl).toBeUndefined();
     expect(screen.queryByTestId("spending-grid")).not.toBeInTheDocument();
     expect(await screen.findByTestId("select-out-1")).toBeInTheDocument();
   });
@@ -864,7 +1101,7 @@ describe("SpendingTransactionsTab view switch", () => {
     fireEvent.click(await screen.findByTestId("select-out-1"));
     await waitFor(() => expect(mocks.filterProps?.selectedNet.byCurrency).toHaveLength(1));
 
-    render(<>{mocks.filterProps?.viewToggle}</>);
+    render(<>{mocks.filterProps?.endControl}</>);
     fireEvent.click(screen.getByTestId("spending-edit-mode-toggle"));
 
     await screen.findByTestId("spending-grid");
@@ -873,13 +1110,68 @@ describe("SpendingTransactionsTab view switch", () => {
 
   it("steps back to the last page when the grid has fewer pages", async () => {
     render(<SpendingTransactionsTab />);
-    render(<>{mocks.filterProps?.viewToggle}</>);
+    render(<>{mocks.filterProps?.endControl}</>);
     fireEvent.click(screen.getByTestId("spending-edit-mode-toggle"));
     await screen.findByTestId("spending-grid");
 
     // The mocked search has one page.
     act(() => mocks.gridProps?.onPageChange(3));
     await waitFor(() => expect(mocks.gridProps?.pageIndex).toBe(0));
+  });
+});
+
+describe("SpendingTransactionsTab display options", () => {
+  const shown = () =>
+    mocks.filterProps?.displayOptions.map((option) => [option.label, option.checked]);
+
+  beforeEach(() => {
+    mocks.useMutation.mockReset().mockReturnValue(mocks.mutation);
+    mocks.compactViewport = false;
+    mocks.moreItems = [];
+    localStorage.clear();
+  });
+  afterEach(() => {
+    mocks.moreItems = [];
+  });
+
+  it("turns the bank description off from the list header, and remembers it", async () => {
+    const user = userEvent.setup();
+    render(<SpendingTransactionsTab />);
+    await user.click(screen.getByRole("button", { name: "holdings:display_options" }));
+    await user.click(
+      await screen.findByRole("menuitemcheckbox", { name: "spending:txTab.bankDescription" }),
+    );
+    expect(shown()).toEqual([["spending:txTab.bankDescription", false]]);
+    expect(screen.getByTestId("row-out-1")).toHaveAttribute("data-bank", "false");
+
+    cleanup();
+    render(<SpendingTransactionsTab />);
+    expect(shown()).toEqual([["spending:txTab.bankDescription", false]]);
+    expect(screen.getByTestId("row-out-1")).toHaveAttribute("data-bank", "false");
+  });
+
+  it("offers the account only when the list spans several", () => {
+    mocks.moreItems = [{ ...mocks.transferOut, id: "out-2", accountId: "acc-other" }];
+    render(<SpendingTransactionsTab />);
+    expect(shown()).toEqual([
+      ["spending:txTab.bankDescription", true],
+      ["common:account", true],
+    ]);
+    expect(screen.getByTestId("row-out-1")).toHaveAttribute("data-account", "true");
+
+    act(() => mocks.filterProps?.displayOptions[1]?.onChange(false));
+    expect(screen.getByTestId("row-out-1")).toHaveAttribute("data-account", "false");
+  });
+
+  it("offers the balance only when rows carry one, and drops its column when off", async () => {
+    mocks.moreItems = [{ ...mocks.transferOut, id: "out-2", cashBalance: "850" }];
+    render(<SpendingTransactionsTab />);
+    expect(shown()).toContainEqual(["activity:table_balance", true]);
+    const columns = screen.getAllByRole("columnheader").length;
+
+    act(() => mocks.filterProps?.displayOptions.at(-1)?.onChange(false));
+    expect(shown()).toContainEqual(["activity:table_balance", false]);
+    expect(screen.getAllByRole("columnheader")).toHaveLength(columns - 1);
   });
 });
 
@@ -980,6 +1272,86 @@ describe("SpendingTransactionsTab date filter", () => {
     );
     expect(JSON.parse(localStorage.getItem(storageKey) ?? "null")).toEqual({ to: "2026-08-15" });
     expect(mocks.setSearchParams).not.toHaveBeenCalled();
+  });
+});
+
+describe("SpendingTransactionsTab for one account", () => {
+  const storageKey = profilePreferenceKey(ACTIVITY_DATE_RANGE_KEY);
+  const lastRequest = () => mocks.seeRequest.mock.lastCall?.[0] as Record<string, unknown>;
+
+  beforeEach(() => {
+    mocks.useMutation.mockReset().mockReturnValue(mocks.mutation);
+    mocks.compactViewport = false;
+    mocks.searchParams = new URLSearchParams();
+    mocks.setSearchParams.mockReset();
+    mocks.seeRequest.mockClear();
+    localStorage.clear();
+  });
+  afterEach(() => {
+    mocks.searchParams = new URLSearchParams();
+  });
+
+  it("lists that account, whatever the page's URL and the stored date say", () => {
+    localStorage.setItem(storageKey, JSON.stringify({ from: "2026-03-01", to: "2026-03-31" }));
+    mocks.searchParams = new URLSearchParams(
+      `account=${EUR_ACCOUNT}&q=rent&flows=income&from=2026-05-01&to=2026-05-31`,
+    );
+    render(<SpendingTransactionsTab accountId={USD_ACCOUNT} />);
+
+    expect(lastRequest()).toMatchObject({ accountIds: [USD_ACCOUNT] });
+    expect(lastRequest().search).toBeUndefined();
+    expect(lastRequest().cashFlowBuckets).toBeUndefined();
+    expect(lastRequest().startDate).toBeUndefined();
+    expect(lastRequest().endDate).toBeUndefined();
+  });
+
+  it("keeps its filters out of the URL and the stored date", async () => {
+    render(<SpendingTransactionsTab accountId={USD_ACCOUNT} />);
+
+    act(() => {
+      mocks.filterProps?.onStatusFilterChange("needs_review");
+      mocks.filterProps?.onDateRangeChange({ from: new Date(2026, 6, 1), to: undefined });
+    });
+
+    await waitFor(() => expect(lastRequest().startDate).toBeDefined());
+    expect(lastRequest()).toMatchObject({ accountIds: [USD_ACCOUNT] });
+    expect(mocks.setSearchParams).not.toHaveBeenCalled();
+    expect(localStorage.getItem(storageKey)).toBeNull();
+  });
+
+  it("doesn't count its account as a filter, and keeps it on Clear all", async () => {
+    render(<SpendingTransactionsTab accountId={USD_ACCOUNT} />);
+    expect(mocks.filterProps?.singleAccount).toBe(true);
+    expect(mocks.filterProps?.filtersActive).toBe(false);
+
+    act(() => mocks.filterProps?.onStatusFilterChange("needs_review"));
+    await waitFor(() => expect(mocks.filterProps?.filtersActive).toBe(true));
+    act(() => mocks.filterProps?.onClearAll());
+
+    await waitFor(() => expect(mocks.filterProps?.filtersActive).toBe(false));
+    expect(lastRequest()).toMatchObject({ accountIds: [USD_ACCOUNT] });
+  });
+
+  it("shows the list, with its action in place of the switch, when the grid is the stored view", async () => {
+    render(<SpendingTransactionsTab />);
+    render(<>{mocks.filterProps?.endControl}</>);
+    fireEvent.click(screen.getByTestId("spending-edit-mode-toggle"));
+    await screen.findByTestId("spending-grid");
+    cleanup();
+
+    render(<SpendingTransactionsTab accountId={USD_ACCOUNT} action="Explore" />);
+
+    expect(await screen.findByTestId("select-out-1")).toBeInTheDocument();
+    expect(screen.queryByTestId("spending-grid")).not.toBeInTheDocument();
+    expect(mocks.filterProps?.endControl).toBe("Explore");
+  });
+
+  it("starts a new transaction on that account", () => {
+    render(<SpendingTransactionsTab accountId={USD_ACCOUNT} />);
+
+    expect(mocks.formProps).toHaveBeenLastCalledWith(
+      expect.objectContaining({ defaultAccountId: USD_ACCOUNT }),
+    );
   });
 });
 

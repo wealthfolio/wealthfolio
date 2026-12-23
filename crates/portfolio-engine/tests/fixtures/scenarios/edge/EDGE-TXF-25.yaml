@@ -1,10 +1,15 @@
 id: EDGE-TXF-25
 title: An account opened by shares that gained before they arrived
 intent: >
-  acc-a buys 10 at 100 and moves them to acc-b at 126. They end at 132.
-  The Dashboard and return breakdown give acc-b a gain of 60. The lot
-  keeps its cost of 1000. Full attribution still includes the earlier
-  gain of 260 in acc-b (issue #2785).
+  A linked transfer crosses each account boundary at market value. Both
+  accounts together keep the original investment and no transfer flow.
+expected_notes: >
+  A bought 10 at 100. Moving them at 126 gives A 1260 out and a gain
+  of 260 without a sale. A's money-weighted return stays at 26% from
+  January 3 through January 6 because the transfer emptied the account.
+  B receives 1260, holds 1320 and gains 60.
+  Combined gain is 1320 - 1000 = 320. The transferred lot still costs
+  1000. All amounts are USD. Regression for #2785.
 policy: { base_currency: USD, timezone: UTC, as_of: 2025-01-06 }
 accounts:
   - { id: acc-a, currency: USD }

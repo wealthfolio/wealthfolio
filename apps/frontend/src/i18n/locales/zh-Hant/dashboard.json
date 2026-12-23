@@ -28,10 +28,19 @@
   "error_loading_accounts": "無法載入帳戶",
   "no_accounts_found": "找不到帳戶。",
   "add_first_account": "新增第一個帳戶",
-  "list_view": "清單檢視",
-  "group_view": "群組檢視",
-  "switch_to_list_view": "切換至清單檢視",
-  "switch_to_group_view": "切換至群組檢視",
+  "accounts_view": {
+    "label": "帳戶分組與排序",
+    "group_by": "分組方式",
+    "no_grouping": "無",
+    "custom_order": "自訂",
+    "show_icons": "顯示 Logo 與圖示",
+    "reorder": "調整帳戶順序…",
+    "reorder_title": "調整帳戶順序",
+    "reorder_description": "將帳戶拖曳到所需位置，或使用箭頭。",
+    "reorder_groups": "調整群組順序…",
+    "reorder_groups_title": "調整群組順序",
+    "reorder_groups_description": "將群組拖曳到所需位置，或使用箭頭。"
+  },
   "saving_goals": "儲蓄目標",
   "could_not_load_goals": "無法載入儲蓄目標資料。",
   "please_try_again_later": "請稍後再試。",
@@ -64,6 +73,7 @@
     "more_goals_one": "+{{count}} 個目標",
     "more_goals_other": "+{{count}} 個目標",
     "time_no_deadline": "未設截止日",
+    "of_target": "目標 {{amount}}",
     "time_due": "已到期"
   },
   "tabs": {

@@ -158,6 +158,7 @@
   "total_pnl": "총 손익",
   "total_return": "총 수익률",
   "day_pnl": "일간 손익",
+  "unrealized_only_hint": "미실현 손익만 표시합니다. 과거 매도 손익과 배당 등 수입은 제외됩니다.",
   "unrealized_pnl": "미실현 손익",
   "realized_pnl": "실현손익",
   "income": "수익",

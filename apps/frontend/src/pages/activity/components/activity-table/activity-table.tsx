@@ -4,6 +4,7 @@ import { TickerAvatar } from "@/components/ticker-avatar";
 import {
   calculateActivityValue,
   formatSplitRatio,
+  activityValueSign,
   isAssetBackedIncomeActivity,
   isAssetBackedIncomeSubtype,
   isCashActivity,
@@ -84,11 +85,7 @@ import { groupActivitiesByDay } from "./activity-day-groups";
 import { ActivityDayHeaderRow } from "./activity-day-header";
 import { useReviewExplanation } from "../activity-data-grid/status-indicator";
 import { getProviderMappingReasons } from "../activity-data-grid/types";
-import {
-  NEEDS_REVIEW_ROW_CLASS,
-  NeedsReviewIcon,
-  NeedsReviewStripe,
-} from "@/components/needs-review";
+import { NEEDS_REVIEW_ROW_CLASS, NeedsReviewIcon } from "@/components/needs-review";
 
 /**
  * Starting heights for virtualized rows. Rows report their real height once
@@ -334,7 +331,7 @@ export const ActivityTable = ({
                 reasons={getProviderMappingReasons(row.original)}
                 explanation={reviewExplanation}
               />
-              {body}
+              <div className="min-w-0">{body}</div>
             </div>
           );
         },
@@ -658,9 +655,23 @@ export const ActivityTable = ({
           }
 
           const displayValue = calculateActivityValue(activity);
+          const sign = activityValueSign(activityType, accountTypeById?.get(activity.accountId));
           return (
-            <div className="pe-4 text-end font-medium whitespace-nowrap tabular-nums">
-              <AmountDisplay value={displayValue} currency={currency} isHidden={isBalanceHidden} />
+            <div
+              className={cn(
+                "pe-4 text-end font-medium whitespace-nowrap tabular-nums",
+                sign === "+" && "text-success",
+              )}
+            >
+              {/* In a right-to-left page the sign stays in front of its amount. */}
+              <bdi>
+                {displayValue > 0 && sign}
+                <AmountDisplay
+                  value={displayValue}
+                  currency={currency}
+                  isHidden={isBalanceHidden}
+                />
+              </bdi>
             </div>
           );
         },
@@ -779,7 +790,7 @@ export const ActivityTable = ({
                     />
                   }
                 >
-                  <Icons.ChevronDown className="h-4 w-4" />
+                  <Icons.Settings2 className="h-4 w-4" />
                 </DropdownMenuTrigger>
                 <DropdownMenuContent align="end">
                   {hideableColumns.map((column) => {
@@ -1087,13 +1098,12 @@ export const ActivityTable = ({
                     )}
                     onClick={(e) => isRowBodyClick(e) && handleEdit(row.original)}
                   >
-                    {row.getVisibleCells().map((cell, cellIndex) => (
+                    {row.getVisibleCells().map((cell) => (
                       <TableCell
                         key={cell.id}
-                        className={cn("px-3 py-2", cellIndex === 0 && "relative")}
+                        className="px-3 py-2"
                         data-row-click-ignore={cell.column.id === "actions" || undefined}
                       >
-                        {cellIndex === 0 && row.original.needsReview && <NeedsReviewStripe />}
                         {flexRender(cell.column.columnDef.cell, cell.getContext())}
                       </TableCell>
                     ))}

@@ -19,8 +19,9 @@ import { DiscardChangesDialog } from "@/components/discard-changes-dialog";
 import { TypeChoice } from "@/components/type-choice";
 import { useTaxonomy } from "@/hooks/use-taxonomies";
 import { editableNote } from "@/lib/activity-utils";
+import { ActivityStatus } from "@/lib/constants";
 import { QueryKeys } from "@/lib/query-keys";
-import { cn } from "@/lib/utils";
+import { cn, currentMinute } from "@/lib/utils";
 import { invalidateSpendingCaches } from "../lib/invalidation";
 import type {
   Account,
@@ -35,10 +36,12 @@ import { invalidTypeError, requiredError } from "@/lib/zod-errors";
 import {
   Alert,
   AlertDescription,
+  AlertTitle,
   Button,
   DatePickerInput,
   Form,
   FormControl,
+  FormDescription,
   FormField,
   FormItem,
   FormLabel,
@@ -121,7 +124,9 @@ function buildFormSchema(t: TFunction) {
       "CREDIT",
     ]),
     activityDate: z.date({ error: requiredError(t("spending:cashForm.pickDate")) }),
-    amount: z.coerce.number().min(0, { message: t("spending:cashForm.amountNonNegative") }),
+    amount: z
+      .number({ error: invalidTypeError(t("spending:grid.amountRequired")) })
+      .min(0, { message: t("spending:cashForm.amountNonNegative") }),
     notes: z.string().optional(),
     description: z.string().optional(),
     // Advanced options. Currency defaults to the account's, so the common case
@@ -149,7 +154,8 @@ interface FormValues {
     | "INTEREST"
     | "CREDIT";
   activityDate: Date;
-  amount: number;
+  /** Null while the field is empty, which is not the same as a 0. */
+  amount: number | null;
   currency?: string;
   fxRate?: number;
   notes?: string;
@@ -228,6 +234,8 @@ interface CashActivityFormProps {
     activityId: string,
     changes: { category?: { taxonomyId: string; categoryId: string }; payee: boolean },
   ) => void;
+  /** The account a new transaction starts on. */
+  defaultAccountId?: string;
   /** A known creation action opens directly on its details. */
   intent?: "expense" | "income";
 }
@@ -239,6 +247,7 @@ export function CashActivityForm({
   onTransferClick,
   onLinkTransfer,
   onSaved,
+  defaultAccountId,
   intent,
 }: CashActivityFormProps) {
   const { t } = useTranslation();
@@ -261,16 +270,17 @@ export function CashActivityForm({
   const { data: appSettings } = useSettings();
   const baseCurrency = appSettings?.baseCurrency;
   const trackedAccountIds = settings?.accountIds;
+  const presetAccountId = activity?.accountId ?? defaultAccountId;
   const spendingAccounts = useMemo(() => {
     const tracked = new Set(trackedAccountIds ?? []);
     return (accounts ?? []).filter(
       (a: Account) =>
         isSpendingAccountType(a.accountType) &&
-        (tracked.has(a.id) || a.id === activity?.accountId) &&
-        (a.isActive || a.id === activity?.accountId) &&
+        (tracked.has(a.id) || a.id === presetAccountId) &&
+        (a.isActive || a.id === presetAccountId) &&
         (!isQuickEntry || intent !== "income" || !isCreditCardAccountType(a.accountType)),
     );
-  }, [accounts, activity?.accountId, trackedAccountIds, isQuickEntry, intent]);
+  }, [accounts, presetAccountId, trackedAccountIds, isQuickEntry, intent]);
 
   const accountItems = useMemo(
     () =>
@@ -318,9 +328,6 @@ export function CashActivityForm({
   // anything else never turns an automatic payee into one set by hand.
   const [payeeChange, setPayeeChange] = useState<PayeeChange>();
   const [moreOptionsOpen, setMoreOptionsOpen] = useState(false);
-  // The amount starts at 0 in the form, but shows as an empty field with a grey "0"
-  // hint until something is typed, and again once it is cleared.
-  const [amountTyped, setAmountTyped] = useState(false);
   const [amountFocused, setAmountFocused] = useState(false);
   // iOS shows no caret for a field focused without a tap, so while the amount has
   // focus but has not been tapped, a drawn caret stands in for it.
@@ -329,13 +336,15 @@ export function CashActivityForm({
   const { isIOS } = usePlatform();
   const [confirmDiscard, setConfirmDiscard] = useState(false);
 
+  // Empty for a new entry, and for a draft an import or sync got no amount for.
+  const initialAmount = activity?.amount != null ? Math.abs(parseFloat(activity.amount)) : null;
   const form = useForm<FormValues>({
     resolver: zodResolver(formSchema) as Resolver<FormValues>,
     defaultValues: {
-      accountId: activity?.accountId ?? "",
+      accountId: presetAccountId ?? "",
       activityType: savedType ?? initialType,
-      activityDate: activity?.activityDate ? new Date(activity.activityDate) : new Date(),
-      amount: activity?.amount != null ? Math.abs(parseFloat(activity.amount)) : 0,
+      activityDate: activity?.activityDate ? new Date(activity.activityDate) : currentMinute(),
+      amount: initialAmount,
       currency: activity?.currency ?? "",
       fxRate: activity?.fxRate != null ? Number(activity.fxRate) : undefined,
       notes: editableNote(activity?.notes, activity) ?? "",
@@ -351,11 +360,11 @@ export function CashActivityForm({
     if (open) {
       form.reset({
         accountId:
-          activity?.accountId ??
+          presetAccountId ??
           (isQuickEntry && spendingAccounts.length !== 1 ? "" : (spendingAccounts[0]?.id ?? "")),
         activityType: savedType ?? initialType,
-        activityDate: activity?.activityDate ? new Date(activity.activityDate) : new Date(),
-        amount: activity?.amount != null ? Math.abs(parseFloat(activity.amount)) : 0,
+        activityDate: activity?.activityDate ? new Date(activity.activityDate) : currentMinute(),
+        amount: initialAmount,
         // Seeded from the activity, not the account: recomputing it on save is
         // what would silently turn a 9.59 USD charge into 9.59 CAD.
         currency: activity?.currency ?? "",
@@ -373,7 +382,6 @@ export function CashActivityForm({
       // A new session starts on the form, with the amount's placeholder showing.
       setMoreOptionsOpen(false);
       setConfirmDiscard(false);
-      setAmountTyped(false);
       setAmountTapped(false);
     }
   }, [open, activity, savedType, spendingAccounts, form, initialType, isQuickEntry]);
@@ -382,6 +390,31 @@ export function CashActivityForm({
   const watchAccountId = form.watch("accountId");
   const selectedAccount = spendingAccounts.find((a) => a.id === watchAccountId);
   const isCreditCardAccount = isCreditCardAccountType(selectedAccount?.accountType);
+  const needsReview = isEditing && !!activity?.needsReview;
+  const clearsReview = needsReview && activity?.status !== ActivityStatus.DRAFT;
+  // Amounts are stored without a sign; the type says which way the money goes,
+  // so the field shows that sign and colour, as the list does, and says it in
+  // words for anyone who cannot tell the colours apart.
+  const amountIsOutflow = isCashActivityOutflow(watchType, selectedAccount?.accountType);
+  const amountSign = watchType ? (amountIsOutflow ? "\u2212" : "+") : undefined;
+  const amountColor = watchType
+    ? amountIsOutflow
+      ? "text-foreground"
+      : "text-success"
+    : undefined;
+  const amountDirection =
+    watchType && selectedAccount
+      ? t(
+          isCreditCardAccount
+            ? amountIsOutflow
+              ? "spending:cashForm.direction.cardOwesMore"
+              : "spending:cashForm.direction.cardOwesLess"
+            : amountIsOutflow
+              ? "spending:cashForm.direction.paidFrom"
+              : "spending:cashForm.direction.receivedIn",
+          { account: selectedAccount.name },
+        )
+      : null;
   const transferActionLabel = isCreditCardAccount
     ? t("spending:cashForm.recordPayment")
     : t("spending:cashForm.transferBetween");
@@ -491,6 +524,9 @@ export function CashActivityForm({
             activity?.metadata,
             savedType,
           ),
+          // Saving the form is a review, as on the Investments form: every
+          // field was on screen. A draft stays in review until it is approved.
+          ...(clearsReview ? { needsReview: false } : {}),
         };
         const [reviewed] = await reviewEdits([update]);
         saved = await updateActivity(reviewed);
@@ -658,9 +694,12 @@ export function CashActivityForm({
           <FormControl>
             <MoneyInput
               value={field.value}
-              onValueChange={(v: number | undefined) => field.onChange(v ?? 0)}
+              prefix={amountSign}
+              className={amountColor}
+              onValueChange={(v: number | undefined) => field.onChange(v ?? null)}
             />
           </FormControl>
+          {amountDirection && <FormDescription>{amountDirection}</FormDescription>}
           <FormMessage />
         </FormItem>
       )}
@@ -817,6 +856,17 @@ export function CashActivityForm({
       : isCashActivityOutflow(watchType, selectedAccount?.accountType)
         ? t("spending:cashForm.typeChange.owesMore")
         : t("spending:cashForm.typeChange.owesLess");
+  const reviewNotice = needsReview ? (
+    <Alert variant="warning" role="status">
+      <Icons.AlertTriangle aria-hidden="true" />
+      <AlertTitle>{t("spending:cashForm.review.title")}</AlertTitle>
+      <AlertDescription>
+        {clearsReview
+          ? t("spending:cashForm.review.saveClears")
+          : t("spending:cashForm.review.draft")}
+      </AlertDescription>
+    </Alert>
+  ) : null;
   const typeChangeNotice = typeChange ? (
     <Alert>
       <Icons.Info className="h-4 w-4" aria-hidden="true" />
@@ -1273,24 +1323,25 @@ export function CashActivityForm({
             <FormControl>
               <MoneyInput
                 ref={amountInputRef}
-                value={field.value === 0 && !amountTyped ? undefined : field.value}
-                onValueChange={(v: number | undefined) => {
-                  setAmountTyped(v !== undefined);
-                  field.onChange(v ?? 0);
-                }}
+                value={field.value}
+                onValueChange={(v: number | undefined) => field.onChange(v ?? null)}
                 placeholder=""
+                prefix={amountSign}
                 onBlur={() => {
                   setAmountFocused(false);
                   setAmountTapped(false);
                   field.onBlur();
                 }}
-                className="font-heading h-auto border-0 bg-transparent px-0 text-center text-[length:var(--text-display)] leading-[1.1] tracking-[-0.03em] tabular-nums shadow-none focus-visible:outline-none dark:bg-transparent"
+                className={cn(
+                  "font-heading h-auto border-0 bg-transparent px-0 text-center text-[length:var(--text-display)] leading-[1.1] tracking-[-0.03em] tabular-nums shadow-none focus-visible:outline-none dark:bg-transparent",
+                  amountColor,
+                )}
               />
             </FormControl>
             {/* The "0" hint sits beside the field rather than in it: an empty centred
                 field puts its caret at the centre, so while a caret shows the hint
                 moves just before it instead of under it. */}
-            {field.value === 0 && !amountTyped && (
+            {field.value === null && (
               <span
                 aria-hidden="true"
                 className="pointer-events-none absolute inset-0 flex items-center justify-center"
@@ -1314,7 +1365,9 @@ export function CashActivityForm({
             )}
           </div>
           {selectedAccount?.currency && (
-            <p className="text-muted-foreground text-sm">{selectedAccount.currency}</p>
+            <FormDescription>
+              {[selectedAccount.currency, amountDirection].filter(Boolean).join(" · ")}
+            </FormDescription>
           )}
           <FormMessage />
         </FormItem>
@@ -1324,6 +1377,7 @@ export function CashActivityForm({
 
   const desktopFields = (
     <div className="space-y-4">
+      {reviewNotice}
       {isQuickEntry && amountField}
       {showChoiceFields && (
         <>
@@ -1379,6 +1433,7 @@ export function CashActivityForm({
   // sheet; currency and FX sit behind one row instead of a collapsible box.
   const mobileFields = (
     <div className="space-y-4 p-4">
+      {reviewNotice}
       {(isQuickEntry || showDetailsFields) && amountHero}
       {showChoiceFields && isMobileCreate && !isQuickEntry ? (
         <>

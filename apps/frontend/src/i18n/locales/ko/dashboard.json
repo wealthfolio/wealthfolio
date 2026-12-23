@@ -28,10 +28,19 @@
   "error_loading_accounts": "계좌를 불러오는 중 오류가 발생했습니다",
   "no_accounts_found": "계좌가 없습니다.",
   "add_first_account": "첫 계좌 추가하기",
-  "list_view": "목록 보기",
-  "group_view": "그룹 보기",
-  "switch_to_list_view": "목록 보기로 전환",
-  "switch_to_group_view": "그룹 보기로 전환",
+  "accounts_view": {
+    "label": "계좌 그룹화 및 정렬",
+    "group_by": "그룹화 기준",
+    "no_grouping": "없음",
+    "custom_order": "사용자 지정",
+    "show_icons": "로고 및 아이콘 표시",
+    "reorder": "계좌 순서 변경…",
+    "reorder_title": "계좌 순서 변경",
+    "reorder_description": "계좌를 끌어서 옮기거나 화살표를 사용하세요.",
+    "reorder_groups": "그룹 순서 변경…",
+    "reorder_groups_title": "그룹 순서 변경",
+    "reorder_groups_description": "그룹을 끌어서 옮기거나 화살표를 사용하세요."
+  },
   "saving_goals": "저축 목표",
   "could_not_load_goals": "저축 목표 데이터를 불러올 수 없습니다.",
   "please_try_again_later": "잠시 후 다시 시도해 주세요.",
@@ -64,6 +73,7 @@
     "more_goals_one": "+{{count}}개 목표 더보기",
     "more_goals_other": "+{{count}}개 목표 더보기",
     "time_no_deadline": "기한 없음",
+    "of_target": "목표 {{amount}}",
     "time_due": "기한"
   },
   "tabs": {

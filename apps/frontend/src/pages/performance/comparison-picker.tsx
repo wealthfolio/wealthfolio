@@ -412,9 +412,10 @@ export function AddChartPicker({ onAdd, suggestions, isMobile }: AddChartPickerP
                     <Button
                       ref={buttonRef}
                       variant="secondary"
-                      size="icon"
+                      size="icon-xs"
                       aria-label={label}
-                      className="text-muted-foreground hover:text-foreground h-9 w-9 shrink-0 rounded-full"
+                      // The phone margin keeps its row as tall as the account filter's.
+                      className="text-muted-foreground hover:text-foreground size-9 shrink-0 rounded-full max-md:my-1"
                     />
                   }
                 />

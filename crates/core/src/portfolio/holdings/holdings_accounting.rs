@@ -27,6 +27,11 @@ pub(super) fn snapshot_cost(
     snapshot: &AccountStateSnapshot,
     target: &str,
 ) -> Option<Decimal> {
+    // A closed position has no lots to book a cost from; it costs nothing in
+    // any currency.
+    if position.quantity.is_zero() {
+        return Some(Decimal::ZERO);
+    }
     recorded(Some(position.total_cost_basis), &position.currency, target)
         .or_else(|| recorded(position.cost_basis_account, &snapshot.currency, target))
         .or_else(|| {

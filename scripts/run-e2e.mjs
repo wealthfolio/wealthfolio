@@ -3,7 +3,7 @@ import { mkdir } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { setTimeout } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
-import { stopServer } from "./e2e-server.mjs";
+import { cleanupOnSignals, spawnServer, stopServer } from "./e2e-server.mjs";
 import { prepE2eEnv } from "./prep-e2e.mjs";
 
 // Each Playwright worker gets its own server and database, on consecutive ports
@@ -191,28 +191,12 @@ const run = async () => {
   // Specs change app-wide settings and read whole-database totals, so workers
   // can't share a database: each gets its own server, data folder and port.
   const urls = Array.from({ length: WORKERS }, (_, index) => workerUrl(index));
-  const servers = await Promise.all(
-    urls.map(async (url, index) => {
-      const folder = join(dataDirectory, `worker-${index}`);
-      await mkdir(folder, { recursive: true });
-      return spawnCommand("node", [join(REPO_ROOT, "scripts", "dev-web.mjs"), "--server-only"], {
-        WEALTHFOLIO_E2E: "1",
-        WEALTHFOLIO_FIXTURE_DIR: QUOTE_FIXTURE_DIR,
-        WEALTHFOLIO_FIXTURE_AS_OF: process.env.WEALTHFOLIO_FIXTURE_AS_OF || "2026-05-12",
-        // dev:web keeps a shell value over .env.web; the agent access specs need MCP on.
-        WF_MCP_ENABLED: "true",
-        RUST_LOG: process.env.WF_E2E_RUST_LOG || DEFAULT_RUST_LOG,
-        WF_STATIC_DIR: join(REPO_ROOT, "dist"),
-        WF_LISTEN_ADDR: `127.0.0.1:${new URL(url).port}`,
-        WF_DATA_DIR: folder,
-        WF_DB_PATH: join(folder, "app.db"),
-        WF_SECRET_FILE: join(folder, "vault.bin"),
-        WF_ADDONS_DIR: join(folder, "addons"),
-      });
-    }),
-  );
+  const folders = urls.map((_, index) => join(dataDirectory, `worker-${index}`));
+  await Promise.all(folders.map((folder) => mkdir(folder, { recursive: true })));
+  const servers = [];
 
-  const cleanup = () => Promise.all(servers.map((server) => stopServer(server, "SIGINT")));
+  const cleanup = (signal = "SIGINT") =>
+    Promise.all(servers.map((server) => stopServer(server, signal)));
 
   const handleSignal = () => {
     cleanup().catch(() => {});
@@ -221,6 +205,7 @@ const run = async () => {
   process.once("SIGINT", handleSignal);
   process.once("SIGTERM", handleSignal);
   process.once("exit", handleSignal);
+  cleanupOnSignals(cleanup, ["SIGHUP"]);
 
   // Helpers pick a worker's server from Playwright's parallel index.
   const testEnv = {
@@ -230,6 +215,29 @@ const run = async () => {
   };
 
   try {
+    for (const [index, url] of urls.entries()) {
+      const folder = folders[index];
+      servers.push(
+        spawnServer("node", [join(REPO_ROOT, "scripts", "dev-web.mjs"), "--server-only"], {
+          env: {
+            ...process.env,
+            WEALTHFOLIO_E2E: "1",
+            WEALTHFOLIO_FIXTURE_DIR: QUOTE_FIXTURE_DIR,
+            WEALTHFOLIO_FIXTURE_AS_OF: process.env.WEALTHFOLIO_FIXTURE_AS_OF || "2026-05-12",
+            // dev:web keeps a shell value over .env.web; the agent access specs need MCP on.
+            WF_MCP_ENABLED: "true",
+            RUST_LOG: process.env.WF_E2E_RUST_LOG || DEFAULT_RUST_LOG,
+            WF_STATIC_DIR: join(REPO_ROOT, "dist"),
+            WF_LISTEN_ADDR: `127.0.0.1:${new URL(url).port}`,
+            WF_DATA_DIR: folder,
+            WF_DB_PATH: join(folder, "app.db"),
+            WF_SECRET_FILE: join(folder, "vault.bin"),
+            WF_ADDONS_DIR: join(folder, "addons"),
+          },
+        }),
+      );
+    }
+
     console.log(`Waiting for ${WORKERS} servers...`);
     await Promise.all(
       urls.map(async (url, index) => {

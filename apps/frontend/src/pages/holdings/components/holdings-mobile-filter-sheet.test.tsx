@@ -4,7 +4,6 @@ import { describe, expect, it, vi } from "vitest";
 import { HoldingsMobileFilterSheet } from "./holdings-mobile-filter-sheet";
 
 vi.mock("@wealthfolio/ui", () => ({
-  AnimatedToggleGroup: () => null,
   ScrollArea: ({ children }: { children: ReactNode }) => <div>{children}</div>,
   Separator: () => <hr />,
 }));
@@ -44,10 +43,6 @@ describe("HoldingsMobileFilterSheet", () => {
         selectedTypes={[]}
         setSelectedTypes={vi.fn()}
         showAccountScope={false}
-        sortBy="marketValue"
-        setSortBy={vi.fn()}
-        performanceMode="pnl"
-        setPerformanceMode={vi.fn()}
         visibilityFilters={["open"]}
         setVisibilityFilters={vi.fn()}
         showClosedPositions={false}
@@ -76,10 +71,6 @@ describe("HoldingsMobileFilterSheet", () => {
         selectedTypes={[]}
         setSelectedTypes={vi.fn()}
         showAccountScope={false}
-        sortBy="marketValue"
-        setSortBy={vi.fn()}
-        performanceMode="pnl"
-        setPerformanceMode={vi.fn()}
         visibilityFilters={["closed"]}
         setVisibilityFilters={vi.fn()}
         showClosedPositions

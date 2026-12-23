@@ -75,7 +75,7 @@ for (const mobile of [false, true]) {
         page,
         `/activities?tab=investments&activity=${encodeURIComponent(selected.id)}`,
       );
-      await page.getByRole("button", { name: "Open", exact: true }).first().click();
+      await page.getByRole("button", { name: "Open", exact: true }).first().press("Enter");
       if (mobile) {
         await page.getByText("Edit", { exact: true }).click();
       } else {

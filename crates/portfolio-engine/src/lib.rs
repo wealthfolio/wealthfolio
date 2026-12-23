@@ -41,8 +41,7 @@ pub use normalize::{
     activity_same_instant_rank, fx_conflicts, is_usable_close, normalize, normalize_fx_rates,
     normalize_quotes, FxConflict, Normalized, FX_CONFLICT_TOLERANCE,
 };
-pub use project::lot_records;
-pub use project::{project, project_accounts};
+pub use project::{lot_records, project, project_accounts, AccountCurrency};
 pub use resolve::{
     group_splits, resolve_surfaces, split_quantity_factor, FxResolver, FxSurface, QuoteSurface,
     ResolvedSurfaces, SplitEvent, SplitRow,

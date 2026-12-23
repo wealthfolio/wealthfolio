@@ -187,7 +187,7 @@
     "selectedCount_other": "{{count}} seleccionadas",
     "selectedCount_many": "{{count}} seleccionadas",
     "categorize": "Categorizar",
-    "categorizeHint": "Selecciona transacciones de un mismo grupo de flujo de caja no neutral para categorizarlas",
+    "categorizeHint": "Para categorizar, selecciona solo gastos, solo ingresos o solo ahorro",
     "tagEvent": "Etiquetar evento",
     "deselect": "Deseleccionar transacción",
     "select": "Seleccionar transacción",
@@ -212,7 +212,8 @@
     "deleteConfirmMany_one": "¿Seguro que quieres eliminar {{count}} transacción?",
     "deleteConfirmMany_other": "¿Seguro que quieres eliminar {{count}} transacciones?",
     "deleteConfirmMany_many": "¿Seguro que quieres eliminar {{count}} transacciones?",
-    "convertToTransfer": "Convertir en transferencia..."
+    "convertToTransfer": "Convertir en transferencia...",
+    "approve": "Aprobar"
   },
   "cashFlow": {
     "income": "Ingresos",
@@ -249,13 +250,13 @@
     "today": "Hoy",
     "yesterday": "Ayer",
     "recentActivity": "Actividad reciente",
-    "viewAll": "Ver todo →",
+    "viewAll": "Ver todo",
     "noRecentActivity": "Sin actividad reciente.",
     "noPayee": "Sin beneficiario",
     "uncategorized": "Sin categorizar",
-    "reviewCount_one": "{{count}} por revisar →",
-    "reviewCount_many": "{{count}} por revisar →",
-    "reviewCount_other": "{{count}} por revisar →"
+    "reviewCount_one": "{{count}} por revisar",
+    "reviewCount_many": "{{count}} por revisar",
+    "reviewCount_other": "{{count}} por revisar"
   },
   "filters": {
     "statusNeedsReview": "Necesita revisión",
@@ -919,7 +920,7 @@
     "byCategory": "Por categoría",
     "previousBudgetMonth": "Mes de presupuesto anterior",
     "nextBudgetMonth": "Mes de presupuesto siguiente",
-    "manage": "Gestionar →"
+    "manage": "Gestionar"
   },
   "cashForm": {
     "none": "Ninguno",
@@ -983,6 +984,17 @@
       "link": "Vincular",
       "hint": "Elige la otra cuenta para vincular ambos lados, o déjalo así.",
       "savesFirst": "Al elegir una cuenta, primero se guarda este cambio y luego se vinculan ambos lados."
+    },
+    "review": {
+      "title": "Requiere revisión",
+      "saveClears": "Comprueba que los datos sean correctos. Al guardar, queda revisada.",
+      "draft": "Comprueba que los datos sean correctos. Apruébala desde la lista para registrarla."
+    },
+    "direction": {
+      "paidFrom": "Dinero pagado desde {{account}}",
+      "receivedIn": "Dinero recibido en {{account}}",
+      "cardOwesMore": "Aumenta lo que debes en {{account}}",
+      "cardOwesLess": "Reduce lo que debes en {{account}}"
     }
   },
   "txTab": {
@@ -1022,13 +1034,20 @@
     "deselectAllVisible": "Deseleccionar todas las transacciones visibles",
     "selectAllVisible": "Seleccionar todas las transacciones visibles",
     "nameNotes": "Nombre / Notas",
+    "bankDescription": "Descripción del banco",
     "time": "Hora",
     "net": "Neto",
     "dayCount_one": "{{count}} transacción",
     "dayCount_other": "{{count}} transacciones",
     "dayCount_many": "{{count}} transacciones",
     "selectDay": "Seleccionar todas las transacciones del {{date}}",
-    "deselectDay": "Deseleccionar todas las transacciones del {{date}}"
+    "deselectDay": "Deseleccionar todas las transacciones del {{date}}",
+    "approvedCount_one": "Se aprobó {{count}} transacción.",
+    "approvedCount_other": "Se aprobaron {{count}} transacciones.",
+    "approvedCount_many": "Se aprobaron {{count}} transacciones.",
+    "approveFailedCount_one": "No se pudo aprobar {{count}} transacción.",
+    "approveFailedCount_other": "No se pudieron aprobar {{count}} transacciones.",
+    "approveFailedCount_many": "No se pudieron aprobar {{count}} transacciones."
   },
   "tabContent": {
     "comparePriorPeriod": "Comparar con el período anterior",
@@ -1068,7 +1087,7 @@
     "whereItWentView": "Vista de a dónde fue",
     "listView": "Lista",
     "mapView": "Mapa",
-    "viewAll": "Ver todo →",
+    "viewAll": "Ver todo",
     "digDeeper": "Profundizar",
     "worthALook": "Merece atención",
     "signalCount_one": "{{count}} señal",
@@ -1513,5 +1532,11 @@
     "howOften": "Con qué frecuencia",
     "from": "A partir del {{date}}, el día de esta transacción.",
     "save": "Seguir como recurrente"
+  },
+  "accountsCard": {
+    "creditCards": "Tarjetas de crédito",
+    "bankAccounts": "Cuentas bancarias",
+    "bankAccount": "Cuenta bancaria",
+    "inCredit": "Saldo a favor"
   }
 }

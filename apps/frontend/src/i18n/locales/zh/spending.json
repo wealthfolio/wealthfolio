@@ -182,7 +182,7 @@
     "selectedCount_one": "已选择 {{count}} 项",
     "selectedCount_other": "已选择 {{count}} 项",
     "categorize": "归类",
-    "categorizeHint": "从同一个非中性现金流分组中选择交易进行归类",
+    "categorizeHint": "如需归类，请只选择支出、只选择收入或只选择储蓄",
     "tagEvent": "标记事件",
     "deselect": "取消选择交易",
     "select": "选择交易",
@@ -204,7 +204,8 @@
     "unlinkTransfer": "取消关联转账",
     "linkTransfer": "关联转账……",
     "deleteConfirmMany_other": "确定要删除 {{count}} 笔交易吗？",
-    "convertToTransfer": "转为转账..."
+    "convertToTransfer": "转为转账...",
+    "approve": "批准"
   },
   "cashFlow": {
     "income": "收入",
@@ -241,12 +242,12 @@
     "today": "今天",
     "yesterday": "昨天",
     "recentActivity": "近期活动",
-    "viewAll": "查看全部 →",
+    "viewAll": "查看全部",
     "noRecentActivity": "没有近期活动。",
     "noPayee": "无收款方",
     "uncategorized": "未归类",
-    "reviewCount_one": "{{count}} 项待审核 →",
-    "reviewCount_other": "{{count}} 项待审核 →"
+    "reviewCount_one": "{{count}} 项待审核",
+    "reviewCount_other": "{{count}} 项待审核"
   },
   "filters": {
     "statusNeedsReview": "需要审核",
@@ -867,7 +868,7 @@
     "byCategory": "按类别",
     "previousBudgetMonth": "上一预算月份",
     "nextBudgetMonth": "下一预算月份",
-    "manage": "管理 →"
+    "manage": "管理"
   },
   "cashForm": {
     "none": "无",
@@ -931,6 +932,17 @@
       "link": "关联",
       "hint": "选择另一个账户以关联两边，或保持不变。",
       "savesFirst": "选择账户会先保存此更改，然后关联两边。"
+    },
+    "review": {
+      "title": "需审核",
+      "saveClears": "请确认信息是否正确。保存后将标记为已审核。",
+      "draft": "请确认信息是否正确。在列表中批准后即可入账。"
+    },
+    "direction": {
+      "paidFrom": "从 {{account}} 支付",
+      "receivedIn": "存入 {{account}}",
+      "cardOwesMore": "增加 {{account}} 的欠款",
+      "cardOwesLess": "减少 {{account}} 的欠款"
     }
   },
   "txTab": {
@@ -964,12 +976,17 @@
     "deselectAllVisible": "取消选择所有可见交易",
     "selectAllVisible": "选择所有可见交易",
     "nameNotes": "名称 / 备注",
+    "bankDescription": "银行描述",
     "time": "时间",
     "net": "净额",
     "dayCount_one": "{{count}} 笔交易",
     "dayCount_other": "{{count}} 笔交易",
     "selectDay": "选择 {{date}} 的所有交易",
-    "deselectDay": "取消选择 {{date}} 的所有交易"
+    "deselectDay": "取消选择 {{date}} 的所有交易",
+    "approvedCount_one": "已批准 {{count}} 笔交易。",
+    "approvedCount_other": "已批准 {{count}} 笔交易。",
+    "approveFailedCount_one": "{{count}} 笔交易批准失败。",
+    "approveFailedCount_other": "{{count}} 笔交易批准失败。"
   },
   "tabContent": {
     "comparePriorPeriod": "与上一期间比较",
@@ -1007,7 +1024,7 @@
     "whereItWentView": "支出去向视图",
     "listView": "列表",
     "mapView": "地图",
-    "viewAll": "查看全部 →",
+    "viewAll": "查看全部",
     "digDeeper": "深入了解",
     "worthALook": "值得一看",
     "signalCount_one": "{{count}} 个信号",
@@ -1411,5 +1428,11 @@
     "howOften": "频率",
     "from": "从这笔交易的日期 {{date}} 开始。",
     "save": "作为定期付款跟踪"
+  },
+  "accountsCard": {
+    "creditCards": "信用卡",
+    "bankAccounts": "银行账户",
+    "bankAccount": "银行账户",
+    "inCredit": "溢缴款"
   }
 }

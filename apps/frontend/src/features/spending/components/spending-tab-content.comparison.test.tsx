@@ -72,6 +72,7 @@ vi.mock("./recent-activity-card", () => ({
     return null;
   },
 }));
+vi.mock("./spending-accounts", () => ({ SpendingAccounts: () => null }));
 vi.mock("./spending-delta-line", () => ({ SpendingDeltaLine: () => null }));
 vi.mock("./spending-period-toggle", () => ({ SpendingPeriodSelector: () => null }));
 vi.mock("recharts", async (importOriginal) => ({
@@ -218,6 +219,41 @@ it("preserves the prior calendar block for an Insights window shared with Spendi
     expect.objectContaining({
       startDate: "2026-01-01T00:00:00.000Z",
       endDate: "2026-03-31T23:59:59.999Z",
+    }),
+  );
+});
+
+it("compares this month so far with the same days of last month", () => {
+  localStorage.setItem("dashboard-period", JSON.stringify({ kind: "spending", code: "MTD" }));
+  setup();
+  expect(mocks.reportQuery).toHaveBeenCalledWith(
+    expect.objectContaining({
+      startDate: "2026-10-01T00:00:00.000Z",
+      endDate: "2026-10-08T23:59:59.999Z",
+    }),
+  );
+});
+
+it("stops this month's comparison at the end of a shorter last month", () => {
+  vi.setSystemTime(new Date("2026-03-30T12:00:00Z"));
+  localStorage.setItem("dashboard-period", JSON.stringify({ kind: "spending", code: "MTD" }));
+  setup();
+  expect(mocks.reportQuery).toHaveBeenCalledWith(
+    expect.objectContaining({
+      startDate: "2026-02-01T00:00:00.000Z",
+      endDate: "2026-02-28T23:59:59.999Z",
+    }),
+  );
+});
+
+it("compares a whole February with the whole of January", () => {
+  vi.setSystemTime(new Date("2026-02-28T12:00:00Z"));
+  localStorage.setItem("dashboard-period", JSON.stringify({ kind: "spending", code: "MTD" }));
+  setup();
+  expect(mocks.reportQuery).toHaveBeenCalledWith(
+    expect.objectContaining({
+      startDate: "2026-01-01T00:00:00.000Z",
+      endDate: "2026-01-31T23:59:59.999Z",
     }),
   );
 });

@@ -347,17 +347,10 @@ impl DataExportService {
             .iter()
             .filter(|key| !categories.contains(&key.as_str()))
             .map(|key| {
-                let label = match key.strip_prefix(CREDIT_CARD_KEY_PREFIX) {
-                    Some(account_id) => format!(
-                        "Credit card: {}",
-                        accounts.get(account_id).map_or(account_id, String::as_str)
-                    ),
-                    None => format!(
-                        "Liability: {}",
-                        liabilities.get(key).map_or(key.as_str(), String::as_str)
-                    ),
-                };
-                (key.clone(), label)
+                (
+                    key.clone(),
+                    history_column_label(key, accounts, &liabilities),
+                )
             })
             .collect::<Vec<_>>();
         others.sort_by(|a, b| a.1.cmp(&b.1));
@@ -506,5 +499,51 @@ mod tests {
             Some(date(2024, 1, 1)),
             "a snapshot before the first activity starts the history"
         );
+    }
+}
+
+/// Column label for a liability in the net worth history export: the card or account
+/// name for a credit card or for money borrowed in an account (margin, a line of credit),
+/// otherwise the liability asset's name. Unknown ids fall back to the key itself.
+fn history_column_label(
+    key: &str,
+    accounts: &HashMap<String, String>,
+    liabilities: &HashMap<String, String>,
+) -> String {
+    let account_name = |account_id: &str| {
+        accounts
+            .get(account_id)
+            .cloned()
+            .unwrap_or_else(|| account_id.to_string())
+    };
+    if let Some(account_id) = key.strip_prefix(CREDIT_CARD_KEY_PREFIX) {
+        format!("Credit card: {}", account_name(account_id))
+    } else if let Some(account_id) = key.strip_prefix(BORROWING_KEY_PREFIX) {
+        format!("Borrowing: {}", account_name(account_id))
+    } else {
+        format!(
+            "Liability: {}",
+            liabilities.get(key).map_or(key, String::as_str)
+        )
+    }
+}
+
+#[cfg(test)]
+mod history_label_tests {
+    use super::*;
+
+    #[test]
+    fn labels_cards_borrowing_and_loans_by_name() {
+        let accounts = HashMap::from([
+            ("card-1".to_string(), "Travel card".to_string()),
+            ("margin-1".to_string(), "Margin account".to_string()),
+        ]);
+        let liabilities = HashMap::from([("loan-1".to_string(), "Car loan".to_string())]);
+        let label = |key: &str| history_column_label(key, &accounts, &liabilities);
+
+        assert_eq!(label("CREDIT_CARD:card-1"), "Credit card: Travel card");
+        assert_eq!(label("BORROWING:margin-1"), "Borrowing: Margin account");
+        assert_eq!(label("loan-1"), "Liability: Car loan");
+        assert_eq!(label("BORROWING:gone"), "Borrowing: gone");
     }
 }

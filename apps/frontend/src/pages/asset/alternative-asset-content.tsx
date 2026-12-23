@@ -2,6 +2,7 @@ import {
   useLoanActions,
   type LoanActionCallbacks,
 } from "./alternative-assets/hooks/use-loan-actions";
+import { ExpandablePercent } from "@/components/expandable-percent";
 import HistoryChart from "@/components/history-chart-symbol";
 import { useLoanCalculation } from "./alternative-assets/hooks/use-loan-calculation";
 import { useLoanScheduleExport } from "./alternative-assets/hooks/use-loan-schedule-export";
@@ -14,7 +15,6 @@ import {
   Icons,
   IntervalSelector,
   useDateFormatting,
-  useNumberFormatting,
   Spinner,
   Empty,
   EmptyHeader,
@@ -81,7 +81,6 @@ export const AlternativeAssetContent: React.FC<AlternativeAssetContentProps> = (
   loanActions,
   onEditDetails,
 }) => {
-  const formatting = useNumberFormatting();
   const { t } = useTranslation();
   const { isBalanceHidden } = useBalancePrivacy();
 
@@ -247,7 +246,7 @@ export const AlternativeAssetContent: React.FC<AlternativeAssetContentProps> = (
                           currency={holding.currency}
                           isHidden={isBalanceHidden}
                         />{" "}
-                        ({formatting.formatPercent(gainPercent)}) {selectedIntervalDesc}
+                        (<ExpandablePercent value={gainPercent} />) {selectedIntervalDesc}
                       </p>
                     )}
                   </div>
@@ -256,7 +255,10 @@ export const AlternativeAssetContent: React.FC<AlternativeAssetContentProps> = (
               <CardContent className="relative p-0">
                 {filteredChartData.length > 0 ? (
                   <>
-                    <HistoryChart data={filteredChartData} />
+                    <HistoryChart
+                      data={filteredChartData}
+                      isLoss={gainAmount !== null && gainAmount < 0}
+                    />
                     <IntervalSelector
                       onIntervalSelect={handleIntervalSelect}
                       className="absolute bottom-2 left-1/2 -translate-x-1/2 transform"

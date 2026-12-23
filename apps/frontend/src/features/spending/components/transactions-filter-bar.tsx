@@ -19,10 +19,13 @@ import {
   Spinner,
 } from "@wealthfolio/ui";
 
+import { PhoneSelectButton } from "@/components/phone-selection";
+import { ListDisplayMenu } from "@/components/view-menu";
 import { cn } from "@/lib/utils";
 
 import { AmountRangeFilter, type AmountRange } from "./amount-range-filter";
 import { DateRangeFilter } from "./date-range-filter";
+import type { TransactionsDisplayOption } from "./transactions-display-menu";
 import { CASH_FLOW_FILTERS } from "../lib/transactions-helpers";
 import type { CurrencyNet, NetSummary } from "../types/cash-activity";
 import type { CashActivityStatusFilter } from "../types/cash-activity";
@@ -65,7 +68,7 @@ function CurrencyNetPill({ total }: { total: CurrencyNet }) {
  * breakdown beside it. When conversion was withheld — a single currency, or a
  * currency with no rate — the breakdown stands alone and is still exact.
  */
-function NetReadout({ label, net }: { label: string; net: NetSummary }) {
+export function NetReadout({ label, net }: { label: React.ReactNode; net: NetSummary }) {
   const { isBalanceHidden } = useBalancePrivacy();
   if (net.byCurrency.length === 0) return null;
   return (
@@ -151,8 +154,17 @@ interface TransactionsFilterBarProps {
   isMobile?: boolean;
   /** Hides the loaded-of-total count, e.g. when a pager shows it instead. */
   showCount?: boolean;
-  /** The list / grid switch, shown at the end of the desktop bar. */
-  viewToggle?: React.ReactNode;
+  /** Shown at the end of the desktop bar, such as the list / grid switch. */
+  endControl?: React.ReactNode;
+  /**
+   * For a list that covers one account: no Account filter, and a desktop bar
+   * that keeps to one line, with search and Status.
+   */
+  singleAccount?: boolean;
+  /** What the list shows, set from a menu here on a phone; wider lists have a header menu. */
+  displayOptions?: TransactionsDisplayOption[];
+  /** Turns selecting rows on and off on a phone; wider lists always have checkboxes. */
+  selection?: React.ComponentProps<typeof PhoneSelectButton>;
 }
 
 export function TransactionsFilterBar({
@@ -194,7 +206,10 @@ export function TransactionsFilterBar({
   isRefreshing,
   isMobile = false,
   showCount = true,
-  viewToggle,
+  endControl,
+  singleAccount = false,
+  displayOptions = [],
+  selection,
 }: TransactionsFilterBarProps) {
   const { t } = useTranslation();
   const [mobileFiltersOpen, setMobileFiltersOpen] = useState(false);
@@ -227,24 +242,29 @@ export function TransactionsFilterBar({
         })
       : t("spending:filters.countZero");
 
+  const statusControl = (
+    <FacetedFilter
+      title={t("common:status")}
+      options={statusOptions}
+      selectedValues={new Set(statusFilter === "all" ? [] : [statusFilter])}
+      onFilterChange={(v) => {
+        const arr = Array.from(v);
+        onStatusFilterChange((arr[0] as CashActivityStatusFilter) ?? "all");
+      }}
+    />
+  );
   const filterControls = (
     <>
-      <FacetedFilter
-        title={t("common:status")}
-        options={statusOptions}
-        selectedValues={new Set(statusFilter === "all" ? [] : [statusFilter])}
-        onFilterChange={(v) => {
-          const arr = Array.from(v);
-          onStatusFilterChange((arr[0] as CashActivityStatusFilter) ?? "all");
-        }}
-      />
+      {statusControl}
       <DateRangeFilter value={dateRange} onChange={onDateRangeChange} />
-      <FacetedFilter
-        title={t("common:account")}
-        options={accountOptions}
-        selectedValues={selectedAccounts}
-        onFilterChange={onAccountsChange}
-      />
+      {!singleAccount && (
+        <FacetedFilter
+          title={t("common:account")}
+          options={accountOptions}
+          selectedValues={selectedAccounts}
+          onFilterChange={onAccountsChange}
+        />
+      )}
       <FacetedFilter
         title={t("common:type")}
         options={typeOptions}
@@ -302,6 +322,8 @@ export function TransactionsFilterBar({
             onChange={(e) => onSearchInputChange(e.target.value)}
             className="bg-secondary/30 h-10 flex-1 rounded-full border-none md:h-12"
           />
+          {selection && <PhoneSelectButton {...selection} />}
+          {displayOptions.length > 0 && <ListDisplayMenu options={displayOptions} />}
           <Button
             variant="outline"
             size="icon"
@@ -341,17 +363,12 @@ export function TransactionsFilterBar({
             </SheetFooter>
           </SheetContent>
         </Sheet>
-        {/* The nets belong on a phone too — arguably more, since the row list
-            is harder to scan there. They wrap under the search row rather than
-            sitting inline with it. */}
-        {(selectedNet.byCurrency.length > 0 || filteredNet) && (
+        {/* The filtered net belongs on a phone too — arguably more, since the row
+            list is harder to scan there. It wraps under the search row rather than
+            sitting inline with it. The selection's net is in its action bar. */}
+        {filteredNet && (
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1 px-1">
-            {selectedNet.byCurrency.length > 0 && (
-              <NetReadout label={t("spending:filters.selectedNet")} net={selectedNet} />
-            )}
-            {filteredNet && (
-              <NetReadout label={t("spending:filters.filteredNet")} net={filteredNet} />
-            )}
+            <NetReadout label={t("spending:filters.filteredNet")} net={filteredNet} />
           </div>
         )}
       </div>
@@ -366,7 +383,7 @@ export function TransactionsFilterBar({
         onChange={onSearchInputChange}
         className="w-40 lg:w-60"
       />
-      {filterControls}
+      {singleAccount ? statusControl : filterControls}
       {filtersActive && (
         <Button
           variant="ghost"
@@ -388,7 +405,7 @@ export function TransactionsFilterBar({
             <Spinner className="h-3 w-3" aria-label={t("spending:filters.refreshing")} />
           )}
         </span>
-        {viewToggle}
+        {endControl}
       </div>
     </div>
   );

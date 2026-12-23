@@ -17,7 +17,7 @@
           "priceBased": "依價格計算績效",
           "fastSetup": "快速、輕量的設定"
         },
-        "limit": "限制：無法依交易計算 TWR/IRR。",
+        "limit": "限制：報酬率依你的快照計算，因此沒有金額加權報酬率（MWR）。",
         "note": "注意：需要維護持有部位資料。"
       },
       "transactions": {

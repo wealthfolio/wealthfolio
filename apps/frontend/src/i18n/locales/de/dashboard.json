@@ -13,10 +13,19 @@
   "uncategorized": "Nicht kategorisiert",
   "no_accounts_found": "Keine Konten gefunden.",
   "add_first_account": "Fügen Sie Ihr erstes Konto hinzu",
-  "list_view": "Listenansicht",
-  "group_view": "Gruppenansicht",
-  "switch_to_list_view": "Zur Listenansicht wechseln",
-  "switch_to_group_view": "Zur Gruppenansicht wechseln",
+  "accounts_view": {
+    "label": "Konten gruppieren und sortieren",
+    "group_by": "Gruppieren nach",
+    "no_grouping": "Keine",
+    "custom_order": "Eigene Reihenfolge",
+    "show_icons": "Logos und Symbole anzeigen",
+    "reorder": "Konten anordnen…",
+    "reorder_title": "Konten anordnen",
+    "reorder_description": "Ziehen Sie die Konten an ihren Platz oder verwenden Sie die Pfeile.",
+    "reorder_groups": "Gruppen anordnen…",
+    "reorder_groups_title": "Gruppen anordnen",
+    "reorder_groups_description": "Ziehen Sie die Gruppen an ihren Platz oder verwenden Sie die Pfeile."
+  },
   "saving_goals": "Sparziele",
   "no_saving_goals_set": "Keine Sparziele angelegt.",
   "progress": "Fortschritt",
@@ -64,6 +73,7 @@
     "more_goals_one": "+{{count}} weiteres Ziel",
     "more_goals_other": "+{{count}} weitere Ziele",
     "time_no_deadline": "Keine Frist",
+    "of_target": "von {{amount}}",
     "time_due": "Fällig"
   },
   "tabs": {

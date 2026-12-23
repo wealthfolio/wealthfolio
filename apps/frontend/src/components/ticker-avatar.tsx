@@ -23,6 +23,8 @@ interface TickerAvatarProps {
   fallbackLabel?: string;
   className?: string;
   imageClassName?: string;
+  /** Styles the letters shown without a logo, such as smaller ones in a small circle. */
+  labelClassName?: string;
 }
 
 const getFallbackAvatarLabel = (symbol: string): string => symbol.slice(0, 4);
@@ -36,6 +38,7 @@ export const TickerAvatar = ({
   fallbackLabel,
   className = "size-8",
   imageClassName = "object-cover p-0",
+  labelClassName,
 }: TickerAvatarProps) => {
   // For OCC option symbols (e.g. "AAPL250321C00150000"), use the underlying ticker for logo
   const parsed = symbol ? parseOccSymbol(symbol) : null;
@@ -99,6 +102,7 @@ export const TickerAvatar = ({
           className={cn(
             "px-0.5 leading-none",
             fallbackAvatarLabel.length >= 4 ? "text-2xs" : "text-xs",
+            labelClassName,
           )}
           title={fullSymbol}
         >

@@ -41,6 +41,13 @@ interface AllocationDetailSheetProps {
   holdingTypes?: HoldingTypeFilter;
   baseCurrency: string;
   initialCategoryId?: string | null;
+  /** Replaces the classification's name, e.g. with the account in `accountFilter`. */
+  title?: string;
+  /** The allocation is still being fetched. */
+  isLoading?: boolean;
+  /** The allocation could not be fetched. */
+  isError?: boolean;
+  onRetry?: () => void;
 }
 
 type HoldingsByAllocationQueryKey = readonly [
@@ -59,6 +66,10 @@ export function AllocationDetailSheet({
   holdingTypes,
   baseCurrency,
   initialCategoryId,
+  title,
+  isLoading = false,
+  isError = false,
+  onRetry,
 }: AllocationDetailSheetProps) {
   const { t } = useTranslation();
   const navigate = useNavigate();
@@ -239,9 +250,10 @@ export function AllocationDetailSheet({
       >
         <SheetHeader className="mt-4">
           <SheetTitle ref={titleRef} tabIndex={-1} className="outline-none">
-            {allocation
-              ? getTaxonomyLabel(t, allocation.taxonomyId, allocation.taxonomyName)
-              : t("holdings:allocation")}
+            {title ??
+              (allocation
+                ? getTaxonomyLabel(t, allocation.taxonomyId, allocation.taxonomyName)
+                : t("holdings:allocation"))}
           </SheetTitle>
         </SheetHeader>
 
@@ -508,11 +520,26 @@ export function AllocationDetailSheet({
             </div>
           )}
 
-          {!hasData && (
-            <p className="text-muted-foreground py-8 text-center">
-              {t("holdings:no_allocation_data")}
-            </p>
-          )}
+          {!hasData &&
+            (isLoading ? (
+              <div className="space-y-4" data-testid="allocation-sheet-loading">
+                <Skeleton className="h-20 w-full rounded-lg" />
+                <Skeleton className="h-12 w-full rounded-lg" />
+              </div>
+            ) : isError ? (
+              <div className="space-y-3 py-8 text-center">
+                <p className="text-muted-foreground text-sm">
+                  {t("holdings:could_not_load_holdings")}
+                </p>
+                <Button variant="outline" size="sm" onClick={onRetry}>
+                  {t("common:retry")}
+                </Button>
+              </div>
+            ) : (
+              <p className="text-muted-foreground py-8 text-center">
+                {t("holdings:no_allocation_data")}
+              </p>
+            ))}
         </div>
 
         <SheetFooter className="border-t pt-4">

@@ -219,7 +219,7 @@ describe("ActivityMobileFilterSheet", () => {
       />,
     );
 
-    const pending = screen.getByRole("button", { name: "Pending Review" });
+    const pending = screen.getByRole("button", { name: "Needs Review" });
     expect(pending).toHaveAttribute("aria-pressed", "false");
 
     pending.focus();
@@ -247,7 +247,7 @@ describe("ActivityMobileFilterSheet", () => {
       />,
     );
 
-    expect(screen.getByRole("button", { name: "Pending Review" })).toHaveAttribute(
+    expect(screen.getByRole("button", { name: "Needs Review" })).toHaveAttribute(
       "aria-pressed",
       "true",
     );

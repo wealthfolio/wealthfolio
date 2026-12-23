@@ -129,8 +129,9 @@ test("Holdings keeps lifetime gains when an account closes and reopens the same 
 
   await page.setViewportSize({ width: 390, height: 844 });
   const mobileRow = page.getByRole("link", { name: new RegExp(symbol) });
+  await page.getByRole("button", { name: "Display Options" }).click();
+  await page.getByRole("switch", { name: "Realized P&L" }).click();
   await expect(mobileRow).toContainText(/Realized P&L.*20\.00/);
-  await page.getByRole("button", { name: "Open holdings filters" }).click();
   await page.getByRole("button", { name: "Return", exact: true }).click();
   await page.keyboard.press("Escape");
   await expect(mobileRow).toContainText("25.00");

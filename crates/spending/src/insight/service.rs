@@ -24,7 +24,7 @@ use crate::activity_allocations::{
 use crate::activity_assignments::ActivityTaxonomyAssignmentRepositoryTrait;
 use crate::activity_classification::{
     activity_abs_amount, classify_activity, classify_activity_for_aggregation, decimal_to_f64,
-    neutral_transfer_groups,
+    neutral_transfer_groups, posted_only,
 };
 use crate::activity_splits::ActivitySplitRepositoryTrait;
 use crate::budget::service::{
@@ -210,6 +210,7 @@ impl InsightService {
         let activities = self
             .activity_repo
             .get_activities_by_account_ids(&all_spending_account_ids)
+            .map(posted_only)
             .map_err(|e| anyhow!(e.to_string()))?;
         let transfer_context_acts: Vec<&Activity> = activities.iter().collect();
         let transfer_groups = neutral_transfer_groups(

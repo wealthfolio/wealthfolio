@@ -39,7 +39,7 @@
     "forecastUpper": "التوقعات",
     "leftLower": "متبقٍ",
     "leftTodayOf": "متبقٍ اليوم · من",
-    "manage": "إدارة ←",
+    "manage": "إدارة",
     "monthlyBudget": "الميزانية الشهرية",
     "moreDataNeeded": "مطلوب مزيد من البيانات",
     "nextBudgetMonth": "شهر الميزانية التالي",
@@ -264,6 +264,17 @@
       "link": "ربط",
       "hint": "اختر الحساب الآخر لربط الطرفين، أو اتركه كما هو.",
       "savesFirst": "اختيار حساب يحفظ هذا التغيير أولًا، ثم يربط الطرفين."
+    },
+    "review": {
+      "title": "بحاجة إلى مراجعة",
+      "saveClears": "تأكد من صحة التفاصيل. يؤدي الحفظ إلى وضع علامة مراجعة عليها.",
+      "draft": "تأكد من صحة التفاصيل. اعتمدها من القائمة لترحيلها."
+    },
+    "direction": {
+      "paidFrom": "مبلغ مدفوع من {{account}}",
+      "receivedIn": "مبلغ مستلم في {{account}}",
+      "cardOwesMore": "يزيد المبلغ المستحق على {{account}}",
+      "cardOwesLess": "يقلل المبلغ المستحق على {{account}}"
     }
   },
   "category": {
@@ -381,14 +392,14 @@
     "recentActivity": "النشاط الأخير",
     "today": "اليوم",
     "uncategorized": "غير مصنّف",
-    "viewAll": "عرض الكل ←",
+    "viewAll": "عرض الكل",
     "yesterday": "أمس",
-    "reviewCount_zero": "لا شيء للمراجعة ←",
-    "reviewCount_one": "معاملة واحدة للمراجعة ←",
-    "reviewCount_two": "معاملتان للمراجعة ←",
-    "reviewCount_few": "{{count}} معاملات للمراجعة ←",
-    "reviewCount_many": "{{count}} معاملة للمراجعة ←",
-    "reviewCount_other": "{{count}} معاملة للمراجعة ←"
+    "reviewCount_zero": "لا شيء للمراجعة",
+    "reviewCount_one": "معاملة واحدة للمراجعة",
+    "reviewCount_two": "معاملتان للمراجعة",
+    "reviewCount_few": "{{count}} معاملات للمراجعة",
+    "reviewCount_many": "{{count}} معاملة للمراجعة",
+    "reviewCount_other": "{{count}} معاملة للمراجعة"
   },
   "dayOfWeek": {
     "avg": "المتوسط",
@@ -1070,7 +1081,7 @@
     "uncategorizedCount_zero": "{{count}} معاملات غير مصنفة",
     "uncategorizedImprove": "غير مصنّف — راجِع لتحسين التوزيع",
     "uncategorizedReview": "غير مصنّف — مراجعة",
-    "viewAll": "عرض الكل ←",
+    "viewAll": "عرض الكل",
     "weeklyAvg": "المتوسط الأسبوعي",
     "whereItWent": "أين ذهب",
     "whereItWentView": "عرض أين ذهب",
@@ -1111,7 +1122,7 @@
     "assignCategory": "تعيين فئة",
     "bulkActions": "إجراءات جماعية",
     "categorize": "تصنيف",
-    "categorizeHint": "حدد معاملات من فئة تدفق نقدي واحدة غير محايدة لتصنيفها",
+    "categorizeHint": "للتصنيف، حدد معاملات إنفاق فقط أو دخل فقط أو ادخار فقط",
     "changeCategory": "تغيير الفئة ({{name}})",
     "changeEvent": "تغيير الحدث ({{name}})",
     "deleteConfirmMany": "هل تريد بالتأكيد حذف {{count}} معاملة؟",
@@ -1156,7 +1167,8 @@
     "splitTransaction": "تقسيم المعاملة",
     "tagEvent": "وسم الحدث",
     "unlinkTransfer": "إلغاء ربط التحويل",
-    "convertToTransfer": "جعله تحويلاً..."
+    "convertToTransfer": "جعله تحويلاً...",
+    "approve": "اعتماد"
   },
   "txTab": {
     "addFirst": "أضف معاملتك الأولى للبدء.",
@@ -1208,6 +1220,7 @@
     "markReimbursementFailed": "تعذّر وضع علامة المبلغ المسترد.",
     "markedReimbursement": "تم وضع علامة كمبلغ مسترد.",
     "nameNotes": "الاسم / الملاحظات",
+    "bankDescription": "الوصف المصرفي",
     "net": "الصافي",
     "noMatchFilters": "لا يوجد نشاط نقدي يطابق عوامل التصفية.",
     "noTransactions": "لا توجد معاملات",
@@ -1222,7 +1235,19 @@
     "taggedCount_two": "تم وسم نشاطين.",
     "taggedCount_zero": "تم وسم {{count}} أنشطة.",
     "time": "الوقت",
-    "tryRefreshing": "جرّب تحديث القائمة."
+    "tryRefreshing": "جرّب تحديث القائمة.",
+    "approvedCount_few": "تم اعتماد {{count}} معاملات.",
+    "approvedCount_many": "تم اعتماد {{count}} معاملة.",
+    "approvedCount_one": "تم اعتماد معاملة واحدة.",
+    "approvedCount_other": "تم اعتماد {{count}} معاملة.",
+    "approvedCount_two": "تم اعتماد معاملتين.",
+    "approvedCount_zero": "تم اعتماد {{count}} معاملات.",
+    "approveFailedCount_few": "تعذر اعتماد {{count}} معاملات.",
+    "approveFailedCount_many": "تعذر اعتماد {{count}} معاملة.",
+    "approveFailedCount_one": "تعذر اعتماد معاملة واحدة.",
+    "approveFailedCount_other": "تعذر اعتماد {{count}} معاملة.",
+    "approveFailedCount_two": "تعذر اعتماد معاملتين.",
+    "approveFailedCount_zero": "تعذر اعتماد {{count}} معاملات."
   },
   "whatChanged": {
     "categoryDetails": "تفاصيل الفئة",
@@ -1786,5 +1811,11 @@
     "howOften": "كم مرة",
     "from": "بدءًا من {{date}}، يوم هذه المعاملة.",
     "save": "تتبعها كدفعة متكررة"
+  },
+  "accountsCard": {
+    "creditCards": "بطاقات الائتمان",
+    "bankAccounts": "الحسابات المصرفية",
+    "bankAccount": "حساب مصرفي",
+    "inCredit": "رصيد دائن"
   }
 }

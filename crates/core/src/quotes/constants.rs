@@ -47,10 +47,11 @@ pub const CLOSED_POSITION_GRACE_PERIOD_DAYS: i64 = 30;
 /// This ensures we always have enough historical data for valuation and performance calculations.
 pub const QUOTE_HISTORY_BUFFER_DAYS: i64 = 45;
 
-/// Additional safety margin for backfill detection.
-/// When checking if an activity needs backfill, we add this margin to be conservative.
-/// This helps avoid edge cases where quotes exist but barely cover the needed range.
-pub const BACKFILL_SAFETY_MARGIN_DAYS: i64 = 7;
+/// How far short of `QUOTE_HISTORY_BUFFER_DAYS` the earliest quote may fall before an
+/// asset needs a backfill. A first load asks for the full buffer, but its first quote can
+/// land a few days later (weekend, holiday). Without this tolerance every such asset would
+/// request older prices again on each sync.
+pub const BACKFILL_TOLERANCE_DAYS: i64 = 7;
 
 /// Minimum lookback days when syncing to avoid single-day fetch failures
 /// (e.g., weekends, holidays, market not yet open).

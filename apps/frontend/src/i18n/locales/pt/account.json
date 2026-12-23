@@ -167,5 +167,9 @@
   },
   "more_count_one": "+{{count}} mais",
   "more_count_other": "+{{count}} mais",
-  "more_count_many": "+{{count}} mais"
+  "more_count_many": "+{{count}} mais",
+  "liability_overview": {
+    "owed": "Valor em dívida",
+    "change_in_period": "neste período"
+  }
 }

@@ -176,5 +176,12 @@ export default function PortfolioInsightsPage() {
     t,
   ]);
 
-  return <SwipablePage views={views} defaultView="overview" withPadding={true} />;
+  return (
+    <SwipablePage
+      views={views}
+      defaultView="overview"
+      withPadding={true}
+      mobileActionsPlacement="view"
+    />
+  );
 }
