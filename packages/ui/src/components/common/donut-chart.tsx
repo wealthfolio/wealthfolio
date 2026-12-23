@@ -97,9 +97,11 @@ function withGaps<T extends { startAngle?: number; endAngle?: number }>(
   const { startAngle, endAngle } = sector;
   if (typeof startAngle !== "number" || typeof endAngle !== "number") return sector;
 
-  const isClosed = Math.abs(arcEnd - arcStart) >= 360;
+  // Recharts draws at most one full circle.
+  const arcSpan = Math.min(Math.abs(arcEnd - arcStart), 360);
+  const isClosed = arcSpan === 360;
   const span = Math.abs(endAngle - startAngle);
-  const isWhole = Math.abs(span - Math.abs(arcEnd - arcStart)) < ANGLE_EPSILON;
+  const isWhole = Math.abs(span - arcSpan) < ANGLE_EPSILON;
   if (isWhole) return sector;
 
   const trim = (Math.sign(endAngle - startAngle) * Math.min(PADDING_ANGLE, span * MAX_GAP_SHARE)) / 2;

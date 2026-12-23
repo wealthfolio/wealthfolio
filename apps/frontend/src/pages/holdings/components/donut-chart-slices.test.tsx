@@ -31,14 +31,22 @@ function sliceAngles(path: Element): { start: number; end: number } {
   return { start: Math.max(...angles), end: Math.min(...angles) };
 }
 
-function renderSlices(values: number[], arc?: { startAngle: number; endAngle: number }) {
+interface Arc {
+  startAngle: number;
+  endAngle: number;
+}
+
+function renderPaths(values: number[], arc?: Arc): Element[] {
   const data = values.map((value, i) => ({ name: `Slice ${i}`, value, currency: "USD" }));
   const { container } = render(<DonutChart data={data} activeIndex={0} {...arc} />);
   // The first path of a sector is the slice; an active one draws its ring after it.
   return [...container.querySelectorAll(".recharts-pie-sector")]
     .map((sector) => sector.querySelector("path"))
-    .filter((path) => path !== null)
-    .map(sliceAngles);
+    .filter((path) => path !== null);
+}
+
+function renderSlices(values: number[], arc?: Arc) {
+  return renderPaths(values, arc).map(sliceAngles);
 }
 
 describe("DonutChart slices", () => {
@@ -68,6 +76,15 @@ describe("DonutChart slices", () => {
     expect(slices[0].start).toBeCloseTo(180, 1);
     expect(slices[1].end).toBeCloseTo(0, 1);
     expect(slices[1].start - slices[1].end).toBeGreaterThan(0.1);
+  });
+
+  // Recharts draws an arc of more than 360 degrees as one full circle.
+  it("draws a single slice of an arc past 360 degrees as a closed circle", () => {
+    const outline = (endAngle: number) => {
+      const [path] = renderPaths([100], { startAngle: 90, endAngle });
+      return path.getAttribute("d");
+    };
+    expect(outline(-360)).toBe(outline(-270));
   });
 
   it("leaves a gap where a full circle closes", () => {
