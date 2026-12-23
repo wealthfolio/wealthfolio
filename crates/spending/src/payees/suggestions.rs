@@ -76,7 +76,6 @@ const GENERIC: &[&str] = &[
     "ret",
     "comision",
     "comisión",
-    "comisiones",
     "retrocesion",
     "retrocesión",
     "anulacion",
@@ -119,12 +118,14 @@ const CONNECTORS: &[&str] = &["de", "a"];
 /// They are never left out of a name: only a text with no other words than
 /// these and [`GENERIC`] ones names no payee.
 const AMBIGUOUS_TERMS: &[&str] = &[
+    "comisiones",
     "servicios",
     "administracion",
     "administración",
     "gastos",
     "valores",
     "tarjeta",
+    "tarj",
     "t",
     "mensual",
     "emision",
@@ -139,6 +140,7 @@ const AMBIGUOUS_TERMS: &[&str] = &[
     "crédito",
     "com",
     "retro",
+    "a",
     "de",
     "y",
     "en",
@@ -767,6 +769,8 @@ mod tests {
             "CUOTA MENSUAL DE FRACCIONAMIENTO DE GASTOS",
             "ADEUDO MENSUAL DE TARJETA",
             "COMISIONES Y GASTOS",
+            "COMISIONES Y GASTOS A TARJETA",
+            "COM. EMISION TARJ.",
             "ANULACIÓN COMISIÓN DE TARJETA",
             "RETRO COMISION DE MANTENIMIENTO",
             "COM. EMISION Y MANT T. CREDITO",
@@ -797,6 +801,7 @@ mod tests {
                 "Administracion De Loterias",
             ),
             ("RETRO FITNESS", "Retro Fitness"),
+            ("COMISIONES OBRERAS", "Comisiones Obreras"),
             ("PAYMENT CON EDISON", "Con Edison"),
         ] {
             assert_eq!(
