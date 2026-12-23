@@ -70,8 +70,19 @@ const GENERIC: &[&str] = &[
     "retirada",
     "efectivo",
     "cajero",
+    "disposicion",
+    "disposición",
+    "reintegro",
+    "ret",
     "comision",
     "comisión",
+    "comisiones",
+    "retrocesion",
+    "retrocesión",
+    "anulacion",
+    "anulación",
+    "retencion",
+    "retención",
     "mantenimiento",
     "cuota",
     "prestamo",
@@ -102,6 +113,38 @@ const GENERIC: &[&str] = &[
 /// `TRANSFERENCIA A ANA`. They are left out only after one: `DE BIJENKORF`
 /// is a name.
 const CONNECTORS: &[&str] = &["de", "a"];
+
+/// Spanish bank terms that also start merchants' names, as in
+/// `SERVICIOS PETROLIFEROS` or `RETRO FITNESS`, and the words that join them.
+/// They are never left out of a name: only a text with no other words than
+/// these and [`GENERIC`] ones names no payee.
+const AMBIGUOUS_TERMS: &[&str] = &[
+    "servicios",
+    "administracion",
+    "administración",
+    "gastos",
+    "valores",
+    "tarjeta",
+    "t",
+    "mensual",
+    "emision",
+    "emisión",
+    "mant",
+    "depositos",
+    "depósitos",
+    "fraccionamiento",
+    "rendimientos",
+    "capital",
+    "credito",
+    "crédito",
+    "com",
+    "retro",
+    "de",
+    "y",
+    "en",
+    "con",
+    "por",
+];
 
 /// Words of [`GENERIC`] that say money was moved rather than spent.
 const TRANSFER_WORDS: &[&str] = &[
@@ -302,6 +345,7 @@ fn payee_named(text: &str) -> Option<SuggestedPayee> {
     if words.iter().all(|word| {
         AGGREGATORS.contains(word)
             || GENERIC.contains(word)
+            || AMBIGUOUS_TERMS.contains(word)
             || REGIONS.contains(word)
             || !names_something(word)
     }) {
@@ -718,6 +762,16 @@ mod tests {
             "Adeudo",
             "Recibo",
             "Bizum",
+            "DISPOSICION DE EFECTIVO EN CAJERO",
+            "RET. EFECTIVO A DEBITO CON TARJ. EN CAJERO. AUT.",
+            "CUOTA MENSUAL DE FRACCIONAMIENTO DE GASTOS",
+            "ADEUDO MENSUAL DE TARJETA",
+            "COMISIONES Y GASTOS",
+            "ANULACIÓN COMISIÓN DE TARJETA",
+            "RETRO COMISION DE MANTENIMIENTO",
+            "COM. EMISION Y MANT T. CREDITO",
+            "VALORES - ADMINISTRACION DE DEPOSITOS",
+            "RETENCION RENDIMIENTOS CAPITAL",
         ] {
             assert_eq!(suggested_payee_name(text), None, "{text:?}");
         }
@@ -737,6 +791,13 @@ mod tests {
             ("TRANSFERENCIA 0042 INMEDIATA A ANA RUIZ", "Ana Ruiz"),
             ("MERCADONA 123 DE SEVILLA", "Mercadona"),
             ("POS 1234 DE BIJENKORF", "De Bijenkorf"),
+            ("SERVICIOS PETROLIFEROS", "Servicios Petroliferos"),
+            (
+                "RECIBO ADMINISTRACION DE LOTERIAS",
+                "Administracion De Loterias",
+            ),
+            ("RETRO FITNESS", "Retro Fitness"),
+            ("PAYMENT CON EDISON", "Con Edison"),
         ] {
             assert_eq!(
                 suggested_payee_name(text).as_deref(),
