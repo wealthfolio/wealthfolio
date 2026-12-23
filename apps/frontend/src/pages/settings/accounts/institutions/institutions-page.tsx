@@ -77,6 +77,7 @@ export default function SettingsInstitutionsPage() {
           heading={t("settings:institutions.title")}
           text={t("settings:institutions.description")}
           backTo="/settings/accounts"
+          actionsInline
         >
           <Button
             size="icon"

@@ -30,6 +30,9 @@ vi.mock("@/lib/settings-provider", () => ({
     updateSettings: mocks.updateSettings,
   }),
 }));
+vi.mock("@/hooks/use-haptic-feedback", () => ({
+  useHapticFeedback: () => ({ triggerHaptic: vi.fn() }),
+}));
 vi.mock("@/hooks/use-accounts", () => ({
   useAccounts: () => ({ accounts: mocks.accounts, isLoading: false }),
 }));

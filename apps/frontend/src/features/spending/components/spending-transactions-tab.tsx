@@ -1860,6 +1860,7 @@ export const SpendingTransactionsTab = forwardRef<SpendingTransactionsTabHandle,
               open={showTransferForm}
               onClose={handleTransferFormClose}
               startOnDetails
+              allowedTypes={LEDGER_CHANGE_TYPES}
             />
           ) : (
             <ActivityForm

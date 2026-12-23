@@ -449,7 +449,7 @@ describe("what a phone row shows beside the activity", () => {
       account: true,
       price: true,
     });
-    expect(screen.getByText("Dividend · 1 shares")).toBeInTheDocument();
+    expect(screen.getByText("Dividend · 1 share")).toBeInTheDocument();
   });
 });
 

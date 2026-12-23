@@ -1,4 +1,4 @@
-import type { RefObject } from "react";
+import type { ReactNode, RefObject } from "react";
 import type { ActivityDetails } from "@/lib/types";
 import { useFormContext } from "react-hook-form";
 import type { AccountSelectOption } from "../forms/fields";
@@ -27,6 +27,8 @@ interface MobileActivityStepsProps {
   premiumMarker: RefObject<OptionPremiumState>;
   optionCurrencyConfirmation: RefObject<OptionCurrencyConfirmation>;
   onSelectConversion?: () => void;
+  /** Changes a saved row's type. */
+  typeField?: ReactNode;
 }
 
 export function MobileActivitySteps({
@@ -40,6 +42,7 @@ export function MobileActivitySteps({
   premiumMarker,
   optionCurrencyConfirmation,
   onSelectConversion,
+  typeField,
 }: MobileActivityStepsProps) {
   const { watch } = useFormContext<NewActivityFormValues>();
   const activityType = watch("activityType");
@@ -50,6 +53,7 @@ export function MobileActivitySteps({
         activityType={activityType}
         accounts={accounts}
         isEditing
+        typeField={typeField}
         originalActivity={originalActivity}
         amountWasEdited={amountWasEdited}
         incomeAmountTypedLast={incomeAmountTypedLast}

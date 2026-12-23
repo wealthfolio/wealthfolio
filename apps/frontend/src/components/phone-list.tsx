@@ -1,5 +1,5 @@
 import type { Virtualizer } from "@tanstack/react-virtual";
-import type { MouseEvent, ReactNode } from "react";
+import { useRef, type MouseEvent, type ReactNode } from "react";
 
 import { NEEDS_REVIEW_ROW_CLASS } from "@/components/needs-review";
 import { useLongPress } from "@/hooks/use-long-press";
@@ -87,6 +87,8 @@ export function PhoneListRow({
   children,
 }: PhoneListRowProps) {
   const longPress = useLongPress(onHold);
+  // The menu lets taps through to its button, which on a phone is part of the row.
+  const menuWasOpen = useRef(false);
   return (
     <div
       data-slot="phone-list-row"
@@ -98,7 +100,10 @@ export function PhoneListRow({
         isFirst && "rounded-t-(--card-radius)",
         isLast && "rounded-b-(--card-radius)",
       )}
-      onClick={(e: MouseEvent<HTMLElement>) => isRowBodyClick(e) && onTap()}
+      onPointerDownCapture={() => {
+        menuWasOpen.current = isMenuOpen;
+      }}
+      onClick={(e: MouseEvent<HTMLElement>) => !menuWasOpen.current && isRowBodyClick(e) && onTap()}
       {...longPress}
     >
       {!isFirst && (

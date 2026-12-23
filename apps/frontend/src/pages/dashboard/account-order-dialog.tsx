@@ -10,13 +10,15 @@ import {
 import { Icons } from "@wealthfolio/ui/components/ui/icons";
 import { GripVertical } from "lucide-react";
 import { Reorder, useDragControls } from "motion/react";
-import { useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type PointerEvent, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 
 import { AccountTypeIconTile } from "@/components/account-type-icon";
+import { useLongPress } from "@/hooks/use-long-press";
 import { useIsMobileViewport } from "@/hooks/use-platform";
 import { moveItem } from "@/lib/account-order";
 import type { Account } from "@/lib/types";
+import { cn } from "@/lib/utils";
 
 /** An account or a group of accounts in the order dialog. */
 export interface OrderItem {
@@ -160,14 +162,49 @@ function OrderRow({
 }) {
   const { t } = useTranslation();
   const controls = useDragControls();
+  const gripRef = useRef<HTMLDivElement>(null);
+  /** The finger on the row, until it lifts or the list scrolls. */
+  const finger = useRef<PointerEvent | null>(null);
+  const isHeld = useRef(false);
+  const [lifted, setLifted] = useState(false);
+
+  const lift = () => {
+    if (!finger.current) return;
+    isHeld.current = true;
+    setLifted(true);
+    controls.start(finger.current);
+  };
+  const longPress = useLongPress(disabled ? undefined : lift);
+  const letGo = () => {
+    longPress.onPointerCancel();
+    finger.current = null;
+    isHeld.current = false;
+    setLifted(false);
+  };
+
+  // Keeps the list from scrolling under a held row. React's own touchmove is passive.
+  useEffect(() => {
+    const grip = gripRef.current;
+    const onTouchMove = (event: TouchEvent) => {
+      if (isHeld.current) event.preventDefault();
+    };
+    grip?.addEventListener("touchmove", onTouchMove, { passive: false });
+    return () => grip?.removeEventListener("touchmove", onTouchMove);
+  }, []);
+
   return (
     <Reorder.Item
       value={item.id}
       dragListener={false}
       dragControls={controls}
-      className="bg-card hover:bg-muted/50 flex items-center gap-2.5 rounded-md px-1.5 py-1 select-none active:cursor-grabbing"
-      // A mouse drags the row from anywhere but its buttons; a finger only from the
-      // handle, so the list still scrolls under it.
+      // The finger can lift outside the row, where the row gets no pointerup.
+      onDragEnd={letGo}
+      className={cn(
+        "bg-card hover:bg-muted/50 flex items-center gap-2.5 rounded-md px-1.5 py-1 select-none [-webkit-touch-callout:none] active:cursor-grabbing",
+        lifted && "bg-muted shadow-md",
+      )}
+      // The row drags from anywhere but its buttons. A finger holds it first, or takes
+      // it by the handle, so the list still scrolls.
       onPointerDown={(event) => {
         if (
           !disabled &&
@@ -178,21 +215,35 @@ function OrderRow({
         }
       }}
     >
-      {/* Keyboards and screen readers use the buttons. touch-none keeps the list
-          from scrolling under the finger. */}
-      <span
-        aria-hidden="true"
-        className="text-muted-foreground flex h-8 w-5 shrink-0 cursor-grab touch-none items-center justify-center active:cursor-grabbing"
+      <div
+        ref={gripRef}
+        className="flex min-w-0 flex-1 items-center gap-2.5"
+        {...longPress}
         onPointerDown={(event) => {
-          if (!disabled && event.pointerType !== "mouse") controls.start(event);
+          finger.current = event.pointerType === "mouse" ? null : event;
+          longPress.onPointerDown(event);
         }}
+        onPointerUp={letGo}
+        onPointerCancel={letGo}
       >
-        <GripVertical className="h-4 w-4" />
-      </span>
-      {item.icon}
-      <span className="min-w-0 flex-1 text-sm font-medium break-words">
-        <bdi>{item.name}</bdi>
-      </span>
+        {/* Keyboards and screen readers use the buttons. touch-none keeps the list
+            from scrolling under the finger. */}
+        <span
+          aria-hidden="true"
+          className="text-muted-foreground flex h-8 w-5 shrink-0 cursor-grab touch-none items-center justify-center active:cursor-grabbing"
+          onPointerDown={(event) => {
+            if (event.pointerType === "mouse") return;
+            event.stopPropagation();
+            if (!disabled) controls.start(event);
+          }}
+        >
+          <GripVertical className="h-4 w-4" />
+        </span>
+        {item.icon}
+        <span className="min-w-0 flex-1 text-sm font-medium break-words">
+          <bdi>{item.name}</bdi>
+        </span>
+      </div>
       <span className="flex shrink-0">
         <Button
           size="icon"
