@@ -631,7 +631,7 @@ export function MobileActivityForm({
 
   // The sheet form starts from the saved row, so what was typed here would be lost.
   const openTypeChange = (type: PickerActivityType) => {
-    form.reset(defaultValues);
+    reset(defaultValues);
     amountWasEdited.current = storedAmountIsCustom;
     incomeAmountTypedLast.current = "gross";
     setTypeChange({ activityId: activity?.id, type });
