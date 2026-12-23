@@ -114,6 +114,26 @@ pub async fn generate_snapshot_now_internal(
     handle: Option<&AppHandle>,
     context: Arc<ServiceContext>,
 ) -> Result<SyncSnapshotUploadResult, String> {
+    generate_snapshot_now_with_generation_override(handle, context, None).await
+}
+
+pub async fn generate_snapshot_now_with_generation_override(
+    handle: Option<&AppHandle>,
+    context: Arc<ServiceContext>,
+    expected_generation_override: Option<i32>,
+) -> Result<SyncSnapshotUploadResult, String> {
+    if !context
+        .app_sync_repository()
+        .is_portfolio_sync_enabled()
+        .unwrap_or(false)
+    {
+        return Ok(SyncSnapshotUploadResult {
+            status: "skipped".to_string(),
+            snapshot_id: None,
+            oplog_seq: None,
+            message: "Portfolio sync is disabled on this device".to_string(),
+        });
+    }
     context
         .device_sync_runtime()
         .snapshot_upload_cancelled
@@ -246,7 +266,7 @@ pub async fn generate_snapshot_now_internal(
         metadata_payload,
         payload_key_version: key_version,
         base_seq,
-        generation: exported_generation,
+        generation: exported_generation.or(expected_generation_override),
     };
     let checksum_prefix = upload_headers
         .checksum

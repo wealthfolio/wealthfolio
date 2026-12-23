@@ -7,6 +7,8 @@
 import { logger } from "@/adapters";
 import {
   backendError,
+  PAIRING_SIGNING_KEY_REQUIRED,
+  PAIRING_UPDATE_REQUIRED,
   SYNC_IDENTITY_CHANGED,
   SYNC_PAIRING_SESSION_EXPIRED,
   SYNC_PAIRING_SESSION_INVALID,
@@ -32,6 +34,8 @@ const TERMINAL_PAIRING_SESSION_ERROR_CODES = new Set<string>([
   SYNC_PAIRING_SESSION_INVALID,
   SYNC_PAIRING_SESSION_EXPIRED,
   SYNC_IDENTITY_CHANGED,
+  PAIRING_UPDATE_REQUIRED,
+  PAIRING_SIGNING_KEY_REQUIRED,
   SyncErrorCodes.PAIRING_ENDED,
   SyncErrorCodes.PAIRING_EXPIRED,
 ]);
@@ -39,6 +43,20 @@ const TERMINAL_PAIRING_SESSION_ERROR_CODES = new Set<string>([
 function isTerminalPairingError(err: unknown): boolean {
   const code = err instanceof SyncError ? err.code : backendError(err)?.errorCode;
   return code !== undefined && TERMINAL_PAIRING_SESSION_ERROR_CODES.has(code);
+}
+
+function issuerErrorState(err: unknown): string {
+  const code = err instanceof SyncError ? err.code : backendError(err)?.errorCode;
+  if (
+    code === PAIRING_UPDATE_REQUIRED ||
+    code === PAIRING_SIGNING_KEY_REQUIRED ||
+    code === SYNC_PAIRING_SESSION_INVALID ||
+    code === SYNC_PAIRING_SESSION_EXPIRED ||
+    code === SYNC_IDENTITY_CHANGED
+  ) {
+    return code;
+  }
+  return err instanceof Error ? err.message : String(err);
 }
 
 export function usePairingIssuer() {
@@ -104,9 +122,7 @@ export function usePairingIssuer() {
   const errorMessage = useMemo(() => {
     if (error) return error;
     if (claimerPoll.error) {
-      return claimerPoll.error instanceof Error
-        ? claimerPoll.error.message
-        : String(claimerPoll.error);
+      return issuerErrorState(claimerPoll.error);
     }
     if (claimerPoll.data?.status === "cancelled") {
       return "Pairing was cancelled";
@@ -132,7 +148,7 @@ export function usePairingIssuer() {
     } catch (err) {
       if (attempt !== startAttemptRef.current || !mountedRef.current) return;
       logger.error(`[usePairingIssuer] startPairing error: ${err}`);
-      setError(err instanceof Error ? err.message : String(err));
+      setError(issuerErrorState(err));
       setPhase("error");
     }
   }, []);

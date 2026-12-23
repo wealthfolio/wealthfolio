@@ -212,4 +212,35 @@ describe("deriveDeviceSyncStatus", () => {
     expect(pausedSkew.tier).toBe("quiet");
     expect(pausedSkew.reason).toBe("paused");
   });
+
+  it("distinguishes portfolioSyncEnabled=false from paused while still surfacing revoked/stale trust", () => {
+    const trustOnly = deriveDeviceSyncStatus({
+      syncState: SyncStates.READY,
+      device: { trustState: "trusted" },
+      engineStatus: engine({
+        portfolioSyncEnabled: false,
+        paused: false,
+        backgroundRunning: false,
+      }),
+      isOnline: true,
+    });
+    expect(trustOnly.tier).toBe("quiet");
+    expect(trustOnly.reason).toBe("not_enabled");
+    expect(trustOnly.portfolioSyncEnabled).toBe(false);
+    expect(trustOnly.paused).toBe(false);
+    expect(trustOnly.labelKey).toBe("sync:status.portfolioSyncOff");
+
+    const revoked = deriveDeviceSyncStatus({
+      syncState: SyncStates.RECOVERY,
+      device: { trustState: "revoked" },
+      engineStatus: engine({
+        portfolioSyncEnabled: false,
+        paused: false,
+        backgroundRunning: false,
+      }),
+      isOnline: true,
+    });
+    expect(revoked.tier).toBe("needs_you");
+    expect(revoked.reason).toBe("needs_reconnect");
+  });
 });

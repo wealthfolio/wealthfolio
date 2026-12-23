@@ -48,6 +48,7 @@ export type PostLoginBootstrapReason =
   | "already_running"
   | "error"
   | "not_enrolled"
+  | "not_enabled"
   | "not_ready";
 
 export interface PostLoginBootstrapSyncResult {
@@ -298,6 +299,7 @@ export interface BackendSyncEngineStatusResult {
   unresolvedOutgoing?: number;
   updateNeeded?: boolean;
   paused?: boolean;
+  portfolioSyncEnabled?: boolean;
 }
 
 export interface BackendSyncUnresolvedActionResult {
@@ -320,6 +322,7 @@ export interface BackendSyncDiagnosticReport {
   syncSchemaVersion: number;
   deviceIdPrefix: string | null;
   paused: boolean;
+  portfolioSyncEnabled?: boolean;
   busy: boolean;
   backgroundRunning: boolean;
   bootstrapRequired: boolean;
@@ -347,6 +350,7 @@ export type BackendRestorePhase =
   | "transferring"
   | "waiting_for_snapshot"
   | "awaiting_consent"
+  | "awaiting_source_confirmation"
   | "backing_up"
   | "replacing"
   | "ready"

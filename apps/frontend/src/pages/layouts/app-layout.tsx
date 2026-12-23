@@ -90,9 +90,11 @@ const AppLayoutContent = () => {
   }, [tabsKey, addonsKey]);
 
   const areGlobalEventsReady = useGlobalEventListener();
-  const { paused: isDeviceSyncPaused } = useLocalDeviceSyncStatus();
+  const { paused: isDeviceSyncPaused, engineStatus: localSyncEngineStatus } =
+    useLocalDeviceSyncStatus();
+  const isPortfolioSyncEnabled = localSyncEngineStatus?.portfolioSyncEnabled === true;
   useActiveAppSyncTrigger({
-    enabled: isTauri,
+    enabled: isTauri && isPortfolioSyncEnabled,
     paused: isDeviceSyncPaused,
     requireWindowFocusForInterval: !isMobile,
   });

@@ -730,7 +730,9 @@
     "recentAuthRequired": "Melde dich erneut an, um dieses Sicherheitsupdate abzuschließen.",
     "signingKeyAlreadyBound": "Für dieses Gerät ist bereits ein Signaturschlüssel gebunden.",
     "signingKeyInvalid": "Die Überprüfung des Gerätesignaturschlüssels ist fehlgeschlagen.",
-    "pairingSignatureInvalid": "Die Überprüfung der Kopplungssignatur ist fehlgeschlagen. Starte die Kopplung erneut."
+    "pairingSignatureInvalid": "Die Überprüfung der Kopplungssignatur ist fehlgeschlagen. Starte die Kopplung erneut.",
+    "pairingUpdateRequired": "Aktualisiere Wealthfolio auf dem anderen Gerät vor dem Koppeln.",
+    "pairingSigningKeyRequired": "Melde dich auf diesem Gerät erneut an, um die Sicherheitseinrichtung vor dem Koppeln abzuschließen."
   },
   "image": {
     "title_asset": "Logo der Anlage",

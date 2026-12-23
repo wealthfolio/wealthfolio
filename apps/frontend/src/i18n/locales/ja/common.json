@@ -719,7 +719,9 @@
     "recentAuthRequired": "このセキュリティ更新を完了するには、もう一度サインインしてください。",
     "signingKeyAlreadyBound": "このデバイスにはすでに署名キーが紐付けられています。",
     "signingKeyInvalid": "デバイス署名キーの検証に失敗しました。",
-    "pairingSignatureInvalid": "ペアリング署名の検証に失敗しました。もう一度ペアリングを開始してください。"
+    "pairingSignatureInvalid": "ペアリング署名の検証に失敗しました。もう一度ペアリングを開始してください。",
+    "pairingUpdateRequired": "ペアリングする前に、もう一方のデバイスで Wealthfolio を更新してください。",
+    "pairingSigningKeyRequired": "ペアリングする前に、このデバイスで再度サインインしてセキュリティ設定を完了してください。"
   },
   "image": {
     "title_asset": "資産のロゴ",

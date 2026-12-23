@@ -93,8 +93,15 @@ export const getDeviceSyncState = async (): Promise<BackendSyncStateResult> => {
   return invoke<BackendSyncStateResult>("get_device_sync_state");
 };
 
-export const enableDeviceSync = async (): Promise<BackendEnableSyncResult> => {
-  return invoke<BackendEnableSyncResult>("enable_device_sync");
+export const enableDeviceSync = async (options?: {
+  portfolioSyncEnabled?: boolean;
+}): Promise<BackendEnableSyncResult> => {
+  return invoke<BackendEnableSyncResult>(
+    "enable_device_sync",
+    options?.portfolioSyncEnabled !== undefined
+      ? { portfolioSyncEnabled: options.portfolioSyncEnabled }
+      : undefined,
+  );
 };
 
 export const clearDeviceSyncData = async (): Promise<void> => {
@@ -140,6 +147,14 @@ export const setDeviceSyncPaused = async (
   paused: boolean,
 ): Promise<BackendSyncEngineStatusResult> => {
   return invoke<BackendSyncEngineStatusResult>("device_sync_set_paused", { paused });
+};
+
+export const setDevicePortfolioSyncEnabled = async (
+  enabled: boolean,
+): Promise<BackendSyncEngineStatusResult> => {
+  return invoke<BackendSyncEngineStatusResult>("device_sync_set_portfolio_sync_enabled", {
+    enabled,
+  });
 };
 
 export const retryDeviceSyncUnresolved = async (): Promise<BackendSyncUnresolvedActionResult> => {
@@ -253,9 +268,11 @@ export const cancelDeviceSyncRestore = async (
   return invoke<BackendRestoreOperation>("device_sync_cancel_restore", { operationId });
 };
 
-/** Persists decrypted credentials, confirms pairing, and hands restoration to the runtime. */
-export const beginPairingRestore = async (handleId: string): Promise<BackendRestoreOperation> => {
-  return invoke<BackendRestoreOperation>("device_sync_begin_pairing_restore", { handleId });
+/** Persists decrypted credentials, confirms pairing, and hands restoration to the runtime (null for trust-only pairing). */
+export const beginPairingRestore = async (
+  handleId: string,
+): Promise<BackendRestoreOperation | null> => {
+  return invoke<BackendRestoreOperation | null>("device_sync_begin_pairing_restore", { handleId });
 };
 
 export const completePairingWithTransfer = async (

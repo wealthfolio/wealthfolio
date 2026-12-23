@@ -46,7 +46,8 @@
     "hoursAgo_other": "{{count}} h fa",
     "daysAgo_one": "{{count}} g fa",
     "daysAgo_many": "{{count}} g fa",
-    "daysAgo_other": "{{count}} g fa"
+    "daysAgo_other": "{{count}} g fa",
+    "portfolioSyncOff": "Sincronizzazione dispositivi disattivata qui"
   },
   "engine": {
     "pauseSync": "Metti in pausa la sincronizzazione",
@@ -54,7 +55,11 @@
     "updating": "Aggiornamento...",
     "backgroundPaused": "Sincronizzazione in background messa in pausa",
     "backgroundResumed": "Sincronizzazione in background ripresa",
-    "updateFailed": "Impossibile aggiornare la sincronizzazione in background"
+    "updateFailed": "Impossibile aggiornare la sincronizzazione in background",
+    "turnOnPortfolioSync": "Attiva sincronizzazione dispositivi",
+    "turnOffPortfolioSync": "Disattiva sincronizzazione dispositivi",
+    "portfolioSyncTurnedOn": "Sincronizzazione dispositivi attivata",
+    "portfolioSyncTurnedOff": "Sincronizzazione dispositivi disattivata"
   },
   "errorState": {
     "failedToInitialize": "Impossibile inizializzare la sincronizzazione dei dispositivi.",
@@ -158,7 +163,9 @@
     "preparingData": "Preparazione dei tuoi dati",
     "preparingDataDescription": "Connessione confermata. Tieni Wealthfolio aperto su entrambi i dispositivi durante la preparazione dei tuoi dati.",
     "securingConnection": "Protezione della connessione",
-    "securingConnectionDescription": "Scambio delle chiavi di crittografia con l'altro dispositivo."
+    "securingConnectionDescription": "Scambio delle chiavi di crittografia con l'altro dispositivo.",
+    "sharingKeys": "Autorizzazione nuovo dispositivo",
+    "sharingKeysDescription": "Invio delle chiavi di sicurezza al nuovo dispositivo senza trasferire i dati del portafoglio."
   },
   "displayCode": {
     "generating": "Generazione del codice",
@@ -189,7 +196,8 @@
     "codesDontMatch": "Non corrispondono",
     "waitingDescription": "Verifica che l'altro dispositivo mostri questo codice, poi conferma lì.",
     "mismatchTitle": "Abbinamento interrotto",
-    "mismatchDescription": "I codici non corrispondevano, quindi non è stato condiviso nulla. Riprova con un nuovo codice."
+    "mismatchDescription": "I codici non corrispondevano, quindi non è stato condiviso nulla. Riprova con un nuovo codice.",
+    "trustOnlyNote": "Verifica e rende attendibile il nuovo dispositivo senza trasferire i dati del portafoglio."
   },
   "waiting": {
     "waitingForConfirmation": "In attesa di conferma..."
@@ -201,7 +209,11 @@
     "connectionFailed": "Connessione non riuscita",
     "tryAgain": "Riprova",
     "devicesConnected": "Dispositivi collegati",
-    "finishOnOtherDevice": "Completa la configurazione sull'altro dispositivo. Mostrerà Pronto quando i tuoi dati saranno disponibili."
+    "finishOnOtherDevice": "Completa la configurazione sull'altro dispositivo. Mostrerà Pronto quando i tuoi dati saranno disponibili.",
+    "trustOnlyIssuerDescription": "L'altro dispositivo è ora attendibile. La sincronizzazione dispositivi resta disattivata finché non viene attivata.",
+    "deviceTrusted": "Dispositivo attendibile",
+    "trustOnlyClaimerDescription": "Questo dispositivo è attendibile per la sincronizzazione broker e i backup cloud. La sincronizzazione dispositivi è disattivata qui.",
+    "setUpDeviceSync": "Configura sincronizzazione dispositivi"
   },
   "restore": {
     "dialogTitle": "Completa la configurazione di questo dispositivo",
@@ -211,7 +223,7 @@
     },
     "waiting": {
       "title": "In attesa di una copia aggiornata",
-      "description": "Una copia crittografata aggiornata non è ancora disponibile. La configurazione continuerà automaticamente quando sarà pronta."
+      "description": "Apri Wealthfolio sull'altro dispositivo e seleziona Sincronizzazione dispositivi → Carica copia aggiornata. La configurazione continuerà automaticamente."
     },
     "consent": {
       "title": "Sostituire i dati di questo profilo?",
@@ -273,6 +285,11 @@
       "failed": "La configurazione si è interrotta prima del termine.",
       "cancelled": "La configurazione è stata annullata. Completala quando vuoi.",
       "show": "Mostra avanzamento"
+    },
+    "sourceConfirm": {
+      "title": "Configura sincronizzazione dispositivi",
+      "description": "Usa il portafoglio su questo dispositivo per inizializzare la sincronizzazione, oppure configurala da un altro dispositivo che contiene già il tuo portafoglio.",
+      "confirm": "Usa questo portafoglio"
     }
   },
   "errors": {
@@ -328,7 +345,8 @@
     "restoreNeededDescription": "Apri le impostazioni di sincronizzazione per completare la configurazione di questo dispositivo.",
     "errorDescription": "Wealthfolio non è riuscito a sincronizzare ora. Continuerà a riprovare automaticamente.",
     "clockSkew": "L'orologio del dispositivo non è sincronizzato",
-    "clockSkewDescription": "La data e l'ora del dispositivo differiscono di oltre 5 minuti. Attiva data e ora automatiche nelle impostazioni di sistema, poi riprova."
+    "clockSkewDescription": "La data e l'ora del dispositivo differiscono di oltre 5 minuti. Attiva data e ora automatiche nelle impostazioni di sistema, poi riprova.",
+    "portfolioSyncOffDescription": "Questo dispositivo è attendibile per la sincronizzazione broker e i backup cloud. La sincronizzazione dispositivi è disattivata qui."
   },
   "unresolved": {
     "retrying": "Nuovo tentativo…",

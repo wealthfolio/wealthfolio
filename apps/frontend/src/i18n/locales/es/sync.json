@@ -46,7 +46,8 @@
     "hoursAgo_many": "hace {{count}} h",
     "daysAgo_one": "hace {{count}} d",
     "daysAgo_other": "hace {{count}} d",
-    "daysAgo_many": "hace {{count}} d"
+    "daysAgo_many": "hace {{count}} d",
+    "portfolioSyncOff": "La sincronización entre dispositivos está desactivada aquí"
   },
   "engine": {
     "pauseSync": "Pausar sincronización",
@@ -54,7 +55,11 @@
     "updating": "Actualizando...",
     "backgroundPaused": "Sincronización en segundo plano en pausa",
     "backgroundResumed": "Sincronización en segundo plano reanudada",
-    "updateFailed": "Error al actualizar la sincronización en segundo plano"
+    "updateFailed": "Error al actualizar la sincronización en segundo plano",
+    "turnOnPortfolioSync": "Activar sincronización entre dispositivos",
+    "turnOffPortfolioSync": "Desactivar sincronización entre dispositivos",
+    "portfolioSyncTurnedOn": "Sincronización entre dispositivos activada",
+    "portfolioSyncTurnedOff": "Sincronización entre dispositivos desactivada"
   },
   "errorState": {
     "failedToInitialize": "Error al inicializar la sincronización de dispositivos.",
@@ -158,7 +163,9 @@
     "preparingData": "Preparando tus datos",
     "preparingDataDescription": "Conexión confirmada. Mantén Wealthfolio abierto en ambos dispositivos mientras se preparan tus datos.",
     "securingConnection": "Protegiendo la conexión",
-    "securingConnectionDescription": "Intercambiando claves de cifrado con tu otro dispositivo."
+    "securingConnectionDescription": "Intercambiando claves de cifrado con tu otro dispositivo.",
+    "sharingKeys": "Confiando en el nuevo dispositivo",
+    "sharingKeysDescription": "Enviando tus claves de seguridad al nuevo dispositivo sin transferir datos de tu cartera."
   },
   "displayCode": {
     "generating": "Generando código",
@@ -189,7 +196,8 @@
     "codesDontMatch": "No coinciden",
     "waitingDescription": "Comprueba que tu otro dispositivo muestre este código y confírmalo allí.",
     "mismatchTitle": "Vinculación detenida",
-    "mismatchDescription": "Los códigos no coincidían, así que no se compartió nada. Vuelve a intentarlo con un código nuevo."
+    "mismatchDescription": "Los códigos no coincidían, así que no se compartió nada. Vuelve a intentarlo con un código nuevo.",
+    "trustOnlyNote": "Esto verifica y confía en tu nuevo dispositivo sin transferir los datos de tu cartera."
   },
   "waiting": {
     "waitingForConfirmation": "Esperando confirmación..."
@@ -201,7 +209,11 @@
     "connectionFailed": "Error de conexión",
     "tryAgain": "Intentar de nuevo",
     "devicesConnected": "Dispositivos conectados",
-    "finishOnOtherDevice": "Termina la configuración en tu otro dispositivo. Mostrará Listo cuando tus datos estén en su sitio."
+    "finishOnOtherDevice": "Termina la configuración en tu otro dispositivo. Mostrará Listo cuando tus datos estén en su sitio.",
+    "trustOnlyIssuerDescription": "Tu otro dispositivo ahora es de confianza. La sincronización entre dispositivos permanece desactivada allí hasta que la actives.",
+    "deviceTrusted": "Dispositivo de confianza",
+    "trustOnlyClaimerDescription": "Este dispositivo es de confianza para sincronización de brókeres y copias en la nube. La sincronización entre dispositivos está desactivada aquí.",
+    "setUpDeviceSync": "Configurar sincronización entre dispositivos"
   },
   "restore": {
     "dialogTitle": "Terminar de configurar este dispositivo",
@@ -211,7 +223,7 @@
     },
     "waiting": {
       "title": "Esperando una copia actualizada",
-      "description": "Todavía no hay una copia cifrada actualizada disponible. La configuración continuará automáticamente cuando esté lista."
+      "description": "Abre Wealthfolio en tu otro dispositivo y selecciona Sincronización de dispositivos → Subir copia nueva. La configuración continuará automáticamente."
     },
     "consent": {
       "title": "¿Reemplazar los datos de este perfil?",
@@ -273,6 +285,11 @@
       "failed": "La configuración se detuvo antes de terminar.",
       "cancelled": "Se canceló la configuración. Termínala cuando quieras.",
       "show": "Mostrar progreso"
+    },
+    "sourceConfirm": {
+      "title": "Configurar sincronización entre dispositivos",
+      "description": "Usa la cartera de este dispositivo para iniciar la sincronización, o configúrala desde otro dispositivo que ya contenga tu cartera.",
+      "confirm": "Usar esta cartera"
     }
   },
   "errors": {
@@ -328,7 +345,8 @@
     "restoreNeededDescription": "Abre los ajustes de sincronización de dispositivos para terminar de configurar este dispositivo.",
     "errorDescription": "Wealthfolio no pudo sincronizar ahora mismo. Seguirá intentándolo automáticamente.",
     "clockSkew": "El reloj del dispositivo no está sincronizado",
-    "clockSkewDescription": "La fecha y la hora de tu dispositivo tienen más de 5 minutos de diferencia. Activa la fecha y hora automáticas en los ajustes del sistema e inténtalo de nuevo."
+    "clockSkewDescription": "La fecha y la hora de tu dispositivo tienen más de 5 minutos de diferencia. Activa la fecha y hora automáticas en los ajustes del sistema e inténtalo de nuevo.",
+    "portfolioSyncOffDescription": "Este dispositivo es de confianza para sincronización de brókeres y copias en la nube. La sincronización entre dispositivos está desactivada aquí."
   },
   "unresolved": {
     "retrying": "Reintentando…",

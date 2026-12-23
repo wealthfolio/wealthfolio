@@ -100,7 +100,11 @@ function wantsRestoreDialog(operation: RestoreOperation): boolean {
   // It opens by itself only when it needs the user's approval; otherwise only
   // for attempts the user started, asked to see or approved. The banner covers
   // the rest.
-  return operation.phase === "awaiting_consent" || wanted === true;
+  return (
+    operation.phase === "awaiting_consent" ||
+    operation.phase === "awaiting_source_confirmation" ||
+    wanted === true
+  );
 }
 
 const platformIcons: Record<string, typeof DesktopIcon> = {
@@ -140,8 +144,11 @@ export function DeviceSyncSection() {
   const isCheckingClockSyncRef = useRef(false);
   const isResettingPortfolioRef = useRef(false);
 
+  const isPortfolioSyncEnabled = status.engineStatus?.portfolioSyncEnabled !== false;
   // The runtime owns restoration; this section only displays it outside pairing.
-  const restore = useRestoreOperation({ enabled: status.syncState === SyncStates.READY });
+  const restore = useRestoreOperation({
+    enabled: status.syncState === SyncStates.READY && isPortfolioSyncEnabled,
+  });
   const restoreOperation = restore.operation;
   const restoreVisibility = useRestoreVisibility();
   const isOnline = useOnlineStatus();
@@ -401,6 +408,11 @@ export function DeviceSyncSection() {
 
   const beginPairingFlow = useCallback(async () => {
     setPrepareError(null);
+    if (!isPortfolioSyncEnabled) {
+      setIsPreparing(false);
+      openPairingDialog();
+      return;
+    }
     setIsPreparing(true);
 
     try {
@@ -421,7 +433,7 @@ export function DeviceSyncSection() {
       setPrepareError(userFacingSyncErrorMessage(err));
       openPairingDialog();
     }
-  }, [openPairingDialog]);
+  }, [isPortfolioSyncEnabled, openPairingDialog]);
 
   const handleLinkAnotherDevice = useCallback(() => {
     void beginPairingFlow();
@@ -447,7 +459,8 @@ export function DeviceSyncSection() {
   const restoreSettled =
     restoreOperation?.phase === "ready" && !status.engineStatus?.bootstrapRequired;
   useEffect(() => {
-    if (status.syncState !== SyncStates.READY || !isCurrentDeviceTrusted) return;
+    if (status.syncState !== SyncStates.READY || !isCurrentDeviceTrusted || !isPortfolioSyncEnabled)
+      return;
     if (isPairingOpen || status.engineIsFetching || !needsBootstrap) return;
     if (hasUnfinishedRestore || restoreSettled || restoreStartPending) return;
 
@@ -459,6 +472,7 @@ export function DeviceSyncSection() {
     status.syncState,
     status.engineIsFetching,
     isCurrentDeviceTrusted,
+    isPortfolioSyncEnabled,
     isPairingOpen,
     needsBootstrap,
     hasUnfinishedRestore,
@@ -468,9 +482,13 @@ export function DeviceSyncSection() {
   ]);
 
   const showRestoreDialog =
-    !!restoreOperation && !isPairingOpen && wantsRestoreDialog(restoreOperation);
+    isPortfolioSyncEnabled &&
+    !!restoreOperation &&
+    !isPairingOpen &&
+    wantsRestoreDialog(restoreOperation);
   // Outside the dialog, an unfinished attempt stays reachable without popping up again.
   const showRestoreBanner =
+    isPortfolioSyncEnabled &&
     !!restoreOperation &&
     !isPairingOpen &&
     !showRestoreDialog &&
@@ -491,6 +509,49 @@ export function DeviceSyncSection() {
         : status.syncState === SyncStates.STALE
           ? t("sync:stale.updateThisDevice")
           : t("sync:pairing.connectThisDeviceTitle");
+  const handleSetPortfolioSyncEnabled = useCallback(
+    async (enabled: boolean) => {
+      try {
+        const updatedStatus = await actions.setPortfolioSyncEnabled.mutateAsync(enabled);
+        if (enabled && updatedStatus?.bootstrapRequired) {
+          startRecovery(true);
+          return;
+        }
+        toast.success(
+          enabled
+            ? t("sync:engine.portfolioSyncTurnedOn")
+            : t("sync:engine.portfolioSyncTurnedOff"),
+        );
+      } catch (err) {
+        logSyncError("Device sync preference update failed", err);
+        toast.error(userFacingSyncErrorMessage(err, t("sync:engine.updateFailed")));
+      }
+    },
+    [actions.setPortfolioSyncEnabled, startRecovery, t],
+  );
+
+  const handleEnableDeviceSyncAfterPairing = useCallback(() => {
+    handlePairingComplete();
+    void handleSetPortfolioSyncEnabled(true);
+  }, [handlePairingComplete, handleSetPortfolioSyncEnabled]);
+
+  const handleCancelInitialRestore = useCallback(() => {
+    if (restoreOperation) {
+      restoreVisibility.hide(restoreOperation.operationId);
+    }
+    const isInitialBootstrap =
+      status.engineStatus?.bootstrapRequired !== false ||
+      restoreOperation?.phase === "awaiting_source_confirmation";
+    if (isInitialBootstrap) {
+      void actions.setPortfolioSyncEnabled.mutateAsync(false).catch(() => {});
+    }
+  }, [
+    actions.setPortfolioSyncEnabled,
+    restoreOperation,
+    restoreVisibility,
+    status.engineStatus?.bootstrapRequired,
+  ]);
+
   const hideRestore = () => {
     if (restoreOperation) restoreVisibility.hide(restoreOperation.operationId);
   };
@@ -530,6 +591,8 @@ export function DeviceSyncSection() {
           onComplete={handlePairingComplete}
           onCancel={handlePairingCancel}
           title={status.syncState === SyncStates.STALE ? setupTitle : undefined}
+          primaryCompletionLabel={t("sync:result.setUpDeviceSync")}
+          onPrimaryCompletion={handleEnableDeviceSyncAfterPairing}
         />
       ) : restoreOperation ? (
         <WizardLayout
@@ -541,6 +604,7 @@ export function DeviceSyncSection() {
             operation={restoreOperation}
             controller={restore}
             onClose={hideRestore}
+            onCancelled={handleCancelInitialRestore}
             waitingToSend={derivedStatus.waitingToSend + derivedStatus.unresolvedOutgoing}
           />
         </WizardLayout>
@@ -699,6 +763,7 @@ export function DeviceSyncSection() {
       actions.setPaused?.isPending || actions.startBgSync.isPending || actions.stopBgSync.isPending;
     const isRetryingUnresolved = actions.retryUnresolved?.isPending ?? false;
     const isDismissingUnresolved = actions.dismissUnresolved?.isPending ?? false;
+    const isUpdatingPortfolioConsent = actions.setPortfolioSyncEnabled?.isPending ?? false;
     const localCursor = status.engineStatus?.cursor ?? 0;
 
     return (
@@ -718,46 +783,52 @@ export function DeviceSyncSection() {
                 />
               </div>
               <div className="flex items-center gap-1">
-                <Button
-                  variant="ghost"
-                  size="icon"
-                  className="text-muted-foreground hover:text-foreground size-11 sm:hidden"
-                  aria-label={t(!isSyncPaused ? "sync:engine.pauseSync" : "sync:engine.resumeSync")}
-                  onClick={handleToggleEngine}
-                  disabled={isTogglingEngine}
-                >
-                  {isTogglingEngine ? (
-                    <Spinner className="h-4 w-4" />
-                  ) : !isSyncPaused ? (
-                    <Icons.PauseCircle className="h-4 w-4" />
-                  ) : (
-                    <Icons.PlayCircle className="h-4 w-4" />
-                  )}
-                </Button>
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  className="text-muted-foreground hover:text-foreground hidden sm:inline-flex"
-                  onClick={handleToggleEngine}
-                  disabled={isTogglingEngine}
-                >
-                  {isTogglingEngine ? (
-                    <>
-                      <Spinner className="h-4 w-4" />
-                      {t("sync:engine.updating")}
-                    </>
-                  ) : !isSyncPaused ? (
-                    <>
-                      <Icons.PauseCircle className="h-4 w-4" />
-                      {t("sync:engine.pauseSync")}
-                    </>
-                  ) : (
-                    <>
-                      <Icons.PlayCircle className="h-4 w-4" />
-                      {t("sync:engine.resumeSync")}
-                    </>
-                  )}
-                </Button>
+                {isPortfolioSyncEnabled && (
+                  <>
+                    <Button
+                      variant="ghost"
+                      size="icon"
+                      className="text-muted-foreground hover:text-foreground size-11 sm:hidden"
+                      aria-label={t(
+                        !isSyncPaused ? "sync:engine.pauseSync" : "sync:engine.resumeSync",
+                      )}
+                      onClick={handleToggleEngine}
+                      disabled={isTogglingEngine}
+                    >
+                      {isTogglingEngine ? (
+                        <Spinner className="h-4 w-4" />
+                      ) : !isSyncPaused ? (
+                        <Icons.PauseCircle className="h-4 w-4" />
+                      ) : (
+                        <Icons.PlayCircle className="h-4 w-4" />
+                      )}
+                    </Button>
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      className="text-muted-foreground hover:text-foreground hidden sm:inline-flex"
+                      onClick={handleToggleEngine}
+                      disabled={isTogglingEngine}
+                    >
+                      {isTogglingEngine ? (
+                        <>
+                          <Spinner className="h-4 w-4" />
+                          {t("sync:engine.updating")}
+                        </>
+                      ) : !isSyncPaused ? (
+                        <>
+                          <Icons.PauseCircle className="h-4 w-4" />
+                          {t("sync:engine.pauseSync")}
+                        </>
+                      ) : (
+                        <>
+                          <Icons.PlayCircle className="h-4 w-4" />
+                          {t("sync:engine.resumeSync")}
+                        </>
+                      )}
+                    </Button>
+                  </>
+                )}
                 <Button
                   variant="ghost"
                   size="icon"
@@ -774,6 +845,41 @@ export function DeviceSyncSection() {
 
             {/* Content */}
             <div className="mt-4">
+              {isTrusted && !isPortfolioSyncEnabled && (
+                <div
+                  data-testid="sync-portfolio-off-banner"
+                  className="bg-muted/60 text-muted-foreground mb-3 rounded-md border px-3 py-3 text-xs"
+                >
+                  <div className="flex items-start gap-2">
+                    <Icons.ShieldCheck className="text-foreground mt-0.5 h-3.5 w-3.5 shrink-0" />
+                    <div className="min-w-0 flex-1">
+                      <p className="text-foreground font-medium">
+                        {t("sync:status.portfolioSyncOff")}
+                      </p>
+                      <p className="mt-1 leading-relaxed">
+                        {t("sync:quietStatus.portfolioSyncOffDescription")}
+                      </p>
+                      <div className="mt-2">
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          onClick={() => void handleSetPortfolioSyncEnabled(true)}
+                          disabled={isUpdatingPortfolioConsent}
+                        >
+                          {isUpdatingPortfolioConsent ? (
+                            <>
+                              <Spinner className="me-2 h-3.5 w-3.5" />
+                              {t("sync:engine.updating")}
+                            </>
+                          ) : (
+                            t("sync:engine.turnOnPortfolioSync")
+                          )}
+                        </Button>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              )}
               {derivedStatus.reason === "update_needed" && (
                 <div
                   data-testid="sync-update-required-banner"
@@ -924,7 +1030,7 @@ export function DeviceSyncSection() {
                   onFinishSetup={() => startRecovery(true)}
                 />
               )}
-              {isWaitingForRemoteSnapshot && !hasUnfinishedRestore && (
+              {isPortfolioSyncEnabled && isWaitingForRemoteSnapshot && !hasUnfinishedRestore && (
                 <div className="bg-muted/60 text-muted-foreground mb-3 rounded-md px-3 py-3 text-xs">
                   <div className="flex items-start gap-2">
                     <Icons.Cloud className="mt-0.5 h-3.5 w-3.5 shrink-0" />
@@ -1027,25 +1133,46 @@ export function DeviceSyncSection() {
                             <Icons.Copy className="me-2 h-3.5 w-3.5" />
                             {t("sync:report.action")}
                           </Button>
-                          <Button
-                            variant="outline"
-                            size="sm"
-                            onClick={() => void handleUploadSnapshotNow()}
-                            disabled={isUploadingSnapshot || portfolioResetPhase !== "idle"}
-                          >
-                            {isUploadingSnapshot ? (
-                              <>
-                                <Spinner className="me-2 h-3.5 w-3.5" />
-                                {t("sync:waitingSnapshot.preparing")}
-                              </>
-                            ) : (
-                              <>
-                                <Icons.Upload className="me-2 h-3.5 w-3.5" />
-                                {t("sync:troubleshooting.uploadFreshCopy")}
-                              </>
-                            )}
-                          </Button>
-                          {!needsBootstrap && !hasUnfinishedRestore && (
+                          {isPortfolioSyncEnabled && (
+                            <Button
+                              variant="outline"
+                              size="sm"
+                              onClick={() => void handleSetPortfolioSyncEnabled(false)}
+                              disabled={
+                                isUpdatingPortfolioConsent || portfolioResetPhase !== "idle"
+                              }
+                            >
+                              {isUpdatingPortfolioConsent ? (
+                                <>
+                                  <Spinner className="me-2 h-3.5 w-3.5" />
+                                  {t("sync:engine.updating")}
+                                </>
+                              ) : (
+                                t("sync:engine.turnOffPortfolioSync")
+                              )}
+                            </Button>
+                          )}
+                          {isPortfolioSyncEnabled && (
+                            <Button
+                              variant="outline"
+                              size="sm"
+                              onClick={() => void handleUploadSnapshotNow()}
+                              disabled={isUploadingSnapshot || portfolioResetPhase !== "idle"}
+                            >
+                              {isUploadingSnapshot ? (
+                                <>
+                                  <Spinner className="me-2 h-3.5 w-3.5" />
+                                  {t("sync:waitingSnapshot.preparing")}
+                                </>
+                              ) : (
+                                <>
+                                  <Icons.Upload className="me-2 h-3.5 w-3.5" />
+                                  {t("sync:troubleshooting.uploadFreshCopy")}
+                                </>
+                              )}
+                            </Button>
+                          )}
+                          {isPortfolioSyncEnabled && !needsBootstrap && !hasUnfinishedRestore && (
                             <Button
                               variant="outline"
                               size="sm"
@@ -1181,10 +1308,11 @@ function RestoreBanner({
   const { t } = useTranslation();
   const needsAction =
     operation.phase === "awaiting_consent" ||
+    operation.phase === "awaiting_source_confirmation" ||
     operation.phase === "failed" ||
     operation.phase === "cancelled";
   const description =
-    operation.phase === "awaiting_consent"
+    operation.phase === "awaiting_consent" || operation.phase === "awaiting_source_confirmation"
       ? t("sync:restore.banner.needsApproval")
       : operation.phase === "failed"
         ? t("sync:restore.banner.failed")

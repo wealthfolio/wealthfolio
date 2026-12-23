@@ -4,6 +4,8 @@ import {
   PAIRING_INVALID_CODE,
   PAIRING_SESSION_EXPIRED,
   PAIRING_SIGNATURE_INVALID,
+  PAIRING_SIGNING_KEY_REQUIRED,
+  PAIRING_UPDATE_REQUIRED,
   RECENT_AUTH_REQUIRED,
   SIGNING_KEY_ALREADY_BOUND,
   SIGNING_KEY_INVALID,
@@ -285,7 +287,9 @@ export class SyncError extends Error {
         normalizedBackend.errorCode === SYNC_IDENTITY_CHANGED ||
         normalizedBackend.errorCode === SIGNING_KEY_ALREADY_BOUND ||
         normalizedBackend.errorCode === SIGNING_KEY_INVALID ||
-        normalizedBackend.errorCode === PAIRING_SIGNATURE_INVALID
+        normalizedBackend.errorCode === PAIRING_SIGNATURE_INVALID ||
+        normalizedBackend.errorCode === PAIRING_UPDATE_REQUIRED ||
+        normalizedBackend.errorCode === PAIRING_SIGNING_KEY_REQUIRED
       ) {
         return new SyncError(normalizedBackend.errorCode, normalizedBackend.message, false);
       }

@@ -42,7 +42,8 @@
     "hoursAgo_one": "{{count}}h ago",
     "hoursAgo_other": "{{count}}h ago",
     "daysAgo_one": "{{count}}d ago",
-    "daysAgo_other": "{{count}}d ago"
+    "daysAgo_other": "{{count}}d ago",
+    "portfolioSyncOff": "Device Sync is off on this device"
   },
   "engine": {
     "pauseSync": "Pause Sync",
@@ -50,7 +51,11 @@
     "updating": "Updating...",
     "backgroundPaused": "Background sync paused",
     "backgroundResumed": "Background sync resumed",
-    "updateFailed": "Failed to update background sync"
+    "updateFailed": "Failed to update background sync",
+    "turnOnPortfolioSync": "Turn on Device Sync",
+    "turnOffPortfolioSync": "Turn off Device Sync",
+    "portfolioSyncTurnedOn": "Device Sync turned on",
+    "portfolioSyncTurnedOff": "Device Sync turned off"
   },
   "errorState": {
     "failedToInitialize": "Failed to initialize device sync.",
@@ -153,7 +158,9 @@
     "preparingData": "Preparing your data",
     "preparingDataDescription": "Connection confirmed. Keep Wealthfolio open on both devices while your data is prepared.",
     "securingConnection": "Securing the connection",
-    "securingConnectionDescription": "Exchanging encryption keys with your other device."
+    "securingConnectionDescription": "Exchanging encryption keys with your other device.",
+    "sharingKeys": "Trusting new device",
+    "sharingKeysDescription": "Sending your security keys to your new device without transferring portfolio data."
   },
   "displayCode": {
     "generating": "Generating code",
@@ -184,7 +191,8 @@
     "codesDontMatch": "They don't match",
     "waitingDescription": "Check that your other device shows this code, then confirm there.",
     "mismatchTitle": "Pairing stopped",
-    "mismatchDescription": "The codes didn't match, so nothing was shared. Try again with a new code."
+    "mismatchDescription": "The codes didn't match, so nothing was shared. Try again with a new code.",
+    "trustOnlyNote": "This verifies and trusts your new device without transferring portfolio data."
   },
   "waiting": {
     "waitingForConfirmation": "Waiting for your other device to confirm…"
@@ -196,7 +204,11 @@
     "connectionFailed": "Couldn't connect",
     "tryAgain": "Try again",
     "devicesConnected": "Devices connected",
-    "finishOnOtherDevice": "Finish setup on your other device. It shows Ready once your data is in place."
+    "finishOnOtherDevice": "Finish setup on your other device. It shows Ready once your data is in place.",
+    "trustOnlyIssuerDescription": "Your other device is now trusted. Device Sync stays off there until enabled.",
+    "deviceTrusted": "Device trusted",
+    "trustOnlyClaimerDescription": "This device is now trusted for Broker Sync and Cloud Backups. Device Sync is off on this device.",
+    "setUpDeviceSync": "Set up Device Sync"
   },
   "restore": {
     "dialogTitle": "Finish setting up this device",
@@ -206,7 +218,7 @@
     },
     "waiting": {
       "title": "Waiting for an up-to-date copy",
-      "description": "An up-to-date encrypted copy is not available yet. Setup will continue automatically when it is ready."
+      "description": "Open Wealthfolio on your other device and select Device Sync → Upload fresh copy. Setup continues automatically once it is ready."
     },
     "consent": {
       "title": "Replace the data in this profile?",
@@ -267,6 +279,11 @@
       "failed": "Setup stopped before it finished.",
       "cancelled": "Setup was cancelled. Finish setup when you're ready.",
       "show": "Show progress"
+    },
+    "sourceConfirm": {
+      "title": "Set up Device Sync",
+      "description": "Use the portfolio on this device to initialize Device Sync, or set it up from another device that already contains your portfolio.",
+      "confirm": "Use this portfolio"
     }
   },
   "errors": {
@@ -321,7 +338,8 @@
     "restoreNeededDescription": "Open Device Sync settings to finish setting up this device.",
     "errorDescription": "Wealthfolio couldn't sync right now. It will keep trying automatically.",
     "clockSkew": "Device clock is out of sync",
-    "clockSkewDescription": "Your device's date and time are more than 5 minutes off. Turn on automatic date and time in your system settings, then try again."
+    "clockSkewDescription": "Your device's date and time are more than 5 minutes off. Turn on automatic date and time in your system settings, then try again.",
+    "portfolioSyncOffDescription": "This device is trusted for Broker Sync and Cloud Backups. Device Sync is off on this device."
   },
   "unresolved": {
     "retrying": "Retrying…",

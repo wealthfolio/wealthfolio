@@ -5,7 +5,7 @@ use wealthfolio_core::secrets::SYNC_IDENTITY_KEY;
 use wealthfolio_core::settings::SettingsServiceTrait;
 
 use async_trait::async_trait;
-use chrono::{Duration, Utc};
+use chrono::Utc;
 use uuid::Uuid;
 
 use crate::main_lib::AppState;
@@ -70,6 +70,7 @@ pub struct SyncEngineStatusResult {
     pub unresolved_outgoing: i64,
     pub update_needed: bool,
     pub paused: bool,
+    pub portfolio_sync_enabled: bool,
 }
 
 #[derive(Debug, Clone, serde::Serialize)]
@@ -87,6 +88,7 @@ pub struct SyncDiagnosticReport {
     pub sync_schema_version: i32,
     pub device_id_prefix: Option<String>,
     pub paused: bool,
+    pub portfolio_sync_enabled: bool,
     pub busy: bool,
     pub background_running: bool,
     pub bootstrap_required: bool,
@@ -151,24 +153,6 @@ pub(crate) fn get_sync_identity_from_store(state: &AppState) -> Option<SyncIdent
 
 pub(crate) fn sync_identity_can_run_background(identity: &SyncIdentity) -> bool {
     identity.device_id.is_some() && identity.root_key.is_some()
-}
-
-pub fn set_min_snapshot_created_at_in_store(
-    state: &AppState,
-    device_id: &str,
-    value: &str,
-) -> Result<(), String> {
-    let trimmed = value.trim();
-    if trimmed.is_empty() {
-        return Ok(());
-    }
-    let mut guard = state
-        .sync_approvals
-        .min_snapshot
-        .lock()
-        .map_err(|_| "Failed to lock in-memory freshness gate".to_string())?;
-    guard.insert(device_id.to_string(), trimmed.to_string());
-    Ok(())
 }
 
 pub fn clear_min_snapshot_created_at_from_store(state: &AppState) {
@@ -608,6 +592,7 @@ pub async fn get_engine_status(state: &Arc<AppState>) -> Result<SyncEngineStatus
         unresolved_outgoing: status.unresolved_outgoing,
         update_needed: status.update_needed,
         paused: status.paused,
+        portfolio_sync_enabled: status.portfolio_sync_enabled,
     })
 }
 
@@ -623,7 +608,31 @@ pub async fn set_sync_paused(
         .map_err(|e| e.to_string())?;
     if paused {
         ensure_background_engine_stopped(Arc::clone(&state)).await?;
-    } else {
+    } else if state
+        .app_sync_repository
+        .is_portfolio_sync_enabled()
+        .unwrap_or(false)
+    {
+        let _ = ensure_background_engine_started(Arc::clone(&state)).await;
+        state.device_sync_runtime.notify_sync_work_available();
+    }
+    get_engine_status(&state).await
+}
+
+pub async fn set_portfolio_sync_enabled(
+    state: Arc<AppState>,
+    enabled: bool,
+) -> Result<SyncEngineStatusResult, String> {
+    ensure_device_sync_enabled()?;
+    state
+        .app_sync_repository
+        .set_portfolio_sync_enabled(enabled)
+        .await
+        .map_err(|e| e.to_string())?;
+    if !enabled {
+        state.device_sync_runtime.clear_restore().await;
+        ensure_background_engine_stopped(Arc::clone(&state)).await?;
+    } else if !state.app_sync_repository.is_sync_paused().unwrap_or(false) {
         let _ = ensure_background_engine_started(Arc::clone(&state)).await;
         state.device_sync_runtime.notify_sync_work_available();
     }
@@ -665,6 +674,7 @@ pub async fn get_diagnostic_report(state: &Arc<AppState>) -> Result<SyncDiagnost
         sync_schema_version: SNAPSHOT_SCHEMA_VERSION,
         device_id_prefix,
         paused: status.paused,
+        portfolio_sync_enabled: status.portfolio_sync_enabled,
         busy: status.busy,
         background_running: status.background_running,
         bootstrap_required: status.bootstrap_required,
@@ -737,6 +747,48 @@ pub async fn run_sync_cycle(
     post_bootstrap: bool,
 ) -> Result<engine::SyncCycleResult, String> {
     ensure_device_sync_enabled()?;
+    if !state
+        .app_sync_repository
+        .is_portfolio_sync_enabled()
+        .unwrap_or(false)
+    {
+        let cursor = state.app_sync_repository.get_cursor().unwrap_or(0);
+        return Ok(engine::SyncCycleResult {
+            status: "disabled".to_string(),
+            lock_version: 0,
+            pushed_count: 0,
+            pulled_count: 0,
+            cursor,
+            needs_bootstrap: false,
+            bootstrap_snapshot_id: None,
+            bootstrap_snapshot_seq: None,
+            dead_letter_count: 0,
+        });
+    }
+    if !post_bootstrap {
+        if let Some(device_id) =
+            get_sync_identity_from_store(&state).and_then(|identity| identity.device_id)
+        {
+            if state
+                .app_sync_repository
+                .needs_bootstrap(&device_id)
+                .unwrap_or(true)
+            {
+                let cursor = state.app_sync_repository.get_cursor().unwrap_or(0);
+                return Ok(wealthfolio_device_sync::engine::SyncCycleResult {
+                    status: "bootstrap_required".to_string(),
+                    lock_version: 0,
+                    pushed_count: 0,
+                    pulled_count: 0,
+                    cursor,
+                    needs_bootstrap: true,
+                    bootstrap_snapshot_id: None,
+                    bootstrap_snapshot_seq: None,
+                    dead_letter_count: 0,
+                });
+            }
+        }
+    }
     let ports = ServerEnginePorts::new(Arc::clone(&state));
     let result = state
         .device_sync_runtime
@@ -824,6 +876,13 @@ async fn start_background_engine_if_ready(state: Arc<AppState>) -> Result<bool, 
         registry.profile(*id).map_err(|e| e.to_string())?;
     }
     ensure_device_sync_enabled()?;
+    if !state
+        .app_sync_repository
+        .is_portfolio_sync_enabled()
+        .unwrap_or(false)
+    {
+        return Ok(false);
+    }
     if state.app_sync_repository.is_sync_paused().unwrap_or(false) {
         return Ok(false);
     }
@@ -846,6 +905,15 @@ async fn start_background_engine_if_ready(state: Arc<AppState>) -> Result<bool, 
     };
     if !sync_identity_can_run_background(&identity) {
         return Ok(false);
+    }
+    if let Some(device_id) = identity.device_id.as_deref() {
+        if state
+            .app_sync_repository
+            .needs_bootstrap(device_id)
+            .unwrap_or(true)
+        {
+            return Ok(false);
+        }
     }
     let starting = !state.device_sync_runtime.is_background_running().await;
     let ports = Arc::new(ServerEnginePorts::new(Arc::clone(&state)));
@@ -881,7 +949,26 @@ fn sync_source_restore_required_error() -> String {
 pub async fn generate_snapshot_now(
     state: Arc<AppState>,
 ) -> Result<SyncSnapshotUploadResult, String> {
+    generate_snapshot_now_with_generation_override(state, None).await
+}
+
+pub async fn generate_snapshot_now_with_generation_override(
+    state: Arc<AppState>,
+    expected_generation_override: Option<i32>,
+) -> Result<SyncSnapshotUploadResult, String> {
     ensure_device_sync_enabled()?;
+    if !state
+        .app_sync_repository
+        .is_portfolio_sync_enabled()
+        .unwrap_or(false)
+    {
+        return Ok(SyncSnapshotUploadResult {
+            status: "skipped".to_string(),
+            snapshot_id: None,
+            oplog_seq: None,
+            message: "Portfolio sync is disabled on this device".to_string(),
+        });
+    }
     state
         .device_sync_runtime
         .snapshot_upload_cancelled
@@ -995,7 +1082,7 @@ pub async fn generate_snapshot_now(
         metadata_payload,
         payload_key_version: key_version,
         base_seq,
-        generation: exported_generation,
+        generation: exported_generation.or(expected_generation_override),
     };
 
     let upload_result = create_client(&state)
@@ -1038,7 +1125,8 @@ pub async fn generate_snapshot_now(
 // Composite Pairing Endpoints
 // ─────────────────────────────────────────────────────────────────────────────
 
-/// Issuer: Approve pairing → portfolio transfer (sync cycle + snapshot) → key transfer.
+/// Issuer: Approve Pairing v2 → share backup envelope → transfer personal root key.
+/// Pairing is trust-first and never uploads a portfolio snapshot.
 pub async fn complete_pairing_with_transfer(
     state: Arc<AppState>,
     handle_id: String,
@@ -1060,27 +1148,12 @@ pub async fn complete_pairing_with_transfer(
     .await?;
 
     if !approved.already_completed {
-        // 2. Portfolio transfer phase (separate from key bundle transfer).
-        tracing::info!("[DeviceSync] complete_pairing_with_transfer: running sync cycle");
-        let _cycle_result = run_sync_cycle(Arc::clone(&state), false).await?;
-
-        if !runtime.is_pairing_handle_active(&handle_id) {
-            return Err(format!(
-                "{}: Pairing session was cancelled",
-                wealthfolio_core::errors::SYNC_PAIRING_SESSION_INVALID
-            ));
-        }
-
-        tracing::info!("[DeviceSync] complete_pairing_with_transfer: generating snapshot");
-        let snapshot = generate_snapshot_now(Arc::clone(&state)).await?;
-        if snapshot.status != "uploaded" {
-            return Err(format!("Snapshot upload failed: {}", snapshot.message));
-        }
-
         let _ = share_backup_access(&state).await;
 
-        // 3. Key-only transfer phase.
-        tracing::info!("[DeviceSync] complete_pairing_with_transfer: completing pairing");
+        // 2. Key-only transfer phase.
+        tracing::info!(
+            "[DeviceSync] complete_pairing_with_transfer: completing Pairing v2 key transfer"
+        );
         wealthfolio_device_sync::pairing::prepare_and_send_issuer_key_bundle(
             &runtime,
             state.secret_store.as_ref(),
@@ -1088,14 +1161,15 @@ pub async fn complete_pairing_with_transfer(
             || async {
                 crate::api::connect::mint_access_token(&state)
                     .await
-                    .map_err(|e| wealthfolio_device_sync::DeviceSyncError::Auth(e.to_string()))
+                    .map_err(|e| e.to_string())
+                    .map_err(wealthfolio_device_sync::DeviceSyncError::Auth)
             },
             &handle_id,
         )
         .await?;
     }
 
-    // 4. Ensure background engine is running.
+    // 3. Ensure background engine is running if Device Sync is enabled & bootstrapped here.
     let engine_state = Arc::clone(&state);
     tokio::spawn(async move {
         if let Err(err) = ensure_background_engine_started(engine_state).await {
@@ -1228,6 +1302,57 @@ impl RestorePorts for ServerEnginePorts {
             .map_err(|e| e.to_string())
     }
 
+    async fn other_trusted_devices_exist(
+        &self,
+        token: &str,
+        current_device_id: &str,
+    ) -> Result<bool, TransportError> {
+        let devices = create_client(&self.state)
+            .list_devices(token, Some("self"))
+            .await
+            .map_err(transport_err_from_sync)?;
+        Ok(devices.iter().any(|device| {
+            device.id != current_device_id
+                && device.trust_state == wealthfolio_device_sync::TrustState::Trusted
+        }))
+    }
+
+    async fn upload_initial_snapshot(
+        &self,
+        expected_generation: Option<i32>,
+    ) -> Result<(), String> {
+        let result = generate_snapshot_now_with_generation_override(
+            Arc::clone(&self.state),
+            expected_generation,
+        )
+        .await?;
+        if result.status == "uploaded" {
+            Ok(())
+        } else {
+            Err(format!(
+                "Initial snapshot upload failed: {}",
+                result.message
+            ))
+        }
+    }
+
+    async fn mark_initial_snapshot_complete(
+        &self,
+        device_id: &str,
+        key_version: Option<i32>,
+        portfolio_generation: Option<i32>,
+    ) -> Result<(), String> {
+        self.state
+            .app_sync_repository
+            .reset_and_mark_bootstrap_complete_with_generation(
+                device_id.to_string(),
+                key_version,
+                portfolio_generation,
+            )
+            .await
+            .map_err(|e| e.to_string())
+    }
+
     fn scratch_dir(&self) -> Result<std::path::PathBuf, String> {
         wealthfolio_storage_sqlite::db::profile_scratch_dir(&self.state.data_root)
             .map_err(|e| format!("Failed to prepare the snapshot scratch directory: {e}"))
@@ -1311,6 +1436,13 @@ pub async fn start_restore(
     request: StartRestore,
 ) -> Result<Option<RestoreOperation>, String> {
     ensure_device_sync_enabled()?;
+    if !state
+        .app_sync_repository
+        .is_portfolio_sync_enabled()
+        .unwrap_or(false)
+    {
+        return Ok(None);
+    }
     state
         .device_sync_runtime
         .start_restore(restore_ports(&state), request)
@@ -1351,12 +1483,13 @@ pub fn cancel_restore(
         .cancel_restore(&*restore_ports(&state), operation_id)
 }
 
-/// Receiving device: persist decrypted credentials & confirm pairing in Rust,
-/// record the freshness gate, then hand restoration to the profile's restore operation.
+/// Receiving device: persist decrypted credentials & confirm Pairing v2 in Rust.
+/// Pairing is always trust-first: Device Sync remains off on this device with zero
+/// portfolio restoration or DB replacement until the user explicitly opts in.
 pub async fn begin_pairing_restore(
     state: Arc<AppState>,
     handle_id: String,
-) -> Result<RestoreOperation, String> {
+) -> Result<Option<RestoreOperation>, String> {
     ensure_device_sync_enabled()?;
     let runtime = Arc::clone(&state.device_sync_runtime);
     let _in_flight = runtime.begin_pairing_in_flight(&handle_id, false)?;
@@ -1366,7 +1499,7 @@ pub async fn begin_pairing_restore(
         .map_err(|e| e.to_string())?;
     let client = create_client(&state);
 
-    // 1. Key exchange completion (independent of portfolio restore).
+    // 1. Key exchange completion (trust-first: independent of Device Sync activation).
     let completed = wealthfolio_device_sync::pairing::complete_claimer_key_exchange(
         &runtime,
         state.secret_store.as_ref(),
@@ -1383,40 +1516,33 @@ pub async fn begin_pairing_restore(
         ));
     }
 
-    // 2. Portfolio restoration handoff.
-    if let Some(min_created_at) = completed.min_snapshot_created_at.as_deref() {
-        let within_limit = wealthfolio_device_sync::parse_sync_datetime_to_utc(min_created_at)
-            .is_ok_and(|parsed| parsed <= Utc::now() + Duration::minutes(10));
-        match wealthfolio_device_sync::normalize_sync_datetime(min_created_at) {
-            Ok(normalized) if within_limit => {
-                set_min_snapshot_created_at_in_store(&state, &completed.device_id, &normalized)?;
-                if let Err(err) = state
-                    .app_sync_repository
-                    .set_min_snapshot_created_at(completed.device_id.clone(), normalized)
-                    .await
-                {
-                    tracing::warn!("[DeviceSync] Failed to persist freshness gate: {}", err);
-                }
-            }
-            _ => tracing::warn!("[DeviceSync] Ignoring invalid pairing freshness gate"),
-        }
+    if let Err(err) = state
+        .app_sync_repository
+        .upsert_device_config(
+            completed.device_id.clone(),
+            Some(completed.key_version),
+            "trusted".to_string(),
+        )
+        .await
+    {
+        tracing::warn!(
+            "[DeviceSync] Failed persisting trusted device config after pairing: {}",
+            err
+        );
     }
-
-    // Re-check immediately before committing the restore transition in case
-    // teardown or cancellation happened while persisting the freshness gate.
-    if !runtime.is_pairing_handle_active(&handle_id) {
-        return Err(format!(
-            "{}: Pairing session was cancelled",
-            wealthfolio_core::errors::SYNC_PAIRING_SESSION_INVALID
-        ));
-    }
-
-    let operation = runtime
-        .start_restore(restore_ports(&state), StartRestore::Pairing)
-        .await?
-        .ok_or_else(|| "Setup could not start.".to_string())?;
+    clear_min_snapshot_created_at_from_store(&state);
+    let _ = state
+        .app_sync_repository
+        .clear_all_min_snapshot_created_at()
+        .await;
+    state
+        .app_sync_repository
+        .set_portfolio_sync_enabled(false)
+        .await
+        .map_err(|e| format!("Failed saving Device Sync preference: {e}"))?;
+    let _ = share_backup_access(&state).await;
     runtime.finish_pairing_handle(&handle_id);
-    Ok(operation)
+    Ok(None)
 }
 
 pub async fn cancel_snapshot_upload(state: Arc<AppState>) {

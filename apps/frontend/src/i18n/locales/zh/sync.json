@@ -38,7 +38,8 @@
     "thisDeviceSuffix": "· 此设备",
     "minutesAgo_other": "{{count}}分钟前",
     "hoursAgo_other": "{{count}}小时前",
-    "daysAgo_other": "{{count}}天前"
+    "daysAgo_other": "{{count}}天前",
+    "portfolioSyncOff": "此设备已关闭设备同步"
   },
   "engine": {
     "pauseSync": "暂停同步",
@@ -46,7 +47,11 @@
     "updating": "正在更新...",
     "backgroundPaused": "后台同步已暂停",
     "backgroundResumed": "后台同步已恢复",
-    "updateFailed": "更新后台同步失败"
+    "updateFailed": "更新后台同步失败",
+    "turnOnPortfolioSync": "开启设备同步",
+    "turnOffPortfolioSync": "关闭设备同步",
+    "portfolioSyncTurnedOn": "已开启设备同步",
+    "portfolioSyncTurnedOff": "已关闭设备同步"
   },
   "errorState": {
     "failedToInitialize": "初始化设备同步失败。",
@@ -149,7 +154,9 @@
     "preparingData": "正在准备数据",
     "preparingDataDescription": "连接已确认。数据准备期间，请在两台设备上保持 Wealthfolio 打开。",
     "securingConnection": "正在保护连接",
-    "securingConnectionDescription": "正在与另一台设备交换加密密钥。"
+    "securingConnectionDescription": "正在与另一台设备交换加密密钥。",
+    "sharingKeys": "正在信任新设备",
+    "sharingKeysDescription": "正在将安全密钥发送至新设备，不会传输投资组合数据。"
   },
   "displayCode": {
     "generating": "正在生成代码",
@@ -180,7 +187,8 @@
     "codesDontMatch": "不一致",
     "waitingDescription": "请确认另一台设备显示此代码，然后在该设备上确认。",
     "mismatchTitle": "配对已停止",
-    "mismatchDescription": "代码不一致，因此未共享任何内容。请使用新代码重试。"
+    "mismatchDescription": "代码不一致，因此未共享任何内容。请使用新代码重试。",
+    "trustOnlyNote": "仅验证并信任新设备，不会传输投资组合数据。"
   },
   "waiting": {
     "waitingForConfirmation": "正在等待确认..."
@@ -192,7 +200,11 @@
     "connectionFailed": "连接失败",
     "tryAgain": "重试",
     "devicesConnected": "设备已连接",
-    "finishOnOtherDevice": "请在另一台设备上完成设置。数据就绪后，它会显示“就绪”。"
+    "finishOnOtherDevice": "请在另一台设备上完成设置。数据就绪后，它会显示“就绪”。",
+    "trustOnlyIssuerDescription": "另一台设备现已受信任。在开启前，该设备的设备同步保持关闭。",
+    "deviceTrusted": "设备已受信任",
+    "trustOnlyClaimerDescription": "此设备现已受信任，可用于券商同步和云端备份。此设备当前已关闭设备同步。",
+    "setUpDeviceSync": "设置设备同步"
   },
   "restore": {
     "dialogTitle": "完成此设备的设置",
@@ -202,7 +214,7 @@
     },
     "waiting": {
       "title": "正在等待最新副本",
-      "description": "最新的加密副本尚不可用。准备就绪后，设置将自动继续。"
+      "description": "在另一台设备上打开 Wealthfolio，选择“设备同步 → 上传最新副本”。准备就绪后设置会自动继续。"
     },
     "consent": {
       "title": "要替换此配置文件中的数据吗？",
@@ -262,6 +274,11 @@
       "failed": "设置在完成前已停止。",
       "cancelled": "设置已取消。准备好后请完成设置。",
       "show": "显示进度"
+    },
+    "sourceConfirm": {
+      "title": "设置设备同步",
+      "description": "使用此设备上的投资组合初始化设备同步，或在已包含投资组合的另一台设备上进行设置。",
+      "confirm": "使用此投资组合"
     }
   },
   "errors": {
@@ -315,7 +332,8 @@
     "restoreNeededDescription": "打开设备同步设置以完成此设备的设置。",
     "errorDescription": "Wealthfolio 暂时无法同步，系统会自动继续重试。",
     "clockSkew": "设备时钟不同步",
-    "clockSkewDescription": "您的设备日期和时间偏差超过 5 分钟。请在系统设置中开启自动设置日期和时间，然后重试。"
+    "clockSkewDescription": "您的设备日期和时间偏差超过 5 分钟。请在系统设置中开启自动设置日期和时间，然后重试。",
+    "portfolioSyncOffDescription": "此设备已受信任，可用于券商同步和云端备份。此设备当前已关闭设备同步。"
   },
   "unresolved": {
     "retrying": "正在重试…",

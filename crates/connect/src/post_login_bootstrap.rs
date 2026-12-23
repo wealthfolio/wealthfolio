@@ -22,6 +22,7 @@ pub enum PostLoginBootstrapReason {
     NoConnections,
     AlreadyRunning,
     NotEnrolled,
+    NotEnabled,
     NotReady,
     Error,
 }

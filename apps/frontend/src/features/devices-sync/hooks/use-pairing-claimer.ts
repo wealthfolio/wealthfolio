@@ -9,6 +9,8 @@ import {
   backendError,
   PAIRING_INVALID_CODE,
   PAIRING_SESSION_EXPIRED,
+  PAIRING_SIGNING_KEY_REQUIRED,
+  PAIRING_UPDATE_REQUIRED,
   SYNC_IDENTITY_CHANGED,
   SYNC_PAIRING_SESSION_EXPIRED,
   SYNC_PAIRING_SESSION_INVALID,
@@ -20,7 +22,14 @@ import { SyncError, SyncErrorCodes } from "../types";
 import type { ClaimerSession } from "../types";
 import { useRestoreOperation } from "./use-restore-operation";
 
-type ClaimerPhase = "idle" | "connecting" | "claimed" | "confirming" | "restoring" | "error";
+type ClaimerPhase =
+  | "idle"
+  | "connecting"
+  | "claimed"
+  | "confirming"
+  | "restoring"
+  | "complete"
+  | "error";
 
 export type ClaimerStep =
   | "enter_code"
@@ -29,12 +38,15 @@ export type ClaimerStep =
   | "preparing"
   | "confirming"
   | "restoring"
+  | "success"
   | "error";
 
 const TERMINAL_PAIRING_SESSION_ERROR_CODES = new Set<string>([
   SYNC_PAIRING_SESSION_INVALID,
   SYNC_PAIRING_SESSION_EXPIRED,
   PAIRING_SESSION_EXPIRED,
+  PAIRING_UPDATE_REQUIRED,
+  PAIRING_SIGNING_KEY_REQUIRED,
   SYNC_IDENTITY_CHANGED,
   SyncErrorCodes.PAIRING_ENDED,
   SyncErrorCodes.PAIRING_EXPIRED,
@@ -50,7 +62,9 @@ function pairingErrorState(err: unknown): string {
   if (
     code === PAIRING_INVALID_CODE ||
     code === PAIRING_SESSION_EXPIRED ||
-    code === SYNC_PAIRING_SESSION_EXPIRED
+    code === SYNC_PAIRING_SESSION_EXPIRED ||
+    code === PAIRING_UPDATE_REQUIRED ||
+    code === PAIRING_SIGNING_KEY_REQUIRED
   ) {
     return code;
   }
@@ -102,6 +116,7 @@ export function usePairingClaimer() {
 
   const step: ClaimerStep = useMemo(() => {
     if (phase === "error") return "error";
+    if (phase === "complete") return "success";
     if (phase === "restoring") return operation ? "restoring" : "confirming";
     if (phase === "confirming") return "confirming";
     if (phase === "connecting") return "connecting";
@@ -138,8 +153,12 @@ export function usePairingClaimer() {
       setCanRetryConfirm(false);
       setPhase("confirming");
       try {
-        logger.info("[usePairingClaimer] Keys received; starting restore");
+        logger.info("[usePairingClaimer] Keys received; completing pairing");
         const started = await beginPairingRestore(handleId);
+        if (started === null) {
+          setPhase("complete");
+          return;
+        }
         restore.settle(started);
         setPhase("restoring");
       } catch (err) {

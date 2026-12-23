@@ -38,7 +38,8 @@
     "thisDeviceSuffix": "· 이 기기",
     "minutesAgo_other": "{{count}}분 전",
     "hoursAgo_other": "{{count}}시간 전",
-    "daysAgo_other": "{{count}}일 전"
+    "daysAgo_other": "{{count}}일 전",
+    "portfolioSyncOff": "이 기기에서 기기 동기화가 꺼져 있음"
   },
   "engine": {
     "pauseSync": "동기화 일시 중지",
@@ -46,7 +47,11 @@
     "updating": "업데이트 중...",
     "backgroundPaused": "백그라운드 동기화가 일시 중지되었습니다",
     "backgroundResumed": "백그라운드 동기화가 재개되었습니다",
-    "updateFailed": "백그라운드 동기화 업데이트에 실패했습니다"
+    "updateFailed": "백그라운드 동기화 업데이트에 실패했습니다",
+    "turnOnPortfolioSync": "기기 동기화 켜기",
+    "turnOffPortfolioSync": "기기 동기화 끄기",
+    "portfolioSyncTurnedOn": "기기 동기화가 켜졌습니다",
+    "portfolioSyncTurnedOff": "기기 동기화가 꺼졌습니다"
   },
   "errorState": {
     "failedToInitialize": "기기 동기화를 초기화하지 못했습니다.",
@@ -149,7 +154,9 @@
     "preparingData": "데이터 준비 중",
     "preparingDataDescription": "연결이 확인되었습니다. 데이터가 준비되는 동안 두 기기 모두에서 Wealthfolio를 열어 두세요.",
     "securingConnection": "연결을 보호하는 중",
-    "securingConnectionDescription": "다른 기기와 암호화 키를 교환하고 있습니다."
+    "securingConnectionDescription": "다른 기기와 암호화 키를 교환하고 있습니다.",
+    "sharingKeys": "새 기기 신뢰 설정 중",
+    "sharingKeysDescription": "포트폴리오 데이터를 전송하지 않고 새 기기로 보안 키를 보내고 있습니다."
   },
   "displayCode": {
     "generating": "코드 생성 중",
@@ -180,7 +187,8 @@
     "codesDontMatch": "일치하지 않습니다",
     "waitingDescription": "다른 기기에 이 코드가 표시되는지 확인한 후 그 기기에서 확인하세요.",
     "mismatchTitle": "연결이 중단되었습니다",
-    "mismatchDescription": "코드가 일치하지 않아 아무것도 공유되지 않았습니다. 새 코드로 다시 시도하세요."
+    "mismatchDescription": "코드가 일치하지 않아 아무것도 공유되지 않았습니다. 새 코드로 다시 시도하세요.",
+    "trustOnlyNote": "포트폴리오 데이터를 전송하지 않고 새 기기를 확인하고 신뢰합니다."
   },
   "waiting": {
     "waitingForConfirmation": "확인 대기 중..."
@@ -192,7 +200,11 @@
     "connectionFailed": "연결 실패",
     "tryAgain": "다시 시도",
     "devicesConnected": "기기가 연결되었습니다",
-    "finishOnOtherDevice": "다른 기기에서 설정을 완료하세요. 데이터가 준비되면 '준비 완료'가 표시됩니다."
+    "finishOnOtherDevice": "다른 기기에서 설정을 완료하세요. 데이터가 준비되면 '준비 완료'가 표시됩니다.",
+    "trustOnlyIssuerDescription": "다른 기기가 신뢰되었습니다. 사용자가 켤 때까지 해당 기기에서 기기 동기화는 꺼져 있습니다.",
+    "deviceTrusted": "신뢰할 수 있는 기기",
+    "trustOnlyClaimerDescription": "이 기기는 브로커 동기화 및 클라우드 백업용으로 신뢰되었습니다. 이 기기에서는 기기 동기화가 꺼져 있습니다.",
+    "setUpDeviceSync": "기기 동기화 설정"
   },
   "restore": {
     "dialogTitle": "이 기기 설정 완료",
@@ -202,7 +214,7 @@
     },
     "waiting": {
       "title": "최신 사본을 기다리는 중",
-      "description": "최신 암호화 사본이 아직 준비되지 않았습니다. 준비되면 설정이 자동으로 계속됩니다."
+      "description": "다른 기기에서 Wealthfolio를 열고 기기 동기화 → 새 복사본 업로드를 선택하세요. 준비되면 설정이 자동으로 계속됩니다."
     },
     "consent": {
       "title": "이 프로필의 데이터를 교체할까요?",
@@ -262,6 +274,11 @@
       "failed": "설정이 끝나기 전에 중단되었습니다.",
       "cancelled": "설정이 취소되었습니다. 준비되면 설정을 완료하세요.",
       "show": "진행 상황 보기"
+    },
+    "sourceConfirm": {
+      "title": "기기 동기화 설정",
+      "description": "이 기기의 포트폴리오로 기기 동기화를 초기화하거나, 이미 포트폴리오가 있는 다른 기기에서 설정하세요.",
+      "confirm": "이 포트폴리오 사용"
     }
   },
   "errors": {
@@ -315,7 +332,8 @@
     "restoreNeededDescription": "기기 동기화 설정을 열어 이 기기의 설정을 완료하세요.",
     "errorDescription": "지금은 동기화할 수 없습니다. 자동으로 계속 다시 시도합니다.",
     "clockSkew": "기기 시계가 동기화되지 않았습니다",
-    "clockSkewDescription": "기기의 날짜와 시간이 5분 이상 차이 납니다. 시스템 설정에서 날짜 및 시간 자동 설정을 켠 후 다시 시도해 주세요."
+    "clockSkewDescription": "기기의 날짜와 시간이 5분 이상 차이 납니다. 시스템 설정에서 날짜 및 시간 자동 설정을 켠 후 다시 시도해 주세요.",
+    "portfolioSyncOffDescription": "이 기기는 브로커 동기화 및 클라우드 백업용으로 신뢰됩니다. 이 기기에서는 기기 동기화가 꺼져 있습니다."
   },
   "unresolved": {
     "retrying": "다시 시도 중…",

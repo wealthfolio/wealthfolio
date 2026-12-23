@@ -719,7 +719,9 @@
     "recentAuthRequired": "이 보안 업데이트를 완료하려면 다시 로그인하세요.",
     "signingKeyAlreadyBound": "이 기기에는 이미 서명 키가 연결되어 있습니다.",
     "signingKeyInvalid": "기기 서명 키 확인에 실패했습니다.",
-    "pairingSignatureInvalid": "페어링 서명 확인에 실패했습니다. 페어링을 다시 시작하세요."
+    "pairingSignatureInvalid": "페어링 서명 확인에 실패했습니다. 페어링을 다시 시작하세요.",
+    "pairingUpdateRequired": "페어링하기 전에 다른 기기에서 Wealthfolio를 업데이트하세요.",
+    "pairingSigningKeyRequired": "페어링하기 전에 이 기기에서 다시 로그인하여 보안 설정을 완료하세요."
   },
   "image": {
     "title_asset": "자산 로고",

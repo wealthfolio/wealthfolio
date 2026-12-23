@@ -28,6 +28,8 @@ interface RestoreOperationViewProps {
   /** Closes a finished, failed or cancelled restore. */
   onClose: () => void;
   onDone?: () => void;
+  /** Called after cancelling an operation (e.g. to turn Device Sync back off on initial setup). */
+  onCancelled?: () => void;
   /** Local changes waiting to be sent before overwriting this profile. */
   waitingToSend?: number;
 }
@@ -37,6 +39,7 @@ export function RestoreOperationView({
   controller,
   onClose,
   onDone,
+  onCancelled,
   waitingToSend = 0,
 }: RestoreOperationViewProps) {
   const { t } = useTranslation();
@@ -56,10 +59,18 @@ export function RestoreOperationView({
     action().catch((err) => logSyncError(label, err));
   };
   const approve = () =>
-    run("Restore approval failed", () => controller.approve.mutateAsync({ operationId, backup }));
+    run("Restore approval failed", () =>
+      controller.approve.mutateAsync({
+        operationId,
+        backup: phase === "awaiting_source_confirmation" ? false : backup,
+      }),
+    );
   const retry = () => run("Restore retry failed", () => controller.retry.mutateAsync(operationId));
   const cancel = () =>
-    run("Restore cancel failed", () => controller.cancel.mutateAsync(operationId));
+    run("Restore cancel failed", async () => {
+      await controller.cancel.mutateAsync(operationId);
+      onCancelled?.();
+    });
   const startAgain = () =>
     run("Restore restart failed", () => controller.start.mutateAsync({ newAttempt: true }));
 
@@ -109,6 +120,11 @@ export function RestoreOperationView({
               ? t("sync:restore.consent.descriptionDated", { date: copiedAtLabel })
               : t("sync:restore.consent.description"),
         };
+      case "awaiting_source_confirmation":
+        return {
+          title: t("sync:restore.sourceConfirm.title"),
+          description: t("sync:restore.sourceConfirm.description"),
+        };
       case "backing_up":
         return {
           title: t("sync:restore.backingUp.title"),
@@ -156,16 +172,23 @@ export function RestoreOperationView({
           : null;
 
   // Once approved, the backup and the replacement run to the end.
-  const canCancel = ["transferring", "waiting_for_snapshot", "awaiting_consent"].includes(phase);
+  const canCancel = [
+    "transferring",
+    "waiting_for_snapshot",
+    "awaiting_consent",
+    "awaiting_source_confirmation",
+  ].includes(phase);
 
   const badge: { tone: FlowTone; icon: ReactNode } =
     phase === "awaiting_consent"
       ? { tone: "warning", icon: <Icons.AlertTriangle className="size-8" aria-hidden /> }
-      : phase === "failed"
-        ? { tone: "error", icon: <FlowIcon kind="error" /> }
-        : phase === "cancelled"
-          ? { tone: "neutral", icon: <Icons.Close className="size-8" aria-hidden /> }
-          : { tone: "primary", icon: <FlowIcon kind="working" /> };
+      : phase === "awaiting_source_confirmation"
+        ? { tone: "primary", icon: <Icons.CloudSync2 className="size-8" aria-hidden /> }
+        : phase === "failed"
+          ? { tone: "error", icon: <FlowIcon kind="error" /> }
+          : phase === "cancelled"
+            ? { tone: "neutral", icon: <Icons.Close className="size-8" aria-hidden /> }
+            : { tone: "primary", icon: <FlowIcon kind="working" /> };
 
   const actions =
     phase === "awaiting_consent" ? (
@@ -176,6 +199,16 @@ export function RestoreOperationView({
         </Button>
         <Button variant="ghost" className="w-full" onClick={cancel} disabled={busy}>
           {t("sync:restore.cancelSetup")}
+        </Button>
+      </>
+    ) : phase === "awaiting_source_confirmation" ? (
+      <>
+        <Button className="w-full gap-2" onClick={approve} disabled={busy}>
+          {controller.approve.isPending && <Spinner className="size-4" aria-hidden />}
+          {t("sync:restore.sourceConfirm.confirm")}
+        </Button>
+        <Button variant="ghost" className="w-full" onClick={cancel} disabled={busy}>
+          {t("common:cancel")}
         </Button>
       </>
     ) : phase === "failed" || phase === "cancelled" ? (
@@ -210,10 +243,12 @@ export function RestoreOperationView({
       icon={badge.icon}
       title={header.title}
       description={header.description}
-      live={phase !== "awaiting_consent"}
-      working={badge.tone === "primary"}
+      live={phase !== "awaiting_consent" && phase !== "awaiting_source_confirmation"}
+      working={badge.tone === "primary" && phase !== "awaiting_source_confirmation"}
       footnote={
-        !isRestoreFinished(operation) && phase !== "awaiting_consent" ? (
+        !isRestoreFinished(operation) &&
+        phase !== "awaiting_consent" &&
+        phase !== "awaiting_source_confirmation" ? (
           <BackgroundNote />
         ) : undefined
       }

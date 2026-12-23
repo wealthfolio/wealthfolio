@@ -179,6 +179,14 @@ impl PublicError {
                 "PAIRING_SIGNATURE_INVALID",
                 "Pairing signature verification failed. Start pairing again.",
             )),
+            "PAIRING_UPDATE_REQUIRED" => Some(Self::new(
+                "PAIRING_UPDATE_REQUIRED",
+                "Update Wealthfolio on the other device before pairing.",
+            )),
+            "PAIRING_SIGNING_KEY_REQUIRED" => Some(Self::new(
+                "PAIRING_SIGNING_KEY_REQUIRED",
+                "Sign in again on this device to finish security setup before pairing.",
+            )),
             "PLAN_UPGRADE_REQUIRED" => Some(Self::new(
                 "PLAN_UPGRADE_REQUIRED",
                 "Upgrade your plan to use this feature.",

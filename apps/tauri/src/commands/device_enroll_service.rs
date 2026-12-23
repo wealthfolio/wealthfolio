@@ -28,11 +28,16 @@ pub async fn get_device_sync_state(context: ConnectAccess) -> Result<SyncStateRe
         .map_err(|e| e.message)
 }
 
-/// Enable device sync - enrolls the device and initializes E2EE if first device.
-/// Call this when user clicks "Enable Sync" button.
-#[tauri::command]
-pub async fn enable_device_sync(context: ConnectAccess) -> Result<EnableSyncResult, String> {
+/// Enable device trust/sync - enrolls the device and initializes E2EE if first device.
+/// When `portfolio_sync_enabled` is `Some(false)`, establishes trust only and keeps
+/// portfolio replication + WebSocket notifications disabled until opted in.
+#[tauri::command(rename_all = "camelCase")]
+pub async fn enable_device_sync(
+    portfolio_sync_enabled: Option<bool>,
+    context: ConnectAccess,
+) -> Result<EnableSyncResult, String> {
     let context = context.context()?;
+    let sync_enabled = portfolio_sync_enabled.unwrap_or(true);
     let token = context.connect_service().get_valid_access_token().await?;
     let result = context
         .device_enroll_service()
@@ -46,22 +51,45 @@ pub async fn enable_device_sync(context: ConnectAccess) -> Result<EnableSyncResu
         .await;
 
     if result.state == SyncState::Ready {
-        // Clear stale outbox/metadata from any previous sync session before
-        // the bg engine starts pushing events.
+        let needs_bootstrap = context
+            .app_sync_repository()
+            .needs_bootstrap(&result.device_id)
+            .unwrap_or(true);
+        if needs_bootstrap {
+            let _ = ensure_background_engine_stopped(Arc::clone(&context)).await;
+            let _ = context
+                .app_sync_repository()
+                .reset_local_sync_session()
+                .await;
+        }
+        context
+            .app_sync_repository()
+            .set_portfolio_sync_enabled(sync_enabled)
+            .await
+            .map_err(|e| e.to_string())?;
+        // Record trusted device status without marking bootstrap complete prematurely:
+        // when Device Sync is enabled, initial bootstrap (snapshot upload or restore)
+        // must succeed before regular sync and outgoing uploads start.
         let _ = context
             .app_sync_repository()
-            .reset_and_mark_bootstrap_complete(result.device_id.clone(), result.key_version)
+            .upsert_device_config(
+                result.device_id.clone(),
+                result.key_version,
+                "trusted".to_string(),
+            )
             .await;
 
-        let engine_context = Arc::clone(&context);
-        tauri::async_runtime::spawn(async move {
-            if let Err(err) = ensure_background_engine_started(engine_context).await {
-                log::warn!(
-                    "[DeviceSync] Post-enable background engine start failed: {}",
-                    err
-                );
-            }
-        });
+        if sync_enabled && !needs_bootstrap {
+            let engine_context = Arc::clone(&context);
+            tauri::async_runtime::spawn(async move {
+                if let Err(err) = ensure_background_engine_started(engine_context).await {
+                    log::warn!(
+                        "[DeviceSync] Post-enable background engine start failed: {}",
+                        err
+                    );
+                }
+            });
+        }
     }
 
     Ok(result)
@@ -129,20 +157,23 @@ pub async fn reinitialize_device_sync(context: ConnectAccess) -> Result<EnableSy
         .await;
 
     if result.state == SyncState::Ready {
+        ensure_background_engine_stopped(Arc::clone(&context)).await?;
         let _ = context
             .app_sync_repository()
-            .reset_and_mark_bootstrap_complete(result.device_id.clone(), result.key_version)
+            .reset_local_sync_session()
             .await;
-
-        let engine_context = Arc::clone(&context);
-        tauri::async_runtime::spawn(async move {
-            if let Err(err) = ensure_background_engine_started(engine_context).await {
-                log::warn!(
-                    "[DeviceSync] Post-reinitialize background engine start failed: {}",
-                    err
-                );
-            }
-        });
+        let _ = context
+            .app_sync_repository()
+            .set_portfolio_sync_enabled(true)
+            .await;
+        let _ = context
+            .app_sync_repository()
+            .upsert_device_config(
+                result.device_id.clone(),
+                result.key_version,
+                "trusted".to_string(),
+            )
+            .await;
     }
 
     Ok(result)

@@ -59,7 +59,12 @@ export function SASVerification({ sas, onConfirm, onReject, isLoading }: SASVeri
         </>
       }
     >
-      <SecurityCode sas={sas} />
+      <div className="flex flex-col gap-3">
+        <SecurityCode sas={sas} />
+        <p className="text-muted-foreground text-center text-xs leading-relaxed">
+          {t("sync:sas.trustOnlyNote")}
+        </p>
+      </div>
     </FlowScreen>
   );
 }

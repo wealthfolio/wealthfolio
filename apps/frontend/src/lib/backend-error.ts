@@ -14,6 +14,8 @@ export const SIGNING_KEY_ALREADY_BOUND = "SIGNING_KEY_ALREADY_BOUND";
 export const SIGNING_KEY_INVALID = "SIGNING_KEY_INVALID";
 export const DEVICE_SIGNATURE_EXPIRED = "DEVICE_SIGNATURE_EXPIRED";
 export const PAIRING_SIGNATURE_INVALID = "PAIRING_SIGNATURE_INVALID";
+export const PAIRING_UPDATE_REQUIRED = "PAIRING_UPDATE_REQUIRED";
+export const PAIRING_SIGNING_KEY_REQUIRED = "PAIRING_SIGNING_KEY_REQUIRED";
 export const ACCOUNT_PERFORMANCE_PENDING = "ACCOUNT_PERFORMANCE_PENDING";
 
 // Backend identifiers are an API contract; translation keys belong to the UI.
@@ -66,6 +68,8 @@ const ERROR_KEYS: Record<string, string> = {
   [SIGNING_KEY_INVALID]: "common:backendErrors.signingKeyInvalid",
   [DEVICE_SIGNATURE_EXPIRED]: "sync:quietStatus.clockSkewDescription",
   [PAIRING_SIGNATURE_INVALID]: "common:backendErrors.pairingSignatureInvalid",
+  [PAIRING_UPDATE_REQUIRED]: "common:backendErrors.pairingUpdateRequired",
+  [PAIRING_SIGNING_KEY_REQUIRED]: "common:backendErrors.pairingSigningKeyRequired",
 };
 
 /** Retains a code, never the server's arbitrary message, cause, or parameters. */
@@ -118,7 +122,7 @@ export function backendError(cause: unknown): BackendError | undefined {
     }
     // Legacy desktop commands stringify DeviceSyncError::ApiError.
     const apiCode =
-      /^(?:API error \(\d{3}\): )?(BACKUP_REAUTHENTICATION_REQUIRED|BACKUP_MANUAL_LIMIT|PAIRING_INVALID_CODE|PAIRING_SESSION_EXPIRED|RECENT_AUTH_REQUIRED|SIGNING_KEY_ALREADY_BOUND|SIGNING_KEY_INVALID|DEVICE_SIGNATURE_EXPIRED|PAIRING_SIGNATURE_INVALID)(?::|$)/.exec(
+      /^(?:API error \(\d{3}\): )?(BACKUP_REAUTHENTICATION_REQUIRED|BACKUP_MANUAL_LIMIT|PAIRING_INVALID_CODE|PAIRING_SESSION_EXPIRED|RECENT_AUTH_REQUIRED|SIGNING_KEY_ALREADY_BOUND|SIGNING_KEY_INVALID|DEVICE_SIGNATURE_EXPIRED|PAIRING_SIGNATURE_INVALID|PAIRING_UPDATE_REQUIRED|PAIRING_SIGNING_KEY_REQUIRED)(?::|$)/.exec(
         cause,
       )?.[1];
     if (apiCode) return new BackendError(apiCode);
@@ -134,7 +138,9 @@ export function backendError(cause: unknown): BackendError | undefined {
       prefix === SIGNING_KEY_ALREADY_BOUND ||
       prefix === SIGNING_KEY_INVALID ||
       prefix === DEVICE_SIGNATURE_EXPIRED ||
-      prefix === PAIRING_SIGNATURE_INVALID
+      prefix === PAIRING_SIGNATURE_INVALID ||
+      prefix === PAIRING_UPDATE_REQUIRED ||
+      prefix === PAIRING_SIGNING_KEY_REQUIRED
     ) {
       return new BackendError(prefix);
     }

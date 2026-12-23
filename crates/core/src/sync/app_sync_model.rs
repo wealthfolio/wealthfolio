@@ -387,6 +387,11 @@ pub struct SyncEntityMetadata {
 /// Intentionally excluded from cross-device synced preferences.
 pub const DEVICE_SYNC_PAUSED_SETTING_KEY: &str = "device_sync.paused";
 
+/// Device-local setting key for opting into portfolio replication on this device.
+/// Separate from device trust (which also powers broker sync and backups).
+/// Intentionally excluded from cross-device synced preferences and portable backups.
+pub const DEVICE_SYNC_PORTFOLIO_ENABLED_SETTING_KEY: &str = "device_sync.portfolio_sync_enabled";
+
 /// Device-local setting key recording the last time a sync check succeeded.
 pub const DEVICE_SYNC_LAST_CHECK_SETTING_KEY: &str = "device_sync.last_successful_check_at";
 
@@ -412,6 +417,8 @@ pub struct SyncEngineStatus {
     pub update_needed: bool,
     #[serde(default)]
     pub paused: bool,
+    #[serde(default)]
+    pub portfolio_sync_enabled: bool,
 }
 
 /// Replay result for one pulled event.

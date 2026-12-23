@@ -228,6 +228,7 @@ fn reset_restored_sync_state(conn: &Connection) -> anyhow::Result<()> {
     conn.execute_batch(
         "DELETE FROM app_settings WHERE setting_key IN (
             'device_sync.paused',
+            'device_sync.portfolio_sync_enabled',
             'device_sync.last_successful_check_at'
          );
          INSERT INTO sync_cursor(id, cursor, updated_at)
@@ -914,6 +915,31 @@ mod tests {
             None
         );
         assert_eq!(restored.query_row("SELECT setting_value FROM app_settings WHERE setting_key='restore_reconnect_required'", [], |r| r.get::<_,String>(0)).unwrap(), "true");
+    }
+
+    #[test]
+    fn portable_backup_scrubs_portfolio_sync_consent() {
+        let dir = tempfile::tempdir().unwrap();
+        let source = seeded(dir.path(), false);
+        {
+            let conn = source.connect_rusqlite().unwrap();
+            conn.execute_batch(
+                "INSERT INTO app_settings(setting_key, setting_value) VALUES ('device_sync.portfolio_sync_enabled', 'true') ON CONFLICT(setting_key) DO UPDATE SET setting_value='true';",
+            )
+            .unwrap();
+        }
+        let output = export(&source, dir.path(), None).unwrap();
+        let prepared = prepare_import(&output.path, dir.path(), None, None).unwrap();
+        let conn = prepared.access.connect_rusqlite().unwrap();
+        let restored: Option<String> = conn
+            .query_row(
+                "SELECT setting_value FROM app_settings WHERE setting_key='device_sync.portfolio_sync_enabled'",
+                [],
+                |r| r.get(0),
+            )
+            .optional()
+            .unwrap();
+        assert_eq!(restored, None);
     }
 
     #[test]
