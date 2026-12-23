@@ -190,6 +190,9 @@ pub trait ReplayStore: Send + Sync {
     async fn is_sync_paused(&self) -> Result<bool, String> {
         Ok(false)
     }
+    async fn is_portfolio_sync_enabled(&self) -> Result<bool, String> {
+        Ok(true)
+    }
     /// Called after a sync cycle completes with pulled changes.
     /// Implementations can use the summary to invalidate UI caches immediately
     /// and scope any follow-up portfolio recalculation or market sync.

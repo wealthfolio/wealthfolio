@@ -1152,7 +1152,7 @@ export function DeviceSyncSection() {
                               )}
                             </Button>
                           )}
-                          {isPortfolioSyncEnabled && (
+                          {isPortfolioSyncEnabled && !needsBootstrap && !hasUnfinishedRestore && (
                             <Button
                               variant="outline"
                               size="sm"

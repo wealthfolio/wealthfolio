@@ -3641,6 +3641,42 @@ impl AppSyncRepository {
             .await
     }
 
+    /// Mark a device as trusted while explicitly invalidating any obsolete
+    /// `last_bootstrap_at` timestamp (e.g. after re-pairing a stale device on a
+    /// new key epoch) without touching local financial data.
+    pub async fn mark_device_trusted_awaiting_bootstrap(
+        &self,
+        device_id_value: String,
+        key_version_value: Option<i32>,
+    ) -> Result<()> {
+        self.writer
+            .exec(move |conn| {
+                let row = SyncDeviceConfigDB {
+                    device_id: device_id_value.clone(),
+                    key_version: key_version_value,
+                    trust_state: "trusted".to_string(),
+                    last_bootstrap_at: None,
+                    min_snapshot_created_at: None,
+                };
+
+                diesel::insert_into(sync_device_config::table)
+                    .values(&row)
+                    .on_conflict(sync_device_config::device_id)
+                    .do_update()
+                    .set((
+                        sync_device_config::key_version.eq(key_version_value),
+                        sync_device_config::trust_state.eq("trusted"),
+                        sync_device_config::last_bootstrap_at.eq(None::<String>),
+                        sync_device_config::min_snapshot_created_at.eq(None::<String>),
+                    ))
+                    .execute(conn)
+                    .map_err(StorageError::from)?;
+
+                Ok(())
+            })
+            .await
+    }
+
     /// Detach broker integration state while retaining accounts and financial rows.
     /// Only used after an explicitly confirmed Connect identity change.
     pub async fn clear_connect_binding_state(&self) -> Result<()> {
@@ -3654,6 +3690,7 @@ impl AppSyncRepository {
     fn reset_sync_session_in_tx(
         conn: &mut diesel::SqliteConnection,
         detach_connect: bool,
+        preserve_consent: bool,
         now: &str,
         portfolio_generation: Option<i32>,
     ) -> Result<()> {
@@ -3687,15 +3724,26 @@ impl AppSyncRepository {
         diesel::delete(sync_device_config::table)
             .execute(conn)
             .map_err(StorageError::from)?;
-        diesel::delete(crate::schema::app_settings::table.filter(
-            crate::schema::app_settings::setting_key.eq_any([
-                DEVICE_SYNC_PAUSED_SETTING_KEY,
-                DEVICE_SYNC_PORTFOLIO_ENABLED_SETTING_KEY,
-                DEVICE_SYNC_LAST_CHECK_SETTING_KEY,
-            ]),
-        ))
-        .execute(conn)
-        .map_err(StorageError::from)?;
+        if preserve_consent {
+            diesel::delete(crate::schema::app_settings::table.filter(
+                crate::schema::app_settings::setting_key.eq_any([
+                    DEVICE_SYNC_PAUSED_SETTING_KEY,
+                    DEVICE_SYNC_LAST_CHECK_SETTING_KEY,
+                ]),
+            ))
+            .execute(conn)
+            .map_err(StorageError::from)?;
+        } else {
+            diesel::delete(crate::schema::app_settings::table.filter(
+                crate::schema::app_settings::setting_key.eq_any([
+                    DEVICE_SYNC_PAUSED_SETTING_KEY,
+                    DEVICE_SYNC_PORTFOLIO_ENABLED_SETTING_KEY,
+                    DEVICE_SYNC_LAST_CHECK_SETTING_KEY,
+                ]),
+            ))
+            .execute(conn)
+            .map_err(StorageError::from)?;
+        }
 
         diesel::insert_into(sync_cursor::table)
             .values(SyncCursorDB {
@@ -3749,7 +3797,7 @@ impl AppSyncRepository {
         self.writer
             .exec(move |conn| {
                 let now = Utc::now().to_rfc3339();
-                Self::reset_sync_session_in_tx(conn, detach_connect, &now, None)?;
+                Self::reset_sync_session_in_tx(conn, detach_connect, false, &now, None)?;
                 sync_state.broker_activity_patches.clear();
                 Ok(())
             })
@@ -3779,20 +3827,98 @@ impl AppSyncRepository {
         self.writer
             .exec(move |conn| {
                 let now = Utc::now().to_rfc3339();
-                Self::reset_sync_session_in_tx(conn, false, &now, portfolio_generation_value)?;
+                Self::reset_sync_session_in_tx(
+                    conn,
+                    false,
+                    true,
+                    &now,
+                    portfolio_generation_value,
+                )?;
                 sync_state.broker_activity_patches.clear();
 
-                // Explicitly persist Device Sync consent when completing initial bootstrap
-                // or resetting the shared stream so consent never depends on fallback heuristics.
-                diesel::insert_into(crate::schema::app_settings::table)
-                    .values((
-                        crate::schema::app_settings::setting_key
-                            .eq(DEVICE_SYNC_PORTFOLIO_ENABLED_SETTING_KEY),
-                        crate::schema::app_settings::setting_value.eq("true"),
-                    ))
-                    .on_conflict(crate::schema::app_settings::setting_key)
+                diesel::insert_into(sync_device_config::table)
+                    .values(SyncDeviceConfigDB {
+                        device_id: device_id_value.clone(),
+                        key_version: key_version_value,
+                        trust_state: "trusted".to_string(),
+                        last_bootstrap_at: Some(now.clone()),
+                        min_snapshot_created_at: None,
+                    })
+                    .on_conflict(sync_device_config::device_id)
                     .do_update()
-                    .set(crate::schema::app_settings::setting_value.eq("true"))
+                    .set((
+                        sync_device_config::key_version.eq(key_version_value),
+                        sync_device_config::trust_state.eq("trusted"),
+                        sync_device_config::last_bootstrap_at.eq(Some(now.clone())),
+                        sync_device_config::min_snapshot_created_at.eq(None::<String>),
+                    ))
+                    .execute(conn)
+                    .map_err(StorageError::from)?;
+
+                Ok(())
+            })
+            .await
+    }
+
+    /// Complete empty-stream initial snapshot bootstrap without deleting local
+    /// outbox edits created after the exported snapshot transaction.
+    pub async fn complete_initial_snapshot_bootstrap(
+        &self,
+        device_id_value: String,
+        key_version_value: Option<i32>,
+        portfolio_generation_value: Option<i32>,
+        exported_max_outbox_rowid: i64,
+    ) -> Result<()> {
+        self.writer
+            .exec(move |conn| {
+                let now = Utc::now().to_rfc3339();
+
+                // Remove only outbox rows already reflected in the exported snapshot image.
+                // Any concurrent user edit or broker import written after export (rowid > max)
+                // remains queued so the first sync cycle pushes it cleanly.
+                diesel::sql_query("DELETE FROM sync_outbox WHERE rowid <= ?1")
+                    .bind::<diesel::sql_types::BigInt, _>(exported_max_outbox_rowid)
+                    .execute(conn)
+                    .map_err(StorageError::from)?;
+
+                diesel::insert_into(sync_cursor::table)
+                    .values(SyncCursorDB {
+                        id: 1,
+                        cursor: 0,
+                        updated_at: now.clone(),
+                        portfolio_generation: portfolio_generation_value,
+                    })
+                    .on_conflict(sync_cursor::id)
+                    .do_update()
+                    .set((
+                        sync_cursor::cursor.eq(0),
+                        sync_cursor::updated_at.eq(&now),
+                        sync_cursor::portfolio_generation.eq(portfolio_generation_value),
+                    ))
+                    .execute(conn)
+                    .map_err(StorageError::from)?;
+
+                diesel::insert_into(sync_engine_state::table)
+                    .values(SyncEngineStateDB {
+                        id: 1,
+                        lock_version: 0,
+                        last_push_at: None,
+                        last_pull_at: None,
+                        last_error: None,
+                        consecutive_failures: 0,
+                        next_retry_at: None,
+                        last_cycle_status: None,
+                        last_cycle_duration_ms: None,
+                    })
+                    .on_conflict(sync_engine_state::id)
+                    .do_update()
+                    .set((
+                        sync_engine_state::last_error.eq::<Option<String>>(None),
+                        sync_engine_state::consecutive_failures.eq(0),
+                        sync_engine_state::next_retry_at.eq::<Option<String>>(None),
+                        sync_engine_state::last_cycle_status.eq::<Option<String>>(None),
+                        sync_engine_state::last_cycle_duration_ms.eq::<Option<i64>>(None),
+                    ))
                     .execute(conn)
                     .map_err(StorageError::from)?;
 
@@ -4581,8 +4707,28 @@ impl AppSyncRepository {
         &self,
         tables: Vec<String>,
     ) -> Result<(Vec<u8>, i64, Option<i32>)> {
+        let (bytes, cursor, generation, _) = self
+            .export_snapshot_sqlite_image_with_anchors(tables)
+            .await?;
+        Ok((bytes, cursor, generation))
+    }
+
+    /// Exports the synced tables AND captures `sync_cursor.cursor`,
+    /// `sync_cursor.portfolio_generation`, and the maximum `sync_outbox.rowid`
+    /// inside the exact same `IMMEDIATE` transaction so post-export outbox writes
+    /// are never lost when completing initial snapshot bootstrap.
+    pub async fn export_snapshot_sqlite_image_with_anchors(
+        &self,
+        tables: Vec<String>,
+    ) -> Result<(Vec<u8>, i64, Option<i32>, i64)> {
         let pool = Arc::clone(&self.pool);
-        tokio::task::spawn_blocking(move || -> Result<(Vec<u8>, i64, Option<i32>)> {
+        tokio::task::spawn_blocking(move || -> Result<(Vec<u8>, i64, Option<i32>, i64)> {
+            #[derive(QueryableByName)]
+            struct MaxRowIdResult {
+                #[diesel(sql_type = diesel::sql_types::BigInt)]
+                max_rowid: i64,
+            }
+
             let mut conn = get_connection(&pool)?;
             let table_set = if tables.is_empty() {
                 APP_SYNC_TABLES
@@ -4610,18 +4756,25 @@ impl AppSyncRepository {
                 "ATTACH DATABASE '{}' AS {} KEY ''",
                 escaped_path, snapshot_alias
             );
-            let tx_result = conn.immediate_transaction::<(i64, Option<i32>), StorageError, _>(|tx| {
-                let (cursor_anchor, generation_anchor) = sync_cursor::table
-                    .find(1)
-                    .select((sync_cursor::cursor, sync_cursor::portfolio_generation))
-                    .first::<(i64, Option<i32>)>(tx)
-                    .optional()
+            let tx_result =
+                conn.immediate_transaction::<(i64, Option<i32>, i64), StorageError, _>(|tx| {
+                    let (cursor_anchor, generation_anchor) = sync_cursor::table
+                        .find(1)
+                        .select((sync_cursor::cursor, sync_cursor::portfolio_generation))
+                        .first::<(i64, Option<i32>)>(tx)
+                        .optional()
+                        .map_err(StorageError::from)?
+                        .unwrap_or((0, None));
+                    let max_outbox_rowid = diesel::sql_query(
+                        "SELECT COALESCE(MAX(rowid), 0) AS max_rowid FROM sync_outbox",
+                    )
+                    .get_result::<MaxRowIdResult>(tx)
                     .map_err(StorageError::from)?
-                    .unwrap_or((0, None));
+                    .max_rowid;
 
-                diesel::sql_query(attach_sql.clone())
-                    .execute(tx)
-                    .map_err(StorageError::from)?;
+                    diesel::sql_query(attach_sql.clone())
+                        .execute(tx)
+                        .map_err(StorageError::from)?;
 
                 let run_export = (|| -> Result<()> {
                     for table in &table_set {
@@ -4740,10 +4893,10 @@ impl AppSyncRepository {
                 let detach_sql = format!("DETACH DATABASE {}", snapshot_alias);
                 let _ = diesel::sql_query(detach_sql).execute(tx);
                 run_export
-                    .map(|()| (cursor_anchor, generation_anchor))
+                    .map(|()| (cursor_anchor, generation_anchor, max_outbox_rowid))
                     .map_err(StorageError::from)
             });
-            let (cursor_anchor, generation_anchor) = match tx_result {
+            let (cursor_anchor, generation_anchor, max_outbox_rowid) = match tx_result {
                 Ok(anchors) => anchors,
                 Err(err) => {
                     let _ = std::fs::remove_file(&snapshot_path);
@@ -4760,7 +4913,7 @@ impl AppSyncRepository {
                     e
                 )))
             })?;
-            Ok((payload, cursor_anchor, generation_anchor))
+            Ok((payload, cursor_anchor, generation_anchor, max_outbox_rowid))
         })
         .await
         .map_err(|e| {
@@ -14960,5 +15113,118 @@ mod tests {
         assert!(!legacy_repo
             .is_portfolio_sync_enabled()
             .expect("cleared after reset"));
+    }
+
+    #[tokio::test]
+    async fn initial_snapshot_bootstrap_preserves_post_export_outbox_edits() {
+        let (pool, writer, _dir) = setup_db();
+        let repo = AppSyncRepository::new(pool.clone(), writer);
+        repo.set_portfolio_sync_enabled(true)
+            .await
+            .expect("enable consent");
+
+        // Enqueue an edit BEFORE snapshot export.
+        {
+            let mut conn = pool.get().expect("conn");
+            insert_outbox_event(
+                &mut conn,
+                OutboxWriteRequest::new(
+                    SyncEntity::Goal,
+                    "goal-pre".to_string(),
+                    SyncOperation::Create,
+                    serde_json::json!({"id": "goal-pre"}),
+                ),
+            )
+            .expect("insert pre-export outbox event");
+        }
+
+        let (_bytes, _cursor, _gen, max_outbox_rowid) = repo
+            .export_snapshot_sqlite_image_with_anchors(Vec::new())
+            .await
+            .expect("export snapshot with anchors");
+        assert!(max_outbox_rowid > 0);
+
+        // Simulate a concurrent user edit written AFTER export while the snapshot uploads.
+        {
+            let mut conn = pool.get().expect("conn");
+            insert_outbox_event(
+                &mut conn,
+                OutboxWriteRequest::new(
+                    SyncEntity::Goal,
+                    "goal-post".to_string(),
+                    SyncOperation::Create,
+                    serde_json::json!({"id": "goal-post"}),
+                ),
+            )
+            .expect("insert post-export outbox event");
+        }
+
+        repo.complete_initial_snapshot_bootstrap(
+            "dev-init".to_string(),
+            Some(2),
+            Some(1),
+            max_outbox_rowid,
+        )
+        .await
+        .expect("complete initial snapshot bootstrap");
+
+        assert!(
+            !repo.needs_bootstrap("dev-init").expect("bootstrap check"),
+            "bootstrap must be marked complete"
+        );
+        assert_eq!(
+            repo.get_portfolio_generation().expect("generation"),
+            Some(1)
+        );
+        let remaining = repo.list_pending_outbox(10).expect("pending outbox");
+        assert_eq!(remaining.len(), 1, "post-export edit must be preserved");
+        assert_eq!(remaining[0].entity_id, "goal-post");
+    }
+
+    #[tokio::test]
+    async fn stale_repair_clears_obsolete_bootstrap_and_reset_preserves_explicit_opt_out() {
+        let (pool, writer, _dir) = setup_db();
+        let repo = AppSyncRepository::new(pool, writer);
+
+        // Bootstrap device at key version 1.
+        repo.set_portfolio_sync_enabled(true)
+            .await
+            .expect("enable consent");
+        repo.reset_and_mark_bootstrap_complete_with_generation(
+            "dev-stale".to_string(),
+            Some(1),
+            Some(1),
+        )
+        .await
+        .expect("bootstrap v1");
+        assert!(!repo.needs_bootstrap("dev-stale").expect("bootstrapped"));
+
+        // Re-pairing the same device on key version 2 must invalidate obsolete bootstrap state.
+        repo.mark_device_trusted_awaiting_bootstrap("dev-stale".to_string(), Some(2))
+            .await
+            .expect("mark awaiting bootstrap");
+        assert!(
+            repo.needs_bootstrap("dev-stale")
+                .expect("stale repair must require bootstrap"),
+            "same-device re-pairing must invalidate prior last_bootstrap_at"
+        );
+
+        // Explicitly opting out must NOT be silently flipped back to enabled by a stream reset.
+        repo.set_portfolio_sync_enabled(false)
+            .await
+            .expect("opt out");
+        repo.reset_and_mark_bootstrap_complete_with_generation(
+            "dev-stale".to_string(),
+            Some(2),
+            Some(2),
+        )
+        .await
+        .expect("reset stream while opted out");
+        assert!(
+            !repo
+                .is_portfolio_sync_enabled()
+                .expect("consent preserved on reset"),
+            "stream reset must not silently re-enable an explicit opt-out"
+        );
     }
 }

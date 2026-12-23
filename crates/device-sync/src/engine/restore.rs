@@ -182,10 +182,12 @@ pub trait RestorePorts: CredentialStore + SyncTransport + Send + Sync + 'static 
         Ok(false)
     }
     /// Upload this device's initial snapshot to initialize a genuinely empty sync stream.
+    /// Returns the maximum `sync_outbox.rowid` captured inside the exported snapshot
+    /// transaction so post-export concurrent edits are preserved on completion.
     async fn upload_initial_snapshot(
         &self,
         _expected_generation: Option<i32>,
-    ) -> Result<(), String> {
+    ) -> Result<i64, String> {
         Err("Initial snapshot upload is unavailable.".to_string())
     }
     /// Persist bootstrap completion only after the initial snapshot upload succeeded.
@@ -194,6 +196,7 @@ pub trait RestorePorts: CredentialStore + SyncTransport + Send + Sync + 'static 
         device_id: &str,
         key_version: Option<i32>,
         _portfolio_generation: Option<i32>,
+        _exported_max_outbox_rowid: i64,
     ) -> Result<(), String> {
         self.mark_restore_not_needed(device_id, key_version).await
     }
@@ -732,18 +735,22 @@ impl DeviceSyncRuntimeState {
             Err(error) => return self.record(&**ports, operation_id, error.into()),
         };
 
-        if let Err(message) = ports.upload_initial_snapshot(portfolio_generation).await {
-            return self.record(
-                &**ports,
-                operation_id,
-                failure(
-                    RestoreErrorCode::TransferFailed,
-                    RestoreRetry::Transfer,
-                    message,
-                )
-                .into(),
-            );
-        }
+        let exported_max_outbox_rowid =
+            match ports.upload_initial_snapshot(portfolio_generation).await {
+                Ok(max_rowid) => max_rowid,
+                Err(message) => {
+                    return self.record(
+                        &**ports,
+                        operation_id,
+                        failure(
+                            RestoreErrorCode::TransferFailed,
+                            RestoreRetry::Transfer,
+                            message,
+                        )
+                        .into(),
+                    );
+                }
+            };
 
         // Only mark bootstrap complete AFTER the initial snapshot upload succeeded.
         if let Err(message) = ports
@@ -751,6 +758,7 @@ impl DeviceSyncRuntimeState {
                 &session.device_id,
                 session.identity.key_version,
                 portfolio_generation,
+                exported_max_outbox_rowid,
             )
             .await
         {

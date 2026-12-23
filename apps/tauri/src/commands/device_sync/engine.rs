@@ -222,6 +222,10 @@ impl ReplayStore for TauriEnginePorts {
         self.db.is_sync_paused().await
     }
 
+    async fn is_portfolio_sync_enabled(&self) -> Result<bool, String> {
+        self.db.is_portfolio_sync_enabled().await
+    }
+
     async fn on_pull_complete(
         &self,
         pulled_count: usize,
