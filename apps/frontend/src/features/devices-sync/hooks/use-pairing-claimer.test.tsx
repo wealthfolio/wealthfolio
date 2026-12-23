@@ -317,4 +317,29 @@ describe("usePairingClaimer", () => {
     await waitFor(() => expect(result.current.step).toBe("error"));
     expect(result.current.error).toBe("Pairing was cancelled");
   });
+
+  it("completes trust-first pairing cleanly without starting a portfolio restore", async () => {
+    adapterMocks.beginPairingRestore.mockResolvedValueOnce(null);
+    serviceMocks.syncService.claimPairingSession.mockResolvedValueOnce({
+      handleId: "handle-trust-1",
+      pairingId: "pair-trust-1",
+      sas: "123456",
+      e2eeKeyVersion: 2,
+      requireSas: true,
+      expiresAt: new Date("2026-04-29T12:00:00Z"),
+      status: "claimed",
+    });
+
+    const { result } = renderHook(() => usePairingClaimer(), {
+      wrapper: createWrapper(),
+    });
+
+    await act(async () => {
+      await result.current.submitCode("TRUST1");
+    });
+
+    expect(serviceMocks.syncService.claimPairingSession).toHaveBeenCalledWith("TRUST1");
+    await waitFor(() => expect(result.current.step).toBe("success"));
+    expect(result.current.operation).toBeNull();
+  });
 });

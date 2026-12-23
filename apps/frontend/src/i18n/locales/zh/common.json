@@ -719,7 +719,9 @@
     "recentAuthRequired": "请重新登录以完成此安全更新。",
     "signingKeyAlreadyBound": "此设备已绑定签名密钥。",
     "signingKeyInvalid": "设备签名密钥验证失败。",
-    "pairingSignatureInvalid": "配对签名验证失败，请重新开始配对。"
+    "pairingSignatureInvalid": "配对签名验证失败，请重新开始配对。",
+    "pairingUpdateRequired": "配对前请在另一台设备上更新 Wealthfolio。",
+    "pairingSigningKeyRequired": "配对前请在此设备上重新登录以完成安全设置。"
   },
   "image": {
     "title_asset": "资产 Logo",

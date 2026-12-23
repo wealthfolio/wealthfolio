@@ -42,7 +42,8 @@
     "daysAgo_other": "{{count}} 天前",
     "minutesAgo_one": "{{count}} 分鐘前",
     "hoursAgo_one": "{{count}} 小時前",
-    "daysAgo_one": "{{count}} 天前"
+    "daysAgo_one": "{{count}} 天前",
+    "portfolioSyncOff": "此裝置已關閉裝置同步"
   },
   "engine": {
     "pauseSync": "暫停同步",
@@ -50,7 +51,11 @@
     "updating": "正在更新…",
     "backgroundPaused": "背景同步已暫停",
     "backgroundResumed": "背景同步已繼續",
-    "updateFailed": "更新背景同步失敗"
+    "updateFailed": "更新背景同步失敗",
+    "turnOnPortfolioSync": "開啟裝置同步",
+    "turnOffPortfolioSync": "關閉裝置同步",
+    "portfolioSyncTurnedOn": "已開啟裝置同步",
+    "portfolioSyncTurnedOff": "已關閉裝置同步"
   },
   "errorState": {
     "failedToInitialize": "初始化裝置同步失敗。",
@@ -153,7 +158,9 @@
     "preparingData": "正在準備資料",
     "preparingDataDescription": "連線已確認。資料準備期間，請在兩台裝置上保持 Wealthfolio 開啟。",
     "securingConnection": "正在保護連線",
-    "securingConnectionDescription": "正在與另一部裝置交換加密金鑰。"
+    "securingConnectionDescription": "正在與另一部裝置交換加密金鑰。",
+    "sharingKeys": "正在信任新裝置",
+    "sharingKeysDescription": "正在將安全金鑰傳送至新裝置，不會傳輸投資組合資料。"
   },
   "displayCode": {
     "generating": "正在產生代碼",
@@ -184,7 +191,8 @@
     "codesDontMatch": "不相符",
     "waitingDescription": "請確認另一部裝置顯示此代碼，然後在該裝置上確認。",
     "mismatchTitle": "配對已停止",
-    "mismatchDescription": "代碼不相符，因此未分享任何內容。請使用新代碼再試一次。"
+    "mismatchDescription": "代碼不相符，因此未分享任何內容。請使用新代碼再試一次。",
+    "trustOnlyNote": "僅驗證並信任新裝置，不會傳輸投資組合資料。"
   },
   "waiting": {
     "waitingForConfirmation": "正在等待確認…"
@@ -196,7 +204,11 @@
     "connectionFailed": "連線失敗",
     "tryAgain": "重試",
     "devicesConnected": "裝置已連線",
-    "finishOnOtherDevice": "請在另一部裝置上完成設定。資料就緒後，它會顯示「就緒」。"
+    "finishOnOtherDevice": "請在另一部裝置上完成設定。資料就緒後，它會顯示「就緒」。",
+    "trustOnlyIssuerDescription": "另一台裝置現已受信任。在開啟前，該裝置的裝置同步維持關閉。",
+    "deviceTrusted": "裝置已受信任",
+    "trustOnlyClaimerDescription": "此裝置現已受信任，可用於券商同步與雲端備份。此裝置目前已關閉裝置同步。",
+    "setUpDeviceSync": "設定裝置同步"
   },
   "restore": {
     "dialogTitle": "完成此裝置的設定",
@@ -206,7 +218,7 @@
     },
     "waiting": {
       "title": "正在等待最新副本",
-      "description": "最新的加密副本尚未可用。準備就緒後，設定將自動繼續。"
+      "description": "在另一台裝置上開啟 Wealthfolio，選擇「裝置同步 → 上傳最新副本」。準備就緒後設定會自動繼續。"
     },
     "consent": {
       "title": "要取代此設定檔中的資料嗎？",
@@ -267,6 +279,11 @@
       "failed": "設定在完成前已停止。",
       "cancelled": "設定已取消。準備好後請完成設定。",
       "show": "顯示進度"
+    },
+    "sourceConfirm": {
+      "title": "設定裝置同步",
+      "description": "使用此裝置上的投資組合初始化裝置同步，或在已包含投資組合的另一台裝置上進行設定。",
+      "confirm": "使用此投資組合"
     }
   },
   "errors": {
@@ -321,7 +338,8 @@
     "restoreNeededDescription": "開啟裝置同步設定以完成此裝置的設定。",
     "errorDescription": "Wealthfolio 目前無法同步，系統將自動持續重試。",
     "clockSkew": "裝置時鐘不同步",
-    "clockSkewDescription": "您的裝置日期與時間偏差超過 5 分鐘。請在系統設定中開啟自動設定日期與時間，然後再試一次。"
+    "clockSkewDescription": "您的裝置日期與時間偏差超過 5 分鐘。請在系統設定中開啟自動設定日期與時間，然後再試一次。",
+    "portfolioSyncOffDescription": "此裝置已受信任，可用於券商同步與雲端備份。此裝置目前已關閉裝置同步。"
   },
   "unresolved": {
     "retrying": "正在重試…",

@@ -79,7 +79,7 @@ describe("Device setup wizards", () => {
     expect(screen.getByRole("button", { name: "Cancel" })).toBeInTheDocument();
   });
 
-  it("tells the source device to finish on the receiving device", () => {
+  it("tells the source device that the other device is now trusted", () => {
     hookMocks.useSyncStatus.mockReturnValue({ device: { trustState: "trusted" } });
     hookMocks.usePairingIssuer.mockReturnValue({
       step: "success",
@@ -98,8 +98,40 @@ describe("Device setup wizards", () => {
     render(<AddDeviceWizard onComplete={vi.fn()} onCancel={vi.fn()} />);
 
     expect(screen.getByText("Devices connected")).toBeInTheDocument();
-    expect(screen.getByText(/Finish setup on your other device/)).toBeInTheDocument();
+    expect(screen.getByText(/Your other device is now trusted/)).toBeInTheDocument();
     expect(screen.queryByText("You're all set!")).not.toBeInTheDocument();
+  });
+
+  it("offers contextual Device Sync setup after trust-first pairing completes", () => {
+    const onComplete = vi.fn();
+    const onPrimaryCompletion = vi.fn();
+    hookMocks.useSyncStatus.mockReturnValue({ device: { trustState: "trusted" } });
+    hookMocks.usePairingIssuer.mockReturnValue({});
+    hookMocks.usePairingClaimer.mockReturnValue({
+      step: "success",
+      error: null,
+      sas: "4F8R2Z",
+      operation: null,
+      restore: restoreController(),
+      submitCode: vi.fn(),
+      cancel: vi.fn(),
+      retry: vi.fn(),
+    });
+
+    render(
+      <JoinDeviceWizard
+        onComplete={onComplete}
+        onCancel={vi.fn()}
+        primaryCompletionLabel="Set up Device Sync"
+        onPrimaryCompletion={onPrimaryCompletion}
+      />,
+    );
+
+    expect(screen.getByText("Device trusted")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Set up Device Sync" }));
+    expect(onPrimaryCompletion).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByRole("button", { name: "Done" }));
+    expect(onComplete).toHaveBeenCalledTimes(1);
   });
 
   it("shows replacement consent in the pairing window and backs up by default", () => {
@@ -361,7 +393,7 @@ describe("Device setup wizards", () => {
 
     render(<AddDeviceWizard onComplete={vi.fn()} onCancel={vi.fn()} />);
 
-    expect(screen.getByText("Transferring your data")).toBeInTheDocument();
+    expect(screen.getByText("Trusting new device")).toBeInTheDocument();
     expect(screen.getByTestId("wizard-step-transfer")).toHaveAttribute("aria-current", "step");
     expect(screen.queryByRole("button")).not.toBeInTheDocument();
   });

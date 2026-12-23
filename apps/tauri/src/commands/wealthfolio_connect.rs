@@ -130,7 +130,12 @@ pub async fn post_login_bootstrap(
 ) -> Result<PostLoginBootstrapResult, String> {
     let context = state.context()?;
     let cloned_context = context.clone();
+    // 1. Resolve existing device trust & signing-key readiness before broker work
+    //    (never auto-enrolls brand-new users).
+    run_post_login_trust_readiness(Arc::clone(&cloned_context)).await;
+    // 2. Broker bootstrap (now guaranteed to see any freshly bound signing key).
     let broker_sync = run_broker_bootstrap(app, Arc::clone(&cloned_context)).await;
+    // 3. Portfolio sync engine + WebSocket (strictly gated on local portfolioSyncEnabled consent).
     let device_sync = run_post_login_device_bootstrap(cloned_context).await;
 
     Ok(PostLoginBootstrapResult {
@@ -138,6 +143,31 @@ pub async fn post_login_bootstrap(
         device_sync,
     })
 }
+
+#[cfg(feature = "device-sync")]
+async fn run_post_login_trust_readiness(context: Arc<ServiceContext>) {
+    let Some(identity) = get_sync_identity_from_store(&context) else {
+        return;
+    };
+    if !sync_identity_can_run_background(&identity) {
+        return;
+    }
+    let runtime = context.device_sync_runtime();
+    runtime.reset_legacy_signing_bind_attempt();
+    let _ = context
+        .device_enroll_service()
+        .try_auto_bind_legacy_signing_key(&runtime, || async {
+            context
+                .connect_service()
+                .get_valid_access_token()
+                .await
+                .map_err(|err| err.to_string())
+        })
+        .await;
+}
+
+#[cfg(not(feature = "device-sync"))]
+async fn run_post_login_trust_readiness(_context: Arc<ServiceContext>) {}
 
 #[cfg(feature = "connect-sync")]
 pub(crate) async fn run_broker_bootstrap(
@@ -199,6 +229,13 @@ async fn run_post_login_device_bootstrap(
     let Some(identity) = get_sync_identity_from_store(&context) else {
         return PostLoginBootstrapSyncResult::skipped(PostLoginBootstrapReason::NotEnrolled);
     };
+    if !context
+        .app_sync_repository()
+        .is_portfolio_sync_enabled()
+        .unwrap_or(false)
+    {
+        return PostLoginBootstrapSyncResult::skipped(PostLoginBootstrapReason::NotEnabled);
+    }
 
     let background_context = Arc::clone(&context);
     let sync_state_context = Arc::clone(&context);
@@ -227,35 +264,10 @@ async fn run_post_login_device_bootstrap(
     .await;
 
     match decision {
-        PostLoginDeviceBootstrapDecision::StartBackground => {
-            let runtime = context.device_sync_runtime();
-            runtime.reset_legacy_signing_bind_attempt();
-            let _ = context
-                .device_enroll_service()
-                .try_auto_bind_legacy_signing_key(&runtime, || async {
-                    context
-                        .connect_service()
-                        .get_valid_access_token()
-                        .await
-                        .map_err(|err| err.to_string())
-                })
-                .await;
-        }
+        PostLoginDeviceBootstrapDecision::StartBackground => {}
         PostLoginDeviceBootstrapDecision::Skip(reason) => {
             if matches!(reason, PostLoginBootstrapReason::AlreadyRunning) {
-                let runtime = context.device_sync_runtime();
-                runtime.reset_legacy_signing_bind_attempt();
-                let _ = context
-                    .device_enroll_service()
-                    .try_auto_bind_legacy_signing_key(&runtime, || async {
-                        context
-                            .connect_service()
-                            .get_valid_access_token()
-                            .await
-                            .map_err(|err| err.to_string())
-                    })
-                    .await;
-                runtime.notify_sync_work_available();
+                context.device_sync_runtime().notify_sync_work_available();
             }
             return PostLoginBootstrapSyncResult::skipped(reason);
         }

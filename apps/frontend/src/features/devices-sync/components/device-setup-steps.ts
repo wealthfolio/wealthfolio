@@ -28,6 +28,7 @@ export function restoreWizardProgress(operation: RestoreOperation): WizardProgre
     case "waiting_for_snapshot":
       return { step: "download" };
     case "awaiting_consent":
+    case "awaiting_source_confirmation":
     case "backing_up":
     case "replacing":
       return { step: "apply" };

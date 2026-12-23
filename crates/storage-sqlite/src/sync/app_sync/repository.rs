@@ -17,7 +17,7 @@ use wealthfolio_core::portfolio::snapshot::Position;
 use wealthfolio_core::sync::{
     should_apply_lww, SyncEngineStatus, SyncEntity, SyncEntityMetadata, SyncOperation,
     SyncOutboxEvent, SyncOutboxStatus, APP_SYNC_TABLES, DEVICE_SYNC_LAST_CHECK_SETTING_KEY,
-    DEVICE_SYNC_PAUSED_SETTING_KEY,
+    DEVICE_SYNC_PAUSED_SETTING_KEY, DEVICE_SYNC_PORTFOLIO_ENABLED_SETTING_KEY,
 };
 
 use crate::addons::addon_storage_id;
@@ -3360,6 +3360,7 @@ impl AppSyncRepository {
 
         let paused = read_device_setting(&mut conn, DEVICE_SYNC_PAUSED_SETTING_KEY)?
             .is_some_and(|v| v.eq_ignore_ascii_case("true"));
+        let portfolio_sync_enabled = Self::resolve_portfolio_sync_enabled_tx(&mut conn)?;
         let last_successful_check_at =
             read_device_setting(&mut conn, DEVICE_SYNC_LAST_CHECK_SETTING_KEY)?;
         let last_cycle_status = engine.as_ref().and_then(|s| s.last_cycle_status.clone());
@@ -3379,7 +3380,67 @@ impl AppSyncRepository {
             unresolved_outgoing,
             update_needed,
             paused,
+            portfolio_sync_enabled,
         })
+    }
+
+    fn resolve_portfolio_sync_enabled_tx(conn: &mut SqliteConnection) -> Result<bool> {
+        if let Some(explicit) =
+            read_device_setting(conn, DEVICE_SYNC_PORTFOLIO_ENABLED_SETTING_KEY)?
+        {
+            return Ok(explicit.eq_ignore_ascii_case("true"));
+        }
+
+        // Preserve portfolio sync consent for installations upgraded from versions
+        // predating the explicit `device_sync.portfolio_sync_enabled` setting.
+        let has_bootstrap_config: i64 = sync_device_config::table
+            .filter(sync_device_config::last_bootstrap_at.is_not_null())
+            .count()
+            .get_result(conn)
+            .map_err(StorageError::from)?;
+        if has_bootstrap_config > 0 {
+            return Ok(true);
+        }
+
+        let has_cursor_progress = sync_cursor::table
+            .find(1)
+            .first::<SyncCursorDB>(conn)
+            .optional()
+            .map_err(StorageError::from)?
+            .is_some_and(|row| row.cursor > 0);
+        if has_cursor_progress {
+            return Ok(true);
+        }
+
+        let has_engine_activity = sync_engine_state::table
+            .find(1)
+            .first::<SyncEngineStateDB>(conn)
+            .optional()
+            .map_err(StorageError::from)?
+            .is_some_and(|row| row.last_push_at.is_some() || row.last_pull_at.is_some());
+        if has_engine_activity {
+            return Ok(true);
+        }
+
+        if read_device_setting(conn, DEVICE_SYNC_PAUSED_SETTING_KEY)?.is_some() {
+            return Ok(true);
+        }
+
+        Ok(false)
+    }
+
+    pub fn is_portfolio_sync_enabled(&self) -> Result<bool> {
+        let mut conn = get_connection(&self.pool)?;
+        Self::resolve_portfolio_sync_enabled_tx(&mut conn)
+    }
+
+    pub async fn set_portfolio_sync_enabled(&self, enabled: bool) -> Result<()> {
+        let value = if enabled { "true" } else { "false" }.to_string();
+        self.writer
+            .exec(move |conn| {
+                upsert_device_setting(conn, DEVICE_SYNC_PORTFOLIO_ENABLED_SETTING_KEY, &value)
+            })
+            .await
     }
 
     pub fn is_sync_paused(&self) -> Result<bool> {
@@ -3617,6 +3678,7 @@ impl AppSyncRepository {
         diesel::delete(crate::schema::app_settings::table.filter(
             crate::schema::app_settings::setting_key.eq_any([
                 DEVICE_SYNC_PAUSED_SETTING_KEY,
+                DEVICE_SYNC_PORTFOLIO_ENABLED_SETTING_KEY,
                 DEVICE_SYNC_LAST_CHECK_SETTING_KEY,
             ]),
         ))
@@ -3707,6 +3769,20 @@ impl AppSyncRepository {
                 let now = Utc::now().to_rfc3339();
                 Self::reset_sync_session_in_tx(conn, false, &now, portfolio_generation_value)?;
                 sync_state.broker_activity_patches.clear();
+
+                // Explicitly persist Device Sync consent when completing initial bootstrap
+                // or resetting the shared stream so consent never depends on fallback heuristics.
+                diesel::insert_into(crate::schema::app_settings::table)
+                    .values((
+                        crate::schema::app_settings::setting_key
+                            .eq(DEVICE_SYNC_PORTFOLIO_ENABLED_SETTING_KEY),
+                        crate::schema::app_settings::setting_value.eq("true"),
+                    ))
+                    .on_conflict(crate::schema::app_settings::setting_key)
+                    .do_update()
+                    .set(crate::schema::app_settings::setting_value.eq("true"))
+                    .execute(conn)
+                    .map_err(StorageError::from)?;
 
                 diesel::insert_into(sync_device_config::table)
                     .values(SyncDeviceConfigDB {
@@ -14778,5 +14854,99 @@ mod tests {
             .known_outbox_event_ids(&[event_id])
             .expect("query after restore");
         assert!(after.is_empty());
+    }
+
+    #[tokio::test]
+    async fn portfolio_sync_consent_defaults_off_for_fresh_and_preserves_legacy_installs() {
+        let (pool, writer, _dir) = setup_db();
+        let repo = AppSyncRepository::new(pool.clone(), writer.clone());
+
+        // Fresh install defaults to false.
+        assert!(!repo.is_portfolio_sync_enabled().expect("fresh default"));
+
+        // Explicit toggle persists and is reflected in engine status.
+        repo.set_portfolio_sync_enabled(true)
+            .await
+            .expect("enable consent");
+        assert!(repo.is_portfolio_sync_enabled().expect("explicit true"));
+        assert!(
+            repo.get_engine_status()
+                .expect("status")
+                .portfolio_sync_enabled
+        );
+
+        repo.set_portfolio_sync_enabled(false)
+            .await
+            .expect("disable consent");
+        assert!(!repo.is_portfolio_sync_enabled().expect("explicit false"));
+        assert!(
+            !repo
+                .get_engine_status()
+                .expect("status")
+                .portfolio_sync_enabled
+        );
+
+        // Legacy install without the explicit setting preserves enabled=true when prior
+        // sync progress (last_bootstrap_at, cursor > 0, engine timestamps, or paused) exists.
+        let (legacy_pool, legacy_writer, _legacy_dir) = setup_db();
+        let legacy_repo = AppSyncRepository::new(legacy_pool.clone(), legacy_writer);
+        legacy_repo
+            .reset_and_mark_bootstrap_complete("legacy-dev".to_string(), Some(1))
+            .await
+            .expect("mark bootstrap complete");
+        // Remove the explicit setting row to simulate an upgrade from a version before
+        // `device_sync.portfolio_sync_enabled` existed.
+        {
+            let mut conn = legacy_pool.get().expect("conn");
+            diesel::delete(
+                crate::schema::app_settings::table.filter(
+                    crate::schema::app_settings::setting_key
+                        .eq(DEVICE_SYNC_PORTFOLIO_ENABLED_SETTING_KEY),
+                ),
+            )
+            .execute(&mut conn)
+            .expect("delete explicit consent key");
+        }
+        assert!(legacy_repo
+            .is_portfolio_sync_enabled()
+            .expect("legacy last_bootstrap_at fallback preserved"));
+
+        // Also verify cursor > 0 fallback when last_bootstrap_at is NULL.
+        legacy_repo
+            .reset_local_sync_session()
+            .await
+            .expect("reset session");
+        legacy_repo.set_cursor(7).await.expect("set cursor");
+        assert!(legacy_repo
+            .is_portfolio_sync_enabled()
+            .expect("legacy cursor > 0 fallback preserved"));
+
+        // Also verify paused-setting fallback when cursor == 0 and no bootstrap row exists.
+        legacy_repo
+            .reset_local_sync_session()
+            .await
+            .expect("reset session");
+        legacy_repo.set_sync_paused(true).await.expect("set paused");
+        assert!(legacy_repo
+            .is_portfolio_sync_enabled()
+            .expect("legacy paused fallback preserved"));
+
+        // Explicit opt-out overrides legacy fallback.
+        legacy_repo
+            .set_portfolio_sync_enabled(false)
+            .await
+            .expect("opt out");
+        assert!(!legacy_repo
+            .is_portfolio_sync_enabled()
+            .expect("explicit opt-out wins"));
+
+        // Full local sync session reset clears the setting back to default false.
+        legacy_repo
+            .reset_local_sync_session()
+            .await
+            .expect("reset session");
+        assert!(!legacy_repo
+            .is_portfolio_sync_enabled()
+            .expect("cleared after reset"));
     }
 }

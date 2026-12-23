@@ -6,6 +6,7 @@
 
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { syncService } from "../services/sync-service";
+import { RESTORE_OPERATION_QUERY_KEY } from "./use-restore-operation";
 
 export function useSyncActions() {
   const queryClient = useQueryClient();
@@ -15,7 +16,7 @@ export function useSyncActions() {
   };
 
   const enableSync = useMutation({
-    mutationFn: () => syncService.enableSync(),
+    mutationFn: (options?: { portfolioSyncEnabled?: boolean }) => syncService.enableSync(options),
     onSuccess: invalidateSync,
   });
 
@@ -71,6 +72,16 @@ export function useSyncActions() {
     onSuccess: invalidateSync,
   });
 
+  const setPortfolioSyncEnabled = useMutation({
+    mutationFn: (enabled: boolean) => syncService.setPortfolioSyncEnabled(enabled),
+    onSuccess: (_data, enabled) => {
+      if (!enabled) {
+        queryClient.setQueryData(RESTORE_OPERATION_QUERY_KEY, null);
+      }
+      invalidateSync();
+    },
+  });
+
   const retryUnresolved = useMutation({
     mutationFn: () => syncService.retryUnresolved(),
     onSuccess: invalidateSync,
@@ -93,6 +104,7 @@ export function useSyncActions() {
     generateSnapshot,
     triggerSyncCycle,
     setPaused,
+    setPortfolioSyncEnabled,
     retryUnresolved,
     dismissUnresolved,
   };

@@ -738,6 +738,8 @@ pub fn run() {
             #[cfg(feature = "device-sync")]
             commands::device_sync::device_sync_set_paused,
             #[cfg(feature = "device-sync")]
+            commands::device_sync::device_sync_set_portfolio_sync_enabled,
+            #[cfg(feature = "device-sync")]
             commands::device_sync::device_sync_retry_unresolved,
             #[cfg(feature = "device-sync")]
             commands::device_sync::device_sync_dismiss_unresolved,

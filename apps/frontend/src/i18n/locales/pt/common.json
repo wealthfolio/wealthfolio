@@ -747,7 +747,9 @@
     "recentAuthRequired": "Inicie sessão novamente para concluir esta atualização de segurança.",
     "signingKeyAlreadyBound": "Este dispositivo já tem uma chave de assinatura associada.",
     "signingKeyInvalid": "A verificação da chave de assinatura do dispositivo falhou.",
-    "pairingSignatureInvalid": "A verificação da assinatura de emparelhamento falhou. Inicie o emparelhamento novamente."
+    "pairingSignatureInvalid": "A verificação da assinatura de emparelhamento falhou. Inicie o emparelhamento novamente.",
+    "pairingUpdateRequired": "Atualize o Wealthfolio no outro dispositivo antes de parear.",
+    "pairingSigningKeyRequired": "Entre novamente neste dispositivo para concluir a configuração de segurança antes de parear."
   },
   "image": {
     "title_asset": "Logotipo do ativo",

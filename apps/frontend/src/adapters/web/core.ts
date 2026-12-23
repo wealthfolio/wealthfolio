@@ -415,6 +415,10 @@ export const COMMANDS: CommandMap = {
     method: "POST",
     path: "/connect/device/set-paused",
   },
+  device_sync_set_portfolio_sync_enabled: {
+    method: "POST",
+    path: "/connect/device/portfolio-sync",
+  },
   device_sync_retry_unresolved: {
     method: "POST",
     path: "/connect/device/retry-unresolved",
@@ -2019,16 +2023,29 @@ export const invoke = async <T>(command: string, payload?: Record<string, unknow
     // Device Sync / Enrollment (falls through)
     // oxlint-disable-next-line no-fallthrough
     case "get_device_sync_state":
-    case "enable_device_sync":
     case "clear_device_sync_data":
     case "reinitialize_device_sync":
     case "device_sync_retry_unresolved":
     case "device_sync_dismiss_unresolved":
     case "device_sync_get_report":
       break;
+    case "enable_device_sync": {
+      if (payload && typeof payload === "object") {
+        const { portfolioSyncEnabled } = payload as { portfolioSyncEnabled?: boolean };
+        if (portfolioSyncEnabled !== undefined) {
+          body = JSON.stringify({ portfolioSyncEnabled });
+        }
+      }
+      break;
+    }
     case "device_sync_set_paused": {
       const { paused } = (payload ?? {}) as { paused: boolean };
       body = JSON.stringify({ paused });
+      break;
+    }
+    case "device_sync_set_portfolio_sync_enabled": {
+      const { enabled } = (payload ?? {}) as { enabled: boolean };
+      body = JSON.stringify({ enabled });
       break;
     }
     case "get_import_runs":

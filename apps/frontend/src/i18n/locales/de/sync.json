@@ -42,7 +42,8 @@
     "hoursAgo_one": "vor {{count}} Std.",
     "hoursAgo_other": "vor {{count}} Std.",
     "daysAgo_one": "vor {{count}} T.",
-    "daysAgo_other": "vor {{count}} T."
+    "daysAgo_other": "vor {{count}} T.",
+    "portfolioSyncOff": "Gerätesynchronisierung ist auf diesem Gerät aus"
   },
   "engine": {
     "pauseSync": "Synchronisierung pausieren",
@@ -50,7 +51,11 @@
     "updating": "Wird aktualisiert...",
     "backgroundPaused": "Hintergrundsynchronisierung pausiert",
     "backgroundResumed": "Hintergrundsynchronisierung fortgesetzt",
-    "updateFailed": "Aktualisierung der Hintergrundsynchronisierung fehlgeschlagen"
+    "updateFailed": "Aktualisierung der Hintergrundsynchronisierung fehlgeschlagen",
+    "turnOnPortfolioSync": "Gerätesynchronisierung einschalten",
+    "turnOffPortfolioSync": "Gerätesynchronisierung ausschalten",
+    "portfolioSyncTurnedOn": "Gerätesynchronisierung eingeschaltet",
+    "portfolioSyncTurnedOff": "Gerätesynchronisierung ausgeschaltet"
   },
   "errorState": {
     "failedToInitialize": "Initialisierung der Gerätesynchronisierung fehlgeschlagen.",
@@ -153,7 +158,9 @@
     "preparingData": "Ihre Daten werden vorbereitet",
     "preparingDataDescription": "Verbindung bestätigt. Lassen Sie Wealthfolio auf beiden Geräten geöffnet, während Ihre Daten vorbereitet werden.",
     "securingConnection": "Verbindung wird gesichert",
-    "securingConnectionDescription": "Verschlüsselungsschlüssel werden mit Ihrem anderen Gerät ausgetauscht."
+    "securingConnectionDescription": "Verschlüsselungsschlüssel werden mit Ihrem anderen Gerät ausgetauscht.",
+    "sharingKeys": "Neuem Gerät vertrauen",
+    "sharingKeysDescription": "Sicherheitsschlüssel werden an das neue Gerät gesendet, ohne Portfoliodaten zu übertragen."
   },
   "displayCode": {
     "generating": "Code wird erstellt",
@@ -184,7 +191,8 @@
     "codesDontMatch": "Stimmen nicht überein",
     "waitingDescription": "Prüfen Sie, ob Ihr anderes Gerät diesen Code anzeigt, und bestätigen Sie ihn dort.",
     "mismatchTitle": "Verbindung abgebrochen",
-    "mismatchDescription": "Die Codes stimmten nicht überein, daher wurde nichts geteilt. Versuchen Sie es mit einem neuen Code erneut."
+    "mismatchDescription": "Die Codes stimmten nicht überein, daher wurde nichts geteilt. Versuchen Sie es mit einem neuen Code erneut.",
+    "trustOnlyNote": "Bestätigt und vertraut dem neuen Gerät, ohne Portfoliodaten zu übertragen."
   },
   "waiting": {
     "waitingForConfirmation": "Warten auf Bestätigung..."
@@ -196,7 +204,11 @@
     "connectionFailed": "Verbindung fehlgeschlagen",
     "tryAgain": "Erneut versuchen",
     "devicesConnected": "Geräte verbunden",
-    "finishOnOtherDevice": "Schließen Sie die Einrichtung auf Ihrem anderen Gerät ab. Dort wird „Bereit“ angezeigt, sobald Ihre Daten übernommen sind."
+    "finishOnOtherDevice": "Schließen Sie die Einrichtung auf Ihrem anderen Gerät ab. Dort wird „Bereit“ angezeigt, sobald Ihre Daten übernommen sind.",
+    "trustOnlyIssuerDescription": "Dein anderes Gerät ist jetzt vertrauenswürdig. Die Gerätesynchronisierung bleibt dort aus, bis sie aktiviert wird.",
+    "deviceTrusted": "Gerät vertrauenswürdig",
+    "trustOnlyClaimerDescription": "Dieses Gerät ist für Broker-Sync und Cloud-Backups vertrauenswürdig. Die Gerätesynchronisierung ist auf diesem Gerät aus.",
+    "setUpDeviceSync": "Gerätesynchronisierung einrichten"
   },
   "restore": {
     "dialogTitle": "Einrichtung dieses Geräts abschließen",
@@ -206,7 +218,7 @@
     },
     "waiting": {
       "title": "Warten auf eine aktuelle Kopie",
-      "description": "Eine aktuelle verschlüsselte Kopie ist noch nicht verfügbar. Die Einrichtung wird automatisch fortgesetzt, sobald sie bereit ist."
+      "description": "Öffne Wealthfolio auf deinem anderen Gerät und wähle Gerätesynchronisierung → Neue Kopie hochladen. Die Einrichtung fährt automatisch fort."
     },
     "consent": {
       "title": "Daten in diesem Profil ersetzen?",
@@ -267,6 +279,11 @@
       "failed": "Die Einrichtung wurde vor dem Abschluss beendet.",
       "cancelled": "Die Einrichtung wurde abgebrochen. Schließen Sie sie ab, wenn Sie bereit sind.",
       "show": "Fortschritt anzeigen"
+    },
+    "sourceConfirm": {
+      "title": "Gerätesynchronisierung einrichten",
+      "description": "Verwende das Portfolio auf diesem Gerät zum Starten der Gerätesynchronisierung oder richte sie auf einem anderen Gerät ein, das dein Portfolio bereits enthält.",
+      "confirm": "Dieses Portfolio verwenden"
     }
   },
   "errors": {
@@ -321,7 +338,8 @@
     "restoreNeededDescription": "Öffnen Sie die Einstellungen für die Gerätesynchronisierung, um die Einrichtung abzuschließen.",
     "errorDescription": "Wealthfolio konnte gerade nicht synchronisieren. Es wird automatisch weiter versucht.",
     "clockSkew": "Geräteuhr ist nicht synchron",
-    "clockSkewDescription": "Datum und Uhrzeit dieses Geräts weichen um mehr als 5 Minuten ab. Aktiviere die automatische Zeit in den Systemeinstellungen und versuche es erneut."
+    "clockSkewDescription": "Datum und Uhrzeit dieses Geräts weichen um mehr als 5 Minuten ab. Aktiviere die automatische Zeit in den Systemeinstellungen und versuche es erneut.",
+    "portfolioSyncOffDescription": "Dieses Gerät ist für Broker-Sync und Cloud-Backups vertrauenswürdig. Die Gerätesynchronisierung ist hier ausgeschaltet."
   },
   "unresolved": {
     "retrying": "Wird erneut versucht…",

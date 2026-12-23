@@ -69,7 +69,8 @@ export function useLocalDeviceSyncStatus() {
   const engineStatus = engineQuery.data ?? null;
   const hasLocalEngineActivity =
     engineStatus !== null &&
-    (engineStatus.backgroundRunning ||
+    (engineStatus.portfolioSyncEnabled === true ||
+      engineStatus.backgroundRunning ||
       engineStatus.paused === true ||
       engineStatus.cursor > 0 ||
       engineStatus.lastCycleStatus !== null ||

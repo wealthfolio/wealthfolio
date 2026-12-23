@@ -71,6 +71,9 @@ struct FakePorts {
     resumed: AtomicUsize,
     resumed_after_restore: AtomicUsize,
     key_version: StdMutex<i32>,
+    other_trusted_devices: AtomicBool,
+    initial_snapshot_upload_fails: AtomicBool,
+    initial_snapshot_uploads: StdMutex<Vec<Option<i32>>>,
     published: StdMutex<Vec<RestoreOperation>>,
     /// Schema version the download headers report instead of the listing's.
     header_schema_version: StdMutex<Option<i32>>,
@@ -118,6 +121,9 @@ impl FakePorts {
             resumed: AtomicUsize::new(0),
             resumed_after_restore: AtomicUsize::new(0),
             key_version: StdMutex::new(1),
+            other_trusted_devices: AtomicBool::new(false),
+            initial_snapshot_upload_fails: AtomicBool::new(false),
+            initial_snapshot_uploads: StdMutex::new(Vec::new()),
             published: StdMutex::new(Vec::new()),
             header_schema_version: StdMutex::new(None),
             scratch,
@@ -406,6 +412,39 @@ impl RestorePorts for FakePorts {
         _device_id: &str,
         _key_version: Option<i32>,
     ) -> Result<(), String> {
+        self.needs_bootstrap.store(false, Ordering::SeqCst);
+        Ok(())
+    }
+
+    async fn other_trusted_devices_exist(
+        &self,
+        _token: &str,
+        _current_device_id: &str,
+    ) -> Result<bool, TransportError> {
+        Ok(self.other_trusted_devices.load(Ordering::SeqCst))
+    }
+
+    async fn upload_initial_snapshot(
+        &self,
+        expected_generation: Option<i32>,
+    ) -> Result<(), String> {
+        self.initial_snapshot_uploads
+            .lock()
+            .unwrap()
+            .push(expected_generation);
+        if self.initial_snapshot_upload_fails.load(Ordering::SeqCst) {
+            return Err("network dropped during initial snapshot upload".to_string());
+        }
+        Ok(())
+    }
+
+    async fn mark_initial_snapshot_complete(
+        &self,
+        _device_id: &str,
+        _key_version: Option<i32>,
+        portfolio_generation: Option<i32>,
+    ) -> Result<(), String> {
+        *self.local_generation_val.lock().unwrap() = portfolio_generation;
         self.needs_bootstrap.store(false, Ordering::SeqCst);
         Ok(())
     }
@@ -1314,4 +1353,127 @@ async fn restore_does_not_bind_reconcile_generation_when_latest_snapshot_changes
         &[None]
     );
     assert_eq!(*ports.local_generation_val.lock().unwrap(), None);
+}
+
+#[tokio::test]
+async fn events_without_snapshot_wait_instead_of_skipping_bootstrap() {
+    let runtime = runtime();
+    let ports = Arc::new(FakePorts::new(0));
+    ports.needs_bootstrap.store(true, Ordering::SeqCst);
+    *ports.reconcile_action.lock().unwrap() = "PULL_TAIL".to_string();
+    *ports.reconcile_cursor.lock().unwrap() = Some(25);
+    *ports.latest.lock().unwrap() = None;
+
+    start(&runtime, &ports, StartRestore::NewAttempt).await;
+    let op = wait_for_phase(&runtime, RestorePhase::WaitingForSnapshot).await;
+    assert_eq!(op.phase, RestorePhase::WaitingForSnapshot);
+    assert!(
+        ports.needs_bootstrap.load(Ordering::SeqCst),
+        "events without a snapshot must never mark bootstrap complete"
+    );
+    assert!(ports.initial_snapshot_uploads.lock().unwrap().is_empty());
+    assert_eq!(ports.resumed.load(Ordering::SeqCst), 0);
+}
+
+#[tokio::test]
+async fn empty_stream_single_device_uploads_initial_snapshot_before_marking_bootstrap() {
+    let runtime = runtime();
+    let ports = Arc::new(FakePorts::new(12));
+    ports.needs_bootstrap.store(true, Ordering::SeqCst);
+    ports.other_trusted_devices.store(false, Ordering::SeqCst);
+    *ports.reconcile_action.lock().unwrap() = "NOOP".to_string();
+    *ports.reconcile_cursor.lock().unwrap() = Some(0);
+    *ports.reconcile_generation.lock().unwrap() = Some(1);
+    *ports.latest.lock().unwrap() = None;
+
+    start(&runtime, &ports, StartRestore::NewAttempt).await;
+    let op = wait_for_phase(&runtime, RestorePhase::Ready).await;
+    assert!(!op.replaced);
+    assert_eq!(
+        ports.initial_snapshot_uploads.lock().unwrap().as_slice(),
+        &[Some(1)]
+    );
+    assert!(!ports.needs_bootstrap.load(Ordering::SeqCst));
+    assert_eq!(*ports.local_generation_val.lock().unwrap(), Some(1));
+    assert_eq!(ports.resumed.load(Ordering::SeqCst), 1);
+}
+
+#[tokio::test]
+async fn empty_stream_failed_initial_upload_keeps_bootstrap_incomplete() {
+    let runtime = runtime();
+    let ports = Arc::new(FakePorts::new(12));
+    ports.needs_bootstrap.store(true, Ordering::SeqCst);
+    ports.other_trusted_devices.store(false, Ordering::SeqCst);
+    ports
+        .initial_snapshot_upload_fails
+        .store(true, Ordering::SeqCst);
+    *ports.reconcile_action.lock().unwrap() = "NOOP".to_string();
+    *ports.reconcile_cursor.lock().unwrap() = Some(0);
+    *ports.reconcile_generation.lock().unwrap() = Some(1);
+    *ports.latest.lock().unwrap() = None;
+
+    start(&runtime, &ports, StartRestore::NewAttempt).await;
+    let op = wait_for_phase(&runtime, RestorePhase::Failed).await;
+    assert_eq!(op.error.unwrap().code, RestoreErrorCode::TransferFailed);
+    assert!(
+        ports.needs_bootstrap.load(Ordering::SeqCst),
+        "failed initial snapshot upload must not mark bootstrap complete"
+    );
+    assert_eq!(ports.resumed.load(Ordering::SeqCst), 0);
+}
+
+#[tokio::test]
+async fn empty_stream_with_other_trusted_device_requires_source_confirmation() {
+    let runtime = runtime();
+    let ports = Arc::new(FakePorts::new(12));
+    ports.needs_bootstrap.store(true, Ordering::SeqCst);
+    ports.other_trusted_devices.store(true, Ordering::SeqCst);
+    *ports.reconcile_action.lock().unwrap() = "NOOP".to_string();
+    *ports.reconcile_cursor.lock().unwrap() = Some(0);
+    *ports.reconcile_generation.lock().unwrap() = Some(1);
+    *ports.latest.lock().unwrap() = None;
+
+    start(&runtime, &ports, StartRestore::NewAttempt).await;
+    let awaiting = wait_for_phase(&runtime, RestorePhase::AwaitingSourceConfirmation).await;
+    assert!(ports.initial_snapshot_uploads.lock().unwrap().is_empty());
+    assert!(ports.needs_bootstrap.load(Ordering::SeqCst));
+
+    runtime
+        .approve_restore(Arc::clone(&ports), &awaiting.operation_id, false)
+        .expect("approve initial source confirmation");
+    wait_for_phase(&runtime, RestorePhase::Ready).await;
+    assert_eq!(
+        ports.initial_snapshot_uploads.lock().unwrap().as_slice(),
+        &[Some(1)]
+    );
+    assert!(!ports.needs_bootstrap.load(Ordering::SeqCst));
+}
+
+#[tokio::test]
+async fn concurrent_peer_snapshot_during_source_confirmation_switches_to_restore() {
+    let runtime = runtime();
+    let ports = Arc::new(FakePorts::new(12));
+    ports.needs_bootstrap.store(true, Ordering::SeqCst);
+    ports.other_trusted_devices.store(true, Ordering::SeqCst);
+    *ports.reconcile_action.lock().unwrap() = "NOOP".to_string();
+    *ports.reconcile_cursor.lock().unwrap() = Some(0);
+    *ports.reconcile_generation.lock().unwrap() = Some(1);
+    *ports.latest.lock().unwrap() = None;
+
+    start(&runtime, &ports, StartRestore::NewAttempt).await;
+    let awaiting = wait_for_phase(&runtime, RestorePhase::AwaitingSourceConfirmation).await;
+
+    // While confirmation was open on Device B, Device A initialized the stream.
+    ports.add_snapshot("snap-peer", 0);
+    *ports.reconcile_action.lock().unwrap() = "BOOTSTRAP_SNAPSHOT".to_string();
+
+    runtime
+        .approve_restore(Arc::clone(&ports), &awaiting.operation_id, false)
+        .expect("approve triggers re-check");
+    let consent = wait_for_phase(&runtime, RestorePhase::AwaitingConsent).await;
+    assert_eq!(consent.snapshot.unwrap().snapshot_id, "snap-peer");
+    assert!(
+        ports.initial_snapshot_uploads.lock().unwrap().is_empty(),
+        "must not overwrite peer's initial snapshot"
+    );
 }

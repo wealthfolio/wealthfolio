@@ -6,6 +6,7 @@ const VISIBLE_SYNC_INTERVAL_MS = 60_000;
 const NON_OK_BACKOFF_MS = 10 * 60_000;
 
 const QUIET_NON_OK_STATUSES = new Set([
+  "disabled",
   "paused",
   "update_required",
   "subscription_required",

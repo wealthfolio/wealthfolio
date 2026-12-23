@@ -11,7 +11,7 @@ use log::{info, warn};
 use tauri::AppHandle;
 use wealthfolio_core::events::DomainEvent;
 use wealthfolio_device_sync::engine::{
-    RestoreFile, RestoreOperation, RestorePorts, StartRestore, TransportError,
+    RestoreFile, RestoreOperation, RestorePorts, TransportError,
 };
 use wealthfolio_device_sync::{SnapshotDownloadHeaders, SnapshotLatestResponse};
 use wealthfolio_storage_sqlite::db;
@@ -21,7 +21,7 @@ use super::engine::{
 };
 use super::{
     clear_min_snapshot_created_at_from_store, create_client, get_access_token,
-    get_min_snapshot_created_at_from_store, set_min_snapshot_created_at_in_store,
+    get_min_snapshot_created_at_from_store,
 };
 use crate::context::ServiceContext;
 use crate::profiles::ConnectAccess;
@@ -153,6 +153,60 @@ impl RestorePorts for TauriEnginePorts {
             .map_err(|e| e.to_string())
     }
 
+    async fn other_trusted_devices_exist(
+        &self,
+        token: &str,
+        current_device_id: &str,
+    ) -> Result<bool, TransportError> {
+        let devices = create_client(&self.context)
+            .map_err(transport_err_permanent)?
+            .list_devices(token, Some("self"))
+            .await
+            .map_err(transport_err_from_sync)?;
+        Ok(devices.iter().any(|device| {
+            device.id != current_device_id
+                && device.trust_state == wealthfolio_device_sync::TrustState::Trusted
+        }))
+    }
+
+    async fn upload_initial_snapshot(
+        &self,
+        expected_generation: Option<i32>,
+    ) -> Result<(), String> {
+        let handle = self.host().ok().map(|host| &host.handle);
+        let result = super::snapshot::generate_snapshot_now_with_generation_override(
+            handle,
+            Arc::clone(&self.context),
+            expected_generation,
+        )
+        .await?;
+        if result.status == "uploaded" {
+            Ok(())
+        } else {
+            Err(format!(
+                "Initial snapshot upload failed: {}",
+                result.message
+            ))
+        }
+    }
+
+    async fn mark_initial_snapshot_complete(
+        &self,
+        device_id: &str,
+        key_version: Option<i32>,
+        portfolio_generation: Option<i32>,
+    ) -> Result<(), String> {
+        self.context
+            .app_sync_repository()
+            .reset_and_mark_bootstrap_complete_with_generation(
+                device_id.to_string(),
+                key_version,
+                portfolio_generation,
+            )
+            .await
+            .map_err(|e| e.to_string())
+    }
+
     fn scratch_dir(&self) -> Result<PathBuf, String> {
         db::profile_scratch_dir(&self.context.data_root.to_string_lossy())
             .map_err(|e| format!("Failed to prepare snapshot scratch directory: {e}"))
@@ -239,13 +293,14 @@ pub(super) fn restore_ports(
     ))
 }
 
-/// Receiving device: persist decrypted credentials & confirm pairing in Rust,
-/// record the freshness gate, then hand restoration to the profile's restore operation.
+/// Receiving device: persist decrypted credentials & confirm Pairing v2 in Rust.
+/// Pairing is always trust-first: Device Sync remains off on this device with zero
+/// portfolio restoration or DB replacement until the user explicitly opts in.
 pub(super) async fn begin_pairing_restore(
     handle_id: String,
-    handle: AppHandle,
+    _handle: AppHandle,
     state: ConnectAccess,
-) -> Result<RestoreOperation, String> {
+) -> Result<Option<RestoreOperation>, String> {
     let context = state.context()?;
     let runtime = context.device_sync_runtime();
     let _in_flight = runtime.begin_pairing_in_flight(&handle_id, false)?;
@@ -253,7 +308,7 @@ pub(super) async fn begin_pairing_restore(
     let token = get_access_token(&context).await?;
     let client = create_client(&context)?;
 
-    // 1. Key exchange completion (independent of portfolio restore).
+    // 1. Key exchange completion (trust-first: independent of Device Sync activation).
     let completed = wealthfolio_device_sync::pairing::complete_claimer_key_exchange(
         &runtime,
         context.secret_store.as_ref(),
@@ -270,39 +325,33 @@ pub(super) async fn begin_pairing_restore(
         ));
     }
 
-    // 2. Portfolio restoration handoff.
-    if let Some(min_created_at) = completed.min_snapshot_created_at.as_deref() {
-        let within_limit = wealthfolio_device_sync::parse_sync_datetime_to_utc(min_created_at)
-            .is_ok_and(|parsed| parsed <= chrono::Utc::now() + chrono::Duration::minutes(10));
-        match wealthfolio_device_sync::normalize_sync_datetime(min_created_at) {
-            Ok(normalized) if within_limit => {
-                set_min_snapshot_created_at_in_store(&context, &completed.device_id, &normalized);
-                if let Err(err) = context
-                    .app_sync_repository()
-                    .set_min_snapshot_created_at(completed.device_id.clone(), normalized)
-                    .await
-                {
-                    warn!("[DeviceSync] Failed to persist freshness gate: {}", err);
-                }
-            }
-            _ => warn!("[DeviceSync] Ignoring invalid pairing freshness gate"),
-        }
+    // Record local trust status without marking bootstrap complete or setting a
+    // pairing-time snapshot freshness gate; Device Sync stays off until enabled.
+    if let Err(err) = context
+        .app_sync_repository()
+        .upsert_device_config(
+            completed.device_id.clone(),
+            Some(completed.key_version),
+            "trusted".to_string(),
+        )
+        .await
+    {
+        warn!(
+            "[DeviceSync] Failed persisting trusted device config after pairing: {}",
+            err
+        );
     }
-
-    // Re-check immediately before committing the restore transition in case
-    // teardown or cancellation happened while persisting the freshness gate.
-    if !runtime.is_pairing_handle_active(&handle_id) {
-        return Err(format!(
-            "{}: Pairing session was cancelled",
-            wealthfolio_core::errors::SYNC_PAIRING_SESSION_INVALID
-        ));
-    }
-
-    let ports = restore_ports(&context, handle, &state);
-    let operation = runtime
-        .start_restore(ports, StartRestore::Pairing)
-        .await?
-        .ok_or_else(|| "Setup could not start.".to_string())?;
+    clear_min_snapshot_created_at_from_store(&context);
+    let _ = context
+        .app_sync_repository()
+        .clear_all_min_snapshot_created_at()
+        .await;
+    context
+        .app_sync_repository()
+        .set_portfolio_sync_enabled(false)
+        .await
+        .map_err(|e| format!("Failed saving Device Sync preference: {e}"))?;
+    let _ = super::share_backup_access(&context).await;
     runtime.finish_pairing_handle(&handle_id);
-    Ok(operation)
+    Ok(None)
 }

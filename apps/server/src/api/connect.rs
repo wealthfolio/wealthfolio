@@ -223,6 +223,7 @@ struct DeviceSyncEngineStatusResponse {
     unresolved_outgoing: i64,
     update_needed: bool,
     paused: bool,
+    portfolio_sync_enabled: bool,
 }
 
 #[derive(Debug, Deserialize)]
@@ -230,6 +231,21 @@ struct DeviceSyncEngineStatusResponse {
 #[cfg(feature = "device-sync")]
 struct SetDeviceSyncPausedRequest {
     paused: bool,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+#[cfg(feature = "device-sync")]
+struct SetDevicePortfolioSyncEnabledRequest {
+    enabled: bool,
+}
+
+#[derive(Debug, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+#[cfg(feature = "device-sync")]
+struct EnableDeviceSyncRequest {
+    #[serde(default)]
+    portfolio_sync_enabled: Option<bool>,
 }
 
 #[derive(Debug, Serialize)]
@@ -396,7 +412,12 @@ async fn store_sync_session(
 async fn post_login_bootstrap(
     axum::Extension(state): axum::Extension<Arc<AppState>>,
 ) -> ApiResult<Json<PostLoginBootstrapResult>> {
+    // 1. Resolve existing device trust & signing-key readiness before broker work
+    //    (never auto-enrolls brand-new users).
+    run_post_login_trust_readiness(Arc::clone(&state)).await;
+    // 2. Broker bootstrap (now guaranteed to see any freshly bound signing key).
     let broker_sync = run_broker_bootstrap(Arc::clone(&state)).await;
+    // 3. Portfolio sync engine + WebSocket (strictly gated on local portfolioSyncEnabled consent).
     let device_sync = run_post_login_device_bootstrap(state).await;
 
     Ok(Json(PostLoginBootstrapResult {
@@ -404,6 +425,30 @@ async fn post_login_bootstrap(
         device_sync,
     }))
 }
+
+#[cfg(feature = "device-sync")]
+async fn run_post_login_trust_readiness(state: Arc<AppState>) {
+    let Some(identity) = device_sync_engine::get_sync_identity_from_store(&state) else {
+        return;
+    };
+    if !device_sync_engine::sync_identity_can_run_background(&identity) {
+        return;
+    }
+    state
+        .device_sync_runtime
+        .reset_legacy_signing_bind_attempt();
+    let _ = state
+        .device_enroll_service
+        .try_auto_bind_legacy_signing_key(&state.device_sync_runtime, || async {
+            mint_access_token(&state)
+                .await
+                .map_err(|err| format!("{err:?}"))
+        })
+        .await;
+}
+
+#[cfg(not(feature = "device-sync"))]
+async fn run_post_login_trust_readiness(_state: Arc<AppState>) {}
 
 pub(crate) async fn run_broker_bootstrap(state: Arc<AppState>) -> PostLoginBootstrapSyncResult {
     let connections_state = Arc::clone(&state);
@@ -447,6 +492,13 @@ async fn run_post_login_device_bootstrap(state: Arc<AppState>) -> PostLoginBoots
     let Some(identity) = device_sync_engine::get_sync_identity_from_store(&state) else {
         return PostLoginBootstrapSyncResult::skipped(PostLoginBootstrapReason::NotEnrolled);
     };
+    if !state
+        .app_sync_repository
+        .is_portfolio_sync_enabled()
+        .unwrap_or(false)
+    {
+        return PostLoginBootstrapSyncResult::skipped(PostLoginBootstrapReason::NotEnabled);
+    }
 
     let background_state = Arc::clone(&state);
     let sync_state_state = Arc::clone(&state);
@@ -473,32 +525,9 @@ async fn run_post_login_device_bootstrap(state: Arc<AppState>) -> PostLoginBoots
     .await;
 
     match decision {
-        PostLoginDeviceBootstrapDecision::StartBackground => {
-            state
-                .device_sync_runtime
-                .reset_legacy_signing_bind_attempt();
-            let _ = state
-                .device_enroll_service
-                .try_auto_bind_legacy_signing_key(&state.device_sync_runtime, || async {
-                    mint_access_token(&state)
-                        .await
-                        .map_err(|err| format!("{err:?}"))
-                })
-                .await;
-        }
+        PostLoginDeviceBootstrapDecision::StartBackground => {}
         PostLoginDeviceBootstrapDecision::Skip(reason) => {
             if matches!(reason, PostLoginBootstrapReason::AlreadyRunning) {
-                state
-                    .device_sync_runtime
-                    .reset_legacy_signing_bind_attempt();
-                let _ = state
-                    .device_enroll_service
-                    .try_auto_bind_legacy_signing_key(&state.device_sync_runtime, || async {
-                        mint_access_token(&state)
-                            .await
-                            .map_err(|err| format!("{err:?}"))
-                    })
-                    .await;
                 state.device_sync_runtime.notify_sync_work_available();
             }
             return PostLoginBootstrapSyncResult::skipped(reason);
@@ -1093,13 +1122,22 @@ async fn get_device_sync_state(
     Ok(Json(result))
 }
 
-/// Enable device sync - enrolls the device and initializes E2EE if first device
+/// Enable device trust/sync - enrolls the device and initializes E2EE if first device.
+/// When `portfolioSyncEnabled` is `false`, establishes trust only and keeps portfolio
+/// replication + WebSocket notifications disabled until opted in.
 #[cfg(feature = "device-sync")]
 async fn enable_device_sync(
     axum::Extension(state): axum::Extension<Arc<AppState>>,
+    body: Option<Json<EnableDeviceSyncRequest>>,
 ) -> ApiResult<Json<EnableSyncResult>> {
     ensure_device_sync_enabled()?;
-    info!("[Connect] Enabling device sync...");
+    let sync_enabled = body
+        .and_then(|Json(req)| req.portfolio_sync_enabled)
+        .unwrap_or(true);
+    info!(
+        "[Connect] Enabling device sync (portfolio_sync_enabled={})...",
+        sync_enabled
+    );
     let token = mint_access_token(&state).await?;
 
     let result = state
@@ -1115,14 +1153,34 @@ async fn enable_device_sync(
         .await;
 
     if result.state == SyncState::Ready {
-        // Clear stale outbox/metadata from any previous sync session before
-        // the bg engine starts pushing events.
+        let needs_bootstrap = state
+            .app_sync_repository
+            .needs_bootstrap(&result.device_id)
+            .unwrap_or(true);
+        if needs_bootstrap {
+            let _ = device_sync_engine::ensure_background_engine_stopped(Arc::clone(&state)).await;
+            let _ = state.app_sync_repository.reset_local_sync_session().await;
+        }
+        state
+            .app_sync_repository
+            .set_portfolio_sync_enabled(sync_enabled)
+            .await
+            .map_err(|e| ApiError::Internal(e.to_string()))?;
+        // Record trusted device status without marking bootstrap complete prematurely:
+        // when Device Sync is enabled, initial bootstrap (snapshot upload or restore)
+        // must succeed before regular sync and outgoing uploads start.
         let _ = state
             .app_sync_repository
-            .reset_and_mark_bootstrap_complete(result.device_id.clone(), result.key_version)
+            .upsert_device_config(
+                result.device_id.clone(),
+                result.key_version,
+                "trusted".to_string(),
+            )
             .await;
 
-        let _ = device_sync_engine::ensure_background_engine_started(Arc::clone(&state)).await;
+        if sync_enabled && !needs_bootstrap {
+            let _ = device_sync_engine::ensure_background_engine_started(Arc::clone(&state)).await;
+        }
     }
 
     info!("[Connect] Device sync enabled successfully");
@@ -1199,12 +1257,22 @@ async fn reinitialize_device_sync(
         .await;
 
     if result.state == SyncState::Ready {
+        device_sync_engine::ensure_background_engine_stopped(Arc::clone(&state))
+            .await
+            .map_err(ApiError::Internal)?;
+        let _ = state.app_sync_repository.reset_local_sync_session().await;
         let _ = state
             .app_sync_repository
-            .reset_and_mark_bootstrap_complete(result.device_id.clone(), result.key_version)
+            .set_portfolio_sync_enabled(true)
             .await;
-
-        let _ = device_sync_engine::ensure_background_engine_started(Arc::clone(&state)).await;
+        let _ = state
+            .app_sync_repository
+            .upsert_device_config(
+                result.device_id.clone(),
+                result.key_version,
+                "trusted".to_string(),
+            )
+            .await;
     }
 
     info!("[Connect] Device sync reinitialized successfully");
@@ -1236,6 +1304,7 @@ async fn get_device_sync_engine_status(
         unresolved_outgoing: status.unresolved_outgoing,
         update_needed: status.update_needed,
         paused: status.paused,
+        portfolio_sync_enabled: status.portfolio_sync_enabled,
     }))
 }
 
@@ -1265,6 +1334,37 @@ async fn set_device_sync_paused(
         unresolved_outgoing: status.unresolved_outgoing,
         update_needed: status.update_needed,
         paused: status.paused,
+        portfolio_sync_enabled: status.portfolio_sync_enabled,
+    }))
+}
+
+#[cfg(feature = "device-sync")]
+async fn set_device_portfolio_sync_enabled(
+    axum::Extension(state): axum::Extension<Arc<AppState>>,
+    Json(payload): Json<SetDevicePortfolioSyncEnabledRequest>,
+) -> ApiResult<Json<DeviceSyncEngineStatusResponse>> {
+    ensure_device_sync_enabled()?;
+    let status = device_sync_engine::set_portfolio_sync_enabled(state, payload.enabled)
+        .await
+        .map_err(ApiError::Internal)?;
+    Ok(Json(DeviceSyncEngineStatusResponse {
+        cursor: status.cursor,
+        last_push_at: status.last_push_at,
+        last_pull_at: status.last_pull_at,
+        last_error: status.last_error,
+        consecutive_failures: status.consecutive_failures,
+        next_retry_at: status.next_retry_at,
+        last_cycle_status: status.last_cycle_status,
+        last_cycle_duration_ms: status.last_cycle_duration_ms,
+        background_running: status.background_running,
+        bootstrap_required: status.bootstrap_required,
+        busy: status.busy,
+        last_successful_check_at: status.last_successful_check_at,
+        waiting_to_send: status.waiting_to_send,
+        unresolved_outgoing: status.unresolved_outgoing,
+        update_needed: status.update_needed,
+        paused: status.paused,
+        portfolio_sync_enabled: status.portfolio_sync_enabled,
     }))
 }
 
@@ -1483,6 +1583,10 @@ pub fn router<S: Clone + Send + Sync + 'static>() -> Router<S> {
             post(cancel_device_snapshot_upload),
         )
         .route("/connect/device/set-paused", post(set_device_sync_paused))
+        .route(
+            "/connect/device/portfolio-sync",
+            post(set_device_portfolio_sync_enabled),
+        )
         .route(
             "/connect/device/retry-unresolved",
             post(retry_device_sync_unresolved),

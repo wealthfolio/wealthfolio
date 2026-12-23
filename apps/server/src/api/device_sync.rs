@@ -508,7 +508,7 @@ async fn cancel_restore(
 async fn begin_pairing_restore(
     axum::Extension(state): axum::Extension<Arc<AppState>>,
     Json(body): Json<PairingHandleBody>,
-) -> ApiResult<Json<RestoreOperation>> {
+) -> ApiResult<Json<Option<RestoreOperation>>> {
     let result = device_sync_engine::begin_pairing_restore(state, body.handle_id)
         .await
         .map_err(pairing_error)?;

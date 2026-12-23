@@ -33,6 +33,7 @@ import {
   dismissDeviceSyncUnresolved as dismissDeviceSyncUnresolvedApi,
   retryDeviceSyncUnresolved as retryDeviceSyncUnresolvedApi,
   revokeDevice as revokeDeviceApi,
+  setDevicePortfolioSyncEnabled as setDevicePortfolioSyncEnabledApi,
   setDeviceSyncPaused as setDeviceSyncPausedApi,
   startPairingSession as startPairingSessionApi,
   syncTriggerCycle as syncTriggerCycleApi,
@@ -161,11 +162,11 @@ class SyncService {
    *
    * Returns the result indicating if pairing is needed.
    */
-  async enableSync(): Promise<EnableSyncResult> {
+  async enableSync(options?: { portfolioSyncEnabled?: boolean }): Promise<EnableSyncResult> {
     logger.info("[SyncService] Enabling sync...");
 
     try {
-      const result = await enableDeviceSyncApi();
+      const result = await enableDeviceSyncApi(options);
       logger.info(
         `[SyncService] Sync enabled: deviceId=${result.deviceId}, state=${result.state}, needsPairing=${result.needsPairing}`,
       );
@@ -182,6 +183,10 @@ class SyncService {
 
   async setPaused(paused: boolean): Promise<BackendSyncEngineStatusResult> {
     return setDeviceSyncPausedApi(paused);
+  }
+
+  async setPortfolioSyncEnabled(enabled: boolean): Promise<BackendSyncEngineStatusResult> {
+    return setDevicePortfolioSyncEnabledApi(enabled);
   }
 
   async retryUnresolved(): Promise<BackendSyncUnresolvedActionResult> {

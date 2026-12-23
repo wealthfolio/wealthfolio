@@ -147,25 +147,19 @@ export function AddDeviceWizard({ onComplete, onCancel }: DeviceWizardProps) {
         // The transfer runs in this window, so it offers no way to close until it ends.
         return (
           <WaitingState
-            title={t("sync:pairing.transferringData")}
-            description={t("sync:pairing.transferringDataDescription")}
+            title={t("sync:pairing.sharingKeys")}
+            description={t("sync:pairing.sharingKeysDescription")}
             visual={<DeviceLink source="this" flowing />}
             footnote={<EncryptedNote />}
-            // What this device does; the app cannot track these one by one.
-            details={[
-              { label: t("sync:wizard.details.encrypt"), icon: <Icons.Lock /> },
-              { label: t("sync:wizard.details.upload"), icon: <Icons.Upload /> },
-              { label: t("sync:wizard.details.sendKeys"), icon: <Icons.ShieldCheck /> },
-            ]}
+            details={[{ label: t("sync:wizard.details.sendKeys"), icon: <Icons.ShieldCheck /> }]}
           />
         );
       case "success":
-        // This device only sent its data; the new device reports Ready.
         return (
           <PairingResult
             success
             title={t("sync:result.devicesConnected")}
-            description={t("sync:result.finishOnOtherDevice")}
+            description={t("sync:result.trustOnlyIssuerDescription")}
             onDone={handleDone}
           />
         );
@@ -188,14 +182,19 @@ export function AddDeviceWizard({ onComplete, onCancel }: DeviceWizardProps) {
   );
 }
 
-/** New device: enter the code, wait for verification, then receive the data. */
+/** New device: enter the code, verify the security code, and trust this device. */
 export function JoinDeviceWizard({
   onComplete,
   onCancel,
   title,
+  primaryCompletionLabel,
+  onPrimaryCompletion,
 }: DeviceWizardProps & {
   /** Replaces "Connect this device", e.g. when updating a stale device. */
   title?: string;
+  /** Contextual follow-up action once this device is trusted (e.g. "Set up Device Sync"). */
+  primaryCompletionLabel?: string;
+  onPrimaryCompletion?: () => void;
 }) {
   const { t } = useTranslation();
   const { step, error, sas, operation, restore, submitCode, cancel, retry } = usePairingClaimer();
@@ -207,7 +206,9 @@ export function JoinDeviceWizard({
 
   const progress: WizardProgress | null = operation
     ? restoreWizardProgress(operation)
-    : { step: "connect", failed: step === "error" };
+    : step === "success"
+      ? { step: "done" }
+      : { step: "connect", failed: step === "error" };
 
   const screen = (() => {
     switch (step) {
@@ -254,6 +255,17 @@ export function JoinDeviceWizard({
             footnote={<EncryptedNote />}
             // Hides only: a confirmation still in flight finishes in the background.
             onCancel={onCancel}
+          />
+        );
+      case "success":
+        return (
+          <PairingResult
+            success
+            title={t("sync:result.deviceTrusted")}
+            description={t("sync:result.trustOnlyClaimerDescription")}
+            primaryActionLabel={primaryCompletionLabel}
+            onPrimaryAction={onPrimaryCompletion}
+            onDone={onComplete}
           />
         );
       case "error":

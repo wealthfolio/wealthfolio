@@ -88,7 +88,7 @@ describe("RestoreOperationView", () => {
 
     expect(screen.getByText("Waiting for an up-to-date copy")).toBeInTheDocument();
     expect(
-      screen.getByText(/An up-to-date encrypted copy is not available yet/),
+      screen.getByText(/Open Wealthfolio on your other device and select Device Sync/),
     ).toBeInTheDocument();
     expect(screen.queryByText(/still uploading/)).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Replace data" })).not.toBeInTheDocument();
@@ -171,12 +171,27 @@ describe("RestoreOperationView", () => {
     ).toBeInTheDocument();
   });
 
+  it("asks for confirmation before initializing an empty sync stream when other trusted devices exist", () => {
+    const restore = renderView(op({ phase: "awaiting_source_confirmation", snapshot: null }));
+    expect(screen.getByText("Set up Device Sync")).toBeInTheDocument();
+    expect(
+      screen.getByText(/Use the portfolio on this device to initialize Device Sync/),
+    ).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Use this portfolio" }));
+    expect(restore.approve.mutateAsync).toHaveBeenCalledWith({
+      operationId: "op-1",
+      backup: false,
+    });
+  });
+
   // The wizard's step count is fixed: approval is part of Apply, whether or
   // not this profile had data, so the step bar never grows mid-restore.
   it.each([
     [op({ phase: "transferring" }), { step: "download" }],
     [op({ phase: "waiting_for_snapshot" }), { step: "download" }],
     [op({ phase: "awaiting_consent" }), { step: "apply" }],
+    [op({ phase: "awaiting_source_confirmation" }), { step: "apply" }],
     [op({ phase: "replacing" }), { step: "apply" }],
     [op({ phase: "ready", replaced: true }), { step: "done" }],
     [

@@ -337,6 +337,7 @@ export {
   dismissDeviceSyncUnresolved,
   retryDeviceSyncUnresolved,
   setDeviceSyncPaused,
+  setDevicePortfolioSyncEnabled,
   deviceSyncGenerateSnapshotNow,
   deviceSyncStartBackgroundEngine,
   deviceSyncStopBackgroundEngine,

@@ -13,6 +13,8 @@ interface PairingResultProps {
   error?: string | null;
   onRetry?: () => void;
   onDone?: () => void;
+  onPrimaryAction?: () => void;
+  primaryActionLabel?: string;
   retryLabel?: string;
   doneLabel?: string;
   title?: string;
@@ -25,6 +27,8 @@ export function PairingResult({
   error,
   onRetry,
   onDone,
+  onPrimaryAction,
+  primaryActionLabel,
   retryLabel,
   doneLabel,
   title,
@@ -46,9 +50,20 @@ export function PairingResult({
         title={title ?? t("sync:result.allSet")}
         description={description ?? t("sync:result.connectedSuccessfully")}
         actions={
-          <Button className="w-full" onClick={onDone}>
-            {doneLabel ?? t("sync:result.done")}
-          </Button>
+          <>
+            {onPrimaryAction && primaryActionLabel && (
+              <Button className="w-full" onClick={onPrimaryAction}>
+                {primaryActionLabel}
+              </Button>
+            )}
+            <Button
+              variant={onPrimaryAction && primaryActionLabel ? "ghost" : "default"}
+              className="w-full"
+              onClick={onDone}
+            >
+              {doneLabel ?? t("sync:result.done")}
+            </Button>
+          </>
         }
       />
     );

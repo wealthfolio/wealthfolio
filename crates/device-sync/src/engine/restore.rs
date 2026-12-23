@@ -41,6 +41,9 @@ pub enum RestorePhase {
     WaitingForSnapshot,
     /// Local data exists; nothing is replaced until the user approves.
     AwaitingConsent,
+    /// The cloud sync stream is empty and another trusted device exists; confirm
+    /// before initializing the shared stream from this device's portfolio.
+    AwaitingSourceConfirmation,
     BackingUp,
     Replacing,
     /// Restored data is committed and sync resumed. The portfolio is then
@@ -169,6 +172,31 @@ pub trait RestorePorts: CredentialStore + SyncTransport + Send + Sync + 'static 
         device_id: &str,
         key_version: Option<i32>,
     ) -> Result<(), String>;
+    /// Whether another trusted device already exists on this account.
+    /// Used when initializing an empty sync stream to ask which device is the source.
+    async fn other_trusted_devices_exist(
+        &self,
+        _token: &str,
+        _current_device_id: &str,
+    ) -> Result<bool, TransportError> {
+        Ok(false)
+    }
+    /// Upload this device's initial snapshot to initialize a genuinely empty sync stream.
+    async fn upload_initial_snapshot(
+        &self,
+        _expected_generation: Option<i32>,
+    ) -> Result<(), String> {
+        Err("Initial snapshot upload is unavailable.".to_string())
+    }
+    /// Persist bootstrap completion only after the initial snapshot upload succeeded.
+    async fn mark_initial_snapshot_complete(
+        &self,
+        device_id: &str,
+        key_version: Option<i32>,
+        _portfolio_generation: Option<i32>,
+    ) -> Result<(), String> {
+        self.mark_restore_not_needed(device_id, key_version).await
+    }
     /// App-private directory for the plaintext snapshot image during replacement.
     fn scratch_dir(&self) -> Result<PathBuf, String>;
     async fn backup_before_restore(&self) -> Result<(), String>;
@@ -204,6 +232,7 @@ impl std::fmt::Debug for RestoreSlot {
 struct RestoreEntry {
     operation: RestoreOperation,
     prepared: Option<Arc<PreparedSnapshot>>,
+    pending_empty_stream_generation: Option<Option<i32>>,
     device_id: Option<String>,
     key_version: Option<i32>,
     task: Option<JoinHandle<()>>,
@@ -270,10 +299,33 @@ enum Selection {
         snapshot: SnapshotLatestResponse,
         portfolio_generation: Option<i32>,
     },
-    Wait,
-    NotRequired {
-        reset: bool,
+    /// Cloud has no snapshot and no events (NOOP at cursor 0). This device may
+    /// upload an initial snapshot to initialize the shared sync stream.
+    EmptyStream {
+        portfolio_generation: Option<i32>,
     },
+    Wait,
+    NotRequired,
+}
+
+enum SelectedWork {
+    Snapshot {
+        snapshot: SnapshotLatestResponse,
+        portfolio_generation: Option<i32>,
+    },
+    EmptyStream {
+        portfolio_generation: Option<i32>,
+    },
+    NotRequired,
+}
+
+enum TransferOutcome {
+    PreparedSnapshot,
+    EmptyStream {
+        portfolio_generation: Option<i32>,
+        requires_confirmation: bool,
+    },
+    NotRequired,
 }
 
 struct Session {
@@ -340,7 +392,8 @@ impl DeviceSyncRuntimeState {
                     // a snapshot selected before it is out of date.
                     RestorePhase::Transferring
                     | RestorePhase::WaitingForSnapshot
-                    | RestorePhase::AwaitingConsent => request != StartRestore::Pairing,
+                    | RestorePhase::AwaitingConsent
+                    | RestorePhase::AwaitingSourceConfirmation => request != StartRestore::Pairing,
                     // Only the committed bootstrap state, not a transient cycle
                     // status, makes a recurring check replace a finished attempt.
                     RestorePhase::Ready => request == StartRestore::Recurring && !needs_bootstrap,
@@ -378,6 +431,7 @@ impl DeviceSyncRuntimeState {
             slot.entry = Some(RestoreEntry {
                 operation: operation.clone(),
                 prepared: None,
+                pending_empty_stream_generation: None,
                 device_id: None,
                 key_version: None,
                 task: Some(task),
@@ -403,21 +457,31 @@ impl DeviceSyncRuntimeState {
             .filter(|entry| entry.operation.operation_id == operation_id)
             .ok_or_else(|| STALE_OPERATION.to_string())?;
         match entry.operation.phase {
-            RestorePhase::AwaitingConsent => {}
+            RestorePhase::AwaitingConsent => {
+                entry.operation.phase = if backup {
+                    RestorePhase::BackingUp
+                } else {
+                    RestorePhase::Replacing
+                };
+                entry.operation.error = None;
+                // Spawned under the lock, so the task observes this phase first.
+                entry.task = Some(self.spawn_replace(
+                    &ports,
+                    operation_id,
+                    ReplaceStart::Approved { backup },
+                ));
+            }
+            RestorePhase::AwaitingSourceConfirmation => {
+                let generation = entry.pending_empty_stream_generation.take().flatten();
+                entry.operation.phase = RestorePhase::Transferring;
+                entry.operation.error = None;
+                entry.task = Some(self.spawn_initial_upload(&ports, operation_id, generation));
+            }
             RestorePhase::BackingUp | RestorePhase::Replacing | RestorePhase::Ready => {
                 return Ok(entry.operation.clone())
             }
             _ => return Err("Replacement is not waiting for approval.".to_string()),
         }
-        entry.operation.phase = if backup {
-            RestorePhase::BackingUp
-        } else {
-            RestorePhase::Replacing
-        };
-        entry.operation.error = None;
-        // Spawned under the lock, so the task observes this phase first.
-        entry.task =
-            Some(self.spawn_replace(&ports, operation_id, ReplaceStart::Approved { backup }));
         let operation = bump(&mut slot).ok_or_else(|| STALE_OPERATION.to_string())?;
         drop(slot);
         info!(
@@ -492,11 +556,13 @@ impl DeviceSyncRuntimeState {
                 RestorePhase::Transferring
                 | RestorePhase::WaitingForSnapshot
                 | RestorePhase::AwaitingConsent
+                | RestorePhase::AwaitingSourceConfirmation
                 | RestorePhase::Failed => {}
                 _ => return Ok(entry.operation.clone()),
             }
             entry.operation.phase = RestorePhase::Cancelled;
             let prepared = entry.prepared.take();
+            entry.pending_empty_stream_generation = None;
             let task = entry.task.take();
             let operation = bump(&mut slot).ok_or_else(|| STALE_OPERATION.to_string())?;
             (operation, prepared, task)
@@ -547,8 +613,28 @@ impl DeviceSyncRuntimeState {
         let operation_id = operation_id.to_string();
         tokio::spawn(async move {
             match runtime.transfer(&*ports, &operation_id).await {
-                Ok(true) => runtime.after_transfer(&ports, &operation_id).await,
-                Ok(false) => {
+                Ok(TransferOutcome::PreparedSnapshot) => {
+                    runtime.after_transfer(&ports, &operation_id).await
+                }
+                Ok(TransferOutcome::EmptyStream {
+                    portfolio_generation,
+                    requires_confirmation: true,
+                }) => {
+                    runtime.update(&*ports, &operation_id, |entry| {
+                        entry.pending_empty_stream_generation = Some(portfolio_generation);
+                        entry.operation.phase = RestorePhase::AwaitingSourceConfirmation;
+                        entry.task = None;
+                    });
+                }
+                Ok(TransferOutcome::EmptyStream {
+                    portfolio_generation,
+                    requires_confirmation: false,
+                }) => {
+                    runtime
+                        .initialize_empty_stream(&ports, &operation_id, portfolio_generation)
+                        .await
+                }
+                Ok(TransferOutcome::NotRequired) => {
                     runtime
                         .finish_without_replacement(&*ports, &operation_id)
                         .await
@@ -556,6 +642,137 @@ impl DeviceSyncRuntimeState {
                 Err(error) => runtime.record(&*ports, &operation_id, error),
             }
         })
+    }
+
+    fn spawn_initial_upload<P: RestorePorts>(
+        self: &Arc<Self>,
+        ports: &Arc<P>,
+        operation_id: &str,
+        portfolio_generation: Option<i32>,
+    ) -> JoinHandle<()> {
+        let runtime = Arc::clone(self);
+        let ports = Arc::clone(ports);
+        let operation_id = operation_id.to_string();
+        tokio::spawn(async move {
+            runtime
+                .initialize_empty_stream(&ports, &operation_id, portfolio_generation)
+                .await;
+        })
+    }
+
+    async fn initialize_empty_stream<P: RestorePorts>(
+        self: &Arc<Self>,
+        ports: &Arc<P>,
+        operation_id: &str,
+        expected_generation: Option<i32>,
+    ) {
+        let session = match open_session(&**ports).await {
+            Ok(session) => session,
+            Err(error) => return self.record(&**ports, operation_id, error.into()),
+        };
+
+        // Re-check Cloud immediately before uploading so two devices activating
+        // Device Sync concurrently cannot overwrite each other's initial snapshot.
+        let portfolio_generation = match find_snapshot(&**ports, &session).await {
+            Ok(Selection::EmptyStream {
+                portfolio_generation,
+            }) => portfolio_generation.or(expected_generation),
+            Ok(Selection::Snapshot {
+                snapshot,
+                portfolio_generation,
+            }) => {
+                let reference = RestoreSnapshotRef {
+                    snapshot_id: snapshot.snapshot_id.clone(),
+                    oplog_seq: snapshot.oplog_seq,
+                    created_at: snapshot.created_at.clone(),
+                    is_empty: None,
+                };
+                if self
+                    .update(&**ports, operation_id, |entry| {
+                        entry.operation.snapshot = Some(reference);
+                        entry.operation.phase = RestorePhase::Transferring;
+                    })
+                    .is_none()
+                {
+                    return;
+                }
+                match download_snapshot(&**ports, &session, &snapshot, portfolio_generation).await {
+                    Ok(prepared) => {
+                        if self
+                            .with_entry(operation_id, |entry| {
+                                if let Some(snapshot) = &mut entry.operation.snapshot {
+                                    snapshot.is_empty = prepared.is_empty;
+                                }
+                                entry.prepared = Some(Arc::new(prepared));
+                            })
+                            .is_none()
+                        {
+                            return;
+                        }
+                        self.after_transfer(ports, operation_id).await;
+                    }
+                    Err(error) => self.record(&**ports, operation_id, error.into()),
+                }
+                return;
+            }
+            Ok(Selection::Wait) => {
+                // Another device pushed events without a snapshot; resume normal waiting loop
+                // only while this operation is still active (spawn under the slot lock).
+                let _ = self.update(&**ports, operation_id, |entry| {
+                    entry.operation.phase = RestorePhase::WaitingForSnapshot;
+                    entry.task = Some(self.spawn_transfer(ports, operation_id));
+                });
+                return;
+            }
+            Ok(Selection::NotRequired) => {
+                self.finish_without_replacement(&**ports, operation_id)
+                    .await;
+                return;
+            }
+            Err(error) => return self.record(&**ports, operation_id, error.into()),
+        };
+
+        if let Err(message) = ports.upload_initial_snapshot(portfolio_generation).await {
+            return self.record(
+                &**ports,
+                operation_id,
+                failure(
+                    RestoreErrorCode::TransferFailed,
+                    RestoreRetry::Transfer,
+                    message,
+                )
+                .into(),
+            );
+        }
+
+        // Only mark bootstrap complete AFTER the initial snapshot upload succeeded.
+        if let Err(message) = ports
+            .mark_initial_snapshot_complete(
+                &session.device_id,
+                session.identity.key_version,
+                portfolio_generation,
+            )
+            .await
+        {
+            return self.record(
+                &**ports,
+                operation_id,
+                failure(
+                    RestoreErrorCode::RestoreFailed,
+                    RestoreRetry::Transfer,
+                    message,
+                )
+                .into(),
+            );
+        }
+
+        ports.clear_freshness_gate(&session.device_id).await;
+        info!(
+            "[DeviceSync] Restore {} initialized empty sync stream with initial snapshot",
+            operation_id
+        );
+        self.finish_without_replacement(&**ports, operation_id)
+            .await;
     }
 
     fn spawn_replace<P: RestorePorts>(
@@ -574,12 +791,13 @@ impl DeviceSyncRuntimeState {
         })
     }
 
-    /// `Ok(true)` when a validated snapshot is ready to replace local data.
+    /// Selects and prepares the snapshot or determines whether empty-stream
+    /// initialization is needed.
     async fn transfer<P: RestorePorts>(
         &self,
         ports: &P,
         operation_id: &str,
-    ) -> Result<bool, StepError> {
+    ) -> Result<TransferOutcome, StepError> {
         let session = open_session(ports).await?;
         self.with_entry(operation_id, |entry| {
             entry.device_id = Some(session.device_id.clone());
@@ -588,11 +806,28 @@ impl DeviceSyncRuntimeState {
         .ok_or(StepError::Stale)?;
 
         // Every transfer, including a retry, uses the latest usable snapshot.
-        let Some((selected, portfolio_generation)) =
-            self.select_snapshot(ports, &session, operation_id).await?
-        else {
-            return Ok(false);
-        };
+        let (selected, portfolio_generation) =
+            match self.select_snapshot(ports, &session, operation_id).await? {
+                SelectedWork::Snapshot {
+                    snapshot,
+                    portfolio_generation,
+                } => (snapshot, portfolio_generation),
+                SelectedWork::EmptyStream {
+                    portfolio_generation,
+                } => {
+                    // Fail safe: if we cannot confirm whether other trusted devices exist,
+                    // ask the user before initializing the empty stream from this device.
+                    let requires_confirmation = ports
+                        .other_trusted_devices_exist(&session.token, &session.device_id)
+                        .await
+                        .unwrap_or(true);
+                    return Ok(TransferOutcome::EmptyStream {
+                        portfolio_generation,
+                        requires_confirmation,
+                    });
+                }
+                SelectedWork::NotRequired => return Ok(TransferOutcome::NotRequired),
+            };
 
         let prepared = download_snapshot(ports, &session, &selected, portfolio_generation).await?;
         self.with_entry(operation_id, |entry| {
@@ -602,17 +837,17 @@ impl DeviceSyncRuntimeState {
             entry.prepared = Some(Arc::new(prepared));
         })
         .ok_or(StepError::Stale)?;
-        Ok(true)
+        Ok(TransferOutcome::PreparedSnapshot)
     }
 
     /// Picks the snapshot for this attempt, waiting for the source upload when
-    /// needed. `None` means no snapshot is required for this device.
+    /// needed.
     async fn select_snapshot<P: RestorePorts>(
         &self,
         ports: &P,
         session: &Session,
         operation_id: &str,
-    ) -> Result<Option<(SnapshotLatestResponse, Option<i32>)>, StepError> {
+    ) -> Result<SelectedWork, StepError> {
         let started = tokio::time::Instant::now();
         let mut delay = SNAPSHOT_WAIT_INITIAL_DELAY;
         loop {
@@ -639,26 +874,21 @@ impl DeviceSyncRuntimeState {
                         entry.operation.phase = RestorePhase::Transferring;
                     })
                     .ok_or(StepError::Stale)?;
-                    return Ok(Some((snapshot, portfolio_generation)));
+                    return Ok(SelectedWork::Snapshot {
+                        snapshot,
+                        portfolio_generation,
+                    });
                 }
-                Selection::NotRequired { reset } => {
-                    if reset {
-                        ports
-                            .mark_restore_not_needed(
-                                &session.device_id,
-                                session.identity.key_version,
-                            )
-                            .await
-                            .map_err(|message| {
-                                failure(
-                                    RestoreErrorCode::TransferFailed,
-                                    RestoreRetry::Transfer,
-                                    message,
-                                )
-                            })?;
-                    }
+                Selection::EmptyStream {
+                    portfolio_generation,
+                } => {
+                    return Ok(SelectedWork::EmptyStream {
+                        portfolio_generation,
+                    });
+                }
+                Selection::NotRequired => {
                     ports.clear_freshness_gate(&session.device_id).await;
-                    return Ok(None);
+                    return Ok(SelectedWork::NotRequired);
                 }
                 Selection::Wait => {
                     if started.elapsed() >= SNAPSHOT_WAIT_LIMIT {
@@ -1093,7 +1323,7 @@ async fn find_snapshot<P: RestorePorts>(
         )
     })?;
     if !needs_bootstrap && gate.is_none() && !reconcile_requires_snapshot {
-        return Ok(Selection::NotRequired { reset: false });
+        return Ok(Selection::NotRequired);
     }
 
     let Some(latest) = ports
@@ -1101,11 +1331,21 @@ async fn find_snapshot<P: RestorePorts>(
         .await
         .map_err(transfer_failed)?
     else {
-        if !generation_mismatch
+        // Only a genuinely empty sync stream (NOOP at cursor 0, no snapshot) can
+        // be initialized by uploading an initial snapshot from this device.
+        // If events exist without a snapshot (e.g. PULL_TAIL or cursor > 0), wait
+        // for a source device to upload a snapshot instead of silently skipping
+        // bootstrap and ending up with an incomplete portfolio.
+        let remote_cursor = reconcile.as_ref().and_then(|r| r.cursor);
+        let is_empty_stream = !generation_mismatch
             && gate.is_none()
-            && matches!(action, Some("NOOP") | Some("PULL_TAIL"))
-        {
-            return Ok(Selection::NotRequired { reset: true });
+            && needs_bootstrap
+            && action == Some("NOOP")
+            && remote_cursor == Some(0);
+        if is_empty_stream {
+            return Ok(Selection::EmptyStream {
+                portfolio_generation: reconcile.as_ref().and_then(|r| r.generation),
+            });
         }
         return Ok(Selection::Wait);
     };

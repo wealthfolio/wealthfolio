@@ -2238,6 +2238,7 @@ mod tests {
                 unresolved_outgoing: 0,
                 update_needed: false,
                 paused: false,
+                portfolio_sync_enabled: true,
             })
         }
 

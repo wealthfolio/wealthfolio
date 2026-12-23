@@ -38,7 +38,8 @@
     "thisDeviceSuffix": "· このデバイス",
     "minutesAgo_other": "{{count}}分前",
     "hoursAgo_other": "{{count}}時間前",
-    "daysAgo_other": "{{count}}日前"
+    "daysAgo_other": "{{count}}日前",
+    "portfolioSyncOff": "このデバイスではデバイス同期がオフです"
   },
   "engine": {
     "pauseSync": "同期を一時停止",
@@ -46,7 +47,11 @@
     "updating": "更新中...",
     "backgroundPaused": "バックグラウンド同期を一時停止しました",
     "backgroundResumed": "バックグラウンド同期を再開しました",
-    "updateFailed": "バックグラウンド同期の更新に失敗しました"
+    "updateFailed": "バックグラウンド同期の更新に失敗しました",
+    "turnOnPortfolioSync": "デバイス同期をオンにする",
+    "turnOffPortfolioSync": "デバイス同期をオフにする",
+    "portfolioSyncTurnedOn": "デバイス同期をオンにしました",
+    "portfolioSyncTurnedOff": "デバイス同期をオフにしました"
   },
   "errorState": {
     "failedToInitialize": "デバイス同期の初期化に失敗しました。",
@@ -149,7 +154,9 @@
     "preparingData": "データを準備しています",
     "preparingDataDescription": "接続が確認されました。データの準備中は、両方のデバイスでWealthfolioを開いたままにしてください。",
     "securingConnection": "接続を保護しています",
-    "securingConnectionDescription": "もう一方のデバイスと暗号化キーを交換しています。"
+    "securingConnectionDescription": "もう一方のデバイスと暗号化キーを交換しています。",
+    "sharingKeys": "新しいデバイスを信頼中",
+    "sharingKeysDescription": "ポートフォリオデータを転送せずにセキュリティキーを新しいデバイスに送信しています。"
   },
   "displayCode": {
     "generating": "コードを生成中",
@@ -180,7 +187,8 @@
     "codesDontMatch": "一致しません",
     "waitingDescription": "もう一方のデバイスにこのコードが表示されていることを確認し、そちらで承認してください。",
     "mismatchTitle": "ペアリングを中止しました",
-    "mismatchDescription": "コードが一致しなかったため、何も共有されていません。新しいコードでやり直してください。"
+    "mismatchDescription": "コードが一致しなかったため、何も共有されていません。新しいコードでやり直してください。",
+    "trustOnlyNote": "ポートフォリオデータを転送せずに、新しいデバイスを確認して信頼します。"
   },
   "waiting": {
     "waitingForConfirmation": "確認を待っています..."
@@ -192,7 +200,11 @@
     "connectionFailed": "接続に失敗しました",
     "tryAgain": "再試行",
     "devicesConnected": "デバイスを接続しました",
-    "finishOnOtherDevice": "もう一方のデバイスでセットアップを完了してください。データの準備ができると「完了」と表示されます。"
+    "finishOnOtherDevice": "もう一方のデバイスでセットアップを完了してください。データの準備ができると「完了」と表示されます。",
+    "trustOnlyIssuerDescription": "もう一方のデバイスが信頼されました。有効にするまでデバイス同期はオフのままです。",
+    "deviceTrusted": "デバイスが信頼されました",
+    "trustOnlyClaimerDescription": "このデバイスは証券口座同期とクラウドバックアップに対して信頼されました。このデバイスではデバイス同期はオフです。",
+    "setUpDeviceSync": "デバイス同期を設定"
   },
   "restore": {
     "dialogTitle": "このデバイスのセットアップを完了",
@@ -202,7 +214,7 @@
     },
     "waiting": {
       "title": "最新のコピーを待っています",
-      "description": "最新の暗号化されたコピーはまだ利用できません。準備ができると設定が自動的に続行されます。"
+      "description": "もう一方のデバイスで Wealthfolio を開き、「デバイス同期 → 新しいコピーをアップロード」を選択してください。準備ができ次第、自動的に続行します。"
     },
     "consent": {
       "title": "このプロファイルのデータを置き換えますか？",
@@ -262,6 +274,11 @@
       "failed": "セットアップは完了前に停止しました。",
       "cancelled": "セットアップはキャンセルされました。準備ができたら完了してください。",
       "show": "進行状況を表示"
+    },
+    "sourceConfirm": {
+      "title": "デバイス同期を設定",
+      "description": "このデバイスのポートフォリオを使用してデバイス同期を開始するか、すでにポートフォリオがある別のデバイスから設定してください。",
+      "confirm": "このポートフォリオを使用"
     }
   },
   "errors": {
@@ -315,7 +332,8 @@
     "restoreNeededDescription": "デバイス同期の設定を開いて、このデバイスのセットアップを完了してください。",
     "errorDescription": "現在同期できませんでした。自動的に再試行を続けます。",
     "clockSkew": "デバイスの時計がずれています",
-    "clockSkewDescription": "デバイスの日時が5分以上ずれています。システム設定で日時の自動設定を有効にしてから再試行してください。"
+    "clockSkewDescription": "デバイスの日時が5分以上ずれています。システム設定で日時の自動設定を有効にしてから再試行してください。",
+    "portfolioSyncOffDescription": "このデバイスは証券口座同期とクラウドバックアップに対して信頼済みです。このデバイスではデバイス同期がオフになっています。"
   },
   "unresolved": {
     "retrying": "再試行中…",

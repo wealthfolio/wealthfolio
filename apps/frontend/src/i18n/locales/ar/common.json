@@ -798,7 +798,9 @@
     "recentAuthRequired": "سجّل الدخول مرة أخرى لإكمال هذا التحديث الأمني.",
     "signingKeyAlreadyBound": "هذا الجهاز مرتبط بالفعل بمفتاح توقيع.",
     "signingKeyInvalid": "فشل التحقق من مفتاح توقيع الجهاز.",
-    "pairingSignatureInvalid": "فشل التحقق من توقيع الاقتران. ابدأ الاقتران مرة أخرى."
+    "pairingSignatureInvalid": "فشل التحقق من توقيع الاقتران. ابدأ الاقتران مرة أخرى.",
+    "pairingUpdateRequired": "حدّث Wealthfolio على الجهاز الآخر قبل الاقتران.",
+    "pairingSigningKeyRequired": "سجّل الدخول مجددًا على هذا الجهاز لإكمال إعداد الأمان قبل الاقتران."
   },
   "image": {
     "title_asset": "شعار الأصل",

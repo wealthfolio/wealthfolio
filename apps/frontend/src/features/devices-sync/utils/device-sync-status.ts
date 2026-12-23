@@ -44,6 +44,7 @@ export interface DerivedDeviceSyncStatus {
   descriptionKey: string | null;
   dotClass: string;
   paused: boolean;
+  portfolioSyncEnabled: boolean;
   busy: boolean;
   waitingToSend: number;
   unresolvedOutgoing: number;
@@ -72,6 +73,7 @@ export function deriveDeviceSyncStatus({
   isOnline = true,
 }: DeriveDeviceSyncStatusInput): DerivedDeviceSyncStatus {
   const paused = engineStatus?.paused === true;
+  const portfolioSyncEnabled = engineStatus?.portfolioSyncEnabled !== false;
   const busy = engineStatus?.busy === true;
   const waitingToSend = engineStatus?.waitingToSend ?? 0;
   const unresolvedOutgoing = engineStatus?.unresolvedOutgoing ?? 0;
@@ -86,6 +88,7 @@ export function deriveDeviceSyncStatus({
 
   const base = {
     paused,
+    portfolioSyncEnabled,
     busy,
     waitingToSend,
     unresolvedOutgoing,
@@ -122,6 +125,17 @@ export function deriveDeviceSyncStatus({
       labelKey: "sync:quietStatus.needsReconnect",
       descriptionKey: "sync:quietStatus.needsReconnectDescription",
       dotClass: "bg-warning",
+    };
+  }
+
+  if (!portfolioSyncEnabled) {
+    return {
+      ...base,
+      tier: "quiet",
+      reason: "not_enabled",
+      labelKey: "sync:status.portfolioSyncOff",
+      descriptionKey: "sync:quietStatus.portfolioSyncOffDescription",
+      dotClass: "bg-muted-foreground",
     };
   }
 

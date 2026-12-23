@@ -747,7 +747,9 @@
     "recentAuthRequired": "Inicia sesión de nuevo para completar esta actualización de seguridad.",
     "signingKeyAlreadyBound": "Este dispositivo ya tiene una clave de firma vinculada.",
     "signingKeyInvalid": "No se pudo verificar la clave de firma del dispositivo.",
-    "pairingSignatureInvalid": "No se pudo verificar la firma de emparejamiento. Inicia el emparejamiento de nuevo."
+    "pairingSignatureInvalid": "No se pudo verificar la firma de emparejamiento. Inicia el emparejamiento de nuevo.",
+    "pairingUpdateRequired": "Actualiza Wealthfolio en el otro dispositivo antes de vincularlo.",
+    "pairingSigningKeyRequired": "Vuelve a iniciar sesión en este dispositivo para completar la configuración de seguridad antes de vincular."
   },
   "image": {
     "title_asset": "Logo del activo",

@@ -747,7 +747,9 @@
     "recentAuthRequired": "Reconnectez-vous pour terminer cette mise à jour de sécurité.",
     "signingKeyAlreadyBound": "Cet appareil dispose déjà d'une clé de signature associée.",
     "signingKeyInvalid": "La vérification de la clé de signature de l'appareil a échoué.",
-    "pairingSignatureInvalid": "La vérification de la signature d'appairage a échoué. Recommencez l'appairage."
+    "pairingSignatureInvalid": "La vérification de la signature d'appairage a échoué. Recommencez l'appairage.",
+    "pairingUpdateRequired": "Mettez à jour Wealthfolio sur l'autre appareil avant l'appairage.",
+    "pairingSigningKeyRequired": "Reconnectez-vous sur cet appareil pour terminer la configuration de sécurité avant l'appairage."
   },
   "image": {
     "title_asset": "Logo de l'actif",

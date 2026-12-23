@@ -445,6 +445,48 @@ pub(super) async fn run_sync_cycle(
     context: Arc<ServiceContext>,
     post_bootstrap: bool,
 ) -> Result<SyncCycleResult, String> {
+    if !context
+        .app_sync_repository()
+        .is_portfolio_sync_enabled()
+        .unwrap_or(false)
+    {
+        let cursor = context.app_sync_repository().get_cursor().unwrap_or(0);
+        return Ok(SyncCycleResult {
+            status: "disabled".to_string(),
+            lock_version: 0,
+            pushed_count: 0,
+            pulled_count: 0,
+            cursor,
+            needs_bootstrap: false,
+            bootstrap_snapshot_id: None,
+            bootstrap_snapshot_seq: None,
+            dead_letter_count: 0,
+        });
+    }
+    if !post_bootstrap {
+        if let Some(device_id) =
+            get_sync_identity_from_store(&context).and_then(|identity| identity.device_id)
+        {
+            if context
+                .app_sync_repository()
+                .needs_bootstrap(&device_id)
+                .unwrap_or(true)
+            {
+                let cursor = context.app_sync_repository().get_cursor().unwrap_or(0);
+                return Ok(SyncCycleResult {
+                    status: "bootstrap_required".to_string(),
+                    lock_version: 0,
+                    pushed_count: 0,
+                    pulled_count: 0,
+                    cursor,
+                    needs_bootstrap: true,
+                    bootstrap_snapshot_id: None,
+                    bootstrap_snapshot_seq: None,
+                    dead_letter_count: 0,
+                });
+            }
+        }
+    }
     let runtime = context.device_sync_runtime();
     let ports = TauriEnginePorts::new(Arc::clone(&context));
     let result = runtime.run_cycle(&ports, post_bootstrap).await?;
@@ -500,12 +542,28 @@ pub(super) async fn start_background_engine_if_ready(
     if !sync_identity_can_run_background(&identity) {
         return Ok(false);
     }
+    if !context
+        .app_sync_repository()
+        .is_portfolio_sync_enabled()
+        .unwrap_or(false)
+    {
+        return Ok(false);
+    }
     if context
         .app_sync_repository()
         .is_sync_paused()
         .unwrap_or(false)
     {
         return Ok(false);
+    }
+    if let Some(device_id) = identity.device_id.as_deref() {
+        if context
+            .app_sync_repository()
+            .needs_bootstrap(device_id)
+            .unwrap_or(true)
+        {
+            return Ok(false);
+        }
     }
 
     let runtime = context.device_sync_runtime();
