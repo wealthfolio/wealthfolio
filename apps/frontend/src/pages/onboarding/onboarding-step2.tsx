@@ -45,49 +45,25 @@ function detectDefaultCurrency(locale?: string): string | undefined {
   if (!locale && typeof navigator === "undefined") return undefined;
   const lang = locale || navigator.language || navigator.languages?.[0];
   if (!lang) return undefined;
-  const localeTag = lang.replaceAll("_", "-").toLowerCase();
-  let country: string | undefined;
+  let parsedLocale: Intl.Locale | undefined;
   try {
-    country = new Intl.Locale(localeTag).region;
+    parsedLocale = new Intl.Locale(lang.replaceAll("_", "-").toLowerCase());
   } catch (error) {
     if (!(error instanceof RangeError)) throw error;
   }
-  if (country) {
-    const currency = getCountryCurrency(country);
+  if (parsedLocale?.region) {
+    const currency = getCountryCurrency(parsedLocale.region);
     if (currency) return availableCurrencyCodes.has(currency) ? currency : undefined;
   }
-  // Locales without a mapped country use the existing locale fallback.
-  // Timezone support would require mapping IANA zones and aliases to countries.
-  if (lang.startsWith("en-GB")) return "GBP";
-  if (lang.startsWith("en-US")) return "USD";
-  if (lang.startsWith("en-CA")) return "CAD";
-  if (lang.startsWith("fr-CA")) return "CAD";
-  if (lang.startsWith("en-AU")) return "AUD";
-  if (lang.startsWith("de")) return "EUR";
-  if (lang.startsWith("fr")) return "EUR";
-  if (lang.startsWith("es-MX")) return "MXN";
-  if (lang.startsWith("es")) return "EUR";
-  if (lang.startsWith("it")) return "EUR";
-  if (lang.startsWith("ja")) return "JPY";
-  if (localeTag.startsWith("zh")) {
-    // The region decides the currency, not the script: `zh-Hant-HK` is HKD, not TWD.
-    const parts = localeTag.split("-");
-    if (parts.includes("hk")) return "HKD";
-    if (parts.includes("mo")) return "MOP";
-    if (parts.includes("tw") || parts.includes("hant")) return "TWD";
-    return "CNY";
-  }
-  if (lang.startsWith("ko")) return "KRW";
-  if (lang.startsWith("ru")) return "RUB";
-  if (lang.startsWith("nl")) return "EUR";
-  if (lang.startsWith("pl")) return "EUR";
-  if (lang.startsWith("pt-BR")) return "BRL";
-  if (lang.startsWith("pt")) return "EUR";
-  if (lang.startsWith("sv")) return "EUR";
-  if (lang.startsWith("tr")) return "EUR";
-  if (lang.startsWith("ar")) return "USD";
-  if (lang.startsWith("hi")) return "INR";
-  return undefined;
+  if (!parsedLocale?.language || parsedLocale.language === "und") return undefined;
+  // English and Arabic span too many countries for a likely region to help.
+  if (parsedLocale.language === "en") return undefined;
+  if (parsedLocale.language === "ar") return "USD";
+  const likelyRegion = new Intl.Locale(
+    [parsedLocale.language, parsedLocale.script].filter(Boolean).join("-"),
+  ).maximize().region;
+  const currency = likelyRegion && getCountryCurrency(likelyRegion);
+  return currency && availableCurrencyCodes.has(currency) ? currency : undefined;
 }
 
 // Languages shown as chips. Listed explicitly (rather than sliced off

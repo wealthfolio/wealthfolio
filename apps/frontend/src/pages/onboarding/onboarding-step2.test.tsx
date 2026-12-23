@@ -105,11 +105,13 @@ describe("OnboardingStep2 currency guess", () => {
     ["en-IE", "EUR"],
     ["de-CH", "CHF"],
     ["fr-CH", "CHF"],
+    ["und-CH", "CHF"],
     ["es-AR", "ARS"],
     ["es-CO", "COP"],
     ["es-CL", "CLP"],
     ["ar-SA", "SAR"],
     ["ar-AE", "AED"],
+    ["ar-EG", "EGP"],
     ["pl-PL", "PLN"],
     ["sv-SE", "SEK"],
     ["tr-TR", "TRY"],
@@ -133,6 +135,7 @@ describe("OnboardingStep2 currency guess", () => {
     ["fr-CA", "CAD"],
     ["es-MX", "MXN"],
     ["pt-BR", "BRL"],
+    ["pt-PT", "EUR"],
   ])("guesses %s as %s from the country", (locale, currency) => {
     mockBrowserLocale(locale);
     renderStep2();
@@ -150,21 +153,34 @@ describe("OnboardingStep2 currency guess", () => {
     ["ko", "KRW"],
     ["ru", "RUB"],
     ["nl", "EUR"],
-    ["pl", "EUR"],
-    ["sv", "EUR"],
-    ["tr", "EUR"],
+    ["pl", "PLN"],
+    ["sv", "SEK"],
+    ["tr", "TRY"],
+    ["pt", "BRL"],
+    ["da", "DKK"],
+    ["nb", "NOK"],
+    ["no", "NOK"],
+    ["cs", "CZK"],
+    ["hu", "HUF"],
+    ["th", "THB"],
+    ["el", "EUR"],
+    ["uk", "UAH"],
     ["ar", "USD"],
+    ["ar-XX", "USD"],
+    ["ar-419", "USD"],
     ["hi", "INR"],
-    ["pt", "EUR"],
     ["zh", "CNY"],
     ["zh-Hant", "TWD"],
     ["zh-Hans", "CNY"],
+    ["zh-Hant-XX", "TWD"],
     ["de-XX", "EUR"],
-  ])("preserves the language fallback for %s", (locale, currency) => {
+    ["es-419", "EUR"],
+  ])("guesses %s as %s from the language and script", (locale, currency) => {
     mockBrowserLocale(locale);
     renderStep2();
 
     expectCurrencySelected(currency);
+    expect(currencyChips()[0]).toBe(currency);
   });
 
   it("uses navigator.languages when navigator.language is empty", () => {
@@ -175,17 +191,34 @@ describe("OnboardingStep2 currency guess", () => {
     expectCurrencySelected("INR");
   });
 
-  it.each(["en", "en-XX", "es-CU", "en-CW", "en-ZW"])(
-    "offers no currency for an unmapped or unavailable country in %s",
-    (locale) => {
-      mockBrowserLocale(locale);
-      renderStep2();
+  it.each([
+    "en",
+    "en-XX",
+    "en-001",
+    "en-Latn",
+    "en-Shaw",
+    "und",
+    "und-XX",
+    "und-Hant",
+    "es-CU",
+    "en-CW",
+    "en-ZW",
+    "ar-CU",
+    "rw",
+    "sn",
+    "xx",
+    "de-!",
+    "zh-Hant-!",
+  ])("offers no currency for %s", (locale) => {
+    mockBrowserLocale(locale);
+    renderStep2();
 
-      expectCurrencySelected("USD", false);
-      expectCurrencySelected("EUR", false);
-      expect(currencyChips()).toEqual(["USD", "CAD", "EUR", "GBP"]);
-    },
-  );
+    const currencies = ["USD", "CAD", "EUR", "GBP"];
+    expect(currencyChips()).toEqual(currencies);
+    for (const currency of currencies) {
+      expectCurrencySelected(currency, false);
+    }
+  });
 
   it("shows the guess first and popular currencies unselected", () => {
     mockBrowserLocale("en-IN");
