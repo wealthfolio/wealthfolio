@@ -351,6 +351,10 @@ impl ReplayStore for ServerEnginePorts {
         self.db.is_sync_paused().await
     }
 
+    async fn is_portfolio_sync_enabled(&self) -> Result<bool, String> {
+        self.db.is_portfolio_sync_enabled().await
+    }
+
     async fn on_pull_complete(
         &self,
         pulled_count: usize,
@@ -949,25 +953,30 @@ fn sync_source_restore_required_error() -> String {
 pub async fn generate_snapshot_now(
     state: Arc<AppState>,
 ) -> Result<SyncSnapshotUploadResult, String> {
-    generate_snapshot_now_with_generation_override(state, None).await
+    let (result, _) = generate_snapshot_now_with_anchors(state, None, false).await?;
+    Ok(result)
 }
 
-pub async fn generate_snapshot_now_with_generation_override(
+pub async fn generate_snapshot_now_with_anchors(
     state: Arc<AppState>,
     expected_generation_override: Option<i32>,
-) -> Result<SyncSnapshotUploadResult, String> {
+    allow_unbootstrapped_initial: bool,
+) -> Result<(SyncSnapshotUploadResult, i64), String> {
     ensure_device_sync_enabled()?;
     if !state
         .app_sync_repository
         .is_portfolio_sync_enabled()
         .unwrap_or(false)
     {
-        return Ok(SyncSnapshotUploadResult {
-            status: "skipped".to_string(),
-            snapshot_id: None,
-            oplog_seq: None,
-            message: "Portfolio sync is disabled on this device".to_string(),
-        });
+        return Ok((
+            SyncSnapshotUploadResult {
+                status: "skipped".to_string(),
+                snapshot_id: None,
+                oplog_seq: None,
+                message: "Portfolio sync is disabled on this device".to_string(),
+            },
+            0,
+        ));
     }
     state
         .device_sync_runtime
@@ -980,6 +989,14 @@ pub async fn generate_snapshot_now_with_generation_override(
         .device_id
         .clone()
         .ok_or_else(|| "No device ID configured".to_string())?;
+    if !allow_unbootstrapped_initial
+        && state
+            .app_sync_repository
+            .needs_bootstrap(&device_id)
+            .unwrap_or(true)
+    {
+        return Err(sync_source_restore_required_error());
+    }
     let key_version = identity.key_version.unwrap_or(1).max(1);
     let token = crate::api::connect::mint_access_token(&state)
         .await
@@ -990,20 +1007,24 @@ pub async fn generate_snapshot_now_with_generation_override(
         .await
         .map_err(|e| e.to_string())?;
     if sync_state.trust_state != wealthfolio_device_sync::TrustState::Trusted {
-        return Ok(SyncSnapshotUploadResult {
-            status: "skipped".to_string(),
-            snapshot_id: None,
-            oplog_seq: None,
-            message: "Current device is not trusted".to_string(),
-        });
+        return Ok((
+            SyncSnapshotUploadResult {
+                status: "skipped".to_string(),
+                snapshot_id: None,
+                oplog_seq: None,
+                message: "Current device is not trusted".to_string(),
+            },
+            0,
+        ));
     }
     if state
         .device_sync_runtime
         .snapshot_upload_cancelled
         .load(Ordering::Relaxed)
     {
-        return Ok(snapshot_upload_cancelled_result(
-            "Snapshot upload cancelled before export",
+        return Ok((
+            snapshot_upload_cancelled_result("Snapshot upload cancelled before export"),
+            0,
         ));
     }
 
@@ -1013,7 +1034,7 @@ pub async fn generate_snapshot_now_with_generation_override(
         .iter()
         .map(|value| value.to_string())
         .collect::<Vec<_>>();
-    let (sqlite_bytes, exported_cursor, exported_generation) = {
+    let (sqlite_bytes, exported_cursor, exported_generation, exported_max_outbox_rowid) = {
         let _cycle_guard = state.device_sync_runtime.lock_cycle_for_snapshot().await;
         state
             .app_sync_repository
@@ -1023,7 +1044,7 @@ pub async fn generate_snapshot_now_with_generation_override(
 
         state
             .app_sync_repository
-            .export_snapshot_sqlite_image_with_cursor_and_generation(sync_tables)
+            .export_snapshot_sqlite_image_with_anchors(sync_tables)
             .await
             .map_err(|e| format!("Failed to export snapshot SQLite image: {}", e))?
     };
@@ -1041,8 +1062,9 @@ pub async fn generate_snapshot_now_with_generation_override(
         .snapshot_upload_cancelled
         .load(Ordering::Relaxed)
     {
-        return Ok(snapshot_upload_cancelled_result(
-            "Snapshot upload cancelled after export",
+        return Ok((
+            snapshot_upload_cancelled_result("Snapshot upload cancelled after export"),
+            0,
         ));
     }
 
@@ -1104,8 +1126,9 @@ pub async fn generate_snapshot_now_with_generation_override(
         Err(err) => {
             let message = err.to_string();
             if message.to_ascii_lowercase().contains("cancelled") {
-                return Ok(snapshot_upload_cancelled_result(
-                    "Snapshot upload cancelled during transfer",
+                return Ok((
+                    snapshot_upload_cancelled_result("Snapshot upload cancelled during transfer"),
+                    0,
                 ));
             }
 
@@ -1113,12 +1136,15 @@ pub async fn generate_snapshot_now_with_generation_override(
         }
     };
 
-    Ok(SyncSnapshotUploadResult {
-        status: "uploaded".to_string(),
-        snapshot_id: Some(response.snapshot_id),
-        oplog_seq: Some(response.oplog_seq),
-        message: "Snapshot uploaded".to_string(),
-    })
+    Ok((
+        SyncSnapshotUploadResult {
+            status: "uploaded".to_string(),
+            snapshot_id: Some(response.snapshot_id),
+            oplog_seq: Some(response.oplog_seq),
+            message: "Snapshot uploaded".to_string(),
+        },
+        exported_max_outbox_rowid,
+    ))
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -1308,7 +1334,7 @@ impl RestorePorts for ServerEnginePorts {
         current_device_id: &str,
     ) -> Result<bool, TransportError> {
         let devices = create_client(&self.state)
-            .list_devices(token, Some("self"))
+            .list_devices(token, Some("my"))
             .await
             .map_err(transport_err_from_sync)?;
         Ok(devices.iter().any(|device| {
@@ -1320,14 +1346,12 @@ impl RestorePorts for ServerEnginePorts {
     async fn upload_initial_snapshot(
         &self,
         expected_generation: Option<i32>,
-    ) -> Result<(), String> {
-        let result = generate_snapshot_now_with_generation_override(
-            Arc::clone(&self.state),
-            expected_generation,
-        )
-        .await?;
+    ) -> Result<i64, String> {
+        let (result, exported_max_outbox_rowid) =
+            generate_snapshot_now_with_anchors(Arc::clone(&self.state), expected_generation, true)
+                .await?;
         if result.status == "uploaded" {
-            Ok(())
+            Ok(exported_max_outbox_rowid)
         } else {
             Err(format!(
                 "Initial snapshot upload failed: {}",
@@ -1341,13 +1365,15 @@ impl RestorePorts for ServerEnginePorts {
         device_id: &str,
         key_version: Option<i32>,
         portfolio_generation: Option<i32>,
+        exported_max_outbox_rowid: i64,
     ) -> Result<(), String> {
         self.state
             .app_sync_repository
-            .reset_and_mark_bootstrap_complete_with_generation(
+            .complete_initial_snapshot_bootstrap(
                 device_id.to_string(),
                 key_version,
                 portfolio_generation,
+                exported_max_outbox_rowid,
             )
             .await
             .map_err(|e| e.to_string())
@@ -1516,20 +1542,18 @@ pub async fn begin_pairing_restore(
         ));
     }
 
-    if let Err(err) = state
+    // Stop any previously running replication worker (e.g. STALE re-pairing) and
+    // explicitly invalidate obsolete bootstrap state while preserving local data;
+    // Device Sync stays off until the user opts in.
+    ensure_background_engine_stopped(Arc::clone(&state)).await?;
+    state
         .app_sync_repository
-        .upsert_device_config(
+        .mark_device_trusted_awaiting_bootstrap(
             completed.device_id.clone(),
             Some(completed.key_version),
-            "trusted".to_string(),
         )
         .await
-    {
-        tracing::warn!(
-            "[DeviceSync] Failed persisting trusted device config after pairing: {}",
-            err
-        );
-    }
+        .map_err(|e| format!("Failed persisting trusted device config after pairing: {e}"))?;
     clear_min_snapshot_created_at_from_store(&state);
     let _ = state
         .app_sync_repository

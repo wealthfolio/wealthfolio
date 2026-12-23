@@ -291,6 +291,32 @@ where
         pulled_count: 0,
     };
 
+    match ports.is_portfolio_sync_enabled().await {
+        Ok(false) => {
+            return Ok(SyncCycleResult {
+                status: "disabled".to_string(),
+                lock_version: 0,
+                pushed_count: 0,
+                pulled_count: 0,
+                cursor: ctx.local_cursor,
+                needs_bootstrap: false,
+                bootstrap_snapshot_id: None,
+                bootstrap_snapshot_seq: None,
+                dead_letter_count: 0,
+            });
+        }
+        Ok(true) => {}
+        Err(err) => {
+            return ctx
+                .fail(
+                    "state_error",
+                    format!("Failed to read Device Sync consent state: {}", err),
+                    Some(15),
+                )
+                .await;
+        }
+    }
+
     match ports.is_sync_paused().await {
         Ok(true) => {
             return Ok(SyncCycleResult {
@@ -1850,6 +1876,13 @@ where
             break;
         }
 
+        if !ports.is_portfolio_sync_enabled().await.unwrap_or(false) {
+            info!(
+                "[DeviceSync] Device Sync is disabled on this device. Stopping background engine."
+            );
+            break;
+        }
+
         if ports.is_sync_paused().await.unwrap_or(false) {
             let _ = tokio::select! {
                 _ = tokio::time::sleep(Duration::from_secs(DEVICE_SYNC_PERIODIC_INTERVAL_SECS)) => false,
@@ -1974,6 +2007,7 @@ mod tests {
         reconcile_delay_ms: u64,
         active_reconcile_count: Arc<AtomicUsize>,
         max_active_reconcile_count: Arc<AtomicUsize>,
+        portfolio_sync_enabled: bool,
     }
 
     impl TestPorts {
@@ -2026,6 +2060,7 @@ mod tests {
                 reconcile_delay_ms: 0,
                 active_reconcile_count: Arc::new(AtomicUsize::new(0)),
                 max_active_reconcile_count: Arc::new(AtomicUsize::new(0)),
+                portfolio_sync_enabled: true,
             }
         }
 
@@ -2238,8 +2273,12 @@ mod tests {
                 unresolved_outgoing: 0,
                 update_needed: false,
                 paused: false,
-                portfolio_sync_enabled: true,
+                portfolio_sync_enabled: self.portfolio_sync_enabled,
             })
+        }
+
+        async fn is_portfolio_sync_enabled(&self) -> Result<bool, String> {
+            Ok(self.portfolio_sync_enabled)
         }
 
         async fn on_pull_complete(
@@ -6343,5 +6382,27 @@ mod tests {
             .expect("remote poke must wake immediately once hold clears")
             .unwrap();
         assert_eq!(woke, Some(WakeKind::Remote));
+    }
+
+    #[tokio::test]
+    async fn run_cycle_returns_disabled_without_network_when_portfolio_sync_consent_is_off() {
+        let mut ports = TestPorts::new(
+            Some(SyncIdentity {
+                device_id: Some("dev-1".to_string()),
+                root_key: Some(crate::crypto::generate_root_key()),
+                key_version: Some(1),
+            }),
+            Ok(SyncState::Ready),
+        );
+        ports.portfolio_sync_enabled = false;
+
+        let result = run_sync_cycle(&ports, false)
+            .await
+            .expect("disabled cycle returns Ok");
+        assert_eq!(result.status, "disabled");
+        assert_eq!(result.pushed_count, 0);
+        assert_eq!(result.pulled_count, 0);
+        assert!(ports.reconcile_generations.lock().await.is_empty());
+        assert!(ports.pushed_events.lock().await.is_empty());
     }
 }

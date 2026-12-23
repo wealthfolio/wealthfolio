@@ -160,7 +160,7 @@ impl RestorePorts for TauriEnginePorts {
     ) -> Result<bool, TransportError> {
         let devices = create_client(&self.context)
             .map_err(transport_err_permanent)?
-            .list_devices(token, Some("self"))
+            .list_devices(token, Some("my"))
             .await
             .map_err(transport_err_from_sync)?;
         Ok(devices.iter().any(|device| {
@@ -172,16 +172,18 @@ impl RestorePorts for TauriEnginePorts {
     async fn upload_initial_snapshot(
         &self,
         expected_generation: Option<i32>,
-    ) -> Result<(), String> {
+    ) -> Result<i64, String> {
         let handle = self.host().ok().map(|host| &host.handle);
-        let result = super::snapshot::generate_snapshot_now_with_generation_override(
-            handle,
-            Arc::clone(&self.context),
-            expected_generation,
-        )
-        .await?;
+        let (result, exported_max_outbox_rowid) =
+            super::snapshot::generate_snapshot_now_with_anchors(
+                handle,
+                Arc::clone(&self.context),
+                expected_generation,
+                true,
+            )
+            .await?;
         if result.status == "uploaded" {
-            Ok(())
+            Ok(exported_max_outbox_rowid)
         } else {
             Err(format!(
                 "Initial snapshot upload failed: {}",
@@ -195,13 +197,15 @@ impl RestorePorts for TauriEnginePorts {
         device_id: &str,
         key_version: Option<i32>,
         portfolio_generation: Option<i32>,
+        exported_max_outbox_rowid: i64,
     ) -> Result<(), String> {
         self.context
             .app_sync_repository()
-            .reset_and_mark_bootstrap_complete_with_generation(
+            .complete_initial_snapshot_bootstrap(
                 device_id.to_string(),
                 key_version,
                 portfolio_generation,
+                exported_max_outbox_rowid,
             )
             .await
             .map_err(|e| e.to_string())
@@ -325,22 +329,18 @@ pub(super) async fn begin_pairing_restore(
         ));
     }
 
-    // Record local trust status without marking bootstrap complete or setting a
-    // pairing-time snapshot freshness gate; Device Sync stays off until enabled.
-    if let Err(err) = context
+    // Stop any previously running replication worker (e.g. STALE re-pairing) and
+    // explicitly invalidate obsolete bootstrap state while preserving local data;
+    // Device Sync stays off until the user opts in.
+    super::engine::ensure_background_engine_stopped(Arc::clone(&context)).await?;
+    context
         .app_sync_repository()
-        .upsert_device_config(
+        .mark_device_trusted_awaiting_bootstrap(
             completed.device_id.clone(),
             Some(completed.key_version),
-            "trusted".to_string(),
         )
         .await
-    {
-        warn!(
-            "[DeviceSync] Failed persisting trusted device config after pairing: {}",
-            err
-        );
-    }
+        .map_err(|e| format!("Failed persisting trusted device config after pairing: {e}"))?;
     clear_min_snapshot_created_at_from_store(&context);
     let _ = context
         .app_sync_repository()

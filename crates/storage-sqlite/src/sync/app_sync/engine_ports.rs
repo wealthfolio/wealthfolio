@@ -222,4 +222,10 @@ impl ReplayStore for SqliteSyncEngineDbPorts {
     async fn is_sync_paused(&self) -> Result<bool, String> {
         self.repository.is_sync_paused().map_err(|e| e.to_string())
     }
+
+    async fn is_portfolio_sync_enabled(&self) -> Result<bool, String> {
+        self.repository
+            .is_portfolio_sync_enabled()
+            .map_err(|e| e.to_string())
+    }
 }

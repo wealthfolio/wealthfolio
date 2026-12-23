@@ -114,25 +114,30 @@ pub async fn generate_snapshot_now_internal(
     handle: Option<&AppHandle>,
     context: Arc<ServiceContext>,
 ) -> Result<SyncSnapshotUploadResult, String> {
-    generate_snapshot_now_with_generation_override(handle, context, None).await
+    let (result, _) = generate_snapshot_now_with_anchors(handle, context, None, false).await?;
+    Ok(result)
 }
 
-pub async fn generate_snapshot_now_with_generation_override(
+pub async fn generate_snapshot_now_with_anchors(
     handle: Option<&AppHandle>,
     context: Arc<ServiceContext>,
     expected_generation_override: Option<i32>,
-) -> Result<SyncSnapshotUploadResult, String> {
+    allow_unbootstrapped_initial: bool,
+) -> Result<(SyncSnapshotUploadResult, i64), String> {
     if !context
         .app_sync_repository()
         .is_portfolio_sync_enabled()
         .unwrap_or(false)
     {
-        return Ok(SyncSnapshotUploadResult {
-            status: "skipped".to_string(),
-            snapshot_id: None,
-            oplog_seq: None,
-            message: "Portfolio sync is disabled on this device".to_string(),
-        });
+        return Ok((
+            SyncSnapshotUploadResult {
+                status: "skipped".to_string(),
+                snapshot_id: None,
+                oplog_seq: None,
+                message: "Portfolio sync is disabled on this device".to_string(),
+            },
+            0,
+        ));
     }
     context
         .device_sync_runtime()
@@ -146,6 +151,14 @@ pub async fn generate_snapshot_now_with_generation_override(
         .device_id
         .clone()
         .ok_or_else(|| "No device ID configured".to_string())?;
+    if !allow_unbootstrapped_initial
+        && context
+            .app_sync_repository()
+            .needs_bootstrap(&device_id)
+            .unwrap_or(true)
+    {
+        return Err(sync_source_restore_required_error());
+    }
     let key_version = identity.key_version.unwrap_or(1).max(1);
     let token = get_access_token(&context).await?;
 
@@ -158,12 +171,15 @@ pub async fn generate_snapshot_now_with_generation_override(
         device_id, sync_state.trust_state
     );
     if sync_state.trust_state != wealthfolio_device_sync::TrustState::Trusted {
-        return Ok(SyncSnapshotUploadResult {
-            status: "skipped".to_string(),
-            snapshot_id: None,
-            oplog_seq: None,
-            message: "Current device is not trusted".to_string(),
-        });
+        return Ok((
+            SyncSnapshotUploadResult {
+                status: "skipped".to_string(),
+                snapshot_id: None,
+                oplog_seq: None,
+                message: "Current device is not trusted".to_string(),
+            },
+            0,
+        ));
     }
     if context
         .device_sync_runtime()
@@ -177,8 +193,9 @@ pub async fn generate_snapshot_now_with_generation_override(
             0,
             "Snapshot upload cancelled",
         );
-        return Ok(snapshot_upload_cancelled_result(
-            "Snapshot upload cancelled before export",
+        return Ok((
+            snapshot_upload_cancelled_result("Snapshot upload cancelled before export"),
+            0,
         ));
     }
 
@@ -188,9 +205,10 @@ pub async fn generate_snapshot_now_with_generation_override(
         .iter()
         .map(|value| value.to_string())
         .collect::<Vec<_>>();
-    // Serialize against sync cycles and read sync_cursor inside the same
-    // IMMEDIATE transaction as the snapshot export so cursor and image match.
-    let (sqlite_bytes, exported_cursor, exported_generation) = {
+    // Serialize against sync cycles and read sync_cursor + max outbox rowid inside
+    // the same IMMEDIATE transaction as the snapshot export so cursor, image, and
+    // post-export outbox boundary can never drift.
+    let (sqlite_bytes, exported_cursor, exported_generation, exported_max_outbox_rowid) = {
         let sync_runtime = context.device_sync_runtime();
         let _cycle_guard = sync_runtime.lock_cycle_for_snapshot().await;
         context
@@ -201,7 +219,7 @@ pub async fn generate_snapshot_now_with_generation_override(
 
         context
             .app_sync_repository()
-            .export_snapshot_sqlite_image_with_cursor_and_generation(sync_tables)
+            .export_snapshot_sqlite_image_with_anchors(sync_tables)
             .await
             .map_err(|e| format!("Failed to export snapshot SQLite image: {}", e))?
     };
@@ -227,8 +245,9 @@ pub async fn generate_snapshot_now_with_generation_override(
             0,
             "Snapshot upload cancelled",
         );
-        return Ok(snapshot_upload_cancelled_result(
-            "Snapshot upload cancelled after export",
+        return Ok((
+            snapshot_upload_cancelled_result("Snapshot upload cancelled after export"),
+            0,
         ));
     }
 
@@ -308,8 +327,9 @@ pub async fn generate_snapshot_now_with_generation_override(
                     0,
                     "Snapshot upload cancelled during transfer",
                 );
-                return Ok(snapshot_upload_cancelled_result(
-                    "Snapshot upload cancelled during transfer",
+                return Ok((
+                    snapshot_upload_cancelled_result("Snapshot upload cancelled during transfer"),
+                    0,
                 ));
             }
 
@@ -328,10 +348,13 @@ pub async fn generate_snapshot_now_with_generation_override(
         "Snapshot upload complete",
     );
 
-    Ok(SyncSnapshotUploadResult {
-        status: "uploaded".to_string(),
-        snapshot_id: Some(response.snapshot_id),
-        oplog_seq: Some(response.oplog_seq),
-        message: "Snapshot uploaded".to_string(),
-    })
+    Ok((
+        SyncSnapshotUploadResult {
+            status: "uploaded".to_string(),
+            snapshot_id: Some(response.snapshot_id),
+            oplog_seq: Some(response.oplog_seq),
+            message: "Snapshot uploaded".to_string(),
+        },
+        exported_max_outbox_rowid,
+    ))
 }

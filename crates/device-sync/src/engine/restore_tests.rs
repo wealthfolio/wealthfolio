@@ -74,6 +74,8 @@ struct FakePorts {
     other_trusted_devices: AtomicBool,
     initial_snapshot_upload_fails: AtomicBool,
     initial_snapshot_uploads: StdMutex<Vec<Option<i32>>>,
+    initial_snapshot_max_rowid: AtomicI64,
+    completed_initial_max_rowids: StdMutex<Vec<i64>>,
     published: StdMutex<Vec<RestoreOperation>>,
     /// Schema version the download headers report instead of the listing's.
     header_schema_version: StdMutex<Option<i32>>,
@@ -124,6 +126,8 @@ impl FakePorts {
             other_trusted_devices: AtomicBool::new(false),
             initial_snapshot_upload_fails: AtomicBool::new(false),
             initial_snapshot_uploads: StdMutex::new(Vec::new()),
+            initial_snapshot_max_rowid: AtomicI64::new(0),
+            completed_initial_max_rowids: StdMutex::new(Vec::new()),
             published: StdMutex::new(Vec::new()),
             header_schema_version: StdMutex::new(None),
             scratch,
@@ -427,7 +431,7 @@ impl RestorePorts for FakePorts {
     async fn upload_initial_snapshot(
         &self,
         expected_generation: Option<i32>,
-    ) -> Result<(), String> {
+    ) -> Result<i64, String> {
         self.initial_snapshot_uploads
             .lock()
             .unwrap()
@@ -435,7 +439,7 @@ impl RestorePorts for FakePorts {
         if self.initial_snapshot_upload_fails.load(Ordering::SeqCst) {
             return Err("network dropped during initial snapshot upload".to_string());
         }
-        Ok(())
+        Ok(self.initial_snapshot_max_rowid.load(Ordering::SeqCst))
     }
 
     async fn mark_initial_snapshot_complete(
@@ -443,8 +447,13 @@ impl RestorePorts for FakePorts {
         _device_id: &str,
         _key_version: Option<i32>,
         portfolio_generation: Option<i32>,
+        exported_max_outbox_rowid: i64,
     ) -> Result<(), String> {
         *self.local_generation_val.lock().unwrap() = portfolio_generation;
+        self.completed_initial_max_rowids
+            .lock()
+            .unwrap()
+            .push(exported_max_outbox_rowid);
         self.needs_bootstrap.store(false, Ordering::SeqCst);
         Ok(())
     }
@@ -1381,6 +1390,7 @@ async fn empty_stream_single_device_uploads_initial_snapshot_before_marking_boot
     let ports = Arc::new(FakePorts::new(12));
     ports.needs_bootstrap.store(true, Ordering::SeqCst);
     ports.other_trusted_devices.store(false, Ordering::SeqCst);
+    ports.initial_snapshot_max_rowid.store(42, Ordering::SeqCst);
     *ports.reconcile_action.lock().unwrap() = "NOOP".to_string();
     *ports.reconcile_cursor.lock().unwrap() = Some(0);
     *ports.reconcile_generation.lock().unwrap() = Some(1);
@@ -1392,6 +1402,14 @@ async fn empty_stream_single_device_uploads_initial_snapshot_before_marking_boot
     assert_eq!(
         ports.initial_snapshot_uploads.lock().unwrap().as_slice(),
         &[Some(1)]
+    );
+    assert_eq!(
+        ports
+            .completed_initial_max_rowids
+            .lock()
+            .unwrap()
+            .as_slice(),
+        &[42]
     );
     assert!(!ports.needs_bootstrap.load(Ordering::SeqCst));
     assert_eq!(*ports.local_generation_val.lock().unwrap(), Some(1));
