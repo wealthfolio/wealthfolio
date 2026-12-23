@@ -63,6 +63,26 @@ export function holdingDisplay(holding: Holding, selected?: DisplayRate) {
   };
 }
 
+export function sortAmount(
+  holding: Holding,
+  value: MonetaryValue | null | undefined,
+  selected?: DisplayRate,
+) {
+  return (selected ? holdingDisplay(holding, selected).amount(value) : value?.base) ?? undefined;
+}
+
+export function sortPerformanceAmount(
+  holding: Holding,
+  mode: HoldingPerformanceMode,
+  selected?: DisplayRate,
+) {
+  return (
+    (selected
+      ? holdingDisplay(holding, selected).performance(mode).amount
+      : presentHoldingPerformance(holding, mode, "base").amount) ?? undefined
+  );
+}
+
 export function convert(value: number | null | undefined, display?: DisplayRate) {
   return value == null ? null : value * (display?.factor ?? 1);
 }

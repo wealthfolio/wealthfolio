@@ -1,5 +1,5 @@
 import type { HoldingCurrency } from "./holding-currency";
-import { type DisplayRate, holdingDisplay } from "./display-rates";
+import { type DisplayRate, holdingDisplay, sortAmount } from "./display-rates";
 import { HoldingPerformanceHint } from "@/components/holding-performance-hint";
 import { TickerAvatar } from "@/components/ticker-avatar";
 import { ListDisplayMenu, ViewMenuOptions, type ListDisplayOption } from "@/components/view-menu";
@@ -177,8 +177,8 @@ export const HoldingsTableMobile = ({
       if (cashOrder !== 0) return cashOrder;
 
       if (sortBy === "marketValue") {
-        const valA = holdingDisplay(a, selected).amount(a.marketValue);
-        const valB = holdingDisplay(b, selected).amount(b.marketValue);
+        const valA = sortAmount(a, a.marketValue, selected);
+        const valB = sortAmount(b, b.marketValue, selected);
         if (valA == null) return valB == null ? 0 : 1;
         if (valB == null) return -1;
         return valB - valA;

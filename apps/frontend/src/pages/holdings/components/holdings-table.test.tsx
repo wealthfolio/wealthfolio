@@ -239,7 +239,9 @@ describe("HoldingsTable columns", () => {
         ]}
       />,
     );
-    expect(screen.getByTestId("book-cost-values")).toHaveTextContent("1000,10");
+    expect(screen.getByTestId("book-cost-values")).toHaveTextContent("8,10");
+    expect(screen.getByTestId("sort-values")).toHaveTextContent("12,0.4,3,1,4,4,0.2");
+    expect(screen.getByTestId("bookValue")).toHaveTextContent("1,000.00");
     await chooseCurrency("USD");
     expect(screen.getByTestId("sort-values")).toHaveTextContent("12,0.4,3,1,4,4,0.2");
     expect(screen.getByTestId("book-cost-values")).toHaveTextContent("8,10");
@@ -333,8 +335,8 @@ describe("HoldingsTable columns", () => {
 
     render(<HoldingsTable holdings={[holding]} isLoading={false} visibilityFilters={["closed"]} />);
 
-    expect(screen.getByTestId("closed-cost-basis")).toHaveTextContent("100");
-    expect(screen.getByTestId("sale-proceeds")).toHaveTextContent("120");
+    expect(screen.getByTestId("closed-cost-basis")).toHaveTextContent("125");
+    expect(screen.getByTestId("sale-proceeds")).toHaveTextContent("150");
     expect(screen.getByTestId("closing-cash-flow-label")).toHaveTextContent("Closing Cash Flow");
     expect(screen.getByTestId("realized-return-cell")).toHaveTextContent("—");
   });

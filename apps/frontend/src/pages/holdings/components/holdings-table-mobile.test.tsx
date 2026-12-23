@@ -199,7 +199,7 @@ describe("HoldingsTableMobile", () => {
       );
     }
     render(<MobileTable />);
-    expect(screen.getByRole("region", { name: /^Investments.*18\.00/ })).toBeInTheDocument();
+    expect(screen.getByRole("region", { name: /^Investments.*\$18\.00/ })).toBeInTheDocument();
     const user = userEvent.setup();
     await user.click(screen.getByRole("button", { name: /show values in/i }));
     await user.click(await screen.findByRole("menuitemradio", { name: "ARS" }));
@@ -271,7 +271,7 @@ describe("HoldingsTableMobile", () => {
         localCurrency: "ARS",
         baseCurrency: "USD",
         quantity: 1,
-        marketValue: { local: 1000, base: 8 },
+        marketValue: { local: 1200, base: 8 },
       },
       {
         ...security,
@@ -283,7 +283,16 @@ describe("HoldingsTableMobile", () => {
       },
     ];
     function Table() {
-      const holdingCurrency = useHoldingCurrency("USD", positions, []);
+      const holdingCurrency = useHoldingCurrency("USD", positions, [
+        {
+          id: "fx",
+          source: "MANUAL",
+          fromCurrency: "USD",
+          toCurrency: "ARS",
+          rate: 100,
+          timestamp: "2026-01-01",
+        },
+      ]);
       return (
         <MemoryRouter>
           <HoldingsTableMobile
@@ -301,6 +310,13 @@ describe("HoldingsTableMobile", () => {
       );
     }
     render(<Table />);
+    // Default Asset Currency view displays local amounts but sorts by comparable base value.
+    const defaultLinks = screen.getAllByRole("link");
+    expect(defaultLinks[0]).toHaveTextContent("OTHER");
+    expect(defaultLinks[1]).toHaveTextContent("TEST");
+    expect(defaultLinks[1]).toHaveTextContent("1,200.00");
+    await userEvent.click(screen.getByRole("button", { name: /show values in/i }));
+    await userEvent.click(await screen.findByRole("menuitemradio", { name: "ARS" }));
     expect(screen.getAllByRole("link")[0]).toHaveTextContent("TEST");
     await userEvent.click(screen.getByRole("button", { name: /show values in/i }));
     await userEvent.click(await screen.findByRole("menuitemradio", { name: "USD" }));
