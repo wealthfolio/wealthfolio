@@ -156,6 +156,56 @@ describe("HoldingsTableMobile", () => {
     expect(screen.getByRole("region", { name: "Investments" })).toBeInTheDocument();
   });
 
+  it("totals investment rows in the selected display currency", async () => {
+    const positions = [
+      stock("LOCAL", 1000, {
+        localCurrency: "ARS",
+        baseCurrency: "USD",
+        marketValue: { local: 1000, base: 8 },
+        weight: 0.4,
+      }),
+      stock("DOLLAR", 10, {
+        localCurrency: "USD",
+        baseCurrency: "USD",
+        marketValue: { local: 10, base: 10 },
+        weight: 0.6,
+      }),
+    ];
+    function MobileTable() {
+      const holdingCurrency = useHoldingCurrency("USD", positions, [
+        {
+          id: "fx",
+          source: "MANUAL",
+          fromCurrency: "USD",
+          toCurrency: "ARS",
+          rate: 100,
+          timestamp: "2026-01-01",
+        },
+      ]);
+      return (
+        <MemoryRouter>
+          <HoldingsTableMobile
+            holdings={positions}
+            isLoading={false}
+            selectedTypes={[]}
+            setSelectedTypes={vi.fn()}
+            accountFilter={{ type: "all" }}
+            onAccountScopeChange={vi.fn()}
+            accounts={[]}
+            portfolios={[]}
+            holdingCurrency={holdingCurrency}
+          />
+        </MemoryRouter>
+      );
+    }
+    render(<MobileTable />);
+    expect(screen.getByRole("region", { name: /^Investments.*18\.00/ })).toBeInTheDocument();
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: /show values in/i }));
+    await user.click(await screen.findByRole("menuitemradio", { name: "ARS" }));
+    expect(screen.getByRole("region", { name: /^Investments.*2,000\.00/ })).toBeInTheDocument();
+  });
+
   it("shows realized P&L and weight once they are switched on", async () => {
     renderList([stock("A", 100)]);
     const row = screen.getByRole("link");
