@@ -181,18 +181,34 @@ describe("pull to refresh in the iOS app", () => {
     }
   });
 
-  it("leaves bars at the bottom of the page in place", async () => {
+  it("keeps bars at the bottom of the page above the tab bar", async () => {
     render(<MobileNavigationContainer />);
     const page = screen.getByTestId("page");
     page.insertAdjacentHTML(
       "beforeend",
       `<div class="sticky" style="position: sticky; top: 0; bottom: auto">Header</div>
-       <div class="sticky" style="position: sticky; bottom: 83px">Next</div>`,
+       <div class="sticky" style="position: sticky; bottom: 80px">At the bottom</div>
+       <div class="sticky" style="position: sticky; bottom: 80px">Near it</div>
+       <div class="sticky" style="position: sticky; bottom: 80px">On a short page</div>`,
     );
+    const bottoms = { "At the bottom": 720, "Near it": 700, "On a short page": 500 };
+    vi.spyOn(page, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 390, 800));
+    for (const [text, bottom] of Object.entries(bottoms)) {
+      vi.spyOn(screen.getByText(text), "getBoundingClientRect").mockReturnValue(
+        new DOMRect(0, bottom - 50, 390, 50),
+      );
+    }
     await touch("In the page");
     nativeNavigation.releasePull();
-    expect(animate.mock.contexts).toEqual([page, screen.getByText("Next")]);
-    expect(animate).toHaveBeenLastCalledWith({ translate: ["0 0", "0 -60px"] }, expect.anything());
+    const moves = animate.mock.contexts.map((element, i) => [
+      element === page ? "Page" : (element as Element).textContent,
+      (animate.mock.calls[i][0] as PropertyIndexedKeyframes).translate,
+    ]);
+    expect(moves).toEqual([
+      ["Page", ["0 0", "0 60px"]],
+      ["At the bottom", ["0 0", "0 -60px"]],
+      ["Near it", ["0 0", "0 -40px"]],
+    ]);
   });
 
   it("takes the spinner off another page that shows during the refresh", async () => {
