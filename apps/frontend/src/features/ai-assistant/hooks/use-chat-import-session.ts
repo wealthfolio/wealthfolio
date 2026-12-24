@@ -978,7 +978,6 @@ export function useChatImportSession({
           const nextProfile = getActivityImportProfileForAccountType(
             state.accountTypeById.get(accountId),
           );
-          const validAccountIds = new Set(current.availableAccounts.map((account) => account.id));
           const defaultCurrency = current.parseConfig.defaultCurrency ?? "USD";
           let nextDrafts: DraftActivity[];
           let shouldClearPreview = false;
@@ -1039,10 +1038,11 @@ export function useChatImportSession({
                 parsedRows: parsed.rows,
                 headers: parsed.headers,
                 fieldMappings: effectiveMapping.fieldMappings,
-                accountMappings: effectiveMapping.accountMappings ?? {},
+                // Picked for the whole file, whatever accounts it names.
+                accountMappings: {},
                 defaultCurrency: effectiveParseConfig.defaultCurrency,
                 defaultAccountId: accountId,
-                validAccountIds,
+                validAccountIds: new Set(),
                 accountTypeById: state.accountTypeById,
               },
               current.importer,
