@@ -880,6 +880,24 @@ describe("useChatImportSession", () => {
       expect(result.current.accountChoices.Test).toBe("acct-2");
     });
 
+    it("keeps an account column the saved mapping ignores", async () => {
+      const result = openFile([buy("10000001"), buy("10000002")], undefined, {
+        ...twoAccounts,
+        accountId: "acct-2",
+        appliedMapping: {
+          ...twoAccounts.appliedMapping,
+          fieldMappings: { ...twoAccounts.appliedMapping.fieldMappings, account: "" },
+          accountMappings: {},
+        },
+      });
+      await waitFor(() => expect(result.current.status).toBe("ready"));
+      expect(accountIds(result.current.drafts)).toEqual(["acct-2", "acct-2"]);
+
+      await act(() => result.current.confirm());
+      const saved = adapterMocks.saveAccountImportMapping.mock.calls[0][0];
+      expect(saved.fieldMappings.account).toBe("");
+    });
+
     it("puts a file naming one unmatched account in the account the import is for", async () => {
       const result = openFile([deposit("10000009")]);
       await waitFor(() => expect(result.current.status).toBe("ready"));

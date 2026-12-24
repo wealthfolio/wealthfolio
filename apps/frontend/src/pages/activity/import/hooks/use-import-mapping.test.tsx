@@ -556,6 +556,31 @@ describe("CSV statement text and notes mapping", () => {
     }
   });
 
+  it("does not take the other party's account for the user's own", () => {
+    const wise = [
+      "Date",
+      "Amount",
+      "Currency",
+      "Description",
+      "Payee Name",
+      "Payee Account Number",
+    ];
+    for (const profile of [DEFAULT_ACTIVITY_IMPORT_PROFILE, CASH_TRANSACTION_IMPORT_PROFILE]) {
+      for (const headers of [
+        wise,
+        ["Date", "Amount", "Counterparty Account", "Counterparty Name"],
+        ["Date", "Amount", "Beneficiary Account Number", "Beneficiary Name"],
+      ]) {
+        const mappings = computeFieldMappings(headers, undefined, profile);
+        expect(mappings).not.toHaveProperty(ImportFormat.ACCOUNT);
+        expect(mappings[ImportFormat.PAYEE] ?? "").not.toContain("Account");
+      }
+      expect(computeFieldMappings([...wise, "Account"], undefined, profile)).toMatchObject({
+        [ImportFormat.ACCOUNT]: "Account",
+      });
+    }
+  });
+
   it("keeps a saved mapping of a payee header to the old comment field", () => {
     const mappings = computeFieldMappings(
       ["Date", "Payee", "Amount"],
