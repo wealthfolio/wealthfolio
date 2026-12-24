@@ -17,7 +17,7 @@ use reqwest::Client;
 use rust_decimal::Decimal;
 use serde::Deserialize;
 
-use crate::errors::MarketDataError;
+use crate::errors::{http, MarketDataError};
 use crate::models::{
     AssetProfile, Coverage, DividendEvent, InstrumentKind, ProviderInstrument, Quote, QuoteContext,
     SearchResult,
@@ -141,12 +141,6 @@ struct ProfileResponse {
     // Note: exchange, ipo, share_outstanding, phone fields exist but not mapped to AssetProfile
 }
 
-/// Error response from Finnhub
-#[derive(Debug, Deserialize)]
-struct ErrorResponse {
-    error: Option<String>,
-}
-
 // ============================================================================
 // FinnhubProvider
 // ============================================================================
@@ -190,75 +184,22 @@ impl FinnhubProvider {
 
         debug!("Finnhub request: {} with {} params", endpoint, params.len());
 
-        let response = request.send().await.map_err(|e| {
-            if e.is_timeout() {
-                MarketDataError::Timeout {
-                    provider: PROVIDER_ID.to_string(),
-                }
-            } else {
-                MarketDataError::ProviderError {
-                    provider: PROVIDER_ID.to_string(),
-                    message: format!("Request failed: {}", e),
-                }
-            }
-        })?;
-
+        let response = http::send(PROVIDER_ID, request).await?;
         let status = response.status();
         debug!("Finnhub response status: {} for {}", status, endpoint);
-
-        // Handle rate limiting (HTTP 429)
-        if status == reqwest::StatusCode::TOO_MANY_REQUESTS {
-            let body = response.text().await.unwrap_or_default();
-            warn!("Finnhub rate limited (HTTP 429): {}", body);
-            return Err(MarketDataError::RateLimited {
-                provider: PROVIDER_ID.to_string(),
-            });
-        }
-
-        // Handle unauthorized (invalid API key)
         if status == reqwest::StatusCode::UNAUTHORIZED {
             return Err(MarketDataError::ProviderError {
-                provider: PROVIDER_ID.to_string(),
-                message: "Invalid or missing API key".to_string(),
+                provider: PROVIDER_ID.to_owned(),
+                message: "Invalid or missing API key".into(),
             });
         }
-
-        // Handle forbidden - typically means invalid API key or access denied
         if status == reqwest::StatusCode::FORBIDDEN {
-            let body = response.text().await.unwrap_or_default();
-            warn!("Finnhub 403 Forbidden response: {}", body);
             return Err(MarketDataError::ProviderError {
-                provider: PROVIDER_ID.to_string(),
-                message: format!("Access forbidden - check API key: {}", body),
+                provider: PROVIDER_ID.to_owned(),
+                message: "Access forbidden - check API key".into(),
             });
         }
-
-        if !status.is_success() {
-            let body = response.text().await.unwrap_or_default();
-
-            // Try to parse error message
-            if let Ok(error_resp) = serde_json::from_str::<ErrorResponse>(&body) {
-                if let Some(error_msg) = error_resp.error {
-                    return Err(MarketDataError::ProviderError {
-                        provider: PROVIDER_ID.to_string(),
-                        message: error_msg,
-                    });
-                }
-            }
-
-            return Err(MarketDataError::ProviderError {
-                provider: PROVIDER_ID.to_string(),
-                message: format!("HTTP {} - {}", status, body),
-            });
-        }
-
-        response
-            .text()
-            .await
-            .map_err(|e| MarketDataError::ProviderError {
-                provider: PROVIDER_ID.to_string(),
-                message: format!("Failed to read response: {}", e),
-            })
+        http::text(PROVIDER_ID, http::success(PROVIDER_ID, response)?).await
     }
 
     /// Extract the symbol string from a ProviderInstrument.

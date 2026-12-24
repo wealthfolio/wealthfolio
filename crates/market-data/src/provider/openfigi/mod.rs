@@ -13,7 +13,7 @@ use reqwest::Client;
 use serde::Deserialize;
 use std::time::Duration;
 
-use crate::errors::MarketDataError;
+use crate::errors::{http, MarketDataError};
 use crate::models::{
     AssetProfile, Coverage, InstrumentKind, ProviderInstrument, Quote, QuoteContext, SearchResult,
 };
@@ -86,32 +86,10 @@ impl OpenFigiProvider {
     ) -> Result<Vec<FigiRecord>, MarketDataError> {
         let body = serde_json::json!([{"idType": id_type, "idValue": id_value}]);
 
-        let resp = self
-            .client
-            .post(MAPPING_URL)
-            .json(&body)
-            .send()
-            .await
-            .map_err(|e| MarketDataError::ProviderError {
-                provider: PROVIDER_ID.to_string(),
-                message: format!("HTTP request failed: {}", e),
-            })?;
+        let resp = http::send(PROVIDER_ID, self.client.post(MAPPING_URL).json(&body)).await?;
+        let resp = http::success(PROVIDER_ID, resp)?;
 
-        let status = resp.status();
-        if !status.is_success() {
-            return Err(MarketDataError::ProviderError {
-                provider: PROVIDER_ID.to_string(),
-                message: format!("HTTP {}", status),
-            });
-        }
-
-        let results: Vec<MappingResult> =
-            resp.json()
-                .await
-                .map_err(|e| MarketDataError::ProviderError {
-                    provider: PROVIDER_ID.to_string(),
-                    message: format!("JSON parse error: {}", e),
-                })?;
+        let results: Vec<MappingResult> = http::json(PROVIDER_ID, resp).await?;
 
         let data = results
             .into_iter()
@@ -150,32 +128,10 @@ impl OpenFigiProvider {
     async fn fetch_search(&self, query: &str) -> Result<Vec<FigiRecord>, MarketDataError> {
         let body = serde_json::json!({"query": query});
 
-        let resp = self
-            .client
-            .post(SEARCH_URL)
-            .json(&body)
-            .send()
-            .await
-            .map_err(|e| MarketDataError::ProviderError {
-                provider: PROVIDER_ID.to_string(),
-                message: format!("HTTP request failed: {}", e),
-            })?;
+        let resp = http::send(PROVIDER_ID, self.client.post(SEARCH_URL).json(&body)).await?;
+        let resp = http::success(PROVIDER_ID, resp)?;
 
-        let status = resp.status();
-        if !status.is_success() {
-            return Err(MarketDataError::ProviderError {
-                provider: PROVIDER_ID.to_string(),
-                message: format!("HTTP {}", status),
-            });
-        }
-
-        let result: SearchResponse =
-            resp.json()
-                .await
-                .map_err(|e| MarketDataError::ProviderError {
-                    provider: PROVIDER_ID.to_string(),
-                    message: format!("JSON parse error: {}", e),
-                })?;
+        let result: SearchResponse = http::json(PROVIDER_ID, resp).await?;
 
         Ok(result.data.unwrap_or_default())
     }
