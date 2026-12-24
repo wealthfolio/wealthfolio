@@ -260,19 +260,6 @@ fn map_german_type(t: &str) -> Option<&'static str> {
     }
 }
 
-/// Convert a TradingView history payload into quotes.
-///
-/// A bar without a close carries no usable price, so it is skipped; the rest of
-/// the response is still returned. Missing open/high/low/volume are simply left
-/// unset rather than discarding the bar.
-fn quotes_from_history(
-    body: &CandleSeries,
-    bond: bool,
-    currency: &str,
-) -> Result<Vec<Quote>, MarketDataError> {
-    body.quotes(PROVIDER_ID, currency, if bond { 100.0 } else { 1.0 })
-}
-
 /// Check if the context instrument is a bond.
 fn is_bond_context(context: &QuoteContext) -> bool {
     matches!(context.instrument, InstrumentId::Bond { .. })
@@ -444,7 +431,7 @@ impl MarketDataProvider for BoerseFrankfurtProvider {
             .map(|c| c.to_string())
             .unwrap_or_else(|| "EUR".to_string());
 
-        quotes_from_history(&body, bond, &currency)
+        body.quotes(PROVIDER_ID, &currency, if bond { 100.0 } else { 1.0 })
     }
 
     async fn search(&self, query: &str) -> Result<Vec<SearchResult>, MarketDataError> {
@@ -553,7 +540,7 @@ mod tests {
 
         let body: CandleSeries =
             serde_json::from_str(raw).expect("null volume must not fail the response");
-        let quotes = quotes_from_history(&body, false, "EUR").unwrap();
+        let quotes = body.quotes(PROVIDER_ID, "EUR", 1.0).unwrap();
 
         // All three bars survive; only the missing volume is dropped.
         assert_eq!(quotes.len(), 3);
@@ -573,7 +560,7 @@ mod tests {
             "v":[1000.0,2000.0]}"#;
 
         let body: CandleSeries = serde_json::from_str(raw).expect("should deserialize");
-        let quotes = quotes_from_history(&body, false, "EUR").unwrap();
+        let quotes = body.quotes(PROVIDER_ID, "EUR", 1.0).unwrap();
 
         // A bar with no close carries no usable price. It is dropped rather
         // than emitted as a zero, and the good bar is still returned.
@@ -588,7 +575,7 @@ mod tests {
             "c":[98.5,99.5],"v":[null,null]}"#;
 
         let body: CandleSeries = serde_json::from_str(raw).expect("should deserialize");
-        let quotes = quotes_from_history(&body, true, "USD").unwrap();
+        let quotes = body.quotes(PROVIDER_ID, "USD", 100.0).unwrap();
 
         assert_eq!(quotes.len(), 2);
         assert_eq!(quotes[0].close, Decimal::try_from(0.985).unwrap());

@@ -37,9 +37,7 @@ fn parse_chart(
     if chart.s == "no_data" {
         return Err(MarketDataError::NoDataForRange);
     }
-    if chart.s != "ok"
-        || chart.t.as_ref().map_or(0, Vec::len) != chart.c.as_ref().map_or(0, Vec::len)
-    {
+    if chart.s != "ok" {
         return Err(provider_error("Unexpected BYMA chart response"));
     }
 
