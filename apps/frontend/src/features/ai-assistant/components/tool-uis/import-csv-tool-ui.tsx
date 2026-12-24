@@ -411,6 +411,7 @@ function ImportCsvToolUIContentImpl({
           onBulkSkip={session.bulkSkip}
           onBulkUnskip={session.bulkUnskip}
           onBulkForceImport={session.bulkForceImport}
+          onBulkSetAccount={session.bulkSetAccount}
           importProfile={session.importProfile}
         />
 

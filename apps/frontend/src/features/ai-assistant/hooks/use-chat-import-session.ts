@@ -29,7 +29,10 @@ import {
   buildImportAssetCandidateFromDraft,
   buildNewAssetFromDraft,
 } from "@/pages/activity/import/utils/asset-review-utils";
-import { validateDraft } from "@/pages/activity/import/utils/draft-utils";
+import {
+  reconcileExpenseReversalBoundary,
+  validateDraft,
+} from "@/pages/activity/import/utils/draft-utils";
 import { interpretStatementDrafts } from "@/pages/activity/import/utils/statement-drafts";
 import {
   importerFieldMappings,
@@ -176,7 +179,11 @@ function reducer(state: ChatImportState, action: Action): ChatImportState {
           delete nextErrors.accountId;
           return {
             ...d,
-            accountId: action.payload,
+            ...reconcileExpenseReversalBoundary(
+              d,
+              { accountId: action.payload },
+              state.accountTypeById,
+            ),
             errors: nextErrors,
             localErrorMessages: omitLocalDraftErrors(d.localErrorMessages, ["accountId"]),
           };
@@ -192,7 +199,11 @@ function reducer(state: ChatImportState, action: Action): ChatImportState {
         error: state.status === "error" ? null : state.error,
         drafts: state.drafts.map((d) => {
           if (d.rowIndex !== action.payload.rowIndex) return d;
-          const merged = { ...d, ...action.payload.updates, isEdited: true };
+          const merged = {
+            ...d,
+            ...reconcileExpenseReversalBoundary(d, action.payload.updates, state.accountTypeById),
+            isEdited: true,
+          };
           const v = validateDraft(merged, state.accountTypeById);
           return {
             ...merged,
@@ -212,7 +223,10 @@ function reducer(state: ChatImportState, action: Action): ChatImportState {
         error: state.status === "error" ? null : state.error,
         drafts: state.drafts.map((d) => {
           if (!indexSet.has(d.rowIndex)) return d;
-          const merged = { ...d, ...action.payload.updates };
+          const merged = {
+            ...d,
+            ...reconcileExpenseReversalBoundary(d, action.payload.updates, state.accountTypeById),
+          };
           if (merged.status === "skipped") return merged;
           const v = validateDraft(merged, state.accountTypeById);
           return {
@@ -616,6 +630,7 @@ export interface UseChatImportSessionResult {
   bulkSkip: (rowIndexes: number[]) => void;
   bulkUnskip: (rowIndexes: number[]) => void;
   bulkForceImport: (rowIndexes: number[]) => void;
+  bulkSetAccount: (rowIndexes: number[], accountId: string) => void;
   applyAssetResolution: (key: string, draft: NewAsset, options: { assetId?: string }) => void;
   revalidate: () => Promise<void>;
   confirm: () => Promise<void>;
@@ -750,6 +765,7 @@ export function useChatImportSession({
             defaultAccountId: accountId,
             validAccountIds,
             accountTypeById,
+            leaveUnmatchedAccounts: true,
           },
           mapping.importer,
         );
@@ -766,22 +782,22 @@ export function useChatImportSession({
           return;
         }
 
-        // Only run backend validation + asset preview once every imported
-        // row has an account. The user can pick one from the dropdown, which
-        // triggers revalidation with that account ID.
+        // Only run backend validation + asset preview on rows with an account.
+        // The user can pick one from the dropdown, which triggers revalidation
+        // with that account ID, or in the row.
+        const draftsWithAccount = drafts.filter((draft) => !!draft.accountId);
         const hasAccounts = drafts.every(
           (draft) => draft.status === "skipped" || !!draft.accountId,
         );
-        const activitiesToValidate = hasAccounts
-          ? buildActivitiesToValidate(drafts, parseConfig.defaultCurrency ?? "USD")
-          : [];
-        const candidates = hasAccounts
-          ? importProfile.assetResolutionEnabled
-            ? drafts
-                .map(buildImportAssetCandidateFromDraft)
-                .filter((c): c is NonNullable<typeof c> => c !== null)
-                .filter((c, i, arr) => arr.findIndex((x) => x.key === c.key) === i)
-            : []
+        const activitiesToValidate = buildActivitiesToValidate(
+          draftsWithAccount,
+          parseConfig.defaultCurrency ?? "USD",
+        );
+        const candidates = importProfile.assetResolutionEnabled
+          ? draftsWithAccount
+              .map(buildImportAssetCandidateFromDraft)
+              .filter((c): c is NonNullable<typeof c> => c !== null)
+              .filter((c, i, arr) => arr.findIndex((x) => x.key === c.key) === i)
           : [];
 
         // Backend validation + asset preview are best-effort. If they fail,
@@ -825,7 +841,14 @@ export function useChatImportSession({
 
         dispatch({
           type: "INIT_OK",
-          payload: { drafts: nextDrafts, assetPreviewItems: preview, accountId, accountTypeById },
+          payload: {
+            drafts: nextDrafts,
+            assetPreviewItems: preview,
+            // Not shown as chosen for the whole file while a row lacks one, so
+            // picking it in the dropdown applies it.
+            accountId: hasAccounts ? accountId : "",
+            accountTypeById,
+          },
         });
       } catch (err) {
         if (cancelled) return;
@@ -904,6 +927,10 @@ export function useChatImportSession({
       type: "BULK_UPDATE",
       payload: { rowIndexes, updates: { forceImport: true } },
     });
+  }, []);
+
+  const bulkSetAccount = useCallback((rowIndexes: number[], accountId: string) => {
+    dispatch({ type: "BULK_UPDATE", payload: { rowIndexes, updates: { accountId } } });
   }, []);
 
   const draftsRef = useRef(state.drafts);
@@ -1029,7 +1056,7 @@ export function useChatImportSession({
               delete nextErrors.accountId;
               return {
                 ...d,
-                accountId,
+                ...reconcileExpenseReversalBoundary(d, { accountId }, state.accountTypeById),
                 errors: nextErrors,
                 localErrorMessages: omitLocalDraftErrors(d.localErrorMessages, ["accountId"]),
               };
@@ -1284,6 +1311,7 @@ export function useChatImportSession({
     bulkSkip,
     bulkUnskip,
     bulkForceImport,
+    bulkSetAccount,
     applyAssetResolution: applyAssetResolutionCb,
     revalidate,
     confirm,
