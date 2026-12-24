@@ -369,7 +369,16 @@ function fileFieldMappings(
     string | string[]
   >;
   const hits = countFieldMappingHits(fromTool, parsed.headers, importProfile);
-  return computeFieldMappings(parsed.headers, hits >= 2 ? fromTool : undefined, importProfile);
+  const columns = computeFieldMappings(
+    parsed.headers,
+    hits >= 2 ? fromTool : undefined,
+    importProfile,
+  );
+  // Kept whatever the hits: without it, rows of several accounts look like one's.
+  const account = fromTool[ImportFormat.ACCOUNT];
+  return [account].flat().some((header) => header && parsed.headers.includes(header))
+    ? { ...columns, [ImportFormat.ACCOUNT]: account }
+    : columns;
 }
 
 /**
