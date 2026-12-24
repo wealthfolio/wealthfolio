@@ -209,4 +209,33 @@ describe("edit grid columns", () => {
       await waitFor(() => expect(writeText).toHaveBeenLastCalledWith("note\t5"));
     },
   );
+
+  it("keeps a pasted value in a cell that was also cut", async () => {
+    let clipboard = "";
+    Object.defineProperty(navigator, "clipboard", {
+      configurable: true,
+      value: {
+        readText: () => Promise.resolve(clipboard),
+        writeText: (text: string) => Promise.resolve(void (clipboard = text)),
+      },
+    });
+    data[0] = { ...data[0], assetSymbol: "AAPL", quantity: "5", comment: "note" };
+    render(<Harness />);
+    const grid = screen.getByRole("grid");
+    fireEvent.click(screen.getByRole("button", { name: "Focus symbol" }));
+    await waitFor(() => expect(screen.getByTestId("focused")).toHaveTextContent("assetSymbol"));
+    fireEvent.keyDown(grid, { key: "Tab" });
+    fireEvent.keyDown(grid, { key: "ArrowRight", shiftKey: true });
+    fireEvent.keyDown(grid, { key: "x", ctrlKey: true });
+    await waitFor(() => expect(clipboard).toBe("5\tnote"));
+
+    // One column back, so Quantity is both cut and pasted into.
+    fireEvent.click(screen.getByRole("button", { name: "Focus symbol" }));
+    await waitFor(() => expect(screen.getByTestId("focused")).toHaveTextContent("assetSymbol"));
+    fireEvent.keyDown(grid, { key: "v", ctrlKey: true });
+    await waitFor(() => expect(onDataChange).toHaveBeenCalled());
+    expect(onDataChange.mock.lastCall?.[0]).toEqual([
+      expect.objectContaining({ assetSymbol: "5", quantity: "note", comment: "" }),
+    ]);
+  });
 });
