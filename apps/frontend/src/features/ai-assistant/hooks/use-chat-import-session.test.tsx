@@ -857,6 +857,29 @@ describe("useChatImportSession", () => {
       expect(accountIds(result.current.drafts)).toEqual(["acct-1", "acct-2"]);
     });
 
+    it("finds the accounts of a credit card export a built-in importer reads", async () => {
+      const cards = ["Test", "Second card"];
+      adapterMocks.parseStatement.mockResolvedValue({
+        headers: ["transaction_date", "account_name", "transaction_type", "merchant", "amount"],
+        rows: cards.map((card) => ["2026-02-02", card, "Purchase", "Corner Grocer", "-5.00"]),
+        detectedConfig: { defaultCurrency: "USD" },
+        errors: [],
+        rowCount: cards.length,
+      });
+      const source: ImportCsvMappingOutput = {
+        ...twoAccounts,
+        importer: "wealthsimple",
+        appliedMapping: { ...twoAccounts.appliedMapping, fieldMappings: {}, accountMappings: {} },
+      };
+      listAccountsOf(source);
+      const { result } = renderHook(() => useChatImportSession({ mapping: source }), {
+        wrapper: createWrapper(),
+      });
+      await waitFor(() => expect(result.current.status).toBe("accounts"));
+      expect(result.current.fileAccounts.map(({ reference }) => reference)).toEqual(cards);
+      expect(result.current.accountChoices.Test).toBe("acct-2");
+    });
+
     it("puts a file naming one unmatched account in the account the import is for", async () => {
       const result = openFile([deposit("10000009")]);
       await waitFor(() => expect(result.current.status).toBe("ready"));
