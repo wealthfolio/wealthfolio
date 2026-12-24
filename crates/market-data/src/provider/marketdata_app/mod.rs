@@ -233,7 +233,7 @@ impl MarketDataProvider for MarketDataAppProvider {
         let url = Self::historical_candles_url(&symbol, &start_str, &end_str);
 
         let response_text = self.fetch(&url).await?;
-        let candles: CandleSeries =
+        let candles: CandleSeries<f64> =
             serde_json::from_str(&response_text).map_err(|e| MarketDataError::ProviderError {
                 provider: PROVIDER_ID.to_string(),
                 message: format!("Failed to parse response: {}", e),
@@ -253,7 +253,19 @@ impl MarketDataProvider for MarketDataAppProvider {
             });
         }
         let currency = ResolverChain::new().quote_currency(&PROVIDER_ID.into(), context);
-        let mut quotes = candles.quotes(PROVIDER_ID, &currency, 1.0);
+        if candles
+            .t
+            .as_deref()
+            .unwrap_or_default()
+            .iter()
+            .any(|ts| *ts <= 0)
+        {
+            return Err(MarketDataError::ProviderError {
+                provider: PROVIDER_ID.into(),
+                message: "Invalid historical timestamp".into(),
+            });
+        }
+        let mut quotes = candles.quotes(PROVIDER_ID, &currency, 1.0)?;
 
         if quotes.is_empty() {
             return Err(MarketDataError::NoDataForRange);
@@ -372,9 +384,9 @@ mod tests {
             "t": [1640000000, 1640086400]
         }"#;
 
-        let candles: CandleSeries = serde_json::from_str(json).unwrap();
+        let candles: CandleSeries<f64> = serde_json::from_str(json).unwrap();
         assert_eq!(candles.s, "ok");
-        let quotes = candles.quotes(PROVIDER_ID, "USD", 1.0);
+        let quotes = candles.quotes(PROVIDER_ID, "USD", 1.0).unwrap();
         assert_eq!(quotes.len(), 2);
         assert_eq!(quotes[1].close, Decimal::from(149));
         assert_eq!(quotes[1].timestamp.timestamp(), 1640086400);
@@ -400,7 +412,7 @@ mod tests {
             "s": "no_data"
         }"#;
 
-        let candles: CandleSeries = serde_json::from_str(json).unwrap();
+        let candles: CandleSeries<f64> = serde_json::from_str(json).unwrap();
         assert_eq!(candles.s, "no_data");
         assert!(candles.c.is_none());
     }
