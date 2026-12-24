@@ -9,11 +9,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AccountType, ActivityType } from "@/lib/constants";
 import type { InterpretStatementRequest } from "@/lib/types";
 import type { ImportCsvMappingOutput } from "../types";
+import { DONT_IMPORT } from "../lib/file-accounts";
 import { useChatImportSession } from "./use-chat-import-session";
 
 const adapterMocks = vi.hoisted(() => ({
   checkActivitiesImport: vi.fn(),
   createAsset: vi.fn(),
+  getAccounts: vi.fn(),
   importActivities: vi.fn(),
   interpretStatement: vi.fn(),
   linkAccountTemplate: vi.fn(),
@@ -109,6 +111,17 @@ function createWrapper() {
   };
 }
 
+/** The app's accounts are the ones the tool result lists. */
+function listAccountsOf(source: ImportCsvMappingOutput, details: Record<string, object> = {}) {
+  adapterMocks.getAccounts.mockResolvedValue(
+    source.availableAccounts.map((account) => ({
+      isActive: true,
+      ...account,
+      ...details[account.id],
+    })),
+  );
+}
+
 const mapping = {
   csvContent: "Date,Symbol,Quantity,Price,Type\n2024-01-15,NEWCO,2,10,Buy",
   appliedMapping: {
@@ -164,6 +177,7 @@ describe("useChatImportSession", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     adapterMocks.interpretStatement.mockImplementation(fakeInterpretStatement);
+    listAccountsOf(mapping);
     adapterMocks.parseStatement.mockResolvedValue({
       headers: ["Date", "Symbol", "Quantity", "Price", "Type"],
       rows: [["2024-01-15", "NEWCO", "2", "10", "Buy"]],
@@ -464,18 +478,18 @@ describe("useChatImportSession", () => {
         },
       ]);
 
+    listAccountsOf(mappingWithTwoAccounts);
     const { result } = renderHook(() => useChatImportSession({ mapping: mappingWithTwoAccounts }), {
       wrapper: createWrapper(),
     });
 
     await waitFor(() => expect(result.current.stats.errors).toBe(1));
 
-    act(() => {
-      result.current.setAccountId("acct-2");
-    });
+    act(() => result.current.changeAccounts());
+    act(() => result.current.chooseAccounts({ "": "acct-2" }));
 
-    await waitFor(() => expect(result.current.stats.errors).toBe(0));
-    expect(result.current.stats.valid).toBe(1);
+    await waitFor(() => expect(result.current.stats.valid).toBe(1));
+    expect(result.current.stats.errors).toBe(0);
   });
 
   it("matches check results to drafts by line number around a skipped row", async () => {
@@ -554,343 +568,19 @@ describe("useChatImportSession", () => {
       ],
     };
 
+    listAccountsOf(mappingWithRowAccount);
     const { result } = renderHook(() => useChatImportSession({ mapping: mappingWithRowAccount }), {
       wrapper: createWrapper(),
     });
 
     await waitFor(() => expect(result.current.status).toBe("ready"));
 
-    expect(result.current.accountId).toBe("");
+    expect(result.current.accountChoices).toEqual({ Test: "acct-2" });
     expect(result.current.drafts[0]?.accountId).toBe("acct-2");
     expect(result.current.canConfirm).toBe(true);
   });
 
-  describe("a file naming several accounts", () => {
-    const twoAccounts: ImportCsvMappingOutput = {
-      ...mapping,
-      appliedMapping: {
-        ...mapping.appliedMapping,
-        fieldMappings: { ...mapping.appliedMapping.fieldMappings, account: "Account" },
-        accountMappings: { "10000001": "acct-2" },
-      },
-      availableAccounts: [
-        { id: "acct-1", name: "Brokerage", currency: "USD" },
-        { id: "acct-2", name: "Test", currency: "USD" },
-      ],
-    };
-    const rowFor = (account: string) => ["2024-01-15", "NEWCO", "2", "10", "Buy", account];
-
-    beforeEach(() => {
-      adapterMocks.parseStatement.mockResolvedValue({
-        headers: ["Date", "Symbol", "Quantity", "Price", "Type", "Account"],
-        rows: [rowFor("10000001"), rowFor("10000002"), rowFor("")],
-        detectedConfig: { defaultCurrency: "USD" },
-        errors: [],
-        rowCount: 3,
-      });
-    });
-
-    it("leaves a row from an unmatched account for the user, and out of the import", async () => {
-      const { result } = renderHook(() => useChatImportSession({ mapping: twoAccounts }), {
-        wrapper: createWrapper(),
-      });
-      await waitFor(() => expect(result.current.status).toBe("ready"));
-
-      // Matched, unmatched, and naming no account.
-      expect(result.current.drafts.map((draft) => draft.accountId)).toEqual([
-        "acct-2",
-        "",
-        "acct-1",
-      ]);
-      expect(result.current.drafts[1]).toMatchObject({ status: "error" });
-      expect(result.current.drafts[1]?.errors?.accountId).toBeDefined();
-      // Picking any account for the whole file must count as a change.
-      expect(result.current.accountId).toBe("");
-      // The rows with an account are still checked.
-      const checked = adapterMocks.checkActivitiesImport.mock.calls[0]?.[0] as {
-        activities: { accountId: string }[];
-      };
-      expect(checked.activities.map((activity) => activity.accountId)).toEqual([
-        "acct-2",
-        "acct-1",
-      ]);
-
-      await act(async () => {
-        await result.current.confirm();
-      });
-      const imported = adapterMocks.importActivities.mock.calls[0]?.[0] as {
-        activities: { accountId: string }[];
-      };
-      expect(imported.activities.map((activity) => activity.accountId)).toEqual([
-        "acct-2",
-        "acct-1",
-      ]);
-    });
-
-    it("imports the row once the user picks its account", async () => {
-      const { result } = renderHook(() => useChatImportSession({ mapping: twoAccounts }), {
-        wrapper: createWrapper(),
-      });
-      await waitFor(() => expect(result.current.status).toBe("ready"));
-
-      act(() => result.current.editDraft(1, { accountId: "acct-1" }));
-
-      expect(result.current.drafts[1]).toMatchObject({ accountId: "acct-1", status: "valid" });
-      expect(result.current.drafts[0]?.accountId).toBe("acct-2");
-    });
-
-    it("sets the account of several rows at once and leaves the others", async () => {
-      adapterMocks.parseStatement.mockResolvedValue({
-        headers: ["Date", "Symbol", "Quantity", "Price", "Type", "Account"],
-        rows: [rowFor("10000001"), rowFor("10000002"), rowFor("10000002")],
-        detectedConfig: { defaultCurrency: "USD" },
-        errors: [],
-        rowCount: 3,
-      });
-      const { result } = renderHook(() => useChatImportSession({ mapping: twoAccounts }), {
-        wrapper: createWrapper(),
-      });
-      await waitFor(() => expect(result.current.status).toBe("ready"));
-      expect(result.current.stats.errors).toBe(2);
-
-      act(() => result.current.bulkSetAccount([1, 2], "acct-1"));
-
-      expect(result.current.drafts.map((draft) => draft.accountId)).toEqual([
-        "acct-2",
-        "acct-1",
-        "acct-1",
-      ]);
-      expect(result.current.stats.errors).toBe(0);
-    });
-
-    it("marks a refund as money from outside once its row gets a cash account", async () => {
-      adapterMocks.parseStatement.mockResolvedValue({
-        headers: ["Date", "Symbol", "Quantity", "Price", "Type", "Account"],
-        rows: [
-          rowFor("10000001"),
-          ["2024-01-15", "", "", "", "Cashback", "10000002"],
-          ["2024-01-15", "", "", "", "Cashback", "10000002"],
-        ],
-        detectedConfig: { defaultCurrency: "USD" },
-        errors: [],
-        rowCount: 3,
-      });
-      const { result } = renderHook(
-        () =>
-          useChatImportSession({
-            mapping: {
-              ...twoAccounts,
-              appliedMapping: {
-                ...twoAccounts.appliedMapping,
-                activityMappings: { BUY: ["Buy"], CREDIT: ["Cashback"] },
-              },
-              availableAccounts: [
-                {
-                  id: "acct-1",
-                  name: "Chequing",
-                  currency: "USD",
-                  accountType: AccountType.CASH,
-                },
-                {
-                  id: "acct-2",
-                  name: "Test",
-                  currency: "USD",
-                  accountType: AccountType.SECURITIES,
-                },
-              ],
-            },
-          }),
-        { wrapper: createWrapper() },
-      );
-      await waitFor(() => expect(result.current.status).toBe("ready"));
-      expect(result.current.drafts[1]).toMatchObject({ accountId: "", isExternal: undefined });
-
-      act(() => result.current.bulkSetAccount([1], "acct-1"));
-      act(() => result.current.editDraft(2, { accountId: "acct-1" }));
-
-      expect(result.current.drafts[1]).toMatchObject({ accountId: "acct-1", isExternal: true });
-      expect(result.current.drafts[2]).toMatchObject({ accountId: "acct-1", isExternal: true });
-    });
-
-    it("puts every row in the account the user picks for the whole file", async () => {
-      const { result } = renderHook(() => useChatImportSession({ mapping: twoAccounts }), {
-        wrapper: createWrapper(),
-      });
-      await waitFor(() => expect(result.current.status).toBe("ready"));
-
-      act(() => result.current.setAccountId("acct-1"));
-
-      await waitFor(() => expect(result.current.stats.errors).toBe(0));
-      expect(result.current.drafts.map((draft) => draft.accountId)).toEqual([
-        "acct-1",
-        "acct-1",
-        "acct-1",
-      ]);
-    });
-
-    it.each([
-      {
-        chosen: "cash-1",
-        picked: "brokerage-1",
-        accountMappings: {} as Record<string, string>,
-        rows: [rowFor("10000001"), rowFor("10000002")],
-        expected: { activityType: "BUY", symbol: "NEWCO", quantity: "2", status: "valid" },
-      },
-      {
-        chosen: "brokerage-1",
-        picked: "cash-1",
-        accountMappings: { "10000001": "cash-1" },
-        rows: [
-          ["2024-01-15", "Corner Cafe", "", "", "Deposit", "10000001"],
-          ["2024-01-15", "Corner Cafe", "", "", "Deposit", "10000002"],
-        ],
-        expected: { activityType: "DEPOSIT", symbol: undefined },
-      },
-    ])(
-      "reads the file for $picked when it was read for $chosen",
-      async ({ chosen, picked, accountMappings, rows, expected }) => {
-        adapterMocks.parseStatement.mockResolvedValue({
-          headers: ["Date", "Symbol", "Quantity", "Price", "Type", "Account"],
-          rows,
-          detectedConfig: { defaultCurrency: "USD" },
-          errors: [],
-          rowCount: rows.length,
-        });
-        const { result } = renderHook(
-          () =>
-            useChatImportSession({
-              mapping: {
-                ...twoAccounts,
-                accountId: chosen,
-                appliedMapping: {
-                  ...twoAccounts.appliedMapping,
-                  accountId: chosen,
-                  accountMappings,
-                  activityMappings: { BUY: ["Buy"], DEPOSIT: ["Deposit"] },
-                },
-                availableAccounts: [
-                  {
-                    id: "cash-1",
-                    name: "Chequing",
-                    currency: "USD",
-                    accountType: AccountType.CASH,
-                  },
-                  {
-                    id: "brokerage-1",
-                    name: "Brokerage",
-                    currency: "USD",
-                    accountType: AccountType.SECURITIES,
-                  },
-                ],
-              },
-            }),
-          { wrapper: createWrapper() },
-        );
-        await waitFor(() => expect(result.current.status).toBe("ready"));
-        expect(result.current.accountId).toBe("");
-
-        act(() => result.current.setAccountId(picked));
-
-        await waitFor(() => expect(adapterMocks.interpretStatement).toHaveBeenCalledTimes(2));
-        await waitFor(() => expect(result.current.drafts[0]).toMatchObject(expected));
-        expect(result.current.drafts.map((draft) => draft.accountId)).toEqual([picked, picked]);
-      },
-    );
-
-    it("puts every row in the picked account when its type reads the file again", async () => {
-      const deposit = (account: string) => ["2024-01-15", "", "", "", "Deposit", account];
-      adapterMocks.parseStatement.mockResolvedValue({
-        headers: ["Date", "Symbol", "Quantity", "Price", "Type", "Account"],
-        rows: [deposit("10000001"), deposit("10000002"), deposit("acct-2")],
-        detectedConfig: { defaultCurrency: "USD" },
-        errors: [],
-        rowCount: 3,
-      });
-      const { result } = renderHook(
-        () =>
-          useChatImportSession({
-            mapping: {
-              ...twoAccounts,
-              accountId: "acct-2",
-              appliedMapping: {
-                ...twoAccounts.appliedMapping,
-                accountId: "acct-2",
-                activityMappings: { DEPOSIT: ["Deposit"] },
-              },
-              availableAccounts: [
-                {
-                  id: "acct-1",
-                  name: "Chequing",
-                  currency: "USD",
-                  accountType: AccountType.CASH,
-                },
-                {
-                  id: "acct-2",
-                  name: "Test",
-                  currency: "USD",
-                  accountType: AccountType.SECURITIES,
-                },
-              ],
-            },
-          }),
-        { wrapper: createWrapper() },
-      );
-      await waitFor(() => expect(result.current.status).toBe("ready"));
-      expect(result.current.drafts.map((draft) => draft.accountId)).toEqual([
-        "acct-2",
-        "",
-        "acct-2",
-      ]);
-      adapterMocks.checkActivitiesImport.mockClear();
-
-      act(() => result.current.setAccountId("acct-1"));
-
-      await waitFor(() => expect(adapterMocks.checkActivitiesImport).toHaveBeenCalledTimes(1));
-      expect(adapterMocks.interpretStatement).toHaveBeenCalledTimes(2);
-      const checked = adapterMocks.checkActivitiesImport.mock.calls[0]?.[0] as {
-        activities: { accountId: string }[];
-      };
-      expect(checked.activities.map((activity) => activity.accountId)).toEqual([
-        "acct-1",
-        "acct-1",
-        "acct-1",
-      ]);
-      await waitFor(() =>
-        expect(result.current.drafts.map((draft) => draft.accountId)).toEqual([
-          "acct-1",
-          "acct-1",
-          "acct-1",
-        ]),
-      );
-    });
-  });
-
-  it("puts a file naming one unmatched account in the chosen account", async () => {
-    adapterMocks.parseStatement.mockResolvedValue({
-      headers: ["Date", "Symbol", "Quantity", "Price", "Type", "Account"],
-      rows: [["2024-01-15", "NEWCO", "2", "10", "Buy", "10000002"]],
-      detectedConfig: { defaultCurrency: "USD" },
-      errors: [],
-      rowCount: 1,
-    });
-    const oneAccount: ImportCsvMappingOutput = {
-      ...mapping,
-      appliedMapping: {
-        ...mapping.appliedMapping,
-        fieldMappings: { ...mapping.appliedMapping.fieldMappings, account: "Account" },
-      },
-    };
-    const { result } = renderHook(() => useChatImportSession({ mapping: oneAccount }), {
-      wrapper: createWrapper(),
-    });
-    await waitFor(() => expect(result.current.status).toBe("ready"));
-
-    expect(result.current.accountId).toBe("acct-1");
-    expect(result.current.drafts[0]?.accountId).toBe("acct-1");
-    expect(result.current.canConfirm).toBe(true);
-  });
-
-  it("rebuilds ambiguous CSV drafts with the transaction profile after selecting a card account", async () => {
+  it("asks for the account first, then reads the file as a card statement", async () => {
     adapterMocks.parseStatement.mockResolvedValue({
       headers: ["Date", "Merchant", "Amount", "Type"],
       rows: [["2024-01-15", "Starbucks", "12.50", "Purchase"]],
@@ -937,16 +627,16 @@ describe("useChatImportSession", () => {
       ],
     };
 
+    listAccountsOf(ambiguousCardStatement);
     const { result } = renderHook(() => useChatImportSession({ mapping: ambiguousCardStatement }), {
       wrapper: createWrapper(),
     });
 
-    await waitFor(() => expect(result.current.status).toBe("ready"));
-    expect(result.current.importProfile.kind).toBe("investment");
+    await waitFor(() => expect(result.current.status).toBe("accounts"));
+    expect(result.current.fileAccounts).toEqual([{ reference: "", count: 1 }]);
+    expect(adapterMocks.interpretStatement).not.toHaveBeenCalled();
 
-    act(() => {
-      result.current.setAccountId("card-1");
-    });
+    act(() => result.current.chooseAccounts({ "": "card-1" }));
 
     await waitFor(() => expect(result.current.drafts[0]?.payee).toBe("Starbucks"));
 
@@ -961,7 +651,7 @@ describe("useChatImportSession", () => {
     });
   });
 
-  it("keeps the tool's parse config when account selection changes the import profile", async () => {
+  it("keeps the tool's parse config once the account is chosen", async () => {
     adapterMocks.parseStatement.mockResolvedValue({
       headers: ["Date", "Merchant", "Amount", "Type"],
       rows: [["2024-01-15", "Starbucks", "12.50", "Purchase"]],
@@ -1012,16 +702,15 @@ describe("useChatImportSession", () => {
       ],
     };
 
+    listAccountsOf(staleAmbiguousStatement);
     const { result } = renderHook(
       () => useChatImportSession({ mapping: staleAmbiguousStatement }),
       { wrapper: createWrapper() },
     );
 
-    await waitFor(() => expect(result.current.status).toBe("ready"));
+    await waitFor(() => expect(result.current.status).toBe("accounts"));
 
-    act(() => {
-      result.current.setAccountId("card-1");
-    });
+    act(() => result.current.chooseAccounts({ "": "card-1" }));
 
     await waitFor(() => expect(result.current.drafts[0]?.accountId).toBe("card-1"));
     expect(adapterMocks.parseStatement).toHaveBeenLastCalledWith(
@@ -1039,6 +728,174 @@ describe("useChatImportSession", () => {
         parseConfig: expect.objectContaining({ skipTopRows: 1 }),
       }),
     );
+  });
+
+  describe("a file naming several accounts", () => {
+    const twoAccounts: ImportCsvMappingOutput = {
+      ...mapping,
+      appliedMapping: {
+        ...mapping.appliedMapping,
+        fieldMappings: { ...mapping.appliedMapping.fieldMappings, account: "Account" },
+        accountMappings: { "10000001": "acct-2" },
+        activityMappings: { BUY: ["Buy"], DEPOSIT: ["Deposit"] },
+      },
+      availableAccounts: [
+        { id: "acct-1", name: "Chequing", currency: "USD", accountType: AccountType.CASH },
+        { id: "acct-2", name: "Test", currency: "USD", accountType: AccountType.SECURITIES },
+      ],
+    };
+    const buy = (account: string) => ["2024-01-15", "NEWCO", "2", "10", "Buy", account];
+    const deposit = (account: string) => ["2024-01-15", "Corner Cafe", "", "", "Deposit", account];
+    const accountIds = (rows: { accountId: string }[]) => rows.map((row) => row.accountId);
+
+    function openFile(rows: string[][], details?: Record<string, object>, source = twoAccounts) {
+      adapterMocks.parseStatement.mockResolvedValue({
+        headers: ["Date", "Symbol", "Quantity", "Price", "Type", "Account"],
+        rows,
+        detectedConfig: { defaultCurrency: "USD" },
+        errors: [],
+        rowCount: rows.length,
+      });
+      listAccountsOf(source, details);
+      return renderHook(() => useChatImportSession({ mapping: source }), {
+        wrapper: createWrapper(),
+      }).result;
+    }
+
+    it("asks for the unmatched account before it reads or checks any row", async () => {
+      const result = openFile([buy("10000001"), buy("10000002"), buy("")]);
+      await waitFor(() => expect(result.current.status).toBe("accounts"));
+
+      expect(result.current.fileAccounts).toEqual([
+        { reference: "10000001", count: 1 },
+        { reference: "10000002", count: 1 },
+        { reference: "", count: 1 },
+      ]);
+      // Matched, and naming no account: never the unmatched one.
+      expect(result.current.accountChoices).toEqual({ "10000001": "acct-2", "": "acct-1" });
+      expect(result.current.canConfirm).toBe(false);
+      expect(adapterMocks.interpretStatement).not.toHaveBeenCalled();
+      expect(adapterMocks.checkActivitiesImport).not.toHaveBeenCalled();
+    });
+
+    it("imports each row into the account chosen for it, and remembers the choices", async () => {
+      const result = openFile([buy("10000001"), buy("10000002"), buy("")]);
+      await waitFor(() => expect(result.current.status).toBe("accounts"));
+
+      act(() =>
+        result.current.chooseAccounts({
+          "10000001": "acct-2",
+          "10000002": "acct-2",
+          "": "acct-1",
+        }),
+      );
+      await waitFor(() => expect(result.current.status).toBe("ready"));
+      expect(accountIds(result.current.drafts)).toEqual(["acct-2", "acct-2", "acct-1"]);
+
+      await act(() => result.current.confirm());
+      expect(accountIds(adapterMocks.importActivities.mock.calls[0][0].activities)).toContain(
+        "acct-2",
+      );
+      expect(adapterMocks.saveAccountImportMapping).toHaveBeenCalledWith(
+        expect.objectContaining({
+          accountId: "acct-1",
+          accountMappings: { "10000001": "acct-2", "10000002": "acct-2" },
+        }),
+      );
+    });
+
+    it("leaves out the rows of an account the user doesn't import", async () => {
+      const result = openFile([buy("10000001"), buy("10000002")]);
+      await waitFor(() => expect(result.current.status).toBe("accounts"));
+
+      act(() => result.current.chooseAccounts({ "10000001": "acct-2", "10000002": DONT_IMPORT }));
+      await waitFor(() => expect(result.current.status).toBe("ready"));
+
+      expect(accountIds(result.current.drafts)).toEqual(["acct-2"]);
+      const checked = adapterMocks.checkActivitiesImport.mock.calls[0][0].activities;
+      expect(accountIds(checked)).toEqual(["acct-2"]);
+      await act(() => result.current.confirm());
+      const saved = adapterMocks.saveAccountImportMapping.mock.calls[0][0];
+      expect(saved.accountMappings).toEqual({ "10000001": "acct-2" });
+    });
+
+    it("skips the question when an account number matches", async () => {
+      const result = openFile([buy("10000001"), buy("10000002")], {
+        "acct-1": { accountNumber: "1000 0002" },
+      });
+      await waitFor(() => expect(result.current.status).toBe("ready"));
+      expect(accountIds(result.current.drafts)).toEqual(["acct-2", "acct-1"]);
+    });
+
+    it("puts a file naming one unmatched account in the account the import is for", async () => {
+      const result = openFile([deposit("10000009")]);
+      await waitFor(() => expect(result.current.status).toBe("ready"));
+      expect(accountIds(result.current.drafts)).toEqual(["acct-1"]);
+    });
+
+    it("reads the file for the type of the accounts chosen, each time they change", async () => {
+      const result = openFile([buy("10000001"), buy("10000002")]);
+      await waitFor(() => expect(result.current.status).toBe("accounts"));
+
+      act(() => result.current.chooseAccounts({ "10000001": "acct-1", "10000002": "acct-1" }));
+      await waitFor(() => expect(result.current.status).toBe("ready"));
+      expect(result.current.importProfile.kind).toBe("transaction");
+      expect(result.current.drafts[0].symbol).toBeUndefined();
+
+      // Back to investments: the tool's mapping is read again in full.
+      act(() => result.current.changeAccounts());
+      act(() => result.current.chooseAccounts({ "10000001": "acct-2", "10000002": "acct-2" }));
+      await waitFor(() => expect(result.current.status).toBe("ready"));
+      expect(result.current.importProfile.kind).toBe("investment");
+      expect(result.current.drafts[1]).toMatchObject({
+        accountId: "acct-2",
+        activityType: "BUY",
+        symbol: "NEWCO",
+        quantity: "2",
+        status: "valid",
+      });
+      expect(adapterMocks.parseStatement).toHaveBeenCalledTimes(1);
+    });
+
+    it("moves rows to another account in review, and marks a refund as outside money", async () => {
+      const cashback = (account: string) => ["2024-01-15", "", "", "", "Cashback", account];
+      const result = openFile(
+        [1, 2, 3].map(() => cashback("10000001")),
+        undefined,
+        {
+          ...twoAccounts,
+          appliedMapping: {
+            ...twoAccounts.appliedMapping,
+            activityMappings: { CREDIT: ["Cashback"] },
+          },
+        },
+      );
+      await waitFor(() => expect(result.current.status).toBe("ready"));
+
+      act(() => result.current.bulkSetAccount([0], "acct-1"));
+      act(() => result.current.editDraft(1, { accountId: "acct-1" }));
+
+      expect(accountIds(result.current.drafts)).toEqual(["acct-1", "acct-1", "acct-2"]);
+      expect(result.current.drafts.map((draft) => draft.isExternal)).toEqual([
+        true,
+        true,
+        undefined,
+      ]);
+    });
+
+    it("keeps the rows and their edits when the accounts stay as they were", async () => {
+      const result = openFile([buy("10000001")]);
+      await waitFor(() => expect(result.current.status).toBe("ready"));
+      act(() => result.current.skipRow(0));
+
+      act(() => result.current.changeAccounts());
+      expect(result.current.status).toBe("accounts");
+      act(() => result.current.keepAccounts());
+
+      expect(result.current.status).toBe("ready");
+      expect(result.current.drafts[0].status).toBe("skipped");
+      expect(adapterMocks.interpretStatement).toHaveBeenCalledTimes(1);
+    });
   });
 
   describe("held error language changes", () => {
@@ -1250,16 +1107,13 @@ describe("useChatImportSession", () => {
         { id: "acct-2", name: "Second", currency: "USD" },
       ],
     };
+    listAccountsOf(currentMapping);
     const { result } = renderHook(() => useChatImportSession({ mapping: currentMapping }), {
       wrapper: createWrapper(),
     });
+    await waitFor(() => expect(result.current.status).toBe("accounts"));
+    act(() => result.current.chooseAccounts({ "": "acct-1" }));
     await waitFor(() => expect(result.current.status).toBe("ready"));
-    expect(result.current.drafts[0].localErrorMessages?.accountId?.[0].key).toBe(
-      "activity:validation.account_is_required",
-    );
-    act(() => result.current.setAccountId("acct-1"));
-    await waitFor(() => expect(result.current.drafts[0].errors.accountId).toBeUndefined());
-    expect(result.current.drafts[0].localErrorMessages?.accountId).toBeUndefined();
 
     act(() => result.current.editDraft(0, { activityDate: "" }));
     const localError = result.current.drafts[0].errors.activityDate[0];

@@ -27,12 +27,6 @@ export interface StatementDraftContext {
   defaultAccountId: string;
   validAccountIds?: Set<string>;
   accountTypeById?: Map<string, string>;
-  /**
-   * In a file naming several accounts, leave the rows of one that matches no
-   * account without one, for the user to choose in review. The import wizard
-   * asks for these before it builds drafts.
-   */
-  leaveUnmatchedAccounts?: boolean;
 }
 
 const orUndefined = <T>(value: T | null): T | undefined => value ?? undefined;
@@ -67,7 +61,7 @@ function resolveAccountId(rawAccount: string | undefined, context: StatementDraf
   const mapped = accountMappings[reference] ?? accountMappings[reference.toLowerCase()];
   if (mapped) return mapped;
   if (!validAccountIds || validAccountIds.has(reference)) return reference;
-  return context.leaveUnmatchedAccounts ? "" : fallback;
+  return fallback;
 }
 
 function toDraft(
@@ -188,18 +182,10 @@ export function draftsFromStatement(
       typesInFile.set(diagnostic.sourceRow, diagnostic.raw.trim());
     }
   }
-  // The only account a file names is the one the import is for.
-  const accountsInFile = new Set(
-    statement.activities.map((activity) => activity.accountId?.trim()).filter(Boolean),
-  );
-  const draftContext = {
-    ...context,
-    leaveUnmatchedAccounts: context.leaveUnmatchedAccounts && accountsInFile.size > 1,
-  };
   return statement.activities.map((activity) =>
     toDraft(
       activity,
-      draftContext,
+      context,
       headerIndex,
       corrections.get(activity.sourceRow),
       typesInFile.get(activity.sourceRow),
