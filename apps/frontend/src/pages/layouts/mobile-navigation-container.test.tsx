@@ -1,6 +1,6 @@
 import { fakeNativeNavigationAdapter, nativeNavigation } from "@/test/fake-native-navigation";
 import { render } from "@/test/render";
-import { act, fireEvent, screen } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor } from "@testing-library/react";
 import type { HTMLAttributes } from "react";
 import { createPortal } from "react-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -8,7 +8,7 @@ import { MobileNavigationContainer } from "./mobile-navigation-container";
 
 const mocks = vi.hoisted(() => ({
   platform: { isIOS: true, isTauri: true },
-  pathname: "/holdings",
+  location: { pathname: "/holdings", key: "1" },
   updatePortfolio: vi.fn(() => Promise.resolve()),
 }));
 
@@ -27,7 +27,7 @@ vi.mock("@/hooks/use-haptic-feedback", () => ({
 vi.mock("@tanstack/react-query", () => ({
   useQueryClient: () => ({ invalidateQueries: () => Promise.resolve() }),
 }));
-vi.mock("react-router-dom", () => ({ useLocation: () => ({ pathname: mocks.pathname }) }));
+vi.mock("react-router-dom", () => ({ useLocation: () => mocks.location }));
 vi.mock("./mobile-stack/mobile-stack-outlet", () => ({
   MobileStackOutlet: ({ scrollProps }: { scrollProps: HTMLAttributes<HTMLDivElement> }) => (
     <div data-page-scroll-container data-testid="page" {...scrollProps}>
@@ -41,10 +41,17 @@ vi.mock("./mobile-stack/mobile-stack-outlet", () => ({
   ),
 }));
 
+/** jsdom has no animations. This is the page held down below the spinner. */
+const gap = { effect: null, reverse: vi.fn() };
+const animate = vi.fn((_keyframes: Keyframe[] | PropertyIndexedKeyframes | null) => gap);
+
 beforeEach(() => {
+  gap.reverse.mockReset();
+  animate.mockClear();
+  Element.prototype.animate = animate as unknown as Element["animate"];
   nativeNavigation.reset();
   mocks.platform = { isIOS: true, isTauri: true };
-  mocks.pathname = "/holdings";
+  mocks.location = { pathname: "/holdings", key: "1" };
   mocks.updatePortfolio.mockReset().mockResolvedValue(undefined);
 });
 
@@ -74,14 +81,19 @@ describe("pull to refresh in the iOS app", () => {
     nativeNavigation.releasePull();
     expect(mocks.updatePortfolio).toHaveBeenCalledOnce();
     expect(nativeNavigation.isSpinning).toBe(true);
+    // The page stays down, clear of the spinner.
+    expect(animate.mock.contexts).toEqual([screen.getByTestId("page")]);
+    expect(animate).toHaveBeenCalledWith({ translate: ["0 0", "0 60px"] }, expect.anything());
 
     // One refresh at a time.
     nativeNavigation.pull = null;
     await pull("In the page");
     expect(nativeNavigation.pull).toBeNull();
 
-    await act(async () => finish());
-    expect(nativeNavigation.isSpinning).toBe(false);
+    expect(gap.reverse).not.toHaveBeenCalled();
+    finish();
+    await waitFor(() => expect(nativeNavigation.isSpinning).toBe(false));
+    expect(gap.reverse).toHaveBeenCalledOnce();
     await touch("In the page");
     expect(nativeNavigation.pull).not.toBeNull();
   });
@@ -92,8 +104,8 @@ describe("pull to refresh in the iOS app", () => {
     render(<MobileNavigationContainer />);
     await touch("In the page");
     nativeNavigation.releasePull();
-    await act(async () => {});
-    expect(nativeNavigation.isSpinning).toBe(false);
+    await waitFor(() => expect(nativeNavigation.isSpinning).toBe(false));
+    expect(gap.reverse).toHaveBeenCalledOnce();
     error.mockRestore();
   });
 
@@ -126,7 +138,7 @@ describe("pull to refresh in the iOS app", () => {
     page.scrollTop = 10;
     await pull("In the page");
     page.scrollTop = 0;
-    mocks.pathname = "/settings/general";
+    mocks.location = { pathname: "/settings/general", key: "2" };
     rerender(<MobileNavigationContainer />);
     await pull("In the page");
     expect(nativeNavigation.pull).toBeNull();
@@ -144,8 +156,23 @@ describe("pull to refresh in the iOS app", () => {
     popup.dataset.slot = "dialog-overlay";
     popup.dataset.open = "";
     document.body.append(popup);
-    await vi.waitFor(() => expect(nativeNavigation.isSpinning).toBe(false));
+    await waitFor(() => expect(nativeNavigation.isSpinning).toBe(false));
+    expect(gap.reverse).toHaveBeenCalledOnce();
     popup.remove();
+  });
+
+  it("takes the spinner off another page that shows during the refresh", async () => {
+    mocks.updatePortfolio.mockReturnValue(new Promise(() => {}));
+    const { rerender } = render(<MobileNavigationContainer />);
+    await touch("In the page");
+    nativeNavigation.releasePull();
+    rerender(<MobileNavigationContainer />);
+    expect(nativeNavigation.isSpinning).toBe(true);
+
+    mocks.location = { pathname: "/activities", key: "2" };
+    rerender(<MobileNavigationContainer />);
+    expect(nativeNavigation.isSpinning).toBe(false);
+    expect(gap.reverse).toHaveBeenCalledOnce();
   });
 });
 
