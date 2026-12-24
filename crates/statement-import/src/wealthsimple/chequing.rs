@@ -26,19 +26,22 @@
 //! - Only **completed** transactions are read. A cancelled one never moved
 //!   money; the next export has the others once they are completed.
 //!
-//! The date is `transaction_date` at `transaction_time`, a wall-clock time.
+//! The date is `transaction_date` alone, as in the card export: the duplicate
+//! check compares UTC days, and an evening `transaction_time` can fall on the
+//! next one, away from the same row imported before by its columns.
 //! `account_number` is the account reference, as names can repeat. The
 //! description is the payee, or the type where the file names no payee.
 //! `payee_email` isn't read: nothing needs it.
 
-use super::{read_date, BONUS, DECIMAL_SEPARATOR, REFUND, THOUSANDS_SEPARATOR};
+use super::{BONUS, DECIMAL_SEPARATOR, REFUND, THOUSANDS_SEPARATOR};
+use crate::dates;
 use crate::js;
 use crate::numbers;
 use crate::symbols::normalize_label;
 use crate::{ActivityKind, Diagnostic, Interpretation, SkipReason, StatementRow, StatementTable};
 
-/// The columns the importer reads, which are in both layouts. Detection needs
-/// all of them.
+/// The columns that identify the export, which are in both layouts. Detection
+/// needs all of them; the importer reads all but `transaction_time`.
 const SIGNATURE: [&str; 10] = [
     "transaction_date",
     "transaction_time",
@@ -146,20 +149,22 @@ pub(super) fn interpret_table(table: &StatementTable<'_>, columns: &Columns) -> 
             });
         }
         let date_text = columns.text(row, "transaction_date").to_string();
-        let payee = columns.optional(row, "payee");
+        let payee = columns.text(row, "payee").to_string();
         interpretation.rows.push(StatementRow {
             source_row,
-            date: read_date(&date_text, columns.text(row, "transaction_time")),
+            date: dates::parse_iso(&date_text),
             date_text,
             kind,
             subtype: subtype.map(str::to_string),
             amount: amount.map(numbers::without_sign),
             currency: columns.optional(row, "currency"),
             account: columns.optional(row, "account_number"),
-            description: payee
-                .clone()
-                .or_else(|| columns.optional(row, "transaction_type")),
-            payee,
+            description: if payee.is_empty() {
+                columns.optional(row, "transaction_type")
+            } else {
+                Some(payee.clone())
+            },
+            payee: Some(payee),
             comment: columns.optional(row, "notes"),
             ..StatementRow::default()
         });
