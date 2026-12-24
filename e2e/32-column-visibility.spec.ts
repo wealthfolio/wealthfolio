@@ -54,6 +54,7 @@ test("Holdings and Transactions restore selected columns in a new browser sessio
     await expect(page.getByRole("columnheader", { name: "Currency", exact: true })).toBeVisible();
     // The panel stays open after a change.
     await page.keyboard.press("Escape");
+    await expect(page.getByRole("dialog", { name: "Columns" })).toHaveCount(0);
     await page.getByRole("button", { name: "Columns", exact: true }).click();
     await page.getByRole("checkbox", { name: hiddenColumn, exact: true }).click();
     await expect(page.getByRole("columnheader", { name: hiddenColumn, exact: true })).toHaveCount(
