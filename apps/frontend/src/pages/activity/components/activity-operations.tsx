@@ -11,6 +11,7 @@ import type { Activity, ActivityDetails } from "@/lib/types";
 import { ActivityType } from "@/lib/constants";
 import { HOVER_SLOT } from "@/lib/hover-slot";
 import { cn } from "@/lib/utils";
+import { PHONE_ROW_MENU_CLASS } from "@/components/phone-list";
 import { ActionPalette, type ActionPaletteGroup } from "@/components/action-palette";
 import { Row } from "@tanstack/react-table";
 import { Fragment, useState } from "react";
@@ -36,6 +37,15 @@ export interface ActivityOperationsProps<TData> {
    */
   touch?: boolean;
   /**
+   * Opens the touch menu from outside, for a phone row that is held; its own
+   * button then shows only on keyboard focus.
+   */
+  menu?: { open: boolean; onOpenChange: (open: boolean) => void };
+  /** Offers the page of the activity's holding. */
+  onViewHolding?: () => void;
+  /** Starts selecting rows, with this one as the first. */
+  onSelect?: () => void;
+  /**
    * Keeps the trigger out of the way until its row is hovered or focused, the
    * way the spending table's rows do. Opt-in: the row must carry `group/row`,
    * and a caller that does not — the data grid — would hide the menu for good.
@@ -53,13 +63,18 @@ export function ActivityOperations<TData>({
   onUnlinkTransfer,
   accountType,
   touch = false,
+  menu,
+  onViewHolding,
+  onSelect,
   hoverReveal = false,
 }: ActivityOperationsProps<TData>) {
   const { t } = useTranslation();
   const activity = activityProp ?? (row?.original as ActivityDetails);
   const [detailSheetOpen, setDetailSheetOpen] = useState(false);
   const [loanSheetOpen, setLoanSheetOpen] = useState(false);
-  const [menuOpen, setMenuOpen] = useState(false);
+  const [ownMenuOpen, setOwnMenuOpen] = useState(false);
+  const menuOpen = menu?.open ?? ownMenuOpen;
+  const setMenuOpen = menu?.onOpenChange ?? setOwnMenuOpen;
   const isTransfer =
     activity.activityType === ActivityType.TRANSFER_IN ||
     activity.activityType === ActivityType.TRANSFER_OUT;
@@ -78,11 +93,23 @@ export function ActivityOperations<TData>({
           label: t("activity:operations.more_details"),
           onClick: () => setDetailSheetOpen(true),
         },
+        ...(onViewHolding
+          ? [
+              {
+                icon: Icons.Holdings,
+                label: t("activity:operations.view_holding"),
+                onClick: onViewHolding,
+              },
+            ]
+          : []),
       ],
     },
     {
       items: [
         { icon: Icons.Pencil, label: t("activity:edit"), onClick: () => onEdit(activity) },
+        ...(onSelect
+          ? [{ icon: Icons.ListChecks, label: t("common:select"), onClick: onSelect }]
+          : []),
         { icon: Icons.Copy, label: t("activity:duplicate"), onClick: () => onDuplicate(activity) },
         ...(canShowTransferActions
           ? activity.sourceGroupId
@@ -141,8 +168,16 @@ export function ActivityOperations<TData>({
     <button
       type="button"
       className={cn(
-        "hover:bg-muted flex items-center justify-center rounded-md transition-colors",
-        touch ? "-me-1 size-11 shrink-0" : hoverReveal ? "h-7 w-7" : "h-8 w-8 border",
+        menu
+          ? PHONE_ROW_MENU_CLASS
+          : "hover:bg-muted flex items-center justify-center rounded-md transition-colors",
+        menu
+          ? undefined
+          : touch
+            ? "-me-1 size-11 shrink-0"
+            : hoverReveal
+              ? "h-7 w-7"
+              : "h-8 w-8 border",
         // Stays put once the menu is open, or it would vanish the moment the
         // pointer moved off the row and onto the menu itself.
         !touch && hoverReveal && cn("data-popup-open:opacity-100", HOVER_SLOT),

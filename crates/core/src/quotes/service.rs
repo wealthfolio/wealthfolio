@@ -10,6 +10,7 @@
 use async_trait::async_trait;
 use chrono::{Duration, NaiveDate, TimeZone, Utc};
 use log::{debug, info, warn};
+use rust_decimal::prelude::{FromPrimitive, ToPrimitive};
 use std::collections::hash_map::Entry;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -114,6 +115,35 @@ fn resolve_effective_quote_currency(asset_quote_ccy: &str, quote_ccy: &str) -> O
     }
 
     Some(asset_quote_ccy.to_string())
+}
+
+/// Puts a provider dividend in `quote_ccy`, the currency the asset is priced
+/// in, when the two are units of one currency: Yahoo pays a London line's
+/// dividends in pence (`GBp`), so an asset priced in `GBP` gets them divided
+/// by 100, and one priced in pence keeps them. A dividend in another currency,
+/// or in none the provider named, is returned unchanged.
+fn dividend_in_quote_currency(mut dividend: DividendEvent, quote_ccy: &str) -> DividendEvent {
+    let Some(from) = dividend.currency.as_deref() else {
+        return dividend;
+    };
+    if quote_ccy.is_empty()
+        || from == quote_ccy
+        || normalize_currency_code(from) != normalize_currency_code(quote_ccy)
+    {
+        return dividend;
+    }
+
+    let factor =
+        |code: &str| get_normalization_rule(code).map_or(rust_decimal::Decimal::ONE, |r| r.factor);
+    let Some(amount) = rust_decimal::Decimal::from_f64(dividend.amount) else {
+        return dividend;
+    };
+    let Some(scaled) = (amount * factor(from) / factor(quote_ccy)).to_f64() else {
+        return dividend;
+    };
+    dividend.amount = scaled;
+    dividend.currency = Some(quote_ccy.to_string());
+    dividend
 }
 
 fn reconcile_quote_currency(quote: &mut Quote, asset: &Asset) {
@@ -2168,7 +2198,8 @@ where
             kind: AssetKind::Investment,
             instrument_type: Some(instrument_type.unwrap_or(InstrumentType::Equity)),
             instrument_exchange_mic: exchange_mic.clone(),
-            quote_ccy: quote_ccy
+            // Dividends are returned in this currency, minor unit included.
+            quote_ccy: normalize_quote_ccy_code(quote_ccy.as_deref())
                 .or_else(|| {
                     exchange_mic
                         .as_deref()
@@ -2181,11 +2212,16 @@ where
             ..Default::default()
         };
 
-        self.client
+        let dividends = self
+            .client
             .read()
             .await
             .fetch_dividends(&temp_asset, start_dt, end_dt)
-            .await
+            .await?;
+        Ok(dividends
+            .into_iter()
+            .map(|dividend| dividend_in_quote_currency(dividend, &temp_asset.quote_ccy))
+            .collect())
     }
 
     // =========================================================================
@@ -5575,6 +5611,61 @@ mod tests {
 
         assert_eq!(reason.code, "NO_DATA");
         assert_eq!(reason.message, "No data available from provider yet");
+    }
+
+    fn dividend(amount: f64, currency: Option<&str>) -> DividendEvent {
+        DividendEvent {
+            amount,
+            date: 1_739_404_800,
+            currency: currency.map(str::to_string),
+        }
+    }
+
+    #[test]
+    fn test_dividend_in_quote_currency_converts_between_units_of_one_currency() {
+        // A London line Yahoo pays in pence, on an asset priced in pounds.
+        let gbp = dividend_in_quote_currency(dividend(7.9967, Some("GBp")), "GBP");
+        assert_eq!(gbp.amount, 0.079967);
+        assert_eq!(gbp.currency.as_deref(), Some("GBP"));
+        assert_eq!(gbp.date, 1_739_404_800);
+
+        let pence = dividend_in_quote_currency(dividend(0.25, Some("GBP")), "GBp");
+        assert_eq!(pence.amount, 25.0);
+        assert_eq!(pence.currency.as_deref(), Some("GBp"));
+
+        let rand = dividend_in_quote_currency(dividend(1250.0, Some("ZAc")), "ZAR");
+        assert_eq!(rand.amount, 12.5);
+        assert_eq!(rand.currency.as_deref(), Some("ZAR"));
+
+        let shekel = dividend_in_quote_currency(dividend(40.0, Some("ILA")), "ILS");
+        assert_eq!(shekel.amount, 0.4);
+
+        let dinar = dividend_in_quote_currency(dividend(15.0, Some("KWF")), "KWD");
+        assert_eq!(dinar.amount, 0.015);
+        assert_eq!(dinar.currency.as_deref(), Some("KWD"));
+    }
+
+    #[test]
+    fn test_dividend_in_quote_currency_keeps_what_it_cannot_convert() {
+        // Already in the asset's unit.
+        let same = dividend_in_quote_currency(dividend(7.9967, Some("GBp")), "GBp");
+        assert_eq!(same.amount, 7.9967);
+        assert_eq!(same.currency.as_deref(), Some("GBp"));
+
+        // GBX and GBp are both pence: relabelled, not scaled.
+        let alias = dividend_in_quote_currency(dividend(7.9967, Some("GBX")), "GBp");
+        assert_eq!(alias.amount, 7.9967);
+        assert_eq!(alias.currency.as_deref(), Some("GBp"));
+
+        // A US dollar dividend on a fund priced in pounds is not pence.
+        let usd = dividend_in_quote_currency(dividend(0.42, Some("USD")), "GBP");
+        assert_eq!(usd.amount, 0.42);
+        assert_eq!(usd.currency.as_deref(), Some("USD"));
+
+        // A provider that names no currency.
+        let unknown = dividend_in_quote_currency(dividend(0.42, None), "GBP");
+        assert_eq!(unknown.amount, 0.42);
+        assert_eq!(unknown.currency, None);
     }
 
     #[test]

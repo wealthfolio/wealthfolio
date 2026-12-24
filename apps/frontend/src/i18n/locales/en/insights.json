@@ -105,6 +105,7 @@
       "net_worth": "Net Worth"
     },
     "category_sheet": {
+      "borrowing_note": "Cash in this account is below zero. If you didn't borrow it, a deposit may be missing.",
       "over_period": "over {{period}}",
       "trend_period": "Trend · {{period}}",
       "items": "Items",

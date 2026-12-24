@@ -187,7 +187,7 @@
     "selectedCount_other": "{{count}} sélectionnées",
     "selectedCount_many": "{{count}} sélectionnées",
     "categorize": "Catégoriser",
-    "categorizeHint": "Sélectionnez des transactions d'un même compartiment de flux de trésorerie non neutre pour les catégoriser",
+    "categorizeHint": "Pour catégoriser, sélectionnez uniquement des dépenses, des revenus ou de l'épargne",
     "tagEvent": "Associer un événement",
     "deselect": "Désélectionner la transaction",
     "select": "Sélectionner la transaction",
@@ -212,7 +212,8 @@
     "deleteConfirmMany_one": "Voulez-vous vraiment supprimer {{count}} transaction ?",
     "deleteConfirmMany_other": "Voulez-vous vraiment supprimer {{count}} transactions ?",
     "deleteConfirmMany_many": "Voulez-vous vraiment supprimer {{count}} transactions ?",
-    "convertToTransfer": "Convertir en virement..."
+    "convertToTransfer": "Convertir en virement...",
+    "approve": "Approuver"
   },
   "cashFlow": {
     "income": "Revenus",
@@ -983,6 +984,17 @@
       "link": "Lier",
       "hint": "Choisissez l'autre compte pour lier les deux côtés, ou laissez-le tel quel.",
       "savesFirst": "Choisir un compte enregistre d'abord cette modification, puis lie les deux côtés."
+    },
+    "review": {
+      "title": "À réviser",
+      "saveClears": "Vérifiez que les détails sont corrects. L'enregistrement la marque comme révisée.",
+      "draft": "Vérifiez que les détails sont corrects. Approuvez-la depuis la liste pour la comptabiliser."
+    },
+    "direction": {
+      "paidFrom": "Argent payé depuis {{account}}",
+      "receivedIn": "Argent reçu sur {{account}}",
+      "cardOwesMore": "Augmente le montant dû sur {{account}}",
+      "cardOwesLess": "Réduit le montant dû sur {{account}}"
     }
   },
   "txTab": {
@@ -1029,7 +1041,13 @@
     "dayCount_other": "{{count}} transactions",
     "dayCount_many": "{{count}} transactions",
     "selectDay": "Sélectionner toutes les transactions du {{date}}",
-    "deselectDay": "Désélectionner toutes les transactions du {{date}}"
+    "deselectDay": "Désélectionner toutes les transactions du {{date}}",
+    "approvedCount_one": "{{count}} transaction approuvée.",
+    "approvedCount_other": "{{count}} transactions approuvées.",
+    "approvedCount_many": "{{count}} transactions approuvées.",
+    "approveFailedCount_one": "Impossible d'approuver {{count}} transaction.",
+    "approveFailedCount_other": "Impossible d'approuver {{count}} transactions.",
+    "approveFailedCount_many": "Impossible d'approuver {{count}} transactions."
   },
   "tabContent": {
     "comparePriorPeriod": "Comparer à la période précédente",
@@ -1514,5 +1532,11 @@
     "howOften": "Fréquence",
     "from": "À partir du {{date}}, jour de cette transaction.",
     "save": "Suivre comme récurrent"
+  },
+  "accountsCard": {
+    "creditCards": "Cartes de crédit",
+    "bankAccounts": "Comptes bancaires",
+    "bankAccount": "Compte bancaire",
+    "inCredit": "Solde créditeur"
   }
 }

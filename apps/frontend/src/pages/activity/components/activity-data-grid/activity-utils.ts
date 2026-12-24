@@ -12,7 +12,7 @@ import { buildAssetResolutionInput, normalizeOptionalString } from "@/lib/asset-
 import { ActivityStatus, ActivityType, SUBTYPES_BY_ACTIVITY_TYPE } from "@/lib/constants";
 import { chargeLinesForCopy } from "@/lib/activity-charges";
 import type { Account } from "@/lib/types";
-import { normalizeDecimalString } from "@/lib/utils";
+import { currentMinute, normalizeDecimalString } from "@/lib/utils";
 import type {
   ActivityCreatePayload,
   ActivityUpdatePayload,
@@ -108,7 +108,10 @@ const isAlwaysCashActivity = (
  * Returns whether a review row has the authoritative cash amount required to
  * approve it. Security transfers are exempt because only their fee moves cash.
  */
-export function hasFinalCashAmountForApproval(transaction: LocalTransaction): boolean {
+export function hasFinalCashAmountForApproval(
+  transaction: Pick<LocalTransaction, "activityType"> &
+    Partial<Pick<LocalTransaction, "amount" | "assetId" | "assetSymbol" | "_amountEdited">>,
+): boolean {
   if (
     !FINAL_CASH_ACTIVITY_TYPES.has(transaction.activityType) ||
     isSecuritiesTransfer(transaction.activityType, transaction.assetSymbol, transaction.assetId)
@@ -116,7 +119,7 @@ export function hasFinalCashAmountForApproval(transaction: LocalTransaction): bo
     return true;
   }
   const amount = normalizeDecimalString(transaction.amount);
-  if (amount === undefined) {
+  if (amount === null) {
     return false;
   }
   const isTrade =
@@ -235,7 +238,8 @@ export function createDraftTransaction(
   return {
     id: generateTempActivityId(),
     activityType: ActivityType.BUY,
-    date: now,
+    // The date cell edits only hours and minutes, so start without seconds.
+    date: currentMinute().toISOString(),
     quantity: null,
     unitPrice: null,
     amount: null,
