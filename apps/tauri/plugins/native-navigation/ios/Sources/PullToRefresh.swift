@@ -4,17 +4,15 @@ import WebKit
 /// Pull to refresh for the web app's pages. The page bounces as any WebKit scroll view
 /// does; this follows the finger, and shows a spinner over the page.
 ///
-/// It only reads the scroll view. A UIRefreshControl would hold the page down while it
-/// spins, but WebKit moves the page back as soon as its content changes, which is what a
-/// refresh does.
+/// It only reads the scroll view. A UIRefreshControl would hold the page down with it while
+/// it spins, but WebKit moves the page back as soon as its content changes, which is what a
+/// refresh does. So the web app holds the page down.
 final class PullToRefresh: NSObject {
   /// How far the page has to be pulled down, in points. The finger travels about twice
   /// as far, as the page resists.
   private static let threshold: CGFloat = 90
-  /// Below this the pull may just be the end of a scroll.
-  private static let deadZone: CGFloat = 20
-  /// A refresh can take no time: the spinner must not be a flash.
-  private static let minimumDuration: TimeInterval = 0.6
+  /// Below this the pull may just be the end of a scroll, and the spinner has no room.
+  private static let deadZone: CGFloat = 40
 
   /// The user let go of a page that was pulled far enough.
   var onRefresh: (() -> Void)?
@@ -26,7 +24,7 @@ final class PullToRefresh: NSObject {
   private weak var scrollView: UIScrollView?
   private var start = CGPoint.zero
   private var isArmed = false
-  private var refreshStart: Date?
+  private var isRefreshing = false
 
   init(host: UIView) {
     self.host = host
@@ -37,7 +35,7 @@ final class PullToRefresh: NSObject {
   /// is at its top. False if no scroll view is there to follow.
   func follow(touchAt point: CGPoint, in webview: WKWebView, args: FollowPullArgs) -> Bool {
     // One refresh at a time.
-    if refreshStart != nil { return true }
+    if isRefreshing { return true }
     stopFollowing()
     guard let scrollView = pageScrollView(at: point, in: webview) else { return false }
     self.scrollView = scrollView
@@ -53,20 +51,15 @@ final class PullToRefresh: NSObject {
 
   /// Ends the refresh.
   func finish() {
-    guard let refreshStart else { return }
-    let remaining = Self.minimumDuration + refreshStart.timeIntervalSinceNow
-    DispatchQueue.main.asyncAfter(deadline: .now() + max(0, remaining)) {
-      // Unless a page load has ended it, and another has begun.
-      guard self.refreshStart == refreshStart else { return }
-      self.refreshStart = nil
-      self.spinner.hide()
-    }
+    guard isRefreshing else { return }
+    isRefreshing = false
+    spinner.hide()
   }
 
   /// Back to the start, for another page load.
   func reset() {
     stopFollowing()
-    refreshStart = nil
+    isRefreshing = false
     spinner.hide()
   }
 
@@ -125,7 +118,7 @@ final class PullToRefresh: NSObject {
   }
 
   private func refresh() {
-    refreshStart = Date()
+    isRefreshing = true
     spinner.spin()
     onRefresh?()
   }
@@ -139,60 +132,69 @@ final class PullToRefresh: NSObject {
   }
 }
 
-/// A spinner in a small disc, which grows and turns with the pull. Touches go through it.
-private final class RefreshSpinner: UIVisualEffectView {
-  private static let diameter: CGFloat = 40
-  private let indicator = UIActivityIndicatorView(style: .medium)
-  private var topConstraint: NSLayoutConstraint?
+/// The spinner of a UIRefreshControl: its spokes appear one by one with the pull, and then
+/// it spins. Touches go through it.
+private final class RefreshSpinner: UIActivityIndicatorView {
+  private static let spokes: CGFloat = 8
+  /// The height of the space that the web app keeps open during a refresh.
+  private static let gap: CGFloat = 60
+  private let shownSpokes = CAShapeLayer()
+  private var centerConstraint: NSLayoutConstraint?
 
   init() {
-    if #available(iOS 26, *) {
-      super.init(effect: UIGlassEffect(style: .regular))
-    } else {
-      super.init(effect: UIBlurEffect(style: .systemThickMaterial))
-    }
+    super.init(frame: .zero)
+    style = .medium
+    hidesWhenStopped = false
     isHidden = true
     isUserInteractionEnabled = false
     isAccessibilityElement = true
-    clipsToBounds = true
-    layer.cornerRadius = Self.diameter / 2
-    indicator.hidesWhenStopped = false
-    indicator.translatesAutoresizingMaskIntoConstraints = false
     translatesAutoresizingMaskIntoConstraints = false
-    contentView.addSubview(indicator)
-    NSLayoutConstraint.activate([
-      widthAnchor.constraint(equalToConstant: Self.diameter),
-      heightAnchor.constraint(equalToConstant: Self.diameter),
-      indicator.centerXAnchor.constraint(equalTo: contentView.centerXAnchor),
-      indicator.centerYAnchor.constraint(equalTo: contentView.centerYAnchor),
-    ])
+    shownSpokes.fillColor = nil
+    shownSpokes.strokeColor = UIColor.black.cgColor
   }
 
-  required init?(coder: NSCoder) { nil }
+  required init(coder: NSCoder) { fatalError("Not made from a storyboard") }
 
-  /// Puts the spinner in the space that a pull opens below `top`.
+  override func layoutSubviews() {
+    super.layoutSubviews()
+    // A pie, drawn as a thick ring, that starts half a spoke before the top one.
+    let start = -CGFloat.pi / 2 - .pi / Self.spokes
+    let radius = bounds.width / 2
+    shownSpokes.frame = bounds
+    shownSpokes.lineWidth = 2 * radius
+    shownSpokes.path =
+      UIBezierPath(
+        arcCenter: CGPoint(x: bounds.midX, y: bounds.midY), radius: radius,
+        startAngle: start, endAngle: start + 2 * .pi, clockwise: true
+      ).cgPath
+  }
+
+  /// Puts the spinner in the middle of the space that a pull opens below `top`.
   func place(in host: UIView, top: CGFloat) {
     if superview !== host {
       host.addSubview(self)
-      topConstraint = topAnchor.constraint(equalTo: host.topAnchor)
-      topConstraint?.isActive = true
+      centerConstraint = centerYAnchor.constraint(equalTo: host.topAnchor)
+      centerConstraint?.isActive = true
       centerXAnchor.constraint(equalTo: host.centerXAnchor).isActive = true
     }
-    topConstraint?.constant = top + 8
+    centerConstraint?.constant = top + Self.gap / 2
   }
 
   func show(progress: CGFloat) {
     layer.removeAllAnimations()
+    alpha = 1
+    transform = .identity
     isHidden = progress == 0
-    alpha = progress
-    let scale = 0.5 + progress / 2
-    transform = CGAffineTransform(scaleX: scale, y: scale)
-    indicator.transform = CGAffineTransform(rotationAngle: progress * .pi)
+    layer.mask = shownSpokes
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    shownSpokes.strokeEnd = (progress * Self.spokes).rounded(.down) / Self.spokes
+    CATransaction.commit()
   }
 
   func spin() {
-    show(progress: 1)
-    indicator.startAnimating()
+    layer.mask = nil
+    startAnimating()
     UIAccessibility.post(notification: .announcement, argument: accessibilityLabel)
   }
 
@@ -205,7 +207,7 @@ private final class RefreshSpinner: UIVisualEffectView {
       // Not if another pull has shown it since.
       guard finished else { return }
       self.isHidden = true
-      self.indicator.stopAnimating()
+      self.stopAnimating()
     }
   }
 }

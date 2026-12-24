@@ -1,9 +1,9 @@
-import { finishNativeRefresh, syncTriggerCycle, updatePortfolio } from "@/adapters";
+import { syncTriggerCycle, updatePortfolio } from "@/adapters";
 import { usePlatform } from "@/hooks/use-platform";
 import { usePullToRefresh } from "@/hooks/use-pull-to-refresh";
 import { useQueryClient } from "@tanstack/react-query";
 import { Icons, Spinner } from "@wealthfolio/ui";
-import { useCallback, useEffect } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useLocation } from "react-router-dom";
 import { MobileStackOutlet } from "./mobile-stack/mobile-stack-outlet";
@@ -34,7 +34,7 @@ export function MobileNavigationContainer() {
       <MobileStackOutlet
         scrollProps={isIOS && isTauri ? nativePull.handlers : pullToRefreshHandlers}
       />
-      {nativePull.isRefreshing && <NativeSpinnerUnderPopups />}
+      {nativePull.isRefreshing && <NativeSpinnerGuard onCovered={nativePull.hideSpinner} />}
 
       {/* Pull progress indicator: shows during pull before activation */}
       {!isRefreshing && ptr.isPulling && !ptr.isActivated && (
@@ -65,13 +65,16 @@ export function MobileNavigationContainer() {
 }
 
 /**
- * Takes the native spinner away once a popup opens during a refresh: it is above the whole
- * web view, so it would cover the popup. The refresh goes on.
+ * Takes the native spinner away once a popup opens or another page shows during a refresh:
+ * it is above the whole web view, so it would cover them. The refresh goes on.
  */
-function NativeSpinnerUnderPopups() {
+function NativeSpinnerGuard({ onCovered }: { onCovered: () => void }) {
   const isPopupOpen = useIsPopupOpen();
+  const { key } = useLocation();
+  const [refreshedKey] = useState(key);
+  const isCovered = isPopupOpen || key !== refreshedKey;
   useEffect(() => {
-    if (isPopupOpen) finishNativeRefresh().catch(() => undefined);
-  }, [isPopupOpen]);
+    if (isCovered) onCovered();
+  }, [isCovered, onCovered]);
   return null;
 }
