@@ -13,7 +13,8 @@ import { Label } from "@wealthfolio/ui/components/ui/label";
 import { RadioGroup, RadioGroupItem } from "@wealthfolio/ui/components/ui/radio-group";
 import { useEffect, useMemo, useRef } from "react";
 import { useTranslation } from "react-i18next";
-import { FormProvider, useForm, type Resolver } from "react-hook-form";
+import { useForm, type Resolver } from "react-hook-form";
+import { ActivityFormProvider } from "./fields/activity-form-provider";
 import { z } from "zod";
 import type { TFunction } from "i18next";
 import { useActivityCurrency } from "../../hooks/use-activity-currency";
@@ -334,7 +335,7 @@ export function InterestForm({
   });
 
   return (
-    <FormProvider {...form}>
+    <ActivityFormProvider {...form}>
       <form onSubmit={handleSubmit} className="space-y-4">
         <FormSection title={t("activity:form.section_asset_account")}>
           {/* Optional Symbol (e.g., for bond interest) */}
@@ -497,6 +498,6 @@ export function InterestForm({
           </Button>
         </div>
       </form>
-    </FormProvider>
+    </ActivityFormProvider>
   );
 }

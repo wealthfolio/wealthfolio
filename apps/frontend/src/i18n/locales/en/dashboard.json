@@ -36,7 +36,10 @@
     "show_icons": "Show logos and icons",
     "reorder": "Reorder accounts…",
     "reorder_title": "Reorder accounts",
-    "reorder_description": "Drag accounts into place, or use the arrows. A group takes the place of its first account."
+    "reorder_description": "Drag accounts into place, or use the arrows.",
+    "reorder_groups": "Reorder groups…",
+    "reorder_groups_title": "Reorder groups",
+    "reorder_groups_description": "Drag groups into place, or use the arrows."
   },
   "saving_goals": "Saving Goals",
   "could_not_load_goals": "Could not load saving goals data.",

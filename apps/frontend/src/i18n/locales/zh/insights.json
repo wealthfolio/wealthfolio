@@ -104,6 +104,7 @@
       "net_worth": "净资产"
     },
     "category_sheet": {
+      "borrowing_note": "此账户的现金低于零。如果不是借入的资金，可能缺少一笔存入记录。",
       "over_period": "在 {{period}} 内",
       "trend_period": "趋势 · {{period}}",
       "items": "项目",

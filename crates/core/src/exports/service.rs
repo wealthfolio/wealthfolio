@@ -31,7 +31,7 @@ use crate::portfolio::holdings::{HoldingListItem, HoldingsServiceTrait};
 use crate::portfolio::income::IncomeServiceTrait;
 use crate::portfolio::net_worth::{
     AssetCategory, NetWorthHistoryPoint, NetWorthService, NetWorthServiceTrait,
-    CREDIT_CARD_KEY_PREFIX,
+    BORROWING_KEY_PREFIX, CREDIT_CARD_KEY_PREFIX,
 };
 use crate::portfolio::snapshot::SnapshotServiceTrait;
 use crate::portfolio::valuation::{DailyAccountValuation, ValuationServiceTrait};

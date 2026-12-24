@@ -3,7 +3,12 @@ import type { Account } from "@/lib/types";
 import { describe, expect, it, vi } from "vitest";
 import { AccountOrderDialog } from "./account-order-dialog";
 
-vi.mock("@/adapters", () => ({ getEntityImage: vi.fn().mockResolvedValue(null) }));
+vi.mock("@/adapters", () => ({
+  getEntityImage: vi.fn().mockResolvedValue(null),
+  isWeb: true,
+  isTauri: false,
+  isDesktop: false,
+}));
 vi.mock("react-i18next", async (importOriginal) => ({
   ...(await importOriginal<typeof import("react-i18next")>()),
   useTranslation: () => ({

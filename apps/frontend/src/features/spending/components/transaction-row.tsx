@@ -17,6 +17,7 @@ import {
 } from "@wealthfolio/ui";
 
 import {
+  amountColorClass,
   getTransactionDisplay,
   hasPayee,
   textsBesidePayee,
@@ -28,11 +29,7 @@ import { ActivityPayeeButton } from "./payee-picker";
 import { QuickCategorizePopover } from "./quick-categorize-popover";
 import { QuickEventPopover } from "./quick-event-popover";
 import { TransactionRowActions } from "./transaction-row-actions";
-import {
-  NEEDS_REVIEW_ROW_CLASS,
-  NeedsReviewIcon,
-  NeedsReviewStripe,
-} from "@/components/needs-review";
+import { NEEDS_REVIEW_ROW_CLASS, NeedsReviewIcon } from "@/components/needs-review";
 
 interface TransactionRowProps {
   row: TransactionRowVM;
@@ -62,6 +59,8 @@ interface TransactionRowProps {
   onUnlinkTransfer?: (row: TransactionRowVM) => void;
   /** Count a withdrawal as a loan payment, or stop counting it. */
   onLoanPayment?: (row: TransactionRowVM) => void;
+  /** Clear a row's needs-review flag without opening the form. */
+  onApprove?: (row: TransactionRowVM) => void;
   /**
    * Virtualizer wiring: it measures the rendered row through the ref and
    * identifies it by `data-index`. Both are unset when the list renders
@@ -98,6 +97,7 @@ function TransactionRowImpl({
   onLinkTransfer,
   onUnlinkTransfer,
   onLoanPayment,
+  onApprove,
 }: TransactionRowProps) {
   const { formatTime } = useDateFormatting();
 
@@ -105,10 +105,8 @@ function TransactionRowImpl({
   const a = row.activity;
   const payee = hasPayee(a) ? a.payee : null;
   const texts = textsBesidePayee(a, payee, showBankDescription);
-  const { isOutflow, isIncome, isSaving, isNeutral, sign, safeAmount } = getTransactionDisplay(
-    a,
-    account?.accountType,
-  );
+  const display = getTransactionDisplay(a, account?.accountType);
+  const { isIncome, isSaving, isNeutral, sign, safeAmount } = display;
   const accountName = account?.name ?? a.accountId;
   const rowAriaLabel = isSelected
     ? t("spending:transactions.deselect")
@@ -127,8 +125,7 @@ function TransactionRowImpl({
       className={cn("group/row cursor-pointer", row.needsReview && NEEDS_REVIEW_ROW_CLASS)}
       onClick={(e) => isRowBodyClick(e) && onEdit(row)}
     >
-      <TableCell className="relative w-10 px-3 py-2" data-row-click-ignore>
-        {row.needsReview && <NeedsReviewStripe />}
+      <TableCell className="w-10 px-3 py-2" data-row-click-ignore>
         <Checkbox
           checked={isSelected}
           onCheckedChange={() => onToggleSelect(a.id)}
@@ -281,17 +278,18 @@ function TransactionRowImpl({
       <TableCell
         className={cn(
           "w-28 whitespace-nowrap px-3 py-2 text-end text-sm font-medium tabular-nums",
-          isSaving
-            ? "text-[#6B8E54]"
-            : isOutflow
-              ? "text-destructive"
-              : isNeutral
-                ? "text-muted-foreground"
-                : "text-success",
+          amountColorClass(display),
         )}
       >
-        {sign}
-        <PrivacyAmount value={Math.abs(safeAmount)} currency={a.currency} />
+        {/* In a right-to-left page the sign stays in front of its amount. */}
+        <bdi>
+          {sign}
+          {safeAmount === null ? (
+            "—"
+          ) : (
+            <PrivacyAmount value={Math.abs(safeAmount)} currency={a.currency} />
+          )}
+        </bdi>
       </TableCell>
       {showBalance && (
         <TableCell className="text-muted-foreground hidden w-28 px-3 py-2 text-end text-sm whitespace-nowrap tabular-nums sm:table-cell">
@@ -312,6 +310,7 @@ function TransactionRowImpl({
           onLinkTransfer={onLinkTransfer}
           onUnlinkTransfer={onUnlinkTransfer}
           onLoanPayment={onLoanPayment}
+          onApprove={onApprove}
         />
       </TableCell>
     </TableRow>

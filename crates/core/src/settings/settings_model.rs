@@ -10,6 +10,11 @@ pub const INSIGHTS_OVERVIEW_LAYOUT_KEY: &str = "insights_overview_layout";
 /// paired devices; an id one of them does not know stays in the list. Accounts it
 /// does not list come last.
 pub const ACCOUNT_ORDER_KEY: &str = "account_order";
+/// The user's own order of account groups, as a JSON list of group keys: `grp:<group
+/// name>` for an account group, `inst:<institution id>` for an institution and
+/// `type:<account type>` for Spending's account types. Synced like
+/// [`ACCOUNT_ORDER_KEY`]; groups it does not list come last.
+pub const ACCOUNT_GROUP_ORDER_KEY: &str = "account_group_order";
 pub const CURRENCY_FORMATTING_REGIONS_KEY: &str = "currency_formatting_regions";
 /// Selected theme (palette and shape). Device-local: sync shares only the keys it
 /// lists. The frontend owns the theme list and shows the default theme for an ID
@@ -89,6 +94,9 @@ pub struct Settings {
     /// See [`ACCOUNT_ORDER_KEY`]; empty until the user orders their accounts.
     #[serde(default)]
     pub account_order: Vec<String>,
+    /// See [`ACCOUNT_GROUP_ORDER_KEY`]; empty until the user orders their groups.
+    #[serde(default)]
+    pub account_group_order: Vec<String>,
 }
 
 fn default_theme_id() -> String {
@@ -121,6 +129,7 @@ impl Default for Settings {
             risk_free_rate_percent: None,
             insights_overview_layout: None,
             account_order: Vec::new(),
+            account_group_order: Vec::new(),
         }
     }
 }
@@ -149,6 +158,8 @@ pub struct SettingsUpdate {
     pub insights_overview_layout: Option<serde_json::Map<String, serde_json::Value>>,
     /// Replaces the whole order.
     pub account_order: Option<Vec<String>>,
+    /// Replaces the whole order.
+    pub account_group_order: Option<Vec<String>>,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone)]

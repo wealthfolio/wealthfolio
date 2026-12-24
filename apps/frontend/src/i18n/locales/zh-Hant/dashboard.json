@@ -36,7 +36,10 @@
     "show_icons": "顯示 Logo 與圖示",
     "reorder": "調整帳戶順序…",
     "reorder_title": "調整帳戶順序",
-    "reorder_description": "將帳戶拖曳到所需位置，或使用箭頭。群組會顯示在其第一個帳戶的位置。"
+    "reorder_description": "將帳戶拖曳到所需位置，或使用箭頭。",
+    "reorder_groups": "調整群組順序…",
+    "reorder_groups_title": "調整群組順序",
+    "reorder_groups_description": "將群組拖曳到所需位置，或使用箭頭。"
   },
   "saving_goals": "儲蓄目標",
   "could_not_load_goals": "無法載入儲蓄目標資料。",

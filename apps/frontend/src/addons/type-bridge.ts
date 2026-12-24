@@ -256,7 +256,7 @@ export interface InternalHostAPI {
       startDate?: string;
       endDate?: string;
     },
-  ): Promise<{ amount: number; date: number }[]>;
+  ): Promise<{ amount: number; date: number; currency?: string }[]>;
   syncHistoryQuotes(): Promise<void>;
   getAssetProfile(assetId: string): Promise<Asset>;
   updateAssetProfile(payload: UpdateAssetProfile): Promise<Asset>;
@@ -538,9 +538,11 @@ export function createSDKHostAPIBridge(
   });
   const importRows = addonImportRows(addonId || "unknown-addon");
 
-  // Account ids need the accounts permission, so the settings one leaves them out.
+  // Account ids and group names need the accounts permission, so the settings one
+  // leaves the orders out.
   const withoutAccountOrder = <T extends Partial<Settings>>({
     accountOrder: _accountOrder,
+    accountGroupOrder: _accountGroupOrder,
     ...settings
   }: T) => settings;
 

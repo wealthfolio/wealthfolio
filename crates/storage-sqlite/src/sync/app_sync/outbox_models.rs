@@ -28,7 +28,7 @@ use crate::taxonomies::AssetTaxonomyAssignmentDB;
 use uuid::Uuid;
 use wealthfolio_core::portfolio::snapshot::SnapshotSource;
 use wealthfolio_core::settings::{
-    ACCOUNT_ORDER_KEY, GAIN_COLORS_KEY, INSIGHTS_OVERVIEW_LAYOUT_KEY,
+    ACCOUNT_GROUP_ORDER_KEY, ACCOUNT_ORDER_KEY, GAIN_COLORS_KEY, INSIGHTS_OVERVIEW_LAYOUT_KEY,
 };
 use wealthfolio_core::sync::SyncEntity;
 use wealthfolio_core::sync::SyncOperation;
@@ -312,6 +312,7 @@ pub(crate) fn is_syncable_app_preference_key(key: &str) -> bool {
         INSIGHTS_OVERVIEW_LAYOUT_KEY,
         GAIN_COLORS_KEY,
         ACCOUNT_ORDER_KEY,
+        ACCOUNT_GROUP_ORDER_KEY,
     ]
     .contains(&key)
 }

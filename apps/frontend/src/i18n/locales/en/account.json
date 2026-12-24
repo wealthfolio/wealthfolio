@@ -165,5 +165,9 @@
     "mwr_hover_hint": " Hover the value to see cumulative MWR."
   },
   "more_count_one": "+{{count}} more",
-  "more_count_other": "+{{count}} more"
+  "more_count_other": "+{{count}} more",
+  "liability_overview": {
+    "owed": "Amount owed",
+    "change_in_period": "over this period"
+  }
 }
