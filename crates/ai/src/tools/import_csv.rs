@@ -1158,8 +1158,8 @@ impl<E: AiEnvironment + 'static> Tool for ImportCsvTool<E> {
                 You do NOT need to parse or validate the data yourself. \
                 When the result names an `importer`, a built-in importer recognized the broker's export and reads \
                 every column itself: the mapping holds only the account, and there are no columns to map. \
-                When a file names several accounts, map each one in `accountMappings`: rows of an account left out \
-                wait for the user to choose one in the review grid. \
+                When a file names several accounts, map the ones you are sure of in `accountMappings`: the app asks \
+                the user about any account it can't match. \
                 \n\nA large CSV appears in the message as a preview: its first and last lines plus each \
                 column's distinct values. That is enough to build the mapping. Attached CSV files stay available \
                 for the rest of the app session, so to change the mapping or the account, call this tool again \
@@ -1214,7 +1214,7 @@ impl<E: AiEnvironment + 'static> Tool for ImportCsvTool<E> {
                 },
                 "accountMappings": {
                     "type": ["object", "null"],
-                    "description": "Maps CSV account values to app account IDs. Needed when the file names several accounts, even with accountId set; pass null when it names one or none.",
+                    "description": "Maps CSV account values to app account IDs. Use it when the file names several accounts, even with accountId set; pass null when it names one or none.",
                     "additionalProperties": { "type": "string" }
                 },
                 "delimiter": {
