@@ -303,6 +303,24 @@ fn reads_the_direction_of_a_grouped_chequing_amount() {
 }
 
 #[test]
+fn reads_the_direction_of_a_grouped_card_amount() {
+    let header = CREDIT_CARD.lines().next().expect("header");
+    let (headers, mut rows) = table(&format!(
+        "{header}\n2026-03-04,Wealthsimple credit card,Purchase,Completed,Corner Grocer,AMOUNT,CAD,,Groceries,"
+    ));
+    // Set as a cell, since `table` splits on every comma.
+    for cell in rows[0].iter_mut().filter(|cell| *cell == "AMOUNT") {
+        *cell = "-1,000.00".to_string();
+    }
+    let result = WealthsimpleImporter.interpret(&StatementInput::Table(StatementTable {
+        headers: &headers,
+        rows: &rows,
+    }));
+    assert_eq!(kinds(&result), vec![Some(ActivityKind::Withdrawal)]);
+    assert_eq!(result.rows[0].amount.as_deref(), Some("1000.00"));
+}
+
+#[test]
 fn keeps_a_chequing_row_it_cannot_type_in_review() {
     let header = CHEQUING.lines().next().expect("header");
     let result = interpret(
