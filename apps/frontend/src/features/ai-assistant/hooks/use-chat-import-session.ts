@@ -649,6 +649,9 @@ export function useChatImportSession({
   const mappingRef = useRef(mapping);
   mappingRef.current = mapping;
   const effectiveMappingRef = useRef<ImportMappingData | null>(null);
+  // The profile the current drafts were read with. The rows' accounts can
+  // suggest another one, as when some rows still need an account.
+  const readProfileRef = useRef<ActivityImportProfile | null>(null);
 
   // On mount (once per mapping), bootstrap drafts + preview items.
   const initializedRef = useRef(false);
@@ -839,6 +842,7 @@ export function useChatImportSession({
           }
         }
 
+        readProfileRef.current = importProfile;
         dispatch({
           type: "INIT_OK",
           payload: {
@@ -982,7 +986,8 @@ export function useChatImportSession({
           let nextDrafts: DraftActivity[];
           let shouldClearPreview = false;
 
-          if (nextProfile !== importProfile && current.csvContent) {
+          const readsFileAgain = nextProfile !== readProfileRef.current && !!current.csvContent;
+          if (readsFileAgain) {
             const applied = current.appliedMapping;
             const sourceMapping = effectiveMappingRef.current ?? applied;
             const parseConfig = normalizeParseConfig(
@@ -1068,6 +1073,7 @@ export function useChatImportSession({
           const validated = await checkActivitiesImport({ activities: activitiesToValidate });
           if (run !== revalidateRunRef.current) return;
           const merged = applyBackendValidation(nextDrafts, validated, state.accountTypeById);
+          if (readsFileAgain) readProfileRef.current = nextProfile;
           if (shouldClearPreview) {
             dispatch({ type: "SET_PREVIEW", payload: [] });
           }
@@ -1084,7 +1090,7 @@ export function useChatImportSession({
         }
       })();
     },
-    [importProfile, state.accountTypeById, state.drafts],
+    [state.accountTypeById, state.drafts],
   );
 
   const setFilter = useCallback((filter: ChatImportFilter) => {
