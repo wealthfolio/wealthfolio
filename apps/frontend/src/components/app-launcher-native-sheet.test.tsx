@@ -32,7 +32,7 @@ vi.mock("@/hooks/use-accounts", () => ({
   }),
 }));
 vi.mock("@/hooks/use-holdings", () => ({
-  useHoldings: () => ({
+  useEveryAccountHoldings: () => ({
     holdings: [
       {
         id: "h-1",
