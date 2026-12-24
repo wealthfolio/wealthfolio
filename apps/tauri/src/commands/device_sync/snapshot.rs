@@ -211,6 +211,37 @@ pub async fn generate_snapshot_now_with_anchors(
     let (sqlite_bytes, exported_cursor, exported_generation, exported_max_outbox_rowid) = {
         let sync_runtime = context.device_sync_runtime();
         let _cycle_guard = sync_runtime.lock_cycle_for_snapshot().await;
+        if !context
+            .app_sync_repository()
+            .is_portfolio_sync_enabled()
+            .unwrap_or(false)
+        {
+            return Ok((
+                SyncSnapshotUploadResult {
+                    status: "skipped".to_string(),
+                    snapshot_id: None,
+                    oplog_seq: None,
+                    message: "Portfolio sync is disabled on this device".to_string(),
+                },
+                0,
+            ));
+        }
+        if sync_runtime
+            .snapshot_upload_cancelled
+            .load(Ordering::Relaxed)
+        {
+            emit_snapshot_upload_progress(
+                &context,
+                handle,
+                "cancelled",
+                0,
+                "Snapshot upload cancelled",
+            );
+            return Ok((
+                snapshot_upload_cancelled_result("Snapshot upload cancelled before export"),
+                0,
+            ));
+        }
         context
             .app_sync_repository()
             .validate_snapshot_upload_integrity(sync_tables.clone())
@@ -302,6 +333,21 @@ pub async fn generate_snapshot_now_with_anchors(
     );
 
     let runtime = context.device_sync_runtime();
+    if !context
+        .app_sync_repository()
+        .is_portfolio_sync_enabled()
+        .unwrap_or(false)
+    {
+        return Ok((
+            SyncSnapshotUploadResult {
+                status: "skipped".to_string(),
+                snapshot_id: None,
+                oplog_seq: None,
+                message: "Portfolio sync is disabled on this device".to_string(),
+            },
+            0,
+        ));
+    }
     let upload_result = create_client(&context)?
         .upload_snapshot_with_cancel_flag(
             || async {

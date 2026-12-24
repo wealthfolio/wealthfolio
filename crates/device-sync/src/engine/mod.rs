@@ -21,8 +21,8 @@ pub use ports::{
     SyncTransport, TransportError,
 };
 pub use restore::{
-    RestoreError, RestoreErrorCode, RestoreFile, RestoreOperation, RestorePhase, RestorePorts,
-    RestoreRetry, RestoreSnapshotRef, StartRestore,
+    RestoreApproval, RestoreError, RestoreErrorCode, RestoreFile, RestoreOperation, RestorePhase,
+    RestorePorts, RestoreRetry, RestoreSnapshotRef, StartRestore,
 };
 pub use runtime::{DeviceSyncRuntimeState, DeviceSyncWakeHandle, SyncCycleReportEntry};
 
@@ -695,6 +695,34 @@ where
         .acquire_cycle_lock()
         .await
         .map_err(|e| e.to_string())?;
+    // Re-check consent at the outbound mutation boundary after async token
+    // acquisition and reconciliation so turning Device Sync off mid-cycle
+    // can never push edits queued after opt-out.
+    match ports.is_portfolio_sync_enabled().await {
+        Ok(false) => {
+            return Ok(SyncCycleResult {
+                status: "disabled".to_string(),
+                lock_version: ctx.lock_version,
+                pushed_count: 0,
+                pulled_count: 0,
+                cursor: ctx.local_cursor,
+                needs_bootstrap: false,
+                bootstrap_snapshot_id: None,
+                bootstrap_snapshot_seq: None,
+                dead_letter_count: 0,
+            });
+        }
+        Ok(true) => {}
+        Err(err) => {
+            return ctx
+                .fail(
+                    "state_error",
+                    format!("Failed to read Device Sync consent state: {}", err),
+                    Some(15),
+                )
+                .await;
+        }
+    }
     ctx.local_cursor = ports.get_cursor().await.map_err(|e| e.to_string())?;
     debug!("[DeviceSync] Local cursor: {}", ctx.local_cursor);
     let lock_version = ctx.lock_version;
@@ -1023,6 +1051,20 @@ where
     }
 
     ctx.pushed_count = pushed_count;
+
+    if matches!(ports.is_portfolio_sync_enabled().await, Ok(false)) {
+        return Ok(SyncCycleResult {
+            status: "disabled".to_string(),
+            lock_version,
+            pushed_count,
+            pulled_count: 0,
+            cursor: local_cursor,
+            needs_bootstrap: false,
+            bootstrap_snapshot_id: None,
+            bootstrap_snapshot_seq: None,
+            dead_letter_count: 0,
+        });
+    }
 
     if !ports
         .verify_cycle_lock(lock_version)
@@ -1958,7 +2000,7 @@ mod tests {
     use super::*;
     use async_trait::async_trait;
     use std::collections::VecDeque;
-    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
     use std::sync::Arc;
     use tokio::sync::Mutex;
     use wealthfolio_core::sync::SyncEngineStatus;
@@ -2007,7 +2049,7 @@ mod tests {
         reconcile_delay_ms: u64,
         active_reconcile_count: Arc<AtomicUsize>,
         max_active_reconcile_count: Arc<AtomicUsize>,
-        portfolio_sync_enabled: bool,
+        portfolio_sync_enabled: Arc<AtomicBool>,
     }
 
     impl TestPorts {
@@ -2060,7 +2102,7 @@ mod tests {
                 reconcile_delay_ms: 0,
                 active_reconcile_count: Arc::new(AtomicUsize::new(0)),
                 max_active_reconcile_count: Arc::new(AtomicUsize::new(0)),
-                portfolio_sync_enabled: true,
+                portfolio_sync_enabled: Arc::new(AtomicBool::new(true)),
             }
         }
 
@@ -2273,12 +2315,12 @@ mod tests {
                 unresolved_outgoing: 0,
                 update_needed: false,
                 paused: false,
-                portfolio_sync_enabled: self.portfolio_sync_enabled,
+                portfolio_sync_enabled: self.portfolio_sync_enabled.load(Ordering::SeqCst),
             })
         }
 
         async fn is_portfolio_sync_enabled(&self) -> Result<bool, String> {
-            Ok(self.portfolio_sync_enabled)
+            Ok(self.portfolio_sync_enabled.load(Ordering::SeqCst))
         }
 
         async fn on_pull_complete(
@@ -6387,7 +6429,7 @@ mod tests {
 
     #[tokio::test]
     async fn run_cycle_returns_disabled_without_network_when_portfolio_sync_consent_is_off() {
-        let mut ports = TestPorts::new(
+        let ports = TestPorts::new(
             Some(SyncIdentity {
                 device_id: Some("dev-1".to_string()),
                 root_key: Some(crate::crypto::generate_root_key()),
@@ -6395,7 +6437,7 @@ mod tests {
             }),
             Ok(SyncState::Ready),
         );
-        ports.portfolio_sync_enabled = false;
+        ports.portfolio_sync_enabled.store(false, Ordering::SeqCst);
 
         let result = run_sync_cycle(&ports, false)
             .await
@@ -6405,5 +6447,80 @@ mod tests {
         assert_eq!(result.pulled_count, 0);
         assert!(ports.reconcile_generations.lock().await.is_empty());
         assert!(ports.pushed_events.lock().await.is_empty());
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn manual_cycle_aborts_without_pushing_when_disabled_mid_token_acquisition_and_drain_waits(
+    ) {
+        let token_mutex = Arc::new(Mutex::new(()));
+        let waiting = Arc::new(tokio::sync::Notify::new());
+        let mut ports = TestPorts::new(Some(ready_identity()), Ok(SyncState::Ready));
+        ports.token_lookup_gate = Some((token_mutex.clone(), waiting.clone()));
+        let ports = Arc::new(ports);
+        let runtime = Arc::new(DeviceSyncRuntimeState::new());
+
+        // Pause the manual sync cycle inside async token acquisition.
+        let gate_guard = token_mutex.lock().await;
+        let rt_cycle = Arc::clone(&runtime);
+        let ports_cycle = Arc::clone(&ports);
+        let cycle_handle =
+            tokio::spawn(async move { rt_cycle.run_cycle(&*ports_cycle, false).await });
+
+        tokio::time::timeout(Duration::from_secs(2), waiting.notified())
+            .await
+            .expect("manual cycle reached token lookup");
+
+        // User disables Device Sync and edits local data while the cycle is paused.
+        ports.portfolio_sync_enabled.store(false, Ordering::SeqCst);
+        ports
+            .pending_outbox
+            .lock()
+            .await
+            .push(wealthfolio_core::sync::SyncOutboxEvent {
+                event_id: "019cb093-06a8-7534-8677-546317b19999".to_string(),
+                entity: SyncEntity::Goal,
+                entity_id: "goal-after-opt-out".to_string(),
+                op: SyncOperation::Create,
+                payload: r#"{"id":"goal-after-opt-out"}"#.to_string(),
+                payload_key_version: 1,
+                client_timestamp: "2026-12-24T00:00:00.000Z".to_string(),
+                sent: false,
+                retry_count: 0,
+                next_retry_at: None,
+                status: wealthfolio_core::sync::SyncOutboxStatus::Pending,
+                last_error: None,
+                last_error_code: None,
+                created_at: "2026-12-24T00:00:00.000Z".to_string(),
+            });
+
+        // Opt-out teardown must wait for the in-flight manual cycle to drain.
+        let rt_drain = Arc::clone(&runtime);
+        let drain_handle = tokio::spawn(async move {
+            rt_drain.stop_replication_and_drain().await;
+        });
+        tokio::time::sleep(Duration::from_millis(30)).await;
+        assert!(
+            !drain_handle.is_finished(),
+            "stop_replication_and_drain must wait while manual cycle holds cycle_mutex"
+        );
+
+        // Release token acquisition; cycle must observe opt-out before pushing.
+        drop(gate_guard);
+        let result = tokio::time::timeout(Duration::from_secs(2), cycle_handle)
+            .await
+            .expect("cycle finishes")
+            .unwrap()
+            .expect("cycle returns Ok");
+        tokio::time::timeout(Duration::from_secs(2), drain_handle)
+            .await
+            .expect("drain finishes once cycle exits")
+            .unwrap();
+
+        assert_eq!(result.status, "disabled");
+        assert_eq!(result.pushed_count, 0);
+        assert!(
+            ports.pushed_events.lock().await.is_empty(),
+            "post-opt-out edit must never be pushed by an in-flight manual cycle"
+        );
     }
 }

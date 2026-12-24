@@ -146,7 +146,8 @@ describe("Device setup wizards", () => {
     expect(controller.approve.mutateAsync).toHaveBeenCalledTimes(1);
     expect(controller.approve.mutateAsync).toHaveBeenCalledWith({
       operationId: "op-1",
-      backup: true,
+      approval: { kind: "replace_local", backup: true },
+      expectedRevision: 3,
     });
   });
 
@@ -159,7 +160,8 @@ describe("Device setup wizards", () => {
 
     expect(controller.approve.mutateAsync).toHaveBeenCalledWith({
       operationId: "op-1",
-      backup: false,
+      approval: { kind: "replace_local", backup: false },
+      expectedRevision: 3,
     });
   });
 

@@ -634,8 +634,7 @@ pub async fn set_portfolio_sync_enabled(
         .await
         .map_err(|e| e.to_string())?;
     if !enabled {
-        state.device_sync_runtime.clear_restore().await;
-        ensure_background_engine_stopped(Arc::clone(&state)).await?;
+        state.device_sync_runtime.stop_replication_and_drain().await;
     } else if !state.app_sync_repository.is_sync_paused().unwrap_or(false) {
         let _ = ensure_background_engine_started(Arc::clone(&state)).await;
         state.device_sync_runtime.notify_sync_work_available();
@@ -1036,6 +1035,31 @@ pub async fn generate_snapshot_now_with_anchors(
         .collect::<Vec<_>>();
     let (sqlite_bytes, exported_cursor, exported_generation, exported_max_outbox_rowid) = {
         let _cycle_guard = state.device_sync_runtime.lock_cycle_for_snapshot().await;
+        if !state
+            .app_sync_repository
+            .is_portfolio_sync_enabled()
+            .unwrap_or(false)
+        {
+            return Ok((
+                SyncSnapshotUploadResult {
+                    status: "skipped".to_string(),
+                    snapshot_id: None,
+                    oplog_seq: None,
+                    message: "Portfolio sync is disabled on this device".to_string(),
+                },
+                0,
+            ));
+        }
+        if state
+            .device_sync_runtime
+            .snapshot_upload_cancelled
+            .load(Ordering::Relaxed)
+        {
+            return Ok((
+                snapshot_upload_cancelled_result("Snapshot upload cancelled before export"),
+                0,
+            ));
+        }
         state
             .app_sync_repository
             .validate_snapshot_upload_integrity(sync_tables.clone())
@@ -1106,6 +1130,22 @@ pub async fn generate_snapshot_now_with_anchors(
         base_seq,
         generation: exported_generation.or(expected_generation_override),
     };
+
+    if !state
+        .app_sync_repository
+        .is_portfolio_sync_enabled()
+        .unwrap_or(false)
+    {
+        return Ok((
+            SyncSnapshotUploadResult {
+                status: "skipped".to_string(),
+                snapshot_id: None,
+                oplog_seq: None,
+                message: "Portfolio sync is disabled on this device".to_string(),
+            },
+            0,
+        ));
+    }
 
     let upload_result = create_client(&state)
         .upload_snapshot_with_cancel_flag(
@@ -1484,12 +1524,16 @@ pub fn get_restore(state: &AppState) -> Result<Option<RestoreOperation>, String>
 pub fn approve_restore(
     state: Arc<AppState>,
     operation_id: &str,
-    backup: bool,
+    approval: wealthfolio_device_sync::engine::RestoreApproval,
+    expected_revision: Option<u64>,
 ) -> Result<RestoreOperation, String> {
     ensure_device_sync_enabled()?;
-    state
-        .device_sync_runtime
-        .approve_restore(restore_ports(&state), operation_id, backup)
+    state.device_sync_runtime.approve_restore(
+        restore_ports(&state),
+        operation_id,
+        approval,
+        expected_revision,
+    )
 }
 
 pub fn retry_restore(state: Arc<AppState>, operation_id: &str) -> Result<RestoreOperation, String> {
@@ -1520,6 +1564,18 @@ pub async fn begin_pairing_restore(
     let runtime = Arc::clone(&state.device_sync_runtime);
     let _in_flight = runtime.begin_pairing_in_flight(&handle_id, false)?;
 
+    // Tear down any active replication, disable Device Sync consent, and
+    // invalidate obsolete bootstrap state BEFORE writing new credentials or
+    // calling Cloud confirmation so a lost response cannot leave stale
+    // replication running under the new key epoch.
+    state
+        .app_sync_repository
+        .prepare_local_state_for_re_pair()
+        .await
+        .map_err(|e| format!("Failed preparing local sync state for pairing: {e}"))?;
+    clear_min_snapshot_created_at_from_store(&state);
+    runtime.stop_replication_and_drain().await;
+
     let token = crate::api::connect::mint_access_token(&state)
         .await
         .map_err(|e| e.to_string())?;
@@ -1542,10 +1598,8 @@ pub async fn begin_pairing_restore(
         ));
     }
 
-    // Stop any previously running replication worker (e.g. STALE re-pairing) and
-    // explicitly invalidate obsolete bootstrap state while preserving local data;
+    // Record the new trusted device config awaiting bootstrap while preserving local data;
     // Device Sync stays off until the user opts in.
-    ensure_background_engine_stopped(Arc::clone(&state)).await?;
     state
         .app_sync_repository
         .mark_device_trusted_awaiting_bootstrap(
@@ -1554,16 +1608,6 @@ pub async fn begin_pairing_restore(
         )
         .await
         .map_err(|e| format!("Failed persisting trusted device config after pairing: {e}"))?;
-    clear_min_snapshot_created_at_from_store(&state);
-    let _ = state
-        .app_sync_repository
-        .clear_all_min_snapshot_created_at()
-        .await;
-    state
-        .app_sync_repository
-        .set_portfolio_sync_enabled(false)
-        .await
-        .map_err(|e| format!("Failed saving Device Sync preference: {e}"))?;
     let _ = share_backup_access(&state).await;
     runtime.finish_pairing_handle(&handle_id);
     Ok(None)

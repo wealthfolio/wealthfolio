@@ -3641,6 +3641,27 @@ impl AppSyncRepository {
             .await
     }
 
+    /// Atomically disable portfolio replication consent and invalidate obsolete
+    /// bootstrap markers BEFORE mutating credentials during re-pairing so a
+    /// partial network failure mid-confirmation can never leave stale replication
+    /// running under the new credentials. Local financial data and outbox are
+    /// preserved untouched.
+    pub async fn prepare_local_state_for_re_pair(&self) -> Result<()> {
+        self.writer
+            .exec(move |conn| {
+                upsert_device_setting(conn, DEVICE_SYNC_PORTFOLIO_ENABLED_SETTING_KEY, "false")?;
+                diesel::update(sync_device_config::table)
+                    .set((
+                        sync_device_config::last_bootstrap_at.eq(None::<String>),
+                        sync_device_config::min_snapshot_created_at.eq(None::<String>),
+                    ))
+                    .execute(conn)
+                    .map_err(StorageError::from)?;
+                Ok(())
+            })
+            .await
+    }
+
     /// Mark a device as trusted while explicitly invalidating any obsolete
     /// `last_bootstrap_at` timestamp (e.g. after re-pairing a stale device on a
     /// new key epoch) without touching local financial data.
@@ -15198,6 +15219,21 @@ mod tests {
         .await
         .expect("bootstrap v1");
         assert!(!repo.needs_bootstrap("dev-stale").expect("bootstrapped"));
+
+        // Pre-credential re-pair teardown must atomically disable consent and
+        // invalidate obsolete bootstrap markers BEFORE any Cloud confirmation.
+        repo.prepare_local_state_for_re_pair()
+            .await
+            .expect("prepare for re-pair");
+        assert!(
+            !repo.is_portfolio_sync_enabled().expect("consent disabled"),
+            "prepare_local_state_for_re_pair must disable consent before credential mutation"
+        );
+        assert!(
+            repo.needs_bootstrap("dev-stale")
+                .expect("bootstrap invalidated"),
+            "prepare_local_state_for_re_pair must invalidate last_bootstrap_at before credential mutation"
+        );
 
         // Re-pairing the same device on key version 2 must invalidate obsolete bootstrap state.
         repo.mark_device_trusted_awaiting_bootstrap("dev-stale".to_string(), Some(2))

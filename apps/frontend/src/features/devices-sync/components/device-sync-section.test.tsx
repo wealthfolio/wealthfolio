@@ -234,7 +234,7 @@ describe("DeviceSyncSection", () => {
     });
   });
 
-  it("requires confirmation when any other non-revoked device exists", async () => {
+  it("opens trust-only pairing directly without checking portfolio cursor or prompting reinit", async () => {
     const reinitializeSync = {
       mutateAsync: vi.fn().mockResolvedValue(undefined),
       isPending: false,
@@ -247,7 +247,13 @@ describe("DeviceSyncSection", () => {
       syncState: "READY",
       trustedDevices: [{ id: "trusted-1", name: "Laptop", platform: "mac", lastSeenAt: null }],
       device: { trustState: "trusted" },
-      engineStatus: null,
+      engineStatus: {
+        lastCycleStatus: "stale_cursor",
+        bootstrapRequired: false,
+        backgroundRunning: true,
+        paused: false,
+        portfolioSyncEnabled: true,
+      },
       refetch: vi.fn(),
     });
     hookMocks.useDevices.mockReturnValue({
@@ -259,23 +265,17 @@ describe("DeviceSyncSection", () => {
       error: null,
     });
     hookMocks.useSyncActions.mockReturnValue(createActions({ reinitializeSync }));
-    hookMocks.getPairingSourceStatus.mockResolvedValue({
-      status: "restore_required",
-      message: "Restore required",
-      localCursor: 11,
-      serverCursor: 8,
-    });
 
     renderWithQueryClient(<DeviceSyncSection />);
 
     fireEvent.click(screen.getByRole("button", { name: "Connect another device" }));
 
-    await waitFor(() => {
-      expect(hookMocks.getPairingSourceStatus).toHaveBeenCalledTimes(1);
-    });
+    expect(hookMocks.getPairingSourceStatus).not.toHaveBeenCalled();
     expect(reinitializeSync.mutateAsync).not.toHaveBeenCalled();
-    expect(await screen.findByRole("button", { name: "Continue" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Not now" })).toBeInTheDocument();
+    expect(screen.queryByText("Set up sync again from this device?")).not.toBeInTheDocument();
+    expect(
+      await screen.findByRole("button", { name: "Complete pairing stub" }),
+    ).toBeInTheDocument();
   });
   it("routes the recurring check through the runtime and approves its consent once", async () => {
     vi.useFakeTimers();
@@ -306,7 +306,11 @@ describe("DeviceSyncSection", () => {
     fireEvent.click(screen.getByRole("button", { name: "Replace data" }));
     await flushAsyncWork();
     expect(adapterMocks.approveDeviceSyncRestore).toHaveBeenCalledTimes(1);
-    expect(adapterMocks.approveDeviceSyncRestore).toHaveBeenCalledWith("op-1", false);
+    expect(adapterMocks.approveDeviceSyncRestore).toHaveBeenCalledWith(
+      "op-1",
+      { kind: "replace_local", backup: false },
+      1,
+    );
     await flushAsyncWork();
     expect(screen.getByText("Replacing data on this device")).toBeInTheDocument();
 
@@ -347,7 +351,11 @@ describe("DeviceSyncSection", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Back up and replace" }));
 
     await waitFor(() =>
-      expect(adapterMocks.approveDeviceSyncRestore).toHaveBeenCalledWith("op-1", true),
+      expect(adapterMocks.approveDeviceSyncRestore).toHaveBeenCalledWith(
+        "op-1",
+        { kind: "replace_local", backup: true },
+        1,
+      ),
     );
     expect(await screen.findByText("Backing up this profile")).toBeInTheDocument();
   });
@@ -402,19 +410,6 @@ describe("DeviceSyncSection", () => {
     expect(screen.queryByTestId("wizard-step-connect")).not.toBeInTheDocument();
     expect(screen.getByTestId("wizard-step-download")).toHaveAttribute("data-state", "done");
     expect(screen.getByTestId("wizard-step-apply")).toHaveAttribute("aria-current", "step");
-  });
-
-  // Preparing this device is part of the wizard's Connect step, not a separate popup.
-  it("shows a failed preparation on the wizard's Connect step", async () => {
-    hookMocks.useSyncStatus.mockReturnValue(readyStatus());
-    hookMocks.getPairingSourceStatus.mockRejectedValue(new Error("offline"));
-    renderWithQueryClient(<DeviceSyncSection />);
-
-    fireEvent.click(screen.getByRole("button", { name: "Connect another device" }));
-    await flushAsyncWork();
-
-    expect(screen.getByText("We couldn't finish getting this device ready.")).toBeInTheDocument();
-    expect(screen.getByTestId("wizard-step-connect")).toHaveAttribute("data-state", "failed");
   });
 
   // The pairing window stays mounted and shows its own restore, so the section
@@ -708,54 +703,6 @@ describe("DeviceSyncSection", () => {
     expect(
       screen.queryByRole("button", { name: /Reset sync for account/i }),
     ).not.toBeInTheDocument();
-  });
-
-  it("confirms before reinitializing sync when restore_required is hit on the only connected device", async () => {
-    const reinitializeSync = {
-      mutateAsync: vi.fn().mockResolvedValue(undefined),
-      isPending: false,
-      error: null,
-    };
-    hookMocks.useSyncActions.mockReturnValue(createActions({ reinitializeSync }));
-    hookMocks.useSyncStatus.mockReturnValue(
-      readyStatus({
-        engineStatus: {
-          lastCycleStatus: "ok",
-          bootstrapRequired: false,
-          backgroundRunning: true,
-          paused: false,
-        },
-      }),
-    );
-    // Only the current device is connected (zero other connected devices).
-    hookMocks.useDevices.mockReturnValue({
-      data: [
-        {
-          id: "device-current",
-          displayName: "This Mac",
-          platform: "mac",
-          trustState: "trusted",
-          isCurrent: true,
-          lastSeenAt: "2026-12-16T12:00:00Z",
-        },
-      ],
-      isLoading: false,
-      error: null,
-    });
-    hookMocks.getPairingSourceStatus.mockResolvedValue({ status: "restore_required" });
-
-    renderWithQueryClient(<DeviceSyncSection />);
-
-    fireEvent.click(screen.getByRole("button", { name: "Connect another device" }));
-
-    // Must show the confirmation dialog (with backup warning) instead of immediately resetting.
-    expect(await screen.findByText("Set up sync again from this device?")).toBeInTheDocument();
-    expect(reinitializeSync.mutateAsync).not.toHaveBeenCalled();
-
-    fireEvent.click(screen.getByRole("button", { name: "Continue" }));
-    await waitFor(() => {
-      expect(reinitializeSync.mutateAsync).toHaveBeenCalledTimes(1);
-    });
   });
 
   it("refreshes the devices list when issuer pairing completes", async () => {

@@ -62,7 +62,11 @@ export function RestoreOperationView({
     run("Restore approval failed", () =>
       controller.approve.mutateAsync({
         operationId,
-        backup: phase === "awaiting_source_confirmation" ? false : backup,
+        approval:
+          phase === "awaiting_source_confirmation"
+            ? { kind: "upload_local_source" }
+            : { kind: "replace_local", backup },
+        expectedRevision: operation.revision,
       }),
     );
   const retry = () => run("Restore retry failed", () => controller.retry.mutateAsync(operationId));

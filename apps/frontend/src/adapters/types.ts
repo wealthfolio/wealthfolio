@@ -372,6 +372,11 @@ export type BackendRestoreErrorCode =
 /** What retrying a failed restore does; replacement always needs new consent. */
 export type BackendRestoreRetry = "transfer" | "consent" | "new_attempt";
 
+/** Explicit user approval intent for a restore operation. */
+export type BackendRestoreApproval =
+  | { kind: "replace_local"; backup: boolean }
+  | { kind: "upload_local_source" };
+
 /**
  * The profile's single restore operation, owned by the backend runtime.
  * Pairing, recurring sync and manual retries all read and drive this state.

@@ -292,6 +292,21 @@ impl DeviceSyncRuntimeState {
         self.set_realtime_connected(false);
     }
 
+    /// Stop all active portfolio replication work on this runtime:
+    /// cancel in-flight snapshot uploads, clear any active restore operation
+    /// (without touching active pairing handles), stop background tasks, and
+    /// drain any in-flight manual/foreground cycle holding `cycle_mutex`.
+    ///
+    /// Callers must persist `portfolio_sync_enabled = false` before calling this
+    /// so any waiting cycle or upload observes opt-out before sending data.
+    pub async fn stop_replication_and_drain(&self) {
+        self.snapshot_upload_cancelled
+            .store(true, Ordering::Relaxed);
+        self.clear_restore_only().await;
+        self.ensure_background_stopped().await;
+        let _cycle_guard = self.cycle_mutex.lock().await;
+    }
+
     pub async fn is_background_running(&self) -> bool {
         let tasks = self.tasks.lock().await;
         tasks
