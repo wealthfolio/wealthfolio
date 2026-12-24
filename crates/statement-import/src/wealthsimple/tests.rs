@@ -227,11 +227,16 @@ fn reads_the_chequing_export() {
             (ActivityKind::Withdrawal, None, "85.40", "Sample Hydro"),
             (ActivityKind::Withdrawal, None, "20.00", "P 2 P Payment"),
             (ActivityKind::Withdrawal, None, "12.75", "Spend"),
-            (ActivityKind::Credit, Some("REFUND"), "12.75", "Spend"),
+            (
+                ActivityKind::Credit,
+                Some("REIMBURSEMENT"),
+                "12.75",
+                "Spend"
+            ),
             (ActivityKind::Withdrawal, None, "43.00", "Corner ATM"),
             (
                 ActivityKind::Credit,
-                Some("REFUND"),
+                Some("REIMBURSEMENT"),
                 "3.00",
                 "Reimbursement"
             ),
