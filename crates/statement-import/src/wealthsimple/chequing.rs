@@ -123,8 +123,14 @@ pub(super) fn interpret_table(table: &StatementTable<'_>, columns: &Columns) -> 
                 .push(Diagnostic::Skipped { source_row, reason });
             continue;
         }
-        let amount_text = columns.text(row, "amount");
-        let negative = js::number(amount_text).is_some_and(|amount| amount < 0.0);
+        let amount = numbers::parse_signed(
+            Some(columns.text(row, "amount")),
+            DECIMAL_SEPARATOR,
+            THOUSANDS_SEPARATOR,
+        );
+        let negative = amount
+            .as_deref()
+            .is_some_and(|amount| amount.starts_with('-'));
         let label = columns.text(row, "transaction_type");
         let sub_label = columns.text(row, "transaction_sub_type");
         let (kind, subtype) = kind_for(
@@ -147,11 +153,7 @@ pub(super) fn interpret_table(table: &StatementTable<'_>, columns: &Columns) -> 
             date_text,
             kind,
             subtype: subtype.map(str::to_string),
-            amount: numbers::parse_unsigned(
-                Some(amount_text),
-                DECIMAL_SEPARATOR,
-                THOUSANDS_SEPARATOR,
-            ),
+            amount: amount.map(numbers::without_sign),
             currency: columns.optional(row, "currency"),
             account: columns.optional(row, "account_number"),
             description: payee
