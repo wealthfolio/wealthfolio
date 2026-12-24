@@ -2,6 +2,7 @@ import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { DATABASE_STATE_CHANGED } from "../../adapters/tauri/events";
 import { profileErrorCode, profileErrorMessage } from "./error-messages";
 import { clearProfilePreferences } from "@/hooks/use-persistent-state";
+import { useViewportBelow } from "@/hooks/use-platform";
 import { DeleteProfileDialog } from "./delete-profile-dialog";
 import { StartupScreen } from "@/components/startup-screen";
 import { reloadApplication } from "@/lib/reload-application";
@@ -63,6 +64,7 @@ export function ProfileShell({ children }: { children: ReactNode }) {
   const [closeFailed, setCloseFailed] = useState(false);
   const [state, setState] = useState<ProfileState>();
   const [selected, setSelected] = useState<ProfileSummary>();
+  const isCompactEditorFooter = useViewportBelow(640);
   const heading = useRef<HTMLHeadingElement>(null);
   const [password, setPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
@@ -686,6 +688,7 @@ export function ProfileShell({ children }: { children: ReactNode }) {
     );
   }
   const isProfileEditor = !recovery && (mode === "create" || mode === "manage");
+  const hasDockedEditorFooter = isProfileEditor && isCompactEditorFooter;
   const isProfilePicker = !recovery && (mode === "choose" || mode === "unlock");
   const hasNoProfiles = state?.profiles.length === 0;
   const isRecoveryView = Boolean(recovery) || mode === "recover";
@@ -705,10 +708,16 @@ export function ProfileShell({ children }: { children: ReactNode }) {
       className={
         mode === "recover"
           ? "flex flex-col gap-2 pt-2"
-          : "bg-background/95 fixed inset-x-0 bottom-0 z-20 flex justify-center gap-2 border-t px-6 pt-3 pb-[calc(1rem+var(--inset-bottom))] backdrop-blur-md sm:static sm:justify-start sm:border-0 sm:bg-transparent sm:px-0 sm:pt-2 sm:pb-0 sm:backdrop-blur-none"
+          : hasDockedEditorFooter
+            ? "bg-background/95 z-20 flex shrink-0 justify-center gap-2 border-t px-6 pt-3 pb-[calc(1rem+var(--inset-bottom))] backdrop-blur-md"
+            : "flex justify-start gap-2 pt-2"
       }
     >
-      <Button disabled={busy} type="submit">
+      <Button
+        disabled={busy}
+        type="submit"
+        form={hasDockedEditorFooter ? "profile-editor-form" : undefined}
+      >
         {mode === "recover"
           ? busy
             ? t("profiles.resettingPassword")
@@ -846,9 +855,357 @@ export function ProfileShell({ children }: { children: ReactNode }) {
       )}
     </>
   );
+  const shellContent = (
+    <div
+      className={`w-full space-y-6 ${isRecoveryView ? "!max-w-md rounded-3xl border border-white/40 bg-white/40 p-6 text-start shadow-xl shadow-black/5 backdrop-blur-xl sm:p-8 dark:border-white/10 dark:bg-white/5" : isProfileEditor ? "profile-settings-content max-w-2xl text-start" : "max-w-xl text-center"}`}
+    >
+      {isRecoveryView && selected && (
+        <div className="flex items-center gap-3 !overflow-visible">
+          <span className="profile-lock-avatar [--avatar-rim:3px]">
+            <ProfileAvatar id={selected.avatarId} className="size-12 rounded-full" />
+          </span>
+          <span className="text-muted-foreground min-w-0 truncate text-sm">{selected.name}</span>
+        </div>
+      )}
+      <h1
+        ref={heading}
+        tabIndex={-1}
+        className={
+          isProfilePicker && !hasNoProfiles ? "sr-only" : "text-2xl font-semibold outline-none"
+        }
+      >
+        {recovery
+          ? t("profiles.saveRecovery")
+          : mode === "choose" || mode === "unlock"
+            ? hasNoProfiles
+              ? t("profiles.firstProfile")
+              : t("profiles.chooseProfile")
+            : mode === "create"
+              ? t("profiles.createTitle")
+              : mode === "manage"
+                ? t("profiles.yourProfile")
+                : t("profiles.resetTitle")}
+      </h1>
+      {mode === "recover" && !recovery && (
+        <p id="profile-recovery-help" className="text-muted-foreground text-sm leading-relaxed">
+          {t("profiles.recoveryHelp")}
+        </p>
+      )}
+      {!state || state.starting ? (
+        <p>{t("profiles.opening")}</p>
+      ) : authPending ? (
+        <p>{t("profiles.authPending")}</p>
+      ) : recovery ? (
+        <>
+          <p className="text-muted-foreground text-sm leading-relaxed">
+            {t("profiles.recoveryStorage")}
+          </p>
+          <div className="space-y-2">
+            <div className="flex items-start gap-3 rounded-2xl border border-black/5 bg-white/50 p-4 dark:border-white/10 dark:bg-black/15">
+              <code className="min-w-0 flex-1 font-mono text-base leading-7 tracking-wide break-words select-all">
+                {recovery}
+              </code>
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon"
+                className="shrink-0 rounded-full"
+                aria-label={
+                  copiedRecovery === recovery ? t("profiles.codeCopied") : t("profiles.copyCode")
+                }
+                onClick={async () => {
+                  try {
+                    await copyText(recovery);
+                    setCopiedRecovery(recovery);
+                    setError("");
+                  } catch {
+                    setError("PROFILE_COPY_FAILED");
+                  }
+                }}
+              >
+                {copiedRecovery === recovery ? (
+                  <Icons.Check className="size-4" />
+                ) : (
+                  <Icons.Copy className="size-4" />
+                )}
+              </Button>
+            </div>
+            <p role="status" className="text-muted-foreground min-h-4 text-xs">
+              {copiedRecovery === recovery ? t("profiles.copied") : ""}
+            </p>
+          </div>
+          {formError}
+          <p className="text-muted-foreground text-xs leading-relaxed">
+            {t("profiles.recoveryLimit")}
+          </p>
+          <Button
+            className="w-full"
+            disabled={busy}
+            onClick={() => {
+              if (mode === "create" && selected) {
+                void run(() => unlock(selected.id, password));
+              } else {
+                setRecovery(undefined);
+                reloadApplication();
+              }
+            }}
+          >
+            {t("profiles.savedRecovery")}
+          </Button>
+        </>
+      ) : mode === "choose" || mode === "unlock" ? (
+        <>
+          {hasNoProfiles && (
+            <p className="text-muted-foreground mx-auto max-w-sm text-sm leading-relaxed">
+              {t("profiles.emptyHelp")}
+            </p>
+          )}
+          <div
+            className={
+              hasNoProfiles
+                ? "hidden"
+                : "profile-selection-list relative flex flex-wrap justify-center gap-6"
+            }
+          >
+            <AnimatePresence initial={false} mode="popLayout">
+              {state.profiles
+                .filter((profile) => mode !== "unlock" || profile.id === selected?.id)
+                .map((profile) => (
+                  <motion.button
+                    layout={reducedMotion ? false : "position"}
+                    initial={false}
+                    animate={{ opacity: 1 }}
+                    exit={{ opacity: 0 }}
+                    transition={{
+                      duration: reducedMotion ? 0 : PROFILE_SELECTION_MS / 1000,
+                      ease: "easeOut",
+                    }}
+                    key={profile.id}
+                    disabled={busy}
+                    onClick={() => select(profile)}
+                    aria-pressed={selected?.id === profile.id}
+                    className="profile-lock-option focus-visible:outline-ring flex w-28 flex-col items-center gap-4 rounded-2xl p-2 focus-visible:outline focus-visible:outline-2"
+                  >
+                    <span className="profile-lock-avatar">
+                      <ProfileAvatar
+                        id={profile.avatarId}
+                        className="size-20 rounded-full [&_.profile-abstract-sculpture]:scale-90"
+                      />
+                    </span>
+                    <span className="block w-full text-sm font-medium break-words">
+                      {profile.name}
+                    </span>
+                  </motion.button>
+                ))}
+            </AnimatePresence>
+          </div>
+          {mode === "unlock" && selected?.lockEnabled && (
+            <form
+              key={selected.id}
+              onSubmit={submit}
+              className="mx-auto max-w-xs space-y-3"
+              aria-label={t("profiles.unlockLabel", { name: selected.name })}
+            >
+              <Label htmlFor="profile-password" className="sr-only">
+                {t("profiles.password")}
+              </Label>
+              <PasswordInput
+                ref={passwordInput}
+                id="profile-password"
+                aria-invalid={passwordInvalid}
+                aria-describedby={
+                  passwordInvalid
+                    ? "profile-password-error"
+                    : error
+                      ? "profile-form-error"
+                      : undefined
+                }
+                showLabel={t("profiles.showPassword")}
+                hideLabel={t("profiles.hidePassword")}
+                value={password}
+                onChange={(event) => {
+                  setPassword(event.target.value);
+                  setPasswordInvalid(false);
+                  setError("");
+                }}
+                placeholder={t("profiles.enterPassword")}
+                className={`h-11 rounded-full border-white/40 bg-white/30 ps-10 text-center backdrop-blur-md dark:border-white/10 dark:bg-white/5 ${passwordInvalid ? "profile-password-invalid" : ""}`}
+                autoComplete="current-password"
+                autoFocus
+                required
+                disabled={busy}
+              />
+              <Button disabled={busy} type="submit" className="w-full">
+                {t("profiles.unlock")}
+              </Button>
+              {passwordInvalid && (
+                <span
+                  id="profile-password-error"
+                  role="alert"
+                  className="text-destructive block text-sm leading-relaxed"
+                >
+                  {t("profiles.errors.incorrectPassword")}
+                </span>
+              )}
+              {formError}
+              <Button
+                type="button"
+                variant="link"
+                className="text-muted-foreground text-xs"
+                disabled={busy}
+                onClick={() => {
+                  setError("");
+                  setPasswordInvalid(false);
+                  setMode("recover");
+                  setPassword("");
+                  setConfirmPassword("");
+                  setConfirmationInvalid(false);
+                }}
+              >
+                {t("profiles.forgotPassword")}
+              </Button>
+            </form>
+          )}
+          {mode === "unlock" && (
+            <Button
+              variant="ghost"
+              disabled={busy}
+              onClick={() => {
+                setMode("choose");
+                setPassword("");
+                setPasswordInvalid(false);
+                setError("");
+              }}
+            >
+              {t("profiles.back")}
+            </Button>
+          )}
+          <Button
+            variant={hasNoProfiles ? "default" : "ghost"}
+            size={hasNoProfiles ? "lg" : "sm"}
+            className={hasNoProfiles ? "px-8" : "profile-lock-add text-muted-foreground text-xs"}
+            disabled={busy}
+            onClick={beginCreateProfile}
+          >
+            {state?.profiles.length === 0 ? t("profiles.create") : t("profiles.add")}
+          </Button>
+          {!(mode === "unlock" && selected?.lockEnabled) && formError}
+          {state?.pendingDeletions?.map((profile) => (
+            <div key={profile.id} className="space-y-2 text-sm">
+              <p>{t("profiles.incompleteDeletion", { name: profile.name })}</p>
+              <Button
+                variant="outline"
+                disabled={busy}
+                onClick={() => void deleteProfile(profile.name, "", true, profile)}
+              >
+                {t("profiles.retryNamedDeletion", { name: profile.name })}
+              </Button>
+            </div>
+          ))}
+        </>
+      ) : (
+        <form
+          id={isProfileEditor ? "profile-editor-form" : undefined}
+          onSubmit={submit}
+          className={`mx-auto space-y-5 text-start ${isProfileEditor ? "max-w-2xl" : "max-w-sm"}`}
+        >
+          {(mode === "create" || mode === "manage") && (
+            <>
+              <div className="flex items-start gap-5">
+                <span className="profile-lock-avatar shrink-0">
+                  <ProfileAvatar
+                    id={avatar}
+                    className="size-24 rounded-full [&_.profile-abstract-sculpture]:scale-90"
+                  />
+                </span>
+                <div className="max-w-xs min-w-0 flex-1 space-y-2">
+                  <Label htmlFor="profile-name">{t("profiles.name")}</Label>
+                  <Input
+                    id="profile-name"
+                    className="h-11 rounded-full bg-white/30 px-4 backdrop-blur-md dark:bg-white/5"
+                    value={name}
+                    onChange={(e) => setName(e.target.value)}
+                    maxLength={60}
+                    required
+                    autoFocus
+                  />
+                  {(!passwordManagement || removePassword) && (
+                    <Button
+                      type="button"
+                      variant="link"
+                      className="text-muted-foreground h-auto px-0 py-2 text-sm"
+                      disabled={busy}
+                      onClick={() => {
+                        setPasswordManagement(true);
+                        setRemovePassword(false);
+                      }}
+                    >
+                      {t("profiles.enablePassword")}
+                    </Button>
+                  )}
+                  {passwordManagement && (
+                    <div className="space-y-4 pt-2">
+                      {passwordFields}
+                      {!removePassword && (
+                        <Button
+                          type="button"
+                          variant="link"
+                          className="text-muted-foreground h-auto px-0 py-0 text-sm"
+                          disabled={busy}
+                          onClick={() => {
+                            setPassword("");
+                            setConfirmPassword("");
+                            setConfirmationInvalid(false);
+                            if (mode === "manage" && selected?.lockEnabled) {
+                              setRemovePassword(true);
+                            } else {
+                              setPasswordManagement(false);
+                              setProof("");
+                            }
+                          }}
+                        >
+                          {t("profiles.disablePassword")}
+                        </Button>
+                      )}
+                    </div>
+                  )}
+                </div>
+              </div>
+            </>
+          )}
+          {mode === "recover" && passwordFields}
+          {isProfileEditor && <ProfileAvatarPicker value={avatar} onChange={setAvatar} />}
+          {!hasDockedEditorFooter && formActions}
+          {formError}
+          {mode === "manage" && (
+            <section className="border-destructive/25 space-y-2 border-t pt-6">
+              <h2 className="font-medium">{t("profiles.delete")}</h2>
+              <p className="text-muted-foreground text-sm">{t("profiles.deleteHelp")}</p>
+              <Button
+                type="button"
+                variant="destructive"
+                disabled={busy}
+                onClick={() => setDeleteOpen(true)}
+              >
+                {t("profiles.delete")}
+              </Button>
+            </section>
+          )}
+        </form>
+      )}
+      {deleteOpen && selected && (
+        <DeleteProfileDialog
+          error={error}
+          profile={selected}
+          onClose={() => setDeleteOpen(false)}
+          onDelete={(confirmation, proof) => void deleteProfile(confirmation, proof)}
+        />
+      )}
+    </div>
+  );
   return (
     <main
-      className={`bg-background text-foreground relative flex min-h-dvh items-center justify-center px-6 py-16 ${mode === "unlock" && busy ? "profile-centering" : ""} ${isProfilePicker ? "profile-lock-screen pt-24" : isProfileEditor ? "profile-lock-screen profile-settings-screen" : isRecoveryView ? "profile-lock-screen" : ""}`}
+      className={`bg-background text-foreground relative flex min-h-[var(--app-viewport-height)] items-center justify-center px-6 py-16 ${mode === "unlock" && busy ? "profile-centering" : ""} ${isProfilePicker ? "profile-lock-screen pt-24" : isProfileEditor ? "profile-lock-screen profile-settings-screen" : isRecoveryView ? "profile-lock-screen" : ""}`}
       aria-busy={busy}
     >
       <div data-tauri-drag-region className="fixed inset-x-0 top-0 z-50 h-8" />
@@ -866,351 +1223,14 @@ export function ProfileShell({ children }: { children: ReactNode }) {
           </div>
         </div>
       )}
-      <div
-        className={`w-full space-y-6 ${isRecoveryView ? "!max-w-md rounded-3xl border border-white/40 bg-white/40 p-6 text-start shadow-xl shadow-black/5 backdrop-blur-xl sm:p-8 dark:border-white/10 dark:bg-white/5" : isProfileEditor ? "profile-settings-content max-w-2xl text-start" : "max-w-xl text-center"}`}
-      >
-        {isRecoveryView && selected && (
-          <div className="flex items-center gap-3 !overflow-visible">
-            <span className="profile-lock-avatar [--avatar-rim:3px]">
-              <ProfileAvatar id={selected.avatarId} className="size-12 rounded-full" />
-            </span>
-            <span className="text-muted-foreground min-w-0 truncate text-sm">{selected.name}</span>
-          </div>
-        )}
-        <h1
-          ref={heading}
-          tabIndex={-1}
-          className={
-            isProfilePicker && !hasNoProfiles ? "sr-only" : "text-2xl font-semibold outline-none"
-          }
-        >
-          {recovery
-            ? t("profiles.saveRecovery")
-            : mode === "choose" || mode === "unlock"
-              ? hasNoProfiles
-                ? t("profiles.firstProfile")
-                : t("profiles.chooseProfile")
-              : mode === "create"
-                ? t("profiles.createTitle")
-                : mode === "manage"
-                  ? t("profiles.yourProfile")
-                  : t("profiles.resetTitle")}
-        </h1>
-        {mode === "recover" && !recovery && (
-          <p id="profile-recovery-help" className="text-muted-foreground text-sm leading-relaxed">
-            {t("profiles.recoveryHelp")}
-          </p>
-        )}
-        {!state || state.starting ? (
-          <p>{t("profiles.opening")}</p>
-        ) : authPending ? (
-          <p>{t("profiles.authPending")}</p>
-        ) : recovery ? (
-          <>
-            <p className="text-muted-foreground text-sm leading-relaxed">
-              {t("profiles.recoveryStorage")}
-            </p>
-            <div className="space-y-2">
-              <div className="flex items-start gap-3 rounded-2xl border border-black/5 bg-white/50 p-4 dark:border-white/10 dark:bg-black/15">
-                <code className="min-w-0 flex-1 font-mono text-base leading-7 tracking-wide break-words select-all">
-                  {recovery}
-                </code>
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="icon"
-                  className="shrink-0 rounded-full"
-                  aria-label={
-                    copiedRecovery === recovery ? t("profiles.codeCopied") : t("profiles.copyCode")
-                  }
-                  onClick={async () => {
-                    try {
-                      await copyText(recovery);
-                      setCopiedRecovery(recovery);
-                      setError("");
-                    } catch {
-                      setError("PROFILE_COPY_FAILED");
-                    }
-                  }}
-                >
-                  {copiedRecovery === recovery ? (
-                    <Icons.Check className="size-4" />
-                  ) : (
-                    <Icons.Copy className="size-4" />
-                  )}
-                </Button>
-              </div>
-              <p role="status" className="text-muted-foreground min-h-4 text-xs">
-                {copiedRecovery === recovery ? t("profiles.copied") : ""}
-              </p>
-            </div>
-            {formError}
-            <p className="text-muted-foreground text-xs leading-relaxed">
-              {t("profiles.recoveryLimit")}
-            </p>
-            <Button
-              className="w-full"
-              disabled={busy}
-              onClick={() => {
-                if (mode === "create" && selected) {
-                  void run(() => unlock(selected.id, password));
-                } else {
-                  setRecovery(undefined);
-                  reloadApplication();
-                }
-              }}
-            >
-              {t("profiles.savedRecovery")}
-            </Button>
-          </>
-        ) : mode === "choose" || mode === "unlock" ? (
-          <>
-            {hasNoProfiles && (
-              <p className="text-muted-foreground mx-auto max-w-sm text-sm leading-relaxed">
-                {t("profiles.emptyHelp")}
-              </p>
-            )}
-            <div
-              className={
-                hasNoProfiles
-                  ? "hidden"
-                  : "profile-selection-list relative flex flex-wrap justify-center gap-6"
-              }
-            >
-              <AnimatePresence initial={false} mode="popLayout">
-                {state.profiles
-                  .filter((profile) => mode !== "unlock" || profile.id === selected?.id)
-                  .map((profile) => (
-                    <motion.button
-                      layout={reducedMotion ? false : "position"}
-                      initial={false}
-                      animate={{ opacity: 1 }}
-                      exit={{ opacity: 0 }}
-                      transition={{
-                        duration: reducedMotion ? 0 : PROFILE_SELECTION_MS / 1000,
-                        ease: "easeOut",
-                      }}
-                      key={profile.id}
-                      disabled={busy}
-                      onClick={() => select(profile)}
-                      aria-pressed={selected?.id === profile.id}
-                      className="profile-lock-option focus-visible:outline-ring flex w-28 flex-col items-center gap-4 rounded-2xl p-2 focus-visible:outline focus-visible:outline-2"
-                    >
-                      <span className="profile-lock-avatar">
-                        <ProfileAvatar
-                          id={profile.avatarId}
-                          className="size-20 rounded-full [&_.profile-abstract-sculpture]:scale-90"
-                        />
-                      </span>
-                      <span className="block w-full text-sm font-medium break-words">
-                        {profile.name}
-                      </span>
-                    </motion.button>
-                  ))}
-              </AnimatePresence>
-            </div>
-            {mode === "unlock" && selected?.lockEnabled && (
-              <form
-                key={selected.id}
-                onSubmit={submit}
-                className="mx-auto max-w-xs space-y-3"
-                aria-label={t("profiles.unlockLabel", { name: selected.name })}
-              >
-                <Label htmlFor="profile-password" className="sr-only">
-                  {t("profiles.password")}
-                </Label>
-                <PasswordInput
-                  ref={passwordInput}
-                  id="profile-password"
-                  aria-invalid={passwordInvalid}
-                  aria-describedby={
-                    passwordInvalid
-                      ? "profile-password-error"
-                      : error
-                        ? "profile-form-error"
-                        : undefined
-                  }
-                  showLabel={t("profiles.showPassword")}
-                  hideLabel={t("profiles.hidePassword")}
-                  value={password}
-                  onChange={(event) => {
-                    setPassword(event.target.value);
-                    setPasswordInvalid(false);
-                    setError("");
-                  }}
-                  placeholder={t("profiles.enterPassword")}
-                  className={`h-11 rounded-full border-white/40 bg-white/30 ps-10 text-center backdrop-blur-md dark:border-white/10 dark:bg-white/5 ${passwordInvalid ? "profile-password-invalid" : ""}`}
-                  autoComplete="current-password"
-                  autoFocus
-                  required
-                  disabled={busy}
-                />
-                <Button disabled={busy} type="submit" className="w-full">
-                  {t("profiles.unlock")}
-                </Button>
-                {passwordInvalid && (
-                  <span
-                    id="profile-password-error"
-                    role="alert"
-                    className="text-destructive block text-sm leading-relaxed"
-                  >
-                    {t("profiles.errors.incorrectPassword")}
-                  </span>
-                )}
-                {formError}
-                <Button
-                  type="button"
-                  variant="link"
-                  className="text-muted-foreground text-xs"
-                  disabled={busy}
-                  onClick={() => {
-                    setError("");
-                    setPasswordInvalid(false);
-                    setMode("recover");
-                    setPassword("");
-                    setConfirmPassword("");
-                    setConfirmationInvalid(false);
-                  }}
-                >
-                  {t("profiles.forgotPassword")}
-                </Button>
-              </form>
-            )}
-            {mode === "unlock" && (
-              <Button
-                variant="ghost"
-                disabled={busy}
-                onClick={() => {
-                  setMode("choose");
-                  setPassword("");
-                  setPasswordInvalid(false);
-                  setError("");
-                }}
-              >
-                {t("profiles.back")}
-              </Button>
-            )}
-            <Button
-              variant={hasNoProfiles ? "default" : "ghost"}
-              size={hasNoProfiles ? "lg" : "sm"}
-              className={hasNoProfiles ? "px-8" : "profile-lock-add text-muted-foreground text-xs"}
-              disabled={busy}
-              onClick={beginCreateProfile}
-            >
-              {state?.profiles.length === 0 ? t("profiles.create") : t("profiles.add")}
-            </Button>
-            {!(mode === "unlock" && selected?.lockEnabled) && formError}
-            {state?.pendingDeletions?.map((profile) => (
-              <div key={profile.id} className="space-y-2 text-sm">
-                <p>{t("profiles.incompleteDeletion", { name: profile.name })}</p>
-                <Button
-                  variant="outline"
-                  disabled={busy}
-                  onClick={() => void deleteProfile(profile.name, "", true, profile)}
-                >
-                  {t("profiles.retryNamedDeletion", { name: profile.name })}
-                </Button>
-              </div>
-            ))}
-          </>
-        ) : (
-          <form
-            onSubmit={submit}
-            className={`mx-auto space-y-5 text-start ${isProfileEditor ? "max-w-2xl" : "max-w-sm"}`}
-          >
-            {(mode === "create" || mode === "manage") && (
-              <>
-                <div className="flex items-start gap-5">
-                  <span className="profile-lock-avatar shrink-0">
-                    <ProfileAvatar
-                      id={avatar}
-                      className="size-24 rounded-full [&_.profile-abstract-sculpture]:scale-90"
-                    />
-                  </span>
-                  <div className="max-w-xs min-w-0 flex-1 space-y-2">
-                    <Label htmlFor="profile-name">{t("profiles.name")}</Label>
-                    <Input
-                      id="profile-name"
-                      className="h-11 rounded-full bg-white/30 px-4 backdrop-blur-md dark:bg-white/5"
-                      value={name}
-                      onChange={(e) => setName(e.target.value)}
-                      maxLength={60}
-                      required
-                      autoFocus
-                    />
-                    {(!passwordManagement || removePassword) && (
-                      <Button
-                        type="button"
-                        variant="link"
-                        className="text-muted-foreground h-auto px-0 py-2 text-sm"
-                        disabled={busy}
-                        onClick={() => {
-                          setPasswordManagement(true);
-                          setRemovePassword(false);
-                        }}
-                      >
-                        {t("profiles.enablePassword")}
-                      </Button>
-                    )}
-                    {passwordManagement && (
-                      <div className="space-y-4 pt-2">
-                        {passwordFields}
-                        {!removePassword && (
-                          <Button
-                            type="button"
-                            variant="link"
-                            className="text-muted-foreground h-auto px-0 py-0 text-sm"
-                            disabled={busy}
-                            onClick={() => {
-                              setPassword("");
-                              setConfirmPassword("");
-                              setConfirmationInvalid(false);
-                              if (mode === "manage" && selected?.lockEnabled) {
-                                setRemovePassword(true);
-                              } else {
-                                setPasswordManagement(false);
-                                setProof("");
-                              }
-                            }}
-                          >
-                            {t("profiles.disablePassword")}
-                          </Button>
-                        )}
-                      </div>
-                    )}
-                  </div>
-                </div>
-              </>
-            )}
-            {mode === "recover" && passwordFields}
-            {isProfileEditor && <ProfileAvatarPicker value={avatar} onChange={setAvatar} />}
-            {formActions}
-            {formError}
-            {mode === "manage" && (
-              <section className="border-destructive/25 space-y-2 border-t pt-6">
-                <h2 className="font-medium">{t("profiles.delete")}</h2>
-                <p className="text-muted-foreground text-sm">{t("profiles.deleteHelp")}</p>
-                <Button
-                  type="button"
-                  variant="destructive"
-                  disabled={busy}
-                  onClick={() => setDeleteOpen(true)}
-                >
-                  {t("profiles.delete")}
-                </Button>
-              </section>
-            )}
-          </form>
-        )}
-        {deleteOpen && selected && (
-          <DeleteProfileDialog
-            error={error}
-            profile={selected}
-            onClose={() => setDeleteOpen(false)}
-            onDelete={(confirmation, proof) => void deleteProfile(confirmation, proof)}
-          />
-        )}
-      </div>
+      {isProfileEditor ? (
+        <>
+          <div className="profile-settings-scroll">{shellContent}</div>
+          {hasDockedEditorFooter && formActions}
+        </>
+      ) : (
+        shellContent
+      )}
     </main>
   );
 }

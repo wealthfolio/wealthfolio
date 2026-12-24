@@ -38,7 +38,7 @@ export function ProfileStartupRecovery({ error, onStartNew }: ProfileStartupReco
   }
 
   return (
-    <main className="bg-background text-foreground flex min-h-dvh items-center justify-center px-5 py-16">
+    <main className="bg-background text-foreground flex min-h-[var(--app-viewport-height)] items-center justify-center px-5 py-16">
       <div data-tauri-drag-region className="absolute inset-x-0 top-0 h-8" />
       <div className={cn(cardSurfaceClassName, "w-full max-w-lg p-6 sm:p-8")}>
         <header className="space-y-4">
