@@ -161,6 +161,40 @@ describe("pull to refresh in the iOS app", () => {
     popup.remove();
   });
 
+  it("takes the spinner away once the page is scrolled or the phone turned", async () => {
+    mocks.updatePortfolio.mockReturnValue(new Promise(() => {}));
+    for (const move of ["scroll", "turn"]) {
+      gap.reverse.mockReset();
+      const { unmount } = render(<MobileNavigationContainer />);
+      await touch("In the page");
+      nativeNavigation.releasePull();
+      const page = screen.getByTestId("page");
+      // The bounce back to the top.
+      fireEvent.scroll(page);
+      expect(nativeNavigation.isSpinning).toBe(true);
+
+      page.scrollTop = move === "scroll" ? 20 : 0;
+      fireEvent(move === "scroll" ? page : window, new Event(move === "scroll" ? move : "resize"));
+      expect(nativeNavigation.isSpinning).toBe(false);
+      expect(gap.reverse).toHaveBeenCalledOnce();
+      unmount();
+    }
+  });
+
+  it("leaves bars at the bottom of the page in place", async () => {
+    render(<MobileNavigationContainer />);
+    const page = screen.getByTestId("page");
+    page.insertAdjacentHTML(
+      "beforeend",
+      `<div class="sticky" style="position: sticky; top: 0; bottom: auto">Header</div>
+       <div class="sticky" style="position: sticky; bottom: 83px">Next</div>`,
+    );
+    await touch("In the page");
+    nativeNavigation.releasePull();
+    expect(animate.mock.contexts).toEqual([page, screen.getByText("Next")]);
+    expect(animate).toHaveBeenLastCalledWith({ translate: ["0 0", "0 -60px"] }, expect.anything());
+  });
+
   it("takes the spinner off another page that shows during the refresh", async () => {
     mocks.updatePortfolio.mockReturnValue(new Promise(() => {}));
     const { rerender } = render(<MobileNavigationContainer />);

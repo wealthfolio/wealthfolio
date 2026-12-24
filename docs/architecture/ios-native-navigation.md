@@ -103,8 +103,9 @@ down, it refreshes. React runs the refresh and then calls `finish_refresh`.
   A refresh does just that, so the page jumped back and took the spinner along.
 - **The web app holds the page down** during the refresh, with an animation of
   the scroller's `translate`, which WebKit leaves alone. The spinner has no
-  background, so it must never be over content: once a popup opens or another
-  page shows, it goes and the page moves back up, though the refresh goes on.
+  background, so it must not be over content: once the page is scrolled, the
+  phone turned, a popup opened or another page shown, it goes and the page moves
+  back up, though the refresh goes on.
 - **The scroll view is found again for each touch**, as WebKit replaces them
   when pages come, go and change.
 - **A touch that can't be followed is the web pull's.** That is so on a page too
