@@ -333,52 +333,18 @@ function applyCreatedAssetIdsToDrafts(
 }
 
 /**
- * Count how many of the AI's field mappings reference headers that actually
- * exist in the parsed CSV. If the match rate is below 2, the AI's skipTopRows
- * (or similar config) likely shifted the parse window and the field mappings
- * are stale — we should re-run auto-detect against the actual parsed headers.
- */
-function countFieldMappingHits(
-  fieldMappings: Record<string, unknown>,
-  parsedHeaders: string[],
-  importProfile: ActivityImportProfile,
-): number {
-  const headerSet = new Set(parsedHeaders);
-  let hits = 0;
-  for (const field of importProfile.requiredMappingFields) {
-    const value = fieldMappings[field];
-    if (!value) continue;
-    if (typeof value === "string" && headerSet.has(value)) hits++;
-    if (Array.isArray(value) && value.some((v) => headerSet.has(v))) hits++;
-  }
-  return hits;
-}
-
-/**
- * The columns the file is read with. A built-in importer reads every column;
- * only its account and type columns are kept, for review.
+ * The columns the file is read with, found as the import screen finds them:
+ * the mapping's columns that are in the file, and the rest detected.
  */
 function fileFieldMappings(
   mapping: ImportCsvMappingOutput,
   parsed: ParsedStatement,
   importProfile: ActivityImportProfile,
 ): Record<string, string | string[]> {
-  if (mapping.importer) return importerFieldMappings(mapping.importer);
-  const fromTool = (mapping.appliedMapping.fieldMappings ?? {}) as Record<
-    string,
-    string | string[]
-  >;
-  const hits = countFieldMappingHits(fromTool, parsed.headers, importProfile);
-  const columns = computeFieldMappings(
-    parsed.headers,
-    hits >= 2 ? fromTool : undefined,
-    importProfile,
-  );
-  // Kept whatever the hits: without it, rows of several accounts look like one's.
-  const account = fromTool[ImportFormat.ACCOUNT];
-  return [account].flat().some((header) => header && parsed.headers.includes(header))
-    ? { ...columns, [ImportFormat.ACCOUNT]: account }
-    : columns;
+  const known = mapping.importer
+    ? importerFieldMappings(mapping.importer)
+    : (mapping.appliedMapping.fieldMappings as Record<string, string | string[]> | undefined);
+  return computeFieldMappings(parsed.headers, known, importProfile);
 }
 
 /**
