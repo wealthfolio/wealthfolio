@@ -305,7 +305,7 @@ export function AccountForm({
   const renderAccountLogo = (className: string, src?: string) => {
     const image = src ?? accountImage;
     return image ? (
-      <span className={cn("flex items-center justify-center overflow-hidden bg-white", className)}>
+      <span className={cn("flex items-center justify-center overflow-hidden", className)}>
         <img src={image} alt="" className="size-full object-contain" />
       </span>
     ) : (
