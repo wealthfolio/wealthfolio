@@ -43,19 +43,19 @@ export function useNativePullToRefresh({
   // The touch the web pull follows, if any; a new object for each touch.
   const touchRef = useRef({ isWebs: false });
 
-  // Holds the page down during a refresh.
-  const gapRef = useRef<Animation | null>(null);
+  // Lets the page back up, while it is held down for a refresh.
+  const closeGapRef = useRef<(() => void) | null>(null);
 
   /** Takes the spinner away and lets the page back up. The refresh itself goes on. */
   const hideSpinner = useCallback(() => {
-    if (gapRef.current) closeGap(gapRef.current);
-    gapRef.current = null;
+    closeGapRef.current?.();
+    closeGapRef.current = null;
     finishNativeRefresh().catch(warn);
   }, []);
 
   const refresh = async (scroller: Element) => {
     setIsRefreshing(true);
-    gapRef.current = openGap(scroller);
+    closeGapRef.current = openGap(scroller, hideSpinner);
     await Promise.all([
       onRefresh().catch((error: unknown) => console.error("Pull to refresh failed:", error)),
       new Promise((resolve) => setTimeout(resolve, MINIMUM_DURATION)),
@@ -131,16 +131,33 @@ function pullTop(scroller: Element) {
 /**
  * Moves the page down while it bounces back from the pull, so that it comes to rest below
  * the spinner. The scroll position can't do that: WebKit resets it when the content changes.
+ * Bars at the bottom of the page stay put, or they would go under the tab bar.
+ *
+ * Calls `onMoved` once the page no longer rests there: it is scrolled, or the phone turned.
+ * Returns what lets the page back up.
  */
-function openGap(scroller: Element) {
-  return scroller.animate(
-    { translate: ["0 0", `0 ${GAP_HEIGHT}px`] },
-    // As fast as the bounce, or the page would rise too far and come down again.
-    { duration: 600, easing: "cubic-bezier(0.2, 0.7, 0.3, 1)", fill: "forwards" },
+function openGap(scroller: Element, onMoved: () => void) {
+  const bottomBars = [...scroller.querySelectorAll(".sticky")].filter(
+    (element) => getComputedStyle(element).bottom !== "auto",
   );
-}
+  const animations = [scroller, ...bottomBars].map((element) =>
+    element.animate(
+      { translate: ["0 0", `0 ${element === scroller ? GAP_HEIGHT : -GAP_HEIGHT}px`] },
+      // As fast as the bounce, or the page would rise too far and come down again.
+      { duration: 600, easing: "cubic-bezier(0.2, 0.7, 0.3, 1)", fill: "forwards" },
+    ),
+  );
 
-function closeGap(gap: Animation) {
-  gap.effect?.updateTiming({ duration: 300, easing: "ease-in-out" });
-  gap.reverse();
+  const listeners = new AbortController();
+  const { signal } = listeners;
+  scroller.addEventListener("scroll", () => scroller.scrollTop > 1 && onMoved(), { signal });
+  window.addEventListener("resize", onMoved, { signal });
+
+  return () => {
+    listeners.abort();
+    for (const animation of animations) {
+      animation.effect?.updateTiming({ duration: 300, easing: "ease-in-out" });
+      animation.reverse();
+    }
+  };
 }

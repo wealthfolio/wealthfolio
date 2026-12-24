@@ -151,7 +151,7 @@ See [ROADMAP.md](./ROADMAP.md).
 - **[Adapter System](docs/architecture/adapters.md)** - Compile-time environment
   detection for Desktop/Web builds
 - **[iOS Native Navigation](docs/architecture/ios-native-navigation.md)** - The
-  iOS app's UIKit tab bar, More menu, and quick launch
+  iOS app's UIKit tab bar, More menu, quick launch, and pull to refresh
 
 ### Addon Development
 
