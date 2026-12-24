@@ -181,7 +181,7 @@ async fn asset_holdings_leave_out_excluded_accounts_only_from_an_all_scope() {
         ("Counted", serde_json::Value::Null),
         (
             "Left out",
-            serde_json::json!(r#"{"portfolio":{"includeInNetWorth":false}}"#),
+            serde_json::json!(r#"{"includeIn":{"investments":false}}"#),
         ),
     ] {
         let (status, account) = send(

@@ -4,9 +4,13 @@ use rust_decimal::prelude::ToPrimitive;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::sync::Arc;
-
-use wealthfolio_core::accounts::{account_in_aggregate_scope, AccountPurpose};
+use wealthfolio_core::accounts::AccountPurpose;
 use wealthfolio_core::portfolio::income::IncomeSummary;
+
+use super::account_scope::portfolio_account_ids;
+use crate::env::AgentEnvironment;
+use crate::scope::AgentScope;
+use crate::tool::{AgentTool, AgentToolAccess, AgentToolError, AgentToolResult};
 
 /// The periods the income service summarises.
 const INCOME_PERIODS: [&str; 4] = ["ALL", "YTD", "LAST_YEAR", "TWO_YEARS_AGO"];
@@ -29,10 +33,6 @@ fn summaries_or_zero(summaries: Vec<IncomeSummary>, currency: &str) -> Vec<Incom
         summaries
     }
 }
-
-use crate::env::AgentEnvironment;
-use crate::scope::AgentScope;
-use crate::tool::{AgentTool, AgentToolAccess, AgentToolError, AgentToolResult};
 
 /// Arguments for the get_income tool.
 #[derive(Debug, Default, Deserialize)]
@@ -121,16 +121,9 @@ impl AgentTool for GetIncome {
     ) -> Result<AgentToolResult, AgentToolError> {
         let args: GetIncomeArgs = serde_json::from_value(args)?;
 
-        // Accounts the user left out of performance are skipped. An empty id list means
-        // "no filter" to the income service, so it must not be passed through.
-        let account_ids: Vec<String> = env
-            .account_service()
-            .get_non_archived_accounts()
-            .map_err(|e| AgentToolError::ExecutionFailed(e.to_string()))?
-            .into_iter()
-            .filter(|account| account_in_aggregate_scope(account, AccountPurpose::Income))
-            .map(|account| account.id)
-            .collect();
+        // An empty id list means "no filter" to the income service, so it must
+        // not be passed through.
+        let account_ids = portfolio_account_ids(env.as_ref(), AccountPurpose::Income)?;
         let summaries = if account_ids.is_empty() {
             Vec::new()
         } else {

@@ -140,9 +140,7 @@ impl NetWorthService {
             .collect())
     }
 
-    /// Non-archived accounts that count toward net worth. Accounts the user left out
-    /// (`meta.portfolio.includeInNetWorth = false`) still get snapshots/valuations; they
-    /// are only skipped here.
+    /// Non-archived accounts that count toward net worth: not those the user left out.
     fn net_worth_accounts(&self) -> Result<Vec<Account>> {
         let mut accounts = self.account_repository.list(None, Some(false), None)?;
         accounts.retain(|a| account_in_aggregate_scope(a, AccountPurpose::NetWorth));

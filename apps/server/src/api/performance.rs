@@ -568,7 +568,7 @@ async fn get_income_summary(
                 .clone();
             let resolved = state
                 .portfolio_service
-                .resolve_aggregate_scope(filter, &base, AccountPurpose::Income)
+                .resolve_account_scope_for_purpose(filter, &base, AccountPurpose::Income)
                 .map_err(crate::error::ApiError::from)?;
             account_ids_for_purpose(&state, &resolved.account_ids, AccountPurpose::Income)?
         }

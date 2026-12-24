@@ -85,22 +85,18 @@ fn resolve_current_valuation_scope(
         .clone();
     let resolved = state
         .portfolio_service
-        .resolve_aggregate_scope(filter, &base, AccountPurpose::Holdings)
+        .resolve_account_scope_for_purpose(filter, &base, AccountPurpose::Holdings)
         .map_err(crate::error::ApiError::from)?;
 
-    // Portfolio members come from the already flag-filtered resolution; the
-    // valuation filter downstream still drops archived / ineligible accounts.
     let account_ids = match filter {
         AccountScope::Account { account_id } => vec![account_id.clone()],
         AccountScope::Accounts { account_ids } => unique_preserving_order(account_ids.clone()),
         AccountScope::Portfolio { portfolio_id } => {
-            // The resolution of an unknown portfolio is empty, so look it up to
-            // reject it rather than value it as an empty portfolio.
             state
                 .portfolio_service
                 .get_portfolio(portfolio_id)
-                .map_err(crate::error::ApiError::from)?;
-            resolved.account_ids.clone()
+                .map_err(crate::error::ApiError::from)?
+                .account_ids
         }
         AccountScope::All => resolved.account_ids.clone(),
     };
@@ -428,16 +424,17 @@ pub async fn get_latest_valuations(
             }
         }
     }
+    let purpose = valuation_purpose(include_liabilities);
     if ids.is_empty() {
         ids = state
             .account_service
             .get_active_accounts()?
             .into_iter()
-            .filter(|a| account_in_aggregate_scope(a, AccountPurpose::Holdings))
+            .filter(|a| account_in_aggregate_scope(a, purpose))
             .map(|a| a.id)
             .collect();
     }
-    ids = account_ids_for_purpose(&state, &ids, valuation_purpose(include_liabilities))?;
+    ids = account_ids_for_purpose(&state, &ids, purpose)?;
     if ids.is_empty() {
         return Ok(Json(vec![]));
     }
