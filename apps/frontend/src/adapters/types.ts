@@ -89,6 +89,8 @@ export interface NativeSheetConfig {
   dark: boolean;
   /** The app's text size, as a multiple of the default. */
   textScale: number;
+  /** The style of the app's font, which the sheet shows in the system's own fonts. */
+  fontStyle: "sans" | "serif" | "mono";
   colors: {
     text: string;
     mutedText: string;

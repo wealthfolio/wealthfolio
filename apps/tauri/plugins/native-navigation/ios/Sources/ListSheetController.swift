@@ -93,6 +93,23 @@ final class ListSheetController: UIViewController {
   /// A size at the app's text size.
   private func scaled(_ size: CGFloat) -> CGFloat { size * args.textScale }
 
+  /// The system's font in the style of the app's, at the app's text size.
+  private func font(_ size: CGFloat, weight: UIFont.Weight = .regular) -> UIFont {
+    styled(.systemFont(ofSize: size, weight: weight), size: size)
+  }
+
+  /// A system font in the style of the app's, at the app's text size.
+  private func styled(_ font: UIFont, size: CGFloat) -> UIFont {
+    let design: UIFontDescriptor.SystemDesign =
+      switch args.fontStyle {
+      case "serif": .serif
+      case "mono": .monospaced
+      default: .default
+      }
+    let descriptor = font.fontDescriptor.withDesign(design) ?? font.fontDescriptor
+    return UIFont(descriptor: descriptor, size: scaled(size))
+  }
+
   /// The height that shows every row.
   private var fittingHeight: CGFloat {
     tableView.layoutIfNeeded()
@@ -174,7 +191,7 @@ final class ListSheetController: UIViewController {
   private func makeHeader() -> UIView {
     let title = UILabel()
     title.text = args.title
-    title.font = .systemFont(ofSize: scaled(24), weight: .semibold)
+    title.font = font(24, weight: .semibold)
     title.textColor = textColor
     title.accessibilityTraits = .header
 
@@ -204,6 +221,8 @@ final class ListSheetController: UIViewController {
     searchBar.delegate = self
     searchBar.tintColor = activeTextColor
     searchBar.searchTextField.textColor = textColor
+    // Made from its own font: UIKit makes the field taller for any other.
+    searchBar.searchTextField.font = searchBar.searchTextField.font.map { styled($0, size: 17) }
     searchBar.returnKeyType = .done
     return searchBar
   }
@@ -211,7 +230,7 @@ final class ListSheetController: UIViewController {
   private func setUpEmptyLabel(_ search: SheetSearchArgs) {
     emptyLabel.text = search.emptyText
     emptyLabel.textColor = mutedTextColor
-    emptyLabel.font = .systemFont(ofSize: scaled(16))
+    emptyLabel.font = font(16)
     emptyLabel.textAlignment = .center
     emptyLabel.numberOfLines = 0
   }
@@ -274,7 +293,7 @@ extension ListSheetController: UITableViewDataSource, UITableViewDelegate {
     label.attributedText = NSAttributedString(
       string: title.uppercased(),
       attributes: [
-        .font: UIFont.systemFont(ofSize: scaled(12), weight: .semibold),
+        .font: font(12, weight: .semibold),
         .kern: args.rtl ? 0 : 3.5,
         .foregroundColor: mutedTextColor,
       ])
@@ -325,11 +344,11 @@ extension ListSheetController: UITableViewDataSource, UITableViewDelegate {
     let color = row.isDisabled ? mutedTextColor : row.isActive ? activeTextColor : textColor
     var content = UIListContentConfiguration.subtitleCell()
     content.text = row.title
-    content.textProperties.font = .systemFont(ofSize: scaled(18), weight: .semibold)
+    content.textProperties.font = font(18, weight: .semibold)
     content.textProperties.color = color
     content.textProperties.numberOfLines = 1
     content.secondaryText = row.subtitle
-    content.secondaryTextProperties.font = .systemFont(ofSize: scaled(14))
+    content.secondaryTextProperties.font = font(14)
     content.secondaryTextProperties.color = mutedTextColor
     content.secondaryTextProperties.numberOfLines = 1
     content.directionalLayoutMargins = NSDirectionalEdgeInsets(

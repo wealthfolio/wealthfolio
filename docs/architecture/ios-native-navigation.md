@@ -77,6 +77,9 @@ hand.
 - **Icons and colours** come from the page. The components render their icons
   hidden, `draw-icon.ts` draws them as images, and the native side tints them
   with the theme's colours. The dot on Connect is a `badge`, drawn natively.
+- **Fonts.** The sheets follow the app's font setting in style only: they use
+  the system's sans, serif or monospaced font, not the web app's font files.
+  Arabic is always sans, as on the pages.
 - **Languages.** All text is sent translated, with the app's direction and text
   size, which can differ from the phone's. Nothing is localized in Swift.
 - **VoiceOver** reads the same labels as in the web versions.

@@ -49,6 +49,8 @@ struct PresentSheetArgs: Decodable {
   let dark: Bool
   /// The app's text size, as a multiple of the default.
   let textScale: CGFloat
+  /// The style of the app's font: "sans", "serif" or "mono".
+  let fontStyle: String
   let colors: SheetColorsArgs
 }
 
