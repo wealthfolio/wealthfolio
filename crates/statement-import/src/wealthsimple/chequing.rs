@@ -16,9 +16,10 @@
 //!   other side.
 //! - **Interest** received: interest.
 //! - **Spending** with the prepaid card: a withdrawal; a positive one gives
-//!   money back, so it is a refund.
+//!   money back, so it is a reimbursement: money from outside, where a
+//!   `REFUND` is a reversed fee and counts as income.
 //! - **Promotions** and **cashback:** a bonus. Any other reimbursement, such
-//!   as a cash machine's fee, is a refund.
+//!   as a cash machine's fee, is a reimbursement.
 //! - **Deposits, withdrawals, payments to people, cash withdrawals** and
 //!   **interest a parent pays** on a child's account: a deposit or a
 //!   withdrawal, by the sign.
@@ -33,11 +34,11 @@
 //! description is the payee, or the type where the file names no payee.
 //! `payee_email` isn't read: nothing needs it.
 
-use super::{BONUS, DECIMAL_SEPARATOR, REFUND, THOUSANDS_SEPARATOR};
+use super::{BONUS, DECIMAL_SEPARATOR, THOUSANDS_SEPARATOR};
 use crate::dates;
 use crate::js;
 use crate::numbers;
-use crate::symbols::normalize_label;
+use crate::symbols::{normalize_label, REIMBURSEMENT};
 use crate::{ActivityKind, Diagnostic, Interpretation, SkipReason, StatementRow, StatementTable};
 
 /// The columns that identify the export, which are in both layouts. Detection
@@ -99,7 +100,7 @@ fn kind_for(
         ("INTEREST", false) => (ActivityKind::Interest, None),
         ("PROMOTION", false) => (ActivityKind::Credit, Some(BONUS)),
         ("REIMBURSEMENT", false) if sub_label == "CASHBACK" => (ActivityKind::Credit, Some(BONUS)),
-        ("REIMBURSEMENT" | "SPEND", false) => (ActivityKind::Credit, Some(REFUND)),
+        ("REIMBURSEMENT" | "SPEND", false) => (ActivityKind::Credit, Some(REIMBURSEMENT)),
         (
             "SPEND" | "DEPOSIT" | "WITHDRAWAL" | "P2PPAYMENT" | "PREPAIDCARD"
             | "PARENTPAIDINTEREST",
