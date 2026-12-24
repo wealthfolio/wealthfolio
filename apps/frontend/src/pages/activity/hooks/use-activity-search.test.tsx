@@ -98,6 +98,30 @@ describe("useActivitySearch", () => {
     );
   });
 
+  it.each(["infinite", "paginated"] as const)(
+    "searches again when the symbols change in %s mode",
+    async (mode) => {
+      const { rerender } = renderHook(
+        ({ assetIds }: { assetIds: string[] }) =>
+          useActivitySearch({
+            mode: mode as "paginated",
+            pageIndex: 0,
+            filters: { activityTypes: [], assetIds },
+            searchQuery: "",
+            sorting: [],
+          }),
+        { wrapper: createWrapper(), initialProps: { assetIds: [] as string[] } },
+      );
+      await waitFor(() => expect(adapterMocks.searchActivities).toHaveBeenCalledTimes(1));
+      expect(adapterMocks.searchActivities.mock.calls[0][2].assetIds).toBeUndefined();
+
+      rerender({ assetIds: ["id-visa"] });
+
+      await waitFor(() => expect(adapterMocks.searchActivities).toHaveBeenCalledTimes(2));
+      expect(adapterMocks.searchActivities.mock.calls[1][2].assetIds).toEqual(["id-visa"]);
+    },
+  );
+
   it("asks every page for cash balances and keeps them on the rows", async () => {
     adapterMocks.searchActivities
       .mockResolvedValueOnce({

@@ -20,6 +20,8 @@ async function openViewMenu(isCompactView: boolean) {
       selectedActivityTypes={[]}
       statusFilter="all"
       selectedInstrumentTypes={[]}
+      symbolOptions={[]}
+      selectedAssetIds={[]}
       dateRange={undefined}
       onResetFilters={vi.fn()}
       isCompactView={isCompactView}
