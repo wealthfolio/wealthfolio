@@ -3,6 +3,7 @@
 import { ActivityDetails, ActivityType } from "@/lib/types";
 import { describe, expect, it } from "vitest";
 import {
+  activityDateKey,
   activityMarkerLabel,
   activityMarkerTone,
   activityMarkerVariant,
@@ -90,5 +91,19 @@ describe("asset history marker helpers", () => {
         "BTC-USD",
       ),
     ).toBe(false);
+  });
+
+  it("keys an activity by its day in the app timezone, not its UTC date", () => {
+    // Imported as 2026-06-23 in Brussels: midnight local time, 22:00 UTC the day before.
+    const activity = createActivity(ActivityType.BUY, { date: "2026-06-22T22:00:00+00:00" });
+
+    expect(activityDateKey(activity, "Europe/Brussels")).toBe("2026-06-23");
+    expect(activityDateKey(activity)).toBe("2026-06-22");
+    expect(
+      activityDateKey(
+        createActivity(ActivityType.SELL, { date: "2026-06-23T03:00:00Z" }),
+        "America/Toronto",
+      ),
+    ).toBe("2026-06-22");
   });
 });

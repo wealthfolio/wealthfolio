@@ -102,7 +102,7 @@ for (const direction of ["ltr", "rtl"]) {
       page,
       `/activities?tab=investments&activity=${encodeURIComponent(created.transferIn.id)}&dir=${direction}`,
     );
-    await page.getByRole("button", { name: "Open", exact: true }).first().click();
+    await page.getByRole("button", { name: "Open", exact: true }).first().press("Enter");
     await page.getByText("Edit", { exact: true }).click();
     await expect(page.getByRole("combobox", { name: "To Account", exact: true })).toContainText(
       card.name,

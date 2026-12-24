@@ -109,6 +109,7 @@
       "net_worth": "Patrimonio neto"
     },
     "category_sheet": {
+      "borrowing_note": "El efectivo de esta cuenta está por debajo de cero. Si no lo pediste prestado, puede que falte un depósito.",
       "over_period": "en {{period}}",
       "trend_period": "Tendencia · {{period}}",
       "items": "Elementos",

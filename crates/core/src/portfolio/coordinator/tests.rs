@@ -2157,8 +2157,8 @@ async fn a_benchmark_says_why_it_could_not_replay_the_accounts_money() {
     assert!(replayed.returns.money_weighted.period.is_some());
 
     // The account's first deposit is invested from the benchmark's close
-    // before it, read from before the asked window; the price return keeps
-    // the window and the replay curve opens on the account's first day.
+    // before it, read from before the asked window; the price return and the
+    // replay curve open on the account's first day.
     let mut earlier = facts.clone();
     let mut quote = earlier.quotes[0].clone();
     quote.id = "msft-before-the-window".to_string();
@@ -2192,10 +2192,13 @@ async fn a_benchmark_says_why_it_could_not_replay_the_accounts_money() {
         opens(&from_the_close_before, "moneyWeighted").as_deref(),
         Some("2025-01-02")
     );
+    // The asked start has no close, so the price return opens there on the
+    // close before it, or on the first close when there is none.
     assert_eq!(
-        opens(&from_the_close_before, "twr"),
-        opens(&replayed, "twr")
+        opens(&from_the_close_before, "twr").as_deref(),
+        Some("2025-01-02")
     );
+    assert_eq!(opens(&replayed, "twr").as_deref(), Some("2025-01-03"));
     assert_eq!(
         opens(&replayed, "moneyWeighted").as_deref(),
         Some("2025-01-03")
@@ -4028,4 +4031,210 @@ quotes:
             .round_dp(4),
         dec!(0.1111)
     );
+}
+
+/// A benchmark asked from a day its market was closed opens on the last close
+/// before it, as the account's calendar-daily line does, so both lines cover
+/// the same move. 2026-06-19 was a holiday, 06-20 and 06-21 a weekend.
+#[tokio::test]
+async fn a_benchmark_asked_from_a_closed_day_opens_on_the_last_close_before_it() {
+    use crate::portfolio::performance::{PerformanceService, PerformanceServiceTrait};
+    let yaml = |before: &str| {
+        format!(
+            r#"
+id: BENCHMARK-FROM-A-CLOSED-DAY
+title: benchmark asked from a weekend or a market holiday
+policy: {{ base_currency: USD, timezone: UTC, as_of: 2026-06-26 }}
+accounts:
+  - {{ id: acc-1, currency: USD }}
+assets:
+  - {{ id: spx, quote_ccy: USD }}
+activities:
+  - {{ id: dep, account: acc-1, type: DEPOSIT, date: 2026-06-15T08:00:00Z, amount: 1000 }}
+quotes:
+{before}
+  - {{ asset: spx, day: 2026-06-22, close: 7472.79, currency: USD, source: MANUAL }}
+  - {{ asset: spx, day: 2026-06-26, close: 7354.02, currency: USD, source: MANUAL }}
+"#
+        )
+    };
+    let close = |day: &str, price: &str| {
+        format!("  - {{ asset: spx, day: {day}, close: {price}, currency: USD, source: MANUAL }}\n")
+    };
+    let trading_days = close("2026-06-17", "7480") + &close("2026-06-18", "7500.58");
+    let from_thursday = dec!(-0.0195);
+    let from_monday = dec!(-0.0159);
+    // The two moves are the same from any closed day; the days they cover are
+    // not, and volatility is annualized over those.
+    let volatility = |start| match start {
+        18 => dec!(0.0832),
+        19 => dec!(0.0889),
+        20 => dec!(0.0960),
+        21 => dec!(0.1052),
+        _ => unreachable!("no two moves from day {start}"),
+    };
+    let cases = [
+        ("holiday", trading_days.clone(), 19, 19, from_thursday),
+        ("Saturday", trading_days.clone(), 20, 20, from_thursday),
+        ("Sunday", trading_days.clone(), 21, 21, from_thursday),
+        ("trading day", trading_days.clone(), 18, 18, from_thursday),
+        ("Monday", trading_days.clone(), 22, 22, from_monday),
+        ("no close before", String::new(), 21, 22, from_monday),
+        (
+            "stale close",
+            close("2026-06-01", "7000"),
+            21,
+            22,
+            from_monday,
+        ),
+        (
+            "zero quote before",
+            close("2026-06-17", "7500.58") + &close("2026-06-18", "0"),
+            21,
+            21,
+            from_thursday,
+        ),
+        (
+            "negative quote before",
+            close("2026-06-17", "7500.58") + &close("2026-06-18", "-1"),
+            21,
+            21,
+            from_thursday,
+        ),
+        (
+            "close 10 days before",
+            close("2026-06-11", "7500.58"),
+            21,
+            21,
+            from_thursday,
+        ),
+        (
+            "close 11 days before",
+            close("2026-06-10", "7500.58"),
+            21,
+            22,
+            from_monday,
+        ),
+    ];
+    let day = |d| chrono::NaiveDate::from_ymd_opt(2026, 6, d);
+    for (name, before, start, opens, expected) in cases {
+        let scenario: Scenario = serde_yaml::from_str(&yaml(&before)).unwrap();
+        scenario.validate().unwrap();
+        let h = harness(scenario.facts()).await;
+        h.coordinator
+            .run_job(request(), &SilentObserver)
+            .await
+            .expect("projection");
+        let service = PerformanceService::new(
+            h.base_currency.clone(),
+            h.timezone.clone(),
+            h.sources.clone(),
+            h.valuation_repo.clone(),
+            h.lot_repo.clone(),
+            Arc::new(InMemorySettings::default()),
+        );
+        let symbol = service
+            .calculate_performance_history("symbol", "spx", day(start), day(26), None, None)
+            .await
+            .expect("symbol performance");
+        let replayed = service
+            .calculate_symbol_performance_replayed(
+                "spx",
+                day(start),
+                day(26),
+                &["acc-1".to_string()],
+            )
+            .await
+            .expect("replayed benchmark");
+        for (path, result) in [("symbol", symbol), ("replayed", replayed)] {
+            let twr = &result.returns.twr;
+            assert_eq!(
+                twr.period.map(|r| r.round_dp(4)),
+                Some(expected),
+                "{name}, {path}: return"
+            );
+            let first = twr.series.first().expect("a first point");
+            assert_eq!(
+                (Some(first.date), first.value),
+                (day(opens), dec!(0)),
+                "{name}, {path}: opening point"
+            );
+            // The closes only fall, so the drawdown is the whole return.
+            assert_eq!(
+                result.risk.max_drawdown.map(|r| r.round_dp(4)),
+                Some(expected),
+                "{name}, {path}: drawdown"
+            );
+            assert_eq!(
+                result.risk.volatility.map(|v| v.round_dp(4)),
+                (expected == from_thursday).then(|| volatility(start)),
+                "{name}, {path}: volatility"
+            );
+            assert_eq!(
+                result.period.start_date,
+                day(opens),
+                "{name}, {path}: period"
+            );
+        }
+    }
+}
+
+/// Reading prices from before the window does not change what a window without
+/// prices, or one that ends before it starts, answers.
+#[tokio::test]
+async fn a_symbol_window_without_prices_still_says_so() {
+    use crate::portfolio::performance::{PerformanceService, PerformanceServiceTrait};
+    let h = harness(scenario("NOM-TRADE-01").facts()).await;
+    let service = PerformanceService::new(
+        h.base_currency.clone(),
+        h.timezone.clone(),
+        h.sources.clone(),
+        h.valuation_repo.clone(),
+        h.lot_repo.clone(),
+        Arc::new(InMemorySettings::default()),
+    );
+    // The scenario's prices end on 2025-01-16.
+    let day = |d| chrono::NaiveDate::from_ymd_opt(2025, 1, d);
+    let empty = service
+        .calculate_performance_history("symbol", "msft", day(17), day(19), None, None)
+        .await
+        .expect("an answer");
+    assert_eq!(empty.returns.twr.period, None);
+    assert_eq!(
+        (empty.period.start_date, empty.period.end_date),
+        (day(17), day(19))
+    );
+    let backwards = service
+        .calculate_performance_history("symbol", "msft", day(16), day(15), None, None)
+        .await;
+    assert!(backwards.is_err());
+}
+
+/// A close before the window in another currency is not carried onto the start,
+/// and does not name the result's currency.
+#[tokio::test]
+async fn a_close_in_another_currency_does_not_open_the_window() {
+    use crate::portfolio::performance::{PerformanceService, PerformanceServiceTrait};
+    let mut facts = scenario("NOM-TRADE-01").facts();
+    let mut quote = facts.quotes[0].clone();
+    quote.id = "msft-in-pounds-before-the-window".to_string();
+    quote.currency = "GBP".to_string();
+    quote.timestamp = "2024-12-31T00:00:00Z".parse().expect("valid date");
+    facts.quotes.push(quote);
+    let h = harness(facts).await;
+    let service = PerformanceService::new(
+        h.base_currency.clone(),
+        h.timezone.clone(),
+        h.sources.clone(),
+        h.valuation_repo.clone(),
+        h.lot_repo.clone(),
+        Arc::new(InMemorySettings::default()),
+    );
+    let day = |d| chrono::NaiveDate::from_ymd_opt(2025, 1, d);
+    let result = service
+        .calculate_performance_history("symbol", "msft", day(2), day(16), None, None)
+        .await
+        .expect("symbol performance");
+    assert_eq!(result.scope.currency, "USD");
+    assert_eq!(result.period.start_date, day(3));
 }

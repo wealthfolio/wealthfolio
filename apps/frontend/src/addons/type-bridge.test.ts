@@ -108,8 +108,12 @@ describe("Addon Type Bridge", () => {
       );
     });
 
-    it("keeps the order of accounts out of the settings add-ons read and write", async () => {
-      const stored = { theme: "dark", accountOrder: ["account-1"] };
+    it("keeps the orders of accounts and groups out of the settings add-ons read and write", async () => {
+      const stored = {
+        theme: "dark",
+        accountOrder: ["account-1"],
+        accountGroupOrder: ["grp:Retirement"],
+      };
       const updateSettings = vi.fn().mockResolvedValue(stored);
       const sdkAPI = createSDKHostAPIBridge(
         {

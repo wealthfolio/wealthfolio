@@ -173,5 +173,9 @@
   "update_holdings_desc": "تعديل المراكز والأرصدة النقدية لـ {{name}}",
   "update_holdings_title": "تحديث الحيازات",
   "volatility": "التقلب",
-  "your_total_is": "إجماليك هو"
+  "your_total_is": "إجماليك هو",
+  "liability_overview": {
+    "owed": "المبلغ المستحق",
+    "change_in_period": "خلال هذه الفترة"
+  }
 }

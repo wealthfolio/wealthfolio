@@ -15,3 +15,4 @@ mod profiles;
 mod spending_rule_delete_api;
 mod storage_paths;
 mod validation_refusal_codes;
+mod valuations_api;

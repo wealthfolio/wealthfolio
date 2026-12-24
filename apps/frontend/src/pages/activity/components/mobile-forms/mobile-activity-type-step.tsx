@@ -115,7 +115,7 @@ export function MobileActivityTypeStep({
   ];
 
   return (
-    <div className="flex flex-col">
+    <div className="flex flex-col p-4">
       <div className="mb-4">
         <h3 id={`${pickerId}-title`} className="text-lg font-semibold">
           {t("activity:mobile_select_transaction_type")}

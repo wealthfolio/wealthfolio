@@ -129,6 +129,13 @@
   "update_transaction_desc": "更新您交易的详细信息",
   "record_transaction_desc": "在您的账户中记录一笔新交易。",
   "learn_more": "了解更多",
+  "change_type": "更改类型",
+  "keep_type": "保持类型",
+  "type_change_unlinks_transfer": "此交易已与另一个账户中的转账记录关联。以其他类型保存时会先解除关联：此交易变为新类型，另一笔记录则保留为未关联的外部转账。",
+  "type_change_removes_fee": "{{amount}} 的手续费将被删除：新类型没有手续费。",
+  "type_change_removes_tax": "{{amount}} 的税费将被删除：新类型没有税费。",
+  "type_change_removes_asset": "关联的资产 {{asset}} 将被删除：新类型没有资产。",
+  "type_change_to_transfer_hint": "更改后的类型在此处只能变为外部转账。请先保存，再使用“关联转账”与另一笔记录配对。",
   "tab_trade": "交易",
   "tab_holdings": "持仓",
   "tab_cash": "现金",
@@ -324,7 +331,8 @@
     "title": "删除活动？",
     "description": "此活动将被永久删除。此操作无法撤销。",
     "linked_transfer_desc": "此活动关联到一对转账。双方都将被永久删除。此操作无法撤销。",
-    "linked_conversion_desc": "此活动是一笔转换的其中一方。双方都将被永久删除。此操作无法撤销。"
+    "linked_conversion_desc": "此活动是一笔转换的其中一方。双方都将被永久删除。此操作无法撤销。",
+    "selection_linked_desc": "已关联的转账和转换，双方都将被删除。"
   },
   "form_renderer": {
     "select_type": "请在上方选择一种活动类型以继续",
@@ -332,6 +340,7 @@
   },
   "operations": {
     "more_details": "更多详情",
+    "view_holding": "查看持仓",
     "unlink_transfer": "取消关联转账",
     "link_transfer": "关联转账……",
     "convert_to_transfer": "转为转账..."
@@ -392,8 +401,10 @@
     "filter_cash_impacting": "影响现金",
     "filter_possible_missing": "可能缺失的现金",
     "cash": "现金",
-    "contracts": "合约",
-    "shares": "股",
+    "contracts_one": "{{quantity}} 份合约",
+    "contracts_other": "{{quantity}} 份合约",
+    "shares_one": "{{quantity}} 股",
+    "shares_other": "{{quantity}} 股",
     "cash_impact": "现金影响",
     "running_cash": "滚动现金",
     "cash_goes_negative": "现金在此处转为负值",
@@ -869,6 +880,8 @@
     "unit_price_help": "对于买入和卖出，请输入交易价格。对于质押奖励和实物股息，请输入收到时每单位的公允市值；它决定收入金额和成本基础。",
     "warn_dates_differ_other": "日期相差 {{count}} 天。",
     "approve_count_other": "批准 {{count}}",
+    "approved_count_one": "已批准 {{count}} 项活动。",
+    "approved_count_other": "已批准 {{count}} 项活动。",
     "approve_missing_amount_other": "{{count}} 笔活动仍缺少最终现金金额",
     "approve_missing_amount_description": "请为每笔空白或金额为零的交易输入正确的最终现金金额，然后再批准。"
   },
