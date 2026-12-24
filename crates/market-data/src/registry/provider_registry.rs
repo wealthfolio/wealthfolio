@@ -157,11 +157,15 @@ impl ProviderRegistry {
             {
                 continue;
             }
-            // Custom scrapers may turn a failed history request into a latest quote.
-            if provider.id() == DATA_SOURCE_CUSTOM_SCRAPER {
+            // Custom scrapers can return latest-only fallback; providers with
+            // known limited history can also opt out of destructive resets.
+            if provider.id() == DATA_SOURCE_CUSTOM_SCRAPER
+                || !provider.supports_history_replacement()
+            {
                 last_error = MarketDataError::NotSupported {
-                    operation: "history replacement (historical fetching may fall back to latest)"
-                        .into(),
+                    operation:
+                        "history replacement (provider may return limited or fallback history)"
+                            .into(),
                     provider: provider.id().into(),
                 };
                 continue;

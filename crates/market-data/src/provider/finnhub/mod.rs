@@ -345,7 +345,7 @@ impl FinnhubProvider {
 
         let text = self.fetch("/stock/candle", &params).await?;
 
-        let response: CandleSeries =
+        let response: CandleSeries<f64> =
             serde_json::from_str(&text).map_err(|e| MarketDataError::ProviderError {
                 provider: PROVIDER_ID.to_string(),
                 message: format!("Failed to parse candle response: {}", e),
@@ -375,7 +375,7 @@ impl FinnhubProvider {
             });
         }
 
-        let quotes = response.quotes(PROVIDER_ID, currency, 1.0);
+        let quotes = response.quotes(PROVIDER_ID, currency, 1.0)?;
         if quotes.is_empty() {
             return Err(MarketDataError::NoDataForRange);
         }
@@ -766,11 +766,11 @@ mod tests {
             "t": [1704067200, 1704153600, 1704240000]
         }"#;
 
-        let response: CandleSeries = serde_json::from_str(json).unwrap();
+        let response: CandleSeries<f64> = serde_json::from_str(json).unwrap();
         assert_eq!(response.s, "ok");
         assert_eq!(response.c.as_ref().unwrap().len(), 3);
         assert_eq!(response.t.as_ref().unwrap().len(), 3);
-        let quotes = response.quotes(PROVIDER_ID, "USD", 1.0);
+        let quotes = response.quotes(PROVIDER_ID, "USD", 1.0).unwrap();
         assert_eq!(quotes.len(), 3);
         assert_eq!(quotes[1].close, Decimal::from(151));
         assert_eq!(quotes[1].timestamp.timestamp(), 1704153600);
@@ -781,9 +781,9 @@ mod tests {
     fn test_candle_response_no_data() {
         let json = r#"{"s": "no_data"}"#;
 
-        let response: CandleSeries = serde_json::from_str(json).unwrap();
+        let response: CandleSeries<f64> = serde_json::from_str(json).unwrap();
         assert_eq!(response.s, "no_data");
-        assert!(response.quotes(PROVIDER_ID, "USD", 1.0).is_empty());
+        assert!(response.quotes(PROVIDER_ID, "USD", 1.0).unwrap().is_empty());
     }
 
     #[test]

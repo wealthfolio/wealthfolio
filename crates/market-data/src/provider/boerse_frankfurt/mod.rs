@@ -265,7 +265,11 @@ fn map_german_type(t: &str) -> Option<&'static str> {
 /// A bar without a close carries no usable price, so it is skipped; the rest of
 /// the response is still returned. Missing open/high/low/volume are simply left
 /// unset rather than discarding the bar.
-fn quotes_from_history(body: &CandleSeries, bond: bool, currency: &str) -> Vec<Quote> {
+fn quotes_from_history(
+    body: &CandleSeries,
+    bond: bool,
+    currency: &str,
+) -> Result<Vec<Quote>, MarketDataError> {
     body.quotes(PROVIDER_ID, currency, if bond { 100.0 } else { 1.0 })
 }
 
@@ -440,7 +444,7 @@ impl MarketDataProvider for BoerseFrankfurtProvider {
             .map(|c| c.to_string())
             .unwrap_or_else(|| "EUR".to_string());
 
-        Ok(quotes_from_history(&body, bond, &currency))
+        quotes_from_history(&body, bond, &currency)
     }
 
     async fn search(&self, query: &str) -> Result<Vec<SearchResult>, MarketDataError> {
@@ -549,7 +553,7 @@ mod tests {
 
         let body: CandleSeries =
             serde_json::from_str(raw).expect("null volume must not fail the response");
-        let quotes = quotes_from_history(&body, false, "EUR");
+        let quotes = quotes_from_history(&body, false, "EUR").unwrap();
 
         // All three bars survive; only the missing volume is dropped.
         assert_eq!(quotes.len(), 3);
@@ -569,7 +573,7 @@ mod tests {
             "v":[1000.0,2000.0]}"#;
 
         let body: CandleSeries = serde_json::from_str(raw).expect("should deserialize");
-        let quotes = quotes_from_history(&body, false, "EUR");
+        let quotes = quotes_from_history(&body, false, "EUR").unwrap();
 
         // A bar with no close carries no usable price. It is dropped rather
         // than emitted as a zero, and the good bar is still returned.
@@ -584,7 +588,7 @@ mod tests {
             "c":[98.5,99.5],"v":[null,null]}"#;
 
         let body: CandleSeries = serde_json::from_str(raw).expect("should deserialize");
-        let quotes = quotes_from_history(&body, true, "USD");
+        let quotes = quotes_from_history(&body, true, "USD").unwrap();
 
         assert_eq!(quotes.len(), 2);
         assert_eq!(quotes[0].close, Decimal::try_from(0.985).unwrap());

@@ -44,7 +44,7 @@ fn parse_chart(
     }
 
     let mut quotes = BTreeMap::new();
-    for quote in chart.quotes(ID, currency, 1.0) {
+    for quote in chart.quotes(ID, currency, 1.0)? {
         let date = quote.timestamp.date_naive();
         if (first..=last).contains(&date) && quote.close > Decimal::ZERO {
             // Claim only daily closes, not possibly synthetic OHLC or live data.
@@ -104,6 +104,12 @@ impl MarketDataProvider for BymaProvider {
             supports_profile: false,
             supports_dividends: false,
         }
+    }
+
+    // The chart endpoint has a finite, undocumented retention window.
+    // Backfills may merge partial history, but must not erase existing prices.
+    fn supports_history_replacement(&self) -> bool {
+        false
     }
 
     fn rate_limit(&self) -> RateLimit {
@@ -222,6 +228,18 @@ mod tests {
         let resolved = resolver.resolve(&provider_id, &context).unwrap();
         assert_eq!(resolved.instrument.to_symbol_string(), "AAPL");
         assert_eq!(resolved.source, ResolutionSource::Rules);
+        let registry = crate::registry::ProviderRegistry::new(
+            vec![Arc::new(BymaProvider::new())],
+            Arc::new(ResolverChain::new()),
+        );
+        context.preferred_provider = Some(ID.into());
+        assert!(matches!(
+            registry
+                .fetch_quotes_for_reset(&context, Utc::now(), Utc::now())
+                .await,
+            Err(MarketDataError::NotSupported { .. })
+        ));
+        context.preferred_provider = None;
         for instrument in [
             InstrumentId::Equity {
                 ticker: Arc::from("AAPL"),
