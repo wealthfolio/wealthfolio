@@ -96,6 +96,30 @@ describe("RestoreOperationView", () => {
     expect(restore.cancel.mutateAsync).toHaveBeenCalledWith("op-1");
   });
 
+  it("only invokes onCancelled when the backend actually cancelled the restore", async () => {
+    const onCancelled = vi.fn();
+    const restore = controller();
+    vi.mocked(restore.cancel.mutateAsync).mockResolvedValueOnce(op({ phase: "replacing" }));
+
+    render(
+      <RestoreOperationView
+        operation={op({ phase: "awaiting_consent" })}
+        controller={restore}
+        onClose={vi.fn()}
+        onCancelled={onCancelled}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Cancel setup" }));
+    await Promise.resolve();
+    expect(onCancelled).not.toHaveBeenCalled();
+
+    vi.mocked(restore.cancel.mutateAsync).mockResolvedValueOnce(op({ phase: "cancelled" }));
+    fireEvent.click(screen.getByRole("button", { name: "Cancel setup" }));
+    await Promise.resolve();
+    expect(onCancelled).toHaveBeenCalledTimes(1);
+  });
+
   it("finishes with a single Done action", () => {
     const onClose = vi.fn();
     render(
