@@ -3,7 +3,8 @@
 #[cfg(test)]
 mod tests {
     use crate::accounts::{
-        meta_with_spending_choice, normalize_account_number, Account, AccountAccountingSettings,
+        account_in_aggregate_scope, account_types, meta_with_spending_choice,
+        normalize_account_number, Account, AccountAccountingSettings, AccountPurpose,
         AccountUpdate, NewAccount, TrackingMode, ACCOUNT_NUMBER_MAX_CHARS,
     };
     use chrono::NaiveDateTime;
@@ -261,66 +262,70 @@ mod tests {
         }
     }
 
+    /// The purposes whose "All accounts" totals count an account with this meta.
+    fn counted_in(meta: Option<&str>) -> Vec<AccountPurpose> {
+        let account = Account {
+            account_type: account_types::CASH.to_string(),
+            ..account_with_meta(meta)
+        };
+        [
+            AccountPurpose::Performance,
+            AccountPurpose::Holdings,
+            AccountPurpose::Income,
+            AccountPurpose::NetWorth,
+            AccountPurpose::Spending,
+            AccountPurpose::GoalFunding,
+            AccountPurpose::ContributionLimits,
+        ]
+        .into_iter()
+        .filter(|purpose| account_in_aggregate_scope(&account, *purpose))
+        .collect()
+    }
+
     #[test]
-    fn portfolio_flags_default_to_included() {
+    fn an_account_counts_everywhere_without_a_stored_choice() {
         for meta in [
             None,
             Some(""),
             Some("not json"),
             Some(r#"{"allocation":{"cashCategoryId":"EQUITY"}}"#),
-            Some(r#"{"portfolio":{}}"#),
-            Some(r#"{"portfolio":{"includeInNetWorth":"no"}}"#),
+            Some(r#"{"includeIn":{}}"#),
+            Some(r#"{"includeIn":{"netWorth":"no"}}"#),
         ] {
-            let account = account_with_meta(meta);
-            assert!(account.include_in_net_worth(), "meta: {meta:?}");
-            assert!(account.include_in_performance(), "meta: {meta:?}");
+            assert_eq!(counted_in(meta).len(), 7, "meta: {meta:?}");
         }
     }
 
     #[test]
-    fn portfolio_flags_read_each_flag_independently() {
-        let net_worth_off = account_with_meta(Some(
-            r#"{"allocation":{"cashCategoryId":"EQUITY"},"portfolio":{"includeInNetWorth":false}}"#,
-        ));
-        assert!(!net_worth_off.include_in_net_worth());
-        assert!(net_worth_off.include_in_performance());
-        // Other meta keys keep working next to the flags.
+    fn each_include_in_choice_changes_only_its_own_tab() {
+        use AccountPurpose::*;
+
         assert_eq!(
-            net_worth_off.cash_allocation_category_id(),
-            Some("EQUITY".to_string())
+            counted_in(Some(r#"{"includeIn":{"investments":false}}"#)),
+            [NetWorth, Spending, GoalFunding, ContributionLimits]
         );
-
-        let performance_off =
-            account_with_meta(Some(r#"{"portfolio":{"includeInPerformance":false}}"#));
-        assert!(performance_off.include_in_net_worth());
-        assert!(!performance_off.include_in_performance());
-    }
-
-    #[test]
-    fn aggregate_scope_picks_the_flag_for_the_purpose() {
-        use crate::accounts::{account_in_aggregate_scope, AccountPurpose};
-
-        let net_worth_off = account_with_meta(Some(r#"{"portfolio":{"includeInNetWorth":false}}"#));
-        let performance_off =
-            account_with_meta(Some(r#"{"portfolio":{"includeInPerformance":false}}"#));
-
-        for purpose in [AccountPurpose::NetWorth, AccountPurpose::Holdings] {
-            assert!(!account_in_aggregate_scope(&net_worth_off, purpose));
-            assert!(account_in_aggregate_scope(&performance_off, purpose));
-        }
-        for purpose in [AccountPurpose::Performance, AccountPurpose::Income] {
-            assert!(account_in_aggregate_scope(&net_worth_off, purpose));
-            assert!(!account_in_aggregate_scope(&performance_off, purpose));
-        }
-        // Spending and the like never depend on the flags.
-        for purpose in [
-            AccountPurpose::Spending,
-            AccountPurpose::GoalFunding,
-            AccountPurpose::ContributionLimits,
-        ] {
-            assert!(account_in_aggregate_scope(&net_worth_off, purpose));
-            assert!(account_in_aggregate_scope(&performance_off, purpose));
-        }
+        assert_eq!(
+            counted_in(Some(r#"{"includeIn":{"netWorth":false}}"#)),
+            [
+                Performance,
+                Holdings,
+                Income,
+                Spending,
+                GoalFunding,
+                ContributionLimits
+            ]
+        );
+        assert_eq!(
+            counted_in(Some(r#"{"includeIn":{"spending":false}}"#)),
+            [
+                Performance,
+                Holdings,
+                Income,
+                NetWorth,
+                GoalFunding,
+                ContributionLimits
+            ]
+        );
     }
 
     #[test]

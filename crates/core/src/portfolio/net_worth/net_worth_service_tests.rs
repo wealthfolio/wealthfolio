@@ -4070,7 +4070,7 @@ async fn missing_fx_preserves_quote_age_without_adding_unconverted_values() {
 
 fn account_left_out_of_net_worth(id: &str) -> Account {
     let mut account = create_test_account(id, "SECURITIES", "USD");
-    account.meta = Some(r#"{"portfolio":{"includeInNetWorth":false}}"#.to_string());
+    account.meta = Some(r#"{"includeIn":{"netWorth":false}}"#.to_string());
     account
 }
 

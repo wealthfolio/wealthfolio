@@ -330,6 +330,8 @@ impl AccountAccountingSettingsMeta {
 /// The entry of an account's `meta` that holds which dashboard tabs count it.
 /// A tab without a stored value counts the account.
 const INCLUDE_IN_META_KEY: &str = "includeIn";
+const INCLUDE_IN_INVESTMENTS_KEY: &str = "investments";
+const INCLUDE_IN_NET_WORTH_KEY: &str = "netWorth";
 const INCLUDE_IN_SPENDING_KEY: &str = "spending";
 
 /// `raw_meta` with the account's Spending choice stored; its other entries stay.
@@ -377,20 +379,19 @@ pub struct Account {
 }
 
 impl Account {
+    /// The account's stored choice for one dashboard tab; included without one.
+    fn is_included_in(&self, tab_key: &str) -> bool {
+        self.meta
+            .as_deref()
+            .and_then(|raw| serde_json::from_str::<Value>(raw).ok())
+            .and_then(|meta| meta.get(INCLUDE_IN_META_KEY)?.get(tab_key)?.as_bool())
+            .unwrap_or(true)
+    }
+
     /// Whether the account counts in Spending: a cash account or a credit card
     /// that was not left out.
     pub fn is_included_in_spending(&self) -> bool {
-        is_spending_account_type(&self.account_type)
-            && self
-                .meta
-                .as_deref()
-                .and_then(|raw| serde_json::from_str::<Value>(raw).ok())
-                .and_then(|meta| {
-                    meta.get(INCLUDE_IN_META_KEY)?
-                        .get(INCLUDE_IN_SPENDING_KEY)?
-                        .as_bool()
-                })
-                .unwrap_or(true)
+        is_spending_account_type(&self.account_type) && self.is_included_in(INCLUDE_IN_SPENDING_KEY)
     }
 
     pub fn cash_allocation_category_id(&self) -> Option<String> {
@@ -448,46 +449,19 @@ impl Account {
             })?
             .into_settings(self.id.clone())
     }
-
-    /// Reads `meta.portfolio.<key>` as a bool; a missing/invalid value means `true`
-    /// so existing accounts keep counting everywhere.
-    fn portfolio_flag(&self, key: &str) -> bool {
-        let Some(meta) = self
-            .meta
-            .as_deref()
-            .map(str::trim)
-            .filter(|m| !m.is_empty())
-        else {
-            return true;
-        };
-        serde_json::from_str::<serde_json::Value>(meta)
-            .ok()
-            .and_then(|v| v.get("portfolio")?.get(key)?.as_bool())
-            .unwrap_or(true)
-    }
-
-    /// Whether the account counts toward net worth (and holdings/allocation totals).
-    pub fn include_in_net_worth(&self) -> bool {
-        self.portfolio_flag("includeInNetWorth")
-    }
-
-    /// Whether the account counts toward performance, contributions and income totals.
-    pub fn include_in_performance(&self) -> bool {
-        self.portfolio_flag("includeInPerformance")
-    }
 }
 
-/// Whether `account` belongs in a multi-account aggregate for `purpose`. Net worth and
-/// holdings/allocation follow the net-worth flag; performance, contributions and income
-/// follow the performance flag; every other purpose is unaffected. Single-account views
-/// must not call this: an explicitly selected account is always shown.
+/// Whether the "All accounts" totals for `purpose` count `account`: each
+/// dashboard tab follows its own choice. An account or portfolio the user picks
+/// always counts, so its reads must not call this.
 pub fn account_in_aggregate_scope(account: &Account, purpose: AccountPurpose) -> bool {
     match purpose {
-        AccountPurpose::NetWorth | AccountPurpose::Holdings => account.include_in_net_worth(),
-        AccountPurpose::Performance | AccountPurpose::Income => account.include_in_performance(),
-        AccountPurpose::Spending
-        | AccountPurpose::GoalFunding
-        | AccountPurpose::ContributionLimits => true,
+        AccountPurpose::Performance | AccountPurpose::Holdings | AccountPurpose::Income => {
+            account.is_included_in(INCLUDE_IN_INVESTMENTS_KEY)
+        }
+        AccountPurpose::NetWorth => account.is_included_in(INCLUDE_IN_NET_WORTH_KEY),
+        AccountPurpose::Spending => account.is_included_in_spending(),
+        AccountPurpose::GoalFunding | AccountPurpose::ContributionLimits => true,
     }
 }
 

@@ -403,95 +403,53 @@ mod tests {
         assert!(scope.account_ids.is_empty());
     }
 
-    fn aggregate_flag_service() -> PortfolioService {
-        let mut left_out_of_net_worth =
+    #[tokio::test]
+    async fn only_all_accounts_leaves_out_accounts_by_their_choice() {
+        let mut not_in_investments =
             mock_account("a1", account_types::SECURITIES, TrackingMode::Transactions);
-        left_out_of_net_worth.meta =
-            Some(r#"{"portfolio":{"includeInNetWorth":false}}"#.to_string());
-        let mut left_out_of_performance =
+        not_in_investments.meta = Some(r#"{"includeIn":{"investments":false}}"#.to_string());
+        let mut not_in_net_worth =
             mock_account("a2", account_types::SECURITIES, TrackingMode::Transactions);
-        left_out_of_performance.meta =
-            Some(r#"{"portfolio":{"includeInPerformance":false}}"#.to_string());
-        PortfolioService::new(
+        not_in_net_worth.meta = Some(r#"{"includeIn":{"netWorth":false}}"#.to_string());
+        let svc = PortfolioService::new(
             Arc::new(MockPortfolioRepo::default()),
             Arc::new(MockAccountRepo::with_accounts(vec![
-                left_out_of_net_worth,
-                left_out_of_performance,
+                not_in_investments,
+                not_in_net_worth,
             ])),
-        )
-    }
+        );
+        let ids = |scope: &AccountScope, purpose| {
+            svc.resolve_account_scope_for_purpose(scope, "USD", purpose)
+                .unwrap()
+                .account_ids
+        };
 
-    #[tokio::test]
-    async fn aggregate_scope_all_drops_accounts_left_out_for_the_purpose() {
-        let svc = aggregate_flag_service();
+        for purpose in [
+            AccountPurpose::Holdings,
+            AccountPurpose::Performance,
+            AccountPurpose::Income,
+        ] {
+            assert_eq!(ids(&AccountScope::All, purpose), ["a2"]);
+        }
+        assert_eq!(ids(&AccountScope::All, AccountPurpose::NetWorth), ["a1"]);
 
-        let holdings = svc
-            .resolve_aggregate_scope(&AccountScope::All, "USD", AccountPurpose::Holdings)
-            .unwrap();
-        assert_eq!(holdings.scope_id, "all");
-        assert_eq!(holdings.account_ids, vec!["a2"]);
+        // What the user picked always counts.
+        for picked in [
+            AccountScope::Portfolio {
+                portfolio_id: "p1".to_string(),
+            },
+            AccountScope::Accounts {
+                account_ids: vec!["a1".to_string(), "a2".to_string()],
+            },
+        ] {
+            assert_eq!(ids(&picked, AccountPurpose::Holdings), ["a1", "a2"]);
+        }
 
-        let performance = svc
-            .resolve_aggregate_scope(&AccountScope::All, "USD", AccountPurpose::Performance)
-            .unwrap();
-        assert_eq!(performance.account_ids, vec!["a1"]);
-
-        // The plain resolver (snapshots, valuations, exports) still sees every account.
-        let unfiltered = svc
+        // Exports read the plain scope, which holds every account.
+        let every = svc
             .resolve_account_scope(&AccountScope::All, "USD")
             .unwrap();
-        assert_eq!(unfiltered.account_ids, vec!["a1", "a2"]);
-    }
-
-    #[tokio::test]
-    async fn aggregate_scope_portfolio_drops_accounts_left_out() {
-        let svc = aggregate_flag_service();
-        let resolved = svc
-            .resolve_aggregate_scope(
-                &AccountScope::Portfolio {
-                    portfolio_id: "p1".to_string(),
-                },
-                "USD",
-                AccountPurpose::Holdings,
-            )
-            .unwrap();
-        assert_eq!(resolved.account_ids, vec!["a2"]);
-    }
-
-    #[tokio::test]
-    async fn aggregate_scope_keeps_explicitly_selected_accounts() {
-        let svc = aggregate_flag_service();
-
-        let single = svc
-            .resolve_aggregate_scope(
-                &AccountScope::Account {
-                    account_id: "a1".to_string(),
-                },
-                "USD",
-                AccountPurpose::Holdings,
-            )
-            .unwrap();
-        assert_eq!(single.account_ids, vec!["a1"]);
-
-        let picked = svc
-            .resolve_aggregate_scope(
-                &AccountScope::Accounts {
-                    account_ids: vec!["a1".to_string(), "a2".to_string()],
-                },
-                "USD",
-                AccountPurpose::Performance,
-            )
-            .unwrap();
-        assert_eq!(picked.account_ids, vec!["a1", "a2"]);
-    }
-
-    #[tokio::test]
-    async fn resolve_account_scope_for_purpose_applies_aggregate_flags_to_all() {
-        let svc = aggregate_flag_service();
-        let resolved = svc
-            .resolve_account_scope_for_purpose(&AccountScope::All, "USD", AccountPurpose::Holdings)
-            .unwrap();
-        assert_eq!(resolved.account_ids, vec!["a2"]);
+        assert_eq!(every.account_ids, ["a1", "a2"]);
     }
 
     #[tokio::test]
