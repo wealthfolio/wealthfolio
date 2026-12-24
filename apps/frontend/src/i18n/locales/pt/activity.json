@@ -265,7 +265,6 @@
   "table_currency": "Moeda",
   "table_comment": "Comentário",
   "table_actions": "Ações",
-  "table_toggle_columns": "Exibir/ocultar colunas",
   "table_no_activity": "Nenhuma atividade encontrada.",
   "datagrid_add": "Adicionar",
   "datagrid_delete": "Excluir",

@@ -144,11 +144,12 @@ async function headerOffsetAtRest(page: Page) {
 async function toggleColumns(page: Page, labels: string[], visible: boolean) {
   await scrollPageToTop(page);
   for (const label of labels) {
-    await page.getByTitle("Toggle columns").click();
-    await page.getByRole("menuitemcheckbox", { name: label }).click();
+    await page.getByTitle("Columns").click();
+    await page.getByRole("checkbox", { name: label }).click();
     await expect(page.getByRole("columnheader", { name: label })).toHaveCount(visible ? 1 : 0);
-    // Picking a column closes the menu; reopening it mid-close does nothing.
-    await expect(page.getByRole("menu")).toHaveCount(0);
+    // Reopening the panel mid-close does nothing.
+    await page.keyboard.press("Escape");
+    await expect(page.getByRole("dialog", { name: "Columns" })).toHaveCount(0);
   }
 }
 

@@ -7,6 +7,10 @@ import { DayHeaderRow, DayHeading } from "@/components/day-header";
 import { Checkbox, PrivacyAmount, TableCell, useDateFormatting } from "@wealthfolio/ui";
 
 import { useShortDayLabel } from "../hooks/use-short-day-label";
+import {
+  DEFAULT_TRANSACTION_COLUMNS,
+  type TransactionColumnId,
+} from "../hooks/use-transaction-list-columns";
 import type { TransactionDayGroup } from "../lib/transactions-helpers";
 
 /** The day's date, formatted in the app timezone the rows were bucketed by. */
@@ -23,20 +27,21 @@ function useDayLabel(group: TransactionDayGroup, appTimezone?: string): string {
 
 /**
  * The day's net. Scaffolding, not data: it stays quiet so it never competes
- * with the row amounts under it, and needs no visible label — a number in the
- * amount column of a day header can only be the day's total.
+ * with the row amounts under it, and needs no visible label in the amount
+ * column — a number there can only be the day's total. Anywhere else, such as
+ * above the balances, `showLabel` says what it is.
  *
  * The word is carried by visually-hidden text rather than an `aria-label`,
  * which a bare span silently drops: its implicit role is `generic`, and that
  * role prohibits naming, so the total would be announced as a lone number
  * indistinguishable from a row amount.
  */
-function DayNet({ group }: { group: TransactionDayGroup }) {
+function DayNet({ group, showLabel }: { group: TransactionDayGroup; showLabel?: boolean }) {
   const { t } = useTranslation();
   if (!group.net) return null;
   return (
     <span className="text-muted-foreground text-xs whitespace-nowrap tabular-nums">
-      <span className="sr-only">{t("spending:txTab.net")}</span>
+      <span className={showLabel ? "me-1.5" : "sr-only"}>{t("spending:txTab.net")}</span>
       {/* In a right-to-left page the sign stays in front of its amount. */}
       <bdi>
         {group.net.amount < 0 ? "-" : "+"}
@@ -57,8 +62,8 @@ interface TransactionDayHeaderProps {
    * are pending, since that day is still missing rows.
    */
   isPartial: boolean;
-  /** Keeps the row aligned with a table that shows the Balance column. */
-  showBalance?: boolean;
+  /** The table's visible columns, in order. */
+  columns?: readonly TransactionColumnId[];
   /**
    * Virtualizer wiring: it measures the rendered header through the ref and
    * identifies it by `data-index`. Both are unset when the list renders
@@ -76,10 +81,26 @@ function TransactionDayHeaderImpl({
   selectionState,
   onToggleDay,
   isPartial,
-  showBalance = false,
+  columns = DEFAULT_TRANSACTION_COLUMNS,
 }: TransactionDayHeaderProps) {
   const { t } = useTranslation();
   const label = useDayLabel(group, appTimezone);
+  const heading = (
+    <div className="flex items-baseline gap-2">
+      <DayHeading
+        label={label}
+        count={group.items.length}
+        isPartial={isPartial}
+        countLabel={(count) => t("spending:txTab.dayCount", { count })}
+      />
+    </div>
+  );
+  // The net lines up with the amounts while the name column, which takes the table's spare
+  // width, leaves the date room before them. Otherwise it goes to the end of the row.
+  const amountIndex = columns.indexOf("amount");
+  const alignsNet = columns.slice(0, amountIndex).includes("name");
+  const net = !isPartial && <DayNet group={group} showLabel={!alignsNet} />;
+  const columnsAfter = columns.length - amountIndex - 1;
 
   return (
     <DayHeaderRow ref={ref as Ref<HTMLTableRowElement>} data-index={dataIndex}>
@@ -96,20 +117,22 @@ function TransactionDayHeaderImpl({
           className={SELECTION_SLOT}
         />
       </TableCell>
-      <TableCell colSpan={3} className="px-3 py-1.5">
-        <div className="flex items-baseline gap-2">
-          <DayHeading
-            label={label}
-            count={group.items.length}
-            isPartial={isPartial}
-            countLabel={(count) => t("spending:txTab.dayCount", { count })}
-          />
-        </div>
-      </TableCell>
-      <TableCell className="w-28 px-3 py-1.5 text-end">
-        {!isPartial && <DayNet group={group} />}
-      </TableCell>
-      {showBalance && <TableCell className="hidden px-3 py-1.5 sm:table-cell" />}
+      {alignsNet ? (
+        <>
+          <TableCell colSpan={amountIndex} className="px-3 py-1.5">
+            {heading}
+          </TableCell>
+          <TableCell className="w-28 px-3 py-1.5 text-end">{net}</TableCell>
+          {columnsAfter > 0 && <TableCell colSpan={columnsAfter} className="px-3 py-1.5" />}
+        </>
+      ) : (
+        <TableCell colSpan={columns.length} className="px-3 py-1.5">
+          <div className="flex items-baseline justify-between gap-2">
+            {heading}
+            {net}
+          </div>
+        </TableCell>
+      )}
       <TableCell className="px-3 py-1.5" />
     </DayHeaderRow>
   );

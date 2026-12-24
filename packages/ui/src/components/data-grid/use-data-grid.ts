@@ -344,15 +344,23 @@ function useDataGrid<TData>({
     return stableMap;
   }, [selectionState.selectedCells, prevCellSelectionMapRef]);
 
-  const columnIds = React.useMemo(() => {
-    return columns
-      .map((c) => {
-        if (c.id) return c.id;
-        if ("accessorKey" in c) return c.accessorKey as string;
-        return undefined;
-      })
-      .filter((id): id is string => Boolean(id));
-  }, [columns]);
+  // Read when a handler runs, so moving between, selecting and pasting cells follow the
+  // columns as they are on screen: in the user's order, pinned ones at the edges, and
+  // without the hidden ones.
+  const getColumnIds = React.useCallback((): string[] => {
+    const table = tableRef.current;
+    if (!table) return [];
+    return [
+      ...table.getLeftVisibleLeafColumns(),
+      ...table.getCenterVisibleLeafColumns(),
+      ...table.getRightVisibleLeafColumns(),
+    ].map((column) => column.id);
+  }, []);
+
+  const getNavigableColumnIds = React.useCallback(
+    () => getColumnIds().filter((id) => !NON_NAVIGABLE_COLUMN_IDS.includes(id)),
+    [getColumnIds],
+  );
 
   // Map column ID to accessor key for data updates
   // When a column has both id and accessorKey, we need to use accessorKey for data updates
@@ -367,10 +375,6 @@ function useDataGrid<TData>({
     }
     return map;
   }, [columns]);
-
-  const navigableColumnIds = React.useMemo(() => {
-    return columnIds.filter((c) => !NON_NAVIGABLE_COLUMN_IDS.includes(c));
-  }, [columnIds]);
 
   const onDataUpdate = React.useCallback(
     (updates: UpdateCell | UpdateCell[]) => {
@@ -496,6 +500,7 @@ function useDataGrid<TData>({
   );
 
   const selectAll = React.useCallback(() => {
+    const columnIds = getColumnIds();
     const allCells = new Set<string>();
     const currentTable = tableRef.current;
     const rows = currentTable?.getRowModel().rows ?? [];
@@ -521,7 +526,7 @@ function useDataGrid<TData>({
           : null,
       isSelecting: false,
     });
-  }, [columnIds, propsRef, store]);
+  }, [getColumnIds, propsRef, store]);
 
   const selectColumn = React.useCallback(
     (columnId: string) => {
@@ -551,6 +556,7 @@ function useDataGrid<TData>({
 
   const selectRange = React.useCallback(
     (start: CellPosition, end: CellPosition, isSelecting = false) => {
+      const columnIds = getColumnIds();
       const startColIndex = columnIds.indexOf(start.columnId);
       const endColIndex = columnIds.indexOf(end.columnId);
 
@@ -576,7 +582,7 @@ function useDataGrid<TData>({
         isSelecting,
       });
     },
-    [columnIds, store],
+    [getColumnIds, store],
   );
 
   const onCellsCopy = React.useCallback(async () => {
@@ -948,6 +954,7 @@ function useDataGrid<TData>({
         const pastedData = pastedRows.map((row) => row.split("\t"));
 
         const startRowIndex = currentState.focusedCell.rowIndex;
+        const navigableColumnIds = getNavigableColumnIds();
         const startColIndex = navigableColumnIds.indexOf(currentState.focusedCell.columnId);
 
         if (startColIndex === -1) return;
@@ -1297,7 +1304,7 @@ function useDataGrid<TData>({
     },
     [
       store,
-      navigableColumnIds,
+      getNavigableColumnIds,
       propsRef,
       onDataUpdate,
       selectRange,
@@ -1374,7 +1381,7 @@ function useDataGrid<TData>({
       if (!rows || rows.length === 0) return;
 
       const currentState = store.getState();
-      const currentFocusedColumn = currentState.focusedCell?.columnId ?? navigableColumnIds[0];
+      const currentFocusedColumn = currentState.focusedCell?.columnId ?? getNavigableColumnIds()[0];
 
       const minDeletedRowIndex = Math.min(...rowIndices);
 
@@ -1409,7 +1416,7 @@ function useDataGrid<TData>({
         }
       });
     },
-    [propsRef, store, navigableColumnIds, focusCell],
+    [propsRef, store, getNavigableColumnIds, focusCell],
   );
 
   const navigateCell = React.useCallback(
@@ -1418,6 +1425,7 @@ function useDataGrid<TData>({
       if (!currentState.focusedCell) return;
 
       const { rowIndex, columnId } = currentState.focusedCell;
+      const navigableColumnIds = getNavigableColumnIds();
       const currentColIndex = navigableColumnIds.indexOf(columnId);
       const rowVirtualizer = rowVirtualizerRef.current;
       const currentTable = tableRef.current;
@@ -1653,7 +1661,7 @@ function useDataGrid<TData>({
         }
       }
     },
-    [dir, store, navigableColumnIds, focusCell, propsRef, rowHeight],
+    [dir, store, getNavigableColumnIds, focusCell, propsRef, rowHeight],
   );
 
   const onCellEditingStart = React.useCallback(
@@ -1748,6 +1756,7 @@ function useDataGrid<TData>({
       const rows = currentTable?.getRowModel().rows ?? [];
 
       const lowerQuery = query.toLowerCase();
+      const columnIds = getColumnIds();
 
       for (let rowIndex = 0; rowIndex < rows.length; rowIndex++) {
         const row = rows[rowIndex];
@@ -1779,7 +1788,7 @@ function useDataGrid<TData>({
         });
       }
     },
-    [columnIds, store],
+    [getColumnIds, store],
   );
 
   const onSearchQueryChange = React.useCallback(
@@ -2109,6 +2118,7 @@ function useDataGrid<TData>({
       const selectedRows = Object.keys(newRowSelection).filter((key) => newRowSelection[key]);
 
       const selectedCells = new Set<string>();
+      const columnIds = getColumnIds();
       const rows = tableRef.current?.getRowModel().rows ?? [];
 
       for (const rowId of selectedRows) {
@@ -2131,7 +2141,7 @@ function useDataGrid<TData>({
         store.setState("editingCell", null);
       });
     },
-    [store, columnIds],
+    [store, getColumnIds],
   );
 
   const onRowSelect = React.useCallback(
@@ -2689,6 +2699,8 @@ function useDataGrid<TData>({
         return;
       }
 
+      const navigableColumnIds = getNavigableColumnIds();
+
       switch (key) {
         case "ArrowUp":
           if (altKey && !isCtrlPressed && !shiftKey) {
@@ -3018,7 +3030,7 @@ function useDataGrid<TData>({
       onDataUpdate,
       clearCells,
       clearSelection,
-      navigableColumnIds,
+      getNavigableColumnIds,
       selectRange,
       onSearchOpenChange,
       onNavigateToNextMatch,
@@ -3165,6 +3177,7 @@ function useDataGrid<TData>({
     const autoFocus = propsRef.current.autoFocus;
 
     if (autoFocus && data.length > 0 && columns.length > 0 && !currentState.focusedCell) {
+      const navigableColumnIds = getNavigableColumnIds();
       if (navigableColumnIds.length > 0) {
         const rafId = requestAnimationFrame(() => {
           if (typeof autoFocus === "object") {
@@ -3183,7 +3196,7 @@ function useDataGrid<TData>({
         return () => cancelAnimationFrame(rafId);
       }
     }
-  }, [store, propsRef, data, columns, navigableColumnIds, focusCell]);
+  }, [store, propsRef, data, columns, getNavigableColumnIds, focusCell]);
 
   // Restore focus to container when virtualized cells are unmounted
   React.useEffect(() => {

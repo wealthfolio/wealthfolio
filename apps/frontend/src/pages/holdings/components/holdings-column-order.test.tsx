@@ -50,9 +50,9 @@ const headers = () =>
 
 const lastCell = () => screen.getAllByRole("row")[1]?.lastElementChild?.textContent;
 
-const openColumnsMenu = async (user: ReturnType<typeof userEvent.setup>) => {
+const openColumnsPanel = async (user: ReturnType<typeof userEvent.setup>) => {
   await user.click(screen.getByRole("button", { name: /Columns/ }));
-  return screen.findByRole("menu");
+  return screen.findByRole("dialog", { name: "Columns" });
 };
 
 describe("holdings column order", () => {
@@ -65,8 +65,8 @@ describe("holdings column order", () => {
     renderTable();
     expect(headers()).toEqual(["Position", "Quantity", "Total Value"]);
 
-    const menu = await openColumnsMenu(user);
-    await user.click(within(menu).getByRole("menuitem", { name: "Move Quantity down" }));
+    const panel = await openColumnsPanel(user);
+    await user.click(within(panel).getByRole("button", { name: "Move Quantity down" }));
 
     expect(headers()).toEqual(["Position", "Total Value", "Quantity"]);
     expect(JSON.parse(window.localStorage.getItem(ORDER_KEY) ?? "[]")).toEqual([
@@ -77,8 +77,8 @@ describe("holdings column order", () => {
       "currency",
       "actions",
     ]);
-    // The menu stays open so several moves can be made in a row.
-    expect(screen.getByRole("menu")).toBeInTheDocument();
+    // The panel stays open so several moves can be made in a row.
+    expect(screen.getByRole("dialog")).toBeInTheDocument();
   });
 
   it("restores a saved order and ignores ids no longer defined", () => {
@@ -94,29 +94,23 @@ describe("holdings column order", () => {
   it("keeps the first column first and lists only columns that can be shown", async () => {
     const user = userEvent.setup();
     renderTable();
-    const menu = await openColumnsMenu(user);
+    const panel = await openColumnsPanel(user);
 
-    expect(within(menu).queryByRole("menuitemcheckbox", { name: "Position" })).toBeNull();
-    expect(within(menu).queryByRole("menuitemcheckbox", { name: "Name" })).toBeNull();
+    expect(within(panel).queryByRole("checkbox", { name: "Position" })).toBeNull();
+    expect(within(panel).queryByRole("checkbox", { name: "Name" })).toBeNull();
     // Unlabelled columns such as row actions stay where they are.
-    expect(within(menu).queryByRole("menuitemcheckbox", { name: /actions/i })).toBeNull();
+    expect(within(panel).queryByRole("checkbox", { name: /actions/i })).toBeNull();
     // Currency is last among the movable columns, ahead of the fixed actions column.
-    expect(within(menu).getByRole("menuitem", { name: "Move Currency down" })).toHaveAttribute(
-      "aria-disabled",
-      "true",
-    );
-    expect(within(menu).queryByRole("menuitem", { name: /Move Position/ })).toBeNull();
+    expect(within(panel).getByRole("button", { name: "Move Currency down" })).toBeDisabled();
+    expect(within(panel).queryByRole("button", { name: /Move Position/ })).toBeNull();
     // Total Value can't be hidden but can still be moved.
-    expect(within(menu).getByRole("menuitemcheckbox", { name: "Total Value" })).toHaveAttribute(
+    expect(within(panel).getByRole("checkbox", { name: "Total Value" })).toHaveAttribute(
       "aria-disabled",
       "true",
     );
-    expect(within(menu).getByRole("menuitem", { name: "Move Total Value up" })).toBeInTheDocument();
+    expect(within(panel).getByRole("button", { name: "Move Total Value up" })).toBeInTheDocument();
     // Quantity is already right after the first column.
-    expect(within(menu).getByRole("menuitem", { name: "Move Quantity up" })).toHaveAttribute(
-      "aria-disabled",
-      "true",
-    );
+    expect(within(panel).getByRole("button", { name: "Move Quantity up" })).toBeDisabled();
   });
 
   it("keeps the place of a column another view renders", async () => {
@@ -128,8 +122,8 @@ describe("holdings column order", () => {
     );
     renderTable(columns.filter((candidate) => candidate.id !== "currency"));
 
-    const menu = await openColumnsMenu(user);
-    await user.click(within(menu).getByRole("menuitem", { name: "Move Total Value up" }));
+    const panel = await openColumnsPanel(user);
+    await user.click(within(panel).getByRole("button", { name: "Move Total Value up" }));
 
     expect(headers()).toEqual(["Position", "Total Value", "Quantity"]);
     expect(JSON.parse(window.localStorage.getItem(ORDER_KEY) ?? "[]")).toEqual([
@@ -163,8 +157,8 @@ describe("holdings column order", () => {
     );
     const { rerender } = render(view(columns));
 
-    let menu = await openColumnsMenu(user);
-    await user.click(within(menu).getByRole("menuitem", { name: "Move Total Value up" }));
+    let panel = await openColumnsPanel(user);
+    await user.click(within(panel).getByRole("button", { name: "Move Total Value up" }));
     await user.keyboard("{Escape}");
     expect(headers()).toEqual(["Position", "Total Value", "Quantity"]);
 
@@ -172,10 +166,10 @@ describe("holdings column order", () => {
     expect(headers()).toEqual(["Position", "Total Value", "Proceeds"]);
     expect(lastCell()).toBe("row-actions");
 
-    menu = await openColumnsMenu(user);
+    panel = await openColumnsPanel(user);
     // Past the hidden Currency column, then past Total Value.
-    await user.click(within(menu).getByRole("menuitem", { name: "Move Proceeds up" }));
-    await user.click(within(menu).getByRole("menuitem", { name: "Move Proceeds up" }));
+    await user.click(within(panel).getByRole("button", { name: "Move Proceeds up" }));
+    await user.click(within(panel).getByRole("button", { name: "Move Proceeds up" }));
     await user.keyboard("{Escape}");
     expect(headers()).toEqual(["Position", "Proceeds", "Total Value"]);
     expect(lastCell()).toBe("row-actions");
@@ -190,8 +184,8 @@ describe("holdings column order", () => {
     window.localStorage.setItem(ORDER_KEY, JSON.stringify(["symbol", "marketValue", "quantity"]));
     renderTable();
 
-    const menu = await openColumnsMenu(user);
-    await user.click(within(menu).getByRole("menuitem", { name: "Reset column order" }));
+    const panel = await openColumnsPanel(user);
+    await user.click(within(panel).getByRole("button", { name: "Reset column order" }));
 
     expect(headers()).toEqual(["Position", "Quantity", "Total Value"]);
     expect(JSON.parse(window.localStorage.getItem(ORDER_KEY) ?? "null")).toEqual([]);

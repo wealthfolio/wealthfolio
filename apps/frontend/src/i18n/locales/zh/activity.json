@@ -263,7 +263,6 @@
   "table_currency": "货币",
   "table_comment": "备注",
   "table_actions": "操作",
-  "table_toggle_columns": "切换列",
   "table_no_activity": "未找到活动。",
   "datagrid_add": "添加",
   "datagrid_delete": "删除",

@@ -263,7 +263,6 @@
   "table_currency": "通貨",
   "table_comment": "コメント",
   "table_actions": "操作",
-  "table_toggle_columns": "列の表示切替",
   "table_no_activity": "取引が見つかりません。",
   "datagrid_add": "追加",
   "datagrid_delete": "削除",
