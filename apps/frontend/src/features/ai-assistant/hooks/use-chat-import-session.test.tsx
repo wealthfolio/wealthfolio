@@ -728,6 +728,75 @@ describe("useChatImportSession", () => {
       ]);
     });
 
+    it.each([
+      {
+        chosen: "cash-1",
+        picked: "brokerage-1",
+        accountMappings: {} as Record<string, string>,
+        rows: [rowFor("10000001"), rowFor("10000002")],
+        expected: { activityType: "BUY", symbol: "NEWCO", quantity: "2", status: "valid" },
+      },
+      {
+        chosen: "brokerage-1",
+        picked: "cash-1",
+        accountMappings: { "10000001": "cash-1" },
+        rows: [
+          ["2024-01-15", "Corner Cafe", "", "", "Deposit", "10000001"],
+          ["2024-01-15", "Corner Cafe", "", "", "Deposit", "10000002"],
+        ],
+        expected: { activityType: "DEPOSIT", symbol: undefined },
+      },
+    ])(
+      "reads the file for $picked when it was read for $chosen",
+      async ({ chosen, picked, accountMappings, rows, expected }) => {
+        adapterMocks.parseStatement.mockResolvedValue({
+          headers: ["Date", "Symbol", "Quantity", "Price", "Type", "Account"],
+          rows,
+          detectedConfig: { defaultCurrency: "USD" },
+          errors: [],
+          rowCount: rows.length,
+        });
+        const { result } = renderHook(
+          () =>
+            useChatImportSession({
+              mapping: {
+                ...twoAccounts,
+                accountId: chosen,
+                appliedMapping: {
+                  ...twoAccounts.appliedMapping,
+                  accountId: chosen,
+                  accountMappings,
+                  activityMappings: { BUY: ["Buy"], DEPOSIT: ["Deposit"] },
+                },
+                availableAccounts: [
+                  {
+                    id: "cash-1",
+                    name: "Chequing",
+                    currency: "USD",
+                    accountType: AccountType.CASH,
+                  },
+                  {
+                    id: "brokerage-1",
+                    name: "Brokerage",
+                    currency: "USD",
+                    accountType: AccountType.SECURITIES,
+                  },
+                ],
+              },
+            }),
+          { wrapper: createWrapper() },
+        );
+        await waitFor(() => expect(result.current.status).toBe("ready"));
+        expect(result.current.accountId).toBe("");
+
+        act(() => result.current.setAccountId(picked));
+
+        await waitFor(() => expect(adapterMocks.interpretStatement).toHaveBeenCalledTimes(2));
+        await waitFor(() => expect(result.current.drafts[0]).toMatchObject(expected));
+        expect(result.current.drafts.map((draft) => draft.accountId)).toEqual([picked, picked]);
+      },
+    );
+
     it("puts every row in the picked account when its type reads the file again", async () => {
       const deposit = (account: string) => ["2024-01-15", "", "", "", "Deposit", account];
       adapterMocks.parseStatement.mockResolvedValue({
@@ -742,8 +811,10 @@ describe("useChatImportSession", () => {
           useChatImportSession({
             mapping: {
               ...twoAccounts,
+              accountId: "acct-2",
               appliedMapping: {
                 ...twoAccounts.appliedMapping,
+                accountId: "acct-2",
                 activityMappings: { DEPOSIT: ["Deposit"] },
               },
               availableAccounts: [
