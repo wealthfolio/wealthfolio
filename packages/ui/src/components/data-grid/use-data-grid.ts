@@ -1238,7 +1238,10 @@ function useDataGrid<TData>({
           const allUpdates = [...updates];
 
           if (currentState.cutCells.size > 0) {
+            const pasted = new Set(updates.map((u) => getCellKey(u.rowIndex, u.columnId)));
             for (const cellKey of currentState.cutCells) {
+              // A cut cell the paste wrote to holds its new value.
+              if (pasted.has(cellKey)) continue;
               const { rowIndex, columnId } = parseCellKey(cellKey);
 
               const column = tableColumns.find((c) => c.id === columnId);
