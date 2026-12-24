@@ -22,6 +22,7 @@ import type {
 import type { Account } from "@/lib/types";
 import type {
   BackendEnableSyncResult,
+  BackendRestoreApproval,
   BackendRestoreOperation,
   BackendSyncBackgroundEngineResult,
   BackendSyncCycleResult,
@@ -251,9 +252,14 @@ export const getDeviceSyncRestore = async (): Promise<BackendRestoreOperation | 
 
 export const approveDeviceSyncRestore = async (
   operationId: string,
-  backup: boolean,
+  approval: BackendRestoreApproval,
+  expectedRevision?: number,
 ): Promise<BackendRestoreOperation> => {
-  return invoke<BackendRestoreOperation>("device_sync_approve_restore", { operationId, backup });
+  return invoke<BackendRestoreOperation>("device_sync_approve_restore", {
+    operationId,
+    approval,
+    expectedRevision,
+  });
 };
 
 export const retryDeviceSyncRestore = async (

@@ -112,6 +112,20 @@ pub struct RestoreOperation {
     pub replaced: bool,
 }
 
+/// Explicit user approval intent for a restore operation.
+///
+/// Keeping replacement consent and initial source upload confirmation as
+/// distinct variants prevents a delayed or multi-tab source confirmation
+/// from ever authorizing destructive local data replacement.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum RestoreApproval {
+    /// Approve overwriting local data with the downloaded snapshot.
+    ReplaceLocal { backup: bool },
+    /// Confirm initializing an empty sync stream from this device's portfolio.
+    UploadLocalSource,
+}
+
 /// Who asks for a restore, which decides what happens to an existing one.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StartRestore {
@@ -446,12 +460,13 @@ impl DeviceSyncRuntimeState {
         Ok(Some(operation))
     }
 
-    /// Approves replacement for this attempt only.
+    /// Approves replacement or initial source upload for this attempt only.
     pub fn approve_restore<P: RestorePorts>(
         self: &Arc<Self>,
         ports: Arc<P>,
         operation_id: &str,
-        backup: bool,
+        approval: RestoreApproval,
+        expected_revision: Option<u64>,
     ) -> Result<RestoreOperation, String> {
         let mut slot = self.restore_slot()?;
         let entry = slot
@@ -459,8 +474,13 @@ impl DeviceSyncRuntimeState {
             .as_mut()
             .filter(|entry| entry.operation.operation_id == operation_id)
             .ok_or_else(|| STALE_OPERATION.to_string())?;
-        match entry.operation.phase {
-            RestorePhase::AwaitingConsent => {
+        if let Some(expected_rev) = expected_revision {
+            if entry.operation.revision != expected_rev {
+                return Err(STALE_OPERATION.to_string());
+            }
+        }
+        match (approval, &entry.operation.phase) {
+            (RestoreApproval::ReplaceLocal { backup }, RestorePhase::AwaitingConsent) => {
                 entry.operation.phase = if backup {
                     RestorePhase::BackingUp
                 } else {
@@ -474,22 +494,23 @@ impl DeviceSyncRuntimeState {
                     ReplaceStart::Approved { backup },
                 ));
             }
-            RestorePhase::AwaitingSourceConfirmation => {
+            (
+                RestoreApproval::ReplaceLocal { .. },
+                RestorePhase::BackingUp | RestorePhase::Replacing | RestorePhase::Ready,
+            ) => return Ok(entry.operation.clone()),
+            (RestoreApproval::UploadLocalSource, RestorePhase::AwaitingSourceConfirmation) => {
                 let generation = entry.pending_empty_stream_generation.take().flatten();
                 entry.operation.phase = RestorePhase::Transferring;
                 entry.operation.error = None;
                 entry.task = Some(self.spawn_initial_upload(&ports, operation_id, generation));
             }
-            RestorePhase::BackingUp | RestorePhase::Replacing | RestorePhase::Ready => {
-                return Ok(entry.operation.clone())
-            }
-            _ => return Err("Replacement is not waiting for approval.".to_string()),
+            _ => return Err(STALE_OPERATION.to_string()),
         }
         let operation = bump(&mut slot).ok_or_else(|| STALE_OPERATION.to_string())?;
         drop(slot);
         info!(
-            "[DeviceSync] Restore {} approved (backup={})",
-            operation_id, backup
+            "[DeviceSync] Restore {} approved ({:?})",
+            operation_id, approval
         );
         ports.publish_restore(&operation);
         Ok(operation)
@@ -579,13 +600,9 @@ impl DeviceSyncRuntimeState {
         Ok(operation)
     }
 
-    /// Forgets the operation when the profile closes (lock, switch, deletion)
-    /// or its sync identity changes (Connect rebind, logout, reset). Work in
-    /// progress stops; a replacement already handed to the writer still commits
-    /// there, and after a restart the committed bootstrap state decides what
-    /// happens next.
-    pub async fn clear_restore(&self) {
-        self.clear_pairing_sessions();
+    /// Clears only the active restore operation without disturbing any in-flight
+    /// pairing handle (used when disabling replication or preparing to re-pair).
+    pub async fn clear_restore_only(&self) {
         let Some(entry) = self
             .restore
             .lock()
@@ -602,6 +619,16 @@ impl DeviceSyncRuntimeState {
             "[DeviceSync] Restore {} cleared",
             entry.operation.operation_id
         );
+    }
+
+    /// Forgets the operation when the profile closes (lock, switch, deletion)
+    /// or its sync identity changes (Connect rebind, logout, reset). Work in
+    /// progress stops; a replacement already handed to the writer still commits
+    /// there, and after a restart the committed bootstrap state decides what
+    /// happens next.
+    pub async fn clear_restore(&self) {
+        self.clear_pairing_sessions();
+        self.clear_restore_only().await;
     }
 
     // ─── Steps ───────────────────────────────────────────────────────────
@@ -679,7 +706,21 @@ impl DeviceSyncRuntimeState {
         let portfolio_generation = match find_snapshot(&**ports, &session).await {
             Ok(Selection::EmptyStream {
                 portfolio_generation,
-            }) => portfolio_generation.or(expected_generation),
+            }) => {
+                if expected_generation.is_some() && portfolio_generation != expected_generation {
+                    info!(
+                        "[DeviceSync] Restore {} stream generation changed ({:?} -> {:?}) before initial upload; requesting fresh confirmation",
+                        operation_id, expected_generation, portfolio_generation
+                    );
+                    let _ = self.update(&**ports, operation_id, |entry| {
+                        entry.pending_empty_stream_generation = Some(portfolio_generation);
+                        entry.operation.phase = RestorePhase::AwaitingSourceConfirmation;
+                        entry.task = None;
+                    });
+                    return;
+                }
+                portfolio_generation.or(expected_generation)
+            }
             Ok(Selection::Snapshot {
                 snapshot,
                 portfolio_generation,
@@ -1345,11 +1386,15 @@ async fn find_snapshot<P: RestorePorts>(
         // for a source device to upload a snapshot instead of silently skipping
         // bootstrap and ending up with an incomplete portfolio.
         let remote_cursor = reconcile.as_ref().and_then(|r| r.cursor);
+        let has_no_reconcile_snapshot = reconcile
+            .as_ref()
+            .is_some_and(|r| r.latest_snapshot.is_none());
         let is_empty_stream = !generation_mismatch
             && gate.is_none()
             && needs_bootstrap
             && action == Some("NOOP")
-            && remote_cursor == Some(0);
+            && remote_cursor == Some(0)
+            && has_no_reconcile_snapshot;
         if is_empty_stream {
             return Ok(Selection::EmptyStream {
                 portfolio_generation: reconcile.as_ref().and_then(|r| r.generation),

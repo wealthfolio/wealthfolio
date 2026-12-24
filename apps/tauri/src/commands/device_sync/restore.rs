@@ -309,6 +309,18 @@ pub(super) async fn begin_pairing_restore(
     let runtime = context.device_sync_runtime();
     let _in_flight = runtime.begin_pairing_in_flight(&handle_id, false)?;
 
+    // Tear down any active replication, disable Device Sync consent, and
+    // invalidate obsolete bootstrap state BEFORE writing new credentials or
+    // calling Cloud confirmation so a lost response cannot leave stale
+    // replication running under the new key epoch.
+    context
+        .app_sync_repository()
+        .prepare_local_state_for_re_pair()
+        .await
+        .map_err(|e| format!("Failed preparing local sync state for pairing: {e}"))?;
+    clear_min_snapshot_created_at_from_store(&context);
+    runtime.stop_replication_and_drain().await;
+
     let token = get_access_token(&context).await?;
     let client = create_client(&context)?;
 
@@ -329,10 +341,8 @@ pub(super) async fn begin_pairing_restore(
         ));
     }
 
-    // Stop any previously running replication worker (e.g. STALE re-pairing) and
-    // explicitly invalidate obsolete bootstrap state while preserving local data;
+    // Record the new trusted device config awaiting bootstrap while preserving local data;
     // Device Sync stays off until the user opts in.
-    super::engine::ensure_background_engine_stopped(Arc::clone(&context)).await?;
     context
         .app_sync_repository()
         .mark_device_trusted_awaiting_bootstrap(
@@ -341,16 +351,6 @@ pub(super) async fn begin_pairing_restore(
         )
         .await
         .map_err(|e| format!("Failed persisting trusted device config after pairing: {e}"))?;
-    clear_min_snapshot_created_at_from_store(&context);
-    let _ = context
-        .app_sync_repository()
-        .clear_all_min_snapshot_created_at()
-        .await;
-    context
-        .app_sync_repository()
-        .set_portfolio_sync_enabled(false)
-        .await
-        .map_err(|e| format!("Failed saving Device Sync preference: {e}"))?;
     let _ = super::share_backup_access(&context).await;
     runtime.finish_pairing_handle(&handle_id);
     Ok(None)

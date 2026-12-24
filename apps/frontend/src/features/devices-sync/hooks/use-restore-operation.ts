@@ -13,7 +13,7 @@ import {
   retryDeviceSyncRestore,
   startDeviceSyncRestore,
 } from "@/adapters";
-import type { BackendRestoreOperation } from "@/adapters";
+import type { BackendRestoreApproval, BackendRestoreOperation } from "@/adapters";
 import { type QueryClient, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo, useReducer } from "react";
 
@@ -106,7 +106,8 @@ interface StartRestoreArgs {
 
 interface ApproveRestoreArgs {
   operationId: string;
-  backup: boolean;
+  approval: BackendRestoreApproval;
+  expectedRevision?: number;
 }
 
 export function useRestoreOperation({ enabled = true }: { enabled?: boolean } = {}) {
@@ -161,8 +162,8 @@ export function useRestoreOperation({ enabled = true }: { enabled?: boolean } = 
     },
   });
   const approve = useMutation({
-    mutationFn: ({ operationId, backup }: ApproveRestoreArgs) =>
-      approveDeviceSyncRestore(operationId, backup),
+    mutationFn: ({ operationId, approval, expectedRevision }: ApproveRestoreArgs) =>
+      approveDeviceSyncRestore(operationId, approval, expectedRevision),
     onSuccess: (operation) => {
       // Having approved it, the user follows it to the end.
       restoreVisibility.set(operation.operationId, true);

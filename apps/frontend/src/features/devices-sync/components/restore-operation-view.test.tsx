@@ -138,7 +138,28 @@ describe("RestoreOperationView", () => {
     expect(screen.getByRole("checkbox", { name: "Back up this profile first" })).toBeChecked();
 
     fireEvent.click(screen.getByRole("button", { name: "Back up and replace" }));
-    expect(restore.approve.mutateAsync).toHaveBeenCalledWith({ operationId: "op-1", backup: true });
+    expect(restore.approve.mutateAsync).toHaveBeenCalledWith({
+      operationId: "op-1",
+      approval: { kind: "replace_local", backup: true },
+      expectedRevision: 1,
+    });
+  });
+
+  it("sends explicit upload_local_source approval when confirming initial sync source", () => {
+    const restore = renderView(
+      op({
+        operationId: "op-source",
+        revision: 4,
+        phase: "awaiting_source_confirmation",
+      }),
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Use this portfolio" }));
+    expect(restore.approve.mutateAsync).toHaveBeenCalledWith({
+      operationId: "op-source",
+      approval: { kind: "upload_local_source" },
+      expectedRevision: 4,
+    });
   });
 
   it("warns explicitly before replacing an existing portfolio with an empty one", () => {
@@ -181,7 +202,8 @@ describe("RestoreOperationView", () => {
     fireEvent.click(screen.getByRole("button", { name: "Use this portfolio" }));
     expect(restore.approve.mutateAsync).toHaveBeenCalledWith({
       operationId: "op-1",
-      backup: false,
+      approval: { kind: "upload_local_source" },
+      expectedRevision: 1,
     });
   });
 

@@ -16,7 +16,7 @@ use tauri::AppHandle;
 
 use crate::context::ServiceContext;
 use wealthfolio_core::secrets::SYNC_IDENTITY_KEY;
-use wealthfolio_device_sync::engine::{RestoreOperation, StartRestore};
+use wealthfolio_device_sync::engine::{RestoreApproval, RestoreOperation, StartRestore};
 use wealthfolio_device_sync::pairing;
 use wealthfolio_device_sync::{
     read_sync_identity_status, BindSigningKeyResponse, ClaimedPairingSession, Device,
@@ -634,8 +634,10 @@ pub async fn device_sync_set_portfolio_sync_enabled(
         .await
         .map_err(|e| e.to_string())?;
     if !enabled {
-        context.device_sync_runtime().clear_restore().await;
-        ensure_background_engine_stopped(Arc::clone(&context)).await?;
+        context
+            .device_sync_runtime()
+            .stop_replication_and_drain()
+            .await;
     } else if !context
         .app_sync_repository()
         .is_sync_paused()
@@ -954,7 +956,8 @@ pub async fn device_sync_get_restore(
 #[tauri::command(rename_all = "camelCase")]
 pub async fn device_sync_approve_restore(
     operation_id: String,
-    backup: bool,
+    approval: RestoreApproval,
+    expected_revision: Option<u64>,
     handle: AppHandle,
     state: ConnectAccess,
 ) -> Result<RestoreOperation, String> {
@@ -962,7 +965,7 @@ pub async fn device_sync_approve_restore(
     let ports = restore::restore_ports(&context, handle, &state);
     context
         .device_sync_runtime()
-        .approve_restore(ports, &operation_id, backup)
+        .approve_restore(ports, &operation_id, approval, expected_revision)
 }
 
 #[tauri::command(rename_all = "camelCase")]

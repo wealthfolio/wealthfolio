@@ -42,6 +42,7 @@ export type {
   BackendSyncStateResult,
   BackendEnableSyncResult,
   BackendSyncEngineStatusResult,
+  BackendRestoreApproval,
   BackendRestoreErrorCode,
   BackendRestoreOperation,
   BackendRestorePhase,

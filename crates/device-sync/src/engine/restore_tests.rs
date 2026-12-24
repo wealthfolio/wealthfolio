@@ -594,10 +594,20 @@ async fn polling_repeated_approval_and_reopening_do_not_repeat_restoration() {
         );
     }
     runtime
-        .approve_restore(Arc::clone(&ports), &op.operation_id, false)
+        .approve_restore(
+            Arc::clone(&ports),
+            &op.operation_id,
+            RestoreApproval::ReplaceLocal { backup: false },
+            None,
+        )
         .unwrap();
     runtime
-        .approve_restore(Arc::clone(&ports), &op.operation_id, false)
+        .approve_restore(
+            Arc::clone(&ports),
+            &op.operation_id,
+            RestoreApproval::ReplaceLocal { backup: false },
+            None,
+        )
         .unwrap();
     let ready = wait_for_phase(&runtime, RestorePhase::Ready).await;
     assert!(ready.replaced);
@@ -674,7 +684,12 @@ async fn approved_backup_runs_before_the_replacement() {
     wait_for_phase(&runtime, RestorePhase::AwaitingConsent).await;
 
     runtime
-        .approve_restore(Arc::clone(&ports), &op.operation_id, true)
+        .approve_restore(
+            Arc::clone(&ports),
+            &op.operation_id,
+            RestoreApproval::ReplaceLocal { backup: true },
+            None,
+        )
         .unwrap();
     wait_for_phase(&runtime, RestorePhase::Ready).await;
 
@@ -695,7 +710,12 @@ async fn backup_failure_requires_fresh_consent() {
     wait_for_phase(&runtime, RestorePhase::AwaitingConsent).await;
 
     runtime
-        .approve_restore(Arc::clone(&ports), &op.operation_id, true)
+        .approve_restore(
+            Arc::clone(&ports),
+            &op.operation_id,
+            RestoreApproval::ReplaceLocal { backup: true },
+            None,
+        )
         .unwrap();
     let failed = wait_for_phase(&runtime, RestorePhase::Failed).await;
     let error = failed.error.expect("backup error");
@@ -712,7 +732,12 @@ async fn backup_failure_requires_fresh_consent() {
 
     ports.backup_fails.store(false, Ordering::SeqCst);
     runtime
-        .approve_restore(Arc::clone(&ports), &op.operation_id, false)
+        .approve_restore(
+            Arc::clone(&ports),
+            &op.operation_id,
+            RestoreApproval::ReplaceLocal { backup: false },
+            None,
+        )
         .unwrap();
     wait_for_phase(&runtime, RestorePhase::Ready).await;
     assert_eq!(ports.downloads().len(), 1);
@@ -783,7 +808,12 @@ async fn restore_failure_rolls_back_and_requires_fresh_consent() {
     let op = start(&runtime, &ports, StartRestore::Recurring).await;
     wait_for_phase(&runtime, RestorePhase::AwaitingConsent).await;
     runtime
-        .approve_restore(Arc::clone(&ports), &op.operation_id, false)
+        .approve_restore(
+            Arc::clone(&ports),
+            &op.operation_id,
+            RestoreApproval::ReplaceLocal { backup: false },
+            None,
+        )
         .unwrap();
 
     let failed = wait_for_phase(&runtime, RestorePhase::Failed).await;
@@ -836,7 +866,12 @@ async fn cancelling_consent_ends_the_attempt() {
     let cancelled = runtime.cancel_restore(&*ports, &op.operation_id).unwrap();
     assert_eq!(cancelled.phase, RestorePhase::Cancelled);
     assert!(runtime
-        .approve_restore(Arc::clone(&ports), &op.operation_id, false)
+        .approve_restore(
+            Arc::clone(&ports),
+            &op.operation_id,
+            RestoreApproval::ReplaceLocal { backup: false },
+            None,
+        )
         .is_err());
 }
 
@@ -959,7 +994,12 @@ async fn identity_change_before_approval_requires_a_new_attempt() {
 
     *ports.device_id.lock().unwrap() = "device-rebound".to_string();
     runtime
-        .approve_restore(Arc::clone(&ports), &op.operation_id, false)
+        .approve_restore(
+            Arc::clone(&ports),
+            &op.operation_id,
+            RestoreApproval::ReplaceLocal { backup: false },
+            None,
+        )
         .unwrap();
 
     let failed = wait_for_phase(&runtime, RestorePhase::Failed).await;
@@ -978,7 +1018,12 @@ async fn cancelling_after_approval_changes_nothing() {
     wait_for_phase(&runtime, RestorePhase::AwaitingConsent).await;
 
     runtime
-        .approve_restore(Arc::clone(&ports), &op.operation_id, true)
+        .approve_restore(
+            Arc::clone(&ports),
+            &op.operation_id,
+            RestoreApproval::ReplaceLocal { backup: true },
+            None,
+        )
         .unwrap();
     let unchanged = runtime.cancel_restore(&*ports, &op.operation_id).unwrap();
     assert_eq!(unchanged.phase, RestorePhase::BackingUp);
@@ -1007,7 +1052,12 @@ async fn data_added_before_replacement_requires_consent() {
     assert_eq!(ports.backups.load(Ordering::SeqCst), 0);
 
     runtime
-        .approve_restore(Arc::clone(&ports), &op.operation_id, false)
+        .approve_restore(
+            Arc::clone(&ports),
+            &op.operation_id,
+            RestoreApproval::ReplaceLocal { backup: false },
+            None,
+        )
         .unwrap();
     wait_for_phase(&runtime, RestorePhase::Ready).await;
     assert_eq!(ports.replacements().len(), 1);
@@ -1036,7 +1086,12 @@ async fn key_rotation_before_approval_requires_a_new_attempt() {
 
     *ports.key_version.lock().unwrap() = 2;
     runtime
-        .approve_restore(Arc::clone(&ports), &op.operation_id, false)
+        .approve_restore(
+            Arc::clone(&ports),
+            &op.operation_id,
+            RestoreApproval::ReplaceLocal { backup: false },
+            None,
+        )
         .unwrap();
 
     let failed = wait_for_phase(&runtime, RestorePhase::Failed).await;
@@ -1079,7 +1134,12 @@ async fn pairing_replaces_a_check_awaiting_consent() {
     .await;
     assert_eq!(consent.snapshot.unwrap().snapshot_id, "snap-2");
     assert!(runtime
-        .approve_restore(Arc::clone(&ports), &recurring.operation_id, false)
+        .approve_restore(
+            Arc::clone(&ports),
+            &recurring.operation_id,
+            RestoreApproval::ReplaceLocal { backup: false },
+            None,
+        )
         .is_err());
 }
 
@@ -1091,7 +1151,12 @@ async fn pairing_during_a_replacement_joins_it() {
     let op = start(&runtime, &ports, StartRestore::Recurring).await;
     wait_for_phase(&runtime, RestorePhase::AwaitingConsent).await;
     runtime
-        .approve_restore(Arc::clone(&ports), &op.operation_id, true)
+        .approve_restore(
+            Arc::clone(&ports),
+            &op.operation_id,
+            RestoreApproval::ReplaceLocal { backup: true },
+            None,
+        )
         .unwrap();
 
     let joined = start(&runtime, &ports, StartRestore::Pairing).await;
@@ -1136,7 +1201,12 @@ async fn downloaded_copy_stays_encrypted_until_replacement() {
     assert_eq!(std::fs::read_dir(&ports.scratch).unwrap().count(), 0);
 
     runtime
-        .approve_restore(Arc::clone(&ports), &op.operation_id, false)
+        .approve_restore(
+            Arc::clone(&ports),
+            &op.operation_id,
+            RestoreApproval::ReplaceLocal { backup: false },
+            None,
+        )
         .unwrap();
     wait_for_phase(&runtime, RestorePhase::Ready).await;
     // The fake reads and checks the image, so replacement saw a readable file.
@@ -1330,7 +1400,12 @@ async fn restore_persists_selected_generation_even_when_cloud_resets_during_cons
     *ports.reconcile_generation.lock().unwrap() = Some(2);
 
     runtime
-        .approve_restore(Arc::clone(&ports), &awaiting.operation_id, false)
+        .approve_restore(
+            Arc::clone(&ports),
+            &awaiting.operation_id,
+            RestoreApproval::ReplaceLocal { backup: false },
+            Some(awaiting.revision),
+        )
         .expect("approve restore");
     wait_for_phase(&runtime, RestorePhase::Ready).await;
 
@@ -1457,7 +1532,12 @@ async fn empty_stream_with_other_trusted_device_requires_source_confirmation() {
     assert!(ports.needs_bootstrap.load(Ordering::SeqCst));
 
     runtime
-        .approve_restore(Arc::clone(&ports), &awaiting.operation_id, false)
+        .approve_restore(
+            Arc::clone(&ports),
+            &awaiting.operation_id,
+            RestoreApproval::UploadLocalSource,
+            Some(awaiting.revision),
+        )
         .expect("approve initial source confirmation");
     wait_for_phase(&runtime, RestorePhase::Ready).await;
     assert_eq!(
@@ -1486,7 +1566,12 @@ async fn concurrent_peer_snapshot_during_source_confirmation_switches_to_restore
     *ports.reconcile_action.lock().unwrap() = "BOOTSTRAP_SNAPSHOT".to_string();
 
     runtime
-        .approve_restore(Arc::clone(&ports), &awaiting.operation_id, false)
+        .approve_restore(
+            Arc::clone(&ports),
+            &awaiting.operation_id,
+            RestoreApproval::UploadLocalSource,
+            Some(awaiting.revision),
+        )
         .expect("approve triggers re-check");
     let consent = wait_for_phase(&runtime, RestorePhase::AwaitingConsent).await;
     assert_eq!(consent.snapshot.unwrap().snapshot_id, "snap-peer");
@@ -1494,4 +1579,117 @@ async fn concurrent_peer_snapshot_during_source_confirmation_switches_to_restore
         ports.initial_snapshot_uploads.lock().unwrap().is_empty(),
         "must not overwrite peer's initial snapshot"
     );
+
+    // Delayed or multi-tab duplicate source confirmation (with old revision OR
+    // even without revision) MUST NEVER approve destructive local replacement.
+    assert!(runtime
+        .approve_restore(
+            Arc::clone(&ports),
+            &awaiting.operation_id,
+            RestoreApproval::UploadLocalSource,
+            Some(awaiting.revision),
+        )
+        .is_err());
+    assert!(runtime
+        .approve_restore(
+            Arc::clone(&ports),
+            &awaiting.operation_id,
+            RestoreApproval::UploadLocalSource,
+            None,
+        )
+        .is_err());
+    // Stale revision on ReplaceLocal must also be rejected.
+    assert!(runtime
+        .approve_restore(
+            Arc::clone(&ports),
+            &awaiting.operation_id,
+            RestoreApproval::ReplaceLocal { backup: false },
+            Some(awaiting.revision),
+        )
+        .is_err());
+    assert!(ports.replacements().is_empty());
+    assert_eq!(ports.backups.load(Ordering::SeqCst), 0);
+}
+
+#[tokio::test]
+async fn source_confirmation_reprompts_when_stream_generation_changes_before_upload() {
+    let runtime = runtime();
+    let ports = Arc::new(FakePorts::new(12));
+    ports.needs_bootstrap.store(true, Ordering::SeqCst);
+    ports.other_trusted_devices.store(true, Ordering::SeqCst);
+    *ports.reconcile_action.lock().unwrap() = "NOOP".to_string();
+    *ports.reconcile_cursor.lock().unwrap() = Some(0);
+    *ports.reconcile_generation.lock().unwrap() = Some(1);
+    *ports.latest.lock().unwrap() = None;
+
+    start(&runtime, &ports, StartRestore::NewAttempt).await;
+    let first_prompt = wait_for_phase(&runtime, RestorePhase::AwaitingSourceConfirmation).await;
+
+    // Peer resets stream to generation 2 while the confirmation dialog is open.
+    *ports.reconcile_generation.lock().unwrap() = Some(2);
+
+    runtime
+        .approve_restore(
+            Arc::clone(&ports),
+            &first_prompt.operation_id,
+            RestoreApproval::UploadLocalSource,
+            Some(first_prompt.revision),
+        )
+        .expect("stale confirmation triggers generation re-check");
+
+    let second_prompt = wait_for(&runtime, |op| {
+        op.operation_id == first_prompt.operation_id
+            && op.phase == RestorePhase::AwaitingSourceConfirmation
+            && op.revision > first_prompt.revision + 1
+    })
+    .await;
+    assert!(
+        ports.initial_snapshot_uploads.lock().unwrap().is_empty(),
+        "must not upload into generation 2 using a generation-1 confirmation"
+    );
+
+    // Stale revision from another tab must be rejected.
+    assert!(runtime
+        .approve_restore(
+            Arc::clone(&ports),
+            &first_prompt.operation_id,
+            RestoreApproval::UploadLocalSource,
+            Some(first_prompt.revision),
+        )
+        .is_err());
+
+    // Fresh confirmation at the new revision uploads cleanly into generation 2.
+    runtime
+        .approve_restore(
+            Arc::clone(&ports),
+            &second_prompt.operation_id,
+            RestoreApproval::UploadLocalSource,
+            Some(second_prompt.revision),
+        )
+        .expect("fresh confirmation succeeds");
+    wait_for_phase(&runtime, RestorePhase::Ready).await;
+    assert_eq!(
+        ports.initial_snapshot_uploads.lock().unwrap().as_slice(),
+        &[Some(2)]
+    );
+}
+
+#[tokio::test]
+async fn conflicting_reconcile_snapshot_waits_instead_of_treating_stream_as_empty() {
+    let runtime = runtime();
+    let ports = Arc::new(FakePorts::new(12));
+    ports.needs_bootstrap.store(true, Ordering::SeqCst);
+    ports.other_trusted_devices.store(false, Ordering::SeqCst);
+    *ports.reconcile_action.lock().unwrap() = "NOOP".to_string();
+    *ports.reconcile_cursor.lock().unwrap() = Some(0);
+    *ports.reconcile_generation.lock().unwrap() = Some(1);
+    // Reconcile advertises snap-1 while latest-snapshot lookup returns None.
+    *ports.reconcile_latest_snapshot_id.lock().unwrap() = Some("snap-1".to_string());
+    *ports.latest.lock().unwrap() = None;
+
+    start(&runtime, &ports, StartRestore::NewAttempt).await;
+    let op = wait_for_phase(&runtime, RestorePhase::WaitingForSnapshot).await;
+    assert_eq!(op.phase, RestorePhase::WaitingForSnapshot);
+    assert!(ports.initial_snapshot_uploads.lock().unwrap().is_empty());
+    assert!(ports.needs_bootstrap.load(Ordering::SeqCst));
 }

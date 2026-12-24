@@ -71,12 +71,11 @@ import {
   restoreVisibilityOf,
   useRestoreVisibility,
 } from "../hooks/use-restore-operation";
-import { syncService } from "../services/sync-service";
 import { SyncStates, type Device } from "../types";
 import { useOnlineStatus } from "../utils/device-sync-status";
 import { logSyncError, userFacingSyncErrorMessage } from "../utils/error-messages";
 import { E2EESetupCard } from "./e2ee-setup-card";
-import { AddDeviceWizard, JoinDeviceWizard, PairingResult, WaitingState } from "./pairing-flow";
+import { AddDeviceWizard, JoinDeviceWizard, WaitingState } from "./pairing-flow";
 import { RecoveryDialog } from "./recovery-dialog";
 import { RestoreOperationView } from "./restore-operation-view";
 import { SyncReportDialog } from "./sync-report-dialog";
@@ -128,9 +127,6 @@ export function DeviceSyncSection() {
   // trust changes underneath it (keys arrive while joining).
   const [pairingMode, setPairingMode] = useState<"add" | "join" | null>(null);
   const isPairingOpen = pairingMode !== null;
-  const [isPreparing, setIsPreparing] = useState(false);
-  const [prepareError, setPrepareError] = useState<string | null>(null);
-  const [showReinitConfirmDialog, setShowReinitConfirmDialog] = useState(false);
   const [showResetPortfolioDialog, setShowResetPortfolioDialog] = useState(false);
   const [portfolioResetPhase, setPortfolioResetPhase] = useState<
     "idle" | "resetting" | "uploading"
@@ -185,8 +181,6 @@ export function DeviceSyncSection() {
     // dialog must not open with the same result as the window closes.
     if (restoreOperation) restoreVisibility.hide(restoreOperation.operationId);
     setPairingMode(null);
-    setIsPreparing(false);
-    setPrepareError(null);
     queryClient.invalidateQueries({ queryKey: ["sync", "device", "current"] });
     queryClient.invalidateQueries({ queryKey: ["sync", "devices"] });
     status.refetch();
@@ -206,8 +200,6 @@ export function DeviceSyncSection() {
     // Leaving the pairing window keeps a running restore in the background.
     if (restoreOperation) restoreVisibility.hide(restoreOperation.operationId);
     setPairingMode(null);
-    setIsPreparing(false);
-    setPrepareError(null);
     queryClient.invalidateQueries({ queryKey: ["sync", "devices"] });
   }, [queryClient, restoreOperation, restoreVisibility]);
 
@@ -387,63 +379,6 @@ export function DeviceSyncSection() {
     }
   }, [actions.generateSnapshot, actions.resetPortfolioSync, t]);
 
-  const runReinitAndOpenPairing = useCallback(async () => {
-    setIsPreparing(true);
-    setPrepareError(null);
-    openPairingDialog();
-    try {
-      await actions.reinitializeSync.mutateAsync();
-      setIsPreparing(false);
-    } catch (err) {
-      logSyncError("Pairing preparation failed", err);
-      setPrepareError(userFacingSyncErrorMessage(err));
-    }
-  }, [actions.reinitializeSync, openPairingDialog]);
-
-  const openClaimerPairingFlow = useCallback(() => {
-    setPrepareError(null);
-    setIsPreparing(false);
-    openPairingDialog();
-  }, [openPairingDialog]);
-
-  const beginPairingFlow = useCallback(async () => {
-    setPrepareError(null);
-    if (!isPortfolioSyncEnabled) {
-      setIsPreparing(false);
-      openPairingDialog();
-      return;
-    }
-    setIsPreparing(true);
-
-    try {
-      const pairingSource = await syncService.getPairingSourceStatus();
-      if (pairingSource.status === "restore_required") {
-        // Always confirm before running an account-wide sync reinitialization,
-        // even when this is the only connected device, so backup recovery impact
-        // is surfaced before resetting.
-        setIsPreparing(false);
-        setShowReinitConfirmDialog(true);
-        return;
-      }
-
-      setIsPreparing(false);
-      openPairingDialog();
-    } catch (err) {
-      logSyncError("Pairing source check failed", err);
-      setPrepareError(userFacingSyncErrorMessage(err));
-      openPairingDialog();
-    }
-  }, [isPortfolioSyncEnabled, openPairingDialog]);
-
-  const handleLinkAnotherDevice = useCallback(() => {
-    void beginPairingFlow();
-  }, [beginPairingFlow]);
-
-  const handleReinitConfirm = useCallback(async () => {
-    setShowReinitConfirmDialog(false);
-    await runReinitAndOpenPairing();
-  }, [runReinitAndOpenPairing]);
-
   // Keep recovery dialog strictly in sync with RECOVERY state.
   useEffect(() => {
     setShowRecoveryDialog(status.syncState === SyncStates.RECOVERY);
@@ -565,24 +500,13 @@ export function DeviceSyncSection() {
       }}
       title={setupTitle}
     >
-      {pairingMode && (isPreparing || !canPair) ? (
-        // Preparing this device is the start of the Connect step.
-        <WizardLayout mode={pairingMode} progress={{ step: "connect", failed: !!prepareError }}>
-          {prepareError ? (
-            <PairingResult
-              success={false}
-              title={t("sync:pairing.prepareFailed")}
-              error={prepareError}
-              onRetry={() => void beginPairingFlow()}
-              onDone={handlePairingCancel}
-            />
-          ) : (
-            <WaitingState
-              title={t("sync:pairing.gettingReadyTitle")}
-              description={t("sync:pairing.gettingReadyDescription")}
-              onCancel={handlePairingCancel}
-            />
-          )}
+      {pairingMode && !canPair ? (
+        <WizardLayout mode={pairingMode} progress={{ step: "connect" }}>
+          <WaitingState
+            title={t("sync:pairing.gettingReadyTitle")}
+            description={t("sync:pairing.gettingReadyDescription")}
+            onCancel={handlePairingCancel}
+          />
         </WizardLayout>
       ) : pairingMode === "add" ? (
         <AddDeviceWizard onComplete={handlePairingComplete} onCancel={handlePairingCancel} />
@@ -1094,7 +1018,7 @@ export function DeviceSyncSection() {
               ) : !isTrusted ? (
                 <ConnectedDevicesList
                   onResetSync={() => actions.resetSync.mutateAsync()}
-                  onLinkDevice={openClaimerPairingFlow}
+                  onLinkDevice={openPairingDialog}
                   mode="unpaired"
                   trustedDeviceCount={status.trustedDevices.length}
                 />
@@ -1102,7 +1026,7 @@ export function DeviceSyncSection() {
                 <>
                   <ConnectedDevicesList
                     onResetSync={() => actions.resetSync.mutateAsync()}
-                    onLinkDevice={handleLinkAnotherDevice}
+                    onLinkDevice={openPairingDialog}
                     localCursor={localCursor}
                     hasUnsentLocalChanges={hasUnsentLocalChanges}
                   />
@@ -1192,30 +1116,6 @@ export function DeviceSyncSection() {
               )}
             </div>
           </CardContent>
-
-          <AlertDialog open={showReinitConfirmDialog} onOpenChange={setShowReinitConfirmDialog}>
-            <AlertDialogContent className="max-sm:bg-background/90 gap-8 text-center max-sm:start-4 max-sm:end-4 max-sm:top-auto max-sm:bottom-6 max-sm:w-auto max-sm:translate-x-0 max-sm:translate-y-0 max-sm:rounded-3xl max-sm:shadow-2xl max-sm:backdrop-blur-2xl sm:max-w-lg">
-              <AlertDialogHeader className="items-center gap-4 px-8 text-center">
-                <div className="text-warning-subtle-foreground flex h-14 w-14 items-center justify-center rounded-full bg-current/15">
-                  <Icons.AlertTriangle className="h-6 w-6" />
-                </div>
-                <AlertDialogTitle className="text-center text-xl">
-                  {t("sync:reinit.title")}
-                </AlertDialogTitle>
-                <AlertDialogDescription className="text-center text-sm">
-                  {t("sync:reinit.description")}
-                </AlertDialogDescription>
-              </AlertDialogHeader>
-              <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:justify-center max-sm:[&>button]:h-auto max-sm:[&>button]:min-h-11 max-sm:[&>button]:max-w-full max-sm:[&>button]:whitespace-normal">
-                <Button variant="ghost" onClick={() => setShowReinitConfirmDialog(false)}>
-                  {t("sync:reinit.notNow")}
-                </Button>
-                <Button onClick={() => void handleReinitConfirm()}>
-                  {t("sync:reinit.continue")}
-                </Button>
-              </div>
-            </AlertDialogContent>
-          </AlertDialog>
 
           <AlertDialog
             open={showResetPortfolioDialog}

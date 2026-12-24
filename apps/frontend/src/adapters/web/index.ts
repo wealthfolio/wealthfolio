@@ -26,6 +26,7 @@ export type {
   AgentAuditQuery,
   AppInfo,
   BackendEnableSyncResult,
+  BackendRestoreApproval,
   BackendRestoreErrorCode,
   BackendRestoreOperation,
   BackendRestorePhase,

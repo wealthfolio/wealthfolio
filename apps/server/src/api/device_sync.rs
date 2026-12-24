@@ -16,7 +16,7 @@ use tracing::info;
 use crate::api::device_sync_engine;
 use crate::error::{ApiError, ApiResult};
 use crate::main_lib::AppState;
-use wealthfolio_device_sync::engine::{RestoreOperation, StartRestore};
+use wealthfolio_device_sync::engine::{RestoreApproval, RestoreOperation, StartRestore};
 use wealthfolio_device_sync::pairing;
 use wealthfolio_device_sync::{
     read_sync_identity_status, BindSigningKeyResponse, ClaimedPairingSession, Device,
@@ -101,7 +101,9 @@ pub struct StartRestoreBody {
 #[serde(rename_all = "camelCase")]
 pub struct ApproveRestoreBody {
     pub operation_id: String,
-    pub backup: bool,
+    pub approval: RestoreApproval,
+    #[serde(default)]
+    pub expected_revision: Option<u64>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -482,8 +484,13 @@ async fn approve_restore(
     axum::Extension(state): axum::Extension<Arc<AppState>>,
     Json(body): Json<ApproveRestoreBody>,
 ) -> ApiResult<Json<RestoreOperation>> {
-    let result = device_sync_engine::approve_restore(state, &body.operation_id, body.backup)
-        .map_err(ApiError::BadRequest)?;
+    let result = device_sync_engine::approve_restore(
+        state,
+        &body.operation_id,
+        body.approval,
+        body.expected_revision,
+    )
+    .map_err(ApiError::BadRequest)?;
     Ok(Json(result))
 }
 
