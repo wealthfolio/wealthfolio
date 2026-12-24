@@ -604,14 +604,9 @@ function useDataGrid<TData>({
     const rows = currentTable?.getRowModel().rows;
     if (!rows) return;
 
-    const selectedColumnIds: string[] = [];
-
-    for (const cellKey of selectedCellsArray) {
-      const { columnId } = parseCellKey(cellKey);
-      if (columnId && !selectedColumnIds.includes(columnId)) {
-        selectedColumnIds.push(columnId);
-      }
-    }
+    // In the order on screen, as paste reads them: columns can move after being selected.
+    const selected = new Set(selectedCellsArray.map((cellKey) => parseCellKey(cellKey).columnId));
+    const selectedColumnIds = getColumnIds().filter((id) => selected.has(id));
 
     const cellData = new Map<string, string>();
     for (const cellKey of selectedCellsArray) {
@@ -685,7 +680,7 @@ function useDataGrid<TData>({
           : t("ui:dataGrid.copyFailed", "Failed to copy to clipboard"),
       );
     }
-  }, [store, t, numberFormatting, locale]);
+  }, [store, t, numberFormatting, locale, getColumnIds]);
 
   const onCellsCut = React.useCallback(async () => {
     if (propsRef.current.readOnly) return;
@@ -708,14 +703,9 @@ function useDataGrid<TData>({
     const rows = currentTable?.getRowModel().rows;
     if (!rows) return;
 
-    const selectedColumnIds: string[] = [];
-
-    for (const cellKey of selectedCellsArray) {
-      const { columnId } = parseCellKey(cellKey);
-      if (columnId && !selectedColumnIds.includes(columnId)) {
-        selectedColumnIds.push(columnId);
-      }
-    }
+    // In the order on screen, as paste reads them: columns can move after being selected.
+    const selected = new Set(selectedCellsArray.map((cellKey) => parseCellKey(cellKey).columnId));
+    const selectedColumnIds = getColumnIds().filter((id) => selected.has(id));
 
     const cellData = new Map<string, string>();
     for (const cellKey of selectedCellsArray) {
@@ -786,7 +776,7 @@ function useDataGrid<TData>({
           : t("ui:dataGrid.cutFailed", "Failed to cut to clipboard"),
       );
     }
-  }, [store, propsRef, t, numberFormatting, locale]);
+  }, [store, propsRef, t, numberFormatting, locale, getColumnIds]);
 
   const restoreFocus = React.useCallback((element: HTMLDivElement | null) => {
     if (element && document.activeElement !== element) {

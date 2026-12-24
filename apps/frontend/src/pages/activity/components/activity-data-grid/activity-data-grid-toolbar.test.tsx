@@ -186,4 +186,27 @@ describe("edit grid columns", () => {
       expect.objectContaining({ assetSymbol: "AAPL", instrumentType: "", quantity: "5" }),
     ]);
   });
+
+  it.each(["c", "x"])(
+    "copies in the order on screen after a selected column moves (%s)",
+    async (key) => {
+      const user = userEvent.setup();
+      const writeText = vi.fn().mockResolvedValue(undefined);
+      Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
+      data[0] = { ...data[0], quantity: "5", comment: "note" } as LocalTransaction;
+      render(<Harness />);
+      const grid = screen.getByRole("grid");
+      fireEvent.click(screen.getByRole("button", { name: "Focus symbol" }));
+      await waitFor(() => expect(screen.getByTestId("focused")).toHaveTextContent("assetSymbol"));
+      fireEvent.keyDown(grid, { key: "Tab" });
+      fireEvent.keyDown(grid, { key: "ArrowRight", shiftKey: true });
+      fireEvent.keyDown(grid, { key: "c", ctrlKey: true });
+      await waitFor(() => expect(writeText).toHaveBeenLastCalledWith("5\tnote"));
+
+      const panel = await openPanel(user);
+      await user.click(within(panel).getByRole("button", { name: "Move Comment up" }));
+      fireEvent.keyDown(grid, { key, ctrlKey: true });
+      await waitFor(() => expect(writeText).toHaveBeenLastCalledWith("note\t5"));
+    },
+  );
 });
