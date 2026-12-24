@@ -55,6 +55,7 @@ vi.mock("../../hooks/use-chat-import-session", () => ({
       bulkSkip: vi.fn(),
       bulkUnskip: vi.fn(),
       bulkForceImport: vi.fn(),
+      bulkSetAccount: vi.fn(),
       editDraft: vi.fn(),
       revalidate: vi.fn(),
       confirm: vi.fn(),
