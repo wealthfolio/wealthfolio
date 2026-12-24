@@ -263,7 +263,6 @@
   "table_currency": "통화",
   "table_comment": "메모",
   "table_actions": "작업",
-  "table_toggle_columns": "열 표시/숨기기",
   "table_no_activity": "활동이 없습니다.",
   "datagrid_add": "추가",
   "datagrid_delete": "삭제",

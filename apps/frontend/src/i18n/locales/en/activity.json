@@ -264,7 +264,6 @@
   "table_currency": "Currency",
   "table_comment": "Comment",
   "table_actions": "Actions",
-  "table_toggle_columns": "Toggle columns",
   "table_no_activity": "No activity found.",
   "datagrid_add": "Add",
   "datagrid_delete": "Delete",

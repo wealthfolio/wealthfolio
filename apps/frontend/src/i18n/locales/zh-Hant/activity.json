@@ -264,7 +264,6 @@
   "table_currency": "幣別",
   "table_comment": "備註",
   "table_actions": "操作",
-  "table_toggle_columns": "切換欄位",
   "table_no_activity": "找不到交易紀錄。",
   "datagrid_add": "新增",
   "datagrid_delete": "刪除",

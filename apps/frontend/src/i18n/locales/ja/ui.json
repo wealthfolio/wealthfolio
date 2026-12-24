@@ -112,6 +112,7 @@
     "moveColumnUp": "{{column}}を上へ移動",
     "moveColumnDown": "{{column}}を下へ移動",
     "resetColumnOrder": "列の順序をリセット",
+    "pinnedColumns": "固定",
     "sortAsc": "昇順",
     "sortDesc": "降順",
     "hide": "非表示"
