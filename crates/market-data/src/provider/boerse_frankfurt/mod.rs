@@ -23,6 +23,7 @@ use crate::models::{
     AssetProfile, Coverage, InstrumentId, InstrumentKind, ProviderId, ProviderInstrument, Quote,
     QuoteContext, SearchResult,
 };
+use crate::provider::candle_series::CandleSeries;
 use crate::provider::{MarketDataProvider, ProviderCapabilities, RateLimit};
 use crate::registry::{RateLimitConfig, RateLimiter};
 
@@ -55,28 +56,6 @@ struct TvSymbolInfo {
     currency_code: String,
     #[allow(dead_code)]
     pricescale: Option<f64>,
-}
-
-#[derive(Debug, Deserialize)]
-struct TvHistoryResponse {
-    s: String,
-    #[serde(default)]
-    t: Vec<i64>,
-    // Deutsche Boerse emits `null` inside these arrays for days it has no
-    // figure for — volume in particular, on thin trading days. Declaring them
-    // as `Vec<f64>` made serde reject the whole response, so a single missing
-    // volume threw away months of otherwise good bars and silently handed the
-    // asset to the next provider.
-    #[serde(default)]
-    o: Vec<Option<f64>>,
-    #[serde(default)]
-    h: Vec<Option<f64>>,
-    #[serde(default)]
-    l: Vec<Option<f64>>,
-    #[serde(default)]
-    c: Vec<Option<f64>>,
-    #[serde(default)]
-    v: Vec<Option<f64>>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -286,32 +265,8 @@ fn map_german_type(t: &str) -> Option<&'static str> {
 /// A bar without a close carries no usable price, so it is skipped; the rest of
 /// the response is still returned. Missing open/high/low/volume are simply left
 /// unset rather than discarding the bar.
-fn quotes_from_history(body: &TvHistoryResponse, bond: bool, currency: &str) -> Vec<Quote> {
-    let divisor = if bond { 100.0 } else { 1.0 };
-    let scaled =
-        |value: Option<f64>| value.and_then(|value| Decimal::try_from(value / divisor).ok());
-    let at = |values: &[Option<f64>], i: usize| values.get(i).copied().flatten();
-
-    let mut quotes = Vec::with_capacity(body.t.len());
-    for (i, ts) in body.t.iter().enumerate() {
-        let Some(close) = scaled(at(&body.c, i)) else {
-            debug!("BF: skipping bar at index {i} with no usable close");
-            continue;
-        };
-
-        quotes.push(Quote {
-            timestamp: DateTime::from_timestamp(*ts, 0).unwrap_or_else(Utc::now),
-            open: scaled(at(&body.o, i)),
-            high: scaled(at(&body.h, i)),
-            low: scaled(at(&body.l, i)),
-            close,
-            volume: at(&body.v, i).and_then(|v| Decimal::try_from(v).ok()),
-            currency: currency.to_string(),
-            source: PROVIDER_ID.to_string(),
-        });
-    }
-
-    quotes
+fn quotes_from_history(body: &CandleSeries, bond: bool, currency: &str) -> Vec<Quote> {
+    body.quotes(PROVIDER_ID, currency, if bond { 100.0 } else { 1.0 })
 }
 
 /// Check if the context instrument is a bond.
@@ -466,13 +421,13 @@ impl MarketDataProvider for BoerseFrankfurtProvider {
             });
         }
 
-        let body: TvHistoryResponse =
-            resp.json()
-                .await
-                .map_err(|e| MarketDataError::ProviderError {
-                    provider: PROVIDER_ID.to_string(),
-                    message: format!("JSON parse error: {}", e),
-                })?;
+        let body: CandleSeries = resp
+            .json()
+            .await
+            .map_err(|e| MarketDataError::ProviderError {
+                provider: PROVIDER_ID.to_string(),
+                message: format!("JSON parse error: {}", e),
+            })?;
 
         if body.s != "ok" {
             return Err(MarketDataError::SymbolNotFound(tv_symbol));
@@ -592,7 +547,7 @@ mod tests {
             "c":[227.75,230.8,230.15],
             "v":[1000.0,null,2000.0]}"#;
 
-        let body: TvHistoryResponse =
+        let body: CandleSeries =
             serde_json::from_str(raw).expect("null volume must not fail the response");
         let quotes = quotes_from_history(&body, false, "EUR");
 
@@ -613,7 +568,7 @@ mod tests {
             "c":[227.75,null],
             "v":[1000.0,2000.0]}"#;
 
-        let body: TvHistoryResponse = serde_json::from_str(raw).expect("should deserialize");
+        let body: CandleSeries = serde_json::from_str(raw).expect("should deserialize");
         let quotes = quotes_from_history(&body, false, "EUR");
 
         // A bar with no close carries no usable price. It is dropped rather
@@ -628,7 +583,7 @@ mod tests {
             "o":[null,99.0],"h":[null,101.0],"l":[null,98.0],
             "c":[98.5,99.5],"v":[null,null]}"#;
 
-        let body: TvHistoryResponse = serde_json::from_str(raw).expect("should deserialize");
+        let body: CandleSeries = serde_json::from_str(raw).expect("should deserialize");
         let quotes = quotes_from_history(&body, true, "USD");
 
         assert_eq!(quotes.len(), 2);
@@ -835,11 +790,11 @@ mod tests {
             "v": [11292866.27, 6062156.3]
         }"#;
 
-        let resp: TvHistoryResponse = serde_json::from_str(json).unwrap();
+        let resp: CandleSeries = serde_json::from_str(json).unwrap();
         assert_eq!(resp.s, "ok");
-        assert_eq!(resp.t.len(), 2);
-        assert_eq!(resp.c[0], Some(70.02));
-        assert_eq!(resp.v[1], Some(6062156.3));
+        assert_eq!(resp.t.as_ref().unwrap().len(), 2);
+        assert_eq!(resp.c.as_ref().unwrap()[0], Some(70.02));
+        assert_eq!(resp.v.as_ref().unwrap()[1], Some(6062156.3));
     }
 
     #[test]
