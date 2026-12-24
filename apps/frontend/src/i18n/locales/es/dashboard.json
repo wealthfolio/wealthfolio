@@ -36,7 +36,10 @@
     "show_icons": "Mostrar logos e iconos",
     "reorder": "Reordenar cuentas…",
     "reorder_title": "Reordenar cuentas",
-    "reorder_description": "Arrastra las cuentas a su lugar o usa las flechas. Un grupo ocupa el lugar de su primera cuenta."
+    "reorder_description": "Arrastra las cuentas a su lugar o usa las flechas.",
+    "reorder_groups": "Reordenar grupos…",
+    "reorder_groups_title": "Reordenar grupos",
+    "reorder_groups_description": "Arrastra los grupos a su lugar o usa las flechas."
   },
   "saving_goals": "Objetivos de ahorro",
   "could_not_load_goals": "No se pudieron cargar los datos de los objetivos de ahorro.",

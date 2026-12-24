@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { ActivityEditCancelled } from "@/features/spending/components/activity-split-review-provider";
 import { ActivityStatus, ActivityType } from "@/lib/constants";
 import { act, renderHook } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -496,6 +497,8 @@ describe("useActivityForm", () => {
         activityType: ActivityType.TRANSFER_IN,
         metadata: { flow: { is_external: true } },
         unlinkTransferPairId: "transfer-out-id",
+        // The backend checks the pair still has the group the form opened.
+        unlinkTransferGroupId: "group-1",
       }),
     );
   });
@@ -547,6 +550,407 @@ describe("useActivityForm", () => {
         metadata: { flow: { is_external: true } },
       }),
     );
+  });
+
+  describe("changing the type of an existing activity", () => {
+    const cashFormData = {
+      accountId: "acc-usd",
+      activityDate: new Date("2026-02-01T10:00:00.000Z"),
+      amount: 40,
+      comment: "changed",
+      currency: "USD",
+    } as ActivityFormValues;
+
+    it("drops the stored asset when a BUY becomes a DEPOSIT", async () => {
+      const { result } = renderHook(() =>
+        useActivityForm({
+          accounts,
+          selectedType: "DEPOSIT",
+          activity: {
+            id: "buy-1",
+            activityType: ActivityType.BUY,
+            accountId: "acc-usd",
+            assetId: "asset-1",
+          },
+        }),
+      );
+
+      await act(async () => {
+        await result.current.handleSubmit(cashFormData);
+      });
+
+      expect(mutationMocks.updateMutateAsync).toHaveBeenCalledWith(
+        expect.objectContaining({
+          id: "buy-1",
+          activityType: ActivityType.DEPOSIT,
+          clearAsset: true,
+          currentAssetId: undefined,
+        }),
+      );
+      expect(mutationMocks.unlinkMutateAsync).not.toHaveBeenCalled();
+    });
+
+    it("keeps the asset picked in the form when a BUY becomes an INTEREST", async () => {
+      const { result } = renderHook(() =>
+        useActivityForm({
+          accounts,
+          selectedType: "INTEREST",
+          activity: {
+            id: "buy-1",
+            activityType: ActivityType.BUY,
+            accountId: "acc-usd",
+            assetId: "asset-1",
+          },
+        }),
+      );
+
+      await act(async () => {
+        await result.current.handleSubmit({
+          ...cashFormData,
+          symbol: "BOND1",
+        } as ActivityFormValues);
+      });
+
+      expect(mutationMocks.updateMutateAsync).toHaveBeenCalledWith(
+        expect.objectContaining({
+          id: "buy-1",
+          activityType: ActivityType.INTEREST,
+          assetId: "BOND1",
+          clearAsset: false,
+        }),
+      );
+    });
+
+    it("unlinks a linked transfer leg in the same save when it becomes a WITHDRAWAL", async () => {
+      adapterMocks.getTransferPairForActivity.mockResolvedValue({
+        transferOut: { id: "transfer-out-id", sourceGroupId: "group-1" },
+        transferIn: { id: "transfer-in-id", sourceGroupId: "group-1" },
+      });
+
+      const { result } = renderHook(() =>
+        useActivityForm({
+          accounts,
+          selectedType: "WITHDRAWAL",
+          activity: {
+            id: "transfer-out-id",
+            activityType: ActivityType.TRANSFER_OUT,
+            accountId: "acc-usd",
+            sourceGroupId: "group-1",
+          },
+        }),
+      );
+
+      await act(async () => {
+        await result.current.handleSubmit(cashFormData);
+      });
+
+      // One write: a refused or cancelled save leaves the pair linked.
+      expect(mutationMocks.unlinkMutateAsync).not.toHaveBeenCalled();
+      expect(mutationMocks.updateMutateAsync).toHaveBeenCalledWith(
+        expect.objectContaining({
+          id: "transfer-out-id",
+          activityType: ActivityType.WITHDRAWAL,
+          unlinkTransferPairId: "transfer-in-id",
+          unlinkTransferGroupId: "group-1",
+          // The row's stored external-transfer flag doesn't follow it.
+          metadata: { flow: {} },
+        }),
+      );
+    });
+
+    it("sends no unlink when the leg was linked to another pair after it was opened", async () => {
+      // Unlinked and linked again since the sheet opened: a new group id.
+      adapterMocks.getTransferPairForActivity.mockResolvedValue({
+        transferOut: { id: "transfer-out-id", sourceGroupId: "group-2" },
+        transferIn: { id: "other-in-id", sourceGroupId: "group-2" },
+      });
+
+      const { result } = renderHook(() =>
+        useActivityForm({
+          accounts,
+          selectedType: "WITHDRAWAL",
+          activity: {
+            id: "transfer-out-id",
+            activityType: ActivityType.TRANSFER_OUT,
+            accountId: "acc-usd",
+            sourceGroupId: "group-1",
+          },
+        }),
+      );
+
+      await act(async () => {
+        await result.current.handleSubmit(cashFormData);
+      });
+
+      // Without the unlink the backend refuses to retype a linked leg.
+      expect(mutationMocks.updateMutateAsync).toHaveBeenCalledWith(
+        expect.objectContaining({ id: "transfer-out-id", unlinkTransferPairId: undefined }),
+      );
+      expect(mutationMocks.unlinkMutateAsync).not.toHaveBeenCalled();
+    });
+
+    it("checks the link group even when the row already names its counterpart", async () => {
+      // The same two legs, unlinked and linked again: a new group id.
+      adapterMocks.getTransferPairForActivity.mockResolvedValue({
+        transferOut: { id: "transfer-out-id", sourceGroupId: "group-2" },
+        transferIn: { id: "transfer-in-id", sourceGroupId: "group-2" },
+      });
+
+      const { result } = renderHook(() =>
+        useActivityForm({
+          accounts,
+          selectedType: "WITHDRAWAL",
+          activity: {
+            id: "transfer-out-id",
+            activityType: ActivityType.TRANSFER_OUT,
+            accountId: "acc-usd",
+            sourceGroupId: "group-1",
+            counterpartActivityId: "transfer-in-id",
+          },
+        }),
+      );
+
+      await act(async () => {
+        await result.current.handleSubmit(cashFormData);
+      });
+
+      expect(adapterMocks.getTransferPairForActivity).toHaveBeenCalledWith("transfer-out-id");
+      expect(mutationMocks.updateMutateAsync).toHaveBeenCalledWith(
+        expect.objectContaining({ id: "transfer-out-id", unlinkTransferPairId: undefined }),
+      );
+    });
+
+    it("leaves the pair linked when the split review of a retype is cancelled", async () => {
+      adapterMocks.getTransferPairForActivity.mockResolvedValue({
+        transferOut: { id: "transfer-out-id", sourceGroupId: "group-1" },
+        transferIn: { id: "transfer-in-id", sourceGroupId: "group-1" },
+      });
+      // The review runs inside the update; cancelling it rejects the one save,
+      // which carries the unlink, so nothing has been written.
+      mutationMocks.updateMutateAsync.mockRejectedValueOnce(new ActivityEditCancelled());
+
+      const { result } = renderHook(() =>
+        useActivityForm({
+          accounts,
+          selectedType: "WITHDRAWAL",
+          activity: {
+            id: "transfer-out-id",
+            activityType: ActivityType.TRANSFER_OUT,
+            accountId: "acc-usd",
+            sourceGroupId: "group-1",
+          },
+        }),
+      );
+
+      await act(async () => {
+        await result.current.handleSubmit(cashFormData);
+      });
+
+      expect(mutationMocks.updateMutateAsync).toHaveBeenCalledTimes(1);
+      expect(mutationMocks.updateMutateAsync).toHaveBeenCalledWith(
+        expect.objectContaining({ unlinkTransferPairId: "transfer-in-id" }),
+      );
+      expect(mutationMocks.unlinkMutateAsync).not.toHaveBeenCalled();
+    });
+
+    it("does not unlink or clear anything when the type is unchanged", async () => {
+      const { result } = renderHook(() =>
+        useActivityForm({
+          accounts,
+          selectedType: "DEPOSIT",
+          activity: {
+            id: "deposit-1",
+            activityType: ActivityType.DEPOSIT,
+            accountId: "acc-usd",
+            assetId: "asset-1",
+            sourceGroupId: "group-1",
+          },
+        }),
+      );
+
+      await act(async () => {
+        await result.current.handleSubmit(cashFormData);
+      });
+
+      expect(mutationMocks.unlinkMutateAsync).not.toHaveBeenCalled();
+      expect(mutationMocks.updateMutateAsync).toHaveBeenCalledWith(
+        expect.objectContaining({ id: "deposit-1", clearAsset: false, currentAssetId: "asset-1" }),
+      );
+    });
+
+    it("opens a changed-to-TRANSFER form as an external transfer and refuses an internal one", async () => {
+      const { result } = renderHook(() =>
+        useActivityForm({
+          accounts,
+          selectedType: "TRANSFER",
+          activity: {
+            id: "withdrawal-1",
+            activityType: ActivityType.WITHDRAWAL,
+            accountId: "acc-usd",
+          },
+        }),
+      );
+
+      expect(result.current.defaultValues).toEqual(
+        expect.objectContaining({ isExternal: true, direction: "out", accountId: "acc-usd" }),
+      );
+
+      await act(async () => {
+        await result.current.handleSubmit({
+          isExternal: false,
+          fromAccountId: "acc-usd",
+          toAccountId: "acc-cad",
+          activityDate: new Date("2026-02-01T10:00:00.000Z"),
+          transferMode: "cash",
+          amount: 10,
+        } as ActivityFormValues);
+      });
+
+      expect(mutationMocks.savePairMutateAsync).not.toHaveBeenCalled();
+      expect(mutationMocks.updateMutateAsync).not.toHaveBeenCalled();
+    });
+
+    it("opens money coming in, changed to a transfer, as an incoming transfer", () => {
+      for (const activityType of [
+        ActivityType.CREDIT,
+        ActivityType.INTEREST,
+        ActivityType.DIVIDEND,
+      ]) {
+        const { result } = renderHook(() =>
+          useActivityForm({
+            accounts,
+            selectedType: "TRANSFER",
+            activity: { id: "row-1", activityType, accountId: "acc-usd" },
+          }),
+        );
+        expect(result.current.defaultValues).toEqual(
+          expect.objectContaining({ direction: "in", transferMode: "cash" }),
+        );
+      }
+    });
+
+    it("opens a trade changed to a transfer as a transfer of its shares", () => {
+      for (const [activityType, direction] of [
+        [ActivityType.BUY, "in"],
+        [ActivityType.SELL, "out"],
+      ] as const) {
+        const { result } = renderHook(() =>
+          useActivityForm({
+            accounts,
+            selectedType: "TRANSFER",
+            activity: {
+              id: "trade-1",
+              activityType,
+              accountId: "acc-usd",
+              assetId: "asset-1",
+              assetSymbol: "SEC1",
+              instrumentType: "BOND",
+              assetQuoteCcy: "USD",
+              quantity: "-3",
+              unitPrice: "20",
+            },
+          }),
+        );
+        expect(result.current.defaultValues).toEqual(
+          expect.objectContaining({
+            direction,
+            transferMode: "securities",
+            assetId: "SEC1",
+            // The stored asset, kept as it is: a bond stays a bond.
+            existingAssetId: "asset-1",
+            symbolInstrumentType: "BOND",
+            symbolQuoteCcy: "USD",
+            quantity: 3,
+            unitPrice: 20,
+          }),
+        );
+      }
+    });
+
+    it("clears the fee and tax that the new form doesn't show", async () => {
+      const { result } = renderHook(() =>
+        useActivityForm({
+          accounts,
+          selectedType: "DEPOSIT",
+          activity: {
+            id: "buy-1",
+            activityType: ActivityType.BUY,
+            accountId: "acc-usd",
+            amount: "100",
+            fee: "5",
+            tax: "1",
+          },
+        }),
+      );
+
+      await act(async () => {
+        await result.current.handleSubmit(cashFormData);
+      });
+
+      expect(mutationMocks.updateMutateAsync).toHaveBeenCalledWith(
+        expect.objectContaining({
+          id: "buy-1",
+          activityType: ActivityType.DEPOSIT,
+          fee: 0,
+          tax: 0,
+          retype: true,
+        }),
+      );
+    });
+
+    it("keeps the charges when the type is unchanged", async () => {
+      const { result } = renderHook(() =>
+        useActivityForm({
+          accounts,
+          selectedType: "DEPOSIT",
+          activity: {
+            id: "deposit-1",
+            activityType: ActivityType.DEPOSIT,
+            accountId: "acc-usd",
+            fee: "5",
+          },
+        }),
+      );
+
+      await act(async () => {
+        await result.current.handleSubmit(cashFormData);
+      });
+
+      expect(mutationMocks.updateMutateAsync).toHaveBeenCalledWith(
+        expect.not.objectContaining({ fee: 0 }),
+      );
+      expect(mutationMocks.updateMutateAsync).toHaveBeenCalledWith(
+        expect.objectContaining({ retype: false }),
+      );
+    });
+
+    it("sends a type picked in Change type as a retype even when it is the stored one", async () => {
+      const { result } = renderHook(() =>
+        useActivityForm({
+          accounts,
+          selectedType: "DEPOSIT",
+          typeChosen: true,
+          activity: {
+            id: "deposit-1",
+            activityType: ActivityType.DEPOSIT,
+            accountId: "acc-usd",
+            fee: "5",
+          },
+        }),
+      );
+
+      await act(async () => {
+        await result.current.handleSubmit(cashFormData);
+      });
+
+      // Same type: the charges stay, but a legacy override is replaced.
+      expect(mutationMocks.updateMutateAsync).toHaveBeenCalledWith(
+        expect.not.objectContaining({ fee: 0 }),
+      );
+      expect(mutationMocks.updateMutateAsync).toHaveBeenCalledWith(
+        expect.objectContaining({ retype: true }),
+      );
+    });
   });
 });
 describe("useActivityForm conversions", () => {

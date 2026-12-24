@@ -41,7 +41,7 @@ use super::model::{
 use super::outbox_models::{is_syncable_app_preference_key, is_syncable_spending_setting_key};
 use crate::taxonomies::sync::user_category_id_sql;
 use wealthfolio_core::settings::{
-    ACCOUNT_ORDER_KEY, GAIN_COLORS_KEY, INSIGHTS_OVERVIEW_LAYOUT_KEY,
+    ACCOUNT_GROUP_ORDER_KEY, ACCOUNT_ORDER_KEY, GAIN_COLORS_KEY, INSIGHTS_OVERVIEW_LAYOUT_KEY,
 };
 use wealthfolio_core::taxonomies::{
     is_user_category_id, EXTENSIBLE_SYSTEM_TAXONOMY_IDS, TOP_LEVEL_TARGET_TAXONOMY_IDS,
@@ -200,7 +200,7 @@ impl SyncRowFilter {
                 )"
             }
             Self::SyncableSettings => {
-                static FILTER: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| format!("setting_key IN ('spending.enabled', 'spending.account_ids', 'spending.excluded_category_ids', '{}', '{}', '{}', '{}')", INSIGHTS_OVERVIEW_LAYOUT_KEY, GAIN_COLORS_KEY, ACCOUNT_ORDER_KEY, wealthfolio_spending::category_merge::SETTING_KEY_CATEGORY_MERGES));
+                static FILTER: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| format!("setting_key IN ('spending.enabled', 'spending.account_ids', 'spending.excluded_category_ids', '{}', '{}', '{}', '{}', '{}')", INSIGHTS_OVERVIEW_LAYOUT_KEY, GAIN_COLORS_KEY, ACCOUNT_ORDER_KEY, ACCOUNT_GROUP_ORDER_KEY, wealthfolio_spending::category_merge::SETTING_KEY_CATEGORY_MERGES));
                 FILTER.as_str()
             },
             Self::UserTaxonomies => "is_system = 0",
@@ -11676,6 +11676,10 @@ mod tests {
                     app_settings::setting_value.eq(r#"["b","a"]"#),
                 ),
                 (
+                    app_settings::setting_key.eq(ACCOUNT_GROUP_ORDER_KEY),
+                    app_settings::setting_value.eq(r#"["grp:Retirement"]"#),
+                ),
+                (
                     app_settings::setting_key.eq("theme"),
                     app_settings::setting_value.eq("dark"),
                 ),
@@ -11698,7 +11702,7 @@ mod tests {
         let settings_count: CountRow = diesel::sql_query("SELECT COUNT(*) AS c FROM app_settings")
             .get_result(&mut exported_conn)
             .expect("count settings");
-        assert_eq!(settings_count.c, 6);
+        assert_eq!(settings_count.c, 7);
 
         let theme_count: CountRow =
             diesel::sql_query("SELECT COUNT(*) AS c FROM app_settings WHERE setting_key = 'theme'")
@@ -11727,6 +11731,12 @@ mod tests {
             .set(app_settings::setting_value.eq("[]"))
             .execute(&mut conn)
             .unwrap();
+        diesel::update(
+            app_settings::table.filter(app_settings::setting_key.eq(ACCOUNT_GROUP_ORDER_KEY)),
+        )
+        .set(app_settings::setting_value.eq("[]"))
+        .execute(&mut conn)
+        .unwrap();
         repo.restore_snapshot_tables_from_file(
             exported_path.to_string_lossy().to_string(),
             vec!["app_settings".to_string()],
@@ -11754,6 +11764,12 @@ mod tests {
             .first(&mut conn)
             .unwrap();
         assert_eq!(account_order, r#"["b","a"]"#);
+        let account_group_order: String = app_settings::table
+            .filter(app_settings::setting_key.eq(ACCOUNT_GROUP_ORDER_KEY))
+            .select(app_settings::setting_value)
+            .first(&mut conn)
+            .unwrap();
+        assert_eq!(account_group_order, r#"["grp:Retirement"]"#);
         let excluded_categories: String = app_settings::table
             .filter(app_settings::setting_key.eq("spending.excluded_category_ids"))
             .select(app_settings::setting_value)

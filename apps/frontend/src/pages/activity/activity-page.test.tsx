@@ -14,6 +14,9 @@ vi.mock("@/features/spending/hooks/use-spending-settings", () => ({
 vi.mock("@/features/spending/components/spending-transactions-tab", () => ({
   SpendingTransactionsTab: () => null,
 }));
+vi.mock("@/features/spending/components/delete-transactions-dialog", () => ({
+  DeleteTransactionsDialog: () => null,
+}));
 vi.mock("@/features/wealthfolio-connect/components/sync-button", () => ({
   SyncButton: () => null,
 }));
@@ -44,6 +47,9 @@ vi.mock("./components/mobile-forms/mobile-activity-form", () => ({
 vi.mock("./components/transfer-match-dialog", () => ({ TransferMatchDialog: () => null }));
 vi.mock("./hooks/use-activity-action-dialogs", () => ({
   useActivityActionDialogs: () => ({ formOpen: false, deleteDialogOpen: false }),
+}));
+vi.mock("./hooks/use-activity-selection", () => ({
+  useActivitySelection: () => ({ active: false, selected: [], toReview: [] }),
 }));
 // The list's search, as the query it is asked for.
 vi.mock("./hooks/use-activity-search", () => ({

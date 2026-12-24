@@ -61,3 +61,21 @@ it("refreshes when a pull past the activation point ends", () => {
   expect(onRefresh).toHaveBeenCalledOnce();
   expect(content.style.transform).toBe("translateY(0px)");
 });
+
+it("ignores a drag in a sheet, whose touches React also sends to the page", () => {
+  const onRefresh = vi.fn(async () => undefined);
+  const container = document.createElement("div");
+  const content = document.createElement("div");
+  content.setAttribute("data-ptr-content", "");
+  container.appendChild(content);
+  const sheet = document.createElement("div");
+  document.body.append(container, sheet);
+  const { result } = renderHook(() => usePullToRefresh({ onRefresh }));
+
+  act(() => result.current[1].onTouchStart(touch(100, sheet, container)));
+  act(() => result.current[1].onTouchMove(touch(350, sheet, container)));
+  act(() => result.current[1].onTouchEnd(touch(350, sheet, container)));
+
+  expect(content.style.transform).toBe("");
+  expect(onRefresh).not.toHaveBeenCalled();
+});

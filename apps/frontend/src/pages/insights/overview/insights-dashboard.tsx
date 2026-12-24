@@ -258,8 +258,8 @@ export function InsightsDashboard({
               render={
                 <Button
                   variant="secondary"
-                  size="icon"
-                  className="text-muted-foreground hover:text-foreground h-9 w-9 shrink-0 rounded-full"
+                  size="icon-xs"
+                  className="text-muted-foreground hover:text-foreground size-9 shrink-0 rounded-full"
                   aria-label={t("insights:customize.edit")}
                   disabled={isLoading || isError || !settings}
                   onClick={() => setDraft(readInsightsLayout(settings?.insightsOverviewLayout))}

@@ -46,6 +46,7 @@ interface ExtendedSettingsContextType extends SettingsContextType {
         | "syncEnabled"
         | "insightsOverviewLayout"
         | "accountOrder"
+        | "accountGroupOrder"
       >
     >,
   ) => Promise<void>;
@@ -92,6 +93,7 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
         | "syncEnabled"
         | "insightsOverviewLayout"
         | "accountOrder"
+        | "accountGroupOrder"
       >
     >,
   ) => {

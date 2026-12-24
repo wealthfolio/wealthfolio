@@ -189,6 +189,7 @@ export {
   calculatePerformanceSummaries,
   checkHoldingsImport,
   deleteSnapshot,
+  getAccountBalances,
   getAssetHoldings,
   getAssetHoldingsScope,
   getAssetLots,

@@ -38,6 +38,8 @@ export interface TransactionRowActionsProps {
   onUnlinkTransfer?: (row: TransactionRowVM) => void;
   /** Count a withdrawal as a loan payment, or stop counting it. */
   onLoanPayment?: (row: TransactionRowVM) => void;
+  /** Clear a row's needs-review flag without opening the form. */
+  onApprove?: (row: TransactionRowVM) => void;
   /** Classes for the menu button; the list shows it on row hover. */
   triggerClassName?: string;
 }
@@ -54,6 +56,7 @@ export function TransactionRowActions({
   onLinkTransfer,
   onUnlinkTransfer,
   onLoanPayment,
+  onApprove,
   triggerClassName = cn("data-popup-open:opacity-100 h-7 w-7", HOVER_SLOT),
 }: TransactionRowActionsProps) {
   const { t } = useTranslation();
@@ -90,6 +93,12 @@ export function TransactionRowActions({
             <Icons.Pencil className="me-2 h-4 w-4" aria-hidden="true" />
             {t("common:edit")}
           </DropdownMenuItem>
+          {onApprove && row.needsReview && (
+            <DropdownMenuItem onClick={() => onApprove(row)}>
+              <Icons.Check className="me-2 h-4 w-4" aria-hidden="true" />
+              {t("spending:transactions.approve")}
+            </DropdownMenuItem>
+          )}
           {canMarkReimbursement && (
             <DropdownMenuItem onClick={() => onMarkReimbursement(row)}>
               <Icons.RefreshCw className="me-2 h-4 w-4" aria-hidden="true" />

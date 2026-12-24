@@ -233,10 +233,11 @@ export function NetWorthChart({ data, isLoading }: NetWorthChartProps) {
           animationDuration={300}
           animationEasing="ease-out"
           connectNulls={false}
-          type="monotone"
+          type="linear"
           dataKey="netWorth"
           baseValue="dataMin"
           stroke={THEME_COLOR}
+          strokeLinejoin="round"
           fillOpacity={1}
           fill={`url(#${fillGradientId})`}
         />

@@ -2497,10 +2497,12 @@ mod tests {
                     DividendEvent {
                         amount: 0.3,
                         date: 2,
+                        currency: None,
                     },
                     DividendEvent {
                         amount: 0.2,
                         date: 1,
+                        currency: None,
                     },
                 ])
             }

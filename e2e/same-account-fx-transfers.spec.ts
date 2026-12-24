@@ -92,7 +92,7 @@ for (const mobile of [false, true]) {
     // Resolve the pair from either leg; editing uses the same pair-save endpoint.
     const editId = mobile ? created.transferIn.id : created.transferOut.id;
     await gotoAppPath(page, `/activities?tab=investments&activity=${editId}`);
-    await page.getByRole("button", { name: "Open", exact: true }).first().click();
+    await page.getByRole("button", { name: "Open", exact: true }).first().press("Enter");
     if (mobile) await page.getByText("Edit", { exact: true }).click();
     else await page.getByRole("menuitem", { name: "Edit", exact: true }).click();
     await expect(page.getByTestId("destinationCurrency")).toBeVisible();
