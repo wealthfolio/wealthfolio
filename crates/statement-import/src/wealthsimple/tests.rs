@@ -247,11 +247,13 @@ fn reads_the_chequing_export() {
     );
 
     let transfer = &result.rows[1];
-    assert_eq!(transfer.date, at(2026, 2, 2, 9, 15, 30));
+    assert_eq!(transfer.date, at(2026, 2, 2, 0, 0, 0));
     assert_eq!(transfer.account.as_deref(), Some("10000001"));
     assert_eq!(transfer.currency.as_deref(), Some("CAD"));
     assert_eq!(transfer.comment.as_deref(), Some("Holiday fund"));
-    assert_eq!((&transfer.payee, transfer.is_external), (&None, None));
+    // Blank, not missing: the duplicate check needs it to find earlier imports.
+    assert_eq!(transfer.payee.as_deref(), Some(""));
+    assert_eq!(transfer.is_external, None);
     // One file can hold several accounts.
     assert_eq!(result.rows[2].account.as_deref(), Some("10000002"));
     assert_eq!(result.rows[5].payee.as_deref(), Some("Sam Sample"));
