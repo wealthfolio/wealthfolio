@@ -53,9 +53,9 @@ export function useNativePullToRefresh({
     finishNativeRefresh().catch(warn);
   }, []);
 
-  const refresh = async (scroller: Element) => {
+  const refresh = async (scroller: Element, bottomBars: BottomBar[]) => {
     setIsRefreshing(true);
-    closeGapRef.current = openGap(scroller, hideSpinner);
+    closeGapRef.current = openGap(scroller, bottomBars, hideSpinner);
     await Promise.all([
       onRefresh().catch((error: unknown) => console.error("Pull to refresh failed:", error)),
       new Promise((resolve) => setTimeout(resolve, MINIMUM_DURATION)),
@@ -79,7 +79,9 @@ export function useNativePullToRefresh({
       const dark = document.documentElement.classList.contains("dark");
       const scroller = pageScroller(target, page);
       const top = pullTop(scroller);
-      followNativePull({ x, y, top, dark, label }, () => void refresh(scroller))
+      // Measured now, as the page is out of place when it is let go.
+      const bottomBars = findBottomBars(scroller);
+      followNativePull({ x, y, top, dark, label }, () => void refresh(scroller, bottomBars))
         .catch((error: unknown) => {
           warn(error);
           return { isFollowed: false };
@@ -128,24 +130,39 @@ function pullTop(scroller: Element) {
   return scroller.getBoundingClientRect().top + (parseFloat(headerHeight) || 0);
 }
 
+interface BottomBar {
+  element: Element;
+  /** How far it has to move within the page, which moves down by the gap. */
+  move: number;
+}
+
+/** The bars that stick to the bottom of the page and have less room below than the gap. */
+function findBottomBars(scroller: Element): BottomBar[] {
+  const { bottom } = scroller.getBoundingClientRect();
+  return [...scroller.querySelectorAll(".sticky")].flatMap((element) => {
+    // NaN for a bar that sticks to the top.
+    const lowest = bottom - parseFloat(getComputedStyle(element).bottom);
+    const room = Math.max(0, lowest - element.getBoundingClientRect().bottom);
+    return room < GAP_HEIGHT ? [{ element, move: room - GAP_HEIGHT }] : [];
+  });
+}
+
 /**
  * Moves the page down while it bounces back from the pull, so that it comes to rest below
  * the spinner. The scroll position can't do that: WebKit resets it when the content changes.
- * Bars at the bottom of the page stay put, or they would go under the tab bar.
+ * Bars at its bottom move less, or they would go under the tab bar.
  *
  * Calls `onMoved` once the page no longer rests there: it is scrolled, or the phone turned.
  * Returns what lets the page back up.
  */
-function openGap(scroller: Element, onMoved: () => void) {
-  const bottomBars = [...scroller.querySelectorAll(".sticky")].filter(
-    (element) => getComputedStyle(element).bottom !== "auto",
-  );
-  const animations = [scroller, ...bottomBars].map((element) =>
-    element.animate(
-      { translate: ["0 0", `0 ${element === scroller ? GAP_HEIGHT : -GAP_HEIGHT}px`] },
-      // As fast as the bounce, or the page would rise too far and come down again.
-      { duration: 600, easing: "cubic-bezier(0.2, 0.7, 0.3, 1)", fill: "forwards" },
-    ),
+function openGap(scroller: Element, bottomBars: BottomBar[], onMoved: () => void) {
+  const animations = [{ element: scroller, move: GAP_HEIGHT }, ...bottomBars].map(
+    ({ element, move }) =>
+      element.animate(
+        { translate: ["0 0", `0 ${move}px`] },
+        // As fast as the bounce, or the page would rise too far and come down again.
+        { duration: 600, easing: "cubic-bezier(0.2, 0.7, 0.3, 1)", fill: "forwards" },
+      ),
   );
 
   const listeners = new AbortController();
