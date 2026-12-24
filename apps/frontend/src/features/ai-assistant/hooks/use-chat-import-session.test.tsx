@@ -827,6 +827,36 @@ describe("useChatImportSession", () => {
       expect(accountIds(result.current.drafts)).toEqual(["acct-2", "acct-1"]);
     });
 
+    it("uses the account column the tool names when it drops the tool's other columns", async () => {
+      const source: ImportCsvMappingOutput = {
+        ...twoAccounts,
+        appliedMapping: {
+          ...twoAccounts.appliedMapping,
+          fieldMappings: { date: "Date", amount: "Amount", description: "Memo", account: "Ledger" },
+          accountMappings: {},
+        },
+      };
+      adapterMocks.parseStatement.mockResolvedValue({
+        headers: ["Date", "Amount", "Memo", "Ledger"],
+        rows: [
+          ["2024-01-15", "5", "Pay", "10000001"],
+          ["2024-01-15", "6", "Pay", "10000002"],
+        ],
+        detectedConfig: { defaultCurrency: "USD" },
+        errors: [],
+        rowCount: 2,
+      });
+      listAccountsOf(source);
+      const { result } = renderHook(() => useChatImportSession({ mapping: source }), {
+        wrapper: createWrapper(),
+      });
+      await waitFor(() => expect(result.current.status).toBe("accounts"));
+
+      act(() => result.current.chooseAccounts({ "10000001": "acct-1", "10000002": "acct-2" }));
+      await waitFor(() => expect(result.current.status).toBe("ready"));
+      expect(accountIds(result.current.drafts)).toEqual(["acct-1", "acct-2"]);
+    });
+
     it("puts a file naming one unmatched account in the account the import is for", async () => {
       const result = openFile([deposit("10000009")]);
       await waitFor(() => expect(result.current.status).toBe("ready"));
