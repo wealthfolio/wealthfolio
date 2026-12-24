@@ -7,7 +7,7 @@ import { EditableTickerAvatar } from "@/components/asset-logo/editable-ticker-av
 import { useHapticFeedback } from "@/hooks";
 import { useAccounts } from "@/hooks/use-accounts";
 import { useAlternativeAssetHolding, useAlternativeHoldings } from "@/hooks/use-alternative-assets";
-import { useHoldings } from "@/hooks/use-holdings";
+import { useEveryAccountHoldings } from "@/hooks/use-holdings";
 import { HoldingsScopeNotice } from "@/components/holdings-scope-notice";
 import { useIsMobileViewport } from "@/hooks/use-platform";
 import { useQuoteHistory } from "@/hooks/use-quote-history";
@@ -339,7 +339,7 @@ export const AssetProfilePage = () => {
     isError: isAssetProfileError,
   } = useAssetProfile(assetId);
 
-  const holdingsQuery = useHoldings({ type: "all" }, { includeClosed: true });
+  const holdingsQuery = useEveryAccountHoldings({ includeClosed: true });
   const {
     holdings: allHoldings,
     isLoading: isHoldingLoading,

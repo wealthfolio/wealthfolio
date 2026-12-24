@@ -10,7 +10,7 @@ import {
   useRecalculatePortfolioMutation,
   useUpdatePortfolioMutation,
 } from "@/hooks/use-calculate-portfolio";
-import { useHoldings } from "@/hooks/use-holdings";
+import { useEveryAccountHoldings } from "@/hooks/use-holdings";
 import { useNameComparator } from "@/hooks/use-name-comparator";
 import { usePersistentState } from "@/hooks/use-persistent-state";
 import { useIsMobileViewport } from "@/hooks/use-platform";
@@ -82,7 +82,7 @@ export function AppLauncher() {
   const navigation = useNavigation();
   const { isEnabled: spendingEnabled } = useSpendingSettings();
   const { accounts, isLoading: isAccountsLoading } = useAccounts();
-  const { holdings, isLoading: isHoldingsLoading } = useHoldings({ type: "all" });
+  const { holdings, isLoading: isHoldingsLoading } = useEveryAccountHoldings();
   const { isBalanceHidden, toggleBalanceVisibility } = useBalancePrivacy();
   const { updateSettings } = useSettingsContext();
   const { mutate: updatePortfolio, isPending: isUpdatingPortfolio } = useUpdatePortfolioMutation();

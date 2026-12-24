@@ -21,6 +21,9 @@ vi.mock("./use-account-mutations", () => ({
     updateAccountMutation: { mutate: mutations.update, mutateAsync: mutations.update },
   }),
 }));
+vi.mock("@/features/spending/hooks/use-spending-settings", () => ({
+  useSpendingSettings: () => ({ isEnabled: false }),
+}));
 vi.mock("@/hooks/use-taxonomies", () => ({ useTaxonomy: () => ({ data: undefined }) }));
 
 it("retranslates an already displayed account error without submitting again or resetting the draft", async () => {
@@ -76,6 +79,7 @@ it("retranslates the account-number limit error without resetting or submitting 
         <DialogContent>
           <AccountForm
             defaultValues={{
+              id: "account-1",
               name: "My account",
               accountNumber,
               accountType: "SECURITIES",

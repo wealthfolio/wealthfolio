@@ -43,6 +43,7 @@ import { profilePreferenceKey } from "@/hooks/use-persistent-state";
 import { usePortfolios } from "@/hooks/use-portfolios";
 import { useSyncMarketDataMutation } from "@/hooks/use-sync-market-data";
 import { useTaxonomy } from "@/hooks/use-taxonomies";
+import { isIncludedIn } from "@/lib/account-meta";
 import { AccountPurpose, AccountType, HoldingType } from "@/lib/constants";
 import { QueryKeys } from "@/lib/query-keys";
 import type {
@@ -778,6 +779,11 @@ export function AllocationWorksheetTab({
     () => holdingAccounts.filter((account) => account.accountType !== AccountType.CASH),
     [holdingAccounts],
   );
+  // What "All accounts" covers.
+  const includedAccounts = useMemo(
+    () => accounts.filter((account) => isIncludedIn(account.meta, "investments")),
+    [accounts],
+  );
   const { data: portfolios = [] } = usePortfolios();
 
   const [panel, setPanel] = useState<WorksheetPanel>("setup");
@@ -859,8 +865,8 @@ export function AllocationWorksheetTab({
         portfolios.find((portfolio) => portfolio.id === accountScope.portfolioId)?.accountIds ?? [];
       return accounts.filter((account) => accountIds.includes(account.id));
     }
-    return accounts;
-  }, [accountScope, accounts, portfolios]);
+    return includedAccounts;
+  }, [accountScope, accounts, includedAccounts, portfolios]);
   const scopedAccountIds = useMemo(
     () => scopedAccounts.map((account) => account.id),
     [scopedAccounts],
