@@ -2007,6 +2007,38 @@ mod tests {
     }
 
     #[test]
+    fn byma_is_first_for_xbue_and_does_not_change_other_equity_routes() {
+        let providers: Vec<Arc<dyn MarketDataProvider>> = vec![
+            Arc::new(MockProvider::new("YAHOO", 1, false)),
+            Arc::new(crate::provider::byma::BymaProvider::new()),
+        ];
+        let registry = ProviderRegistry::new(providers, Arc::new(ResolverChain::new()));
+        let mut context = QuoteContext {
+            instrument: InstrumentId::Equity {
+                ticker: Arc::from("AAPL"),
+                mic: Some("XBUE".into()),
+            },
+            identifiers: Default::default(),
+            overrides: None,
+            currency_hint: Some("ARS".into()),
+            preferred_provider: None,
+            bond_metadata: None,
+            custom_provider_code: None,
+        };
+        assert_eq!(registry.ordered_providers(&context, true)[0].id(), "BYMA");
+        context.preferred_provider = Some("YAHOO".into());
+        assert_eq!(registry.ordered_providers(&context, true)[0].id(), "YAHOO");
+        context.preferred_provider = None;
+        context.instrument = InstrumentId::Equity {
+            ticker: Arc::from("AAPL"),
+            mic: Some("XNAS".into()),
+        };
+        let ordered = registry.ordered_providers(&context, true);
+        assert_eq!(ordered.len(), 1);
+        assert_eq!(ordered[0].id(), "YAHOO");
+    }
+
+    #[test]
     fn test_provider_ordering_by_priority() {
         let providers: Vec<Arc<dyn MarketDataProvider>> = vec![
             Arc::new(MockProvider::new("LOW_PRIORITY", 20, false)),
