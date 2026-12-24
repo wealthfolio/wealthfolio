@@ -8,12 +8,12 @@ use async_trait::async_trait;
 use chrono::{DateTime, Duration as ChronoDuration, NaiveDate, Utc};
 use reqwest::Client;
 use rust_decimal::Decimal;
-use serde::Deserialize;
 use std::collections::BTreeMap;
 use std::time::Duration;
 
 use crate::errors::MarketDataError;
 use crate::models::{Coverage, InstrumentKind, ProviderInstrument, Quote, QuoteContext};
+use crate::provider::candle_series::CandleSeries;
 use crate::provider::{MarketDataProvider, ProviderCapabilities, RateLimit};
 
 const ID: &str = "BYMA";
@@ -28,17 +28,8 @@ fn provider_error(message: impl Into<String>) -> MarketDataError {
     }
 }
 
-#[derive(Deserialize)]
-struct Chart {
-    s: String,
-    #[serde(default)]
-    t: Vec<i64>,
-    #[serde(default)]
-    c: Vec<Option<Decimal>>,
-}
-
 fn parse_chart(
-    chart: Chart,
+    chart: CandleSeries,
     currency: &str,
     first: NaiveDate,
     last: NaiveDate,
@@ -46,25 +37,22 @@ fn parse_chart(
     if chart.s == "no_data" {
         return Err(MarketDataError::NoDataForRange);
     }
-    if chart.s != "ok" || chart.t.len() != chart.c.len() {
+    if chart.s != "ok"
+        || chart.t.as_ref().map_or(0, Vec::len) != chart.c.as_ref().map_or(0, Vec::len)
+    {
         return Err(provider_error("Unexpected BYMA chart response"));
     }
 
     let mut quotes = BTreeMap::new();
-    for (seconds, close) in chart.t.into_iter().zip(chart.c) {
-        let (Some(timestamp), Some(close)) = (DateTime::from_timestamp(seconds, 0), close) else {
-            continue;
-        };
-        let date = timestamp.date_naive();
-        if !(first..=last).contains(&date) || close <= Decimal::ZERO {
-            continue;
+    for quote in chart.quotes(ID, currency, 1.0) {
+        let date = quote.timestamp.date_naive();
+        if (first..=last).contains(&date) && quote.close > Decimal::ZERO {
+            // Claim only daily closes, not possibly synthetic OHLC or live data.
+            quotes.insert(
+                date,
+                Quote::new(quote.timestamp, quote.close, quote.currency, quote.source),
+            );
         }
-        // Charts can contain zero/missing OHLC even with a close. We only
-        // claim the actual daily closing price, not synthetic OHLC or live data.
-        quotes.insert(
-            date,
-            Quote::new(timestamp, close, currency.to_string(), ID.to_string()),
-        );
     }
     if quotes.is_empty() {
         return Err(MarketDataError::NoDataForRange);
@@ -197,7 +185,7 @@ impl MarketDataProvider for BymaProvider {
                 provider: ID.to_string(),
             });
         }
-        let chart = response.error_for_status()?.json::<Chart>().await?;
+        let chart = response.error_for_status()?.json::<CandleSeries>().await?;
         parse_chart(chart, currency, first, last)
     }
 }
@@ -209,7 +197,7 @@ mod tests {
     use rust_decimal_macros::dec;
     use std::sync::Arc;
 
-    fn chart(json: &str) -> Chart {
+    fn chart(json: &str) -> CandleSeries {
         serde_json::from_str(json).unwrap()
     }
 
@@ -265,7 +253,8 @@ mod tests {
 
     #[test]
     fn daily_closes_preserve_currency_price_and_date() {
-        let sample = r#"{"s":"ok","t":[1767582000,1767322800],"c":[2.85,2.78]}"#;
+        let sample =
+            r#"{"s":"ok","t":[1767582000,1767322800],"c":[2.85,2.78],"o":[0,0],"v":[10,null]}"#;
         let first = NaiveDate::from_ymd_opt(2026, 1, 2).unwrap();
         let last = NaiveDate::from_ymd_opt(2026, 1, 5).unwrap();
         let quotes = parse_chart(chart(sample), "USD", first, last).unwrap();
@@ -275,6 +264,8 @@ mod tests {
         assert_eq!(quotes[1].close, dec!(2.85));
         assert_eq!(quotes[1].currency, "USD");
         assert_eq!(quotes[1].source, "BYMA");
+        assert!(quotes[1].open.is_none());
+        assert!(quotes[1].volume.is_none());
     }
 
     #[test]

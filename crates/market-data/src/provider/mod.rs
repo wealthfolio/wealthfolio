@@ -18,6 +18,7 @@
 //! from canonical `InstrumentId` to provider-specific parameters happens in the
 //! resolver module, not in the providers themselves.
 
+mod candle_series;
 mod capabilities;
 mod traits;
 

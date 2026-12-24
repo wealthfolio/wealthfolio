@@ -23,36 +23,12 @@ use std::time::Duration;
 
 use crate::errors::MarketDataError;
 use crate::models::{Coverage, InstrumentKind, ProviderInstrument, Quote, QuoteContext};
+use crate::provider::candle_series::CandleSeries;
 use crate::provider::{MarketDataProvider, ProviderCapabilities, RateLimit};
 use crate::resolver::ResolverChain;
 
 const BASE_URL: &str = "https://api.marketdata.app/v1";
 const PROVIDER_ID: &str = "MARKETDATA_APP";
-
-/// Response from the candles endpoint for historical data.
-#[derive(Debug, Deserialize)]
-struct CandlesResponse {
-    /// Status: "ok" or error message
-    s: String,
-    /// Open prices
-    #[serde(default)]
-    o: Option<Vec<f64>>,
-    /// High prices
-    #[serde(default)]
-    h: Option<Vec<f64>>,
-    /// Low prices
-    #[serde(default)]
-    l: Option<Vec<f64>>,
-    /// Close prices
-    #[serde(default)]
-    c: Option<Vec<f64>>,
-    /// Volume
-    #[serde(default)]
-    v: Option<Vec<f64>>,
-    /// Unix timestamps
-    #[serde(default)]
-    t: Option<Vec<i64>>,
-}
 
 /// Response from the prices endpoint for latest quote.
 #[derive(Debug, Deserialize)]
@@ -257,7 +233,7 @@ impl MarketDataProvider for MarketDataAppProvider {
         let url = Self::historical_candles_url(&symbol, &start_str, &end_str);
 
         let response_text = self.fetch(&url).await?;
-        let candles: CandlesResponse =
+        let candles: CandleSeries =
             serde_json::from_str(&response_text).map_err(|e| MarketDataError::ProviderError {
                 provider: PROVIDER_ID.to_string(),
                 message: format!("Failed to parse response: {}", e),
@@ -270,79 +246,14 @@ impl MarketDataProvider for MarketDataAppProvider {
             });
         }
 
-        // Extract parallel arrays
-        let closes = candles.c.ok_or_else(|| MarketDataError::ProviderError {
-            provider: PROVIDER_ID.to_string(),
-            message: "No close prices in response".to_string(),
-        })?;
-
-        let opens = candles.o.unwrap_or_default();
-        let highs = candles.h.unwrap_or_default();
-        let lows = candles.l.unwrap_or_default();
-        let volumes = candles.v.unwrap_or_default();
-        let timestamps = candles.t.unwrap_or_default();
-
-        if closes.is_empty() {
-            return Err(MarketDataError::NoDataForRange);
-        }
-
-        let currency = ResolverChain::new().quote_currency(&PROVIDER_ID.into(), context);
-
-        // Build quotes from parallel arrays, filtering out invalid prices
-        let mut quotes = Vec::with_capacity(closes.len());
-
-        for (i, close) in closes.iter().enumerate() {
-            // Close price is required - skip this quote if it can't be converted
-            let close_decimal = match Decimal::from_f64_retain(*close) {
-                Some(d) => d,
-                None => {
-                    warn!(
-                        "Skipping quote at index {}: failed to convert close price {}",
-                        i, close
-                    );
-                    continue;
-                }
-            };
-
-            // Skip quotes with missing timestamps to avoid data corruption
-            let timestamp_unix = match timestamps.get(i) {
-                Some(&ts) if ts > 0 => ts,
-                _ => {
-                    warn!(
-                        "Skipping quote at index {}: missing or invalid timestamp",
-                        i
-                    );
-                    continue;
-                }
-            };
-            let timestamp = match Utc.timestamp_opt(timestamp_unix, 0).single() {
-                Some(ts) => ts,
-                None => {
-                    warn!(
-                        "Skipping quote at index {}: failed to parse timestamp {}",
-                        i, timestamp_unix
-                    );
-                    continue;
-                }
-            };
-
-            // Optional fields - use None if conversion fails
-            let open = opens.get(i).and_then(|v| Decimal::from_f64_retain(*v));
-            let high = highs.get(i).and_then(|v| Decimal::from_f64_retain(*v));
-            let low = lows.get(i).and_then(|v| Decimal::from_f64_retain(*v));
-            let volume = volumes.get(i).and_then(|v| Decimal::from_f64_retain(*v));
-
-            quotes.push(Quote {
-                timestamp,
-                open,
-                high,
-                low,
-                close: close_decimal,
-                volume,
-                currency: currency.clone(),
-                source: PROVIDER_ID.to_string(),
+        if candles.c.is_none() {
+            return Err(MarketDataError::ProviderError {
+                provider: PROVIDER_ID.to_string(),
+                message: "No close prices in response".to_string(),
             });
         }
+        let currency = ResolverChain::new().quote_currency(&PROVIDER_ID.into(), context);
+        let mut quotes = candles.quotes(PROVIDER_ID, &currency, 1.0);
 
         if quotes.is_empty() {
             return Err(MarketDataError::NoDataForRange);
@@ -461,9 +372,13 @@ mod tests {
             "t": [1640000000, 1640086400]
         }"#;
 
-        let candles: CandlesResponse = serde_json::from_str(json).unwrap();
+        let candles: CandleSeries = serde_json::from_str(json).unwrap();
         assert_eq!(candles.s, "ok");
-        assert_eq!(candles.c.unwrap().len(), 2);
+        let quotes = candles.quotes(PROVIDER_ID, "USD", 1.0);
+        assert_eq!(quotes.len(), 2);
+        assert_eq!(quotes[1].close, Decimal::from(149));
+        assert_eq!(quotes[1].timestamp.timestamp(), 1640086400);
+        assert_eq!(quotes[1].volume, Some(Decimal::from(1100000)));
     }
 
     #[test]
@@ -485,7 +400,7 @@ mod tests {
             "s": "no_data"
         }"#;
 
-        let candles: CandlesResponse = serde_json::from_str(json).unwrap();
+        let candles: CandleSeries = serde_json::from_str(json).unwrap();
         assert_eq!(candles.s, "no_data");
         assert!(candles.c.is_none());
     }
