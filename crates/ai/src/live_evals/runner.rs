@@ -1430,7 +1430,9 @@ mod tests {
         let env = build_mock_environment(&egress_case());
         let response = env
             .activity_service
-            .search_activities(0, 50, None, None, None, None, None, None, None, None, None)
+            .search_activities(
+                0, 50, None, None, None, None, None, None, None, None, None, None,
+            )
             .unwrap();
 
         assert_eq!(response.data.len(), 2);

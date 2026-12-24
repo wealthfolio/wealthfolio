@@ -1666,6 +1666,7 @@ pub(crate) mod tests {
             _date_to: Option<chrono::NaiveDate>,
             _instrument_type_filter: Option<Vec<String>>,
             _activity_id_filter: Option<Vec<String>>,
+            _asset_id_filter: Option<Vec<String>>,
         ) -> Result<ActivitySearchResponse> {
             unimplemented!()
         }
