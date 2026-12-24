@@ -108,6 +108,25 @@ describe("setNativeTabBar", () => {
   });
 });
 
+describe("followNativePull", () => {
+  it("opens the channel first, and refreshes through the last touch's handler", async () => {
+    const pull = { x: 1, y: 2, top: 0, dark: false, label: "Refreshing" };
+    const [replaced, onRefresh] = [vi.fn(), vi.fn()];
+    tauri.invoke.mockImplementation((command: string) =>
+      Promise.resolve((command === LISTEN ? undefined : { isFollowed: true }) as undefined),
+    );
+    await nativeNavigation.followNativePull(pull, replaced);
+    await expect(nativeNavigation.followNativePull(pull, onRefresh)).resolves.toEqual({
+      isFollowed: true,
+    });
+
+    expect(tauri.invoke.mock.calls[0][0]).toBe(LISTEN);
+    send({ type: "refreshRequested" });
+    expect(onRefresh).toHaveBeenCalledOnce();
+    expect(replaced).not.toHaveBeenCalled();
+  });
+});
+
 describe("presentNativeSheet", () => {
   it("passes each sheet's events on, until it is dismissed", async () => {
     const [handlers, other] = [sheetHandlers(), sheetHandlers()];

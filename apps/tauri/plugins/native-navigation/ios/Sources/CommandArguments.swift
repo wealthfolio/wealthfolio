@@ -63,6 +63,18 @@ struct DismissSheetArgs: Decodable {
   let sheetId: String
 }
 
+struct FollowPullArgs: Decodable {
+  /// Where the touch went down in the web view.
+  let x: Double
+  let y: Double
+  /// The top of the space that the pull opens: below what stays in place above it, such
+  /// as a header.
+  let top: Double
+  let dark: Bool
+  /// Read by VoiceOver when the refresh starts.
+  let label: String
+}
+
 struct SheetContentArgs: Decodable {
   let sections: [SheetSectionArgs]
   /// The rows' icons by key, so that rows with the same icon share one image.

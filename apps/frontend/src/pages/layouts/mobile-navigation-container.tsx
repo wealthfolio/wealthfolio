@@ -1,13 +1,19 @@
-import { syncTriggerCycle, updatePortfolio } from "@/adapters";
+import { finishNativeRefresh, syncTriggerCycle, updatePortfolio } from "@/adapters";
+import { usePlatform } from "@/hooks/use-platform";
 import { usePullToRefresh } from "@/hooks/use-pull-to-refresh";
 import { useQueryClient } from "@tanstack/react-query";
 import { Icons, Spinner } from "@wealthfolio/ui";
-import { useCallback } from "react";
+import { useCallback, useEffect } from "react";
 import { useTranslation } from "react-i18next";
+import { useLocation } from "react-router-dom";
 import { MobileStackOutlet } from "./mobile-stack/mobile-stack-outlet";
+import { useIsPopupOpen } from "./navigation/native/use-is-popup-open";
+import { useNativePullToRefresh } from "./navigation/native/use-native-pull-to-refresh";
 
 export function MobileNavigationContainer() {
   const { t } = useTranslation();
+  const { isIOS, isTauri } = usePlatform();
+  const { pathname } = useLocation();
   const queryClient = useQueryClient();
   const onRefresh = useCallback(async () => {
     await updatePortfolio();
@@ -15,10 +21,20 @@ export function MobileNavigationContainer() {
     await syncTriggerCycle().catch(() => undefined);
   }, [queryClient]);
   const [isRefreshing, pullToRefreshHandlers, ptr] = usePullToRefresh({ onRefresh });
+  const nativePull = useNativePullToRefresh({
+    webHandlers: pullToRefreshHandlers,
+    // Settings have nothing to refresh.
+    isEnabled: !isRefreshing && !/^\/settings(\/|$)/.test(pathname),
+    label: t("common:layout.refreshing"),
+    onRefresh,
+  });
 
   return (
     <div className="relative flex min-h-0 w-full flex-1">
-      <MobileStackOutlet scrollProps={pullToRefreshHandlers} />
+      <MobileStackOutlet
+        scrollProps={isIOS && isTauri ? nativePull.handlers : pullToRefreshHandlers}
+      />
+      {nativePull.isRefreshing && <NativeSpinnerUnderPopups />}
 
       {/* Pull progress indicator: shows during pull before activation */}
       {!isRefreshing && ptr.isPulling && !ptr.isActivated && (
@@ -46,4 +62,16 @@ export function MobileNavigationContainer() {
       )}
     </div>
   );
+}
+
+/**
+ * Takes the native spinner away once a popup opens during a refresh: it is above the whole
+ * web view, so it would cover the popup. The refresh goes on.
+ */
+function NativeSpinnerUnderPopups() {
+  const isPopupOpen = useIsPopupOpen();
+  useEffect(() => {
+    if (isPopupOpen) finishNativeRefresh().catch(() => undefined);
+  }, [isPopupOpen]);
+  return null;
 }

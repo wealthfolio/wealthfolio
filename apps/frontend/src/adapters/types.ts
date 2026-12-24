@@ -23,7 +23,8 @@ export type EventCallback<T> = (event: { event: string; payload: T; id: number }
  */
 export type UnlistenFn = () => Promise<void>;
 
-// Native navigation: what the iOS app's UIKit tab bar and list sheets draw. Colours are
+// Native navigation: what the iOS app's UIKit tab bar, list sheets and pull to refresh
+// are told. Colours are
 // #rrggbbaa, icons base64 PNGs at 3x. The Swift side decodes the same shapes, in
 // apps/tauri/plugins/native-navigation/ios/Sources/CommandArguments.swift.
 
@@ -50,6 +51,20 @@ export interface NativeTabBarHandlers {
   onSelected: (id: string) => void;
   /** The bar's height in CSS pixels changed, for example on rotation. */
   onHeightChanged: (height: number) => void;
+}
+
+export interface NativePull {
+  /** Where the touch went down, in the viewport. */
+  x: number;
+  y: number;
+  /**
+   * The top of the space that the pull opens, in the viewport: below what stays in place
+   * above it, such as a header.
+   */
+  top: number;
+  dark: boolean;
+  /** Read by VoiceOver when the refresh starts. */
+  label: string;
 }
 
 export interface NativeSheetRow {

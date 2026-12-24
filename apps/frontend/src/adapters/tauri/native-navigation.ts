@@ -1,8 +1,9 @@
-// The iOS app's UIKit tab bar and list sheets (apps/tauri/plugins/native-navigation).
+// The iOS app's UIKit tab bar, list sheets and pull to refresh (apps/tauri/plugins/native-navigation).
 // See docs/architecture/ios-native-navigation.md.
 import { Channel, invoke } from "@tauri-apps/api/core";
 
 import type {
+  NativePull,
   NativeSheetConfig,
   NativeSheetContent,
   NativeSheetHandlers,
@@ -15,10 +16,12 @@ type NativeEvent =
   | { type: "tabBarHeightChanged"; height: number }
   | { type: "sheetRowSelected"; sheetId: string; id: string }
   | { type: "sheetSearchChanged"; sheetId: string; text: string }
-  | { type: "sheetDismissed"; sheetId: string };
+  | { type: "sheetDismissed"; sheetId: string }
+  | { type: "refreshRequested" };
 
 let tabBarHandlers: NativeTabBarHandlers | null = null;
 const sheetHandlers = new Map<string, NativeSheetHandlers>();
+let refreshHandler: (() => void) | null = null;
 
 function handleEvent(event: NativeEvent) {
   switch (event.type) {
@@ -37,6 +40,9 @@ function handleEvent(event: NativeEvent) {
     case "sheetDismissed":
       sheetHandlers.get(event.sheetId)?.onDismissed();
       sheetHandlers.delete(event.sheetId);
+      break;
+    case "refreshRequested":
+      refreshHandler?.();
       break;
   }
 }
@@ -96,3 +102,21 @@ export const updateNativeSheet = (sheetId: string, content: NativeSheetContent):
 /** Closes a sheet, if it is still shown. */
 export const dismissNativeSheet = (sheetId: string): Promise<void> =>
   invoke("plugin:native-navigation|dismiss_sheet", { sheetId });
+
+/**
+ * Has the native side follow a touch that has just gone down on a page at its top, and
+ * call `onRefresh` if it ends as a pull to refresh. Its spinner then shows until
+ * `finishNativeRefresh`. Resolves with whether it follows the touch: if not, the caller
+ * has to.
+ */
+export const followNativePull = async (
+  pull: NativePull,
+  onRefresh: () => void,
+): Promise<{ isFollowed: boolean }> => {
+  refreshHandler = onRefresh;
+  await listen();
+  return invoke("plugin:native-navigation|follow_pull", { ...pull });
+};
+
+export const finishNativeRefresh = (): Promise<void> =>
+  invoke("plugin:native-navigation|finish_refresh");
