@@ -4,6 +4,8 @@ import type { ReactNode } from "react";
 import { describe, expect, it } from "vitest";
 import { ImportFormat } from "@/lib/constants";
 import { ActivityType, ImportType } from "@/lib/types";
+import { collectCsvAccountValues } from "../utils/account-matching";
+import { importerFieldMappings } from "../utils/statement-importers";
 import {
   CASH_TRANSACTION_IMPORT_PROFILE,
   CREDIT_CARD_TRANSACTION_IMPORT_PROFILE,
@@ -26,6 +28,37 @@ function createWrapper() {
 }
 
 describe("CSV column auto-mapping", () => {
+  it("assigns a Wealthsimple chequing export's accounts by number, as its importer does", () => {
+    const headers = [
+      "transaction_date",
+      "transaction_time",
+      "account_number",
+      "account_name",
+      "account_type",
+      "transaction_type",
+      "amount",
+    ];
+    const rows = [
+      [
+        "2026-02-02",
+        "09:15:30",
+        "10000001",
+        "Chequing",
+        "Chequing",
+        "Internal Transfer",
+        "-100.00",
+      ],
+      ["2026-02-02", "09:15:30", "10000002", "Savings", "Chequing", "Internal Transfer", "100.00"],
+    ];
+
+    const mapping = computeFieldMappings(headers, importerFieldMappings("wealthsimple"));
+
+    expect(collectCsvAccountValues(rows, headers, mapping[ImportFormat.ACCOUNT])).toEqual([
+      "10000001",
+      "10000002",
+    ]);
+  });
+
   const bankHeaders = [
     "Transaction Date",
     "Transaction Type",
