@@ -3,8 +3,8 @@ import Tauri
 import UIKit
 import WebKit
 
-/// UIKit navigation over the web app: a tab bar and list sheets. The commands below are
-/// called from `apps/frontend/src/adapters/tauri/native-navigation.ts`.
+/// UIKit navigation over the web app: a tab bar, list sheets, and pull to refresh. The
+/// commands below are called from `apps/frontend/src/adapters/tauri/native-navigation.ts`.
 ///
 /// Events go to the channel that the web app opens with `listen`. Tauri's plugin
 /// listeners would not do: commands that add and remove them run on another queue than
@@ -13,6 +13,7 @@ final class NativeNavigationPlugin: Plugin {
   private weak var webview: WKWebView?
   private var tabBar: TabBarOverlay?
   private weak var sheet: ListSheetController?
+  private var pullToRefresh: PullToRefresh?
   /// The current page's, used on the main queue.
   private var events: Channel?
   private var pageLoads: NSKeyValueObservation?
@@ -25,6 +26,7 @@ final class NativeNavigationPlugin: Plugin {
       guard change.newValue == true else { return }
       self?.tabBar?.reset()
       self?.sheet?.dismiss(animated: false)
+      self?.pullToRefresh?.reset()
     }
   }
 
@@ -71,9 +73,12 @@ final class NativeNavigationPlugin: Plugin {
     }
   }
 
+  /// What the views over the web app are added to.
+  private var host: UIView? { manager.viewController?.view ?? webview?.superview }
+
   private func makeTabBarIfNeeded() -> TabBarOverlay? {
     if let tabBar { return tabBar }
-    guard let host = manager.viewController?.view ?? webview?.superview else { return nil }
+    guard let host else { return nil }
     let tabBar = TabBarOverlay(host: host)
     tabBar.onSelect = { [weak self] id in self?.events?.sendEvent("tabSelected", ["id": id]) }
     tabBar.onHeightChange = { [weak self] height in
@@ -122,6 +127,41 @@ final class NativeNavigationPlugin: Plugin {
 
   private func sheet(withId id: String) -> ListSheetController? {
     sheet?.sheetId == id ? sheet : nil
+  }
+
+  // MARK: Pull to refresh
+
+  /// Follows a touch that has just gone down on a page at its top. Answers whether it
+  /// could: if not, the web app has to follow the touch itself.
+  @objc public func followPull(_ invoke: Invoke) throws {
+    let args = try invoke.parseArgs(FollowPullArgs.self)
+    DispatchQueue.main.async {
+      guard let webview = self.webview, let pullToRefresh = self.makePullToRefreshIfNeeded()
+      else {
+        invoke.resolve(["isFollowed": false])
+        return
+      }
+      let point = CGPoint(x: args.x, y: args.y)
+      let isFollowed = pullToRefresh.follow(touchAt: point, in: webview, args: args)
+      invoke.resolve(["isFollowed": isFollowed])
+    }
+  }
+
+  /// Takes the spinner away, once the refresh is done.
+  @objc public func finishRefresh(_ invoke: Invoke) {
+    DispatchQueue.main.async {
+      self.pullToRefresh?.finish()
+      invoke.resolve()
+    }
+  }
+
+  private func makePullToRefreshIfNeeded() -> PullToRefresh? {
+    if let pullToRefresh { return pullToRefresh }
+    guard let host else { return nil }
+    let pullToRefresh = PullToRefresh(host: host)
+    pullToRefresh.onRefresh = { [weak self] in self?.events?.sendEvent("refreshRequested") }
+    self.pullToRefresh = pullToRefresh
+    return pullToRefresh
   }
 }
 

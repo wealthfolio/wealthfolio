@@ -1,4 +1,5 @@
 import type {
+  NativePull,
   NativeSheetConfig,
   NativeSheetContent,
   NativeSheetHandlers,
@@ -26,12 +27,19 @@ const initialState = {
   presentationGate: Promise.resolve(),
   /** Sheet updates are shown, but not acknowledged until this resolves. */
   updateGate: Promise.resolve(),
+  /** The last touch handed over for pull to refresh. */
+  pull: null as NativePull | null,
+  isSpinning: false,
+  // Set to have the native side not follow touches: false for no scroll view there.
+  canFollowPull: true,
+  isPullBroken: false,
 };
 
 let barHandlers: NativeTabBarHandlers | null = null;
 let sheetHandlers: NativeSheetHandlers | null = null;
+let refreshHandler: (() => void) | null = null;
 
-/** What the iOS app's native bar and sheets would show, and the user's taps on them. */
+/** What the iOS app's native bar, sheets and spinner would show, and the user's touches. */
 export const nativeNavigation = {
   ...initialState,
 
@@ -39,6 +47,7 @@ export const nativeNavigation = {
     Object.assign(nativeNavigation, initialState);
     barHandlers = null;
     sheetHandlers = null;
+    refreshHandler = null;
   },
   tapTab: (id: string) => act(() => barHandlers?.onSelected(id)),
   resizeBar: (height: number) => act(() => barHandlers?.onHeightChanged(height)),
@@ -51,6 +60,11 @@ export const nativeNavigation = {
   dismissSheet() {
     nativeNavigation.sheet = null;
     act(() => sheetHandlers?.onDismissed());
+  },
+  /** The touch that the native side follows ends as a pull to refresh. */
+  releasePull() {
+    nativeNavigation.isSpinning = true;
+    act(() => refreshHandler?.());
   },
   rowIds: () =>
     nativeNavigation.sheet?.content.sections.flatMap(({ rows }) => rows.map(({ id }) => id)),
@@ -89,6 +103,16 @@ export const fakeNativeNavigationAdapter = {
   },
   dismissNativeSheet(sheetId: string) {
     if (nativeNavigation.sheet?.sheetId === sheetId) nativeNavigation.sheet = null;
+    return Promise.resolve();
+  },
+  followNativePull(pull: NativePull, onRefresh: () => void) {
+    nativeNavigation.pull = pull;
+    if (nativeNavigation.isPullBroken) return Promise.reject(new Error("No pull"));
+    refreshHandler = onRefresh;
+    return Promise.resolve({ isFollowed: nativeNavigation.canFollowPull });
+  },
+  finishNativeRefresh() {
+    nativeNavigation.isSpinning = false;
     return Promise.resolve();
   },
 };

@@ -6,6 +6,8 @@ const COMMANDS: &[&str] = &[
     "present_sheet",
     "update_sheet",
     "dismiss_sheet",
+    "follow_pull",
+    "finish_refresh",
 ];
 
 /// The app's minimum iOS version, as in `gen/apple/project.yml` and `ios/Package.swift`.

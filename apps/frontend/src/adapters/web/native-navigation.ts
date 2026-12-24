@@ -1,6 +1,7 @@
-// Native navigation exists only in the iOS app; a browser always shows the web bar and
-// sheets.
+// Native navigation exists only in the iOS app; a browser always has the web bar, sheets
+// and pull to refresh.
 import type {
+  NativePull,
   NativeSheetConfig,
   NativeSheetContent,
   NativeSheetHandlers,
@@ -24,3 +25,8 @@ export const presentNativeSheet = (
 export const updateNativeSheet = (_sheetId: string, _content: NativeSheetContent): Promise<void> =>
   unsupported();
 export const dismissNativeSheet = (_sheetId: string): Promise<void> => unsupported();
+export const followNativePull = (
+  _pull: NativePull,
+  _onRefresh: () => void,
+): Promise<{ isFollowed: boolean }> => unsupported();
+export const finishNativeRefresh = (): Promise<void> => unsupported();

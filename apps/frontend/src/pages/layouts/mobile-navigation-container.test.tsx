@@ -1,0 +1,160 @@
+import { fakeNativeNavigationAdapter, nativeNavigation } from "@/test/fake-native-navigation";
+import { render } from "@/test/render";
+import { act, fireEvent, screen } from "@testing-library/react";
+import type { HTMLAttributes } from "react";
+import { createPortal } from "react-dom";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { MobileNavigationContainer } from "./mobile-navigation-container";
+
+const mocks = vi.hoisted(() => ({
+  platform: { isIOS: true, isTauri: true },
+  pathname: "/holdings",
+  updatePortfolio: vi.fn(() => Promise.resolve()),
+}));
+
+vi.mock("@/adapters", async () => ({
+  ...(await import("@/test/fake-native-navigation")).fakeNativeNavigationAdapter,
+  updatePortfolio: mocks.updatePortfolio,
+  syncTriggerCycle: () => Promise.resolve(),
+}));
+vi.mock("@/hooks/use-platform", () => ({ usePlatform: () => mocks.platform }));
+vi.mock("@/hooks/use-calculate-portfolio", () => ({
+  useUpdatePortfolioMutation: () => ({ mutateAsync: vi.fn() }),
+}));
+vi.mock("@/hooks/use-haptic-feedback", () => ({
+  useHapticFeedback: () => ({ triggerHaptic: vi.fn() }),
+}));
+vi.mock("@tanstack/react-query", () => ({
+  useQueryClient: () => ({ invalidateQueries: () => Promise.resolve() }),
+}));
+vi.mock("react-router-dom", () => ({ useLocation: () => ({ pathname: mocks.pathname }) }));
+vi.mock("./mobile-stack/mobile-stack-outlet", () => ({
+  MobileStackOutlet: ({ scrollProps }: { scrollProps: HTMLAttributes<HTMLDivElement> }) => (
+    <div data-page-scroll-container data-testid="page" {...scrollProps}>
+      <p>In the page</p>
+      {/* Set higher up in the app, but jsdom doesn't inherit variables. */}
+      <div style={{ overflowY: "auto", "--page-header-height": "96px" } as React.CSSProperties}>
+        Under a fixed header
+      </div>
+      {createPortal(<p>In a sheet</p>, document.body)}
+    </div>
+  ),
+}));
+
+beforeEach(() => {
+  nativeNavigation.reset();
+  mocks.platform = { isIOS: true, isTauri: true };
+  mocks.pathname = "/holdings";
+  mocks.updatePortfolio.mockReset().mockResolvedValue(undefined);
+});
+
+const at = (y: number) => ({ touches: [{ clientX: 100, clientY: y }] });
+const touch = (text: string) =>
+  act(async () => void fireEvent.touchStart(screen.getByText(text), at(100)));
+
+/** A pull that is long enough for the web pull to refresh. */
+async function pull(text: string) {
+  await touch(text);
+  fireEvent.touchMove(screen.getByText(text), at(200));
+  fireEvent.touchMove(screen.getByText(text), at(400));
+  await act(async () => void fireEvent.touchEnd(screen.getByText(text), { touches: [] }));
+}
+
+describe("pull to refresh in the iOS app", () => {
+  it("refreshes when the native side says so, and then ends its spinner", async () => {
+    let finish = () => {};
+    mocks.updatePortfolio.mockReturnValue(new Promise<void>((resolve) => (finish = resolve)));
+    render(<MobileNavigationContainer />);
+
+    await pull("In the page");
+    // The native side follows this touch: the web pull must not refresh too.
+    expect(mocks.updatePortfolio).not.toHaveBeenCalled();
+    expect(nativeNavigation.pull).toMatchObject({ x: 100, y: 100, top: 0 });
+
+    nativeNavigation.releasePull();
+    expect(mocks.updatePortfolio).toHaveBeenCalledOnce();
+    expect(nativeNavigation.isSpinning).toBe(true);
+
+    // One refresh at a time.
+    nativeNavigation.pull = null;
+    await pull("In the page");
+    expect(nativeNavigation.pull).toBeNull();
+
+    await act(async () => finish());
+    expect(nativeNavigation.isSpinning).toBe(false);
+    await touch("In the page");
+    expect(nativeNavigation.pull).not.toBeNull();
+  });
+
+  it("ends the spinner after a failed refresh too", async () => {
+    const error = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    mocks.updatePortfolio.mockRejectedValue(new Error("offline"));
+    render(<MobileNavigationContainer />);
+    await touch("In the page");
+    nativeNavigation.releasePull();
+    await act(async () => {});
+    expect(nativeNavigation.isSpinning).toBe(false);
+    error.mockRestore();
+  });
+
+  it("shows the spinner below a header that stays in place", async () => {
+    render(<MobileNavigationContainer />);
+    // jsdom has no layout. The scroller starts lower down, as below the banner for sync.
+    const scroller = screen.getByText("Under a fixed header");
+    vi.spyOn(scroller, "scrollHeight", "get").mockReturnValue(2000);
+    vi.spyOn(scroller, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 40, 390, 700));
+    await touch("Under a fixed header");
+    expect(nativeNavigation.pull?.top).toBe(136);
+  });
+
+  it.each(["canFollowPull", "isPullBroken"] as const)(
+    "leaves the touch to the web pull if the native side can't follow it (%s)",
+    async (flag) => {
+      const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+      nativeNavigation[flag] = !nativeNavigation[flag];
+      render(<MobileNavigationContainer />);
+      await pull("In the page");
+      expect(mocks.updatePortfolio).toHaveBeenCalledOnce();
+      warn.mockRestore();
+    },
+  );
+
+  it("leaves alone touches in popups, down the page, and in Settings", async () => {
+    const { rerender } = render(<MobileNavigationContainer />);
+    await pull("In a sheet");
+    const page = screen.getByTestId("page");
+    page.scrollTop = 10;
+    await pull("In the page");
+    page.scrollTop = 0;
+    mocks.pathname = "/settings/general";
+    rerender(<MobileNavigationContainer />);
+    await pull("In the page");
+    expect(nativeNavigation.pull).toBeNull();
+    expect(mocks.updatePortfolio).not.toHaveBeenCalled();
+  });
+
+  it("takes the spinner off a popup that opens during the refresh", async () => {
+    mocks.updatePortfolio.mockReturnValue(new Promise(() => {}));
+    render(<MobileNavigationContainer />);
+    await touch("In the page");
+    nativeNavigation.releasePull();
+    expect(nativeNavigation.isSpinning).toBe(true);
+
+    const popup = document.createElement("div");
+    popup.dataset.slot = "dialog-overlay";
+    popup.dataset.open = "";
+    document.body.append(popup);
+    await vi.waitFor(() => expect(nativeNavigation.isSpinning).toBe(false));
+    popup.remove();
+  });
+});
+
+it("keeps the web pull to refresh everywhere else", async () => {
+  mocks.platform = { isIOS: true, isTauri: false };
+  const follow = vi.spyOn(fakeNativeNavigationAdapter, "followNativePull");
+  render(<MobileNavigationContainer />);
+  await pull("In the page");
+  expect(follow).not.toHaveBeenCalled();
+  expect(nativeNavigation.pull).toBeNull();
+  expect(mocks.updatePortfolio).toHaveBeenCalledOnce();
+});
