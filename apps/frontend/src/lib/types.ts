@@ -792,6 +792,7 @@ export type StatementDiagnostic =
         | "cancelsOut"
         | "combinedIntoSplit"
         | "pending"
+        | "cancelled"
         | "summaryRow";
     }
   | { kind: "unknownType"; sourceRow: number; raw: string }

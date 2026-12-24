@@ -304,7 +304,7 @@ describe("useChatImportSession", () => {
     const request = adapterMocks.interpretStatement.mock.calls[0]?.[1] as InterpretStatementRequest;
     expect(request.importer).toBe("wealthsimple");
     expect(request.mapping.fieldMappings).toMatchObject({
-      account: "account_id",
+      account: ["account_id", "account_number"],
       activityType: "activity_type",
     });
 

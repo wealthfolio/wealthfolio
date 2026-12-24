@@ -1051,8 +1051,8 @@
       "failedToDelete": "Failed to delete the import template."
     },
     "importer": {
-      "mismatchTitle": "This file isn't a {{name}} export",
-      "mismatchDescription": "The selected format reads only that export. Choose another format, or upload the export again.",
+      "mismatchTitle": "The {{name}} importer can't read this file",
+      "mismatchDescription": "It reads only the {{name}} exports it knows. Choose another format to map the columns yourself, or upload a different export.",
       "offerTitle": "This looks like a {{name}} export",
       "offerDescription": "No column mapping is needed: the built-in importer reads this file for you.",
       "offerAction": "Use the {{name}} importer",
