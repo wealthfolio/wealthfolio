@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { useBalancePrivacy } from "@/hooks/use-balance-privacy";
@@ -24,6 +25,8 @@ interface DeleteTransactionsDialogProps {
   open: boolean;
   count: number;
   preview?: DeletePreview;
+  /** Said after the question, such as what else is deleted with them. */
+  note?: string;
   onConfirm: () => void;
   onCancel: () => void;
   isPending?: boolean;
@@ -31,12 +34,22 @@ interface DeleteTransactionsDialogProps {
 
 export function DeleteTransactionsDialog({
   open,
-  count,
-  preview,
   onConfirm,
   onCancel,
   isPending,
+  ...current
 }: DeleteTransactionsDialogProps) {
+  // Deleting empties the selection the dialog counts, so while it closes it keeps
+  // what it asked about.
+  const [asked, setAsked] = useState(current);
+  if (
+    open &&
+    (asked.count !== current.count ||
+      asked.preview !== current.preview ||
+      asked.note !== current.note)
+  )
+    setAsked(current);
+  const { count, preview, note } = open ? current : asked;
   const formatting = useAmountFormatting();
   const { t } = useTranslation();
   const { isBalanceHidden } = useBalancePrivacy();
@@ -57,7 +70,9 @@ export function DeleteTransactionsDialog({
         <AlertDialogHeader>
           <AlertDialogTitle>{t("spending:transactions.deleteTitle", { count })}</AlertDialogTitle>
           <AlertDialogDescription>
-            {t("spending:transactions.deleteMessageWithUndo", { message })}
+            {t("spending:transactions.deleteMessageWithUndo", {
+              message: note ? `${message} ${note}` : message,
+            })}
           </AlertDialogDescription>
         </AlertDialogHeader>
         <AlertDialogFooter>

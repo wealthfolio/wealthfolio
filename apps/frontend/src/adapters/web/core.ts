@@ -638,6 +638,7 @@ export const invoke = async <T>(command: string, payload?: Record<string, unknow
         filter?: { type: string; accountId?: string; portfolioId?: string; accountIds?: string[] };
         startDate?: string;
         endDate?: string;
+        includeLiabilities?: boolean;
       };
       if (p?.filter) {
         url = `${API_PREFIX}/valuations/history/query`;
@@ -646,6 +647,7 @@ export const invoke = async <T>(command: string, payload?: Record<string, unknow
           filter: p.filter,
           startDate: p.startDate,
           endDate: p.endDate,
+          includeLiabilities: p.includeLiabilities,
         });
         break;
       }
@@ -658,11 +660,12 @@ export const invoke = async <T>(command: string, payload?: Record<string, unknow
       break;
     }
     case "get_latest_valuations": {
-      const p = payload as { accountIds?: string[] };
+      const p = payload as { accountIds?: string[]; includeLiabilities?: boolean };
       const params = new URLSearchParams();
       if (Array.isArray(p?.accountIds)) {
         for (const id of p.accountIds) params.append("accountIds[]", id);
       }
+      if (p?.includeLiabilities) params.set("includeLiabilities", "true");
       const qs = params.toString();
       if (qs) url += `?${qs}`;
       break;

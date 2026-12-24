@@ -2,6 +2,7 @@ import type { TFunction } from "i18next";
 import { resolveActivityCashMultiplier } from "./activity-final-amount";
 import { currencyMinorUnit } from "./currency-decimals";
 import {
+  AccountType,
   ACTIVITY_SUBTYPES,
   ActivityStatus,
   ActivityType,
@@ -59,6 +60,20 @@ export const supportsPerformanceBoundary = (activityType?: string | null): boole
  */
 export const isIncomeActivity = (activityType: string): boolean => {
   return (INCOME_ACTIVITY_TYPES as readonly string[]).includes(activityType);
+};
+
+/**
+ * The sign shown before an activity's value: "+" for income, "-" for money that
+ * leaves for good. A trade or a transfer has none, as it swaps one holding for
+ * another. Interest on a credit card is a charge.
+ */
+export const activityValueSign = (activityType: string, accountType?: string): "+" | "-" | "" => {
+  if (isIncomeActivity(activityType)) return accountType === AccountType.CREDIT_CARD ? "-" : "+";
+  return activityType === ActivityType.FEE ||
+    activityType === ActivityType.TAX ||
+    activityType === ActivityType.WITHDRAWAL
+    ? "-"
+    : "";
 };
 
 /**

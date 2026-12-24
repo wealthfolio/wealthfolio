@@ -2,12 +2,13 @@ import { Button } from "@wealthfolio/ui/components/ui/button";
 import { Icons } from "@wealthfolio/ui/components/ui/icons";
 import { Popover, PopoverContent, PopoverTrigger } from "@wealthfolio/ui/components/ui/popover";
 import { Switch } from "@wealthfolio/ui/components/ui/switch";
-import { useId, type ReactNode } from "react";
+import { useId, type ReactElement, type ReactNode } from "react";
+import { useTranslation } from "react-i18next";
 
 import { cn } from "@/lib/utils";
 
 const rowClassName =
-  "hover:bg-accent flex w-full items-center justify-between gap-3 rounded-xl px-3 py-3 text-start text-sm font-medium transition-colors";
+  "hover:bg-accent flex w-full items-center justify-between gap-3 rounded-xl px-3 py-3 text-start text-sm font-medium md:py-2 transition-colors";
 
 /** The button and popover that hold a list's view options. */
 export function ViewMenu({
@@ -15,29 +16,35 @@ export function ViewMenu({
   disabled,
   open,
   onOpenChange,
+  trigger,
   children,
 }: {
   label: string;
   disabled?: boolean;
   open?: boolean;
   onOpenChange?: (open: boolean) => void;
+  /** The button, icon included, where the default one does not match its neighbours. */
+  trigger?: ReactElement;
   children: ReactNode;
 }) {
   return (
-    <Popover open={open} onOpenChange={onOpenChange}>
+    // Modal, so the tap or click that closes the menu does nothing else.
+    <Popover open={open} onOpenChange={onOpenChange} modal>
       <PopoverTrigger
+        aria-label={label}
+        disabled={disabled}
         render={
-          <Button
-            variant="ghost"
-            size="sm"
-            className="text-muted-foreground hover:bg-success-subtle h-8 w-8 p-0"
-            aria-label={label}
-            disabled={disabled}
-          />
+          trigger ?? (
+            <Button
+              variant="ghost"
+              size="sm"
+              className="text-muted-foreground hover:bg-success-subtle h-8 w-8 p-0"
+            >
+              <Icons.ListFilter className="h-4 w-4" />
+            </Button>
+          )
         }
-      >
-        <Icons.ListFilter className="h-4 w-4" />
-      </PopoverTrigger>
+      />
       <PopoverContent
         align="end"
         className="border-border/50 bg-card min-w-50 rounded-2xl border p-2 shadow-lg backdrop-blur-xl"
@@ -45,6 +52,22 @@ export function ViewMenu({
         {children}
       </PopoverContent>
     </Popover>
+  );
+}
+
+/** A titled part of the menu. */
+export function ViewMenuGroup({ title, children }: { title: string; children: ReactNode }) {
+  const titleId = useId();
+  return (
+    <div role="group" aria-labelledby={titleId}>
+      <p
+        id={titleId}
+        className="text-muted-foreground px-2 py-1.5 text-xs font-medium tracking-wider uppercase"
+      >
+        {title}
+      </p>
+      {children}
+    </div>
   );
 }
 
@@ -60,15 +83,8 @@ export function ViewMenuOptions<T extends string>({
   value: T;
   onChange: (value: T) => void;
 }) {
-  const titleId = useId();
   return (
-    <div role="group" aria-labelledby={titleId}>
-      <p
-        id={titleId}
-        className="text-muted-foreground px-2 py-1.5 text-xs font-medium tracking-wider uppercase"
-      >
-        {title}
-      </p>
+    <ViewMenuGroup title={title}>
       {options.map((option) => {
         const selected = option.value === value;
         return (
@@ -91,7 +107,7 @@ export function ViewMenuOptions<T extends string>({
           </button>
         );
       })}
-    </div>
+    </ViewMenuGroup>
   );
 }
 
@@ -124,4 +140,52 @@ export function ViewMenuAction({ label, onClick }: { label: string; onClick: () 
 
 export function ViewMenuSeparator() {
   return <div className="bg-border/70 mx-2 my-1.5 h-px" />;
+}
+
+/** Something a list's rows can show or leave out. */
+export interface ListDisplayOption {
+  id: string;
+  label: string;
+  checked: boolean;
+  onChange: (checked: boolean) => void;
+}
+
+/**
+ * The menu beside a phone list's filter button: how its rows look, where the
+ * filter sheet holds which rows are listed.
+ */
+export function ListDisplayMenu({
+  options,
+  children,
+}: {
+  options: ListDisplayOption[];
+  /** Options of the list's own, shown first. */
+  children?: ReactNode;
+}) {
+  const { t } = useTranslation();
+  return (
+    <ViewMenu
+      label={t("holdings:display_options")}
+      trigger={
+        <Button variant="outline" size="icon" className="size-9 flex-shrink-0">
+          <Icons.Settings2 className="h-4 w-4" />
+        </Button>
+      }
+    >
+      {children}
+      {children && options.length > 0 && <ViewMenuSeparator />}
+      {options.length > 0 && (
+        <ViewMenuGroup title={t("dashboard:holdings.filter_display")}>
+          {options.map((option) => (
+            <ViewMenuSwitch
+              key={option.id}
+              label={option.label}
+              checked={option.checked}
+              onChange={option.onChange}
+            />
+          ))}
+        </ViewMenuGroup>
+      )}
+    </ViewMenu>
+  );
 }

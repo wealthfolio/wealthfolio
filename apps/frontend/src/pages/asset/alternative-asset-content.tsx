@@ -255,7 +255,10 @@ export const AlternativeAssetContent: React.FC<AlternativeAssetContentProps> = (
               <CardContent className="relative p-0">
                 {filteredChartData.length > 0 ? (
                   <>
-                    <HistoryChart data={filteredChartData} />
+                    <HistoryChart
+                      data={filteredChartData}
+                      isLoss={gainAmount !== null && gainAmount < 0}
+                    />
                     <IntervalSelector
                       onIntervalSelect={handleIntervalSelect}
                       className="absolute bottom-2 left-1/2 -translate-x-1/2 transform"

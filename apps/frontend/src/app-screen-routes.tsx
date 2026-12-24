@@ -8,6 +8,7 @@ import {
   subscribeToNavigationUpdates,
   type DynamicRouteEntry,
 } from "@/addons/addons-runtime-context";
+import { AddonRouteFallback } from "@/addons/addon-route-fallback";
 import { AddonIframeRoute } from "@/addons/iframe/addon-iframe-route";
 import ConnectPage from "@/features/wealthfolio-connect/pages/connect-page";
 import ReviewAccountsPage from "@/features/wealthfolio-connect/pages/review-accounts-page";
@@ -129,6 +130,9 @@ export const AppScreenRoutes = memo(function AppScreenRoutes({ location }: AppSc
           element={<AddonIframeRoute addonId={addonId} routeId={routeId} />}
         />
       ))}
+      {/* Add-on paths with no route yet: skeleton until add-ons load, then 404 */}
+      <Route path="addon/*" element={<AddonRouteFallback />} />
+      <Route path="addons/*" element={<AddonRouteFallback />} />
       <Route path="settings" element={<SettingsLayout />}>
         <Route index element={<GeneralSettingsPage />} />
         <Route path="general" element={<GeneralSettingsPage />} />

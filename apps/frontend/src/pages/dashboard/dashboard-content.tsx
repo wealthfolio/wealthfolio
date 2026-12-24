@@ -59,9 +59,9 @@ function getDashboardNetContributionMaxDomainSpanRatio(
     case "1D":
     case "1W":
       return undefined;
+    // Like 6M to 1Y: show the line unless fitting it would make the chart over 2.2 times as tall.
     case "1M":
     case "3M":
-      return 1.4;
     case "6M":
     case "YTD":
     case "1Y":

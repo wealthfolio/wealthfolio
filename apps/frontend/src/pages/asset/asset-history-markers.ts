@@ -2,6 +2,7 @@ import type { HistoryChartMarkerTone, HistoryChartMarkerVariant } from "@wealthf
 import { isAssetBackedIncomeActivity, isSecuritiesTransfer } from "@/lib/activity-utils";
 import { ActivityTypeNames } from "@/lib/constants";
 import { ActivityDetails, ActivityType } from "@/lib/types";
+import { toDateKey } from "@/pages/account/cash-audit";
 
 export type AssetActivityMarkerVariant = Exclude<HistoryChartMarkerVariant, "snapshot">;
 
@@ -40,6 +41,15 @@ export function isAssetMarkerActivity(activity: ActivityDetails, assetId: string
     default:
       return false;
   }
+}
+
+/**
+ * The chart day an activity belongs to: its date in the app's timezone, the day the
+ * activity list shows. Activity dates are UTC instants, so their first ten characters
+ * can be the day before (east of UTC) or after (west of UTC).
+ */
+export function activityDateKey(activity: { date?: string | Date }, timezone?: string) {
+  return toDateKey(activity.date, timezone) ?? "";
 }
 
 export function activityMarkerVariant(activityType: ActivityType): AssetActivityMarkerVariant {

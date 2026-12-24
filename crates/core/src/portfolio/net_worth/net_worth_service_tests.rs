@@ -596,6 +596,8 @@ impl QuoteServiceTrait for MockMarketDataRepository {
 
 struct MockFxService {
     dated_rates: HashMap<NaiveDate, Decimal>,
+    /// Rates for one direction of a pair, checked before `dated_rates`.
+    pair_rates: HashMap<(String, String), Decimal>,
     failed_dates: HashSet<NaiveDate>,
     database_failed_dates: HashSet<NaiveDate>,
     missing_pairs: RwLock<HashSet<(String, String)>>,
@@ -609,6 +611,7 @@ impl MockFxService {
         Self {
             base_currency: base_currency.to_string(),
             dated_rates: HashMap::new(),
+            pair_rates: HashMap::new(),
             failed_dates: HashSet::new(),
             database_failed_dates: HashSet::new(),
             missing_pairs: RwLock::new(HashSet::new()),
@@ -692,6 +695,12 @@ impl FxServiceTrait for MockFxService {
         }
         if self.failed_dates.contains(&date) {
             return Err(crate::fx::FxError::ConversionError("injected failure".into()).into());
+        }
+        if let Some(rate) = self
+            .pair_rates
+            .get(&(from_currency.to_string(), to_currency.to_string()))
+        {
+            return Ok(amount * rate);
         }
         Ok(amount * self.dated_rates.get(&date).copied().unwrap_or(dec!(1)))
     }
@@ -1238,7 +1247,7 @@ async fn test_net_worth_uses_stored_investment_valuation_and_keeps_alternatives(
 }
 
 #[tokio::test]
-async fn test_net_worth_preserves_signed_cash_balances() {
+async fn test_net_worth_lists_negative_cash_as_borrowing() {
     let date = NaiveDate::from_ymd_opt(2024, 1, 15).unwrap();
     for cash_balances in [
         vec![dec!(-10000)],
@@ -1290,24 +1299,35 @@ async fn test_net_worth_preserves_signed_cash_balances() {
             );
             let result = service.get_net_worth(date).await.unwrap();
             let cash_total: Decimal = cash_balances.iter().sum();
+            let positive_cash: Decimal = cash_balances.iter().filter(|c| **c > dec!(0)).sum();
+            let borrowed: Decimal = -cash_balances
+                .iter()
+                .filter(|c| **c < dec!(0))
+                .sum::<Decimal>();
+            // Net worth is unchanged; cash below zero moves from Cash to Liabilities.
             assert_eq!(result.net_worth, dec!(50000) + cash_total);
-            assert_eq!(result.assets.total, result.net_worth);
-            assert_eq!(result.liabilities.total, Decimal::ZERO);
+            assert_eq!(result.liabilities.total, borrowed);
+            assert_eq!(result.assets.total, result.net_worth + borrowed);
+            // One row per account on both paths, keyed like the history.
+            let borrowing_key = "BORROWING:account-0".to_string();
+            assert_eq!(result.liabilities.breakdown.len(), 1);
+            assert_eq!(
+                result.liabilities.breakdown[0].asset_id.as_deref(),
+                Some(borrowing_key.as_str())
+            );
+            assert_eq!(result.liabilities.breakdown[0].value, borrowed);
             let cash = result
                 .assets
                 .breakdown
                 .iter()
                 .find(|item| item.category == "cash");
-            if cash_total.is_zero() {
+            if positive_cash.is_zero() {
                 assert!(cash.is_none());
             } else {
                 let cash = cash.unwrap();
-                assert_eq!(cash.value, cash_total);
-                assert_eq!(cash.children.len(), cash_balances.len());
-                assert_eq!(
-                    cash.children.iter().map(|item| item.value).sum::<Decimal>(),
-                    cash_total
-                );
+                assert_eq!(cash.value, positive_cash);
+                assert_eq!(cash.children.len(), cash_balances.len() - 1);
+                assert!(cash.children.iter().all(|item| item.value > dec!(0)));
             }
         }
     }
@@ -1497,6 +1517,196 @@ async fn test_credit_card_multi_currency_nets_before_liability_split() {
     assert_eq!(history[0].total_assets, Decimal::ZERO);
     assert_eq!(history[0].total_liabilities, dec!(300));
     assert_eq!(history[0].net_worth, dec!(-300));
+}
+
+#[tokio::test]
+async fn test_mixed_currency_cash_is_classified_by_netted_balance_on_both_paths() {
+    // USD +1,000 and EUR -500 net to +500: no borrowing, whether or not a valuation is stored.
+    let date = NaiveDate::from_ymd_opt(2024, 1, 15).unwrap();
+    for use_stored_valuation in [false, true] {
+        let account = create_test_account("acc1", "SECURITIES", "USD");
+        let mut cash = HashMap::new();
+        cash.insert("USD".to_string(), dec!(1000));
+        cash.insert("EUR".to_string(), dec!(-500));
+        let snapshot = create_test_snapshot("acc1", vec![], cash);
+        let mut valuation = create_account_valuation("acc1", date, dec!(500));
+        valuation.cash_balance = dec!(500);
+        valuation.cash_balance_base = dec!(500);
+        let service = create_net_worth_service_with_valuations(
+            vec![account],
+            vec![],
+            vec![snapshot],
+            vec![],
+            if use_stored_valuation {
+                vec![valuation]
+            } else {
+                vec![]
+            },
+        );
+
+        let result = service.get_net_worth(date).await.unwrap();
+        assert_eq!(result.net_worth, dec!(500), "stored={use_stored_valuation}");
+        assert_eq!(
+            result.liabilities.total,
+            Decimal::ZERO,
+            "stored={use_stored_valuation}"
+        );
+        assert_eq!(
+            get_category_value(&result, "cash"),
+            dec!(500),
+            "stored={use_stored_valuation}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn test_mixed_currency_borrowing_is_one_row_per_account() {
+    // USD -1,000 and EUR +400 net to -600 borrowed, under the history's key.
+    let date = NaiveDate::from_ymd_opt(2024, 1, 15).unwrap();
+    let account = create_test_account("acc1", "SECURITIES", "USD");
+    let mut cash = HashMap::new();
+    cash.insert("USD".to_string(), dec!(-1000));
+    cash.insert("EUR".to_string(), dec!(400));
+    let service = create_net_worth_service(
+        vec![account],
+        vec![],
+        vec![create_test_snapshot("acc1", vec![], cash)],
+        vec![],
+    );
+
+    let result = service.get_net_worth(date).await.unwrap();
+    assert_eq!(result.net_worth, dec!(-600));
+    assert_eq!(result.liabilities.total, dec!(600));
+    assert_eq!(result.liabilities.breakdown.len(), 1);
+    assert_eq!(
+        result.liabilities.breakdown[0].asset_id.as_deref(),
+        Some("BORROWING:acc1")
+    );
+    assert_eq!(get_category_value(&result, "cash"), Decimal::ZERO);
+}
+
+#[tokio::test]
+async fn test_snapshot_rounds_the_account_cash_total_once() {
+    // EUR -0.1 and GBP +0.1 in a USD account whose rates differ in the eighth decimal:
+    // rounding each row first would leave a borrowing of 0.00000001; the stored
+    // valuation rounds the account total, which is zero.
+    let date = NaiveDate::from_ymd_opt(2024, 1, 15).unwrap();
+    let mut fx = MockFxService::new("USD");
+    fx.pair_rates = HashMap::from([
+        (("EUR".to_string(), "USD".to_string()), dec!(1.00000006)),
+        (("GBP".to_string(), "USD".to_string()), dec!(1.00000004)),
+    ]);
+    let cash = HashMap::from([
+        ("EUR".to_string(), dec!(-0.1)),
+        ("GBP".to_string(), dec!(0.1)),
+    ]);
+    let service = create_net_worth_service_with_fx(
+        vec![create_test_account("acc1", "SECURITIES", "USD")],
+        vec![],
+        vec![create_test_snapshot("acc1", vec![], cash)],
+        vec![],
+        vec![],
+        Arc::new(fx),
+    );
+
+    let result = service.get_net_worth(date).await.unwrap();
+    assert_eq!(result.liabilities.total, Decimal::ZERO);
+}
+
+#[tokio::test]
+async fn test_unvalued_position_does_not_confirm_snapshot_borrowing() {
+    // A USD account with cash -100 and a EUR position without a EUR rate: the daily
+    // valuation marks the day unavailable, so the snapshot must not confirm borrowing
+    // either.
+    let date = NaiveDate::from_ymd_opt(2024, 1, 15).unwrap();
+    let fx = MockFxService::new("USD");
+    *fx.missing_pairs.write().unwrap() = [("EUR".to_string(), "USD".to_string())]
+        .into_iter()
+        .collect();
+    let service = create_net_worth_service_with_fx(
+        vec![create_test_account("acc1", "SECURITIES", "USD")],
+        vec![create_test_asset("SAP", AssetKind::Investment, "EUR")],
+        vec![create_test_snapshot(
+            "acc1",
+            vec![create_test_position(
+                "acc1",
+                "SAP",
+                dec!(1),
+                dec!(50),
+                "EUR",
+            )],
+            HashMap::from([("USD".to_string(), dec!(-100))]),
+        )],
+        vec![create_test_quote("SAP", dec!(50), date, "EUR")],
+        vec![],
+        Arc::new(fx),
+    );
+
+    let result = service.get_net_worth(date).await.unwrap();
+    assert!(!result.missing_fx.is_empty());
+    assert_eq!(result.liabilities.total, Decimal::ZERO);
+}
+
+#[tokio::test]
+async fn test_unavailable_stored_valuation_does_not_confirm_borrowing() {
+    let date = NaiveDate::from_ymd_opt(2024, 1, 15).unwrap();
+    let mut valuation = create_account_valuation("acc1", date, dec!(-100));
+    valuation.cash_balance = dec!(-100);
+    valuation.cash_balance_base = dec!(-100);
+    valuation.investment_market_value = Decimal::ZERO;
+    valuation.investment_market_value_base = Decimal::ZERO;
+    valuation.value_status = ValuationStatus::Unavailable;
+    let service = create_net_worth_service_with_valuations(
+        vec![create_test_account("acc1", "SECURITIES", "USD")],
+        vec![],
+        vec![create_test_snapshot(
+            "acc1",
+            vec![],
+            HashMap::from([("USD".to_string(), dec!(-100))]),
+        )],
+        vec![],
+        vec![valuation],
+    );
+
+    let result = service.get_net_worth(date).await.unwrap();
+    assert_eq!(result.liabilities.total, Decimal::ZERO);
+    assert_ne!(result.value_status, ValuationStatus::Complete);
+    let history = service.get_net_worth_history(date, date).await.unwrap();
+    assert!(history[0]
+        .breakdown
+        .keys()
+        .all(|key| !key.starts_with("BORROWING:")));
+}
+
+#[tokio::test]
+async fn test_cash_with_a_missing_rate_is_not_classified_as_borrowing() {
+    // USD -100 and EUR +200 with no EUR rate: the account's net sign is unknown.
+    let date = NaiveDate::from_ymd_opt(2024, 1, 15).unwrap();
+    let account = create_test_account("acc1", "SECURITIES", "USD");
+    let mut cash = HashMap::new();
+    cash.insert("USD".to_string(), dec!(-100));
+    cash.insert("EUR".to_string(), dec!(200));
+    let fx = MockFxService::new("USD");
+    *fx.missing_pairs.write().unwrap() = [("EUR".to_string(), "USD".to_string())]
+        .into_iter()
+        .collect();
+    let service = create_net_worth_service_with_fx(
+        vec![account],
+        vec![],
+        vec![create_test_snapshot("acc1", vec![], cash)],
+        vec![],
+        vec![],
+        Arc::new(fx),
+    );
+
+    let result = service.get_net_worth(date).await.unwrap();
+    assert_eq!(result.liabilities.total, Decimal::ZERO);
+    assert!(result.liabilities.breakdown.iter().all(|item| !item
+        .asset_id
+        .as_deref()
+        .unwrap_or("")
+        .starts_with("BORROWING:")));
+    assert!(!result.missing_fx.is_empty());
 }
 
 #[tokio::test]
@@ -2160,6 +2370,50 @@ async fn test_history_mixed_securities_cash_and_credit_card() {
         history[0].breakdown.get("CREDIT_CARD:card1"),
         Some(&dec!(1250))
     );
+}
+
+#[tokio::test]
+async fn test_history_lists_negative_cash_as_borrowing() {
+    let d1 = NaiveDate::from_ymd_opt(2024, 1, 1).unwrap();
+    let d2 = NaiveDate::from_ymd_opt(2024, 1, 2).unwrap();
+
+    // A margin account: $10K of stock bought with $2K borrowed (cash -2K), then repaid.
+    let mut borrowed = create_account_valuation("margin-1", d1, dec!(8000));
+    borrowed.cash_balance = dec!(-2000);
+    borrowed.cash_balance_base = dec!(-2000);
+    borrowed.investment_market_value = dec!(10000);
+    borrowed.investment_market_value_base = dec!(10000);
+    let mut repaid = create_account_valuation("margin-1", d2, dec!(10500));
+    repaid.cash_balance = dec!(500);
+    repaid.cash_balance_base = dec!(500);
+    repaid.investment_market_value = dec!(10000);
+    repaid.investment_market_value_base = dec!(10000);
+
+    let service = create_net_worth_service_with_valuations(
+        vec![create_test_account("margin-1", "SECURITIES", "USD")],
+        vec![],
+        vec![],
+        vec![],
+        vec![borrowed, repaid],
+    );
+
+    let history = service.get_net_worth_history(d1, d2).await.unwrap();
+
+    assert_eq!(history.len(), 2);
+    assert_eq!(history[0].net_worth, dec!(8000));
+    assert_eq!(history[0].total_assets, dec!(10000));
+    assert_eq!(history[0].total_liabilities, dec!(2000));
+    assert_eq!(history[0].breakdown.get("investments"), Some(&dec!(10000)));
+    assert_eq!(history[0].breakdown.get("cash"), None);
+    assert_eq!(
+        history[0].breakdown.get("BORROWING:margin-1"),
+        Some(&dec!(2000))
+    );
+
+    assert_eq!(history[1].net_worth, dec!(10500));
+    assert_eq!(history[1].total_liabilities, Decimal::ZERO);
+    assert_eq!(history[1].breakdown.get("cash"), Some(&dec!(500)));
+    assert_eq!(history[1].breakdown.get("BORROWING:margin-1"), None);
 }
 
 #[tokio::test]
