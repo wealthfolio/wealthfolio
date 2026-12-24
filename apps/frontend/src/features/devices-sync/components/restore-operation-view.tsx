@@ -72,8 +72,10 @@ export function RestoreOperationView({
   const retry = () => run("Restore retry failed", () => controller.retry.mutateAsync(operationId));
   const cancel = () =>
     run("Restore cancel failed", async () => {
-      await controller.cancel.mutateAsync(operationId);
-      onCancelled?.();
+      const result = await controller.cancel.mutateAsync(operationId);
+      if (result?.phase === "cancelled") {
+        onCancelled?.();
+      }
     });
   const startAgain = () =>
     run("Restore restart failed", () => controller.start.mutateAsync({ newAttempt: true }));

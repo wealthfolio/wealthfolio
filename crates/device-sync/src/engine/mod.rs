@@ -857,6 +857,21 @@ where
     let mut retryable_push_failure = None;
     let mut pushed_committed_range: Option<(i64, i64)> = None;
     if !push_events.is_empty() {
+        // Final outbound consent gate immediately before pushing encrypted outbox
+        // events so opt-out between outbox read and HTTP push cannot upload edits.
+        if matches!(ports.is_portfolio_sync_enabled().await, Ok(false)) {
+            return Ok(SyncCycleResult {
+                status: "disabled".to_string(),
+                lock_version,
+                pushed_count: 0,
+                pulled_count: 0,
+                cursor: local_cursor,
+                needs_bootstrap: false,
+                bootstrap_snapshot_id: None,
+                bootstrap_snapshot_seq: None,
+                dead_letter_count: 0,
+            });
+        }
         match ports
             .push_events_with_stream(
                 &token,
@@ -1130,6 +1145,22 @@ where
     let mut notified_pull_complete = false;
     if server_cursor > local_cursor {
         loop {
+            if matches!(ports.is_portfolio_sync_enabled().await, Ok(false)) {
+                if pulled_count > 0 && !notified_pull_complete {
+                    let _ = ports.on_pull_complete(pulled_count, pull_summary).await;
+                }
+                return Ok(SyncCycleResult {
+                    status: "disabled".to_string(),
+                    lock_version,
+                    pushed_count,
+                    pulled_count,
+                    cursor: local_cursor,
+                    needs_bootstrap: false,
+                    bootstrap_snapshot_id: None,
+                    bootstrap_snapshot_seq: None,
+                    dead_letter_count: 0,
+                });
+            }
             ctx.local_cursor = local_cursor;
             ctx.pulled_count = pulled_count;
             let prefer_inline = server_cursor.saturating_sub(local_cursor)
@@ -1426,6 +1457,25 @@ where
                     client_timestamp,
                     seq: remote_event.seq,
                     payload: payload_json,
+                });
+            }
+
+            // Re-check consent immediately before applying downloaded events
+            // so turning Device Sync off during a pull page stops before local apply.
+            if matches!(ports.is_portfolio_sync_enabled().await, Ok(false)) {
+                if pulled_count > 0 && !notified_pull_complete {
+                    let _ = ports.on_pull_complete(pulled_count, pull_summary).await;
+                }
+                return Ok(SyncCycleResult {
+                    status: "disabled".to_string(),
+                    lock_version,
+                    pushed_count,
+                    pulled_count,
+                    cursor: local_cursor,
+                    needs_bootstrap: false,
+                    bootstrap_snapshot_id: None,
+                    bootstrap_snapshot_seq: None,
+                    dead_letter_count: 0,
                 });
             }
 
@@ -2050,6 +2100,8 @@ mod tests {
         active_reconcile_count: Arc<AtomicUsize>,
         max_active_reconcile_count: Arc<AtomicUsize>,
         portfolio_sync_enabled: Arc<AtomicBool>,
+        disable_on_outbox_read: Arc<AtomicBool>,
+        disable_on_pull: Arc<AtomicBool>,
     }
 
     impl TestPorts {
@@ -2103,6 +2155,8 @@ mod tests {
                 active_reconcile_count: Arc::new(AtomicUsize::new(0)),
                 max_active_reconcile_count: Arc::new(AtomicUsize::new(0)),
                 portfolio_sync_enabled: Arc::new(AtomicBool::new(true)),
+                disable_on_outbox_read: Arc::new(AtomicBool::new(false)),
+                disable_on_pull: Arc::new(AtomicBool::new(false)),
             }
         }
 
@@ -2118,6 +2172,9 @@ mod tests {
             &self,
             limit: i64,
         ) -> Result<Vec<wealthfolio_core::sync::SyncOutboxEvent>, String> {
+            if self.disable_on_outbox_read.swap(false, Ordering::SeqCst) {
+                self.portfolio_sync_enabled.store(false, Ordering::SeqCst);
+            }
             let pending = self.pending_outbox.lock().await.clone();
             let max = usize::try_from(limit.max(0)).unwrap_or(usize::MAX);
             let now = Utc::now().to_rfc3339();
@@ -2433,6 +2490,9 @@ mod tests {
         ) -> Result<crate::SyncPullResponse, TransportError> {
             self.pull_cursors.lock().await.push(from_cursor);
             let next = self.pull_responses.lock().await.pop_front();
+            if self.disable_on_pull.swap(false, Ordering::SeqCst) {
+                self.portfolio_sync_enabled.store(false, Ordering::SeqCst);
+            }
             if let (None, Some(err)) = (&next, &self.pull_error) {
                 return Err(err.clone());
             }
@@ -6521,6 +6581,100 @@ mod tests {
         assert!(
             ports.pushed_events.lock().await.is_empty(),
             "post-opt-out edit must never be pushed by an in-flight manual cycle"
+        );
+    }
+
+    #[tokio::test]
+    async fn opt_out_during_outbox_collection_aborts_before_push() {
+        let ports = TestPorts::new(Some(ready_identity()), Ok(SyncState::Ready));
+        ports.pending_outbox.lock().await.push(outbox_event(
+            "019cb093-06a8-7534-8677-546317b19991",
+            "acct-1",
+            1,
+        ));
+        ports.disable_on_outbox_read.store(true, Ordering::SeqCst);
+
+        let result = run_sync_cycle(&ports, false)
+            .await
+            .expect("opt-out before push returns disabled");
+        assert_eq!(result.status, "disabled");
+        assert_eq!(result.pushed_count, 0);
+        assert!(
+            ports.pushed_events.lock().await.is_empty(),
+            "batch collected concurrently with opt-out must not be uploaded"
+        );
+    }
+
+    #[tokio::test]
+    async fn opt_out_during_pull_stops_before_applying_or_fetching_next_page() {
+        let peer_device_id = "019cb093-06a8-7534-8677-546317b17999".to_string();
+        let mut ports = TestPorts::new(Some(ready_identity()), Ok(SyncState::Ready));
+        ports.cursor = 0;
+        ports.reconcile_response.action = "PULL_TAIL".to_string();
+        ports.reconcile_response.cursor = Some(2);
+        ports.disable_on_pull.store(true, Ordering::SeqCst);
+        let mut pages = ports.pull_responses.lock().await;
+        pages.push_back(crate::SyncPullResponse {
+            from: 0,
+            to: 1,
+            next_cursor: 1,
+            has_more: true,
+            events: vec![crate::SyncEvent {
+                event_id: "019cb093-06a8-7534-8677-546317b10101".to_string(),
+                device_id: peer_device_id.clone(),
+                event_type: "goal.create.v1".to_string(),
+                entity: "goal".to_string(),
+                entity_id: "goal-page-1".to_string(),
+                client_timestamp: "2026-12-24T00:00:01.000Z".to_string(),
+                payload: r#"{"id":"goal-page-1"}"#.to_string(),
+                payload_key_version: 1,
+                seq: 1,
+                user_id: "user-1".to_string(),
+                team_id: "team-1".to_string(),
+                server_timestamp: "2026-12-24T00:00:01.000Z".to_string(),
+            }],
+            gc_watermark: Some(0),
+            latest_snapshot_seq: None,
+            generation: Some(1),
+        });
+        pages.push_back(crate::SyncPullResponse {
+            from: 1,
+            to: 2,
+            next_cursor: 2,
+            has_more: false,
+            events: vec![crate::SyncEvent {
+                event_id: "019cb093-06a8-7534-8677-546317b10102".to_string(),
+                device_id: peer_device_id,
+                event_type: "goal.create.v1".to_string(),
+                entity: "goal".to_string(),
+                entity_id: "goal-page-2".to_string(),
+                client_timestamp: "2026-12-24T00:00:02.000Z".to_string(),
+                payload: r#"{"id":"goal-page-2"}"#.to_string(),
+                payload_key_version: 1,
+                seq: 2,
+                user_id: "user-1".to_string(),
+                team_id: "team-1".to_string(),
+                server_timestamp: "2026-12-24T00:00:02.000Z".to_string(),
+            }],
+            gc_watermark: Some(0),
+            latest_snapshot_seq: None,
+            generation: Some(1),
+        });
+        drop(pages);
+
+        let result = run_sync_cycle(&ports, false)
+            .await
+            .expect("opt-out during pull returns disabled");
+        assert_eq!(result.status, "disabled");
+        assert_eq!(result.pulled_count, 0);
+        assert!(
+            ports.applied_events.lock().await.is_empty(),
+            "events downloaded during opt-out must not be applied locally"
+        );
+        assert_eq!(
+            ports.pull_cursors.lock().await.len(),
+            1,
+            "must not fetch subsequent pull pages after opt-out"
         );
     }
 }
