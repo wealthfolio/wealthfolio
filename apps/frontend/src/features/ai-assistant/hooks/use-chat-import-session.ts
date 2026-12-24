@@ -675,9 +675,10 @@ export function useChatImportSession({
         {
           ...applied,
           // The column the accounts were chosen from.
-          fieldMappings: accountColumn
-            ? { ...fieldMappings, [ImportFormat.ACCOUNT]: accountColumn }
-            : fieldMappings,
+          fieldMappings:
+            accountColumn !== undefined
+              ? { ...fieldMappings, [ImportFormat.ACCOUNT]: accountColumn }
+              : fieldMappings,
           activityMappings: mergeActivityMappingsForImportProfile(
             applied.activityMappings ?? {},
             importProfile,
