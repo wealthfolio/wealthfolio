@@ -727,6 +727,71 @@ describe("useChatImportSession", () => {
         "acct-1",
       ]);
     });
+
+    it("puts every row in the picked account when its type reads the file again", async () => {
+      const deposit = (account: string) => ["2024-01-15", "", "", "", "Deposit", account];
+      adapterMocks.parseStatement.mockResolvedValue({
+        headers: ["Date", "Symbol", "Quantity", "Price", "Type", "Account"],
+        rows: [deposit("10000001"), deposit("10000002"), deposit("acct-2")],
+        detectedConfig: { defaultCurrency: "USD" },
+        errors: [],
+        rowCount: 3,
+      });
+      const { result } = renderHook(
+        () =>
+          useChatImportSession({
+            mapping: {
+              ...twoAccounts,
+              appliedMapping: {
+                ...twoAccounts.appliedMapping,
+                activityMappings: { DEPOSIT: ["Deposit"] },
+              },
+              availableAccounts: [
+                {
+                  id: "acct-1",
+                  name: "Chequing",
+                  currency: "USD",
+                  accountType: AccountType.CASH,
+                },
+                {
+                  id: "acct-2",
+                  name: "Test",
+                  currency: "USD",
+                  accountType: AccountType.SECURITIES,
+                },
+              ],
+            },
+          }),
+        { wrapper: createWrapper() },
+      );
+      await waitFor(() => expect(result.current.status).toBe("ready"));
+      expect(result.current.drafts.map((draft) => draft.accountId)).toEqual([
+        "acct-2",
+        "",
+        "acct-2",
+      ]);
+      adapterMocks.checkActivitiesImport.mockClear();
+
+      act(() => result.current.setAccountId("acct-1"));
+
+      await waitFor(() => expect(adapterMocks.checkActivitiesImport).toHaveBeenCalledTimes(1));
+      expect(adapterMocks.interpretStatement).toHaveBeenCalledTimes(2);
+      const checked = adapterMocks.checkActivitiesImport.mock.calls[0]?.[0] as {
+        activities: { accountId: string }[];
+      };
+      expect(checked.activities.map((activity) => activity.accountId)).toEqual([
+        "acct-1",
+        "acct-1",
+        "acct-1",
+      ]);
+      await waitFor(() =>
+        expect(result.current.drafts.map((draft) => draft.accountId)).toEqual([
+          "acct-1",
+          "acct-1",
+          "acct-1",
+        ]),
+      );
+    });
   });
 
   it("puts a file naming one unmatched account in the chosen account", async () => {
