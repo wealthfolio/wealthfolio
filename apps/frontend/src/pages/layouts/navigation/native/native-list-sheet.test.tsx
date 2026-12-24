@@ -1,5 +1,6 @@
 import { fakeNativeNavigationAdapter, nativeNavigation } from "@/test/fake-native-navigation";
 import { act, render, waitFor } from "@testing-library/react";
+import { DirectionProvider } from "@wealthfolio/ui";
 import { StrictMode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { NativeListSheet, type NativeListSheetSection } from "./native-list-sheet";
@@ -99,6 +100,30 @@ describe("NativeListSheet", () => {
       },
     });
     expect(nativeNavigation.sheet?.search).toBeUndefined();
+  });
+
+  it.each([
+    ["font-sans", "sans"],
+    ["font-serif", "serif"],
+    ["font-mono", "mono"],
+  ])("follows the app's font setting: %s", async (fontClass, fontStyle) => {
+    document.body.classList.add(fontClass);
+    render(<NativeListSheet {...props} />);
+    await waitFor(() => expect(nativeNavigation.sheet).toMatchObject({ fontStyle }));
+    document.body.classList.remove(fontClass);
+  });
+
+  it("shows right-to-left text in sans, as the pages do", async () => {
+    document.body.classList.add("font-mono");
+    render(
+      <DirectionProvider direction="rtl">
+        <NativeListSheet {...props} />
+      </DirectionProvider>,
+    );
+    await waitFor(() =>
+      expect(nativeNavigation.sheet).toMatchObject({ rtl: true, fontStyle: "sans" }),
+    );
+    document.body.classList.remove("font-mono");
   });
 
   it("runs the tapped row's action", async () => {

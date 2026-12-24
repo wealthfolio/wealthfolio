@@ -130,6 +130,8 @@ export function NativeListSheet({
         rtl,
         dark: document.documentElement.classList.contains("dark"),
         textScale: parseFloat(getComputedStyle(document.documentElement).fontSize) / 16,
+        // The web fonts have no Arabic, which shows in one sans font whatever the setting.
+        fontStyle: rtl ? "sans" : readFontStyle(),
         colors: readColors(colorsRef.current!),
       },
       {
@@ -208,6 +210,13 @@ export function NativeListSheet({
       </div>
     </div>
   );
+}
+
+/** The app's font setting, which `settings-provider.tsx` keeps as a class on the body. */
+function readFontStyle() {
+  const { classList } = document.body;
+  if (classList.contains("font-serif")) return "serif";
+  return classList.contains("font-mono") ? "mono" : "sans";
 }
 
 /** The theme's colours, from the swatches above. */
