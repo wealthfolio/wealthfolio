@@ -1464,7 +1464,6 @@ mod tests {
             },
             identifiers: QuoteIdentifiers {
                 isin: Some(Cow::Borrowed("SI0031101346")),
-                ..Default::default()
             },
             overrides: None,
             currency_hint: Some(Cow::Borrowed("EUR")),
@@ -1527,7 +1526,6 @@ mod tests {
             },
             identifiers: QuoteIdentifiers {
                 isin: Some(Cow::Borrowed("SI0031101346")),
-                ..Default::default()
             },
             overrides: None,
             currency_hint: Some(Cow::Borrowed("EUR")),
@@ -1568,7 +1566,6 @@ mod tests {
             },
             identifiers: QuoteIdentifiers {
                 isin: Some(Cow::Borrowed("SI0031101346")),
-                ..Default::default()
             },
             overrides: None,
             currency_hint: Some(Cow::Borrowed("EUR")),
@@ -1610,7 +1607,6 @@ mod tests {
             },
             identifiers: QuoteIdentifiers {
                 isin: Some(Cow::Borrowed("US0378331005")),
-                ..Default::default()
             },
             overrides: None,
             currency_hint: Some(Cow::Borrowed("USD")),

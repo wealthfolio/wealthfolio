@@ -2,7 +2,7 @@
 //!
 //! This endpoint is undocumented and the provider is opt-in. It returns daily
 //! closes for the exact local ticker in the 24HS settlement series, not live
-//! executable quotes or security metadata. Bond quotes are per 100 nominal.
+//! executable quotes or security metadata. Bonds are out of scope.
 
 use async_trait::async_trait;
 use chrono::{DateTime, Duration as ChronoDuration, NaiveDate, Utc};
@@ -13,27 +13,13 @@ use std::collections::BTreeMap;
 use std::time::Duration;
 
 use crate::errors::MarketDataError;
-use crate::models::{
-    Coverage, InstrumentId, InstrumentKind, ProviderInstrument, Quote, QuoteContext,
-};
+use crate::models::{Coverage, InstrumentKind, ProviderInstrument, Quote, QuoteContext};
 use crate::provider::{MarketDataProvider, ProviderCapabilities, RateLimit};
 
 const ID: &str = "BYMA";
 const MIC: &str = "XBUE";
 const HISTORY_URL: &str =
     "https://open.bymadata.com.ar/vanoms-be-core/rest/api/bymadata/free/chart/historical-series/history";
-
-/// Bonds' canonical identifier may be an ISIN, so use their separate listing
-/// ticker and MIC. Never guess the exchange from an ISIN, currency or ticker.
-pub(crate) fn listing(context: &QuoteContext) -> Option<&str> {
-    match &context.instrument {
-        InstrumentId::Equity { ticker, mic } if mic.as_deref() == Some(MIC) => Some(ticker),
-        InstrumentId::Bond { .. } if context.identifiers.exchange_mic.as_deref() == Some(MIC) => {
-            context.identifiers.listing_symbol.as_deref()
-        }
-        _ => None,
-    }
-}
 
 fn provider_error(message: impl Into<String>) -> MarketDataError {
     MarketDataError::ProviderError {
@@ -54,7 +40,6 @@ struct Chart {
 fn parse_chart(
     chart: Chart,
     currency: &str,
-    bond: bool,
     first: NaiveDate,
     last: NaiveDate,
 ) -> Result<Vec<Quote>, MarketDataError> {
@@ -74,11 +59,6 @@ fn parse_chart(
         if !(first..=last).contains(&date) || close <= Decimal::ZERO {
             continue;
         }
-        let close = if bond {
-            close / Decimal::from(100)
-        } else {
-            close
-        };
         // Charts can contain zero/missing OHLC even with a close. We only
         // claim the actual daily closing price, not synthetic OHLC or live data.
         quotes.insert(
@@ -124,7 +104,7 @@ impl MarketDataProvider for BymaProvider {
 
     fn capabilities(&self) -> ProviderCapabilities {
         ProviderCapabilities {
-            instrument_kinds: &[InstrumentKind::Equity, InstrumentKind::Bond],
+            instrument_kinds: &[InstrumentKind::Equity],
             coverage: Coverage {
                 equity_mic_allow: Some(&[MIC]),
                 allow_unknown_mic: false,
@@ -167,7 +147,7 @@ impl MarketDataProvider for BymaProvider {
     ) -> Result<Vec<Quote>, MarketDataError> {
         // Also enforce scope here because explicit provider symbol overrides
         // run before the normal resolver.
-        if listing(context).is_none() {
+        if !self.capabilities().supports_instrument(&context.instrument) {
             return Err(MarketDataError::ResolutionFailed {
                 provider: ID.to_string(),
             });
@@ -218,20 +198,14 @@ impl MarketDataProvider for BymaProvider {
             });
         }
         let chart = response.error_for_status()?.json::<Chart>().await?;
-        parse_chart(
-            chart,
-            currency,
-            matches!(context.instrument, InstrumentId::Bond { .. }),
-            first,
-            last,
-        )
+        parse_chart(chart, currency, first, last)
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::resolver::{ResolverChain, SymbolResolver};
+    use crate::resolver::{ResolutionSource, ResolverChain, SymbolResolver};
     use rust_decimal_macros::dec;
     use std::sync::Arc;
 
@@ -240,7 +214,8 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn exchange_scope_and_bond_listing_are_required_even_with_an_override() {
+    async fn only_xbue_equities_resolve_and_fetch() {
+        use crate::models::InstrumentId;
         let mut context = QuoteContext {
             instrument: InstrumentId::Equity {
                 ticker: Arc::from("AAPL"),
@@ -256,68 +231,50 @@ mod tests {
         let resolver = ResolverChain::new();
         let provider_id = ID.into();
         let provider = BymaProvider::new();
-        assert!(provider
-            .capabilities()
-            .supports_instrument(&context.instrument));
-        assert_eq!(
-            resolver
-                .resolve(&provider_id, &context)
-                .unwrap()
-                .instrument
-                .to_symbol_string(),
-            "AAPL"
-        );
-        for mic in [Some("XNAS".into()), None] {
-            context.instrument = InstrumentId::Equity {
+        let resolved = resolver.resolve(&provider_id, &context).unwrap();
+        assert_eq!(resolved.instrument.to_symbol_string(), "AAPL");
+        assert_eq!(resolved.source, ResolutionSource::Rules);
+        for instrument in [
+            InstrumentId::Equity {
                 ticker: Arc::from("AAPL"),
-                mic,
-            };
+                mic: Some("XNAS".into()),
+            },
+            InstrumentId::Equity {
+                ticker: Arc::from("AAPL"),
+                mic: None,
+            },
+            InstrumentId::Bond {
+                isin: Arc::from("AR0123456789"),
+            },
+        ] {
+            context.instrument = instrument;
             assert!(!provider
                 .capabilities()
                 .supports_instrument(&context.instrument));
-            assert!(resolver.resolve(&provider_id, &context).is_err());
+            let explicit_symbol = ProviderInstrument::EquitySymbol {
+                symbol: Arc::from("AAPL"),
+            };
+            assert!(matches!(
+                provider
+                    .get_historical_quotes(&context, explicit_symbol, Utc::now(), Utc::now())
+                    .await,
+                Err(MarketDataError::ResolutionFailed { .. })
+            ));
         }
-        context.instrument = InstrumentId::Bond {
-            isin: Arc::from("AR0123456789"),
-        };
-        assert!(resolver.resolve(&provider_id, &context).is_err());
-        context.identifiers.exchange_mic = Some("XBUE".into());
-        context.identifiers.listing_symbol = Some("AO28D".into());
-        assert_eq!(
-            resolver
-                .resolve(&provider_id, &context)
-                .unwrap()
-                .instrument
-                .to_symbol_string(),
-            "AO28D"
-        );
-        context.identifiers.exchange_mic = None;
-        let resolved_override = ProviderInstrument::EquitySymbol {
-            symbol: Arc::from("AO28D"),
-        };
-        assert!(matches!(
-            provider
-                .get_historical_quotes(&context, resolved_override, Utc::now(), Utc::now())
-                .await,
-            Err(MarketDataError::ResolutionFailed { .. })
-        ));
     }
 
     #[test]
-    fn closing_prices_preserve_currency_date_and_nominal_units() {
-        let sample = r#"{"s":"ok","t":[1767582000,1767322800],"c":[85.2,84.5]}"#;
+    fn daily_closes_preserve_currency_price_and_date() {
+        let sample = r#"{"s":"ok","t":[1767582000,1767322800],"c":[2.85,2.78]}"#;
         let first = NaiveDate::from_ymd_opt(2026, 1, 2).unwrap();
         let last = NaiveDate::from_ymd_opt(2026, 1, 5).unwrap();
-        let quotes = parse_chart(chart(sample), "USD", true, first, last).unwrap();
+        let quotes = parse_chart(chart(sample), "USD", first, last).unwrap();
         assert_eq!(quotes.len(), 2);
         assert_eq!(quotes[0].timestamp.date_naive(), first);
-        assert_eq!(quotes[0].close, dec!(0.845));
-        assert_eq!(quotes[1].close, dec!(0.852));
+        assert_eq!(quotes[0].close, dec!(2.78));
+        assert_eq!(quotes[1].close, dec!(2.85));
         assert_eq!(quotes[1].currency, "USD");
         assert_eq!(quotes[1].source, "BYMA");
-        let shares = parse_chart(chart(sample), "ARS", false, first, last).unwrap();
-        assert_eq!(shares[1].close, dec!(85.2));
-        assert_eq!(shares[1].currency, "ARS");
     }
 
     #[test]
@@ -329,7 +286,7 @@ mod tests {
             r#"{"s":"ok","t":[1767322800],"c":[0]}"#,
             r#"{"s":"ok","t":[1767582000],"c":[85.2]}"#,
         ] {
-            assert!(parse_chart(chart(sample), "USD", true, day, day).is_err());
+            assert!(parse_chart(chart(sample), "USD", day, day).is_err());
         }
     }
 }

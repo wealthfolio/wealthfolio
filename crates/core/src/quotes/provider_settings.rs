@@ -104,7 +104,7 @@ impl ProviderCapabilities {
                 ],
             }),
             "BYMA" => Some(Self {
-                instruments: "Stocks • ETFs • Bonds".to_string(),
+                instruments: "Stocks • ETFs • DRs".to_string(),
                 coverage: "XBUE".to_string(),
                 features: vec!["Historical".to_string(), "No API key".to_string()],
             }),

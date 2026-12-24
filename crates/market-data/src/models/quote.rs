@@ -12,9 +12,6 @@ use super::types::{Currency, ProviderId};
 #[derive(Clone, Debug, Default)]
 pub struct QuoteIdentifiers {
     pub isin: Option<Cow<'static, str>>,
-    /// Listing ticker and venue, including for bonds identified canonically by ISIN.
-    pub listing_symbol: Option<Cow<'static, str>>,
-    pub exchange_mic: Option<Cow<'static, str>>,
 }
 
 /// Known bond metadata supplied to quote providers.

@@ -519,11 +519,7 @@ impl MarketDataClient {
             .filter(|value| !value.is_empty())
             .map(|value| Cow::Owned(value.to_uppercase()));
 
-        QuoteIdentifiers {
-            isin,
-            listing_symbol: asset.instrument_symbol.clone().map(Cow::Owned),
-            exchange_mic: asset.instrument_exchange_mic.clone().map(Cow::Owned),
-        }
+        QuoteIdentifiers { isin }
     }
 
     /// Convert a market-data Quote to a core Quote.
@@ -1670,24 +1666,6 @@ mod tests {
             _ => panic!("Expected Equity instrument"),
         }
         assert_eq!(context.identifiers.isin.as_deref(), Some("SI0031101346"));
-    }
-
-    #[test]
-    fn byma_bond_listing_survives_canonical_isin_resolution() {
-        let mut asset = create_test_asset(AssetKind::Investment, "AO28D", "USD");
-        asset.instrument_type = Some(InstrumentType::Bond);
-        asset.instrument_exchange_mic = Some("XBUE".to_string());
-        asset.metadata = Some(serde_json::json!({
-            "identifiers": { "isin": "AR0123456789" }
-        }));
-        let context = create_test_client().build_quote_context(&asset).unwrap();
-        assert_eq!(context.identifiers.listing_symbol.as_deref(), Some("AO28D"));
-        assert_eq!(context.identifiers.exchange_mic.as_deref(), Some("XBUE"));
-        assert_eq!(context.currency_hint.as_deref(), Some("USD"));
-        assert!(matches!(
-            context.instrument,
-            wealthfolio_market_data::InstrumentId::Bond { isin } if isin.as_ref() == "AR0123456789"
-        ));
     }
 
     #[test]

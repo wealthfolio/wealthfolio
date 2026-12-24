@@ -334,17 +334,6 @@ impl Resolver for RulesResolver {
             }));
         }
 
-        if provider.as_ref() == "BYMA" {
-            return crate::provider::byma::listing(context).map(|ticker| {
-                Ok(ResolvedInstrument {
-                    instrument: ProviderInstrument::EquitySymbol {
-                        symbol: Arc::from(ticker),
-                    },
-                    source: ResolutionSource::Rules,
-                })
-            });
-        }
-
         if provider.as_ref() == "AMFI" {
             return self.resolve_amfi(context).map(|instrument| {
                 Ok(ResolvedInstrument {
