@@ -78,6 +78,8 @@ hand.
 - **Page reloads.** Locking the app and switching profiles reload the page
   without unmounting React. The plugin watches the web view and clears the bar,
   any open sheet and the refresh spinner when a load starts.
+- **The idle lock** only sees touches in the page. The adapter reports those in
+  the native views through `nativeTouches`.
 - **Icons and colours** come from the page. The components render their icons
   hidden, `draw-icon.ts` draws them as images, and the native side tints them
   with the theme's colours. The dot on Connect is a `badge`, drawn natively.

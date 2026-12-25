@@ -98,6 +98,8 @@ describe("setNativeTabBar", () => {
     const [replaced, handlers] = [barHandlers(), barHandlers()];
     await nativeNavigation.setNativeTabBar(barConfig, replaced);
     await nativeNavigation.setNativeTabBar(barConfig, handlers);
+    const onTouch = vi.fn();
+    nativeNavigation.nativeTouches.addEventListener("touch", onTouch);
 
     send({ type: "tabSelected", id: "/holdings" });
     expect(handlers.onSelected).toHaveBeenCalledWith("/holdings");
@@ -105,6 +107,8 @@ describe("setNativeTabBar", () => {
     send({ type: "tabBarHeightChanged", height: 53 });
     expect(handlers.onHeightChanged).toHaveBeenCalledWith(53);
     expect(replaced.onSelected).not.toHaveBeenCalled();
+    // Only the tap was the user's.
+    expect(onTouch).toHaveBeenCalledOnce();
   });
 });
 
