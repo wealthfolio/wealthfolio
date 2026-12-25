@@ -1,13 +1,20 @@
-import { act, fireEvent, render, screen } from "@/test/render";
+import { act, fireEvent, render, screen, waitFor } from "@/test/render";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { Activity } from "react";
 import { MemoryRouter } from "react-router-dom";
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import ActivityPage from "./activity-page";
 
-const mocks = vi.hoisted(() => ({ searches: [] as string[] }));
+const mocks = vi.hoisted(() => ({
+  searches: [] as string[],
+  assetIds: [] as (string[] | undefined)[],
+  getAssets: vi.fn(),
+}));
 
-vi.mock("@/adapters", () => ({ getAccounts: vi.fn().mockResolvedValue([]) }));
+vi.mock("@/adapters", () => ({
+  getAccounts: vi.fn().mockResolvedValue([]),
+  getAssets: mocks.getAssets,
+}));
 vi.mock("@/features/spending/hooks/use-spending-settings", () => ({
   useSpendingSettings: () => ({ isEnabled: false, accountIds: [], isLoading: false }),
 }));
@@ -53,32 +60,66 @@ vi.mock("./hooks/use-activity-selection", () => ({
 }));
 // The list's search, as the query it is asked for.
 vi.mock("./hooks/use-activity-search", () => ({
-  useActivitySearch: ({ searchQuery }: { searchQuery: string }) => {
+  useActivitySearch: ({
+    searchQuery,
+    filters,
+  }: {
+    searchQuery: string;
+    filters: { assetIds?: string[] };
+  }) => {
     mocks.searches.push(searchQuery);
+    mocks.assetIds.push(filters.assetIds);
     return { data: [], isFetching: false, isLoading: false, totalRowCount: 0 };
   },
 }));
-// The filter bar, reduced to its search box.
+// The filter bar, reduced to its search box, Symbol filter and reset.
 vi.mock("./components/activity-view-controls", () => ({
   ActivityViewControls: ({
     searchQuery,
     onSearchQueryChange,
+    onAssetIdsChange,
+    onResetFilters,
   }: {
     searchQuery: string;
     onSearchQueryChange: (value: string) => void;
+    onAssetIdsChange: (assetIds: string[]) => void;
+    onResetFilters: () => void;
   }) => (
-    <input
-      aria-label="Search activities"
-      value={searchQuery}
-      onChange={(event) => onSearchQueryChange(event.target.value)}
-    />
+    <>
+      <input
+        aria-label="Search activities"
+        value={searchQuery}
+        onChange={(event) => onSearchQueryChange(event.target.value)}
+      />
+      <button onClick={() => onAssetIdsChange(["id-apple"])}>Pick Apple</button>
+      <button onClick={onResetFilters}>Reset</button>
+    </>
   ),
 }));
+
+const ASSETS_KEY = "activity-filter-assets";
+
+function renderPage(url = "/activities") {
+  return render(
+    <QueryClientProvider client={new QueryClient()}>
+      <MemoryRouter initialEntries={[url]}>
+        <ActivityPage />
+      </MemoryRouter>
+    </QueryClientProvider>,
+  );
+}
+
+beforeEach(() => {
+  mocks.getAssets.mockResolvedValue([
+    { id: "id-apple", kind: "INVESTMENT", displayCode: "AAPL", quoteCcy: "USD" },
+  ]);
+});
 
 afterEach(() => {
   vi.useRealTimers();
   localStorage.clear();
   mocks.searches = [];
+  mocks.assetIds = [];
 });
 
 it("searches for what was typed just before its phone screen was hidden", () => {
@@ -104,4 +145,39 @@ it("searches for what was typed just before its phone screen was hidden", () => 
 
   expect(screen.getByLabelText("Search activities")).toHaveValue("AAPL");
   expect(mocks.searches.at(-1)).toBe("AAPL");
+});
+
+it("filters by the chosen symbol, keeps it for the next visit, and resets it", async () => {
+  const { unmount } = renderPage();
+  fireEvent.click(screen.getByText("Pick Apple"));
+  await waitFor(() => expect(mocks.assetIds.at(-1)).toEqual(["id-apple"]));
+  unmount();
+
+  renderPage();
+  await waitFor(() => expect(mocks.assetIds.at(-1)).toEqual(["id-apple"]));
+
+  fireEvent.click(screen.getByText("Reset"));
+  await waitFor(() => expect(mocks.assetIds.at(-1)).toEqual([]));
+  expect(JSON.parse(localStorage.getItem(ASSETS_KEY) ?? "null")).toEqual([]);
+});
+
+it("stops filtering by a saved symbol whose asset is gone", async () => {
+  localStorage.setItem(ASSETS_KEY, JSON.stringify(["id-gone", "id-apple"]));
+  renderPage();
+  await waitFor(() => expect(mocks.assetIds.at(-1)).toEqual(["id-apple"]));
+});
+
+it("keeps the saved symbols when the assets cannot be loaded", async () => {
+  mocks.getAssets.mockRejectedValue(new Error("offline"));
+  localStorage.setItem(ASSETS_KEY, JSON.stringify(["id-apple"]));
+  renderPage();
+  await waitFor(() => expect(mocks.getAssets).toHaveBeenCalled());
+  expect(mocks.assetIds.at(-1)).toEqual(["id-apple"]);
+});
+
+it("ignores the saved symbols while a link sets the filters", async () => {
+  localStorage.setItem(ASSETS_KEY, JSON.stringify(["id-apple"]));
+  renderPage("/activities?types=BUY");
+  await waitFor(() => expect(mocks.getAssets).toHaveBeenCalled());
+  expect(mocks.assetIds.every((ids) => ids?.length === 0)).toBe(true);
 });

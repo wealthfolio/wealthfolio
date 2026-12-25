@@ -5588,7 +5588,7 @@ impl ActivityService {
                 provider_symbol: provider_symbol_input,
                 asset_metadata: None,
             };
-            let mut asset = if normalized_symbol_for_lookup.is_none() {
+            let asset = if normalized_symbol_for_lookup.is_none() {
                 self.asset_service.get_asset_by_id(asset_id)?
             } else {
                 self.asset_service
@@ -5604,18 +5604,6 @@ impl ActivityService {
             // is refused before the activity writes anything to it.
             Self::refuse_alternative_kind(Some(&asset.kind))?;
 
-            // Update asset quote mode if specified (for existing assets that need mode change)
-            if let Some(ref mode) = quote_mode {
-                let requested_mode = mode.to_uppercase();
-                let current_mode = asset.quote_mode.as_db_str();
-                if requested_mode != current_mode {
-                    asset = self
-                        .asset_service
-                        .update_quote_mode_silent(&asset.id, &requested_mode)
-                        .await?;
-                }
-            }
-
             resolved_asset_multiplier = Some(asset.contract_multiplier());
             resolved_asset_is_crypto = asset.instrument_type == Some(InstrumentType::Crypto);
 
@@ -5623,9 +5611,7 @@ impl ActivityService {
             // for MANUAL-mode assets. For MARKET-mode assets the unit price is
             // a cost input, not a market price, and writing it here would
             // shadow provider quotes.
-            let is_manual_mode = asset.quote_mode == QuoteMode::Manual
-                || matches!(parsed_quote_mode, Some(QuoteMode::Manual));
-            if is_manual_mode
+            if asset.quote_mode == QuoteMode::Manual
                 && PRICE_BEARING_ACTIVITY_TYPES.contains(&activity.activity_type.as_str())
             {
                 if let Some(unit_price) = activity.unit_price {
@@ -6179,7 +6165,7 @@ impl ActivityService {
                 provider_symbol: provider_symbol_input,
                 asset_metadata: None,
             };
-            let mut asset = if normalized_symbol_for_lookup.is_none() {
+            let asset = if normalized_symbol_for_lookup.is_none() {
                 self.asset_service.get_asset_by_id(asset_id)?
             } else {
                 self.asset_service
@@ -6195,25 +6181,11 @@ impl ActivityService {
             // is refused before the activity writes anything to it.
             Self::refuse_alternative_kind(Some(&asset.kind))?;
 
-            // Update asset quote mode if specified
-            if let Some(ref mode) = quote_mode {
-                let requested_mode = mode.to_uppercase();
-                let current_mode = asset.quote_mode.as_db_str();
-                if requested_mode != current_mode {
-                    asset = self
-                        .asset_service
-                        .update_quote_mode_silent(&asset.id, &requested_mode)
-                        .await?;
-                }
-            }
-
             // Create a quote from the activity price as a fallback, but only
             // for MANUAL-mode assets. For MARKET-mode assets the unit price is
             // a cost input, not a market price, and writing it here would
             // shadow provider quotes.
-            let is_manual_mode = asset.quote_mode == QuoteMode::Manual
-                || matches!(parsed_quote_mode, Some(QuoteMode::Manual));
-            if is_manual_mode
+            if asset.quote_mode == QuoteMode::Manual
                 && PRICE_BEARING_ACTIVITY_TYPES.contains(&activity.activity_type.as_str())
             {
                 if let Some(Some(unit_price)) = activity.unit_price {
@@ -7392,6 +7364,7 @@ impl ActivityServiceTrait for ActivityService {
         date_to: Option<NaiveDate>,
         instrument_type_filter: Option<Vec<String>>,
         activity_id_filter: Option<Vec<String>>,
+        asset_id_filter: Option<Vec<String>>,
     ) -> Result<ActivitySearchResponse> {
         self.activity_repository.search_activities(
             page,
@@ -7405,6 +7378,7 @@ impl ActivityServiceTrait for ActivityService {
             date_to,
             instrument_type_filter,
             activity_id_filter,
+            asset_id_filter,
         )
     }
 
@@ -7423,6 +7397,7 @@ impl ActivityServiceTrait for ActivityService {
         date_to_utc_exclusive: Option<DateTime<Utc>>,
         instrument_type_filter: Option<Vec<String>>,
         activity_id_filter: Option<Vec<String>>,
+        asset_id_filter: Option<Vec<String>>,
     ) -> Result<ActivitySearchResponse> {
         self.activity_repository.search_activities_in_utc_range(
             page,
@@ -7436,6 +7411,7 @@ impl ActivityServiceTrait for ActivityService {
             date_to_utc_exclusive,
             instrument_type_filter,
             activity_id_filter,
+            asset_id_filter,
         )
     }
 

@@ -196,7 +196,7 @@ impl SyncRowFilter {
                 )"
             }
             Self::SyncableSettings => {
-                static FILTER: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| format!("setting_key IN ('spending.enabled', 'spending.account_ids', 'spending.excluded_category_ids', '{}', '{}', '{}', '{}', '{}')", INSIGHTS_OVERVIEW_LAYOUT_KEY, GAIN_COLORS_KEY, ACCOUNT_ORDER_KEY, ACCOUNT_GROUP_ORDER_KEY, wealthfolio_spending::category_merge::SETTING_KEY_CATEGORY_MERGES));
+                static FILTER: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| format!("setting_key IN ('spending.enabled', 'spending.excluded_category_ids', '{}', '{}', '{}', '{}', '{}')", INSIGHTS_OVERVIEW_LAYOUT_KEY, GAIN_COLORS_KEY, ACCOUNT_ORDER_KEY, ACCOUNT_GROUP_ORDER_KEY, wealthfolio_spending::category_merge::SETTING_KEY_CATEGORY_MERGES));
                 FILTER.as_str()
             },
             Self::UserTaxonomies => "is_system = 0",
@@ -3108,18 +3108,6 @@ fn apply_remote_event_lww_tx(
                         ))));
                     }
                     validate_spending_decimal_field(&entity, &fields)?;
-                    if entity == SyncEntity::SpendingSetting
-                        && entity_id_value
-                            == wealthfolio_spending::settings::SETTING_KEY_ACCOUNT_IDS
-                    {
-                        if let Some((_, serde_json::Value::String(value))) =
-                            fields.iter_mut().find(|(k, _)| k == "setting_value")
-                        {
-                            *value = crate::spending::settings::spending_account_ids_from_sync(
-                                conn, value,
-                            )?;
-                        }
-                    }
                     if entity == SyncEntity::SpendingCategorizationRule {
                         fill_omitted_rule_payee_fields(&mut fields);
                     }
@@ -11568,7 +11556,7 @@ mod tests {
         let settings_count: CountRow = diesel::sql_query("SELECT COUNT(*) AS c FROM app_settings")
             .get_result(&mut exported_conn)
             .expect("count settings");
-        assert_eq!(settings_count.c, 7);
+        assert_eq!(settings_count.c, 6);
 
         let theme_count: CountRow =
             diesel::sql_query("SELECT COUNT(*) AS c FROM app_settings WHERE setting_key = 'theme'")

@@ -1,6 +1,7 @@
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { nativeTouches } from "../../adapters/tauri/native-navigation";
 import { profileChangesChannel } from "./api";
 import { ProfileShell } from "./profile-shell";
 import { ProfileMenu } from "./profile-menu";
@@ -1380,6 +1381,16 @@ it.each([true, false])(
     expect(updates()).toHaveLength(2);
   },
 );
+
+it("counts taps in the iOS app's native views as activity, but no event made in the page", async () => {
+  await activityListener(true);
+  const updates = () =>
+    mocks.command.mock.calls.filter(([command]) => command === "profile_activity");
+  await act(async () => window.dispatchEvent(new Event("touchstart")));
+  expect(updates()).toHaveLength(0);
+  await act(async () => nativeTouches.dispatchEvent(new Event("touch")));
+  expect(updates()).toHaveLength(1);
+});
 
 it("leaves failed activity updates alone without another state request or revoking a grant", async () => {
   const activity = (await activityListener(true))!;

@@ -61,6 +61,7 @@ COPY crates ./crates
 COPY apps/server ./apps/server
 # Stub out apps/tauri so the workspace resolves (not built in Docker)
 COPY apps/tauri/Cargo.toml apps/tauri/Cargo.toml
+COPY apps/tauri/plugins ./apps/tauri/plugins
 RUN mkdir -p apps/tauri/src && echo "fn main(){}" > apps/tauri/src/main.rs && echo "" > apps/tauri/src/lib.rs
 # Drop integration tests so new test files don't invalidate the cooked deps.
 # A [[test]] declared in a Cargo.toml must then set `path`, or the cook fails.
@@ -84,6 +85,7 @@ COPY config ./config
 COPY crates ./crates
 COPY apps/server ./apps/server
 COPY apps/tauri/Cargo.toml apps/tauri/Cargo.toml
+COPY apps/tauri/plugins ./apps/tauri/plugins
 # Build using xx-cargo which handles target flags
 RUN --mount=type=secret,id=connect-storage-hosts \
     if [ -f /run/secrets/connect-storage-hosts ]; then \

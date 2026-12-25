@@ -19,7 +19,7 @@ mod traits;
 
 pub use activity_payees::{ActivityPayees, NO_PAYEE_FILTER};
 pub use directory::PayeeDirectory;
-pub use matching::{PayeeBankText, PayeeMatching};
+pub use matching::{merchant_pattern, PayeeBankText, PayeeMatching};
 pub use model::{
     validate_payee_name, ActivityPayee, ClearedPayee, NewPayee, Payee, PayeeLinkState,
     PayeeListItem, PayeeMerge, PayeeSummary, UpdatePayee, PAYEE_SOURCE_IMPORT, PAYEE_SOURCE_MANUAL,

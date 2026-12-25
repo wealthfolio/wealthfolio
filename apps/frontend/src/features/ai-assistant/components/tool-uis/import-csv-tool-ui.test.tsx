@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor } from "@/test/render";
+import { act, fireEvent, render, screen, waitFor, within } from "@/test/render";
 import type { ReactNode } from "react";
 import { MemoryRouter } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -9,6 +9,11 @@ const mocks = vi.hoisted(() => ({
   updateToolResult: vi.fn(),
   streaming: false,
   submitted: false,
+  status: "ready",
+  fileAccounts: [{ reference: "", count: 1 }],
+  accountChoices: { "": "usd-account" } as Record<string, string>,
+  chooseAccounts: vi.fn(),
+  changeAccounts: vi.fn(),
   markToolResult: undefined as MarkToolResult | undefined,
 }));
 const toolUi = vi.hoisted(() => ({
@@ -38,15 +43,18 @@ vi.mock("../../hooks/use-chat-import-session", () => ({
   useChatImportSession: ({ markToolResult }: { markToolResult?: MarkToolResult }) => {
     mocks.markToolResult = markToolResult;
     return {
-      status: "ready",
+      status: mocks.status,
       error: null,
       drafts: [],
       filteredDrafts: [],
       stats: { valid: 1, warning: 0, errors: 0, duplicates: 0, toImport: 1 },
       filter: "all",
       setFilter: vi.fn(),
-      accountId: "usd-account",
-      setAccountId: vi.fn(),
+      fileAccounts: mocks.fileAccounts,
+      accountChoices: mocks.accountChoices,
+      chooseAccounts: mocks.chooseAccounts,
+      changeAccounts: mocks.changeAccounts,
+      keepAccounts: vi.fn(),
       importProfile: {},
       submitted: mocks.submitted,
       importedCount: 1,
@@ -55,11 +63,31 @@ vi.mock("../../hooks/use-chat-import-session", () => ({
       bulkSkip: vi.fn(),
       bulkUnskip: vi.fn(),
       bulkForceImport: vi.fn(),
+      bulkSetAccount: vi.fn(),
       editDraft: vi.fn(),
       revalidate: vi.fn(),
       confirm: vi.fn(),
     };
   },
+}));
+const accounts = [
+  { id: "usd-account", name: "USD account", currency: "USD", accountType: "CASH" },
+  { id: "tfsa", name: "TFSA", currency: "USD", accountType: "SECURITIES" },
+];
+vi.mock("@/hooks/use-accounts", () => ({ useAccounts: () => ({ accounts }) }));
+vi.mock("@/hooks/use-platform", () => ({ useIsMobileViewport: () => false }));
+vi.mock("@/components/account-selector", () => ({
+  AccountSelector: ({
+    selectedAccount,
+    setSelectedAccount,
+  }: {
+    selectedAccount?: { name: string };
+    setSelectedAccount: (account: (typeof accounts)[number]) => void;
+  }) => (
+    <button onClick={() => setSelectedAccount(accounts[1])}>
+      {selectedAccount?.name ?? "Choose account"}
+    </button>
+  ),
 }));
 import "./import-csv-tool-ui";
 
@@ -92,6 +120,9 @@ describe("the CSV import card", () => {
     vi.clearAllMocks();
     mocks.streaming = false;
     mocks.submitted = false;
+    mocks.status = "ready";
+    mocks.fileAccounts = [{ reference: "", count: 1 }];
+    mocks.accountChoices = { "": "usd-account" };
     vi.spyOn(console, "error").mockImplementation(() => undefined);
   });
 
@@ -99,6 +130,55 @@ describe("the CSV import card", () => {
     mocks.streaming = true;
     renderCard();
     expect(screen.getByRole("button", { name: "Import 1 activity" })).toBeDisabled();
+  });
+
+  it("shows where the rows go, and changes it", () => {
+    renderCard();
+    expect(screen.getByText("USD account")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Change accounts" }));
+    expect(mocks.changeAccounts).toHaveBeenCalledTimes(1);
+  });
+
+  describe("choosing accounts", () => {
+    beforeEach(() => {
+      mocks.status = "accounts";
+      mocks.fileAccounts = [
+        { reference: "10000001", count: 2 },
+        { reference: "10000002", count: 1 },
+      ];
+      mocks.accountChoices = { "10000001": "usd-account" };
+    });
+
+    it("continues once every account in the file has a choice", () => {
+      renderCard();
+      const next = screen.getByRole("button", { name: "Continue" });
+      expect(next).toBeDisabled();
+      expect(screen.queryByRole("button", { name: /^Import/ })).not.toBeInTheDocument();
+
+      const row = screen.getAllByTestId("account-assignment-row")[2];
+      expect(row).toHaveTextContent("10000002");
+      fireEvent.click(within(row).getByRole("button", { name: "Choose account" }));
+      fireEvent.click(next);
+      expect(mocks.chooseAccounts).toHaveBeenLastCalledWith({
+        "10000001": "usd-account",
+        "10000002": "tfsa",
+      });
+
+      fireEvent.click(within(row).getByRole("button", { name: "Don't import" }));
+      fireEvent.click(next);
+      expect(mocks.chooseAccounts).toHaveBeenLastCalledWith({
+        "10000001": "usd-account",
+        "10000002": "__dont_import__",
+      });
+    });
+
+    it("puts every row in one account", () => {
+      renderCard();
+      const [all] = screen.getAllByTestId("account-assignment-row");
+      fireEvent.click(within(all).getByRole("button", { name: "Choose account" }));
+      fireEvent.click(screen.getByRole("button", { name: "Continue" }));
+      expect(mocks.chooseAccounts).toHaveBeenCalledWith({ "10000001": "tfsa", "10000002": "tfsa" });
+    });
   });
 
   it("retries only the chat update when the import landed but the chat wasn't updated", async () => {

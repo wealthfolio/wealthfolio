@@ -44,6 +44,30 @@ describe("AccountItem logo", () => {
     expect(useAccountImage).toHaveBeenCalledWith("acc-1", "bank-1");
   });
 
+  it("shows an uploaded logo without a white tile", async () => {
+    useAccountImage.mockReturnValue({ dataUri: "data:image/png;base64,acc" });
+    vi.stubGlobal(
+      "Image",
+      class {
+        onload?: () => void;
+        set src(_value: string) {
+          queueMicrotask(() => this.onload?.());
+        }
+      },
+    );
+    try {
+      renderItem();
+      const image = await screen.findByRole("img", {
+        name: "settings:accounts.platform_alt",
+      });
+      expect(image.getAttribute("src")).toBe("data:image/png;base64,acc");
+      expect(image.className).not.toContain("bg-white");
+    } finally {
+      useAccountImage.mockReturnValue({});
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("shows the broker's logo for a manual account linked to it", async () => {
     vi.stubGlobal(
       "Image",
@@ -94,5 +118,25 @@ describe("AccountItem account number", () => {
   it("shows nothing for an account without a number", () => {
     renderItem({ accountNumber: undefined });
     expect(screen.queryByTestId("account-item-number")).not.toBeInTheDocument();
+  });
+});
+
+describe("AccountItem include in", () => {
+  const labels = () =>
+    ["badge_not_in_investments", "badge_not_in_net_worth"].filter((key) =>
+      screen.queryByText(`settings:accounts.${key}`),
+    );
+
+  it("names the tabs the account is left out of", () => {
+    renderItem({ meta: '{"includeIn":{"investments":false}}' });
+    expect(labels()).toEqual(["badge_not_in_investments"]);
+  });
+
+  it("says nothing about a tab that never counts the account's type", () => {
+    renderItem({
+      accountType: "CREDIT_CARD",
+      meta: '{"includeIn":{"investments":false,"netWorth":false}}',
+    });
+    expect(labels()).toEqual(["badge_not_in_net_worth"]);
   });
 });

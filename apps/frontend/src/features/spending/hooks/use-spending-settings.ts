@@ -40,6 +40,8 @@ export function useSpendingSettingsMutation({ silent = false }: { silent?: boole
       // spending-scoped cache so each view refetches with the new account_ids.
       invalidateSpendingCaches(queryClient);
       queryClient.invalidateQueries({ queryKey: [QueryKeys.ACTIVITY_DATA] });
+      // The choice is stored on each account.
+      queryClient.invalidateQueries({ queryKey: [QueryKeys.ACCOUNTS] });
       if (!silent) toast.success(i18n.t("common:notifications.spending_settings_updated"));
     },
     onError: () => {

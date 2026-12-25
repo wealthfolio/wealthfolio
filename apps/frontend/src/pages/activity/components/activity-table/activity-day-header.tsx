@@ -87,9 +87,10 @@ function ActivityDayHeaderRowImpl({
   // The cash spans the Total column and up to three before it, so its label
   // fits without widening the Total column, while the heading keeps at least
   // the first two columns: the two cells cannot overlap whichever columns are
-  // hidden.
+  // hidden. With Total moved among the first three there is no room for that,
+  // so the cash goes to the end of the row.
   const cashStart = Math.max(MIN_HEADING_COLUMNS, cashColumnIndex - 3);
-  const alignsCash = group.cashBalance != null && cashColumnIndex >= MIN_HEADING_COLUMNS;
+  const alignsCash = group.cashBalance != null && cashColumnIndex > MIN_HEADING_COLUMNS;
 
   return (
     <DayHeaderRow ref={ref} data-index={dataIndex}>

@@ -37,6 +37,14 @@ export type {
   AppInfo,
   UpdateCheckResult,
   UpdateCheckPayload,
+  NativePull,
+  NativeSheetConfig,
+  NativeSheetContent,
+  NativeSheetHandlers,
+  NativeSheetRow,
+  NativeTab,
+  NativeTabBarConfig,
+  NativeTabBarHandlers,
   PlatformCapabilities,
   PlatformInfo,
   BackendSyncStateResult,
@@ -291,3 +299,15 @@ export {
   type CloudBackupOperation,
 } from "../shared/cloud-backups";
 export { downloadCloudBackup, previewCloudBackupRestore } from "./cloud-backups";
+
+// Native navigation (the iOS app's tab bar, list sheets and pull to refresh)
+export {
+  dismissNativeSheet,
+  finishNativeRefresh,
+  followNativePull,
+  presentNativeSheet,
+  selectNativeTab,
+  setNativeTabBar,
+  setNativeTabBarHidden,
+  updateNativeSheet,
+} from "./native-navigation";

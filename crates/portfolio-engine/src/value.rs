@@ -27,6 +27,11 @@ use crate::resolve::{FxResolver, ResolvedSurfaces};
 /// account and asset or pair.
 const CARRIED_INFO_DAYS: i64 = 7;
 
+/// How long an option contract still held after its last day keeps its last
+/// quote. Brokers book an exercise or assignment a few days after it: valued at
+/// zero at once, the account would show a loss until the shares arrive.
+const OPTION_SETTLEMENT_DAYS: i64 = 7;
+
 /// Facts after the pure stages that need no projection: canonical facts,
 /// the compiled ledger and the resolved surfaces over `range`. Both the
 /// projection write path and the stored-row read path start here.
@@ -735,6 +740,20 @@ impl<'a> Valuer<'a> {
                 continue;
             }
             basis_status = basis_status.combine(position.basis_status());
+            // An option contract still held once its settlement days are over
+            // expired worthless, whatever its last quote: its expiry was not
+            // recorded.
+            let expired = self
+                .resolved
+                .facts
+                .assets
+                .get(asset)
+                .and_then(|facts| facts.option_expiration)
+                .is_some_and(|last_day| (day - last_day).num_days() > OPTION_SETTLEMENT_DAYS);
+            if expired {
+                priced += 1;
+                continue;
+            }
             let Some(quote) = surfaces.quotes.latest_on_or_before(asset, day) else {
                 // No observation yet: the position is worth its book cost,
                 // the cost basis the day reports for it, until a quote prices

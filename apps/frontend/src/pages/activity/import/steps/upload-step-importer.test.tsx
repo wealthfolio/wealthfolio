@@ -189,7 +189,7 @@ describe("UploadStep with a built-in importer", () => {
     // The importer's columns, not the retired mapping's or its footer skip.
     await waitFor(() =>
       expect(JSON.parse(screen.getByTestId("field-mappings").textContent ?? "{}")).toMatchObject({
-        account: "account_id",
+        account: ["account_id", "account_number"],
         activityType: "activity_type",
         subtype: "activity_sub_type",
       }),
@@ -213,7 +213,9 @@ describe("UploadStep with a built-in importer", () => {
         symbol: "Symbol",
       }),
     );
-    expect(screen.queryByText("This file isn't a Wealthsimple export")).not.toBeInTheDocument();
+    expect(
+      screen.queryByText("The Wealthsimple importer can't read this file"),
+    ).not.toBeInTheDocument();
   });
 
   it("drops the picked importer for a next file after leaving the step and coming back", async () => {
@@ -410,7 +412,9 @@ describe("UploadStep with a built-in importer", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Pick Wealthsimple" }));
 
-    expect(await screen.findByText("This file isn't a Wealthsimple export")).toBeInTheDocument();
+    expect(
+      await screen.findByText("The Wealthsimple importer can't read this file"),
+    ).toBeInTheDocument();
   });
 
   it("names a Schwab export the importer doesn't read, and reads it with no importer", async () => {

@@ -34,6 +34,19 @@ describe("activity search", () => {
     vi.clearAllMocks();
   });
 
+  it("sends asset ids as an exact filter, apart from the symbol keyword", async () => {
+    mocks.invoke.mockResolvedValue({ data: [], meta: { totalRowCount: 0 } });
+
+    await searchActivities(0, 50, { assetIds: ["id-visa"], symbol: "V" }, "");
+    await searchActivities(0, 50, { assetIds: [] }, "");
+
+    expect(mocks.invoke.mock.calls[0][1]).toMatchObject({
+      assetIdFilter: ["id-visa"],
+      assetIdKeyword: "V",
+    });
+    expect(mocks.invoke.mock.calls[1][1].assetIdFilter).toBeUndefined();
+  });
+
   it("reads the asset quote mode that the backend sends as assetPricingMode", async () => {
     mocks.invoke.mockResolvedValue({
       data: [

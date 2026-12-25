@@ -265,7 +265,6 @@
   "table_currency": "Valuta",
   "table_comment": "Commento",
   "table_actions": "Azioni",
-  "table_toggle_columns": "Mostra/nascondi colonne",
   "table_no_activity": "Nessun movimento trovato.",
   "datagrid_add": "Aggiungi",
   "datagrid_delete": "Elimina",
@@ -1084,8 +1083,8 @@
       "failedToDelete": "Impossibile eliminare il modello di importazione."
     },
     "importer": {
-      "mismatchTitle": "Questo file non è un'esportazione {{name}}",
-      "mismatchDescription": "Il formato scelto legge solo quell'esportazione. Scegli un altro formato o carica di nuovo l'esportazione.",
+      "mismatchTitle": "L'importatore {{name}} non può leggere questo file",
+      "mismatchDescription": "Legge solo le esportazioni {{name}} che conosce. Scegli un altro formato per associare le colonne manualmente o carica un'altra esportazione.",
       "offerTitle": "Sembra un'esportazione {{name}}",
       "offerDescription": "Non serve mappare le colonne: l'importatore integrato legge questo file per te.",
       "offerAction": "Usa l'importatore {{name}}",

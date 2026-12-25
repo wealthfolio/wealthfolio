@@ -2,7 +2,12 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { AssetKind } from "@/lib/constants";
 import type { Asset } from "@/lib/types";
-import { getNoQuoteReasonText, isExpiredOptionAsset, toParsedAsset } from "./asset-utils";
+import {
+  getNoQuoteReasonText,
+  isExpiredOptionAsset,
+  optionExpiryInstant,
+  toParsedAsset,
+} from "./asset-utils";
 
 const makeAsset = (overrides: Partial<Asset> = {}): Asset => ({
   id: "asset-1",
@@ -20,6 +25,17 @@ const makeAsset = (overrides: Partial<Asset> = {}): Asset => ({
 
 afterEach(() => {
   vi.useRealTimers();
+});
+
+describe("optionExpiryInstant", () => {
+  it("falls after a trade made on the expiration day, in the user's timezone", () => {
+    const expiry = optionExpiryInstant("2026-04-26", "America/New_York");
+
+    expect(expiry).toBe("2026-04-27T03:59:59.000Z");
+    // The buy form's default time, 4:00 pm.
+    expect(expiry > "2026-04-26T20:00:00.000Z").toBe(true);
+    expect(optionExpiryInstant("2026-04-26", "Asia/Tokyo")).toBe("2026-04-26T14:59:59.000Z");
+  });
 });
 
 describe("isExpiredOptionAsset", () => {

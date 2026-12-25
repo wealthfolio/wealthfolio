@@ -20,7 +20,8 @@ use chrono::{DateTime, NaiveDate, Utc};
 use rust_decimal::Decimal;
 use std::collections::{hash_map::Entry, HashMap, HashSet};
 use wealthfolio_core::accounts::{
-    account_types, Account, AccountServiceTrait, NewAccount, TrackingMode,
+    account_types, meta_with_spending_choice, Account, AccountServiceTrait, NewAccount,
+    TrackingMode,
 };
 use wealthfolio_core::activities::{
     compute_idempotency_key, idempotency_activity_type, ActivityRepositoryTrait,
@@ -40,7 +41,6 @@ use wealthfolio_core::quotes::constants::DATA_SOURCE_BROKER;
 use wealthfolio_core::quotes::model::Quote;
 use wealthfolio_core::quotes::store::QuoteStore;
 use wealthfolio_core::utils::time_utils::{parse_user_timezone_or_default, user_today};
-use wealthfolio_spending::settings::SpendingSettingsService;
 
 const DEFAULT_BROKERAGE_PROVIDER: &str = "snaptrade";
 /// Precision used for holdings normalization/diff comparisons.
@@ -317,7 +317,6 @@ pub struct BrokerSyncService {
     quote_store: Option<Arc<dyn QuoteStore>>,
     event_sink: Arc<dyn DomainEventSink>,
     timezone: Arc<RwLock<String>>,
-    spending_settings: Option<Arc<SpendingSettingsService>>,
 }
 
 impl BrokerSyncService {
@@ -345,7 +344,6 @@ impl BrokerSyncService {
             quote_store: None,
             event_sink: Arc::new(NoOpDomainEventSink),
             timezone: Arc::new(RwLock::new(String::new())),
-            spending_settings: None,
         }
     }
 
@@ -372,15 +370,6 @@ impl BrokerSyncService {
 
     pub fn with_timezone(mut self, timezone: Arc<RwLock<String>>) -> Self {
         self.timezone = timezone;
-        self
-    }
-
-    /// Sets the Spending settings, so a credit card sync creates joins Spending.
-    pub fn with_spending_settings(
-        mut self,
-        spending_settings: Arc<SpendingSettingsService>,
-    ) -> Self {
-        self.spending_settings = Some(spending_settings);
         self
     }
 
@@ -522,7 +511,7 @@ impl BrokerSyncServiceTrait for BrokerSyncService {
                 is_active: broker_account.status.as_deref() != Some("closed"),
                 platform_id,
                 account_number: broker_account.account_number.clone(),
-                meta: broker_account.to_meta_json(),
+                meta: new_account_meta(broker_account, &account_type),
                 provider: Some("SNAPTRADE".to_string()),
                 provider_account_id: Some(provider_account_id.clone()),
                 is_archived: false,
@@ -542,15 +531,6 @@ impl BrokerSyncServiceTrait for BrokerSyncService {
                 }
                 result => result?,
             };
-
-            // A new card is a spending account; Spending adds it only while it is turned on.
-            if joins_spending_when_synced(&account.account_type) {
-                if let Some(spending_settings) = &self.spending_settings {
-                    if let Err(err) = spending_settings.auto_include_account(&account.id).await {
-                        warn!("Could not add a synced credit card to Spending: {}", err);
-                    }
-                }
-            }
 
             // Collect info for NewAccountInfo
             new_accounts_info.push(NewAccountInfo {
@@ -1845,10 +1825,15 @@ fn map_broker_symbol_type(code: Option<&str>, is_crypto_fallback: bool) -> Instr
     }
 }
 
-/// Whether an account broker sync creates is added to Spending. Only credit cards:
-/// a broker's "cash" account is often a brokerage account without margin.
-fn joins_spending_when_synced(account_type: &str) -> bool {
-    account_type == account_types::CREDIT_CARD
+/// The metadata broker sync stores on an account it creates. A synced cash account
+/// starts out of Spending: a broker's "cash" account is often a brokerage account
+/// without margin.
+fn new_account_meta(broker_account: &BrokerAccount, account_type: &str) -> Option<String> {
+    let meta = broker_account.to_meta_json();
+    if account_type == account_types::CASH {
+        return Some(meta_with_spending_choice(meta.as_deref(), false));
+    }
+    meta
 }
 
 fn default_tracking_mode_for_broker_account_type(account_type: &str) -> TrackingMode {
@@ -1870,16 +1855,15 @@ mod tests {
 
     use super::{
         broker_cash_balances, contract_multiplier_metadata_update,
-        default_tracking_mode_for_broker_account_type, holdings_option_metadata,
-        joins_spending_when_synced, normalize_holdings_money, normalize_regular_average_cost,
-        option_contract_multiplier, positive_contract_multiplier,
-        regular_contract_multiplier_metadata, BrokerSyncService,
+        default_tracking_mode_for_broker_account_type, holdings_option_metadata, new_account_meta,
+        normalize_holdings_money, normalize_regular_average_cost, option_contract_multiplier,
+        positive_contract_multiplier, regular_contract_multiplier_metadata, BrokerSyncService,
     };
     use crate::broker::models::{
-        HoldingsBalance, HoldingsOptionPosition, HoldingsOptionSymbol, HoldingsPosition,
-        HoldingsUnderlyingSymbol,
+        BrokerAccount, HoldingsBalance, HoldingsOptionPosition, HoldingsOptionSymbol,
+        HoldingsPosition, HoldingsUnderlyingSymbol,
     };
-    use wealthfolio_core::accounts::{account_types, TrackingMode};
+    use wealthfolio_core::accounts::{account_types, Account, TrackingMode};
     use wealthfolio_core::assets::{
         Asset, InstrumentType, OptionSpec, CONTRACT_MULTIPLIER_METADATA_KEY,
     };
@@ -2432,11 +2416,17 @@ mod tests {
     }
 
     #[test]
-    fn only_synced_credit_cards_join_spending() {
-        assert!(joins_spending_when_synced(account_types::CREDIT_CARD));
-        // A broker's "cash" account is often a brokerage account without margin.
-        assert!(!joins_spending_when_synced(account_types::CASH));
-        assert!(!joins_spending_when_synced(account_types::SECURITIES));
+    fn synced_cash_accounts_start_out_of_spending_and_cards_in() {
+        let included = |account_type: &str| {
+            Account {
+                account_type: account_type.to_string(),
+                meta: new_account_meta(&BrokerAccount::default(), account_type),
+                ..Account::default()
+            }
+            .is_included_in_spending()
+        };
+        assert!(included(account_types::CREDIT_CARD));
+        assert!(!included(account_types::CASH));
     }
 
     #[test]
