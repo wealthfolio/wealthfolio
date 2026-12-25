@@ -170,6 +170,13 @@ describe("AppLauncher in the iOS app", () => {
     ]);
   });
 
+  it("opens on a double tap too", async () => {
+    renderLauncher();
+    pressShortcut();
+    await openNativeLauncher();
+    expect(nativeNavigation.presentations).toBe(1);
+  });
+
   it("stays native on a landscape phone, wider than the phone breakpoint", async () => {
     state.isMobileViewport = false;
     renderLauncher();

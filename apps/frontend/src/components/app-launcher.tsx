@@ -161,7 +161,8 @@ export function AppLauncher({ isPhoneLayout = false }: AppLauncherProps) {
         setNativeSheetUnavailable(false);
         setSearch("");
       }
-      setOpen((prev) => !prev);
+      // Over the native sheet there are no shortcuts: this is a second tap on Search.
+      setOpen((prev) => usesNativeSheet || !prev);
     };
 
     // Use capture phase to intercept before other handlers
@@ -169,7 +170,7 @@ export function AppLauncher({ isPhoneLayout = false }: AppLauncherProps) {
     return () => {
       document.removeEventListener("keydown", handleKeyDown, true);
     };
-  }, [nativeSheetUnavailable]);
+  }, [nativeSheetUnavailable, usesNativeSheet]);
 
   useEffect(() => {
     setOpen(false);
