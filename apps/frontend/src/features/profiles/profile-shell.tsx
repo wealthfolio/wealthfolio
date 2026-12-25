@@ -1,5 +1,6 @@
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { DATABASE_STATE_CHANGED } from "../../adapters/tauri/events";
+import { nativeTouches } from "../../adapters/tauri/native-navigation";
 import { profileErrorCode, profileErrorMessage } from "./error-messages";
 import { clearProfilePreferences } from "@/hooks/use-persistent-state";
 import { DeleteProfileDialog } from "./delete-profile-dialog";
@@ -326,8 +327,8 @@ export function ProfileShell({ children }: { children: ReactNode }) {
   useEffect(() => {
     if (!sessionScope || covered || !profileProtected) return;
     let last = 0;
-    const activity = (event: Event) => {
-      if (!event.isTrusted || Date.now() - last < PROFILE_ACTIVITY_INTERVAL_MS) return;
+    const record = () => {
+      if (Date.now() - last < PROFILE_ACTIVITY_INTERVAL_MS) return;
       last = Date.now();
       const requestEpoch = epoch.current;
       void profileCommand("profile_activity", { scopeId: profileScope() }, true).catch(
@@ -337,9 +338,14 @@ export function ProfileShell({ children }: { children: ReactNode }) {
         },
       );
     };
+    const activity = (event: Event) => {
+      if (event.isTrusted) record();
+    };
     for (const event of ["pointerdown", "keydown", "touchstart", "wheel"])
       window.addEventListener(event, activity, { passive: true });
+    nativeTouches.addEventListener("touch", record);
     return () => {
+      nativeTouches.removeEventListener("touch", record);
       for (const event of ["pointerdown", "keydown", "touchstart", "wheel"])
         window.removeEventListener(event, activity);
     };

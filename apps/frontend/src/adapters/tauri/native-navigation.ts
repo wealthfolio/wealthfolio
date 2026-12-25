@@ -23,7 +23,11 @@ let tabBarHandlers: NativeTabBarHandlers | null = null;
 const sheetHandlers = new Map<string, NativeSheetHandlers>();
 let refreshHandler: (() => void) | null = null;
 
+/** Has a "touch" event for what the user does in the native views, which the page doesn't see. */
+export const nativeTouches = new EventTarget();
+
 function handleEvent(event: NativeEvent) {
+  if (event.type !== "tabBarHeightChanged") nativeTouches.dispatchEvent(new Event("touch"));
   switch (event.type) {
     case "tabSelected":
       tabBarHandlers?.onSelected(event.id);
