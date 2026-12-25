@@ -333,7 +333,8 @@
     "linked_transfer_desc": "此交易紀錄已與另一筆轉帳配對。系統會永久刪除兩筆轉帳，此操作無法復原。",
     "linked_conversion_desc": "此交易紀錄是一筆轉換的其中一方。系統會永久刪除兩筆紀錄，此操作無法復原。",
     "broker_synced_desc": "此交易紀錄來自券商同步。刪除後也會將它排除在日後的同步之外，因此它不會再出現。您日後可以在交易紀錄頁面還原它。",
-    "selection_linked_desc": "已配對的轉帳和轉換，系統會刪除兩筆紀錄。"
+    "selection_linked_desc": "已配對的轉帳和轉換，系統會刪除兩筆紀錄。",
+    "selection_broker_desc": "日後只能還原來自券商同步的交易紀錄。"
   },
   "suppressed": {
     "summary_one": "已刪除的 {{count}} 筆券商交易紀錄正被排除在日後的同步之外。",

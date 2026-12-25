@@ -333,7 +333,8 @@
     "linked_transfer_desc": "This activity is linked to a transfer pair. Both sides will be permanently deleted. This action cannot be undone.",
     "linked_conversion_desc": "This activity is one side of a conversion. Both sides will be permanently deleted. This action cannot be undone.",
     "broker_synced_desc": "This activity came from a broker sync. Deleting it also keeps it out of future syncs, so it will not come back. You can restore it later from the activities page.",
-    "selection_linked_desc": "Linked transfers and conversions are deleted on both sides."
+    "selection_linked_desc": "Linked transfers and conversions are deleted on both sides.",
+    "selection_broker_desc": "Only activities that came from a broker sync can be restored later."
   },
   "suppressed": {
     "summary_one": "{{count}} deleted broker activity is being kept out of future syncs.",

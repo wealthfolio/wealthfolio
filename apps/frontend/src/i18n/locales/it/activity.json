@@ -334,7 +334,8 @@
     "linked_transfer_desc": "Questo movimento è collegato a una coppia di trasferimenti. Entrambe le corrispondenze verranno eliminate definitivamente. Questa azione non può essere annullata.",
     "linked_conversion_desc": "Questo movimento è una delle due parti di uno switch. Entrambe le parti verranno eliminate definitivamente. Questa azione non può essere annullata.",
     "broker_synced_desc": "Questo movimento proviene da una sincronizzazione con il broker. Eliminandolo verrà escluso anche dalle prossime sincronizzazioni, quindi non tornerà. Potrai ripristinarlo più tardi dalla pagina dei movimenti.",
-    "selection_linked_desc": "Dei trasferimenti e degli switch collegati verranno eliminate entrambe le parti."
+    "selection_linked_desc": "Dei trasferimenti e degli switch collegati verranno eliminate entrambe le parti.",
+    "selection_broker_desc": "Solo i movimenti che provengono da una sincronizzazione con il broker potranno essere ripristinati più tardi."
   },
   "suppressed": {
     "summary_one": "{{count}} movimento del broker eliminato è escluso dalle prossime sincronizzazioni.",

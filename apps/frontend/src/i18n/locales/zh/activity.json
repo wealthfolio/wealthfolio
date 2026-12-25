@@ -332,7 +332,8 @@
     "linked_transfer_desc": "此活动关联到一对转账。双方都将被永久删除。此操作无法撤销。",
     "linked_conversion_desc": "此活动是一笔转换的其中一方。双方都将被永久删除。此操作无法撤销。",
     "broker_synced_desc": "此活动来自券商同步。删除后也会在今后的同步中排除，不会再次出现。你之后可以在活动页面恢复它。",
-    "selection_linked_desc": "已关联的转账和转换，双方都将被删除。"
+    "selection_linked_desc": "已关联的转账和转换，双方都将被删除。",
+    "selection_broker_desc": "之后只能恢复来自券商同步的活动。"
   },
   "suppressed": {
     "summary_one": "已删除的 {{count}} 条券商活动将不再随同步返回。",

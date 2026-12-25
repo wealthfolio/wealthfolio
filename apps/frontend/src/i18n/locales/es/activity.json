@@ -334,7 +334,8 @@
     "linked_transfer_desc": "Esta actividad está vinculada a un par de transferencia. Ambas partes se eliminarán de forma permanente. Esta acción no se puede deshacer.",
     "linked_conversion_desc": "Esta actividad es una de las dos partes de un traspaso. Ambas partes se eliminarán de forma permanente. Esta acción no se puede deshacer.",
     "broker_synced_desc": "Esta actividad proviene de una sincronización con el bróker. Al eliminarla también se excluirá de las próximas sincronizaciones, así que no volverá. Puedes restaurarla más tarde desde la página de actividades.",
-    "selection_linked_desc": "De las transferencias y los traspasos vinculados se eliminarán ambas partes."
+    "selection_linked_desc": "De las transferencias y los traspasos vinculados se eliminarán ambas partes.",
+    "selection_broker_desc": "Solo las actividades que provienen de una sincronización con el bróker se pueden restaurar más tarde."
   },
   "suppressed": {
     "summary_one": "{{count}} actividad del bróker eliminada se mantiene fuera de las próximas sincronizaciones.",

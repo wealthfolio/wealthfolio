@@ -334,7 +334,8 @@
     "linked_transfer_desc": "Esta atividade está vinculada a um par de transferência. Ambas as partes serão excluídas permanentemente. Esta ação não pode ser desfeita.",
     "linked_conversion_desc": "Esta atividade é uma das duas partes de uma conversão. Ambas as partes serão excluídas permanentemente. Esta ação não pode ser desfeita.",
     "broker_synced_desc": "Esta atividade veio de uma sincronização com a corretora. Excluí-la também a mantém fora das próximas sincronizações, então ela não voltará. Você pode restaurá-la mais tarde na página de atividades.",
-    "selection_linked_desc": "As duas partes de transferências e conversões vinculadas serão excluídas."
+    "selection_linked_desc": "As duas partes de transferências e conversões vinculadas serão excluídas.",
+    "selection_broker_desc": "Somente as atividades que vieram de uma sincronização com a corretora podem ser restauradas mais tarde."
   },
   "suppressed": {
     "summary_one": "{{count}} atividade da corretora excluída está sendo mantida fora das próximas sincronizações.",

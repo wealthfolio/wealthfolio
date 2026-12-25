@@ -334,7 +334,8 @@
     "linked_transfer_desc": "Cette activité est liée à une paire de transfert. Les deux côtés seront définitivement supprimés. Cette action est irréversible.",
     "linked_conversion_desc": "Cette activité est l'un des deux côtés d'un arbitrage. Les deux côtés seront définitivement supprimés. Cette action est irréversible.",
     "broker_synced_desc": "Cette activité provient d'une synchronisation avec le courtier. La supprimer l'exclut aussi des prochaines synchronisations : elle ne reviendra pas. Vous pourrez la restaurer plus tard depuis la page des activités.",
-    "selection_linked_desc": "Les deux côtés des transferts et des arbitrages liés seront supprimés."
+    "selection_linked_desc": "Les deux côtés des transferts et des arbitrages liés seront supprimés.",
+    "selection_broker_desc": "Seules les activités provenant d'une synchronisation avec le courtier pourront être restaurées plus tard."
   },
   "suppressed": {
     "summary_one": "{{count}} activité de courtier supprimée est exclue des prochaines synchronisations.",

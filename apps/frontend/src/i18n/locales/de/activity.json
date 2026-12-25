@@ -230,7 +230,8 @@
     "linked_transfer_desc": "Diese Aktivität ist mit einem Übertragungspaar verknüpft. Beide Seiten werden dauerhaft gelöscht. Diese Aktion kann nicht rückgängig gemacht werden.",
     "linked_conversion_desc": "Diese Aktivität ist eine Seite eines Umtauschs. Beide Seiten werden dauerhaft gelöscht. Diese Aktion kann nicht rückgängig gemacht werden.",
     "broker_synced_desc": "Diese Aktivität stammt aus einer Broker-Synchronisierung. Beim Löschen wird sie auch von künftigen Synchronisierungen ausgeschlossen und kommt nicht zurück. Sie können sie später auf der Aktivitätsseite wiederherstellen.",
-    "selection_linked_desc": "Bei verknüpften Übertragungen und Umtauschvorgängen werden beide Seiten gelöscht."
+    "selection_linked_desc": "Bei verknüpften Übertragungen und Umtauschvorgängen werden beide Seiten gelöscht.",
+    "selection_broker_desc": "Nur Aktivitäten aus einer Broker-Synchronisierung lassen sich später wiederherstellen."
   },
   "suppressed": {
     "summary_one": "{{count}} gelöschte Broker-Aktivität wird von künftigen Synchronisierungen ausgeschlossen.",

@@ -1009,6 +1009,11 @@ const ActivityPage = ({ initialAction }: ActivityPageProps) => {
             ? t("activity:delete_modal.selection_linked_desc")
             : undefined
         }
+        restoreNote={
+          selection.selected.some(isBrokerSyncedActivity)
+            ? t("activity:delete_modal.selection_broker_desc")
+            : undefined
+        }
         isPending={selection.isSaving}
         onConfirm={() => void selection.remove().then(() => setConfirmsBulkDelete(false))}
         onCancel={() => setConfirmsBulkDelete(false)}
