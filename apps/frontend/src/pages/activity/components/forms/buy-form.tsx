@@ -39,6 +39,7 @@ import {
 } from "./fields";
 import { createChargeLineFields, createChargeLinesRefinement } from "./schemas";
 import { useTradeTotal } from "./use-trade-total";
+import type { OptionPremiumState } from "./fields/option-contract-fields";
 
 // Asset metadata schema for custom assets
 const assetMetadataSchema = z
@@ -319,6 +320,7 @@ export function BuyForm({
       currency: defaultValues?.currency?.trim() || initialCurrency,
     },
   });
+  const premiumMarker = useRef<OptionPremiumState>(undefined);
 
   useActivityCurrency(form, accounts, { isEditing });
 
@@ -527,6 +529,7 @@ export function BuyForm({
               exchangeMicName="exchangeMic"
               quoteCcyName="symbolQuoteCcy"
               unitPriceName="unitPrice"
+              premiumMarker={premiumMarker}
             />
           ) : (
             <>
@@ -603,6 +606,9 @@ export function BuyForm({
               data-testid="price-input"
               maxDecimalPlaces={DECIMAL_PRECISION}
               currency={currency}
+              onValueChange={() => {
+                if (isOption || premiumMarker.current) premiumMarker.current = "edited";
+              }}
             />
             <ChargeLinesField
               totalName="fee"

@@ -1,15 +1,39 @@
 import { ActivityEditCancelled } from "@/features/spending/components/activity-split-review-provider";
-import { logger } from "@/adapters";
+import { logger, resolveSymbolQuote } from "@/adapters";
+import type TickerSearchInput from "@/components/ticker-search";
 import { toast } from "sonner";
 import { ActivityType, InstrumentType } from "@/lib/constants";
-import type { ActivityDetails } from "@/lib/types";
-import { render as renderWithFormatting, screen, waitFor, within } from "@/test/render";
+import type { ActivityDetails, ResolvedQuote, SymbolSearchResult } from "@/lib/types";
+import {
+  act,
+  fireEvent,
+  render as renderWithFormatting,
+  screen,
+  waitFor,
+  within,
+} from "@/test/render";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import userEvent from "@testing-library/user-event";
-import { Activity, type ReactElement, type ReactNode, type RefObject } from "react";
-import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { Activity, type ComponentProps, type ReactElement, type ReactNode } from "react";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AccountSelectOption } from "../../forms/fields";
 import { MobileActivityForm } from "../mobile-activity-form";
+
+const mocks = vi.hoisted(() => ({ realDetails: false }));
+const { updateActivity } = vi.hoisted(() => ({ updateActivity: vi.fn() }));
+const optionSearchResult: SymbolSearchResult = {
+  symbol: "MSFT",
+  exchange: "NASDAQ",
+  exchangeMic: "XNAS",
+  currency: "CAD",
+  currencySource: "exchange_inferred",
+  shortName: "",
+  quoteType: "OPTION",
+  index: "",
+  score: 0,
+  typeDisplay: "",
+  longName: "",
+};
 
 function render(ui: ReactElement) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -19,6 +43,21 @@ function render(ui: ReactElement) {
     ),
   });
 }
+
+vi.mock("@/lib/settings-provider", () => ({
+  useSettingsContext: () => ({ settings: { baseCurrency: "USD" } }),
+}));
+vi.mock("@/adapters", async () => {
+  const actual = await vi.importActual<typeof import("@/adapters")>("@/adapters");
+  return { ...actual, resolveSymbolQuote: vi.fn().mockResolvedValue(null), updateActivity };
+});
+vi.mock("@/components/ticker-search", () => ({
+  default: ({ onSelectResult }: ComponentProps<typeof TickerSearchInput>) => (
+    <button type="button" onClick={() => onSelectResult("MSFT280121C00200000", optionSearchResult)}>
+      Select option contract
+    </button>
+  ),
+}));
 
 // The type step scrolls its options, and the scroll area needs a
 // ResizeObserver jsdom does not provide.
@@ -31,6 +70,7 @@ beforeAll(() => {
       disconnect() {}
     },
   );
+  if (!HTMLElement.prototype.scrollIntoView) HTMLElement.prototype.scrollIntoView = () => undefined;
 });
 
 vi.mock("@wealthfolio/ui/components/ui/sheet", () => ({
@@ -68,20 +108,25 @@ vi.mock("@wealthfolio/ui/components/ui/sheet", () => ({
 // The details step has its own field-level coverage; what matters here is which
 // type it is handed, and whether it is reached at all.
 vi.mock("../mobile-details-step", async () => {
+  const actual =
+    await vi.importActual<typeof import("../mobile-details-step")>("../mobile-details-step");
   const { useFormContext } = await import("react-hook-form");
   return {
-    MobileDetailsStep: ({
-      activityType,
-      isEditing,
-      amountWasEdited,
-      typeField,
-    }: {
-      typeField?: ReactNode;
-      activityType?: string;
-      isEditing?: boolean;
-      amountWasEdited?: RefObject<boolean>;
-    }) => {
+    MobileDetailsStep: (props: ComponentProps<typeof actual.MobileDetailsStep>) => {
+      const { activityType, isEditing, amountWasEdited, typeField } = props;
       const form = useFormContext();
+      const currency = form.watch("currency");
+      const quoteCcy = form.watch("symbolQuoteCcy");
+      if (mocks.realDetails) {
+        return (
+          <>
+            <actual.MobileDetailsStep {...props} />
+            <output data-testid="mobile-currency" data-quote-currency={quoteCcy}>
+              {currency}
+            </output>
+          </>
+        );
+      }
       return (
         <div
           data-testid="details-step"
@@ -216,11 +261,6 @@ vi.mock("../../activity-form", () => ({
 const noopMutation = { mutateAsync: vi.fn(), isPending: false };
 const savePairMutation = { mutateAsync: vi.fn(), isPending: false };
 
-const { updateActivity } = vi.hoisted(() => ({ updateActivity: vi.fn() }));
-vi.mock("@/adapters", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@/adapters")>()),
-  updateActivity,
-}));
 vi.mock(
   "@/features/spending/components/activity-split-review-provider",
   async (importOriginal) => ({
@@ -263,6 +303,222 @@ function renderForm(activityToEdit: Partial<ActivityDetails>) {
     <MobileActivityForm accounts={accounts} open onClose={vi.fn()} activity={activityToEdit} />,
   );
 }
+
+describe("mobile option premium", () => {
+  const quote = vi.mocked(resolveSymbolQuote);
+  beforeEach(() => {
+    mocks.realDetails = true;
+    quote.mockReset().mockResolvedValue(null);
+  });
+  afterEach(() => {
+    mocks.realDetails = false;
+  });
+
+  function pendingQuote() {
+    let resolve!: (quote: ResolvedQuote | null) => void;
+    return { promise: new Promise<ResolvedQuote | null>((done) => void (resolve = done)), resolve };
+  }
+
+  const buyOption = { activityType: ActivityType.BUY, instrumentType: InstrumentType.OPTION };
+  const sellOption = { activityType: ActivityType.SELL, instrumentType: InstrumentType.OPTION };
+  const optionForm = (type: ActivityType = ActivityType.BUY, open = true, direct = false) => (
+    <MobileActivityForm
+      accounts={accounts}
+      activity={type === ActivityType.SELL ? sellOption : buyOption}
+      open={open}
+      startOnDetails={direct}
+    />
+  );
+
+  const click = (name: string) =>
+    void fireEvent.click(screen.getByText(name, { exact: true, selector: "button, span" }));
+  const next = () => act(async () => click("Next"));
+  async function openOption(startOnDetails = false) {
+    if (!startOnDetails) await next();
+    await act(async () => click("Select option contract"));
+  }
+
+  const premium = () => screen.getByLabelText<HTMLInputElement>("Premium/Share");
+  const currency = () => screen.getByTestId("mobile-currency");
+  function expectCurrency(activity: string, quote: string) {
+    expect(currency()).toHaveTextContent(activity);
+    expect(currency()).toHaveAttribute("data-quote-currency", quote);
+  }
+
+  it("keeps a cleared BUY premium across Back and Next", async () => {
+    const first = pendingQuote();
+    const second = pendingQuote();
+    quote.mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise);
+    render(optionForm());
+    await openOption();
+    const price = premium();
+    fireEvent.change(price, { target: { value: "9" } });
+    fireEvent.change(price, { target: { value: "" } });
+    click("Back");
+    await next();
+
+    await act(async () => first.resolve({ currency: "EUR", price: 21 }));
+    expectCurrency("CAD", "CAD");
+    await act(async () => second.resolve({ currency: "USD", price: 42 }));
+    expect(premium()).toHaveValue("");
+    expectCurrency("USD", "USD");
+  });
+
+  it("discards a completed BUY currency confirmation on Back", async () => {
+    const first = pendingQuote();
+    quote.mockReturnValueOnce(first.promise).mockResolvedValueOnce({ currency: "GBP" });
+    render(optionForm());
+    await openOption();
+    await act(async () => first.resolve({ currency: "CAD" }));
+    click("Back");
+    await next();
+    await waitFor(() => expectCurrency("CAD", "GBP"));
+  });
+
+  it("clears an armed mobile currency choice from the picker", async () => {
+    const put = pendingQuote();
+    quote.mockResolvedValueOnce({ currency: "CAD" }).mockReturnValueOnce(put.promise);
+    render(optionForm(ActivityType.BUY, true, true));
+    await openOption(true);
+    click("Put");
+    fireEvent.click(screen.getByTestId("advanced-options-button"));
+    fireEvent.click(screen.getByTestId("advanced-currency-input"));
+    fireEvent.click(
+      screen.getByText("Canadian dollar (CAD)", {
+        selector: '[role="option"][data-value="CAD"]',
+      }),
+    );
+    await act(async () => put.resolve({ currency: "USD" }));
+    expectCurrency("CAD", "USD");
+  });
+
+  it("keeps a mobile currency quick choice across Back and Next", async () => {
+    quote.mockReturnValueOnce(pendingQuote().promise).mockResolvedValueOnce({ currency: "EUR" });
+    render(optionForm());
+    await openOption();
+    fireEvent.click(screen.getByTestId("advanced-options-button"));
+    fireEvent.click(screen.getByText("CAD", { exact: true, selector: "button" }));
+    click("Back");
+    await next();
+    await waitFor(() => expectCurrency("CAD", "EUR"));
+  });
+
+  it("clears pending confirmation when SELL leaves for Deposit and Stock", async () => {
+    quote
+      .mockReturnValueOnce(pendingQuote().promise)
+      .mockResolvedValueOnce({ currency: "USD" })
+      .mockResolvedValueOnce({ currency: "EUR" });
+    render(optionForm(ActivityType.SELL));
+    await openOption();
+    click("Back");
+    fireEvent.click(screen.getByLabelText("Deposit", { selector: "input" }));
+    await next();
+    click("Back");
+    fireEvent.click(screen.getByLabelText("Sell", { selector: "input" }));
+    await next();
+    await waitFor(() => expectCurrency("CAD", "USD"));
+
+    click("Select option contract");
+    click("Stock");
+    click("Option");
+    await waitFor(() => expectCurrency("CAD", "EUR"));
+  });
+
+  it("keeps a typed mobile premium through Stock and releases it on reset", async () => {
+    const user = userEvent.setup({ skipHover: true });
+    const put = pendingQuote();
+    quote
+      .mockResolvedValueOnce({ price: 21 })
+      .mockResolvedValueOnce(null)
+      .mockReturnValueOnce(put.promise)
+      .mockResolvedValue({ price: 42 });
+    const view = render(optionForm(ActivityType.BUY, true, true));
+    await openOption(true);
+    await waitFor(() => expect(premium()).toHaveValue("21"));
+    click("Stock");
+    const stockPrice = screen.getByLabelText("Price");
+    await user.clear(stockPrice);
+    await user.type(stockPrice, "9");
+    click("Option");
+    click("Put");
+    await waitFor(() => expect(quote).toHaveBeenCalledTimes(3));
+    expect(premium()).toHaveValue("9");
+    await user.clear(premium());
+    await act(async () => put.resolve({ price: 30 }));
+    expect(premium()).toHaveValue("");
+
+    view.rerender(optionForm(ActivityType.BUY, false, true));
+    view.rerender(optionForm(ActivityType.BUY, true, true));
+    await openOption(true);
+    await waitFor(() => expect(premium()).toHaveValue("42"));
+  });
+
+  it("keeps a new pending listing after a completed mobile currency response", async () => {
+    quote
+      .mockResolvedValueOnce({ currency: "CAD" })
+      .mockResolvedValueOnce({ currency: "USD" })
+      .mockReturnValueOnce(pendingQuote().promise)
+      .mockResolvedValueOnce({ currency: "EUR" });
+    render(optionForm());
+    await openOption();
+    click("Put");
+    await waitFor(() => expectCurrency("USD", "USD"));
+    await act(async () => click("Select option contract"));
+    click("Back");
+    await next();
+    await waitFor(() => expectCurrency("EUR", "EUR"));
+  });
+
+  it("clears option refs when keeping the stored type after a change", async () => {
+    const user = userEvent.setup({ skipHover: true });
+    const first = pendingQuote();
+    const fresh = pendingQuote();
+    quote.mockReturnValueOnce(first.promise).mockReturnValueOnce(fresh.promise);
+    render(
+      <MobileActivityForm
+        accounts={accounts}
+        open
+        activity={{
+          ...activity(ActivityType.BUY),
+          currency: "CAD",
+          instrumentType: InstrumentType.OPTION,
+          assetSymbol: "MSFT280121C00200000",
+          assetId: "MSFT280121C00200000",
+          assetQuoteCcy: "CAD",
+          exchangeMic: "XNAS",
+          unitPrice: null,
+        }}
+        allowedTypes={["BUY", "FEE"]}
+      />,
+    );
+    await waitFor(() => expect(quote).toHaveBeenCalledOnce());
+    await act(async () => first.resolve({ price: 21 }));
+    expect(premium()).toHaveValue("21");
+    fireEvent.change(premium(), { target: { value: "9" } });
+    click("Select option contract");
+
+    await user.click(screen.getByLabelText("Activity Type"));
+    await user.click(await screen.findByRole("option", { name: "Fee" }));
+    await waitFor(() =>
+      expect(
+        screen.queryByTestId("sheet-form") ?? screen.queryByRole("button", { name: "Discard" }),
+      ).not.toBeNull(),
+    );
+    const discard = screen.queryByRole("button", { name: "Discard" });
+    if (discard) await user.click(discard);
+    await screen.findByTestId("sheet-form");
+    click("Keep type");
+    await waitFor(() => expect(quote).toHaveBeenCalledTimes(2));
+    await act(async () => fresh.resolve({ currency: "EUR", price: 42 }));
+    await waitFor(() =>
+      expect({
+        price: premium().value,
+        currency: currency().textContent,
+        quote: currency().dataset.quoteCurrency,
+      }).toEqual({ price: "42", currency: "CAD", quote: "EUR" }),
+    );
+  });
+});
 
 describe("MobileActivityForm reclassification", () => {
   it("keeps provider-only types out of the ordinary creation picker", () => {

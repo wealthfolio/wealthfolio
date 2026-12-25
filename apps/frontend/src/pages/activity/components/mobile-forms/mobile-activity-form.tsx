@@ -32,7 +32,7 @@ import { generateId } from "@/lib/id";
 import { currentMinute, normalizeCurrency } from "@/lib/utils";
 import type { ActivityCreate, ActivityDetails, ActivityUpdate } from "@/lib/types";
 import { zodResolver } from "@hookform/resolvers/zod";
-import { useMemo, useRef, useState } from "react";
+import { useCallback, useMemo, useRef, useState } from "react";
 import { useForm, type Resolver, type SubmitHandler } from "react-hook-form";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
@@ -51,6 +51,10 @@ import {
 } from "../cash-activity-reclassification";
 import { showValidationToast, type AccountSelectOption } from "../forms/fields";
 import { createActivitySchemas, type NewActivityFormValues } from "../forms/schemas";
+import type {
+  OptionCurrencyConfirmation,
+  OptionPremiumState,
+} from "../forms/fields/option-contract-fields";
 import type { IncomeAmountTypedLast } from "../forms/use-income-amounts";
 import { calculateIncomeReceivedAmount } from "@/lib/activity-final-amount";
 import { chargeLineDefaults, chargeLinesMetadata } from "@/lib/activity-charges";
@@ -384,6 +388,10 @@ export function MobileActivityForm({
   // Which cash income amount (before tax or received) the user typed last;
   // owned here for the same reason.
   const incomeAmountTypedLast = useRef<IncomeAmountTypedLast>("gross");
+  const premiumMarker = useRef<OptionPremiumState>(undefined);
+  const optionCurrencyConfirmation = useRef<OptionCurrencyConfirmation>({
+    needsConfirmation: false,
+  });
   const {
     addActivityMutation,
     updateActivityMutation,
@@ -516,7 +524,15 @@ export function MobileActivityForm({
     resolver: zodResolver(schema) as Resolver<NewActivityFormValues>,
     defaultValues: defaultValues as any,
   });
-  const { reset } = form;
+  const { reset: resetForm } = form;
+  const reset = useCallback(
+    (values: typeof defaultValues) => {
+      premiumMarker.current = undefined;
+      optionCurrencyConfirmation.current = { needsConfirmation: false };
+      resetForm(values);
+    },
+    [resetForm],
+  );
   const storedAmountIsCustom = useMemo(() => hasStoredCustomTradeAmount(activity), [activity]);
 
   useEffectOnChange(() => {
@@ -543,6 +559,14 @@ export function MobileActivityForm({
   // an attested custom trade total. Only on a switch: a phone screen shown
   // again replays its effects, which would drop a total typed after the switch.
   useEffectOnChange(() => {
+    if (!TRADE_ACTIVITY_TYPES.includes(watchedActivityType ?? "")) {
+      optionCurrencyConfirmation.current = { needsConfirmation: false };
+      const marker = premiumMarker.current;
+      if (marker && marker !== "edited") {
+        premiumMarker.current = undefined;
+        form.setValue("unitPrice", undefined, { shouldDirty: true });
+      }
+    }
     if (form.getFieldState("activityType").isDirty) {
       amountWasEdited.current = false;
       const categories = mobileChargeLineCategories(watchedActivityType);
@@ -576,7 +600,7 @@ export function MobileActivityForm({
   const [confirmsTypeOnlyChange, setConfirmsTypeOnlyChange] = useState(false);
   const closeSheet = () => {
     setCurrentStep(shouldStartOnDetails ? 2 : 1);
-    form.reset(defaultValues);
+    reset(defaultValues);
     onClose?.();
   };
   const handleOpenChange = (isOpen: boolean, details?: { reason: string; cancel: () => void }) => {
@@ -607,7 +631,7 @@ export function MobileActivityForm({
 
   // The sheet form starts from the saved row, so what was typed here would be lost.
   const openTypeChange = (type: PickerActivityType) => {
-    form.reset(defaultValues);
+    reset(defaultValues);
     amountWasEdited.current = storedAmountIsCustom;
     incomeAmountTypedLast.current = "gross";
     setTypeChange({ activityId: activity?.id, type });
@@ -812,7 +836,7 @@ export function MobileActivityForm({
             transferMode: "cash",
           });
 
-          form.reset(defaultValues);
+          reset(defaultValues);
           setCurrentStep(initialStep);
           return;
         }
@@ -898,7 +922,7 @@ export function MobileActivityForm({
             updates: [transferOutActivity, transferInActivity],
           });
 
-          form.reset(defaultValues);
+          reset(defaultValues);
           setCurrentStep(initialStep);
           return;
         }
@@ -930,7 +954,7 @@ export function MobileActivityForm({
           creates: [transferOutActivity, transferInActivity],
         });
 
-        form.reset(defaultValues);
+        reset(defaultValues);
         setCurrentStep(initialStep);
         return;
       }
@@ -1031,7 +1055,7 @@ export function MobileActivityForm({
       }
 
       // Reset form and step after successful submission
-      form.reset(defaultValues);
+      reset(defaultValues);
       setCurrentStep(initialStep);
     } catch (error) {
       if (isActivityEditCancelled(error)) return;
@@ -1057,6 +1081,9 @@ export function MobileActivityForm({
   };
 
   const handleBack = () => {
+    if (optionCurrencyConfirmation.current.confirmed) {
+      optionCurrencyConfirmation.current = { needsConfirmation: false };
+    }
     setCurrentStep((prev) => Math.max(prev - 1, 1));
   };
 
@@ -1229,6 +1256,8 @@ export function MobileActivityForm({
                     needsTypeSelection={needsTypeSelection}
                     amountWasEdited={amountWasEdited}
                     incomeAmountTypedLast={incomeAmountTypedLast}
+                    premiumMarker={premiumMarker}
+                    optionCurrencyConfirmation={optionCurrencyConfirmation}
                     onSelectConversion={() => setRecordsConversion(true)}
                     typeField={
                       canChangeType && activity && storedType ? (
