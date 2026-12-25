@@ -18,6 +18,7 @@ import { useTranslation } from "react-i18next";
 import { Link, useLocation } from "react-router-dom";
 import { type NavLink, type NavigationProps, isPathActive } from "./app-navigation";
 import { ConnectNavItem } from "./connect-nav-item";
+import { useRemoteMode } from "@/features/remote-mode/remote-mode-context";
 import { resolveNavigationIcon } from "./navigation-icons";
 
 interface AppSidebarProps {
@@ -30,6 +31,8 @@ export function AppSidebar({ navigation }: AppSidebarProps) {
   const { t } = useTranslation();
   const [collapsed, setCollapsed] = useState(true);
   const { logout, requiresAuth } = useAuth();
+  // In Remote Mode the device never signs in to Connect itself.
+  const { isRemoteMode } = useRemoteMode();
   const addonMenuItems = navigation?.addonMenuItems ?? navigation?.addons ?? [];
 
   return (
@@ -157,7 +160,7 @@ export function AppSidebar({ navigation }: AppSidebarProps) {
             </div>
 
             <div className="flex shrink-0 flex-col p-2">
-              <ConnectNavItem collapsed={collapsed} />
+              {!isRemoteMode && <ConnectNavItem collapsed={collapsed} />}
               {navigation?.secondary?.map((item) => (
                 <NavItem key={item.title} item={item} collapsed={collapsed} />
               ))}

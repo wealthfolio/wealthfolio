@@ -499,6 +499,7 @@ export {
   exportDatabaseBackup,
   getAppInfo,
   getDatabaseBackupDownloadUrl,
+  downloadDatabaseBackup,
   getPlatform,
   getSettings,
   installUpdate,

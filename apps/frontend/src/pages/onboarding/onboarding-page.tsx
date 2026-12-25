@@ -2,6 +2,7 @@ import { buttonVariants } from "@wealthfolio/ui";
 import { ExternalLink } from "@/components/external-link";
 import { StartupError } from "@/components/startup-error";
 import { StartupScreen } from "@/components/startup-screen";
+import { useRemoteMode } from "@/features/remote-mode/remote-mode-context";
 import { usePlatform } from "@/hooks/use-platform";
 import { useSettings } from "@/hooks/use-settings";
 import { useConnectUrl } from "@/features/wealthfolio-connect/hooks/use-connect-url";
@@ -33,13 +34,17 @@ const OnboardingPage = () => {
     refetch: refetchSettings,
   } = useSettings();
   const { isMobile } = usePlatform();
+  const { isRemoteMode } = useRemoteMode();
   const { updateSettings } = useSettingsContext();
   const [currentStep, setCurrentStep] = useState(1);
   const [isStepValid, setIsStepValid] = useState(true);
   const settingsStepRef = useRef<OnboardingStep2Handle>(null);
   const appearanceStepRef = useRef<OnboardingAppearanceHandle>(null);
   const pageRef = useRef<HTMLDivElement>(null);
-  const maxSteps = isMobile ? MOBILE_MAX_STEPS : DESKTOP_MAX_STEPS;
+  // In Remote Mode the Connect pitch step is skipped: Connect is not
+  // available against a remote server, so there is nothing to subscribe to.
+  // (Mobile already has 3 steps; desktop drops from 4 to 3.)
+  const maxSteps = isMobile || isRemoteMode ? MOBILE_MAX_STEPS : DESKTOP_MAX_STEPS;
   const completionRoute = isMobile ? "/settings" : "/settings/accounts";
   const isFinalStep = currentStep === maxSteps;
   const isAppearanceStep = currentStep === 3;
@@ -144,7 +149,7 @@ const OnboardingPage = () => {
                 onValidityChange={setIsStepValid}
               />
             )}
-            {!isMobile && currentStep === 4 && <OnboardingConnect />}
+            {!isMobile && !isRemoteMode && currentStep === 4 && <OnboardingConnect />}
           </motion.div>
         </AnimatePresence>
       </main>
@@ -167,7 +172,7 @@ const OnboardingPage = () => {
                 </Button>
               </div>
               <div className="order-1 flex flex-col gap-2 sm:order-2 sm:flex-row sm:gap-3">
-                {!isMobile && (
+                {!isMobile && !isRemoteMode && (
                   <ExternalLink
                     href={connectLink}
                     className={cn(buttonVariants({ variant: "outline" }), "order-2 sm:order-1")}

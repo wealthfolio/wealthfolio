@@ -1,5 +1,6 @@
 import { useTranslation } from "react-i18next";
 import { getAgentAccessStatus, isTauri, isWeb } from "@/adapters";
+import { getRemoteBaseUrl } from "../../../adapters/web/remote-base-url";
 import { usePlatform } from "@/hooks/use-platform";
 import { QueryKeys } from "@/lib/query-keys";
 import { useQuery } from "@tanstack/react-query";
@@ -59,9 +60,11 @@ function WebAgentAccess() {
   });
 
   // Full URL (origin + endpoint) for copy-paste configs; endpoint is relative.
+  // In Remote Mode the page runs in the Tauri shell, so the origin is the
+  // configured server, not the WebView origin.
   const serverUrl =
     status?.mcpEnabled && typeof window !== "undefined"
-      ? new URL(status.endpoint, window.location.origin).toString()
+      ? new URL(status.endpoint, getRemoteBaseUrl() ?? window.location.origin).toString()
       : undefined;
 
   return (
