@@ -1,3 +1,4 @@
+use super::holdings_service::is_expired_option;
 use crate::assets::{AssetKind, InstrumentType};
 use crate::errors::Result;
 use crate::fx::currency::{normalize_amount, normalize_currency_code};
@@ -317,7 +318,13 @@ impl HoldingsValuationService {
         // --- Handle Expired Options ---
         // Expired options are worth $0. Set market value to zero and realize the loss.
         let today = self.today_in_user_timezone();
-        if is_expired_option(holding.metadata.as_ref(), today) {
+        let (is_option, symbol) = holding.instrument.as_ref().map_or((false, ""), |i| {
+            (
+                i.instrument_type == Some(InstrumentType::Option),
+                i.symbol.as_str(),
+            )
+        });
+        if is_expired_option(is_option, holding.metadata.as_ref(), &[symbol], today) {
             debug!(
                 "{}: Option expired. Setting market value to zero.",
                 context_msg
@@ -788,14 +795,4 @@ impl HoldingsValuationService {
 
         Ok(())
     }
-}
-
-/// Returns true if the holding metadata indicates an option contract that has expired.
-fn is_expired_option(metadata: Option<&serde_json::Value>, today: NaiveDate) -> bool {
-    let spec = metadata
-        .and_then(|m| m.get("option"))
-        .and_then(|o| o.get("expiration"))
-        .and_then(|v| v.as_str())
-        .and_then(|s| NaiveDate::parse_from_str(s, "%Y-%m-%d").ok());
-    matches!(spec, Some(exp) if exp < today)
 }

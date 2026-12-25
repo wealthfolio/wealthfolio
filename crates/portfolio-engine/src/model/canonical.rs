@@ -115,6 +115,10 @@ pub struct AssetFacts {
     /// Whether the asset is an option contract, as its instrument type says.
     #[serde(default)]
     pub instrument: InstrumentClass,
+    /// An option contract's last day; a week after it a position still held is
+    /// worth nothing.
+    #[serde(default)]
+    pub option_expiration: Option<chrono::NaiveDate>,
 }
 
 impl AssetFacts {
@@ -129,6 +133,7 @@ impl AssetFacts {
             allows_negative_lots: false,
             requires_explicit_short_intent: false,
             instrument: InstrumentClass::Untyped,
+            option_expiration: None,
         }
     }
 }
@@ -193,7 +198,7 @@ impl ActivityKind {
     }
 }
 
-/// The 14 canonical subtypes (broker aliases collapse onto these).
+/// The 15 canonical subtypes (broker aliases collapse onto these).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "SCREAMING_SNAKE_CASE")]
 pub enum Subtype {
@@ -205,6 +210,9 @@ pub enum Subtype {
     Refund,
     Reimbursement,
     OptionExpiry,
+    /// On an ADJUSTMENT: a contract exercised or assigned. Without cash it
+    /// closes the contract as an expiry does; the shares are their own trade.
+    OptionExercise,
     PositionOpen,
     PositionClose,
     /// Capital paid back, not income: on a DIVIDEND or an ADJUSTMENT, lowers
