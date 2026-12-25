@@ -21,6 +21,7 @@ import {
 import { Icons } from "@wealthfolio/ui/components/ui/icons";
 
 import type { Account } from "@/lib/types";
+import { ArchiveAccountDialog } from "./archive-account-dialog";
 
 export interface AccountOperationsProps {
   account: Account;
@@ -44,11 +45,6 @@ export function AccountOperations({
   const handleDelete = () => {
     onDelete(account);
     setShowDeleteAlert(false);
-  };
-
-  const handleArchive = () => {
-    onArchive(account, true);
-    setShowArchiveAlert(false);
   };
 
   const handleRestore = () => {
@@ -115,24 +111,11 @@ export function AccountOperations({
         </AlertDialogContent>
       </AlertDialog>
 
-      {/* Archive Confirmation Dialog */}
-      <AlertDialog open={showArchiveAlert} onOpenChange={setShowArchiveAlert}>
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle className="flex items-center gap-2">
-              <Icons.AlertTriangle className="text-warning h-5 w-5" />
-              {t("settings:accounts.archive_title")}
-            </AlertDialogTitle>
-            <AlertDialogDescription>
-              {t("settings:accounts.archive_description")}
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel>{t("common:cancel")}</AlertDialogCancel>
-            <Button onClick={handleArchive}>{t("settings:accounts.operations_archive")}</Button>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+      <ArchiveAccountDialog
+        open={showArchiveAlert}
+        onOpenChange={setShowArchiveAlert}
+        onConfirm={() => onArchive(account, true)}
+      />
     </>
   );
 }

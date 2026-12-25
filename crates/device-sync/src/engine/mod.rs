@@ -2397,7 +2397,6 @@ mod tests {
         let accepted_ids = [
             "019cb093-06a8-7534-8677-546317b17957",
             "spending.enabled",
-            "spending.account_ids",
             "spending.excluded_category_ids",
             "custom_groups",
             "spending_categories",

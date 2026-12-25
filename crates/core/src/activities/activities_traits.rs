@@ -183,6 +183,7 @@ pub trait ActivityRepositoryTrait: Send + Sync {
         date_to: Option<NaiveDate>,
         instrument_type_filter: Option<Vec<String>>,
         activity_id_filter: Option<Vec<String>>,
+        asset_id_filter: Option<Vec<String>>,
     ) -> Result<ActivitySearchResponse>;
     #[allow(clippy::too_many_arguments)]
     fn search_activities_in_utc_range(
@@ -198,6 +199,7 @@ pub trait ActivityRepositoryTrait: Send + Sync {
         date_to_utc_exclusive: Option<DateTime<Utc>>,
         instrument_type_filter: Option<Vec<String>>,
         activity_id_filter: Option<Vec<String>>,
+        asset_id_filter: Option<Vec<String>>,
     ) -> Result<ActivitySearchResponse> {
         let date_from = date_from_utc.map(|dt| dt.date_naive());
         let date_to =
@@ -215,6 +217,7 @@ pub trait ActivityRepositoryTrait: Send + Sync {
             date_to,
             instrument_type_filter,
             activity_id_filter,
+            asset_id_filter,
         )
     }
     /// Every activity for a data export, newest first, within an exact UTC
@@ -458,6 +461,7 @@ pub trait ActivityServiceTrait: Send + Sync {
         date_to: Option<NaiveDate>,
         instrument_type_filter: Option<Vec<String>>,
         activity_id_filter: Option<Vec<String>>,
+        asset_id_filter: Option<Vec<String>>,
     ) -> Result<ActivitySearchResponse>;
     #[allow(clippy::too_many_arguments)]
     fn search_activities_in_utc_range(
@@ -473,6 +477,7 @@ pub trait ActivityServiceTrait: Send + Sync {
         date_to_utc_exclusive: Option<DateTime<Utc>>,
         instrument_type_filter: Option<Vec<String>>,
         activity_id_filter: Option<Vec<String>>,
+        asset_id_filter: Option<Vec<String>>,
     ) -> Result<ActivitySearchResponse> {
         let date_from = date_from_utc.map(|dt| dt.date_naive());
         let date_to =
@@ -490,6 +495,7 @@ pub trait ActivityServiceTrait: Send + Sync {
             date_to,
             instrument_type_filter,
             activity_id_filter,
+            asset_id_filter,
         )
     }
     /// Every activity for a data export, newest first, within an exact UTC

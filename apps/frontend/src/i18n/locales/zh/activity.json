@@ -263,7 +263,6 @@
   "table_currency": "货币",
   "table_comment": "备注",
   "table_actions": "操作",
-  "table_toggle_columns": "切换列",
   "table_no_activity": "未找到活动。",
   "datagrid_add": "添加",
   "datagrid_delete": "删除",
@@ -1043,8 +1042,8 @@
       "failedToDelete": "删除导入模板失败。"
     },
     "importer": {
-      "mismatchTitle": "此文件不是 {{name}} 导出文件",
-      "mismatchDescription": "所选格式只读取该导出文件。请选择其他格式，或重新上传导出文件。",
+      "mismatchTitle": "{{name}} 导入器无法读取此文件",
+      "mismatchDescription": "它只读取已支持的 {{name}} 导出文件。请选择其他格式以自行映射列，或上传其他导出文件。",
       "offerTitle": "这看起来是 {{name}} 导出文件",
       "offerDescription": "无需映射列：内置导入器会为您读取此文件。",
       "offerAction": "使用 {{name}} 导入器",

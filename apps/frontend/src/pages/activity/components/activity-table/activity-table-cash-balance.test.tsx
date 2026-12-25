@@ -59,7 +59,10 @@ vi.mock("@tanstack/react-virtual", () => ({
   observeElementOffset: vi.fn(),
 }));
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  localStorage.clear();
+});
 
 function row(
   id: string,
@@ -184,6 +187,92 @@ describe("activity lists' cash balances", () => {
 
     expect(screen.getByText("$954.90")).toBeInTheDocument();
     expect(screen.queryByText("$3,501.35")).toBeNull();
+  });
+});
+
+const headerNames = () =>
+  screen
+    .getAllByRole("columnheader")
+    .map((header) => header.textContent)
+    .filter(Boolean);
+
+describe("activity table columns", () => {
+  const openPanel = async () => {
+    fireEvent.click(screen.getByRole("button", { name: "Columns" }));
+    return screen.findByRole("dialog", { name: "Columns" });
+  };
+  const defaults = [
+    "Symbol",
+    "Date",
+    "Type",
+    "Quantity",
+    "Price/Amount",
+    "Fee",
+    "Tax",
+    "Total",
+    "Account",
+  ];
+
+  it("moves columns behind Symbol, remembers the order and resets it", async () => {
+    const { unmount } = renderTable(brokerageDays());
+    expect(headerNames()).toEqual(defaults);
+
+    let panel = await openPanel();
+    expect(within(panel).queryByRole("checkbox", { name: "Symbol" })).toBeNull();
+    // Date and Type can move, but always show.
+    expect(within(panel).getByRole("checkbox", { name: "Type" })).toHaveAttribute(
+      "aria-disabled",
+      "true",
+    );
+    fireEvent.click(within(panel).getByRole("button", { name: "Move Type up" }));
+    // The panel stays open for the next move.
+    fireEvent.click(within(panel).getByRole("button", { name: "Move Account up" }));
+    const moved = [
+      "Symbol",
+      "Type",
+      "Date",
+      "Quantity",
+      "Price/Amount",
+      "Fee",
+      "Tax",
+      "Account",
+      "Total",
+    ];
+    expect(headerNames()).toEqual(moved);
+
+    unmount();
+    renderTable(brokerageDays());
+    expect(headerNames()).toEqual(moved);
+
+    panel = await openPanel();
+    fireEvent.click(within(panel).getByRole("button", { name: "Reset column order" }));
+    expect(headerNames()).toEqual(defaults);
+  });
+
+  it("ends a day's cash under Total where Total was moved to", () => {
+    localStorage.setItem(
+      "activity-table-column-order",
+      JSON.stringify(["assetSymbol", "date", "activityType", "quantity", "value"]),
+    );
+    renderTable(brokerageDays(), { groupByDay: true });
+
+    const [, firstDay] = screen.getAllByRole("row");
+    const cells = within(firstDay).getAllByRole<HTMLTableCellElement>("cell");
+    expect(cells[1]).toHaveTextContent("$15,480.19");
+    expect(cells[0].colSpan + cells[1].colSpan - 1).toBe(headerNames().indexOf("Total"));
+  });
+
+  it("puts a day's cash at the end of the row when Total is too far forward to fit it", () => {
+    localStorage.setItem(
+      "activity-table-column-order",
+      JSON.stringify(["assetSymbol", "date", "value", "activityType"]),
+    );
+    renderTable(brokerageDays(), { groupByDay: true });
+
+    const [, firstDay] = screen.getAllByRole("row");
+    const cells = within(firstDay).getAllByRole("cell");
+    expect(cells).toHaveLength(1);
+    expect(cells[0]).toHaveTextContent("$15,480.19");
   });
 });
 

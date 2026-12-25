@@ -3,8 +3,9 @@
 #[cfg(test)]
 mod tests {
     use crate::accounts::{
-        normalize_account_number, Account, AccountAccountingSettings, AccountUpdate, NewAccount,
-        TrackingMode, ACCOUNT_NUMBER_MAX_CHARS,
+        account_in_aggregate_scope, account_types, meta_with_spending_choice,
+        normalize_account_number, Account, AccountAccountingSettings, AccountPurpose,
+        AccountUpdate, NewAccount, TrackingMode, ACCOUNT_NUMBER_MAX_CHARS,
     };
     use chrono::NaiveDateTime;
 
@@ -72,6 +73,63 @@ mod tests {
     fn test_account_is_archived_default() {
         let account = Account::default();
         assert!(!account.is_archived);
+    }
+
+    #[test]
+    fn cash_accounts_and_cards_are_in_spending_until_left_out() {
+        let included = |account_type: &str, meta: Option<&str>| {
+            Account {
+                account_type: account_type.to_string(),
+                meta: meta.map(str::to_string),
+                ..Account::default()
+            }
+            .is_included_in_spending()
+        };
+        for account_type in ["CASH", "CREDIT_CARD"] {
+            for meta in [
+                None,
+                Some(""),
+                Some("not json"),
+                Some(r#"{"includeIn":{}}"#),
+            ] {
+                assert!(included(account_type, meta), "{account_type} {meta:?}");
+            }
+            assert!(!included(
+                account_type,
+                Some(r#"{"includeIn":{"spending":false}}"#)
+            ));
+        }
+        assert!(!included("SECURITIES", None));
+        assert!(!included(
+            "SECURITIES",
+            Some(r#"{"includeIn":{"spending":true}}"#)
+        ));
+    }
+
+    #[test]
+    fn storing_the_spending_choice_keeps_the_other_meta() {
+        let stored = |meta: Option<&str>, included: bool| {
+            serde_json::from_str::<serde_json::Value>(&meta_with_spending_choice(meta, included))
+                .unwrap()
+        };
+        assert_eq!(
+            stored(
+                Some(
+                    r#"{"allocation":{"cashCategoryId":"EQUITY"},"includeIn":{"netWorth":false}}"#
+                ),
+                false
+            ),
+            serde_json::json!({
+                "allocation": {"cashCategoryId": "EQUITY"},
+                "includeIn": {"netWorth": false, "spending": false}
+            })
+        );
+        for unreadable in [None, Some(""), Some("not json"), Some("[1]")] {
+            assert_eq!(
+                stored(unreadable, true),
+                serde_json::json!({"includeIn": {"spending": true}})
+            );
+        }
     }
 
     #[test]
@@ -195,6 +253,79 @@ mod tests {
             assert_eq!(settings.cost_basis_method.as_str(), code);
             settings.ensure_supported_for_calculation().expect(code);
         }
+    }
+
+    fn account_with_meta(meta: Option<&str>) -> Account {
+        Account {
+            meta: meta.map(String::from),
+            ..Account::default()
+        }
+    }
+
+    /// The purposes whose "All accounts" totals count an account with this meta.
+    fn counted_in(meta: Option<&str>) -> Vec<AccountPurpose> {
+        let account = Account {
+            account_type: account_types::CASH.to_string(),
+            ..account_with_meta(meta)
+        };
+        [
+            AccountPurpose::Performance,
+            AccountPurpose::Holdings,
+            AccountPurpose::Income,
+            AccountPurpose::NetWorth,
+            AccountPurpose::Spending,
+            AccountPurpose::GoalFunding,
+            AccountPurpose::ContributionLimits,
+        ]
+        .into_iter()
+        .filter(|purpose| account_in_aggregate_scope(&account, *purpose))
+        .collect()
+    }
+
+    #[test]
+    fn an_account_counts_everywhere_without_a_stored_choice() {
+        for meta in [
+            None,
+            Some(""),
+            Some("not json"),
+            Some(r#"{"allocation":{"cashCategoryId":"EQUITY"}}"#),
+            Some(r#"{"includeIn":{}}"#),
+            Some(r#"{"includeIn":{"netWorth":"no"}}"#),
+        ] {
+            assert_eq!(counted_in(meta).len(), 7, "meta: {meta:?}");
+        }
+    }
+
+    #[test]
+    fn each_include_in_choice_changes_only_its_own_tab() {
+        use AccountPurpose::*;
+
+        assert_eq!(
+            counted_in(Some(r#"{"includeIn":{"investments":false}}"#)),
+            [NetWorth, Spending, GoalFunding, ContributionLimits]
+        );
+        assert_eq!(
+            counted_in(Some(r#"{"includeIn":{"netWorth":false}}"#)),
+            [
+                Performance,
+                Holdings,
+                Income,
+                Spending,
+                GoalFunding,
+                ContributionLimits
+            ]
+        );
+        assert_eq!(
+            counted_in(Some(r#"{"includeIn":{"spending":false}}"#)),
+            [
+                Performance,
+                Holdings,
+                Income,
+                NetWorth,
+                GoalFunding,
+                ContributionLimits
+            ]
+        );
     }
 
     #[test]

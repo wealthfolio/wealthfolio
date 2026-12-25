@@ -16,6 +16,7 @@ const OVERLAP: &str = include_str!("fixtures/activities-overlap.csv");
 const FX: &str = include_str!("fixtures/fx-conversions.csv");
 const EDGE_CASES: &str = include_str!("fixtures/edge-cases.csv");
 const CREDIT_CARD: &str = include_str!("fixtures/credit-card.csv");
+const CHEQUING: &str = include_str!("fixtures/chequing.csv");
 
 fn table(csv: &str) -> (Vec<String>, Vec<Vec<String>>) {
     let mut lines = csv.lines().filter(|line| !line.trim().is_empty());
@@ -63,7 +64,7 @@ fn export(rows: &[&str]) -> String {
 
 #[test]
 fn detects_the_activities_export_by_its_header() {
-    for fixture in [JANUARY, OVERLAP, FX, EDGE_CASES, CREDIT_CARD] {
+    for fixture in [JANUARY, OVERLAP, FX, EDGE_CASES, CREDIT_CARD, CHEQUING] {
         assert_eq!(detect(fixture), vec![ID]);
     }
     // Header case and surrounding spaces don't matter.
@@ -181,6 +182,179 @@ fn reads_a_card_row_against_its_type_by_its_sign() {
             source_row: 3,
             raw: "Cash advance".to_string()
         }]
+    );
+}
+
+#[test]
+fn reads_the_chequing_export() {
+    let result = interpret(CHEQUING);
+    let read: Vec<_> = result
+        .rows
+        .iter()
+        .map(|row| {
+            (
+                row.kind.clone().expect("a known type"),
+                row.subtype.as_deref(),
+                row.amount.as_deref().expect("an amount"),
+                row.description.as_deref().expect("a description"),
+            )
+        })
+        .collect();
+    assert_eq!(
+        read,
+        vec![
+            (ActivityKind::Interest, None, "4.25", "Interest"),
+            (
+                ActivityKind::TransferOut,
+                None,
+                "100.00",
+                "Internal Transfer"
+            ),
+            (
+                ActivityKind::TransferIn,
+                None,
+                "100.00",
+                "Internal Transfer"
+            ),
+            (
+                ActivityKind::TransferOut,
+                None,
+                "250.00",
+                "Credit Card Payment"
+            ),
+            (ActivityKind::Deposit, None, "1500.00", "Deposit"),
+            (ActivityKind::Deposit, None, "60.00", "Sam Sample"),
+            (ActivityKind::Withdrawal, None, "85.40", "Sample Hydro"),
+            (ActivityKind::Withdrawal, None, "20.00", "P 2 P Payment"),
+            (ActivityKind::Withdrawal, None, "12.75", "Spend"),
+            (
+                ActivityKind::Credit,
+                Some("REIMBURSEMENT"),
+                "12.75",
+                "Spend"
+            ),
+            (ActivityKind::Withdrawal, None, "43.00", "Corner ATM"),
+            (
+                ActivityKind::Credit,
+                Some("REIMBURSEMENT"),
+                "3.00",
+                "Reimbursement"
+            ),
+            (ActivityKind::Credit, Some("BONUS"), "1.10", "Reimbursement"),
+            (ActivityKind::Credit, Some("BONUS"), "25.00", "Promotion"),
+            (
+                ActivityKind::Withdrawal,
+                None,
+                "0.90",
+                "Parent Paid Interest"
+            ),
+        ]
+    );
+
+    let transfer = &result.rows[1];
+    assert_eq!(transfer.date, at(2026, 2, 2, 0, 0, 0));
+    assert_eq!(transfer.account.as_deref(), Some("10000001"));
+    assert_eq!(transfer.currency.as_deref(), Some("CAD"));
+    assert_eq!(transfer.comment.as_deref(), Some("Holiday fund"));
+    // Blank, not missing: the duplicate check needs it to find earlier imports.
+    assert_eq!(transfer.payee.as_deref(), Some(""));
+    assert_eq!(transfer.is_external, None);
+    // One file can hold several accounts.
+    assert_eq!(result.rows[2].account.as_deref(), Some("10000002"));
+    assert_eq!(result.rows[5].payee.as_deref(), Some("Sam Sample"));
+    // Nothing keeps the payee's email address.
+    assert!(!format!("{result:?}").contains("example.com"));
+
+    // Neither moved money: one never will, the other can still change.
+    assert_eq!(
+        result.diagnostics,
+        vec![
+            Diagnostic::Skipped {
+                source_row: 15,
+                reason: SkipReason::Cancelled
+            },
+            Diagnostic::Skipped {
+                source_row: 16,
+                reason: SkipReason::Pending
+            },
+        ]
+    );
+}
+
+#[test]
+fn reads_the_chequing_export_without_account_names_and_tags() {
+    let csv = "transaction_date,transaction_time,account_number,account_type,transaction_type,transaction_sub_type,status,payee,payee_email,amount,currency,notes\n\
+        2026-02-05,18:45:10,10000001,Chequing,Deposit,E Transfer,Completed,Sam Sample,sam@example.com,60.00,CAD,\n";
+    assert_eq!(detect(csv), vec![ID]);
+    let result = interpret(csv);
+    assert_eq!(kinds(&result), vec![Some(ActivityKind::Deposit)]);
+    assert_eq!(result.rows[0].account.as_deref(), Some("10000001"));
+}
+
+#[test]
+fn reads_the_direction_of_a_grouped_chequing_amount() {
+    let header = CHEQUING.lines().next().expect("header");
+    let (headers, mut rows) = table(&format!(
+        "{header}\n2026-03-04,00:00:00,10000001,Chequing,Chequing,Withdrawal,E Transfer,Completed,Sam Sample,,AMOUNT,CAD,,"
+    ));
+    // Set as a cell, since `table` splits on every comma.
+    for cell in rows[0].iter_mut().filter(|cell| *cell == "AMOUNT") {
+        *cell = "-1,000.00".to_string();
+    }
+    let result = WealthsimpleImporter.interpret(&StatementInput::Table(StatementTable {
+        headers: &headers,
+        rows: &rows,
+    }));
+    assert_eq!(kinds(&result), vec![Some(ActivityKind::Withdrawal)]);
+    assert_eq!(result.rows[0].amount.as_deref(), Some("1000.00"));
+}
+
+#[test]
+fn reads_the_direction_of_a_grouped_card_amount() {
+    let header = CREDIT_CARD.lines().next().expect("header");
+    let (headers, mut rows) = table(&format!(
+        "{header}\n2026-03-04,Wealthsimple credit card,Purchase,Completed,Corner Grocer,AMOUNT,CAD,,Groceries,"
+    ));
+    // Set as a cell, since `table` splits on every comma.
+    for cell in rows[0].iter_mut().filter(|cell| *cell == "AMOUNT") {
+        *cell = "-1,000.00".to_string();
+    }
+    let result = WealthsimpleImporter.interpret(&StatementInput::Table(StatementTable {
+        headers: &headers,
+        rows: &rows,
+    }));
+    assert_eq!(kinds(&result), vec![Some(ActivityKind::Withdrawal)]);
+    assert_eq!(result.rows[0].amount.as_deref(), Some("1000.00"));
+}
+
+#[test]
+fn keeps_a_chequing_row_it_cannot_type_in_review() {
+    let header = CHEQUING.lines().next().expect("header");
+    let result = interpret(
+        &[
+            header,
+            "2026-03-01,00:00:00,10000001,Chequing,Chequing,Interest,,Completed,,,-4.25,CAD,,",
+            "2026-03-02,00:00:00,10000001,Chequing,Chequing,Cheque,,Completed,,,-60.00,CAD,,",
+            "2026-03-03,00:00:00,10000001,Chequing,Chequing,Withdrawal,E Transfer,Completed,Sam Sample,,60.00,CAD,,",
+        ]
+        .join("\n"),
+    );
+    assert_eq!(
+        kinds(&result),
+        vec![None, None, Some(ActivityKind::Deposit)]
+    );
+    assert_eq!(
+        result.diagnostics,
+        vec![
+            Diagnostic::UnknownType {
+                source_row: 0,
+                raw: "Interest".to_string()
+            },
+            Diagnostic::UnknownType {
+                source_row: 1,
+                raw: "Cheque".to_string()
+            },
+        ]
     );
 }
 

@@ -11,10 +11,11 @@ import { useEffectOnChange } from "@/hooks/use-effect-on-change";
 import { localizeActivityTypeName } from "@/lib/activity-utils";
 import { ActivityType, ActivityTypeNames, INSTRUMENT_TYPE_OPTIONS } from "@/lib/constants";
 import type { ActivityStatusFilter } from "../hooks/use-activity-search";
+import type { SymbolFilterOption } from "../utils/symbol-filter";
 import { DateRangeFilter } from "@/features/spending/components/date-range-filter";
 import { Account, AccountScope, PortfolioWithAccounts } from "@/lib/types";
 import { cn } from "@/lib/utils";
-import { ScrollArea } from "@wealthfolio/ui";
+import { FacetedFilter, ScrollArea } from "@wealthfolio/ui";
 import { useMemo, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import type { DateRange } from "react-day-picker";
@@ -29,13 +30,16 @@ interface ActivityMobileFilterSheetProps {
   dateRange: DateRange | undefined;
   statusFilter: ActivityStatusFilter;
   selectedInstrumentTypes: string[];
-  /** An object rather than positional args — there are five filters now. */
+  symbolOptions: SymbolFilterOption[];
+  selectedAssetIds: string[];
+  /** An object rather than positional args — there are six filters now. */
   setFilters: (next: {
     activityTypes: ActivityType[];
     dateRange: DateRange | undefined;
     accountScope: AccountScope;
     statusFilter: ActivityStatusFilter;
     instrumentTypes: string[];
+    assetIds: string[];
   }) => void;
   hasActiveFilters: boolean;
   onResetFilters: () => void;
@@ -101,6 +105,8 @@ export const ActivityMobileFilterSheet = ({
   dateRange,
   statusFilter,
   selectedInstrumentTypes,
+  symbolOptions,
+  selectedAssetIds,
   setFilters,
   hasActiveFilters,
   onResetFilters,
@@ -114,6 +120,7 @@ export const ActivityMobileFilterSheet = ({
   const [localStatus, setLocalStatus] = useState<ActivityStatusFilter>(statusFilter);
   const [localInstrumentTypes, setLocalInstrumentTypes] =
     useState<string[]>(selectedInstrumentTypes);
+  const [localAssetIds, setLocalAssetIds] = useState<string[]>(selectedAssetIds);
 
   const localAccountIds = useMemo(
     () => accountIdsForScope(localAccountScope, portfolios),
@@ -128,8 +135,17 @@ export const ActivityMobileFilterSheet = ({
       setLocalDateRange(dateRange);
       setLocalStatus(statusFilter);
       setLocalInstrumentTypes(selectedInstrumentTypes);
+      setLocalAssetIds(selectedAssetIds);
     }
-  }, [open, accountScope, selectedActivityTypes, dateRange, statusFilter, selectedInstrumentTypes]);
+  }, [
+    open,
+    accountScope,
+    selectedActivityTypes,
+    dateRange,
+    statusFilter,
+    selectedInstrumentTypes,
+    selectedAssetIds,
+  ]);
 
   const handleApply = () => {
     setFilters({
@@ -138,6 +154,7 @@ export const ActivityMobileFilterSheet = ({
       accountScope: localAccountScope,
       statusFilter: localStatus,
       instrumentTypes: localInstrumentTypes,
+      assetIds: localAssetIds,
     });
     onOpenChange(false);
   };
@@ -244,6 +261,19 @@ export const ActivityMobileFilterSheet = ({
                     </FilterOptionRow>
                   ))}
               </ul>
+            </div>
+
+            {/* Symbol Filter Section — a searchable menu, since a portfolio can
+                hold far more symbols than fit in the sheet. */}
+            <div>
+              <h4 className="mb-3 font-medium">{t("activity:activity_symbol")}</h4>
+              <FacetedFilter
+                title={t("activity:activity_symbol")}
+                contentClassName="w-72"
+                options={symbolOptions}
+                selectedValues={new Set(localAssetIds)}
+                onFilterChange={(values: Set<string>) => setLocalAssetIds(Array.from(values))}
+              />
             </div>
 
             {/* Instrument Type Filter Section */}

@@ -1,8 +1,8 @@
 import { createInstance, type TFunction } from "i18next";
+import type { ListDisplayOption } from "@/components/view-menu";
 import zhCommon from "@/i18n/locales/zh/common.json";
 import zhCommonTaxonomies from "@/i18n/locales/zh/taxonomies.json";
 import type { TaxonomyCategory } from "@/lib/types";
-import type { TransactionsDisplayOption } from "./transactions-display-menu";
 import type { FilterOption } from "./transactions-filter-bar";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@/test/render";
 import { ActivityStatus, ActivityType } from "@/lib/constants";
@@ -113,7 +113,7 @@ const mocks = vi.hoisted(() => {
           endControl?: React.ReactNode;
           singleAccount?: boolean;
           onStatusFilterChange: (next: "all" | "needs_review") => void;
-          displayOptions: TransactionsDisplayOption[];
+          displayOptions: ListDisplayOption[];
           selectedNet: { byCurrency: unknown[] };
           dateRange: DateRange | undefined;
           onDateRangeChange: (next: DateRange | undefined) => void;
@@ -1137,9 +1137,9 @@ describe("SpendingTransactionsTab display options", () => {
   it("turns the bank description off from the list header, and remembers it", async () => {
     const user = userEvent.setup();
     render(<SpendingTransactionsTab />);
-    await user.click(screen.getByRole("button", { name: "holdings:display_options" }));
+    await user.click(screen.getByRole("button", { name: "ui:dataTable.columns" }));
     await user.click(
-      await screen.findByRole("menuitemcheckbox", { name: "spending:txTab.bankDescription" }),
+      await screen.findByRole("checkbox", { name: "spending:txTab.bankDescription" }),
     );
     expect(shown()).toEqual([["spending:txTab.bankDescription", false]]);
     expect(screen.getByTestId("row-out-1")).toHaveAttribute("data-bank", "false");
@@ -1148,6 +1148,47 @@ describe("SpendingTransactionsTab display options", () => {
     render(<SpendingTransactionsTab />);
     expect(shown()).toEqual([["spending:txTab.bankDescription", false]]);
     expect(screen.getByTestId("row-out-1")).toHaveAttribute("data-bank", "false");
+  });
+
+  it("moves and hides columns from the list header, and remembers both", async () => {
+    const user = userEvent.setup();
+    const heads = () =>
+      screen
+        .getAllByRole("columnheader")
+        .map((head) => head.textContent)
+        .filter(Boolean);
+    const [time, name, category, amount] = [
+      "spending:txTab.time",
+      "spending:txTab.nameNotes",
+      "spending:filters.category",
+      "common:amount",
+    ];
+    // Saved before the panel existed: every column shows.
+    localStorage.setItem(
+      "spending-list-display",
+      JSON.stringify({ bankDescription: true, account: true, balance: true }),
+    );
+    render(<SpendingTransactionsTab />);
+    expect(heads()).toEqual([time, name, category, amount]);
+
+    await user.click(screen.getByRole("button", { name: "ui:dataTable.columns" }));
+    // Name and amount can move, but always show.
+    for (const label of [name, amount]) {
+      expect(await screen.findByRole("checkbox", { name: label })).toHaveAttribute(
+        "aria-disabled",
+        "true",
+      );
+    }
+    await user.click(screen.getAllByRole("button", { name: "ui:dataTable.moveColumnDown" })[0]);
+    expect(heads()).toEqual([name, time, category, amount]);
+    await user.click(screen.getByRole("checkbox", { name: category }));
+    expect(heads()).toEqual([name, time, amount]);
+    // Hiding a column leaves what the rows show as it was.
+    expect(screen.getByTestId("row-out-1")).toHaveAttribute("data-bank", "true");
+
+    cleanup();
+    render(<SpendingTransactionsTab />);
+    expect(heads()).toEqual([name, time, amount]);
   });
 
   it("offers the account only when the list spans several", () => {
