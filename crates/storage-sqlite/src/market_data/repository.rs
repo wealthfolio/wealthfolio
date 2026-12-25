@@ -1911,20 +1911,24 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn scheduled_sync_leaves_out_what_a_manual_refresh_fetches() {
+    async fn scheduled_sync_fetches_only_what_is_due() {
         use wealthfolio_core::quotes::{
-            AssetSkipReason, QuoteSyncServiceTrait, ScheduledPass, SyncMode,
+            AssetSkipReason, QuoteSyncServiceTrait, ScheduledPass, SyncMode, SyncStateStore,
         };
 
         let day = |y, m, d| NaiveDate::from_ymd_opt(y, m, d).unwrap();
         let provider = Arc::new(DailyProvider::default());
-        let (_repo, _states, sync, _temp) = sync_for_held_assets(
+        let (repo, states, sync, _temp) = sync_for_held_assets(
             std::slice::from_ref(&provider),
-            &["AAPL".to_string()],
+            &["BTC".to_string()],
             day(2023, 3, 1),
             day(2023, 1, 1),
         )
         .await;
+        // Crypto is open whenever this test runs.
+        diesel::sql_query("UPDATE assets SET instrument_type='CRYPTO'")
+            .execute(&mut get_connection(&repo.pool).unwrap())
+            .unwrap();
         let requests = || provider.requests.lock().unwrap().len();
 
         // Never synced: hourly passes leave it to the full one.
@@ -1940,12 +1944,19 @@ mod tests {
             let result = sync.sync(SyncMode::Scheduled(pass), None).await.unwrap();
             assert_eq!(
                 result.skipped_reasons,
-                [("AAPL".to_string(), AssetSkipReason::NotDue)]
+                [("BTC".to_string(), AssetSkipReason::NotDue)]
             );
         }
         assert_eq!(requests(), 1);
         sync.sync(SyncMode::Incremental, None).await.unwrap();
         assert_eq!(requests(), 2);
+
+        // An hour later, the hourly pass fetches it.
+        let mut state = states.get_by_asset_id("BTC").unwrap().unwrap();
+        state.last_synced_at = Some(Utc::now() - chrono::Duration::hours(1));
+        states.upsert(&state).await.unwrap();
+        let result = sync.sync(hourly, None).await.unwrap();
+        assert_eq!((result.synced, requests()), (1, 3));
     }
 
     #[tokio::test]

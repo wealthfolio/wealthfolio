@@ -152,7 +152,10 @@ fn is_due(
             let has_final_price = !is_continuous
                 && quote_max.is_some_and(|day| day >= session_day)
                 && last_synced_at >= session_end + Duration::hours(FINAL_PRICE_DELAY_HOURS);
-            matches!(category, SyncCategory::NeedsBackfill) || !has_final_price
+            // A failed sync leaves the time of the last successful one in place.
+            state.error_count > 0
+                || matches!(category, SyncCategory::NeedsBackfill)
+                || !has_final_price
         }
         ScheduledPass::OpenMarkets => {
             let grace = Duration::minutes(time_utils::DEFAULT_MARKET_CLOSE_GRACE_MINUTES);
@@ -2328,17 +2331,23 @@ mod tests {
     }
 
     #[test]
-    fn missing_older_prices_are_loaded_even_when_the_latest_is_final() {
+    fn a_final_price_does_not_hide_missing_older_ones_or_a_failure() {
+        let full_pass = |state: &QuoteSyncState, category| {
+            is_due(
+                ScheduledPass::Full,
+                at("2026-12-13T18:00:00Z"),
+                &us_stock(),
+                Some(state),
+                &category,
+                Some("2026-12-11".parse().unwrap()),
+            )
+        };
         let mut state = QuoteSyncState::new("asset".into(), DATA_SOURCE_YAHOO.into());
         state.last_synced_at = Some(at("2026-12-12T03:00:00Z"));
-        assert!(is_due(
-            ScheduledPass::Full,
-            at("2026-12-13T18:00:00Z"),
-            &us_stock(),
-            Some(&state),
-            &SyncCategory::NeedsBackfill,
-            Some("2026-12-11".parse().unwrap()),
-        ));
+        assert!(!full_pass(&state, SyncCategory::Active));
+        assert!(full_pass(&state, SyncCategory::NeedsBackfill));
+        state.mark_sync_failed("offline".into());
+        assert!(full_pass(&state, SyncCategory::Active));
     }
 
     #[test]
