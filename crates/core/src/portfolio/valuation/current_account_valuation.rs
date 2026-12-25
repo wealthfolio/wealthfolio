@@ -535,9 +535,11 @@ where
             continue;
         };
         holdings_count += 1;
+        // Daily quotes are often stamped at noon UTC of their day, which can be
+        // later than now.
         valuation.source_data_as_of = latest_datetime(
             valuation.source_data_as_of,
-            Some(quote_pair.latest.timestamp),
+            Some(quote_pair.latest.timestamp.min(calculated_at)),
         );
 
         let (normalized_price, normalized_quote_currency) =
