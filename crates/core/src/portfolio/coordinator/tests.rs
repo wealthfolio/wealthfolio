@@ -1344,6 +1344,70 @@ impl crate::accounts::AccountServiceTrait for ScenarioAccounts {
     }
 }
 
+/// Crypto quotes are dated in UTC. In the evening of a time zone behind UTC,
+/// the newest one carries the next day, and the current total uses it.
+#[tokio::test]
+async fn the_current_total_follows_crypto_quotes_of_the_utc_day() {
+    use crate::assets::{AssetService, InstrumentType};
+    use crate::portfolio::valuation::CurrentAccountValuationService;
+    use chrono::TimeZone;
+
+    // Twenty units, quoted 130 on the day after the user's and 125 before. The
+    // hours count from the start of the user's day in UTC.
+    let cases = [
+        (InstrumentType::Crypto, 23, dec!(2500)),
+        (InstrumentType::Crypto, 25, dec!(2600)),
+        // A quote dated after the user's day is a future one for a stock.
+        (InstrumentType::Equity, 25, dec!(2500)),
+    ];
+    for (instrument_type, hours, value) in cases {
+        let mut facts = scenario("NOM-TRADE-01").facts();
+        facts.base_currency = "USD".to_string();
+        facts.accounts[0].currency = "USD".to_string();
+        facts.activities.retain(|a| !a.id.starts_with("sell"));
+        for asset in &mut facts.assets {
+            asset.instrument_type = Some(instrument_type.clone());
+        }
+        facts.quotes.sort_by_key(|quote| quote.timestamp);
+        let last_quote_day = facts.quotes.last().unwrap().timestamp.date_naive();
+        let today = last_quote_day.pred_opt().unwrap();
+        let account = facts.accounts[0].clone();
+        let ids = [account.id.clone()];
+        let h = harness(facts).await;
+        h.coordinator
+            .run_job(request(), &SilentObserver)
+            .await
+            .unwrap();
+
+        let fx = Arc::new(FxService::new(h.fx_repo.clone()));
+        fx.initialize().unwrap();
+        let accounts = ScenarioAccounts(vec![account]);
+        let snapshots = SnapshotService::new(
+            h.timezone.clone(),
+            h.account_repo.clone(),
+            h.snapshot_repo.clone(),
+            h.activity_repo.clone(),
+        );
+        let assets = AssetService::new(h.sources.assets.clone(), h.quote_service.clone()).unwrap();
+        let midnight = chrono::Utc.from_utc_datetime(&today.and_hms_opt(0, 0, 0).unwrap());
+        let now = midnight + chrono::Duration::hours(hours);
+        let current = CurrentAccountValuationService::new(
+            &accounts,
+            &snapshots,
+            &assets,
+            h.quote_service.clone(),
+            fx.as_ref(),
+        )
+        .get_current_valuation_for_scope_at("all", &ids, "USD", today, true, now)
+        .await
+        .unwrap();
+        assert_eq!(
+            current.summary.investment_market_value_base, value,
+            "{instrument_type:?} at {now}"
+        );
+    }
+}
+
 /// The engine takes a close of zero or less for a broken row, not a price. The
 /// current total and the holdings list read the same stored quotes, so they
 /// value the position as the latest day does.

@@ -96,7 +96,12 @@ impl<'a> CurrentAccountValuationService<'a> {
             self.latest_snapshots_with_positions(&account_ids, latest_snapshot_cutoff)?;
         let assets_by_id = self.load_assets_by_id(&snapshots).await?;
         let latest_quote_pairs = self
-            .load_latest_quotes(&snapshots, &assets_by_id, latest_snapshot_cutoff)
+            .load_latest_quotes(
+                &snapshots,
+                &assets_by_id,
+                latest_snapshot_cutoff,
+                calculated_at,
+            )
             .await?;
         let mut fx_cache = FxRateCache::new(self.fx_service);
 
@@ -153,39 +158,49 @@ impl<'a> CurrentAccountValuationService<'a> {
             .collect())
     }
 
+    /// Latest usable quote of each held asset. Crypto quotes are dated in UTC,
+    /// where the day starts before the user's in time zones behind UTC, so for
+    /// crypto the limit is the later of the user's day and the UTC day.
     async fn load_latest_quotes(
         &self,
         snapshots: &HashMap<String, AccountStateSnapshot>,
         assets_by_id: &HashMap<String, Asset>,
-        latest_snapshot_cutoff: NaiveDate,
+        user_day: NaiveDate,
+        now: DateTime<Utc>,
     ) -> Result<HashMap<String, LatestQuotePair>> {
-        let asset_ids = quoted_asset_ids(snapshots, assets_by_id);
-        if asset_ids.is_empty() {
-            return Ok(HashMap::new());
-        }
-
-        let mut quotes = self
-            .quote_service
-            .get_latest_quotes_as_of(&asset_ids, latest_snapshot_cutoff)?
+        let crypto_day = user_day.max(now.date_naive());
+        let (crypto, other): (Vec<String>, Vec<String>) = quoted_asset_ids(snapshots, assets_by_id)
             .into_iter()
-            .map(|(asset_id, latest)| {
-                (
-                    asset_id,
-                    LatestQuotePair {
-                        latest,
-                        previous: None,
-                    },
-                )
-            })
-            .collect();
-        replace_unusable_quotes(
-            &self.quote_service,
-            &asset_ids,
-            Some(latest_snapshot_cutoff),
-            &mut quotes,
-        )
-        .await?;
-        Ok(quotes)
+            .partition(|asset_id| {
+                assets_by_id
+                    .get(asset_id)
+                    .is_some_and(|asset| asset.instrument_type == Some(InstrumentType::Crypto))
+            });
+
+        let mut latest_quotes = HashMap::new();
+        for (asset_ids, last_day) in [(other, user_day), (crypto, crypto_day)] {
+            if asset_ids.is_empty() {
+                continue;
+            }
+            let mut quotes = self
+                .quote_service
+                .get_latest_quotes_as_of(&asset_ids, last_day)?
+                .into_iter()
+                .map(|(asset_id, latest)| {
+                    (
+                        asset_id,
+                        LatestQuotePair {
+                            latest,
+                            previous: None,
+                        },
+                    )
+                })
+                .collect();
+            replace_unusable_quotes(&self.quote_service, &asset_ids, Some(last_day), &mut quotes)
+                .await?;
+            latest_quotes.extend(quotes);
+        }
+        Ok(latest_quotes)
     }
 }
 
