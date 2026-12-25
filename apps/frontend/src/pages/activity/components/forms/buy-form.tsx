@@ -13,7 +13,7 @@ import { Checkbox } from "@wealthfolio/ui/components/ui/checkbox";
 import { Label } from "@wealthfolio/ui/components/ui/label";
 import { Icons } from "@wealthfolio/ui/components/ui/icons";
 import type { TFunction } from "i18next";
-import { useEffect, useMemo, useRef } from "react";
+import { useEffect, useId, useMemo, useRef } from "react";
 import { useForm, type Resolver } from "react-hook-form";
 import { ActivityFormProvider } from "./fields/activity-form-provider";
 import { useTranslation } from "react-i18next";
@@ -279,6 +279,8 @@ export function BuyForm({
   const { t } = useTranslation(["activity"]);
   const formatting = useNumberFormatting();
   const { data: settings } = useSettings();
+  // Several AI drafts can have a buy form open at once.
+  const cashDepositId = useId();
   const baseCurrency = settings?.baseCurrency;
 
   const schema = useMemo(() => createBuyFormSchema(t), [t]);
@@ -689,13 +691,13 @@ export function BuyForm({
           {allowCashDeposit && (
             <div className="flex items-start gap-3 rounded-md border p-3">
               <Checkbox
-                id="includeCashDeposit"
+                id={cashDepositId}
                 disabled={isLoading}
                 checked={watch("includeCashDeposit")}
                 onCheckedChange={(checked) => setValue("includeCashDeposit", !!checked)}
               />
               <div className="grid gap-1.5 leading-none">
-                <Label htmlFor="includeCashDeposit" className="text-sm font-medium">
+                <Label htmlFor={cashDepositId} className="text-sm font-medium">
                   {t("activity:form.include_cash_deposit")}
                 </Label>
                 <p className="text-muted-foreground text-xs">

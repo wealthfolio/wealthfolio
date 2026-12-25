@@ -501,6 +501,22 @@ describe("BuyForm", () => {
       });
     });
 
+    it("ticks the checkbox belonging to the clicked label when two forms are open", async () => {
+      const user = userEvent.setup();
+      render(
+        <>
+          <BuyForm accounts={mockAccounts} onSubmit={mockOnSubmit} />
+          <BuyForm accounts={mockAccounts} onSubmit={mockOnSubmit} />
+        </>,
+      );
+
+      await user.click(screen.getAllByText("Include cash deposit")[1]);
+
+      const [first, second] = screen.getAllByRole("checkbox", { name: "Include cash deposit" });
+      expect(first).not.toBeChecked();
+      expect(second).toBeChecked();
+    });
+
     it("offers the cash deposit option only for a new buy", () => {
       const { unmount } = render(<BuyForm accounts={mockAccounts} onSubmit={mockOnSubmit} />);
       expect(screen.getByLabelText("Include cash deposit")).toBeInTheDocument();
