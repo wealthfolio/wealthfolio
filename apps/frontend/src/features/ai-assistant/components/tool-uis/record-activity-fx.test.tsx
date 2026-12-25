@@ -40,6 +40,7 @@ import "./record-activity-tool-ui";
 describe.each(["FEE", "TAX"])("editing an AI %s draft", (activityType) => {
   beforeEach(() => {
     vi.clearAllMocks();
+    localStorage.clear();
     adapter.createActivity.mockResolvedValue({ id: "created-charge" });
   });
 
