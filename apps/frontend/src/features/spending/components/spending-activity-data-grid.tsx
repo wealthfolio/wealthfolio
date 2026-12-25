@@ -28,7 +28,6 @@ import {
   applyTransactionUpdate,
   createCurrencyResolver,
   partitionReviewRowsForApproval,
-  PINNED_COLUMNS,
   TRACKED_FIELDS,
   valuesAreEqual,
   withNewPairPartners,
@@ -36,6 +35,7 @@ import {
 import { isPendingReview } from "@/pages/activity/components/activity-data-grid/types";
 import { createSelectColumn } from "@/pages/activity/components/activity-data-grid/use-activity-columns";
 import { useActivityGridState } from "@/pages/activity/components/activity-data-grid/use-activity-grid-state";
+import { useGridColumnLayout } from "@/pages/activity/components/activity-data-grid/use-grid-column-layout";
 import {
   useSaveActivities,
   type ActivitySaveOutcome,
@@ -77,6 +77,7 @@ import { flattenTaxonomy } from "./quick-categorize-popover";
 import { TransactionRowActions } from "./transaction-row-actions";
 
 const COLUMN_VISIBILITY_KEY = "spending-datagrid-column-visibility";
+const COLUMN_ORDER_KEY = "spending-datagrid-column-order";
 
 interface PayeeCellProps {
   name: string;
@@ -225,6 +226,7 @@ export function SpendingActivityDataGrid({
   const queryClient = useQueryClient();
   const { settings } = useSettingsContext();
   const fallbackCurrency = settings?.baseCurrency ?? "USD";
+  const timezone = settings?.timezone;
 
   const accountById = useMemo(() => new Map(accounts.map((a) => [a.id, a])), [accounts]);
   const accountTypeOf = useCallback(
@@ -769,6 +771,7 @@ export function SpendingActivityDataGrid({
                 assetCurrencyLookup: NO_ASSET_CURRENCIES,
                 fallbackCurrency,
                 resolveTransactionCurrency,
+                timezone,
               }) as SpendingGridRow;
               changed = true;
             }
@@ -798,6 +801,7 @@ export function SpendingActivityDataGrid({
       rows,
       setRows,
       t,
+      timezone,
     ],
   );
 
@@ -833,6 +837,7 @@ export function SpendingActivityDataGrid({
     [markForDeletionBatch, rows],
   );
 
+  const columnLayout = useGridColumnLayout(columns, COLUMN_ORDER_KEY);
   const dataGrid = useDataGrid<SpendingGridRow>({
     data: rows,
     columns,
@@ -850,11 +855,14 @@ export function SpendingActivityDataGrid({
     onRowsDelete,
     onSortingChange,
     onColumnVisibilityChange: setColumnVisibility,
-    state: { columnVisibility },
-    initialState: {
-      sorting,
-      columnPinning: { left: [...PINNED_COLUMNS.left], right: [...PINNED_COLUMNS.right] },
+    onColumnOrderChange: columnLayout.setColumnOrder,
+    onColumnPinningChange: columnLayout.setColumnPinning,
+    state: {
+      columnVisibility,
+      columnOrder: columnLayout.columnOrder,
+      columnPinning: columnLayout.columnPinning,
     },
+    initialState: { sorting },
   });
 
   const selectedRows = dataGrid.table.getSelectedRowModel().rows;
@@ -1033,6 +1041,7 @@ export function SpendingActivityDataGrid({
         changesSummary={changesSummary}
         isSaving={isSaving || isWritingCategories}
         table={dataGrid.table}
+        hasCustomColumnOrder={columnLayout.hasCustomColumnOrder}
         toggleableColumns={TOGGLEABLE_COLUMNS}
         columnLabels={columnLabels}
         onAddRow={() => dataGrid.onRowAdd?.()}

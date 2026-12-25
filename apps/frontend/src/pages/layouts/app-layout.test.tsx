@@ -44,12 +44,18 @@ vi.mock("@/use-global-event-listener", () => ({ default: () => true }));
 vi.mock("@/features/devices-sync/hooks/use-active-app-sync-trigger", () => ({
   useActiveAppSyncTrigger: () => undefined,
 }));
+vi.mock("@/features/devices-sync/hooks", () => ({
+  useLocalDeviceSyncStatus: () => ({ paused: false }),
+}));
+vi.mock("@/features/devices-sync/components", () => ({
+  MobileSyncAttentionBanner: () => null,
+}));
 vi.mock("@/features/wealthfolio-connect/hooks", () => ({
   usePostLoginConnectSync: () => undefined,
 }));
 
-const dragStrip = () => {
-  const { container } = render(
+const renderAppLayout = () =>
+  render(
     <MemoryRouter initialEntries={["/dashboard"]}>
       <Routes>
         <Route element={<AppLayout />}>
@@ -57,9 +63,11 @@ const dragStrip = () => {
         </Route>
       </Routes>
     </MemoryRouter>,
-  );
-  return container.querySelector("main > [data-tauri-drag-region]");
-};
+  ).container;
+
+const dragStrip = () => renderAppLayout().querySelector("main > [data-tauri-drag-region]");
+
+const appShell = () => renderAppLayout().querySelector(".app-shell");
 
 const desktop = { is_mobile: false, is_desktop: true };
 const phone = { is_mobile: true, is_desktop: false };
@@ -84,5 +92,28 @@ describe("AppLayout window drag strip", () => {
   it("is rendered in the desktop app", () => {
     Object.assign(state, { isTauri: true, info: desktop });
     expect(dragStrip()).toBeInTheDocument();
+  });
+});
+
+describe("AppLayout viewport height", () => {
+  beforeEach(() => Object.assign(state, { isTauri: false, info: phone }));
+
+  it("uses h-dvh in browsers so mobile toolbars do not clip page bottoms", () => {
+    const shell = appShell();
+    expect(shell).toHaveClass("h-screen", "supports-[height:100dvh]:h-dvh");
+  });
+
+  it("stays on h-screen in Tauri mobile builds to avoid the iOS 18 viewport gap", () => {
+    Object.assign(state, { isTauri: true, info: phone });
+    const shell = appShell();
+    expect(shell).toHaveClass("h-screen");
+    expect(shell).not.toHaveClass("supports-[height:100dvh]:h-dvh");
+  });
+
+  it("stays on h-screen in Tauri before platform lookup resolves", () => {
+    Object.assign(state, { isTauri: true, info: null });
+    const shell = appShell();
+    expect(shell).toHaveClass("h-screen");
+    expect(shell).not.toHaveClass("supports-[height:100dvh]:h-dvh");
   });
 });

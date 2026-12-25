@@ -420,6 +420,24 @@ mod tests {
         (pool, dir)
     }
 
+    /// The runtime closes the writer's connection after the test's locals drop,
+    /// and Windows can't remove the database before that.
+    #[test]
+    fn test_dir_is_removed_while_the_writer_is_still_running() {
+        let test = std::thread::spawn(|| {
+            let runtime = tokio::runtime::Builder::new_current_thread()
+                .build()
+                .expect("build runtime");
+            runtime.block_on(async {
+                let (pool, dir) = setup_pool();
+                let _writer = spawn_writer(pool).expect("spawn writer");
+                dir.path().to_path_buf()
+            })
+        });
+        let path = test.join().expect("test thread");
+        assert!(!path.exists());
+    }
+
     #[tokio::test]
     async fn notifies_observer_once_for_transaction_with_multiple_outbox_rows() {
         let notify_count = Arc::new(AtomicUsize::new(0));

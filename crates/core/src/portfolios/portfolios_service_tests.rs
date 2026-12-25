@@ -404,6 +404,55 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn only_all_accounts_leaves_out_accounts_by_their_choice() {
+        let mut not_in_investments =
+            mock_account("a1", account_types::SECURITIES, TrackingMode::Transactions);
+        not_in_investments.meta = Some(r#"{"includeIn":{"investments":false}}"#.to_string());
+        let mut not_in_net_worth =
+            mock_account("a2", account_types::SECURITIES, TrackingMode::Transactions);
+        not_in_net_worth.meta = Some(r#"{"includeIn":{"netWorth":false}}"#.to_string());
+        let svc = PortfolioService::new(
+            Arc::new(MockPortfolioRepo::default()),
+            Arc::new(MockAccountRepo::with_accounts(vec![
+                not_in_investments,
+                not_in_net_worth,
+            ])),
+        );
+        let ids = |scope: &AccountScope, purpose| {
+            svc.resolve_account_scope_for_purpose(scope, "USD", purpose)
+                .unwrap()
+                .account_ids
+        };
+
+        for purpose in [
+            AccountPurpose::Holdings,
+            AccountPurpose::Performance,
+            AccountPurpose::Income,
+        ] {
+            assert_eq!(ids(&AccountScope::All, purpose), ["a2"]);
+        }
+        assert_eq!(ids(&AccountScope::All, AccountPurpose::NetWorth), ["a1"]);
+
+        // What the user picked always counts.
+        for picked in [
+            AccountScope::Portfolio {
+                portfolio_id: "p1".to_string(),
+            },
+            AccountScope::Accounts {
+                account_ids: vec!["a1".to_string(), "a2".to_string()],
+            },
+        ] {
+            assert_eq!(ids(&picked, AccountPurpose::Holdings), ["a1", "a2"]);
+        }
+
+        // Exports read the plain scope, which holds every account.
+        let every = svc
+            .resolve_account_scope(&AccountScope::All, "USD")
+            .unwrap();
+        assert_eq!(every.account_ids, ["a1", "a2"]);
+    }
+
+    #[tokio::test]
     async fn resolve_account_scope_for_purpose_filters_by_account_capability() {
         let mut hidden = mock_account(
             "hidden",
@@ -475,5 +524,42 @@ mod tests {
                 "security-transactions".to_string(),
             ]
         );
+    }
+
+    #[tokio::test]
+    async fn performance_scope_leaves_out_ineligible_types_only_from_all_and_portfolios() {
+        let svc = PortfolioService::new(
+            Arc::new(MockPortfolioRepo::default()),
+            Arc::new(MockAccountRepo::with_accounts(vec![
+                mock_account("a1", account_types::SECURITIES, TrackingMode::Transactions),
+                mock_account("a2", account_types::CREDIT_CARD, TrackingMode::Transactions),
+            ])),
+        );
+        let portfolio = AccountScope::Portfolio {
+            portfolio_id: "p1".to_string(),
+        };
+        for scope in [AccountScope::All, portfolio] {
+            let resolved = svc
+                .resolve_performance_account_scope(&scope, "USD")
+                .unwrap();
+            assert_eq!(resolved.account_ids, vec!["a1".to_string()]);
+        }
+
+        // Picked accounts are kept, so the caller can say which were left out.
+        let picked = AccountScope::Accounts {
+            account_ids: vec!["a1".to_string(), "a2".to_string()],
+        };
+        let resolved = svc
+            .resolve_performance_account_scope(&picked, "USD")
+            .unwrap();
+        assert_eq!(
+            resolved.account_ids,
+            vec!["a1".to_string(), "a2".to_string()]
+        );
+        let card = AccountScope::Account {
+            account_id: "a2".to_string(),
+        };
+        let resolved = svc.resolve_performance_account_scope(&card, "USD").unwrap();
+        assert_eq!(resolved.account_ids, vec!["a2".to_string()]);
     }
 }

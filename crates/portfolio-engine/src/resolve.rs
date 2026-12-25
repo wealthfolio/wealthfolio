@@ -197,7 +197,18 @@ impl FxResolver<'_> {
         if from == to {
             return Some(amount);
         }
-        self.rate(from, to, date)
+        // Scale the amount before applying an FX rate. Scaling a repeating
+        // rate first drops significant digits for minor-unit inputs.
+        let (major, factor) = self.policy.normalize_currency(from);
+        let amount = if major == from {
+            amount
+        } else {
+            if !valid_code(from) {
+                return None;
+            }
+            arith::mul(amount, factor)?
+        };
+        self.rate(major, to, date)
             .and_then(|rate| arith::mul(amount, rate))
     }
 }
@@ -265,6 +276,21 @@ mod tests {
         assert_eq!(fx.rate("USD", "CAD", day(2)), Some(dec!(1.30)));
         // No direct CAD->USD row on day 3: the inverse fills it.
         assert_eq!(fx.rate("CAD", "USD", day(3)), Some(dec!(1) / dec!(1.25)));
+    }
+
+    #[test]
+    fn converting_cents_preserves_the_full_inverse_rate() {
+        let surface = FxSurface::from_observations(&[observation("CAD", "USD", 2, dec!(0.73))]);
+        let policy = policy();
+        let fx = FxResolver {
+            surface: &surface,
+            policy: &policy,
+        };
+        assert_eq!(
+            fx.convert(dec!(100), "USX", "CAD", day(2)),
+            fx.convert(dec!(1), "USD", "CAD", day(2))
+        );
+        assert_eq!(fx.convert(dec!(100), " USX", "CAD", day(2)), None);
     }
 
     #[test]

@@ -217,11 +217,18 @@ diesel::table! {
         net_contribution_base -> Text,
         external_inflow_base -> Text,
         external_outflow_base -> Text,
-        external_flow_source -> Text,
+        external_flow_source_base -> Text,
         performance_eligible_value_base -> Text,
-        value_status -> Text,
-        basis_status -> Text,
+        value_status_base -> Text,
+        basis_status_base -> Text,
         calculated_at -> Text,
+        external_inflow -> Nullable<Text>,
+        external_outflow -> Nullable<Text>,
+        external_flow_source -> Nullable<Text>,
+        value_status -> Nullable<Text>,
+        basis_status -> Nullable<Text>,
+        performance_net_contribution -> Nullable<Text>,
+        performance_cost_basis -> Nullable<Text>,
     }
 }
 
@@ -558,6 +565,18 @@ diesel::table! {
         last_error -> Nullable<Text>,
         last_error_code -> Nullable<Text>,
         device_id -> Nullable<Text>,
+        created_at -> Text,
+    }
+}
+
+diesel::table! {
+    sync_pending_broker_patches (entity_id) {
+        entity_id -> Text,
+        event_id -> Text,
+        payload -> Text,
+        client_timestamp -> Text,
+        seq -> BigInt,
+        op -> Text,
         created_at -> Text,
     }
 }
@@ -997,6 +1016,7 @@ diesel::allow_tables_to_appear_in_same_query!(
     sync_engine_state,
     sync_entity_metadata,
     sync_outbox,
+    sync_pending_broker_patches,
     sync_table_state,
     taxonomies,
     taxonomy_categories,

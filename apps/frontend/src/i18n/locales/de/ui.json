@@ -113,6 +113,7 @@
     "moveColumnUp": "{{column}} nach oben verschieben",
     "moveColumnDown": "{{column}} nach unten verschieben",
     "resetColumnOrder": "Spaltenreihenfolge zurücksetzen",
+    "pinnedColumns": "Fixiert",
     "sortAsc": "Aufst.",
     "sortDesc": "Abst.",
     "hide": "Ausblenden"

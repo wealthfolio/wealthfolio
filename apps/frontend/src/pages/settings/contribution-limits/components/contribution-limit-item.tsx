@@ -17,6 +17,7 @@ import { Link } from "react-router-dom";
 import { parseAccountIds } from "../contribution-limit-accounts";
 import { hasFormerDefaultDates } from "../contribution-limit-dates";
 import { useContributionLimitProgress } from "../use-contribution-limit-mutations";
+import { ContributionLimitProgressError } from "./contribution-limit-progress-error";
 import { ContributionLimitOperations } from "./contribution-limit-operations";
 import { statusSurfaceVariants } from "@wealthfolio/ui/components/ui/status-surface";
 import { cn } from "@/lib/utils";
@@ -55,7 +56,6 @@ export function ContributionLimitItem({
   const progressValue = progress ? progress.total : 0;
   const progressPercentageNumber =
     limit.limitAmount > 0 ? (progressValue / limit.limitAmount) * 100 : 0;
-  const baseCurrency = progress?.baseCurrency || "USD";
   const isOverLimit = progressPercentageNumber > 100;
   const isComplete = progressPercentageNumber === 100;
   const remainingAmount = limit.limitAmount - progressValue;
@@ -93,7 +93,7 @@ export function ContributionLimitItem({
           </div>
 
           {/* Row 2: Amount display */}
-          {!isLoading && (
+          {progress && (
             <div className="flex flex-col gap-0.5">
               <div className="flex items-baseline gap-1">
                 <span
@@ -101,10 +101,10 @@ export function ContributionLimitItem({
                     isOverLimit ? "text-destructive" : isComplete ? "text-success" : ""
                   }`}
                 >
-                  {amountFormatting.formatAmount(progressValue, baseCurrency)}
+                  {amountFormatting.formatAmount(progressValue, progress.baseCurrency)}
                 </span>
                 <span className="text-muted-foreground text-sm">
-                  / {amountFormatting.formatAmount(limit.limitAmount, baseCurrency)}
+                  / {amountFormatting.formatAmount(limit.limitAmount, progress.baseCurrency)}
                 </span>
               </div>
               {isComplete && (
@@ -113,14 +113,14 @@ export function ContributionLimitItem({
               {isOverLimit && (
                 <span className="text-destructive text-xs">
                   {t("settings:limits_over_limit", {
-                    amount: amountFormatting.formatAmount(overLimitAmount, baseCurrency),
+                    amount: amountFormatting.formatAmount(overLimitAmount, progress.baseCurrency),
                   })}
                 </span>
               )}
               {!isComplete && !isOverLimit && (
                 <span className="text-muted-foreground text-xs">
                   {t("settings:limits_remaining", {
-                    amount: amountFormatting.formatAmount(remainingAmount, baseCurrency),
+                    amount: amountFormatting.formatAmount(remainingAmount, progress.baseCurrency),
                   })}
                 </span>
               )}
@@ -191,7 +191,7 @@ export function ContributionLimitItem({
           </div>
 
           <div className="flex items-center space-x-2">
-            {!isLoading && (
+            {progress && (
               <div className="flex flex-col items-end">
                 <div className="flex items-baseline space-x-1">
                   <span
@@ -200,13 +200,13 @@ export function ContributionLimitItem({
                     }`}
                   >
                     {isComplete
-                      ? amountFormatting.formatAmount(limit.limitAmount, baseCurrency)
+                      ? amountFormatting.formatAmount(limit.limitAmount, progress.baseCurrency)
                       : isOverLimit
-                        ? `${amountFormatting.formatAmount(progressValue, baseCurrency)}`
-                        : `${amountFormatting.formatAmount(progressValue, baseCurrency)}`}
+                        ? `${amountFormatting.formatAmount(progressValue, progress.baseCurrency)}`
+                        : `${amountFormatting.formatAmount(progressValue, progress.baseCurrency)}`}
                   </span>
                   <span className="text-muted-foreground text-xs">
-                    / {amountFormatting.formatAmount(limit.limitAmount, baseCurrency)}
+                    / {amountFormatting.formatAmount(limit.limitAmount, progress.baseCurrency)}
                   </span>
                 </div>
                 <span className="text-muted-foreground text-end text-xs">
@@ -214,7 +214,10 @@ export function ContributionLimitItem({
                     ? t("settings:limits_completed")
                     : isOverLimit
                       ? t("settings:limits_over_limit", {
-                          amount: amountFormatting.formatAmount(overLimitAmount, baseCurrency),
+                          amount: amountFormatting.formatAmount(
+                            overLimitAmount,
+                            progress.baseCurrency,
+                          ),
                         })
                       : `${limit.contributionYear}`}
                 </span>
@@ -230,6 +233,8 @@ export function ContributionLimitItem({
       <CardContent className="pt-0">
         {isLoading ? (
           <Skeleton className="h-4 w-full" />
+        ) : !progress ? (
+          <ContributionLimitProgressError limitAmount={limit.limitAmount} />
         ) : (
           // Clicks pass through to the card's link.
           <div

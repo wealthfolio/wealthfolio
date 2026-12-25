@@ -47,6 +47,13 @@ export function createAccount(
   });
 }
 
+export function createContributionLimit(
+  page: Page,
+  limit: { groupName: string; contributionYear: number; limitAmount: number; accountIds: string },
+) {
+  return api<{ id: string }>(page, "POST", "/limits", limit);
+}
+
 export interface ApiActivity {
   id: string;
   accountId: string;
@@ -100,6 +107,7 @@ export interface ApiActivityDetails {
   fee: string | null;
   currency: string;
   comment: string | null;
+  date: string;
 }
 
 /** One activity as the activities search returns it. */

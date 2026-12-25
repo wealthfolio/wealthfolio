@@ -1,8 +1,11 @@
 import { Button, Icons, Input } from "@wealthfolio/ui";
+import { PhoneSelectButton } from "@/components/phone-selection";
+import { ListDisplayMenu, ViewMenuOptions, type ListDisplayOption } from "@/components/view-menu";
 import { ActivityType } from "@/lib/constants";
 import { Account, AccountScope, PortfolioWithAccounts } from "@/lib/types";
 import type { ActivityStatusFilter } from "../hooks/use-activity-search";
-import { useState } from "react";
+import type { SymbolFilterOption } from "../utils/symbol-filter";
+import { useState, type ComponentProps } from "react";
 import { useTranslation } from "react-i18next";
 import type { DateRange } from "react-day-picker";
 import { ActivityMobileFilterSheet } from "./activity-mobile-filter-sheet";
@@ -22,16 +25,23 @@ interface ActivityMobileControlsProps {
    */
   statusFilter: ActivityStatusFilter;
   selectedInstrumentTypes: string[];
+  symbolOptions: SymbolFilterOption[];
+  selectedAssetIds: string[];
   dateRange: DateRange | undefined;
   onResetFilters: () => void;
   isCompactView: boolean;
   onCompactViewChange: (isCompact: boolean) => void;
+  /** Switches for what compact rows show. */
+  displayOptions: ListDisplayOption[];
+  /** Turns selecting rows on and off. */
+  selection: ComponentProps<typeof PhoneSelectButton>;
   onFilterChange: (next: {
     activityTypes: ActivityType[];
     dateRange: DateRange | undefined;
     accountScope: AccountScope;
     statusFilter: ActivityStatusFilter;
     instrumentTypes: string[];
+    assetIds: string[];
   }) => void;
 }
 
@@ -44,10 +54,14 @@ export function ActivityMobileControls({
   selectedActivityTypes,
   statusFilter,
   selectedInstrumentTypes,
+  symbolOptions,
+  selectedAssetIds,
   dateRange,
   onResetFilters,
   isCompactView,
   onCompactViewChange,
+  displayOptions,
+  selection,
   onFilterChange,
 }: ActivityMobileControlsProps) {
   const { t } = useTranslation();
@@ -59,6 +73,7 @@ export function ActivityMobileControls({
     selectedActivityTypes.length > 0 ||
     statusFilter !== "all" ||
     selectedInstrumentTypes.length > 0 ||
+    selectedAssetIds.length > 0 ||
     !!dateRange?.from ||
     !!dateRange?.to;
 
@@ -71,19 +86,19 @@ export function ActivityMobileControls({
           onChange={(e) => onSearchQueryChange(e.target.value)}
           className="bg-secondary/30 h-10 flex-1 rounded-full border-none md:h-12"
         />
-        <Button
-          variant="outline"
-          size="icon"
-          className="size-9 flex-shrink-0"
-          onClick={() => onCompactViewChange(!isCompactView)}
-          title={isCompactView ? t("activity:detailed_view") : t("activity:compact_view")}
-        >
-          {isCompactView ? (
-            <Icons.Rows3 className="h-4 w-4" />
-          ) : (
-            <Icons.ListCollapse className="h-4 w-4" />
-          )}
-        </Button>
+        <PhoneSelectButton {...selection} />
+        {/* Detailed cards show every field, so they have nothing to switch. */}
+        <ListDisplayMenu options={isCompactView ? displayOptions : []}>
+          <ViewMenuOptions
+            title={t("activity:view_mode")}
+            value={isCompactView ? "compact" : "detailed"}
+            onChange={(view) => onCompactViewChange(view === "compact")}
+            options={[
+              { value: "compact", label: t("activity:compact_view") },
+              { value: "detailed", label: t("activity:detailed_view") },
+            ]}
+          />
+        </ListDisplayMenu>
         <Button
           variant="outline"
           size="icon"
@@ -110,6 +125,8 @@ export function ActivityMobileControls({
         dateRange={dateRange}
         statusFilter={statusFilter}
         selectedInstrumentTypes={selectedInstrumentTypes}
+        symbolOptions={symbolOptions}
+        selectedAssetIds={selectedAssetIds}
         setFilters={onFilterChange}
         hasActiveFilters={hasActiveFilters}
         onResetFilters={onResetFilters}

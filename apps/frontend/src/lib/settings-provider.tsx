@@ -39,11 +39,14 @@ interface ExtendedSettingsContextType extends SettingsContextType {
         | "currencyFormattingRegions"
         | "baseCurrency"
         | "defaultReturnMetric"
+        | "riskFreeRatePercent"
         | "timezone"
         | "onboardingCompleted"
         | "menuBarVisible"
         | "syncEnabled"
         | "insightsOverviewLayout"
+        | "accountOrder"
+        | "accountGroupOrder"
       >
     >,
   ) => Promise<void>;
@@ -60,7 +63,6 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
   const [appearanceError, setAppearanceError] = useState<string>();
   const [appearanceAttempt, setAppearanceAttempt] = useState(0);
   const [settings, setSettings] = useState<Settings | null>(null);
-  const [accountsGrouped, setAccountsGrouped] = useState(true);
 
   const updateMutation = useSettingsMutation(setSettings, applySettingsToDocument);
 
@@ -84,11 +86,14 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
         | "currencyFormattingRegions"
         | "baseCurrency"
         | "defaultReturnMetric"
+        | "riskFreeRatePercent"
         | "timezone"
         | "onboardingCompleted"
         | "menuBarVisible"
         | "syncEnabled"
         | "insightsOverviewLayout"
+        | "accountOrder"
+        | "accountGroupOrder"
       >
     >,
   ) => {
@@ -166,8 +171,6 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
     refetch: async () => {
       await refetch();
     },
-    accountsGrouped,
-    setAccountsGrouped,
   };
   const formattingRegion = settings ? settings.formattingRegion : "system";
   const uiLocale = settings ? settings.language : DEFAULT_LOCALE;

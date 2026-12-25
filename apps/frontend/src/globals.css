@@ -968,6 +968,8 @@ body.qr-scan-active > .qr-overlay {
     .settings-list .grid,
     .feature-status-banner .flex,
     .feature-status-banner .grid,
+    [data-slot="grid"],
+    [data-slot="grid"] :is(.flex, .grid),
     .theme-picker,
     .theme-picker :is(.flex, .grid),
     .onboarding-page {
@@ -1001,6 +1003,16 @@ body.qr-scan-active > .qr-overlay {
 
   /* Each opt-out below also keeps its normal minimum size, in the base layer above. */
 
+  /* The data grid shows from 1024px, where this block still applies. Its header and
+     rows are as wide as their columns and the grid scrolls them sideways; capping or
+     clipping them at the window's width squeezed each row's cells differently, so
+     cells sat under the wrong headers. It keeps the layout it has from 1025px. */
+  [data-slot="grid"],
+  [data-slot="grid"] :is(.flex, .grid) {
+    max-width: revert-layer;
+    overflow-x: revert-layer;
+  }
+
   /* assistant-ui thread needs native overflow behavior for sticky footer + viewport */
   .aui-root,
   .aui-root .flex,
@@ -1031,6 +1043,12 @@ body.qr-scan-active > .qr-overlay {
   /* Below sm an alert dialog's buttons fill its footer, so clipping the footer would
      cut their focus outline at both sides. They wrap their labels instead. */
   [data-slot="alert-dialog-footer"] {
+    overflow-x: visible;
+  }
+
+  /* A radio button sits at the very edge of its row and draws its focus ring outside it. */
+  [data-slot="radio-group"],
+  [data-slot="radio-group"] .flex {
     overflow-x: visible;
   }
 
@@ -1163,6 +1181,16 @@ html.app-lockdown [contenteditable="true"],
 html.app-lockdown .allow-select {
   -webkit-user-select: text;
   user-select: text;
+}
+
+/* Holding a chart shows its tooltip (use-chart-press-hold.ts). iOS would also select the
+   text under the finger and open its magnifier. */
+@media (pointer: coarse) {
+  .recharts-wrapper {
+    -webkit-user-select: none;
+    user-select: none;
+    -webkit-touch-callout: none;
+  }
 }
 
 /* Prevent zoom on double tap for interactive elements */

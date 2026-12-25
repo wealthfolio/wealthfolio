@@ -59,6 +59,13 @@ impl SpendingClassification {
     }
 }
 
+/// Repository reads include restorable and staged rows. Filter before resolving
+/// transfer groups and selecting periods so these rows cannot affect either.
+pub(crate) fn posted_only(mut activities: Vec<Activity>) -> Vec<Activity> {
+    activities.retain(Activity::is_posted);
+    activities
+}
+
 /// Source-group ids whose transfer has BOTH legs inside the spending-account
 /// context (count >= 2 among `acts`). These are internal moves between two
 /// spending accounts — neutral, neither spending nor saving — so aggregation
@@ -109,8 +116,10 @@ pub(crate) fn neutral_transfer_groups(
         return Ok(neutral);
     }
 
-    let counterparts = activity_repo
+    let mut counterparts = activity_repo
         .get_activities_by_source_group_ids(&liability_groups.into_iter().collect::<Vec<_>>())?;
+    // The group lookup can reintroduce a voided leg from outside Spending.
+    counterparts.retain(Activity::is_posted);
     let pairs = TransferPairResolution::from_activities(&counterparts);
     let counterpart_account_ids: HashSet<String> = pairs
         .pairs()

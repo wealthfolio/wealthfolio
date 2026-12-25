@@ -154,6 +154,7 @@
       "value": "القيمة"
     },
     "category_sheet": {
+      "borrowing_note": "النقد في هذا الحساب أقل من الصفر. إن لم تكن قد اقترضته، فقد يكون هناك إيداع مفقود.",
       "items": "العناصر",
       "over_period": "خلال {{period}}",
       "trend_period": "الاتجاه · {{period}}",
@@ -211,6 +212,12 @@
       "other_holdings_few": "{{count}} حيازات أصغر",
       "other_holdings_many": "{{count}} حيازة أصغر",
       "other_holdings_other": "{{count}} حيازة أصغر",
+      "other_accounts_zero": "{{count}} حساب أصغر",
+      "other_accounts_one": "حساب أصغر واحد",
+      "other_accounts_two": "حسابان أصغر",
+      "other_accounts_few": "{{count}} حسابات أصغر",
+      "other_accounts_many": "{{count}} حسابًا أصغر",
+      "other_accounts_other": "{{count}} حساب أصغر",
       "unattributed": "أخرى",
       "node_aria": "{{name}} — {{amount}}"
     }

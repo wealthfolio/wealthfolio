@@ -26,11 +26,11 @@ import {
   applyTransactionUpdate,
   createCurrencyResolver,
   createDraftTransaction,
+  hasAutomaticAmount,
   hasUserInstrumentType,
   isPairedInternalCashTransfer,
   partitionReviewRowsForApproval,
   requiresTransferPairEditor,
-  PINNED_COLUMNS,
   TRACKED_FIELDS,
   valuesAreEqual,
   withNewPairPartners,
@@ -38,6 +38,7 @@ import {
 import { isPendingReview, toLocalTransaction, type LocalTransaction } from "./types";
 import { useActivityColumns } from "./use-activity-columns";
 import { generateTempActivityId, useActivityGridState } from "./use-activity-grid-state";
+import { useGridColumnLayout } from "./use-grid-column-layout";
 import { useSaveActivities } from "./use-save-activities";
 
 interface ActivityDataGridProps {
@@ -66,6 +67,8 @@ function canUseResolvedCurrency(result: SymbolSearchResult): boolean {
 }
 
 const ACTIVITY_GRID_COLUMN_VISIBILITY_KEY = "activity-datagrid-column-visibility";
+
+const ACTIVITY_GRID_COLUMN_ORDER_KEY = "activity-datagrid-column-order";
 
 const DEFAULT_COLUMN_VISIBILITY: VisibilityState = {
   subtype: true,
@@ -121,6 +124,7 @@ export function ActivityDataGrid({
   // Derived values - use app base currency as the ultimate fallback
   const baseCurrency = settings?.baseCurrency ?? "USD";
   const fallbackCurrency = baseCurrency;
+  const timezone = settings?.timezone;
 
   const accountLookup = useMemo(
     () => new Map(accounts.map((account) => [account.id, account])),
@@ -191,7 +195,7 @@ export function ActivityDataGrid({
         duplicateActivityMutation.mutate(activity);
         return;
       }
-      const now = new Date();
+      const now = new Date().toISOString();
       const source = toLocalTransaction(activity);
       try {
         const exchange = await buildSameAccountFxDuplicate(activity);
@@ -202,7 +206,7 @@ export function ActivityDataGrid({
             idempotencyKey: leg.idempotencyKey,
             sourceGroupId: leg.sourceGroupId,
             activityType: leg.activityType,
-            date: leg.activityDate,
+            date: leg.activityDate.toISOString(),
             createdAt: now,
             updatedAt: now,
             isNew: true,
@@ -238,6 +242,10 @@ export function ActivityDataGrid({
         isNew: true,
         idempotencyKey: generateId("manual-duplicate"),
         sourceGroupId: undefined,
+        // The copied amount is sent, unless the row derives it (a trade's total)
+        // and nobody typed another one.
+        _amountEdited:
+          source._amountEdited === true || !hasAutomaticAmount(source.activityType, source.subtype),
       };
       setLocalTransactions((prev) => [duplicated, ...prev]);
       markDirtyBatch([duplicated.id]);
@@ -528,6 +536,8 @@ export function ActivityDataGrid({
     onCreateCustomAsset: handleCreateCustomAsset,
   });
 
+  const columnLayout = useGridColumnLayout(columns, ACTIVITY_GRID_COLUMN_ORDER_KEY);
+
   // Data change handler - processes changes from the data grid
   const onDataChange = useCallback(
     (
@@ -581,6 +591,7 @@ export function ActivityDataGrid({
                 assetCurrencyLookup,
                 fallbackCurrency,
                 resolveTransactionCurrency,
+                timezone,
               });
               changed = true;
             }
@@ -607,6 +618,7 @@ export function ActivityDataGrid({
       resolveTransactionCurrency,
       setLocalTransactions,
       t,
+      timezone,
     ],
   );
 
@@ -663,13 +675,14 @@ export function ActivityDataGrid({
     onRowsDelete,
     onSortingChange,
     onColumnVisibilityChange: setColumnVisibility,
+    onColumnOrderChange: columnLayout.setColumnOrder,
+    onColumnPinningChange: columnLayout.setColumnPinning,
     state: {
       columnVisibility,
+      columnOrder: columnLayout.columnOrder,
+      columnPinning: columnLayout.columnPinning,
     },
-    initialState: {
-      sorting,
-      columnPinning: { left: [...PINNED_COLUMNS.left], right: [...PINNED_COLUMNS.right] },
-    },
+    initialState: { sorting },
   });
 
   const selectedRows = dataGrid.table.getSelectedRowModel().rows;
@@ -970,6 +983,7 @@ export function ActivityDataGrid({
         changesSummary={changesSummary}
         isSaving={isSaving}
         table={dataGrid.table}
+        hasCustomColumnOrder={columnLayout.hasCustomColumnOrder}
         onAddRow={() => dataGrid.onRowAdd?.()}
         onDeleteSelected={deleteSelectedRows}
         onApproveSelected={approveSelectedRows}

@@ -130,9 +130,10 @@ export function buildHeadline(input: BuildHeadlineInput): HeadlineModel {
     return { metaLabel, fragments: lead, summary };
   }
 
-  const top = significantMovers[0];
+  // A rise is driven by something that rose, a drop by something that fell.
+  const top = significantMovers.find((m) => Math.sign(m.delta) === Math.sign(netDelta));
   // Concentration gate: if no row owns enough of the movement, don't claim a driver.
-  if ((top.shareOfMovement ?? 0) < MIN_DRIVER_CONCENTRATION) {
+  if (!top || (top.shareOfMovement ?? 0) < MIN_DRIVER_CONCENTRATION) {
     return {
       metaLabel,
       fragments: [
@@ -164,13 +165,11 @@ export function buildHeadline(input: BuildHeadlineInput): HeadlineModel {
   ];
 
   // Optional second mover, only when it moves opposite the net direction and is material.
-  const second = significantMovers
-    .slice(1)
-    .find(
-      (m) =>
-        Math.sign(m.delta) !== Math.sign(netDelta) &&
-        (m.shareOfMovement ?? 0) >= MIN_DRIVER_CONCENTRATION,
-    );
+  const second = significantMovers.find(
+    (m) =>
+      Math.sign(m.delta) !== Math.sign(netDelta) &&
+      (m.shareOfMovement ?? 0) >= MIN_DRIVER_CONCENTRATION,
+  );
   if (second) {
     const secondTone: HeadlineFragmentTone = second.delta >= 0 ? "up" : "down";
     driverFragments.push(

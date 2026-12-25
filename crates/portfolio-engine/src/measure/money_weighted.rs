@@ -5,8 +5,8 @@ use rust_decimal::Decimal;
 use crate::arith;
 use crate::model::*;
 
-use super::twr::{contributed, funded_index};
-use super::{Baseline, PeriodFlow, MIN_RETURN_BASE};
+use super::twr::{annualize, contributed, funded_index};
+use super::{PeriodFlow, MIN_RETURN_BASE};
 
 /// Money-weighted return over a history: the internal rate of return, the
 /// one rate at which the opening capital and every deposit, less every
@@ -15,9 +15,8 @@ use super::{Baseline, PeriodFlow, MIN_RETURN_BASE};
 /// previous close, as the time-weighted step does (`prev + inflow` is its
 /// base); a withdrawal counts until the close of the day it leaves.
 pub(super) struct MoneyWeighted {
-    /// The day the measurement opens, after any rebase: the yearly rate
-    /// counts from it.
-    pub(super) start: Option<NaiveDate>,
+    /// The interval used in the solve, excluding idle days after a full exit.
+    interval: Option<(NaiveDate, NaiveDate)>,
     pub(super) period: Option<Decimal>,
     pub(super) reason: Option<QualityNote>,
     pub(super) series: Vec<SeriesPoint>,
@@ -34,9 +33,14 @@ pub(super) struct DietzPoint {
 }
 
 impl MoneyWeighted {
+    pub(super) fn annualized(&self) -> Option<Decimal> {
+        let (start, end) = self.interval?;
+        annualize(start, end, self.period)
+    }
+
     pub(super) fn unavailable(reason: QualityNote) -> Self {
         Self {
-            start: None,
+            interval: None,
             period: None,
             reason: Some(reason),
             series: Vec::new(),
@@ -159,25 +163,13 @@ fn solve_period_return(
 
 /// What the first close of a money-weighted period opens with.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum Opening {
+pub(crate) enum Opening {
     /// The period starts after inception: the opening close is the capital
     /// already invested.
     Close,
     /// The period starts at inception: the capital is the money contributed
     /// by the first close, so the first day's gain counts.
     Contribution,
-}
-
-impl Opening {
-    /// Every profile counts the first day's gain from inception, so the
-    /// Dashboard and the account page report the same return and amount.
-    pub(super) fn for_baseline(holdings: bool, baseline: Baseline) -> Self {
-        if !holdings && baseline == Baseline::Inception {
-            Self::Contribution
-        } else {
-            Self::Close
-        }
-    }
 }
 
 /// Where a period measured from inception opens, and with what. A history
@@ -214,6 +206,18 @@ pub(super) fn opening_money(first: &DailyValuation) -> (Decimal, Decimal) {
         (Decimal::ZERO, -first.net_contribution_base)
     } else {
         (first.net_contribution_base, Decimal::ZERO)
+    }
+}
+
+/// The money a period's returns open with from inception, in and out:
+/// use the opening flows priced by [`MeasureInputs::stamp_opening_flow`]
+/// when available, otherwise [`opening_money`].
+pub(super) fn opening_capital(first: &DailyValuation) -> (Decimal, Decimal) {
+    let flow = first.flow;
+    if flow.source.has_known_amount() && !flow.inflow_base.is_zero() {
+        (flow.inflow_base, flow.outflow_base)
+    } else {
+        opening_money(first)
     }
 }
 
@@ -283,7 +287,10 @@ fn dietz_points_with_opening(
     let first = &scoped[0];
     let opening_value = match opening {
         Opening::Close => first.total_value_base,
-        Opening::Contribution => first.net_contribution_base,
+        Opening::Contribution => {
+            let (money_in, money_out) = opening_capital(first);
+            money_in - money_out
+        }
     };
     let days_since = |date: NaiveDate| Decimal::from((date - first.date).num_days());
 
@@ -335,11 +342,30 @@ pub(super) fn dietz_return(point: &DietzPoint) -> Result<Decimal, QualityNote> {
     arith::div(point.gain, point.capital).ok_or(QualityNote::MoneyWeightedOutOfRange)
 }
 
+/// A known zero balance after a withdrawal stays idle until another flow
+/// or balance resumes the original cash-flow history.
+pub(super) fn exit_date(
+    previous: Option<NaiveDate>,
+    day: &DailyValuation,
+    flow: &PeriodFlow,
+) -> Option<NaiveDate> {
+    if !day.total_value_base.is_zero() || day.value_status.is_unavailable_for_returns() {
+        None
+    } else if !flow.outflow.is_zero() {
+        Some(day.date)
+    } else if flow.inflow.is_zero() {
+        previous
+    } else {
+        None
+    }
+}
+
 pub(super) fn money_weighted_return(
     history: &[DailyValuation],
     flows: &[PeriodFlow],
     include_series: bool,
     opening: Opening,
+    scope_idle_days: &[NaiveDate],
 ) -> MoneyWeighted {
     // The Dietz points carry the checks on the flows and the opening, and
     // each one's gain over capital is where its close's solve starts.
@@ -361,7 +387,7 @@ pub(super) fn money_weighted_return(
     let (origin, opening_capital, opening_outflow) = match opening {
         Opening::Close => (first.date, first.total_value_base, Decimal::ZERO),
         Opening::Contribution => {
-            let (money_in, money_out) = opening_money(first);
+            let (money_in, money_out) = opening_capital(first);
             (
                 first.date.pred_opt().unwrap_or(first.date),
                 money_in,
@@ -429,8 +455,22 @@ pub(super) fn money_weighted_return(
         ),
     };
     plot(&mut series, first.date, &last);
+    let mut exited_on =
+        (!opening_outflow.is_zero() && first.total_value_base.is_zero()).then_some(first.date);
     for (index, (pair, flow)) in scoped.windows(2).zip(scoped_flows).enumerate() {
         let (prev, curr) = (&pair[0], &pair[1]);
+        // An outperforming benchmark may still hold units after the scope
+        // exits. Carry the same reporting date without inventing a larger
+        // withdrawal, so a later deposit resumes the original dated flows.
+        if scope_idle_days.binary_search(&curr.date).is_ok() {
+            exited_on.get_or_insert(prev.date);
+        } else {
+            exited_on = exit_date(exited_on, curr, flow);
+        }
+        if exited_on.is_some_and(|exit| exit < curr.date) {
+            plot(&mut series, curr.date, &last);
+            continue;
+        }
         push(&mut terms, day_of(prev.date), flow.inflow);
         push(&mut terms, day_of(curr.date), -flow.outflow);
         let is_last = curr.date == scoped[scoped.len() - 1].date;
@@ -442,7 +482,7 @@ pub(super) fn money_weighted_return(
                 curr.date,
                 &Err(QualityNote::MoneyWeightedNoCapital),
             );
-        } else if include_series || is_last {
+        } else if include_series || is_last || exited_on.is_some() {
             last = solve_at(&terms, curr, seed_of(step_points.get(index)));
             plot(&mut series, curr.date, &last);
         }
@@ -453,7 +493,7 @@ pub(super) fn money_weighted_return(
         Err(reason) => (None, Some(reason)),
     };
     MoneyWeighted {
-        start: Some(origin),
+        interval: Some((origin, exited_on.unwrap_or(scoped[scoped.len() - 1].date))),
         period,
         reason,
         series: if period.is_some() { series } else { Vec::new() },

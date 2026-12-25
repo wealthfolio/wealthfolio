@@ -72,8 +72,6 @@ expected_notes: >
   acc-b inflow 1100, both QUOTE_DERIVED_MARKET_VALUE (10 x 110). Portfolio:
   the 01-08 row nets to zero and keeps QUOTE_DERIVED_MARKET_VALUE; portfolio net_contribution 2100
   throughout; portfolio total value 2095 (01-03) -> 2195 (01-08) -> 2245
-  (01-12). LEGACY BEHAVIOR (attribution): account scopes value the transfer
-  at market (1100) while the lot carries basis 1005, so acc-a reports
-  "difference 100" and acc-b "difference -95"; at portfolio scope the buy-1
-  fee (5) is attributed but its gross-up cannot find the lot (it now belongs
-  to in-1 in acc-b), leaving "difference 5".
+  (01-12).
+  At market, acc-a gains 1100 - 1000 - 5 = 95 and acc-b gains
+  1150 - 1100 = 50. The portfolio gains 145, including the fee once.

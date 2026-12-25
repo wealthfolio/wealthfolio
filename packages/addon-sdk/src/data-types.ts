@@ -248,7 +248,8 @@ export interface ActivityDetails {
   activityType: ActivityType;
   subtype?: string | null;
   status?: ActivityStatus;
-  date: Date;
+  /** RFC 3339 timestamp in UTC, e.g. `2026-11-30T00:00:00+00:00`. */
+  date: string;
   quantity: string | null;
   unitPrice: string | null;
   amount: string | null;
@@ -260,9 +261,11 @@ export interface ActivityDetails {
   /** The source's statement text; `comment` is the user's note. */
   description?: string | null;
   fxRate?: string | null;
-  createdAt: Date;
+  /** RFC 3339 timestamp in UTC. */
+  createdAt: string;
   assetId: string;
-  updatedAt: Date;
+  /** RFC 3339 timestamp in UTC. */
+  updatedAt: string;
   accountId: string;
   accountName: string;
   accountCurrency: string;
@@ -1114,6 +1117,11 @@ export interface Settings {
   baseCurrency: string;
   /** Return method the person chose: 'twr' time-weighted, 'irr' money-weighted; legacy 'valueReturn' reads as money-weighted. */
   defaultReturnMetric: 'twr' | 'irr' | 'valueReturn';
+  /**
+   * Yearly risk-free rate for the base currency, in percent with up to two decimals
+   * ("6.5"); absent without one. Saving an empty string removes it.
+   */
+  riskFreeRatePercent?: string | null;
   timezone?: string;
   onboardingCompleted: boolean;
   autoUpdateCheckEnabled: boolean;
@@ -1482,7 +1490,11 @@ export type RiskRatioNote =
   | 'NO_DRAWDOWN'
   | 'NO_VOLATILITY'
   | 'NO_LOSSES'
-  | 'TOTAL_LOSS';
+  | 'TOTAL_LOSS'
+  /** The risk-free rate is set for the base currency, and the line is in another. */
+  | 'OTHER_CURRENCY'
+  /** Sortino with a nonzero risk-free rate: no return fell below its share of it. */
+  | 'NONE_BELOW_RISK_FREE';
 
 export interface PerformanceRisk {
   volatility?: number | null;
@@ -1493,10 +1505,12 @@ export interface PerformanceRisk {
   drawdownDurationDays?: number | null;
   /** Yearly time-weighted return over the max drawdown; from one year of history. */
   calmarRatio?: number | null;
-  /** Yearly time-weighted return over volatility, with a 0% risk-free rate. */
+  /** Yearly time-weighted return less the risk-free rate, over volatility. */
   sharpeRatio?: number | null;
-  /** Yearly time-weighted return over the volatility of the losses only. */
+  /** Yearly time-weighted return less the risk-free rate, over the downside deviation below each period's share of it. */
   sortinoRatio?: number | null;
+  /** Yearly risk-free rate set for the base currency when the risk figures were read (0.065 for 6.5%); missing without one. Sharpe and Sortino use it for a line in the base currency. */
+  riskFreeRate?: number | null;
   /** Why each ratio is missing, when the risk figures were computed. */
   calmarUnavailableReason?: RiskRatioNote | null;
   sharpeUnavailableReason?: RiskRatioNote | null;

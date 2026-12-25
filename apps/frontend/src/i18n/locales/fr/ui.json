@@ -114,6 +114,7 @@
     "moveColumnUp": "Monter {{column}}",
     "moveColumnDown": "Descendre {{column}}",
     "resetColumnOrder": "Réinitialiser l'ordre des colonnes",
+    "pinnedColumns": "Épinglées",
     "sortAsc": "Croissant",
     "sortDesc": "Décroissant",
     "hide": "Masquer"

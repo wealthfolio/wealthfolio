@@ -11,6 +11,7 @@ import { statusSurfaceVariants } from "@wealthfolio/ui/components/ui/status-surf
 import { cn } from "@/lib/utils";
 import { useSettingsContext } from "@/lib/settings-provider";
 import { formatZonedDateKey } from "@/features/spending/lib/timezone";
+import { ContributionLimitProgressError } from "@/pages/settings/contribution-limits/components/contribution-limit-progress-error";
 import { isContributionLimitCurrent } from "@/pages/settings/contribution-limits/contribution-limit-dates";
 
 interface AccountContributionLimitProps {
@@ -57,13 +58,24 @@ export function AccountContributionLimit({ accountId }: AccountContributionLimit
     return <AccountContributionLimit.Skeleton />;
   }
 
+  if (!deposits) {
+    return (
+      <Card className="border-none shadow-sm">
+        <CardContent className="space-y-3 p-4">
+          <p className="text-sm font-semibold">{limitForAccount.groupName}</p>
+          <ContributionLimitProgressError limitAmount={limitForAccount.limitAmount} />
+        </CardContent>
+      </Card>
+    );
+  }
+
   return (
     <div className="space-y-4">
       <AccountContributionLimitItem
         key={limitForAccount.id}
         limit={limitForAccount}
-        totalDeposits={deposits?.total ?? 0}
-        baseCurrency={deposits?.baseCurrency ?? "USD"}
+        totalDeposits={deposits.total}
+        baseCurrency={deposits.baseCurrency}
       />
     </div>
   );

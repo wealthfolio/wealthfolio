@@ -217,6 +217,19 @@ struct DeviceSyncEngineStatusResponse {
     last_cycle_duration_ms: Option<i64>,
     background_running: bool,
     bootstrap_required: bool,
+    busy: bool,
+    last_successful_check_at: Option<String>,
+    waiting_to_send: i64,
+    unresolved_outgoing: i64,
+    update_needed: bool,
+    paused: bool,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+#[cfg(feature = "device-sync")]
+struct SetDeviceSyncPausedRequest {
+    paused: bool,
 }
 
 #[derive(Debug, Serialize)]
@@ -1085,6 +1098,34 @@ async fn enable_device_sync(
     Ok(Json(result))
 }
 
+/// Shared local cleanup reused by both `clear_device_sync_data` and `reset_team_sync`.
+#[cfg(feature = "device-sync")]
+pub(crate) async fn clear_local_sync_state(
+    state: &Arc<AppState>,
+    guard: wealthfolio_device_sync::EnrollmentClearGuard<'_>,
+) -> ApiResult<()> {
+    let cleared = state
+        .device_enroll_service
+        .clear_sync_data_with_guard(guard)
+        .await
+        .map_err(|e| ApiError::Internal(e.message))?;
+    if !cleared {
+        return Ok(());
+    }
+    // A restore or pairing prepared for the old identity must never complete later.
+    state.device_sync_runtime.clear_restore().await;
+    device_sync_engine::ensure_background_engine_stopped(Arc::clone(state))
+        .await
+        .map_err(ApiError::Internal)?;
+    let _ = state.app_sync_repository.reset_local_sync_session().await;
+    device_sync_engine::clear_min_snapshot_created_at_from_store(state);
+    let _ = state
+        .app_sync_repository
+        .clear_all_min_snapshot_created_at()
+        .await;
+    Ok(())
+}
+
 /// Clear all device sync data and return to FRESH state
 #[cfg(feature = "device-sync")]
 async fn clear_device_sync_data(
@@ -1092,22 +1133,11 @@ async fn clear_device_sync_data(
 ) -> ApiResult<Json<()>> {
     ensure_device_sync_enabled()?;
     info!("[Connect] Clearing device sync data...");
-
-    // A restore prepared for the old identity must never be approved later.
-    state.device_sync_runtime.clear_restore().await;
-    device_sync_engine::ensure_background_engine_stopped(Arc::clone(&state))
-        .await
-        .map_err(ApiError::Internal)?;
-    state
-        .device_enroll_service
-        .clear_sync_data()
-        .map_err(|e| ApiError::Internal(e.message))?;
-    let _ = state.app_sync_repository.reset_local_sync_session().await;
-    device_sync_engine::clear_min_snapshot_created_at_from_store(&state);
-    let _ = state
-        .app_sync_repository
-        .clear_all_min_snapshot_created_at()
-        .await;
+    clear_local_sync_state(
+        &state,
+        wealthfolio_device_sync::EnrollmentClearGuard::Unconditional,
+    )
+    .await?;
     info!("[Connect] Device sync data cleared");
     Ok(Json(()))
 }
@@ -1166,7 +1196,75 @@ async fn get_device_sync_engine_status(
         last_cycle_duration_ms: status.last_cycle_duration_ms,
         background_running: status.background_running,
         bootstrap_required: status.bootstrap_required,
+        busy: status.busy,
+        last_successful_check_at: status.last_successful_check_at,
+        waiting_to_send: status.waiting_to_send,
+        unresolved_outgoing: status.unresolved_outgoing,
+        update_needed: status.update_needed,
+        paused: status.paused,
     }))
+}
+
+#[cfg(feature = "device-sync")]
+async fn set_device_sync_paused(
+    axum::Extension(state): axum::Extension<Arc<AppState>>,
+    Json(payload): Json<SetDeviceSyncPausedRequest>,
+) -> ApiResult<Json<DeviceSyncEngineStatusResponse>> {
+    ensure_device_sync_enabled()?;
+    let status = device_sync_engine::set_sync_paused(state, payload.paused)
+        .await
+        .map_err(ApiError::Internal)?;
+    Ok(Json(DeviceSyncEngineStatusResponse {
+        cursor: status.cursor,
+        last_push_at: status.last_push_at,
+        last_pull_at: status.last_pull_at,
+        last_error: status.last_error,
+        consecutive_failures: status.consecutive_failures,
+        next_retry_at: status.next_retry_at,
+        last_cycle_status: status.last_cycle_status,
+        last_cycle_duration_ms: status.last_cycle_duration_ms,
+        background_running: status.background_running,
+        bootstrap_required: status.bootstrap_required,
+        busy: status.busy,
+        last_successful_check_at: status.last_successful_check_at,
+        waiting_to_send: status.waiting_to_send,
+        unresolved_outgoing: status.unresolved_outgoing,
+        update_needed: status.update_needed,
+        paused: status.paused,
+    }))
+}
+
+#[cfg(feature = "device-sync")]
+async fn retry_device_sync_unresolved(
+    axum::Extension(state): axum::Extension<Arc<AppState>>,
+) -> ApiResult<Json<device_sync_engine::SyncUnresolvedActionResult>> {
+    ensure_device_sync_enabled()?;
+    let result = device_sync_engine::retry_unresolved(state)
+        .await
+        .map_err(ApiError::Internal)?;
+    Ok(Json(result))
+}
+
+#[cfg(feature = "device-sync")]
+async fn dismiss_device_sync_unresolved(
+    axum::Extension(state): axum::Extension<Arc<AppState>>,
+) -> ApiResult<Json<usize>> {
+    ensure_device_sync_enabled()?;
+    let dismissed = device_sync_engine::dismiss_unresolved(state)
+        .await
+        .map_err(ApiError::Internal)?;
+    Ok(Json(dismissed))
+}
+
+#[cfg(feature = "device-sync")]
+async fn get_device_sync_report(
+    axum::Extension(state): axum::Extension<Arc<AppState>>,
+) -> ApiResult<Json<device_sync_engine::SyncDiagnosticReport>> {
+    ensure_device_sync_enabled()?;
+    let report = device_sync_engine::get_diagnostic_report(&state)
+        .await
+        .map_err(ApiError::Internal)?;
+    Ok(Json(report))
 }
 
 #[cfg(feature = "device-sync")]
@@ -1341,7 +1439,17 @@ pub fn router<S: Clone + Send + Sync + 'static>() -> Router<S> {
         .route(
             "/connect/device/cancel-snapshot",
             post(cancel_device_snapshot_upload),
-        );
+        )
+        .route("/connect/device/set-paused", post(set_device_sync_paused))
+        .route(
+            "/connect/device/retry-unresolved",
+            post(retry_device_sync_unresolved),
+        )
+        .route(
+            "/connect/device/dismiss-unresolved",
+            post(dismiss_device_sync_unresolved),
+        )
+        .route("/connect/device/report", get(get_device_sync_report));
 
     router
         .route_layer(axum::middleware::from_fn(crate::profiles::admit_connect))

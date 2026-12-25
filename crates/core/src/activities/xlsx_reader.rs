@@ -52,7 +52,7 @@ pub(crate) fn read_xlsx_rows(content: &[u8], decimal_separator: char) -> Result<
         .iter()
         .find(|sheet| sheet.typ == SheetType::WorkSheet && sheet.visible == SheetVisible::Visible)
         .map(|sheet| sheet.name.clone())
-        .ok_or_else(|| invalid("The spreadsheet has no visible worksheet."))?;
+        .ok_or_else(empty)?;
 
     let mut cells = workbook
         .worksheet_cells_reader(&sheet)
@@ -88,7 +88,7 @@ pub(crate) fn read_xlsx_rows(content: &[u8], decimal_separator: char) -> Result<
     }
 
     if rows.is_empty() {
-        return Err(invalid("The spreadsheet's first sheet is empty."));
+        return Err(empty());
     }
     // Every row spans the sheet's used columns, as in a CSV saved from it.
     for row in &mut rows {
@@ -172,6 +172,10 @@ fn open_error(error: XlsxError) -> Error {
 
 fn unreadable() -> Error {
     Error::Validation(ValidationError::SpreadsheetUnreadable)
+}
+
+fn empty() -> Error {
+    Error::Validation(ValidationError::SpreadsheetEmpty)
 }
 
 fn invalid(message: &str) -> Error {
@@ -477,13 +481,18 @@ mod tests {
     }
 
     #[test]
-    fn refuses_an_empty_sheet() {
-        let content = workbook(&[("Sheet1", "")], &[]);
-
-        assert!(matches!(
-            parse_statement(&content, &ParseConfig::default()),
-            Err(Error::Validation(ValidationError::InvalidInput(_)))
-        ));
+    fn names_a_workbook_with_nothing_on_its_first_visible_sheet() {
+        let filled = r#"<row r="1"><c r="A1"><v>1</v></c></row>"#;
+        for sheets in [
+            vec![("Sheet1", "")],
+            vec![("Sheet1", ""), ("Sheet2", filled)],
+            vec![("~Sheet1", filled)],
+        ] {
+            let error = parse_statement(&workbook(&sheets, &[]), &ParseConfig::default())
+                .unwrap_err()
+                .public_error();
+            assert_eq!(error.error_code, "SPREADSHEET_EMPTY", "{sheets:?}");
+        }
     }
 
     #[test]

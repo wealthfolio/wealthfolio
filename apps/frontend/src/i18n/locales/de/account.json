@@ -165,5 +165,9 @@
   "to_this_account_in": "auf dieses Konto in",
   "your_total_is": "Ihr Gesamtbetrag beträgt",
   "more_count_one": "+{{count}} weitere",
-  "more_count_other": "+{{count}} weitere"
+  "more_count_other": "+{{count}} weitere",
+  "liability_overview": {
+    "owed": "Offener Betrag",
+    "change_in_period": "in diesem Zeitraum"
+  }
 }

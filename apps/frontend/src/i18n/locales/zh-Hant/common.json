@@ -715,12 +715,18 @@
     "addonManifestMissing": "插件 ZIP 檔案中沒有 manifest.json。",
     "addonMainFileMissing": "插件 ZIP 檔案中沒有其清單指定的主檔案。",
     "addonNeedsNewerVersion": "此插件需要較新版本的 Wealthfolio。請更新 Wealthfolio 後再試一次。",
+    "addonHostNotApproved": "此插件的網路主機未獲授權。如果它出現在插件設定中，請在那裡授權；否則，請聯絡插件開發者。",
     "quoteCurrencyRequired": "需要報價幣別。請從搜尋結果中重新選擇代號。",
     "duplicateActivity": "已存在相同的活動，因此未儲存此活動。",
     "alternativeAssetNotInAccount": "房產、車輛、收藏品、貴金屬、負債和其他個人資產單獨計入淨資產，不能在帳戶中持有。要在帳戶中持有自訂資產，請將其新增為投資。",
     "rateLimited": "請求過多。請稍候一分鐘後再試一次。",
     "spreadsheetPasswordProtected": "此試算表受密碼保護。請儲存一份不含密碼的副本，然後匯入該副本。",
-    "spreadsheetUnreadable": "無法讀取此試算表。請將其另存為 Excel 活頁簿 (.xlsx) 或 CSV 檔案後再試一次。"
+    "spreadsheetUnreadable": "無法讀取此試算表。請將其另存為 Excel 活頁簿 (.xlsx) 或 CSV 檔案後再試一次。",
+    "spreadsheetEmpty": "此試算表的第一個可見工作表是空的。請將資料移到該工作表後再試一次。",
+    "ofxNotAStatement": "此檔案不是 OFX 對帳單。請從銀行重新下載，或改為匯出 CSV 檔案。",
+    "ofxInvestmentStatement": "此 OFX 檔案包含投資帳戶對帳單。目前只能從 OFX 匯入銀行帳戶與信用卡對帳單；請改為將帳戶活動匯出為 CSV。",
+    "ofxNoStatement": "此 OFX 檔案中沒有可匯入的銀行帳戶或信用卡對帳單。",
+    "ofxNoTransactions": "此 OFX 對帳單中沒有交易。"
   },
   "image": {
     "title_asset": "資產 Logo",

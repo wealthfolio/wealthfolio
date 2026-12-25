@@ -105,6 +105,7 @@
       "net_worth": "Nettovermögen"
     },
     "category_sheet": {
+      "borrowing_note": "Das Bargeld in diesem Konto liegt unter null. Falls Sie es nicht geliehen haben, fehlt möglicherweise eine Einzahlung.",
       "over_period": "über {{period}}",
       "trend_period": "Trend · {{period}}",
       "items": "Positionen",
@@ -143,6 +144,8 @@
       "debts_label": "Schulden",
       "other_holdings_one": "{{count}} kleinere Position",
       "other_holdings_other": "{{count}} kleinere Positionen",
+      "other_accounts_one": "{{count}} kleineres Konto",
+      "other_accounts_other": "{{count}} kleinere Konten",
       "unattributed": "Sonstiges",
       "node_aria": "{{name}} — {{amount}}"
     }

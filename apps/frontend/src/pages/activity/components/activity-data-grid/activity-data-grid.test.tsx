@@ -101,15 +101,15 @@ const SAVED_MSFT = {
   accountName: "Brokerage",
   accountCurrency: "USD",
   activityType: "BUY",
-  date: new Date("2026-01-01T15:00:00Z"),
+  date: "2026-01-01T15:00:00Z",
   quantity: "1",
   unitPrice: "10",
   amount: "10",
   fee: "0",
   currency: "USD",
   needsReview: false,
-  createdAt: new Date(),
-  updatedAt: new Date(),
+  createdAt: new Date().toISOString(),
+  updatedAt: new Date().toISOString(),
   assetId: "SEC:MSFT:XNAS",
   assetSymbol: "MSFT",
   exchangeMic: "XNAS",
@@ -290,6 +290,26 @@ describe("ActivityDataGrid symbol pick", () => {
     pasteOnto(duplicateId, { assetSymbol: "AAPL260619C00160000" });
     expect(row(duplicateId)?.instrumentType).toBeUndefined();
     expect(row(duplicateId)?.pendingInstrumentType).toBeUndefined();
+  });
+
+  it.each([
+    ["DEPOSIT", true],
+    ["BUY", false],
+  ] as const)("sends a duplicated %s row's amount: %s", async (activityType, sent) => {
+    renderGrid([{ ...SAVED_MSFT, activityType, amount: "250" }]);
+
+    await act(() => grid.onDuplicate(row(SAVED_MSFT.id)!));
+
+    expect(rows()[0]).toMatchObject({ isNew: true, amount: "250", _amountEdited: sent });
+  });
+
+  it("keeps a trade total typed before the row is duplicated", async () => {
+    renderGrid([{ ...SAVED_MSFT, amount: "250" }]);
+    act(() => editRow(SAVED_MSFT.id, { amount: "260" }));
+
+    await act(() => grid.onDuplicate(row(SAVED_MSFT.id)!));
+
+    expect(rows()[0]).toMatchObject({ isNew: true, amount: "260", _amountEdited: true });
   });
 
   it("drops a saved row's stored instrument type when only the symbol is pasted", () => {

@@ -40,17 +40,20 @@ interface BadgeProps {
 /** A large status badge; keyed changes replay a short scale-in. */
 function Badge({ tone, working, children }: BadgeProps) {
   return (
+    // Keep the outer composited box sized to the hero area (`size-32`, 128px)
+    // so the pulsing halo (`size-20` scaled to 1.4x = 112px) never overflows
+    // its transform layer and gets clipped at the edges in WebKit/WKWebView.
     <motion.div
       initial={{ opacity: 0, scale: 0.8 }}
       animate={{ opacity: 1, scale: 1 }}
       transition={{ type: "spring", stiffness: 380, damping: 26 }}
-      className="relative flex size-20 items-center justify-center"
+      className="relative flex size-32 shrink-0 items-center justify-center"
     >
       {working && (
         <motion.span
           aria-hidden
-          className={cn("absolute inset-0 rounded-full", HALO_CLASS[tone])}
-          animate={{ scale: [1, 1.45], opacity: [0.8, 0] }}
+          className={cn("absolute size-20 rounded-full", HALO_CLASS[tone])}
+          animate={{ scale: [1, 1.4], opacity: [0.8, 0] }}
           transition={{ duration: 2.2, repeat: Infinity, ease: "easeOut" }}
         />
       )}
@@ -69,7 +72,7 @@ function Badge({ tone, working, children }: BadgeProps) {
 /** A check that draws itself once the badge has appeared. */
 function DrawnCheck() {
   return (
-    <svg viewBox="0 0 24 24" className="size-9" fill="none" aria-hidden>
+    <svg viewBox="0 0 24 24" className="size-9 overflow-visible" fill="none" aria-hidden>
       <motion.path
         d="M5 12.5l4.5 4.5L19 7.5"
         stroke="currentColor"
@@ -88,7 +91,7 @@ function DrawnCheck() {
 export function FlowIcon({ kind }: { kind: "working" | "success" | "error" }) {
   switch (kind) {
     case "working":
-      return <Spinner className="size-8" aria-hidden />;
+      return <Spinner className="size-8 overflow-visible" aria-hidden />;
     case "success":
       return <DrawnCheck />;
     case "error":

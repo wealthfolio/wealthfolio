@@ -58,6 +58,27 @@ it.each(["BACKUP_REAUTHENTICATION_REQUIRED", "BACKUP_MANUAL_LIMIT"])(
   },
 );
 
+it("keeps the unapproved host code from the addon network endpoint", async () => {
+  installProfileSession({ profileId: "test", scopeId: "scope-test" });
+  const fetch = vi.fn().mockResolvedValue(
+    new Response(
+      JSON.stringify({
+        code: 400,
+        errorCode: "ADDON_HOST_NOT_APPROVED",
+        message: "The add-on's network host is not approved.",
+      }),
+      { status: 400 },
+    ),
+  );
+  vi.stubGlobal("fetch", fetch);
+  const error = await invoke("addon_network_request", {
+    addonId: "bank-addon",
+    request: { url: "https://api.example.com/v1" },
+  }).catch((cause: unknown) => cause);
+  expect(String(fetch.mock.calls[0][0])).toContain("/addons/bank-addon/network/request");
+  expect(error).toHaveProperty("errorCode", "ADDON_HOST_NOT_APPROVED");
+});
+
 it.each(["internal_error", "future_error", undefined])(
   "does not log or throw raw HTTP error messages (%s) and preserves outcomeUnknown",
   async (errorCode) => {

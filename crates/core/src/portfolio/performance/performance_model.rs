@@ -72,6 +72,14 @@ pub struct PerformanceReturns {
     pub return_on_cost: PerformanceReturnView,
 }
 
+/// Only an unfiltered account request may opt into its own currency.
+#[derive(Debug, Clone, Copy, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum ReportingCurrency {
+    Account,
+    Portfolio,
+}
+
 #[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub enum PerformanceSummaryProfile {
@@ -241,9 +249,25 @@ pub fn sync_performance_summary_quality(result: &mut PerformanceResult) {
         .collect();
 }
 
+/// One scope of a summary batch. A scope of one account may ask for the
+/// account's own currency, as the account page does.
 #[derive(Debug, Clone)]
 pub struct PerformanceSummaryBatchScope {
     pub account_ids: Vec<String>,
+    pub reporting_currency: Option<ReportingCurrency>,
+}
+
+impl PerformanceSummaryBatchScope {
+    /// The scope's key in the batch's answer. An account in its own currency
+    /// has a key of its own, apart from the same account in the base currency.
+    pub fn key(&self) -> String {
+        let key = performance_summary_scope_key(&self.account_ids);
+        if self.reporting_currency == Some(ReportingCurrency::Account) {
+            format!("{key}|account")
+        } else {
+            key
+        }
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -310,16 +334,22 @@ pub struct PerformanceRisk {
     /// Annualised return divided by the depth of the maximum drawdown as
     /// reported.
     pub calmar_ratio: Option<Decimal>,
-    /// Annualised return divided by annualised volatility, with a zero
-    /// risk-free rate. The return is the compounded one reported beside it,
-    /// not the mean of the period returns, and the volatility is of log
-    /// returns, so it can be negative while the mean period return is
-    /// positive. Absent, with Sortino, when a loss of 100% or more leaves the
+    /// Annualised return less the risk-free rate, divided by annualised
+    /// volatility. The return is the compounded one reported beside it, not
+    /// the mean of the period returns, and the volatility is of log returns,
+    /// so it can be negative while the mean period return is positive.
+    /// Absent, with Sortino, when a loss of 100% or more leaves the
     /// volatility without one of the returns.
     pub sharpe_ratio: Option<Decimal>,
-    /// Annualised return divided by annualised downside deviation: losses
-    /// below zero only, the target a zero risk-free rate implies.
+    /// Annualised return less the risk-free rate, divided by annualised
+    /// downside deviation: each period's shortfall below its share of the
+    /// risk-free rate (below zero without one).
     pub sortino_ratio: Option<Decimal>,
+    /// The yearly risk-free rate set for the base currency when the figures
+    /// were read (0.065 for 6.5%); without one Sharpe and Sortino measure
+    /// against 0%. A series in another currency reports it but has no Sharpe
+    /// or Sortino (`OtherCurrency`).
+    pub risk_free_rate: Option<Decimal>,
     /// Why each ratio above is absent, as a code the frontend localises.
     pub calmar_unavailable_reason: Option<RiskRatioNote>,
     pub sharpe_unavailable_reason: Option<RiskRatioNote>,
@@ -381,6 +411,11 @@ pub enum RiskRatioNote {
     NoLosses,
     /// Sharpe and Sortino: a loss of 100% or more.
     TotalLoss,
+    /// Sharpe and Sortino: the risk-free rate is for the base currency, and
+    /// the series is in another.
+    OtherCurrency,
+    /// Sortino with a risk-free rate: no return fell below its share of it.
+    NoneBelowRiskFree,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]

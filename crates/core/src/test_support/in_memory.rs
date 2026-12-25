@@ -29,6 +29,7 @@ use crate::portfolio::valuation::{
     DailyAccountValuation, NegativeBalanceInfo, ValuationRepositoryTrait,
 };
 use crate::quotes::*;
+use crate::settings::{Settings, SettingsServiceTrait, SettingsUpdate};
 
 macro_rules! not_needed {
     ($method:literal) => {
@@ -385,6 +386,7 @@ impl ActivityRepositoryTrait for InMemoryActivityRepository {
         _date_to: Option<NaiveDate>,
         _instrument_type_filter: Option<Vec<String>>,
         _activity_id_filter: Option<Vec<String>>,
+        _asset_id_filter: Option<Vec<String>>,
     ) -> Result<ActivitySearchResponse> {
         not_needed!("ActivityRepositoryTrait::search_activities")
     }
@@ -2171,6 +2173,57 @@ impl ProjectionStoreTrait for InMemoryProjectionStore {
 
     async fn invalidate(&self, scope: MarkerScope, from: NaiveDate) -> Result<()> {
         self.mark(scope, from);
+        Ok(())
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Settings
+// ---------------------------------------------------------------------------
+
+/// Settings read one key at a time, as the performance read takes the
+/// risk-free rate: none are set until a test sets them.
+#[derive(Default)]
+pub struct InMemorySettings {
+    values: Mutex<HashMap<String, String>>,
+}
+
+#[async_trait]
+impl SettingsServiceTrait for InMemorySettings {
+    fn get_settings(&self) -> Result<Settings> {
+        not_needed!("SettingsServiceTrait::get_settings")
+    }
+
+    async fn update_settings(&self, _new_settings: &SettingsUpdate) -> Result<()> {
+        not_needed!("SettingsServiceTrait::update_settings")
+    }
+
+    fn get_base_currency(&self) -> Result<Option<String>> {
+        not_needed!("SettingsServiceTrait::get_base_currency")
+    }
+
+    fn is_auto_update_check_enabled(&self) -> Result<bool> {
+        not_needed!("SettingsServiceTrait::is_auto_update_check_enabled")
+    }
+
+    fn is_sync_enabled(&self) -> Result<bool> {
+        not_needed!("SettingsServiceTrait::is_sync_enabled")
+    }
+
+    fn get_setting_value(&self, key: &str) -> Result<Option<String>> {
+        Ok(self
+            .values
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .get(key)
+            .cloned())
+    }
+
+    async fn set_setting_value(&self, key: &str, value: &str) -> Result<()> {
+        self.values
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .insert(key.to_string(), value.to_string());
         Ok(())
     }
 }

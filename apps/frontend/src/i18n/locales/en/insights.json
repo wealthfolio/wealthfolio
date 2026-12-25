@@ -105,6 +105,7 @@
       "net_worth": "Net Worth"
     },
     "category_sheet": {
+      "borrowing_note": "Cash in this account is below zero. If you didn't borrow it, a deposit may be missing.",
       "over_period": "over {{period}}",
       "trend_period": "Trend · {{period}}",
       "items": "Items",
@@ -143,6 +144,8 @@
       "debts_label": "Debts",
       "other_holdings_one": "{{count}} smaller holding",
       "other_holdings_other": "{{count}} smaller holdings",
+      "other_accounts_one": "{{count}} smaller account",
+      "other_accounts_other": "{{count}} smaller accounts",
       "unattributed": "Other",
       "node_aria": "{{name}} — {{amount}}"
     }

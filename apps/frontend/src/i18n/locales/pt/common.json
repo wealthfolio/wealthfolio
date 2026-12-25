@@ -732,12 +732,18 @@
     "addonManifestMissing": "O arquivo ZIP do complemento não contém manifest.json.",
     "addonMainFileMissing": "O arquivo ZIP do complemento não contém o arquivo principal indicado no manifesto.",
     "addonNeedsNewerVersion": "Este complemento precisa de uma versão mais recente do Wealthfolio. Atualize o Wealthfolio e tente novamente.",
+    "addonHostNotApproved": "O host de rede deste complemento não está autorizado. Se ele aparecer nas configurações do complemento, autorize-o lá; caso contrário, entre em contato com o desenvolvedor do complemento.",
     "quoteCurrencyRequired": "A moeda de cotação é obrigatória. Selecione o símbolo novamente nos resultados da busca.",
     "duplicateActivity": "Já existe uma atividade correspondente, por isso esta não foi salva.",
     "alternativeAssetNotInAccount": "Imóveis, veículos, colecionáveis, metais preciosos, passivos e outros ativos pessoais contam à parte no patrimônio líquido e não podem ser mantidos em uma conta. Para manter um ativo personalizado em uma conta, adicione-o como investimento.",
     "rateLimited": "Muitas solicitações. Aguarde um minuto e tente novamente.",
     "spreadsheetPasswordProtected": "Esta planilha está protegida por senha. Salve uma cópia sem senha e importe essa cópia.",
-    "spreadsheetUnreadable": "Não foi possível ler esta planilha. Salve-a como pasta de trabalho do Excel (.xlsx) ou como arquivo CSV e tente novamente."
+    "spreadsheetUnreadable": "Não foi possível ler esta planilha. Salve-a como pasta de trabalho do Excel (.xlsx) ou como arquivo CSV e tente novamente.",
+    "spreadsheetEmpty": "A primeira planilha visível deste arquivo está vazia. Mova seus dados para ela e tente novamente.",
+    "ofxNotAStatement": "Este arquivo não é um extrato OFX. Baixe-o novamente no site do seu banco ou exporte um arquivo CSV.",
+    "ofxInvestmentStatement": "Este arquivo OFX contém um extrato de investimentos. Por enquanto, só é possível importar de OFX extratos de contas bancárias e cartões de crédito; exporte a atividade da conta como CSV.",
+    "ofxNoStatement": "Este arquivo OFX não tem nenhum extrato de conta bancária ou cartão de crédito para importar.",
+    "ofxNoTransactions": "Este extrato OFX não tem transações."
   },
   "image": {
     "title_asset": "Logotipo do ativo",

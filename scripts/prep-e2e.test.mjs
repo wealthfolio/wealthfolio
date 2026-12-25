@@ -1,5 +1,15 @@
 import assert from "node:assert/strict";
-import { copyFile, mkdtemp, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
+import {
+  copyFile,
+  mkdir,
+  mkdtemp,
+  open,
+  readFile,
+  readdir,
+  rm,
+  stat,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -80,6 +90,50 @@ test("a fresh checkout gets .env.web from the example and a throwaway secret key
     const next = await readValues(envPath);
     assert.notEqual(next.WF_SECRET_KEY_FILE, keyFile);
     assert.equal(next.WF_SECRET_KEY_FILE, join(next.WF_DATA_DIR, "secret.key"));
+  });
+});
+
+const keepsAllRuns = process.platform === "win32" && "no lsof to tell which runs are in use";
+
+test("removes old runs only, and not the one .env.web names", { skip: keepsAllRuns }, async () => {
+  await withRepoCopy(async (root, envPath) => {
+    const db = join(root, "db");
+    const stamp = (days) =>
+      new Date(Date.now() - days * 86_400_000).toISOString().replace(/[-:]|\.\d+/g, "");
+    const old = `app-testing-${stamp(4)}-abc123`;
+    const current = `app-testing-${stamp(5)}-def456`;
+    const recent = `app-testing-${stamp(2)}-ghi789`;
+    const others = ["profiles", "app-testing-mine", `${old}-copy`];
+    for (const name of [old, current, recent, ...others]) {
+      await mkdir(join(db, name, "worker-0"), { recursive: true });
+      await writeFile(join(db, name, "worker-0", "app.db"), "data");
+    }
+    await writeFile(join(db, "app.db"), "data");
+    await writeFile(envPath, `WF_SECRET_KEY=my-key\nWF_DATA_DIR=${join(db, current)}\n`);
+
+    const created = await prepE2eEnv({ envPath, env: {} });
+
+    const left = (await readdir(db)).map((name) => join(db, name));
+    const kept = [current, recent, ...others, "app.db"].map((name) => join(db, name));
+    assert.deepEqual(left.sort(), [...kept, created].sort());
+  });
+});
+
+test("keeps an old run while a server uses it", { skip: keepsAllRuns }, async () => {
+  await withRepoCopy(async (root, envPath) => {
+    const directory = join(root, "db", "app-testing-20260101T000000Z-abc123");
+    await mkdir(directory, { recursive: true });
+    await writeFile(envPath, `WF_SECRET_KEY=my-key\nWF_DATA_DIR=${directory}\n`);
+    const server = await open(join(directory, "profiles.lock"), "w");
+    try {
+      await prepE2eEnv({ envPath, env: {} });
+      await prepE2eEnv({ envPath, env: {} });
+      assert.deepEqual(await readdir(directory), ["profiles.lock"]);
+    } finally {
+      await server.close();
+    }
+    await prepE2eEnv({ envPath, env: {} });
+    await assert.rejects(stat(directory), { code: "ENOENT" });
   });
 });
 

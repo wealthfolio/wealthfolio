@@ -261,7 +261,11 @@ export interface ActivityDetails {
   activityType: ActivityType;
   subtype?: string | null;
   status?: ActivityStatus;
-  date: Date;
+  /**
+   * RFC 3339 timestamp in UTC, e.g. `2026-11-30T00:00:00+00:00`. Rows made in
+   * the app use `toISOString()`, so compare instants, not the text.
+   */
+  date: string;
   /** Original timestamp when a cash row is adapted for editing. */
   activityDate?: string;
   quantity: string | null;
@@ -275,9 +279,11 @@ export interface ActivityDetails {
   /** The source's statement text; `comment` is the user's note. */
   description?: string | null;
   fxRate?: string | null;
-  createdAt: Date;
+  /** RFC 3339 timestamp in UTC. */
+  createdAt: string;
   assetId: string;
-  updatedAt: Date;
+  /** RFC 3339 timestamp in UTC. */
+  updatedAt: string;
   accountId: string;
   accountName: string;
   accountCurrency: string;
@@ -396,6 +402,10 @@ export interface ActivitySplitEffect {
 
 export interface ActivityUpdate {
   unlinkTransferPairId?: string;
+  /** The link group the editor saw; the unlink is refused if the pair no longer has it. */
+  unlinkTransferGroupId?: string;
+  /** The user chose `activityType` as the row's new type ("Change type"). */
+  retype?: boolean;
   splitReview?: ActivitySplitEffect[];
   id: string;
   accountId: string;
@@ -782,6 +792,7 @@ export type StatementDiagnostic =
         | "cancelsOut"
         | "combinedIntoSplit"
         | "pending"
+        | "cancelled"
         | "summaryRow";
     }
   | { kind: "unknownType"; sourceRow: number; raw: string }
@@ -1203,6 +1214,10 @@ export interface QuoteUpdate {
 
 export interface Settings {
   insightsOverviewLayout?: Record<string, unknown> | null;
+  /** The user's own order of accounts, by id, on this device. */
+  accountOrder?: string[];
+  /** The user's own order of account groups, by key (`grp:<name>`, `inst:<id>`, `type:<type>`). */
+  accountGroupOrder?: string[];
   /** Read-only restore state, absent on older backends. */
   restoreReconnectRequired?: boolean;
   /** Theme ID (palette and shape); absent on older backends, which show Classic. */
@@ -1222,6 +1237,8 @@ export interface Settings {
   baseCurrency: string;
   /** Return method shown across the app; legacy "valueReturn" reads as money-weighted. */
   defaultReturnMetric: "twr" | "irr" | "valueReturn";
+  /** Yearly risk-free rate for the base currency, in percent ("6.5"); missing without one. */
+  riskFreeRatePercent?: string | null;
   timezone: string;
   onboardingCompleted: boolean;
   autoUpdateCheckEnabled: boolean;
@@ -1234,8 +1251,6 @@ export interface SettingsContextType {
   isLoading: boolean;
   isError: boolean;
   updateBaseCurrency: (currency: Settings["baseCurrency"]) => Promise<void>;
-  accountsGrouped: boolean;
-  setAccountsGrouped: (value: boolean) => void;
 }
 
 export type GoalType = "retirement" | "education" | "wedding" | "home" | "car" | "custom_save_up";
@@ -1720,7 +1735,11 @@ export type RiskRatioNote =
   | "NO_DRAWDOWN"
   | "NO_VOLATILITY"
   | "NO_LOSSES"
-  | "TOTAL_LOSS";
+  | "TOTAL_LOSS"
+  /** The risk-free rate is set for the base currency, and the line is in another. */
+  | "OTHER_CURRENCY"
+  /** Sortino with a nonzero risk-free rate: no return fell below its share of it. */
+  | "NONE_BELOW_RISK_FREE";
 
 export interface PerformanceRisk {
   volatility?: number | null;
@@ -1731,10 +1750,12 @@ export interface PerformanceRisk {
   drawdownDurationDays?: number | null;
   /** Yearly time-weighted return over the max drawdown; from one year of history. */
   calmarRatio?: number | null;
-  /** Yearly time-weighted return over volatility, with a 0% risk-free rate. */
+  /** Yearly time-weighted return less the risk-free rate, over volatility. */
   sharpeRatio?: number | null;
-  /** Yearly time-weighted return over the volatility of the losses only. */
+  /** Yearly time-weighted return less the risk-free rate, over the downside deviation below each period's share of it. */
   sortinoRatio?: number | null;
+  /** Yearly risk-free rate set for the base currency when the risk figures were read (0.065 for 6.5%); missing without one. Sharpe and Sortino use it for a line in the base currency. */
+  riskFreeRate?: number | null;
   /** Why each ratio is missing, when the risk figures were computed. */
   calmarUnavailableReason?: RiskRatioNote | null;
   sharpeUnavailableReason?: RiskRatioNote | null;
@@ -1751,6 +1772,8 @@ export interface PerformanceDataQuality {
 
 export interface PerformanceSummaryScope {
   accountIds: string[];
+  /** A scope of one account in the account's own currency, as its page reports it. */
+  reportingCurrency?: "account";
 }
 
 export type PerformanceSummaryMap = Record<string, PerformanceResult>;
@@ -1907,6 +1930,8 @@ export interface Institution {
   name: string | null;
   url: string;
   externalId: string | null;
+  /** "INSTITUTION" for the user's own, else as Connect sets it. */
+  kind: string;
   logoUrl?: string | null;
 }
 
@@ -2834,6 +2859,9 @@ export interface HealthDiagnostic {
   level: DiagnosticLevel;
   severity: HealthSeverity;
   code: string;
+  /** Stable copy key; `issue:<code>` reuses the issue's translated title/message. */
+  messageKey?: string;
+  params?: Record<string, unknown>;
   title: string;
   explanation: string;
   impact?: HealthImpact;

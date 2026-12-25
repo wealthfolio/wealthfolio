@@ -4,6 +4,7 @@ import { useShowConnectAccountLink } from "@/features/wealthfolio-connect/hooks/
 import { useAccounts } from "@/hooks/use-accounts";
 import { QueryKeys } from "@/lib/query-keys";
 import type { Account, Institution } from "@/lib/types";
+import { cn } from "@/lib/utils";
 import { useQuery } from "@tanstack/react-query";
 import {
   Button,
@@ -71,9 +72,12 @@ const SettingsAccountsPage = () => {
     deleteAccountMutation.mutate(account.id);
   };
 
+  // Hide and Archive leave out `meta`, so a setting stored there since this page
+  // loaded is kept.
   const handleArchiveAccount = (account: Account, archive: boolean) => {
     updateAccountMutation.mutate({
       ...account,
+      meta: undefined,
       isArchived: archive,
     });
   };
@@ -81,6 +85,7 @@ const SettingsAccountsPage = () => {
   const handleHideAccount = (account: Account, hide: boolean) => {
     updateAccountMutation.mutate({
       ...account,
+      meta: undefined,
       isActive: !hide,
     });
   };
@@ -176,7 +181,24 @@ const SettingsAccountsPage = () => {
           actionsInline
         >
           {/* Mobile: icon button; Desktop: full button */}
-          <>
+          <div className="flex items-center gap-2">
+            <Link
+              to="/settings/accounts/institutions"
+              className={cn(buttonVariants({ variant: "outline", size: "icon" }), "sm:hidden")}
+              aria-label={t("settings:institutions.title")}
+            >
+              <Icons.Landmark className="h-4 w-4" />
+            </Link>
+            <Link
+              to="/settings/accounts/institutions"
+              className={cn(
+                buttonVariants({ variant: "outline", size: "sm" }),
+                "hidden sm:inline-flex",
+              )}
+            >
+              <Icons.Landmark className="me-2 h-4 w-4" />
+              {t("settings:institutions.title")}
+            </Link>
             <Button
               data-testid="add-account-icon-button"
               size="icon"
@@ -195,7 +217,7 @@ const SettingsAccountsPage = () => {
               <Icons.Plus className="me-2 h-4 w-4" />
               {t("settings:accounts_add_button")}
             </Button>
-          </>
+          </div>
         </SettingsHeader>
         <Separator />
 

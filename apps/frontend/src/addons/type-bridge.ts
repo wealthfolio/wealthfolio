@@ -256,7 +256,7 @@ export interface InternalHostAPI {
       startDate?: string;
       endDate?: string;
     },
-  ): Promise<{ amount: number; date: number }[]>;
+  ): Promise<{ amount: number; date: number; currency?: string }[]>;
   syncHistoryQuotes(): Promise<void>;
   getAssetProfile(assetId: string): Promise<Asset>;
   updateAssetProfile(payload: UpdateAssetProfile): Promise<Asset>;
@@ -368,6 +368,7 @@ export interface InternalHostAPI {
 
   // Network functions
   addonNetworkRequest(request: SDKNetworkRequest): Promise<SDKNetworkResponse>;
+  getAddonApprovedHosts(): Promise<string[]>;
 
   // Toast functions
   toastSuccess(message: string): void;
@@ -536,6 +537,14 @@ export function createSDKHostAPIBridge(
     debug: (message: string) => internalAPI.logDebug(`[${prefix}] ${message}`),
   });
   const importRows = addonImportRows(addonId || "unknown-addon");
+
+  // Account ids and group names need the accounts permission, so the settings one
+  // leaves the orders out.
+  const withoutAccountOrder = <T extends Partial<Settings>>({
+    accountOrder: _accountOrder,
+    accountGroupOrder: _accountGroupOrder,
+    ...settings
+  }: T) => settings;
 
   const toSDKGoal = (goal: Goal): SDKGoal => {
     const targetAmount = goal.targetAmount ?? goal.summaryTargetAmount ?? 0;
@@ -885,8 +894,9 @@ export function createSDKHostAPIBridge(
   );
   const settings = guardNamespace(
     {
-      get: internalAPI.getSettings,
-      update: internalAPI.updateSettings,
+      get: async () => withoutAccountOrder(await internalAPI.getSettings()),
+      update: async (update: Partial<Settings>) =>
+        withoutAccountOrder(await internalAPI.updateSettings(withoutAccountOrder(update))),
       backupDatabase: internalAPI.backupDatabase,
     },
     "settings",
@@ -994,6 +1004,10 @@ export function createSDKHostAPIBridge(
 
     network: {
       request: requestNetwork,
+      // An addon reads only its own approvals, so this needs no permission.
+      getApprovedHosts: async () => {
+        return internalAPI.getAddonApprovedHosts();
+      },
     } as unknown as SDKApiWithoutSecrets["network"],
 
     toast: {

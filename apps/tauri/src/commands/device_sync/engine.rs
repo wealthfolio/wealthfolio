@@ -43,8 +43,8 @@ pub(super) fn transport_err_permanent(message: String) -> TransportError {
 }
 
 use super::{
-    create_client, decrypt_sync_payload, encrypt_sync_payload, get_sync_identity_from_store,
-    persist_device_config_from_identity, sync_identity_can_run_background, SyncCycleResult,
+    create_client, get_sync_identity_from_store, persist_device_config_from_identity,
+    sync_identity_can_run_background, SyncCycleResult,
 };
 
 pub(super) struct TauriEnginePorts {
@@ -137,6 +137,13 @@ impl OutboxStore for TauriEnginePorts {
     async fn next_outbox_retry_at(&self) -> Result<Option<String>, String> {
         self.db.next_outbox_retry_at().await
     }
+
+    async fn known_outbox_event_ids(
+        &self,
+        event_ids: Vec<String>,
+    ) -> Result<std::collections::HashSet<String>, String> {
+        self.db.known_outbox_event_ids(event_ids).await
+    }
 }
 
 #[async_trait]
@@ -203,6 +210,10 @@ impl ReplayStore for TauriEnginePorts {
         self.db.get_engine_status().await
     }
 
+    async fn is_sync_paused(&self) -> Result<bool, String> {
+        self.db.is_sync_paused().await
+    }
+
     async fn on_pull_complete(&self, pulled_count: usize) -> Result<(), String> {
         if pulled_count > 0 {
             self.context
@@ -240,6 +251,20 @@ impl SyncTransport for TauriEnginePorts {
             .map_err(transport_err_from_sync)
     }
 
+    async fn push_events_with_stream(
+        &self,
+        token: &str,
+        device_id: &str,
+        request: SyncPushRequest,
+        stream_ids: Option<(&str, &str)>,
+    ) -> Result<SyncPushResponse, TransportError> {
+        create_client()
+            .map_err(transport_err_permanent)?
+            .push_events_direct_or_legacy(token, device_id, request, stream_ids)
+            .await
+            .map_err(transport_err_from_sync)
+    }
+
     async fn pull_events(
         &self,
         token: &str,
@@ -249,7 +274,7 @@ impl SyncTransport for TauriEnginePorts {
     ) -> Result<SyncPullResponse, TransportError> {
         create_client()
             .map_err(transport_err_permanent)?
-            .pull_events(
+            .pull_events_direct_or_legacy(
                 token,
                 device_id,
                 from_cursor,
@@ -268,6 +293,41 @@ impl SyncTransport for TauriEnginePorts {
             .map_err(transport_err_permanent)?
             .get_reconcile_ready_state(token, device_id)
             .await
+            .map_err(transport_err_from_sync)
+    }
+
+    async fn get_reconcile_ready_state_since(
+        &self,
+        token: &str,
+        device_id: &str,
+        since: Option<i64>,
+    ) -> Result<ReconcileReadyStateResponse, TransportError> {
+        create_client()
+            .map_err(transport_err_permanent)?
+            .get_reconcile_ready_state_since(token, device_id, since)
+            .await
+            .map_err(transport_err_from_sync)
+    }
+
+    async fn ack_events(
+        &self,
+        token: &str,
+        device_id: &str,
+        applied_seq: i64,
+        generation: Option<i32>,
+    ) -> Result<(), TransportError> {
+        create_client()
+            .map_err(transport_err_permanent)?
+            .ack_events(
+                token,
+                device_id,
+                wealthfolio_device_sync::SyncEventsAckRequest {
+                    applied_seq,
+                    generation,
+                },
+            )
+            .await
+            .map(|_| ())
             .map_err(transport_err_from_sync)
     }
 }
@@ -307,35 +367,25 @@ impl CredentialStore for TauriEnginePorts {
             .map_err(|err| err.message)
     }
 
+    async fn get_sync_state_for_cycle(&self) -> Result<SyncState, String> {
+        // 1-RTT idle check: when local E2EE credentials are complete, trust
+        // reconcile-ready-state / event endpoints to validate device trust,
+        // revocation, key epoch, and subscription in one round-trip instead of
+        // calling GET /devices/{id} before every cycle.
+        if let Some(identity) = get_sync_identity_from_store(&self.context) {
+            if identity.device_id.is_some()
+                && identity.root_key.is_some()
+                && identity.key_version.unwrap_or(0) > 0
+            {
+                return Ok(SyncState::Ready);
+            }
+        }
+        self.get_sync_state().await
+    }
+
     async fn persist_device_config(&self, identity: &SyncIdentity, trust_state: &str) {
         let identity = Self::to_parent_identity(identity);
         persist_device_config_from_identity(self.context.as_ref(), &identity, trust_state).await;
-    }
-
-    fn encrypt_sync_payload(
-        &self,
-        plaintext_payload: &str,
-        identity: &SyncIdentity,
-        payload_key_version: i32,
-    ) -> Result<String, String> {
-        encrypt_sync_payload(
-            plaintext_payload,
-            &Self::to_parent_identity(identity),
-            payload_key_version,
-        )
-    }
-
-    fn decrypt_sync_payload(
-        &self,
-        encrypted_payload: &str,
-        identity: &SyncIdentity,
-        payload_key_version: i32,
-    ) -> Result<String, String> {
-        decrypt_sync_payload(
-            encrypted_payload,
-            &Self::to_parent_identity(identity),
-            payload_key_version,
-        )
     }
 }
 
@@ -386,6 +436,13 @@ pub(super) async fn start_background_engine_if_ready(
         return Ok(false);
     };
     if !sync_identity_can_run_background(&identity) {
+        return Ok(false);
+    }
+    if context
+        .app_sync_repository()
+        .is_sync_paused()
+        .unwrap_or(false)
+    {
         return Ok(false);
     }
 

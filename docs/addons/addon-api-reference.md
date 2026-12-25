@@ -633,8 +633,8 @@ required activity fields and omit `comment`. An omitted description is
 preserved. Passing `null` or a blank description clears it.
 
 Wealthfolio 3.13.1 clears the note when an update omits `comment`. Add-ons that
-rely on preservation should set `minWealthfolioVersion` to a release containing
-the fix for #2817.
+rely on preservation should set `minWealthfolioVersion` to 3.14.0, the first
+release with the fix.
 
 ```typescript
 const updated = await ctx.api.activities.update({
@@ -1066,7 +1066,7 @@ Import `AccountScope` from `@wealthfolio/addon-sdk` to select the accounts for a
 portfolio or performance query.
 
 If your add-on uses these scoped calls, set `minWealthfolioVersion` in its
-manifest to the first Wealthfolio release that includes them. Wealthfolio 3.13.1
+manifest to 3.14.0, the first release that includes them. Wealthfolio 3.13.1
 ignores the scope on `getIncomeSummary` and returns income across accounts.
 
 | Scope                                | Accounts                        |
@@ -1810,6 +1810,78 @@ await ctx.api.secrets.delete("old-api-key");
 
 > **Info** **Security Note**: Secrets are encrypted at rest and scoped to your
 > addon. Other addons cannot access your secrets, and you cannot access theirs.
+
+---
+
+## Network API
+
+Sends HTTPS requests through the host to the hosts declared in the manifest's
+`network.allowedHosts`. The user approves each host when installing the addon
+and can change these approvals later in the addon settings.
+
+### Methods
+
+#### `request(request: NetworkRequest): Promise<NetworkResponse>`
+
+Requires the `network` permission. The host must be declared and approved. A
+request to a host the user has not approved rejects before anything is sent,
+with an `Error` whose `code` property is `ADDON_HOST_NOT_APPROVED`, in the
+desktop app and on the web build. A host missing from `network.allowedHosts`
+gets the same refusal, but the user cannot approve it: declare every host your
+addon calls. Messages are localized; read the `code`. Older host versions report
+this refusal without that code.
+
+```typescript
+try {
+  const response = await ctx.api.network.request({
+    url: "https://api.example.com/v1/accounts",
+  });
+} catch (error) {
+  if (
+    error instanceof Error &&
+    "code" in error &&
+    error.code === "ADDON_HOST_NOT_APPROVED"
+  ) {
+    // Ask the user to approve api.example.com in the addon settings.
+    await ctx.api.navigation.navigate("/settings/addons");
+  }
+}
+```
+
+#### `getApprovedHosts(): Promise<string[]>`
+
+Returns the entries of `network.allowedHosts` that the user approved, wildcard
+entries included, in the form Wealthfolio stores them: trimmed, lowercase,
+without a trailing dot, sorted and without duplicates. It needs no permission:
+an addon reads only its own approvals. An addon loaded from a dev server has all
+its declared hosts approved.
+
+Wealthfolio reloads every addon after the user saves host approvals, so reading
+the list once when the addon loads is enough. On the web build, approvals saved
+in another browser tab reach an addon once its own tab reloads; requests always
+use the saved approvals. Older host versions reject the call as an unknown
+method (`Unknown addon host API method 'network.getApprovedHosts'`); treat that
+as "unknown" rather than "none".
+
+```typescript
+let approvedHosts: string[] | undefined;
+try {
+  approvedHosts = await ctx.api.network.getApprovedHosts();
+} catch {
+  // Older Wealthfolio: approvals are unknown.
+}
+
+// A wildcard entry such as `*.example.com` covers subdomains, not example.com.
+function isApproved(hosts: string[], host: string): boolean {
+  return hosts.some((entry) =>
+    entry.startsWith("*.") ? host.endsWith(entry.slice(1)) : entry === host,
+  );
+}
+
+// `undefined` when the approvals are unknown.
+const canReachApi =
+  approvedHosts && isApproved(approvedHosts, "api.example.com");
+```
 
 ---
 

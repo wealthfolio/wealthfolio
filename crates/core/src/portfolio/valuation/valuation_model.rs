@@ -521,10 +521,26 @@ pub struct DailyCashBalance {
     pub value_status: ValuationStatus,
 }
 
+/// Foreign accounts only. Portfolio FX can be missing even on a complete
+/// account day, and performance uses market FX for cash contributions.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct AccountPerformanceDay {
+    pub inflow: Decimal,
+    pub outflow: Decimal,
+    pub source: ExternalFlowSource,
+    pub value_status: ValuationStatus,
+    pub basis_status: BasisStatus,
+    pub net_contribution: Decimal,
+    /// An adjustment priced in account currency can lack portfolio FX.
+    pub cost_basis: Decimal,
+}
+
 /// Domain model for daily account valuation
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct DailyAccountValuation {
+    #[serde(skip)]
+    pub account_performance: Option<AccountPerformanceDay>,
     pub id: String,
     pub account_id: String,
     pub valuation_date: NaiveDate,

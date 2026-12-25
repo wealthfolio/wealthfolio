@@ -138,7 +138,7 @@ const DATA_ACCESS_OPTIONS = [
     descriptionKey: "ai:providerSettings.dataAccess.goalsDescription",
   },
   {
-    toolIds: ["get_asset_allocation", "get_allocation_drift"],
+    toolIds: ["get_asset_allocation", "get_allocation_drift", "get_allocation_targets"],
     labelKey: "ai:providerSettings.dataAccess.allocationLabel",
     descriptionKey: "ai:providerSettings.dataAccess.allocationDescription",
   },

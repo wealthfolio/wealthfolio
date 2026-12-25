@@ -311,7 +311,7 @@
     "holdingsImpact": "残高とポジションのみ",
     "transactionsImpact": "すべての取引、完全なパフォーマンス",
     "cardImpact": "利用と支払い",
-    "trackInSpending": "支出で追跡",
+    "trackInSpending": "支出に含める",
     "editDetails": "{{name}}の名前とグループを編集",
     "keepDefaults": "既定のままにする",
     "save": "保存",

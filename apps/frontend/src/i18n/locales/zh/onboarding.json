@@ -17,7 +17,7 @@
           "priceBased": "基于价格的业绩",
           "fastSetup": "快速轻量的设置"
         },
-        "limit": "限制：不支持基于交易的 TWR/IRR。",
+        "limit": "限制：收益率基于您的快照计算，因此没有资金加权收益率（MWR）。",
         "note": "注意：需要维护持仓/仓位。"
       },
       "transactions": {

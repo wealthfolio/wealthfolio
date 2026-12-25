@@ -2,6 +2,7 @@ import { useAccounts } from "@/hooks/use-accounts";
 import { useBalancePrivacy } from "@/hooks/use-balance-privacy";
 import { useCurrentAccountValuations } from "@/hooks/use-current-account-valuations";
 import { useIsMobileViewport } from "@/hooks/use-platform";
+import { isIncludedIn } from "@/lib/account-meta";
 import { useAmountFormatting } from "@wealthfolio/ui";
 import { useId, useMemo, useState, type KeyboardEvent } from "react";
 import { useTranslation } from "react-i18next";
@@ -331,7 +332,10 @@ export function NetWorthFlowDiagram({
   };
 
   return (
-    <div className="w-full overflow-x-auto" style={{ height: layout.height }}>
+    // The scrollbar stays hidden: the chart rounds its size, so it can be a fraction
+    // too wide. A scrollbar that takes up space would then shrink it, go away, and
+    // come back on every frame.
+    <div className="scrollbar-hide w-full overflow-x-auto" style={{ height: layout.height }}>
       <ResponsiveContainer width="100%" height="100%" minWidth={320}>
         {/* The nodes are the diagram's Tab stops; Recharts' accessibility layer
             would add the whole SVG as another. */}
@@ -394,7 +398,10 @@ export function NetWorthFlow({ data, currency, isIncomplete, onSelect }: NetWort
   // still loading, which `buildNetWorthFlowGraph` treats as "no data" and
   // falls back to the flat Investments node.
   const { accounts } = useAccounts();
-  const accountIds = useMemo(() => accounts.map((account) => account.id), [accounts]);
+  const accountIds = useMemo(
+    () => accounts.filter((a) => isIncludedIn(a.meta, "netWorth")).map((account) => account.id),
+    [accounts],
+  );
   const { currentAccountValuations, isLoading } = useCurrentAccountValuations(accountIds);
   const investmentAccounts = useMemo((): BreakdownEntry[] | undefined => {
     if (!currentAccountValuations || isLoading) return undefined;
@@ -421,6 +428,7 @@ export function NetWorthFlow({ data, currency, isIncomplete, onSelect }: NetWort
           ),
           debts: t("insights:networth.flow.debts_label"),
           otherHoldings: (count) => t("insights:networth.flow.other_holdings", { count }),
+          otherAccounts: (count) => t("insights:networth.flow.other_accounts", { count }),
           unattributed: t("insights:networth.flow.unattributed"),
         },
         investmentAccounts,

@@ -100,7 +100,9 @@ pub const APP_SYNC_TABLES: &[&str] = &[
 /// `entity_images`, and adds the payee tables and the rules' payee columns,
 /// which ship in the same release. From version 8 a snapshot is restored only
 /// at the app's own version: an older one would drop what it lacks.
-pub const SNAPSHOT_SCHEMA_VERSION: i32 = 8;
+/// Version 9 keeps an account's Spending choice in its `meta` instead of the
+/// `spending.account_ids` setting, which older data would leave unread.
+pub const SNAPSHOT_SCHEMA_VERSION: i32 = 9;
 
 /// Longest entity id the sync relay accepts.
 pub const MAX_SYNC_ENTITY_ID_LEN: usize = 256;
@@ -321,6 +323,13 @@ pub struct SyncEntityMetadata {
     pub last_seq: i64,
 }
 
+/// Device-local setting key for pausing sync on this device only.
+/// Intentionally excluded from cross-device synced preferences.
+pub const DEVICE_SYNC_PAUSED_SETTING_KEY: &str = "device_sync.paused";
+
+/// Device-local setting key recording the last time a sync check succeeded.
+pub const DEVICE_SYNC_LAST_CHECK_SETTING_KEY: &str = "device_sync.last_successful_check_at";
+
 /// Lightweight sync engine status.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -333,6 +342,16 @@ pub struct SyncEngineStatus {
     pub next_retry_at: Option<String>,
     pub last_cycle_status: Option<String>,
     pub last_cycle_duration_ms: Option<i64>,
+    #[serde(default)]
+    pub last_successful_check_at: Option<String>,
+    #[serde(default)]
+    pub waiting_to_send: i64,
+    #[serde(default)]
+    pub unresolved_outgoing: i64,
+    #[serde(default)]
+    pub update_needed: bool,
+    #[serde(default)]
+    pub paused: bool,
 }
 
 /// Replay result for one pulled event.

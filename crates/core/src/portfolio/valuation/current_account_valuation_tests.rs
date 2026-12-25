@@ -134,6 +134,7 @@ fn quote_pair(asset_id: &str, close: Decimal, currency: &str) -> LatestQuotePair
 
 fn stale_daily_valuation(account_id: &str) -> DailyAccountValuation {
     DailyAccountValuation {
+        account_performance: None,
         id: format!("{account_id}_2026-03-17"),
         account_id: account_id.to_string(),
         valuation_date: NaiveDate::from_ymd_opt(2026, 3, 17).unwrap(),
@@ -238,6 +239,37 @@ fn current_account_valuation_uses_latest_snapshot_positions_without_mutating_dai
     assert_eq!(current[0].source_data_as_of, Some(quote_as_of));
     assert_eq!(current[0].calculated_at, calculated_at);
     assert_eq!(stale.total_value_base, dec!(100));
+}
+
+#[test]
+fn current_valuation_is_never_as_of_a_later_time_than_now() {
+    let quotes = HashMap::from([("BHP".to_string(), quote_pair("BHP", dec!(40), "USD"))]);
+    let calculated_at = quotes["BHP"].latest.timestamp - chrono::Duration::hours(13);
+    let mut held = snapshot(
+        "acc-1",
+        "USD",
+        HashMap::from([(
+            "BHP".to_string(),
+            position("acc-1", "BHP", Decimal::ONE, "USD", false),
+        )]),
+        HashMap::new(),
+    );
+    held.calculated_at = (calculated_at - chrono::Duration::hours(1)).naive_utc();
+
+    let response = calculate_current_valuation_response_from_snapshots(
+        "account:acc-1",
+        &[account("acc-1", "USD")],
+        &HashMap::from([("acc-1".to_string(), held)]),
+        &HashMap::from([("BHP".to_string(), asset("BHP", AssetKind::Investment))]),
+        &quotes,
+        "USD",
+        calculated_at,
+        true,
+        latest_rate,
+    );
+
+    assert_eq!(response.summary.total_value_base, dec!(40));
+    assert_eq!(response.summary.source_data_as_of, Some(calculated_at));
 }
 
 #[test]

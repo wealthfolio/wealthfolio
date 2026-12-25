@@ -33,7 +33,7 @@ interface DateRangeFilterProps {
   title?: string;
 }
 
-/** The range in the formatting region's own words, with both years when they differ. */
+/** The range in the formatting region's own words, with its years unless both are this one. */
 function summarize(
   range: DateRange | undefined,
   t: TFunction,
@@ -41,10 +41,11 @@ function summarize(
 ): string | null {
   const { from, to } = range ?? {};
   if (from && to) {
+    const thisYear = new Date().getFullYear();
     return formatting.formatCalendarDateRange(
       calendarDateFromLocalDate(from),
       calendarDateFromLocalDate(to),
-      from.getFullYear() === to.getFullYear()
+      from.getFullYear() === thisYear && to.getFullYear() === thisYear
         ? { month: "short", day: "numeric" }
         : { month: "short", day: "numeric", year: "numeric" },
     );

@@ -1080,7 +1080,10 @@ impl ActivityService {
                     "Only cash activities can be reclassified as deposits or withdrawals",
                 ));
             }
-            if self.is_in_transfer_pair(existing)? {
+            // An update that unlinks the pair in the same write (checked
+            // against the current counterpart when the pair is loaded) may
+            // change the type; otherwise the pair must be unlinked first.
+            if activity.unlink_transfer_pair_id.is_none() && self.is_in_transfer_pair(existing)? {
                 return Err(Self::invalid_activity_data(
                     "Unlink the transfer pair before changing its activity type",
                 ));
@@ -2370,6 +2373,8 @@ impl ActivityService {
     fn transfer_retype_update(activity: &Activity, activity_type: &str) -> ActivityUpdate {
         ActivityUpdate {
             unlink_transfer_pair_id: None,
+            retype: false,
+            unlink_transfer_group_id: None,
             split_review: None,
             id: activity.id.clone(),
             account_id: activity.account_id.clone(),
@@ -3081,6 +3086,8 @@ impl ActivityService {
         };
         Ok(Some(ActivityUpdate {
             unlink_transfer_pair_id: None,
+            retype: false,
+            unlink_transfer_group_id: None,
             split_review: update.split_review.clone(),
             id: counterpart.id.clone(),
             account_id: update.account_id.clone(),
@@ -3572,6 +3579,8 @@ impl ActivityService {
         let mut updates = vec![
             ActivityUpdate {
                 unlink_transfer_pair_id: None,
+                retype: false,
+                unlink_transfer_group_id: None,
                 split_review: request.split_review.clone(),
                 id: pair.transfer_out.id.clone(),
                 account_id: request.from_account_id.clone(),
@@ -3598,6 +3607,8 @@ impl ActivityService {
             },
             ActivityUpdate {
                 unlink_transfer_pair_id: None,
+                retype: false,
+                unlink_transfer_group_id: None,
                 split_review: request.split_review.clone(),
                 id: pair.transfer_in.id.clone(),
                 account_id: request.to_account_id.clone(),
@@ -3759,6 +3770,8 @@ impl ActivityService {
 
         let mut counterpart_update = ActivityUpdate {
             unlink_transfer_pair_id: None,
+            retype: false,
+            unlink_transfer_group_id: None,
             split_review: update.split_review.clone(),
             id: counterpart.id.clone(),
             account_id: counterpart.account_id.clone(),
@@ -7379,6 +7392,7 @@ impl ActivityServiceTrait for ActivityService {
         date_to: Option<NaiveDate>,
         instrument_type_filter: Option<Vec<String>>,
         activity_id_filter: Option<Vec<String>>,
+        asset_id_filter: Option<Vec<String>>,
     ) -> Result<ActivitySearchResponse> {
         self.activity_repository.search_activities(
             page,
@@ -7392,6 +7406,7 @@ impl ActivityServiceTrait for ActivityService {
             date_to,
             instrument_type_filter,
             activity_id_filter,
+            asset_id_filter,
         )
     }
 
@@ -7410,6 +7425,7 @@ impl ActivityServiceTrait for ActivityService {
         date_to_utc_exclusive: Option<DateTime<Utc>>,
         instrument_type_filter: Option<Vec<String>>,
         activity_id_filter: Option<Vec<String>>,
+        asset_id_filter: Option<Vec<String>>,
     ) -> Result<ActivitySearchResponse> {
         self.activity_repository.search_activities_in_utc_range(
             page,
@@ -7423,6 +7439,7 @@ impl ActivityServiceTrait for ActivityService {
             date_to_utc_exclusive,
             instrument_type_filter,
             activity_id_filter,
+            asset_id_filter,
         )
     }
 
@@ -7686,6 +7703,9 @@ impl ActivityServiceTrait for ActivityService {
                 currencies_set.into_iter().collect(),
                 earliest_activity_at_utc,
             );
+            // A leg retyped in a paired unlink can become a split, which
+            // revalues every account holding the asset.
+            self.emit_asset_split_activities_changed([&existing, &updated]);
 
             return Ok(updated);
         }

@@ -116,7 +116,7 @@ function renderCard(needsReview: boolean) {
 }
 
 /**
- * The amber stripe and tint are the visual cue, but they cannot be the only
+ * The amber tint is the visual cue, but it cannot be the only
  * one: colour reaches neither a screen reader nor a reader who cannot separate
  * amber from the row behind it. Both layouts have to say it in text as well.
  */
@@ -171,7 +171,11 @@ describe("running balance", () => {
     const { container } = render(
       <Table>
         <TableBody>
-          <TransactionRow row={toRowVM(activity(balanced), new Map())} {...shared} showBalance />
+          <TransactionRow
+            row={toRowVM(activity(balanced), new Map())}
+            {...shared}
+            columns={["time", "name", "category", "amount", "balance"]}
+          />
         </TableBody>
       </Table>,
       { wrapper: withProviders },
@@ -180,6 +184,26 @@ describe("running balance", () => {
     const cells = container.querySelectorAll("td");
     expect(cells).toHaveLength(7);
     expect(cells[5]).toHaveTextContent("$850.00");
+  });
+
+  it("draws the cells in the table's column order", () => {
+    const { container } = render(
+      <Table>
+        <TableBody>
+          <TransactionRow
+            row={toRowVM(activity(balanced), new Map())}
+            {...shared}
+            columns={["balance", "name", "amount"]}
+          />
+        </TableBody>
+      </Table>,
+      { wrapper: withProviders },
+    );
+
+    // The checkbox comes first and the row menu last.
+    const cells = container.querySelectorAll("td");
+    expect(cells).toHaveLength(5);
+    expect(cells[1]).toHaveTextContent("$850.00");
   });
 
   it("keeps the row's cells unchanged when the table has no Balance column", () => {
@@ -208,6 +232,20 @@ describe("running balance", () => {
 
     expect(screen.getByText(/Balance/)).toHaveTextContent("Balance $850.00");
   });
+
+  it("leaves the balance off a card when it is turned off", () => {
+    render(
+      <TransactionCard
+        row={toRowVM(activity(balanced), new Map())}
+        selectionMode={false}
+        {...shared}
+        showBalance={false}
+      />,
+      { wrapper: withProviders },
+    );
+
+    expect(screen.queryByText(/Balance/)).not.toBeInTheDocument();
+  });
 });
 
 describe("no notes", () => {
@@ -226,6 +264,32 @@ describe("no notes", () => {
     );
 
     expect(screen.getAllByText("—")).toHaveLength(2);
+  });
+});
+
+// A draft can arrive without its amount, which is not the same as a 0.
+describe("no amount", () => {
+  it.each([
+    [null, "—"],
+    ["0", "$0.00"],
+  ])("shows amount %j as %s on the card and the row", (amount, shown) => {
+    const row = toRowVM(
+      activity({ amount, netAmount: 0, status: "DRAFT" } as Partial<CashActivity>),
+      new Map(),
+    );
+    render(
+      <>
+        <TransactionCard row={row} selectionMode={false} {...shared} />
+        <Table>
+          <TableBody>
+            <TransactionRow row={row} {...shared} />
+          </TableBody>
+        </Table>
+      </>,
+      { wrapper: withProviders },
+    );
+
+    expect(screen.getAllByText(shown)).toHaveLength(2);
   });
 });
 

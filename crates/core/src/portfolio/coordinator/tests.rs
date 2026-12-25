@@ -879,6 +879,187 @@ fn normalized_lots(mut rows: Vec<crate::lots::LotRecord>) -> Vec<crate::lots::Lo
     rows
 }
 
+/// A calculated snapshot's day, its positions (asset, quantity, average
+/// cost, cost basis) and its cash.
+type SnapshotRow = (
+    chrono::NaiveDate,
+    Vec<(String, Decimal, Decimal, Decimal)>,
+    String,
+);
+
+/// An account's calculated snapshots as the readers see them: each day's
+/// positions (closed ones included) and cash, without write stamps.
+fn normalized_snapshots(h: &Harness, account: &str) -> Vec<SnapshotRow> {
+    let mut rows: Vec<_> = h
+        .snapshot_repo
+        .get_snapshots_by_account(account, None, None)
+        .unwrap()
+        .into_iter()
+        .filter(|s| s.source == SnapshotSource::Calculated)
+        .map(|s| {
+            let mut positions: Vec<_> = s
+                .positions
+                .values()
+                .map(|p| {
+                    (
+                        p.asset_id.clone(),
+                        p.quantity,
+                        p.average_cost,
+                        p.total_cost_basis,
+                    )
+                })
+                .collect();
+            positions.sort_by(|a, b| a.0.cmp(&b.0));
+            let cash: BTreeMap<_, _> = s.cash_balances.into_iter().collect();
+            (s.snapshot_date, positions, format!("{cash:?}"))
+        })
+        .collect();
+    rows.sort_by_key(|row| row.0);
+    rows
+}
+
+/// The assets an account's calculated snapshots hold at quantity zero, by
+/// day: only the latest snapshot keeps the positions the account closed.
+fn closed_positions_by_day(h: &Harness, account: &str) -> Vec<(chrono::NaiveDate, Vec<String>)> {
+    normalized_snapshots(h, account)
+        .into_iter()
+        .map(|(day, positions, _)| {
+            (
+                day,
+                positions
+                    .into_iter()
+                    .filter(|p| p.1.is_zero())
+                    .map(|p| p.0)
+                    .collect::<Vec<_>>(),
+            )
+        })
+        .filter(|(_, closed)| !closed.is_empty())
+        .collect()
+}
+
+fn day(text: &str) -> chrono::NaiveDate {
+    text.parse().unwrap()
+}
+
+/// Issue #3049: a closed position stays in the account's state at quantity
+/// zero, and every later snapshot used to carry it. Only the latest snapshot
+/// keeps it now, through a full run, a later activity appended after that
+/// snapshot, its deletion, and a price revalue that reads the stored
+/// snapshots, and every step still equals a fresh run that values from the
+/// kernel's own keyframes.
+#[tokio::test]
+async fn only_the_latest_snapshot_keeps_closed_positions() {
+    // NOM-TRADE-01 buys MSFT on 01-03 and 01-06 and sells all of it by 01-13.
+    let mut facts = scenario("NOM-TRADE-01").facts();
+    let account = facts.accounts[0].id.clone();
+    let deposit = facts
+        .activities
+        .iter()
+        .find(|a| a.activity_type == "DEPOSIT")
+        .expect("deposit")
+        .clone();
+    let mut later_deposit = deposit.clone();
+    later_deposit.id = "dep-later".to_string();
+    later_deposit.amount = Some(dec!(100));
+    later_deposit.activity_date = "2025-01-14T10:00:00Z".parse().unwrap();
+    facts.activities.push(later_deposit);
+    let mut reopen = facts
+        .activities
+        .iter()
+        .find(|a| a.id == "buy-1")
+        .expect("buy")
+        .clone();
+    reopen.id = "buy-reopen".to_string();
+    reopen.quantity = Some(dec!(2));
+    reopen.unit_price = Some(dec!(130));
+    reopen.amount = Some(dec!(265));
+    reopen.activity_date = "2025-01-16T10:00:00Z".parse().unwrap();
+    // The lot double only links lots to the activities it was built with:
+    // build it with the reopening, which arrives later.
+    let mut known = facts.clone();
+    known.activities.push(reopen.clone());
+    let live = harness(known).await;
+    live.activity_repo
+        .apply(Vec::new(), Vec::new(), std::slice::from_ref(&reopen.id));
+    live.coordinator
+        .run_job(request(), &SilentObserver)
+        .await
+        .unwrap();
+    assert_eq!(
+        closed_positions_by_day(&live, &account),
+        vec![(day("2025-01-14"), vec!["msft".to_string()])],
+        "full run: only the latest snapshot lists the closed position"
+    );
+    assert_matches_a_fresh_rebuild(&live, &facts, "full run").await;
+
+    // A price of the closed position's last days revalues from stored rows,
+    // which no longer list it on 01-13: the values match a fresh fold.
+    let first_run = crate::utils::clock::now();
+    crate::utils::clock::set_frozen(first_run + chrono::Duration::hours(1));
+    let template = facts.quotes[0].clone();
+    let quote = Quote {
+        id: "msft-0110".to_string(),
+        timestamp: "2025-01-10T00:00:00Z".parse().unwrap(),
+        close: dec!(121),
+        ..template
+    };
+    live.add_quotes(vec![quote.clone()]);
+    let report = live
+        .coordinator
+        .try_update_all(MarketSyncMode::None, &SilentObserver)
+        .await
+        .unwrap();
+    assert_eq!(
+        plan_of(&report, &account),
+        Some(RebuildPlan::Revalue {
+            from: day("2025-01-10")
+        })
+    );
+    facts.quotes.push(quote);
+    assert_matches_a_fresh_rebuild(&live, &facts, "revalue").await;
+
+    // Reopening two days after the latest snapshot writes from 01-15: the
+    // 01-14 snapshot is no longer the latest and drops the closed position.
+    let before = facts.activities.clone();
+    facts.activities.push(reopen.clone());
+    live.change_activities(vec![reopen.clone()], Vec::new(), &[], &before);
+    let report = live
+        .coordinator
+        .try_update_all(MarketSyncMode::None, &SilentObserver)
+        .await
+        .unwrap();
+    assert_eq!(
+        plan_of(&report, &account),
+        Some(RebuildPlan::Refold {
+            from: day("2025-01-15")
+        })
+    );
+    assert_eq!(closed_positions_by_day(&live, &account), Vec::new());
+    let latest = normalized_snapshots(&live, &account).pop().unwrap();
+    assert_eq!(latest.0, day("2025-01-16"));
+    assert_eq!(latest.1[0].0, "msft");
+    assert_eq!(latest.1[0].1, dec!(2), "reopened");
+    assert_matches_a_fresh_rebuild(&live, &facts, "reopened").await;
+
+    // Deleting the reopening leaves 01-14 the latest snapshot again: it gets
+    // the closed position back.
+    let before = facts.activities.clone();
+    facts.activities.retain(|a| a.id != reopen.id);
+    live.change_activities(Vec::new(), Vec::new(), &[reopen.id.clone()], &before);
+    let report = live
+        .coordinator
+        .try_update_all(MarketSyncMode::None, &SilentObserver)
+        .await
+        .unwrap();
+    assert!(report.failures.is_empty(), "{:?}", report.failures);
+    assert_eq!(
+        closed_positions_by_day(&live, &account),
+        vec![(day("2025-01-14"), vec!["msft".to_string()])],
+        "reopening deleted"
+    );
+    assert_matches_a_fresh_rebuild(&live, &facts, "reopening deleted").await;
+}
+
 /// LIFE fixtures: after every lifecycle step (appends, backdated edits,
 /// deletions, quote backfills, a new day) the incrementally maintained
 /// projection must equal a fresh run over the same facts.
@@ -973,6 +1154,12 @@ async fn lifecycle_steps_match_a_fresh_rebuild() {
                     normalized_valuations(live.rows(&account.id)),
                     normalized_valuations(fresh.rows(&account.id)),
                     "{label}: valuations of {}",
+                    account.id
+                );
+                assert_eq!(
+                    normalized_snapshots(&live, &account.id),
+                    normalized_snapshots(&fresh, &account.id),
+                    "{label}: snapshots of {}",
                     account.id
                 );
                 let incremental = live
@@ -1154,6 +1341,133 @@ impl crate::accounts::AccountServiceTrait for ScenarioAccounts {
     }
     fn get_base_currency(&self) -> Option<String> {
         unimplemented!()
+    }
+}
+
+/// Makes the only asset the first listing (type and exchange), and adds a copy
+/// of it, with its trades and quotes, for each other listing.
+fn hold_one_asset_per_listing(
+    facts: &mut ScenarioFacts,
+    listings: &[(crate::assets::InstrumentType, Option<&str>)],
+) {
+    let asset = facts.assets[0].clone();
+    let (activities, quotes) = (facts.activities.clone(), facts.quotes.clone());
+    let set_listing = |asset: &mut crate::assets::Asset, n: usize| {
+        let (instrument_type, mic) = &listings[n];
+        asset.instrument_type = Some(instrument_type.clone());
+        asset.instrument_exchange_mic = mic.map(str::to_string);
+    };
+    set_listing(&mut facts.assets[0], 0);
+    for n in 1..listings.len() {
+        let copy_id = |id: &str| format!("{id}-{n}");
+        let mut copy = asset.clone();
+        copy.id = copy_id(&asset.id);
+        set_listing(&mut copy, n);
+        facts.assets.push(copy);
+        for activity in &activities {
+            if activity.asset_id.as_deref() == Some(asset.id.as_str()) {
+                let mut activity = activity.clone();
+                activity.id = copy_id(&activity.id);
+                activity.asset_id = Some(copy_id(&asset.id));
+                facts.activities.push(activity);
+            }
+        }
+        for quote in &quotes {
+            if quote.asset_id == asset.id {
+                let mut quote = quote.clone();
+                quote.id = copy_id(&quote.id);
+                quote.asset_id = copy_id(&asset.id);
+                facts.quotes.push(quote);
+            }
+        }
+    }
+}
+
+/// A quote carries the day of its exchange, or the UTC day without one. When
+/// that day starts before the user's next one, the current total uses its quote.
+#[tokio::test]
+async fn the_current_total_follows_quotes_of_the_market_day() {
+    use crate::assets::{AssetService, InstrumentType};
+    use crate::portfolio::valuation::CurrentAccountValuationService;
+    use chrono::TimeZone;
+
+    use InstrumentType::{Crypto, Equity, Metal};
+
+    let crypto = (Crypto, None);
+    let new_york = (Equity, Some("XNYS"));
+    // Twenty units of each asset, quoted 130 on the last day and 125 before. The
+    // user's day is the last day or the one before it, and the hours count from
+    // its start in UTC.
+    let cases = [
+        (vec![crypto.clone()], 1, 23, dec!(2500)),
+        (vec![crypto.clone()], 1, 25, dec!(2600)),
+        (vec![(Metal, None)], 1, 25, dec!(2600)),
+        // Priced by hand: a trade dates its quote in UTC.
+        (vec![(Equity, None)], 1, 25, dec!(2600)),
+        // Still the user's day in New York, already the next in Tokyo and Sydney.
+        (vec![new_york.clone()], 1, 25, dec!(2500)),
+        (vec![(Equity, Some("XTKS"))], 1, 25, dec!(2600)),
+        (vec![(Equity, Some("XASX"))], 1, 23, dec!(2600)),
+        // Each asset keeps its own limit.
+        (vec![crypto.clone(), new_york], 1, 25, dec!(5100)),
+        // Ahead of UTC, the user's day is the later one.
+        (vec![crypto], 0, -1, dec!(2600)),
+    ];
+    for (listings, days_before, hours, value) in cases {
+        let mut facts = scenario("NOM-TRADE-01").facts();
+        facts.base_currency = "USD".to_string();
+        facts.accounts[0].currency = "USD".to_string();
+        facts.activities.retain(|a| !a.id.starts_with("sell"));
+        facts.quotes.sort_by_key(|quote| quote.timestamp);
+        let last_quote_day = facts.quotes.last().unwrap().timestamp.date_naive();
+        let today = last_quote_day - chrono::Duration::days(days_before);
+        if today < last_quote_day {
+            // Holdings keep the user's day: a trade of the next one doesn't count.
+            let mut buy = facts
+                .activities
+                .iter()
+                .find(|a| a.id.starts_with("buy"))
+                .unwrap()
+                .clone();
+            buy.id = "next-day-buy".to_string();
+            buy.activity_date = facts.quotes.last().unwrap().timestamp;
+            facts.activities.push(buy);
+        }
+        hold_one_asset_per_listing(&mut facts, &listings);
+        let account = facts.accounts[0].clone();
+        let ids = [account.id.clone()];
+        let h = harness(facts).await;
+        h.coordinator
+            .run_job(request(), &SilentObserver)
+            .await
+            .unwrap();
+
+        let fx = Arc::new(FxService::new(h.fx_repo.clone()));
+        fx.initialize().unwrap();
+        let accounts = ScenarioAccounts(vec![account]);
+        let snapshots = SnapshotService::new(
+            h.timezone.clone(),
+            h.account_repo.clone(),
+            h.snapshot_repo.clone(),
+            h.activity_repo.clone(),
+        );
+        let assets = AssetService::new(h.sources.assets.clone(), h.quote_service.clone()).unwrap();
+        let midnight = chrono::Utc.from_utc_datetime(&today.and_hms_opt(0, 0, 0).unwrap());
+        let now = midnight + chrono::Duration::hours(hours);
+        let current = CurrentAccountValuationService::new(
+            &accounts,
+            &snapshots,
+            &assets,
+            h.quote_service.clone(),
+            fx.as_ref(),
+        )
+        .get_current_valuation_for_scope_at("all", &ids, "USD", today, true, now)
+        .await
+        .unwrap();
+        assert_eq!(
+            current.summary.investment_market_value_base, value,
+            "{listings:?} at {now}, user's day {today}"
+        );
     }
 }
 
@@ -1401,6 +1715,77 @@ async fn a_running_job_is_not_reported_as_stale_history() {
     assert!(!harness.coordinator.stale_accounts().unwrap().is_empty());
 }
 
+/// #1367: a normal day advance and a forced recalculation must both convert
+/// 22,125 pence to GBP 221.25 before translating to the EUR reporting currency.
+#[tokio::test]
+async fn issue_1367_london_etf_day_advance_matches_full_recalculation() {
+    let scenario: Scenario = serde_yaml::from_str(
+        r#"
+id: GBP-DAY-ADVANCE
+title: CUKX is quoted in pence
+policy: { base_currency: EUR, timezone: UTC, as_of: 2026-07-27 }
+accounts:
+  - { id: broker, currency: GBP }
+assets:
+  - { id: cukx, quote_ccy: GBp }
+activities:
+  - { id: dep, account: broker, type: DEPOSIT, date: 2026-07-27T09:00:00Z, amount: 220 }
+  - { id: buy, account: broker, type: BUY, date: 2026-07-27T10:00:00Z, asset: cukx, quantity: 1, unit_price: 220, amount: 220 }
+quotes:
+  - { asset: cukx, day: 2026-07-27, close: 22000, currency: GBp, source: YAHOO }
+fx_rates:
+  - { from: GBP, to: EUR, day: 2026-07-27, rate: 1.2 }
+"#,
+    )
+    .unwrap();
+    scenario.validate().unwrap();
+    let facts = scenario.facts();
+    let tomorrow = facts.as_of + chrono::Duration::days(1);
+    let previous = facts.quotes[0].clone();
+    let h = harness(facts).await;
+    h.coordinator
+        .run_job(request(), &SilentObserver)
+        .await
+        .unwrap();
+    assert_eq!(h.rows("broker")[0].investment_market_value, dec!(220));
+    crate::utils::clock::set_frozen(as_of_instant(tomorrow, "UTC"));
+    h.add_quotes(vec![Quote {
+        id: "overnight".into(),
+        timestamp: previous.timestamp + chrono::Duration::days(1),
+        close: dec!(22125),
+        ..previous
+    }]);
+    let update = h
+        .coordinator
+        .try_update_all(MarketSyncMode::None, &SilentObserver)
+        .await
+        .unwrap();
+    assert_eq!(
+        plan_of(&update, "broker"),
+        Some(RebuildPlan::Revalue { from: tomorrow })
+    );
+    let incremental = h.rows("broker").pop().unwrap();
+    let full = h
+        .coordinator
+        .run_job(
+            PortfolioJobRequest {
+                force_full: true,
+                ..request()
+            },
+            &SilentObserver,
+        )
+        .await
+        .unwrap();
+    assert!(full.failures.is_empty(), "{:?}", full.failures);
+    let rebuilt = h.rows("broker").pop().unwrap();
+    for row in [incremental, rebuilt] {
+        assert_eq!(row.valuation_date, tomorrow);
+        assert_eq!(row.investment_market_value, dec!(221.25));
+        assert_eq!(row.investment_market_value_base, dec!(265.50));
+        assert_eq!(row.total_value_base, dec!(265.50));
+    }
+}
+
 #[tokio::test]
 async fn a_new_day_revalues_only_the_new_day() {
     let scenario = scenario("NOM-TRADE-01");
@@ -1450,6 +1835,12 @@ async fn assert_matches_a_fresh_rebuild(live: &Harness, facts: &ScenarioFacts, l
             normalized_valuations(live.rows(&account.id)),
             normalized_valuations(fresh.rows(&account.id)),
             "{label}: valuations of {}",
+            account.id
+        );
+        assert_eq!(
+            normalized_snapshots(live, &account.id),
+            normalized_snapshots(&fresh, &account.id),
+            "{label}: snapshots of {}",
             account.id
         );
         let incremental = live
@@ -1833,6 +2224,7 @@ async fn scope_reads(
         h.sources.clone(),
         h.valuation_repo.clone(),
         h.lot_repo.clone(),
+        Arc::new(InMemorySettings::default()),
     )
     .calculate_performance_summary_for_accounts(
         "portfolio",
@@ -1873,6 +2265,7 @@ async fn a_benchmark_says_why_it_could_not_replay_the_accounts_money() {
             h.sources.clone(),
             h.valuation_repo.clone(),
             h.lot_repo.clone(),
+            Arc::new(InMemorySettings::default()),
         )
         .calculate_symbol_performance_replayed("msft", day(2), day(16), &accounts)
         .await
@@ -1891,8 +2284,8 @@ async fn a_benchmark_says_why_it_could_not_replay_the_accounts_money() {
     assert!(replayed.returns.money_weighted.period.is_some());
 
     // The account's first deposit is invested from the benchmark's close
-    // before it, read from before the asked window; the price return keeps
-    // the window and the replay curve opens on the account's first day.
+    // before it, read from before the asked window; the price return and the
+    // replay curve open on the account's first day.
     let mut earlier = facts.clone();
     let mut quote = earlier.quotes[0].clone();
     quote.id = "msft-before-the-window".to_string();
@@ -1926,10 +2319,13 @@ async fn a_benchmark_says_why_it_could_not_replay_the_accounts_money() {
         opens(&from_the_close_before, "moneyWeighted").as_deref(),
         Some("2025-01-02")
     );
+    // The asked start has no close, so the price return opens there on the
+    // close before it, or on the first close when there is none.
     assert_eq!(
-        opens(&from_the_close_before, "twr"),
-        opens(&replayed, "twr")
+        opens(&from_the_close_before, "twr").as_deref(),
+        Some("2025-01-02")
     );
+    assert_eq!(opens(&replayed, "twr").as_deref(), Some("2025-01-03"));
     assert_eq!(
         opens(&replayed, "moneyWeighted").as_deref(),
         Some("2025-01-03")
@@ -1969,6 +2365,106 @@ async fn a_benchmark_says_why_it_could_not_replay_the_accounts_money() {
             .as_deref(),
         Some("BENCHMARK_REPLAY_UNAVAILABLE")
     );
+}
+
+/// Sharpe and Sortino measure the return above the risk-free rate set for the
+/// base currency, read at each measurement: an account's, and a benchmark's
+/// quoted in the base currency. A benchmark quoted in another has none, and
+/// says why.
+#[tokio::test]
+async fn sharpe_and_sortino_measure_against_the_base_currencys_risk_free_rate() {
+    use crate::portfolio::performance::{
+        PerformanceResult, PerformanceService, PerformanceServiceTrait, RiskRatioNote,
+    };
+    use crate::settings::{SettingsServiceTrait, RISK_FREE_RATE_PERCENT_KEY};
+    use chrono::TimeZone;
+
+    let mut facts = scenario("NOM-TRADE-01").facts();
+    // A year of weekly msft closes before the scenario's, rising and falling,
+    // so the benchmark has a yearly return and ratios.
+    let template = facts.quotes[0].clone();
+    let first_week = chrono::Utc
+        .with_ymd_and_hms(2024, 1, 5, 0, 0, 0)
+        .single()
+        .expect("valid date");
+    for week in 0..52u32 {
+        let mut quote = template.clone();
+        quote.id = format!("msft-2024-week-{week}");
+        quote.timestamp = first_week + chrono::Duration::weeks(week.into());
+        quote.close = Decimal::from(80 + (week % 4) * 5 + week / 4);
+        facts.quotes.push(quote);
+    }
+    let h = harness(facts).await;
+    h.coordinator
+        .run_job(request(), &SilentObserver)
+        .await
+        .unwrap();
+    let settings = Arc::new(InMemorySettings::default());
+    let service = PerformanceService::new(
+        h.base_currency.clone(),
+        h.timezone.clone(),
+        h.sources.clone(),
+        h.valuation_repo.clone(),
+        h.lot_repo.clone(),
+        settings.clone(),
+    );
+    let day = |y, m, d| chrono::NaiveDate::from_ymd_opt(y, m, d);
+    let end = day(2025, 1, 16);
+    let msft = || {
+        service.calculate_performance_history("symbol", "msft", day(2024, 1, 5), end, None, None)
+    };
+    let account = || {
+        service.calculate_performance_history("account", "acc-1", day(2025, 1, 2), end, None, None)
+    };
+    let excess_over_volatility = |result: &PerformanceResult| {
+        let annualized = result.returns.twr.annualized.expect("a year of closes");
+        let rate = result.risk.risk_free_rate.unwrap_or_default();
+        (annualized - rate) / result.risk.volatility.expect("closes that move")
+    };
+
+    // No rate: 0%, as before.
+    let plain = msft().await.unwrap();
+    assert_eq!(plain.risk.risk_free_rate, None);
+    let sharpe = plain.risk.sharpe_ratio.expect("a year of closes");
+    assert!((sharpe - excess_over_volatility(&plain)).abs() < dec!(0.000001));
+
+    settings
+        .set_setting_value(RISK_FREE_RATE_PERCENT_KEY, "4")
+        .await
+        .unwrap();
+
+    // The base is CAD and msft is quoted in USD: the CAD rate says nothing
+    // about what USD cash earns.
+    let other = msft().await.unwrap();
+    assert_eq!(other.risk.risk_free_rate, Some(dec!(0.04)));
+    assert_eq!(other.risk.sharpe_ratio, None);
+    assert_eq!(other.risk.sortino_ratio, None);
+    assert_eq!(
+        other.risk.sharpe_unavailable_reason,
+        Some(RiskRatioNote::OtherCurrency)
+    );
+    assert_eq!(
+        other.risk.sortino_unavailable_reason,
+        Some(RiskRatioNote::OtherCurrency)
+    );
+    assert!(other.risk.calmar_ratio.is_some());
+    // The account is measured in CAD, so it is asked to use the rate; two
+    // weeks are too short for the ratios themselves.
+    let held = account().await.unwrap();
+    assert_eq!(held.risk.risk_free_rate, Some(dec!(0.04)));
+    assert_eq!(
+        held.risk.sharpe_unavailable_reason,
+        Some(RiskRatioNote::UnderAYear)
+    );
+
+    // With a USD base, the rate is for msft's currency.
+    *h.base_currency.write().unwrap() = "USD".to_string();
+    let same = msft().await.unwrap();
+    assert_eq!(same.risk.risk_free_rate, Some(dec!(0.04)));
+    let sharpe = same.risk.sharpe_ratio.expect("a rate for msft's currency");
+    assert!((sharpe - excess_over_volatility(&same)).abs() < dec!(0.000001));
+    assert!(sharpe < plain.risk.sharpe_ratio.unwrap());
+    assert!(same.risk.sortino_ratio < plain.risk.sortino_ratio);
 }
 
 /// A holdings account without a snapshot has not started: the portfolio
@@ -2915,6 +3411,7 @@ async fn read_differences(
         harness.sources.clone(),
         harness.valuation_repo.clone(),
         harness.lot_repo.clone(),
+        Arc::new(InMemorySettings::default()),
     );
     let all_rows: Vec<_> = reference.valuations.values().flatten().cloned().collect();
     let series = rows::stored_series(&all_rows);
@@ -3037,22 +3534,40 @@ async fn read_differences(
             .iter()
             .map(|a| engine::model::AccountId::new(a.as_str()))
             .collect();
-        compare(
-            "portfolio".to_string(),
-            service
-                .calculate_performance_summary_for_accounts(
-                    "portfolio",
-                    accounts,
-                    "",
-                    &modes,
-                    &types,
-                    None,
-                    None,
-                    PerformanceSummaryProfile::Full,
-                )
-                .await,
-            engine::measure_scope(&inputs, "portfolio", &scope, window, full, false),
-        );
+        let bounded = engine::Window {
+            start: range.end.checked_sub_signed(chrono::Duration::days(7)),
+            end: Some(range.end),
+        };
+        for (profile, kernel_profile, period) in [
+            (PerformanceSummaryProfile::Full, full, window),
+            (
+                PerformanceSummaryProfile::Summary,
+                engine::MeasureProfile::Summary,
+                bounded,
+            ),
+            (
+                PerformanceSummaryProfile::Dashboard,
+                engine::MeasureProfile::Dashboard,
+                bounded,
+            ),
+        ] {
+            compare(
+                format!("portfolio {profile:?}"),
+                service
+                    .calculate_performance_summary_for_accounts(
+                        "portfolio",
+                        accounts,
+                        "",
+                        &modes,
+                        &types,
+                        period.start,
+                        period.end,
+                        profile,
+                    )
+                    .await,
+                engine::measure_scope(&inputs, "portfolio", &scope, period, kernel_profile, false),
+            );
+        }
     }
     found
 }
@@ -3147,10 +3662,8 @@ async fn the_app_matches_one_kernel_run_on_every_scenario() {
 
 #[tokio::test]
 async fn the_app_matches_one_kernel_run_on_generated_scenarios() {
-    use crate::test_support::generate::{generated_count, scenario_yaml};
     let mut found = Vec::new();
-    for seed in 0..generated_count() {
-        let yaml = scenario_yaml(seed);
+    for (seed, yaml) in crate::test_support::generate::scenario_yamls().enumerate() {
         let scenario: Scenario =
             serde_yaml::from_str(&yaml).unwrap_or_else(|e| panic!("seed {seed}: {e}"));
         scenario
@@ -3302,6 +3815,104 @@ fn release_when_started(
     })
 }
 
+/// A 4% risk-free rate whose read waits at `gate`, to see where it runs.
+struct GatedSettings(Arc<GatedValuations>);
+
+#[async_trait]
+impl crate::settings::SettingsServiceTrait for GatedSettings {
+    fn get_settings(&self) -> Result<crate::settings::Settings> {
+        unimplemented!("performance reads take single settings")
+    }
+    async fn update_settings(&self, _: &crate::settings::SettingsUpdate) -> Result<()> {
+        unimplemented!("performance reads write no settings")
+    }
+    fn get_base_currency(&self) -> Result<Option<String>> {
+        unimplemented!("performance reads take the shared base currency")
+    }
+    fn is_auto_update_check_enabled(&self) -> Result<bool> {
+        unimplemented!("not a performance setting")
+    }
+    fn is_sync_enabled(&self) -> Result<bool> {
+        unimplemented!("not a performance setting")
+    }
+    fn get_setting_value(&self, key: &str) -> Result<Option<String>> {
+        assert_eq!(key, crate::settings::RISK_FREE_RATE_PERCENT_KEY);
+        self.0.hold();
+        Ok(Some("4".to_string()))
+    }
+    async fn set_setting_value(&self, _: &str, _: &str) -> Result<()> {
+        unimplemented!("performance reads write no settings")
+    }
+}
+
+/// The risk-free rate is a stored setting: an account's and a benchmark's
+/// full read take it off the async worker, as they do the rows.
+#[tokio::test(flavor = "multi_thread", worker_threads = 1)]
+async fn the_risk_free_rate_is_read_off_the_async_worker() {
+    use crate::portfolio::performance::{PerformanceService, PerformanceServiceTrait};
+    let day = |d| chrono::NaiveDate::from_ymd_opt(2025, 1, d);
+    for read in ["account", "symbol", "replayed benchmark"] {
+        let harness = harness(scenario("NOM-TRADE-01").facts()).await;
+        harness
+            .coordinator
+            .run_job(request(), &SilentObserver)
+            .await
+            .expect("projection");
+        let (gate, started, release) = GatedValuations::new(harness.valuation_repo.clone());
+        let service = PerformanceService::new(
+            harness.base_currency.clone(),
+            harness.timezone.clone(),
+            harness.sources.clone(),
+            harness.valuation_repo.clone(),
+            harness.lot_repo.clone(),
+            Arc::new(GatedSettings(gate.clone())),
+        );
+
+        let task = tokio::spawn(async move {
+            let result = match read {
+                "account" => {
+                    service
+                        .calculate_performance_history("account", "acc-1", None, None, None, None)
+                        .await
+                }
+                "symbol" => {
+                    service
+                        .calculate_performance_history(
+                            "symbol",
+                            "msft",
+                            day(2),
+                            day(16),
+                            None,
+                            None,
+                        )
+                        .await
+                }
+                _ => {
+                    service
+                        .calculate_symbol_performance_replayed(
+                            "msft",
+                            day(2),
+                            day(16),
+                            &["acc-1".to_string()],
+                        )
+                        .await
+                }
+            };
+            result.map(|result| result.risk.risk_free_rate)
+        });
+        let releaser = release_when_started(started, release);
+        let rate = task.await.expect("read task").expect("performance read");
+        gate.close();
+        releaser.await.expect("releaser task");
+
+        assert_eq!(rate, Some(dec!(0.04)), "{read}");
+        assert!(
+            gate.released_in_time(),
+            "the {read} read held the async worker"
+        );
+    }
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 1)]
 async fn performance_reads_leave_the_async_worker_free() {
     use crate::portfolio::performance::{PerformanceService, PerformanceServiceTrait};
@@ -3313,6 +3924,7 @@ async fn performance_reads_leave_the_async_worker_free() {
         harness.sources.clone(),
         gate.clone(),
         harness.lot_repo.clone(),
+        Arc::new(InMemorySettings::default()),
     );
 
     let read = tokio::spawn(async move {
@@ -3483,4 +4095,273 @@ async fn all_job_entry_points_await_completion_before_returning() {
         .update_all(MarketSyncMode::None, &observer)
         .await;
     assert_eq!(observer.0.load(std::sync::atomic::Ordering::SeqCst), 3);
+}
+
+#[tokio::test]
+async fn replayed_benchmark_preserves_opening_timing_for_same_day_internal_transfer() {
+    use crate::portfolio::performance::{PerformanceService, PerformanceServiceTrait};
+    let yaml = r#"
+id: REPLAY-SAME-DAY-INTERNAL-TRANSFER
+title: benchmark replay after same-day buy and internal transfer
+policy: { base_currency: USD, timezone: UTC, as_of: 2025-01-04 }
+accounts:
+  - { id: acc-a, currency: USD }
+  - { id: acc-b, currency: USD }
+assets:
+  - { id: vt, quote_ccy: USD }
+  - { id: spy, quote_ccy: USD }
+activities:
+  - { id: dep, account: acc-a, type: DEPOSIT, date: 2025-01-03T08:00:00Z, amount: 1000 }
+  - { id: buy, account: acc-a, type: BUY, asset: vt, date: 2025-01-03T09:00:00Z, quantity: 10, unit_price: 100, amount: 1000 }
+  - { id: out, account: acc-a, type: TRANSFER_OUT, asset: vt, date: 2025-01-03T10:00:00Z, quantity: 10, source_group_id: g }
+  - { id: in, account: acc-b, type: TRANSFER_IN, asset: vt, date: 2025-01-03T10:01:00Z, quantity: 10, source_group_id: g }
+quotes:
+  - { asset: vt, day: 2025-01-03, close: 100, currency: USD, source: MANUAL }
+  - { asset: vt, day: 2025-01-04, close: 100, currency: USD, source: MANUAL }
+  - { asset: spy, day: 2025-01-02, close: 90, currency: USD, source: MANUAL }
+  - { asset: spy, day: 2025-01-03, close: 100, currency: USD, source: MANUAL }
+  - { asset: spy, day: 2025-01-04, close: 100, currency: USD, source: MANUAL }
+"#;
+    let scenario: Scenario = serde_yaml::from_str(yaml).unwrap();
+    scenario.validate().unwrap();
+    let h = harness(scenario.facts()).await;
+    h.coordinator
+        .run_job(request(), &SilentObserver)
+        .await
+        .expect("projection");
+
+    let service = PerformanceService::new(
+        h.base_currency.clone(),
+        h.timezone.clone(),
+        h.sources.clone(),
+        h.valuation_repo.clone(),
+        h.lot_repo.clone(),
+        Arc::new(InMemorySettings::default()),
+    );
+    let end = chrono::NaiveDate::from_ymd_opt(2025, 1, 4);
+    let replayed = service
+        .calculate_symbol_performance_replayed(
+            "spy",
+            None,
+            end,
+            &["acc-a".to_string(), "acc-b".to_string()],
+        )
+        .await
+        .expect("replayed benchmark");
+
+    assert_eq!(
+        replayed
+            .returns
+            .money_weighted
+            .period
+            .expect("money-weighted benchmark return")
+            .round_dp(4),
+        dec!(0.1111)
+    );
+}
+
+/// A benchmark asked from a day its market was closed opens on the last close
+/// before it, as the account's calendar-daily line does, so both lines cover
+/// the same move. 2026-06-19 was a holiday, 06-20 and 06-21 a weekend.
+#[tokio::test]
+async fn a_benchmark_asked_from_a_closed_day_opens_on_the_last_close_before_it() {
+    use crate::portfolio::performance::{PerformanceService, PerformanceServiceTrait};
+    let yaml = |before: &str| {
+        format!(
+            r#"
+id: BENCHMARK-FROM-A-CLOSED-DAY
+title: benchmark asked from a weekend or a market holiday
+policy: {{ base_currency: USD, timezone: UTC, as_of: 2026-06-26 }}
+accounts:
+  - {{ id: acc-1, currency: USD }}
+assets:
+  - {{ id: spx, quote_ccy: USD }}
+activities:
+  - {{ id: dep, account: acc-1, type: DEPOSIT, date: 2026-06-15T08:00:00Z, amount: 1000 }}
+quotes:
+{before}
+  - {{ asset: spx, day: 2026-06-22, close: 7472.79, currency: USD, source: MANUAL }}
+  - {{ asset: spx, day: 2026-06-26, close: 7354.02, currency: USD, source: MANUAL }}
+"#
+        )
+    };
+    let close = |day: &str, price: &str| {
+        format!("  - {{ asset: spx, day: {day}, close: {price}, currency: USD, source: MANUAL }}\n")
+    };
+    let trading_days = close("2026-06-17", "7480") + &close("2026-06-18", "7500.58");
+    let from_thursday = dec!(-0.0195);
+    let from_monday = dec!(-0.0159);
+    // The two moves are the same from any closed day; the days they cover are
+    // not, and volatility is annualized over those.
+    let volatility = |start| match start {
+        18 => dec!(0.0832),
+        19 => dec!(0.0889),
+        20 => dec!(0.0960),
+        21 => dec!(0.1052),
+        _ => unreachable!("no two moves from day {start}"),
+    };
+    let cases = [
+        ("holiday", trading_days.clone(), 19, 19, from_thursday),
+        ("Saturday", trading_days.clone(), 20, 20, from_thursday),
+        ("Sunday", trading_days.clone(), 21, 21, from_thursday),
+        ("trading day", trading_days.clone(), 18, 18, from_thursday),
+        ("Monday", trading_days.clone(), 22, 22, from_monday),
+        ("no close before", String::new(), 21, 22, from_monday),
+        (
+            "stale close",
+            close("2026-06-01", "7000"),
+            21,
+            22,
+            from_monday,
+        ),
+        (
+            "zero quote before",
+            close("2026-06-17", "7500.58") + &close("2026-06-18", "0"),
+            21,
+            21,
+            from_thursday,
+        ),
+        (
+            "negative quote before",
+            close("2026-06-17", "7500.58") + &close("2026-06-18", "-1"),
+            21,
+            21,
+            from_thursday,
+        ),
+        (
+            "close 10 days before",
+            close("2026-06-11", "7500.58"),
+            21,
+            21,
+            from_thursday,
+        ),
+        (
+            "close 11 days before",
+            close("2026-06-10", "7500.58"),
+            21,
+            22,
+            from_monday,
+        ),
+    ];
+    let day = |d| chrono::NaiveDate::from_ymd_opt(2026, 6, d);
+    for (name, before, start, opens, expected) in cases {
+        let scenario: Scenario = serde_yaml::from_str(&yaml(&before)).unwrap();
+        scenario.validate().unwrap();
+        let h = harness(scenario.facts()).await;
+        h.coordinator
+            .run_job(request(), &SilentObserver)
+            .await
+            .expect("projection");
+        let service = PerformanceService::new(
+            h.base_currency.clone(),
+            h.timezone.clone(),
+            h.sources.clone(),
+            h.valuation_repo.clone(),
+            h.lot_repo.clone(),
+            Arc::new(InMemorySettings::default()),
+        );
+        let symbol = service
+            .calculate_performance_history("symbol", "spx", day(start), day(26), None, None)
+            .await
+            .expect("symbol performance");
+        let replayed = service
+            .calculate_symbol_performance_replayed(
+                "spx",
+                day(start),
+                day(26),
+                &["acc-1".to_string()],
+            )
+            .await
+            .expect("replayed benchmark");
+        for (path, result) in [("symbol", symbol), ("replayed", replayed)] {
+            let twr = &result.returns.twr;
+            assert_eq!(
+                twr.period.map(|r| r.round_dp(4)),
+                Some(expected),
+                "{name}, {path}: return"
+            );
+            let first = twr.series.first().expect("a first point");
+            assert_eq!(
+                (Some(first.date), first.value),
+                (day(opens), dec!(0)),
+                "{name}, {path}: opening point"
+            );
+            // The closes only fall, so the drawdown is the whole return.
+            assert_eq!(
+                result.risk.max_drawdown.map(|r| r.round_dp(4)),
+                Some(expected),
+                "{name}, {path}: drawdown"
+            );
+            assert_eq!(
+                result.risk.volatility.map(|v| v.round_dp(4)),
+                (expected == from_thursday).then(|| volatility(start)),
+                "{name}, {path}: volatility"
+            );
+            assert_eq!(
+                result.period.start_date,
+                day(opens),
+                "{name}, {path}: period"
+            );
+        }
+    }
+}
+
+/// Reading prices from before the window does not change what a window without
+/// prices, or one that ends before it starts, answers.
+#[tokio::test]
+async fn a_symbol_window_without_prices_still_says_so() {
+    use crate::portfolio::performance::{PerformanceService, PerformanceServiceTrait};
+    let h = harness(scenario("NOM-TRADE-01").facts()).await;
+    let service = PerformanceService::new(
+        h.base_currency.clone(),
+        h.timezone.clone(),
+        h.sources.clone(),
+        h.valuation_repo.clone(),
+        h.lot_repo.clone(),
+        Arc::new(InMemorySettings::default()),
+    );
+    // The scenario's prices end on 2025-01-16.
+    let day = |d| chrono::NaiveDate::from_ymd_opt(2025, 1, d);
+    let empty = service
+        .calculate_performance_history("symbol", "msft", day(17), day(19), None, None)
+        .await
+        .expect("an answer");
+    assert_eq!(empty.returns.twr.period, None);
+    assert_eq!(
+        (empty.period.start_date, empty.period.end_date),
+        (day(17), day(19))
+    );
+    let backwards = service
+        .calculate_performance_history("symbol", "msft", day(16), day(15), None, None)
+        .await;
+    assert!(backwards.is_err());
+}
+
+/// A close before the window in another currency is not carried onto the start,
+/// and does not name the result's currency.
+#[tokio::test]
+async fn a_close_in_another_currency_does_not_open_the_window() {
+    use crate::portfolio::performance::{PerformanceService, PerformanceServiceTrait};
+    let mut facts = scenario("NOM-TRADE-01").facts();
+    let mut quote = facts.quotes[0].clone();
+    quote.id = "msft-in-pounds-before-the-window".to_string();
+    quote.currency = "GBP".to_string();
+    quote.timestamp = "2024-12-31T00:00:00Z".parse().expect("valid date");
+    facts.quotes.push(quote);
+    let h = harness(facts).await;
+    let service = PerformanceService::new(
+        h.base_currency.clone(),
+        h.timezone.clone(),
+        h.sources.clone(),
+        h.valuation_repo.clone(),
+        h.lot_repo.clone(),
+        Arc::new(InMemorySettings::default()),
+    );
+    let day = |d| chrono::NaiveDate::from_ymd_opt(2025, 1, d);
+    let result = service
+        .calculate_performance_history("symbol", "msft", day(2), day(16), None, None)
+        .await
+        .expect("symbol performance");
+    assert_eq!(result.scope.currency, "USD");
+    assert_eq!(result.period.start_date, day(3));
 }

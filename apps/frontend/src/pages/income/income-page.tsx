@@ -1,3 +1,4 @@
+import { ExpandablePercent } from "@/components/expandable-percent";
 import { getIncomeSummary } from "@/adapters";
 import { Card, CardContent, CardHeader, CardTitle } from "@wealthfolio/ui/components/ui/card";
 import {
@@ -271,11 +272,13 @@ export default function IncomePage() {
                   <div className="justify-start text-xs">
                     {periodSummary.yoyGrowth !== null ? (
                       <div className="flex items-center text-xs">
-                        <GainPercent
-                          value={periodSummary.yoyGrowth}
-                          className="text-start text-xs"
-                          animated={true}
-                        />
+                        <ExpandablePercent value={periodSummary.yoyGrowth} signDisplay="exceptZero">
+                          <GainPercent
+                            value={periodSummary.yoyGrowth}
+                            className="text-start text-xs"
+                            animated={true}
+                          />
+                        </ExpandablePercent>
                         <span className="text-muted-foreground ms-2 text-xs">
                           {t("income:year_over_year")}
                         </span>
@@ -377,7 +380,9 @@ export default function IncomePage() {
               </div>
               {monthlyAverageChange !== null ? (
                 <div className="flex items-center text-xs">
-                  <GainPercent value={monthlyAverageChange} className="text-start text-xs" />
+                  <ExpandablePercent value={monthlyAverageChange} signDisplay="exceptZero">
+                    <GainPercent value={monthlyAverageChange} className="text-start text-xs" />
+                  </ExpandablePercent>
                   <span className="text-muted-foreground ms-2 text-xs">
                     {t("income:since_last_period_label")}
                   </span>

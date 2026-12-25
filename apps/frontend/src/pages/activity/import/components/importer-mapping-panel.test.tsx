@@ -77,7 +77,7 @@ describe("ImporterMappingPanel", () => {
   it("says so when the importer doesn't recognize the file", () => {
     renderPanel(false);
 
-    expect(screen.getByText("This file isn't a Wealthsimple export")).toBeInTheDocument();
+    expect(screen.getByText("The Wealthsimple importer can't read this file")).toBeInTheDocument();
     expect(screen.queryByText("WK0000001CAD")).toBeNull();
   });
 

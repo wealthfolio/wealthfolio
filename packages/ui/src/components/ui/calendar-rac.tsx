@@ -228,9 +228,6 @@ function CalendarViewHeader({
       state.maxValue,
     );
 
-  const spacer = (
-    <span className={cn("h-9 w-[var(--calendar-day-size,2.25rem)] shrink-0", large && "size-11")} aria-hidden="true" />
-  );
   const jumpTo = (level: CalendarView) => {
     if (view === "day") state.setFocusedDate(visibleMonth);
     onViewChange(level);
@@ -247,9 +244,8 @@ function CalendarViewHeader({
 
   return (
     <header className={cn("flex w-full items-center gap-1 pb-1", large && "pb-3")}>
-      {side === "end" ? (
-        spacer
-      ) : arrow ? (
+      {/* Paired months leave out the inner arrow and give its room to the title, so long month names fit. */}
+      {side === "end" ? null : arrow ? (
         <button
           type="button"
           className={navButton}
@@ -318,9 +314,7 @@ function CalendarViewHeader({
           {title}
         </span>
       )}
-      {side === "start" ? (
-        spacer
-      ) : arrow ? (
+      {side === "start" ? null : arrow ? (
         <button
           type="button"
           className={navButton}

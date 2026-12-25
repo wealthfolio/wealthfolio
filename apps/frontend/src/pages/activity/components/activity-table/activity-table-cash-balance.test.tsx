@@ -1,6 +1,7 @@
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import type { ComponentProps } from "react";
 import { MemoryRouter } from "react-router-dom";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { ACTIVITY_SUBTYPES, ActivityType } from "@/lib/constants";
 import type { ActivityDetails, CashBalanceScope } from "@/lib/types";
@@ -21,6 +22,11 @@ vi.mock("@/lib/settings-provider", () => ({
   }),
 }));
 
+vi.mock("@/hooks/use-platform", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/hooks/use-platform")>()),
+  usePlatform: () => ({ isIOS: false, isMobile: false }),
+}));
+
 // Avatars and the row menu's sheets load through the platform adapter, which
 // jsdom lacks; neither is under test here.
 vi.mock("@/components/ticker-avatar", () => ({ TickerAvatar: () => null }));
@@ -33,24 +39,30 @@ vi.mock("react-router-dom", async (importOriginal) => ({
 
 // Lay out every row: jsdom has no sizes for the virtualizer to measure.
 vi.mock("@tanstack/react-virtual", () => ({
-  useVirtualizer: ({ count }: { count: number }) => ({
-    getVirtualItems: () =>
-      Array.from({ length: count }, (_, index) => ({
-        index,
-        key: index,
-        start: index * 60,
-        size: 60,
-        end: (index + 1) * 60,
-        lane: 0,
-      })),
-    getTotalSize: () => count * 60,
-    measureElement: () => undefined,
-    options: { scrollMargin: 0 },
-  }),
+  useVirtualizer: ({ count }: { count: number }) => {
+    const items = Array.from({ length: count }, (_, index) => ({
+      index,
+      key: index,
+      start: index * 60,
+      size: 60,
+      end: (index + 1) * 60,
+      lane: 0,
+    }));
+    return {
+      getVirtualItems: () => items,
+      measurementsCache: items,
+      getTotalSize: () => count * 60,
+      measureElement: () => undefined,
+      options: { scrollMargin: 0 },
+    };
+  },
   observeElementOffset: vi.fn(),
 }));
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  localStorage.clear();
+});
 
 function row(
   id: string,
@@ -61,15 +73,15 @@ function row(
   return {
     id,
     activityType: ActivityType.DEPOSIT,
-    date: new Date(date),
+    date,
     quantity: null,
     unitPrice: null,
     amount: "100",
     fee: "0",
     currency: "USD",
     needsReview: false,
-    createdAt: new Date(date),
-    updatedAt: new Date(date),
+    createdAt: date,
+    updatedAt: date,
     assetId: "",
     assetSymbol: "",
     accountId: "account-1",
@@ -178,6 +190,92 @@ describe("activity lists' cash balances", () => {
   });
 });
 
+const headerNames = () =>
+  screen
+    .getAllByRole("columnheader")
+    .map((header) => header.textContent)
+    .filter(Boolean);
+
+describe("activity table columns", () => {
+  const openPanel = async () => {
+    fireEvent.click(screen.getByRole("button", { name: "Columns" }));
+    return screen.findByRole("dialog", { name: "Columns" });
+  };
+  const defaults = [
+    "Symbol",
+    "Date",
+    "Type",
+    "Quantity",
+    "Price/Amount",
+    "Fee",
+    "Tax",
+    "Total",
+    "Account",
+  ];
+
+  it("moves columns behind Symbol, remembers the order and resets it", async () => {
+    const { unmount } = renderTable(brokerageDays());
+    expect(headerNames()).toEqual(defaults);
+
+    let panel = await openPanel();
+    expect(within(panel).queryByRole("checkbox", { name: "Symbol" })).toBeNull();
+    // Date and Type can move, but always show.
+    expect(within(panel).getByRole("checkbox", { name: "Type" })).toHaveAttribute(
+      "aria-disabled",
+      "true",
+    );
+    fireEvent.click(within(panel).getByRole("button", { name: "Move Type up" }));
+    // The panel stays open for the next move.
+    fireEvent.click(within(panel).getByRole("button", { name: "Move Account up" }));
+    const moved = [
+      "Symbol",
+      "Type",
+      "Date",
+      "Quantity",
+      "Price/Amount",
+      "Fee",
+      "Tax",
+      "Account",
+      "Total",
+    ];
+    expect(headerNames()).toEqual(moved);
+
+    unmount();
+    renderTable(brokerageDays());
+    expect(headerNames()).toEqual(moved);
+
+    panel = await openPanel();
+    fireEvent.click(within(panel).getByRole("button", { name: "Reset column order" }));
+    expect(headerNames()).toEqual(defaults);
+  });
+
+  it("ends a day's cash under Total where Total was moved to", () => {
+    localStorage.setItem(
+      "activity-table-column-order",
+      JSON.stringify(["assetSymbol", "date", "activityType", "quantity", "value"]),
+    );
+    renderTable(brokerageDays(), { groupByDay: true });
+
+    const [, firstDay] = screen.getAllByRole("row");
+    const cells = within(firstDay).getAllByRole<HTMLTableCellElement>("cell");
+    expect(cells[1]).toHaveTextContent("$15,480.19");
+    expect(cells[0].colSpan + cells[1].colSpan - 1).toBe(headerNames().indexOf("Total"));
+  });
+
+  it("puts a day's cash at the end of the row when Total is too far forward to fit it", () => {
+    localStorage.setItem(
+      "activity-table-column-order",
+      JSON.stringify(["assetSymbol", "date", "value", "activityType"]),
+    );
+    renderTable(brokerageDays(), { groupByDay: true });
+
+    const [, firstDay] = screen.getAllByRole("row");
+    const cells = within(firstDay).getAllByRole("cell");
+    expect(cells).toHaveLength(1);
+    expect(cells[0]).toHaveTextContent("$15,480.19");
+  });
+});
+
 describe("day-grouped activity table", () => {
   it("heads each day with its date, count and end-of-day cash", () => {
     renderTable(brokerageDays(), { groupByDay: true });
@@ -251,28 +349,28 @@ describe("day-grouped activity table", () => {
 });
 
 describe("day-grouped activity cards", () => {
+  // A day is named without its year only while it is recent.
+  beforeEach(() => void vi.useFakeTimers({ now: new Date("2026-10-20T12:00:00Z") }));
+  afterEach(() => void vi.useRealTimers());
+
   it("groups cards by the day the app's timezone shows, not the UTC date", () => {
     renderCards(daysAcrossUtcMidnight(), true, { groupByDay: true });
 
-    expect(screen.getByText("Wednesday, Oct 14, 2026")).toBeInTheDocument();
-    expect(screen.getByText("2 activities")).toBeInTheDocument();
-    expect(screen.getByText("Tuesday, Oct 13, 2026")).toBeInTheDocument();
-    expect(screen.queryByText("Thursday, Oct 15, 2026")).toBeNull();
+    expect(screen.getByText("Wed, Oct 14")).toBeInTheDocument();
+    expect(screen.getByText("Tue, Oct 13")).toBeInTheDocument();
+    expect(screen.queryByText("Thu, Oct 15")).toBeNull();
     expect(screen.getAllByText("Cash")).toHaveLength(2);
     expect(screen.getAllByText("$15,480.19")).toHaveLength(1);
     expect(screen.getAllByText("$14,973.29")).toHaveLength(1);
   });
 
-  it("heads each day's cards with its date, count and end-of-day cash", () => {
+  it("heads each day's cards with its date and end-of-day cash", () => {
     renderCards(brokerageDays(), true, { groupByDay: true });
 
-    expect(screen.getByText("Wednesday, Oct 14, 2026")).toBeInTheDocument();
-    expect(screen.getByText("2 activities")).toBeInTheDocument();
+    expect(screen.getByText("Wed, Oct 14")).toBeInTheDocument();
     expect(screen.getAllByText("Cash")).toHaveLength(2);
     expect(screen.getAllByText("$15,480.19")).toHaveLength(1);
-    // Compact cards give the time once the heading has the date.
-    expect(screen.getByText("1:25 PM")).toBeInTheDocument();
-    expect(screen.queryByText("Oct 14, 2026")).toBeNull();
+    expect(screen.queryByText(/Oct 14, 2026/)).toBeNull();
   });
 
   it("gives detailed cards the time alone under a day heading", () => {
@@ -286,8 +384,33 @@ describe("day-grouped activity cards", () => {
   it("keeps the date on cards without day headings", () => {
     renderCards(brokerageDays(), true);
 
-    expect(screen.getAllByText("Oct 14, 2026")).toHaveLength(2);
-    expect(screen.queryByText("Wednesday, Oct 14, 2026")).toBeNull();
+    expect(screen.getAllByText(/^Oct 14, 2026 · Buy/)).toHaveLength(2);
+    expect(screen.queryByText("Wed, Oct 14")).toBeNull();
+  });
+});
+
+describe("a phone row", () => {
+  it("leaves out a quantity of zero", () => {
+    renderCards([income(ActivityType.DIVIDEND, { subtype: ACTIVITY_SUBTYPES.DRIP })], true);
+
+    expect(screen.queryByText(/shares/)).toBeNull();
+  });
+
+  it("opens the activity when tapped", () => {
+    const handleEdit = vi.fn();
+    const activity = trade("buy", "15480.19", "2026-10-14T17:25:00Z");
+    render(
+      <ActivityTableMobile
+        activities={[activity]}
+        isCompactView
+        handleEdit={handleEdit}
+        handleDelete={vi.fn()}
+        onDuplicate={vi.fn()}
+      />,
+      { wrapper: MemoryRouter },
+    );
+    fireEvent.click(screen.getByText("AAPL"));
+    expect(handleEdit).toHaveBeenCalledExactlyOnceWith(activity);
   });
 });
 
@@ -365,6 +488,88 @@ describe("income in the Price/Amount slot", () => {
     renderCards([activity], false);
 
     expect(screen.getByText("Price").parentElement).toHaveTextContent("$42.50");
+  });
+});
+
+describe("what a phone row shows beside the activity", () => {
+  const roth = {
+    ...trade("buy", "15480.19", "2026-10-14T17:25:00Z"),
+    accountId: "roth",
+    accountName: "Roth IRA",
+    quantity: "10",
+    unitPrice: "22.75",
+  };
+  const joint = { ...roth, id: "buy-2", accountId: "joint", accountName: "Joint Brokerage" };
+  const show = (
+    activities: ActivityDetails[],
+    display?: ComponentProps<typeof ActivityTableMobile>["display"],
+  ) =>
+    render(
+      <ActivityTableMobile
+        activities={activities}
+        isCompactView
+        display={display}
+        groupByDay
+        handleEdit={vi.fn()}
+        handleDelete={vi.fn()}
+        onDuplicate={vi.fn()}
+      />,
+      { wrapper: MemoryRouter },
+    );
+
+  it("names each row's account when the list covers several", () => {
+    show([roth, joint]);
+    expect(screen.getByText("Buy · 10 shares · Roth IRA")).toBeInTheDocument();
+    expect(screen.getByText("Buy · 10 shares · Joint Brokerage")).toBeInTheDocument();
+  });
+
+  it("leaves the account out of a single account's list", () => {
+    show([roth, { ...roth, id: "buy-2" }]);
+    expect(screen.getAllByText("Buy · 10 shares")).toHaveLength(2);
+  });
+
+  it("shows the price and hides the account when asked", () => {
+    show([roth, joint], { account: false, price: true });
+    expect(screen.getAllByText("Buy · 10 shares @ $22.75")).toHaveLength(2);
+  });
+
+  it("shows no price on a cash dividend", () => {
+    show([{ ...income(ActivityType.DIVIDEND), unitPrice: "85", quantity: "1" }], {
+      account: true,
+      price: true,
+    });
+    expect(screen.getByText("Dividend · 1 share")).toBeInTheDocument();
+  });
+});
+
+describe("the colour of an activity's value", () => {
+  const interest = income(ActivityType.INTEREST, { accountId: "a", unitPrice: "0" });
+  const buy = { ...trade("buy", "15480.19", "2026-10-14T17:25:00Z"), accountId: "a", amount: "85" };
+
+  it.each([
+    ["dividend", income(ActivityType.DIVIDEND), "CASH", true],
+    ["purchase", buy, "SECURITIES", false],
+    ["card's interest charge", interest, "CREDIT_CARD", false],
+  ])("tells whether a %s is income, in both layouts", (_name, activity, accountType, isIncome) => {
+    const shared = {
+      activities: [activity as ActivityDetails],
+      accountTypeById: new Map([[(activity as ActivityDetails).accountId, accountType]]),
+      handleEdit: vi.fn(),
+      handleDelete: vi.fn(),
+      onDuplicate: vi.fn(),
+    };
+    const phone = render(<ActivityTableMobile {...shared} isCompactView />, {
+      wrapper: MemoryRouter,
+    });
+    expect(phone.container.querySelectorAll(".text-success")).toHaveLength(isIncome ? 1 : 0);
+    phone.unmount();
+
+    const table = render(
+      <ActivityTable {...shared} isLoading={false} sorting={[]} onSortingChange={vi.fn()} />,
+      { wrapper: MemoryRouter },
+    );
+    const values = [...table.container.querySelectorAll("td .text-success")];
+    expect(values.some((value) => value.textContent === "+$85.00")).toBe(isIncome);
   });
 });
 

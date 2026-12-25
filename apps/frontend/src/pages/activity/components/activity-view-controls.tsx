@@ -3,6 +3,7 @@ import { useTranslation } from "react-i18next";
 import type { DateRange } from "react-day-picker";
 
 import { DateRangeFilter } from "@/features/spending/components/date-range-filter";
+import { useIsCompactTableViewport } from "@/hooks/use-platform";
 import { localizeActivityTypeName } from "@/lib/activity-utils";
 import { ActivityType, ActivityTypeNames, INSTRUMENT_TYPE_OPTIONS } from "@/lib/constants";
 import { debounce } from "@/lib/debounce";
@@ -16,6 +17,7 @@ import {
   Spinner,
 } from "@wealthfolio/ui";
 import type { ActivityStatusFilter } from "../hooks/use-activity-search";
+import type { SymbolFilterOption } from "../utils/symbol-filter";
 
 export type ActivityViewMode = "table" | "datagrid";
 
@@ -78,6 +80,9 @@ interface ActivityViewControlsProps {
   onAccountScopeChange: (scope: AccountScope) => void;
   selectedActivityTypes: ActivityType[];
   onActivityTypesChange: (types: ActivityType[]) => void;
+  symbolOptions: SymbolFilterOption[];
+  selectedAssetIds: string[];
+  onAssetIdsChange: (assetIds: string[]) => void;
   selectedInstrumentTypes: string[];
   onInstrumentTypesChange: (types: string[]) => void;
   statusFilter: ActivityStatusFilter;
@@ -118,6 +123,9 @@ export function ActivityViewControls({
   onAccountScopeChange,
   selectedActivityTypes,
   onActivityTypesChange,
+  symbolOptions,
+  selectedAssetIds,
+  onAssetIdsChange,
   selectedInstrumentTypes,
   onInstrumentTypesChange,
   statusFilter,
@@ -132,6 +140,7 @@ export function ActivityViewControls({
   isFetching,
 }: ActivityViewControlsProps) {
   const { t } = useTranslation();
+  const isCompactTableViewport = useIsCompactTableViewport();
   const [localSearch, setLocalSearch] = useState(searchQuery);
 
   // Create a stable debounced search function
@@ -207,6 +216,7 @@ export function ActivityViewControls({
     searchQuery.trim().length > 0 ||
     accountScope.type !== "all" ||
     selectedActivityTypes.length > 0 ||
+    selectedAssetIds.length > 0 ||
     selectedInstrumentTypes.length > 0 ||
     statusFilter !== "all" ||
     !!dateRange?.from ||
@@ -230,10 +240,8 @@ export function ActivityViewControls({
           options={statusOptions}
           selectedValues={new Set(statusFilter === "all" ? [] : [statusFilter])}
           onFilterChange={(values: Set<string>) => {
-            const selected = Array.from(values);
-            onStatusFilterChange(
-              selected.length === 0 ? "all" : (selected[0] as ActivityStatusFilter),
-            );
+            // One status at a time: the newest choice, last in the set, replaces the old one.
+            onStatusFilterChange((Array.from(values).at(-1) ?? "all") as ActivityStatusFilter);
           }}
         />
 
@@ -247,6 +255,14 @@ export function ActivityViewControls({
           onFilterChange={(values: Set<string>) =>
             onAccountScopeChange(scopeFromAccountIds(Array.from(values)))
           }
+        />
+
+        <FacetedFilter
+          title={t("activity:activity_symbol")}
+          contentClassName="w-72"
+          options={symbolOptions}
+          selectedValues={new Set(selectedAssetIds)}
+          onFilterChange={(values: Set<string>) => onAssetIdsChange(Array.from(values))}
         />
 
         <FacetedFilter
@@ -296,7 +312,10 @@ export function ActivityViewControls({
             )}
           </span>
         )}
-        <ActivityViewModeToggle value={viewMode} onChange={onViewModeChange} />
+        {/* Edit mode needs the grid, which shows only from the compact table width up. */}
+        {!isCompactTableViewport && (
+          <ActivityViewModeToggle value={viewMode} onChange={onViewModeChange} />
+        )}
       </div>
     </div>
   );

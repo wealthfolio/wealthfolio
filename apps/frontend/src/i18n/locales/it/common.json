@@ -732,12 +732,18 @@
     "addonManifestMissing": "Il file ZIP del componente aggiuntivo non contiene manifest.json.",
     "addonMainFileMissing": "Il file ZIP del componente aggiuntivo non contiene il file principale indicato nel suo manifest.",
     "addonNeedsNewerVersion": "Questo componente aggiuntivo richiede una versione più recente di Wealthfolio. Aggiorna Wealthfolio e riprova.",
+    "addonHostNotApproved": "L'host di rete di questo componente aggiuntivo non è autorizzato. Se compare nelle impostazioni del componente aggiuntivo, autorizzalo lì; altrimenti contatta lo sviluppatore del componente aggiuntivo.",
     "quoteCurrencyRequired": "La valuta di quotazione è obbligatoria. Seleziona di nuovo il simbolo dai risultati di ricerca.",
     "duplicateActivity": "Esiste già un'attività corrispondente, quindi questa non è stata salvata.",
     "alternativeAssetNotInAccount": "Immobili, veicoli, oggetti da collezione, metalli preziosi, passività e altri asset personali contano a parte nel patrimonio netto e non possono essere detenuti in un conto. Per detenere un asset personalizzato in un conto, aggiungilo come investimento.",
     "rateLimited": "Troppe richieste. Attendi un minuto e riprova.",
     "spreadsheetPasswordProtected": "Questo foglio di calcolo è protetto da password. Salvane una copia senza password e importa quella copia.",
-    "spreadsheetUnreadable": "Impossibile leggere questo foglio di calcolo. Salvalo come cartella di lavoro Excel (.xlsx) o come file CSV e riprova."
+    "spreadsheetUnreadable": "Impossibile leggere questo foglio di calcolo. Salvalo come cartella di lavoro Excel (.xlsx) o come file CSV e riprova.",
+    "spreadsheetEmpty": "Il primo foglio visibile di questo foglio di calcolo è vuoto. Sposta lì i tuoi dati e riprova.",
+    "ofxNotAStatement": "Questo file non è un estratto conto OFX. Scaricalo di nuovo dalla tua banca oppure esporta un file CSV.",
+    "ofxInvestmentStatement": "Questo file OFX contiene un estratto conto di investimento. Per ora da OFX si possono importare solo estratti conto di conti bancari e carte di credito; esporta invece le attività del conto in formato CSV.",
+    "ofxNoStatement": "Questo file OFX non contiene estratti conto di conti bancari o carte di credito da importare.",
+    "ofxNoTransactions": "Questo estratto conto OFX non contiene transazioni."
   },
   "image": {
     "title_asset": "Logo dell'asset",

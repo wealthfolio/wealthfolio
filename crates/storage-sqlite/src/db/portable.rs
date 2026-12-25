@@ -221,11 +221,16 @@ fn reset_restored_sync_state(conn: &Connection) -> anyhow::Result<()> {
         "sync_engine_state",
         "sync_table_state",
         "sync_applied_events",
+        "sync_pending_broker_patches",
     ] {
         conn.execute(&format!("DELETE FROM \"{table}\""), [])?;
     }
     conn.execute_batch(
-        "INSERT INTO sync_cursor(id, cursor, updated_at)
+        "DELETE FROM app_settings WHERE setting_key IN (
+            'device_sync.paused',
+            'device_sync.last_successful_check_at'
+         );
+         INSERT INTO sync_cursor(id, cursor, updated_at)
             VALUES (1, 0, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'));
          INSERT INTO sync_engine_state(id, lock_version) VALUES (1, 0);
          INSERT INTO app_settings(setting_key, setting_value) VALUES ('restore_reconnect_required','true')
@@ -453,7 +458,7 @@ mod tests {
     use crate::db::{DbAccess, DbEncryptionKey};
     use rusqlite::OptionalExtension;
     use std::sync::Arc;
-    use wealthfolio_spending::settings::{SETTING_KEY_ACCOUNT_IDS, SETTING_KEY_ENABLED};
+    use wealthfolio_spending::settings::{SETTING_KEY_ENABLED, SETTING_KEY_EXCLUDED_CATEGORY_IDS};
 
     fn seeded(dir: &Path, encrypted: bool) -> DbAccess {
         let access = DbAccess::new(
@@ -970,7 +975,7 @@ mod tests {
             let source = seeded(dir.path(), false);
             let settings = [
                 (SETTING_KEY_ENABLED, "true"),
-                (SETTING_KEY_ACCOUNT_IDS, r#"["spending-account"]"#),
+                (SETTING_KEY_EXCLUDED_CATEGORY_IDS, r#"["cat_housing"]"#),
             ];
             {
                 let conn = source.connect_rusqlite().unwrap();

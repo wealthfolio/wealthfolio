@@ -1,9 +1,8 @@
 import { getCategoryLabel } from "@/lib/taxonomy-labels";
-import { memo, type Ref } from "react";
+import { Fragment, memo, type ReactNode, type Ref } from "react";
 import { useTranslation } from "react-i18next";
 
 import type { Account } from "@/lib/types";
-import { activityTexts } from "@/lib/activity-utils";
 import { TruncatedText } from "@/components/truncated-text";
 import { HOVER_SLOT, SELECTION_SLOT } from "@/lib/hover-slot";
 import { isRowBodyClick } from "@/lib/row-click";
@@ -18,21 +17,23 @@ import {
 } from "@wealthfolio/ui";
 
 import {
+  amountColorClass,
   getTransactionDisplay,
   hasPayee,
+  textsBesidePayee,
   type TransactionRowVM,
 } from "../lib/transactions-helpers";
+import {
+  DEFAULT_TRANSACTION_COLUMNS,
+  type TransactionColumnId,
+} from "../hooks/use-transaction-list-columns";
 import type { PayeeValue } from "../types/payee";
 import { CategoryIconTile } from "./category-chips";
 import { ActivityPayeeButton } from "./payee-picker";
 import { QuickCategorizePopover } from "./quick-categorize-popover";
 import { QuickEventPopover } from "./quick-event-popover";
 import { TransactionRowActions } from "./transaction-row-actions";
-import {
-  NEEDS_REVIEW_ROW_CLASS,
-  NeedsReviewIcon,
-  NeedsReviewStripe,
-} from "@/components/needs-review";
+import { NEEDS_REVIEW_ROW_CLASS, NeedsReviewIcon } from "@/components/needs-review";
 
 interface TransactionRowProps {
   row: TransactionRowVM;
@@ -42,8 +43,10 @@ interface TransactionRowProps {
   appTimezone?: string;
   /** True when the loaded result set spans more than one account. */
   showAccount: boolean;
-  /** Adds the Balance cell: the list shows one account's running balance. */
-  showBalance?: boolean;
+  /** False leaves the bank's text out of rows that have a payee or a note. */
+  showBankDescription?: boolean;
+  /** The visible columns, in order. */
+  columns?: readonly TransactionColumnId[];
   isSelected: boolean;
   onToggleSelect: (id: string) => void;
   onAssignCategory: (activityId: string, taxonomyId: string, categoryId: string) => void;
@@ -60,6 +63,8 @@ interface TransactionRowProps {
   onUnlinkTransfer?: (row: TransactionRowVM) => void;
   /** Count a withdrawal as a loan payment, or stop counting it. */
   onLoanPayment?: (row: TransactionRowVM) => void;
+  /** Clear a row's needs-review flag without opening the form. */
+  onApprove?: (row: TransactionRowVM) => void;
   /**
    * Virtualizer wiring: it measures the rendered row through the ref and
    * identifies it by `data-index`. Both are unset when the list renders
@@ -79,7 +84,8 @@ function TransactionRowImpl({
   eventTypeColor,
   appTimezone,
   showAccount,
-  showBalance = false,
+  showBankDescription = true,
+  columns = DEFAULT_TRANSACTION_COLUMNS,
   isSelected,
   onToggleSelect,
   onAssignCategory,
@@ -95,17 +101,16 @@ function TransactionRowImpl({
   onLinkTransfer,
   onUnlinkTransfer,
   onLoanPayment,
+  onApprove,
 }: TransactionRowProps) {
   const { formatTime } = useDateFormatting();
 
   const { t } = useTranslation();
   const a = row.activity;
-  const texts = activityTexts(a.description, a.notes);
   const payee = hasPayee(a) ? a.payee : null;
-  const { isOutflow, isIncome, isSaving, isNeutral, sign, safeAmount } = getTransactionDisplay(
-    a,
-    account?.accountType,
-  );
+  const texts = textsBesidePayee(a, payee, showBankDescription);
+  const display = getTransactionDisplay(a, account?.accountType);
+  const { isIncome, isSaving, isNeutral, sign, safeAmount } = display;
   const accountName = account?.name ?? a.accountId;
   const rowAriaLabel = isSelected
     ? t("spending:transactions.deselect")
@@ -116,31 +121,18 @@ function TransactionRowImpl({
     ...(appTimezone ? { timeZone: appTimezone } : {}),
   });
 
-  return (
-    <TableRow
-      ref={ref}
-      data-index={dataIndex}
-      data-state={isSelected ? "selected" : undefined}
-      className={cn("group/row cursor-pointer", row.needsReview && NEEDS_REVIEW_ROW_CLASS)}
-      onClick={(e) => isRowBodyClick(e) && onEdit(row)}
-    >
-      <TableCell className="relative w-10 px-3 py-2" data-row-click-ignore>
-        {row.needsReview && <NeedsReviewStripe />}
-        <Checkbox
-          checked={isSelected}
-          onCheckedChange={() => onToggleSelect(a.id)}
-          aria-label={rowAriaLabel}
-          className={SELECTION_SLOT}
-        />
-      </TableCell>
+  const cells: Record<TransactionColumnId, ReactNode> = {
+    time: (
       <TableCell className="text-muted-foreground hidden w-20 px-3 py-2 text-xs whitespace-nowrap tabular-nums md:table-cell">
         {time}
       </TableCell>
-      {/* `max-w-0` hands this column whatever width the fixed-width columns
-          leave over, instead of letting a long note stretch the table. It has
-          to be `!important`: globals.css sets `max-width: 100vw` on every
-          element at or below 1024px from outside any layer, which beats a
-          plain utility and would let the note run to the viewport edge. */}
+    ),
+    // `max-w-0` hands this column whatever width the fixed-width columns
+    // leave over, instead of letting a long note stretch the table. It has
+    // to be `!important`: globals.css sets `max-width: 100vw` on every
+    // element at or below 1024px from outside any layer, which beats a
+    // plain utility and would let the note run to the viewport edge.
+    name: (
       <TableCell className="max-w-0! px-3 py-2">
         <div className="flex items-center gap-2">
           {row.needsReview && <NeedsReviewIcon label={t("spending:transactions.review")} />}
@@ -207,6 +199,8 @@ function TransactionRowImpl({
           />
         </div>
       </TableCell>
+    ),
+    category: (
       <TableCell className="hidden w-44 px-3 py-2 sm:table-cell">
         {isNeutral && row.splitCount === 0 ? (
           <span className="text-muted-foreground text-xs">
@@ -275,28 +269,53 @@ function TransactionRowImpl({
           />
         )}
       </TableCell>
+    ),
+    amount: (
       <TableCell
         className={cn(
           "w-28 whitespace-nowrap px-3 py-2 text-end text-sm font-medium tabular-nums",
-          isSaving
-            ? "text-[#6B8E54]"
-            : isOutflow
-              ? "text-destructive"
-              : isNeutral
-                ? "text-muted-foreground"
-                : "text-success",
+          amountColorClass(display),
         )}
       >
-        {sign}
-        <PrivacyAmount value={Math.abs(safeAmount)} currency={a.currency} />
-      </TableCell>
-      {showBalance && (
-        <TableCell className="text-muted-foreground hidden w-28 px-3 py-2 text-end text-sm whitespace-nowrap tabular-nums sm:table-cell">
-          {a.cashBalance != null && a.cashBalanceCurrency && (
-            <PrivacyAmount value={Number(a.cashBalance)} currency={a.cashBalanceCurrency} />
+        {/* In a right-to-left page the sign stays in front of its amount. */}
+        <bdi>
+          {sign}
+          {safeAmount === null ? (
+            "—"
+          ) : (
+            <PrivacyAmount value={Math.abs(safeAmount)} currency={a.currency} />
           )}
-        </TableCell>
-      )}
+        </bdi>
+      </TableCell>
+    ),
+    balance: (
+      <TableCell className="text-muted-foreground hidden w-28 px-3 py-2 text-end text-sm whitespace-nowrap tabular-nums sm:table-cell">
+        {a.cashBalance != null && a.cashBalanceCurrency && (
+          <PrivacyAmount value={Number(a.cashBalance)} currency={a.cashBalanceCurrency} />
+        )}
+      </TableCell>
+    ),
+  };
+
+  return (
+    <TableRow
+      ref={ref}
+      data-index={dataIndex}
+      data-state={isSelected ? "selected" : undefined}
+      className={cn("group/row cursor-pointer", row.needsReview && NEEDS_REVIEW_ROW_CLASS)}
+      onClick={(e) => isRowBodyClick(e) && onEdit(row)}
+    >
+      <TableCell className="w-10 px-3 py-2" data-row-click-ignore>
+        <Checkbox
+          checked={isSelected}
+          onCheckedChange={() => onToggleSelect(a.id)}
+          aria-label={rowAriaLabel}
+          className={SELECTION_SLOT}
+        />
+      </TableCell>
+      {columns.map((id) => (
+        <Fragment key={id}>{cells[id]}</Fragment>
+      ))}
       <TableCell className="w-10 px-3 py-2" data-row-click-ignore>
         <TransactionRowActions
           row={row}
@@ -309,6 +328,7 @@ function TransactionRowImpl({
           onLinkTransfer={onLinkTransfer}
           onUnlinkTransfer={onUnlinkTransfer}
           onLoanPayment={onLoanPayment}
+          onApprove={onApprove}
         />
       </TableCell>
     </TableRow>
