@@ -1,4 +1,6 @@
 import { ExpandablePercent } from "@/components/expandable-percent";
+import { useInflationToggle } from "@/components/inflation-toggle";
+import { realPerformance } from "@/lib/inflation";
 import {
   ANNUALIZED_RETURN_INFO_KEY as annualizedReturnInfo,
   MAX_DRAWDOWN_INFO_KEY as maxDrawdownInfo,
@@ -1081,7 +1083,7 @@ export function usePerformanceChartCard({
 
   // Use the custom hook for parallel data fetching with effective date calculation
   const {
-    data: performanceData,
+    data: nominalData,
     allTimeFrom,
     isLoading: isLoadingPerformance,
     hasErrors,
@@ -1096,6 +1098,34 @@ export function usePerformanceChartCard({
     // Benchmarks start on the selected account's first day, in either view.
     benchmarkStartItemId: selectedItemId,
   });
+
+  const results = nominalData?.filter((item) => item != null);
+  const firstDate = results?.every(
+    (item) =>
+      item.scope.currency === "USD" &&
+      item.period.startDate &&
+      item.period.endDate &&
+      // Keep the entire comparison nominal if a cost basis has no date.
+      (item.returns.returnOnCost.period == null ||
+        item.returns.returnOnCost.measurementPeriod?.startDate),
+  )
+    ? results
+        .flatMap((item) => [
+          item.amounts?.startDate ?? item.period.startDate,
+          ...(item.returns.moneyWeighted.measurementPeriod?.startDate
+            ? [item.returns.moneyWeighted.measurementPeriod.startDate]
+            : []),
+        ])
+        .sort()[0]
+    : undefined;
+  const { index, control: inflationControl } = useInflationToggle(
+    firstDate ?? undefined,
+    "returns",
+  );
+  const performanceData = useMemo(
+    () => (index ? nominalData?.map((item) => item && realPerformance(item, index)) : nominalData),
+    [index, nominalData],
+  );
 
   const selectedPerformanceData = useMemo(() => {
     if (!performanceData?.length || !selectedItems) return null;
@@ -1442,6 +1472,8 @@ export function usePerformanceChartCard({
     isAccountsError,
     accountsError,
     performanceData,
+    inflationControl,
+    nominalData,
     allTimeFrom,
     isLoadingPerformance,
     hasErrors,
@@ -1530,6 +1562,8 @@ export function PerformanceChartCard({
     toggleSeriesHidden,
     toggleItem,
   } = card;
+  // The risk dates and ratios belong to the original time-weighted series.
+  const riskResult = card.nominalData?.find((item) => item?.id === activeChartAnchorId);
 
   const [isRiskOpen, setIsRiskOpen] = useState(false);
   const openRisk = () => setIsRiskOpen(true);
@@ -1609,6 +1643,7 @@ export function PerformanceChartCard({
           />
         </div>
 
+        {card.inflationControl}
         {performanceData && performanceData.length > 0 && isMobile && (
           <div className={cn("flex flex-col gap-3", METRIC_TAP_AREA_CLASS)}>
             <div className={cn("flex flex-col items-start gap-1", METRIC_TAP_AREA_CLASS)}>
@@ -1807,18 +1842,18 @@ export function PerformanceChartCard({
           )}
         </div>
       </CardContent>
-      {selectedItemData && (
+      {selectedItemData && riskResult && (
         <RiskDetailSheet
           open={isRiskOpen}
           onOpenChange={setIsRiskOpen}
-          result={selectedItemData.result}
+          result={riskResult}
           itemName={selectedItemData.name}
           dateRangeLabel={measuredDateRange ?? displayDateRange}
           lines={seriesRows.map((row) => ({
             id: row.item.id,
             name: performanceItemLabel(row.item, t),
             color: row.isHidden ? undefined : row.color,
-            result: row.result,
+            result: card.nominalData?.find((item) => item?.id === row.item.id) ?? null,
             isActive: row.isActive,
           }))}
           isMobile={isMobile}

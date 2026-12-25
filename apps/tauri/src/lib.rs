@@ -481,6 +481,7 @@ pub fn run() {
             commands::portfolio::update_portfolio,
             commands::portfolio::recalculate_portfolio,
             commands::portfolio::calculate_performance_summary,
+            commands::portfolio::get_us_cpi,
             commands::portfolio::calculate_performance_history,
             commands::portfolio::get_realized_sales,
             commands::portfolio::get_performance_summaries,

@@ -184,6 +184,7 @@ export {
 export {
   calculateAccountsSimplePerformance,
   calculatePerformanceHistory,
+  getUsCpi,
   calculatePerformanceSummary,
   calculatePerformanceSummaries,
   checkHoldingsImport,

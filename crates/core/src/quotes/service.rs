@@ -798,6 +798,11 @@ pub trait QuoteServiceTrait: Send + Sync {
     // Provider Settings
     // =========================================================================
 
+    /// Explicit user request only. Offline implementations never contact FRED.
+    async fn get_us_cpi(&self) -> Result<super::cpi::MonthlyIndex> {
+        Err(super::MarketDataError::NoProvidersAvailable.into())
+    }
+
     /// Get all provider info.
     async fn get_providers_info(&self) -> Result<Vec<ProviderInfo>>;
 
@@ -2544,6 +2549,18 @@ where
     // =========================================================================
     // Provider Settings
     // =========================================================================
+
+    async fn get_us_cpi(&self) -> Result<super::cpi::MonthlyIndex> {
+        let providers = self.provider_settings_store.get_all_providers()?;
+        // The custom-source dispatcher stays enabled even with no sources configured.
+        if !providers
+            .iter()
+            .any(|p| p.enabled && p.id != DATA_SOURCE_MANUAL && p.id != DATA_SOURCE_CUSTOM_SCRAPER)
+        {
+            return Err(super::MarketDataError::NoProvidersAvailable.into());
+        }
+        Ok(super::cpi::fetch_us_cpi().await?)
+    }
 
     async fn get_providers_info(&self) -> Result<Vec<ProviderInfo>> {
         use super::constants::*;
@@ -4664,10 +4681,8 @@ mod tests {
         assert_eq!(updated.profile_enriched_at, state.profile_enriched_at);
     }
 
-    #[tokio::test]
-    async fn failing_assets_report_their_turned_off_built_in_provider() -> Result<()> {
-        let now = Utc::now();
-        let provider = |id: &str, name: &str, enabled: bool| MarketDataProviderSetting {
+    fn provider(id: &str, name: &str, enabled: bool) -> MarketDataProviderSetting {
+        MarketDataProviderSetting {
             id: id.to_string(),
             name: name.to_string(),
             description: String::new(),
@@ -4680,7 +4695,12 @@ mod tests {
             last_sync_error: None,
             capabilities: None,
             provider_type: Some("builtin".to_string()),
-        };
+        }
+    }
+
+    #[tokio::test]
+    async fn failing_assets_report_their_turned_off_built_in_provider() -> Result<()> {
+        let now = Utc::now();
         let failure = |asset_id: &str, error: &str| QuoteSyncState {
             asset_id: asset_id.to_string(),
             is_active: true,
@@ -5240,6 +5260,31 @@ mod tests {
             created_at: Utc::now(),
             notes: None,
         }
+    }
+
+    #[tokio::test]
+    async fn us_cpi_requires_enabled_providers() -> Result<()> {
+        let mut service = quote_service_for_asset(
+            Asset::default(),
+            Arc::new(RangeQuoteStore {
+                quotes: vec![],
+                range_calls: Arc::new(AtomicUsize::new(0)),
+            }),
+        )
+        .await?;
+        service.provider_settings_store = Arc::new(MockProviderSettingsStore {
+            providers: vec![
+                provider("YAHOO", "Yahoo", false),
+                provider(DATA_SOURCE_CUSTOM_SCRAPER, "Custom", true),
+            ],
+        });
+        assert!(matches!(
+            service.get_us_cpi().await,
+            Err(crate::errors::Error::MarketData(
+                crate::quotes::MarketDataError::NoProvidersAvailable
+            ))
+        ));
+        Ok(())
     }
 
     #[allow(clippy::type_complexity)]

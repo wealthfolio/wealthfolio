@@ -480,6 +480,10 @@ fn build_mixed_result(
             // they were earned on. How long that capital was held is not
             // known for a holdings account, so it has no yearly rate.
             return_on_cost: ReturnView {
+                measurement_period: start_opt.map(|_| DateRange {
+                    start: actual_start,
+                    end: actual_end,
+                }),
                 period: value_return.map(|v| v.round_dp(STORED_PRECISION)),
                 annualized: None,
                 series,
@@ -594,6 +598,7 @@ fn mixed_bounded_series(
     for date in dates {
         if date == actual_start {
             series.push(SeriesPoint {
+                effective_date: None,
                 date,
                 value: Decimal::ZERO,
             });
@@ -617,6 +622,7 @@ fn mixed_bounded_series(
             .flatten()
         {
             series.push(SeriesPoint {
+                effective_date: None,
                 date,
                 value: value.round_dp(STORED_PRECISION),
             });
