@@ -4,6 +4,7 @@ mod alternative_assets_model;
 mod alternative_assets_service;
 mod alternative_assets_traits;
 mod asset_id;
+mod asset_merge;
 mod asset_resolution;
 mod assets_constants;
 mod assets_model;
@@ -31,6 +32,7 @@ pub use asset_id::{
     parse_crypto_pair_symbol, parse_symbol_with_exchange_suffix, parse_symbol_with_known_exchange,
     symbol_resolution_candidates,
 };
+pub use asset_merge::{AssetMergePreview, AssetMergeReport, SharedSourceSnapshot};
 pub(crate) use asset_resolution::{asset_provider_alias_symbols, custom_provider_code};
 pub use asset_resolution::{AssetResolutionInput, AssetResolutionOutput};
 pub use assets_model::{
