@@ -487,14 +487,14 @@ describe("useActivityMutations", () => {
     includeCashDeposit: true,
   };
 
-  const savedBuy = { accountId: "acc-1", amount: "63", currency: "USD" };
+  const savedBuy = { id: "buy-1", accountId: "acc-1", amount: "63", currency: "USD" };
 
   it("deposits the amount the backend stored for a funded buy", async () => {
     adapterMocks.createActivity.mockResolvedValueOnce(savedBuy);
     const { result } = renderHook(() => useActivityMutations(), { wrapper: createWrapper() });
 
     await act(async () => {
-      await result.current.addActivityMutation.mutateAsync({ ...fundedBuy, fxRate: 1.5 } as never);
+      await result.current.addActivityMutation.mutateAsync(fundedBuy as never);
     });
 
     expect(adapterMocks.createActivity).toHaveBeenNthCalledWith(
@@ -504,8 +504,30 @@ describe("useActivityMutations", () => {
         activityDate: fundedBuy.activityDate,
         amount: "63",
         currency: "USD",
-        fxRate: "1.5",
+        idempotencyKey: "funded-buy-deposit:buy-1",
       }),
+    );
+  });
+
+  it("deposits the converted amount in the account currency for a buy with an FX rate", async () => {
+    adapterMocks.createActivity.mockResolvedValueOnce({
+      ...savedBuy,
+      amount: "100.01",
+      fxRate: "1.35",
+    });
+    const { result } = renderHook(() => useActivityMutations(), { wrapper: createWrapper() });
+
+    await act(async () => {
+      await result.current.addActivityMutation.mutateAsync({
+        ...fundedBuy,
+        fxRate: 1.35,
+        accountCurrency: "CAD",
+      } as never);
+    });
+
+    expect(adapterMocks.createActivity).toHaveBeenNthCalledWith(
+      2,
+      expect.objectContaining({ amount: "135.0135", currency: "CAD", fxRate: undefined }),
     );
   });
 

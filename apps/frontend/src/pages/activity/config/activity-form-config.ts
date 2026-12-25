@@ -70,6 +70,8 @@ export interface ActivityFormComponentProps<T> {
   isLoading?: boolean;
   isEditing?: boolean;
   originalActivity?: Partial<ActivityDetails>;
+  /** Offers the cash deposit option on a buy. Defaults to new activities only. */
+  allowCashDeposit?: boolean;
 }
 
 // Config for each activity type
@@ -206,9 +208,12 @@ export const ACTIVITY_FORM_CONFIG: Record<
       return base;
     },
     toPayload: (data) => {
-      const d = data as BuyFormValues & { needsReview?: boolean };
+      const d = data as BuyFormValues & { needsReview?: boolean; accountCurrency?: string };
       return {
-        ...(d.includeCashDeposit && { includeCashDeposit: true }),
+        ...(d.includeCashDeposit && {
+          includeCashDeposit: true,
+          accountCurrency: d.accountCurrency,
+        }),
         // Set by the form only when the user confirmed a custom total.
         ...(d.needsReview !== undefined && { needsReview: d.needsReview }),
         accountId: d.accountId,

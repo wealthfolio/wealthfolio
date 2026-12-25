@@ -998,6 +998,8 @@ function DraftForm({
             onCancel={() => setIsEditing(false)}
             isLoading={addActivityMutation.isPending || isStreaming}
             isEditing
+            // A draft is edited like an activity but saved as a new one.
+            allowCashDeposit
           />
         </CardContent>
       )}

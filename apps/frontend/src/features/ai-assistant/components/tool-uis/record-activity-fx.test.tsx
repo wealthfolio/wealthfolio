@@ -216,3 +216,55 @@ describe("an activity saved while the chat can't be updated", () => {
     expect(adapter.createActivity).toHaveBeenCalledTimes(1);
   });
 });
+
+describe("editing an AI buy draft", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    runtime.threadId = null;
+    adapter.createActivity.mockResolvedValue({
+      id: "created-buy",
+      accountId: "usd-account",
+      amount: "100",
+      currency: "USD",
+    });
+  });
+
+  it("can add a cash deposit with the buy", async () => {
+    const result = {
+      draft: {
+        activityType: "BUY",
+        activityDate: "2026-04-01",
+        accountId: "usd-account",
+        symbol: "AAPL",
+        quantity: 10,
+        unitPrice: 10,
+        amount: 100,
+        currency: "USD",
+        priceSource: "none",
+        quoteMode: "MARKET",
+        isCustomAsset: false,
+      },
+      validation: { isValid: true, missingFields: [], errors: [] },
+      availableAccounts: [{ id: "usd-account", name: "USD account", currency: "USD" }],
+      availableSubtypes: [],
+    };
+    render(
+      <MemoryRouter>
+        <QueryClientProvider client={new QueryClient()}>
+          <ActivitySplitReviewProvider>{toolUi.render?.({ result })}</ActivitySplitReviewProvider>
+        </QueryClientProvider>
+      </MemoryRouter>,
+    );
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: "Edit" }));
+    await user.click(screen.getByTestId("advanced-options-button"));
+    await user.click(screen.getByRole("checkbox", { name: "Include cash deposit" }));
+    await user.click(screen.getByRole("button", { name: /update/i }));
+    await waitFor(() => expect(adapter.createActivity).toHaveBeenCalledTimes(2));
+    expect(adapter.createActivity.mock.calls[1][0]).toMatchObject({
+      activityType: "DEPOSIT",
+      amount: "100",
+      currency: "USD",
+    });
+  });
+});

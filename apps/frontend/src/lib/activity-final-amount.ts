@@ -108,6 +108,13 @@ function derivedValue(
   return { exact, rounded: rounded.digits === 0n && exact.digits !== 0n ? exact : rounded };
 }
 
+/** A trade total converted at its FX rate, unrounded, as the engine books it. */
+export function calculateConvertedAmount(amount: number, fxRate: number): number {
+  const a = toScaledDecimal(amount);
+  const b = toScaledDecimal(fxRate);
+  return toStoredNumber({ digits: a.digits * b.digits, scale: a.scale + b.scale });
+}
+
 interface TradeCashInputs {
   activityType: ActivityType;
   instrumentType: string;

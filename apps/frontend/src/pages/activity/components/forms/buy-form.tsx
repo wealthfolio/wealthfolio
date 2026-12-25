@@ -263,6 +263,7 @@ interface BuyFormProps {
   isEditing?: boolean;
   /** Asset currency (from selected symbol) for advanced options */
   assetCurrency?: string;
+  allowCashDeposit?: boolean;
 }
 
 export function BuyForm({
@@ -273,6 +274,7 @@ export function BuyForm({
   isLoading = false,
   isEditing = false,
   assetCurrency,
+  allowCashDeposit = !isEditing,
 }: BuyFormProps) {
   const { t } = useTranslation(["activity"]);
   const formatting = useNumberFormatting();
@@ -502,6 +504,10 @@ export function BuyForm({
     if (data.assetType === "bond") {
       data.symbolInstrumentType = data.symbolInstrumentType ?? "BOND";
     }
+    if (data.includeCashDeposit) {
+      // The deposit of a converted buy is made in the account currency.
+      (data as { accountCurrency?: string }).accountCurrency = accountCurrency;
+    }
     await onSubmit(data);
   });
 
@@ -680,10 +686,11 @@ export function BuyForm({
             label={t("activity:form.label_notes")}
             placeholder={t("activity:form.placeholder_note")}
           />
-          {!isEditing && (
+          {allowCashDeposit && (
             <div className="flex items-start gap-3 rounded-md border p-3">
               <Checkbox
                 id="includeCashDeposit"
+                disabled={isLoading}
                 checked={watch("includeCashDeposit")}
                 onCheckedChange={(checked) => setValue("includeCashDeposit", !!checked)}
               />

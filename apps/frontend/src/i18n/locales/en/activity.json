@@ -583,7 +583,7 @@
     "label_asset": "Asset",
     "label_symbol": "Symbol",
     "label_symbol_optional": "Symbol (optional)",
-    "cash_deposit_failed": "The buy was saved, but its cash deposit wasn't. Add the deposit manually.",
+    "cash_deposit_failed": "The buy was saved, but its cash deposit couldn't be confirmed. Check your activities and add the deposit if it's missing.",
     "include_cash_deposit": "Include cash deposit",
     "include_cash_deposit_hint": "Also records a deposit for the total purchase cost.",
     "label_notes": "Notes",

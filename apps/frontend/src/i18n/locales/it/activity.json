@@ -601,7 +601,7 @@
     "label_asset": "Asset",
     "label_symbol": "Simbolo",
     "label_symbol_optional": "Simbolo (facoltativo)",
-    "cash_deposit_failed": "L’acquisto è stato salvato, ma il deposito di contanti no. Aggiungi il deposito manualmente.",
+    "cash_deposit_failed": "L’acquisto è stato salvato, ma non è stato possibile confermare il deposito di contanti. Controlla le attività e aggiungi il deposito se manca.",
     "include_cash_deposit": "Includi deposito di contanti",
     "include_cash_deposit_hint": "Registra anche un deposito pari al costo totale dell’acquisto.",
     "label_notes": "Note",

@@ -580,7 +580,7 @@
     "label_asset": "資産",
     "label_symbol": "銘柄",
     "label_symbol_optional": "銘柄(任意)",
-    "cash_deposit_failed": "購入は保存されましたが、入金は保存されませんでした。入金を手動で追加してください。",
+    "cash_deposit_failed": "購入は保存されましたが、入金の保存を確認できませんでした。アクティビティを確認し、入金がなければ追加してください。",
     "include_cash_deposit": "入金を含める",
     "include_cash_deposit_hint": "購入総額の入金も記録します。",
     "label_notes": "メモ",

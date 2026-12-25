@@ -601,7 +601,7 @@
     "label_asset": "Activo",
     "label_symbol": "Símbolo",
     "label_symbol_optional": "Símbolo (opcional)",
-    "cash_deposit_failed": "La compra se guardó, pero el depósito en efectivo no. Añade el depósito manualmente.",
+    "cash_deposit_failed": "La compra se guardó, pero no se pudo confirmar el depósito en efectivo. Revisa tus actividades y añade el depósito si falta.",
     "include_cash_deposit": "Incluir depósito en efectivo",
     "include_cash_deposit_hint": "También registra un depósito por el coste total de la compra.",
     "label_notes": "Notas",

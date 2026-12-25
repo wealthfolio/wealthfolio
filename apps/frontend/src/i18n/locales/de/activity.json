@@ -480,7 +480,7 @@
     "label_asset": "Wertpapier",
     "label_symbol": "Symbol",
     "label_symbol_optional": "Symbol (optional)",
-    "cash_deposit_failed": "Der Kauf wurde gespeichert, die Bareinzahlung jedoch nicht. Erfassen Sie die Einzahlung manuell.",
+    "cash_deposit_failed": "Der Kauf wurde gespeichert, die Bareinzahlung konnte jedoch nicht bestätigt werden. Prüfen Sie Ihre Aktivitäten und erfassen Sie die Einzahlung, falls sie fehlt.",
     "include_cash_deposit": "Bareinzahlung einschließen",
     "include_cash_deposit_hint": "Erfasst zusätzlich eine Einzahlung über die gesamten Kaufkosten.",
     "label_notes": "Notizen",
