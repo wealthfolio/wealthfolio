@@ -534,6 +534,7 @@ impl AiProviderServiceTrait for AiProviderService {
             "openai" => "https://api.openai.com",
             "groq" => "https://api.groq.com/openai",
             "openrouter" => "https://openrouter.ai/api",
+            "trustedrouter" => "https://api.trustedrouter.com",
             "google" => "https://generativelanguage.googleapis.com",
             "ollama" => "http://localhost:11434",
             _ => "https://api.openai.com",
@@ -542,7 +543,7 @@ impl AiProviderServiceTrait for AiProviderService {
         let models_url = match provider_id {
             "ollama" => format!("{}/api/tags", base_url.trim_end_matches('/')),
             "google" => format!("{}/v1beta/models", base_url.trim_end_matches('/')),
-            // OpenAI-compatible: OpenAI, Groq, OpenRouter.
+            // OpenAI-compatible: OpenAI, Groq, OpenRouter, TrustedRouter.
             _ => openai_compatible_models_url(base_url),
         };
 
@@ -593,8 +594,8 @@ impl AiProviderServiceTrait for AiProviderService {
 
 /// Parse a provider's model list. Capabilities come from the metadata the
 /// list already carries (Anthropic `capabilities`, Gemini
-/// `supportedGenerationMethods`/`thinking`, OpenRouter `supported_parameters`,
-/// Ollama `capabilities`), falling back to the provider's defaults for models
+/// `supportedGenerationMethods`/`thinking`, OpenRouter and TrustedRouter
+/// `supported_parameters`, Ollama `capabilities`), falling back to the provider's defaults for models
 /// it doesn't describe.
 fn parse_fetched_models(
     provider_id: &str,
@@ -736,8 +737,8 @@ fn parse_fetched_models(
                 })
                 .collect()
         }
-        "openrouter" => {
-            // OpenRouter format: { "data": [{ "id": "vendor/model", "supported_parameters": ["tools"],
+        "openrouter" | "trustedrouter" => {
+            // OpenRouter format, which TrustedRouter shares: { "data": [{ "id": "vendor/model", "supported_parameters": ["tools"],
             // "architecture": { "input_modalities": ["text", "image"] } }] }
             #[derive(serde::Deserialize)]
             struct OpenRouterResponse {
@@ -755,11 +756,22 @@ fn parse_fetched_models(
             struct OpenRouterArchitecture {
                 #[serde(default)]
                 input_modalities: Vec<String>,
+                #[serde(default)]
+                output_modalities: Vec<String>,
             }
 
             let resp: OpenRouterResponse = parse(body, "provider")?;
+            // TrustedRouter lists its image, speech, video and embedding models
+            // next to the chat ones; the assistant can only use text output.
+            let writes_text = |m: &OpenRouterModel| {
+                m.architecture.as_ref().is_none_or(|a| {
+                    a.output_modalities.is_empty()
+                        || a.output_modalities.iter().any(|output| output == "text")
+                })
+            };
             resp.data
                 .into_iter()
+                .filter(|m| provider_id != "trustedrouter" || writes_text(m))
                 .map(|m| {
                     let capabilities = m.supported_parameters.map(|parameters| {
                         let has = |p: &str| parameters.iter().any(|param| param == p);
@@ -987,6 +999,33 @@ mod tests {
             models[0].name.as_deref(),
             Some("anthropic/claude-opus-5-5"),
             "display names stay the model IDs"
+        );
+    }
+
+    #[test]
+    fn trustedrouter_list_reads_capabilities_and_keeps_text_models() {
+        let body = json!({ "object": "list", "data": [
+            { "id": "anthropic/claude-sonnet-5.5", "name": "Anthropic: Claude Sonnet 5.5",
+              "supported_parameters": ["tools", "tool_choice", "max_tokens", "reasoning"],
+              "architecture": { "modality": "text+image->text",
+                "input_modalities": ["text", "image"], "output_modalities": ["text"] } },
+            { "id": "deepseek/deepseek-v4-flash", "name": "DeepSeek: DeepSeek V4 Flash 0423",
+              "supported_parameters": ["tools", "tool_choice", "max_tokens", "reasoning"],
+              "architecture": { "modality": "text->text",
+                "input_modalities": ["text"], "output_modalities": ["text"] } },
+            { "id": "openai/gpt-image-2.6-flare", "supported_parameters": [],
+              "architecture": { "input_modalities": ["text"], "output_modalities": ["image"] } }
+        ] })
+        .to_string();
+        let models = parse_fetched_models("trustedrouter", &body).unwrap();
+        assert_eq!(models.len(), 2, "models that write no text are left out");
+        assert_eq!(
+            caps(&models, "anthropic/claude-sonnet-5.5"),
+            Some((true, true, true))
+        );
+        assert_eq!(
+            caps(&models, "deepseek/deepseek-v4-flash"),
+            Some((true, true, false))
         );
     }
 

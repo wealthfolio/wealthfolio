@@ -46,8 +46,8 @@ use crate::types::{
 use super::history::build_user_prompt;
 use super::provider_clients::{
     create_anthropic_client, create_gemini_client, create_groq_client, create_ollama_client,
-    create_openai_client, create_openrouter_client, remap_provider_error,
-    validate_ollama_model_if_possible,
+    create_openai_client, create_openrouter_client, create_trustedrouter_client,
+    remap_provider_error, validate_ollama_model_if_possible,
 };
 use super::request_params::{
     anthropic_thinking_params, effective_temperature, gemini_thinking_params,
@@ -575,6 +575,13 @@ pub(super) async fn spawn_chat_stream<E: AiEnvironment + 'static>(
                     None::<serde_json::Value>
                 )
             }
+            "trustedrouter" => {
+                let client = create_trustedrouter_client(api_key, &provider_id, provider_url)?;
+                build_with_tools_and_stream!(
+                    client.completion(&model_id),
+                    None::<serde_json::Value>
+                )
+            }
             _ => {
                 let client = create_openai_client(api_key, &provider_id, provider_url)?;
                 build_with_tools_and_stream!(client.chat(&model_id), None::<serde_json::Value>)
@@ -627,6 +634,13 @@ pub(super) async fn spawn_chat_stream<E: AiEnvironment + 'static>(
             }
             "openrouter" => {
                 let client = create_openrouter_client(api_key, &provider_id, provider_url)?;
+                build_without_tools_and_stream!(
+                    client.completion(&model_id),
+                    None::<serde_json::Value>
+                )
+            }
+            "trustedrouter" => {
+                let client = create_trustedrouter_client(api_key, &provider_id, provider_url)?;
                 build_without_tools_and_stream!(
                     client.completion(&model_id),
                     None::<serde_json::Value>

@@ -721,7 +721,8 @@
     "google": "Google 生成式 AI 模型",
     "anthropic": "Anthropic 的 Claude AI 模型",
     "openai": "OpenAI 的 ChatGPT 和 GPT 模型",
-    "openrouter": "通过 OpenRouter 访问多种 AI 模型"
+    "openrouter": "通过 OpenRouter 访问多种 AI 模型",
+    "trustedrouter": "通过 TrustedRouter 访问多种 AI 模型"
   },
   "spendingReview": {
     "drafting": "正在准备更改…",

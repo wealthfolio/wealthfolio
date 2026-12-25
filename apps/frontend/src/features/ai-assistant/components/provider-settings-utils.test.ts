@@ -34,6 +34,14 @@ describe("listedCapabilityOverride", () => {
     });
   });
 
+  it("saves what the TrustedRouter list reported", () => {
+    const model = { ...reported, id: "qwen/qwen4-max" };
+    expect(listedCapabilityOverride(provider("trustedrouter"), [model], model.id)).toEqual({
+      modelId: model.id,
+      overrides: { tools: true, thinking: true, vision: false },
+    });
+  });
+
   it("leaves models the user configured, catalog models and other providers alone", () => {
     const configured = provider("ollama", { [reported.id]: { tools: false } });
     expect(listedCapabilityOverride(configured, [reported], reported.id)).toBeUndefined();

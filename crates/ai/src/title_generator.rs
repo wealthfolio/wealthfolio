@@ -9,7 +9,7 @@ use rig::{operation::Completion, AgentBuilder, DynModel};
 
 use crate::chat::provider_clients::{
     create_anthropic_client, create_gemini_client, create_groq_client, create_ollama_client,
-    create_openai_client, create_openrouter_client,
+    create_openai_client, create_openrouter_client, create_trustedrouter_client,
 };
 use crate::env::AiEnvironment;
 use crate::error::AiError;
@@ -120,6 +120,9 @@ Title:",
                 .native_completion(model_id)
                 .into(),
             "openrouter" => create_openrouter_client(api_key, provider_id, provider_url)?
+                .completion(model_id)
+                .into(),
+            "trustedrouter" => create_trustedrouter_client(api_key, provider_id, provider_url)?
                 .completion(model_id)
                 .into(),
             // Default to OpenAI-compatible Chat Completions: titles call no tools.

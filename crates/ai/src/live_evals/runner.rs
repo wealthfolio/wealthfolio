@@ -34,7 +34,7 @@ use wealthfolio_core::{
 
 use crate::chat::provider_clients::{
     create_anthropic_client, create_gemini_client, create_groq_client, create_ollama_client,
-    create_openai_client, create_openrouter_client, redact_secret,
+    create_openai_client, create_openrouter_client, create_trustedrouter_client, redact_secret,
 };
 use crate::chat::{ChatConfig, ChatService};
 use crate::env::test_env::{
@@ -557,6 +557,9 @@ async fn judge_response(
         "openrouter" => create_openrouter_client(api_key, provider, provider_url)?
             .completion(model)
             .into(),
+        "trustedrouter" => create_trustedrouter_client(api_key, provider, provider_url)?
+            .completion(model)
+            .into(),
         _ => create_openai_client(api_key, provider, provider_url)?
             .chat(model)
             .into(),
@@ -603,6 +606,7 @@ fn eval_api_key_from_env(provider: &str) -> Option<String> {
         "gemini" | "google" => &["GEMINI_API_KEY", "GOOGLE_API_KEY"],
         "groq" => &["GROQ_API_KEY"],
         "openrouter" => &["OPENROUTER_API_KEY"],
+        "trustedrouter" => &["TRUSTEDROUTER_API_KEY"],
         _ => &["OPENAI_API_KEY"],
     };
     names

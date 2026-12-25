@@ -4,7 +4,7 @@ LLM orchestration for the Wealthfolio assistant. Chat streaming, tool registry,
 provider catalog, and the eval framework that keeps the agent honest.
 
 Built on [`rig-core`](https://crates.io/crates/rig-core) for provider
-abstraction (OpenAI / Anthropic / Gemini / Groq / Ollama / OpenRouter).
+abstraction (OpenAI / Anthropic / Gemini / Groq / Ollama / OpenRouter / TrustedRouter).
 
 ## Crate layout
 
@@ -121,7 +121,7 @@ WF_EVAL_FILTER=hint_promotes cargo run -p wealthfolio-ai --bin eval --features e
 
 | Var | Default | Notes |
 |---|---|---|
-| `WF_EVAL_PROVIDER` | `ollama` | Any rig provider id: `ollama`, `openai`, `anthropic`, `gemini`, `groq`, `openrouter`. |
+| `WF_EVAL_PROVIDER` | `ollama` | Any rig provider id: `ollama`, `openai`, `anthropic`, `gemini`, `groq`, `openrouter`, `trustedrouter`. |
 | `WF_EVAL_MODEL` | `gemma4:e4b` | Model name as the provider expects it. |
 | `WF_EVAL_PROVIDER_URL` | `http://localhost:11434` for ollama, else provider default | Override the API base URL. |
 | `WF_EVAL_FILTER` | (none) | Substring match on case `id`. |

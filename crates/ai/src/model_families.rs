@@ -125,8 +125,8 @@ fn no_capabilities() -> ModelCapabilities {
 /// Capabilities assumed for a model the catalog doesn't list and the user
 /// hasn't configured. Providers whose models all share a capability get it
 /// here, so a newly released model keeps its tools without a manual override.
-/// Providers that mix many vendors (Groq, OpenRouter, Ollama) start with
-/// everything off.
+/// Providers that mix many vendors (Groq, OpenRouter, TrustedRouter, Ollama)
+/// start with everything off.
 fn default_capabilities(provider_id: &str, model_id: &str) -> ModelCapabilities {
     match provider_id {
         // Every Claude model the API still serves takes tools and images and
@@ -281,6 +281,7 @@ mod tests {
             ("google", "gemini-embedding-001"),
             ("groq", "llama-3.3-70b-versatile"),
             ("openrouter", "anthropic/claude-opus-5-5"),
+            ("trustedrouter", "anthropic/claude-opus-5.5"),
             ("ollama", "qwen3:8b"),
             ("anthropic", "my-proxy-model"),
         ] {

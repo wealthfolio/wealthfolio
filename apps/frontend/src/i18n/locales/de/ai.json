@@ -739,7 +739,8 @@
     "google": "Generative KI-Modelle von Google",
     "anthropic": "Claude-KI-Modelle von Anthropic",
     "openai": "ChatGPT- und GPT-Modelle von OpenAI",
-    "openrouter": "Zugriff auf mehrere KI-Modelle über OpenRouter"
+    "openrouter": "Zugriff auf mehrere KI-Modelle über OpenRouter",
+    "trustedrouter": "Zugriff auf mehrere KI-Modelle über TrustedRouter"
   },
   "spendingReview": {
     "drafting": "Änderung wird vorbereitet…",

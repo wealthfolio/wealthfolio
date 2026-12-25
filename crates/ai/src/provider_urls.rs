@@ -52,6 +52,10 @@ mod tests {
                 "https://api.groq.com/openai/v1",
             ),
             ("https://openrouter.ai/api", "https://openrouter.ai/api/v1"),
+            (
+                "https://api.trustedrouter.com",
+                "https://api.trustedrouter.com/v1",
+            ),
         ];
 
         for (input, expected) in cases {
@@ -79,6 +83,10 @@ mod tests {
             (
                 "https://openrouter.ai/api/v1",
                 "https://openrouter.ai/api/v1/models",
+            ),
+            (
+                "https://api.trustedrouter.com/v1",
+                "https://api.trustedrouter.com/v1/models",
             ),
         ];
 

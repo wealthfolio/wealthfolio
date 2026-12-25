@@ -2,7 +2,7 @@
 //!
 //! Each function builds a configured rig client for one provider (Anthropic,
 //! Gemini, Groq, OpenAI Responses, OpenAI-compatible Chat Completions,
-//! OpenRouter, Ollama). Kept here so the streaming agent
+//! OpenRouter, TrustedRouter, Ollama). Kept here so the streaming agent
 //! builder doesn't have to mix provider plumbing with response handling.
 
 use log::debug;
@@ -12,7 +12,7 @@ use rig::providers::{
     gemini::{Gemini, GeminiConfig},
     ollama::{wire::OllamaConfig, Ollama},
     openai::{
-        wire::{GROQ, OPENROUTER},
+        wire::{Dialect, GROQ, OPENROUTER},
         OpenAI, OpenAIConfig,
     },
 };
@@ -98,6 +98,22 @@ pub(crate) fn create_openrouter_client(
 ) -> Result<OpenAI, AiError> {
     let key = require_key(api_key, provider_id)?;
     openai_shaped_client(OpenAIConfig::with_key(&OPENROUTER, key), provider_url)
+}
+
+/// TrustedRouter: OpenAI-compatible Chat Completions on its own default host.
+const TRUSTEDROUTER: Dialect = Dialect::gateway(
+    "trustedrouter",
+    "https://api.trustedrouter.com/v1",
+    "TRUSTEDROUTER_API_KEY",
+);
+
+pub(crate) fn create_trustedrouter_client(
+    api_key: Option<String>,
+    provider_id: &str,
+    provider_url: Option<String>,
+) -> Result<OpenAI, AiError> {
+    let key = require_key(api_key, provider_id)?;
+    openai_shaped_client(OpenAIConfig::with_key(&TRUSTEDROUTER, key), provider_url)
 }
 
 pub(crate) fn create_ollama_client(provider_url: Option<String>) -> Result<Ollama, AiError> {
@@ -262,6 +278,24 @@ mod tests {
         )
         .expect("openrouter client");
         assert_eq!(openrouter.config().base_url, "https://openrouter.ai/api/v1");
+    }
+
+    #[test]
+    fn trustedrouter_defaults_to_its_own_host() {
+        let key = Some("test-key".to_string());
+        let default =
+            create_trustedrouter_client(key.clone(), "trustedrouter", None).expect("default");
+        assert_eq!(
+            default.config().base_url,
+            "https://api.trustedrouter.com/v1"
+        );
+        let custom = create_trustedrouter_client(
+            key,
+            "trustedrouter",
+            Some("http://localhost:8080".to_string()),
+        )
+        .expect("custom endpoint");
+        assert_eq!(custom.config().base_url, "http://localhost:8080/v1");
     }
 
     #[test]
@@ -834,6 +868,9 @@ pub(crate) mod transport_tests {
             "openrouter" => agent!(create_openrouter_client(key, provider, url)
                 .unwrap()
                 .completion("fixture")),
+            "trustedrouter" => agent!(create_trustedrouter_client(key, provider, url)
+                .unwrap()
+                .completion("fixture")),
             _ => agent!(create_openai_client(key, provider, url)
                 .unwrap()
                 .chat("fixture")),
@@ -920,6 +957,10 @@ pub(crate) mod transport_tests {
     #[tokio::test]
     async fn openrouter_reasoning_tool_round_trip() {
         verify_provider_round_trip("openrouter").await;
+    }
+    #[tokio::test]
+    async fn trustedrouter_reasoning_tool_round_trip() {
+        verify_provider_round_trip("trustedrouter").await;
     }
     #[tokio::test]
     async fn openai_reasoning_tool_round_trip() {

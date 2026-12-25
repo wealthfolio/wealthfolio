@@ -2,7 +2,7 @@ import type { FetchedModel, MergedProvider, ModelCapabilityOverrideUpdate } from
 
 // Providers whose model lists say what each model supports, while chat
 // requests carry only the model ID.
-const PROVIDERS_WITH_LISTED_CAPABILITIES = new Set(["openrouter", "ollama"]);
+const PROVIDERS_WITH_LISTED_CAPABILITIES = new Set(["openrouter", "trustedrouter", "ollama"]);
 
 /**
  * Overrides to save when the user adds a model from the provider's list:

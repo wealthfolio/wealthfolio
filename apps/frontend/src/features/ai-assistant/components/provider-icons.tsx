@@ -118,6 +118,33 @@ const LogoOpenRouter = ({ size = 16, className = "" }: { size?: number; classNam
   </svg>
 );
 
+const LogoTrustedRouter = ({
+  size = 16,
+  className = "",
+}: {
+  size?: number;
+  className?: string;
+}) => (
+  <svg
+    height={size}
+    width={size}
+    viewBox="0 0 24 24"
+    className={className}
+    style={{ color: "currentcolor" }}
+  >
+    <g
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    >
+      <path d="M1.4 7.5H6.5L11 12M1.4 16.5H4L8.5 12M1.4 12H15.5M17.4 12H22.6" />
+    </g>
+    <circle cx="15.5" cy="12" r="1.9" fill="currentColor" />
+  </svg>
+);
+
 // Icon registry mapping icon names from ai_providers.json to React components
 const icons = {
   LogoOllama,
@@ -126,6 +153,7 @@ const icons = {
   LogoOpenAI,
   LogoAnthropic,
   LogoOpenRouter,
+  LogoTrustedRouter,
 } as const;
 
 type IconName = keyof typeof icons;

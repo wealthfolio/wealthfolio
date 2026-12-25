@@ -739,7 +739,8 @@
     "google": "Google Generative AI models",
     "anthropic": "Claude AI models from Anthropic",
     "openai": "ChatGPT and GPT models from OpenAI",
-    "openrouter": "Access to multiple AI models via OpenRouter"
+    "openrouter": "Access to multiple AI models via OpenRouter",
+    "trustedrouter": "Access to multiple AI models via TrustedRouter"
   },
   "spendingReview": {
     "drafting": "Preparing the change…",

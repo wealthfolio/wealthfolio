@@ -293,6 +293,63 @@
         "temperature": 0.2,
         "maxTokens": 16384
       }
+    },
+    "trustedrouter": {
+      "name": "TrustedRouter",
+      "type": "api",
+      "icon": "LogoTrustedRouter",
+      "description": "Access to multiple AI models via TrustedRouter",
+      "envKey": "TRUSTEDROUTER_API_KEY",
+      "defaultConfig": {
+        "enabled": false,
+        "priority": 70
+      },
+      "connectionFields": [
+        {
+          "key": "apiKey",
+          "label": "API Key",
+          "type": "password",
+          "placeholder": "Enter your TrustedRouter API key",
+          "required": true,
+          "helpUrl": "https://trustedrouter.com/console/api-keys"
+        },
+        {
+          "key": "baseUrl",
+          "label": "Custom Endpoint",
+          "type": "text",
+          "placeholder": "Leave empty to use default",
+          "required": false
+        }
+      ],
+      "models": {
+        "deepseek/deepseek-v4-flash": {
+          "capabilities": { "tools": true, "thinking": true, "vision": false }
+        },
+        "anthropic/claude-sonnet-5.5": {
+          "capabilities": { "tools": true, "thinking": true, "vision": true }
+        },
+        "openai/gpt-6-astra": {
+          "capabilities": { "tools": true, "thinking": true, "vision": true }
+        },
+        "google/gemini-3.8-flash": {
+          "capabilities": { "tools": true, "thinking": true, "vision": true }
+        },
+        "x-ai/grok-4.7": {
+          "capabilities": { "tools": true, "thinking": true, "vision": true }
+        },
+        "moonshotai/kimi-k3": {
+          "capabilities": { "tools": true, "thinking": true, "vision": true }
+        },
+        "z-ai/glm-5.3": {
+          "capabilities": { "tools": true, "thinking": true, "vision": true }
+        }
+      },
+      "defaultModel": "deepseek/deepseek-v4-flash",
+      "titleModelId": "deepseek/deepseek-v4-flash",
+      "documentationUrl": "https://trustedrouter.com/docs",
+      "tuning": {
+        "maxTokens": 16384
+      }
     }
   },
   "capabilities": {

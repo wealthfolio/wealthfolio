@@ -721,7 +721,8 @@
     "google": "Googleの生成AIモデル",
     "anthropic": "AnthropicのClaude AIモデル",
     "openai": "OpenAIのChatGPTおよびGPTモデル",
-    "openrouter": "OpenRouter経由で複数のAIモデルを利用"
+    "openrouter": "OpenRouter経由で複数のAIモデルを利用",
+    "trustedrouter": "TrustedRouter経由で複数のAIモデルを利用"
   },
   "spendingReview": {
     "drafting": "変更を準備しています…",
