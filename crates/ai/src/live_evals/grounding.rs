@@ -70,11 +70,11 @@ fn collect_numbers(value: &Value, out: &mut Vec<f64>) {
 }
 
 /// True when `source` rounds to `figure` at the figure's decimals. The
-/// allowance covers binary rounding only, so it scales with the values and
-/// stays far below the shown precision.
+/// allowance covers binary rounding only: it scales with the values, but never
+/// reaches the next figure at the shown precision.
 fn rounds_to(source: f64, figure: &Figure) -> bool {
     let half_step = 0.5 * 10f64.powi(-figure.decimals);
-    let rounding = 4.0 * f64::EPSILON * source.max(figure.value);
+    let rounding = (4.0 * f64::EPSILON * source.max(figure.value)).min(half_step / 2.0);
     (source - figure.value).abs() <= half_step + rounding
 }
 
@@ -215,6 +215,8 @@ mod tests {
         };
         assert!(check(0.0, "0.0000000000"));
         assert!(!check(0.0, "0.0000000001"));
+        assert!(check(100.0, "100.0000000000000"));
+        assert!(!check(100.0, "100.0000000000001"));
         // Halves round up even though the binary values miss the half-step.
         assert!(check(2.675, "2.68"));
         assert!(check(1234567.885, "1,234,567.89"));
