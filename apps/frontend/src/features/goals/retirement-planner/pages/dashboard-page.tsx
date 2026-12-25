@@ -48,7 +48,12 @@ import {
   resolvePortfolioDrawRate,
   type PlannerMode,
 } from "../lib/dashboard-math";
-import { expenseAgeRangeLabel, expenseItems, isExpenseActiveAtAge } from "../lib/expense-items";
+import {
+  expenseAgeRangeLabel,
+  expenseItems,
+  isExpenseActiveAtAge,
+  isOneTime,
+} from "../lib/expense-items";
 import type { GoalMilestone } from "../lib/goal-milestones";
 import type { RetirementPlan } from "../types";
 import { Alert, AlertDescription, AlertTitle } from "@wealthfolio/ui/components/ui/alert";
@@ -1389,9 +1394,14 @@ export default function DashboardPage({
                                 </span>
                               </span>
                               <span className="text-foreground shrink-0 tabular-nums">
-                                {t("goals:dashboard.coverage.amount_per_mo", {
-                                  amount: formatting.formatCompactAmount(monthlyAmount, currency),
-                                })}
+                                {isOneTime(r)
+                                  ? formatting.formatCompactAmount(monthlyAmount * 12, currency)
+                                  : t("goals:dashboard.coverage.amount_per_mo", {
+                                      amount: formatting.formatCompactAmount(
+                                        monthlyAmount,
+                                        currency,
+                                      ),
+                                    })}
                               </span>
                             </div>
                           );
@@ -1453,9 +1463,14 @@ export default function DashboardPage({
                                 </span>
                               </span>
                               <span className="text-foreground shrink-0 tabular-nums">
-                                {t("goals:dashboard.coverage.amount_per_mo", {
-                                  amount: formatting.formatCompactAmount(monthlyAmount, currency),
-                                })}{" "}
+                                {isOneTime({ startAge: s.startAge, endAge: incomeEndAge(s) })
+                                  ? formatting.formatCompactAmount(monthlyAmount * 12, currency)
+                                  : t("goals:dashboard.coverage.amount_per_mo", {
+                                      amount: formatting.formatCompactAmount(
+                                        monthlyAmount,
+                                        currency,
+                                      ),
+                                    })}{" "}
                                 {isActive && matchedBudgetStream ? (
                                   <span className="text-muted-foreground text-2xs ms-1">
                                     {numberFormatting.formatPercent(

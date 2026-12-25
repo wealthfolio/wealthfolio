@@ -612,6 +612,10 @@ export function SidebarConfigurator({
     setExpandedIncomeId((current) => (current === id ? null : current));
   };
 
+  const recurringIncomeStreams = draft.incomeStreams.filter(
+    (s) => !isOneTime({ startAge: s.startAge, endAge: incomeEndAge(s) }),
+  );
+
   const taxBucketBalances = retirementOverview?.taxBucketBalances;
   const taxBucketTotal = taxBucketBalances
     ? taxBucketBalances.taxable + taxBucketBalances.taxDeferred + taxBucketBalances.taxFree
@@ -947,10 +951,8 @@ export function SidebarConfigurator({
           const horizonAge = draft.personal.planningHorizonAge;
           const items = expenseItems(draft.expenses);
           // A one-time bill is not part of the recurring budget.
-          const total = totalMonthlyExpenseAtAge(
-            { items: items.filter((it) => !isOneTime(it)) },
-            retireAge,
-          );
+          const recurring = items.filter((it) => !isOneTime(it));
+          const total = totalMonthlyExpenseAtAge({ items: recurring }, retireAge);
           if (items.length === 0) {
             return (
               <div className="space-y-2">
@@ -982,11 +984,13 @@ export function SidebarConfigurator({
                   suffix={isOneTime(it) ? "" : periodSuffix}
                 />
               ))}
-              <SidebarTotalRow
-                amount={total * periodFactor}
-                currency={currency}
-                suffix={periodSuffix}
-              />
+              {recurring.length > 0 && (
+                <SidebarTotalRow
+                  amount={total * periodFactor}
+                  currency={currency}
+                  suffix={periodSuffix}
+                />
+              )}
             </div>
           );
         })()}
@@ -1237,17 +1241,19 @@ export function SidebarConfigurator({
                     />
                   );
                 })}
-                <SidebarTotalRow
-                  amount={
-                    // A one-time receipt is not part of the recurring income.
-                    draft.incomeStreams
-                      .filter((s) => !isOneTime({ startAge: s.startAge, endAge: incomeEndAge(s) }))
-                      .reduce((sum, s) => sum + incomeStreamMonthlyAmount(draft, s), 0) *
-                    periodFactor
-                  }
-                  currency={currency}
-                  suffix={periodSuffix}
-                />
+                {/* A one-time receipt is not part of the recurring income. */}
+                {recurringIncomeStreams.length > 0 && (
+                  <SidebarTotalRow
+                    amount={
+                      recurringIncomeStreams.reduce(
+                        (sum, s) => sum + incomeStreamMonthlyAmount(draft, s),
+                        0,
+                      ) * periodFactor
+                    }
+                    currency={currency}
+                    suffix={periodSuffix}
+                  />
+                )}
               </div>
             </div>
           ) : (
