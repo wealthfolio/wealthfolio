@@ -1344,6 +1344,40 @@ impl crate::accounts::AccountServiceTrait for ScenarioAccounts {
     }
 }
 
+/// Gives the only asset the first type, and adds a copy of it, with its trades
+/// and quotes, for each other type.
+fn hold_one_asset_per_type(
+    facts: &mut ScenarioFacts,
+    instrument_types: &[crate::assets::InstrumentType],
+) {
+    let asset = facts.assets[0].clone();
+    let (activities, quotes) = (facts.activities.clone(), facts.quotes.clone());
+    facts.assets[0].instrument_type = Some(instrument_types[0].clone());
+    for (n, instrument_type) in instrument_types.iter().enumerate().skip(1) {
+        let copy_id = |id: &str| format!("{id}-{n}");
+        let mut copy = asset.clone();
+        copy.id = copy_id(&asset.id);
+        copy.instrument_type = Some(instrument_type.clone());
+        facts.assets.push(copy);
+        for activity in &activities {
+            if activity.asset_id.as_deref() == Some(asset.id.as_str()) {
+                let mut activity = activity.clone();
+                activity.id = copy_id(&activity.id);
+                activity.asset_id = Some(copy_id(&asset.id));
+                facts.activities.push(activity);
+            }
+        }
+        for quote in &quotes {
+            if quote.asset_id == asset.id {
+                let mut quote = quote.clone();
+                quote.id = copy_id(&quote.id);
+                quote.asset_id = copy_id(&asset.id);
+                facts.quotes.push(quote);
+            }
+        }
+    }
+}
+
 /// Crypto quotes are dated in UTC. In the evening of a time zone behind UTC,
 /// the newest one carries the next day, and the current total uses it.
 #[tokio::test]
@@ -1352,25 +1386,30 @@ async fn the_current_total_follows_crypto_quotes_of_the_utc_day() {
     use crate::portfolio::valuation::CurrentAccountValuationService;
     use chrono::TimeZone;
 
-    // Twenty units, quoted 130 on the day after the user's and 125 before. The
-    // hours count from the start of the user's day in UTC.
+    use InstrumentType::{Crypto, Equity};
+
+    // Twenty units of each asset, quoted 130 on the last day and 125 before. The
+    // user's day is the last day or the one before it, and the hours count from
+    // its start in UTC.
     let cases = [
-        (InstrumentType::Crypto, 23, dec!(2500)),
-        (InstrumentType::Crypto, 25, dec!(2600)),
+        (vec![Crypto], 1, 23, dec!(2500)),
+        (vec![Crypto], 1, 25, dec!(2600)),
         // A quote dated after the user's day is a future one for a stock.
-        (InstrumentType::Equity, 25, dec!(2500)),
+        (vec![Equity], 1, 25, dec!(2500)),
+        // Each asset keeps its own limit.
+        (vec![Crypto, Equity], 1, 25, dec!(5100)),
+        // Ahead of UTC, the user's day is the later one.
+        (vec![Crypto], 0, -1, dec!(2600)),
     ];
-    for (instrument_type, hours, value) in cases {
+    for (instrument_types, days_before, hours, value) in cases {
         let mut facts = scenario("NOM-TRADE-01").facts();
         facts.base_currency = "USD".to_string();
         facts.accounts[0].currency = "USD".to_string();
         facts.activities.retain(|a| !a.id.starts_with("sell"));
-        for asset in &mut facts.assets {
-            asset.instrument_type = Some(instrument_type.clone());
-        }
         facts.quotes.sort_by_key(|quote| quote.timestamp);
         let last_quote_day = facts.quotes.last().unwrap().timestamp.date_naive();
-        let today = last_quote_day.pred_opt().unwrap();
+        let today = last_quote_day - chrono::Duration::days(days_before);
+        hold_one_asset_per_type(&mut facts, &instrument_types);
         let account = facts.accounts[0].clone();
         let ids = [account.id.clone()];
         let h = harness(facts).await;
@@ -1403,7 +1442,7 @@ async fn the_current_total_follows_crypto_quotes_of_the_utc_day() {
         .unwrap();
         assert_eq!(
             current.summary.investment_market_value_base, value,
-            "{instrument_type:?} at {now}"
+            "{instrument_types:?} at {now}, user's day {today}"
         );
     }
 }
