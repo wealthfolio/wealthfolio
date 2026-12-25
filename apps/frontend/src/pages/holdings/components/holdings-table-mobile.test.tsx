@@ -1,3 +1,5 @@
+import userEvent from "@testing-library/user-event";
+import { useHoldingCurrency } from "./holding-currency";
 import { fireEvent, render, screen, within } from "@/test/render";
 import { HoldingType, QuoteMode } from "@/lib/constants";
 import type { Holding } from "@/lib/types";
@@ -154,6 +156,56 @@ describe("HoldingsTableMobile", () => {
     expect(screen.getByRole("region", { name: "Investments" })).toBeInTheDocument();
   });
 
+  it("totals investment rows in the selected display currency", async () => {
+    const positions = [
+      stock("LOCAL", 1000, {
+        localCurrency: "ARS",
+        baseCurrency: "USD",
+        marketValue: { local: 1000, base: 8 },
+        weight: 0.4,
+      }),
+      stock("DOLLAR", 10, {
+        localCurrency: "USD",
+        baseCurrency: "USD",
+        marketValue: { local: 10, base: 10 },
+        weight: 0.6,
+      }),
+    ];
+    function MobileTable() {
+      const holdingCurrency = useHoldingCurrency("USD", positions, [
+        {
+          id: "fx",
+          source: "MANUAL",
+          fromCurrency: "USD",
+          toCurrency: "ARS",
+          rate: 100,
+          timestamp: "2026-01-01",
+        },
+      ]);
+      return (
+        <MemoryRouter>
+          <HoldingsTableMobile
+            holdings={positions}
+            isLoading={false}
+            selectedTypes={[]}
+            setSelectedTypes={vi.fn()}
+            accountFilter={{ type: "all" }}
+            onAccountScopeChange={vi.fn()}
+            accounts={[]}
+            portfolios={[]}
+            holdingCurrency={holdingCurrency}
+          />
+        </MemoryRouter>
+      );
+    }
+    render(<MobileTable />);
+    expect(screen.getByRole("region", { name: /^Investments.*\$18\.00/ })).toBeInTheDocument();
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: /show values in/i }));
+    await user.click(await screen.findByRole("menuitemradio", { name: "ARS" }));
+    expect(screen.getByRole("region", { name: /^Investments.*2,000\.00/ })).toBeInTheDocument();
+  });
+
   it("shows realized P&L and weight once they are switched on", async () => {
     renderList([stock("A", 100)]);
     const row = screen.getByRole("link");
@@ -167,6 +219,108 @@ describe("HoldingsTableMobile", () => {
     fireEvent.click(screen.getByRole("button", { name: "Daily" }));
     expect(row).not.toHaveTextContent("Realized P&L");
     expect(screen.queryByRole("switch", { name: "Realized P&L" })).not.toBeInTheDocument();
+  });
+
+  it("converts the cash display while keeping details in the original currency", async () => {
+    function MobileTable() {
+      const holdingCurrency = useHoldingCurrency(
+        "USD",
+        [cashHolding],
+        [
+          {
+            id: "fx",
+            source: "MANUAL",
+            fromCurrency: "USD",
+            toCurrency: "ARS",
+            rate: 10,
+            timestamp: "2026-01-01",
+          },
+        ],
+      );
+      return (
+        <div dir="rtl">
+          <HoldingsTableMobile
+            holdings={[cashHolding]}
+            isLoading={false}
+            selectedTypes={[]}
+            setSelectedTypes={vi.fn()}
+            accountFilter={{ type: "all" }}
+            onAccountScopeChange={vi.fn()}
+            accounts={[]}
+            portfolios={[]}
+            holdingCurrency={holdingCurrency}
+          />
+        </div>
+      );
+    }
+    render(<MobileTable />);
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: /show values in/i }));
+    await user.click(await screen.findByRole("menuitemradio", { name: "ARS" }));
+    const cashButton = screen.getByRole("button", { name: "Details for Cash (USD)" });
+    expect(cashButton).toHaveTextContent("2,500.00");
+    fireEvent.click(cashButton);
+    expect(screen.getByRole("dialog", { name: "Cash (USD)" })).toBeInTheDocument();
+  });
+
+  it("reorders positions by displayed market value when switching currencies", async () => {
+    const positions = [
+      {
+        ...security,
+        id: "local",
+        localCurrency: "ARS",
+        baseCurrency: "USD",
+        quantity: 1,
+        marketValue: { local: 1200, base: 8 },
+      },
+      {
+        ...security,
+        id: "dollar",
+        baseCurrency: "USD",
+        quantity: 1,
+        marketValue: { local: 10, base: 10 },
+        instrument: { ...security.instrument!, symbol: "OTHER" },
+      },
+    ];
+    function Table() {
+      const holdingCurrency = useHoldingCurrency("USD", positions, [
+        {
+          id: "fx",
+          source: "MANUAL",
+          fromCurrency: "USD",
+          toCurrency: "ARS",
+          rate: 100,
+          timestamp: "2026-01-01",
+        },
+      ]);
+      return (
+        <MemoryRouter>
+          <HoldingsTableMobile
+            holdings={positions}
+            holdingCurrency={holdingCurrency}
+            isLoading={false}
+            selectedTypes={[]}
+            setSelectedTypes={vi.fn()}
+            accountFilter={{ type: "all" }}
+            onAccountScopeChange={vi.fn()}
+            accounts={[]}
+            portfolios={[]}
+          />
+        </MemoryRouter>
+      );
+    }
+    render(<Table />);
+    // Default Asset Currency view displays local amounts but sorts by comparable base value.
+    const defaultLinks = screen.getAllByRole("link");
+    expect(defaultLinks[0]).toHaveTextContent("OTHER");
+    expect(defaultLinks[1]).toHaveTextContent("TEST");
+    expect(defaultLinks[1]).toHaveTextContent("1,200.00");
+    await userEvent.click(screen.getByRole("button", { name: /show values in/i }));
+    await userEvent.click(await screen.findByRole("menuitemradio", { name: "ARS" }));
+    expect(screen.getAllByRole("link")[0]).toHaveTextContent("TEST");
+    await userEvent.click(screen.getByRole("button", { name: /show values in/i }));
+    await userEvent.click(await screen.findByRole("menuitemradio", { name: "USD" }));
+    expect(screen.getAllByRole("link")[0]).toHaveTextContent("OTHER");
   });
 
   it("does not reopen cash details when a removed balance returns", () => {

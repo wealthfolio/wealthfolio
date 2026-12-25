@@ -1,5 +1,6 @@
+import type { HoldingCurrency } from "./holding-currency";
+import { type DisplayRate, holdingDisplay, sortAmount } from "./display-rates";
 import { HoldingPerformanceHint } from "@/components/holding-performance-hint";
-import { presentHoldingPerformance } from "@/lib/holding-performance";
 import { TickerAvatar } from "@/components/ticker-avatar";
 import { ListDisplayMenu, ViewMenuOptions, type ListDisplayOption } from "@/components/view-menu";
 import { useBalancePrivacy } from "@/hooks/use-balance-privacy";
@@ -52,10 +53,20 @@ const isCashRow = (holding: Holding) =>
  * What a group of rows is worth, once that says more than its one row. As on the
  * desktop, a holding without a weight means the figures are incomplete.
  */
-function groupTotal(holdings: Holding[]): number | null {
+function groupTotal(
+  holdings: Holding[],
+  selected?: DisplayRate,
+): { value: number; currency: string } | null {
   if (holdings.length < 2 || holdings.some((holding) => holding.weight == null)) return null;
   if (holdings.every(isClosedPosition)) return null;
-  return sumAmounts(holdings.map((holding) => holding.marketValue?.base));
+  if (!selected) {
+    const value = sumAmounts(holdings.map((holding) => holding.marketValue?.base));
+    return value === null ? null : { value, currency: holdings[0].baseCurrency };
+  }
+  const value = sumAmounts(
+    holdings.map((holding) => holdingDisplay(holding, selected).amount(holding.marketValue)),
+  );
+  return value === null ? null : { value, currency: selected.currency };
 }
 
 interface HoldingsTableMobileProps {
@@ -80,6 +91,7 @@ interface HoldingsTableMobileProps {
   showClosedPositions?: boolean;
   showRealizedPnl?: boolean;
   hasHiddenPositions?: boolean;
+  holdingCurrency?: HoldingCurrency;
   toolbarActions?: ReactNode;
 }
 
@@ -105,6 +117,7 @@ export const HoldingsTableMobile = ({
   showClosedPositions = true,
   showRealizedPnl = false,
   hasHiddenPositions = false,
+  holdingCurrency,
   toolbarActions,
 }: HoldingsTableMobileProps) => {
   const numberFormatting = useNumberFormatting();
@@ -143,6 +156,7 @@ export const HoldingsTableMobile = ({
     return hasAccountScope || hasTypeFilter || hasVisibilityFilter;
   }, [accountFilter, selectedTypes, showAccountScope, visibilityFilters]);
 
+  const selected = holdingCurrency?.display;
   const filteredHoldings = useMemo(() => {
     let result = [...holdings];
 
@@ -163,9 +177,11 @@ export const HoldingsTableMobile = ({
       if (cashOrder !== 0) return cashOrder;
 
       if (sortBy === "marketValue") {
-        const valA = a.marketValue?.base ?? 0;
-        const valB = b.marketValue?.base ?? 0;
-        return valB - valA; // Descending
+        const valA = sortAmount(a, a.marketValue, selected);
+        const valB = sortAmount(b, b.marketValue, selected);
+        if (valA == null) return valB == null ? 0 : 1;
+        if (valB == null) return -1;
+        return valB - valA;
       }
 
       const symbolA = a.instrument?.symbol?.toLowerCase() ?? "";
@@ -181,7 +197,7 @@ export const HoldingsTableMobile = ({
       }
       return 0;
     });
-  }, [holdings, selectedTypes, searchQuery, sortBy]);
+  }, [holdings, selectedTypes, searchQuery, sortBy, selected]);
 
   const performanceLabels: Record<PerformanceMode, string> = {
     daily: t("holdings:daily"),
@@ -221,6 +237,7 @@ export const HoldingsTableMobile = ({
   const renderRow = (holding: Holding) => {
     const symbol = holding.instrument?.symbol ?? holding.id;
     const weight = holding.weight == null ? null : formatting.formatPercent(holding.weight);
+    const rowDisplay = holdingDisplay(holding, selected);
 
     if (isCashRow(holding)) {
       return (
@@ -250,8 +267,8 @@ export const HoldingsTableMobile = ({
             }
             value={
               <AmountDisplay
-                value={holding.marketValue?.local}
-                currency={holding.localCurrency}
+                value={rowDisplay.amount(holding.marketValue)}
+                currency={rowDisplay.currency}
                 isHidden={isBalanceHidden}
               />
             }
@@ -261,7 +278,7 @@ export const HoldingsTableMobile = ({
     }
 
     const isClosed = isClosedPosition(holding);
-    const performance = presentHoldingPerformance(holding, performanceMode, "local");
+    const performance = rowDisplay.performance(performanceMode);
     const parsedOption = parseOccSymbol(symbol);
     const title = parsedOption ? parsedOption.underlying : symbol;
     const name = parsedOption
@@ -300,8 +317,8 @@ export const HoldingsTableMobile = ({
             <span className="text-muted-foreground">—</span>
           ) : (
             <AmountDisplay
-              value={holding.marketValue?.local}
-              currency={holding.localCurrency}
+              value={rowDisplay.amount(holding.marketValue)}
+              currency={rowDisplay.currency}
               isHidden={isBalanceHidden}
             />
           )
@@ -314,7 +331,7 @@ export const HoldingsTableMobile = ({
               <HoldingPhonePerformance
                 amount={performance.amount}
                 percent={performance.percent}
-                currency={holding.localCurrency}
+                currency={rowDisplay.currency}
                 isHidden={isBalanceHidden}
               />
             </HoldingPerformanceHint>
@@ -327,8 +344,8 @@ export const HoldingsTableMobile = ({
             <>
               <span className="text-muted-foreground">{t("holdings:realized_pnl")}</span>{" "}
               <SignedAmount
-                value={holding.realizedGain?.local}
-                currency={holding.localCurrency}
+                value={rowDisplay.amount(holding.realizedGain)}
+                currency={rowDisplay.currency}
                 isHidden={isBalanceHidden}
               />
             </>
@@ -403,6 +420,7 @@ export const HoldingsTableMobile = ({
               </div>
             </Button>
           )}
+          {holdingCurrency?.selector}
           {toolbarActions}
         </div>
       )}
@@ -415,7 +433,7 @@ export const HoldingsTableMobile = ({
         </div>
       ) : groups.length > 0 ? (
         groups.map((group) => {
-          const total = groupTotal(group.rows);
+          const total = groupTotal(group.rows, selected);
           return (
             <section key={group.id} aria-labelledby={`${listId}-${group.id}`}>
               <div className="flex items-baseline justify-between gap-2 px-3 pb-1.5 text-xs">
@@ -425,8 +443,8 @@ export const HoldingsTableMobile = ({
                     <span className="text-muted-foreground font-normal tabular-nums">
                       {" · "}
                       <AmountDisplay
-                        value={total}
-                        currency={group.rows[0].baseCurrency}
+                        value={total.value}
+                        currency={total.currency}
                         isHidden={isBalanceHidden}
                       />
                     </span>
