@@ -12,13 +12,17 @@ pub struct RuleMatch<'r> {
     pub rule: &'r CategorizationRule,
 }
 
-/// A `CategorizationRule` with its pattern pre-normalized (uppercase for the
-/// non-regex variants, compiled `Regex` for the regex variant) and its payees
-/// resolved. Built once per rerun via [`compile_rules`] so the per-activity
-/// loop avoids repeating that on every comparison.
+/// A `CategorizationRule` with its pattern pre-normalized (uppercase and
+/// apostrophe-insensitive for the non-regex variants, compiled `Regex` for the
+/// regex variant) and its payees resolved. Built once per rerun via
+/// [`compile_rules`] so the per-activity loop avoids repeating that on every
+/// comparison.
 pub struct CompiledRule<'r> {
     pub rule: &'r CategorizationRule,
-    pattern_upper: String,
+    pattern_text: String,
+    /// The pattern is nothing but apostrophes: it is compared, unchanged,
+    /// with the text as written.
+    literal: bool,
     regex: Option<Regex>,
     /// The shown payees the rule sets and tests. None also for one that this
     /// device does not have: the rule then sets nothing or matches nothing.
@@ -35,19 +39,49 @@ impl CompiledRule<'_> {
     }
 }
 
+/// Straight, curly and backtick apostrophes. Banks send them inconsistently:
+/// a charge can be pending as "DOMINO S 9996" and post as "DOMINO'S 9996".
+const APOSTROPHES: [char; 4] = ['\'', '\u{2019}', '\u{2018}', '`'];
+
+/// Text as the non-regex match types compare it: an apostrophe reads as a
+/// space and a run of spaces as one space, so a rule written from the posted
+/// description also matches the pending one, and the other way round. All
+/// other punctuation stays literal. Returns `None` when there is nothing to
+/// change.
+fn loosen_apostrophes(text: &str) -> Option<String> {
+    if !text.contains(APOSTROPHES.as_slice()) && !text.contains("  ") {
+        return None;
+    }
+    let mut out = String::with_capacity(text.len());
+    for c in text.chars() {
+        let c = if APOSTROPHES.contains(&c) { ' ' } else { c };
+        if c == ' ' && out.ends_with(' ') {
+            continue;
+        }
+        out.push(c);
+    }
+    Some(out)
+}
+
 /// One text field of an activity that rules test, uppercased once for the
-/// non-regex match types.
+/// non-regex match types, plus its apostrophe-insensitive form
+/// ([`loosen_apostrophes`]) when that differs.
 pub struct RuleText<'a> {
     raw: &'a str,
     upper: String,
+    loose: Option<String>,
 }
 
 impl<'a> RuleText<'a> {
     pub fn new(raw: &'a str) -> Self {
-        Self {
-            raw,
-            upper: raw.to_uppercase(),
-        }
+        let upper = raw.to_uppercase();
+        let loose = loosen_apostrophes(&upper);
+        Self { raw, upper, loose }
+    }
+
+    /// The text the non-regex match types compare against.
+    fn loose(&self) -> &str {
+        self.loose.as_deref().unwrap_or(&self.upper)
     }
 }
 
@@ -137,9 +171,19 @@ pub fn compile_rules<'r>(
             } else {
                 None
             };
+            let pattern_upper = rule.pattern.to_uppercase();
+            // A pattern of nothing but apostrophes stays literal: loosened, it
+            // would be a bare space and match almost every description. It
+            // keeps matching what it matched before, an apostrophe in the text.
+            let (pattern_text, literal) = match loosen_apostrophes(&pattern_upper) {
+                Some(loosened) if loosened.trim().is_empty() => (pattern_upper, true),
+                Some(loosened) => (loosened, false),
+                None => (pattern_upper, false),
+            };
             CompiledRule {
                 rule,
-                pattern_upper: rule.pattern.to_uppercase(),
+                pattern_text,
+                literal,
                 regex,
                 sets_payee: shown(&rule.payee_id),
                 tests_payee: shown(&rule.match_payee_id),
@@ -202,9 +246,30 @@ fn best_match<'c, 'r: 'c>(
 
         let any_text = |test: &dyn Fn(&RuleText) -> bool| texts.iter().any(test);
         let matched = match rule.match_type {
-            RuleMatchType::Contains => any_text(&|text| text.upper.contains(&c.pattern_upper)),
-            RuleMatchType::StartsWith => any_text(&|text| text.upper.starts_with(&c.pattern_upper)),
-            RuleMatchType::Exact => any_text(&|text| text.upper == c.pattern_upper),
+            RuleMatchType::Contains => any_text(&|text| {
+                let s = if c.literal {
+                    text.upper.as_str()
+                } else {
+                    text.loose()
+                };
+                s.contains(&c.pattern_text)
+            }),
+            RuleMatchType::StartsWith => any_text(&|text| {
+                let s = if c.literal {
+                    text.upper.as_str()
+                } else {
+                    text.loose()
+                };
+                s.starts_with(&c.pattern_text)
+            }),
+            RuleMatchType::Exact => any_text(&|text| {
+                let s = if c.literal {
+                    text.upper.as_str()
+                } else {
+                    text.loose()
+                };
+                s == c.pattern_text
+            }),
             RuleMatchType::Regex => c
                 .regex
                 .as_ref()
@@ -252,9 +317,20 @@ pub fn match_compiled_for_taxonomy<'r>(
     taxonomy_id: Option<&str>,
     subject: &RuleSubject<'_>,
 ) -> Option<RuleMatch<'r>> {
+    match_among_for_taxonomy(compiled, taxonomy_id, subject, |_| true)
+}
+
+/// [`match_compiled_for_taxonomy`] among the rules `among` keeps.
+pub fn match_among_for_taxonomy<'r>(
+    compiled: &[CompiledRule<'r>],
+    taxonomy_id: Option<&str>,
+    subject: &RuleSubject<'_>,
+    among: impl Fn(&CategorizationRule) -> bool,
+) -> Option<RuleMatch<'r>> {
     best_match(
         compiled.iter().filter(|candidate| {
             candidate.in_category_pool()
+                && among(candidate.rule)
                 && (candidate.rule.category_id.is_none()
                     || candidate.rule.taxonomy_id.is_none()
                     || candidate.rule.taxonomy_id.as_deref() == taxonomy_id)
@@ -510,6 +586,159 @@ mod tests {
         let compiled = compile_rules(&rules, &PayeeDirectory::default());
         let m = match_compiled(&compiled, &subject(vec![RuleText::new("anything")], None));
         assert!(m.is_none());
+    }
+
+    fn matches_notes(pattern: &str, mt: RuleMatchType, notes: &str) -> bool {
+        let rules = vec![rule("r", pattern, mt, 0)];
+        match_rules(&rules, notes, "WITHDRAWAL", "acct1", None).is_some()
+    }
+
+    #[test]
+    fn apostrophe_rule_matches_pending_charge_without_it() {
+        // Posted: "DOMINO'S 9996". Pending: the bank sends a space instead.
+        assert!(matches_notes(
+            "DOMINO'S",
+            RuleMatchType::Contains,
+            "DOMINO'S 9996"
+        ));
+        assert!(matches_notes(
+            "DOMINO'S",
+            RuleMatchType::Contains,
+            "DOMINO S 9996"
+        ));
+        assert!(matches_notes(
+            "DOMINO'S",
+            RuleMatchType::Contains,
+            "Domino\u{2019}s 9996"
+        ));
+    }
+
+    #[test]
+    fn rule_written_without_apostrophe_matches_posted_charge() {
+        assert!(matches_notes(
+            "DOMINO S",
+            RuleMatchType::Contains,
+            "DOMINO'S 9996"
+        ));
+    }
+
+    #[test]
+    fn apostrophe_next_to_a_space_does_not_leave_a_double_space() {
+        assert!(matches_notes(
+            "O' REILLY AUTO",
+            RuleMatchType::Contains,
+            "O REILLY AUTO 123"
+        ));
+        assert!(matches_notes(
+            "O REILLY AUTO",
+            RuleMatchType::Contains,
+            "O' REILLY  AUTO 123"
+        ));
+    }
+
+    #[test]
+    fn starts_with_and_exact_ignore_apostrophes_too() {
+        assert!(matches_notes(
+            "WENDY'S",
+            RuleMatchType::StartsWith,
+            "WENDY S 1234"
+        ));
+        assert!(!matches_notes(
+            "WENDY'S",
+            RuleMatchType::StartsWith,
+            "TST* WENDY S"
+        ));
+        assert!(matches_notes("WENDY'S", RuleMatchType::Exact, "WENDY S"));
+        assert!(!matches_notes(
+            "WENDY'S",
+            RuleMatchType::Exact,
+            "WENDY S 1234"
+        ));
+    }
+
+    #[test]
+    fn other_punctuation_stays_literal() {
+        assert!(!matches_notes(
+            "AT&T",
+            RuleMatchType::Contains,
+            "AT T WIRELESS"
+        ));
+        assert!(!matches_notes(
+            "AMAZON.COM",
+            RuleMatchType::Contains,
+            "AMAZON COM"
+        ));
+    }
+
+    #[test]
+    fn regex_rules_keep_apostrophes_literal() {
+        assert!(matches_notes(
+            "DOMINO'S",
+            RuleMatchType::Regex,
+            "DOMINO'S 9996"
+        ));
+        assert!(!matches_notes(
+            "DOMINO'S",
+            RuleMatchType::Regex,
+            "DOMINO S 9996"
+        ));
+    }
+
+    #[test]
+    fn apostrophe_only_pattern_does_not_match_every_description() {
+        assert!(!matches_notes(
+            "'",
+            RuleMatchType::Contains,
+            "COFFEE SHOP 12"
+        ));
+        assert!(!matches_notes(
+            "''",
+            RuleMatchType::Contains,
+            "DOMINO'S 9996"
+        ));
+    }
+
+    #[test]
+    fn apostrophe_only_pattern_still_matches_a_literal_apostrophe() {
+        assert!(matches_notes("'", RuleMatchType::Contains, "DOMINO'S 9996"));
+        assert!(matches_notes(
+            "'",
+            RuleMatchType::StartsWith,
+            "'TIS THE SEASON"
+        ));
+        assert!(!matches_notes(
+            "'",
+            RuleMatchType::StartsWith,
+            "DOMINO'S 9996"
+        ));
+        assert!(matches_notes("'", RuleMatchType::Exact, "'"));
+        // A different apostrophe character is a different literal.
+        assert!(!matches_notes(
+            "'",
+            RuleMatchType::Contains,
+            "DOMINO\u{2019}S 9996"
+        ));
+    }
+
+    #[test]
+    fn empty_pattern_still_matches_everything() {
+        // Amount-only rules rely on this.
+        assert!(matches_notes("", RuleMatchType::Contains, "ANY TEXT"));
+    }
+
+    #[test]
+    fn apostrophe_rule_matches_a_description_without_it() {
+        // The note was edited; the bank's description still says the pending form.
+        let rules = vec![rule("dominos", "DOMINO'S", RuleMatchType::Contains, 1)];
+        assert_eq!(
+            match_fields(&rules, Some("pizza night"), Some("DOMINO S 9996")),
+            Some("dominos")
+        );
+        let rules = vec![rule("dominos", "DOMINO S", RuleMatchType::StartsWith, 1)];
+        assert_eq!(
+            match_fields(&rules, Some("pizza night"), Some("Domino\u{2019}s 9996")),
+            Some("dominos")
+        );
     }
 
     fn matches_amount(r: &CategorizationRule, amount: Option<Decimal>) -> bool {

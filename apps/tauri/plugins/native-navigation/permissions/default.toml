@@ -1,0 +1,15 @@
+"$schema" = "schemas/schema.json"
+
+[default]
+description = "Lets the web app show the native tab bar and list sheets, and pull to refresh."
+permissions = [
+  "allow-listen",
+  "allow-set-tab-bar",
+  "allow-select-tab",
+  "allow-set-tab-bar-hidden",
+  "allow-present-sheet",
+  "allow-update-sheet",
+  "allow-dismiss-sheet",
+  "allow-follow-pull",
+  "allow-finish-refresh",
+]

@@ -265,7 +265,6 @@
   "table_currency": "Moeda",
   "table_comment": "Comentário",
   "table_actions": "Ações",
-  "table_toggle_columns": "Exibir/ocultar colunas",
   "table_no_activity": "Nenhuma atividade encontrada.",
   "datagrid_add": "Adicionar",
   "datagrid_delete": "Excluir",
@@ -1084,8 +1083,8 @@
       "failedToDelete": "Não foi possível excluir o modelo de importação."
     },
     "importer": {
-      "mismatchTitle": "Este arquivo não é uma exportação do {{name}}",
-      "mismatchDescription": "O formato escolhido lê apenas essa exportação. Escolha outro formato ou envie a exportação novamente.",
+      "mismatchTitle": "O importador do {{name}} não consegue ler este arquivo",
+      "mismatchDescription": "Ele lê apenas as exportações do {{name}} que conhece. Escolha outro formato para mapear as colunas manualmente ou envie outra exportação.",
       "offerTitle": "Parece uma exportação do {{name}}",
       "offerDescription": "Não é preciso mapear colunas: o importador integrado lê este arquivo para você.",
       "offerAction": "Usar o importador do {{name}}",

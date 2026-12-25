@@ -196,18 +196,16 @@ describe.each([
   {
     name: "HoldingsTable",
     storageKey: "holdings-table-v4:column-visibility",
-    toggleLabel: "Columns",
     visibleColumnLabel: "Cost Basis",
     renderTable: renderHoldings,
   },
   {
     name: "ActivityTable",
     storageKey: "activity-table-column-visibility",
-    toggleLabel: "Toggle columns",
     visibleColumnLabel: "Quantity",
     renderTable: renderActivities,
   },
-])("$name column visibility", ({ storageKey, toggleLabel, visibleColumnLabel, renderTable }) => {
+])("$name column visibility", ({ storageKey, visibleColumnLabel, renderTable }) => {
   beforeEach(() => {
     cleanup();
     localStorage.clear();
@@ -219,8 +217,8 @@ describe.each([
     const user = userEvent.setup();
     const first = renderTable();
     expect(screen.queryByRole("columnheader", { name: "Currency" })).not.toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: toggleLabel }));
-    await user.click(await screen.findByRole("menuitemcheckbox", { name: "Currency" }));
+    await user.click(screen.getByRole("button", { name: "Columns" }));
+    await user.click(await screen.findByRole("checkbox", { name: "Currency" }));
     expect(screen.getByRole("columnheader", { name: "Currency" })).toBeInTheDocument();
     expect(
       JSON.parse(localStorage.getItem(`profile:profile-a:${storageKey}`) ?? "{}"),
@@ -245,8 +243,8 @@ describe.each([
     const user = userEvent.setup();
     const first = renderTable();
     expect(screen.getByRole("columnheader", { name: visibleColumnLabel })).toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: toggleLabel }));
-    await user.click(await screen.findByRole("menuitemcheckbox", { name: visibleColumnLabel }));
+    await user.click(screen.getByRole("button", { name: "Columns" }));
+    await user.click(await screen.findByRole("checkbox", { name: visibleColumnLabel }));
     expect(
       screen.queryByRole("columnheader", { name: visibleColumnLabel }),
     ).not.toBeInTheDocument();

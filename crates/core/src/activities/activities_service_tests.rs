@@ -1666,6 +1666,7 @@ pub(crate) mod tests {
             _date_to: Option<chrono::NaiveDate>,
             _instrument_type_filter: Option<Vec<String>>,
             _activity_id_filter: Option<Vec<String>>,
+            _asset_id_filter: Option<Vec<String>>,
         ) -> Result<ActivitySearchResponse> {
             unimplemented!()
         }
@@ -26665,6 +26666,62 @@ pub(crate) mod tests {
         }
         let result = service.import_activities(rows).await.expect("re-import");
         assert_eq!(result.summary.imported, 0);
+    }
+
+    /// A Wealthsimple chequing export first imported by mapping its columns,
+    /// which keyed the payee, blank or not, on the date alone. The importer
+    /// now reads the same file: an evening row stays on its day.
+    #[tokio::test]
+    async fn a_chequing_export_imported_by_its_columns_is_not_imported_twice() {
+        use crate::activities::{interpret_statement, InterpretStatementRequest};
+
+        let (service, repository) = statement_service();
+        // Midnight in Toronto, as the old import placed a date.
+        let mapped = |line, day: &str, payee| ActivityImport {
+            date: format!("{day}T05:00:00.000Z"),
+            currency: "CAD".to_string(),
+            ..statement_row(line, None, Some(payee))
+        };
+        import_before_description(
+            &service,
+            &repository,
+            vec![
+                mapped(1, "2026-02-05", ""),
+                mapped(2, "2026-02-06", ""),
+                mapped(3, "2026-02-07", "Sample Hydro"),
+            ],
+        )
+        .await;
+
+        let csv = "transaction_date,transaction_time,account_number,account_name,account_type,\
+            transaction_type,transaction_sub_type,status,payee,payee_email,amount,currency,notes,tags\n\
+            2026-02-05,10:20:00,10000001,Chequing,Chequing,Spend,Prepaid,Completed,,,-12.40,CAD,,\n\
+            2026-02-06,21:45:00,10000001,Chequing,Chequing,Spend,Prepaid,Completed,,,-12.40,CAD,,\n\
+            2026-02-07,21:45:00,10000001,Chequing,Chequing,Withdrawal,Bill Pay,Completed,Sample Hydro,,-12.40,CAD,,\n";
+        let request: InterpretStatementRequest = serde_json::from_value(json!({
+            "importer": "wealthsimple",
+            "timezone": "America/Toronto",
+        }))
+        .expect("request deserializes");
+        let rows: Vec<ActivityImport> = interpret_statement(csv.as_bytes(), request)
+            .expect("statement interprets")
+            .activities
+            .into_iter()
+            .zip(1..)
+            .map(|(row, line)| ActivityImport {
+                date: row.date,
+                activity_type: row.activity_type.expect("a type"),
+                amount: row.amount,
+                currency: row.currency.expect("a currency"),
+                payee: row.payee,
+                description: row.description,
+                comment: row.comment,
+                ..statement_row(line, None, None)
+            })
+            .collect();
+        assert_eq!(rows.len(), 3);
+        reimport_finds_no_new_rows(&service, rows).await;
+        assert_eq!(stored_rows(&repository).len(), 3);
     }
 
     /// A file with its notes column before its description column: the old

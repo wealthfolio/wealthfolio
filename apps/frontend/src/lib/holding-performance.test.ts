@@ -25,6 +25,26 @@ describe("getBaseHoldingPerformancePercent", () => {
     expect(getBaseHoldingPerformancePercent(holding, "totalReturn")).toBeCloseTo(-13 / 75);
   });
 
+  it("divides by each long and short side's whole cost, so they do not cancel", () => {
+    // A short opened at 100 and covered at 140, and a long bought at 101 now
+    // worth 120: signed, the bases leave 1 and the -21 would read -2,100%.
+    const holding = {
+      costBasis: { local: 101, base: 101 },
+      unrealizedGain: { local: 19, base: 19 },
+      realizedGain: { local: -40, base: -40 },
+      totalGain: { local: -21, base: -21 },
+      totalReturn: { local: -21, base: -21 },
+      returnBasis: { local: 1, base: 1 },
+      grossCostBasis: { local: 101, base: 101 },
+      grossReturnBasis: { local: 201, base: 201 },
+    };
+
+    expect(getBaseHoldingPerformancePercent(holding, "unrealizedGain")).toBe(19 / 101);
+    expect(getBaseHoldingPerformancePercent(holding, "realizedGain")).toBe(-0.4);
+    expect(getBaseHoldingPerformancePercent(holding, "totalGain")).toBe(-21 / 201);
+    expect(getBaseHoldingPerformancePercent(holding, "totalReturn")).toBe(-21 / 201);
+  });
+
   it("matches the backend zero-basis behavior", () => {
     const holding = {
       costBasis: { local: 0, base: 0 },

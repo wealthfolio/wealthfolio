@@ -39,6 +39,7 @@ fn generated_facts() -> RawFacts {
             instrument_type: Some("EQUITY".to_string()),
             contract_multiplier: None,
             alternative: false,
+            option_expiration: None,
         })
         .collect::<Vec<_>>();
 

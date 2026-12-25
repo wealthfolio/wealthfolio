@@ -62,6 +62,8 @@ pub trait PortfolioServiceTrait: Send + Sync {
     }
 
     /// Resolve an AccountScope and keep only accounts eligible for a product surface.
+    /// All accounts also leaves out those the user left out of that surface; accounts
+    /// and portfolios the user picked are kept.
     fn resolve_account_scope_for_purpose(
         &self,
         filter: &AccountScope,

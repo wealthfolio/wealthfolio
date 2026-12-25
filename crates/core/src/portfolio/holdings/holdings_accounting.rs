@@ -6,7 +6,8 @@ use rust_decimal::Decimal;
 use super::holdings_service::{asset_income_amount, gain_pct, refresh_total_return};
 use super::{Holding, HoldingType, HoldingsRead, MonetaryValue};
 use crate::activities::{
-    Activity, NewActivity, ACTIVITY_SUBTYPE_OPTION_EXPIRY, ACTIVITY_SUBTYPE_RETURN_OF_CAPITAL,
+    Activity, NewActivity, ACTIVITY_SUBTYPE_OPTION_ASSIGNMENT, ACTIVITY_SUBTYPE_OPTION_EXERCISE,
+    ACTIVITY_SUBTYPE_OPTION_EXPIRY, ACTIVITY_SUBTYPE_RETURN_OF_CAPITAL,
 };
 use crate::fx::currency::{normalize_amount, normalize_currency_code};
 use crate::fx::currency_converter::CurrencyConverter;
@@ -63,7 +64,15 @@ pub(super) fn realizes(activity: &Activity) -> bool {
     let subtype = NewActivity::canonicalize_subtype(activity.subtype.as_deref());
     activity.is_posted()
         && (matches!(kind, "BUY" | "SELL" | "TRANSFER_IN")
-            || (kind == "ADJUSTMENT" && subtype.as_deref() == Some(ACTIVITY_SUBTYPE_OPTION_EXPIRY))
+            || (kind == "ADJUSTMENT"
+                && matches!(
+                    subtype.as_deref(),
+                    Some(
+                        ACTIVITY_SUBTYPE_OPTION_EXPIRY
+                            | ACTIVITY_SUBTYPE_OPTION_EXERCISE
+                            | ACTIVITY_SUBTYPE_OPTION_ASSIGNMENT
+                    )
+                ))
             || (matches!(kind, "ADJUSTMENT" | "DIVIDEND")
                 && subtype.as_deref() == Some(ACTIVITY_SUBTYPE_RETURN_OF_CAPITAL)))
 }
@@ -254,6 +263,8 @@ pub(super) fn apply_history(
         if holding.holding_type == HoldingType::Cash {
             holding.income = Some(MonetaryValue::zero());
             holding.return_basis = holding.cost_basis.clone();
+            holding.gross_cost_basis = holding.cost_basis.as_ref().map(MonetaryValue::abs);
+            holding.gross_return_basis = holding.gross_cost_basis.clone();
             refresh_total_return(holding);
             continue;
         }
@@ -262,6 +273,7 @@ pub(super) fn apply_history(
         };
         let mut realized = MonetaryValue::zero();
         let mut disposed = MonetaryValue::zero();
+        let mut gross_disposed = MonetaryValue::zero();
         let mut has_disposals = false;
         for disposal in read.disposals.iter().filter(|d| {
             d.account_id == account_id
@@ -286,26 +298,31 @@ pub(super) fn apply_history(
                 select(local_profit, base_profit, &holding.local_currency),
                 select(local_profit, base_profit, &holding.base_currency),
             ));
-            disposed = disposed.add(&MonetaryValue::new(
+            let cost = MonetaryValue::new(
                 select(local_cost, base_cost, &holding.local_currency),
                 select(local_cost, base_cost, &holding.base_currency),
-            ));
+            );
+            disposed = disposed.add(&cost);
+            gross_disposed = gross_disposed.add(&cost.abs());
         }
         // An observed cost does not establish a sales history. Retained,
         // compatible recorded sales remain useful, without overriding its basis.
         if holding.translate_observed_basis && !has_disposals {
             realized = MonetaryValue::unavailable();
             disposed = MonetaryValue::unavailable();
+            gross_disposed = MonetaryValue::unavailable();
         }
-        holding.realized_gain_pct = gain_pct(realized.local, disposed.local);
+        holding.realized_gain_pct = gain_pct(realized.local, gross_disposed.local);
         holding.realized_gain = Some(realized.clone());
-        holding.return_basis = Some(
-            holding
-                .cost_basis
-                .as_ref()
-                .unwrap_or(&MonetaryValue::unavailable())
-                .add(&disposed),
-        );
+        let open_cost = holding
+            .cost_basis
+            .clone()
+            .unwrap_or_else(MonetaryValue::unavailable);
+        holding.return_basis = Some(open_cost.add(&disposed));
+        // One account holds one side at a time, but its sales and covers can
+        // be of either side.
+        holding.gross_cost_basis = Some(open_cost.abs());
+        holding.gross_return_basis = Some(open_cost.abs().add(&gross_disposed));
         let unrealized = if holding.is_closed {
             MonetaryValue::zero()
         } else {

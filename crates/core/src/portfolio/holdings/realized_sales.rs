@@ -11,7 +11,8 @@ use super::holdings_accounting::{realizes, recorded};
 use super::{HoldingsRead, IncompleteHoldingsAccount};
 use crate::accounts::TrackingMode;
 use crate::activities::{
-    Activity, NewActivity, ACTIVITY_SUBTYPE_OPTION_EXPIRY, ACTIVITY_SUBTYPE_RETURN_OF_CAPITAL,
+    Activity, NewActivity, ACTIVITY_SUBTYPE_OPTION_ASSIGNMENT, ACTIVITY_SUBTYPE_OPTION_EXERCISE,
+    ACTIVITY_SUBTYPE_OPTION_EXPIRY, ACTIVITY_SUBTYPE_RETURN_OF_CAPITAL,
 };
 use crate::lots::LotDisposal;
 use crate::portfolio::projection::ActivityIssueKind;
@@ -77,7 +78,15 @@ fn kind(activity: &Activity) -> RealizedSaleKind {
     match (activity.effective_type(), subtype.as_deref()) {
         ("BUY", _) => RealizedSaleKind::Buy,
         ("TRANSFER_IN", _) => RealizedSaleKind::TransferIn,
-        (_, Some(ACTIVITY_SUBTYPE_OPTION_EXPIRY)) => RealizedSaleKind::OptionExpiry,
+        // Brokers put the exercise on the shares' own trade too: that is a sale.
+        (
+            "ADJUSTMENT",
+            Some(
+                ACTIVITY_SUBTYPE_OPTION_EXPIRY
+                | ACTIVITY_SUBTYPE_OPTION_EXERCISE
+                | ACTIVITY_SUBTYPE_OPTION_ASSIGNMENT,
+            ),
+        ) => RealizedSaleKind::OptionExpiry,
         (_, Some(ACTIVITY_SUBTYPE_RETURN_OF_CAPITAL)) => RealizedSaleKind::ReturnOfCapital,
         _ => RealizedSaleKind::Sell,
     }
@@ -411,6 +420,38 @@ mod tests {
             .map(|s| s.activity_id.as_str())
             .collect();
         assert_eq!(ids, vec!["on-end", "inside"]);
+    }
+
+    #[test]
+    fn shares_sold_through_an_assignment_are_a_sale() {
+        // Brokers put the same subtype on the contract and on the shares.
+        let with_subtype = |id: &str, kind: &str| {
+            let mut row = activity(id, "broker", kind, "2026-03-01");
+            row.subtype = Some(ACTIVITY_SUBTYPE_OPTION_ASSIGNMENT.to_string());
+            row
+        };
+        let read = read(
+            vec![
+                with_subtype("contract", "ADJUSTMENT"),
+                with_subtype("shares", "SELL"),
+            ],
+            vec![
+                slice("contract", "lot-a", "2026-03-01", dec!(0), dec!(300)),
+                slice("shares", "lot-b", "2026-03-01", dec!(100), dec!(150)),
+            ],
+        );
+
+        let result = realized_sales(&read, &accounts(), None, day("2026-12-31"), "USD");
+
+        let kind = |id: &str| {
+            result
+                .sales
+                .iter()
+                .find(|sale| sale.activity_id == id)
+                .map(|sale| sale.kind)
+        };
+        assert_eq!(kind("contract"), Some(RealizedSaleKind::OptionExpiry));
+        assert_eq!(kind("shares"), Some(RealizedSaleKind::Sell));
     }
 
     #[test]

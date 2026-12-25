@@ -21,8 +21,10 @@ interface RuleEditModalProps {
   open: boolean;
   onClose: () => void;
   rule?: CategorizationRule;
-  /** What a new rule starts with. */
+  /** What a new rule starts with, or what to change in the edited one. */
   initialValues?: Partial<RuleFormValues>;
+  /** The rule that the starting priority puts this one ahead of. */
+  usedBefore?: string;
   categoryOptions: RuleFormCategoryOption[];
   accountOptions: RuleFormAccountOption[];
   onSave: (values: RuleFormValues) => void;
@@ -34,6 +36,7 @@ export function RuleEditModal({
   onClose,
   rule,
   initialValues,
+  usedBefore,
   categoryOptions,
   accountOptions,
   onSave,
@@ -57,6 +60,7 @@ export function RuleEditModal({
         <RuleForm
           rule={rule}
           initialValues={initialValues}
+          usedBefore={usedBefore}
           categoryOptions={categoryOptions}
           accountOptions={accountOptions}
           onSubmit={onSave}

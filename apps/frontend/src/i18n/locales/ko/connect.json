@@ -311,7 +311,7 @@
     "holdingsImpact": "잔액과 포지션만",
     "transactionsImpact": "모든 거래, 전체 성과",
     "cardImpact": "사용 내역 및 결제",
-    "trackInSpending": "지출에서 추적",
+    "trackInSpending": "지출에 포함",
     "editDetails": "{{name}}의 이름 및 그룹 편집",
     "keepDefaults": "기본값 유지",
     "save": "저장",

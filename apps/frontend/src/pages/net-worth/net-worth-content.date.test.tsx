@@ -11,6 +11,11 @@ const settingsMock = vi.hoisted(() => ({ timezone: "Asia/Shanghai" }));
 const intervalMocks = vi.hoisted(() => ({ period: "ALL" as "ALL" | "1M" | "YTD" }));
 
 vi.mock("@/hooks/use-alternative-assets", () => queryMocks);
+const accounts = vi.hoisted(() => [
+  { id: "acc-1", meta: '{"includeIn":{"investments":false}}' },
+  { id: "acc-2", meta: '{"includeIn":{"netWorth":false}}' },
+]);
+vi.mock("@/hooks/use-accounts", () => ({ useAccounts: () => ({ accounts }) }));
 vi.mock("@/hooks/use-portfolio-allocations", () => ({
   usePortfolioAllocations: (scope: unknown) => ({
     allocations: { assetClasses: { taxonomyId: "asset_classes", categories: [] }, scope },
@@ -216,7 +221,7 @@ describe("NetWorthContent current-date queries", () => {
     },
   );
 
-  it("opens the holdings of the account selected, or of every account", () => {
+  it("opens the holdings of the account selected, or of every account in Net Worth", () => {
     render(<NetWorthContent />);
     fireEvent.click(screen.getByText("acc-1"));
     expect(JSON.parse(screen.getByTestId("sheet").textContent!)).toEqual({
@@ -225,7 +230,7 @@ describe("NetWorthContent current-date queries", () => {
     });
     fireEvent.click(screen.getByText("all-investments"));
     expect(JSON.parse(screen.getByTestId("sheet").textContent!)).toEqual({
-      accountFilter: { type: "all" },
+      accountFilter: { type: "accounts", accountIds: ["acc-1"] },
     });
   });
 

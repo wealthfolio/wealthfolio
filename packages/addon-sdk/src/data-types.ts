@@ -296,6 +296,7 @@ export interface AssetResolutionInput {
   exchangeMic?: string;
   kind?: string;
   name?: string;
+  /** Pricing of an asset the save creates. A stored asset keeps its own. */
   quoteMode?: QuoteMode;
   quoteCcy?: string;
   instrumentType?: string;
@@ -992,6 +993,11 @@ export interface Holding {
   totalReturn?: MonetaryValue | null;
   totalReturnPct?: number | null;
   returnBasis?: MonetaryValue | null;
+  /** Open cost with each account's long or short sign dropped before adding. */
+  grossCostBasis?: MonetaryValue | null;
+  /** `returnBasis` with each position's and each disposal's sign dropped: what
+   * the return percentages divide by, so a short and a long do not cancel. */
+  grossReturnBasis?: MonetaryValue | null;
   dayChange?: MonetaryValue | null;
   dayChangePct?: number | null;
   prevCloseValue?: MonetaryValue | null;

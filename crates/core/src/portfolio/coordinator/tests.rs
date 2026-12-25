@@ -1344,6 +1344,133 @@ impl crate::accounts::AccountServiceTrait for ScenarioAccounts {
     }
 }
 
+/// Makes the only asset the first listing (type and exchange), and adds a copy
+/// of it, with its trades and quotes, for each other listing.
+fn hold_one_asset_per_listing(
+    facts: &mut ScenarioFacts,
+    listings: &[(crate::assets::InstrumentType, Option<&str>)],
+) {
+    let asset = facts.assets[0].clone();
+    let (activities, quotes) = (facts.activities.clone(), facts.quotes.clone());
+    let set_listing = |asset: &mut crate::assets::Asset, n: usize| {
+        let (instrument_type, mic) = &listings[n];
+        asset.instrument_type = Some(instrument_type.clone());
+        asset.instrument_exchange_mic = mic.map(str::to_string);
+    };
+    set_listing(&mut facts.assets[0], 0);
+    for n in 1..listings.len() {
+        let copy_id = |id: &str| format!("{id}-{n}");
+        let mut copy = asset.clone();
+        copy.id = copy_id(&asset.id);
+        set_listing(&mut copy, n);
+        facts.assets.push(copy);
+        for activity in &activities {
+            if activity.asset_id.as_deref() == Some(asset.id.as_str()) {
+                let mut activity = activity.clone();
+                activity.id = copy_id(&activity.id);
+                activity.asset_id = Some(copy_id(&asset.id));
+                facts.activities.push(activity);
+            }
+        }
+        for quote in &quotes {
+            if quote.asset_id == asset.id {
+                let mut quote = quote.clone();
+                quote.id = copy_id(&quote.id);
+                quote.asset_id = copy_id(&asset.id);
+                facts.quotes.push(quote);
+            }
+        }
+    }
+}
+
+/// A quote carries the day of its exchange, or the UTC day without one. When
+/// that day starts before the user's next one, the current total uses its quote.
+#[tokio::test]
+async fn the_current_total_follows_quotes_of_the_market_day() {
+    use crate::assets::{AssetService, InstrumentType};
+    use crate::portfolio::valuation::CurrentAccountValuationService;
+    use chrono::TimeZone;
+
+    use InstrumentType::{Crypto, Equity, Metal};
+
+    let crypto = (Crypto, None);
+    let new_york = (Equity, Some("XNYS"));
+    // Twenty units of each asset, quoted 130 on the last day and 125 before. The
+    // user's day is the last day or the one before it, and the hours count from
+    // its start in UTC.
+    let cases = [
+        (vec![crypto.clone()], 1, 23, dec!(2500)),
+        (vec![crypto.clone()], 1, 25, dec!(2600)),
+        (vec![(Metal, None)], 1, 25, dec!(2600)),
+        // Priced by hand: a trade dates its quote in UTC.
+        (vec![(Equity, None)], 1, 25, dec!(2600)),
+        // Still the user's day in New York, already the next in Tokyo and Sydney.
+        (vec![new_york.clone()], 1, 25, dec!(2500)),
+        (vec![(Equity, Some("XTKS"))], 1, 25, dec!(2600)),
+        (vec![(Equity, Some("XASX"))], 1, 23, dec!(2600)),
+        // Each asset keeps its own limit.
+        (vec![crypto.clone(), new_york], 1, 25, dec!(5100)),
+        // Ahead of UTC, the user's day is the later one.
+        (vec![crypto], 0, -1, dec!(2600)),
+    ];
+    for (listings, days_before, hours, value) in cases {
+        let mut facts = scenario("NOM-TRADE-01").facts();
+        facts.base_currency = "USD".to_string();
+        facts.accounts[0].currency = "USD".to_string();
+        facts.activities.retain(|a| !a.id.starts_with("sell"));
+        facts.quotes.sort_by_key(|quote| quote.timestamp);
+        let last_quote_day = facts.quotes.last().unwrap().timestamp.date_naive();
+        let today = last_quote_day - chrono::Duration::days(days_before);
+        if today < last_quote_day {
+            // Holdings keep the user's day: a trade of the next one doesn't count.
+            let mut buy = facts
+                .activities
+                .iter()
+                .find(|a| a.id.starts_with("buy"))
+                .unwrap()
+                .clone();
+            buy.id = "next-day-buy".to_string();
+            buy.activity_date = facts.quotes.last().unwrap().timestamp;
+            facts.activities.push(buy);
+        }
+        hold_one_asset_per_listing(&mut facts, &listings);
+        let account = facts.accounts[0].clone();
+        let ids = [account.id.clone()];
+        let h = harness(facts).await;
+        h.coordinator
+            .run_job(request(), &SilentObserver)
+            .await
+            .unwrap();
+
+        let fx = Arc::new(FxService::new(h.fx_repo.clone()));
+        fx.initialize().unwrap();
+        let accounts = ScenarioAccounts(vec![account]);
+        let snapshots = SnapshotService::new(
+            h.timezone.clone(),
+            h.account_repo.clone(),
+            h.snapshot_repo.clone(),
+            h.activity_repo.clone(),
+        );
+        let assets = AssetService::new(h.sources.assets.clone(), h.quote_service.clone()).unwrap();
+        let midnight = chrono::Utc.from_utc_datetime(&today.and_hms_opt(0, 0, 0).unwrap());
+        let now = midnight + chrono::Duration::hours(hours);
+        let current = CurrentAccountValuationService::new(
+            &accounts,
+            &snapshots,
+            &assets,
+            h.quote_service.clone(),
+            fx.as_ref(),
+        )
+        .get_current_valuation_for_scope_at("all", &ids, "USD", today, true, now)
+        .await
+        .unwrap();
+        assert_eq!(
+            current.summary.investment_market_value_base, value,
+            "{listings:?} at {now}, user's day {today}"
+        );
+    }
+}
+
 /// The engine takes a close of zero or less for a broken row, not a price. The
 /// current total and the holdings list read the same stored quotes, so they
 /// value the position as the latest day does.
@@ -1480,6 +1607,8 @@ async fn a_zero_close_is_not_a_price_for_the_total_or_the_holdings_list() {
             total_return: None,
             total_return_pct: None,
             return_basis: None,
+            gross_cost_basis: None,
+            gross_return_basis: None,
             source_account_ids: vec![],
             metadata: None,
         }];

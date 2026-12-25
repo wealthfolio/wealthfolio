@@ -15,6 +15,7 @@
     "sync_broker_accounts": "مزامنة حسابات الوسيط",
     "sync_devices": "مزامنة الأجهزة",
     "update_prices": "تحديث الأسعار",
+    "included_accounts": "الحسابات المضمّنة…",
     "data_health": "سلامة البيانات"
   },
   "add_first_account": "أضف حسابك الأول",
@@ -30,6 +31,19 @@
     "reorder_groups": "إعادة ترتيب المجموعات…",
     "reorder_groups_title": "إعادة ترتيب المجموعات",
     "reorder_groups_description": "اسحب المجموعات إلى مكانها أو استخدم الأسهم."
+  },
+  "included_accounts": {
+    "title_investments": "الحسابات المضمّنة في الاستثمارات",
+    "title_net_worth": "الحسابات المضمّنة في صافي الثروة",
+    "title_spending": "الحسابات المضمّنة في الإنفاق",
+    "description_investments": "تُستخدم لإجمالي كل الحسابات. لا تتأثر المحافظ.",
+    "description_net_worth": "اختر الحسابات التي تُحتسب في صافي ثروتك.",
+    "description_spending": "اختر الحسابات التي تُحتسب في إنفاقك.",
+    "turn_all_on": "تشغيل الكل",
+    "turn_all_off": "إيقاف الكل",
+    "summary": "{{included}} من {{total}} مضمّنة",
+    "empty": "لا توجد حسابات لتضمينها بعد.",
+    "no_group": "حسابات أخرى"
   },
   "asset_allocation": "توزيع الأصول",
   "available_cash": "النقد المتاح",

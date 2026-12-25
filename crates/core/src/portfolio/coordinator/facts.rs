@@ -284,6 +284,7 @@ pub(crate) fn raw_asset(a: &crate::assets::Asset) -> RawAsset {
             .map(|t| t.as_db_str().to_string()),
         contract_multiplier: Some(a.contract_multiplier()),
         alternative: a.kind.is_alternative(),
+        option_expiration: a.option_expiration(),
     }
 }
 

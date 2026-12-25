@@ -256,7 +256,7 @@ it("adds a card to Spending when its switch is turned on", async () => {
   ]);
 
   // Only accounts Spending can track get the switch.
-  const switches = await screen.findAllByRole("switch", { name: "Track in Spending" });
+  const switches = await screen.findAllByRole("switch", { name: "Include in Spending" });
   expect(switches).toHaveLength(1);
   fireEvent.click(switches[0]);
   fireEvent.click(screen.getByRole("button", { name: "Save" }));

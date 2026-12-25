@@ -364,7 +364,7 @@ pub fn fx_conflicts(observations: &[FxObservation]) -> Vec<FxConflict> {
 ///    `DIVIDEND` with `RETURN_OF_CAPITAL`—notional distribution, conversions)
 ///    — apply after acquisitions and before disposals.
 /// 3. Outflows and position-closing/reducing trades (`SELL`, `BUY_TO_CLOSE`,
-///    `OPTION_EXPIRY`, `TRANSFER_OUT`, `FEE`, `TAX`, `WITHDRAWAL`, `UNKNOWN`).
+///    `OPTION_EXPIRY`, `OPTION_EXERCISE`, `OPTION_ASSIGNMENT`, `TRANSFER_OUT`, `FEE`, `TAX`, `WITHDRAWAL`, `UNKNOWN`).
 pub(crate) fn same_instant_rank(activity: &Activity) -> u8 {
     same_instant_rank_for(activity.kind, activity.subtype)
 }
@@ -389,7 +389,14 @@ fn same_instant_rank_for(kind: ActivityKind, subtype: Option<Subtype>) -> u8 {
         Deposit | Credit | Dividend | Interest | TransferIn => 1,
         Buy if subtype != Some(Subtype::PositionClose) => 1,
         Sell if subtype == Some(Subtype::PositionOpen) => 1,
-        Adjustment if subtype != Some(Subtype::OptionExpiry) => 2,
+        Adjustment
+            if !matches!(
+                subtype,
+                Some(Subtype::OptionExpiry | Subtype::OptionExercise)
+            ) =>
+        {
+            2
+        }
         Sell | Buy | Adjustment | TransferOut | Fee | Tax | Withdrawal | Unknown => 3,
     }
 }
@@ -553,6 +560,7 @@ fn asset_facts(id: &AssetId, asset: &RawAsset, diagnostics: &mut Vec<Diagnostic>
             Some(_) => InstrumentClass::NotOption,
             None => InstrumentClass::Untyped,
         },
+        option_expiration: asset.option_expiration.filter(|_| is_option),
     }
 }
 
@@ -734,6 +742,7 @@ fn parse_subtype(kind: ActivityKind, raw: &str) -> Option<Subtype> {
         "REFUND" => Some(Subtype::Refund),
         "REIMBURSEMENT" => Some(Subtype::Reimbursement),
         "OPTION_EXPIRY" => Some(Subtype::OptionExpiry),
+        "OPTION_EXERCISE" | "OPTION_ASSIGNMENT" => Some(Subtype::OptionExercise),
         "POSITION_OPEN" => Some(Subtype::PositionOpen),
         "POSITION_CLOSE" => Some(Subtype::PositionClose),
         "RETURN_OF_CAPITAL" => Some(Subtype::ReturnOfCapital),

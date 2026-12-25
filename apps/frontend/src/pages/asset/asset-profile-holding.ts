@@ -12,7 +12,13 @@ export function getAssetProfileHolding(holdings: Holding[], assetId: string): Ho
   if (positions.length === 1) return current;
 
   const sum = (
-    field: "income" | "realizedGain" | "totalGain" | "totalReturn" | "returnBasis",
+    field:
+      | "income"
+      | "realizedGain"
+      | "totalGain"
+      | "totalReturn"
+      | "returnBasis"
+      | "grossReturnBasis",
   ): MonetaryValue | null => {
     return {
       local: sumAmounts(positions.map((holding) => holding[field]?.local)),
@@ -29,17 +35,24 @@ export function getAssetProfileHolding(holdings: Holding[], assetId: string): Ho
   const totalGain = sum("totalGain");
   const totalReturn = sum("totalReturn");
   const returnBasis = sum("returnBasis");
-  const basis = returnBasis?.local ?? null;
+  // Percentages divide by each side's whole cost, so that a short and a long
+  // do not cancel.
+  const grossReturnBasis = sum("grossReturnBasis");
+  const basis = grossReturnBasis?.local ?? null;
 
   return {
     ...current,
     income,
     realizedGain,
-    realizedGainPct: percentage(realizedGain, subtractAmounts(basis, current.costBasis?.local)),
+    realizedGainPct: percentage(
+      realizedGain,
+      subtractAmounts(basis, current.grossCostBasis?.local),
+    ),
     totalGain,
     totalGainPct: percentage(totalGain, basis),
     totalReturn,
     totalReturnPct: percentage(totalReturn, basis),
     returnBasis,
+    grossReturnBasis,
   };
 }

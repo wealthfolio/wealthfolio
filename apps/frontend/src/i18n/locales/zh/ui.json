@@ -112,6 +112,7 @@
     "moveColumnUp": "上移{{column}}",
     "moveColumnDown": "下移{{column}}",
     "resetColumnOrder": "重置列顺序",
+    "pinnedColumns": "已固定",
     "sortAsc": "升序",
     "sortDesc": "降序",
     "hide": "隐藏"
