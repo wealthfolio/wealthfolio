@@ -7,8 +7,7 @@ import WidgetKit
 
 // Writes the widgets' snapshot into the App Group folder the widget extension
 // reads. Called from Rust (`apps/tauri/src/widget.rs`). The iOS app compiles
-// this file in its Xcode target; the macOS app links it as a Swift package
-// through swift-rs (`apps/tauri/build.rs`).
+// this file in its Xcode target; `apps/tauri/build.rs` compiles it for macOS.
 // Keep the group id and file name in step with WealthfolioWidget.swift.
 #if os(macOS)
   // Developer ID apps on macOS use a team-prefixed group.
@@ -41,11 +40,16 @@ private func snapshotURL() -> URL? {
     .appendingPathComponent(snapshotFileName)
 }
 
-/// Returns 0 on success, and when this build has no widgets to feed.
-/// `public` keeps the symbol global in release builds.
+/// Returns 1 when this build has widgets to feed; call it before the others.
+/// `public` keeps the symbols global in release builds.
+@_cdecl("wf_widget_available")
+public func wfWidgetAvailable() -> Int32 {
+  isSignedForGroup ? 1 : 0
+}
+
+/// Returns 0 on success.
 @_cdecl("wf_widget_write_snapshot")
 public func wfWidgetWriteSnapshot(_ json: UnsafePointer<CChar>?) -> Int32 {
-  guard isSignedForGroup else { return 0 }
   guard let json, var url = snapshotURL() else { return 1 }
   let data = Data(bytes: json, count: strlen(json))
   do {
@@ -70,7 +74,6 @@ public func wfWidgetWriteSnapshot(_ json: UnsafePointer<CChar>?) -> Int32 {
 /// Returns 0 when the snapshot is gone, including when there was none.
 @_cdecl("wf_widget_clear_snapshot")
 public func wfWidgetClearSnapshot() -> Int32 {
-  guard isSignedForGroup else { return 0 }
   guard let url = snapshotURL() else { return 1 }
   if FileManager.default.fileExists(atPath: url.path) {
     do {

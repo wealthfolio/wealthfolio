@@ -17,15 +17,18 @@ use rust_decimal::{prelude::ToPrimitive, Decimal};
 use serde::Serialize;
 use tauri::AppHandle;
 use wealthfolio_core::{
+    accounts::AccountPurpose,
     assets::InstrumentType,
-    holdings::{Holding, HoldingType},
+    entity_images::{EntityImageKey, EntityImageOwner, EntityImageRole},
+    holdings::{Holding, HoldingType, Instrument},
     performance::{PerformanceResult, PerformanceSummaryProfile, PerformanceSummaryStatus},
     portfolios::AccountScope,
+    quotes::DATA_SOURCE_AMFI,
     utils::{
         occ_symbol::parse_occ_symbol,
         time_utils::{parse_user_timezone_or_default, user_today},
     },
-    valuation::{CurrentValuationResponse, DailyAccountValuation, ValuationStatus},
+    valuation::{CurrentValuationResponse, DailyAccountValuation},
 };
 use wealthfolio_spending::analytics::{DayBucket, ReportRequest};
 
@@ -73,8 +76,8 @@ pub struct WidgetSnapshot {
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TopHolding {
-    /// As the Dashboard labels it: an option's underlying, else the symbol
-    /// before any exchange suffix.
+    /// As the Dashboard labels it: an option's underlying, an Indian fund
+    /// scheme's name, else the symbol before any exchange suffix.
     pub symbol: String,
     pub name: Option<String>,
     /// A fraction: 0.0123 is 1.23%.
@@ -87,7 +90,8 @@ pub struct TopHolding {
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct InvestmentsSection {
-    pub total: f64,
+    /// `None` when a price or exchange rate is missing: the app shows N/A.
+    pub total: Option<f64>,
     pub day_change: Option<f64>,
     /// A fraction: 0.0123 is 1.23%.
     pub day_change_percent: Option<f64>,
@@ -98,7 +102,8 @@ pub struct InvestmentsSection {
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct NetWorthSection {
-    pub total: f64,
+    /// `None` when a price or exchange rate is missing: the app shows N/A.
+    pub total: Option<f64>,
     /// Change from the first to the last point of `history`, as the page shows it.
     pub change: Option<f64>,
     /// A fraction, only for a positive start and a nonnegative end, as on the page.
@@ -133,30 +138,55 @@ fn display_value(value: Decimal) -> f64 {
     value.to_f64().unwrap_or_default()
 }
 
+/// The return the Dashboard shows, in the method the person chose. A port of
+/// `presentReturnViews` in `apps/frontend/src/lib/performance.ts`: return on
+/// cost, then the other method, stand in when the chosen one is unavailable.
+fn presented_return(result: &PerformanceResult, return_metric: &str) -> Option<Decimal> {
+    let returns = &result.returns;
+    let (chosen, other) = if return_metric == "twr" {
+        (&returns.twr, &returns.money_weighted)
+    } else {
+        (&returns.money_weighted, &returns.twr)
+    };
+    chosen
+        .period
+        .or(returns.return_on_cost.period)
+        .or(other.period)
+}
+
 /// Shapes the Dashboard's reads. `None` when there are no accounts.
 fn investments_from_parts(
     current: &CurrentValuationResponse,
     day: Option<&PerformanceResult>,
+    day_start: NaiveDate,
+    return_metric: &str,
     history: &[DailyAccountValuation],
 ) -> Option<InvestmentsSection> {
     let summary = &current.summary;
     if summary.account_count == 0 {
         return None;
     }
-    // Same rules as the Dashboard: a gain or return only when it is complete,
-    // and no line point for a day the engine could not value.
-    let day_summary = day.map(|result| &result.summary);
-    let day_change = day_summary
+    // Same rules as the Dashboard: no total, gain or return while a value in
+    // the period is incomplete, and no line point for an incomplete day.
+    let complete = summary.value_status.is_complete();
+    let day = day.filter(|_| {
+        complete
+            && history
+                .iter()
+                .filter(|point| point.valuation_date >= day_start)
+                .all(|point| point.value_status.is_complete())
+    });
+    let day_change = day
+        .map(|result| &result.summary)
         .filter(|s| s.amount_status == PerformanceSummaryStatus::Complete)
         .and_then(|s| s.amount)
         .map(display_value);
-    let day_change_percent = day_summary
-        .filter(|s| s.percent_status == PerformanceSummaryStatus::Complete)
-        .and_then(|s| s.percent)
+    let day_change_percent = day
+        .and_then(|result| presented_return(result, return_metric))
         .map(display_value);
     let history = history
         .iter()
-        .filter(|point| point.value_status != ValuationStatus::Unavailable)
+        .filter(|point| point.value_status.is_complete())
         .map(|point| HistoryPoint {
             date: point.valuation_date,
             value: display_value(point.total_value_base),
@@ -164,7 +194,7 @@ fn investments_from_parts(
         .collect();
 
     Some(InvestmentsSection {
-        total: display_value(summary.total_value_base),
+        total: complete.then(|| display_value(summary.total_value_base)),
         day_change,
         day_change_percent,
         history,
@@ -172,8 +202,9 @@ fn investments_from_parts(
 }
 
 /// Shapes the Net Worth page's reads. `None` when nothing is tracked.
+/// `total` is `None` while the valuation is incomplete.
 fn net_worth_from_parts(
-    total: Decimal,
+    total: Option<Decimal>,
     has_balance: bool,
     history: Vec<HistoryPoint>,
 ) -> Option<NetWorthSection> {
@@ -184,15 +215,18 @@ fn net_worth_from_parts(
     let (change, change_percent) = match (history.first(), history.last()) {
         (Some(first), Some(last)) if history.len() >= 2 => {
             // The Net Worth page's rule: a percent needs a start of at least
-            // 1 that is positive, and an end that isn't negative.
+            // 1 that is positive, and an end that isn't negative. From ten times
+            // up the page shows a multiple, which the widget leaves out.
             let change = last.value - first.value;
-            let percent = (first.value >= 1.0 && last.value >= 0.0).then(|| change / first.value);
+            let percent = (first.value >= 1.0 && last.value >= 0.0)
+                .then(|| change / first.value)
+                .filter(|percent| percent.abs() < 10.0);
             (Some(change), percent)
         }
         _ => (None, None),
     };
     Some(NetWorthSection {
-        total: display_value(total),
+        total: total.map(display_value),
         change,
         change_percent,
         history,
@@ -244,6 +278,15 @@ fn holding_label(symbol: &str) -> String {
         Ok(option) => option.underlying,
         Err(_) => symbol.split('.').next().unwrap_or(symbol).to_string(),
     }
+}
+
+/// An Indian mutual fund's symbol is a bare scheme number, so the Dashboard
+/// shows its name instead (`getSchemeFundLabels` in `top-holdings.tsx`).
+fn is_fund_scheme(instrument: &Instrument) -> bool {
+    instrument.preferred_provider.as_deref() == Some(DATA_SOURCE_AMFI)
+        && instrument.exchange_mic.as_deref().unwrap_or("").is_empty()
+        && !instrument.symbol.is_empty()
+        && instrument.symbol.chars().all(|c| c.is_ascii_digit())
 }
 
 /// Bundled logo pack filenames for an asset, best match first.
@@ -350,7 +393,13 @@ fn holding_logo(
     holding: &Holding,
 ) -> Option<String> {
     let instrument = holding.instrument.as_ref()?;
-    if let Ok(Some(logo)) = context.asset_logo_service().get_asset_logo(&instrument.id) {
+    let custom = EntityImageKey::new(
+        EntityImageOwner::Asset,
+        &instrument.id,
+        EntityImageRole::Logo,
+    )
+    .and_then(|key| context.entity_image_service().get_image(&key));
+    if let Ok(Some(logo)) = custom {
         return Some(logo.data_base64);
     }
     let symbol = parse_occ_symbol(&instrument.symbol)
@@ -369,6 +418,8 @@ fn holding_logo(
 }
 
 async fn build_top_holdings(app_handle: &AppHandle, context: &ServiceContext) -> Vec<TopHolding> {
+    // Fails when an account's holdings are withheld, where the Dashboard hides
+    // the list too: a ranking of the rest would mislead.
     let Ok(holdings) = get_holdings_for_filter(context, AccountScope::All, false).await else {
         return Vec::new();
     };
@@ -376,14 +427,19 @@ async fn build_top_holdings(app_handle: &AppHandle, context: &ServiceContext) ->
         .into_iter()
         .filter_map(|holding| {
             let instrument = holding.instrument.as_ref()?;
+            let name = instrument
+                .name
+                .as_deref()
+                .map(str::trim)
+                .filter(|name| !name.is_empty())
+                .map(str::to_string);
+            let (symbol, name) = match name {
+                Some(name) if is_fund_scheme(instrument) => (name, None),
+                name => (holding_label(&instrument.symbol), name),
+            };
             Some(TopHolding {
-                symbol: holding_label(&instrument.symbol),
-                name: instrument
-                    .name
-                    .as_deref()
-                    .map(str::trim)
-                    .filter(|name| !name.is_empty())
-                    .map(str::to_string),
+                symbol,
+                name,
                 day_change_percent: holding.day_change_pct.map(display_value),
                 logo: holding_logo(app_handle, context, holding),
             })
@@ -394,24 +450,37 @@ async fn build_top_holdings(app_handle: &AppHandle, context: &ServiceContext) ->
 async fn build_investments(
     context: &ServiceContext,
     today: NaiveDate,
+    return_metric: &str,
 ) -> Result<Option<InvestmentsSection>, String> {
     let scope = AccountScope::All;
     let current = current_valuation_for_scope(context, &scope, false).await?;
     // The Dashboard's "1D" period: yesterday to today.
+    let day_start = today.checked_sub_days(Days::new(1)).unwrap_or(today);
     let day = performance_summary_for_scope(
         context,
         &scope,
-        today.checked_sub_days(Days::new(1)),
+        Some(day_start),
         Some(today),
         PerformanceSummaryProfile::Dashboard,
     )
     .await
     .ok();
-    let history =
-        historical_valuations_for_scope(context, &scope, Some(month_ago(today)), Some(today))
-            .await
-            .unwrap_or_default();
-    Ok(investments_from_parts(&current, day.as_ref(), &history))
+    let history = historical_valuations_for_scope(
+        context,
+        &scope,
+        AccountPurpose::Holdings,
+        Some(month_ago(today)),
+        Some(today),
+    )
+    .await
+    .unwrap_or_default();
+    Ok(investments_from_parts(
+        &current,
+        day.as_ref(),
+        day_start,
+        return_metric,
+        &history,
+    ))
 }
 
 async fn build_net_worth(
@@ -423,10 +492,18 @@ async fn build_net_worth(
         .get_net_worth(today)
         .await
         .map_err(|e| e.to_string())?;
-    let history: Vec<HistoryPoint> = service
+    let mut history = service
         .get_net_worth_history(month_ago(today), today)
         .await
-        .unwrap_or_default()
+        .unwrap_or_default();
+    // The page draws no line and no change across an incomplete day.
+    if history
+        .iter()
+        .any(|point| !point.value_status.is_complete())
+    {
+        history.clear();
+    }
+    let history: Vec<HistoryPoint> = history
         .into_iter()
         .map(|point| HistoryPoint {
             date: point.date,
@@ -434,9 +511,11 @@ async fn build_net_worth(
         })
         .collect();
     let has_balance = !current.assets.total.is_zero() || !current.liabilities.total.is_zero();
+    let complete = current.value_status.is_complete();
     Ok(net_worth_from_parts(
-        current.net_worth,
-        has_balance,
+        complete.then_some(current.net_worth),
+        // An incomplete valuation is tracked, even if its known part is zero.
+        has_balance || !complete,
         history,
     ))
 }
@@ -454,17 +533,17 @@ async fn build_spending(
     if !settings.enabled || settings.account_ids.is_empty() {
         return Ok(None);
     }
-    // The Spending tab's month: local midnight on the 1st to the month's last
-    // second, in the user's timezone.
+    // The Spending tab's "This month": local midnight on the 1st to the end of
+    // today, in the user's timezone. Later-dated entries don't count yet.
     let tz = parse_user_timezone_or_default(timezone);
     let first = today.with_day(1).unwrap_or(today);
-    let next = first.checked_add_months(Months::new(1)).unwrap_or(first);
+    let tomorrow = today.succ_opt().unwrap_or(today);
     let local = |date: NaiveDate| {
         tz.from_local_datetime(&date.and_time(NaiveTime::MIN))
             .earliest()
             .map(|at| at.with_timezone(&Utc))
     };
-    let (Some(start), Some(end)) = (local(first), local(next)) else {
+    let (Some(start), Some(end)) = (local(first), local(tomorrow)) else {
         return Ok(None);
     };
     let end = end - chrono::Duration::milliseconds(1);
@@ -498,9 +577,16 @@ async fn build_snapshot(
     }
     let timezone = context.get_timezone();
     let today = user_today(parse_user_timezone_or_default(&timezone));
+    let settings = context
+        .settings_service()
+        .get_settings()
+        .map_err(|e| e.to_string())?;
 
     // One section failing leaves the others showing.
-    let investments = build_investments(context, today).await.ok().flatten();
+    let investments = build_investments(context, today, &settings.default_return_metric)
+        .await
+        .ok()
+        .flatten();
     let net_worth = build_net_worth(context, today).await.ok().flatten();
     let spending = build_spending(context, today, &timezone)
         .await
@@ -514,16 +600,10 @@ async fn build_snapshot(
     } else {
         Vec::new()
     };
-    let gain_colors = context
-        .settings_service()
-        .get_settings()
-        .map(|settings| settings.gain_colors)
-        .unwrap_or_default();
-
     Ok(Some(WidgetSnapshot {
         version: SNAPSHOT_VERSION,
         currency,
-        gain_colors,
+        gain_colors: settings.gain_colors,
         as_of: Utc::now(),
         investments,
         net_worth,
@@ -554,7 +634,7 @@ fn forget_published() {
 /// Rebuilds the snapshot and hands it to the widget. Never fails the caller:
 /// the widget is a convenience, and the portfolio update has already finished.
 pub async fn publish(app_handle: &AppHandle, context: &ServiceContext) {
-    if !cfg!(any(target_os = "ios", target_os = "macos")) {
+    if !platform::available() {
         return;
     }
     let _publishing = PUBLISHING.lock().await;
@@ -591,7 +671,7 @@ pub async fn publish(app_handle: &AppHandle, context: &ServiceContext) {
 
 /// Removes the snapshot, so a locked or deleted profile shows nothing.
 pub fn clear() {
-    if !cfg!(any(target_os = "ios", target_os = "macos")) || !mark_published("") {
+    if !platform::available() || !mark_published("") {
         return;
     }
     if !platform::clear() {
@@ -600,16 +680,24 @@ pub fn clear() {
     }
 }
 
-/// The Swift side is `widget-bridge/Sources/WidgetBridge/WidgetSnapshotBridge.swift`:
-/// compiled into the iOS app target, and linked into the macOS app by swift-rs.
+/// The Swift side is `widget-bridge/WidgetSnapshotBridge.swift`: compiled into
+/// the iOS app target, and into the macOS app by `build.rs`.
 #[cfg(any(target_os = "ios", target_os = "macos"))]
 #[allow(unsafe_code, reason = "the widget bridge is a C ABI exported by Swift")]
 mod platform {
     use std::ffi::{c_char, CString};
 
     extern "C" {
+        fn wf_widget_available() -> i32;
         fn wf_widget_write_snapshot(json: *const c_char) -> i32;
         fn wf_widget_clear_snapshot() -> i32;
+    }
+
+    /// False in builds that aren't signed for the widgets' shared folder, such
+    /// as macOS development builds.
+    pub fn available() -> bool {
+        // SAFETY: takes no arguments and only reads the app's own signature.
+        unsafe { wf_widget_available() != 0 }
     }
 
     pub fn write(json: &str) -> bool {
@@ -629,6 +717,10 @@ mod platform {
 
 #[cfg(not(any(target_os = "ios", target_os = "macos")))]
 mod platform {
+    pub fn available() -> bool {
+        false
+    }
+
     pub fn write(_json: &str) -> bool {
         true
     }
@@ -643,7 +735,7 @@ mod tests {
     use super::*;
     use wealthfolio_core::{
         performance::PerformanceSummary,
-        valuation::{CurrentValuationResponse, CurrentValuationSummary},
+        valuation::{CurrentValuationSummary, ValuationStatus},
     };
 
     fn d(value: &str) -> Decimal {
@@ -673,6 +765,8 @@ mod tests {
                 source_data_as_of: None,
                 calculated_at: calculated_at(),
                 warnings: Vec::new(),
+                value_status: ValuationStatus::Complete,
+                missing_fx: Vec::new(),
             },
             accounts: Vec::new(),
         }
@@ -692,11 +786,10 @@ mod tests {
         );
         result.summary = PerformanceSummary {
             amount,
-            percent,
             amount_status: status,
-            percent_status: status,
             ..PerformanceSummary::default()
         };
+        result.returns.money_weighted.period = percent;
         result
     }
 
@@ -727,6 +820,7 @@ mod tests {
             value_status: status,
             basis_status: Default::default(),
             calculated_at: calculated_at(),
+            account_performance: None,
         }
     }
 
@@ -737,32 +831,73 @@ mod tests {
         }
     }
 
+    fn investments(
+        current: &CurrentValuationResponse,
+        day: Option<&PerformanceResult>,
+        history: &[DailyAccountValuation],
+    ) -> Option<InvestmentsSection> {
+        investments_from_parts(current, day, date("2026-11-10"), "irr", history)
+    }
+
     #[test]
     fn no_accounts_means_no_investments() {
-        assert_eq!(
-            investments_from_parts(&current(Decimal::ZERO, 0), None, &[]),
-            None
-        );
+        assert_eq!(investments(&current(Decimal::ZERO, 0), None, &[]), None);
+    }
+
+    #[test]
+    fn an_incomplete_valuation_has_no_total_or_change() {
+        let mut partial = current(d("1250.50"), 2);
+        partial.summary.value_status = ValuationStatus::PartialUnpriced;
+        let day = day(Some(d("12.5")), Some(d("0.01")), true);
+        let section = investments(&partial, Some(&day), &[]).unwrap();
+        assert_eq!(section.total, None);
+        assert_eq!(section.day_change, None);
+        assert_eq!(section.day_change_percent, None);
+    }
+
+    #[test]
+    fn an_incomplete_day_hides_only_a_change_that_covers_it() {
+        let day = day(Some(d("12.5")), Some(d("0.01")), true);
+        let on = |on: &str| [valuation(on, d("100"), ValuationStatus::PartialUnpriced)];
+        let current = current(d("1250.50"), 2);
+        let yesterday = investments(&current, Some(&day), &on("2026-11-10")).unwrap();
+        assert_eq!(yesterday.total, Some(1250.5));
+        assert_eq!(yesterday.day_change, None);
+        let earlier = investments(&current, Some(&day), &on("2026-11-02")).unwrap();
+        assert_eq!(earlier.day_change, Some(12.5));
+    }
+
+    #[test]
+    fn the_percent_follows_the_chosen_return_method() {
+        let mut result = day(None, None, true);
+        result.returns.twr.period = Some(d("0.01"));
+        result.returns.money_weighted.period = Some(d("0.02"));
+        assert_eq!(presented_return(&result, "twr"), Some(d("0.01")));
+        assert_eq!(presented_return(&result, "irr"), Some(d("0.02")));
+        result.returns.money_weighted.period = None;
+        assert_eq!(presented_return(&result, "irr"), Some(d("0.01")));
+        result.returns.return_on_cost.period = Some(d("0.03"));
+        assert_eq!(presented_return(&result, "irr"), Some(d("0.03")));
     }
 
     #[test]
     fn investments_carry_the_dashboard_total_and_complete_day_change() {
-        let section = investments_from_parts(
+        let section = investments(
             &current(d("1250.50"), 2),
             Some(&day(Some(d("12.5")), Some(d("0.01")), true)),
             &[],
         )
         .unwrap();
-        assert_eq!(section.total, 1250.5);
+        assert_eq!(section.total, Some(1250.5));
         assert_eq!(section.day_change, Some(12.5));
         assert_eq!(section.day_change_percent, Some(0.01));
     }
 
     #[test]
     fn investments_drop_an_incomplete_day_change() {
-        let section = investments_from_parts(
+        let section = investments(
             &current(d("10"), 1),
-            Some(&day(Some(d("1")), Some(d("0.1")), false)),
+            Some(&day(Some(d("1")), None, false)),
             &[],
         )
         .unwrap();
@@ -775,9 +910,9 @@ mod tests {
         let history = [
             valuation("2026-11-09", d("100"), ValuationStatus::Complete),
             valuation("2026-11-10", d("0"), ValuationStatus::Unavailable),
-            valuation("2026-11-11", d("105"), ValuationStatus::PartialUnpriced),
+            valuation("2026-11-11", d("105"), ValuationStatus::Complete),
         ];
-        let section = investments_from_parts(&current(d("105"), 1), None, &history).unwrap();
+        let section = investments(&current(d("105"), 1), None, &history).unwrap();
         let dates: Vec<String> = section.history.iter().map(|p| p.date.to_string()).collect();
         assert_eq!(dates, ["2026-11-09", "2026-11-11"]);
     }
@@ -785,12 +920,12 @@ mod tests {
     #[test]
     fn net_worth_change_runs_first_to_last_point() {
         let section = net_worth_from_parts(
-            d("1200"),
+            Some(d("1200")),
             true,
             vec![point("2026-10-13", 1000.0), point("2026-11-11", 1200.0)],
         )
         .unwrap();
-        assert_eq!(section.total, 1200.0);
+        assert_eq!(section.total, Some(1200.0));
         assert_eq!(section.change, Some(200.0));
         assert_eq!(section.change_percent, Some(0.2));
     }
@@ -798,7 +933,7 @@ mod tests {
     #[test]
     fn net_worth_percent_needs_a_positive_start() {
         let section = net_worth_from_parts(
-            d("50"),
+            Some(d("50")),
             true,
             vec![point("2026-10-13", -100.0), point("2026-11-11", 50.0)],
         )
@@ -808,21 +943,36 @@ mod tests {
     }
 
     #[test]
+    fn net_worth_leaves_out_a_percent_the_page_shows_as_a_multiple() {
+        let section = net_worth_from_parts(
+            Some(d("60000")),
+            true,
+            vec![point("2026-10-13", 500.0), point("2026-11-11", 60000.0)],
+        )
+        .unwrap();
+        assert_eq!(section.change, Some(59500.0));
+        assert_eq!(section.change_percent, None);
+    }
+
+    #[test]
     fn net_worth_is_absent_when_nothing_is_tracked() {
-        assert_eq!(net_worth_from_parts(Decimal::ZERO, false, Vec::new()), None);
+        assert_eq!(
+            net_worth_from_parts(Some(Decimal::ZERO), false, Vec::new()),
+            None
+        );
         let flat = vec![point("2026-10-13", 0.0), point("2026-11-11", 0.0)];
-        assert_eq!(net_worth_from_parts(Decimal::ZERO, false, flat), None);
+        assert_eq!(net_worth_from_parts(Some(Decimal::ZERO), false, flat), None);
     }
 
     #[test]
     fn a_profile_emptied_this_month_shows_zero_and_the_drop() {
         let section = net_worth_from_parts(
-            Decimal::ZERO,
+            Some(Decimal::ZERO),
             false,
             vec![point("2026-10-13", 1000.0), point("2026-11-11", 0.0)],
         )
         .unwrap();
-        assert_eq!(section.total, 0.0);
+        assert_eq!(section.total, Some(0.0));
         assert_eq!(section.change, Some(-1000.0));
         assert_eq!(section.change_percent, Some(-1.0));
     }
@@ -859,7 +1009,7 @@ mod tests {
             currency: "CAD".into(),
             gain_colors: "green-up".into(),
             as_of: calculated_at(),
-            investments: investments_from_parts(&current(d("5"), 1), None, &[]),
+            investments: investments(&current(d("5"), 1), None, &[]),
             net_worth: None,
             spending: Some(spending_from_parts(0.0, &[], date("2026-02-01"))),
             top_holdings: vec![TopHolding {
@@ -923,6 +1073,15 @@ mod tests {
         assert_eq!(holding_label("SHOP.TO"), "SHOP");
         assert_eq!(holding_label("AAPL"), "AAPL");
         assert_eq!(holding_label("AAPL250321C00150000"), "AAPL");
+    }
+
+    /// The App Store expects the iOS widget to carry its app's version, which
+    /// release bumps would otherwise miss. (The macOS build reads it.)
+    #[test]
+    fn the_ios_widget_version_follows_the_app() {
+        let plist = include_str!("../gen/apple/WealthfolioWidget/Info.plist");
+        let version = concat!("<string>", env!("CARGO_PKG_VERSION"), "</string>");
+        assert!(plist.contains(version), "set the widget to {version}");
     }
 
     #[test]

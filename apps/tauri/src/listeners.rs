@@ -102,6 +102,11 @@ impl PortfolioTasks {
             return false;
         };
         while refreshes.try_join_next().is_some() {}
+        // One running and one waiting is enough: the waiting one reads
+        // everything saved up to its start.
+        if refreshes.len() >= 2 {
+            return false;
+        }
         refreshes.spawn_on(task, tauri::async_runtime::handle().inner());
         true
     }
@@ -336,6 +341,8 @@ mod tests {
     async fn a_pending_widget_refresh_never_holds_back_a_resume() {
         let tasks = PortfolioTasks::new();
         assert!(tasks.spawn_widget_refresh(std::future::pending()));
+        assert!(tasks.spawn_widget_refresh(std::future::pending()));
+        assert!(!tasks.spawn_widget_refresh(std::future::pending()));
         assert!(tasks.spawn(true, async { true }));
         tasks.stop().await;
         // Stopping joins refreshes too, and turns later ones away.

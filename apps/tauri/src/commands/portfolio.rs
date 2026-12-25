@@ -924,9 +924,6 @@ pub async fn get_realized_sales(
         .map_err(|e| e.to_string())
 }
 
-/// Calculates performance summary for a given item (account or symbol) over a given date range.
-/// return performance metrics for the item.
-/// tracking_mode: Optional tracking mode for the account ("HOLDINGS" or "TRANSACTIONS")
 /// The performance summary of an account scope, as the Dashboard reads its period gain.
 pub(crate) async fn performance_summary_for_scope(
     context: &ServiceContext,
@@ -998,6 +995,9 @@ pub(crate) async fn performance_summary_for_scope(
     Ok(result)
 }
 
+/// Calculates performance summary for a given item (account or symbol) over a given date range.
+/// return performance metrics for the item.
+/// tracking_mode: Optional tracking mode for the account ("HOLDINGS" or "TRANSACTIONS")
 #[tauri::command]
 #[allow(clippy::too_many_arguments)]
 pub async fn calculate_performance_summary(

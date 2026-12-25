@@ -1,4 +1,8 @@
-use std::{env, fs, path::PathBuf};
+use std::{
+    env, fs,
+    path::PathBuf,
+    process::{Command, Stdio},
+};
 
 fn read_connect_api_url_from_dotenv() -> Option<String> {
     let manifest_dir = env::var("CARGO_MANIFEST_DIR").ok()?;
@@ -75,6 +79,62 @@ fn read_env_value_from_dotenv(key: &str) -> Option<String> {
     None
 }
 
+/// The macOS app has no Xcode target, so compile the widgets' Swift bridge here
+/// and link it in, for the architecture being built.
+fn link_macos_widget_bridge() {
+    const SOURCE: &str = "widget-bridge/WidgetSnapshotBridge.swift";
+    println!("cargo:rerun-if-changed={SOURCE}");
+
+    let xcrun = |args: &[&str]| {
+        let output = Command::new("xcrun")
+            .args(args)
+            .stderr(Stdio::inherit())
+            .output()
+            .expect("the macOS app needs Xcode or its command line tools");
+        assert!(output.status.success(), "xcrun {args:?} failed");
+        String::from_utf8_lossy(&output.stdout).trim().to_string()
+    };
+    let sdk = xcrun(&["--sdk", "macosx", "--show-sdk-path"]);
+    let swiftc = PathBuf::from(xcrun(&["--sdk", "macosx", "--find", "swiftc"]));
+    let out_dir = env::var("OUT_DIR").expect("Cargo sets OUT_DIR");
+    let arch = match env::var("CARGO_CFG_TARGET_ARCH").as_deref() {
+        Ok("aarch64") => "arm64",
+        _ => "x86_64",
+    };
+    // macOS 12 is the app's minimum (tauri.conf.json).
+    let target = format!("{arch}-apple-macosx12.0");
+    let library = format!("{out_dir}/libwidget_bridge.a");
+    xcrun(&[
+        "--sdk",
+        "macosx",
+        "swiftc",
+        "-emit-library",
+        "-static",
+        "-parse-as-library",
+        "-O",
+        "-module-name",
+        "WidgetBridge",
+        "-target",
+        &target,
+        "-sdk",
+        &sdk,
+        SOURCE,
+        "-o",
+        &library,
+    ]);
+
+    println!("cargo:rustc-link-search=native={out_dir}");
+    println!("cargo:rustc-link-lib=static=widget_bridge");
+    // The Swift runtime, and its support libraries for older macOS versions.
+    println!("cargo:rustc-link-search=native={sdk}/usr/lib/swift");
+    if let Some(toolchain) = swiftc.parent().and_then(|bin| bin.parent()) {
+        println!(
+            "cargo:rustc-link-search=native={}",
+            toolchain.join("lib/swift/macosx").display()
+        );
+    }
+}
+
 fn main() {
     println!("cargo:rerun-if-env-changed=CONNECT_API_URL");
     println!("cargo:rerun-if-env-changed=CONNECT_AUTH_URL");
@@ -118,23 +178,17 @@ fn main() {
         // The widget bridge (src/widget.rs) calls Swift functions that live in
         // the app target. The app links the staticlib, where Swift provides
         // them; the cdylib is never shipped, so let its link leave them open.
-        for symbol in ["_wf_widget_write_snapshot", "_wf_widget_clear_snapshot"] {
+        for symbol in [
+            "_wf_widget_available",
+            "_wf_widget_write_snapshot",
+            "_wf_widget_clear_snapshot",
+        ] {
             println!("cargo:rustc-cdylib-link-arg=-Wl,-U,{symbol}");
         }
     }
 
-    // `cfg` here is the build machine (swift-rs is a Mac-only build
-    // dependency); the target check picks the macOS app out of the iOS and
-    // Android builds a Mac also runs.
-    #[cfg(target_os = "macos")]
     if env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("macos") {
-        // The macOS app has no Xcode target, so the same Swift bridge comes in
-        // as a package (widget-bridge/). macOS 12 is the app's minimum.
-        println!("cargo:rerun-if-changed=widget-bridge/Package.swift");
-        println!("cargo:rerun-if-changed=widget-bridge/Sources");
-        swift_rs::SwiftLinker::new("12.0")
-            .with_package("WidgetBridge", "widget-bridge")
-            .link();
+        link_macos_widget_bridge();
     }
 
     if env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows")

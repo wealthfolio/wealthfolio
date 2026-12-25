@@ -36,14 +36,16 @@ struct Snapshot: Decodable {
   }
 
   struct Investments: Decodable {
-    let total: Double
+    /// Nil while a price or exchange rate is missing.
+    let total: Double?
     let dayChange: Double?
     let dayChangePercent: Double?
     let history: [Point]
   }
 
   struct NetWorth: Decodable {
-    let total: Double
+    /// Nil while a price or exchange rate is missing.
+    let total: Double?
     let change: Double?
     let changePercent: Double?
     let history: [Point]
@@ -211,13 +213,14 @@ private struct SignColors {
 
 // MARK: - Formatting
 
-private func money(_ value: Double, _ currency: String, fraction: Int = 2) -> String {
-  value.formatted(.currency(code: currency).precision(.fractionLength(fraction)))
+/// With the currency's own decimals, as the app shows them, unless `fraction` is given.
+private func money(_ value: Double, _ currency: String, fraction: Int? = nil) -> String {
+  let style = FloatingPointFormatStyle<Double>.Currency(code: currency)
+  return value.formatted(fraction.map { style.precision(.fractionLength($0)) } ?? style)
 }
 
 private func signedMoney(_ value: Double, _ currency: String) -> String {
-  value.formatted(
-    .currency(code: currency).precision(.fractionLength(0...2)).sign(strategy: .always()))
+  value.formatted(.currency(code: currency).sign(strategy: .always()))
 }
 
 private func signedPercent(_ value: Double) -> String {
@@ -306,15 +309,18 @@ private struct SectionLabel: View {
 }
 
 /// A balance with its cents in the secondary colour, as in the app's header.
+/// An amount, or the app's "N/A" when it can't be worked out.
 private struct Amount: View {
-  let value: Double
+  let value: Double?
   let currency: String
   let show: Bool
   var size: CGFloat = 24
 
   var body: some View {
     Group {
-      if show {
+      if value == nil {
+        Text("N/A").foregroundStyle(Palette.muted)
+      } else if show, let value {
         let text = money(value, currency)
         let separator = Locale.current.decimalSeparator ?? "."
         if let range = text.range(of: separator, options: .backwards) {
@@ -497,7 +503,7 @@ private struct Footer: View {
 
 private struct Rectangular: View {
   let label: LocalizedStringKey
-  let value: Double
+  let value: Double?
   let currency: String
   let show: Bool
   let detail: String?
@@ -506,12 +512,18 @@ private struct Rectangular: View {
     VStack(alignment: .leading, spacing: 0) {
       Text(label).font(.system(size: 11, weight: .semibold)).textCase(.uppercase)
         .widgetAccentable()
-      Text(show ? money(value, currency, fraction: 0) : hiddenAmount)
-        .font(.system(size: 17, weight: .semibold))
-        .monospacedDigit()
-        .lineLimit(1)
-        .minimumScaleFactor(0.6)
-        .privacySensitive()
+      Group {
+        if let value {
+          Text(show ? money(value, currency, fraction: 0) : hiddenAmount)
+        } else {
+          Text("N/A")
+        }
+      }
+      .font(.system(size: 17, weight: .semibold))
+      .monospacedDigit()
+      .lineLimit(1)
+      .minimumScaleFactor(0.6)
+      .privacySensitive()
       if let detail {
         Text(detail).font(.system(size: 12, weight: .medium)).monospacedDigit()
       }
@@ -525,7 +537,7 @@ private struct Rectangular: View {
 private struct TrendContent {
   let label: LocalizedStringKey
   let period: LocalizedStringKey
-  let total: Double
+  let total: Double?
   let change: Double?
   let percent: Double?
   let history: [Snapshot.Point]
@@ -559,13 +571,15 @@ private struct TrendView: View {
         }
         .padding(.top, 6)
         HStack(spacing: 6) {
-          Change(
-            amount: content.change, percent: content.percent, currency: snapshot.currency,
-            show: entry.showAmounts, colors: colors)
-          Text(content.period)
-            .font(.system(size: 12))
-            .foregroundStyle(Palette.muted)
-            .lineLimit(1)
+          if content.change != nil || content.percent != nil {
+            Change(
+              amount: content.change, percent: content.percent, currency: snapshot.currency,
+              show: entry.showAmounts, colors: colors)
+            Text(content.period)
+              .font(.system(size: 12))
+              .foregroundStyle(Palette.muted)
+              .lineLimit(1)
+          }
         }
         .padding(.top, 2)
         Spacer(minLength: 4)

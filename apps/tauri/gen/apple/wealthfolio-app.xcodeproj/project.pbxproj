@@ -9,7 +9,7 @@
 /* Begin PBXBuildFile section */
 		14402780B74F35B7053DB363 /* LaunchScreen.storyboard in Resources */ = {isa = PBXBuildFile; fileRef = 9FE2BEDCC259D9EB1FC5F8B4 /* LaunchScreen.storyboard */; };
 		1D6DACE320B534706889229C /* AppIcon.icon in Resources */ = {isa = PBXBuildFile; fileRef = C5C46351FDB34AE99C3679AB /* AppIcon.icon */; };
-		2FB08C9D28D225AA5BBC9A5E /* WidgetSnapshotBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = 086011122CA22B98910E5E8D /* WidgetSnapshotBridge.swift */; };
+		204990A55F4534C754E0FC61 /* WidgetSnapshotBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = F501714905D8A251FD143C45 /* WidgetSnapshotBridge.swift */; };
 		35474C70695C2E7E936F4246 /* MetalKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = AFC7346F7035420DB11DE772 /* MetalKit.framework */; };
 		41898C46534400F9EDFEA54B /* Security.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 8E0C8F9840DC77C88F80537F /* Security.framework */; };
 		47DCCEA1C5515065CCBE176A /* WebKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = C30694E2825F5DDFFAC79D38 /* WebKit.framework */; };
@@ -57,7 +57,6 @@
 		053DCA4A499036C3B5E49505 /* wealthfolio-app_iOS.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; name = "wealthfolio-app_iOS.app"; path = Wealthfolio.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		065A739A84F1CD4D2E49AFD3 /* lib.rs */ = {isa = PBXFileReference; path = lib.rs; sourceTree = "<group>"; };
 		07CB9DEAA7F957332ABCD395 /* providers_settings.rs */ = {isa = PBXFileReference; path = providers_settings.rs; sourceTree = "<group>"; };
-		086011122CA22B98910E5E8D /* WidgetSnapshotBridge.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WidgetSnapshotBridge.swift; sourceTree = "<group>"; };
 		08D57B3EDF6DF4B78A16C449 /* limits.rs */ = {isa = PBXFileReference; path = limits.rs; sourceTree = "<group>"; };
 		096120BD232DE56285DA42E1 /* lockfile.rs */ = {isa = PBXFileReference; path = lockfile.rs; sourceTree = "<group>"; };
 		09977832959AA8303D91E5AE /* assets */ = {isa = PBXFileReference; lastKnownFileType = folder; path = assets; sourceTree = SOURCE_ROOT; };
@@ -147,6 +146,7 @@
 		EDEEE0001626CB96030EFF8B /* WealthfolioWidget.appex */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = "wrapper.app-extension"; path = WealthfolioWidget.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		F19D13CA6DC2B579249721F2 /* bindings.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = bindings.h; sourceTree = "<group>"; };
 		F4D38C4D453177A0CD5E98D9 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
+		F501714905D8A251FD143C45 /* WidgetSnapshotBridge.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WidgetSnapshotBridge.swift; sourceTree = "<group>"; };
 		F78C9F28C93DBD86DA139B8A /* wealthfolio_connect.rs */ = {isa = PBXFileReference; path = wealthfolio_connect.rs; sourceTree = "<group>"; };
 		FBB7D0A948D1A3473181C27F /* main.rs */ = {isa = PBXFileReference; path = main.rs; sourceTree = "<group>"; };
 		FBD4DFEFB9F8DD68984795E0 /* menu.rs */ = {isa = PBXFileReference; path = menu.rs; sourceTree = "<group>"; };
@@ -181,6 +181,15 @@
 				EDEEE0001626CB96030EFF8B /* WealthfolioWidget.appex */,
 			);
 			name = Products;
+			sourceTree = "<group>";
+		};
+		07476EEA08D10B68FD5A3CEB /* widget-bridge */ = {
+			isa = PBXGroup;
+			children = (
+				F501714905D8A251FD143C45 /* WidgetSnapshotBridge.swift */,
+			);
+			name = "widget-bridge";
+			path = "../../widget-bridge";
 			sourceTree = "<group>";
 		};
 		4E2461CDABA92AA50518BC8E /* bindings */ = {
@@ -273,7 +282,7 @@
 				CD445CCE0070C491906BC82E /* src */,
 				8ED0337378087918CD725562 /* wealthfolio-app_iOS */,
 				5B57AE2AFD83E1FC702BEF25 /* WealthfolioWidget */,
-				D10DD277C3E1C35674EE3059 /* WidgetBridge */,
+				07476EEA08D10B68FD5A3CEB /* widget-bridge */,
 				9C3FA7595796B9D7249E62F2 /* Frameworks */,
 				03C7D315EBF6F91E47A9AC32 /* Products */,
 			);
@@ -353,15 +362,6 @@
 			);
 			name = src;
 			path = ../../src;
-			sourceTree = "<group>";
-		};
-		D10DD277C3E1C35674EE3059 /* WidgetBridge */ = {
-			isa = PBXGroup;
-			children = (
-				086011122CA22B98910E5E8D /* WidgetSnapshotBridge.swift */,
-			);
-			name = WidgetBridge;
-			path = "../../widget-bridge/Sources/WidgetBridge";
 			sourceTree = "<group>";
 		};
 		DFADFC4DEF735CA7F8B1BC88 /* commands */ = {
@@ -567,7 +567,7 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
-				2FB08C9D28D225AA5BBC9A5E /* WidgetSnapshotBridge.swift in Sources */,
+				204990A55F4534C754E0FC61 /* WidgetSnapshotBridge.swift in Sources */,
 				509DA50038B1C6CE9B547344 /* main.mm in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;

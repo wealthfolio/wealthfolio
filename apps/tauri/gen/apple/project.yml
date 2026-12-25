@@ -31,7 +31,7 @@ targets:
     sources:
       - path: Sources
       # The widgets' snapshot bridge, shared with the macOS app.
-      - path: ../../widget-bridge/Sources/WidgetBridge
+      - path: ../../widget-bridge
       - path: Assets.xcassets
       - path: AppIcon.icon
       - path: wealthfolio-app_iOS
