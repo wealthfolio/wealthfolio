@@ -189,6 +189,9 @@ impl IncomeServiceTrait for IncomeStub {
 #[tokio::test]
 async fn income_gives_the_model_the_summary_figures() {
     let mut env = MockEnvironment::new();
+    env.account_service = Arc::new(MockAccountService {
+        accounts: vec![account()],
+    });
     env.income_service = Arc::new(IncomeStub);
     let env = Arc::new(env);
     let output = model_sees(GetIncome, env.clone(), json!({"period": "ytd"}))
