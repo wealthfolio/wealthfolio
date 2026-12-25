@@ -509,27 +509,29 @@ describe("useActivityMutations", () => {
     );
   });
 
-  it("deposits the converted amount in the account currency for a buy with an FX rate", async () => {
-    adapterMocks.createActivity.mockResolvedValueOnce({
-      ...savedBuy,
-      amount: "100.01",
-      fxRate: "1.35",
-    });
-    const { result } = renderHook(() => useActivityMutations(), { wrapper: createWrapper() });
+  it.each([
+    ["100.01", "1.35", "135.0135"],
+    ["1.00000001", "1.35", "1.3500000135"],
+    ["999999999.99999999", "1.37", "1369999999.9999999863"],
+  ])(
+    "deposits %s at rate %s unrounded in the account currency",
+    async (amount, fxRate, deposited) => {
+      adapterMocks.createActivity.mockResolvedValueOnce({ ...savedBuy, amount, fxRate });
+      const { result } = renderHook(() => useActivityMutations(), { wrapper: createWrapper() });
 
-    await act(async () => {
-      await result.current.addActivityMutation.mutateAsync({
-        ...fundedBuy,
-        fxRate: 1.35,
-        accountCurrency: "CAD",
-      } as never);
-    });
+      await act(async () => {
+        await result.current.addActivityMutation.mutateAsync({
+          ...fundedBuy,
+          accountCurrency: "CAD",
+        } as never);
+      });
 
-    expect(adapterMocks.createActivity).toHaveBeenNthCalledWith(
-      2,
-      expect.objectContaining({ amount: "135.0135", currency: "CAD", fxRate: undefined }),
-    );
-  });
+      expect(adapterMocks.createActivity).toHaveBeenNthCalledWith(
+        2,
+        expect.objectContaining({ amount: deposited, currency: "CAD", fxRate: undefined }),
+      );
+    },
+  );
 
   it("keeps the saved buy when its deposit fails", async () => {
     adapterMocks.createActivity

@@ -207,14 +207,14 @@ export function useActivityMutations(
         // Saved after the buy to deposit exactly what the backend priced it at.
         try {
           // A buy with an FX rate takes its cash from the account currency.
-          const fxRate = Number(buy.fxRate);
-          const converted = fxRate > 0 && !!accountCurrency && buy.currency !== accountCurrency;
+          const converted =
+            Number(buy.fxRate) > 0 && !!accountCurrency && buy.currency !== accountCurrency;
           await createActivity({
             accountId: buy.accountId,
             activityType: ActivityType.DEPOSIT,
             activityDate: createPayload.activityDate,
             amount: converted
-              ? toDecimalPayload(calculateConvertedAmount(Number(buy.amount), fxRate))
+              ? calculateConvertedAmount(String(buy.amount), String(buy.fxRate))
               : buy.amount,
             currency: converted ? accountCurrency : buy.currency,
             fxRate: converted ? undefined : createPayload.fxRate,
