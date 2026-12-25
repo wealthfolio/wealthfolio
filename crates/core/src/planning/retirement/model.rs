@@ -195,6 +195,7 @@ mod tests {
             label: "State pension".into(),
             stream_type: StreamKind::DefinedBenefit,
             start_age: 67,
+            end_age: None,
             adjust_for_inflation: true,
             annual_growth_rate: None,
             monthly_amount: Some(1_200.0),
@@ -308,6 +309,9 @@ pub struct RetirementIncomeStream {
     pub label: String,
     pub stream_type: StreamKind,
     pub start_age: u32,
+    /// The first age ordinary income no longer pays. Absent means it pays through
+    /// the plan's last age. A fund stops by its own payout rules instead.
+    pub end_age: Option<u32>,
     pub adjust_for_inflation: bool,
     pub annual_growth_rate: Option<f64>,
     /// Net monthly payout in today's money. Tax on portfolio withdrawals is modeled separately.
@@ -328,6 +332,13 @@ pub struct RetirementIncomeStream {
 }
 
 impl RetirementIncomeStream {
+    /// Whether the stream pays at `age`.
+    pub fn pays_at(&self, age: u32) -> bool {
+        age >= self.start_age
+            && (self.stream_type == StreamKind::DefinedContribution
+                || self.end_age.is_none_or(|end| age < end))
+    }
+
     /// A fund that keeps its balance through the payout phase, and can therefore
     /// run out. Only a defined-contribution stream has a balance to draw against.
     pub fn is_drawdown(&self) -> bool {

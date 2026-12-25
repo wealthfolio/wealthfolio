@@ -356,7 +356,7 @@ pub(crate) fn plan_income_at_age_with_drawdown(
 ) -> f64 {
     streams
         .iter()
-        .filter(|s| age >= s.start_age)
+        .filter(|s| s.pays_at(age))
         .map(|s| {
             stream_income_at_age(
                 s,
@@ -407,7 +407,7 @@ pub(crate) fn plan_income_by_stream_at_retirement(
     );
     plan.income_streams
         .iter()
-        .filter(|s| retirement_age >= s.start_age)
+        .filter(|s| s.pays_at(retirement_age))
         .map(|s| {
             let annual_income = stream_income_at_age(
                 s,
@@ -1374,6 +1374,7 @@ mod tests {
             label: "Pension".into(),
             stream_type: StreamKind::DefinedBenefit,
             start_age: 60,
+            end_age: None,
             adjust_for_inflation: false,
             annual_growth_rate: None,
             monthly_amount: Some(1_200.0),
@@ -1402,6 +1403,7 @@ mod tests {
             label: "DC Fund".into(),
             stream_type: StreamKind::DefinedContribution,
             start_age: 65,
+            end_age: None,
             adjust_for_inflation: false,
             annual_growth_rate: None,
             monthly_amount: None,
@@ -1435,6 +1437,7 @@ mod tests {
             label: "RRSP".into(),
             stream_type: StreamKind::DefinedContribution,
             start_age: 65,
+            end_age: None,
             adjust_for_inflation: false,
             annual_growth_rate: None,
             monthly_amount: None,
@@ -1460,6 +1463,7 @@ mod tests {
             label: "RRSP".into(),
             stream_type: StreamKind::DefinedContribution,
             start_age: 65,
+            end_age: None,
             adjust_for_inflation: false,
             annual_growth_rate: None,
             monthly_amount: None,
@@ -1487,6 +1491,7 @@ mod tests {
             label: "RRSP".into(),
             stream_type: StreamKind::DefinedContribution,
             start_age: 65,
+            end_age: None,
             adjust_for_inflation: false,
             annual_growth_rate: None,
             monthly_amount: None,
@@ -1514,6 +1519,7 @@ mod tests {
             label: "Active RRIF".into(),
             stream_type: StreamKind::DefinedContribution,
             start_age: 60,
+            end_age: None,
             adjust_for_inflation: false,
             annual_growth_rate: None,
             monthly_amount: None,
@@ -1541,6 +1547,7 @@ mod tests {
             label: "Active RRIF".into(),
             stream_type: StreamKind::DefinedContribution,
             start_age: 60,
+            end_age: None,
             adjust_for_inflation: false,
             annual_growth_rate: None,
             monthly_amount: Some(1_250.0),
@@ -1570,6 +1577,7 @@ mod tests {
             label: "RRSP".into(),
             stream_type: StreamKind::DefinedContribution,
             start_age: 65,
+            end_age: None,
             adjust_for_inflation: false,
             annual_growth_rate: None,
             monthly_amount: None,
@@ -1631,6 +1639,7 @@ mod tests {
             label: "RRSP".into(),
             stream_type: StreamKind::DefinedContribution,
             start_age: 65,
+            end_age: None,
             adjust_for_inflation: indexed,
             annual_growth_rate: None,
             monthly_amount: None,
@@ -1913,6 +1922,7 @@ mod tests {
             label: "RRSP".into(),
             stream_type: StreamKind::DefinedContribution,
             start_age: 65,
+            end_age: None,
             adjust_for_inflation: false,
             annual_growth_rate: None,
             monthly_amount: None,
@@ -2019,6 +2029,7 @@ mod tests {
             label: "RRSP".into(),
             stream_type: StreamKind::DefinedContribution,
             start_age: 65,
+            end_age: None,
             adjust_for_inflation: false,
             annual_growth_rate: None,
             monthly_amount: None,
@@ -2056,6 +2067,7 @@ mod tests {
             label: "RRSP".into(),
             stream_type: StreamKind::DefinedContribution,
             start_age: 65,
+            end_age: None,
             adjust_for_inflation: false,
             annual_growth_rate: None,
             monthly_amount: None,
@@ -2114,6 +2126,7 @@ mod tests {
             label: "Late Pension".into(),
             stream_type: StreamKind::DefinedBenefit,
             start_age: 60,
+            end_age: None,
             adjust_for_inflation: false,
             annual_growth_rate: None,
             monthly_amount: Some(2_000.0),
@@ -2313,6 +2326,7 @@ mod tests {
             stream_type: StreamKind::DefinedBenefit,
             monthly_amount: Some(1500.0),
             start_age: 67,
+            end_age: None,
             adjust_for_inflation: true,
             annual_growth_rate: None,
             linked_account_id: None,
