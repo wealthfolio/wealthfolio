@@ -831,11 +831,8 @@ export function buildSavePayload(
             providerSymbol: transaction.pendingProviderSymbol,
           });
         } else if (transaction._originalAssetId) {
-          // Asset identity unchanged: send id-only, with quoteMode to allow mode updates.
-          updatePayload.asset = buildAssetResolutionInput({
-            id: transaction._originalAssetId,
-            quoteMode: transaction.assetQuoteMode,
-          });
+          // Asset identity unchanged: send id-only.
+          updatePayload.asset = buildAssetResolutionInput({ id: transaction._originalAssetId });
         }
       }
 

@@ -1800,6 +1800,138 @@ async fn mcp_writes_link_activities_to_newly_created_assets() {
     assert_eq!(created["created"]["assetId"], drafted[0]["assetId"]);
 }
 
+/// #3161: a draft names the pricing mode of the stored asset it matched, so
+/// committing it unchanged, alone or in a batch, leaves a manually priced asset
+/// manual and a market priced one on market prices.
+#[tokio::test]
+async fn mcp_activity_drafts_keep_a_stored_assets_pricing_mode() {
+    let server = spawn_server(true, false).await;
+    let cookie = login(&server).await;
+    disable_market_data_providers(&server, &cookie).await;
+    let (status, token) = create_pat(
+        &server,
+        &cookie,
+        serde_json::json!({
+            "name": "activity drafter",
+            "scopes": [
+                "accounts:read", "activities:read", "activities:draft", "activities:write"
+            ]
+        }),
+    )
+    .await;
+    assert_eq!(status, 201);
+    let pat = token["token"].as_str().unwrap().to_string();
+    let session = mcp_initialize(&server, &pat).await;
+    create_eur_account(&server, &cookie, "Pricing modes").await;
+
+    // A symbol that matches no stored asset has no mode to keep.
+    let unknown = mcp_call_tool(
+        &server,
+        &pat,
+        &session,
+        "record_activity",
+        serde_json::json!({
+            "activityType": "BUY", "symbol": "ZZUNKNOWN", "activityDate": "2026-08-26",
+            "quantity": 3, "unitPrice": 128.0
+        }),
+    )
+    .await;
+    assert_eq!(unknown["draft"]["isCustomAsset"], true, "{unknown}");
+    assert_eq!(unknown["draft"]["pricingMode"], "MARKET", "{unknown}");
+
+    for (symbol, mic, mode) in [
+        ("ZZMANUAL", None, "MANUAL"),
+        ("ZZLISTED", Some("XPAR"), "MANUAL"),
+        ("ZZMARKET", Some("XPAR"), "MARKET"),
+    ] {
+        let asset = api_post(
+            &server,
+            &cookie,
+            "assets",
+            serde_json::json!({
+                "kind": "INVESTMENT", "name": format!("Synthetic {symbol}"),
+                "instrumentSymbol": symbol, "instrumentType": "EQUITY",
+                "instrumentExchangeMic": mic, "quoteCcy": "EUR", "quoteMode": mode
+            }),
+        )
+        .await;
+        let asset_id = asset["id"].as_str().unwrap();
+        let buy = |date: &str| {
+            serde_json::json!({
+                "activityType": "BUY", "symbol": symbol, "activityDate": date,
+                "quantity": 3, "unitPrice": 128.0
+            })
+        };
+
+        let single = mcp_call_tool(
+            &server,
+            &pat,
+            &session,
+            "record_activity",
+            buy("2026-08-26"),
+        )
+        .await;
+        assert_eq!(single["draft"]["assetId"], asset_id, "{single}");
+        assert_eq!(single["draft"]["pricingMode"], mode, "{single}");
+        let created = mcp_call_tool(
+            &server,
+            &pat,
+            &session,
+            "commit_activity_draft",
+            serde_json::json!({ "draft": single["draft"] }),
+        )
+        .await;
+        assert_eq!(created["created"]["assetId"], asset_id, "{created}");
+        let stored = stored_asset(&server, &cookie, asset_id).await;
+        assert_eq!(stored["quoteMode"], mode, "{stored}");
+
+        // A dividend carries the mode too, though it has no price to store.
+        let batch = mcp_call_tool(
+            &server,
+            &pat,
+            &session,
+            "record_activities",
+            serde_json::json!({ "activities": [
+                buy("2026-08-27"),
+                { "activityType": "DIVIDEND", "symbol": symbol,
+                  "activityDate": "2026-08-28", "amount": 5.0 }
+            ] }),
+        )
+        .await;
+        let drafts: Vec<_> = batch["drafts"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|row| row["draft"].clone())
+            .collect();
+        assert_eq!(drafts.len(), 2, "{batch}");
+        let committed = mcp_call_tool(
+            &server,
+            &pat,
+            &session,
+            "commit_activity_drafts",
+            serde_json::json!({ "drafts": drafts }),
+        )
+        .await;
+        assert_eq!(
+            committed["created"].as_array().unwrap().len(),
+            2,
+            "{committed}"
+        );
+        let stored = stored_asset(&server, &cookie, asset_id).await;
+        assert_eq!(stored["quoteMode"], mode, "{stored}");
+
+        // As with the activity form, only a manual asset takes the trade price
+        // as its price for the day.
+        let quote = effective_quote(&server, &cookie, asset_id, "2026-08-26").await;
+        if mode == "MANUAL" {
+            assert_eq!(quote["dataSource"], "MANUAL", "{quote}");
+        } else {
+            assert!(quote.is_null(), "{quote}");
+        }
+    }
+}
+
 /// When validation rejects a row, commit_activity_import must not import it
 /// (nor the rest of the batch) and report success. An unknown ticker that
 /// carries a quoteCcy passes the importer's lighter checks, so it used to be
