@@ -37,7 +37,7 @@ use std::str::FromStr;
 use std::time::Duration;
 use urlencoding::encode;
 
-use crate::errors::MarketDataError;
+use crate::errors::{http, MarketDataError};
 use crate::models::{
     AssetProfile, Coverage, InstrumentKind, ProviderId, ProviderInstrument, Quote, QuoteContext,
     SearchResult, SplitEvent,
@@ -592,41 +592,8 @@ impl MoexProvider {
         self.request_limiter.acquire(&provider_id).await;
         let url = format!("{}/{}", BASE_URL, path_and_query);
         debug!("MOEX GET {}", url);
-        let response = self.client.get(&url).send().await.map_err(|e| {
-            if e.is_timeout() {
-                MarketDataError::Timeout {
-                    provider: PROVIDER_ID.to_string(),
-                }
-            } else {
-                MarketDataError::ProviderError {
-                    provider: PROVIDER_ID.to_string(),
-                    message: format!("HTTP request failed: {}", e),
-                }
-            }
-        })?;
-        if response.status() == reqwest::StatusCode::TOO_MANY_REQUESTS {
-            return Err(MarketDataError::RateLimited {
-                provider: PROVIDER_ID.to_string(),
-            });
-        }
-        if !response.status().is_success() {
-            return Err(MarketDataError::ProviderError {
-                provider: PROVIDER_ID.to_string(),
-                message: format!("HTTP {}", response.status()),
-            });
-        }
-        response.json::<IssResponse>().await.map_err(|error| {
-            if error.is_timeout() {
-                MarketDataError::Timeout {
-                    provider: PROVIDER_ID.to_string(),
-                }
-            } else {
-                MarketDataError::ProviderError {
-                    provider: PROVIDER_ID.to_string(),
-                    message: format!("JSON parse error: {}", error),
-                }
-            }
-        })
+        let response = http::send(PROVIDER_ID, self.client.get(&url)).await?;
+        http::json(PROVIDER_ID, http::success(PROVIDER_ID, response)?).await
     }
 }
 

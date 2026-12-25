@@ -21,7 +21,7 @@ use serde::Deserialize;
 
 use std::time::Duration;
 
-use crate::errors::MarketDataError;
+use crate::errors::{http, MarketDataError};
 use crate::models::{Coverage, InstrumentKind, ProviderInstrument, Quote, QuoteContext};
 use crate::provider::{MarketDataProvider, ProviderCapabilities, RateLimit};
 use crate::resolver::ResolverChain;
@@ -103,39 +103,9 @@ impl MarketDataAppProvider {
 
     /// Fetch data from the API with Bearer token authentication.
     async fn fetch(&self, url: &str) -> Result<String, MarketDataError> {
-        let response = self
-            .client
-            .get(url)
-            .bearer_auth(&self.api_key)
-            .send()
-            .await
-            .map_err(|e| MarketDataError::ProviderError {
-                provider: PROVIDER_ID.to_string(),
-                message: e.to_string(),
-            })?;
-
-        // Check for rate limiting
-        if response.status() == reqwest::StatusCode::TOO_MANY_REQUESTS {
-            return Err(MarketDataError::RateLimited {
-                provider: PROVIDER_ID.to_string(),
-            });
-        }
-
-        // Check for other HTTP errors
-        if !response.status().is_success() {
-            return Err(MarketDataError::ProviderError {
-                provider: PROVIDER_ID.to_string(),
-                message: format!("HTTP error: {}", response.status()),
-            });
-        }
-
-        response
-            .text()
-            .await
-            .map_err(|e| MarketDataError::ProviderError {
-                provider: PROVIDER_ID.to_string(),
-                message: e.to_string(),
-            })
+        let response =
+            http::send(PROVIDER_ID, self.client.get(url).bearer_auth(&self.api_key)).await?;
+        http::text(PROVIDER_ID, http::success(PROVIDER_ID, response)?).await
     }
 
     fn historical_candles_url(symbol: &str, start: &str, end: &str) -> String {

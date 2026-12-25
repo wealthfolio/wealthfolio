@@ -19,7 +19,7 @@ use std::collections::HashMap;
 use std::str::FromStr;
 use std::time::Duration;
 
-use crate::errors::MarketDataError;
+use crate::errors::{http, MarketDataError};
 use crate::models::{
     to_iso_alpha2, AssetProfile, Coverage, DividendEvent, InstrumentId, InstrumentKind,
     ProviderInstrument, Quote, QuoteContext, SearchResult,
@@ -29,21 +29,6 @@ use crate::resolver::ResolverChain;
 
 const BASE_URL: &str = "https://www.alphavantage.co/query";
 const PROVIDER_ID: &str = "ALPHA_VANTAGE";
-
-// This provider authenticates in the URL. Do not let reqwest's Display or
-// Debug output escape into registry logs, sync state, or API responses.
-fn transport_error(error: reqwest::Error) -> MarketDataError {
-    if error.is_timeout() {
-        MarketDataError::Timeout {
-            provider: PROVIDER_ID.into(),
-        }
-    } else {
-        MarketDataError::ProviderError {
-            provider: PROVIDER_ID.into(),
-            message: "Could not connect to the provider.".into(),
-        }
-    }
-}
 
 /// Alpha Vantage market data provider.
 ///
@@ -560,29 +545,8 @@ impl AlphaVantageProvider {
 
         debug!("Sending Alpha Vantage request");
 
-        let response = self.client.get(url).send().await.map_err(transport_error)?;
-
-        let status = response.status();
-        if status == reqwest::StatusCode::TOO_MANY_REQUESTS {
-            return Err(MarketDataError::RateLimited {
-                provider: PROVIDER_ID.to_string(),
-            });
-        }
-
-        if !status.is_success() {
-            return Err(MarketDataError::ProviderError {
-                provider: PROVIDER_ID.to_string(),
-                message: format!("HTTP {}", status),
-            });
-        }
-
-        response
-            .text()
-            .await
-            .map_err(|_| MarketDataError::ProviderError {
-                provider: PROVIDER_ID.to_string(),
-                message: "Could not read the provider response.".into(),
-            })
+        let response = http::send(PROVIDER_ID, self.client.get(url)).await?;
+        http::text(PROVIDER_ID, http::success(PROVIDER_ID, response)?).await
     }
 
     /// The currency of a response that names none (equity and crypto series).
@@ -1373,7 +1337,7 @@ mod tests {
                 reqwest::Url::parse("https://example.test/query?apikey=FAKE-KEY-2531").unwrap(),
             );
         assert!(error.to_string().contains("FAKE-KEY-2531"));
-        let public = transport_error(error);
+        let public = http::request_error(PROVIDER_ID, error);
         assert_eq!(
             public.retry_class(),
             crate::errors::RetryClass::NextProvider

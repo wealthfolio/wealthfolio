@@ -18,7 +18,7 @@ use std::time::Duration;
 use tokio::sync::RwLock;
 use urlencoding::encode;
 
-use crate::errors::MarketDataError;
+use crate::errors::{http, MarketDataError};
 use crate::models::{
     AssetProfile, Coverage, InstrumentId, InstrumentKind, ProviderId, ProviderInstrument, Quote,
     QuoteContext, SearchResult,
@@ -142,14 +142,8 @@ impl BoerseFrankfurtProvider {
     async fn send_get(&self, url: &str) -> Result<reqwest::Response, MarketDataError> {
         let provider_id: ProviderId = Cow::Borrowed(PROVIDER_ID);
         self.request_limiter.acquire(&provider_id).await;
-        self.client
-            .get(url)
-            .send()
-            .await
-            .map_err(|e| MarketDataError::ProviderError {
-                provider: PROVIDER_ID.to_string(),
-                message: format!("HTTP request failed: {}", e),
-            })
+        let response = http::send(PROVIDER_ID, self.client.get(url)).await?;
+        http::success(PROVIDER_ID, response)
     }
 
     /// Resolve a ticker to an ISIN. Checks cache first, then whether it already
@@ -182,20 +176,7 @@ impl BoerseFrankfurtProvider {
         );
         let resp = self.send_get(&url).await?;
 
-        if !resp.status().is_success() {
-            return Err(MarketDataError::ProviderError {
-                provider: PROVIDER_ID.to_string(),
-                message: format!("Search returned HTTP {}", resp.status()),
-            });
-        }
-
-        let results: Vec<TvSearchResult> =
-            resp.json()
-                .await
-                .map_err(|e| MarketDataError::ProviderError {
-                    provider: PROVIDER_ID.to_string(),
-                    message: format!("Search JSON parse error: {}", e),
-                })?;
+        let results: Vec<TvSearchResult> = http::json(PROVIDER_ID, resp).await?;
 
         // Only accept an exact venue match. Falling back to another venue can
         // silently map the asset to the wrong security.
@@ -370,20 +351,7 @@ impl MarketDataProvider for BoerseFrankfurtProvider {
 
         let resp = self.send_get(&url).await?;
 
-        if !resp.status().is_success() {
-            return Err(MarketDataError::ProviderError {
-                provider: PROVIDER_ID.to_string(),
-                message: format!("HTTP {}", resp.status()),
-            });
-        }
-
-        let body: PriceInfoResponse =
-            resp.json()
-                .await
-                .map_err(|e| MarketDataError::ProviderError {
-                    provider: PROVIDER_ID.to_string(),
-                    message: format!("JSON parse error: {}", e),
-                })?;
+        let body: PriceInfoResponse = http::json(PROVIDER_ID, resp).await?;
 
         let raw_price = body
             .last_price
@@ -459,20 +427,7 @@ impl MarketDataProvider for BoerseFrankfurtProvider {
 
         let resp = self.send_get(&url).await?;
 
-        if !resp.status().is_success() {
-            return Err(MarketDataError::ProviderError {
-                provider: PROVIDER_ID.to_string(),
-                message: format!("HTTP {}", resp.status()),
-            });
-        }
-
-        let body: TvHistoryResponse =
-            resp.json()
-                .await
-                .map_err(|e| MarketDataError::ProviderError {
-                    provider: PROVIDER_ID.to_string(),
-                    message: format!("JSON parse error: {}", e),
-                })?;
+        let body: TvHistoryResponse = http::json(PROVIDER_ID, resp).await?;
 
         if body.s != "ok" {
             return Err(MarketDataError::SymbolNotFound(tv_symbol));
@@ -497,20 +452,7 @@ impl MarketDataProvider for BoerseFrankfurtProvider {
 
         let resp = self.send_get(&url).await?;
 
-        if !resp.status().is_success() {
-            return Err(MarketDataError::ProviderError {
-                provider: PROVIDER_ID.to_string(),
-                message: format!("HTTP {}", resp.status()),
-            });
-        }
-
-        let results: Vec<TvSearchResult> =
-            resp.json()
-                .await
-                .map_err(|e| MarketDataError::ProviderError {
-                    provider: PROVIDER_ID.to_string(),
-                    message: format!("JSON parse error: {}", e),
-                })?;
+        let results: Vec<TvSearchResult> = http::json(PROVIDER_ID, resp).await?;
 
         Ok(results
             .into_iter()
@@ -549,20 +491,7 @@ impl MarketDataProvider for BoerseFrankfurtProvider {
 
         let resp = self.send_get(&url).await?;
 
-        if !resp.status().is_success() {
-            return Err(MarketDataError::ProviderError {
-                provider: PROVIDER_ID.to_string(),
-                message: format!("HTTP {}", resp.status()),
-            });
-        }
-
-        let info: TvSymbolInfo = resp
-            .json()
-            .await
-            .map_err(|e| MarketDataError::ProviderError {
-                provider: PROVIDER_ID.to_string(),
-                message: format!("JSON parse error: {}", e),
-            })?;
+        let info: TvSymbolInfo = http::json(PROVIDER_ID, resp).await?;
 
         let mut profile = AssetProfile {
             source: Some(PROVIDER_ID.to_string()),
