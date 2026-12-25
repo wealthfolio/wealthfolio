@@ -325,7 +325,7 @@
     "investments": "Investments",
     "spending": "Spending",
     "health_filter_single": "Showing the transaction flagged by Health Center",
-    "health_filter_multiple": "Showing transactions flagged by Health Center"
+    "health_filter_multiple": "Filters applied by Health Center"
   },
   "delete_modal": {
     "title": "Delete activity?",

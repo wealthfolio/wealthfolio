@@ -98,7 +98,7 @@
     },
     "cash_and_holdings_went_negative": {
       "title": "现金和持仓降至零以下",
-      "explanation": "当天的活动使用了账户没有的现金和股票。请添加缺少的存入、买入或转账，日期为当天或之前。"
+      "explanation": "当天或之前的活动使用了账户没有的现金和股票。请添加缺少的存入、买入或转账，日期为当天或之前。"
     },
     "transfer_date_needs_review": {
       "title": "转账需要检查",

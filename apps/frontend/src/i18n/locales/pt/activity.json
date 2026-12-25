@@ -326,7 +326,7 @@
     "investments": "Investimentos",
     "spending": "Gastos",
     "health_filter_single": "Exibindo a transação sinalizada pelo Centro de integridade",
-    "health_filter_multiple": "Exibindo as transações sinalizadas pelo Centro de integridade"
+    "health_filter_multiple": "Filtros aplicados pelo Centro de integridade"
   },
   "delete_modal": {
     "title": "Excluir atividade?",
