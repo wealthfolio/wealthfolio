@@ -1,6 +1,6 @@
 "use client";
 
-import type { ColumnPinningState, Row, TableMeta, VisibilityState } from "@tanstack/react-table";
+import type { ColumnOrderState, ColumnPinningState, Row, TableMeta, VisibilityState } from "@tanstack/react-table";
 import type { VirtualItem } from "@tanstack/react-virtual";
 import * as React from "react";
 import { useComposedRefs } from "../../lib/compose-refs";
@@ -22,6 +22,7 @@ interface DataGridRowProps<TData> extends React.ComponentProps<"div"> {
   measureElement: (node: Element | null) => void;
   rowMapRef: React.RefObject<Map<number, HTMLDivElement>>;
   rowHeight: RowHeightValue;
+  columnOrder: ColumnOrderState;
   columnVisibility: VisibilityState;
   columnPinning: ColumnPinningState;
   focusedCell: CellPosition | null;
@@ -105,6 +106,11 @@ export const DataGridRow = React.memo(DataGridRowImpl, (prev, next) => {
     return false;
   }
 
+  // Re-render if columns were reordered
+  if (prev.columnOrder !== next.columnOrder) {
+    return false;
+  }
+
   // Re-render if row height changed
   if (prev.rowHeight !== next.rowHeight) {
     return false;
@@ -141,6 +147,7 @@ function DataGridRowImpl<TData>({
   measureElement,
   rowMapRef,
   rowHeight,
+  columnOrder,
   columnVisibility,
   columnPinning,
   focusedCell,
@@ -179,8 +186,11 @@ function DataGridRowImpl<TData>({
 
   // Memoize visible cells to avoid recreating cell array on every render
   // Though TanStack returns new Cell wrappers, memoizing the array helps React's reconciliation
-  // biome-ignore lint/correctness/useExhaustiveDependencies: columnVisibility, columnPinning, and _columnCount are used for calculating the visible cells
-  const visibleCells = React.useMemo(() => row.getVisibleCells(), [row, columnVisibility, columnPinning, _columnCount]);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: columnOrder, columnVisibility, columnPinning, and _columnCount are used for calculating the visible cells
+  const visibleCells = React.useMemo(
+    () => row.getVisibleCells(),
+    [row, columnOrder, columnVisibility, columnPinning, _columnCount],
+  );
 
   return (
     <div

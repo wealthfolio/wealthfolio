@@ -1,4 +1,7 @@
+import { useMemo } from "react";
 import { useQuery } from "@tanstack/react-query";
+import { useAccounts } from "@/hooks/use-accounts";
+import { AccountPurpose } from "@/lib/constants";
 import { AccountScope, HoldingsListResponse } from "@/lib/types";
 import { getHoldingsList } from "@/adapters";
 import { QueryKeys } from "@/lib/query-keys";
@@ -62,6 +65,26 @@ export function useHoldings(accountFilter: AccountScope, options: UseHoldingsOpt
     isError: isUnavailable,
     error: scopeError,
   };
+}
+
+/**
+ * Holdings of every account, also those left out of Investments: for a security's own
+ * page and searches, which `{ type: "all" }` would answer for the Investments totals.
+ */
+export function useEveryAccountHoldings(options: { includeClosed?: boolean } = {}) {
+  const { accounts, isLoading: isLoadingAccounts } = useAccounts({
+    filterActive: false,
+    accountPurpose: AccountPurpose.HOLDINGS,
+  });
+  const scope = useMemo<AccountScope>(
+    () =>
+      accounts.length > 0
+        ? { type: "accounts", accountIds: accounts.map((account) => account.id) }
+        : { type: "all" },
+    [accounts],
+  );
+  const query = useHoldings(scope, { ...options, enabled: !isLoadingAccounts });
+  return { ...query, isLoading: isLoadingAccounts || query.isLoading };
 }
 
 export function useHoldingsWithClosedProbe(

@@ -82,6 +82,12 @@ const RECLASSIFICATION_ACTIVITY_TYPES: ActivityTypeConfig<
   },
 ];
 
+/** Types a saved row can have here. A conversion is two rows, so it is not one of them. */
+export const CHANGEABLE_ACTIVITY_TYPES: ActivityTypeConfig<ActivityType>[] = [
+  ...ALL_ACTIVITY_TYPES.filter((type) => type.value !== "CONVERSION"),
+  ...RECLASSIFICATION_ACTIVITY_TYPES,
+];
+
 interface ActivityTypePickerProps {
   value?: ActivityType;
   onSelect: (type: ActivityType) => void;

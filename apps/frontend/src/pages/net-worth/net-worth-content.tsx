@@ -1,7 +1,9 @@
 import { isValuationComplete } from "@/lib/valuation";
+import { useAccounts } from "@/hooks/use-accounts";
 import { useNetWorth, useNetWorthHistory } from "@/hooks/use-alternative-assets";
 import { usePortfolioAllocations } from "@/hooks/use-portfolio-allocations";
 import { useIsMobileViewport } from "@/hooks/use-platform";
+import { isIncludedIn } from "@/lib/account-meta";
 import { getNetWorthCategoryLabel } from "@/lib/net-worth-category-label";
 import { useSettingsContext } from "@/lib/settings-provider";
 import { localizeAllocation } from "@/lib/taxonomy-labels";
@@ -209,10 +211,17 @@ export function NetWorthContent() {
   // The account the investments drawer is for, kept while the drawer closes.
   const [investmentAccount, setInvestmentAccount] = useState<{ id: string; name: string }>();
   const investmentAccountId = investmentAccount?.id;
+  // Net Worth's accounts, not those of the Investments tab.
+  const { accounts } = useAccounts({ filterActive: false });
   const investmentScope = useMemo<AccountScope>(
     () =>
-      investmentAccountId ? { type: "account", accountId: investmentAccountId } : { type: "all" },
-    [investmentAccountId],
+      investmentAccountId
+        ? { type: "account", accountId: investmentAccountId }
+        : {
+            type: "accounts",
+            accountIds: accounts.filter((a) => isIncludedIn(a.meta, "netWorth")).map((a) => a.id),
+          },
+    [accounts, investmentAccountId],
   );
   const {
     allocations,

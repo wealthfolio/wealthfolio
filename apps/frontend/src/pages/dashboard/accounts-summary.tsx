@@ -19,6 +19,7 @@ import { useNameComparator } from "@/hooks/use-name-comparator";
 import { usePersistentState } from "@/hooks/use-persistent-state";
 import { accountGroupOf, type AccountGroup, type AccountGrouping } from "@/lib/account-grouping";
 import { useCurrentAccountValuations } from "@/hooks/use-current-account-valuations";
+import { isIncludedIn } from "@/lib/account-meta";
 import { AccountPurpose } from "@/lib/constants";
 import { returnViewName, returnViewShortName } from "@/components/return-percent";
 import { useReturnMethod } from "@/hooks/use-return-method";
@@ -601,7 +602,8 @@ export const AccountsSummary = React.memo(
     const accounts = useMemo(
       () =>
         selectedAccountIds === undefined
-          ? allAccounts
+          ? // As the total above the list, which leaves these out too.
+            allAccounts.filter((account) => isIncludedIn(account.meta, "investments"))
           : allAccounts.filter((account) => selectedAccountIds.includes(account.id)),
       [allAccounts, selectedAccountIds],
     );

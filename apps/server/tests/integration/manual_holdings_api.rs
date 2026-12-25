@@ -167,3 +167,105 @@ async fn manual_holdings_save_stores_the_snapshot_and_refuses_bad_text() {
     .await;
     assert_eq!(after, snapshots, "a refused save stores nothing");
 }
+
+#[tokio::test]
+async fn asset_holdings_leave_out_excluded_accounts_only_from_an_all_scope() {
+    let temp_dir = tempdir().unwrap();
+    let path = |name: &str| temp_dir.path().join(name).to_string_lossy().into_owned();
+    let config = test_config(path("app.db"), path("addons"));
+    let state = build_state(&config).await.unwrap();
+    let app = app_router(state, &config).unwrap();
+
+    let mut account_ids = Vec::new();
+    for (name, meta) in [
+        ("Counted", serde_json::Value::Null),
+        (
+            "Left out",
+            serde_json::json!(r#"{"includeIn":{"investments":false}}"#),
+        ),
+    ] {
+        let (status, account) = send(
+            &app,
+            "POST",
+            "/api/v1/accounts",
+            Some(serde_json::json!({
+                "name": name, "accountType": "SECURITIES", "currency": "USD",
+                "isDefault": false, "isActive": true, "trackingMode": "HOLDINGS",
+                "meta": meta
+            })),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{account}");
+        let account_id = account["id"].as_str().unwrap().to_string();
+        let (status, body) = send(
+            &app,
+            "POST",
+            "/api/v1/snapshots",
+            Some(serde_json::json!({
+                "accountId": account_id, "holdings": [holding("10", "12.5")],
+                "cashBalances": {}, "snapshotDate": "2026-01-15"
+            })),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        account_ids.push(account_id);
+    }
+
+    let mut asset_ids = Vec::new();
+    for account_id in &account_ids {
+        let (status, holdings) = send(
+            &app,
+            "GET",
+            &format!("/api/v1/holdings?accountId={account_id}"),
+            None,
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{holdings}");
+        let asset_id = holdings
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|h| h["instrument"]["symbol"] == "PRIVCO")
+            .find_map(|h| h["instrument"]["id"].as_str())
+            .unwrap_or_else(|| panic!("no PRIVCO holding: {holdings}"))
+            .to_string();
+        asset_ids.push(asset_id);
+    }
+    // Both accounts hold the same asset, so only the flag tells them apart.
+    assert_eq!(asset_ids[0], asset_ids[1]);
+    let asset_id = &asset_ids[0];
+
+    // An All scope is an aggregate and leaves the excluded account out. The
+    // unscoped request lists every account holding the asset: the asset page's
+    // per-account breakdown and option-expiry recording rely on it.
+    let (status, unscoped) = send(
+        &app,
+        "GET",
+        &format!("/api/v1/holdings/by-asset?assetId={asset_id}"),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{unscoped}");
+    let (status, all) = send(
+        &app,
+        "POST",
+        "/api/v1/holdings/by-asset/query",
+        Some(serde_json::json!({ "assetId": asset_id, "filter": { "type": "all" } })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{all}");
+    let accounts = |body: &serde_json::Value| -> Vec<String> {
+        let mut ids: Vec<String> = body["holdings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|h| h["accountId"].as_str().map(str::to_string))
+            .collect();
+        ids.sort();
+        ids
+    };
+    assert_eq!(accounts(&all), vec![account_ids[0].clone()], "{all}");
+    let mut every = account_ids.clone();
+    every.sort();
+    assert_eq!(accounts(&unscoped), every, "{unscoped}");
+}

@@ -8872,7 +8872,6 @@ dependencies = [
  "uuid",
  "wealthfolio-core",
  "wealthfolio-http",
- "wealthfolio-spending",
  "workspace-hack",
 ]
 

@@ -20,12 +20,11 @@ import {
 } from "@wealthfolio/ui";
 
 import { PhoneSelectButton } from "@/components/phone-selection";
-import { ListDisplayMenu } from "@/components/view-menu";
+import { ListDisplayMenu, type ListDisplayOption } from "@/components/view-menu";
 import { cn } from "@/lib/utils";
 
 import { AmountRangeFilter, type AmountRange } from "./amount-range-filter";
 import { DateRangeFilter } from "./date-range-filter";
-import type { TransactionsDisplayOption } from "./transactions-display-menu";
 import { CASH_FLOW_FILTERS } from "../lib/transactions-helpers";
 import type { CurrencyNet, NetSummary } from "../types/cash-activity";
 import type { CashActivityStatusFilter } from "../types/cash-activity";
@@ -162,7 +161,7 @@ interface TransactionsFilterBarProps {
    */
   singleAccount?: boolean;
   /** What the list shows, set from a menu here on a phone; wider lists have a header menu. */
-  displayOptions?: TransactionsDisplayOption[];
+  displayOptions?: ListDisplayOption[];
   /** Turns selecting rows on and off on a phone; wider lists always have checkboxes. */
   selection?: React.ComponentProps<typeof PhoneSelectButton>;
 }

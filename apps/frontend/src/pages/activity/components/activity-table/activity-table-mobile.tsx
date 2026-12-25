@@ -330,11 +330,11 @@ export const ActivityTableMobile = ({
           option={optionSubtitle}
           quantity={
             showsQuantity
-              ? `${isBalanceHidden ? "••••" : activity.quantity} ${
-                  isOptionActivity
-                    ? t("activity:date_list.contracts")
-                    : t("activity:date_list.shares")
-                }`
+              ? t(isOptionActivity ? "activity:date_list.contracts" : "activity:date_list.shares", {
+                  // A hidden quantity always reads as a plural, so it doesn't give away a 1.
+                  count: isBalanceHidden ? 100 : Number(activity.quantity),
+                  quantity: isBalanceHidden ? "••••" : activity.quantity,
+                })
               : null
           }
           unitPrice={showsPrice ? Number(activity.unitPrice) : null}

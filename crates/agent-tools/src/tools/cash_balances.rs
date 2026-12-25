@@ -6,12 +6,11 @@
 
 use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::sync::Arc;
-use wealthfolio_core::accounts::AccountPurpose;
+use wealthfolio_core::accounts::{account_supports_portfolio_scope, AccountPurpose};
 use wealthfolio_core::holdings::IncompleteHoldingsAccount;
 
-use super::account_scope::portfolio_account_ids;
 use crate::env::AgentEnvironment;
 use crate::scope::AgentScope;
 use crate::tool::{AgentTool, AgentToolAccess, AgentToolError, AgentToolResult};
@@ -120,15 +119,10 @@ impl AgentTool for GetCashBalances {
         let target_ids: Vec<String> = if let Some(target_account_id) = target_account_id {
             vec![target_account_id.to_string()]
         } else {
-            // The app's cash view covers the accounts that hold investments;
-            // keep the account list's order for the output.
-            let in_scope: HashSet<String> =
-                portfolio_account_ids(env.as_ref(), AccountPurpose::Holdings)?
-                    .into_iter()
-                    .collect();
+            // Every account that can hold cash, also one left out of Investments.
             accounts
                 .iter()
-                .filter(|a| in_scope.contains(&a.id))
+                .filter(|a| account_supports_portfolio_scope(a, AccountPurpose::Holdings))
                 .map(|a| a.id.clone())
                 .collect()
         };

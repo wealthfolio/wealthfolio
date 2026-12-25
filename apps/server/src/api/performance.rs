@@ -8,8 +8,8 @@ use axum::{
 };
 use wealthfolio_core::{
     accounts::{
-        account_supports_portfolio_scope, account_supports_purpose, Account, AccountPurpose,
-        AccountServiceTrait, TrackingMode,
+        account_in_aggregate_scope, account_supports_portfolio_scope, account_supports_purpose,
+        Account, AccountPurpose, AccountServiceTrait, TrackingMode,
     },
     portfolio::{
         holdings::RealizedSales,
@@ -47,6 +47,7 @@ async fn calculate_accounts_simple_performance(
             .into_iter()
             .filter(|account| {
                 account_supports_purpose(&account.account_type, AccountPurpose::Performance)
+                    && account_in_aggregate_scope(account, AccountPurpose::Performance)
             })
             .map(|account| account.id)
             .collect()
@@ -524,6 +525,7 @@ async fn get_income_summary_for_account(
             .into_iter()
             .filter(|account| {
                 account_supports_purpose(&account.account_type, AccountPurpose::Income)
+                    && account_in_aggregate_scope(account, AccountPurpose::Income)
             })
             .map(|account| account.id)
             .collect()
@@ -554,6 +556,7 @@ async fn get_income_summary(
             .into_iter()
             .filter(|account| {
                 account_supports_purpose(&account.account_type, AccountPurpose::Income)
+                    && account_in_aggregate_scope(account, AccountPurpose::Income)
             })
             .map(|account| account.id)
             .collect(),
@@ -565,7 +568,7 @@ async fn get_income_summary(
                 .clone();
             let resolved = state
                 .portfolio_service
-                .resolve_account_scope(filter, &base)
+                .resolve_account_scope_for_purpose(filter, &base, AccountPurpose::Income)
                 .map_err(crate::error::ApiError::from)?;
             account_ids_for_purpose(&state, &resolved.account_ids, AccountPurpose::Income)?
         }

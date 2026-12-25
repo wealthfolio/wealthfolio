@@ -4,10 +4,35 @@ use rust_decimal::prelude::ToPrimitive;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::sync::Arc;
+use wealthfolio_core::accounts::AccountPurpose;
+use wealthfolio_core::portfolio::income::IncomeSummary;
 
+use super::account_scope::portfolio_account_ids;
 use crate::env::AgentEnvironment;
 use crate::scope::AgentScope;
 use crate::tool::{AgentTool, AgentToolAccess, AgentToolError, AgentToolResult};
+
+/// The periods the income service summarises.
+const INCOME_PERIODS: [&str; 4] = ["ALL", "YTD", "LAST_YEAR", "TWO_YEARS_AGO"];
+
+/// Zero-income summaries for every period, for when no account counts toward
+/// income: the requested period then reads as zero instead of missing.
+fn empty_income_summaries(currency: &str) -> Vec<IncomeSummary> {
+    INCOME_PERIODS
+        .iter()
+        .map(|period| IncomeSummary::new(period, currency.to_string()))
+        .collect()
+}
+
+/// The service returns no summaries when the counted accounts have no income
+/// (or no account is counted); that is zero income, not a missing period.
+fn summaries_or_zero(summaries: Vec<IncomeSummary>, currency: &str) -> Vec<IncomeSummary> {
+    if summaries.is_empty() {
+        empty_income_summaries(currency)
+    } else {
+        summaries
+    }
+}
 
 /// Arguments for the get_income tool.
 #[derive(Debug, Default, Deserialize)]
@@ -96,11 +121,17 @@ impl AgentTool for GetIncome {
     ) -> Result<AgentToolResult, AgentToolError> {
         let args: GetIncomeArgs = serde_json::from_value(args)?;
 
-        // Get income summaries from service
-        let summaries = env
-            .income_service()
-            .get_income_summary(None)
-            .map_err(|e| AgentToolError::ExecutionFailed(e.to_string()))?;
+        // An empty id list means "no filter" to the income service, so it must
+        // not be passed through.
+        let account_ids = portfolio_account_ids(env.as_ref(), AccountPurpose::Income)?;
+        let summaries = if account_ids.is_empty() {
+            Vec::new()
+        } else {
+            env.income_service()
+                .get_income_summary(Some(&account_ids))
+                .map_err(|e| AgentToolError::ExecutionFailed(e.to_string()))?
+        };
+        let summaries = summaries_or_zero(summaries, &env.base_currency());
 
         // Determine which period to return
         let period = args.period.unwrap_or_else(|| "YTD".to_string());
@@ -168,5 +199,37 @@ impl AgentTool for GetIncome {
         Ok(AgentToolResult {
             content: serde_json::to_value(output)?,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rust_decimal::Decimal;
+
+    #[test]
+    fn empty_summaries_cover_every_period_with_zero_income() {
+        let summaries = empty_income_summaries("EUR");
+        for period in INCOME_PERIODS {
+            let summary = summaries
+                .iter()
+                .find(|s| s.period == period)
+                .expect("period present");
+            assert_eq!(summary.total_income, Decimal::ZERO);
+            assert_eq!(summary.currency, "EUR");
+        }
+    }
+
+    #[test]
+    fn no_summaries_from_counted_accounts_read_as_zero_income() {
+        let summaries = summaries_or_zero(Vec::new(), "EUR");
+        assert_eq!(summaries.len(), INCOME_PERIODS.len());
+        assert!(summaries.iter().all(|s| s.total_income == Decimal::ZERO));
+
+        let mut ytd = IncomeSummary::new("YTD", "EUR".to_string());
+        ytd.total_income = Decimal::ONE;
+        let kept = summaries_or_zero(vec![ytd], "EUR");
+        assert_eq!(kept.len(), 1);
+        assert_eq!(kept[0].total_income, Decimal::ONE);
     }
 }

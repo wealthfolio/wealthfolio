@@ -79,7 +79,7 @@ export function ImporterMappingPanel({
           size="sm"
           className="mb-0"
           title={t("activity:import.importer.mismatchTitle", { name: importerName })}
-          description={t("activity:import.importer.mismatchDescription")}
+          description={t("activity:import.importer.mismatchDescription", { name: importerName })}
         />
       )}
 

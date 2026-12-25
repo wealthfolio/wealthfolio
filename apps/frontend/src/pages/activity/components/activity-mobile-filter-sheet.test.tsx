@@ -2,7 +2,7 @@ import { AccountType } from "@/lib/constants";
 import type { Account, AccountScope, PortfolioWithAccounts } from "@/lib/types";
 import { render, screen } from "@/test/render";
 import userEvent from "@testing-library/user-event";
-import type { InputHTMLAttributes, ReactNode } from "react";
+import type { ComponentProps, InputHTMLAttributes, ReactNode } from "react";
 import { describe, expect, it, vi } from "vitest";
 import { ActivityMobileFilterSheet } from "./activity-mobile-filter-sheet";
 
@@ -27,18 +27,16 @@ vi.mock("@wealthfolio/ui", async (importOriginal) => ({
 
 vi.mock("@wealthfolio/ui/components/ui/button", () => ({
   Button: ({
-    children,
-    onClick,
     className: _className,
-  }: {
-    children: ReactNode;
-    onClick?: () => void;
-    className?: string;
-  }) => <button onClick={onClick}>{children}</button>,
+    variant: _variant,
+    size: _size,
+    ...props
+  }: ComponentProps<"button"> & { variant?: string; size?: string }) => <button {...props} />,
 }));
 
-vi.mock("@wealthfolio/ui/components/ui/icons", () => ({
+vi.mock("@wealthfolio/ui/components/ui/icons", async (importOriginal) => ({
   Icons: {
+    ...(await importOriginal<typeof import("@wealthfolio/ui/components/ui/icons")>()).Icons,
     Check: () => <span data-testid="check-icon" />,
     Folder: () => <span data-testid="folder-icon" />,
   },
@@ -84,6 +82,19 @@ const portfolios: PortfolioWithAccounts[] = [
   },
 ];
 
+const symbolOptions = [
+  { value: "id-apple", label: "AAPL · Apple Inc.", badgeLabel: "AAPL" },
+  { value: "id-visa", label: "V · Visa Inc.", badgeLabel: "V" },
+];
+
+// The symbol menu's command list measures and scrolls itself; jsdom does neither.
+globalThis.ResizeObserver ??= class {
+  observe() {}
+  unobserve() {}
+  disconnect() {}
+} as typeof ResizeObserver;
+HTMLElement.prototype.scrollIntoView ??= () => undefined;
+
 describe("ActivityMobileFilterSheet", () => {
   it("preserves portfolio scope when applying without changing account selection", async () => {
     const user = userEvent.setup();
@@ -101,6 +112,8 @@ describe("ActivityMobileFilterSheet", () => {
         dateRange={undefined}
         statusFilter="all"
         selectedInstrumentTypes={[]}
+        symbolOptions={symbolOptions}
+        selectedAssetIds={[]}
         setFilters={setFilters}
         hasActiveFilters={false}
         onResetFilters={vi.fn()}
@@ -115,6 +128,7 @@ describe("ActivityMobileFilterSheet", () => {
       accountScope,
       statusFilter: "all",
       instrumentTypes: [],
+      assetIds: [],
     });
   });
 
@@ -134,6 +148,8 @@ describe("ActivityMobileFilterSheet", () => {
         dateRange={undefined}
         statusFilter="all"
         selectedInstrumentTypes={[]}
+        symbolOptions={symbolOptions}
+        selectedAssetIds={[]}
         setFilters={vi.fn()}
         hasActiveFilters
         onResetFilters={onResetFilters}
@@ -158,6 +174,8 @@ describe("ActivityMobileFilterSheet", () => {
         dateRange={undefined}
         statusFilter="all"
         selectedInstrumentTypes={[]}
+        symbolOptions={symbolOptions}
+        selectedAssetIds={[]}
         setFilters={vi.fn()}
         hasActiveFilters={false}
         onResetFilters={vi.fn()}
@@ -182,6 +200,8 @@ describe("ActivityMobileFilterSheet", () => {
         dateRange={undefined}
         statusFilter="pending"
         selectedInstrumentTypes={[]}
+        symbolOptions={symbolOptions}
+        selectedAssetIds={[]}
         setFilters={setFilters}
         hasActiveFilters
         onResetFilters={vi.fn()}
@@ -213,6 +233,8 @@ describe("ActivityMobileFilterSheet", () => {
         dateRange={undefined}
         statusFilter="all"
         selectedInstrumentTypes={[]}
+        symbolOptions={symbolOptions}
+        selectedAssetIds={[]}
         setFilters={setFilters}
         hasActiveFilters={false}
         onResetFilters={vi.fn()}
@@ -241,6 +263,8 @@ describe("ActivityMobileFilterSheet", () => {
         dateRange={undefined}
         statusFilter="pending"
         selectedInstrumentTypes={[]}
+        symbolOptions={symbolOptions}
+        selectedAssetIds={[]}
         setFilters={vi.fn()}
         hasActiveFilters
         onResetFilters={vi.fn()}
@@ -250,6 +274,41 @@ describe("ActivityMobileFilterSheet", () => {
     expect(screen.getByRole("button", { name: "Needs Review" })).toHaveAttribute(
       "aria-pressed",
       "true",
+    );
+  });
+
+  it("applies the symbols searched for and ticked in the sheet", async () => {
+    const user = userEvent.setup();
+    const setFilters = vi.fn();
+
+    render(
+      <ActivityMobileFilterSheet
+        open
+        onOpenChange={vi.fn()}
+        accountScope={{ type: "all" }}
+        accounts={accounts}
+        portfolios={portfolios}
+        selectedActivityTypes={[]}
+        dateRange={undefined}
+        statusFilter="all"
+        selectedInstrumentTypes={[]}
+        symbolOptions={symbolOptions}
+        selectedAssetIds={["id-apple"]}
+        setFilters={setFilters}
+        hasActiveFilters
+        onResetFilters={vi.fn()}
+      />,
+    );
+
+    await user.click(screen.getByRole("button", { name: /symbol/i }));
+    await user.type(await screen.findByPlaceholderText("Symbol"), "visa");
+    await user.click(screen.getByRole("option", { name: "V · Visa Inc." }));
+    expect(setFilters).not.toHaveBeenCalled();
+    await user.keyboard("{Escape}");
+    await user.click(screen.getByRole("button", { name: "Done" }));
+
+    expect(setFilters).toHaveBeenCalledWith(
+      expect.objectContaining({ assetIds: ["id-apple", "id-visa"] }),
     );
   });
 });
