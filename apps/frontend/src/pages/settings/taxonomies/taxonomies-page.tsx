@@ -144,6 +144,7 @@ export default function TaxonomiesPage() {
           onValueChange={(value) => {
             setSelectedTaxonomyId(value);
             setSelectedCategoryId(null);
+            setIsCreatingCategory(false);
           }}
         >
           <div className="scrollbar-hide overflow-x-auto [-webkit-overflow-scrolling:touch]">
@@ -231,6 +232,7 @@ export default function TaxonomiesPage() {
                 <CategoryForm
                   taxonomyId={activeTaxonomyId}
                   taxonomyColor={activeTaxonomy?.color}
+                  categories={taxonomyWithCategories.categories}
                   onClose={() => setIsCreatingCategory(false)}
                   onCreate={handleCategoryCreated}
                 />
@@ -239,6 +241,7 @@ export default function TaxonomiesPage() {
                   category={selectedCategory}
                   taxonomyId={activeTaxonomyId}
                   isSystem={!isEditableTaxonomy}
+                  categories={taxonomyWithCategories.categories}
                   onClose={() => setSelectedCategoryId(null)}
                   onDelete={() => setSelectedCategoryId(null)}
                 />
