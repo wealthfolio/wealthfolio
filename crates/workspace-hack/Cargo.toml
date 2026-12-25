@@ -16,7 +16,6 @@ publish = false
 ### BEGIN HAKARI SECTION
 [dependencies]
 aws-lc-rs = { version = "1", features = ["prebuilt-nasm"] }
-aws-lc-sys = { version = "0.47", default-features = false, features = ["prebuilt-nasm"] }
 axum = { version = "0.8", features = ["macros", "multipart"] }
 axum-core = { version = "0.5", default-features = false, features = ["tracing"] }
 bit-set = { version = "0.11" }
@@ -32,8 +31,11 @@ crossbeam-utils = { version = "0.8" }
 crypto-common = { version = "0.2", default-features = false, features = ["getrandom"] }
 ctutils = { version = "0.4", default-features = false, features = ["subtle"] }
 curve25519-dalek = { version = "5", default-features = false, features = ["alloc", "digest", "precomputed-tables", "zeroize"] }
+der = { version = "0.8", default-features = false, features = ["oid", "pem", "std"] }
 digest-93f6ce9d446188ac = { package = "digest", version = "0.10", features = ["mac", "oid", "std"] }
 digest-a6292c17cd707f01 = { package = "digest", version = "0.11", features = ["alloc", "mac", "oid", "zeroize"] }
+ed25519 = { version = "3", default-features = false, features = ["pem"] }
+ed25519-dalek = { version = "3", features = ["pem"] }
 either = { version = "1", features = ["use_std"] }
 fastrand = { version = "2" }
 flate2 = { version = "1", features = ["zlib-rs"] }
@@ -61,6 +63,7 @@ num-traits = { version = "0.2", features = ["i128", "libm"] }
 once_cell = { version = "1" }
 percent-encoding = { version = "2" }
 phf_shared = { version = "0.14" }
+pkcs8 = { version = "0.11", default-features = false, features = ["pem", "std"] }
 proc-macro2 = { version = "1", features = ["span-locations"] }
 quick-xml = { version = "0.42", features = ["encoding"] }
 quote = { version = "1" }
@@ -78,14 +81,18 @@ serde_core = { version = "1", features = ["alloc", "rc"] }
 serde_json = { version = "1", features = ["float_roundtrip", "preserve_order", "raw_value", "unbounded_depth"] }
 serde_spanned = { version = "1", default-features = false, features = ["serde", "std"] }
 serde_with = { version = "3" }
-sha2 = { version = "0.10", features = ["oid"] }
+sha2-93f6ce9d446188ac = { package = "sha2", version = "0.10", features = ["oid"] }
+sha2-a6292c17cd707f01 = { package = "sha2", version = "0.11" }
+signature = { version = "3", default-features = false, features = ["alloc", "digest", "rand_core"] }
 simd-adler32 = { version = "0.3" }
 slab = { version = "0.4" }
 smallvec = { version = "1", default-features = false, features = ["const_new"] }
+spki = { version = "0.8", default-features = false, features = ["pem", "std"] }
 stable_deref_trait = { version = "1" }
 subtle = { version = "2", features = ["const-generics"] }
 time = { version = "0.3", features = ["formatting", "local-offset", "macros", "parsing"] }
 tokio = { version = "1", features = ["full", "test-util"] }
+tokio-rustls = { version = "0.26", default-features = false, features = ["aws_lc_rs", "tls12"] }
 tokio-stream = { version = "0.1", features = ["net", "sync"] }
 tokio-util = { version = "0.7", features = ["codec", "io"] }
 toml_parser = { version = "1", default-features = false, features = ["std"] }
@@ -134,6 +141,7 @@ serde_core = { version = "1", features = ["alloc", "rc"] }
 serde_json = { version = "1", features = ["float_roundtrip", "preserve_order", "raw_value", "unbounded_depth"] }
 serde_spanned = { version = "1", default-features = false, features = ["serde", "std"] }
 serde_with = { version = "3" }
+sha2-a6292c17cd707f01 = { package = "sha2", version = "0.11" }
 simd-adler32 = { version = "0.3" }
 smallvec = { version = "1", default-features = false, features = ["const_new"] }
 stable_deref_trait = { version = "1" }
