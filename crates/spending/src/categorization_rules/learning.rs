@@ -10,6 +10,11 @@ use crate::payees::ActivityPayees;
 /// them, so a payee used for several things is left for the user to choose.
 const MIN_AGREEING: usize = 2;
 
+/// Whether these choices are at least three in four of all of them.
+fn most_agree(agreeing: usize, total: usize) -> bool {
+    agreeing * 4 >= total * 3
+}
+
 /// The categories chosen by hand for each payee. The choices for spending,
 /// income and saving are counted apart.
 #[derive(Default)]
@@ -53,8 +58,30 @@ impl<'a> CategoryVotes<'a> {
         // Three in four is never a tie.
         votes
             .iter()
-            .find(|(_, count)| **count >= MIN_AGREEING && **count * 4 >= total * 3)
+            .find(|(_, count)| **count >= MIN_AGREEING && most_agree(**count, total))
             .map(|(category_id, _)| *category_id)
+    }
+
+    /// Whether the user mostly chooses this category for the payee when not
+    /// keeping the one its rule gives. One choice is enough.
+    pub fn mostly_chosen(
+        &self,
+        payee_id: &str,
+        taxonomy_id: &str,
+        category_id: &str,
+        rule_category_id: Option<&str>,
+    ) -> bool {
+        let Some(votes) = self.by_payee.get(&(payee_id, taxonomy_id)) else {
+            return false;
+        };
+        let total = votes
+            .iter()
+            .filter(|(chosen, _)| Some(**chosen) != rule_category_id)
+            .map(|(_, count)| count)
+            .sum();
+        votes
+            .get(category_id)
+            .is_some_and(|count| most_agree(*count, total))
     }
 }
 

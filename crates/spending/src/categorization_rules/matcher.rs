@@ -252,9 +252,20 @@ pub fn match_compiled_for_taxonomy<'r>(
     taxonomy_id: Option<&str>,
     subject: &RuleSubject<'_>,
 ) -> Option<RuleMatch<'r>> {
+    match_among_for_taxonomy(compiled, taxonomy_id, subject, |_| true)
+}
+
+/// [`match_compiled_for_taxonomy`] among the rules `among` keeps.
+pub fn match_among_for_taxonomy<'r>(
+    compiled: &[CompiledRule<'r>],
+    taxonomy_id: Option<&str>,
+    subject: &RuleSubject<'_>,
+    among: impl Fn(&CategorizationRule) -> bool,
+) -> Option<RuleMatch<'r>> {
     best_match(
         compiled.iter().filter(|candidate| {
             candidate.in_category_pool()
+                && among(candidate.rule)
                 && (candidate.rule.category_id.is_none()
                     || candidate.rule.taxonomy_id.is_none()
                     || candidate.rule.taxonomy_id.as_deref() == taxonomy_id)

@@ -76,8 +76,20 @@ export interface RulePreview {
   otherPayeeCount: number;
   /** Of those, the ones without a payee that the rule would give its payee. */
   withoutPayeeCount: number;
+  /** Of those, the uncategorized ones that saving the rule would categorize. */
+  uncategorizedCount: number;
   /** The newest of them. */
   examples: RulePreviewRow[];
+}
+
+/** The rule to offer after the user chose a transaction's category. */
+export interface RuleOffer {
+  /** The rule that decides the transaction's category now. */
+  winningRule: CategorizationRule | null;
+  /** The payee's own rule, to change instead of adding one. */
+  ownRule: CategorizationRule | null;
+  /** The priority at which the offered rule decides the transaction. */
+  priority: number;
 }
 
 export interface RulePreviewRow {

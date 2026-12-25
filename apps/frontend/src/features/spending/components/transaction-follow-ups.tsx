@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
+import type { TFunction } from "i18next";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 
@@ -21,6 +22,7 @@ import { getCategoryLabel } from "@/lib/taxonomy-labels";
 
 import { assignUncategorized, searchCashActivities } from "../adapters/cash-activities";
 import { listSimilarActivities, setUnresolvedPayees } from "../adapters/payees";
+import { getRuleOffer, rerunCategorizationRules } from "../adapters/rules";
 import { useCategorizationRuleMutations } from "../hooks/use-categorization-rules";
 import { useCreatePayee } from "../hooks/use-payees";
 import { useRuleFormOptions } from "../hooks/use-rule-form-options";
@@ -28,8 +30,9 @@ import { invalidateSpendingCaches } from "../lib/invalidation";
 import { OFFER_TOAST_CLASS } from "../lib/toast";
 import type { CashActivity } from "../types/cash-activity";
 import type { PayeeSummary } from "../types/payee";
+import type { RuleOffer } from "../types/rule";
 import { RuleEditModal } from "./rule-edit-modal";
-import { ruleFromForm } from "./rule-form";
+import { ruleFromForm, type RuleFormCategoryOption } from "./rule-form";
 
 /** The most transactions one offer covers, which is what one write takes. */
 const MAX_OFFERED = 1_000;
@@ -49,6 +52,13 @@ interface Offer {
   activities: CashActivity[];
 }
 
+/** A rule to review: the payee's own one changed, or a new one. */
+interface RuleReview {
+  payee: PayeeSummary;
+  category: CategoryChoice;
+  offer: RuleOffer;
+}
+
 /**
  * What can follow a change made by hand to one transaction: the same change
  * on others like it, or a rule. Each is only offered, in a message, and is
@@ -57,7 +67,8 @@ interface Offer {
 export function useTransactionFollowUps() {
   const { t } = useTranslation();
   const [offer, setOffer] = useState<Offer>();
-  const [rule, setRule] = useState<{ payee: PayeeSummary; category: CategoryChoice }>();
+  const [rule, setRule] = useState<RuleReview>();
+  const { categoryOptions } = useRuleFormOptions();
 
   // The messages act on this screen, so they go with it.
   useEffect(
@@ -81,11 +92,14 @@ export function useTransactionFollowUps() {
           toast.dismiss(CATEGORY_OFFER);
           return;
         }
-        const { items } = await searchCashActivities({
-          payeeIds: [payee.id],
-          status: "uncategorized",
-          limit: MAX_OFFERED,
-        });
+        const [ruleOffer, { items }] = await Promise.all([
+          getRuleOffer(activityId),
+          searchCashActivities({
+            payeeIds: [payee.id],
+            status: "uncategorized",
+            limit: MAX_OFFERED,
+          }),
+        ]);
         // A payee can be on both spending and income, which have their own
         // categories.
         const activities = items.filter(
@@ -94,25 +108,35 @@ export function useTransactionFollowUps() {
             other.cashFlowBucket === activity.cashFlowBucket &&
             other.splits.length === 0,
         );
-        toast(t("spending:followUp.category", { name: payee.name }), {
-          id: CATEGORY_OFFER,
-          duration: OFFER_DURATION,
-          className: OFFER_TOAST_CLASS,
-          action: {
-            label: t("spending:followUp.createRule"),
-            onClick: () => setRule({ payee, category }),
+        const applyToOthers = activities.length > 0 && {
+          label: t("spending:followUp.applyToOthers", { count: activities.length }),
+          onClick: () => setOffer({ payee, category, activities }),
+        };
+        const reviewRule = ruleOffer && {
+          label: t(ruleActionKey(ruleOffer)),
+          onClick: () => setRule({ payee, category, offer: ruleOffer }),
+        };
+        if (!reviewRule && !applyToOthers) {
+          toast.dismiss(CATEGORY_OFFER);
+          return;
+        }
+        toast(
+          (ruleOffer && conflictMessage(t, ruleOffer, categoryOptions)) ??
+            t("spending:followUp.category", { name: payee.name }),
+          {
+            id: CATEGORY_OFFER,
+            duration: OFFER_DURATION,
+            className: OFFER_TOAST_CLASS,
+            action: reviewRule || applyToOthers || undefined,
+            cancel: reviewRule ? applyToOthers : false,
           },
-          cancel: activities.length > 0 && {
-            label: t("spending:followUp.applyToOthers", { count: activities.length }),
-            onClick: () => setOffer({ payee, category, activities }),
-          },
-        });
+        );
       } catch {
         // The change itself was saved; there is just nothing to offer.
         toast.dismiss(CATEGORY_OFFER);
       }
     },
-    [t],
+    [t, categoryOptions],
   );
 
   /** After a payee was chosen for a transaction. */
@@ -149,10 +173,35 @@ export function useTransactionFollowUps() {
   const dialogs = (
     <>
       {offer && <ApplyDialog {...offer} onClose={() => setOffer(undefined)} />}
-      {rule && <NewRuleDialog {...rule} onClose={() => setRule(undefined)} />}
+      {rule && <RuleReviewDialog {...rule} onClose={() => setRule(undefined)} />}
     </>
   );
   return { offerCategory, offerPayee, dialogs };
+}
+
+function ruleActionKey({ winningRule, ownRule }: RuleOffer) {
+  if (ownRule) return "spending:followUp.updateRule";
+  return winningRule ? "spending:followUp.makeException" : "spending:followUp.createRule";
+}
+
+/** Which rule stands in the way of the chosen category, if one does. */
+function conflictMessage(
+  t: TFunction,
+  { winningRule, ownRule }: RuleOffer,
+  categoryOptions: RuleFormCategoryOption[],
+): string | undefined {
+  if (!winningRule) return undefined;
+  if (ownRule && ownRule.id !== winningRule.id) {
+    return t("spending:followUp.ruleUsedBefore", { winner: winningRule.name, rule: ownRule.name });
+  }
+  const category = categoryOptions.find(
+    ({ taxonomyId, categoryId }) =>
+      taxonomyId === winningRule.taxonomyId && categoryId === winningRule.categoryId,
+  );
+  return (
+    category &&
+    t("spending:followUp.ruleSets", { rule: winningRule.name, category: category.label })
+  );
 }
 
 /** The transaction as it is now, as its payee may have just changed. */
@@ -245,39 +294,51 @@ function ApplyDialog({ payee, category, activities, onClose }: Offer & { onClose
   );
 }
 
-function NewRuleDialog({
+function RuleReviewDialog({
   payee,
   category,
+  offer: { winningRule, ownRule, priority },
   onClose,
-}: {
-  payee: PayeeSummary;
-  category: CategoryChoice;
-  onClose: () => void;
-}) {
+}: RuleReview & { onClose: () => void }) {
   const { categoryOptions, accountOptions } = useRuleFormOptions();
-  const { create } = useCategorizationRuleMutations();
+  const queryClient = useQueryClient();
+  const { create, update } = useCategorizationRuleMutations();
   const createPayee = useCreatePayee();
   return (
     <RuleEditModal
       open
       onClose={onClose}
+      rule={ownRule ?? undefined}
       initialValues={{
-        name: payee.name,
-        matchType: "payee",
-        matchPayee: { id: payee.id },
+        ...(!ownRule && {
+          name: payee.name,
+          matchType: "payee",
+          matchPayee: { id: payee.id },
+          // An exception holds where the rule it is made to does.
+          accountId: winningRule && !winningRule.isGlobal ? winningRule.accountId : null,
+        }),
         ...category,
+        priority,
       }}
+      usedBefore={winningRule && winningRule.id !== ownRule?.id ? winningRule.name : undefined}
       categoryOptions={categoryOptions}
       accountOptions={accountOptions}
       onSave={async (values) => {
         try {
-          await create.mutateAsync(await ruleFromForm(values, createPayee.mutateAsync));
-          onClose();
+          const saved = await ruleFromForm(values, createPayee.mutateAsync);
+          if (ownRule) await update.mutateAsync({ id: ownRule.id, patch: saved });
+          else await create.mutateAsync(saved);
         } catch {
           // The mutation reports the error; the rule stays open to try again.
+          return;
         }
+        onClose();
+        // Saving runs the rules in the background, without saying when it is
+        // done. Runs wait for each other, so after this one the list is right.
+        await rerunCategorizationRules(true).catch(() => undefined);
+        invalidateSpendingCaches(queryClient);
       }}
-      isLoading={create.isPending || createPayee.isPending}
+      isLoading={create.isPending || update.isPending || createPayee.isPending}
     />
   );
 }

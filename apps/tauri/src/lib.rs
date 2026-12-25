@@ -390,6 +390,7 @@ pub fn run() {
             commands::spending::delete_categorization_rule,
             commands::spending::rerun_categorization_rules,
             commands::spending::rerun_categorization_rules_detailed,
+            commands::spending::get_rule_offer,
             commands::spending::preview_categorization_rule,
             commands::spending::preview_categorization_rule_counts,
             commands::spending::list_rule_presets,

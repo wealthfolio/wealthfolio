@@ -293,8 +293,25 @@ pub struct RulePreview {
     /// Of those, the transactions without a payee that the rule would give
     /// one. None for a rule that sets no payee.
     pub without_payee_count: usize,
+    /// Of those, the uncategorized transactions that saving the rule would
+    /// categorize. None for a rule that sets no category.
+    pub uncategorized_count: usize,
     /// The newest of them.
     pub examples: Vec<RulePreviewRow>,
+}
+
+/// The rule to offer once the user chose a category for a transaction. A new
+/// one matches its payee, unless a rule of its own is there to change.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RuleOffer {
+    /// The rule that decides the transaction's category now.
+    pub winning_rule: Option<CategorizationRule>,
+    /// The rule to change instead of adding one: the payee's own. It may be
+    /// the winning one, or lose to it.
+    pub own_rule: Option<CategorizationRule>,
+    /// The priority at which the offered rule decides the transaction.
+    pub priority: i32,
 }
 
 /// A transaction a rule would match.
