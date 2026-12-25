@@ -224,14 +224,27 @@ describe("pull to refresh in the iOS app", () => {
     expect(nativeNavigation.isSpinning).toBe(false);
     expect(gap.reverse).toHaveBeenCalledOnce();
   });
+
+  it("doesn't leave the spinner behind when the pages go away during the refresh", async () => {
+    mocks.updatePortfolio.mockReturnValue(new Promise(() => {}));
+    const { unmount } = render(<MobileNavigationContainer />);
+    await touch("In the page");
+    nativeNavigation.releasePull();
+    expect(nativeNavigation.isSpinning).toBe(true);
+    unmount();
+    expect(nativeNavigation.isSpinning).toBe(false);
+  });
 });
 
 it("keeps the web pull to refresh everywhere else", async () => {
   mocks.platform = { isIOS: true, isTauri: false };
   const follow = vi.spyOn(fakeNativeNavigationAdapter, "followNativePull");
-  render(<MobileNavigationContainer />);
+  const finish = vi.spyOn(fakeNativeNavigationAdapter, "finishNativeRefresh");
+  const { unmount } = render(<MobileNavigationContainer />);
   await pull("In the page");
   expect(follow).not.toHaveBeenCalled();
   expect(nativeNavigation.pull).toBeNull();
   expect(mocks.updatePortfolio).toHaveBeenCalledOnce();
+  unmount();
+  expect(finish).not.toHaveBeenCalled();
 });
