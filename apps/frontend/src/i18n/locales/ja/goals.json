@@ -149,7 +149,8 @@
       "capital_needed_tip_traditional": "支出、収入、税金、利回り、手数料の前提に基づく、目標退職年齢で必要な推計資金です。表示基準：{{valueLabel}}。",
       "capital_needed_tip_fire": "支出、収入、税金、利回り、手数料の前提に基づく、目標退職年齢で必要な推計資金です。表示基準：{{valueLabel}}。",
       "not_available": "利用不可",
-      "funded_pct": "{{pct}}充足"
+      "funded_pct": "{{pct}}充足",
+      "funded_pct_todays_money": "{{pct}}充足（現在価値）"
     },
     "chart": {
       "projection_age_range": "予測 · {{start}}歳 → {{end}}歳",
@@ -165,8 +166,7 @@
     "milestone": {
       "coast_fire": "Coast FIRE",
       "coast_hint": "現在必要な資金の推計",
-      "coast_tip_nominal": "現在必要な推計額を、想定インフレ率で退職年齢時点の金額に換算しています。価値の換算であり、運用による成長予測ではありません。",
-      "coast_tip_real": "退職時の目標額を、退職前の想定利回りから手数料を差し引いた率で割り引いた現在の推計額です。年金の前提条件は変わりません。",
+      "coast_tip": "退職時の目標額を、退職前の想定利回りから手数料を差し引いた率で割り引いた現在の推計額です。年金の前提条件は変わりません。",
       "lean_fire": "Lean FIRE",
       "lean_hint": "計画支出の70%",
       "lean_tip": "他の前提条件を変えず、計画支出の70%に対して推計した資金です。このプランナーのLean FIREシナリオです。",

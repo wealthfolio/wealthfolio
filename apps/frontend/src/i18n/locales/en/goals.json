@@ -149,7 +149,8 @@
       "capital_needed_tip_traditional": "Estimated capital needed at your target retirement age under the plan's spending, income, tax, return, and fee assumptions. Shown in {{valueLabel}}.",
       "capital_needed_tip_fire": "Estimated capital needed at your target retirement age under the plan's spending, income, tax, return, and fee assumptions. Shown in {{valueLabel}}.",
       "not_available": "Not available",
-      "funded_pct": "{{pct}} funded"
+      "funded_pct": "{{pct}} funded",
+      "funded_pct_todays_money": "{{pct}} funded in today's money"
     },
     "chart": {
       "projection_age_range": "Projection · age {{start}} → {{end}}",
@@ -165,8 +166,7 @@
     "milestone": {
       "coast_fire": "Coast FIRE",
       "coast_hint": "Estimated capital needed today",
-      "coast_tip_nominal": "The estimated capital needed today, expressed in retirement-age dollars using assumed inflation. This is a value conversion, not projected investment growth.",
-      "coast_tip_real": "Estimated capital today, calculated by discounting the retirement target at the assumed pre-retirement return after fees. Pension assumptions remain unchanged.",
+      "coast_tip": "Estimated capital today, calculated by discounting the retirement target at the assumed pre-retirement return after fees. Pension assumptions remain unchanged.",
       "lean_fire": "Lean FIRE",
       "lean_hint": "70% of planned spending",
       "lean_tip": "Capital estimated for 70% of your planned spending, with other assumptions unchanged. This is the planner's Lean FIRE scenario.",

@@ -153,7 +153,8 @@
       "capital_needed_tip_traditional": "Capitale stimato necessario all’età pensionabile obiettivo secondo le ipotesi di spesa, reddito, imposte, rendimenti e commissioni. Mostrato in {{valueLabel}}.",
       "capital_needed_tip_fire": "Capitale stimato necessario all’età pensionabile obiettivo secondo le ipotesi di spesa, reddito, imposte, rendimenti e commissioni. Mostrato in {{valueLabel}}.",
       "not_available": "Non disponibile",
-      "funded_pct": "{{pct}} finanziato"
+      "funded_pct": "{{pct}} finanziato",
+      "funded_pct_todays_money": "{{pct}} finanziato, a valore attuale"
     },
     "chart": {
       "projection_age_range": "Proiezione · età {{start}} → {{end}}",
@@ -169,8 +170,7 @@
     "milestone": {
       "coast_fire": "Coast FIRE",
       "coast_hint": "Capitale stimato necessario oggi",
-      "coast_tip_nominal": "Capitale stimato necessario oggi, espresso in denaro all’età pensionabile usando l’inflazione ipotizzata. È una conversione di valore, non una crescita prevista degli investimenti.",
-      "coast_tip_real": "Capitale stimato oggi attualizzando l’obiettivo pensionistico al rendimento ipotizzato prima del pensionamento, al netto delle commissioni. Le ipotesi pensionistiche restano invariate.",
+      "coast_tip": "Capitale stimato oggi attualizzando l’obiettivo pensionistico al rendimento ipotizzato prima del pensionamento, al netto delle commissioni. Le ipotesi pensionistiche restano invariate.",
       "lean_fire": "Lean FIRE",
       "lean_hint": "70% della spesa pianificata",
       "lean_tip": "Capitale stimato per il 70% delle spese pianificate, con le altre ipotesi invariate. È lo scenario Lean FIRE del pianificatore.",

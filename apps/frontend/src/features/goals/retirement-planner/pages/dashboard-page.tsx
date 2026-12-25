@@ -246,9 +246,8 @@ export default function DashboardPage({
     targetReconciliation?.requiredCapitalTodayValue ?? targetNominalAtGoal / inflationFactorToGoal;
   const targetAtGoalDisplay =
     chartValueMode === "nominal" ? targetNominalAtGoal : targetTodayAtGoal;
+  // An amount needed today, so it reads the same in both value modes.
   const coastAmount = retirementOverview?.coastAmountToday ?? 0;
-  const coastAmountDisplay =
-    chartValueMode === "nominal" ? coastAmount * inflationFactorToGoal : coastAmount;
   const fiAge = retirementOverview?.fiAge ?? null;
   const retirementStartAge = retirementOverview?.retirementStartAge ?? null;
   const suggestedAge = retirementOverview?.suggestedGoalAgeIfUnchanged ?? null;
@@ -585,10 +584,9 @@ export default function DashboardPage({
             const annualBudget =
               chartValueMode === "nominal" ? annualBudgetNominal : annualBudgetToday;
             const annualBudgetLabel = formatting.formatCompactAmount(annualBudget, currency);
+            // Both in today's money, so the marker stays put when the value mode changes.
             const coastPct =
-              targetAtGoalDisplay > 0
-                ? Math.min(100, (coastAmountDisplay / targetAtGoalDisplay) * 100)
-                : 0;
+              targetTodayAtGoal > 0 ? Math.min(100, (coastAmount / targetTodayAtGoal) * 100) : 0;
             const traditionalBadge =
               traditionalStatus === "depleted"
                 ? t("goals:dashboard.badge.runs_short")
@@ -922,8 +920,8 @@ export default function DashboardPage({
                       />
                       {!isTraditionalMode &&
                         requiredCapitalReachable &&
-                        targetAtGoalDisplay > 0 &&
-                        coastAmountDisplay > 0 && (
+                        targetTodayAtGoal > 0 &&
+                        coastAmount > 0 && (
                           <div
                             className="bg-foreground/55 absolute -top-0.5 -bottom-0.5 w-[2px]"
                             style={{ insetInlineStart: `${coastPct}%` }}
@@ -933,13 +931,17 @@ export default function DashboardPage({
                     </div>
                     <div className="text-muted-foreground text-2xs mt-1 flex justify-between">
                       <span className="tabular-nums">
-                        {t("goals:dashboard.progress.funded_pct", {
-                          pct: numberFormatting.formatPercent(progress, { digits: 1 }),
-                        })}
+                        {t(
+                          // The nominal target beside it is in the goal year's money.
+                          chartValueMode === "nominal"
+                            ? "goals:dashboard.progress.funded_pct_todays_money"
+                            : "goals:dashboard.progress.funded_pct",
+                          { pct: numberFormatting.formatPercent(progress, { digits: 1 }) },
+                        )}
                       </span>
                       {!isTraditionalMode && (
                         <span className="tabular-nums">
-                          ▲ {L.coast} {formatting.formatCompactAmount(coastAmountDisplay, currency)}
+                          ▲ {L.coast} {formatting.formatCompactAmount(coastAmount, currency)}
                         </span>
                       )}
                     </div>
@@ -1095,12 +1097,12 @@ export default function DashboardPage({
                   {
                     key: "coast",
                     label: L.coast,
-                    value: coastAmountDisplay,
+                    value: coastAmount,
                     hint: t("goals:dashboard.milestone.coast_hint"),
-                    tip:
-                      chartValueMode === "nominal"
-                        ? t("goals:dashboard.milestone.coast_tip_nominal")
-                        : t("goals:dashboard.milestone.coast_tip_real"),
+                    tip: t("goals:dashboard.milestone.coast_tip"),
+                    // Compared with today's portfolio, not the one restated at the goal age.
+                    portfolio: portfolioNow,
+                    reached: retirementOverview?.coastReached,
                   },
                   {
                     key: "lean",
@@ -1134,13 +1136,10 @@ export default function DashboardPage({
                     tip: t("goals:dashboard.milestone.fat_tip"),
                   },
                 ].map((m) => {
+                  const portfolio = m.portfolio ?? milestonePortfolioDisplay;
                   const pct =
-                    m.value == null
-                      ? 0
-                      : m.value === 0
-                        ? 1
-                        : Math.min(1, milestonePortfolioDisplay / m.value);
-                  const reached = m.value != null && milestonePortfolioDisplay >= m.value;
+                    m.value == null ? 0 : m.value === 0 ? 1 : Math.min(1, portfolio / m.value);
+                  const reached = m.reached ?? (m.value != null && portfolio >= m.value);
                   return (
                     <div key={m.key} className="p-4">
                       <div className="mb-1.5 flex flex-wrap items-center gap-1.5">
