@@ -6,6 +6,7 @@
 //! builder doesn't have to mix provider plumbing with response handling.
 
 use log::debug;
+use reqwest::header::{HeaderMap, HeaderName, HeaderValue};
 use rig::http_client::ReqwestClient;
 use rig::providers::{
     anthropic::{Anthropic, AnthropicConfig},
@@ -112,8 +113,20 @@ pub(crate) fn create_trustedrouter_client(
     provider_id: &str,
     provider_url: Option<String>,
 ) -> Result<OpenAI, AiError> {
-    let key = require_key(api_key, provider_id)?;
-    openai_shaped_client(OpenAIConfig::with_key(&TRUSTEDROUTER, key), provider_url)
+    let mut config = OpenAIConfig::with_key(&TRUSTEDROUTER, require_key(api_key, provider_id)?);
+    if let Some(url) = provider_url {
+        config = config.with_base_url(ensure_openai_v1_base_url(&url));
+    }
+    // Names the app to TrustedRouter; no other provider receives this header.
+    let title = HeaderMap::from_iter([(
+        HeaderName::from_static("x-title"),
+        HeaderValue::from_static("Wealthfolio"),
+    )]);
+    let client = wealthfolio_http::client_builder()
+        .default_headers(title)
+        .build()
+        .expect("application HTTP client initialization failed");
+    Ok(config.connect(ReqwestClient::from(client)))
 }
 
 pub(crate) fn create_ollama_client(provider_url: Option<String>) -> Result<Ollama, AiError> {
@@ -899,6 +912,13 @@ pub(crate) mod transport_tests {
         let requests = server.await.unwrap();
         assert_eq!(calls.load(Ordering::SeqCst), 1, "{provider}");
         assert_eq!(text, "Complete", "{provider}");
+        for request in &requests {
+            assert_eq!(
+                request.contains("x-title: Wealthfolio\r\n"),
+                provider == "trustedrouter",
+                "{provider}"
+            );
+        }
         let body: serde_json::Value =
             serde_json::from_str(requests[1].split_once("\r\n\r\n").unwrap().1).unwrap();
         let expected_path = match provider {

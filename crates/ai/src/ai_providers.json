@@ -311,7 +311,7 @@
           "type": "password",
           "placeholder": "Enter your TrustedRouter API key",
           "required": true,
-          "helpUrl": "https://trustedrouter.com/console/api-keys"
+          "helpUrl": "https://trustedrouter.com/console/api-keys?utm_source=wealthfolio"
         },
         {
           "key": "baseUrl",
@@ -346,7 +346,7 @@
       },
       "defaultModel": "deepseek/deepseek-v4-flash",
       "titleModelId": "deepseek/deepseek-v4-flash",
-      "documentationUrl": "https://trustedrouter.com/docs",
+      "documentationUrl": "https://trustedrouter.com/docs?utm_source=wealthfolio",
       "tuning": {
         "maxTokens": 16384
       }
