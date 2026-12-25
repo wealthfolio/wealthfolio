@@ -71,6 +71,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
   privacy.hidden = false;
+  localStorage.clear();
 });
 
 it.each([undefined, {}])("adds distinct income streams without crypto APIs (%j)", (crypto) => {
@@ -271,6 +272,107 @@ describe("SidebarConfigurator pension fund returns", () => {
 vi.mock("@/lib/settings-provider", () => ({
   useSettingsContext: () => ({ settings: { timezone: "Asia/Shanghai" } }),
 }));
+
+describe("SidebarConfigurator income and spending timing", () => {
+  const amountInput = (label: string) =>
+    screen.getByLabelText(label, { selector: "input[type=text]" });
+  const typeInto = (input: HTMLElement, value: string) => {
+    fireEvent.focus(input);
+    fireEvent.change(input, { target: { value } });
+    fireEvent.blur(input);
+  };
+
+  function renderJob(onSavePlan: (plan: RetirementPlan) => void) {
+    renderFund({ streamType: "db", monthlyAmount: 1_000, currentValue: undefined }, onSavePlan);
+  }
+
+  it("ends ordinary income at an age and shows the last year it pays", () => {
+    const onSavePlan = vi.fn<(plan: RetirementPlan) => void>();
+    renderJob(onSavePlan);
+
+    typeInto(screen.getByLabelText("Until age"), "70");
+    expect(screen.getByText("Last paid at age 69")).toBeVisible();
+    saveIncomeSection();
+
+    expect(onSavePlan.mock.calls[0][0].incomeStreams[0]).toMatchObject({
+      startAge: 65,
+      endAge: 70,
+    });
+  });
+
+  it("offers no end age for a fund and drops one when income becomes a fund", () => {
+    const onSavePlan = vi.fn<(plan: RetirementPlan) => void>();
+    renderFund(
+      { streamType: "db", monthlyAmount: 1_000, currentValue: undefined, endAge: 70 },
+      onSavePlan,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Fund" }));
+    expect(screen.queryByLabelText("Until age")).toBeNull();
+    expect(screen.queryByRole("button", { name: "One time" })).toBeNull();
+    saveIncomeSection();
+
+    expect(onSavePlan.mock.calls[0][0].incomeStreams[0].endAge).toBeUndefined();
+  });
+
+  it("enters a one-time receipt at its full amount", () => {
+    const onSavePlan = vi.fn<(plan: RetirementPlan) => void>();
+    renderJob(onSavePlan);
+
+    fireEvent.click(screen.getByRole("button", { name: "One time" }));
+    expect(amountInput("Amount after tax")).toHaveValue("12,000");
+    expect(screen.queryByLabelText("Until age")).toBeNull();
+    expect(screen.getByText(/Once at age 65/)).toBeVisible();
+    typeInto(amountInput("Amount after tax"), "6000");
+    saveIncomeSection();
+
+    expect(onSavePlan.mock.calls[0][0].incomeStreams[0]).toMatchObject({
+      startAge: 65,
+      endAge: 66,
+      monthlyAmount: 500,
+    });
+  });
+
+  it("types amounts per year and saves them per month", () => {
+    const onSavePlan = vi.fn<(plan: RetirementPlan) => void>();
+    renderFund(
+      { streamType: "db", monthlyAmount: 10_001 / 12, currentValue: undefined },
+      onSavePlan,
+    );
+
+    // Switching the unit back and forth changes what is shown, not what is saved.
+    fireEvent.click(screen.getByRole("button", { name: "Year" }));
+    expect(amountInput("Yearly income after tax")).toHaveValue("10,001");
+    fireEvent.click(screen.getByRole("button", { name: "Month" }));
+    fireEvent.click(screen.getByRole("button", { name: "Year" }));
+    expect(amountInput("Yearly income after tax")).toHaveValue("10,001");
+    expect(screen.getAllByRole("button", { name: "Save" })[0]).toBeDisabled();
+
+    typeInto(amountInput("Yearly income after tax"), "12000");
+    saveIncomeSection();
+    expect(onSavePlan.mock.calls[0][0].incomeStreams[0].monthlyAmount).toBe(1_000);
+  });
+
+  it("saves a yearly spending amount per month and a one-time bill in one year", () => {
+    const onSavePlan = vi.fn<(plan: RetirementPlan) => void>();
+    renderConfigurator(structuredClone(DEFAULT_RETIREMENT_PLAN), onSavePlan);
+    fireEvent.click(screen.getByRole("button", { name: "Edit Retirement Spending" }));
+    fireEvent.click(screen.getByText("Living").closest("button")!);
+
+    fireEvent.click(screen.getByRole("button", { name: "Year" }));
+    typeInto(amountInput("Yearly spending"), "24000");
+    fireEvent.click(screen.getByText("Healthcare").closest("button")!);
+    fireEvent.click(screen.getByRole("button", { name: "One time" }));
+    typeInto(amountInput("Amount"), "2000");
+    fireEvent.click(screen.getAllByRole("button", { name: "Save" })[0]);
+
+    const [living, healthcare] = onSavePlan.mock.calls[0][0].expenses.items;
+    const retireAge = DEFAULT_RETIREMENT_PLAN.personal.targetRetirementAge;
+    expect(living.monthlyAmount).toBe(2_000);
+    expect(healthcare).toMatchObject({ startAge: retireAge, endAge: retireAge + 1 });
+    expect(healthcare.monthlyAmount).toBeCloseTo(2_000 / 12, 10);
+  });
+});
 
 describe("SidebarConfigurator savings goals contribution note", () => {
   function renderWithGoalsMonthly(amount: number) {

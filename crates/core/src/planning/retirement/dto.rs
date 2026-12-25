@@ -1091,6 +1091,7 @@ mod tests {
             label: "Pension".into(),
             stream_type: StreamKind::DefinedBenefit,
             start_age: 65,
+            end_age: None,
             adjust_for_inflation: true,
             annual_growth_rate: None,
             monthly_amount: Some(500.0),
@@ -1184,6 +1185,7 @@ mod tests {
             label: "Pension".into(),
             stream_type: StreamKind::DefinedBenefit,
             start_age: 55,
+            end_age: None,
             adjust_for_inflation: true,
             annual_growth_rate: None,
             monthly_amount: Some(3_500.0),
@@ -1328,6 +1330,94 @@ mod tests {
         }
     }
 
+    fn income(
+        id: &str,
+        start_age: u32,
+        end_age: Option<u32>,
+        monthly: f64,
+    ) -> RetirementIncomeStream {
+        serde_json::from_value(serde_json::json!({
+            "id": id,
+            "label": id,
+            "streamType": "db",
+            "startAge": start_age,
+            "endAge": end_age,
+            "adjustForInflation": false,
+            "monthlyAmount": monthly
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn income_stops_at_its_end_age() {
+        // A job pays the 12,000 budget from 60 through 64. The pension starts at 67.
+        let mut p = flat_plan(70);
+        p.personal.current_age = 60;
+        p.personal.target_retirement_age = 60;
+        p.income_streams = vec![
+            income("job", 60, Some(65), 1_000.0),
+            income("pension", 67, None, 1_000.0),
+        ];
+
+        let empty = compute_retirement_overview(&p, 0.0, "traditional", AS_OF);
+        for year in &empty.trajectory {
+            let paid = !(65..67).contains(&year.age);
+            assert_eq!(
+                year.annual_income,
+                if paid { 12_000.0 } else { 0.0 },
+                "age {}",
+                year.age
+            );
+            assert_eq!(
+                year.annual_shortfall,
+                Some(if paid { 0.0 } else { 12_000.0 })
+            );
+        }
+        assert_eq!(empty.spending_shortfall_age, Some(65));
+
+        // 24,000 bridges the two years between the job and the pension.
+        let bridged = compute_retirement_overview(&p, 24_000.0, "traditional", AS_OF);
+        assert_eq!(bridged.spending_shortfall_age, None);
+        assert_eq!(bridged.required_capital_at_goal_age.round(), 24_000.0);
+        assert!(bridged.trajectory.last().unwrap().portfolio_end.abs() < 0.01);
+
+        // A plan saved before end ages existed keeps paying through the last age.
+        let saved: RetirementIncomeStream = serde_json::from_value(serde_json::json!({
+            "id": "job", "label": "Job", "streamType": "db", "startAge": 60,
+            "adjustForInflation": false, "monthlyAmount": 1000.0
+        }))
+        .unwrap();
+        assert_eq!(saved.end_age, None);
+        assert!(saved.pays_at(70));
+
+        // A fund stops by its own payout rules, not by an end age left on it.
+        let mut fund = income("fund", 60, Some(65), 0.0);
+        fund.stream_type = StreamKind::DefinedContribution;
+        assert!(fund.pays_at(69));
+    }
+
+    #[test]
+    fn one_time_receipt_and_bill_land_in_their_year_only() {
+        // At 65 a 6,000 receipt and a 2,000 bill meet the 12,000 budget: 8,000 is drawn.
+        let mut p = flat_plan(67);
+        p.income_streams = vec![income("inheritance", 65, Some(66), 500.0)];
+        p.expenses.items.push(ExpenseBucket {
+            monthly_amount: 2_000.0 / 12.0,
+            start_age: Some(65),
+            end_age: Some(66),
+            ..p.expenses.items[0].clone()
+        });
+
+        let overview = compute_retirement_overview(&p, 100_000.0, "traditional", AS_OF);
+        let draws: Vec<f64> = overview
+            .trajectory
+            .iter()
+            .map(|year| year.net_withdrawal_from_portfolio.round())
+            .collect();
+
+        assert_eq!(draws, vec![8_000.0, 12_000.0, 12_000.0]);
+    }
+
     #[test]
     fn required_line_stops_when_retirement_starts() {
         // After the first withdrawal the balance left is taxed differently from the
@@ -1362,6 +1452,7 @@ mod tests {
             label: "Pension".into(),
             stream_type: StreamKind::DefinedContribution,
             start_age,
+            end_age: None,
             adjust_for_inflation: true,
             annual_growth_rate: None,
             monthly_amount: None,
@@ -1601,6 +1692,7 @@ mod tests {
             label: "Drawdown".into(),
             stream_type: StreamKind::DefinedContribution,
             start_age: 55,
+            end_age: None,
             adjust_for_inflation: false,
             annual_growth_rate: None,
             monthly_amount: None,

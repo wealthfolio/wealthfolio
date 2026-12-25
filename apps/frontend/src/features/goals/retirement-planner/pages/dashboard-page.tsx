@@ -37,6 +37,7 @@ import {
   coverageTimingLabel,
   deriveRetirementReadiness,
   incomeAgeRangeLabel,
+  incomeEndAge,
   coverageIncomeNominalAtPoint,
   incomeStreamMonthlyAmount,
   isIncomeActiveAtAge,
@@ -1424,7 +1425,7 @@ export default function DashboardPage({
                           const status = coverageTimingLabel(
                             isActive,
                             s.startAge,
-                            undefined,
+                            incomeEndAge(s),
                             fireAgeForBudget,
                           );
 

@@ -6,6 +6,7 @@ import {
   payoutPhaseReturn,
   planAccumulationReturn,
   coverageIncomeNominalAtPoint,
+  isIncomeActiveAtAge,
   projectedAnnualIncomeNominalAtAge,
   resolveCoverageAnnualNominalValues,
   resolveFundedProgress,
@@ -206,6 +207,21 @@ describe("retirement dashboard math", () => {
     expect(
       projectedAnnualIncomeNominalAtAge(planWithFund({ payoutRate: 0.06 }), 65, 65),
     ).toBeCloseTo(7_200, 6);
+  });
+
+  it("stops ordinary income at its end age and leaves a fund to its own rules", () => {
+    const job = planWithFund({
+      streamType: "db",
+      startAge: 60,
+      endAge: 65,
+      monthlyAmount: 1_000,
+      currentValue: undefined,
+    });
+    expect(projectedAnnualIncomeNominalAtAge(job, 64, 60)).toBe(12_000);
+    expect(projectedAnnualIncomeNominalAtAge(job, 65, 60)).toBe(0);
+
+    const fund = planWithFund({ endAge: 66 }).incomeStreams[0];
+    expect(isIncomeActiveAtAge(fund, 70)).toBe(true);
   });
 
   it("does not count on a portfolio that never starts paying", () => {
