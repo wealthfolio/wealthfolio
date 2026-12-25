@@ -96,3 +96,23 @@ describe("AccountItem account number", () => {
     expect(screen.queryByTestId("account-item-number")).not.toBeInTheDocument();
   });
 });
+
+describe("AccountItem include in", () => {
+  const labels = () =>
+    ["badge_not_in_investments", "badge_not_in_net_worth"].filter((key) =>
+      screen.queryByText(`settings:accounts.${key}`),
+    );
+
+  it("names the tabs the account is left out of", () => {
+    renderItem({ meta: '{"includeIn":{"investments":false}}' });
+    expect(labels()).toEqual(["badge_not_in_investments"]);
+  });
+
+  it("says nothing about a tab that never counts the account's type", () => {
+    renderItem({
+      accountType: "CREDIT_CARD",
+      meta: '{"includeIn":{"investments":false,"netWorth":false}}',
+    });
+    expect(labels()).toEqual(["badge_not_in_net_worth"]);
+  });
+});

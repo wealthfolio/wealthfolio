@@ -2259,8 +2259,7 @@ mod tests {
     };
     use crate::events::{Event, EventType, NewEvent, NewEventType, UpdateEvent};
     use crate::settings::{
-        SpendingSettingsRepositoryTrait, SETTING_KEY_ACCOUNT_IDS, SETTING_KEY_ENABLED,
-        SETTING_KEY_EXCLUDED_CATEGORY_IDS,
+        SpendingSettingsRepositoryTrait, SETTING_KEY_ENABLED, SETTING_KEY_EXCLUDED_CATEGORY_IDS,
     };
     use wealthfolio_core::taxonomies::{
         AssetTaxonomyAssignment, Category, NewAssetTaxonomyAssignment, NewCategory, NewTaxonomy,
@@ -2317,11 +2316,6 @@ mod tests {
         async fn get_setting(&self, key: &str) -> Result<Option<String>> {
             match key {
                 SETTING_KEY_ENABLED => Ok(Some((!self.disabled).to_string())),
-                SETTING_KEY_ACCOUNT_IDS => Ok(Some(serde_json::to_string(
-                    self.account_ids
-                        .as_deref()
-                        .unwrap_or(&["account-1".to_string()]),
-                )?)),
                 SETTING_KEY_EXCLUDED_CATEGORY_IDS => {
                     Ok(Some(serde_json::to_string(&self.excluded_category_ids)?))
                 }
@@ -2329,11 +2323,14 @@ mod tests {
             }
         }
 
-        async fn set_setting(&self, _: &str, _: &str) -> Result<()> {
-            unimplemented!()
+        async fn included_account_ids(&self) -> Result<Vec<String>> {
+            Ok(self
+                .account_ids
+                .clone()
+                .unwrap_or_else(|| vec!["account-1".to_string()]))
         }
 
-        async fn set_settings(&self, _: Vec<(String, String)>) -> Result<()> {
+        async fn save(&self, _: Vec<(String, String)>, _: Option<Vec<String>>) -> Result<()> {
             unimplemented!()
         }
     }
@@ -2474,6 +2471,7 @@ mod tests {
             _: Option<bool>,
             _: Option<chrono::NaiveDate>,
             _: Option<chrono::NaiveDate>,
+            _: Option<Vec<String>>,
             _: Option<Vec<String>>,
             _: Option<Vec<String>>,
         ) -> wealthfolio_core::Result<ActivitySearchResponse> {

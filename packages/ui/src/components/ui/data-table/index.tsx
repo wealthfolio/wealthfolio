@@ -26,6 +26,8 @@ import type { DataTableFacetedFilterProps } from "./data-table-faceted-filter";
 import { mergeColumnOrder } from "./column-order";
 import { DataTableToolbar } from "./data-table-toolbar";
 
+export { mergeColumnOrder } from "./column-order";
+export { ColumnsPanel } from "./columns-panel";
 export { DataTableColumnHeader } from "./data-table-column-header";
 export type { DataTableFacetedFilterProps } from "./data-table-faceted-filter";
 

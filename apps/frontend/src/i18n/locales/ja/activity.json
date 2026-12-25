@@ -263,7 +263,6 @@
   "table_currency": "通貨",
   "table_comment": "コメント",
   "table_actions": "操作",
-  "table_toggle_columns": "列の表示切替",
   "table_no_activity": "取引が見つかりません。",
   "datagrid_add": "追加",
   "datagrid_delete": "削除",
@@ -1043,8 +1042,8 @@
       "failedToDelete": "インポートテンプレートの削除に失敗しました。"
     },
     "importer": {
-      "mismatchTitle": "このファイルは{{name}}のエクスポートではありません",
-      "mismatchDescription": "選択した形式はそのエクスポートだけを読み込みます。別の形式を選ぶか、エクスポートをもう一度アップロードしてください。",
+      "mismatchTitle": "{{name}}インポーターはこのファイルを読み込めません",
+      "mismatchDescription": "対応している{{name}}のエクスポートだけを読み込みます。別の形式を選んで列を自分で対応付けるか、別のエクスポートをアップロードしてください。",
       "offerTitle": "{{name}}のエクスポートのようです",
       "offerDescription": "列のマッピングは不要です。組み込みのインポーターがこのファイルを読み取ります。",
       "offerAction": "{{name}}インポーターを使う",

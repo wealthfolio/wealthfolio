@@ -1,11 +1,11 @@
 import { render, screen } from "@/test/render";
+import type { ListDisplayOption } from "@/components/view-menu";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 
 import enCommon from "@/i18n/locales/en/common.json";
 
 import type { NetSummary } from "../types/cash-activity";
-import type { TransactionsDisplayOption } from "./transactions-display-menu";
 import { TransactionsFilterBar } from "./transactions-filter-bar";
 
 const EMPTY: NetSummary = { byCurrency: [], converted: null };
@@ -22,7 +22,7 @@ function renderBar(
   overrides: {
     isMobile?: boolean;
     selectedFlows?: Set<string>;
-    displayOptions?: TransactionsDisplayOption[];
+    displayOptions?: ListDisplayOption[];
     singleAccount?: boolean;
     selection?: React.ComponentProps<typeof TransactionsFilterBar>["selection"];
   } = {},

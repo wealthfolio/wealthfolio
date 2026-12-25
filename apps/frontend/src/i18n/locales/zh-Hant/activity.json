@@ -264,7 +264,6 @@
   "table_currency": "幣別",
   "table_comment": "備註",
   "table_actions": "操作",
-  "table_toggle_columns": "切換欄位",
   "table_no_activity": "找不到交易紀錄。",
   "datagrid_add": "新增",
   "datagrid_delete": "刪除",
@@ -1052,8 +1051,8 @@
       "failedToDelete": "刪除匯入範本失敗。"
     },
     "importer": {
-      "mismatchTitle": "此檔案不是 {{name}} 匯出檔",
-      "mismatchDescription": "所選格式只讀取該匯出檔。請選取其他格式，或重新上傳匯出檔。",
+      "mismatchTitle": "{{name}} 匯入器無法讀取此檔案",
+      "mismatchDescription": "它只讀取已支援的 {{name}} 匯出檔。請選取其他格式以自行對應欄位，或上傳其他匯出檔。",
       "offerTitle": "這看起來是 {{name}} 匯出檔",
       "offerDescription": "無需對應欄：內建匯入工具會為您讀取此檔案。",
       "offerAction": "使用 {{name}} 匯入工具",

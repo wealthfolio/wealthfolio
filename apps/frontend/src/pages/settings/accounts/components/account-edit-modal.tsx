@@ -8,11 +8,9 @@ export interface AccountEditModalProps {
   account?: Account;
   open?: boolean;
   onClose?: () => void;
-  /** Called after closing, with the account as saved. */
-  onSaved?: (account: Account) => void;
 }
 
-export function AccountEditModal({ account, open, onClose, onSaved }: AccountEditModalProps) {
+export function AccountEditModal({ account, open, onClose }: AccountEditModalProps) {
   const { settings } = useSettingsContext();
 
   const defaultValues = {
@@ -38,15 +36,12 @@ export function AccountEditModal({ account, open, onClose, onSaved }: AccountEdi
     <Dialog open={open} onOpenChange={onClose} useIsMobile={useIsMobileViewport}>
       <DialogContent
         data-testid="account-modal"
-        className="overflow-y-auto p-0 [--overlay-max-height:90vh] sm:max-w-230"
+        className="overflow-y-auto p-0 [--overlay-max-height:90vh] sm:max-w-140"
       >
         <AccountForm
           defaultValues={defaultValues}
           isSynced={!!account?.providerAccountId}
-          onSuccess={(saved) => {
-            onClose?.();
-            if (saved) onSaved?.(saved);
-          }}
+          onSuccess={() => onClose?.()}
         />
       </DialogContent>
     </Dialog>

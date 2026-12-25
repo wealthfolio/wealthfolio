@@ -1,13 +1,14 @@
 import { ExternalLink } from "@/components/external-link";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useCallback, useEffect, useId, useMemo, useState } from "react";
-import { useForm } from "react-hook-form";
+import { useForm, type FieldErrors } from "react-hook-form";
 import { useTranslation } from "react-i18next";
 import * as z from "zod";
 
 import { Button } from "@wealthfolio/ui/components/ui/button";
-import { Switch } from "@wealthfolio/ui/components/ui/switch";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@wealthfolio/ui/components/ui/tabs";
 
+import { getCashCategoryFromMeta, setCashCategoryInMeta } from "@/lib/account-meta";
 import { newAccountSchema } from "@/lib/schemas";
 import { AccountType } from "@/lib/constants";
 import { useTaxonomy } from "@/hooks/use-taxonomies";
@@ -54,39 +55,12 @@ import { EntityImageDialog } from "@/components/entity-image/entity-image-dialog
 import { getAccountTypeIcon, iconTileTone } from "@/lib/account-type-icons";
 import { useAccountImage } from "@/lib/entity-image-registry";
 import type { Account } from "@/lib/types";
+import { IncludeInSwitches } from "./include-in-switches";
 import { InstitutionField, useIsCreatingInstitution } from "./institution-field";
 import { useAccountMutations } from "./use-account-mutations";
 
 const CASH_ALLOCATION_DEFAULT_VALUE = "__default__";
 const CASH_FIXED_INCOME_CATEGORY_ID = "FIXED_INCOME";
-
-function getCashCategoryFromMeta(meta?: string | null): string | null {
-  if (!meta) return null;
-  try {
-    const parsed = JSON.parse(meta) as Record<string, unknown>;
-    const allocation = parsed.allocation as Record<string, unknown> | undefined;
-    return (allocation?.cashCategoryId as string) ?? null;
-  } catch {
-    return null;
-  }
-}
-
-function setCashCategoryInMeta(meta: string | null | undefined, categoryId: string | null): string {
-  let parsed: Record<string, unknown> = {};
-  if (meta) {
-    try {
-      parsed = JSON.parse(meta) as Record<string, unknown>;
-    } catch {
-      // ignore
-    }
-  }
-  if (categoryId) {
-    parsed.allocation = { cashCategoryId: categoryId };
-  } else {
-    delete parsed.allocation;
-  }
-  return JSON.stringify(parsed);
-}
 
 function getSelectableCashCategoryFromMeta(meta?: string | null): string {
   const categoryId = getCashCategoryFromMeta(meta);
@@ -173,14 +147,17 @@ export function AccountForm({
     [t],
   );
 
+  const isExisting = !!defaultValues?.id;
+
   // Track initial tracking mode to detect changes
   const initialTrackingMode = defaultValues?.trackingMode;
   const needsSetup = initialTrackingMode === "NOT_SET" || initialTrackingMode === undefined;
 
-  // State for the mode switch and archive confirmation dialogs
+  // State for the mode switch confirmation dialog
   const [showModeConfirmation, setShowModeConfirmation] = useState(false);
-  const [showArchiveConfirmation, setShowArchiveConfirmation] = useState(false);
   const [pendingFormData, setPendingFormData] = useState<AccountFormOutput | null>(null);
+  // An account without a tracking mode can't be saved until it has one.
+  const [tab, setTab] = useState<"general" | "tracking">(needsSetup ? "tracking" : "general");
 
   const form = useForm<AccountFormInput, unknown, AccountFormOutput>({
     resolver: zodResolver(newAccountSchema),
@@ -270,17 +247,6 @@ export function AccountForm({
   );
 
   function onSubmit(data: AccountFormOutput) {
-    // Archiving asks first, as it does from the account menu
-    const isArchiving = !!data.id && data.isArchived && !defaultValues?.isArchived;
-    if (isArchiving) {
-      setPendingFormData(data);
-      setShowArchiveConfirmation(true);
-      return;
-    }
-    submitAfterArchiveCheck(data);
-  }
-
-  function submitAfterArchiveCheck(data: AccountFormOutput) {
     // Check if this is an existing account (update) and mode is switching from HOLDINGS to TRANSACTIONS
     const isExistingAccount = !!data.id;
     const isSwitchingFromHoldingsToTransactions =
@@ -295,6 +261,12 @@ export function AccountForm({
 
     // Otherwise, submit directly
     doSubmit(data);
+  }
+
+  /** Shows the tab with the error, which may not be the open one. */
+  function onInvalid(errors: FieldErrors<AccountFormInput>) {
+    const [field] = Object.keys(errors);
+    setTab(field === "trackingMode" ? "tracking" : "general");
   }
 
   // Handle confirmation dialog actions
@@ -315,20 +287,6 @@ export function AccountForm({
     setPendingFormData(null);
     // Revert the tracking mode in the form
     form.setValue("trackingMode", initialTrackingMode);
-  };
-
-  const handleConfirmArchive = () => {
-    setShowArchiveConfirmation(false);
-    setPendingFormData(null);
-    if (pendingFormData) {
-      submitAfterArchiveCheck(pendingFormData);
-    }
-  };
-
-  const handleCancelArchive = () => {
-    setShowArchiveConfirmation(false);
-    setPendingFormData(null);
-    form.setValue("isArchived", false);
   };
 
   const formTitle = defaultValues?.id
@@ -357,11 +315,355 @@ export function AccountForm({
     );
   };
 
+  const nameField = (
+    <FormField
+      control={form.control}
+      name="name"
+      render={({ field }) => (
+        <FormItem>
+          <FormLabel>{t("settings:accounts_form_name_label")}</FormLabel>
+          <FormControl>
+            <Input
+              data-testid="account-name-input"
+              placeholder={t("settings:accounts_form_name_placeholder")}
+              {...field}
+            />
+          </FormControl>
+          <AccountFormMessage />
+        </FormItem>
+      )}
+    />
+  );
+  const groupField = (
+    <FormField
+      control={form.control}
+      name="group"
+      render={({ field }) => (
+        <FormItem>
+          <FormLabel>
+            {t("settings:accounts_form_group_label")}
+            <span className="text-muted-foreground ms-1 text-xs font-normal">
+              {t("settings:accounts.form_optional")}
+            </span>
+          </FormLabel>
+          <FormControl>
+            <Input
+              placeholder={t("settings:accounts_form_group_placeholder")}
+              {...field}
+              value={field.value ?? ""}
+            />
+          </FormControl>
+          <AccountFormMessage />
+        </FormItem>
+      )}
+    />
+  );
+  const institutionField = isSynced ? (
+    <InstitutionField
+      formId={formId}
+      value={defaultValues?.platformId}
+      onChange={() => undefined}
+      readOnly
+      hasUnsavedChanges={form.formState.isDirty}
+      onLeave={() => onSuccess()}
+    />
+  ) : (
+    <FormField
+      control={form.control}
+      name="platformId"
+      render={({ field }) => (
+        <FormItem>
+          <InstitutionField
+            formId={formId}
+            value={field.value}
+            onChange={field.onChange}
+            hasUnsavedChanges={form.formState.isDirty}
+            onLeave={() => onSuccess()}
+          />
+        </FormItem>
+      )}
+    />
+  );
+  const accountNumberField = isSynced ? (
+    <div className="grid gap-2">
+      <Label htmlFor="account-number-synced">
+        {t("settings:accounts.form_account_number_label")}
+      </Label>
+      <Input
+        id="account-number-synced"
+        data-testid="account-number-input"
+        value={defaultValues?.accountNumber ?? ""}
+        readOnly
+        disabled
+        aria-describedby="account-number-synced-hint"
+      />
+      <p id="account-number-synced-hint" className="text-muted-foreground text-sm">
+        {t("settings:accounts.form_account_number_synced")}
+      </p>
+    </div>
+  ) : (
+    <FormField
+      control={form.control}
+      name="accountNumber"
+      render={({ field }) => (
+        <FormItem>
+          <FormLabel>
+            {t("settings:accounts.form_account_number_label")}
+            <span className="text-muted-foreground ms-1 text-xs font-normal">
+              {t("settings:accounts.form_optional")}
+            </span>
+          </FormLabel>
+          <FormControl>
+            <Input
+              data-testid="account-number-input"
+              autoComplete="off"
+              spellCheck={false}
+              {...field}
+              value={field.value ?? ""}
+            />
+          </FormControl>
+          <FormDescription>{t("settings:accounts.form_account_number_hint")}</FormDescription>
+          <AccountFormMessage />
+        </FormItem>
+      )}
+    />
+  );
+  const accountTypeField = (
+    <FormField
+      control={form.control}
+      name="accountType"
+      render={({ field }) => (
+        <FormItem className="flex flex-col">
+          <FormLabel>{t("settings:accounts_form_type_label")}</FormLabel>
+          <FormControl>
+            <ResponsiveSelect
+              value={field.value}
+              onValueChange={field.onChange}
+              options={accountTypes}
+              placeholder={t("settings:accounts_form_type_placeholder")}
+              sheetTitle={t("settings:accounts_form_type_sheet_title")}
+              sheetDescription={t("settings:accounts_form_type_sheet_description")}
+              triggerClassName="h-11"
+            />
+          </FormControl>
+          <AccountFormMessage />
+        </FormItem>
+      )}
+    />
+  );
+  const currencyField = (
+    <FormField
+      control={form.control}
+      name="currency"
+      render={({ field }) => (
+        <FormItem className="flex flex-col">
+          <FormLabel>{t("common:currency")}</FormLabel>
+          <FormControl>
+            <CurrencyInput
+              data-testid="account-currency-select"
+              value={field.value}
+              onChange={(value: string) => field.onChange(value)}
+            />
+          </FormControl>
+          <AccountFormMessage />
+        </FormItem>
+      )}
+    />
+  );
+  const trackingModeField = (
+    <FormField
+      control={form.control}
+      name="trackingMode"
+      render={({ field }) => (
+        <FormItem className={cn("gap-4", isExisting && formCardClassName)}>
+          <FormLabel className={formSectionLabelClassName}>
+            {t("settings:accounts.form_tracking_mode_label")}
+          </FormLabel>
+          {needsSetup && !currentTrackingMode && (
+            <Alert variant="warning" className="px-3 py-2.5">
+              <Icons.AlertTriangle className="h-4 w-4" />
+              <AlertDescription className="text-xs">
+                {t("settings:accounts.form_tracking_setup_hint")}{" "}
+                <ExternalLink
+                  href="https://wealthfolio.app/docs/concepts/tracking-modes/"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="hover:text-foreground underline"
+                >
+                  {t("settings:accounts.form_learn_more")}
+                </ExternalLink>
+              </AlertDescription>
+            </Alert>
+          )}
+          <FormControl>
+            <RadioGroup
+              onValueChange={field.onChange}
+              value={field.value}
+              className={cn("grid gap-3", !isExisting && "sm:grid-cols-2")}
+            >
+              <label
+                data-testid="tracking-mode-transactions"
+                className={cn(
+                  trackingOptionClassName,
+                  field.value === "TRANSACTIONS"
+                    ? "border-primary bg-primary/5 dark:border-foreground/60 dark:bg-secondary/30"
+                    : "border-border",
+                )}
+              >
+                <RadioGroupItem value="TRANSACTIONS" className="mt-0.5" />
+                <div className="flex flex-col">
+                  <span className="text-sm font-medium">
+                    {t("settings:accounts.form_tracking_transactions_title")}
+                  </span>
+                  <span className="text-muted-foreground text-xs">
+                    {t("settings:accounts.form_tracking_transactions_description")}
+                  </span>
+                </div>
+              </label>
+              {!isCreditCardAccount && (
+                <label
+                  data-testid="tracking-mode-holdings"
+                  className={cn(
+                    trackingOptionClassName,
+                    field.value === "HOLDINGS"
+                      ? "border-primary bg-primary/5 dark:border-foreground/60 dark:bg-secondary/30"
+                      : "border-border",
+                  )}
+                >
+                  <RadioGroupItem value="HOLDINGS" className="mt-0.5" />
+                  <div className="flex flex-col">
+                    <span className="text-sm font-medium">
+                      {t("settings:accounts.form_tracking_holdings_title")}
+                    </span>
+                    <span className="text-muted-foreground text-xs">
+                      {t("settings:accounts.form_tracking_holdings_description")}
+                    </span>
+                  </div>
+                </label>
+              )}
+            </RadioGroup>
+          </FormControl>
+          {field.value === "HOLDINGS" && (
+            <Alert variant="warning" className="px-3 py-2.5">
+              <Icons.AlertTriangle className="h-4 w-4" />
+              <AlertDescription className="text-xs">
+                {t("settings:accounts.form_tracking_holdings_warning")}{" "}
+                <ExternalLink
+                  href="https://wealthfolio.app/docs/concepts/tracking-modes/"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="hover:text-foreground underline"
+                >
+                  {t("settings:accounts.form_learn_more")}
+                </ExternalLink>
+              </AlertDescription>
+            </Alert>
+          )}
+          <AccountFormMessage />
+          {isExisting && showsCostBasisMethod && (
+            <div className="border-border border-t pt-4">
+              <button
+                type="button"
+                aria-expanded={costBasisOpen}
+                aria-controls="account-cost-basis"
+                onClick={() => setCostBasisOpen((open) => !open)}
+                className="flex w-full items-center justify-between gap-3 text-start"
+              >
+                <span className="text-sm font-medium">
+                  {t("settings:accounts.form_cost_basis_method_label")}
+                </span>
+                <span className="text-muted-foreground flex items-center gap-1 text-sm">
+                  {!costBasisOpen && costBasisMethod}
+                  <Icons.ChevronDown
+                    className={cn("h-4 w-4 transition-transform", costBasisOpen && "rotate-180")}
+                  />
+                </span>
+              </button>
+              {costBasisOpen && (
+                <div id="account-cost-basis" className="mt-2 flex flex-col gap-2">
+                  <p className="text-muted-foreground text-xs">
+                    {t("settings:accounts.form_cost_basis_method_description")}
+                  </p>
+                  <ResponsiveSelect
+                    aria-label={t("settings:accounts.form_cost_basis_method_label")}
+                    value={costBasisMethod}
+                    onValueChange={(method) => {
+                      const updatedMeta = setCostBasisMethodInMeta(form.getValues("meta"), method);
+                      form.setValue("meta", updatedMeta, { shouldDirty: true });
+                    }}
+                    options={costBasisMethods}
+                    placeholder={t("settings:accounts.form_cost_basis_method_label")}
+                    sheetTitle={t("settings:accounts.form_cost_basis_method_label")}
+                    sheetDescription={t("settings:accounts.form_cost_basis_method_description")}
+                    triggerClassName="h-11"
+                  />
+                  {costBasisDescription && (
+                    <p className="text-muted-foreground text-xs">{costBasisDescription}</p>
+                  )}
+                </div>
+              )}
+              {costBasisChanged && (
+                <p className="text-muted-foreground mt-2 flex items-start gap-1.5 text-xs">
+                  <Icons.Info className="mt-px h-3.5 w-3.5 shrink-0" />
+                  {t("settings:accounts.form_cost_basis_method_changed")}
+                </p>
+              )}
+            </div>
+          )}
+        </FormItem>
+      )}
+    />
+  );
+  const includeInSection = (
+    <section className={isExisting ? formCardClassName : undefined}>
+      <h3 className={formSectionLabelClassName}>{t("settings:accounts.form_include_in")}</h3>
+      <div className="mt-4">
+        <IncludeInSwitches
+          accountType={currentAccountType}
+          meta={currentMeta}
+          onMetaChange={(meta) => form.setValue("meta", meta, { shouldDirty: true })}
+        />
+      </div>
+    </section>
+  );
+  const cashClassificationSection = (
+    <section className={formCardClassName}>
+      <div className="flex flex-col gap-2">
+        <div>
+          <label className="text-sm font-medium">
+            {t("settings:accounts.form_cash_classification_label")}
+          </label>
+          <p className="text-muted-foreground text-xs">
+            {t("settings:accounts.form_cash_classification_description")}
+          </p>
+        </div>
+        <AnimatedToggleGroup
+          size="md"
+          aria-label={t("settings:accounts.form_cash_classification_aria")}
+          value={getSelectableCashCategoryFromMeta(form.watch("meta"))}
+          onValueChange={(v) => {
+            const categoryId = v === CASH_ALLOCATION_DEFAULT_VALUE ? null : v;
+            const updatedMeta = setCashCategoryInMeta(form.getValues("meta"), categoryId);
+            form.setValue("meta", updatedMeta, { shouldDirty: true });
+          }}
+          className="grid w-full grid-cols-2"
+          items={[
+            {
+              value: CASH_ALLOCATION_DEFAULT_VALUE,
+              label: t("settings:accounts.form_cash_classification_cash"),
+            },
+            { value: CASH_FIXED_INCOME_CATEGORY_ID, label: fixedIncomeCategoryName },
+          ]}
+        />
+      </div>
+    </section>
+  );
+
   return (
     <Form {...form}>
       <form
         data-testid="account-form"
-        onSubmit={form.handleSubmit(onSubmit)}
+        onSubmit={form.handleSubmit(onSubmit, onInvalid)}
         className="flex flex-col gap-6 p-5 sm:p-6"
       >
         <DialogHeader className="pe-10 text-start">
@@ -391,408 +693,39 @@ export function AccountForm({
           </div>
         </DialogHeader>
 
-        <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(20rem,0.9fr)]">
-          <input type="hidden" name="id" />
-          <div className="grid content-start gap-4">
-            <section className={formCardClassName}>
-              <h3 className={formSectionLabelClassName}>{t("settings:accounts.form_identity")}</h3>
-              <div className="mt-4 grid gap-4">
-                <FormField
-                  control={form.control}
-                  name="name"
-                  render={({ field }) => (
-                    <FormItem>
-                      <FormLabel>{t("settings:accounts_form_name_label")}</FormLabel>
-                      <FormControl>
-                        <Input
-                          data-testid="account-name-input"
-                          placeholder={t("settings:accounts_form_name_placeholder")}
-                          {...field}
-                        />
-                      </FormControl>
-                      <AccountFormMessage />
-                    </FormItem>
-                  )}
-                />
-                <FormField
-                  control={form.control}
-                  name="group"
-                  render={({ field }) => (
-                    <FormItem>
-                      <FormLabel>
-                        {t("settings:accounts_form_group_label")}
-                        <span className="text-muted-foreground ms-1 text-xs font-normal">
-                          {t("settings:accounts.form_optional")}
-                        </span>
-                      </FormLabel>
-                      <FormControl>
-                        <Input
-                          placeholder={t("settings:accounts_form_group_placeholder")}
-                          {...field}
-                          value={field.value ?? ""}
-                        />
-                      </FormControl>
-                      <AccountFormMessage />
-                    </FormItem>
-                  )}
-                />
-                {isSynced ? (
-                  <InstitutionField
-                    formId={formId}
-                    value={defaultValues?.platformId}
-                    onChange={() => undefined}
-                    readOnly
-                    hasUnsavedChanges={form.formState.isDirty}
-                    onLeave={() => onSuccess()}
-                  />
-                ) : (
-                  <FormField
-                    control={form.control}
-                    name="platformId"
-                    render={({ field }) => (
-                      <FormItem>
-                        <InstitutionField
-                          formId={formId}
-                          value={field.value}
-                          onChange={field.onChange}
-                          hasUnsavedChanges={form.formState.isDirty}
-                          onLeave={() => onSuccess()}
-                        />
-                      </FormItem>
-                    )}
-                  />
-                )}
-                {isSynced ? (
-                  <div className="grid gap-2">
-                    <Label htmlFor="account-number-synced">
-                      {t("settings:accounts.form_account_number_label")}
-                    </Label>
-                    <Input
-                      id="account-number-synced"
-                      data-testid="account-number-input"
-                      value={defaultValues?.accountNumber ?? ""}
-                      readOnly
-                      disabled
-                      aria-describedby="account-number-synced-hint"
-                    />
-                    <p id="account-number-synced-hint" className="text-muted-foreground text-sm">
-                      {t("settings:accounts.form_account_number_synced")}
-                    </p>
-                  </div>
-                ) : (
-                  <FormField
-                    control={form.control}
-                    name="accountNumber"
-                    render={({ field }) => (
-                      <FormItem>
-                        <FormLabel>
-                          {t("settings:accounts.form_account_number_label")}
-                          <span className="text-muted-foreground ms-1 text-xs font-normal">
-                            {t("settings:accounts.form_optional")}
-                          </span>
-                        </FormLabel>
-                        <FormControl>
-                          <Input
-                            data-testid="account-number-input"
-                            autoComplete="off"
-                            spellCheck={false}
-                            {...field}
-                            value={field.value ?? ""}
-                          />
-                        </FormControl>
-                        <FormDescription>
-                          {t("settings:accounts.form_account_number_hint")}
-                        </FormDescription>
-                        <AccountFormMessage />
-                      </FormItem>
-                    )}
-                  />
-                )}
-
-                <FormField
-                  control={form.control}
-                  name="accountType"
-                  render={({ field }) => (
-                    <FormItem className="flex flex-col">
-                      <FormLabel>{t("settings:accounts_form_type_label")}</FormLabel>
-                      <FormControl>
-                        <ResponsiveSelect
-                          value={field.value}
-                          onValueChange={field.onChange}
-                          options={accountTypes}
-                          placeholder={t("settings:accounts_form_type_placeholder")}
-                          sheetTitle={t("settings:accounts_form_type_sheet_title")}
-                          sheetDescription={t("settings:accounts_form_type_sheet_description")}
-                          triggerClassName="h-11"
-                        />
-                      </FormControl>
-                      <AccountFormMessage />
-                    </FormItem>
-                  )}
-                />
-                {!defaultValues?.id ? (
-                  <FormField
-                    control={form.control}
-                    name="currency"
-                    render={({ field }) => (
-                      <FormItem className="flex flex-col">
-                        <FormLabel>{t("common:currency")}</FormLabel>
-                        <FormControl>
-                          <CurrencyInput
-                            data-testid="account-currency-select"
-                            value={field.value}
-                            onChange={(value: string) => field.onChange(value)}
-                          />
-                        </FormControl>
-                        <AccountFormMessage />
-                      </FormItem>
-                    )}
-                  />
-                ) : null}
-
-                {isCashAccount && (
-                  <div className="flex flex-col gap-2">
-                    <div>
-                      <label className="text-sm font-medium">
-                        {t("settings:accounts.form_cash_classification_label")}
-                      </label>
-                      <p className="text-muted-foreground text-xs">
-                        {t("settings:accounts.form_cash_classification_description")}
-                      </p>
-                    </div>
-                    <AnimatedToggleGroup
-                      size="md"
-                      aria-label={t("settings:accounts.form_cash_classification_aria")}
-                      value={getSelectableCashCategoryFromMeta(form.watch("meta"))}
-                      onValueChange={(v) => {
-                        const categoryId = v === CASH_ALLOCATION_DEFAULT_VALUE ? null : v;
-                        const updatedMeta = setCashCategoryInMeta(
-                          form.getValues("meta"),
-                          categoryId,
-                        );
-                        form.setValue("meta", updatedMeta, { shouldDirty: true });
-                      }}
-                      className="grid w-full grid-cols-2"
-                      items={[
-                        {
-                          value: CASH_ALLOCATION_DEFAULT_VALUE,
-                          label: t("settings:accounts.form_cash_classification_cash"),
-                        },
-                        { value: CASH_FIXED_INCOME_CATEGORY_ID, label: fixedIncomeCategoryName },
-                      ]}
-                    />
-                  </div>
-                )}
-              </div>
-            </section>
+        {isExisting ? (
+          <Tabs value={tab} onValueChange={(value) => setTab(value as typeof tab)}>
+            <TabsList className="grid w-full grid-cols-2">
+              <TabsTrigger value="general">{t("settings:accounts.form_tab_general")}</TabsTrigger>
+              <TabsTrigger value="tracking">{t("settings:accounts.form_tab_tracking")}</TabsTrigger>
+            </TabsList>
+            {/* Both stay mounted, so switching tabs keeps a half-typed institution. */}
+            <TabsContent value="general" keepMounted className="mt-6 grid gap-4">
+              {nameField}
+              {groupField}
+              {institutionField}
+              {accountNumberField}
+              {accountTypeField}
+            </TabsContent>
+            <TabsContent value="tracking" keepMounted className="mt-6 grid gap-4">
+              {trackingModeField}
+              {includeInSection}
+              {isCashAccount && cashClassificationSection}
+            </TabsContent>
+          </Tabs>
+        ) : (
+          <div className="grid gap-5">
+            {nameField}
+            <div className="grid gap-5 sm:grid-cols-2 sm:gap-4">
+              {accountTypeField}
+              {currencyField}
+            </div>
+            {groupField}
+            {institutionField}
+            {trackingModeField}
+            {includeInSection}
           </div>
-
-          <div className="grid content-start gap-4">
-            <FormField
-              control={form.control}
-              name="trackingMode"
-              render={({ field }) => (
-                <FormItem className={cn(formCardClassName, "gap-4")}>
-                  <FormLabel className={formSectionLabelClassName}>
-                    {t("settings:accounts.form_tracking_mode_label")}
-                  </FormLabel>
-                  {needsSetup && !currentTrackingMode && (
-                    <Alert variant="warning" className="px-3 py-2.5">
-                      <Icons.AlertTriangle className="h-4 w-4" />
-                      <AlertDescription className="text-xs">
-                        {t("settings:accounts.form_tracking_setup_hint")}{" "}
-                        <ExternalLink
-                          href="https://wealthfolio.app/docs/concepts/tracking-modes/"
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="hover:text-foreground underline"
-                        >
-                          {t("settings:accounts.form_learn_more")}
-                        </ExternalLink>
-                      </AlertDescription>
-                    </Alert>
-                  )}
-                  <FormControl>
-                    <RadioGroup
-                      onValueChange={field.onChange}
-                      value={field.value}
-                      className="grid gap-3"
-                    >
-                      <label
-                        data-testid="tracking-mode-transactions"
-                        className={cn(
-                          trackingOptionClassName,
-                          field.value === "TRANSACTIONS"
-                            ? "border-primary bg-primary/5 dark:border-foreground/60 dark:bg-secondary/30"
-                            : "border-border",
-                        )}
-                      >
-                        <RadioGroupItem value="TRANSACTIONS" className="mt-0.5" />
-                        <div className="flex flex-col">
-                          <span className="text-sm font-medium">
-                            {t("settings:accounts.form_tracking_transactions_title")}
-                          </span>
-                          <span className="text-muted-foreground text-xs">
-                            {t("settings:accounts.form_tracking_transactions_description")}
-                          </span>
-                        </div>
-                      </label>
-                      {!isCreditCardAccount && (
-                        <label
-                          data-testid="tracking-mode-holdings"
-                          className={cn(
-                            trackingOptionClassName,
-                            field.value === "HOLDINGS"
-                              ? "border-primary bg-primary/5 dark:border-foreground/60 dark:bg-secondary/30"
-                              : "border-border",
-                          )}
-                        >
-                          <RadioGroupItem value="HOLDINGS" className="mt-0.5" />
-                          <div className="flex flex-col">
-                            <span className="text-sm font-medium">
-                              {t("settings:accounts.form_tracking_holdings_title")}
-                            </span>
-                            <span className="text-muted-foreground text-xs">
-                              {t("settings:accounts.form_tracking_holdings_description")}
-                            </span>
-                          </div>
-                        </label>
-                      )}
-                    </RadioGroup>
-                  </FormControl>
-                  {field.value === "HOLDINGS" && (
-                    <Alert variant="warning" className="px-3 py-2.5">
-                      <Icons.AlertTriangle className="h-4 w-4" />
-                      <AlertDescription className="text-xs">
-                        {t("settings:accounts.form_tracking_holdings_warning")}{" "}
-                        <ExternalLink
-                          href="https://wealthfolio.app/docs/concepts/tracking-modes/"
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="hover:text-foreground underline"
-                        >
-                          {t("settings:accounts.form_learn_more")}
-                        </ExternalLink>
-                      </AlertDescription>
-                    </Alert>
-                  )}
-                  <AccountFormMessage />
-                  {showsCostBasisMethod && (
-                    <div className="border-border border-t pt-4">
-                      <button
-                        type="button"
-                        aria-expanded={costBasisOpen}
-                        aria-controls="account-cost-basis"
-                        onClick={() => setCostBasisOpen((open) => !open)}
-                        className="flex w-full items-center justify-between gap-3 text-start"
-                      >
-                        <span className="text-sm font-medium">
-                          {t("settings:accounts.form_cost_basis_method_label")}
-                        </span>
-                        <span className="text-muted-foreground flex items-center gap-1 text-sm">
-                          {!costBasisOpen && costBasisMethod}
-                          <Icons.ChevronDown
-                            className={cn(
-                              "h-4 w-4 transition-transform",
-                              costBasisOpen && "rotate-180",
-                            )}
-                          />
-                        </span>
-                      </button>
-                      {costBasisOpen && (
-                        <div id="account-cost-basis" className="mt-2 flex flex-col gap-2">
-                          <p className="text-muted-foreground text-xs">
-                            {t("settings:accounts.form_cost_basis_method_description")}
-                          </p>
-                          <ResponsiveSelect
-                            aria-label={t("settings:accounts.form_cost_basis_method_label")}
-                            value={costBasisMethod}
-                            onValueChange={(method) => {
-                              const updatedMeta = setCostBasisMethodInMeta(
-                                form.getValues("meta"),
-                                method,
-                              );
-                              form.setValue("meta", updatedMeta, { shouldDirty: true });
-                            }}
-                            options={costBasisMethods}
-                            placeholder={t("settings:accounts.form_cost_basis_method_label")}
-                            sheetTitle={t("settings:accounts.form_cost_basis_method_label")}
-                            sheetDescription={t(
-                              "settings:accounts.form_cost_basis_method_description",
-                            )}
-                            triggerClassName="h-11"
-                          />
-                          {costBasisDescription && (
-                            <p className="text-muted-foreground text-xs">{costBasisDescription}</p>
-                          )}
-                        </div>
-                      )}
-                      {costBasisChanged && (
-                        <p className="text-muted-foreground mt-2 flex items-start gap-1.5 text-xs">
-                          <Icons.Info className="mt-px h-3.5 w-3.5 shrink-0" />
-                          {t("settings:accounts.form_cost_basis_method_changed")}
-                        </p>
-                      )}
-                    </div>
-                  )}
-                </FormItem>
-              )}
-            />
-            <section className={formCardClassName}>
-              <h3 className={formSectionLabelClassName}>
-                {t("settings:accounts.form_visibility")}
-              </h3>
-              <div className="mt-4 grid gap-4">
-                <FormField
-                  control={form.control}
-                  name="isActive"
-                  render={({ field }) => (
-                    <FormItem className="flex items-center justify-between gap-4">
-                      <div className="min-w-0">
-                        <FormLabel className="text-sm font-normal">
-                          {t("settings:accounts.form_hide_label")}
-                          <span className="text-muted-foreground ms-1 text-xs font-normal">
-                            {t("settings:accounts.form_hide_hint")}
-                          </span>
-                        </FormLabel>
-                        <AccountFormMessage />
-                      </div>
-                      <FormControl>
-                        <Switch
-                          checked={!field.value}
-                          onCheckedChange={(checked) => field.onChange(!checked)}
-                        />
-                      </FormControl>
-                    </FormItem>
-                  )}
-                />
-
-                {defaultValues?.id && (
-                  <FormField
-                    control={form.control}
-                    name="isArchived"
-                    render={({ field }) => (
-                      <FormItem className="flex items-center justify-between gap-4">
-                        <div className="min-w-0">
-                          <FormLabel className="text-sm font-normal">
-                            {t("settings:accounts.form_archive_label")}
-                            <span className="text-muted-foreground ms-1 text-xs font-normal">
-                              {t("settings:accounts.form_archive_hint")}
-                            </span>
-                          </FormLabel>
-                          <AccountFormMessage />
-                        </div>
-                        <FormControl>
-                          <Switch checked={field.value} onCheckedChange={field.onChange} />
-                        </FormControl>
-                      </FormItem>
-                    )}
-                  />
-                )}
-              </div>
-            </section>
-          </div>
-        </div>
+        )}
         <DialogFooter className="gap-2">
           <DialogClose
             render={<Button data-testid="account-cancel-button" type="button" variant="outline" />}
@@ -876,31 +809,6 @@ export function AccountForm({
         </AlertDialogContent>
       </AlertDialog>
 
-      {/* Archive Confirmation Dialog, as the account menu shows it */}
-      <AlertDialog
-        open={showArchiveConfirmation}
-        onOpenChange={(open) => {
-          if (!open) handleCancelArchive();
-        }}
-      >
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle className="flex items-center gap-2">
-              <Icons.AlertTriangle className="text-warning h-5 w-5" />
-              {t("settings:accounts.archive_title")}
-            </AlertDialogTitle>
-            <AlertDialogDescription>
-              {t("settings:accounts.archive_description")}
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel>{t("common:cancel")}</AlertDialogCancel>
-            <Button onClick={handleConfirmArchive}>
-              {t("settings:accounts.operations_archive")}
-            </Button>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
       {accountId && accountLogoOpen ? (
         <EntityImageDialog
           open

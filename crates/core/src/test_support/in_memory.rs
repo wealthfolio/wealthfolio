@@ -386,6 +386,7 @@ impl ActivityRepositoryTrait for InMemoryActivityRepository {
         _date_to: Option<NaiveDate>,
         _instrument_type_filter: Option<Vec<String>>,
         _activity_id_filter: Option<Vec<String>>,
+        _asset_id_filter: Option<Vec<String>>,
     ) -> Result<ActivitySearchResponse> {
         not_needed!("ActivityRepositoryTrait::search_activities")
     }

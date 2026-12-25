@@ -1,15 +1,8 @@
+import { defaultFilter } from "cmdk";
 import * as React from "react";
 import { Badge } from "./badge";
 import { Button } from "./button";
-import {
-  Command,
-  CommandEmpty,
-  CommandGroup,
-  CommandInput,
-  CommandItem,
-  CommandList,
-  CommandSeparator,
-} from "./command";
+import { Command, CommandGroup, CommandInput, CommandItem, CommandList, CommandSeparator } from "./command";
 import { Popover, PopoverContent, PopoverTrigger } from "./popover";
 import { Separator } from "./separator";
 import { Icons } from "./icons";
@@ -22,6 +15,8 @@ export interface FacetedFilterProps {
   options: {
     label: string;
     value: string;
+    /** Shorter text for the button, when the label is long. */
+    badgeLabel?: string;
     count?: number;
     icon?: React.ComponentType<{ className?: string }>;
   }[];
@@ -73,7 +68,7 @@ export function FacetedFilter({
                       key={option.value}
                       className="text-foreground rounded-sm px-1 font-normal"
                     >
-                      {option.label}
+                      {option.badgeLabel ?? option.label}
                     </Badge>
                   ))
               )}
@@ -82,59 +77,99 @@ export function FacetedFilter({
         )}
       </PopoverTrigger>
       <PopoverContent className={cn("w-50 p-0", contentClassName)} align="start">
-        <Command>
-          <CommandInput placeholder={title} />
-          <CommandList>
-            <CommandEmpty>{t("ui:faceted.noResults", "No results found.")}</CommandEmpty>
-            <CommandGroup>
-              {options.map((option) => {
-                const isSelected = selectedValues.has(option.value);
-                return (
-                  <CommandItem
-                    key={option.value}
-                    onSelect={() => {
-                      const newSelectedValues = new Set(selectedValues);
-                      if (isSelected) {
-                        newSelectedValues.delete(option.value);
-                      } else {
-                        newSelectedValues.add(option.value);
-                      }
-                      onFilterChange(newSelectedValues);
-                    }}
-                  >
-                    <div
-                      className={cn(
-                        "border-primary me-2 flex h-4 w-4 shrink-0 items-center justify-center rounded-sm border",
-                        isSelected ? "bg-primary text-primary-foreground" : "opacity-50 [&_svg]:invisible",
-                      )}
-                    >
-                      <Icons.Check className={cn("h-4 w-4")} />
-                    </div>
-                    {option.icon && <option.icon className="text-muted-foreground me-2 h-4 w-4 shrink-0" />}
-                    <span className="min-w-0 truncate">{option.label}</span>
-                    {option.count !== undefined && (
-                      <span className="text-muted-foreground ms-auto shrink-0 text-xs">{option.count}</span>
-                    )}
-                  </CommandItem>
-                );
-              })}
-            </CommandGroup>
-            {selectedValues.size > 0 && (
-              <>
-                <CommandSeparator />
-                <CommandGroup>
-                  <CommandItem
-                    onSelect={() => onFilterChange(new Set())}
-                    className="text-destructive hover:bg-destructive-subtle hover:text-destructive-subtle-foreground justify-center text-center text-sm"
-                  >
-                    {t("ui:faceted.clearFilters", "Clear filters")}
-                  </CommandItem>
-                </CommandGroup>
-              </>
-            )}
-          </CommandList>
-        </Command>
+        <FacetedFilterMenu
+          title={title}
+          options={options}
+          selectedValues={selectedValues}
+          onFilterChange={onFilterChange}
+        />
       </PopoverContent>
     </Popover>
+  );
+}
+
+/**
+ * Options matching the search, best match first; equal matches keep their order.
+ * cmdk's own sort skips items that were hidden by the previous search, so
+ * replacing one search with another could leave a weak match on top.
+ */
+function searchOptions(options: FacetedFilterProps["options"], search: string) {
+  if (!search.trim()) return options;
+  return options
+    .map((option) => ({ option, score: defaultFilter(option.label, search) }))
+    .filter(({ score }) => score > 0)
+    .sort((a, b) => b.score - a.score)
+    .map(({ option }) => option);
+}
+
+function FacetedFilterMenu({
+  title,
+  options,
+  selectedValues,
+  onFilterChange,
+}: Omit<FacetedFilterProps, "contentClassName">) {
+  const { t } = useTranslation();
+  const [search, setSearch] = React.useState("");
+  const matches = React.useMemo(() => searchOptions(options, search), [options, search]);
+
+  return (
+    <Command shouldFilter={false}>
+      <CommandInput placeholder={title} value={search} onValueChange={setSearch} />
+      <CommandList>
+        {matches.length === 0 && (
+          <div className="py-6 text-center text-sm">{t("ui:faceted.noResults", "No results found.")}</div>
+        )}
+        <CommandGroup>
+          {matches.map((option) => {
+            const isSelected = selectedValues.has(option.value);
+            return (
+              <CommandItem
+                key={option.value}
+                // The label may not be unique; the value is.
+                value={option.value}
+                onSelect={() => {
+                  const newSelectedValues = new Set(selectedValues);
+                  if (isSelected) {
+                    newSelectedValues.delete(option.value);
+                  } else {
+                    newSelectedValues.add(option.value);
+                  }
+                  onFilterChange(newSelectedValues);
+                }}
+              >
+                <div
+                  className={cn(
+                    "border-primary me-2 flex h-4 w-4 shrink-0 items-center justify-center rounded-sm border",
+                    isSelected ? "bg-primary text-primary-foreground" : "opacity-50 [&_svg]:invisible",
+                  )}
+                >
+                  <Icons.Check className={cn("h-4 w-4")} />
+                </div>
+                {option.icon && <option.icon className="text-muted-foreground me-2 h-4 w-4 shrink-0" />}
+                <span dir="auto" className="min-w-0 truncate rtl:text-right">
+                  {option.label}
+                </span>
+                {option.count !== undefined && (
+                  <span className="text-muted-foreground ms-auto shrink-0 text-xs">{option.count}</span>
+                )}
+              </CommandItem>
+            );
+          })}
+        </CommandGroup>
+        {selectedValues.size > 0 && !search && (
+          <>
+            <CommandSeparator />
+            <CommandGroup>
+              <CommandItem
+                onSelect={() => onFilterChange(new Set())}
+                className="text-destructive hover:bg-destructive-subtle hover:text-destructive-subtle-foreground justify-center text-center text-sm"
+              >
+                {t("ui:faceted.clearFilters", "Clear filters")}
+              </CommandItem>
+            </CommandGroup>
+          </>
+        )}
+      </CommandList>
+    </Command>
   );
 }

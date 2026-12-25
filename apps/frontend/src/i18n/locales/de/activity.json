@@ -173,7 +173,6 @@
   "table_currency": "Währung",
   "table_comment": "Kommentar",
   "table_actions": "Aktionen",
-  "table_toggle_columns": "Spalten ein-/ausblenden",
   "datagrid_add": "Hinzufügen",
   "datagrid_delete": "Löschen",
   "datagrid_save": "Speichern",
@@ -1052,8 +1051,8 @@
       "failedToDelete": "Löschen der Importvorlage fehlgeschlagen."
     },
     "importer": {
-      "mismatchTitle": "Diese Datei ist kein {{name}}-Export",
-      "mismatchDescription": "Das gewählte Format liest nur diesen Export. Wählen Sie ein anderes Format oder laden Sie den Export erneut hoch.",
+      "mismatchTitle": "Der {{name}}-Importer kann diese Datei nicht lesen",
+      "mismatchDescription": "Er liest nur die {{name}}-Exporte, die er kennt. Wählen Sie ein anderes Format, um die Spalten selbst zuzuordnen, oder laden Sie einen anderen Export hoch.",
       "offerTitle": "Diese Datei sieht wie ein {{name}}-Export aus",
       "offerDescription": "Es müssen keine Spalten zugeordnet werden: Der integrierte Importer liest diese Datei für Sie.",
       "offerAction": "{{name}}-Importer verwenden",

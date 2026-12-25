@@ -265,7 +265,6 @@
   "table_currency": "Devise",
   "table_comment": "Commentaire",
   "table_actions": "Actions",
-  "table_toggle_columns": "Basculer les colonnes",
   "table_no_activity": "Aucune activité trouvée.",
   "datagrid_add": "Ajouter",
   "datagrid_delete": "Supprimer",
@@ -1084,8 +1083,8 @@
       "failedToDelete": "Échec de la suppression du modèle d'import."
     },
     "importer": {
-      "mismatchTitle": "Ce fichier n'est pas un export {{name}}",
-      "mismatchDescription": "Le format choisi ne lit que cet export. Choisissez un autre format ou téléversez de nouveau l'export.",
+      "mismatchTitle": "L'importateur {{name}} ne peut pas lire ce fichier",
+      "mismatchDescription": "Il ne lit que les exports {{name}} qu'il connaît. Choisissez un autre format pour associer vous-même les colonnes, ou téléversez un autre export.",
       "offerTitle": "Ce fichier ressemble à un export {{name}}",
       "offerDescription": "Aucune colonne à associer : l'importateur intégré lit ce fichier pour vous.",
       "offerAction": "Utiliser l'importateur {{name}}",

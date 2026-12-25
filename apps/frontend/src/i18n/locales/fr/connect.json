@@ -336,7 +336,7 @@
     "holdingsImpact": "Soldes et positions uniquement",
     "transactionsImpact": "Chaque transaction, performance complète",
     "cardImpact": "Débits et paiements",
-    "trackInSpending": "Suivre dans Dépenses",
+    "trackInSpending": "Inclure dans Dépenses",
     "editDetails": "Modifier le nom et le groupe de {{name}}",
     "keepDefaults": "Conserver les réglages par défaut",
     "save": "Enregistrer",
