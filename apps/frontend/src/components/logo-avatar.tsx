@@ -33,7 +33,7 @@ export function LogoAvatar({
         <AvatarImage
           src={image}
           alt={alt}
-          className="rounded-none bg-white object-contain"
+          className="rounded-none object-contain"
           style={src ? undefined : brokerLogoFill(image)}
         />
       ) : null}
