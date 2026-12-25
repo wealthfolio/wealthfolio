@@ -31,7 +31,7 @@ targets:
     sources:
       - path: Sources
       # The widgets' snapshot bridge, shared with the macOS app.
-      - path: ../../widget-bridge
+      - path: ../../widgets/WidgetSnapshotBridge.swift
       - path: Assets.xcassets
       - path: AppIcon.icon
       - path: wealthfolio-app_iOS
@@ -107,9 +107,11 @@ targets:
     platform: iOS
     deploymentTarget: "17.0"
     sources:
-      - path: WealthfolioWidget
+      - path: ../../widgets/WealthfolioWidget.swift
+      - path: ../../widgets/Localizable.xcstrings
+      - path: ../../widgets/PrivacyInfo.xcprivacy
     info:
-      path: WealthfolioWidget/Info.plist
+      path: ../../widgets/ios/Info.plist
       properties:
         CFBundleDisplayName: Wealthfolio
         # Must match the app's version (bumped together at release).
@@ -118,7 +120,7 @@ targets:
         NSExtension:
           NSExtensionPointIdentifier: com.apple.widgetkit-extension
     entitlements:
-      path: WealthfolioWidget/WealthfolioWidget.entitlements
+      path: ../../widgets/ios/WealthfolioWidget.entitlements
       properties:
         com.apple.security.application-groups:
           - group.com.teymz.wealthfolio

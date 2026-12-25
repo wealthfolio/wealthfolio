@@ -2,9 +2,9 @@
   "bundle": {
     "macOS": {
       "files": {
-        "PlugIns/WealthfolioWidget.appex": "macos-widget/build/WealthfolioWidget.appex"
+        "PlugIns/WealthfolioWidget.appex": "widgets/macos/build/WealthfolioWidget.appex"
       },
-      "entitlements": "macos-widget/Wealthfolio.entitlements"
+      "entitlements": "widgets/macos/Wealthfolio.entitlements"
     }
   }
 }

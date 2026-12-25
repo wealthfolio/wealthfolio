@@ -7,36 +7,36 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
-		375D96653CE224AC58226617 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = D1BAD831AC6917AD82DC9B4C /* PrivacyInfo.xcprivacy */; };
-		CAAE3F35AB79E12AC5FAEB4A /* WealthfolioWidget.swift in Sources */ = {isa = PBXBuildFile; fileRef = E9C3EBBCF3F25280C5EC5CB5 /* WealthfolioWidget.swift */; };
-		E66E6B294C436B0B4E165890 /* Localizable.xcstrings in Resources */ = {isa = PBXBuildFile; fileRef = 7D57E64B509CA4175A406365 /* Localizable.xcstrings */; };
+		70CBC1E54E80E86119ADC93D /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = 2F6C95E4CCD4AFEEFFA80B55 /* PrivacyInfo.xcprivacy */; };
+		C03987818367BB281C169276 /* Localizable.xcstrings in Resources */ = {isa = PBXBuildFile; fileRef = CF97E4E5693CDC4A5D97F123 /* Localizable.xcstrings */; };
+		CAD3515DB0DFB43541A2B1E2 /* WealthfolioWidget.swift in Sources */ = {isa = PBXBuildFile; fileRef = DFCF7B6A191000F16C15924B /* WealthfolioWidget.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
 		0806220BFBB4656258445A56 /* WealthfolioWidget.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = WealthfolioWidget.appex; sourceTree = BUILT_PRODUCTS_DIR; };
-		7D57E64B509CA4175A406365 /* Localizable.xcstrings */ = {isa = PBXFileReference; lastKnownFileType = text.json.xcstrings; path = Localizable.xcstrings; sourceTree = "<group>"; };
-		D1BAD831AC6917AD82DC9B4C /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
-		E9C3EBBCF3F25280C5EC5CB5 /* WealthfolioWidget.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WealthfolioWidget.swift; sourceTree = "<group>"; };
+		2F6C95E4CCD4AFEEFFA80B55 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
+		CF97E4E5693CDC4A5D97F123 /* Localizable.xcstrings */ = {isa = PBXFileReference; lastKnownFileType = text.json.xcstrings; path = Localizable.xcstrings; sourceTree = "<group>"; };
+		DFCF7B6A191000F16C15924B /* WealthfolioWidget.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WealthfolioWidget.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXGroup section */
 		5FFBEAAE7CAF8B1662513F62 = {
 			isa = PBXGroup;
 			children = (
-				A94D3E4BE9D687EC267F8026 /* WealthfolioWidget */,
+				6FDF9212331789DB8D4EB247 /* widgets */,
 				B8C048B39EF8B94DABB199C4 /* Products */,
 			);
 			sourceTree = "<group>";
 		};
-		A94D3E4BE9D687EC267F8026 /* WealthfolioWidget */ = {
+		6FDF9212331789DB8D4EB247 /* widgets */ = {
 			isa = PBXGroup;
 			children = (
-				7D57E64B509CA4175A406365 /* Localizable.xcstrings */,
-				D1BAD831AC6917AD82DC9B4C /* PrivacyInfo.xcprivacy */,
-				E9C3EBBCF3F25280C5EC5CB5 /* WealthfolioWidget.swift */,
+				CF97E4E5693CDC4A5D97F123 /* Localizable.xcstrings */,
+				2F6C95E4CCD4AFEEFFA80B55 /* PrivacyInfo.xcprivacy */,
+				DFCF7B6A191000F16C15924B /* WealthfolioWidget.swift */,
 			);
-			name = WealthfolioWidget;
-			path = ../gen/apple/WealthfolioWidget;
+			name = widgets;
+			path = ..;
 			sourceTree = "<group>";
 		};
 		B8C048B39EF8B94DABB199C4 /* Products */ = {
@@ -107,8 +107,8 @@
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
-				E66E6B294C436B0B4E165890 /* Localizable.xcstrings in Resources */,
-				375D96653CE224AC58226617 /* PrivacyInfo.xcprivacy in Resources */,
+				C03987818367BB281C169276 /* Localizable.xcstrings in Resources */,
+				70CBC1E54E80E86119ADC93D /* PrivacyInfo.xcprivacy in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -119,7 +119,7 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
-				CAAE3F35AB79E12AC5FAEB4A /* WealthfolioWidget.swift in Sources */,
+				CAD3515DB0DFB43541A2B1E2 /* WealthfolioWidget.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

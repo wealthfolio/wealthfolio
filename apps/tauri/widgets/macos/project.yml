@@ -1,7 +1,7 @@
 # The macOS desktop widgets. The Tauri bundler doesn't build app extensions,
 # so `apps/tauri/scripts/build-macos-widget.mjs` builds this target with
 # xcodebuild and `tauri.macos-widget.conf.json` copies it into
-# Wealthfolio.app/Contents/PlugIns. The views are the iOS widget's own source.
+# Wealthfolio.app/Contents/PlugIns. The views are the iOS widgets' own source.
 #
 # Regenerate the checked-in project after editing: `xcodegen generate` here.
 name: WealthfolioWidget
@@ -14,9 +14,9 @@ targets:
     type: app-extension
     platform: macOS
     sources:
-      - path: ../gen/apple/WealthfolioWidget/WealthfolioWidget.swift
-      - path: ../gen/apple/WealthfolioWidget/Localizable.xcstrings
-      - path: ../gen/apple/WealthfolioWidget/PrivacyInfo.xcprivacy
+      - path: ../WealthfolioWidget.swift
+      - path: ../Localizable.xcstrings
+      - path: ../PrivacyInfo.xcprivacy
     info:
       path: Info.plist
       properties:

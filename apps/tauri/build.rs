@@ -82,7 +82,7 @@ fn read_env_value_from_dotenv(key: &str) -> Option<String> {
 /// The macOS app has no Xcode target, so compile the widgets' Swift bridge here
 /// and link it in, for the architecture being built.
 fn link_macos_widget_bridge() {
-    const SOURCE: &str = "widget-bridge/WidgetSnapshotBridge.swift";
+    const SOURCE: &str = "widgets/WidgetSnapshotBridge.swift";
     println!("cargo:rerun-if-changed={SOURCE}");
 
     let xcrun = |args: &[&str]| {

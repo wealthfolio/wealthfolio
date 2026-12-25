@@ -680,7 +680,7 @@ pub fn clear() {
     }
 }
 
-/// The Swift side is `widget-bridge/WidgetSnapshotBridge.swift`: compiled into
+/// The Swift side is `widgets/WidgetSnapshotBridge.swift`: compiled into
 /// the iOS app target, and into the macOS app by `build.rs`.
 #[cfg(any(target_os = "ios", target_os = "macos"))]
 #[allow(unsafe_code, reason = "the widget bridge is a C ABI exported by Swift")]
@@ -1079,7 +1079,7 @@ mod tests {
     /// release bumps would otherwise miss. (The macOS build reads it.)
     #[test]
     fn the_ios_widget_version_follows_the_app() {
-        let plist = include_str!("../gen/apple/WealthfolioWidget/Info.plist");
+        let plist = include_str!("../widgets/ios/Info.plist");
         let version = concat!("<string>", env!("CARGO_PKG_VERSION"), "</string>");
         assert!(plist.contains(version), "set the widget to {version}");
     }

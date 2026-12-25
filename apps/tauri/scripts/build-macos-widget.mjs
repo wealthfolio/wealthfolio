@@ -1,5 +1,5 @@
-// Builds the macOS desktop widgets (apps/tauri/macos-widget) for one
-// architecture and leaves WealthfolioWidget.appex in macos-widget/build/, where
+// Builds the macOS desktop widgets (apps/tauri/widgets/macos) for one
+// architecture and leaves WealthfolioWidget.appex in widgets/macos/build/, where
 // tauri.macos-widget.conf.json copies it into Wealthfolio.app/Contents/PlugIns.
 //
 //   node apps/tauri/scripts/build-macos-widget.mjs --arch arm64|x86_64
@@ -26,7 +26,7 @@ async function main() {
     throw new Error("The macOS widget builds only on macOS.");
   }
   const tauriDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-  const widgetDir = path.join(tauriDir, "macos-widget");
+  const widgetDir = path.join(tauriDir, "widgets", "macos");
   const outDir = path.join(widgetDir, "build");
 
   const arch = option("arch") ?? (process.arch === "arm64" ? "arm64" : "x86_64");
