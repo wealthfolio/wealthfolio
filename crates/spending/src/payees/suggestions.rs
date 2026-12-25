@@ -111,12 +111,26 @@ const GENERIC: &[&str] = &[
     "pagamento",
     "carta",
     "kartenzahlung",
+    "credito",
+    "crédito",
+    "debito",
+    "débito",
+    "bancaire",
+    "bleue",
+    "debitkarte",
+    "kreditkarte",
+    "girocard",
 ];
 
-/// Words that join [`GENERIC`] words, as in `CUOTA DE PRÉSTAMO`,
-/// `TRANSFERENCIA A ANA` or `PAIEMENT PAR CARTE`. They are left out only after
-/// one: `DE BIJENKORF` is a name.
-const CONNECTORS: &[&str] = &["de", "a", "con", "en", "par", "du"];
+/// Words that join [`GENERIC`] words, as in `CUOTA DE PRÉSTAMO` or
+/// `TRANSFERENCIA A ANA`. They are left out only after one: `DE BIJENKORF`
+/// is a name.
+const CONNECTORS: &[&str] = &["de", "a", "en"];
+
+/// Words that join a [`GENERIC`] word only to another one or to a number, as in
+/// `PAIEMENT PAR CARTE` or `CARTE DU 121126`. Before any other word they start
+/// a name, as in `PAYMENT TO CON EDISON`.
+const INNER_CONNECTORS: &[&str] = &["con", "par", "du", "di"];
 
 /// Words of [`GENERIC`] that say money was moved rather than spent.
 const TRANSFER_WORDS: &[&str] = &[
@@ -250,7 +264,7 @@ fn payee_named(text: &str) -> Option<SuggestedPayee> {
             let word = clean(word);
             !NOISE.contains(&word)
                 && !GENERIC.contains(&word)
-                && !(CONNECTORS.contains(&word)
+                && !(is_connector(word, raw.get(at + 1))
                     && at
                         .checked_sub(1)
                         .is_some_and(|before| GENERIC.contains(&clean(raw[before]))))
@@ -281,7 +295,7 @@ fn payee_named(text: &str) -> Option<SuggestedPayee> {
     let mut words: Vec<&str> = Vec::new();
     // Whether every word kept so far is a bank term.
     let mut only_generic = true;
-    for word in raw {
+    for (at, word) in raw.iter().enumerate() {
         if is_reference(word) {
             if !only_generic {
                 break;
@@ -293,7 +307,7 @@ fn payee_named(text: &str) -> Option<SuggestedPayee> {
         let joined = words
             .last()
             .map_or(after_generic, |last| GENERIC.contains(last));
-        if CONNECTORS.contains(&word) && joined && only_generic {
+        if joined && only_generic && is_connector(word, raw.get(at + 1)) {
             continue;
         }
         if !word.is_empty() && !NOISE.contains(&word) {
@@ -362,6 +376,13 @@ pub fn is_transfer_text(text: &str) -> bool {
             NOISE.contains(&clean) || GENERIC.contains(&clean) || is_reference(word)
         })
         .any(|word| TRANSFER_WORDS.contains(&clean(word)))
+}
+
+/// Whether a word after a bank term only joins it to the next word.
+fn is_connector(word: &str, next: Option<&&str>) -> bool {
+    CONNECTORS.contains(&word)
+        || (INNER_CONNECTORS.contains(&word)
+            && next.is_some_and(|next| is_reference(next) || GENERIC.contains(&clean(next))))
 }
 
 /// The brand the longest run of leading words names, and those words.
@@ -800,8 +821,22 @@ mod tests {
             ("KARTENZAHLUNG 1234 CAFE MITTE", Some("Cafe Mitte")),
             ("VISA XXXX XXXX XXXX 1234 BEAN CAFE", Some("Bean Cafe")),
             ("BEAN CAFE XXXXXXXXXXXX1234", Some("Bean Cafe")),
+            ("COMPRA TARJETA CREDITO 1234 BAR SOL", Some("Bar Sol")),
+            (
+                "COMPRA CON TARJETA DE CRÉDITO 1234 BAR SOL",
+                Some("Bar Sol"),
+            ),
+            ("COMPRA CARTAO DEBITO 1234 PADARIA SOL", Some("Padaria Sol")),
+            ("PAGAMENTO CARTA DI DEBITO 1234 BAR ROMA", Some("Bar Roma")),
+            ("CARTE BANCAIRE 1234 LE FOURNIL", Some("Le Fournil")),
+            ("CARTE BLEUE 1234 LE FOURNIL", Some("Le Fournil")),
+            ("GIROCARD 1234 CAFE MITTE", Some("Cafe Mitte")),
             ("COMPRA TARJ. 4021XXXXXXXX1234", None),
             ("PAIEMENT CB", None),
+            // A joining word starts a name when no bank word follows it.
+            ("PAYMENT TO CON EDISON", Some("Con Edison")),
+            ("BILL PAYMENT CON ED", Some("Con Edison")),
+            ("PAGAMENTO DI MARCO PIZZA", Some("Di Marco Pizza")),
             // Words of a name stay where they do not lead.
             ("A LA CARTE 1234", Some("A La Carte")),
             ("X CORP", Some("X Corp")),
