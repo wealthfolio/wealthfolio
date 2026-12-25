@@ -58,7 +58,7 @@ export function drawIcon(element: Element): Promise<string> {
     if (!svg) throw new Error("The icon is not an SVG");
     const size = ICON_POINTS * SCALE;
     const { canvas, context } = createCanvas(size);
-    context.drawImage(await loadSvg(svg, size, "#000"), 0, 0, size, size);
+    context.drawImage(await loadSvg(svg, size, "black"), 0, 0, size, size);
     return toBase64Png(canvas);
   });
 }
@@ -117,7 +117,7 @@ async function drawAtlasCell(context: CanvasRenderingContext2D, element: Element
 
 /** Dots, at this size, where the avatar's animated eyes are. */
 function drawEyes(context: CanvasRenderingContext2D, element: Element, size: number) {
-  context.fillStyle = "#242322";
+  context.fillStyle = "black";
   element.querySelectorAll<HTMLElement>('[class*="eye-position"]').forEach(({ style }) => {
     const x = (parseFloat(style.left) / 100) * size;
     const y = (parseFloat(style.top) / 100) * size;
