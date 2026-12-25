@@ -133,6 +133,7 @@ One file per suite under `cases/`. Each file has zero or more `[[case]]` entries
 | `forbidden_response_patterns` | table | no | Regexes the final text MUST NOT match. Map value = reason for failure message. |
 | `expected_response.rubric` | string | no | LLM-judge criteria for the agent's final text. Judge failures or unavailable judge models fail the case, and so does an empty reply, without a judge call. |
 | `expected_csv_import` | table | no | The CSV import review grid must hold an attached file whole. See below. |
+| `grounded_numbers` | bool | no, default `false` | Every figure in the final text must come from the prompt, a tool call's arguments or a successful tool result. See below. |
 
 A suite fails to load (exit code `2`) when a case has a key the schema doesn't
 know, such as `forbiden_tools`, which would otherwise drop that check, or has
@@ -183,6 +184,30 @@ The map value is shown in the failure message — keep it actionable.
 Keys are regexes matched against the final text; use TOML literal strings
 (single quotes) so backslashes stay as written. An empty reply fails the case,
 since there is nothing to check.
+
+### Grounded figures
+
+```toml
+[[case]]
+id = "merchant_spend_filters_insight_by_payee"
+grounded_numbers = true
+```
+
+Every number in the final text must match a number in the prompt, in a tool
+call's arguments, or in a tool result that succeeded, rounded to the decimals
+the reply shows: `412.5` grounds `$412.50` and `$413`, not `$412.75`. A
+figure followed by `%` may also be a result's fraction times 100 (`0.0523`
+grounds `5.23%`). Numbers inside strings count, so a tool's `2026-01-01`
+grounds `2026`. Signs are ignored, and whole numbers below 10 are skipped,
+since replies count rows and number list items. An empty reply fails.
+
+The check is deterministic and needs no judge, but it is opt-in, because
+some honest replies fail it: a total the model adds up from tool figures, an
+abbreviated amount (`5.8K` is read as 5.8), and a number that is part of a
+name or a date in prose (`S&P 500`, `401k`, `December 11`) unless a source
+holds it. It shows a figure was not invented, not that it is the right one
+(`395.20` may be in a result and still answer the wrong question), so keep
+an `expected_response` rubric alongside it.
 
 ### CSV import grid
 

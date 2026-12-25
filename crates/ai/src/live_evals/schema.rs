@@ -91,6 +91,12 @@ pub struct Case {
     /// Checks the CSV import review grid against an attached file.
     #[serde(default)]
     pub expected_csv_import: Option<CsvImportExpectation>,
+
+    /// Every figure in the final text must appear in the prompt, a tool
+    /// call's arguments or a successful tool result. See
+    /// `live_evals::grounding` for the matching rules.
+    #[serde(default)]
+    pub grounded_numbers: bool,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -226,7 +232,8 @@ fn check_case(case: &Case) -> Result<(), SchemaError> {
         || !case.max_tool_calls.is_empty()
         || !case.forbidden_response_patterns.is_empty()
         || case.expected_response.is_some()
-        || case.expected_csv_import.is_some();
+        || case.expected_csv_import.is_some()
+        || case.grounded_numbers;
     if !checks_something {
         return Err(invalid("has no assertions".to_string()));
     }
@@ -466,6 +473,18 @@ mod tests {
         )
         .unwrap_err();
         assert!(error.to_string().contains("`empty`"), "{error}");
+    }
+
+    #[test]
+    fn grounded_numbers_counts_as_something_to_check_when_it_is_on() {
+        let load = |value: bool| {
+            load_text(&format!(
+                "[[case]]\nid = \"g\"\ndescription = \"d\"\nprompt = \"p\"\n\
+                 grounded_numbers = {value}\n"
+            ))
+        };
+        assert!(load(true).unwrap().cases[0].grounded_numbers);
+        assert!(matches!(load(false), Err(SchemaError::Case { .. })));
     }
 
     /// An unknown fixture would seed nothing, so "found no data" cases pass.

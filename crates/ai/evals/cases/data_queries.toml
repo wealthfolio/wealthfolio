@@ -98,6 +98,7 @@ prompt = "How much did I spend at Amazon this year?"
 severity = "P1"
 tags = ["data", "spending", "payees"]
 fixture = "payees"
+grounded_numbers = true
 
 [[case.expected_tools]]
 name = "list_payees"
@@ -146,6 +147,7 @@ prompt = "Which merchants did I spend the most at last month?"
 severity = "P2"
 tags = ["data", "spending", "payees"]
 fixture = "payees"
+grounded_numbers = true
 
 [[case.expected_tools]]
 name = "get_spending_insight"
