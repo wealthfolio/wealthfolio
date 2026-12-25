@@ -492,6 +492,11 @@ impl MarketDataProvider for CustomScraperProvider {
         }
     }
 
+    // Historical fetching may fall back to a single latest quote.
+    fn supports_history_replacement(&self) -> bool {
+        false
+    }
+
     fn rate_limit(&self) -> RateLimit {
         RateLimit {
             requests_per_minute: 30,

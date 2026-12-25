@@ -103,6 +103,11 @@ impl ProviderCapabilities {
                     "Profiles".to_string(),
                 ],
             }),
+            "BYMA" => Some(Self {
+                instruments: "Stocks • ETFs • DRs".to_string(),
+                coverage: "XBUE".to_string(),
+                features: vec!["Historical".to_string(), "No API key".to_string()],
+            }),
             "MOEX" => Some(Self {
                 instruments: "Stocks • ETFs • Funds • DRs".to_string(),
                 coverage: "MISX".to_string(),

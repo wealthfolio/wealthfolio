@@ -73,6 +73,13 @@ pub trait MarketDataProvider: Send + Sync {
     /// is available, and whether search is supported.
     fn capabilities(&self) -> ProviderCapabilities;
 
+    /// Whether history from this provider is suitable for explicit replacement.
+    /// Providers with known retention limits can still supply non-destructive
+    /// quote refreshes without being eligible to discard existing history.
+    fn supports_history_replacement(&self) -> bool {
+        true
+    }
+
     /// Rate limiting configuration.
     ///
     /// Returns the rate limits that should be applied when

@@ -157,11 +157,11 @@ impl ProviderRegistry {
             {
                 continue;
             }
-            // Custom scrapers may turn a failed history request into a latest quote.
-            if provider.id() == DATA_SOURCE_CUSTOM_SCRAPER {
+            if !provider.supports_history_replacement() {
                 last_error = MarketDataError::NotSupported {
-                    operation: "history replacement (historical fetching may fall back to latest)"
-                        .into(),
+                    operation:
+                        "history replacement (provider may return limited or fallback history)"
+                            .into(),
                     provider: provider.id().into(),
                 };
                 continue;
@@ -1345,6 +1345,7 @@ mod tests {
         priority: u8,
         call_count: AtomicUsize,
         should_fail: bool,
+        supports_history_replacement: bool,
     }
 
     impl MockProvider {
@@ -1354,6 +1355,7 @@ mod tests {
                 priority,
                 call_count: AtomicUsize::new(0),
                 should_fail,
+                supports_history_replacement: true,
             }
         }
     }
@@ -1378,6 +1380,10 @@ mod tests {
                 supports_profile: false,
                 supports_dividends: false,
             }
+        }
+
+        fn supports_history_replacement(&self) -> bool {
+            self.supports_history_replacement
         }
 
         fn rate_limit(&self) -> RateLimit {
@@ -1655,7 +1661,10 @@ mod tests {
             id: "YAHOO",
             counts: Arc::clone(&counts),
         });
-        let custom = Arc::new(MockProvider::new(DATA_SOURCE_CUSTOM_SCRAPER, 50, true));
+        let custom = Arc::new(MockProvider {
+            supports_history_replacement: false,
+            ..MockProvider::new(DATA_SOURCE_CUSTOM_SCRAPER, 50, true)
+        });
         let registry = ProviderRegistry::new(vec![builtin, custom.clone()], Arc::new(MockResolver));
         let context = equity_context(Some(DATA_SOURCE_CUSTOM_SCRAPER), Some("private-nav"));
         let now = Utc::now();
@@ -2806,8 +2815,11 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn reset_rejects_custom_scraper_latest_fallback() {
-        let provider = Arc::new(MockProvider::new(DATA_SOURCE_CUSTOM_SCRAPER, 1, false));
+    async fn reset_skips_provider_without_replacement_support() {
+        let provider = Arc::new(MockProvider {
+            supports_history_replacement: false,
+            ..MockProvider::new("LATEST_ONLY", 1, false)
+        });
         let registry = ProviderRegistry::new(vec![provider.clone()], Arc::new(MockResolver));
         let context = QuoteContext {
             instrument: InstrumentId::Equity {
