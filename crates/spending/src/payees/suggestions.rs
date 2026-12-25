@@ -127,8 +127,8 @@ const GENERIC: &[&str] = &[
 /// is a name.
 const CONNECTORS: &[&str] = &["de", "a", "en"];
 
-/// Words that join a [`GENERIC`] word only to another one or to a number, as in
-/// `PAIEMENT PAR CARTE` or `CARTE DU 121126`. Before any other word they start
+/// Words that join a [`GENERIC`] word only to another bank word or to a number,
+/// as in `PAGO CON VISA` or `CARTE DU 121126`. Before any other word they start
 /// a name, as in `PAYMENT TO CON EDISON`.
 const INNER_CONNECTORS: &[&str] = &["con", "par", "du", "di"];
 
@@ -382,7 +382,10 @@ pub fn is_transfer_text(text: &str) -> bool {
 fn is_connector(word: &str, next: Option<&&str>) -> bool {
     CONNECTORS.contains(&word)
         || (INNER_CONNECTORS.contains(&word)
-            && next.is_some_and(|next| is_reference(next) || GENERIC.contains(&clean(next))))
+            && next.is_some_and(|next| {
+                let word = clean(next);
+                is_reference(next) || GENERIC.contains(&word) || NOISE.contains(&word)
+            }))
 }
 
 /// The brand the longest run of leading words names, and those words.
@@ -826,6 +829,8 @@ mod tests {
                 "COMPRA CON TARJETA DE CRÉDITO 1234 BAR SOL",
                 Some("Bar Sol"),
             ),
+            ("PAGO CON VISA 1234 BAR SOL", Some("Bar Sol")),
+            ("PAIEMENT PAR VISA 1234 LE FOURNIL", Some("Le Fournil")),
             ("COMPRA CARTAO DEBITO 1234 PADARIA SOL", Some("Padaria Sol")),
             ("PAGAMENTO CARTA DI DEBITO 1234 BAR ROMA", Some("Bar Roma")),
             ("CARTE BANCAIRE 1234 LE FOURNIL", Some("Le Fournil")),
