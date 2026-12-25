@@ -1,4 +1,4 @@
-import { nativeNavigation } from "@/test/fake-native-navigation";
+import { fakeNativeNavigationAdapter, nativeNavigation } from "@/test/fake-native-navigation";
 import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -86,6 +86,20 @@ describe("NativeTabBar", () => {
 
     view.rerender(<NativeTabBar {...props} items={translated} selectedId={null} />);
     expect(nativeNavigation.selectedId).toBeNull();
+  });
+
+  it("follows a change of page while it is being set up", async () => {
+    let setUp = () => {};
+    nativeNavigation.barGate = new Promise<void>((resolve) => (setUp = resolve));
+    const setTabBar = vi.spyOn(fakeNativeNavigationAdapter, "setNativeTabBar");
+    const view = render(<NativeTabBar {...props} />);
+    await waitFor(() => expect(setTabBar).toHaveBeenCalledOnce());
+
+    view.rerender(<NativeTabBar {...props} selectedId={null} />);
+    setUp();
+    await waitFor(() => expect(nativeNavigation.bar).not.toBeNull());
+    await waitFor(() => expect(nativeNavigation.selectedId).toBeNull());
+    setTabBar.mockRestore();
   });
 
   it("passes taps on", async () => {
