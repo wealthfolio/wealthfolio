@@ -50,11 +50,28 @@
 }
 
 .profile-settings-screen {
-  /* The body blocks scroll chaining, so long forms need their own viewport. */
-  height: 100dvh;
+  /* The body blocks scroll chaining, so long forms need their own viewport.
+     Keep the mobile action bar as a flex sibling below the scroll region so
+     iOS 18 WKWebView cannot float it above scrolling avatars. */
+  height: var(--app-viewport-height);
+  overflow: hidden;
+  padding: 0;
+  flex-direction: column;
+  align-items: stretch;
+  justify-content: flex-start;
+}
+
+.profile-settings-scroll {
+  flex: 1 1 0%;
+  min-height: 0;
+  width: 100%;
   overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding-inline: 1.5rem;
   padding-top: calc(2rem + env(safe-area-inset-top, 0px));
-  padding-bottom: calc(7rem + var(--inset-bottom));
+  padding-bottom: 2rem;
 }
 
 .profile-settings-content {
@@ -63,15 +80,14 @@
 }
 
 @media (min-width: 640px) {
-  .profile-settings-screen {
-    /* Save/Cancel are in the form here, so no fixed-button clearance is needed. */
+  .profile-settings-scroll {
     padding-bottom: calc(2rem + var(--inset-bottom));
   }
 }
 
 /* React loading uses the same background and glow as the pre-React splash. */
 .profile-boot-screen.profile-lock-screen {
-  min-height: 100dvh;
+  min-height: var(--app-viewport-height);
   box-sizing: border-box;
   display: flex;
   flex-direction: column;

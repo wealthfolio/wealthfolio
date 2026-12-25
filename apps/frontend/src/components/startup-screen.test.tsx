@@ -24,3 +24,10 @@ it("keeps recovery errors visible and stops the loading animation", () => {
   expect(screen.getByRole("status")).not.toHaveClass("profile-loading-status");
   expect(container.querySelector(".profile-loading-avatar")).toBeNull();
 });
+
+it("uses the shared app viewport height variable instead of min-h-dvh when no profile hint is present", () => {
+  const { container } = render(<StartupScreen profile={null} />);
+  const main = container.querySelector("main");
+  expect(main).toHaveClass("min-h-[var(--app-viewport-height)]");
+  expect(main).not.toHaveClass("min-h-dvh");
+});

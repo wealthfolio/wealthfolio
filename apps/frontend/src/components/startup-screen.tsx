@@ -29,7 +29,7 @@ export function StartupScreen({ profile, message, error, children }: StartupScre
       className={
         identity
           ? "profile-boot-screen profile-lock-screen"
-          : "flex min-h-dvh flex-col items-center justify-center gap-6 bg-[#100f0f] px-6 py-16 text-center text-[#fffcf0]"
+          : "flex min-h-[var(--app-viewport-height)] flex-col items-center justify-center gap-6 bg-[#100f0f] px-6 py-16 text-center text-[#fffcf0]"
       }
     >
       <div data-tauri-drag-region className="absolute inset-x-0 top-0 h-8" />

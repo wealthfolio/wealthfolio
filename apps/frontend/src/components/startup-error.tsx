@@ -12,7 +12,7 @@ interface StartupErrorProps {
 export function StartupError({ error, isRetrying = false, onRetry }: StartupErrorProps) {
   const { t } = useTranslation();
   return (
-    <div className="bg-background text-foreground flex min-h-screen items-center justify-center p-6 supports-[min-height:100dvh]:min-h-dvh">
+    <div className="bg-background text-foreground flex min-h-[var(--app-viewport-height)] items-center justify-center p-6">
       <div className="flex w-full max-w-md flex-col items-center text-center">
         <div className="text-destructive-subtle-foreground mb-6 flex h-16 w-16 items-center justify-center rounded-full bg-current/15">
           <Icons.AlertTriangle className="h-8 w-8" strokeWidth={1.5} />
