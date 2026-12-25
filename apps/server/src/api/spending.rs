@@ -25,7 +25,7 @@ use wealthfolio_spending::cash_activities::{
     CashActivitySearchRequest, CashActivitySearchResponse, PayeeSuggestion, PayeeUsage,
 };
 use wealthfolio_spending::categorization_rules::{
-    CategorizationRule, CategorizationRunSummary, NewCategorizationRule, RulePreview,
+    CategorizationRule, CategorizationRunSummary, NewCategorizationRule, RuleOffer, RulePreview,
     UpdateCategorizationRule,
 };
 use wealthfolio_spending::events::{Event, EventType, NewEvent, NewEventType, UpdateEvent};
@@ -436,6 +436,23 @@ async fn rerun_categorization_rules_detailed(
         state
             .categorization_rules_service
             .rerun_detailed(&settings.account_ids, body.only_uncategorized)
+            .await?,
+    ))
+}
+
+/// The rule to offer after the user chose this transaction's category.
+async fn get_rule_offer(
+    axum::Extension(state): axum::Extension<Arc<AppState>>,
+    Path(activity_id): Path<String>,
+) -> ApiResult<Json<Option<RuleOffer>>> {
+    let settings = state.spending_settings_service.get().await?;
+    if !settings.enabled {
+        return Ok(Json(None));
+    }
+    Ok(Json(
+        state
+            .categorization_rules_service
+            .rule_offer(&settings.account_ids, &activity_id)
             .await?,
     ))
 }
@@ -1220,6 +1237,7 @@ pub fn router<S: Clone + Send + Sync + 'static>() -> Router<S> {
         )
         .route("/spending/rules/upsert", post(upsert_categorization_rule))
         .route("/spending/rules/rerun", post(rerun_categorization_rules))
+        .route("/spending/rules/offer/{activity_id}", get(get_rule_offer))
         .route("/spending/rules/preview", post(preview_categorization_rule))
         .route(
             "/spending/rules/preview/counts",
