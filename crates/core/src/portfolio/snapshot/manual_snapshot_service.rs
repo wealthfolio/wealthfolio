@@ -114,7 +114,8 @@ pub struct ManualHoldingEntry {
     pub provider_symbol: Option<String>,
     /// Asset name for new custom assets
     pub name: Option<String>,
-    /// Data source (e.g., "MANUAL" for custom assets) — sets quote mode to manual
+    /// Data source. "MANUAL" gives an asset the save creates manual pricing; a
+    /// stored asset keeps its own quote mode.
     pub data_source: Option<String>,
     /// Asset kind (e.g., "INVESTMENT", "OTHER")
     pub asset_kind: Option<String>,
@@ -332,28 +333,15 @@ impl ManualSnapshotService {
                     &asset_id,
                     Some(holding.currency.clone()),
                     Some(metadata),
-                    quote_mode.clone(),
+                    quote_mode,
                 )
                 .await?;
-
-            // Update quote mode on existing assets if MANUAL data source specified
-            if let Some(ref mode) = quote_mode {
-                let requested_mode = mode.to_uppercase();
-                let current_mode = asset.quote_mode.as_db_str();
-                if requested_mode != current_mode {
-                    self.asset_service
-                        .update_quote_mode_silent(&asset.id, &requested_mode)
-                        .await?;
-                }
-            }
 
             // Give a MANUAL-mode asset without a price its first one from the
             // average cost. The average cost is a cost basis, not a price: it
             // must not replace a provider quote or a price the user entered, so
             // only write it when the asset has no quote on or before this date.
-            let is_manual_mode = asset.quote_mode == QuoteMode::Manual
-                || matches!(quote_mode.as_deref(), Some(DATA_SOURCE_MANUAL));
-            if is_manual_mode
+            if asset.quote_mode == QuoteMode::Manual
                 && !holding.average_cost.is_zero()
                 && !self.has_quote_on_or_before(&asset.id, request.snapshot_date)
             {

@@ -129,6 +129,58 @@ describe("an AI draft with a payee", () => {
   });
 });
 
+// #3161: the draft names the stored asset's own pricing mode, and saving it
+// sends that mode.
+describe.each(["BUY", "SELL"])("an AI %s draft of a stored asset", (activityType) => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    adapter.createActivity.mockResolvedValue({ id: "created-trade" });
+  });
+
+  it.each(["MANUAL", "MARKET"])("saves with its %s pricing mode", async (pricingMode) => {
+    const result = {
+      draft: {
+        activityType,
+        activityDate: "2026-04-01",
+        symbol: "ACMEX",
+        assetId: "acme-id",
+        assetName: "Acme Robotics Inc.",
+        quoteCcy: "USD",
+        instrumentType: "EQUITY",
+        accountId: "usd-account",
+        quantity: 3,
+        unitPrice: 128,
+        currency: "USD",
+        priceSource: "user",
+        pricingMode,
+        isCustomAsset: false,
+      },
+      validation: { isValid: true, missingFields: [], errors: [] },
+      availableAccounts: [{ id: "usd-account", name: "USD account", currency: "USD" }],
+      resolvedAsset: {
+        assetId: "acme-id",
+        symbol: "ACMEX",
+        name: "Acme Robotics Inc.",
+        currency: "USD",
+        instrumentType: "EQUITY",
+      },
+      availableSubtypes: [],
+    };
+    render(
+      <MemoryRouter>
+        <QueryClientProvider client={new QueryClient()}>
+          <ActivitySplitReviewProvider>{toolUi.render?.({ result })}</ActivitySplitReviewProvider>
+        </QueryClientProvider>
+      </MemoryRouter>,
+    );
+    await userEvent.setup().click(screen.getByRole("button", { name: "Confirm" }));
+    await waitFor(() => expect(adapter.createActivity).toHaveBeenCalledTimes(1));
+    expect(adapter.createActivity.mock.calls[0][0]).toMatchObject({
+      asset: { id: "acme-id", symbol: "ACMEX", quoteMode: pricingMode },
+    });
+  });
+});
+
 const depositResult = {
   draft: {
     activityType: "DEPOSIT",

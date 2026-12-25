@@ -364,7 +364,8 @@ pub struct AssetResolutionInput {
     pub kind: Option<String>,
     /// Asset name hint for custom/manual assets.
     pub name: Option<String>,
-    /// Quote mode hint: "MARKET" or "MANUAL".
+    /// Quote mode ("MARKET" or "MANUAL") of an asset the activity creates. A
+    /// stored asset keeps its own.
     pub quote_mode: Option<String>,
     /// Optional quote currency from symbol search/provider (e.g., "GBp").
     pub quote_ccy: Option<String>,

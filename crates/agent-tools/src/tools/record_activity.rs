@@ -212,6 +212,9 @@ pub struct ResolvedAsset {
     pub provider_id: Option<String>,
     /// Exact provider-native symbol returned by the provider.
     pub provider_symbol: Option<String>,
+    /// How the asset is priced. Reported as the draft's `pricing_mode`.
+    #[serde(skip)]
+    pub quote_mode: Option<String>,
 }
 
 /// A subtype option for the dropdown.
@@ -324,6 +327,7 @@ fn resolved_asset_from_search_result(
             .provider_symbol
             .clone()
             .or_else(|| Some(result.symbol.clone())),
+        quote_mode: result.quote_mode.clone(),
     }
 }
 
@@ -621,6 +625,12 @@ impl RecordActivity {
             .or_else(|| resolved_asset.as_ref().map(|a| a.currency.clone()))
             .unwrap_or(currency);
 
+        // A stored asset's own mode; the save sets it only on a new asset.
+        let pricing_mode = resolved_asset
+            .as_ref()
+            .and_then(|asset| asset.quote_mode.clone())
+            .unwrap_or_else(|| "MARKET".to_string());
+
         let draft = ActivityDraft {
             activity_type: activity_type.clone(),
             activity_date: args.activity_date,
@@ -659,7 +669,7 @@ impl RecordActivity {
                 .map(|payee| payee.trim().to_string())
                 .filter(|payee| !payee.is_empty()),
             price_source: price_source.to_string(),
-            pricing_mode: "MARKET".to_string(),
+            pricing_mode,
             is_custom_asset,
             asset_kind: None,
         };
