@@ -145,6 +145,33 @@ describe("retirement spending milestones", () => {
   });
 });
 
+it("leaves today's amounts, progress and Coast FIRE alone in Nominal mode", () => {
+  const formatting = createAmountFormatting("en-US");
+  const coast = formatting.formatCompactAmount(150_000, "USD");
+  // Prices double by the goal age. 100,000 today is short of the 150,000 Coast FIRE
+  // amount, and is half of the 200,000 target in today's money.
+  renderOverview(null, null, { coastAmountToday: 150_000, coastReached: false });
+
+  const coastStaysPut = () => {
+    expect(milestone("Coast FIRE").getByText(coast)).toBeInTheDocument();
+    expect(milestone("Coast FIRE").queryByText("DONE")).not.toBeInTheDocument();
+    expect(
+      screen.getByText((_, element) => element?.textContent === `▲ Coast FIRE ${coast}`),
+    ).toBeInTheDocument();
+    expect(screen.getByTitle("Coast FIRE").getAttribute("style")).toContain("75%");
+  };
+
+  coastStaysPut();
+  expect(screen.getByText("50.0% funded")).toBeInTheDocument();
+
+  fireEvent.click(screen.getByText("Nominal", { exact: true }));
+  coastStaysPut();
+  expect(screen.getByText("50.0% funded in today's money")).toBeInTheDocument();
+  expect(
+    milestone("FI").getByText(formatting.formatCompactAmount(400_000, "USD")),
+  ).toBeInTheDocument();
+});
+
 it("does not claim FIRE is reached when the plan never gets to retire", () => {
   renderOverview(null, null, {
     status: "off_track",

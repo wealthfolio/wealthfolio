@@ -153,7 +153,8 @@
       "capital_needed_tip_traditional": "Capital estimé nécessaire à l’âge de retraite cible selon les hypothèses de dépenses, revenus, impôts, rendements et frais du plan. Affiché en {{valueLabel}}.",
       "capital_needed_tip_fire": "Capital estimé nécessaire à l’âge de retraite cible selon les hypothèses de dépenses, revenus, impôts, rendements et frais du plan. Affiché en {{valueLabel}}.",
       "not_available": "Non disponible",
-      "funded_pct": "{{pct}} financé"
+      "funded_pct": "{{pct}} financé",
+      "funded_pct_todays_money": "{{pct}} financé, en valeur actuelle"
     },
     "chart": {
       "projection_age_range": "Projection · de {{start}} à {{end}} ans",
@@ -169,8 +170,7 @@
     "milestone": {
       "coast_fire": "Coast FIRE",
       "coast_hint": "Capital estimé nécessaire aujourd’hui",
-      "coast_tip_nominal": "Capital estimé nécessaire aujourd’hui, exprimé en monnaie à l’âge de la retraite selon l’inflation supposée. Il s’agit d’une conversion de valeur, pas d’une croissance projetée des placements.",
-      "coast_tip_real": "Capital estimé aujourd’hui en actualisant la cible de retraite au rendement supposé avant la retraite, après frais. Les hypothèses de pension restent inchangées.",
+      "coast_tip": "Capital estimé aujourd’hui en actualisant la cible de retraite au rendement supposé avant la retraite, après frais. Les hypothèses de pension restent inchangées.",
       "lean_fire": "Lean FIRE",
       "lean_hint": "70 % des dépenses prévues",
       "lean_tip": "Capital estimé pour 70 % de vos dépenses prévues, les autres hypothèses restant inchangées. Il s’agit du scénario Lean FIRE du planificateur.",

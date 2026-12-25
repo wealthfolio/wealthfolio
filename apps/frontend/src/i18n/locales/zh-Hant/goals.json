@@ -149,7 +149,8 @@
       "capital_needed_tip_traditional": "估算目標退休年齡所需的資金，已計入計畫的支出、收入、稅收、報酬率和費用假設。以{{valueLabel}}顯示。",
       "capital_needed_tip_fire": "估算目標退休年齡所需的資金，已計入計畫的支出、收入、稅收、報酬率和費用假設。以{{valueLabel}}顯示。",
       "not_available": "無法計算",
-      "funded_pct": "已達標 {{pct}}"
+      "funded_pct": "已達標 {{pct}}",
+      "funded_pct_todays_money": "已達標 {{pct}}（按現值）"
     },
     "chart": {
       "projection_age_range": "預測 · {{start}} → {{end}} 歲",
@@ -165,8 +166,7 @@
     "milestone": {
       "coast_fire": "Coast FIRE",
       "coast_hint": "目前所需資金估算",
-      "coast_tip_nominal": "按假設通膨率，將目前所需資金估算換算為退休年齡時的金額。這是價值換算，並非投資成長預測。",
-      "coast_tip_real": "將退休目標按扣除費用後的退休前假設報酬率折現，估算目前所需資金。退休金假設維持不變。",
+      "coast_tip": "將退休目標按扣除費用後的退休前假設報酬率折現，估算目前所需資金。退休金假設維持不變。",
       "lean_fire": "Lean FIRE",
       "lean_hint": "計畫支出的 70%",
       "lean_tip": "在其他假設不變的情況下，為計畫支出的70%估算所需資金。這是本規劃工具的Lean FIRE情境。",

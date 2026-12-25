@@ -149,7 +149,8 @@
       "capital_needed_tip_traditional": "계획의 지출, 소득, 세금, 수익률과 수수료 가정에 따른 목표 은퇴 나이의 추정 필요 자금입니다. 표시 기준: {{valueLabel}}.",
       "capital_needed_tip_fire": "계획의 지출, 소득, 세금, 수익률과 수수료 가정에 따른 목표 은퇴 나이의 추정 필요 자금입니다. 표시 기준: {{valueLabel}}.",
       "not_available": "확인 불가",
-      "funded_pct": "{{pct}} 충당됨"
+      "funded_pct": "{{pct}} 충당됨",
+      "funded_pct_todays_money": "{{pct}} 충당됨 (현재 가치 기준)"
     },
     "chart": {
       "projection_age_range": "예측 · {{start}}세 → {{end}}세",
@@ -165,8 +166,7 @@
     "milestone": {
       "coast_fire": "코스트 파이어(Coast FIRE)",
       "coast_hint": "현재 필요한 추정 자금",
-      "coast_tip_nominal": "현재 필요한 추정 자금을 가정 인플레이션으로 은퇴 나이의 금액으로 환산합니다. 가치 환산이며 투자 성장 예측이 아닙니다.",
-      "coast_tip_real": "은퇴 목표액을 수수료 차감 후 은퇴 전 가정 수익률로 할인한 현재 추정 자금입니다. 연금 가정은 유지됩니다.",
+      "coast_tip": "은퇴 목표액을 수수료 차감 후 은퇴 전 가정 수익률로 할인한 현재 추정 자금입니다. 연금 가정은 유지됩니다.",
       "lean_fire": "린 파이어(Lean FIRE)",
       "lean_hint": "계획 지출의 70%",
       "lean_tip": "다른 가정은 유지하고 계획 지출의 70%에 대해 추정한 자금입니다. 이 플래너의 Lean FIRE 시나리오입니다.",

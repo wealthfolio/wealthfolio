@@ -153,7 +153,8 @@
       "capital_needed_tip_traditional": "Capital estimado necesario a la edad objetivo según los supuestos de gastos, ingresos, impuestos, rentabilidades y comisiones. Se muestra en {{valueLabel}}.",
       "capital_needed_tip_fire": "Capital estimado necesario a la edad objetivo según los supuestos de gastos, ingresos, impuestos, rentabilidades y comisiones. Se muestra en {{valueLabel}}.",
       "not_available": "No disponible",
-      "funded_pct": "{{pct}} financiado"
+      "funded_pct": "{{pct}} financiado",
+      "funded_pct_todays_money": "{{pct}} financiado, en valor actual"
     },
     "chart": {
       "projection_age_range": "Proyección · edad {{start}} → {{end}}",
@@ -169,8 +170,7 @@
     "milestone": {
       "coast_fire": "Coast FIRE",
       "coast_hint": "Capital estimado necesario hoy",
-      "coast_tip_nominal": "Capital estimado necesario hoy, expresado en dinero a la edad de jubilación según la inflación supuesta. Es una conversión de valor, no crecimiento proyectado de la inversión.",
-      "coast_tip_real": "Capital estimado hoy al descontar el objetivo de jubilación con la rentabilidad supuesta antes de jubilarte, después de comisiones. Los supuestos de pensiones no cambian.",
+      "coast_tip": "Capital estimado hoy al descontar el objetivo de jubilación con la rentabilidad supuesta antes de jubilarte, después de comisiones. Los supuestos de pensiones no cambian.",
       "lean_fire": "Lean FIRE",
       "lean_hint": "70% del gasto planificado",
       "lean_tip": "Capital estimado para el 70% de tus gastos previstos, sin cambiar los demás supuestos. Es el escenario Lean FIRE del planificador.",

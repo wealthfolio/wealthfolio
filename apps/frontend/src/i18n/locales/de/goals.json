@@ -149,7 +149,8 @@
       "capital_needed_tip_traditional": "Geschätzter Kapitalbedarf im Zielrentenalter anhand der Annahmen zu Ausgaben, Einkommen, Steuern, Renditen und Gebühren. Angezeigt in {{valueLabel}}.",
       "capital_needed_tip_fire": "Geschätzter Kapitalbedarf im Zielrentenalter anhand der Annahmen zu Ausgaben, Einkommen, Steuern, Renditen und Gebühren. Angezeigt in {{valueLabel}}.",
       "not_available": "Nicht verfügbar",
-      "funded_pct": "{{pct}} finanziert"
+      "funded_pct": "{{pct}} finanziert",
+      "funded_pct_todays_money": "{{pct}} finanziert, in heutigem Wert"
     },
     "chart": {
       "projection_age_range": "Prognose · Alter {{start}} → {{end}}",
@@ -165,8 +166,7 @@
     "milestone": {
       "coast_fire": "Coast FIRE",
       "coast_hint": "Geschätztes Kapital heute",
-      "coast_tip_nominal": "Das heute benötigte geschätzte Kapital, ausgedrückt im Geldwert zum Rentenalter anhand der angenommenen Inflation. Dies ist eine Wertumrechnung, kein prognostiziertes Anlagewachstum.",
-      "coast_tip_real": "Geschätztes heutiges Kapital: Das Rentenziel wird mit der angenommenen Rendite vor dem Ruhestand nach Gebühren abgezinst. Die Rentenannahmen bleiben unverändert.",
+      "coast_tip": "Geschätztes heutiges Kapital: Das Rentenziel wird mit der angenommenen Rendite vor dem Ruhestand nach Gebühren abgezinst. Die Rentenannahmen bleiben unverändert.",
       "lean_fire": "Lean FIRE",
       "lean_hint": "70 % der geplanten Ausgaben",
       "lean_tip": "Geschätztes Kapital für 70 % Ihrer geplanten Ausgaben bei unveränderten übrigen Annahmen. Dies ist das Lean-FIRE-Szenario des Planers.",
